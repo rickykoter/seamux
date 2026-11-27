@@ -10645,6 +10645,25 @@ if (want("watch: next, the deterministic loop")) {
   r = dp({ ...HOSTED, FAKE_SEAMUX_OLD: "1" }, "watch", "start", "wl");
   ok("watch start: a seamux with no --pane says so and how to update", /seamux could not open its pane \(workspace-open: unknown flag --pane\); update seamux with \.\/install\.sh --app/.test(r.stdout), r.stdout);
 
+  // A banner of kind ship (seamux notify) where seamux can post one.
+  dp({}, "watch", "stop", "wl");
+  map({ ...BASE, [PRV]: pr({ number: 27, url: "https://github.com/o/r/pull/27" }) });
+  dp(HOSTED, "watch", "start", "wl");
+  fs.rmSync(SLOG, { force: true });
+  dp(HOSTED, "watch", "replied", "wl", "issue:5", "--why", "a design question: kept the shape");
+  const stopR = dp(HOSTED, "watch", "stop", "wl", "--from", "person");
+  const notes = smxCalls().filter(a => a[0] === "notify");
+  const arg = (a, k) => a[a.indexOf(k) + 1];
+  ok("notify: a reply and a stop each post one banner of kind ship, titled by the plan, into the watch's workspace",
+    notes.length === 2 && notes.every(a => arg(a, "--kind") === "ship" && arg(a, "--ws") === "W1") &&
+    arg(notes[0], "--title") === "wl · watch replied on PR #27" && arg(notes[0], "--body") === "a design question: kept the shape" &&
+    arg(notes[1], "--title") === "wl · watch stopped (PR #27)" && arg(notes[1], "--body") === "stopped by the person", JSON.stringify(notes) + "\n" + stopR.stdout + stopR.stderr);
+  map({ ...BASE, [PRV]: pr({ number: 28, url: "https://github.com/o/r/pull/28" }) });
+  dp({ SEAMUX_HOST: "terminal", SEAMUX_BIN: SMX }, "watch", "start", "wl");
+  fs.rmSync(SLOG, { force: true });
+  dp({ SEAMUX_HOST: "terminal", SEAMUX_BIN: SMX }, "watch", "stop", "wl");
+  ok("notify: on a host seamux cannot post to, no banner is tried", !smxCalls().length);
+
   // Rounds: watch pushed records one, comments its undo, opens its lookout
   // review, and ship's own merge waits on that review.
   dp({}, "watch", "stop", "wl");

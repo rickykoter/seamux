@@ -18,8 +18,10 @@
 // The comparison is by check name only: a check red on main for another
 // reason still reads as main's. Failures are never compared test by test.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { detectHost } from "./host.mjs";
 import * as CI from "./ci.mjs";
 import { PLANS_DIR, readState } from "./state.mjs";
 import { changedFiles, landPlan, landStatus } from "./land.mjs";
@@ -174,12 +176,27 @@ export function commentsSince(root, n, since) {
   return { comments: out };
 }
 
-// End the watch: its record says why, and the PR hears it once.
+// A banner of kind ship (seamux notify), where seamux can post one: on cmux
+// or in the seamux app, as startWatch opens panes only there. Fixed words,
+// "<slug> · <what>" so the app groups several by plan. Best effort.
+export function notifyWatch(slug, w, what, body) {
+  const host = detectHost().host;
+  if (host !== "cmux" && host !== "seamux") return false;
+  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
+  if (!fs.existsSync(bin)) return false;
+  const r = spawnSync(bin, ["notify", "--kind", "ship", "--title", `${slug} · ${what}`, "--body", body, ...(w && w.workspace ? ["--ws", w.workspace] : [])],
+    { encoding: "utf8", timeout: 20000 });
+  return r.status === 0;
+}
+const ENDED = { stopped: "watch stopped", bound: "watch stopped at a bound", red: "watch found a red signal after the landing" };
+
+// End the watch: its record says why, and the PR and a banner hear it once.
 export function endWatch(slug, root, w, why, status) {
   if (w.status !== "running") return w;
   const done = { ...w, status, why, endedAt: new Date(nowMs()).toISOString() };
   if (w.pr && status !== "done") CI.ghAct(["pr", "comment", String(w.pr), "--body", endComment(why, status)], root);
   writeWatch(slug, done);
+  if (ENDED[status]) notifyWatch(slug, done, `${ENDED[status]} (PR #${w.pr})`, why);
   return done;
 }
 

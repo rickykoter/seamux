@@ -5937,7 +5937,7 @@ function shipStop(slug, note, status = "stopped", bad = true) {
 // done here, the judgment handed back), stop ends it, status says where it is.
 //   watch start <slug>
 //   watch next <slug> [--once] [--json]
-//   watch stop <slug> [--by person|session] [--why TEXT]
+//   watch stop <slug> [--from person|session] [--why TEXT]   (not --by: deep-plan's own flag)
 //   watch status <slug> [--json]
 // The level is read again on each call: the plan's ask under the base's
 // policy cap for the branch's files, as ship's verdict reads it.
@@ -6015,7 +6015,7 @@ function watchLines(r) {
 }
 async function watchCmd(args, flags) {
   const [sub, slugArg, ...more] = args;
-  const usage = "watch start|next|stop|status|pushed|replied|observed <slug> [<sha>|<comment-id>|<check-id> pass|fail TEXT] [--once] [--json] [--by person|session] [--why TEXT]";
+  const usage = "watch start|next|stop|status|pushed|replied|observed <slug> [<sha>|<comment-id>|<check-id> pass|fail TEXT] [--once] [--json] [--from person|session] [--why TEXT]";
   if (!["start", "next", "stop", "status", "pushed", "replied", "observed"].includes(sub)) die(usage);
   const st = slugArg ? readState(slugArg) : planFor(path.resolve(flags.at || process.cwd()));
   if (!st) die(slugArg ? `no plan ${slugArg}` : `watch: no plan at this worktree (${usage})`);
@@ -6026,7 +6026,8 @@ async function watchCmd(args, flags) {
   if (sub === "stop") {
     const w = WATCH.readWatch(slug);
     if (!w || w.status !== "running") return out(w ? { ...w, slug } : { status: "none", why: "no watch to stop" });
-    const by = opt("--by") === "person" ? "the person" : "its session";
+    // --from is parsed with deep-plan's other flags (flags.from).
+    const by = flags.from === "person" ? "the person" : "its session";
     const done = WATCH.endWatch(slug, root, w, opt("--why") || `stopped by ${by}`, "stopped");
     log1(st, `watch: ${done.why}`); writeState(st);
     return out({ ...done, slug });
@@ -6098,6 +6099,7 @@ async function watchCmd(args, flags) {
     if (!w.seenComments.includes(cid)) w.seenComments.push(cid);
     WATCH.writeWatch(slug, w);
     log1(st, `watch: replied to ${cid}${opt("--why") ? ` (${opt("--why")})` : ""}`); writeState(st);
+    WATCH.notifyWatch(slug, w, `watch replied on PR #${w.pr}`, opt("--why") || `a reply to ${cid}, in place of a push`);
     return out({ status: "running", slug, pr: w.pr, replied: cid });
   }
   // next
@@ -7775,7 +7777,7 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               (--all adds closed ones)
   ship <slug> [--dry-run] [--json]            after deliver: open the PR (auto-pr) or merge it
   watch start|next|stop|status <slug>         the watch on the plan's open PR: next does
-        [--once] [--json] [--by person]       every rule-bound step and hands the session
+        [--once] [--json] [--from person]     every rule-bound step and hands the session
                                               what needs judgment (references/watch.md)
                                               (auto-merge) as the base branch's policy allows,
                                               or say what it waits on (--at DIR for a worktree)

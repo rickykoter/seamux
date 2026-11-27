@@ -67,6 +67,10 @@ pub enum NoteKind {
     /// A Bosun report run found something that needs the person, from a
     /// note file the Bosun's supervisor writes (crew_core::bosun::reports).
     Bosun,
+    /// A PR's watch (deep-plan watch, ship-watch) stopped, hit a bound, found
+    /// a red signal after the landing, or replied to a design question, from
+    /// a note file `seamux notify --kind ship` writes.
+    Ship,
 }
 
 impl NoteKind {
@@ -84,6 +88,7 @@ impl NoteKind {
             NoteKind::Stale => "stale",
             NoteKind::Landing => "landing",
             NoteKind::Bosun => "bosun",
+            NoteKind::Ship => "ship",
         }
     }
 
@@ -100,6 +105,7 @@ impl NoteKind {
             NoteKind::Stale => "Funk",
             NoteKind::Landing => "Hero",
             NoteKind::Bosun => "Blow",
+            NoteKind::Ship => "Morse",
         }
     }
 }
@@ -255,6 +261,7 @@ pub fn sent_note(v: &Value, pane: &dyn Fn(&str) -> Option<PaneView>) -> Option<N
         "digest" => NoteKind::Digest,
         "stale" => NoteKind::Stale,
         "bosun" => NoteKind::Bosun,
+        "ship" => NoteKind::Ship,
         _ => return None,
     };
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -299,6 +306,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
                 NoteKind::Stale => format!("{count} sessions' caches are going stale"),
                 NoteKind::Landing => format!("{count} merges landed or need you"),
                 NoteKind::Bosun => format!("{count} Bosun reports need you"),
+                NoteKind::Ship => format!("{count} PR watches need you"),
             };
             // Each one's label is the part of its title before " · ".
             let mut names: Vec<&str> = Vec::new();
@@ -967,6 +975,17 @@ mod tests {
         let b2 = sent_note(&serde_json::json!({"kind": "bosun", "title": "Bosun · Afternoon PRs", "body": "y", "entry": "r2"}), &none).unwrap();
         let m = merge(vec![b1, b2]);
         assert_eq!((m[0].title.as_str(), m[0].body.as_str(), m[0].entry.as_str()), ("2 Bosun reports need you", "Morning report, Afternoon PRs", "r1"));
+    }
+
+    #[test]
+    fn a_ship_note_is_a_watch_banner_and_two_merge_by_plan() {
+        let none = |_: &str| None;
+        let a = sent_note(&serde_json::json!({"kind": "ship", "title": "ship-watch · watch stopped at a bound", "body": "3 fix rounds are pushed"}), &none).unwrap();
+        assert_eq!((a.kind, a.kind.key(), a.kind.sound()), (NoteKind::Ship, "ship", "Morse"));
+        assert_eq!(a.body, "3 fix rounds are pushed");
+        let b = sent_note(&serde_json::json!({"kind": "ship", "title": "bosun-ux · watch found a red signal after the landing", "body": "x"}), &none).unwrap();
+        let m = merge(vec![a, b]);
+        assert_eq!((m[0].title.as_str(), m[0].body.as_str()), ("2 PR watches need you", "ship-watch, bosun-ux"));
     }
 
     #[test]
