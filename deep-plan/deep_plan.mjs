@@ -5769,11 +5769,14 @@ function shipCmd(args, flags) {
   // A required seamux/ship that did not go up refuses the merge; say why.
   if (!done.ok && v.action === "merge" && !posted.posted)
     done = { ...done, note: `${done.note} (seamux/ship was not posted: ${posted.why}; a ruleset that requires it refuses the merge until it is)` };
-  if (flags.json) process.stdout.write(JSON.stringify({ ...v, result: done, pushed, statusPosted: posted }) + "\n");
+  // The PR is open (opened now, or already): a watch keeps it (ship-watch).
+  const watchNote = done.ok && v.action !== "merge" ? shipStartsWatch(readState(st.slug) || st, root) : "";
+  if (flags.json) process.stdout.write(JSON.stringify({ ...v, result: done, pushed, statusPosted: posted, watchNote }) + "\n");
   else {
     for (const l of lines) say(l);
     if (!pushed || pushed.ok) { for (const l of shipLines(v)) say(l); if (done.note) say(done.note); }
     say(`  seamux/ship ${posted.posted ? "posted" : "not posted"}: ${posted.why}`);
+    if (watchNote) say(`  ${watchNote}`);
   }
   process.exitCode = done.ok ? (v.action === "wait" ? 3 : 0) : 1;
 }
@@ -5920,6 +5923,56 @@ function watchLevelNow(st, root) {
   const lv = files ? POL.changeLevel(pol, files) : { level: POL.FALLBACK_LEVEL, by: `the branch's files against ${ref || "its base"} could not be read` };
   return watchLevel(st, lv);
 }
+// What the watch pane's Claude is told: which PR and plan, where its rules
+// are, and the loop. The rules themselves live in references/watch.md.
+function watchPrompt(slug, pr) {
+  return `You are the watch on PR #${pr} for deep-plan plan ${slug}. Read ${path.join(HERE, "references", "watch.md")} in full and follow it: ` +
+    `loop on \`deep-plan watch next ${slug} --json\`, and do only what each record hands you.`;
+}
+// Record a watch on the plan's open PR and open its pane (ADR: the watch is
+// a Claude session in a new pane of the plan's workspace): seamux
+// workspace-open --pane with SEAMUX_WATCH=<slug>:<branch>, which bash-guard
+// reads, as familyOpen opens a child's workspace. On a host that cannot open
+// one, the note says how to start it by hand. {w, pane, note}; w null when
+// nothing was started.
+function startWatch(st, root, pr, { pane = true } = {}) {
+  const slug = st.slug;
+  const lvl = watchLevelNow(st, root);
+  if (lvl.level === "off") return { w: null, note: `the fix level is off for this change (${lvl.capBy}; the plan asks ${lvl.ask})` };
+  const branch = pr.headRefName || (spawnSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).stdout || "").trim();
+  const w = WATCH.newWatch({ pr: pr.number, branch, level: lvl.level, ask: lvl.ask, cap: lvl.cap, capBy: lvl.capBy });
+  WATCH.writeWatch(slug, w);
+  log1(st, `watch: started on PR #${pr.number} at ${lvl.level}`); writeState(st);
+  if (!pane) return { w, note: "" };
+  const env = `SEAMUX_WATCH=${slug}:${branch}`;
+  const args = ["workspace-open", root, "--pane", "--no-remote", "--env", env, "--prompt", watchPrompt(slug, pr.number), "--json"];
+  const byHand = `start it by hand in ${root}: ${env} claude, and tell it to read ${path.join(HERE, "references", "watch.md")} and loop on deep-plan watch next ${slug}`;
+  const host = detectHost().host;
+  if (host !== "cmux" && host !== "seamux") return { w, note: `watch on PR #${pr.number} at ${lvl.level}: host ${host} cannot open a pane; ${byHand}` };
+  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
+  if (!fs.existsSync(bin)) return { w, note: `watch on PR #${pr.number} at ${lvl.level}: no seamux at ${bin}; ${byHand}` };
+  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 60000 });
+  let o = null;
+  try { o = JSON.parse((r.stdout || "").trim().split("\n").pop()); } catch { /* an older seamux */ }
+  if (!o || o.state !== "pane") {
+    const why = o && o.error ? o.error : (r.stderr || "").trim().split("\n").pop() || (r.stdout || "").trim().split("\n").pop() || "no pane";
+    return { w, note: `watch on PR #${pr.number} at ${lvl.level}: seamux could not open its pane (${why}); update seamux with ./install.sh --app, or ${byHand}` };
+  }
+  const cur = WATCH.readWatch(slug);
+  WATCH.writeWatch(slug, { ...cur, workspace: o.workspace, pane: o.pane });
+  return { w: { ...cur, workspace: o.workspace, pane: o.pane }, pane: o.pane, note: `watch on PR #${pr.number} at ${lvl.level}: opened pane ${o.pane} in ${o.workspace}` };
+}
+// After ship's act: a watch for the plan's open PR, at every level, unless
+// one was ever recorded for this PR. A watch that was stopped, or ended at a
+// bound, is never reopened by ship; deep-plan watch start does that.
+function shipStartsWatch(st, root) {
+  const pv = CI.prView(root);
+  const pr = pv.pr;
+  if (!pr || pr.state !== "OPEN") return "";
+  const prior = WATCH.readWatch(st.slug);
+  if (prior && prior.pr === pr.number) return "";
+  return startWatch(st, root, pr).note;
+}
 function watchLines(r) {
   const out = [`watch ${r.slug || ""}: ${r.status}${r.why ? ` (${r.why})` : ""}${r.pr ? `, PR #${r.pr}` : ""}${r.level ? ` at ${r.level}` : ""}`];
   if (r.wait) out.push(`  waits: ${r.wait}`);
@@ -5953,16 +6006,13 @@ async function watchCmd(args, flags) {
   if (sub === "start") {
     const prior = WATCH.readWatch(slug);
     if (prior && prior.status === "running") return out({ ...prior, slug, why: "already watching" });
-    const lvl = watchLevelNow(st, root);
-    if (lvl.level === "off") die(`watch: the fix level is off for this change (${lvl.capBy}; the plan asks ${lvl.ask})`);
     const pv = CI.prView(root);
     if (pv.error) die(`watch: the PR could not be read: ${pv.error}`);
     if (!pv.pr || pv.pr.state !== "OPEN") die(`watch: ${st.slug} has no open PR to watch`);
-    const branch = (spawnSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).stdout || "").trim();
-    const w = WATCH.newWatch({ pr: pv.pr.number, branch, level: lvl.level, ask: lvl.ask, cap: lvl.cap, capBy: lvl.capBy });
-    WATCH.writeWatch(slug, w);
-    log1(st, `watch: started on PR #${pv.pr.number} at ${lvl.level}`); writeState(st);
-    return out({ ...w, slug });
+    const s = startWatch(st, root, pv.pr, { pane: !more.includes("--no-pane") });
+    if (!s.w) die(`watch: ${s.note}`);
+    if (!flags.json && s.note) say(s.note);
+    return out({ ...s.w, slug, pane: s.pane || null });
   }
   // next
   const r = await WATCH.next({ slug, root, level: watchLevelNow(st, root).level, session: sessionId(), once: more.includes("--once"),

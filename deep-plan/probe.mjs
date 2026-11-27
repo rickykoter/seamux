@@ -10574,6 +10574,45 @@ if (want("watch: next, the deterministic loop")) {
   x = nx();
   ok("watch next: a merged PR ends the watch as done, with no stop comment", x.status === "done" && /PR #21 is merged/.test(x.why) && !calls().some(c => /^pr comment/.test(c)), JSON.stringify(x));
   ok("watch status: says where the watch ended", /watch wl: done \(PR #21 is merged\)/.test(dp({}, "watch", "status", "wl").stdout));
+
+  // The pane (ADR: a pane in the plan's workspace): seamux workspace-open
+  // --pane with SEAMUX_WATCH, from watch start and from ship, once per PR.
+  const SMX = path.join(WT, "seamux"), SLOG = path.join(WT, "seamux.log");
+  fs.writeFileSync(SMX, `#!/usr/bin/env node\nconst fs = require("fs"); fs.appendFileSync(${JSON.stringify(SLOG)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n` +
+    `if (process.env.FAKE_SEAMUX_OLD) { console.error("workspace-open: unknown flag --pane"); process.exit(2); }\n` +
+    `console.log(JSON.stringify({ state: "pane", workspace: "W1", id: "P7", pane: "P7", path: process.argv[3], backend: "tmux" }));\n`, { mode: 0o755 });
+  const smxCalls = () => fs.existsSync(SLOG) ? fs.readFileSync(SLOG, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
+  const HOSTED = { SEAMUX_HOST: "seamux", SEAMUX_BIN: SMX };
+  const PR22 = { ...BASE, [PRV]: pr({ number: 22, url: "https://github.com/o/r/pull/22" }) };
+  map(PR22); fs.rmSync(SLOG, { force: true });
+  r = dp(HOSTED, "watch", "start", "wl", "--json");
+  const sc = smxCalls()[0] || [];
+  const at = k => sc[sc.indexOf(k) + 1];
+  ok("watch start: opens a pane in the plan's workspace through workspace-open --pane, with SEAMUX_WATCH and the watch's prompt",
+    sc[0] === "workspace-open" && sc[1] === WR && sc.includes("--pane") && sc.includes("--no-remote") && at("--env") === "SEAMUX_WATCH=wl:dev/w" &&
+    /You are the watch on PR #22 for deep-plan plan wl\. Read \S+\/references\/watch\.md in full/.test(at("--prompt") || "") &&
+    shipJ().watch.pane === "P7" && shipJ().watch.workspace === "W1" && JSON.parse(r.stdout.trim().split("\n").pop()).pane === "P7", JSON.stringify(sc) + r.stderr);
+  ok("watch start: a second start while it runs opens nothing", /already watching/.test(dp(HOSTED, "watch", "start", "wl").stdout) && smxCalls().length === 1);
+  dp({}, "watch", "stop", "wl");
+  fs.rmSync(SLOG, { force: true });
+  r = dp(HOSTED, "ship", "wl");
+  ok("ship: a PR with a watch already recorded for it, stopped here, is never reopened by ship", !smxCalls().length && !/opened pane/.test(r.stdout), r.stdout);
+  map({ ...BASE, [PRV]: pr({ number: 23, url: "https://github.com/o/r/pull/23" }) });
+  r = dp(HOSTED, "ship", "wl");
+  ok("ship: an open PR with no watch recorded gets one, its pane opened, at every level (here none: no policy)",
+    smxCalls().length === 1 && /watch on PR #23 at fix: opened pane P7 in W1/.test(r.stdout) && shipJ().watch.pr === 23 && shipJ().watch.status === "running", r.stdout + r.stderr);
+  dp(HOSTED, "ship", "wl");
+  ok("ship: running again opens no second pane", smxCalls().length === 1);
+  dp({}, "watch", "stop", "wl");
+  map({ ...BASE, [PRV]: pr({ number: 24, url: "https://github.com/o/r/pull/24" }) });
+  fs.rmSync(SLOG, { force: true });
+  r = dp({ SEAMUX_HOST: "terminal", SEAMUX_BIN: SMX }, "watch", "start", "wl");
+  ok("watch start: on a host that cannot open a pane it records the watch and says how to start it by hand",
+    !smxCalls().length && /host terminal cannot open a pane; start it by hand in \S+: SEAMUX_WATCH=wl:dev\/w claude/.test(r.stdout) && shipJ().watch.pr === 24, r.stdout);
+  dp({}, "watch", "stop", "wl");
+  map({ ...BASE, [PRV]: pr({ number: 25, url: "https://github.com/o/r/pull/25" }) });
+  r = dp({ ...HOSTED, FAKE_SEAMUX_OLD: "1" }, "watch", "start", "wl");
+  ok("watch start: a seamux with no --pane says so and how to update", /seamux could not open its pane \(workspace-open: unknown flag --pane\); update seamux with \.\/install\.sh --app/.test(r.stdout), r.stdout);
 }
 
 // Packs (ADR 0109): merged into a repo item by item, stamped, checked for

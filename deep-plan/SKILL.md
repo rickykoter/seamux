@@ -232,7 +232,9 @@ These survive a compaction; everything below them is how.
     merge is the person's: run `deep-plan ship <slug> --merge` only when
     they say to merge, once per their word. Never run `gh pr merge`
     yourself, and never approve a land write
-    ([policy.md](references/policy.md#ship)).
+    ([policy.md](references/policy.md#ship)). Ship also opens a watch on
+    the open PR, a pane beside you, and a session told it is the watch
+    follows [watch.md](references/watch.md).
 
 **In a cloud session** (claude.ai/code, `deep-plan doctor` says remote) the
 plugin runs from the repo's `.claude/skills/deep-plan`, put there by

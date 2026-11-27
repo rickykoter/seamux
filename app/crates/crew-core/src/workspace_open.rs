@@ -7,6 +7,7 @@
 //! ```text
 //! seamux workspace-open <worktree> [--prompt TEXT] [--no-remote] [--if-missing] [--json]
 //! seamux workspace-open <worktree> --command CMD [--if-missing] [--json]
+//! seamux workspace-open <worktree> --pane [--prompt TEXT] [--env K=V]... [--no-remote] [--json]
 //! ```
 //!
 //! `--command` runs CMD in the new session in place of Claude: crew-worktree
@@ -16,6 +17,14 @@
 //! `--if-missing` opens nothing when a workspace already works in that
 //! worktree, and says which. Exit 0 when a workspace is open at the end
 //! (made now or already there), 1 when none could be, 2 on bad arguments.
+//!
+//! `--pane` (ship-watch) opens no workspace: it starts the session as a new
+//! pane in the workspace already working in that worktree, through the
+//! backend's start_session, and fails when there is none. deep-plan ship
+//! opens a PR's watch this way, so the watch sits under the plan's own card
+//! and the store keeps one workspace per folder. `--env K=V` (repeatable) is
+//! exported before the session's command runs, so the session and its hooks
+//! see it: the watch's SEAMUX_WATCH.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,7 +32,7 @@ use std::process::Command;
 use serde_json::json;
 
 use crate::backend::Backend;
-use crate::worktree::{claude_command, name_of, Settings};
+use crate::worktree::{claude_command, name_of, sh_quote, Settings};
 
 /// What one call did.
 #[derive(Debug, PartialEq)]
@@ -32,6 +41,14 @@ pub enum Outcome {
     Opened { workspace: String, id: Option<String> },
     /// One was already open there (`--if-missing`).
     Already { workspace: String },
+}
+
+/// What `--pane` started: the workspace it joined and the new pane's id.
+/// Its own type, so open_for's Outcome (crew-resume matches on it) is as it was.
+#[derive(Debug, PartialEq)]
+pub struct Paned {
+    pub workspace: String,
+    pub pane: String,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -43,6 +60,17 @@ pub struct Args {
     pub remote: Option<bool>,
     pub if_missing: bool,
     pub json: bool,
+    /// A pane in the worktree's workspace, not a new workspace.
+    pub pane: bool,
+    /// Exported before the session's command, in order.
+    pub env: Vec<(String, String)>,
+}
+
+/// An environment name: a letter or underscore, then letters, digits and
+/// underscores, upper case as the shell's own are.
+fn env_name_ok(k: &str) -> bool {
+    let mut c = k.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase() || f == '_') && c.all(|x| x.is_ascii_uppercase() || x.is_ascii_digit() || x == '_')
 }
 
 pub fn parse(args: &[String]) -> Result<Args, String> {
@@ -57,12 +85,27 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--remote" => a.remote = Some(true),
             "--if-missing" => a.if_missing = true,
             "--json" => a.json = true,
+            "--pane" => a.pane = true,
+            "--env" => {
+                let kv = it.next().ok_or("--env wants K=V")?;
+                let (k, v) = kv.split_once('=').ok_or_else(|| format!("--env wants K=V, not {kv}"))?;
+                if !env_name_ok(k) {
+                    return Err(format!("--env: {k} is not an environment name (upper case, digits, _)"));
+                }
+                if v.contains('\n') || v.contains('\0') {
+                    return Err(format!("--env: {k}'s value holds a newline or NUL"));
+                }
+                a.env.push((k.to_string(), v.to_string()));
+            }
             f if f.starts_with("--") => return Err(format!("unknown flag {f}")),
             p if path.is_none() => path = Some(PathBuf::from(p)),
             p => return Err(format!("one worktree only, not also {p}")),
         }
     }
     a.path = path.ok_or("which worktree? workspace-open <path>")?;
+    if a.pane && a.if_missing {
+        return Err("--pane adds to the workspace already there, so it takes no --if-missing".into());
+    }
     if let Some(c) = &a.command {
         if c.trim().is_empty() {
             return Err("--command wants the command".into());
@@ -77,10 +120,15 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
 /// What the new session runs: `--command` as given, else Claude with its
 /// Remote Control name and prompt.
 pub fn session_command(a: &Args, remote_name: Option<&str>) -> String {
-    match &a.command {
+    let cmd = match &a.command {
         Some(c) => c.clone(),
         None => claude_command(remote_name, a.prompt.as_deref()),
+    };
+    if a.env.is_empty() {
+        return cmd;
     }
+    let exports: Vec<String> = a.env.iter().map(|(k, v)| format!("{k}={}", sh_quote(v))).collect();
+    format!("export {}; {cmd}", exports.join(" "))
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -109,6 +157,14 @@ fn same_dir(a: &str, b: &Path) -> bool {
     !a.is_empty() && canon(Path::new(a)) == canon(b)
 }
 
+/// A new pane running `cmd` in the workspace already working in `top`.
+pub fn pane_for(b: &dyn Backend, top: &Path, cmd: &str) -> Result<Paned, String> {
+    let rows = b.workspaces()?;
+    let w = rows.iter().find(|w| same_dir(&w.cwd, top)).ok_or_else(|| format!("no workspace works in {}: --pane adds a pane to one", top.display()))?;
+    let pane = b.start_session(&w.id, &top.to_string_lossy(), cmd)?;
+    Ok(Paned { workspace: w.id.clone(), pane })
+}
+
 /// Open (or with `if_missing`, find) the workspace for worktree `top`.
 pub fn open_for(b: &dyn Backend, top: &Path, cmd: &str, if_missing: bool) -> Result<Outcome, String> {
     if if_missing {
@@ -121,6 +177,12 @@ pub fn open_for(b: &dyn Backend, top: &Path, cmd: &str, if_missing: bool) -> Res
     Ok(Outcome::Opened { workspace, id })
 }
 
+/// What main did: a workspace (opened or found), or a pane in one.
+enum Done {
+    Workspace(Outcome),
+    Pane(Paned),
+}
+
 pub fn main(args: &[String]) -> i32 {
     let a = match parse(args) {
         Ok(a) => a,
@@ -129,25 +191,32 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let run = || -> Result<(Outcome, PathBuf, &'static str), String> {
+    let run = || -> Result<(Done, PathBuf, &'static str), String> {
         let (top, repo, branch) = worktree_facts(&a.path)?;
         let s = Settings::from_env();
         let name = a.remote.unwrap_or(s.remote).then(|| format!("{}/{}", name_of(&repo), if branch.is_empty() { name_of(&top) } else { branch.clone() }));
         let cmd = session_command(&a, name.as_deref());
         let (kind, b) = crate::backend::pick();
         let b = b?;
-        let out = open_for(b.as_ref(), &top, &cmd, a.if_missing)?;
+        let out = if a.pane { Done::Pane(pane_for(b.as_ref(), &top, &cmd)?) } else { Done::Workspace(open_for(b.as_ref(), &top, &cmd, a.if_missing)?) };
         Ok((out, top, kind.name()))
     };
     match run() {
         Ok((out, top, kind)) => {
             let path = top.to_string_lossy().into_owned();
             let (state, ws, id) = match &out {
-                Outcome::Opened { workspace, id } => ("opened", workspace.clone(), id.clone()),
-                Outcome::Already { workspace } => ("already", workspace.clone(), None),
+                Done::Workspace(Outcome::Opened { workspace, id }) => ("opened", workspace.clone(), id.clone()),
+                Done::Workspace(Outcome::Already { workspace }) => ("already", workspace.clone(), None),
+                Done::Pane(Paned { workspace, pane }) => ("pane", workspace.clone(), Some(pane.clone())),
             };
             if a.json {
-                println!("{}", json!({"state": state, "workspace": ws, "id": id, "path": path, "backend": kind}));
+                let mut v = json!({"state": state, "workspace": ws, "id": id, "path": path, "backend": kind});
+                if state == "pane" {
+                    v["pane"] = json!(id);
+                }
+                println!("{v}");
+            } else if state == "pane" {
+                println!("opened pane {} in {ws} for {path} ({kind})", id.as_deref().unwrap_or("?"));
             } else if state == "opened" {
                 println!("opened {ws} for {path} ({kind})");
             } else {
@@ -176,6 +245,7 @@ mod tests {
     struct Fake {
         rows: Vec<WorkspaceRow>,
         opened: Mutex<Vec<(PathBuf, String)>>,
+        panes: Mutex<Vec<(String, String, String)>>,
     }
 
     impl Backend for Fake {
@@ -192,8 +262,9 @@ mod tests {
             self.opened.lock().unwrap().push((cwd.to_path_buf(), cmd.to_string()));
             Ok(("W9".into(), Some("W9".into())))
         }
-        fn start_session(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
-            Err("unused".into())
+        fn start_session(&self, ws: &str, cwd: &str, cmd: &str) -> Result<String, String> {
+            self.panes.lock().unwrap().push((ws.into(), cwd.into(), cmd.into()));
+            Ok("P7".into())
         }
         fn target(&self, _: &str) -> Result<Option<Target>, String> {
             Ok(None)
@@ -259,6 +330,40 @@ mod tests {
         // Without --if-missing a second one opens.
         assert!(matches!(open_for(&f, &tmp, "claude", false).unwrap(), Outcome::Opened { .. }));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn pane_adds_to_the_workspace_already_there_and_never_opens_one() {
+        let tmp = std::env::temp_dir().join(format!("wsopen-pane-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let cwd = tmp.to_string_lossy().into_owned();
+        let f = Fake { rows: vec![WorkspaceRow { id: "W1".into(), title: "x".into(), cwd: cwd.clone() }], ..Default::default() };
+        assert_eq!(pane_for(&f, &tmp, "claude -- watch").unwrap(), Paned { workspace: "W1".into(), pane: "P7".into() });
+        assert_eq!(f.panes.lock().unwrap().as_slice(), &[("W1".to_string(), cwd, "claude -- watch".to_string())]);
+        assert!(f.opened.lock().unwrap().is_empty(), "no new workspace");
+        let none = Fake::default();
+        let e = pane_for(&none, &tmp, "claude").unwrap_err();
+        assert!(e.contains("no workspace works in") && none.opened.lock().unwrap().is_empty(), "{e}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn env_is_exported_before_the_session_and_checked() {
+        let a = parse(&s(&["/w/x", "--pane", "--env", "SEAMUX_WATCH=ship-watch:dev/w", "--env", "X_1=a b'c", "--prompt", "go"])).unwrap();
+        assert!(a.pane);
+        assert_eq!(a.env, vec![("SEAMUX_WATCH".to_string(), "ship-watch:dev/w".to_string()), ("X_1".to_string(), "a b'c".to_string())]);
+        let cmd = session_command(&a, None);
+        assert_eq!(cmd, format!("export SEAMUX_WATCH={} X_1={}; {}", sh_quote("ship-watch:dev/w"), sh_quote("a b'c"), claude_command(None, Some("go"))));
+        let ran = Command::new("sh").arg("-c").arg(format!("export SEAMUX_WATCH={} X_1={}; printf '%s|%s' \"$SEAMUX_WATCH\" \"$X_1\"", sh_quote("ship-watch:dev/w"), sh_quote("a b'c"))).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "ship-watch:dev/w|a b'c", "the quoting survives a shell");
+        for bad in [&["--env", "lower=x"][..], &["--env", "NOEQUALS"][..], &["--env", "1X=y"][..], &["--env"][..], &["--pane", "--if-missing"][..]] {
+            let mut v = s(&["/w/x"]);
+            v.extend(s(bad));
+            assert!(parse(&v).is_err(), "{bad:?}");
+        }
+        assert!(parse(&s(&["/w/x", "--env", "K=a\nb"])).is_err());
+        let plain = parse(&s(&["/w/x", "--prompt", "go"])).unwrap();
+        assert_eq!(session_command(&plain, None), claude_command(None, Some("go")), "no --env, no export");
     }
 
     #[test]
