@@ -6001,6 +6001,9 @@ function shipStartsWatch(st, root) {
 function watchLines(r) {
   const out = [`watch ${r.slug || ""}: ${r.status}${r.why ? ` (${r.why})` : ""}${r.pr ? `, PR #${r.pr}` : ""}${r.level ? ` at ${r.level}` : ""}`];
   if (r.wait) out.push(`  waits: ${r.wait}`);
+  if (r.phase === "deploy" && r.live) out.push(`  after the landing of ${String(r.merge).slice(0, 8)} (live ${r.live})`);
+  for (const x of r.recipes || []) out.push(`  observability ${x.key}: ${x.status}${x.note ? ` (${x.note})` : ""}`);
+  for (const c of r.checks || []) out.push(`  to observe: ${c.id} ${c.name}${c.system ? ` in ${c.system}` : ""}${c.expect ? `, expect ${c.expect}` : ""}`);
   for (const l of r.labels || []) out.push(`  ${l.check}: ${l.words} (${l.note})`);
   if (r.conflict) out.push("  conflicts with the base");
   for (const c of r.comments || []) out.push(`  comment ${c.id} by @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""}`);
@@ -6012,8 +6015,8 @@ function watchLines(r) {
 }
 async function watchCmd(args, flags) {
   const [sub, slugArg, ...more] = args;
-  const usage = "watch start|next|stop|status|pushed|replied <slug> [<sha>|<comment-id>] [--once] [--json] [--by person|session] [--why TEXT]";
-  if (!["start", "next", "stop", "status", "pushed", "replied"].includes(sub)) die(usage);
+  const usage = "watch start|next|stop|status|pushed|replied|observed <slug> [<sha>|<comment-id>|<check-id> pass|fail TEXT] [--once] [--json] [--by person|session] [--why TEXT]";
+  if (!["start", "next", "stop", "status", "pushed", "replied", "observed"].includes(sub)) die(usage);
   const st = slugArg ? readState(slugArg) : planFor(path.resolve(flags.at || process.cwd()));
   if (!st) die(slugArg ? `no plan ${slugArg}` : `watch: no plan at this worktree (${usage})`);
   const slug = st.slug, root = st.root;
@@ -6070,6 +6073,20 @@ async function watchCmd(args, flags) {
     say(`  → ${r.next}`);
     if (ended) say(`  watch ${ended.status}: ${ended.why}`);
     return;
+  }
+  if (sub === "observed") {
+    // watch observed <slug> <check-id> pass|fail "<what you saw>": the
+    // session's reading of one of the plan's observability checks after the
+    // landing. A fail ends the watch red, with a draft revert (watch next).
+    const w = WATCH.readWatch(slug);
+    const [cid, verdict, ...seen] = more.filter(x => !x.startsWith("--"));
+    if (!w || w.status !== "running" || !w.deploy) die("watch observed: no watch is past its landing on " + slug);
+    if (!w.deploy.checks.some(c => c.id === cid)) die(`watch observed: ${cid} is none of the plan's observability checks (${w.deploy.checks.map(c => c.id).join(", ")})`);
+    if (!["pass", "fail"].includes(verdict) || !seen.join(" ").trim()) die('watch observed <slug> <check-id> pass|fail "<what you saw>"');
+    w.deploy.observed[cid] = { status: verdict, seen: seen.join(" ").trim(), at: new Date().toISOString() };
+    WATCH.writeWatch(slug, w);
+    log1(st, `watch: observed ${cid} ${verdict} after the landing`); writeState(st);
+    return out({ status: "running", slug, pr: w.pr, observed: cid, verdict });
   }
   if (sub === "replied") {
     // watch replied <slug> <comment-id> [--why TEXT]: a reply in place of a push.

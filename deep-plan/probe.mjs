@@ -10600,10 +10600,11 @@ if (want("watch: next, the deterministic loop")) {
   r = dp({ DEEP_PLAN_WATCH_MAX_S: "1" }, "watch", "next", "wl", "--json");
   ok("watch next: with nothing to do it returns idle within its limit, for the session to call again",
     r.status === 0 && JSON.parse(r.stdout.trim().split("\n").pop()).idle === true, r.stdout + r.stderr);
-  map({ ...BASE, [PRV]: pr({ state: "MERGED" }) });
+  map({ ...BASE, [PRV]: pr({ state: "MERGED" }), "pr view 21 --json mergeCommit": { stdout: JSON.stringify({ mergeCommit: { oid: head } }) } });
   x = nx();
-  ok("watch next: a merged PR ends the watch as done, with no stop comment", x.status === "done" && /PR #21 is merged/.test(x.why) && !calls().some(c => /^pr comment/.test(c)), JSON.stringify(x));
-  ok("watch status: says where the watch ended", /watch wl: done \(PR #21 is merged\)/.test(dp({}, "watch", "status", "wl").stdout));
+  ok("watch next: a merged PR with nothing to watch after the landing ends the watch as done, with no stop comment",
+    x.status === "done" && /PR #21 is merged, and nothing in it is watched after the landing/.test(x.why) && !calls().some(c => /^pr comment/.test(c)), JSON.stringify(x));
+  ok("watch status: says where the watch ended", /watch wl: done \(PR #21 is merged, and nothing in it is watched after the landing\)/.test(dp({}, "watch", "status", "wl").stdout));
 
   // The pane (ADR: a pane in the plan's workspace): seamux workspace-open
   // --pane with SEAMUX_WATCH, from watch start and from ship, once per PR.
@@ -10711,6 +10712,104 @@ if (want("watch: next, the deterministic loop")) {
   ok("watch replied: records the reply, and the comment is not handed over again",
     shipJ().watch.replies.some(x => x.comment === "inline:99" && /kept the shape/.test(x.why)) && shipJ().watch.seenComments.includes("inline:99"), r.stdout + r.stderr);
   execSync(`git reset -q --hard ${h3}`, { cwd: WR });
+}
+
+// The watch after the merge (ship-watch): wait for the landing, rerun the
+// merge's observability recipes for their window, hand the plan's checks to
+// the session, and answer red with one draft revert PR. A throwaway origin,
+// a fake gh, and the landing's state file written by hand.
+if (want("watch: after the landing")) {
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const WT = path.join(TMP, "wd"), ORG = path.join(WT, "origin.git"), WR = path.join(WT, "root"), FLAG = path.join(WT, "red");
+  const CREW = path.join(WT, "crew");
+  fs.mkdirSync(WT, { recursive: true });
+  execSync(`git init -q --bare -b main ${ORG} && git clone -q ${ORG} ${WR} 2>/dev/null`);
+  fs.mkdirSync(path.join(WR, "src"), { recursive: true }); fs.mkdirSync(path.join(WR, ".seamux"), { recursive: true });
+  fs.writeFileSync(path.join(WR, "src", "a.js"), "a\n");
+  fs.writeFileSync(path.join(WR, ".seamux", "verify.json"), JSON.stringify({ recipes: [
+    { id: "ship", kind: "land", match: ["src/**"], steps: [{ stage: "deploy", run: "true" }] },
+    { id: "health", kind: "observability", match: ["src/**"], window: 600, steps: [{ run: `test ! -f ${FLAG}` }] }] }));
+  execSync(`git add -A && ${G} commit -q -m seed && git push -q origin main && git checkout -q -b dev/d && echo b > src/a.js && git add -A && ${G} commit -q -m change && git push -q origin dev/d`, { cwd: WR });
+  const head = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  // The PR squash-merges on origin's main.
+  execSync(`git switch -q main && ${G} merge -q --squash dev/d && ${G} commit -q -m 'change (#31)' && git push -q origin main && git switch -q dev/d`, { cwd: WR });
+  const merge = execSync("git rev-parse main", { cwd: WR, encoding: "utf8" }).trim();
+  const MAPF = path.join(WT, "gh.json"), LOGF = path.join(WT, "gh.log");
+  const WENV = { ...ENV, DEEP_PLAN_GH: path.join(HERE, "tools", "fake-gh"), FAKE_GH_MAP: MAPF, FAKE_GH_LOG: LOGF, DEEP_PLAN_GH_EVENTS: "0",
+    DEEP_PLAN_WATCH_INTERVAL_S: "0", DEEP_PLAN_CCUSAGE: path.join(WT, "no-ccusage"), CREW_DURABLE_DIR: CREW,
+    GIT_AUTHOR_NAME: "probe", GIT_AUTHOR_EMAIL: "probe@deep-plan", GIT_COMMITTER_NAME: "probe", GIT_COMMITTER_EMAIL: "probe@deep-plan" };
+  const dp = (env, ...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: { ...WENV, ...env }, cwd: WR });
+  const nx = (env = {}) => { const r = dp(env, "watch", "next", "wd", "--once", "--json"); try { return JSON.parse(r.stdout.trim().split("\n").pop()); } catch { return { raw: r.stdout + r.stderr }; } };
+  const calls = () => fs.existsSync(LOGF) ? fs.readFileSync(LOGF, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l).argv.join(" ")) : [];
+  const map = m => { for (const f of fs.readdirSync(WT)) if (f.startsWith("gh.json.count.")) fs.rmSync(path.join(WT, f)); fs.writeFileSync(MAPF, JSON.stringify(m)); fs.rmSync(LOGF, { force: true }); };
+  const PRV = "pr view --json number,url,headRefOid,isDraft,state,baseRefName,headRefName,mergeable";
+  const prOf = (n, state) => ({ [PRV]: { stdout: JSON.stringify({ number: n, url: `https://github.com/o/r/pull/${n}`, headRefOid: head, isDraft: false, state,
+    baseRefName: "main", headRefName: "dev/d", mergeable: "MERGEABLE" }) }, [`pr view ${n} --json mergeCommit`]: { stdout: JSON.stringify({ mergeCommit: { oid: merge } }) },
+    [`api repos/{owner}/{repo}/issues/${n}/comments?per_page=100`]: { stdout: "[]" }, [`api repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`]: { stdout: "[]" },
+    [`pr comment ${n}`]: { stdout: "" }, "pr create": { stdout: "https://github.com/o/r/pull/99\n" } });
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "wd", review: { increments: "none", delivery: false } });
+  s.deliverables.forEach(d => { d.files = ["src/new.js"]; delete d.waiver; d.checks = [{ kind: "manual", name: "looked" }]; });
+  s.deliverables[0].checks.push({ kind: "observability", name: "error rate", system: "datadog", query: "sum:errors{svc}", expect: "under 1%" });
+  fs.writeFileSync(path.join(WT, "wd.spec.json"), JSON.stringify(s));
+  const rr = dp({}, "render", path.join(WT, "wd.spec.json"), "--root", WR);
+  ok("after the landing: the plan under test renders", rr.status === 0, rr.stderr.split("\n").filter(l => /✗/.test(l)).join("\n"));
+  const landFile = path.join(CREW, "landings", path.basename(WR), `${merge}.json`);
+  const landIs = status => { fs.mkdirSync(path.dirname(landFile), { recursive: true }); fs.writeFileSync(landFile, JSON.stringify({ merge, recipes: { ship: { key: "ship", status, ended: Date.now(), error: status === "failed" ? "deploy exited 1" : "" } } })); };
+
+  map(prOf(31, "OPEN")); dp({}, "watch", "start", "wd", "--no-pane");
+  map(prOf(31, "MERGED"));
+  let x = nx();
+  ok("after the landing: once merged, the watch waits for the merge's landing before it watches anything",
+    x.status === "running" && x.phase === "deploy" && /the landing of [0-9a-f]{8} is not done yet/.test(x.wait || ""), JSON.stringify(x));
+  landIs("done");
+  x = nx();
+  const obsId = ((x.checks || [])[0] || {}).id;
+  ok("after the landing: once the landing is done, the merge's observability recipe runs, and the plan's check goes to the session to observe",
+    x.status === "running" && (x.recipes || [])[0] && x.recipes[0].key === "health" && x.recipes[0].status === "pass" &&
+    x.todo.join() === "observe" && obsId && x.checks[0].system === "datadog" && x.checks[0].expect === "under 1%", JSON.stringify(x));
+  x = nx();
+  ok("after the landing: the check is handed over once, and a recipe is not rerun inside its 5 minutes",
+    x.todo.length === 0 && x.recipes[0].n === 1, JSON.stringify(x));
+  x = nx({ DEEP_PLAN_WATCH_OBS_EVERY_S: "0" });
+  ok("after the landing: due again, it reruns", x.recipes[0].n === 2 && x.recipes[0].status === "pass", JSON.stringify(x));
+  let r = dp({}, "watch", "observed", "wd", "nonesuch", "pass", "x");
+  ok("watch observed: refuses a check that is not the plan's", r.status !== 0 && /none of the plan's observability checks/.test(r.stderr), r.stderr);
+  r = dp({}, "watch", "observed", "wd", obsId, "pass", "error rate 0.2% over 30 minutes");
+  ok("watch observed: records the session's reading", r.status === 0 && JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wd.ship.json"), "utf8")).watch.deploy.observed[obsId].seen === "error rate 0.2% over 30 minutes", r.stdout + r.stderr);
+  x = nx({ DEEP_PLAN_WATCH_NOW_MS: String(Date.now() + 700 * 1000) });
+  ok("after the landing: past the recipe's window, with the checks observed, the watch ends done: the PR stayed green",
+    x.status === "done" && /PR #31 landed and stayed green: 1 observability recipe\(s\) over their window/.test(x.why) && !calls().some(c => /^pr create/.test(c)), JSON.stringify(x));
+
+  // Red: a recipe fails inside its window, and one draft revert opens.
+  map(prOf(32, "OPEN")); dp({}, "watch", "start", "wd", "--no-pane");
+  map(prOf(32, "MERGED"));
+  fs.writeFileSync(FLAG, "");
+  x = nx();
+  const branch = `revert/wd-${merge.slice(0, 8)}`;
+  const onOrigin = execSync(`git ls-remote ${ORG} refs/heads/${branch}`, { encoding: "utf8" }).trim();
+  const create = calls().find(c => /^pr create --draft --base main --head revert\/wd-/.test(c)) || "";
+  ok("after the landing: a recipe that fails inside its window ends the watch red, with one draft revert PR and a comment",
+    x.status === "red" && /observability recipe health failed 0 minutes after the landing/.test(x.why) && /draft revert PR https:\/\/github\.com\/o\/r\/pull\/99/.test(x.why) &&
+    !!onOrigin && /Reverts #32/.test(create) && calls().some(c => /^pr comment 32 --body[\s\S]*found a red signal after the landing/.test(c)), JSON.stringify(x) + "\n" + calls().join("\n"));
+  const reverted = execSync(`git -C ${WR} fetch -q origin ${branch} && git -C ${WR} show FETCH_HEAD:src/a.js`, { encoding: "utf8" });
+  ok("after the landing: the revert branch undoes the merge on top of the base, and the watch never merges it",
+    reverted === "a\n" && !calls().some(c => /pr merge/.test(c)), reverted);
+  fs.rmSync(FLAG);
+
+  // A failed landing is red too.
+  map(prOf(33, "OPEN")); dp({}, "watch", "start", "wd", "--no-pane");
+  map(prOf(33, "MERGED"));
+  landIs("failed");
+  execSync(`git push -q ${ORG} --delete ${branch}`, { cwd: WR });
+  x = nx();
+  ok("after the landing: a failed landing ends the watch red, with a draft revert", x.status === "red" && /the landing failed at ship: deploy exited 1; draft revert PR/.test(x.why), JSON.stringify(x));
+  ok("after the landing: no local revert branch is left behind", !execSync(`git -C ${WR} branch --list ${branch}`, { encoding: "utf8" }).trim());
+  map(prOf(34, "OPEN")); dp({}, "watch", "start", "wd", "--no-pane");
+  map(prOf(34, "MERGED"));
+  x = nx();
+  ok("after the landing: with origin already holding this merge's revert branch, no second revert PR opens",
+    x.status === "red" && /origin already has revert\/wd-[0-9a-f]{8}, an earlier revert of this merge: no second one opened/.test(x.why) && !calls().some(c => /^pr create/.test(c)), JSON.stringify(x));
 }
 
 // Packs (ADR 0109): merged into a repo item by item, stamped, checked for

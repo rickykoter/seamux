@@ -49,6 +49,15 @@ explaining the current choice, and no push. After the reply, run
 `deep-plan watch replied <slug> <comment id> --why "<one line>"` with the
 comment's `id` from the record.
 
+**observe**: the PR has merged and landed, and the record's `checks` are
+the plan's observability checks. For each, run its `query` in its
+`system` with whatever tool reaches it (a CLI, an MCP server), compare with
+its `expect`, and report what you saw:
+`deep-plan watch observed <slug> <check id> pass|fail "<the numbers you saw>"`.
+Never guess a reading you could not get: say so on the PR and leave that
+check unreported. You push nothing after the merge. A red signal makes
+`watch next` open a draft revert PR, which a person decides on.
+
 ## A round
 
 One push is one round, and a watch has three.

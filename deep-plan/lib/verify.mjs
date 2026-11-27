@@ -60,7 +60,7 @@ export const USE_MODES = ["exclusive", "shared"];
 // field from a newer engine is named rather than dropped without a word.
 // Keys starting with $ are comments.
 export const RECIPE_FIELDS = ["id", "kind", "name", "tier", "match", "default", "cwd", "timeout", "run", "steps",
-  "note", "brief", "scripts", "uses", "env", "prereqs", "sideEffects", "noFix", "evidence", "outputs", "pack"];
+  "note", "brief", "scripts", "uses", "env", "prereqs", "sideEffects", "noFix", "evidence", "outputs", "pack", "window"];
 // `pack` is "<name>@<version>": the pack that merged the recipe in
 // (lib/pack.mjs). It says where a recipe came from and changes nothing that
 // runs, so it is never normalized into the recipe or hashed.
@@ -152,6 +152,9 @@ function normalizeRecipe(r) {
     // url }] }, strings that may name $VARS. Present only when given, so
     // every other recipe keeps its hash.
     ...(r.outputs !== undefined ? { outputs: r.outputs } : {}),
+    // An observability recipe's window (ship-watch): kept only when given,
+    // so every other recipe keeps its hash.
+    ...(r.window !== undefined ? { window: r.window } : {}),
     _raw: r,
   };
 }
@@ -278,6 +281,12 @@ function validateRecipe(r, i) {
   // On any other kind, outputs, stage and writes mean nothing; load() warns
   // about them (landOnly) rather than refuse the file.
   if (r.kind === "land") errs.push(...validateLand(r, label));
+  // How long the watch reruns an observability recipe after its merge
+  // lands (ship-watch): whole seconds, on that kind only.
+  if (r.window !== undefined) {
+    if (r.kind !== "observability") errs.push(`${label}: window is for an observability recipe (how long the watch reruns it after a landing)`);
+    else if (!(Number.isInteger(r.window) && r.window > 0)) errs.push(`${label}: window must be a positive whole number of seconds`);
+  }
   if (r.steps.length && !r.steps.some(s => s.kind === "run" || s.kind === "browser"))
     errs.push(`${label}: needs a run or browser step — waiting on a deploy proves nothing until something runs against it`);
   if (r.tier === "cheap" && r.steps.some(s => s.kind === "acquire" || s.kind === "wait" || s.kind === "claim"))

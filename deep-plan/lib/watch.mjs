@@ -21,7 +21,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import * as CI from "./ci.mjs";
-import { PLANS_DIR } from "./state.mjs";
+import { PLANS_DIR, readState } from "./state.mjs";
+import { changedFiles, landPlan, landStatus } from "./land.mjs";
+import { resolver } from "./verify.mjs";
+import { runExec } from "./runner.mjs";
 
 export const LABELS = {
   main: "main fails too",
@@ -122,9 +125,9 @@ export function spendOf(session) {
 
 // The bound a watch has passed, in words, or "". Rounds are checked where a
 // fix would make a fourth.
-export function boundHit(w, sp, at = nowMs()) {
+export function boundHit(w, sp, at = nowMs(), { hours: countHours = true } = {}) {
   const hours = (at - Date.parse(w.startedAt)) / 3600000;
-  if (hours >= BOUNDS.hours) return `it has watched for ${BOUNDS.hours} hours`;
+  if (countHours && hours >= BOUNDS.hours) return `it has watched for ${BOUNDS.hours} hours`;
   if (sp.known && sp.priced && sp.usd >= BOUNDS.usd) return `the watch session has spent $${sp.usd.toFixed(2)}, past its $${BOUNDS.usd}`;
   if (sp.known && !sp.priced && sp.tokens >= BOUNDS.tokens) return `the watch session has used ${sp.tokens.toLocaleString("en-US")} tokens, past its ${BOUNDS.tokens.toLocaleString("en-US")} (ccusage could not price every entry, so tokens bound it)`;
   return "";
@@ -146,7 +149,8 @@ export function labelComment(head, labels, conflict, level) {
   lines.push("", STOP_HOW);
   return lines.join("\n");
 }
-export const endComment = (why, status) => `${MARK}\n**seamux watch ${status === "stopped" ? "stopped" : status === "bound" ? "stopped at a bound" : "ended"}**: ${why}.`;
+export const endComment = (why, status) => `${MARK}\n**seamux watch ${status === "stopped" ? "stopped" : status === "bound" ? "stopped at a bound"
+  : status === "red" ? "found a red signal after the landing" : "ended"}**: ${why}.`;
 
 function ghJson(root, args) {
   const r = spawnSync(GHB(), args, { encoding: "utf8", cwd: root, timeout: 120000 });
@@ -204,8 +208,8 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
   if (pv.error) return { status: "running", wait: `the PR could not be read: ${pv.error}`, pr: w.pr };
   const pr = pv.pr;
   if (!pr) return end("the branch has no PR", "done");
-  if (pr.state === "MERGED") return end(`PR #${pr.number} is merged`, "done");
   if (pr.state === "CLOSED") return end(`PR #${pr.number} was closed without merging`, "done");
+  const merged = pr.state === "MERGED";
   const cs = commentsSince(root, pr.number, w.startedAt);
   if (!cs.error) {
     for (const c of cs.comments.filter(c => STOP_RE.test(c.body))) {
@@ -214,8 +218,10 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
     }
   }
   const sp = spendOf(w.session);
-  const hit = boundHit(w, sp, at);
+  // After the merge the PR's 24 hours no longer count; spend still does.
+  const hit = boundHit(w, sp, at, { hours: !merged });
   if (hit) return end(hit, "bound");
+  if (merged) return deployLook({ slug, root, w, pr, at });
   const head = pr.headRefOid;
   // Where the session's next round starts (roundOf).
   w.lastHead = head;
@@ -322,4 +328,152 @@ export function pushComment(r, why, review) {
     `- why: ${why || "(the session gave no reason)"}`, `- changed: ${files || "no files"}`, `- to undo it: \`${r.undo}\`, then push`,
     review ? `- lookout review \`${review}\` holds ship's own merge until it passes` : "- no lookout review could be opened for it: ship's own merge waits",
     "", STOP_HOW].join("\n");
+}
+
+// ---------------------------------------------------------------- after the merge
+
+// The post-deploy watch (ADR: after the landing, observability recipes, then
+// the plan's checks, and a draft revert on red). Once the PR merges, the
+// watch goes on only when the merge has something to watch: an observability
+// recipe matching its files, or an observability check in the plan. It waits
+// for the landing (every land recipe done or skipped; at the merge when none
+// matches), reruns each recipe every 5 minutes for its window (60 minutes
+// unless it sets window), and hands the plan's checks to the session, which
+// reports each with watch observed. A red recipe, a check observed failing,
+// or a failed landing opens one draft PR reverting the merge, and the watch
+// ends red. The merge itself, and any deploy of the revert, stay a person's.
+export const WINDOW_S = 3600;
+const obsEveryS = () => process.env.DEEP_PLAN_WATCH_OBS_EVERY_S !== undefined ? Number(process.env.DEEP_PLAN_WATCH_OBS_EVERY_S) : 300;
+
+// The plan's observability checks, as render stored them.
+function planObsChecks(slug) {
+  const st = readState(slug);
+  const out = [];
+  for (const inc of (st && st.increments) || [])
+    for (const [id, c] of Object.entries(inc.checks || {}))
+      if (c && c.kind === "observability" && !c.retired) out.push({ inc: inc.n, id, name: c.name || id, system: c.system || "", query: c.query || "", expect: c.expect || "" });
+  return out;
+}
+
+// What a merge gives the watch to look at: {merge, recipes, checks} or
+// {error}. The merge commit is fetched first, since its files are read here.
+export function deployOf(slug, root, pr) {
+  const v = ghJson(root, ["pr", "view", String(pr.number), "--json", "mergeCommit"]);
+  const merge = v.value && v.value.mergeCommit && v.value.mergeCommit.oid;
+  if (!merge) return { error: `PR #${pr.number}'s merge commit could not be read${v.error ? `: ${v.error}` : ""}` };
+  git(root, "fetch", "-q", "origin", pr.baseRefName);
+  const ch = changedFiles(root, merge);
+  if (ch.error) return { error: ch.error };
+  const R = resolver(root);
+  const byKey = new Map();
+  for (const f of ch.files) for (const r of R.file(f).recipes) if (r.kind === "observability" && !byKey.has(r.key)) byKey.set(r.key, r);
+  return { merge, recipes: [...byKey.values()], checks: planObsChecks(slug) };
+}
+
+// When the landing went live: {live: ms} once every land recipe for the
+// merge is done or skipped (the merge's own time when none matches),
+// {wait: why} while it runs, {red: why} when it failed.
+function landed(root, d) {
+  const plan = landPlan(root, d.merge);
+  if (plan.error || !plan.recipes.length) return { live: d.mergedAt };
+  const s = landStatus(root, d.merge);
+  const rs = Object.values((s && s.recipes) || {});
+  const failed = rs.find(r => r.status === "failed");
+  if (failed) return { red: `the landing failed at ${failed.key}: ${failed.error || "no reason recorded"}` };
+  if (rs.length < plan.recipes.length || rs.some(r => r.status !== "done" && r.status !== "skipped"))
+    return { wait: `the landing of ${d.merge.slice(0, 8)} is not done yet` };
+  return { live: Math.max(...rs.map(r => r.ended || 0), d.mergedAt) };
+}
+
+// One observability recipe's run: pass or fail, with a note.
+function runObs(root, r, d, pr) {
+  if (r.steps.some(s => s.writes)) return { status: "skip", note: "a step marked writes is never run by the watch" };
+  const exec = { cwd: path.posix.join(r.project || ".", r.cwd || "."), timeout: r.timeout, steps: r.steps.map(({ writes, ...s }) => s), env: r.env || {} };
+  const x = runExec(exec, { root, env: { MERGE_SHA: d.merge, PR: String(pr), REPO: root } });
+  return { status: x.status === "pass" ? "pass" : "fail", note: x.status === "pass" ? "" : String(x.note || x.status).slice(0, 400) };
+}
+
+// The draft revert: a revert/<slug>-<merge> branch from the base with the
+// merge reverted, pushed, and a draft PR. Once per watch. {url} or {error}.
+export function openRevert(slug, root, w, why) {
+  const d = w.deploy;
+  if (d.revert) return d.revert;
+  const branch = `revert/${slug}-${d.merge.slice(0, 8)}`;
+  const tmp = path.join(PLANS_DIR, `${slug}.runs`, `revert-${d.merge.slice(0, 8)}`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  const say = r => ((r.stderr || "") + (r.stdout || "")).trim().split("\n").pop();
+  // One revert per merge: a branch origin already holds is an earlier one.
+  if ((git(root, "ls-remote", "origin", `refs/heads/${branch}`).stdout || "").trim())
+    return { error: `origin already has ${branch}, an earlier revert of this merge: no second one opened` };
+  git(root, "fetch", "-q", "origin", d.base);
+  // A local branch left by an earlier run, never pushed, is cut again.
+  git(root, "branch", "-D", branch);
+  let r = git(root, "worktree", "add", "-q", "-b", branch, tmp, `origin/${d.base}`);
+  if (r.status !== 0) return { error: `could not cut ${branch}: ${say(r)}` };
+  try {
+    const parents = (git(tmp, "rev-list", "--parents", "-n", "1", d.merge).stdout || "").trim().split(/\s+/).length - 1;
+    r = git(tmp, "revert", "--no-edit", ...(parents > 1 ? ["-m", "1"] : []), d.merge);
+    if (r.status !== 0) { git(tmp, "revert", "--abort"); return { error: `git revert of ${d.merge.slice(0, 8)} did not apply cleanly: ${say(r)}` }; }
+    r = git(tmp, "push", "-q", "origin", `${branch}:${branch}`);
+    if (r.status !== 0) return { error: `could not push ${branch}: ${say(r)}` };
+    const body = `${MARK}\nReverts #${w.pr} (${d.merge.slice(0, 8)}), opened as a draft by the seamux watch: ${why}.\n\nA person decides whether to merge it.`;
+    const c = CI.ghAct(["pr", "create", "--draft", "--base", d.base, "--head", branch, "--title", `Revert #${w.pr} (${d.merge.slice(0, 8)})`, "--body", body], root);
+    if (!c.ok) return { error: `gh pr create failed: ${c.out}` };
+    return { url: c.out.split("\n").pop(), branch };
+  } finally {
+    git(root, "worktree", "remove", "--force", tmp);
+    // Pushed or not, the local copy goes: origin's is the revert.
+    git(root, "branch", "-D", branch);
+  }
+}
+
+// One look after the merge. Returns the record, as look does.
+export function deployLook({ slug, root, w, pr, at }) {
+  const end = (why, status) => { w = endWatch(slug, root, w, why, status); return { status: w.status, why: w.why, pr: w.pr }; };
+  if (!w.deploy) {
+    const d = deployOf(slug, root, pr);
+    if (d.error) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: d.error, pr: pr.number }; }
+    if (!d.recipes.length && !d.checks.length) return end(`PR #${pr.number} is merged, and nothing in it is watched after the landing`, "done");
+    w.deploy = { merge: d.merge, base: pr.baseRefName, mergedAt: at, live: 0, recipes: d.recipes.map(r => r.key), checks: d.checks, runs: {}, observed: {}, revert: null };
+  }
+  const d = w.deploy;
+  if (!d.live) {
+    const l = landed(root, d);
+    if (l.red) { const rv = openRevert(slug, root, w, l.red); d.revert = rv; return end(`${l.red}; ${rv.url ? `draft revert PR ${rv.url}` : `no revert opened (${rv.error})`}`, "red"); }
+    if (l.wait) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: l.wait, pr: pr.number, merge: d.merge }; }
+    d.live = l.live;
+  }
+  // The recipes as the checkout holds them now, by the keys the merge chose.
+  const recipes = new Map();
+  const R = resolver(root);
+  for (const f of changedFiles(root, d.merge).files || []) for (const r of R.file(f).recipes) if (d.recipes.includes(r.key) && !recipes.has(r.key)) recipes.set(r.key, r);
+  let open = 0, red = "";
+  for (const key of d.recipes) {
+    const r = recipes.get(key);
+    const win = ((r && r.window) || WINDOW_S) * 1000;
+    if (at - d.live > win) continue;
+    open++;
+    const last = d.runs[key];
+    if (!r || (last && at - last.at < obsEveryS() * 1000)) continue;
+    const x = runObs(root, r, d, w.pr);
+    d.runs[key] = { at, status: x.status, note: x.note, n: ((last && last.n) || 0) + 1 };
+    if (x.status === "fail") { red = `observability recipe ${key} failed ${Math.round((at - d.live) / 60000)} minutes after the landing: ${x.note}`; break; }
+  }
+  const failedCheck = d.checks.find(c => d.observed[c.id] && d.observed[c.id].status === "fail");
+  if (!red && failedCheck) red = `the plan's observability check ${failedCheck.name} was observed failing: ${d.observed[failedCheck.id].seen}`;
+  if (red) { const rv = openRevert(slug, root, w, red); d.revert = rv; return end(`${red}; ${rv.url ? `draft revert PR ${rv.url}` : `no revert opened (${rv.error})`}`, "red"); }
+  const unobserved = d.checks.filter(c => !d.observed[c.id]);
+  const checksOpen = unobserved.length && at - d.live <= WINDOW_S * 1000;
+  if (!open && !checksOpen) {
+    const mins = Math.round(Math.max(WINDOW_S, ...[...recipes.values()].map(r => r.window || 0)) / 60);
+    return end(`PR #${pr.number} landed and stayed green: ${d.recipes.length} observability recipe(s) over their window (up to ${mins} minutes)` +
+      (unobserved.length ? `; ${unobserved.length} of the plan's observability checks were never reported` : ""), "done");
+  }
+  const todo = unobserved.length && w.handed.observe !== d.merge ? ["observe"] : [];
+  if (todo.length) w.handed.observe = d.merge;
+  writeWatch(slug, w);
+  return { status: "running", phase: "deploy", slug, pr: pr.number, merge: d.merge, live: new Date(d.live).toISOString(), url: pr.url,
+    recipes: d.recipes.map(k => ({ key: k, ...(d.runs[k] || { status: "not run yet" }) })), todo, handBack: !!todo.length,
+    checks: todo.length ? unobserved : [], level: w.level, labels: [], conflict: false, comments: [] };
 }
