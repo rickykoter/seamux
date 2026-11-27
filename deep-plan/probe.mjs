@@ -9867,9 +9867,50 @@ if (want("policy and ship: levels from the base branch")) {
   ok("policy: policy check validates the worktree's copy and says when it takes effect", /takes effect once it is on the base branch/.test(pc("policy", "check").stdout));
   fs.rmSync(path.join(PR_, ".seamux", "policy.json"));
   r = pc("policy", "show", "secret/x.js", "docs/y.md", "src/z.js");
-  ok("policy show: the base's policy, with each file's level and the fix key shown as not acted on",
-    /policy from origin\/main: default auto-go/.test(r.stdout) && /fix: diagnose, not acted on/.test(r.stdout) &&
-    /secret\/x\.js: supervised/.test(r.stdout) && /docs\/y\.md: auto-merge/.test(r.stdout) && /src\/z\.js: auto-go \(default\)/.test(r.stdout), r.stdout);
+  ok("policy show: the base's policy, with each file's level, each entry's fix, and the watch's cap where one lowers it",
+    /policy from origin\/main: default auto-go; the watch's fix cap fix \(none set\)/.test(r.stdout) && /\(fix: diagnose\)/.test(r.stdout) &&
+    !/not acted on/.test(r.stdout) && /secret\/x\.js: supervised[^\n]*the watch goes no further than diagnose \(secret\/\*\*\)/.test(r.stdout) &&
+    /docs\/y\.md: auto-merge/.test(r.stdout) && !/docs\/y\.md:[^\n]*goes no further/.test(r.stdout) && /src\/z\.js: auto-go \(default\)/.test(r.stdout), r.stdout);
+
+  // The watch's fix cap (ship-watch): the lowest of the change's files',
+  // nothing set caps nothing, an unreadable policy caps at diagnose.
+  {
+    const P = await import("./lib/policy.mjs");
+    const base = p => ({ source: "base", ref: "origin/main", policy: p, why: "" });
+    const pol = base({ default: "auto-pr", paths: [{ match: "pay/**", level: "supervised", fix: "diagnose" }, { match: "pay/ui/**", level: "auto-merge", fix: "off" },
+      { match: "sup/**", level: "supervised" }] });
+    ok("policy fix: no fix set anywhere caps nothing, a supervised path included; an entry's fix caps its files",
+      P.levelOf(pol, "src/a.js").fix === "fix" && P.levelOf(pol, "sup/a.js").fix === "fix" && P.levelOf(pol, "pay/a.js").fix === "diagnose" &&
+      P.levelOf(pol, "pay/a.js").fixBy === "pay/**");
+    ok("policy fix: a file takes the lowest fix of its matching entries, whatever their levels",
+      P.levelOf(pol, "pay/ui/x.ts").fix === "off" && P.levelOf(pol, "pay/ui/x.ts").level === "supervised");
+    const top = base({ default: "auto-pr", fix: "diagnose", paths: [{ match: "sup/**", level: "supervised" }, { match: "pay/**", level: "auto-pr", fix: "off" }] });
+    ok("policy fix: an entry without fix takes the policy's, and the policy's caps unmatched files",
+      P.levelOf(top, "sup/a.js").fix === "diagnose" && P.levelOf(top, "src/a.js").fix === "diagnose" && P.levelOf(top, "src/a.js").fixBy === "the policy's fix");
+    const cl = P.changeLevel(pol, ["src/a.js", "pay/b.js", "sup/c.js"]);
+    ok("policy fix: a change's cap is the lowest of its files', naming the file",
+      cl.fix === "diagnose" && cl.fixFile === "pay/b.js" && P.changeLevel(pol, ["src/a.js"]).fix === "fix" && P.changeLevel(top, []).fix === "diagnose");
+    ok("policy fix: no policy caps nothing; an unreadable one caps at diagnose",
+      P.levelOf({ source: "none" }, "a").fix === "fix" && P.levelOf({ source: "unreadable", why: "x" }, "a").fix === "diagnose");
+    const w = P.watchAt;
+    ok("policy fix: the watch acts at the lower of the plan's ask and the cap; a cap of fix lets fix+reviews through",
+      w("fix+reviews", "fix") === "fix+reviews" && w("fix", "fix") === "fix" && w("fix+reviews", "diagnose") === "diagnose" &&
+      w("fix", "off") === "off" && w("off", "fix") === "off" && w("diagnose", "fix") === "diagnose" && w(undefined, "fix") === "diagnose");
+    const v = P.validatePolicy;
+    const dr = v({ default: "auto-go", paths: [{ match: "a/**", level: "auto-go", fix: "draft-pr" }] });
+    ok("policy fix: draft-pr is refused by name, pointing at fix; a top-level fix validates; an unknown value does not",
+      dr.length === 1 && /paths\[0\]\.fix: draft-pr is now fix/.test(dr[0]) && v({ default: "auto-go", fix: "diagnose" }).length === 0 &&
+      /^fix: one of off, diagnose, fix$/.test(v({ default: "auto-go", fix: "push" })[0] || "") &&
+      v({ default: "auto-go", paths: [{ match: "a/**", level: "auto-go", fix: "fix" }] }).length === 0, JSON.stringify(dr));
+  }
+  // The plan's ask: ship.watch, checked at render and stored on the plan.
+  r = render(mk("pol-watch-bad", [["src/a.js"], ["src/b.js"]], { ship: { watch: "push" } }));
+  ok("ship.watch: an unknown value is refused, naming the levels", r.status !== 0 && /ship\.watch: one of off, diagnose, fix, fix\+reviews \(diagnose when left out\)/.test(r.stderr), r.stderr);
+  r = render(mk("pol-watch-key", [["src/a.js"], ["src/b.js"]], { ship: { watch: "fix", merge: true } }));
+  ok("ship: a field other than watch is refused", r.status !== 0 && /ship\.merge: not a ship field \(watch\)/.test(r.stderr), r.stderr);
+  ok("ship.watch: left out, the plan asks for diagnose; set, it is stored",
+    render(mk("pol-watch-none", [["src/a.js"], ["src/b.js"]])).status === 0 && stOf("pol-watch-none").watch === "diagnose" &&
+    render(mk("pol-watch-fix", [["src/a.js"], ["src/b.js"]], { ship: { watch: "fix+reviews" } })).status === 0 && stOf("pol-watch-fix").watch === "fix+reviews");
 
   setPolicy("{ not json");
   r = render(mk("pol-bad", [["src/a.js"], ["src/b.js"]]));
@@ -9927,6 +9968,9 @@ if (want("policy and ship: levels from the base branch")) {
   const dj = JSON.parse(r.stdout || "{}");
   ok("ship --dry-run --json: the verdict gate by gate, and it opens nothing",
     dj.level === "auto-merge" && dj.action === "open" && dj.gates.every(g => g.ok) && !ghCalls().some(c => /^pr create/.test(c)), r.stdout + r.stderr);
+  ok("ship --dry-run --json: the watch's level, the plan's ask, and the cap with the file that set it",
+    dj.watch && dj.watch.level === "diagnose" && dj.watch.ask === "diagnose" && dj.watch.cap === "fix" && /^docs\/guide\.md: no fix set$/.test(dj.watch.capBy) &&
+    /watch: diagnose \(the plan asks diagnose; the policy caps it at fix, docs\/guide\.md: no fix set\)/.test(pc("ship", "pol-ship", "--dry-run").stdout), JSON.stringify(dj.watch));
   r = pc("ship", "pol-ship");
   ok("ship: with no PR it opens one against the base", r.status === 0 && ghCalls().some(c => /^pr create --base main --head dev\/docs --title /.test(c)), r.stdout + r.stderr);
   ghMap({ [PRV]: pv({ isDraft: true }), "pr ready 12": { stdout: "" } });

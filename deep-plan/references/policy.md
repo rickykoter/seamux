@@ -34,15 +34,24 @@ default. A change's level is the lowest of its files'.
 { "default": "auto-go",
   "paths": [
     { "match": ["docs/**", "*.md"], "level": "auto-merge" },
-    { "match": "src/payments/**", "level": "supervised", "fix": "off" } ],
+    { "match": "src/payments/**", "level": "supervised", "fix": "diagnose" } ],
   "scenarios": { "require": "auto-pr", "paths": ["app/ui/**"], "threshold": 0.8 },
   "merge": { "method": "squash" } }
 ```
 
 - `default` and each entry's `level`: one of the four levels.
 - `match`: a glob or a list of globs, as in verify.json.
-- `fix`: `off`, `diagnose` or `draft-pr`. It is validated and shown, never
-  acted on yet; the fixer that starts a session on a failure reads it.
+- `fix`, on the policy or on an entry: `off`, `diagnose` or `fix`, the most
+  the watch on a shipped PR may do there. `off` means no watch, `diagnose`
+  reruns and labels failures but pushes nothing, and `fix` lets it push fixes.
+  A plan asks for its watch in its spec (`"ship": { "watch": "fix" }`: `off`,
+  `diagnose` by default, `fix`, or `fix+reviews`, which also fixes small review
+  comments), and the watch acts at the lower of the two. A file's cap is the
+  lowest of its matching entries' (an entry without `fix` takes the policy's),
+  and a change's is the lowest of its files'. With `fix` set nowhere, nothing
+  is capped, so only an entry lowers what a plan asks for. An unreadable policy
+  caps at `diagnose`. `draft-pr`, this field's old name for `fix`, is refused.
+  `deep-plan ship --dry-run` names the watch's level and what capped it.
 - `scenarios.require`: `true` (at auto-pr and above), `false`, or the
   lowest level that needs a scenarios check. `threshold`, `writer` and
   `judge` set the defaults for the scenarios check.

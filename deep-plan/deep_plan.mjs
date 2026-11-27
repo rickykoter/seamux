@@ -139,6 +139,18 @@ const QUIZ_TYPES = ["scenario", "placement", "boundary", "tradeoff"];
 // Where a bug-lane hypothesis stands after its falsify check ran.
 const HYPOTHESIS_VERDICTS = ["open", "confirmed", "refuted"];
 
+// The spec's ship block (ship-watch): only watch, one of POL.WATCH_LEVELS.
+function shipSpecProblems(ship) {
+  if (ship === undefined) return [];
+  if (!ship || typeof ship !== "object" || Array.isArray(ship))
+    return [`ship: an object, e.g. { "watch": "fix" } (watch: ${POL.WATCH_LEVELS.join(", ")})`];
+  const errs = [];
+  for (const k of Object.keys(ship)) if (k !== "watch") errs.push(`ship.${k}: not a ship field (watch)`);
+  if (ship.watch !== undefined && !POL.WATCH_LEVELS.includes(ship.watch))
+    errs.push(`ship.watch: one of ${POL.WATCH_LEVELS.join(", ")} (${POL.WATCH_DEFAULT} when left out)`);
+  return errs;
+}
+
 function validate(spec, force) {
   const errs = [];
   if (!spec.slug || !/^[a-z0-9][a-z0-9-]*$/.test(spec.slug))
@@ -446,6 +458,9 @@ function validate(spec, force) {
   }
   // Whether the plan's state syncs to a branch, and where (lib/sync.mjs).
   errs.push(...SYNC.shareProblems(spec.share));
+  // How far the watch on the plan's PR may go (ship-watch), under the
+  // policy's fix cap: { "watch": off | diagnose | fix | fix+reviews }.
+  errs.push(...shipSpecProblems(spec.ship));
   // Whether each increment follows the last on its own (lib/autogo.mjs).
   errs.push(...goProblems(spec));
   if (errs.length && !force) {
@@ -3297,6 +3312,8 @@ async function render(specPath, opts) {
   }
   // The plan holds its own sync setting: the spec's share, false when unset.
   st.share = spec.share === undefined ? false : spec.share;
+  // And what its watch asks for, diagnose when the spec says nothing.
+  st.watch = (spec.ship && spec.ship.watch) || POL.WATCH_DEFAULT;
   st.map = map;
   // An amend's record (amendCmd): kept with the plan and logged, before the
   // working page below is written, so the page lists it at once.
@@ -5375,6 +5392,16 @@ function wouldSay(w) {
   return { none: w.say || "would do nothing", wait: "would wait", push: "would push", open: "would open the PR",
     ready: "would mark it ready", merge: "would merge", "merge-when-green": "would merge once CI is green" }[w.action] || w.action;
 }
+// How far the watch on this plan's PR may go (ship-watch): the plan's ask
+// under the lowest fix cap of the change's files on the base's policy. Files
+// that could not be read cap at the fallback, as an unreadable policy does.
+function watchLevel(st, lv) {
+  const ask = (st && st.watch) || POL.WATCH_DEFAULT;
+  const cap = lv.fix || POL.FALLBACK_FIX;
+  const capBy = lv.fix ? (lv.fixFile ? `${lv.fixFile}: ${lv.fixBy}` : lv.fixBy) : lv.by;
+  return { level: POL.watchAt(ask, cap), ask, cap, capBy };
+}
+
 // merge: the person's `ship --merge`. It waives the policy level and the
 // .seamux/ cap, and nothing else: ship then acts as at auto-merge, so the kept
 // checkout gate waits and a red check holds the merge.
@@ -5401,6 +5428,7 @@ function verdictCore({ st, root, fetch = true, merge = false, as = null }) {
     policy: { source: pol.source, ref: pol.ref, why: pol.why }, level, levelBy: lv.file ? `${lv.file}: ${lv.by}` : lv.by,
     capped, files: files ? files.length : null, gates: [], pr: null, action: "none", waits: [], method: POL.mergeMethod(pol),
     lever: merge ? "ship --merge" : null,
+    watch: watchLevel(st, lv),
     observeAt: !as && lv.observe && lv.observe !== lv.level ? { level: lv.observe, by: lv.observeFile ? `${lv.observeFile}: ${lv.observeBy}` : lv.observeBy } : null };
   // The level ship acts at: the policy's, or auto-merge on the person's word.
   const acting = merge ? "auto-merge" : level;
@@ -5611,6 +5639,7 @@ function shipLines(v) {
     (v.lever ? " — ship --merge: the person's merge, the level waived" : "")];
   for (const g of v.gates) out.push(`  ${!g.ok ? "·" : g.warn ? "!" : "✓"} ${g.gate}: ${g.why}`);
   if (v.pr) out.push(`  PR #${v.pr.number}${v.pr.draft ? " (draft)" : ""} ${v.pr.url}`);
+  if (v.watch) out.push(`  watch: ${v.watch.level} (the plan asks ${v.watch.ask}; the policy caps it at ${v.watch.cap}, ${v.watch.capBy})`);
   const what = { none: v.say || "nothing for ship to do", wait: `waits on: ${v.waits.join("; ")}`, push: `pushes ${v.branch} to origin (fast-forward only)`, open: "opens the PR", ready: `marks PR #${v.pr && v.pr.number} ready for review`,
     merge: `merges PR #${v.pr && v.pr.number} (${v.method})`,
     "merge-when-green": `merges PR #${v.pr && v.pr.number} (${v.method}) once its checks are green` +
