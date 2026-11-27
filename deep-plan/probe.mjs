@@ -10432,6 +10432,150 @@ if (want("watch: diagnose labels from the checks API")) {
   ok("rerun: an app that refuses the rerequest is said, not retried", x.out && !x.out.ok && /buildkite did not take a rerequest of check run 77/.test(x.out.why), JSON.stringify(x.out));
 }
 
+// deep-plan watch next (ship-watch): the deterministic loop, step by step
+// with --once, against a fake gh and a fake ccusage in a throwaway repo.
+if (want("watch: next, the deterministic loop")) {
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const WT = path.join(TMP, "wl"), ORG = path.join(WT, "origin.git"), WR = path.join(WT, "root");
+  fs.mkdirSync(WT, { recursive: true });
+  execSync(`git init -q --bare -b main ${ORG} && git clone -q ${ORG} ${WR} 2>/dev/null`);
+  fs.mkdirSync(path.join(WR, "src"), { recursive: true }); fs.writeFileSync(path.join(WR, "src", "a.js"), "a\n");
+  execSync(`git add -A && ${G} commit -q -m seed && git push -q origin main && git checkout -q -b dev/w && echo b > src/a.js && git add -A && ${G} commit -q -m change && git push -q origin dev/w`, { cwd: WR });
+  const head = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  const tip = execSync("git rev-parse origin/main", { cwd: WR, encoding: "utf8" }).trim();
+  const MAPF = path.join(WT, "gh.json"), LOGF = path.join(WT, "gh.log"), SPEND = path.join(WT, "spend.json");
+  const CCU = path.join(WT, "ccusage");
+  fs.writeFileSync(CCU, `#!/usr/bin/env node\nconst fs = require("fs"); process.stdout.write(fs.readFileSync(${JSON.stringify(SPEND)}, "utf8"));\n`, { mode: 0o755 });
+  const spendIs = (entries) => fs.writeFileSync(SPEND, JSON.stringify({ entries }));
+  spendIs([{ inputTokens: 10, cacheCreationTokens: 0, outputTokens: 5, costUSD: 0.01 }]);
+  const WENV = { ...ENV, DEEP_PLAN_GH: path.join(HERE, "tools", "fake-gh"), FAKE_GH_MAP: MAPF, FAKE_GH_LOG: LOGF, DEEP_PLAN_GH_EVENTS: "0",
+    DEEP_PLAN_WATCH_INTERVAL_S: "0", DEEP_PLAN_CCUSAGE: CCU, CLAUDE_CODE_SESSION_ID: "sess-watch" };
+  const dp = (env, ...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: { ...WENV, ...env }, cwd: WR });
+  const nx = (env = {}) => { const r = dp(env, "watch", "next", "wl", "--once", "--json"); try { return JSON.parse(r.stdout.trim().split("\n").pop()); } catch { return { raw: r.stdout + r.stderr }; } };
+  const calls = () => fs.existsSync(LOGF) ? fs.readFileSync(LOGF, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l).argv.join(" ")) : [];
+  const shipJ = () => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wl.ship.json"), "utf8"));
+  const PRV = "pr view --json number,url,headRefOid,isDraft,state,baseRefName,headRefName,mergeable";
+  const pr = (extra = {}) => ({ stdout: JSON.stringify({ number: 21, url: "https://github.com/o/r/pull/21", headRefOid: head, isDraft: false, state: "OPEN",
+    baseRefName: "main", headRefName: "dev/w", mergeable: "MERGEABLE", ...extra }) });
+  const runsOf = (sha, list) => ({ [`api repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`]: { stdout: JSON.stringify({ check_runs: list }) },
+    [`api repos/{owner}/{repo}/commits/${sha}/status`]: { stdout: JSON.stringify({ statuses: [] }) } });
+  const run = (id, name, conclusion, runId = 6) => ({ id, name, status: "completed", conclusion, app: { slug: "github-actions" },
+    html_url: `https://github.com/o/r/actions/runs/${runId}/job/${id}` });
+  const comments = (issue = [], inline = []) => ({ "api repos/{owner}/{repo}/issues/21/comments?per_page=100": { stdout: JSON.stringify(issue) },
+    "api repos/{owner}/{repo}/pulls/21/comments?per_page=100": { stdout: JSON.stringify(inline) } });
+  const map = m => { for (const f of fs.readdirSync(WT)) if (f.startsWith("gh.json.count.")) fs.rmSync(path.join(WT, f)); fs.writeFileSync(MAPF, JSON.stringify(m)); fs.rmSync(LOGF, { force: true }); };
+  const BASE = { [PRV]: pr(), ...comments(), ...runsOf(head, []), ...runsOf(tip, [run(90, "probes", "success", 9)]), "pr comment 21": { stdout: "" }, "run rerun 6 --failed": { stdout: "" },
+    "run view 6 --job 13 --log-failed": { stdout: "x\tstep\tassert failed: expected 2\n" } };
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "wl", review: { increments: "none", delivery: false } });
+  s.deliverables.forEach(d => { d.checks = [{ kind: "manual", name: "looked" }]; d.files = ["src/new.js"]; delete d.waiver; });
+  const SPEC = path.join(WT, "wl.spec.json");
+  const renderAs = watch => { fs.writeFileSync(SPEC, JSON.stringify(watch ? { ...s, ship: { watch } } : s)); return dp({}, "render", SPEC, "--root", WR); };
+  { const rr = renderAs(null); ok("watch: the plan under test renders", rr.status === 0, rr.stderr.split("\n").filter(l => /✗|refused|error/i.test(l)).join("\n")); }
+
+  map({ ...BASE, [PRV]: { status: 1, stderr: "no pull requests found for branch \"dev/w\"" } });
+  let r = dp({}, "watch", "start", "wl");
+  ok("watch start: refused without an open PR", r.status !== 0 && /has no open PR to watch/.test(r.stderr), r.stdout + r.stderr);
+  map(BASE);
+  r = dp({}, "watch", "start", "wl", "--json");
+  const w0 = JSON.parse(r.stdout || "{}");
+  ok("watch start: records the watch in ship.json at the plan's ask under the cap (diagnose, no policy)",
+    w0.status === "running" && w0.level === "diagnose" && w0.pr === 21 && shipJ().watch && shipJ().watch.branch === "dev/w", r.stdout + r.stderr);
+
+  // A red check, main green: one rerun, and nothing said until it settles.
+  map({ ...BASE, ...runsOf(head, [run(12, "probes", "failure")]) });
+  let x = nx();
+  ok("watch next: a red check with main green is rerun once, and nothing is said while it runs",
+    x.status === "running" && x.unsettled === 1 && calls().includes("run rerun 6 --failed") && !calls().some(c => /^pr comment/.test(c)), JSON.stringify(x));
+  map({ ...BASE, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure")]) });
+  x = nx();
+  const own = (x.labels || []).find(l => l.check === "probes") || {};
+  ok("watch next: red again on its rerun is the PR's own, with its log excerpt; at diagnose nothing is handed to the session",
+    own.label === "own" && /assert failed: expected 2/.test(own.excerpt) && x.todo.length === 0 && !calls().includes("run rerun 6 --failed"), JSON.stringify(x));
+  const posted = calls().filter(c => /^pr comment 21 --body/.test(c));
+  ok("watch next: one label comment, in the watch's fixed words, saying diagnose reports and does not fix",
+    posted.length === 1 && /<!-- seamux-watch -->/.test(posted[0]) && /`probes`: \*\*the PR's own\*\*: it failed again on its one rerun, and main's tip is green; reported, not fixed \(diagnose\)/.test(posted[0]) &&
+    /\/seamux stop/.test(posted[0]), posted.join("\n"));
+  map({ ...BASE, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure")]) });
+  x = nx();
+  ok("watch next: the same head and labels are not commented twice", !calls().some(c => /^pr comment/.test(c)) && x.status === "running");
+
+  // Red on main's tip too: main's, never rerun.
+  map({ ...BASE, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure"), run(14, "lint", "failure", 7)]), ...runsOf(tip, [run(91, "lint", "failure", 8)]) });
+  x = nx();
+  ok("watch next: a check red on main's tip too is labelled main fails too and never rerun",
+    ((x.labels || []).find(l => l.check === "lint") || {}).label === "main" && !calls().some(c => /^run rerun/.test(c)) &&
+    calls().some(c => /^pr comment 21 --body[\s\S]*`lint`: \*\*main fails too\*\*[\s\S]*not fixed here: main has it too/.test(c)), JSON.stringify(x) + calls().join("\n"));
+
+  // Stop comments: only from write access.
+  map({ ...BASE, ...comments([{ id: 501, body: "/seamux stop", user: { login: "drive-by" }, author_association: "NONE", created_at: new Date(Date.now() + 1000).toISOString() }]) });
+  x = nx();
+  ok("watch next: a /seamux stop from an account without write access is ignored and noted",
+    x.status === "running" && shipJ().watch.ignoredStops.some(s => s.author === "drive-by" && s.access === "NONE"), JSON.stringify(x));
+  map({ ...BASE, ...comments([{ id: 502, body: "thanks\n/seamux stop", user: { login: "owner" }, author_association: "OWNER", created_at: new Date(Date.now() + 1000).toISOString() }]) });
+  x = nx();
+  ok("watch next: a /seamux stop from write access ends the watch, says so on the PR, and the record stays ended",
+    x.status === "stopped" && /stopped by @owner's \/seamux stop/.test(x.why) && calls().some(c => /^pr comment 21 --body <!-- seamux-watch -->\n\*\*seamux watch stopped\*\*/.test(c)) &&
+    nx().status === "stopped", JSON.stringify(x));
+
+  // At fix: the PR's own failure is handed over once; a dirty tree holds it.
+  renderAs("fix");
+  map(BASE);
+  dp({}, "watch", "start", "wl");
+  ok("watch start: a new watch after an ended one takes the plan's new ask", shipJ().watch.status === "running" && shipJ().watch.level === "fix");
+  const red = { ...BASE, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure")]) };
+  map(red); nx();
+  fs.writeFileSync(path.join(WR, "src", "a.js"), "dirty\n");
+  map({ ...red, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure"), run(15, "probes", "failure")]) });
+  x = nx();
+  ok("watch next: at fix a dirty worktree holds the fix round and says why",
+    x.todo.length === 0 && /uncommitted changes/.test(x.held || "") && x.handBack === true, JSON.stringify(x));
+  execSync("git checkout -q -- src/a.js", { cwd: WR });
+  x = nx();
+  ok("watch next: once the tree is clean the fix is handed to the session, with the labels and bounds",
+    x.todo.join() === "fix" && x.handBack === true && x.bounds.rounds === 0 && x.bounds.maxRounds === 3 && /\$0\.01 of \$5/.test(x.bounds.spend), JSON.stringify(x));
+  x = nx();
+  ok("watch next: the same work is not handed twice for one head", x.todo.length === 0 && x.handBack === false, JSON.stringify(x));
+  const ship = shipJ(); ship.watch.rounds = [{ sha: "1" }, { sha: "2" }, { sha: "3" }]; ship.watch.handed = {};
+  fs.writeFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wl.ship.json"), JSON.stringify(ship));
+  x = nx();
+  ok("watch next: with three rounds pushed, a fourth is refused and the watch stops at its bound, on the PR too",
+    x.status === "bound" && /3 fix rounds are pushed/.test(x.why) && calls().some(c => /\*\*seamux watch stopped at a bound\*\*: 3 fix rounds/.test(c)), JSON.stringify(x));
+
+  // Spend and time.
+  const fresh = env => { map(BASE); dp(env, "watch", "start", "wl"); return nx(env); };
+  spendIs([{ inputTokens: 1000, cacheCreationTokens: 0, outputTokens: 100, costUSD: 6.2 }]);
+  x = fresh();
+  ok("watch next: priced spend past $5 stops the watch", x.status === "bound" && /spent \$6\.20, past its \$5/.test(x.why), JSON.stringify(x));
+  spendIs([{ inputTokens: 1500000, cacheCreationTokens: 600000, cacheReadTokens: 9000000, outputTokens: 1000, costUSD: 0 }]);
+  x = fresh();
+  ok("watch next: when ccusage cannot price an entry, tokens bound it (cache reads not counted)",
+    x.status === "bound" && /2,101,000 tokens, past its 2,000,000 \(ccusage could not price every entry/.test(x.why), JSON.stringify(x));
+  spendIs([{ inputTokens: 100, cacheCreationTokens: 0, cacheReadTokens: 9000000, outputTokens: 10, costUSD: 0 }]);
+  x = fresh();
+  ok("watch next: unpriced spend under the token bound goes on, and says tokens", x.status === "running" && /110 of 2,000,000 tokens/.test(x.bounds.spend), JSON.stringify(x));
+  dp({}, "watch", "stop", "wl");
+  spendIs([{ inputTokens: 10, outputTokens: 5, costUSD: 0.01 }]);
+  map(BASE); dp({}, "watch", "start", "wl");
+  map(red); nx({ DEEP_PLAN_CCUSAGE: path.join(WT, "no-such-ccusage") });
+  map({ ...red, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure"), run(16, "probes", "failure")]) });
+  x = nx({ DEEP_PLAN_CCUSAGE: path.join(WT, "no-such-ccusage") });
+  ok("watch next: with spend unknown, a fix round is refused with the reason", x.status === "bound" && /spend, which is unknown: .*not installed/.test(x.why), JSON.stringify(x));
+  map(BASE); dp({}, "watch", "start", "wl");
+  x = nx({ DEEP_PLAN_WATCH_NOW_MS: String(Date.now() + 25 * 3600000) });
+  ok("watch next: past 24 hours the watch stops at its bound", x.status === "bound" && /watched for 24 hours/.test(x.why), JSON.stringify(x));
+
+  // Merged ends it without a comment; next without --once returns idle in time.
+  map(BASE); dp({}, "watch", "start", "wl");
+  r = dp({ DEEP_PLAN_WATCH_MAX_S: "1" }, "watch", "next", "wl", "--json");
+  ok("watch next: with nothing to do it returns idle within its limit, for the session to call again",
+    r.status === 0 && JSON.parse(r.stdout.trim().split("\n").pop()).idle === true, r.stdout + r.stderr);
+  map({ ...BASE, [PRV]: pr({ state: "MERGED" }) });
+  x = nx();
+  ok("watch next: a merged PR ends the watch as done, with no stop comment", x.status === "done" && /PR #21 is merged/.test(x.why) && !calls().some(c => /^pr comment/.test(c)), JSON.stringify(x));
+  ok("watch status: says where the watch ended", /watch wl: done \(PR #21 is merged\)/.test(dp({}, "watch", "status", "wl").stdout));
+}
+
 // Packs (ADR 0109): merged into a repo item by item, stamped, checked for
 // drift, updated and removed without touching what a person edited.
 if (want("packs: add, check, update, remove")) {

@@ -45,6 +45,7 @@ import { parseLink, gather, seedId, writeSeed, GH, ACLI } from "./lib/intake.mjs
 import { CI_TIMEOUT_S } from "./lib/ci.mjs";
 import * as CI from "./lib/ci.mjs";
 import * as STACK from "./lib/stack.mjs";
+import * as WATCH from "./lib/watch.mjs";
 import * as SCN from "./lib/scenarios.mjs";
 import { JUDGE_TIMEOUT_S, staleLines } from "./lib/judge.mjs";
 import { loopProblems, expandLoops, isLoopTarget, uncitedLoops, movedProgress } from "./lib/loop.mjs";
@@ -5344,12 +5345,14 @@ const SHIP_WAIT_S = () => Number(process.env.DEEP_PLAN_SHIP_WAIT_S) || 7200;
 const SHIP_INTERVAL_S = () => process.env.DEEP_PLAN_SHIP_INTERVAL_S !== undefined ? Number(process.env.DEEP_PLAN_SHIP_INTERVAL_S) : 60;
 const shipFile = slug => path.join(PLANS_DIR, `${slug}.ship.json`);
 function readShip(slug) { try { return JSON.parse(fs.readFileSync(shipFile(slug), "utf8")); } catch { return null; } }
-// A record replaces the last one, but keeps its observed list (observe mode).
+// A record replaces the last one, but keeps its observed list (observe mode)
+// and its watch (ship-watch, lib/watch.mjs), which only the watch writes.
 function writeShip(slug, rec) {
   fs.mkdirSync(PLANS_DIR, { recursive: true });
   const prior = readShip(slug);
   const observed = rec.observed || (prior && prior.observed);
-  fs.writeFileSync(shipFile(slug), JSON.stringify({ ...rec, ...(observed ? { observed } : {}), at: new Date().toISOString() }, null, 2) + "\n");
+  const watch = rec.watch || (prior && prior.watch);
+  fs.writeFileSync(shipFile(slug), JSON.stringify({ ...rec, ...(observed ? { observed } : {}), ...(watch ? { watch } : {}), at: new Date().toISOString() }, null, 2) + "\n");
 }
 // One entry per head and observed action: what ship would have done at the
 // observed level on this commit.
@@ -5899,6 +5902,73 @@ function shipStop(slug, note, status = "stopped", bad = true) {
   if (s && status !== "merged") { log1(s, `ship: ${note}`); writeState(s); }
   console.log(note);
   process.exitCode = bad ? 1 : 0;
+}
+
+// `deep-plan watch` (ship-watch, lib/watch.mjs): the watch on a plan's open
+// PR. start records one, next is the session's loop (every rule-bound step
+// done here, the judgment handed back), stop ends it, status says where it is.
+//   watch start <slug>
+//   watch next <slug> [--once] [--json]
+//   watch stop <slug> [--by person|session] [--why TEXT]
+//   watch status <slug> [--json]
+// The level is read again on each call: the plan's ask under the base's
+// policy cap for the branch's files, as ship's verdict reads it.
+function watchLevelNow(st, root) {
+  const pol = POL.readPolicy(root, { fetch: false });
+  const ref = pol.ref || POL.baseOf(root) || "";
+  const files = ref ? POL.branchFiles(root, ref) : null;
+  const lv = files ? POL.changeLevel(pol, files) : { level: POL.FALLBACK_LEVEL, by: `the branch's files against ${ref || "its base"} could not be read` };
+  return watchLevel(st, lv);
+}
+function watchLines(r) {
+  const out = [`watch ${r.slug || ""}: ${r.status}${r.why ? ` (${r.why})` : ""}${r.pr ? `, PR #${r.pr}` : ""}${r.level ? ` at ${r.level}` : ""}`];
+  if (r.wait) out.push(`  waits: ${r.wait}`);
+  for (const l of r.labels || []) out.push(`  ${l.check}: ${l.words} (${l.note})`);
+  if (r.conflict) out.push("  conflicts with the base");
+  for (const c of r.comments || []) out.push(`  comment ${c.id} by @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""}`);
+  if (r.held) out.push(`  held: ${r.held}`);
+  if (r.todo && r.todo.length) out.push(`  → for the session: ${r.todo.join(", ")}`);
+  if (r.bounds) out.push(`  bounds: ${r.bounds.rounds} of ${r.bounds.maxRounds} rounds, ${r.bounds.hours} of ${r.bounds.maxHours} hours, ${r.bounds.spend}`);
+  if (r.idle) out.push("  nothing new: run watch next again");
+  return out;
+}
+async function watchCmd(args, flags) {
+  const [sub, slugArg, ...more] = args;
+  const usage = "watch start|next|stop|status <slug> [--once] [--json] [--by person|session] [--why TEXT]";
+  if (!["start", "next", "stop", "status"].includes(sub)) die(usage);
+  const st = slugArg ? readState(slugArg) : planFor(path.resolve(flags.at || process.cwd()));
+  if (!st) die(slugArg ? `no plan ${slugArg}` : `watch: no plan at this worktree (${usage})`);
+  const slug = st.slug, root = st.root;
+  const opt = k => { const i = more.indexOf(k); return i >= 0 ? more[i + 1] : undefined; };
+  const out = r => { if (flags.json) process.stdout.write(JSON.stringify(r) + "\n"); else for (const l of watchLines({ slug, ...r })) say(l); };
+  if (sub === "status") { const w = WATCH.readWatch(slug); return out(w ? { ...w, slug, pr: w.pr } : { status: "none", why: "no watch yet" }); }
+  if (sub === "stop") {
+    const w = WATCH.readWatch(slug);
+    if (!w || w.status !== "running") return out(w ? { ...w, slug } : { status: "none", why: "no watch to stop" });
+    const by = opt("--by") === "person" ? "the person" : "its session";
+    const done = WATCH.endWatch(slug, root, w, opt("--why") || `stopped by ${by}`, "stopped");
+    log1(st, `watch: ${done.why}`); writeState(st);
+    return out({ ...done, slug });
+  }
+  if (sub === "start") {
+    const prior = WATCH.readWatch(slug);
+    if (prior && prior.status === "running") return out({ ...prior, slug, why: "already watching" });
+    const lvl = watchLevelNow(st, root);
+    if (lvl.level === "off") die(`watch: the fix level is off for this change (${lvl.capBy}; the plan asks ${lvl.ask})`);
+    const pv = CI.prView(root);
+    if (pv.error) die(`watch: the PR could not be read: ${pv.error}`);
+    if (!pv.pr || pv.pr.state !== "OPEN") die(`watch: ${st.slug} has no open PR to watch`);
+    const branch = (spawnSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).stdout || "").trim();
+    const w = WATCH.newWatch({ pr: pv.pr.number, branch, level: lvl.level, ask: lvl.ask, cap: lvl.cap, capBy: lvl.capBy });
+    WATCH.writeWatch(slug, w);
+    log1(st, `watch: started on PR #${pv.pr.number} at ${lvl.level}`); writeState(st);
+    return out({ ...w, slug });
+  }
+  // next
+  const r = await WATCH.next({ slug, root, level: watchLevelNow(st, root).level, session: sessionId(), once: more.includes("--once"),
+    say: m => { if (!flags.json) console.error(m); } });
+  if (r.status !== "running" && r.status !== "none") { const s = readState(slug); if (s && !(s.log || []).some(e => String(e.what || e).includes(`watch: ${r.why}`))) { log1(s, `watch: ${r.why}`); writeState(s); } }
+  out({ ...r, slug });
 }
 
 // `deep-plan pack` (lib/pack.mjs, ADR 0109): set a repo up for a stack from a
@@ -7568,6 +7638,9 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   notes [--all] [--plan <slug>] [--json]      open notes of every plan in this repo
                                               (--all adds closed ones)
   ship <slug> [--dry-run] [--json]            after deliver: open the PR (auto-pr) or merge it
+  watch start|next|stop|status <slug>         the watch on the plan's open PR: next does
+        [--once] [--json] [--by person]       every rule-bound step and hands the session
+                                              what needs judgment (references/watch.md)
                                               (auto-merge) as the base branch's policy allows,
                                               or say what it waits on (--at DIR for a worktree)
   policy show [--at DIR] [--json] [file...]   the base branch's .seamux/policy.json and each
@@ -7654,7 +7727,7 @@ const BUILTIN_VERBS = new Set([
   "render", "rehydrate", "validate", "adr", "export-artifact", "attach-artifact",
   "grade", "status", "go", "start", "done", "reset", "block", "check", "obs",
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
-  "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "scenarios", "ship", "policy", "pack", "ci",
+  "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
   "intake", "handoff", "retro", "land", "seamux",
 ]);
@@ -8026,6 +8099,7 @@ switch (cmd) {
   case "intake": intakeCmd(args, flags); break;
   case "scenarios": scenariosCmd(args, flags); break;
   case "ship": await shipCmd(args, flags); break;
+  case "watch": await watchCmd(args, flags); break;
   case "policy": policyCmd(args, flags); break;
   case "pack": packCmd(args, flags); break;
   case "ci": {
