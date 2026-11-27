@@ -10613,6 +10613,74 @@ if (want("watch: next, the deterministic loop")) {
   map({ ...BASE, [PRV]: pr({ number: 25, url: "https://github.com/o/r/pull/25" }) });
   r = dp({ ...HOSTED, FAKE_SEAMUX_OLD: "1" }, "watch", "start", "wl");
   ok("watch start: a seamux with no --pane says so and how to update", /seamux could not open its pane \(workspace-open: unknown flag --pane\); update seamux with \.\/install\.sh --app/.test(r.stdout), r.stdout);
+
+  // Rounds: watch pushed records one, comments its undo, opens its lookout
+  // review, and ship's own merge waits on that review.
+  dp({}, "watch", "stop", "wl");
+  const LKD = path.join(WT, "lookout"), LKLOG = path.join(WT, "lookout.log");
+  fs.mkdirSync(LKD, { recursive: true });
+  fs.writeFileSync(path.join(LKD, "lookout.mjs"), `import fs from "node:fs";\nconst a = process.argv.slice(2); fs.appendFileSync(${JSON.stringify(LKLOG)}, JSON.stringify(a) + "\\n");\n` +
+    `if (a[0] === "gate") { const code = Number(process.env.FAKE_GATE_CODE || 3); console.log(JSON.stringify({ id: a[1], code, why: code ? "no reviewer has reported on this review yet" : "no open findings" })); process.exit(code); }\n` +
+    `if (a[0] === "open" && process.env.FAKE_LOOKOUT_OPEN_FAIL) { console.log("lookout: cannot open"); process.exit(1); }\nconsole.log("opened " + a[a.indexOf("--id") + 1]);\n`);
+  const LK = { LOOKOUT_ENGINE: LKD };
+  const lkCalls = () => fs.existsSync(LKLOG) ? fs.readFileSync(LKLOG, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
+  const h0 = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  const PR26 = { ...BASE, [PRV]: { stdout: JSON.stringify({ number: 26, url: "https://github.com/o/r/pull/26", headRefOid: h0, isDraft: false, state: "OPEN", baseRefName: "main", headRefName: "dev/w", mergeable: "MERGEABLE" }) } };
+  map(PR26); dp(LK, "watch", "start", "wl", "--no-pane"); nx(LK);
+  fs.writeFileSync(path.join(WR, "src", "a.js"), "fixed\n");
+  execSync(`git add -A && ${G} commit -q -m 'fix the probe' && git push -q origin dev/w`, { cwd: WR });
+  const h1 = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  map(PR26);
+  r = dp(LK, "watch", "pushed", "wl", h1, "--why", "the probe asserted the old text", "--json");
+  let pj = {}; try { pj = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { /* below */ }
+  const rid = `wl-watch-r1-${h1.slice(0, 8)}`;
+  const pc1 = calls().find(c => /^pr comment 26 --body/.test(c)) || "";
+  ok("watch pushed: records round 1 from the head the watch last saw, with its files and the git revert line that undoes it",
+    pj.round && pj.round.n === 1 && pj.round.from === h0 && pj.round.sha === h1 && pj.round.files.join() === "src/a.js" && pj.round.undo === `git revert ${h1.slice(0, 12)}` &&
+    shipJ().watch.rounds.length === 1, r.stdout + r.stderr);
+  ok("watch pushed: the PR comment says what changed, why, how to undo it, and that ship's merge waits on its review",
+    /\*\*seamux watch pushed round 1 of 3\*\*/.test(pc1) && /why: the probe asserted the old text/.test(pc1) && /changed: `src\/a\.js`/.test(pc1) &&
+    new RegExp(`to undo it: \`git revert ${h1.slice(0, 12)}\`, then push`).test(pc1) && new RegExp(`lookout review \`${rid}\` holds ship's own merge`).test(pc1), pc1);
+  const lo = lkCalls().find(a => a[0] === "open") || [];
+  ok("watch pushed: opens a lookout review over the round's commits alone, by the plan's review settings, and says to spawn its reviewer",
+    lo[lo.indexOf("--range") + 1] === `${h0}..${h1}` && lo[lo.indexOf("--id") + 1] === rid && lo.includes("--reviewer") &&
+    new RegExp(`lookout prompt ${rid}`).test(pj.next || ""), JSON.stringify(lo) + JSON.stringify(pj));
+  fs.writeFileSync(path.join(WR, "src", "a.js"), "local only\n");
+  execSync(`git add -A && ${G} commit -q -m local`, { cwd: WR });
+  const h2 = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  r = dp(LK, "watch", "pushed", "wl", h2);
+  ok("watch pushed: a commit origin's branch does not hold is refused, and no round is counted",
+    r.status !== 0 && /origin's dev\/w is at [0-9a-f]{8}, not [0-9a-f]{8}: push it/.test(r.stderr) && shipJ().watch.rounds.length === 1, r.stderr);
+  fs.writeFileSync(path.join(WR, "src", "b.js"), "b\n");
+  execSync(`git add -A && ${G} commit -q -m second && git push -q origin dev/w`, { cwd: WR });
+  const h3 = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  map({ ...PR26, [PRV]: { stdout: JSON.stringify({ number: 26, url: "https://github.com/o/r/pull/26", headRefOid: h1, isDraft: false, state: "OPEN", baseRefName: "main", headRefName: "dev/w", mergeable: "MERGEABLE" }) } });
+  nx(LK);
+  r = dp(LK, "watch", "pushed", "wl", h3, "--json");
+  try { pj = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { pj = {}; }
+  ok("watch pushed: a round of several commits is undone by reverting its range",
+    pj.round && pj.round.n === 2 && pj.round.from === h1 && pj.round.undo === `git revert --no-edit ${h1.slice(0, 12)}..${h3.slice(0, 12)}` &&
+    pj.round.files.sort().join() === "src/a.js,src/b.js", r.stdout + r.stderr);
+
+  // Ship's own merge waits on every round's review.
+  map({ ...PR26, [PRV]: { stdout: JSON.stringify({ number: 26, url: "https://github.com/o/r/pull/26", headRefOid: h3, isDraft: false, state: "OPEN", baseRefName: "main", headRefName: "dev/w", mergeable: "MERGEABLE" }) } });
+  const gateOf = env => { const x = dp({ ...LK, ...env }, "ship", "wl", "--merge", "--dry-run", "--json"); try { return (JSON.parse(x.stdout).gates || []).find(g => g.gate === "watch review"); } catch { return null; } };
+  let g = gateOf({});
+  ok("ship --merge: a round the watch pushed holds ship's merge until its lookout review passes, naming each round",
+    g && !g.ok && /round 1's review wl-watch-r1-[0-9a-f]{8}: no reviewer has reported/.test(g.why) && /round 2's review/.test(g.why), JSON.stringify(g));
+  g = gateOf({ FAKE_GATE_CODE: "0" });
+  ok("ship --merge: once every round's review passes, the watch-review gate passes", g && g.ok && /the watch's 2 round\(s\) passed lookout review/.test(g.why), JSON.stringify(g));
+  ok("ship: below auto-merge, with no --merge, there is no watch-review gate (a person merges and reads the comments)",
+    (() => { const x = dp(LK, "ship", "wl", "--dry-run", "--json"); try { return !(JSON.parse(x.stdout).gates || []).some(gg => gg.gate === "watch review"); } catch { return false; } })());
+  map(PR26);
+  r = dp({ ...LK, FAKE_LOOKOUT_OPEN_FAIL: "1" }, "watch", "pushed", "wl", h3, "--json");
+  try { pj = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { pj = {}; }
+  ok("watch pushed: when lookout cannot open the review, the round says so and ship's merge still waits",
+    pj.round && pj.round.review === "" && /no lookout review opened \(lookout: cannot open\)/.test(pj.next || ""), r.stdout + r.stderr);
+  r = dp(LK, "watch", "replied", "wl", "inline:99", "--why", "a design question: kept the shape", "--json");
+  ok("watch replied: records the reply, and the comment is not handed over again",
+    shipJ().watch.replies.some(x => x.comment === "inline:99" && /kept the shape/.test(x.why)) && shipJ().watch.seenComments.includes("inline:99"), r.stdout + r.stderr);
+  execSync(`git reset -q --hard ${h3}`, { cwd: WR });
 }
 
 // Packs (ADR 0109): merged into a repo item by item, stamped, checked for

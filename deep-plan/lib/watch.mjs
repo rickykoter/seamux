@@ -217,6 +217,8 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
   const hit = boundHit(w, sp, at);
   if (hit) return end(hit, "bound");
   const head = pr.headRefOid;
+  // Where the session's next round starts (roundOf).
+  w.lastHead = head;
   const h = w.heads[head] || (w.heads[head] = { firstRed: {}, reruns: {}, labels: {} });
   const checks = CI.checksAt(root, head);
   if (checks.error) { writeWatch(slug, w); return { status: "running", wait: `the PR's checks could not be read: ${checks.error}`, pr: pr.number, head }; }
@@ -291,4 +293,33 @@ export async function next({ slug, root, level, session, once = false, say = () 
     await CI.pause({ url: r.url, cwd: root, maxS: Math.min(intervalS(), Math.max(1, (until - Date.now()) / 1000)), fallbackS: intervalS(),
       events: [...CI.PR_EVENTS, CI.MERGE_CONFLICT_EVENT], say });
   }
+}
+
+// ---------------------------------------------------------------- rounds
+
+// A round the session pushed, read from git: the commits from the head the
+// watch last looked at (its lastHead) to sha, or sha's own when lastHead is
+// not under it; whether sha merges (a merge of the base), the files, and
+// the git command that undoes it. {round} or {error}.
+export function roundOf(root, w, sha) {
+  const full = (git(root, "rev-parse", "--verify", "--quiet", `${sha}^{commit}`).stdout || "").trim();
+  if (!full) return { error: `${sha} is not a commit here: push it first, then say watch pushed` };
+  const remote = (git(root, "ls-remote", "origin", `refs/heads/${w.branch}`).stdout || "").split(/\s/)[0];
+  if (remote !== full) return { error: `origin's ${w.branch} is at ${(remote || "nothing").slice(0, 8)}, not ${full.slice(0, 8)}: push it to origin ${w.branch} first` };
+  const under = w.lastHead && w.lastHead !== full && git(root, "merge-base", "--is-ancestor", w.lastHead, full).status === 0;
+  const from = under ? w.lastHead : (git(root, "rev-parse", `${full}^`).stdout || "").trim();
+  const parents = (git(root, "rev-list", "--parents", "-n", "1", full).stdout || "").trim().split(/\s+/).length - 1;
+  const one = (git(root, "rev-parse", `${full}^`).stdout || "").trim() === from;
+  const files = (git(root, "diff", "--name-only", from, full).stdout || "").split("\n").filter(Boolean);
+  const undo = parents > 1 && one ? `git revert -m 1 ${full.slice(0, 12)}` : one ? `git revert ${full.slice(0, 12)}` : `git revert --no-edit ${from.slice(0, 12)}..${full.slice(0, 12)}`;
+  return { round: { n: w.rounds.length + 1, from, sha: full, merge: parents > 1, files, undo } };
+}
+
+const FILES_SHOWN = 20;
+export function pushComment(r, why, review) {
+  const files = r.files.slice(0, FILES_SHOWN).map(f => `\`${f}\``).join(", ") + (r.files.length > FILES_SHOWN ? `, and ${r.files.length - FILES_SHOWN} more` : "");
+  return [MARK, `**seamux watch pushed round ${r.n} of ${BOUNDS.rounds}** (\`${r.from.slice(0, 8)}..${r.sha.slice(0, 8)}\`${r.merge ? ", a merge of the base" : ""}):`, "",
+    `- why: ${why || "(the session gave no reason)"}`, `- changed: ${files || "no files"}`, `- to undo it: \`${r.undo}\`, then push`,
+    review ? `- lookout review \`${review}\` holds ship's own merge until it passes` : "- no lookout review could be opened for it: ship's own merge waits",
+    "", STOP_HOW].join("\n");
 }

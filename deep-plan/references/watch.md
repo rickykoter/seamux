@@ -45,12 +45,26 @@ quick checks, commit the merge, and push.
 **review** (fix+reviews only): a new review comment. A small, specific
 request (a rename, a missing check, a typo) gets the fix. A design question,
 or anything that would change what the PR does, gets a reply on the PR
-explaining the current choice, and no push.
+explaining the current choice, and no push. After the reply, run
+`deep-plan watch replied <slug> <comment id> --why "<one line>"` with the
+comment's `id` from the record.
 
-## Pushing
+## A round
 
-Push with `git push origin <branch>`, the branch in your `SEAMUX_WATCH`,
-named outright. One push is one round, and a watch has three.
+One push is one round, and a watch has three.
+
+1. Commit your change with a message that says why.
+2. Push with `git push origin <branch>`, the branch in your `SEAMUX_WATCH`,
+   named outright.
+3. Run `deep-plan watch pushed <slug> <sha> --why "<one line>"` with the
+   commit you pushed. It posts the PR comment (what changed, why, and the
+   `git revert` line that undoes it) and opens a lookout review of the
+   round's commits.
+4. Spawn ONE fresh reviewer subagent (sonnet, medium effort) whose prompt
+   is the output of `lookout prompt <its review id>`, as `watch pushed`
+   says. Ship's own merge waits until that review passes. A finding you can
+   fix small is the next round; any other you answer in its thread.
+5. Back to the loop.
 
 ## Never
 

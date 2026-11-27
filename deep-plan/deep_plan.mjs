@@ -5405,6 +5405,25 @@ function watchLevel(st, lv) {
   return { level: POL.watchAt(ask, cap), ask, cap, capBy };
 }
 
+// The watch's rounds on this PR, each held until `lookout gate <its review>`
+// passes; a round whose review could not be opened holds too. Nothing when
+// the watch pushed nothing.
+function watchReviewGate(st, pr, gate) {
+  const w = WATCH.readWatch(st.slug);
+  const rounds = w && w.pr === pr.number ? (w.rounds || []) : [];
+  if (!rounds.length) return;
+  const waits = [];
+  for (const r of rounds) {
+    if (!r.review) { waits.push(`round ${r.n} (${r.sha.slice(0, 8)}) has no lookout review${r.reviewError ? ` (${r.reviewError})` : ""}`); continue; }
+    const g = runLookout(["gate", r.review, "--json"]);
+    let j = null;
+    try { j = JSON.parse(g.out.split("\n").filter(Boolean).pop() || ""); } catch { /* below */ }
+    if (!(j && j.code === 0)) waits.push(`round ${r.n}'s review ${r.review}: ${j && j.why ? j.why : g.out.split("\n")[0] || "no verdict"}`);
+  }
+  gate("watch review", !waits.length, waits.length ? `the watch's pushes wait on lookout: ${waits.join("; ")}`
+    : `the watch's ${rounds.length} round(s) passed lookout review`);
+}
+
 // merge: the person's `ship --merge`. It waives the policy level and the
 // .seamux/ cap, and nothing else: ship then acts as at auto-merge, so the kept
 // checkout gate waits and a red check holds the merge.
@@ -5489,6 +5508,9 @@ function verdictCore({ st, root, fetch = true, merge = false, as = null }) {
   const baseBranch = ref.replace(/^origin\//, "");
   if (pr && pr.baseRefName && pr.baseRefName !== baseBranch)
     gate("pr base", false, `PR #${pr.number} targets ${pr.baseRefName}, not ${baseBranch}, whose policy set the level: a person merges it`);
+  // A round the watch pushed is merged by ship only once its lookout review
+  // passes (ship-watch): at auto-merge, and on the person's ship --merge.
+  if (acting === "auto-merge" && st && pr) watchReviewGate(st, pr, gate);
   const blocked = () => v.gates.some(x => !x.ok);
   // When the push is all that waits, it is ship's own act.
   if (blocked()) { v.action = v.gates.every(x => x.ok || x.gate === "pushed") ? "push" : "wait"; return v; }
@@ -5987,8 +6009,8 @@ function watchLines(r) {
 }
 async function watchCmd(args, flags) {
   const [sub, slugArg, ...more] = args;
-  const usage = "watch start|next|stop|status <slug> [--once] [--json] [--by person|session] [--why TEXT]";
-  if (!["start", "next", "stop", "status"].includes(sub)) die(usage);
+  const usage = "watch start|next|stop|status|pushed|replied <slug> [<sha>|<comment-id>] [--once] [--json] [--by person|session] [--why TEXT]";
+  if (!["start", "next", "stop", "status", "pushed", "replied"].includes(sub)) die(usage);
   const st = slugArg ? readState(slugArg) : planFor(path.resolve(flags.at || process.cwd()));
   if (!st) die(slugArg ? `no plan ${slugArg}` : `watch: no plan at this worktree (${usage})`);
   const slug = st.slug, root = st.root;
@@ -6013,6 +6035,50 @@ async function watchCmd(args, flags) {
     if (!s.w) die(`watch: ${s.note}`);
     if (!flags.json && s.note) say(s.note);
     return out({ ...s.w, slug, pane: s.pane || null });
+  }
+  if (sub === "pushed") {
+    // watch pushed <slug> <sha> [--why TEXT]: the session pushed a round.
+    const w = WATCH.readWatch(slug);
+    const sha = more.find(x => !x.startsWith("--") && x !== opt("--why"));
+    if (!w || w.status !== "running") die("watch pushed: no watch is running on " + slug);
+    if (!sha) die("watch pushed <slug> <sha> [--why TEXT]");
+    const rr = WATCH.roundOf(root, w, sha);
+    if (rr.error) die(`watch pushed: ${rr.error}`);
+    const round = { ...rr.round, why: opt("--why") || "", at: new Date().toISOString() };
+    // Its lookout review, over the round's commits alone, by the plan's own
+    // review settings: ship's own merge waits on it (watchReviewGate).
+    const id = `${slug}-watch-r${round.n}-${round.sha.slice(0, 8)}`.toLowerCase();
+    const lo = runLookout(["open", "--range", `${round.from}..${round.sha}`, "--id", id, "--at", root, "--title", `${slug} watch round ${round.n}`,
+      ...reviewPolicy(slug).flags], { cwd: root });
+    round.review = lo.ok ? id : "";
+    if (!lo.ok) round.reviewError = lo.out.split("\n")[0];
+    const cur = WATCH.readWatch(slug);
+    cur.rounds = [...(cur.rounds || []), round];
+    WATCH.writeWatch(slug, cur);
+    CI.ghAct(["pr", "comment", String(cur.pr), "--body", WATCH.pushComment(round, round.why, round.review)], root);
+    log1(st, `watch: round ${round.n} pushed at ${round.sha.slice(0, 8)} (${round.files.length} file(s))`); writeState(st);
+    let ended = null;
+    if (cur.rounds.length > WATCH.BOUNDS.rounds) ended = WATCH.endWatch(slug, root, cur, `round ${round.n} was pushed past the ${WATCH.BOUNDS.rounds}-round bound`, "bound");
+    const r = { status: ended ? ended.status : "running", why: ended ? ended.why : "", pr: cur.pr, round,
+      next: round.review ? `review it: spawn ONE fresh reviewer subagent with lookout prompt ${round.review}, then deep-plan watch next ${slug}`
+        : `no lookout review opened (${round.reviewError}); ship's own merge waits, so say so on the PR` };
+    if (flags.json) return out(r);
+    say(`watch ${slug}: round ${round.n} recorded (${round.from.slice(0, 8)}..${round.sha.slice(0, 8)}), undo: ${round.undo}`);
+    say(`  → ${r.next}`);
+    if (ended) say(`  watch ${ended.status}: ${ended.why}`);
+    return;
+  }
+  if (sub === "replied") {
+    // watch replied <slug> <comment-id> [--why TEXT]: a reply in place of a push.
+    const w = WATCH.readWatch(slug);
+    const cid = more.find(x => !x.startsWith("--") && x !== opt("--why"));
+    if (!w || w.status !== "running") die("watch replied: no watch is running on " + slug);
+    if (!cid) die("watch replied <slug> <comment-id> [--why TEXT]");
+    w.replies = [...(w.replies || []), { comment: cid, why: opt("--why") || "", at: new Date().toISOString() }];
+    if (!w.seenComments.includes(cid)) w.seenComments.push(cid);
+    WATCH.writeWatch(slug, w);
+    log1(st, `watch: replied to ${cid}${opt("--why") ? ` (${opt("--why")})` : ""}`); writeState(st);
+    return out({ status: "running", slug, pr: w.pr, replied: cid });
   }
   // next
   const r = await WATCH.next({ slug, root, level: watchLevelNow(st, root).level, session: sessionId(), once: more.includes("--once"),
