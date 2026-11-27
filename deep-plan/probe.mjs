@@ -9760,6 +9760,36 @@ if (want("stacked child: ship and news say how to restack")) {
   ok("stacked: ship reads the parent's PR and acts on nothing", ghCalls().every(c => /^pr view par /.test(c)) &&
     execSync("git rev-parse HEAD", { cwd: KID, encoding: "utf8" }).trim() !== squash, ghCalls().join("\n"));
 
+  // A watch catches the child up by merging the base in, never a rebase and
+  // its force-push (ship-watch): the gate passes and the news goes quiet.
+  ok("stacked: the restack line also names the merge, for where a force-push is not allowed",
+    (gateOf(verdict("example-stk-kid")) || {}).why.includes("or, where a force-push is not allowed (a watch), git merge origin/main, each hunk by hand the same way"));
+  const beforeMerge = execSync("git rev-parse HEAD", { cwd: KID, encoding: "utf8" }).trim();
+  execSync(`git fetch -q origin && ${G} merge -q --commit --no-edit origin/main`, { cwd: KID });
+  g = gateOf(verdict("example-stk-kid"));
+  ok("stacked: a child that merged the base after its parent's squash is caught up: the gate passes, and says why",
+    g && g.ok && /PR #7 is merged, and this branch has merged origin\/main since: caught up without a rebase/.test(g.why), g && g.why);
+  ok("stacked: …and the news no longer tells it to restack", !/restack with/.test(sc("family", "news", "example-stk-kid").stdout));
+  execSync(`git reset -q --hard ${beforeMerge}`, { cwd: KID });
+  ok("stacked: undone, the merge's absence brings the gate back", !(gateOf(verdict("example-stk-kid")) || { ok: true }).ok);
+
+  // The family hears each member's watch (ship-watch): a round, main's
+  // failure, a stop; only what came after the cursor.
+  const KSHIP = path.join(ENV.DEEP_PLAN_PLANS_DIR, "example-stk-kid.ship.json");
+  const t = s => new Date(Date.now() + s * 1000).toISOString();
+  fs.writeFileSync(KSHIP, JSON.stringify({ watch: { status: "stopped", pr: 9, why: "stopped by @owner's /seamux stop", endedAt: t(3),
+    rounds: [{ n: 1, sha: "a".repeat(40), why: "fix the probe", at: t(1) }, { n: 0, sha: "b".repeat(40), at: t(-3600) }],
+    heads: { h: { labels: { lint: { label: "main", at: t(2) }, probes: { label: "own", at: t(2) } } } } } }));
+  const wn = spawnSync("node", ["--input-type=module", "-e",
+    `import { watchNews } from ${JSON.stringify(path.join(HERE, "lib", "family.mjs"))}; console.log(JSON.stringify(watchNews({ slug: "example-stk-kid" }, Date.now())));`],
+    { encoding: "utf8", env: ENV });
+  const wl = (() => { try { return JSON.parse(wn.stdout.trim()); } catch { return [wn.stdout + wn.stderr]; } })();
+  ok("family news: a member's watch is heard: the round it pushed, a check red on main too, and its stop, each once",
+    wl.length === 3 && wl[0] === "example-stk-kid's watch pushed round 1 to PR #9 (aaaaaaaa): fix the probe." &&
+    wl[1] === "example-stk-kid's watch found lint red on main too (PR #9): main's to fix, not the PR's." &&
+    wl[2] === "example-stk-kid's watch on PR #9 stopped: stopped by @owner's /seamux stop.", JSON.stringify(wl));
+  fs.rmSync(KSHIP);
+
   // The child runs the command it was given: its branch is its own commits on main.
   execSync(`git fetch -q origin && ${G} rebase -q --onto origin/main ${fork.slice(0, 12)}`, { cwd: KID });
   const own = execSync("git log --format=%s origin/main..HEAD", { cwd: KID, encoding: "utf8" }).trim();

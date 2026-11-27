@@ -237,7 +237,7 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
       continue;
     }
     if (!cl.label) { unsettled++; continue; }
-    h.labels[name] = { label: cl.label, note: cl.note, app: row.app, url: row.url,
+    h.labels[name] = { label: cl.label, note: cl.note, app: row.app, url: row.url, at: new Date(at).toISOString(),
       excerpt: cl.label === "own" || cl.label === "unknown" ? CI.checkExcerpt(root, row).slice(-EXCERPT_MAX) : "" };
   }
   const labels = Object.entries(h.labels).map(([check, l]) => ({ check, ...l, words: LABELS[l.label] }));

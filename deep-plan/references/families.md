@@ -84,7 +84,8 @@ the shared contract first, check the whole once everything is in).
   --onto origin/main <fork point>`. The news repeats it once the parent's
   ship record says merged or the base holds its squash. Restack between
   increments, each conflicting hunk by hand (never `--ours` or `--theirs`).
-  Ship never touches another worktree's branch.
+  A watch, which never force-pushes, merges the base in instead: once HEAD
+  holds the parent's squash the gate passes. Ship never touches another worktree's branch.
 - **The family review runs side by side.** `deep-plan deliver <parent>`
   on a parent with `review.family` names every member review still waiting
   on a reviewer at once: on a panel plan (`review.reviewer: "panel"`) as one

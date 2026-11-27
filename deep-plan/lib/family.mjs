@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { STATE_DIR, KEYS_DIR, readState, allStates, canon, checksOf, checksAggregate, planPaths } from "./state.mjs";
 import { matchesGlob } from "./verify.mjs";
-import { headAt, parentTip, forkOf, squashOf, shipRecord, restackLine as stackRestack } from "./stack.mjs";
+import { headAt, parentTip, forkOf, squashOf, shipRecord, caughtUp, restackLine as stackRestack } from "./stack.mjs";
 
 export const FAMILIES_DIR = path.join(STATE_DIR, "families");
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -793,8 +793,29 @@ function restackNews(idx, me) {
   const rec = shipRecord(parent.slug);
   const how = rec && rec.status === "merged" ? `ship merged PR #${rec.pr}` : (s => s ? `${me.base} holds it as ${s.slice(0, 8)}` : "")(squashOf(me.root, p.head, me.base));
   if (!how) return "";
+  // Caught up by a merge of the base (a watch's way): nothing to restack.
+  if (caughtUp(me.root, p.head, me.base)) return "";
   return `${parent.slug} (parent) landed (${how}), and ${me.slug} still carries its commits up to ${f.fork.slice(0, 8)}: ` +
     `between increments, restack with ${stackRestack(me.base, f.fork)}.`;
+}
+
+// A member's watch since `since`, from its ship record: a round it pushed, a
+// check it found red on main too, and the watch stopping or ending at a
+// bound. Derived, like every news line; nothing writes news.
+export function watchNews(m, since) {
+  const rec = shipRecord(m.slug);
+  const w = rec && rec.watch;
+  if (!w) return [];
+  const after = t => t && Date.parse(t) > since;
+  const out = [];
+  for (const r of w.rounds || [])
+    if (after(r.at)) out.push(`${m.slug}'s watch pushed round ${r.n} to PR #${w.pr} (${String(r.sha).slice(0, 8)})${r.why ? `: ${r.why}` : ""}.`);
+  for (const h of Object.values(w.heads || {}))
+    for (const [check, l] of Object.entries(h.labels || {}))
+      if (l.label === "main" && after(l.at)) out.push(`${m.slug}'s watch found ${check} red on main too (PR #${w.pr}): main's to fix, not the PR's.`);
+  if ((w.status === "stopped" || w.status === "bound") && after(w.endedAt))
+    out.push(`${m.slug}'s watch on PR #${w.pr} ${w.status === "bound" ? "stopped at a bound" : "stopped"}: ${w.why}.`);
+  return out;
 }
 
 // What changed around a member since its cursor, as factual lines. A first
@@ -869,6 +890,9 @@ export function gatherNews(idx, me, seen, { git = true } = {}) {
   // Other members' edits into this member's claims.
   const tres = readTrespasses(idx.parent).filter(t => t.owner === me.slug && t.at > since);
   for (const t of tres) lines.push(`${t.from} edited ${t.path}, which ${me.slug} claims (${t.glob || "its worktree"}).`);
+  // The family's watches (ship-watch), this member's own included, since its
+  // watch runs in another pane.
+  for (const m of idx.members) lines.push(...watchNews(m, since));
   if (lines.length > MAX_NEWS) {
     const more = lines.length - MAX_NEWS + 1;
     lines.splice(MAX_NEWS - 1, lines.length, `…and ${more} more: \`deep-plan family news ${me.slug}\`.`);

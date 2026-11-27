@@ -5650,6 +5650,9 @@ function stackedGate(st, root, ref, v, gate) {
   const pv = CI.prViewBranch(root, p.branch);
   const pr = pv.pr;
   if (pv.error) gate("stacked", false, `this branch carries ${parent.slug}'s commits up to ${at}, and the parent's PR could not be read (${pv.error})`);
+  else if (pr && pr.state === "MERGED" && STACK.caughtUp(root, p.head, ref))
+    v.gates.push({ gate: "stacked", ok: true, why: `${parent.slug}'s PR #${pr.number} is merged, and this branch has merged ${ref} since: ` +
+      `caught up without a rebase (its own squash merge drops ${parent.slug}'s commits up to ${at})` });
   else if (pr && pr.state === "MERGED")
     gate("stacked", false, `${parent.slug}'s PR #${pr.number} is merged, and this branch still carries its commits up to ${at}: restack with ${line}`);
   else if (pr && pr.state === "OPEN")
