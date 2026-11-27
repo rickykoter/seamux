@@ -9,6 +9,9 @@
 #
 #   bash bash-guard/hooks/guard_bash_probe.sh
 set -u
+# A probe run inside a watch session must not test the watch's holds by
+# accident: the cases set SEAMUX_WATCH themselves (`watch` lines).
+unset SEAMUX_WATCH
 
 here="$(cd "$(dirname "$0")" && pwd)"
 hook="$here/guard_bash.sh"
@@ -39,11 +42,15 @@ err=""
 # hook MODE PAYLOAD: runs the guard, sets rc, err (its stderr) and out (its
 # stdout, where an ask answer goes). outf is per shard.
 outf="$nopy/out-main"
+# SEAMUX_WATCH for the cases: a `watch <slug>:<branch>` line in the cases file
+# sets it for the lines after it, `watch -` clears it, and every other run of
+# the guard has it empty, whatever the probe's own shell has.
+wenv=""
 hook() {
   if [ "$1" = python3 ]; then
-    err="$(printf '%s' "$2" | CMUX_WORKSPACE_ID='' "$bash_bin" "$hook" 2>&1 >"$outf")"
+    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" CMUX_WORKSPACE_ID='' "$bash_bin" "$hook" 2>&1 >"$outf")"
   else
-    err="$(printf '%s' "$2" | CMUX_WORKSPACE_ID='' PATH="$nopy" "$bash_bin" "$hook" 2>&1 >"$outf")"
+    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" CMUX_WORKSPACE_ID='' PATH="$nopy" "$bash_bin" "$hook" 2>&1 >"$outf")"
   fi
   rc=$?
   out="$(cat "$outf")"
@@ -61,8 +68,11 @@ shards="${GUARD_PROBE_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 case_shard() {
   local n=-1 line expect body want payload mode
   outf="$nopy/out-$1"
+  wenv=""
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in '' | '#'*) continue ;; esac
+    # Every shard reads the watch lines, so each case sees the setting above it.
+    case "$line" in 'watch '*) wenv="${line#watch }"; [ "$wenv" != - ] || wenv=""; continue ;; esac
     n=$((n + 1))
     [ $((n % shards)) = "$1" ] || continue
     expect="${line%% *}"

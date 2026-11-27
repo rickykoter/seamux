@@ -508,3 +508,98 @@ block http PUT https://api.github.com/repos/o/r/pulls/12/merge
 allow curl -s https://api.github.com/repos/o/r/pulls/12/merge
 allow curl -s https://api.github.com/repos/o/r/pulls/12
 allow echo \"curl -X PUT https://api.github.com/repos/o/r/pulls/12/merge\"
+
+# ---- a watch session (ship-watch): SEAMUX_WATCH=<slug>:<branch> holds it to
+# its PR's branch, on top of every hold above. `watch <value>` sets it for the
+# lines below, `watch -` clears it.
+watch ship-watch:dev/w
+allow git push origin dev/w
+allow git push -u origin dev/w
+allow git push origin HEAD:dev/w
+allow git push origin HEAD:refs/heads/dev/w
+allow git push origin dev/w 2>&1
+allow git add -A && git commit -m \"fix the probe\" && git push origin dev/w
+allow git merge origin/main
+allow git merge --no-edit origin/main
+allow gh pr comment 21 --body \"what changed, and git revert abc to undo it\"
+allow gh pr view 21 --json state
+allow gh run rerun 6 --failed
+allow gh api -X POST repos/o/r/check-runs/77/rerequest
+allow gh pr merge 21 --disable-auto
+allow git checkout -- src/a.js
+allow git config user.name probe
+allow git commit -m \"note: never gh pr close here\"
+block git push origin HEAD:main
+block git push origin main
+block git push origin dev/w main
+block git push --all origin
+block git push --tags origin
+block git push origin :dev/w
+block git push origin +dev/w
+block git push origin \"dev/w\"
+block git push origin HEAD
+block git push
+block git add -A && git commit -m fix && git push
+block gh pr close 21
+block gh pr edit 21 --base main
+block gh pr ready 21
+block gh api -X PATCH repos/o/r/pulls/21 -f base=main
+block gh api -X PATCH repos/o/r/issues/21 -f state=closed
+block gh api -X PUT repos/o/r/contents/src/a.js -f branch=main -f message=x -f content=eA==
+block gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc
+block gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc
+block gh api -X DELETE repos/o/r/issues/comments/9
+block gh api -X post repos/o/r/pulls/21/requested_reviewers -f reviewers[]=x
+allow gh api repos/o/r/pulls/21/comments
+allow gh api -X GET repos/o/r/contents/src/a.js
+allow gh api repos/o/r/issues/21/comments -f body=\"fixed it\"
+allow gh api -X POST repos/o/r/pulls/21/comments/55/replies -f body=\"a design question: kept as is\"
+allow gh api -X POST repos/o/r/actions/runs/6/rerun-failed-jobs
+allow gh api graphql -f query='query { viewer { login } }'
+block git push git@example.com:x/y.git dev/w
+block git push upstream dev/w
+block git -C ../other push origin dev/w
+allow git push origin dev/w 2>/dev/null
+allow git push origin dev/w >/dev/null 2>&1
+allow git push origin dev/w 1>/dev/null
+allow git push origin dev/w>/dev/null
+block git push origin dev/w1>/dev/null
+block git push origin dev/w2>/dev/null
+block git push origin dev/w2>&1
+block git push origin HEAD:dev/w1>/dev/null
+block git push origin dev/>/dev/nullw
+block git push origin dev/w 2>/dev/nullx
+block git push origin dev/w >/dev/null2
+watch ship-watch:dev/wx
+block git push origin dev/w>/dev/nullx
+allow git push origin dev/wx>/dev/null
+watch ship-watch:dev/w
+block git checkout --their src/a.js
+block git checkout --ou src/a.js
+block git restore --th src/a.js
+block gh pr \"close\" 21
+block gh alias \"set\" m 'pr merge'
+block git config \"alias.fp\" 'push --force'
+allow gh pr comment 21 --body \"we will not gh pr close this, nor call gh api graphql closePullRequest\"
+block gh api graphql -f query='mutation { closePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'
+block git checkout --theirs app/ui/release.ts
+block git checkout --ours src/a.js
+block git restore --theirs src/a.js
+block git checkout -3 src/a.js
+block git merge -X theirs origin/main
+block git merge --strategy-option=theirs origin/main
+block git merge -s ours origin/main
+block git pull -X ours origin main
+block gh alias set m 'pr merge'
+block git config alias.fp 'push --force'
+block git config --global alias.st status
+block git -c alias.st=status st
+block gh pr merge 21 --squash
+block git push --force-with-lease origin dev/w
+watch ship-watch
+block git push origin dev/w
+watch -
+allow git push origin HEAD:main
+allow gh pr close 21
+allow git checkout --theirs src/a.js
+allow gh alias set co 'pr checkout'

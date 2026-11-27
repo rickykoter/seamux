@@ -905,6 +905,166 @@ check_segment() {
     fi
     shopt -s nocasematch
   fi
+
+  [ "$watching" = 1 ] && watch_segment "$seg" "$1"
+}
+
+# ---------------------------------------------------------------- a watch
+#
+# A watch session (ship-watch: deep-plan watch, the ADR "bash-guard holds a
+# watch session to its PR's branch") starts with SEAMUX_WATCH=<slug>:<branch>
+# in claude's own environment, which ship's pane sets and a Bash command
+# cannot unset for the hook. While it is set, on top of every hold above
+# (merges, approvals, auto-merge and force-pushes stay refused for every
+# agent), the session may push only to its PR's branch, and may not close,
+# retarget or ready the PR, take one side's whole file in a conflict (lesson
+# L13), or set an alias that would hide any of this. Without it nothing here
+# runs. A value with no branch refuses every push.
+watching=0
+watch_branch=""
+if [ -n "${SEAMUX_WATCH-}" ]; then
+  watching=1
+  case "$SEAMUX_WATCH" in *:?*) watch_branch="${SEAMUX_WATCH#*:}" ;; esac
+fi
+
+# watch_push_ok ARGS: the words after `git push` land only on watch_branch
+# at origin. A plain push: no option but -u, -q, -v (and their long names)
+# and --progress, at most a remote, which is origin, and one refspec, which
+# is a branch, src:branch or HEAD:branch (refs/heads/ allowed), never
+# +refspec or :branch. With no refspec, or HEAD alone, the branch is read
+# from the payload's cwd, and only when the push is the whole command.
+# Quoting, expansion and redirection other than 2>&1 or >/dev/null mean it
+# cannot be read: refused. (git's own options before push are refused by
+# watch_segment.)
+watch_push_ok() {
+  local a="$1" w words n=0 remote="" refspec="" dest="" ok=1
+  # Redirections to /dev/null or between stdout and stderr are taken off,
+  # the way bash reads them: a digit is a file descriptor only as a word of
+  # its own, so `dev/w1>/dev/null` pushes dev/w1 and keeps its 1. The
+  # command splitter cuts 2>&1 at its &, leaving a bare 2> on the push.
+  # Each is taken off only as a whole token, ending at a space or the end:
+  # `>/dev/nullx` writes a file named nullx, and stays, so the push is
+  # refused as unreadable.
+  a=" $a "
+  while [[ "$a" =~ ^(.*[[:space:]])[12](\>/dev/null|\>\&[12])([[:space:]].*)$ ]]; do a="${BASH_REMATCH[1]}${BASH_REMATCH[3]}"; done
+  while [[ "$a" =~ ^(.*)\>/dev/null([[:space:]].*)$ ]]; do a="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; done
+  [[ "$a" =~ ^(.*[[:space:]])[12]\>[[:space:]]*$ ]] && a="${BASH_REMATCH[1]}"
+  shopt -u nocasematch
+  case "$a" in
+    *[\"\'\$\`\\\<\>\(\)\;\&\|]*) shopt -s nocasematch; return 1 ;;
+  esac
+  read -r -a words <<<"$a"
+  for w in "${words[@]-}"; do
+    case "$w" in
+      '') ;;
+      -u | --set-upstream | -q | --quiet | -v | --verbose | --progress | --no-progress) ;;
+      -*) shopt -s nocasematch; return 1 ;;
+      *)
+        n=$((n + 1))
+        [ "$n" = 1 ] && remote="$w"
+        [ "$n" = 2 ] && refspec="$w"
+        ;;
+    esac
+  done
+  if [ "$n" -gt 2 ] || [ -z "$watch_branch" ] || { [ -n "$remote" ] && [ "$remote" != origin ]; }; then
+    shopt -s nocasematch
+    return 1
+  fi
+  case "$refspec" in
+    +* | :* | *:) shopt -s nocasematch; return 1 ;;
+    *:*) dest="${refspec#*:}" ;;
+    *) dest="$refspec" ;;
+  esac
+  dest="${dest#refs/heads/}"
+  if [ -z "$refspec" ] || [ "$dest" = HEAD ]; then
+    dest=""
+    if [ "${#segments[@]}" = 1 ]; then
+      if [ -n "$refspec" ]; then
+        dest="$(git -C "${pcwd:-.}" symbolic-ref --short -q HEAD 2>/dev/null)"
+      else
+        w="$(git -C "${pcwd:-.}" rev-parse --abbrev-ref --symbolic-full-name '@{push}' 2>/dev/null)"
+        [[ "$w" == ?*/?* ]] && dest="${w#*/}"
+      fi
+    fi
+  fi
+  [ -n "$dest" ] && [ "$dest" = "$watch_branch" ] && ok=0
+  shopt -s nocasematch
+  return $ok
+}
+
+# The only writes a watch makes through gh api: a rerun of a check or a
+# job, and a comment or a reply on its PR. Every other write (a PUT, PATCH,
+# DELETE or POST, or fields with no method, which gh sends as a POST) is
+# refused, so neither the contents API, a ref, the issue that is the PR nor
+# the PR itself can be changed that way; a GraphQL mutation likewise. Reads
+# go through.
+watch_api_ok_re='^repos/[^/[:space:]]+/[^/[:space:]]+/(check-runs/[0-9]+/rerequest|actions/runs/[0-9]+/rerun(-failed-jobs)?|actions/jobs/[0-9]+/rerun|issues/[0-9]+/comments|pulls/[0-9]+/comments(/[0-9]+/replies)?)$'
+watch_api() {
+  local raw="$1" s method="" writes=0 path ok=1
+  # Methods are compared with [[ == ]], which nocasematch (on here) makes
+  # case-blind: get and GET are one.
+  if [[ "$raw" =~ (-X|--method)[[:space:]=]*[\"${q}]?([A-Za-z]+|\$) ]]; then method="${BASH_REMATCH[2]}"; fi
+  if [ -n "$method" ]; then
+    [[ "$method" == GET ]] || writes=1
+  elif [[ "$raw" =~ [[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$) ]]; then
+    writes=1
+  fi
+  # graphql: a query reads, a mutation writes, whatever the method.
+  if [[ "$raw" =~ [[:space:]][\"${q}]?/?graphql([\"${q}[:space:]]|$) ]]; then
+    [[ "$raw" =~ mutation ]] && return 1
+    return 0
+  fi
+  [ "$writes" = 1 ] || return 0
+  [ -z "$method" ] || [[ "$method" == POST ]] || return 1
+  # Every repos/ path the command names is one of the watch's own writes.
+  s="$raw"
+  while [[ "$s" =~ [[:space:]][\"${q}]?/?(repos/[^[:space:]\"${q}?]+)(.*)$ ]]; do
+    path="${BASH_REMATCH[1]}"
+    s="${BASH_REMATCH[2]}"
+    shopt -u nocasematch
+    if [[ "$path" =~ $watch_api_ok_re ]]; then ok=0; else shopt -s nocasematch; return 1; fi
+    shopt -s nocasematch
+  done
+  return $ok
+}
+
+# watch_segment SEGMENT RAW: the watch's holds on one command. SEGMENT has
+# quoted text squashed (a commit message or a comment's body is one word, so
+# naming a command in it is not running it); RAW is the segment as given.
+watch_segment() {
+  local seg="$1"
+  if git_args "$seg" push; then
+    # git's own options before push (-C another repo, -c config) are refused.
+    if ! [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+push([[:space:]]|$) ]] || ! watch_push_ok "$args"; then
+      block "a push in a watch to anything but origin's ${watch_branch:-(SEAMUX_WATCH names no branch)}"
+    fi
+  fi
+  # A subcommand in quotes is read too: `gh pr "close"`.
+  if after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
+    block "gh pr close, edit or ready in a watch"
+  fi
+  if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]] && ! watch_api "$2"; then
+    block "a gh api write in a watch other than a rerun or a comment on its PR"
+  fi
+  # One side's whole file (L13): checkout or restore --ours/--theirs, any
+  # prefix git takes (--ou, --th), or the index stage numbers -2/-3; and a
+  # merge or pull that resolves every conflict to one side (-s ours,
+  # -X ours/theirs).
+  if { git_args "$seg" checkout || git_args "$seg" restore; } && has "$args" '--ou[a-z]*|--th[a-z]*|-2|-3'; then
+    block "git checkout/restore --ours or --theirs in a watch (L13: resolve each hunk by hand)"
+  fi
+  if { git_args "$seg" merge || git_args "$seg" pull; } &&
+    [[ "$args" =~ (-X|--strategy-option)[[:space:]=]*[\"${q}]?(ours|theirs)|(-s|--strategy)[[:space:]=]*[\"${q}]?ours ]]; then
+    block "a merge taking one side of every conflict in a watch (L13: resolve each hunk by hand)"
+  fi
+  # An alias would hide a merge, an approval or a force-push from the checks
+  # above: gh alias set or import, git config alias.*, and git -c alias.*,
+  # their words quoted or not.
+  if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+alias[[:space:]]+[\"${q}]?(set|import)[\"${q}]?([[:space:]]|$) ]] ||
+    { git_args "$seg" config && [[ "$args" =~ [[:space:]][\"${q}]?alias\. ]]; } ||
+    [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+(.*[[:space:]])?-c[[:space:]]*[\"${q}]?alias\. ]]; then
+    block "setting an alias in a watch"
+  fi
 }
 
 # Case-insensitive by default, as the guard always was: SQL needs it, and on
