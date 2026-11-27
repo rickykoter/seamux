@@ -10349,6 +10349,89 @@ if (want("policy and ship: levels from the base branch")) {
   ok("ship: a plan not yet delivered waits on deliver", /deliver first/.test(pc("ship", "pol-open", "--dry-run").stdout));
 }
 
+// The watch's diagnose labels (ship-watch): a pure table over main's tip
+// and one rerun, read from GitHub's checks API so any CI counts, with
+// rerun and excerpt the only acts that differ by CI. ci.mjs runs in a child
+// against its own fake gh map, so nothing here touches another section.
+if (want("watch: diagnose labels from the checks API")) {
+  const W = await import("./lib/watch.mjs");
+  const c = W.classify, L = 31 * 60 * 1000;
+  ok("watch labels: red on main's tip too is main's, with no rerun",
+    c({ base: "fail" }).label === "main" && c({ base: "fail" }).next === "");
+  ok("watch labels: main's tip pending or absent waits, then is main unknown after 30 minutes",
+    c({ base: "pending", waited: 0 }).next === "wait" && c({ base: "absent", waited: 1000 }).label === null &&
+    c({ base: "pending", waited: L }).label === "unknown" && c({ base: "absent", waited: L }).label === "unknown");
+  ok("watch labels: main green asks for one rerun; passing it is flaky, failing it the PR's own",
+    c({ base: "pass" }).next === "rerun" && c({ base: "pass", rerun: "pending" }).next === "wait" &&
+    c({ base: "pass", rerun: "pass" }).label === "flaky" && c({ base: "pass", rerun: "fail" }).label === "own");
+  ok("watch labels: a check its CI cannot rerun is the PR's own, said not rerun",
+    c({ base: "pass", rerun: "cannot" }).label === "own" && /not rerun/.test(c({ base: "pass", rerun: "cannot" }).note));
+  ok("watch labels: every label has its words, and baseState reads a missing check or unread tip as absent",
+    Object.keys(W.LABELS).join() === "main,flaky,own,unknown" && W.LABELS.main === "main fails too" &&
+    W.baseState(null, "x") === "absent" && W.baseState([{ check: "x", bucket: "fail" }], "x") === "fail" && W.baseState([], "x") === "absent");
+
+  const WD = path.join(TMP, "watch-diag");
+  fs.mkdirSync(WD, { recursive: true });
+  const SHA = "a".repeat(40), TIP = "b".repeat(40);
+  const runOf = (map, js) => {
+    const m = path.join(WD, `map-${Math.random().toString(36).slice(2)}.json`), log = m + ".log";
+    fs.writeFileSync(m, JSON.stringify(map));
+    const r = spawnSync("node", ["--input-type=module", "-e",
+      `import * as CI from ${JSON.stringify(path.join(HERE, "lib", "ci.mjs"))}; const out = await (async () => { ${js} })(); console.log(JSON.stringify(out));`],
+      { encoding: "utf8", cwd: WD, env: { ...process.env, DEEP_PLAN_GH: path.join(HERE, "tools", "fake-gh"), FAKE_GH_MAP: m, FAKE_GH_LOG: log } });
+    let out = null;
+    try { out = JSON.parse((r.stdout || "").trim().split("\n").pop()); } catch { /* below */ }
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l).argv.join(" ")) : [];
+    return { out, calls, err: r.stderr };
+  };
+  const runs = sha => `api repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`;
+  const stat = sha => `api repos/{owner}/{repo}/commits/${sha}/status`;
+  const MAP = {
+    [runs(SHA)]: { stdout: JSON.stringify({ check_runs: [
+      { id: 10, name: "probes", status: "completed", conclusion: "success", app: { slug: "github-actions" }, html_url: "https://github.com/o/r/actions/runs/5/job/50" },
+      { id: 12, name: "probes", status: "completed", conclusion: "failure", app: { slug: "github-actions" }, html_url: "https://github.com/o/r/actions/runs/6/job/60" },
+      { id: 77, name: "buildkite/app", status: "completed", conclusion: "timed_out", app: { slug: "buildkite" }, html_url: "https://buildkite.com/o/b/1",
+        output: { title: "Build failed", summary: "step test exited 2" } },
+      { id: 80, name: "lint", status: "in_progress", conclusion: null, app: { slug: "github-actions" }, html_url: "" }] }) },
+    [stat(SHA)]: { stdout: JSON.stringify({ statuses: [
+      { context: "jenkins/unit", state: "failure", target_url: "https://ci.example/job/9", description: "3 tests failed" },
+      { context: "seamux/ship", state: "success", target_url: "", description: "ship's gates passed" }] }) },
+    [runs(TIP)]: { stdout: JSON.stringify({ check_runs: [] }) },
+    [stat(TIP)]: { stdout: JSON.stringify({ statuses: [{ context: "jenkins/unit", state: "error", target_url: "", description: "" }] }) },
+    "run rerun 6 --failed": { stdout: "" },
+    "api -X POST repos/{owner}/{repo}/check-runs/77/rerequest": { stdout: "" },
+  };
+  let x = runOf(MAP, `return CI.checksAt(".", ${JSON.stringify(SHA)});`);
+  const rows = (x.out && x.out.rows) || [];
+  const by = n => rows.find(r => r.check === n) || {};
+  ok("checksAt: one row per check name, the newest run of it, from every app, and commit statuses too",
+    rows.length === 4 && by("probes").bucket === "fail" && by("probes").id === 12 && by("buildkite/app").app === "buildkite" &&
+    by("buildkite/app").bucket === "fail" && by("lint").bucket === "pending" && by("jenkins/unit").app === "status" && by("jenkins/unit").bucket === "fail",
+    JSON.stringify(x.out) + x.err);
+  ok("checksAt: seamux/ship, ship's own status, is never a row", !rows.some(r => r.check === "seamux/ship"));
+  x = runOf(MAP, `return [...CI.failingAt(".", ${JSON.stringify(TIP)})];`);
+  ok("failingAt: a check from a CI that posts only commit statuses counts as failing on main's tip",
+    JSON.stringify(x.out) === JSON.stringify(["jenkins/unit"]), JSON.stringify(x.out) + x.err);
+  x = runOf({ [`run list --commit ${TIP}`]: { stdout: JSON.stringify([{ databaseId: 3, workflowName: "CI", status: "completed", conclusion: "failure" }]) },
+    "run view 3 --json jobs": { stdout: JSON.stringify({ jobs: [{ name: "probes", status: "completed", conclusion: "failure", url: "" }] }) } },
+    `return [...CI.failingAt(".", ${JSON.stringify(TIP)})];`);
+  ok("failingAt: when the checks API cannot be read it falls back to the tip's Actions runs",
+    JSON.stringify(x.out) === JSON.stringify(["probes"]), JSON.stringify(x.out) + x.err);
+  x = runOf(MAP, `const rows = CI.checksAt(".", ${JSON.stringify(SHA)}).rows; const f = n => rows.find(r => r.check === n);
+    return [CI.rerunCheck(".", f("probes")), CI.rerunCheck(".", f("buildkite/app")), CI.rerunCheck(".", f("jenkins/unit")), CI.checkExcerpt(".", f("buildkite/app"))];`);
+  const [ra, rb, rs, ex] = x.out || [];
+  ok("rerun: Actions reruns the run's failed jobs, another app is rerequested by check run id, a status is never rerun",
+    ra && ra.ok && /gh run rerun 6 --failed/.test(ra.how) && rb && rb.ok && /check run 77 \(buildkite\)/.test(rb.how) &&
+    rs && !rs.ok && /commit status, which cannot be rerun/.test(rs.why) &&
+    x.calls.includes("run rerun 6 --failed") && x.calls.includes("api -X POST repos/{owner}/{repo}/check-runs/77/rerequest") &&
+    !x.calls.some(c => /jenkins/.test(c)), JSON.stringify(x.out) + "\n" + x.calls.join("\n"));
+  ok("excerpt: a check from another app is its title, summary and link",
+    ex === "Build failed\nstep test exited 2\nhttps://buildkite.com/o/b/1", JSON.stringify(ex));
+  x = runOf({ ...MAP, "api -X POST repos/{owner}/{repo}/check-runs/77/rerequest": { status: 1, stderr: "HTTP 422: not rerequestable" } },
+    `const rows = CI.checksAt(".", ${JSON.stringify(SHA)}).rows; return CI.rerunCheck(".", rows.find(r => r.check === "buildkite/app"));`);
+  ok("rerun: an app that refuses the rerequest is said, not retried", x.out && !x.out.ok && /buildkite did not take a rerequest of check run 77/.test(x.out.why), JSON.stringify(x.out));
+}
+
 // Packs (ADR 0109): merged into a repo item by item, stamped, checked for
 // drift, updated and removed without touching what a person edited.
 if (want("packs: add, check, update, remove")) {
