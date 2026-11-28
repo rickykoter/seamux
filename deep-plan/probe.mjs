@@ -10874,6 +10874,16 @@ if (want("watch: next, the deterministic loop")) {
   ok("watch next: when the branch's PR is not the one on record, the watch holds and names both",
     x.status === "running" && /the branch here has PR #29, but this watch is on PR #26 \(dev\/w\)/.test(x.wait || "") && !calls().some(c => /^pr comment 29/.test(c)), JSON.stringify(x));
   ok("watch start: a second start names the PR it is already watching", /already watching PR #26: deep-plan watch stop wl first/.test(dp(LK, "watch", "start", "wl", "--no-pane").stdout));
+  {
+    // The help lists ship's lines together, then every watch subcommand.
+    const hl = (dp({}, "help").stdout + dp({}, "help").stderr).split("\n");
+    const at = re => hl.findIndex(l => re.test(l));
+    const sh = at(/^  ship <slug>/), wt = at(/^  watch start\|next\|stop\|status/), pol = at(/^  policy show/);
+    ok("help: ship's description stays under ship, and the watch's lines name start, next, stop, status, pushed, replied and observed",
+      sh >= 0 && /\(auto-merge\) as the base branch's policy allows/.test(hl[sh + 1]) && /or say what it waits on/.test(hl[sh + 2]) && wt === sh + 3 &&
+      ["pushed", "replied", "observed"].every(k => { const i = at(new RegExp(`^  watch ${k} <slug>`)); return i > wt && i < pol; }) &&
+      !hl.slice(wt, pol).some(l => /auto-merge|waits on/.test(l)), hl.slice(Math.max(0, sh), pol + 1).join("\n"));
+  }
   // A branch with no PR of its own checked out here: the watch waits for its
   // branch, as for another PR, and does not end.
   execSync("git switch -q -c elsewhere", { cwd: WR });

@@ -6041,7 +6041,7 @@ function watchLines(r) {
 }
 async function watchCmd(args, flags) {
   const [sub, slugArg, ...more] = args;
-  const usage = "watch start|next|stop|status|pushed|replied|observed <slug> [<sha>|<comment-id>|<check-id> pass|fail TEXT] [--once] [--json] [--from person|session] [--why TEXT]";
+  const usage = "watch start|next|stop|status|pushed|replied|observed <slug> [<sha>|<comment-id>|<check-id> pass|fail TEXT] [--once] [--json] [--from person|session] [--body TEXT] [--why TEXT]";
   if (!["start", "next", "stop", "status", "pushed", "replied", "observed"].includes(sub)) die(usage);
   const st = slugArg ? readState(slugArg) : planFor(path.resolve(flags.at || process.cwd()));
   if (!st) die(slugArg ? `no plan ${slugArg}` : `watch: no plan at this worktree (${usage})`);
@@ -7842,8 +7842,12 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   watch start|next|stop|status <slug>         the watch on the plan's open PR: next does
         [--once] [--json] [--from person]     every rule-bound step and hands the session
                                               what needs judgment (references/watch.md)
-  watch pushed <slug> <sha> [--why T]         the session's round: its PR comment and review
-  watch replied <slug> <id> --body T [--why T]  post the session's reply to a review comment
+  watch pushed <slug> <sha> [--why T]         record the session's push as a round: its PR
+                                              comment, its lookout review, the round bound
+  watch replied <slug> <id> --body T          post the session's reply to a review comment,
+        [--why T]                             marked as the watch's own, and record it
+  watch observed <slug> <check> pass|fail T   the session's reading of an observability check
+                                              after the landing (a fail ends the watch red)
   policy show [--at DIR] [--json] [file...]   the base branch's .seamux/policy.json and each
                                               file's level; policy check validates the worktree's
   pack list | show <pack> [--json]            the packs deep-plan can add (deep-plan/packs,
