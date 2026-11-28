@@ -16,7 +16,7 @@
 /* The picked worktree's colour before its name, as at the head of the pane
    row (index.html .sheet-ws-dot): a rounded square, hollow without one. */
 /* Another worktree's Wake under this workspace's band: said in words. */
-.w-back { display: inline-flex; align-items: center; min-height: 24px; margin-top: 4px; padding: 0 8px; font: inherit; font-size: var(--fs-2); color: var(--fg); background: var(--on); border: 1px dashed var(--line2); border-radius: 7px; cursor: pointer; }
+.w-back { display: block; max-width: 100%; min-height: 24px; margin-top: 4px; padding: 3px 8px; box-sizing: border-box; font: inherit; font-size: var(--fs-2); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg); background: var(--on); border: 1px dashed var(--line2); border-radius: 7px; cursor: pointer; }
 .w-back[hidden] { display: none; }
 .w-back:hover { border-style: solid; }
 .w-ws-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }

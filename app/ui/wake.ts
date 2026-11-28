@@ -547,7 +547,7 @@ export class Wake {
     this.back.hidden = !away;
     if (away) {
       const mine = this.data.workspaces.find((w) => w.ws === this.askedDir)?.name ?? this.askedDir.split("/").pop();
-      this.back.textContent = `Another workspace's Wake · back to ${mine}`;
+      this.back.textContent = `Not this workspace · back to ${mine}`;
       this.back.title = `Show ${mine}'s Wake, the workspace open beside it`;
     }
   }
