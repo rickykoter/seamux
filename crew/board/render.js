@@ -288,6 +288,13 @@ function __boardRender(d) {
       if (moved !== 0) el.classList.add(moved > 0 ? "up" : "down");
       seen[id] = 1;
     }
+    // Bounded: past 400 ids, keep only the cards drawn now. A card gone that
+    // long coming back may bloom once; the map never grows without end.
+    var ids = Object.keys(seen);
+    if (ids.length > 400) {
+      seen = {};
+      for (var q = 0; q < els.length; q++) seen[els[q].getAttribute("data-id")] = 1;
+    }
     if (host) host.setAttribute("data-seen", JSON.stringify(seen));
   }
 
@@ -852,9 +859,10 @@ function __boardRender(d) {
   // the app's tiles.ts nearAttend: its card's ring is then a double line
   // (intent.js .row.appsel.near), so a solid amber stroke keeps one meaning.
   function nearAttend(hex) {
-    var m = /^#([0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(hex || "");
+    // #rgb, #rgba, #rrggbb or #rrggbbaa, as the row's colour check lets through; alpha is ignored.
+    var m = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(hex || "");
     if (!m) return false;
-    var h6 = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1];
+    var h6 = m[1] || m[2].replace(/./g, "$&$&");
     var r = parseInt(h6.slice(0, 2), 16) / 255, g = parseInt(h6.slice(2, 4), 16) / 255, b = parseInt(h6.slice(4, 6), 16) / 255;
     var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
     var s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));

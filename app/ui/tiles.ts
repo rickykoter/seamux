@@ -38,9 +38,10 @@ export type Frame = { tiles: Tile[]; error: string | null };
  *  Its marks then wear the colour as an outline, never a solid square, so a
  *  solid amber mark keeps one meaning. A grey (low saturation) never is. */
 export function nearAttend(hex: string): boolean {
-  const m = /^#([0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(hex);
+  // #rgb, #rgba, #rrggbb or #rrggbbaa, as hexOf (sheet.ts) lets through; alpha is ignored.
+  const m = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(hex);
   if (!m) return false;
-  const h6 = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+  const h6 = m[1] ?? [...m[2]].map((c) => c + c).join("");
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(h6.slice(i, i + 2), 16) / 255);
   const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   const l = (max + min) / 2;
