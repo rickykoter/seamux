@@ -633,7 +633,7 @@ session_allowed_push() {
 gh_pr="(^|[^[:alnum:]_.-])gh[[:space:]]+(${word}[[:space:]]+)*pr[[:space:]]+"
 # gh api whose endpoint word, after any -X/--method/-H options (the flag
 # quoted or not), is a literal repos/ path with no expansion in it.
-gh_api_literal_re="gh[[:space:]]+api([[:space:]]+[\"${q}]?(-X|--method|-H|--header)[\"${q}]?([[:space:]]+|=)(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
+gh_api_literal_re="gh[[:space:]]+api([[:space:]]+[\"${q}]?(-[A-Za-z]*X|--method|-H|--header)[\"${q}]?([[:space:]]+|=)(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
 # `gh pr merge [<pr>] --disable-auto` and nothing else.
 disable_auto_re="^[[:space:]]*gh[[:space:]]+pr[[:space:]]+merge([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]+--disable-auto([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]*\$"
 # The owner/repo gh resolves a bare PR to in the payload's cwd, from a GitHub
@@ -794,9 +794,9 @@ check_segment() {
   # routine merge and the accident, not a command built to slip past it.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]]; then
     # The method flag may be quoted as well as its value ('-X' PUT, f10).
-    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
+    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
       [[ "$1" =~ (mergePullRequest|enablePullRequestAutoMerge) ]] ||
-      { [[ "$1" =~ [\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
+      { [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
       block "gh api merge"
     fi
     if [[ "$1" =~ pulls/[^/[:space:]]+/reviews ]] &&
@@ -817,7 +817,7 @@ check_segment() {
   # xh): a PUT on a pull's merge endpoint, a merge or auto-merge mutation, or
   # an approving review.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])(curl|wget|http|https|xh)([[:space:]]|$) ]] && [[ "$1" =~ (api\.github\.com|/api/v3/|/api/graphql) ]]; then
-    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-X|--request|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$)|(^|[[:space:]])PUT([[:space:]]|$) ]]; } ||
+    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--request|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$)|(^|[[:space:]])PUT([[:space:]]|$) ]]; } ||
       [[ "$1" =~ (mergePullRequest|enablePullRequestAutoMerge) ]]; then
       block "gh api merge"
     fi
@@ -1006,11 +1006,12 @@ watch_api() {
   # case-blind: get and GET are one.
   # Every method flag is read, since gh uses the last of several (f12): any
   # method but GET makes the command a write, and any but GET or POST is
-  # refused. The flag starts a word and may be quoted as well as its value:
+  # refused. The flag starts a word, may end a cluster of short flags (-iX,
+  # since X takes a value it comes last), and may be quoted as well as its value:
   # '-X' DELETE, "--method" PATCH (f10); so -X inside a field's value
   # (body="-X GET") is not taken for one.
   s="$raw"
-  while [[ "$s" =~ (^|[[:space:]])[\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$)(.*)$ ]]; do
+  while [[ "$s" =~ (^|[[:space:]])[\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$)(.*)$ ]]; do
     m="${BASH_REMATCH[3]}"
     s="${BASH_REMATCH[4]}"
     method="$m"
