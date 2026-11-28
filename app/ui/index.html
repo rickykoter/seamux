@@ -137,9 +137,9 @@
          the rows and the board card read as one workspace. Its chroma is capped,
          so a vivid colour (amber) tints no harder than a soft one. Faint enough that
          every word on them keeps 4.5:1; plain where there is no colour. */
-      .sheet { --head: var(--bg); }
-      .sheet[style*="--ws-raw"] { --head: color-mix(in oklch, oklch(from var(--ws) l min(c, 0.07) h) 10%, var(--bg)); }
-      .sheet.ws-near-attend { --head: color-mix(in oklch, oklch(from var(--ws) l min(c, 0.07) h) 7%, var(--bg)); }
+      .sheet { --head: var(--bg); --head-mix: 10%; }
+      .sheet.ws-near-attend { --head-mix: 7%; }
+      .sheet[style*="--ws-raw"] { --head: color-mix(in oklch, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
       /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
          as lines: a double rule for the band, hollow swatches, a double ring
          on its board card, a dotted collar. Solid amber stays the one thing
