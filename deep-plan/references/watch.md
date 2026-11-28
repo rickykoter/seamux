@@ -12,9 +12,12 @@ or second-guess those steps.
 1. Run `deep-plan watch next <slug> --json`. It returns within 9 minutes
    with one record.
 2. `status` is not `running`: the watch has ended (merged, stopped, closed,
-   or a bound). Say its `why` in one line and stop looping.
+   a bound, red, or `unlanded` when the landing never went live). Say its
+   `why` in one line and stop looping.
 3. `idle` is true, or `todo` is empty: run it again. Do not poll anything
-   yourself in between.
+   yourself in between. A `wait` saying the branch here has another PR
+   means someone switched the worktree's branch: say so on the watched PR
+   and keep looping; never start fixing the other PR.
 4. `held` is set: the worktree has uncommitted changes. If they are yours
    from a round that did not finish, finish or undo them. If they are not
    yours, the plan's own session is working here: leave them, and run
@@ -40,7 +43,9 @@ nothing, and say on the PR in one comment what you found and where.
 then `git merge origin/<base>`. Resolve each conflicting hunk by hand,
 reading both sides. Never take one side's whole file (`--ours`,
 `--theirs`, `-X`): it silently drops the other side's edits. Run the
-quick checks, commit the merge, and push.
+quick checks, commit the merge, and push. The round's review is the merge's
+remerge diff, so the reviewer sees each hunk you resolved and which side it
+kept.
 
 **review** (fix+reviews only): a new review comment. A small, specific
 request (a rename, a missing check, a typo) gets the fix. A design question,
@@ -49,6 +54,13 @@ explaining the current choice, and no push. After the reply, run
 `deep-plan watch replied <slug> <comment id> --why "<one line>"` with the
 comment's `id` from the record.
 
+**review-push**: someone pushed to the PR without the watch (a hand push,
+`/steward`, the built-in `/ship`). `watch next` has opened a lookout review
+of those commits, `pushReview.review` in the record, and ship's merge waits
+on it. Spawn ONE fresh reviewer subagent (sonnet, medium effort) with
+`lookout prompt <that id>`, as for a round. It is not a round and counts no
+bound. Do not undo or redo the push.
+
 **observe**: the PR has merged and landed, and the record's `checks` are
 the plan's observability checks. For each, run its `query` in its
 `system` with whatever tool reaches it (a CLI, an MCP server), compare with
@@ -56,7 +68,9 @@ its `expect`, and report what you saw:
 `deep-plan watch observed <slug> <check id> pass|fail "<the numbers you saw>"`.
 Never guess a reading you could not get: say so on the PR and leave that
 check unreported. You push nothing after the merge. A red signal makes
-`watch next` open a draft revert PR, which a person decides on.
+`watch next` open a draft revert PR, which a person decides on. A landing
+whose wait gave up (the deployment never showed) ends the watch as
+`unlanded`, with no revert.
 
 ## A round
 

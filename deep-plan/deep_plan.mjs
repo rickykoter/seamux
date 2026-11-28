@@ -908,7 +908,7 @@ function familyDeliver(st, spec) {
   }
   settleNotes(st, "deliver");
   settleCandidates(st, "deliver");
-  st.phase = "done";
+  st.phase = "done"; st.deliveredHead = headSha(st.root);
   log1(st, `deliver: the family review passed for every member (${passed.join(", ")}); the gate retires`);
   writeState(st); rerenderWorking(slug);
   say(`delivered ${slug} — the family review passed for all ${passed.length} members; plan complete`);
@@ -4172,6 +4172,9 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
       // complete until that review passes: `deep-plan deliver` closes it.
       const delivery = !!((spec || planSpec(slug)).review || {}).delivery;
       st.phase = delivery ? "delivery" : "done";
+      // The head the plan delivered: the watch's gate counts what it reaches
+      // as the plan's own, reviewed work, not a push the watch must review.
+      if (st.phase === "done") st.deliveredHead = headSha(st.root);
       log1(st, delivery ? `every increment done; the delivery review closes the plan — deep-plan deliver ${slug}`
                         : "every increment done; the gate retires");
     }
@@ -5410,18 +5413,30 @@ function watchLevel(st, lv) {
 // the watch pushed nothing.
 function watchReviewGate(st, pr, gate) {
   const w = WATCH.readWatch(st.slug);
-  const rounds = w && w.pr === pr.number ? (w.rounds || []) : [];
-  if (!rounds.length) return;
+  if (!w || w.pr !== pr.number) return;
+  const rounds = w.rounds || [];
+  // Pushes the watch did not make (ship's own excepted) are reviewed too,
+  // and a commit on the PR's head that nothing covers yet holds the merge.
+  const pushes = (w.foreign || []).filter(f => f.by !== "ship");
+  // Only a running watch opens reviews of pushes it did not make, so only
+  // then can an uncovered commit wait on one: after a stop, the person has
+  // taken the PR back, and what the watch already opened still holds.
+  const un = w.status === "running" ? WATCH.uncoveredOf(st.root, w, pr.headRefOid, st.deliveredHead || "") : { commits: [] };
+  if (!rounds.length && !pushes.length && un && !un.commits.length) return;
   const waits = [];
-  for (const r of rounds) {
-    if (!r.review) { waits.push(`round ${r.n} (${r.sha.slice(0, 8)}) has no lookout review${r.reviewError ? ` (${r.reviewError})` : ""}`); continue; }
+  if (!un) waits.push(`PR #${pr.number}'s head ${String(pr.headRefOid).slice(0, 8)} could not be read here, so its commits since the watch began are unchecked`);
+  else if (un.commits.length) waits.push(`${un.commits.length} commit(s) on PR #${pr.number} that the watch did not push have no review yet: deep-plan watch next ${st.slug} opens one`);
+  const items = [...rounds.map(r => ({ ...r, name: `round ${r.n}`, of: `round ${r.n}'s review` })),
+    ...pushes.map(p => ({ ...p, name: `the push at ${String(p.sha).slice(0, 8)} that the watch did not make`, of: "the review of the push the watch did not make" }))];
+  for (const r of items) {
+    if (!r.review) { waits.push(`${r.name} (${r.sha.slice(0, 8)}) has no lookout review${r.reviewError ? ` (${r.reviewError})` : ""}`); continue; }
     const g = runLookout(["gate", r.review, "--json"]);
     let j = null;
     try { j = JSON.parse(g.out.split("\n").filter(Boolean).pop() || ""); } catch { /* below */ }
-    if (!(j && j.code === 0)) waits.push(`round ${r.n}'s review ${r.review}: ${j && j.why ? j.why : g.out.split("\n")[0] || "no verdict"}`);
+    if (!(j && j.code === 0)) waits.push(`${r.of} ${r.review}: ${j && j.why ? j.why : g.out.split("\n")[0] || "no verdict"}`);
   }
   gate("watch review", !waits.length, waits.length ? `the watch's pushes wait on lookout: ${waits.join("; ")}`
-    : `the watch's ${rounds.length} round(s) passed lookout review`);
+    : `the watch's ${rounds.length} round(s)${pushes.length ? ` and ${pushes.length} push(es) it did not make` : ""} passed lookout review`);
 }
 
 // merge: the person's `ship --merge`. It waives the policy level and the
@@ -5826,6 +5841,8 @@ function shipAct(st, root, v) {
       return { ok: false, note };
     }
     log(`pushed ${v.branch} to origin at ${v.head.slice(0, 8)}`);
+    // Ship's own push, after the plan's gates: not one the watch must review.
+    if (v.pr) WATCH.coverShip(slug, v.pr.number, v.remote, v.head);
     return { ok: true, note: `pushed ${v.branch} to origin at ${v.head.slice(0, 8)} (fast-forward)` };
   }
   if (v.action === "open") {
@@ -5965,7 +5982,7 @@ function startWatch(st, root, pr, { pane = true } = {}) {
   const lvl = watchLevelNow(st, root);
   if (lvl.level === "off") return { w: null, note: `the fix level is off for this change (${lvl.capBy}; the plan asks ${lvl.ask})` };
   const branch = pr.headRefName || (spawnSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).stdout || "").trim();
-  const w = WATCH.newWatch({ pr: pr.number, branch, level: lvl.level, ask: lvl.ask, cap: lvl.cap, capBy: lvl.capBy });
+  const w = WATCH.newWatch({ pr: pr.number, branch, startHead: pr.headRefOid || "", level: lvl.level, ask: lvl.ask, cap: lvl.cap, capBy: lvl.capBy });
   WATCH.writeWatch(slug, w);
   log1(st, `watch: started on PR #${pr.number} at ${lvl.level}`); writeState(st);
   if (!pane) return { w, note: "" };
@@ -6007,6 +6024,9 @@ function watchLines(r) {
   for (const l of r.labels || []) out.push(`  ${l.check}: ${l.words} (${l.note})`);
   if (r.conflict) out.push("  conflicts with the base");
   for (const c of r.comments || []) out.push(`  comment ${c.id} by @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""}`);
+  if (r.pushReview) out.push(r.pushReview.review
+    ? `  a push the watch did not make (${r.pushReview.commits} commit(s) at ${String(r.pushReview.sha).slice(0, 8)}): spawn ONE fresh reviewer subagent with lookout prompt ${r.pushReview.review}`
+    : `  a push the watch did not make (${String(r.pushReview.sha).slice(0, 8)}) has no lookout review (${r.pushReview.reviewError}); ship's own merge waits`);
   if (r.held) out.push(`  held: ${r.held}`);
   if (r.todo && r.todo.length) out.push(`  → for the session: ${r.todo.join(", ")}`);
   if (r.bounds) out.push(`  bounds: ${r.bounds.rounds} of ${r.bounds.maxRounds} rounds, ${r.bounds.hours} of ${r.bounds.maxHours} hours, ${r.bounds.spend}`);
@@ -6034,7 +6054,7 @@ async function watchCmd(args, flags) {
   }
   if (sub === "start") {
     const prior = WATCH.readWatch(slug);
-    if (prior && prior.status === "running") return out({ ...prior, slug, why: "already watching" });
+    if (prior && prior.status === "running") return out({ ...prior, slug, why: `already watching PR #${prior.pr}: deep-plan watch stop ${slug} first to watch another` });
     const pv = CI.prView(root);
     if (pv.error) die(`watch: the PR could not be read: ${pv.error}`);
     if (!pv.pr || pv.pr.state !== "OPEN") die(`watch: ${st.slug} has no open PR to watch`);
@@ -6055,7 +6075,10 @@ async function watchCmd(args, flags) {
     // Its lookout review, over the round's commits alone, by the plan's own
     // review settings: ship's own merge waits on it (watchReviewGate).
     const id = `${slug}-watch-r${round.n}-${round.sha.slice(0, 8)}`.toLowerCase();
-    const lo = runLookout(["open", "--range", `${round.from}..${round.sha}`, "--id", id, "--at", root, "--title", `${slug} watch round ${round.n}`,
+    // A merge of the base is reviewed as its resolution (its remerge diff).
+    const src = WATCH.reviewSource(root, slug, id, round.from, round.sha);
+    round.kept = src.kept;
+    const lo = runLookout(["open", ...src.args, "--id", id, "--at", root, "--title", `${slug} watch round ${round.n}`,
       ...reviewPolicy(slug).flags], { cwd: root });
     round.review = lo.ok ? id : "";
     if (!lo.ok) round.reviewError = lo.out.split("\n")[0];
@@ -6103,8 +6126,16 @@ async function watchCmd(args, flags) {
     return out({ status: "running", slug, pr: w.pr, replied: cid });
   }
   // next
+  // A push the watch did not make gets a review of its own, by the plan's
+  // review settings, as a round's does.
+  const openReview = ({ from, sha, n }) => {
+    const id = `${slug}-watch-p${n}-${sha.slice(0, 8)}`.toLowerCase();
+    const src = WATCH.reviewSource(root, slug, id, from, sha);
+    const lo = runLookout(["open", ...src.args, "--id", id, "--at", root, "--title", `${slug}: a push the watch did not make`, ...reviewPolicy(slug).flags], { cwd: root });
+    return lo.ok ? { id, kept: src.kept } : { error: lo.out.split("\n")[0] || "lookout could not open it" };
+  };
   const r = await WATCH.next({ slug, root, level: watchLevelNow(st, root).level, session: sessionId(), once: more.includes("--once"),
-    say: m => { if (!flags.json) console.error(m); } });
+    say: m => { if (!flags.json) console.error(m); }, openReview });
   if (r.status !== "running" && r.status !== "none") { const s = readState(slug); if (s && !(s.log || []).some(e => String(e.what || e).includes(`watch: ${r.why}`))) { log1(s, `watch: ${r.why}`); writeState(s); } }
   out({ ...r, slug });
 }
@@ -8420,7 +8451,7 @@ switch (cmd) {
     { const hold = scenariosHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
     settleNotes(st, "deliver");
     settleCandidates(st, "deliver");
-    st.phase = "done";
+    st.phase = "done"; st.deliveredHead = headSha(st.root);
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);
     say(`delivered ${slug} — plan complete`);

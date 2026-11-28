@@ -10006,6 +10006,10 @@ if (want("policy and ship: levels from the base branch")) {
   ghMap({ [PRV]: pv({ isDraft: true }), "pr ready 12": { stdout: "" } });
   r = pc("ship", "pol-ship");
   ok("ship: a draft PR is marked ready", r.status === 0 && ghCalls().includes("pr ready 12"), r.stdout);
+  // The watch ship opened would hold the commits this probe makes after the
+  // plan's delivery (a plan's own session cannot): it is stopped, and an
+  // ended watch holds only the reviews it already opened.
+  pc("watch", "stop", "pol-ship");
   // Someone else pushed to the branch: ship's push is refused, never forced.
   const OTHER = path.join(TMP, "pol-other");
   execSync(`git clone -q -b dev/docs ${ORIGIN} ${OTHER} && cd ${OTHER} && echo theirs > docs/theirs.md && git add -A && ${G} commit -q -m theirs && git push -q origin dev/docs`);
@@ -10735,6 +10739,96 @@ if (want("watch: next, the deterministic loop")) {
   ok("watch replied: records the reply, and the comment is not handed over again",
     shipJ().watch.replies.some(x => x.comment === "inline:99" && /kept the shape/.test(x.why)) && shipJ().watch.seenComments.includes("inline:99"), r.stdout + r.stderr);
   execSync(`git reset -q --hard ${h3}`, { cwd: WR });
+
+  // Found in the live run on djai. A fresh watch from h3, so its rounds and
+  // pushes start at nothing.
+  const prAt = (sha, n = 26) => ({ ...PR26, ...runsOf(sha, []), [PRV]: { stdout: JSON.stringify({ number: n, url: `https://github.com/o/r/pull/${n}`, headRefOid: sha, isDraft: false, state: "OPEN", baseRefName: "main", headRefName: "dev/w", mergeable: "MERGEABLE" }) } });
+  const shaOf = () => execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  dp({}, "watch", "stop", "wl");
+  map(prAt(h3)); dp(LK, "watch", "start", "wl", "--no-pane");
+  ok("watch start: records the PR's head it began on", shipJ().watch.startHead === h3 && shipJ().watch.foreign.length === 0, JSON.stringify(shipJ().watch));
+  // main adds src/c.js one way; a push the watch did not make adds it another.
+  execSync(`git switch -q main && git pull -q origin main && echo main > src/c.js && git add -A && ${G} commit -q -m 'main adds c' && git push -q origin main && git switch -q dev/w`, { cwd: WR });
+  execSync(`echo pr > src/c.js && git add -A && ${G} commit -q -m 'by hand' && git push -q origin dev/w`, { cwd: WR });
+  const h4 = shaOf();
+  map(prAt(h4)); fs.rmSync(LKLOG, { force: true });
+  g = gateOf({});
+  ok("ship --merge: a commit the watch did not push holds the merge until it has a review, even before the watch has looked",
+    g && !g.ok && /1 commit\(s\) on PR #26 that the watch did not push have no review yet: deep-plan watch next wl opens one/.test(g.why), JSON.stringify(g));
+  x = nx(LK);
+  const pid = `wl-watch-p1-${h4.slice(0, 8)}`;
+  const plo = lkCalls().find(a => a[0] === "open") || [];
+  ok("watch next: a push the watch did not make gets one lookout review of its commits, handed to the session, and counts no round",
+    x.todo.includes("review-push") && x.pushReview && x.pushReview.review === pid && x.pushReview.commits === 1 &&
+    plo[plo.indexOf("--range") + 1] === `${h3}..${h4}` && plo[plo.indexOf("--id") + 1] === pid && shipJ().watch.rounds.length === 0, JSON.stringify(x) + JSON.stringify(plo));
+  x = nx(LK);
+  ok("watch next: the same push is not reviewed twice", !(x.todo || []).includes("review-push") && lkCalls().filter(a => a[0] === "open").length === 1, JSON.stringify(x));
+  g = gateOf({});
+  ok("ship --merge: then the merge waits on that review by name", g && !g.ok && new RegExp(`the review of the push the watch did not make ${pid}: no reviewer has reported`).test(g.why), JSON.stringify(g));
+  g = gateOf({ FAKE_GATE_CODE: "0" });
+  ok("ship --merge: once it passes, the gate passes and counts it", g && g.ok && /0 round\(s\) and 1 push\(es\) it did not make passed lookout review/.test(g.why), JSON.stringify(g));
+  // Ship's own push is covered by the plan's gates.
+  execSync(`echo ship > src/d.js && git add -A && ${G} commit -q -m shipped && git push -q origin dev/w`, { cwd: WR });
+  const h5 = shaOf();
+  const cover = spawnSync("node", ["--input-type=module", "-e", `const W = await import(${JSON.stringify(path.join(HERE, "lib", "watch.mjs"))}); W.coverShip("wl", 26, ${JSON.stringify(h4)}, ${JSON.stringify(h5)});`], { encoding: "utf8", env: WENV });
+  map(prAt(h5));
+  g = gateOf({ FAKE_GATE_CODE: "0" });
+  ok("ship: its own push after the watch began needs no review of the watch's", cover.status === 0 && g && g.ok, JSON.stringify(g) + cover.stderr);
+  x = nx(LK);
+  ok("watch next: nor does it open one", !(x.todo || []).includes("review-push") && lkCalls().filter(a => a[0] === "open").length === 1, JSON.stringify(x));
+  // A merge of the base, resolved by hand: reviewed as its remerge diff.
+  spawnSync("git", ["merge", "-q", "--no-edit", "origin/main"], { cwd: WR, encoding: "utf8" });
+  fs.writeFileSync(path.join(WR, "src", "c.js"), "pr\n");
+  execSync(`git add -A && ${G} commit -q --no-edit && git push -q origin dev/w`, { cwd: WR });
+  const h6 = shaOf();
+  map(prAt(h6)); fs.rmSync(LKLOG, { force: true });
+  r = dp(LK, "watch", "pushed", "wl", h6, "--why", "merged main in", "--json");
+  try { pj = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { pj = {}; }
+  const mlo = lkCalls().find(a => a[0] === "open") || [];
+  const patchF = mlo[mlo.indexOf("--patch") + 1] || "";
+  const mc = calls().find(c => /^pr comment 26 --body[\s\S]*pushed round 1/.test(c)) || "";
+  ok("watch pushed: a merge of the base is reviewed as its remerge diff, a patch that shows the hand-resolved hunk",
+    pj.round && pj.round.merge && pj.round.undo === `git revert -m 1 ${h6.slice(0, 12)}` && !mlo.includes("--range") && patchF && fs.existsSync(patchF) &&
+    /^-<{7} /m.test(fs.readFileSync(patchF, "utf8")) && /^-main$/m.test(fs.readFileSync(patchF, "utf8")), JSON.stringify(mlo) + r.stdout + r.stderr);
+  ok("watch pushed: the round comment says which side each conflicted hunk kept",
+    pj.round && JSON.stringify(pj.round.kept) === JSON.stringify([{ file: "src/c.js", kept: "the PR's side" }]) && /resolved by hand: `src\/c\.js` kept the PR's side/.test(mc), JSON.stringify(pj.round) + mc);
+  {
+    const W = await import(path.join(HERE, "lib", "watch.mjs"));
+    const both = W.keptSides("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,5 +1 @@\n-<<<<<<< ours\n-one\n-=======\n-two\n->>>>>>> theirs\n+one and two\n");
+    const base = W.keptSides("diff --git a/y b/y\n@@ -1,5 +1 @@\n-<<<<<<< ours\n-one\n-=======\n two\n->>>>>>> theirs\n");
+    ok("keptSides: a hand-written hunk is both, combined by hand; keeping the base's lines is the base's side",
+      both[0] && both[0].file === "x" && both[0].kept === "both, combined by hand" && base[0] && base[0].kept === "the base's side", JSON.stringify([both, base]));
+  }
+  // The checked-out branch's PR is another one: the watch holds.
+  map(prAt(h6, 29));
+  x = nx(LK);
+  ok("watch next: when the branch's PR is not the one on record, the watch holds and names both",
+    x.status === "running" && /the branch here has PR #29, but this watch is on PR #26 \(dev\/w\)/.test(x.wait || "") && !calls().some(c => /^pr comment 29/.test(c)), JSON.stringify(x));
+  ok("watch start: a second start names the PR it is already watching", /already watching PR #26: deep-plan watch stop wl first/.test(dp(LK, "watch", "start", "wl", "--no-pane").stdout));
+  // A commit after the watch is stopped: nothing can open its review, so it
+  // does not hold the merge; the reviews already opened still do.
+  dp({}, "watch", "stop", "wl");
+  execSync(`echo late > src/e.js && git add -A && ${G} commit -q -m late && git push -q origin dev/w`, { cwd: WR });
+  const h7 = shaOf();
+  map(prAt(h7));
+  g = gateOf({ FAKE_GATE_CODE: "0" });
+  ok("ship --merge: after a stop, a new commit does not wait on a review no watch can open", g && g.ok, JSON.stringify(g));
+  g = gateOf({});
+  ok("ship --merge: the reviews a stopped watch opened still hold until they pass", g && !g.ok && /round 1's review/.test(g.why) && !/commit\(s\) on PR/.test(g.why), JSON.stringify(g));
+  // The plan's delivered head is its own reviewed work.
+  dp(LK, "watch", "start", "wl", "--no-pane");
+  execSync(`echo plan > src/f.js && git add -A && ${G} commit -q -m 'the plan, delivered' && git push -q origin dev/w`, { cwd: WR });
+  const h8 = shaOf();
+  map(prAt(h8));
+  g = gateOf({ FAKE_GATE_CODE: "0" });
+  ok("ship --merge: a commit the plan has not delivered holds the merge", g && !g.ok && /1 commit\(s\) on PR #26/.test(g.why), JSON.stringify(g));
+  const delv = spawnSync("node", ["--input-type=module", "-e", `const S = await import(${JSON.stringify(path.join(HERE, "lib", "state.mjs"))}); const st = S.readState("wl"); st.deliveredHead = ${JSON.stringify(h8)}; S.writeState(st);`], { encoding: "utf8", env: WENV });
+  g = gateOf({ FAKE_GATE_CODE: "0" });
+  // Nothing left to hold: the gate is not listed at all, as with no watch pushes.
+  ok("ship --merge: once it is the plan's delivered head, it is covered, and the gate has nothing to hold", delv.status === 0 && (!g || g.ok), JSON.stringify(g) + delv.stderr);
+  x = nx(LK);
+  ok("watch next: and no review is opened for it", !(x.todo || []).includes("review-push") && !x.pushReview, JSON.stringify(x));
+  dp({}, "watch", "stop", "wl");
 }
 
 // The watch after the merge (ship-watch): wait for the landing, rerun the
@@ -10833,6 +10927,27 @@ if (want("watch: after the landing")) {
   x = nx();
   ok("after the landing: with origin already holding this merge's revert branch, no second revert PR opens",
     x.status === "red" && /origin already has revert\/wd-[0-9a-f]{8}, an earlier revert of this merge: no second one opened/.test(x.why) && !calls().some(c => /^pr create/.test(c)), JSON.stringify(x));
+
+  // A landing whose wait gave up never went live (live run on djai, which
+  // never deploys): a report, and no revert. A failed step keeps the revert,
+  // its reason said once and short.
+  execSync(`git push -q ${ORG} --delete ${branch}`, { cwd: WR });
+  const landEntry = e => { fs.mkdirSync(path.dirname(landFile), { recursive: true }); fs.writeFileSync(landFile, JSON.stringify({ merge, recipes: { ship: { key: "ship", status: "failed", ended: Date.now(), ...e } } })); };
+  const longCmd = "s=$(gh api \"repos/{owner}/{repo}/deployments?sha=$MERGE_SHA&environment=production&per_page=1\" --jq '.[0].statuses_url // empty' 2>/dev/null) && gh api \"$s\" --jq '.[0].environment_url // empty' 2>/dev/null";
+  map(prOf(35, "OPEN")); dp({}, "watch", "start", "wd", "--no-pane");
+  map(prOf(35, "MERGED"));
+  landEntry({ stages: [{ name: "deploy", status: "failed" }, { name: "live", status: "pending" }], error: `deploy: wait gave up after 3600s (119 polls): ${longCmd}` });
+  x = nx();
+  ok("after the landing: a landing whose wait gave up ends the watch unlanded, with a comment and no revert",
+    x.status === "unlanded" && /the landing never went live: ship's deploy stage waited 60 minutes and gave up; no revert/.test(x.why) && !/gh api/.test(x.why) &&
+    !calls().some(c => /^pr create/.test(c)) && calls().some(c => /^pr comment 35 --body[\s\S]*saw the landing never go live/.test(c)), JSON.stringify(x) + "\n" + calls().join("\n"));
+  map(prOf(36, "OPEN")); dp({}, "watch", "start", "wd", "--no-pane");
+  map(prOf(36, "MERGED"));
+  landEntry({ stages: [{ name: "deploy", status: "done" }, { name: "smoke", status: "failed" }], error: `smoke: exit 7: ${longCmd} ${longCmd}` });
+  x = nx();
+  const reason = (/the landing failed at ([^;]*);/.exec(x.why || "") || [])[1] || "";
+  ok("after the landing: a failed step keeps the revert, and its reason names the stage once and stays short",
+    x.status === "red" && /^ship's smoke stage: exit 7: /.test(reason) && reason.length <= 190 && reason.endsWith("…") && /draft revert PR/.test(x.why), JSON.stringify(x));
 }
 
 // Packs (ADR 0109): merged into a repo item by item, stamped, checked for

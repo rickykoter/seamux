@@ -103,9 +103,97 @@ export const fixes = level => level === "fix" || level === "fix+reviews";
 
 // A new watch's record. Its session is set by the first watch next it runs,
 // so spend is that session's, not the one that started it.
-export function newWatch({ pr, branch, level, ask, cap, capBy, at = nowMs() }) {
-  return { status: "running", why: "", startedAt: new Date(at).toISOString(), pr, branch, level, ask, cap, capBy, session: "",
-    rounds: [], heads: {}, commented: [], seenComments: [], ignoredStops: [], handed: {}, held: "", stoppedBy: "" };
+// startHead is the PR's head when the watch began: every commit after it is
+// a round's, ship's own push, or a push the watch did not make (unrecorded),
+// which gets a review of its own before ship merges.
+export function newWatch({ pr, branch, level, ask, cap, capBy, startHead = "", at = nowMs() }) {
+  return { status: "running", why: "", startedAt: new Date(at).toISOString(), pr, branch, startHead, level, ask, cap, capBy, session: "",
+    rounds: [], foreign: [], heads: {}, commented: [], seenComments: [], ignoredStops: [], handed: {}, held: "", stoppedBy: "" };
+}
+
+// ---------------------------------------------------------------- coverage
+
+// The first-parent commits of from..to, oldest first: a merge of the base is
+// one commit here, not the base's commits it brings in.
+function firstParents(root, from, to) {
+  const r = git(root, "rev-list", "--first-parent", "--reverse", `${from}..${to}`);
+  return r.status === 0 ? (r.stdout || "").split("\n").filter(Boolean) : null;
+}
+const haveCommit = (root, sha) => git(root, "cat-file", "-e", `${sha}^{commit}`).status === 0;
+// The commits on the PR's head since the watch began that no round, no push
+// of ship's, no review of an unrecorded push, and not the plan's delivered
+// head covers: {commits} (oldest first), or null when the head is not here
+// to read even after a fetch. What the plan delivered went through its own
+// reviews, and a commit after delivery needs an amend and a new deliver.
+export function uncoveredOf(root, w, head, delivered = "") {
+  if (!w || !w.startHead || !head || head === w.startHead) return { commits: [] };
+  if (!haveCommit(root, head)) git(root, "fetch", "-q", "origin", w.branch);
+  if (!haveCommit(root, head) || !haveCommit(root, w.startHead)) return null;
+  const all = firstParents(root, w.startHead, head);
+  if (!all) return null;
+  const covered = new Set();
+  if (delivered && haveCommit(root, delivered))
+    for (const c of (git(root, "rev-list", `${w.startHead}..${delivered}`).stdout || "").split("\n").filter(Boolean)) covered.add(c);
+  for (const r of [...(w.rounds || []), ...(w.foreign || [])])
+    if (r.from && r.sha) for (const c of firstParents(root, r.from, r.sha) || []) covered.add(c);
+  return { commits: all.filter(c => !covered.has(c)) };
+}
+// Ship's own push of the plan's head, after the watch began: covered by the
+// plan's gates, so it is not an unrecorded push.
+export function coverShip(slug, pr, from, sha) {
+  const w = readWatch(slug);
+  if (!w || w.status !== "running" || w.pr !== pr || !from || !sha || from === sha) return;
+  w.foreign = [...(w.foreign || []), { by: "ship", from, sha, at: new Date(nowMs()).toISOString() }];
+  writeWatch(slug, w);
+}
+
+// What a review of from..sha is built from: the range, or for a single merge
+// of the base its remerge diff (git show --remerge-diff) as a patch, so the
+// reviewer sees each hunk resolved by hand and not an empty range (found on
+// djai: a resolution that kept the PR's side showed no diff at all). kept
+// says which side each conflicted hunk kept.
+export function reviewSource(root, slug, id, from, sha) {
+  const parents = (git(root, "rev-list", "--parents", "-n", "1", sha).stdout || "").trim().split(/\s+/).slice(1);
+  if (parents.length < 2 || parents[0] !== (git(root, "rev-parse", from).stdout || "").trim()) return { args: ["--range", `${from}..${sha}`], kept: [] };
+  const r = git(root, "show", "--remerge-diff", "--format=", sha);
+  if (r.status !== 0) return { args: ["--range", `${from}..${sha}`], kept: [] };
+  const dir = path.join(PLANS_DIR, `${slug}.watch`);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${id}.patch`);
+  fs.writeFileSync(file, r.stdout || "");
+  return { args: ["--patch", file], kept: keptSides(r.stdout || ""), patch: file };
+}
+
+// Which side each conflicted hunk of a remerge diff kept. git writes the
+// conflict as git's own merge would have left it (markers, the PR's side,
+// the base's side) and diffs that against the commit: a context line is
+// kept, a - line dropped, a + line written by hand.
+export function keptSides(patch) {
+  const lines = String(patch).split("\n");
+  const out = [];
+  let file = "";
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.startsWith("diff --git ")) { file = (/ b\/(.+)$/.exec(l) || [])[1] || ""; continue; }
+    if (!/^[-+ ]<{7}( |$)/.test(l)) continue;
+    const n = { ours: [0, 0], theirs: [0, 0], added: 0 };
+    let part = "ours";
+    for (i++; i < lines.length; i++) {
+      const b = lines[i];
+      if (/^[-+ ]\|{7}( |$)/.test(b)) { part = "base"; continue; }
+      if (/^[-+ ]={7}$/.test(b)) { part = "theirs"; continue; }
+      if (/^[-+ ]>{7}( |$)/.test(b)) break;
+      if (b.startsWith("+")) { n.added++; continue; }
+      if (part === "base") continue;
+      n[part][1]++;
+      if (b.startsWith(" ")) n[part][0]++;
+    }
+    while (i + 1 < lines.length && lines[i + 1].startsWith("+")) { n.added++; i++; }
+    const all = ([k, t]) => k === t, none = ([k]) => k === 0;
+    out.push({ file, kept: !n.added && all(n.ours) && none(n.theirs) ? "the PR's side"
+      : !n.added && all(n.theirs) && none(n.ours) ? "the base's side" : "both, combined by hand" });
+  }
+  return out;
 }
 
 // The watch session's spend, from ccusage. {known, usd, tokens, priced} or
@@ -152,7 +240,7 @@ export function labelComment(head, labels, conflict, level) {
   return lines.join("\n");
 }
 export const endComment = (why, status) => `${MARK}\n**seamux watch ${status === "stopped" ? "stopped" : status === "bound" ? "stopped at a bound"
-  : status === "red" ? "found a red signal after the landing" : "ended"}**: ${why}.`;
+  : status === "red" ? "found a red signal after the landing" : status === "unlanded" ? "saw the landing never go live" : "ended"}**: ${why}.`;
 
 function ghJson(root, args) {
   const r = spawnSync(GHB(), args, { encoding: "utf8", cwd: root, timeout: 120000 });
@@ -188,7 +276,8 @@ export function notifyWatch(slug, w, what, body) {
     { encoding: "utf8", timeout: 20000 });
   return r.status === 0;
 }
-const ENDED = { stopped: "watch stopped", bound: "watch stopped at a bound", red: "watch found a red signal after the landing" };
+const ENDED = { stopped: "watch stopped", bound: "watch stopped at a bound", red: "watch found a red signal after the landing",
+  unlanded: "watch saw the landing never go live" };
 
 // End the watch: its record says why, and the PR and a banner hear it once.
 export function endWatch(slug, root, w, why, status) {
@@ -213,7 +302,9 @@ function rerunState(rr, row) {
 // bounds, a rerun per red check per head, the labels, the label comment.
 // Returns the record watch next hands the session; record.status is
 // running until the watch ends.
-export function look({ slug, root, level, at = nowMs(), session = "" }) {
+// openReview({from, sha, n}) opens a lookout review of a push the watch did
+// not make and returns {id} or {error}; deep_plan.mjs passes it in.
+export function look({ slug, root, level, at = nowMs(), session = "", openReview = null }) {
   let w = readWatch(slug);
   if (!w) return { status: "none", why: `no watch on ${slug}: deep-plan watch start ${slug}` };
   if (w.status !== "running") return { status: w.status, why: w.why, pr: w.pr };
@@ -225,6 +316,11 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
   if (pv.error) return { status: "running", wait: `the PR could not be read: ${pv.error}`, pr: w.pr };
   const pr = pv.pr;
   if (!pr) return end("the branch has no PR", "done");
+  // The PR is found through the checked-out branch: on another branch it is
+  // another PR, and this watch's record (its comments, heads, bounds) is not
+  // that PR's (found on djai, a worktree switched from #25 to #26).
+  if (w.pr && pr.number !== w.pr)
+    return { status: "running", wait: `the branch here has PR #${pr.number}, but this watch is on PR #${w.pr} (${w.branch}): check out ${w.branch} again, or stop this watch and start one on #${pr.number}`, pr: w.pr };
   if (pr.state === "CLOSED") return end(`PR #${pr.number} was closed without merging`, "done");
   const merged = pr.state === "MERGED";
   const cs = commentsSince(root, pr.number, w.startedAt);
@@ -240,11 +336,28 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
   if (hit) return end(hit, "bound");
   if (merged) return deployLook({ slug, root, w, pr, at });
   const head = pr.headRefOid;
+  // A push the watch did not make (a /steward session, the built-in /ship,
+  // anyone's by hand): its commits get a review of their own, which ship's
+  // watch-review gate waits on as on a round's. Once per uncovered head.
+  let pushReview = null;
+  const un = openReview ? uncoveredOf(root, w, head, ((readState(slug) || {}).deliveredHead) || "") : null;
+  if (un && un.commits.length && !(w.foreign || []).some(f => f.sha === head)) {
+    const from = (git(root, "rev-parse", `${un.commits[0]}^`).stdout || "").trim();
+    const n = (w.foreign || []).filter(f => f.by !== "ship").length + 1;
+    const o = openReview({ from, sha: head, n });
+    pushReview = { n, from, sha: head, commits: un.commits.length, at: new Date(at).toISOString(), review: o.id || "", reviewError: o.error || "", kept: o.kept || [] };
+    w.foreign = [...(w.foreign || []), pushReview];
+  }
   // Where the session's next round starts (roundOf).
   w.lastHead = head;
   const h = w.heads[head] || (w.heads[head] = { firstRed: {}, reruns: {}, labels: {} });
   const checks = CI.checksAt(root, head);
-  if (checks.error) { writeWatch(slug, w); return { status: "running", wait: `the PR's checks could not be read: ${checks.error}`, pr: pr.number, head }; }
+  if (checks.error) {
+    writeWatch(slug, w);
+    // A review just opened is handed over even so: it is opened only once.
+    const rv = pushReview && pushReview.review ? { todo: ["review-push"], pushReview, handBack: true, url: pr.url } : pushReview ? { pushReview } : {};
+    return { status: "running", wait: `the PR's checks could not be read: ${checks.error}`, pr: pr.number, head, ...rv };
+  }
   const tip = (git(root, "ls-remote", "origin", `refs/heads/${pr.baseRefName}`).stdout || "").split(/\s/)[0];
   const baseRows = tip ? (r => r.error ? null : r.rows)(CI.checksAt(root, tip)) : null;
   let unsettled = 0;
@@ -276,11 +389,13 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
   if (fixes(w.level) && labels.some(l => l.label === "own")) todo.push("fix");
   if (fixes(w.level) && conflict) todo.push("merge-base");
   if (w.level === "fix+reviews" && fresh.length) todo.push("review");
+  if (pushReview && pushReview.review) todo.push("review-push");
   const record = { status: "running", slug, pr: pr.number, url: pr.url, head, base: pr.baseRefName, level: w.level, labels, conflict,
-    comments: w.level === "fix+reviews" ? fresh : [], todo, unsettled,
+    comments: w.level === "fix+reviews" ? fresh : [], todo, unsettled, ...(pushReview ? { pushReview } : {}),
     bounds: { rounds: w.rounds.length, maxRounds: BOUNDS.rounds, spend: spendWords(sp), hours: Math.floor((at - Date.parse(w.startedAt)) / 3600000), maxHours: BOUNDS.hours },
     ignoredStops: w.ignoredStops };
-  if (todo.some(t => t !== "review")) {
+  // Only a fix or a merge of the base is a round the bounds count.
+  if (todo.some(t => t === "fix" || t === "merge-base")) {
     if (w.rounds.length >= BOUNDS.rounds) return end(`${BOUNDS.rounds} fix rounds are pushed, and a fourth would pass the bound`, "bound");
     if (!sp.known) return end(`a fix round needs the watch's spend, which is unknown: ${sp.why}`, "bound");
   }
@@ -288,7 +403,8 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
     const tkey = `${todo.join(",")}\0${key}\0${fresh.map(c => c.id).join(",")}`;
     const dirty = (git(root, "status", "--porcelain", "--untracked-files=no").stdout || "").trim();
     if (dirty) {
-      record.todo = [];
+      // A review needs no clean tree, and is handed over only once.
+      record.todo = todo.filter(t => t === "review-push");
       record.held = "the worktree has uncommitted changes: commit them or set them aside, and the watch hands the work over";
       record.handBack = w.held !== `${head}\0dirty`;
       w.held = `${head}\0dirty`;
@@ -307,10 +423,10 @@ export function look({ slug, root, level, at = nowMs(), session = "" }) {
 // watch next: look, and while there is nothing to hand the session, wait on
 // the PR's next event and look again. Returns within maxS (under a Bash
 // call's limit), and the session calls it again.
-export async function next({ slug, root, level, session, once = false, say = () => {} }) {
+export async function next({ slug, root, level, session, once = false, say = () => {}, openReview = null }) {
   const until = Date.now() + maxS() * 1000;
   for (;;) {
-    const r = look({ slug, root, level, session, at: nowMs() });
+    const r = look({ slug, root, level, session, at: nowMs(), openReview });
     if (r.status !== "running" || once || (r.handBack && (r.todo && r.todo.length || r.held))) return r;
     if (Date.now() >= until) return { ...r, idle: true };
     await CI.pause({ url: r.url, cwd: root, maxS: Math.min(intervalS(), Math.max(1, (until - Date.now()) / 1000)), fallbackS: intervalS(),
@@ -342,7 +458,9 @@ const FILES_SHOWN = 20;
 export function pushComment(r, why, review) {
   const files = r.files.slice(0, FILES_SHOWN).map(f => `\`${f}\``).join(", ") + (r.files.length > FILES_SHOWN ? `, and ${r.files.length - FILES_SHOWN} more` : "");
   return [MARK, `**seamux watch pushed round ${r.n} of ${BOUNDS.rounds}** (\`${r.from.slice(0, 8)}..${r.sha.slice(0, 8)}\`${r.merge ? ", a merge of the base" : ""}):`, "",
-    `- why: ${why || "(the session gave no reason)"}`, `- changed: ${files || "no files"}`, `- to undo it: \`${r.undo}\`, then push`,
+    `- why: ${why || "(the session gave no reason)"}`, `- changed: ${files || "no files"}`,
+    ...(r.kept && r.kept.length ? [`- resolved by hand: ${r.kept.slice(0, FILES_SHOWN).map(k => `\`${k.file}\` kept ${k.kept}`).join("; ")}`] : []),
+    `- to undo it: \`${r.undo}\`, then push`,
     review ? `- lookout review \`${review}\` holds ship's own merge until it passes` : "- no lookout review could be opened for it: ship's own merge waits",
     "", STOP_HOW].join("\n");
 }
@@ -389,14 +507,30 @@ export function deployOf(slug, root, pr) {
 
 // When the landing went live: {live: ms} once every land recipe for the
 // merge is done or skipped (the merge's own time when none matches),
-// {wait: why} while it runs, {red: why} when it failed.
+// {wait: why} while it runs, {red: why} when a step failed, and {unlanded:
+// why} when a wait gave up: the deployment never showed, which says nothing
+// against the code, so no revert (found on djai, which never deploys).
+const WAIT_GAVE_UP = /\bwait gave up after (\d+)s/;
+const REASON_MAX = 160;
+function landFailure(e) {
+  const stage = (e.stages || []).find(s => s.status === "failed");
+  const where = `${e.key}${stage ? `'s ${stage.name} stage` : ""}`;
+  const err = String(e.error || "");
+  const gave = WAIT_GAVE_UP.exec(err);
+  if (gave) return { unlanded: `the landing never went live: ${where} waited ${Math.round(Number(gave[1]) / 60)} minutes and gave up` };
+  // The runner's reason starts with the stage and may end with the whole
+  // command: the stage is said once, and the reason kept short.
+  let why = stage && err.startsWith(`${stage.name}: `) ? err.slice(stage.name.length + 2) : err;
+  if (why.length > REASON_MAX) why = why.slice(0, REASON_MAX - 1) + "…";
+  return { red: `the landing failed at ${where}: ${why || "no reason recorded"}` };
+}
 function landed(root, d) {
   const plan = landPlan(root, d.merge);
   if (plan.error || !plan.recipes.length) return { live: d.mergedAt };
   const s = landStatus(root, d.merge);
   const rs = Object.values((s && s.recipes) || {});
   const failed = rs.find(r => r.status === "failed");
-  if (failed) return { red: `the landing failed at ${failed.key}: ${failed.error || "no reason recorded"}` };
+  if (failed) return landFailure(failed);
   if (rs.length < plan.recipes.length || rs.some(r => r.status !== "done" && r.status !== "skipped"))
     return { wait: `the landing of ${d.merge.slice(0, 8)} is not done yet` };
   return { live: Math.max(...rs.map(r => r.ended || 0), d.mergedAt) };
@@ -457,6 +591,7 @@ export function deployLook({ slug, root, w, pr, at }) {
   const d = w.deploy;
   if (!d.live) {
     const l = landed(root, d);
+    if (l.unlanded) return end(`${l.unlanded}; no revert, since a landing that never went live says nothing against the code`, "unlanded");
     if (l.red) { const rv = openRevert(slug, root, w, l.red); d.revert = rv; return end(`${l.red}; ${rv.url ? `draft revert PR ${rv.url}` : `no revert opened (${rv.error})`}`, "red"); }
     if (l.wait) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: l.wait, pr: pr.number, merge: d.merge }; }
     d.live = l.live;
