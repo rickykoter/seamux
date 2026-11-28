@@ -458,12 +458,24 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 #tally{display:inline-flex;flex-wrap:wrap;gap:2px 9px;
   font:500 var(--fs-1)/1.35 system-ui;color:var(--grey)}
 #tally:empty{display:none}
-/* Shown while any card is open (render.js, intent.js): folds them all. */
-#foldall{margin:-5px -4px -5px auto;flex:none;align-self:center;background:none;border:0;padding:0 6px;cursor:pointer;
-  display:inline-flex;align-items:center;min-height:24px;
-  font:500 var(--fs-1)/1.35 system-ui;color:var(--grey);text-decoration:underline;text-decoration-color:var(--edge);
-  text-underline-offset:3px}
-#foldall:hover,#foldall:focus-visible{color:var(--fg);text-decoration-color:currentColor}
+/* One button folds every open card, or opens every folded one when none
+   is open (render.js, intent.js set data-mode). It shows while the board has
+   any card that folds. A ghost button with a chevron and words, 24px tall,
+   at the right end of the line under the headline (after the cat's words and
+   the stamp, which shows on hover):
+   the headline line has no room for it, and its negative block margin keeps
+   the line it is on from growing. */
+#foldall{margin:-5px 0 -5px 8px;flex:none;align-self:center;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 9px 0 8px;
+  border:1px solid var(--edge);border-radius:6px;background:transparent;
+  font:500 var(--fs-2)/1 system-ui;color:var(--fg2)}
+#foldall:hover{background:var(--hover-b);color:var(--fg)}
+#foldall:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+#foldall::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:1.6px 0 0 1.6px;
+  transform:translateY(2px) rotate(45deg)}
+#foldall[data-mode=expand]::before{transform:translateY(-2px) rotate(225deg)}
+#foldall .fa-e,#foldall[data-mode=expand] .fa-c{display:none}
+#foldall[data-mode=expand] .fa-e{display:inline}
 /* Hidden, it keeps its room: the row wraps the same whether it shows or not,
    so opening or folding a card never moves the rows below. */
 #foldall[hidden]{display:inline-block;visibility:hidden}
@@ -605,8 +617,8 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 /* Press: a chip dips while held and springs back, the app's own press
    (index.html). Transform only; none of it under reduced motion. */
 @media (prefers-reduced-motion:no-preference){
-.chip{transition:transform .1s cubic-bezier(.23,1,.32,1)}
-.chip:active{transform:scale(.97)}
+.chip,#foldall{transition:transform .1s cubic-bezier(.23,1,.32,1)}
+.chip:active,#foldall:active{transform:scale(.97)}
 }
 .chip.pri:hover{filter:brightness(1.12)}
 .chip.sig{font-weight:500}
@@ -836,13 +848,27 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .kid .kidhd .nm{font-size:var(--fs-3);font-weight:500}
 .kid.attend .kidhd .nm,.kid.wilt .kidhd .nm{font-weight:600}
 .kidhd .chip{flex:none;padding:0 7px}
-/* The fold: a real button with a 24px target, though the mark is small. */
-.caret{flex:none;width:24px;height:24px;margin:-4px -2px -4px -8px;padding:0;border:0;border-radius:5px;
-  background:none;color:var(--grey);font-size:var(--fs-1);line-height:24px;text-align:center;cursor:pointer}
+/* The fold: a gutter, the strip from the card's left edge to its dial, the
+   full height of its header line (a card's: its top edge to its bottom edge
+   folded). A hover lights the whole strip; the header beside it still jumps.
+   The negative right margin gives back what the strip took, so the dial and
+   the name sit where they always did. The chevron is drawn, not a glyph:
+   a 6px stroke reads at a glance where a ▸ was a grey speck. No motion: a
+   fold is instant. */
+.caret{flex:none;align-self:stretch;display:inline-flex;align-items:center;justify-content:center;
+  width:28px;min-height:24px;margin:-6px -5px -6px -9px;padding:0;border:0;border-radius:9px 4px 4px 9px;
+  background:none;color:var(--fg2);cursor:pointer}
+.row.open>.top>.caret{margin-bottom:-2px;border-radius:9px 4px 4px 4px}
+.row.quiet>.top>.caret{margin-top:-4px;margin-bottom:-4px;border-radius:7px 4px 4px 7px}
+.kids>.row.kid>.kidhd>.caret{margin:-3px -6px -3px -8px;border-radius:6px}
 .caret:hover{background:var(--hover-b);color:var(--fg)}
+/* While the pointer is on the gutter, the header around it does not light as
+   the jump: the one lit thing is what a click will do. */
+.top.jumps:has(>.caret:hover){background:none}
 .caret:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.caret::before{content:"\25B8"}
-.row.open>.top>.caret::before{content:"\25BE"}
+.caret::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.6px 1.6px 0;
+  transform:translateX(-1px) rotate(-45deg)}
+.row.open>.top>.caret::before{transform:translateY(-1px) rotate(45deg)}
 .said.nest{margin:0 0 8px 35px;cursor:pointer}
 .kbody{display:none;padding:0 0 10px 15px}
 .kbody>.said:first-child{margin-top:0}
@@ -1009,11 +1035,11 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   <div class="hud">
     <span id="need">…</span>
     <span id="tally"></span>
-    <button type="button" id="foldall" hidden>collapse all</button>
   </div>
   <div class="hud2">
     <span id="says"></span>
     <span class="right"><span id="src"></span><span id="stamp-label"></span><span id="stamp"></span></span>
+    <button type="button" id="foldall" data-mode="collapse" hidden><span class="fa-c">Collapse all</span><span class="fa-e">Expand all</span></button>
   </div>
 </header>
 <div id="rows" data-prev="{}" data-open="[]">
