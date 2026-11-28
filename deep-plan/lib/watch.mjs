@@ -273,10 +273,13 @@ export function commentsSince(root, n, since) {
   const out = [];
   for (const [kind, ep] of [["issue", `repos/{owner}/{repo}/issues/${n}/comments?per_page=100`], ["inline", `repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`]]) {
     // Every page: a /seamux stop or a review comment past the first 100
-    // must still be read. --slurp gives one array of pages (gh 2.48+); a gh
-    // without it reads the first page, as before.
+    // must still be read. --slurp gives one array of pages (gh 2.48+). When
+    // that read fails for any reason, the plain one-page read is tried: a
+    // gh without --slurp prints usage text last, which ghJson keeps, so the
+    // cause cannot be matched (f11). Its error, if it fails too, is the one
+    // said.
     let r = ghJson(root, ["api", ep, "--paginate", "--slurp"]);
-    if (r.error && /unknown flag.*slurp/i.test(r.error)) r = ghJson(root, ["api", ep]);
+    if (r.error) r = ghJson(root, ["api", ep]);
     if (r.error) return { error: `${kind} comments: ${r.error}` };
     const rows = !Array.isArray(r.value) ? [] : r.value.length && r.value.every(Array.isArray) ? r.value.flat() : r.value;
     for (const c of rows) {

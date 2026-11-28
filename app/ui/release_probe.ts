@@ -95,6 +95,8 @@ ok("open: a merged PR with no landing opens at Merge", stageFor(true, merged(), 
     watchLine(wv(rec({ status: "bound", why: "3 fix rounds are pushed, and a fourth would pass the bound" }))) === "Watch on PR #7 stopped at a bound: 3 fix rounds are pushed, and a fourth would pass the bound." &&
     watchLine(wv(rec({ status: "unlanded", why: "the landing never went live" }))) === "Watch on PR #7 saw the landing never go live: the landing never went live.");
   ok("watch: no watch, no line", watchLine(v()) === undefined && watchLine(wv(null)) === undefined && shipSummary(v()).watch === undefined);
+  ok("watch: the Merge stage's line is only for the panel's own PR, as Stop is (f9)",
+    watchLine(wv(rec()), 7) === watchLine(wv(rec())) && watchLine(wv(rec()), 8) === undefined && watchLine(wv(rec({ status: "bound", why: "x" })), 8) === undefined);
   ok("watch: Stop is offered only for a running watch on this PR, and never to start one",
     watchStopOffer(wv(rec()), 7) && !watchStopOffer(wv(rec()), 8) && !watchStopOffer(wv(rec({ status: "stopped" })), 7) && !watchStopOffer(wv(null), 7) && !watchStopOffer(null, 7));
   ok("watch: the Stop answer says what happened",

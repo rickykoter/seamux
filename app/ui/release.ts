@@ -206,10 +206,12 @@ export function shipSummary(v: ShipView): Summary {
 const WATCH_ENDED: Record<string, string> = { stopped: "stopped", bound: "stopped at a bound", done: "ended",
   red: "found a red signal after the landing", unlanded: "saw the landing never go live" };
 
-/** The watch's line: where it stands, and its last act. Pure, for the probe. */
-export function watchLine(v: ShipView | null): string | undefined {
+/** The watch's line: where it stands, and its last act. With prNumber, only
+ *  for a watch on that PR: the verdict is cached per worktree, and one
+ *  worktree can list a merged PR and a newer one (f9). Pure, for the probe. */
+export function watchLine(v: ShipView | null, prNumber: number | null = null): string | undefined {
   const w = v?.watch?.record;
-  if (!w) return undefined;
+  if (!w || (prNumber !== null && w.pr !== prNumber)) return undefined;
   if (w.status !== "running") return `Watch on PR #${w.pr} ${WATCH_ENDED[w.status] ?? w.status}: ${w.why || "no reason recorded"}.`;
   const spend = w.spend ? `, ${w.spend}` : "";
   return `Watch on PR #${w.pr}: running at ${w.level}, ${w.rounds} of ${w.maxRounds} rounds${spend}.${w.last ? ` Last: ${w.last}.` : ""}`;
@@ -318,7 +320,7 @@ export function mergePanel(pr: PrRow, open: (url: string) => void, ship: ShipVie
   }
   // The watch goes on after the merge (it watches the landing), so its line
   // and Stop show at every state.
-  const wl = watchLine(ship);
+  const wl = watchLine(ship, pr.n);
   if (wl) box.append(el("p", "r-detail r-watch", wl));
   if (stopWatch && watchStopOffer(ship, pr.n)) box.append(stopWatchButton(ship!, stopWatch));
   box.append(button("Open on GitHub", "Open the pull request in the browser", () => open(pr.url)));

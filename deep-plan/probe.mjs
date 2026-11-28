@@ -10776,6 +10776,16 @@ if (want("watch: next, the deterministic loop")) {
     ok("watch: comments are read every page, so a /seamux stop on the second page counts, and the watch's own reply is left out",
       (cj.comments || []).map(c => c.id).join() === "issue:1,issue:3" && calls().some(c => /^api repos\/\{owner\}\/\{repo\}\/issues\/26\/comments\?per_page=100 --paginate --slurp$/.test(c)),
       cs.stdout + cs.stderr + calls().join("\n"));
+    // A gh without --slurp: its last stderr line is usage text, and the
+    // watch still falls back to the first page (f11).
+    const ISS = "api repos/{owner}/{repo}/issues/26/comments?per_page=100", INL = "api repos/{owner}/{repo}/pulls/26/comments?per_page=100";
+    const old = { status: 1, stderr: "unknown flag: --slurp\n\nUsage:  gh api <endpoint> [flags]\n\nFlags:\n      --verbose   Include full HTTP request and response in the output\n" };
+    map({ ...PR26, [`${ISS} --paginate --slurp`]: old, [`${INL} --paginate --slurp`]: old,
+      [ISS]: { stdout: JSON.stringify([{ id: 4, body: "/seamux stop", user: { login: "owner" }, author_association: "OWNER", created_at: "2026-11-27T12:00:00Z" }]) }, [INL]: { stdout: "[]" } });
+    const co = spawnSync("node", ["--input-type=module", "-e", `const W = await import(${JSON.stringify(path.join(HERE, "lib", "watch.mjs"))}); console.log(JSON.stringify(W.commentsSince(${JSON.stringify(WR)}, 26, "")));`], { encoding: "utf8", env: WENV, cwd: WR });
+    let oj = {}; try { oj = JSON.parse(co.stdout.trim()); } catch { /* below */ }
+    ok("watch: on a gh with no --slurp, comments still read the first page, a stop comment included",
+      !oj.error && (oj.comments || []).map(c => c.id).join() === "issue:4" && calls().some(c => c === ISS), co.stdout + co.stderr + calls().join("\n"));
   }
   // Three rounds are recorded now: a fourth push is refused as a round, the
   // watch stops at its bound, and ship's merge still waits on the push.
