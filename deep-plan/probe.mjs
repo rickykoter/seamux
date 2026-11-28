@@ -10428,6 +10428,7 @@ if (want("watch: diagnose labels from the checks API")) {
       { context: "seamux/ship", state: "success", target_url: "", description: "ship's gates passed" }] }) },
     [runs(TIP)]: { stdout: JSON.stringify({ check_runs: [] }) },
     [stat(TIP)]: { stdout: JSON.stringify({ statuses: [{ context: "jenkins/unit", state: "error", target_url: "", description: "" }] }) },
+    "run rerun --job 12": { stdout: "" },
     "run rerun 6 --failed": { stdout: "" },
     "api -X POST repos/{owner}/{repo}/check-runs/77/rerequest": { stdout: "" },
   };
@@ -10448,13 +10449,16 @@ if (want("watch: diagnose labels from the checks API")) {
   ok("failingAt: when the checks API cannot be read it falls back to the tip's Actions runs",
     JSON.stringify(x.out) === JSON.stringify(["probes"]), JSON.stringify(x.out) + x.err);
   x = runOf(MAP, `const rows = CI.checksAt(".", ${JSON.stringify(SHA)}).rows; const f = n => rows.find(r => r.check === n);
-    return [CI.rerunCheck(".", f("probes")), CI.rerunCheck(".", f("buildkite/app")), CI.rerunCheck(".", f("jenkins/unit")), CI.checkExcerpt(".", f("buildkite/app"))];`);
-  const [ra, rb, rs, ex] = x.out || [];
-  ok("rerun: Actions reruns the run's failed jobs, another app is rerequested by check run id, a status is never rerun",
-    ra && ra.ok && /gh run rerun 6 --failed/.test(ra.how) && rb && rb.ok && /check run 77 \(buildkite\)/.test(rb.how) &&
+    return [CI.rerunCheck(".", f("probes")), CI.rerunCheck(".", f("buildkite/app")), CI.rerunCheck(".", f("jenkins/unit")), CI.checkExcerpt(".", f("buildkite/app")),
+      CI.rerunCheck(".", { ...f("probes"), id: null })];`);
+  const [ra, rb, rs, ex, rn] = x.out || [];
+  ok("rerun: an Actions check reruns its own job only, another app is rerequested by check run id, a status is never rerun",
+    ra && ra.ok && /gh run rerun --job 12/.test(ra.how) && rb && rb.ok && /check run 77 \(buildkite\)/.test(rb.how) &&
     rs && !rs.ok && /commit status, which cannot be rerun/.test(rs.why) &&
-    x.calls.includes("run rerun 6 --failed") && x.calls.includes("api -X POST repos/{owner}/{repo}/check-runs/77/rerequest") &&
+    x.calls.includes("run rerun --job 12") && x.calls.includes("api -X POST repos/{owner}/{repo}/check-runs/77/rerequest") &&
     !x.calls.some(c => /jenkins/.test(c)), JSON.stringify(x.out) + "\n" + x.calls.join("\n"));
+  ok("rerun: an Actions row with no job id falls back to the run's failed jobs",
+    rn && rn.ok && /gh run rerun 6 --failed/.test(rn.how), JSON.stringify(rn));
   ok("excerpt: a check from another app is its title, summary and link",
     ex === "Build failed\nstep test exited 2\nhttps://buildkite.com/o/b/1", JSON.stringify(ex));
   x = runOf({ ...MAP, "api -X POST repos/{owner}/{repo}/check-runs/77/rerequest": { status: 1, stderr: "HTTP 422: not rerequestable" } },
@@ -10494,7 +10498,7 @@ if (want("watch: next, the deterministic loop")) {
   const comments = (issue = [], inline = []) => ({ "api repos/{owner}/{repo}/issues/21/comments?per_page=100": { stdout: JSON.stringify(issue) },
     "api repos/{owner}/{repo}/pulls/21/comments?per_page=100": { stdout: JSON.stringify(inline) } });
   const map = m => { for (const f of fs.readdirSync(WT)) if (f.startsWith("gh.json.count.")) fs.rmSync(path.join(WT, f)); fs.writeFileSync(MAPF, JSON.stringify(m)); fs.rmSync(LOGF, { force: true }); };
-  const BASE = { [PRV]: pr(), ...comments(), ...runsOf(head, []), ...runsOf(tip, [run(90, "probes", "success", 9)]), "pr comment 21": { stdout: "" }, "run rerun 6 --failed": { stdout: "" },
+  const BASE = { [PRV]: pr(), ...comments(), ...runsOf(head, []), ...runsOf(tip, [run(90, "probes", "success", 9)]), "pr comment 21": { stdout: "" }, "run rerun --job 12": { stdout: "" },
     "run view 6 --job 13 --log-failed": { stdout: "x\tstep\tassert failed: expected 2\n" } };
   const s = JSON.parse(JSON.stringify(spec));
   Object.assign(s, { slug: "wl", review: { increments: "none", delivery: false } });
@@ -10516,12 +10520,12 @@ if (want("watch: next, the deterministic loop")) {
   map({ ...BASE, ...runsOf(head, [run(12, "probes", "failure")]) });
   let x = nx();
   ok("watch next: a red check with main green is rerun once, and nothing is said while it runs",
-    x.status === "running" && x.unsettled === 1 && calls().includes("run rerun 6 --failed") && !calls().some(c => /^pr comment/.test(c)), JSON.stringify(x));
+    x.status === "running" && x.unsettled === 1 && calls().includes("run rerun --job 12") && !calls().some(c => /^pr comment/.test(c)), JSON.stringify(x));
   map({ ...BASE, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure")]) });
   x = nx();
   const own = (x.labels || []).find(l => l.check === "probes") || {};
   ok("watch next: red again on its rerun is the PR's own, with its log excerpt; at diagnose nothing is handed to the session",
-    own.label === "own" && /assert failed: expected 2/.test(own.excerpt) && x.todo.length === 0 && !calls().includes("run rerun 6 --failed"), JSON.stringify(x));
+    own.label === "own" && /assert failed: expected 2/.test(own.excerpt) && x.todo.length === 0 && !calls().some(c => /^run rerun/.test(c)), JSON.stringify(x));
   const posted = calls().filter(c => /^pr comment 21 --body/.test(c));
   ok("watch next: one label comment, in the watch's fixed words, saying diagnose reports and does not fix",
     posted.length === 1 && /<!-- seamux-watch -->/.test(posted[0]) && /`probes`: \*\*the PR's own\*\*: it failed again on its one rerun, and main's tip is green; reported, not fixed \(diagnose\)/.test(posted[0]) &&
@@ -10535,7 +10539,7 @@ if (want("watch: next, the deterministic loop")) {
   x = nx();
   ok("watch next: a check red on main's tip too is labelled main fails too and never rerun",
     ((x.labels || []).find(l => l.check === "lint") || {}).label === "main" && !calls().some(c => /^run rerun/.test(c)) &&
-    calls().some(c => /^pr comment 21 --body[\s\S]*`lint`: \*\*main fails too\*\*[\s\S]*not fixed here: main has it too/.test(c)), JSON.stringify(x) + calls().join("\n"));
+    calls().some(c => /^pr comment 21 --body[\s\S]*`lint`: \*\*main fails too\*\*: the check of the same name is red on main's tip; not this PR's to fix\./.test(c)), JSON.stringify(x) + calls().join("\n"));
 
   // Stop comments: only from write access.
   map({ ...BASE, ...comments([{ id: 501, body: "/seamux stop", user: { login: "drive-by" }, author_association: "NONE", created_at: new Date(Date.now() + 1000).toISOString() }]) });

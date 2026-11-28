@@ -46,7 +46,7 @@ export const BASE_WAIT_MS = 30 * 60 * 1000;
 // Returns { label, next, note }: label is a LABELS key or null; next is
 // "rerun", "wait" or "" once labelled.
 export function classify({ base, rerun = "none", waited = 0 }) {
-  if (base === "fail") return { label: "main", next: "", note: "" };
+  if (base === "fail") return { label: "main", next: "", note: "the check of the same name is red on main's tip" };
   if (base !== "pass") {
     if (waited < BASE_WAIT_MS) return { label: null, next: "wait", note: `main's tip has ${base === "pending" ? "not finished" : "no"} check of this name` };
     return { label: "unknown", next: "", note: `main's tip still had ${base === "pending" ? "it running" : "no check of this name"} after ${Math.round(BASE_WAIT_MS / 60000)} minutes` };
@@ -144,7 +144,7 @@ export function labelComment(head, labels, conflict, level) {
   const lines = [MARK, `**seamux watch** on \`${head.slice(0, 8)}\` (${level}):`, ""];
   for (const l of labels) {
     const act = l.label === "own" ? (fixes(level) ? "the watch fixes it" : "reported, not fixed (diagnose)")
-      : l.label === "main" ? "not fixed here: main has it too" : l.label === "flaky" ? "nothing to fix" : "reported";
+      : l.label === "main" ? "not this PR's to fix" : l.label === "flaky" ? "nothing to fix" : "reported";
     lines.push(`- \`${l.check}\`: **${LABELS[l.label]}**: ${l.note}; ${act}.`);
   }
   if (conflict) lines.push(`- conflicts with the base: ${fixes(level) ? "the watch merges the base in, each hunk by hand" : "a person merges the base in (diagnose)"}.`);
