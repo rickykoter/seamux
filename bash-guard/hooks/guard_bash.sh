@@ -1004,9 +1004,12 @@ watch_api() {
   # Methods are compared with [[ == ]], which nocasematch (on here) makes
   # case-blind: get and GET are one.
   if [[ "$raw" =~ (-X|--method)[[:space:]=]*[\"${q}]?([A-Za-z]+|\$) ]]; then method="${BASH_REMATCH[2]}"; fi
+  # A field is a write whatever its spelling: -f or -F alone, with the value
+  # attached (-fref=x), or last in a cluster of short flags (-if); and
+  # --field, --raw-field or --input, alone or with =.
   if [ -n "$method" ]; then
     [[ "$method" == GET ]] || writes=1
-  elif [[ "$raw" =~ [[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$) ]]; then
+  elif [[ "$raw" =~ [[:space:]]-[A-Za-z]*[fF] ]] || [[ "$raw" =~ [[:space:]](--field|--raw-field|--input)([[:space:]=]|$) ]]; then
     writes=1
   fi
   # graphql: a query reads, a mutation writes, whatever the method.
@@ -1028,6 +1031,36 @@ watch_api() {
   return $ok
 }
 
+# watch_from_ref checkout|restore ARGS: whether ARGS take a file from a ref
+# other than HEAD. For checkout, any word before a lone -- that is not an
+# option (git checkout origin/main -- src/a.js); for restore, the ref
+# --source or -s names (any prefix git takes: --so, --sou). Words are read
+# with read -a, which expands no glob; -s is matched case-blind off, since
+# -S is restore's --staged.
+watch_from_ref() {
+  local ref="" w words=() found=1
+  if [ "$1" = checkout ]; then
+    [[ "$2" =~ ^(.*)[[:space:]]--([[:space:]]|$) ]] || return 1
+    read -r -a words <<< "${BASH_REMATCH[1]}"
+    # bash 3.2 under set -u calls an empty array's expansion unbound.
+    [ "${#words[@]}" -gt 0 ] || return 1
+    for w in "${words[@]}"; do
+      w="${w//[\"${q}]/}"
+      case "$w" in -*|"") continue ;; esac
+      [[ "$w" == HEAD ]] && continue
+      return 0
+    done
+    return 1
+  fi
+  shopt -u nocasematch
+  if [[ "$2" =~ [[:space:]](--so[a-z]*|-s)[[:space:]=]*[\"${q}]?([^[:space:]\"${q}]+) ]]; then
+    ref="${BASH_REMATCH[2]}"
+    [ "$ref" != HEAD ] && found=0
+  fi
+  shopt -s nocasematch
+  return $found
+}
+
 # watch_segment SEGMENT RAW: the watch's holds on one command. SEGMENT has
 # quoted text squashed (a commit message or a comment's body is one word, so
 # naming a command in it is not running it); RAW is the segment as given.
@@ -1047,15 +1080,28 @@ watch_segment() {
     block "a gh api write in a watch other than a rerun or a comment on its PR"
   fi
   # One side's whole file (L13): checkout or restore --ours/--theirs, any
-  # prefix git takes (--ou, --th), or the index stage numbers -2/-3; and a
-  # merge or pull that resolves every conflict to one side (-s ours,
-  # -X ours/theirs).
+  # prefix git takes (--ou, --th), or the index stage numbers -2/-3; a
+  # merge, pull, cherry-pick, rebase or revert that resolves every conflict
+  # to one side (-s ours, -X ours/theirs); git merge-file --ours, --theirs
+  # or --union; and a file checked out or restored from a ref other than
+  # HEAD (git checkout <ref> -- <path>, git restore --source <ref>). A
+  # checkout of <ref> <path> with no -- reads like a branch switch, and is
+  # not caught here.
   if { git_args "$seg" checkout || git_args "$seg" restore; } && has "$args" '--ou[a-z]*|--th[a-z]*|-2|-3'; then
     block "git checkout/restore --ours or --theirs in a watch (L13: resolve each hunk by hand)"
   fi
-  if { git_args "$seg" merge || git_args "$seg" pull; } &&
+  if git_args "$seg" 'merge|pull|cherry-pick|rebase|revert' &&
     [[ "$args" =~ (-X|--strategy-option)[[:space:]=]*[\"${q}]?(ours|theirs)|(-s|--strategy)[[:space:]=]*[\"${q}]?ours ]]; then
     block "a merge taking one side of every conflict in a watch (L13: resolve each hunk by hand)"
+  fi
+  if git_args "$seg" merge-file && has "$args" '--ou[a-z]*|--t[a-z]*|--u[a-z]*'; then
+    block "git merge-file --ours, --theirs or --union in a watch (L13: resolve each hunk by hand)"
+  fi
+  if git_args "$seg" checkout && watch_from_ref checkout "$args"; then
+    block "git checkout of a file from another ref in a watch (L13: resolve each hunk by hand)"
+  fi
+  if git_args "$seg" restore && watch_from_ref restore "$args"; then
+    block "git restore --source of another ref in a watch (L13: resolve each hunk by hand)"
   fi
   # An alias would hide a merge, an approval or a force-push from the checks
   # above: gh alias set or import, git config alias.*, and git -c alias.*,

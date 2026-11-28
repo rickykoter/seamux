@@ -590,6 +590,35 @@ block git merge -X theirs origin/main
 block git merge --strategy-option=theirs origin/main
 block git merge -s ours origin/main
 block git pull -X ours origin main
+block git cherry-pick -X theirs abc
+block git rebase -X ours origin/main
+block git revert --strategy-option=theirs abc
+block git merge-file --theirs a.js base.js b.js
+block git merge-file --union a.js base.js b.js
+block git merge-file --ou a.js base.js b.js
+allow git merge-file a.js base.js b.js
+block git checkout origin/main -- src/a.js
+block git checkout -p origin/main -- src/a.js
+block git checkout \"origin/main\" -- src/a.js
+allow git checkout HEAD -- src/a.js
+allow git checkout -b dev/w2 origin/dev/w
+block git restore --source=origin/main src/a.js
+block git restore -s origin/main src/a.js
+block git restore --sou origin/main src/a.js
+block git restore -sorigin/main src/a.js
+allow git restore --source=HEAD src/a.js
+allow git restore -S src/a.js
+allow git restore src/a.js
+block gh api repos/o/r/git/refs -fref=refs/heads/x -fsha=abc
+block gh api repos/o/r/git/refs -Fref=refs/heads/x -Fsha=abc
+block gh api repos/o/r/git/refs --field=ref=refs/heads/x
+block gh api repos/o/r/git/refs --raw-field=ref=refs/heads/x
+block gh api repos/o/r/git/refs -if ref=refs/heads/x
+block gh api repos/o/r/git/refs --input=ref.json
+allow gh api repos/o/r/issues/21/comments -fbody=done
+allow gh api -X GET repos/o/r/contents/src/a.js -fref=main
+allow gh api repos/o/r/pulls/21 -q .head.ref
+allow gh api repos/o/r/pulls/21 --jq .title
 block gh alias set m 'pr merge'
 block git config alias.fp 'push --force'
 block git config --global alias.st status
