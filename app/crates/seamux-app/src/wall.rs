@@ -196,13 +196,14 @@ pub fn is_outside(cwd: &str, root: &str) -> bool {
 
 /// Workspace UUID to its colour, from workspace.list: cmux's own
 /// custom_color, else the colour crew-color registered for its worktree (the
-/// root: pin in its description, else its folder), the same lookup the
-/// board's cards use (crew-board state.rs). The tmux backend has no
+/// root: pin in its description, else its folder or the worktree that folder
+/// sits in: colors::peek_within), the same lookup the board's cards use
+/// (crew-board state.rs). The tmux backend has no
 /// custom_color, so there the registry is the only source; without it the
 /// Dock showed no colour while the board's cards wore theirs. Only
 /// workspaces that have a colour.
 pub fn colors(workspaces: &Value) -> HashMap<String, String> {
-    colors_with(workspaces, &crew_core::colors::peek)
+    colors_with(workspaces, &crew_core::colors::peek_within)
 }
 
 /// `colors`, with the registry lookup passed in (tests pass a fake one).
