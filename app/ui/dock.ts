@@ -83,6 +83,8 @@ export class DockView {
     this.newws.onMade = (ws) => {
       this.fresh = { ws, until: Date.now() + 20_000 };
       this.select(ws, true);
+      // Its band sweeps in once, when its colour first arrives.
+      this.sheet.sweepFor(ws);
     };
     const grip = document.createElement("div");
     grip.className = "dock-grip";

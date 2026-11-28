@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { reflow } from "./reflow";
-import type { Frame as WallFrame, Tile } from "./tiles";
+import { nearAttend, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
 import { splitter } from "./splitter";
@@ -28,6 +28,11 @@ export type Page = {
 export type Shown = { kind: "image" | "video" | "html" | "pdf" | "bpmn"; title: string; data: string };
 
 const SVG = "http://www.w3.org/2000/svg";
+
+/** `c` when it is a plain hex colour, else "": it lands in a style. */
+function hexOf(c: string | null | undefined): string {
+  return c && /^#[0-9a-f]{3,8}$/i.test(c) ? c : "";
+}
 
 function mark(d: string): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
@@ -83,6 +88,11 @@ class Chat {
   private icons: HTMLElement[] = [];
   /** The Dock's sheet header, moved into this row (sheet.ts Sheet): one row of tools. */
   private extra: HTMLElement[] = [];
+  /** Where you are: a swatch of the workspace's colour at the head of the
+   *  tab row (the sheet's --ws, Sheet.paintWs). The window's bar names it
+   *  (index.html #here); here the swatch ties the row to that name and
+   *  costs the crowded row no width. Its tooltip names it too. */
+  private wsEl = document.createElement("span");
 
   /** Take the sheet's own tools into the tab row. Its cmux button replaces
    *  this row's jump, so there is one way to cmux, not two. */
@@ -150,6 +160,11 @@ class Chat {
 
   constructor() {
     this.el.className = "sheet-chat";
+    this.wsEl.className = "sheet-ws";
+    const dot = document.createElement("i");
+    dot.className = "sheet-ws-dot";
+    dot.setAttribute("aria-hidden", "true");
+    this.wsEl.append(dot);
     this.bar.className = "sheet-chat-sessions";
     this.bar.hidden = true;
     this.tabsEl.className = "sheet-chat-tabs";
@@ -541,6 +556,9 @@ class Chat {
     // The row carries the tabs and icons: draw it now, sessions fill in when they load.
     if (this.bar.hidden) this.drawSessions(t);
     else this.drawTabs();
+    // The workspace's swatch leads the row, whatever redrew the rest of it.
+    this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
+    if (this.bar.firstChild !== this.wsEl) this.bar.prepend(this.wsEl);
     this.term.show(t.surface);
     this.term.agentState(t.state, t.since);
     this.drawPlain(t);
@@ -680,6 +698,9 @@ export class Sheet {
     this.kin.className = "sheet-kin";
     this.kin.hidden = true;
     this.card.className = "sheet-card";
+    const swept = () => this.card.classList.remove("ws-sweep");
+    this.card.addEventListener("animationend", swept);
+    this.card.addEventListener("animationcancel", swept);
     this.say.className = "sheet-say";
     // The Dock folds the Wake away until asked: this brings it back.
     this.wakeBtn.type = "button";
@@ -964,8 +985,63 @@ export class Sheet {
     this.kin.replaceChildren(label, ...chips);
   }
 
+  /** The workspace's own colour (its cmux custom_color) on the sheet as
+   *  --ws-raw: the band across its top and the swatch before its name wear
+   *  it (index.html lifts it per theme as --ws). Only a plain hex gets
+   *  through, as on the board; none leaves the band clear. */
+  private paintWs(): void {
+    const ws = this.workspace();
+    const hex = ws ? hexOf(this.tiles.find((t) => t.workspace === ws && t.color)?.color) : "";
+    if (hex) this.el.style.setProperty("--ws-raw", hex);
+    else this.el.style.removeProperty("--ws-raw");
+    // A workspace just made here: the first time its colour shows, the band
+    // sweeps in from the left, once. A switch never moves it (rubric: the
+    // most frequent act does not animate); this is the rare moment that may.
+    // It is cleared when it ends: a class left on would replay each time the
+    // Dock is shown again (WebKit restarts a CSS animation after display:none).
+    // A switch away before the colour arrives drops it, so it never plays on
+    // a switch back.
+    if (this.sweepWs && ws !== this.sweepWs) this.sweepWs = "";
+    if (hex && ws && ws === this.sweepWs) {
+      this.sweepWs = "";
+      this.card.classList.remove("ws-sweep");
+      void this.card.offsetWidth;
+      this.card.classList.add("ws-sweep");
+    }
+    this.el.classList.toggle("ws-owned", !!hex);
+    this.el.classList.toggle("ws-near-attend", !!hex && nearAttend(hex));
+    // The window's bar names it too, where it never gives way (index.html #here).
+    const here = document.getElementById("here");
+    const name = ws ? this.tiles.find((t) => t.workspace === ws)?.workspace_title ?? "" : "";
+    if (here) {
+      here.hidden = !name;
+      if (hex) here.style.setProperty("--ws-raw", hex);
+      else here.style.removeProperty("--ws-raw");
+      here.classList.toggle("near", !!hex && nearAttend(hex));
+      const label = here.querySelector("span");
+      if (label && label.textContent !== name) label.textContent = name;
+      here.title = name ? `You are in ${name}` : "";
+    }
+  }
+
+  /** A workspace just made here (dock.ts onMade): its band sweeps in once. */
+  private sweepWs = "";
+  sweepFor(ws: string): void {
+    this.sweepWs = ws;
+    this.paintWs();
+  }
+
+  /** The colour of the workspace whose worktree is `dir`, for the Wake's
+   *  picker: "" when no live pane works there. */
+  colorOfDir(dir: string): string {
+    if (!dir) return "";
+    const t = this.tiles.find((x) => x.color && (x.root === dir || x.cwd === dir));
+    return hexOf(t?.color);
+  }
+
   private drawChat(): void {
     const t = this.tile();
+    this.paintWs();
     this.body.classList.toggle("with-chat", !!t);
     this.fold();
     if (t) this.chat.show(t, this.paneTiles());

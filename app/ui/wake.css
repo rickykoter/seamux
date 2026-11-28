@@ -13,6 +13,18 @@
 .w-sub .risk { color: var(--bad-t); }
 .w-sub .kept { color: var(--good-t); }
 .w-ws { font: inherit; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--fg); max-width: 260px; min-width: 0; }
+/* The picked worktree's colour before its name, as at the head of the pane
+   row (index.html .sheet-ws-dot): a rounded square, hollow without one. */
+/* Another worktree's Wake under this workspace's band: said in words. */
+.w-back { display: block; max-width: 100%; min-height: 24px; margin-top: 4px; padding: 3px 8px; box-sizing: border-box; font: inherit; font-size: var(--fs-2); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg); background: var(--on); border: 1px solid var(--line2); border-radius: 7px; cursor: pointer; }
+.w-back .w-ws-dot { display: inline-block; vertical-align: -1px; margin-right: 5px; }
+.w-back[hidden] { display: none; }
+.w-back:hover { border-color: var(--fg2, var(--fg)); }
+.w-ws-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.w-ws-dot { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws); box-shadow: inset 0 0 0 1px var(--ws); }
+.w-ws-dot.none { background: none; box-shadow: inset 0 0 0 1px var(--muted); }
+/* Near "needs you" amber: an outline, so a solid amber mark keeps one meaning. */
+.w-ws-dot.near { background: none; box-shadow: inset 0 0 0 2px var(--ws); }
 
 /* The bar and a prompt's head wrap rather than run past a narrow column (the
    Dock's side column can be under 200px wide): the search box shrinks first. */
@@ -227,7 +239,7 @@
    The Shelves layout (the chart wake-landing v9). Colour stays state only:
    yellow waits on the person, red is at risk or failing, green is done. */
 .w-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
-.w-seg-b { font: inherit; font-size: var(--fs-2); padding: 4px 10px; border: 0; background: var(--card); color: var(--muted); cursor: pointer; }
+.w-seg-b { font: inherit; font-size: var(--fs-2); min-height: 26px; padding: 4px 10px; border: 0; background: var(--card); color: var(--muted); cursor: pointer; }
 .w-seg-b[aria-pressed="true"] { background: color-mix(in srgb, var(--fg) 10%, var(--card)); color: var(--fg); font-weight: 600; }
 .w-shelf { margin: 12px 0 4px; }
 .w-shelf.asked { animation: w-prs-asked 1.6s ease-out 1; border-radius: 8px; }

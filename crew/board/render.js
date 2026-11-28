@@ -236,7 +236,12 @@ function __boardRender(d) {
     // wrong answer here: inserting one row at the top demotes every row beneath
     // it by a slot, and crediting all of them with a change is the same noise as
     // measuring pixels, just one step further from the reader's mental model.
-    var survivors = [];
+    var survivors = [], first = true;
+    for (var k in was.at) { if (Object.prototype.hasOwnProperty.call(was.at, k)) { first = false; break; } }
+    // Every card this page has drawn, kept on #rows across pushes: a card
+    // that drops out for a push and comes back is not news.
+    var host = document.getElementById("rows"), seen = {};
+    try { seen = JSON.parse((host && host.getAttribute("data-seen")) || "{}"); } catch (e) { seen = {}; }
     for (var s = 0; s < els.length; s++) {
       var sid = els[s].getAttribute("data-id");
       if (sid in was.idx) survivors.push(sid);
@@ -261,6 +266,12 @@ function __boardRender(d) {
                     { opacity: 1, transform: "none" }],
                    { duration: 240, easing: "cubic-bezier(.2,.7,.3,1)" });
         el.classList.add("enter");
+        // A card that joined a board already drawn, and that this page has
+        // never drawn, is a new workspace: it lands in its colour (board.html
+        // .row.owned.fresh). Not on the first push (every card would bloom),
+        // not a family's child (its card is the news), not a card coming back.
+        if (!first && !seen[id] && !el.getAttribute("data-in")) el.classList.add("fresh");
+        seen[id] = 1;
         continue;
       }
       // Slide on any pixel move, so a row never teleports when something above
@@ -275,7 +286,16 @@ function __boardRender(d) {
       }
       var moved = wasRank[id] - nowRank[id];
       if (moved !== 0) el.classList.add(moved > 0 ? "up" : "down");
+      seen[id] = 1;
     }
+    // Bounded: past 400 ids, keep only the cards drawn now. A card gone that
+    // long coming back may bloom once; the map never grows without end.
+    var ids = Object.keys(seen);
+    if (ids.length > 400) {
+      seen = {};
+      for (var q = 0; q < els.length; q++) seen[els[q].getAttribute("data-id")] = 1;
+    }
+    if (host) host.setAttribute("data-seen", JSON.stringify(seen));
   }
 
   // catMood() from crew.swift, on this board's tiers. Three moods, not four: the
@@ -835,6 +855,23 @@ function __boardRender(d) {
     return open || (!!peek && id === peek);
   }
 
+  // Whether a worktree colour sits near "needs you" amber (#dfa000, hue 43°),
+  // the app's tiles.ts nearAttend: its card's ring is then a double line
+  // (intent.js .row.appsel.near), so a solid amber stroke keeps one meaning.
+  function nearAttend(hex) {
+    // #rgb, #rgba, #rrggbb or #rrggbbaa, as the row's colour check lets through; alpha is ignored.
+    var m = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(hex || "");
+    if (!m) return false;
+    var h6 = m[1] || m[2].replace(/./g, "$&$&");
+    var r = parseInt(h6.slice(0, 2), 16) / 255, g = parseInt(h6.slice(2, 4), 16) / 255, b = parseInt(h6.slice(4, 6), 16) / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    var s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    if (s < 0.35) return false;
+    var h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    return Math.abs(h - 43) <= 22;
+  }
+
   // The opening tag every row shares, card or sub-row.
   // data-id is the delegation handle intent.js needs: #rows survives a push but
   // its children do not, so a click is resolved from the row's id at click time.
@@ -845,10 +882,10 @@ function __boardRender(d) {
   // read the whole thing.
   // --own is the worktree's identity colour, the same hex Peacock paints the
   // VS Code window with. It says which worktree, not how the row is doing,
-  // so it stays off the header, where a dot beside the name read as a second
-  // state dot: it is the ring round the row you stand in (.here), and a dot
-  // before the branch in the footer, the worktree's own line. Only a plain
-  // hex gets through: it lands in a style attribute.
+  // so it is never a dot (beside the name one read as a second state dot):
+  // it washes every card's corner (board.html .row.owned) and rings the row
+  // you stand in (.here). Only a plain hex gets through: it lands in a style
+  // attribute.
   // The workspace you are standing in is marked (.here), not moved: promoting
   // it to the top would fight the ranking, which is the one thing this board
   // is for.
@@ -944,7 +981,7 @@ function __boardRender(d) {
     // Its ⋯ menu was open before this push: it stays open (intent.js keeps which).
     if (tkOpen && a.id === tkOpen) muted += " tkopen" + (tkUp ? " tkup" : "");
     return '<div class="row ' + a.kind + ripple + inert + muted + (a.selected ? " here" : "") + cls +
-      (hex ? " owned" : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
+      (hex ? " owned" + (nearAttend(hex) ? " near" : "") : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
       (hid ? ' aria-description="' + esc(hid.slice(3)) + '"' : "") +
       (inCard ? ' data-in="' + esc(inCard) + '"' : "") +
       (hex ? ' style="--own:' + hex + '"' : "") + ">" + (ripple ? confetti(a.id, inCard ? 8 : 12) : "");
