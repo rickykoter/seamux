@@ -231,6 +231,12 @@
   --muted-edge:#4f585e; --muted-tx:#9da9a0; --toast-bg:#3a2a2c; --toast-tx:#f2d4d4;
   /* The confetti's pale bit. */
   --spark:#F5F5F7;
+  /* How light a worktree's own colour is held when it washes a card's
+     corner (.row.owned): cmux's are dark, Everforest's light. */
+  --own-lo:.62; --own-hi:.8;
+  /* ...and when it rings the card the app shows (intent.js .appsel): 3:1
+     on the ground in both themes. */
+  --ring-lo:.67; --ring-hi:.82;
   /* The cat's shelf and its skies. Dark: the cat's charcoal was picked
      against a near-black ground. Light: pale skies, where the charcoal
      carries the cat. */
@@ -255,6 +261,7 @@
   --hover-fg:rgba(92,106,114,.08); --shadow:rgba(60,50,20,.16);
   --muted-edge:#c9cdb6; --muted-tx:#55625a; --toast-bg:#fde3da; --toast-tx:#8f2f2e;
   --spark:#5c6a72;
+  --own-lo:.8; --own-hi:.9; --ring-lo:.4; --ring-hi:.54;
   --shelf:#e6e2cc; --shelf-edge:#d5d0b8;
   --sky-dawn:linear-gradient(#eadbd0,#f0cdb6); --sky-day:linear-gradient(#d3e4e6,#c0d8dc);
   --sky-dusk:linear-gradient(#dccbd8,#eac4aa); --sky-night:#a9b6c7;
@@ -273,6 +280,7 @@
   --hover-fg:rgba(92,106,114,.08); --shadow:rgba(60,50,20,.16);
   --muted-edge:#c9cdb6; --muted-tx:#55625a; --toast-bg:#fde3da; --toast-tx:#8f2f2e;
   --spark:#5c6a72;
+  --own-lo:.8; --own-hi:.9; --ring-lo:.4; --ring-hi:.54;
   --shelf:#e6e2cc; --shelf-edge:#d5d0b8;
   --sky-dawn:linear-gradient(#eadbd0,#f0cdb6); --sky-day:linear-gradient(#d3e4e6,#c0d8dc);
   --sky-dusk:linear-gradient(#dccbd8,#eac4aa); --sky-night:#a9b6c7;
@@ -472,9 +480,9 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 /* --- a card ------------------------------------------------------------ */
 /* A card. No edge stripe: the tier is on the badge, the dial and the frame
    (--c), and the card that needs you keeps its tinted ground, the
-   page's one loud thing. The worktree's own colour is the ring round the
-   row you stand in, and only that: a dot beside the name or the branch
-   read as one more state.
+   page's one loud thing. The worktree's own colour is a wash in every
+   card's corner (.row.owned) and the ring round the row you stand in; never
+   a dot or a stripe, which read as one more state.
    The header is the jump (.top.jumps, render.js): the same target folded or
    not, its ground lifting on hover; a pressed header says how it went
    (.hit/.ok/.bad, intent.js). The caret folds.
@@ -546,6 +554,21 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .row.here{box-shadow:0 0 0 2px var(--own,var(--grey))}
 /* Both: the amber hairline stays, just outside the worktree's ring. */
 .row.attend.here{box-shadow:0 0 0 2px var(--own,var(--grey)),0 0 0 3px var(--attend)}
+/* Every card wears its worktree's colour quietly: a wash from the corner
+   behind the dial that fades out before the words, so it reads as whose
+   card, not how it is doing (a dot or a stripe read as one more state).
+   The colour's lightness is held per theme (--own-lo/--own-hi) so a dark
+   cmux colour still shows and the ground under the name keeps 4.5:1. */
+.row.owned,.kids>.row.kid.owned{--own-w:oklch(from var(--own) clamp(var(--own-lo),l,var(--own-hi)) max(c,.07) h);
+  --own-r:oklch(from var(--own) clamp(var(--ring-lo),l,var(--ring-hi)) max(c,.07) h);
+  background-image:radial-gradient(150px 64px at 0 0,color-mix(in oklch,var(--own-w) 30%,transparent),color-mix(in oklch,var(--own-w) 0%,transparent) 85%)}
+/* A workspace made since the last push lands in its colour: the wash blooms
+   over the whole card once and settles to the corner. render.js marks it
+   .fresh, never on the first push, so a reload does not bloom every card. */
+.row.owned.fresh::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(130% 160% at 0 0,color-mix(in oklch,var(--own-w) 45%,transparent),transparent 70%);
+  opacity:0;animation:bloom 520ms cubic-bezier(.23,1,.32,1) 1}
+@keyframes bloom{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
 
 /* --- the button row ---------------------------------------------------- */
 /* Every target is at least 24px tall (WCAG 2.5.8's floor): small, since they
@@ -570,6 +593,12 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
   border:1px solid var(--edge);background:transparent;color:var(--fg);
   font:500 var(--fs-2)/1 system-ui;white-space:nowrap;user-select:none;-webkit-user-select:none}
 .chip.pri{background:var(--pri);border-color:var(--pri);color:var(--ink);font-weight:600}
+/* Press: a chip dips while held and springs back, the app's own press
+   (index.html). Transform only; none of it under reduced motion. */
+@media (prefers-reduced-motion:no-preference){
+.chip{transition:transform .1s cubic-bezier(.23,1,.32,1)}
+.chip:active{transform:scale(.97)}
+}
 .chip.pri:hover{filter:brightness(1.12)}
 .chip.sig{font-weight:500}
 /* A signal the collector sends in attend's amber (lookout running, CI
@@ -894,7 +923,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   /* The board. */
   .row.up,.row.attend .chip.pri,.row.running>.top>.dial.pending .arc,.row.ripple,
   .row.famdone,.row.up.ripple,.row.up.famdone,.confetti i,#shelf[data-sky=night] .stars,
-  .ag.new{animation:none}
+  .ag.new,.row.owned.fresh::after{animation:none}
   .right{transition:none}
   #shelf .sky,#shelf .orb{transition:none}
 }

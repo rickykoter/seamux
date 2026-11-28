@@ -236,7 +236,8 @@ function __boardRender(d) {
     // wrong answer here: inserting one row at the top demotes every row beneath
     // it by a slot, and crediting all of them with a change is the same noise as
     // measuring pixels, just one step further from the reader's mental model.
-    var survivors = [];
+    var survivors = [], first = true;
+    for (var k in was.at) { if (Object.prototype.hasOwnProperty.call(was.at, k)) { first = false; break; } }
     for (var s = 0; s < els.length; s++) {
       var sid = els[s].getAttribute("data-id");
       if (sid in was.idx) survivors.push(sid);
@@ -261,6 +262,10 @@ function __boardRender(d) {
                     { opacity: 1, transform: "none" }],
                    { duration: 240, easing: "cubic-bezier(.2,.7,.3,1)" });
         el.classList.add("enter");
+        // A card that joined a board already drawn is a new workspace: it
+        // lands in its colour (board.html .row.owned.fresh). The first push
+        // draws every card; blooming them all would be a light show, not news.
+        if (!first) el.classList.add("fresh");
         continue;
       }
       // Slide on any pixel move, so a row never teleports when something above
@@ -845,10 +850,10 @@ function __boardRender(d) {
   // read the whole thing.
   // --own is the worktree's identity colour, the same hex Peacock paints the
   // VS Code window with. It says which worktree, not how the row is doing,
-  // so it stays off the header, where a dot beside the name read as a second
-  // state dot: it is the ring round the row you stand in (.here), and a dot
-  // before the branch in the footer, the worktree's own line. Only a plain
-  // hex gets through: it lands in a style attribute.
+  // so it is never a dot (beside the name one read as a second state dot):
+  // it washes every card's corner (board.html .row.owned) and rings the row
+  // you stand in (.here). Only a plain hex gets through: it lands in a style
+  // attribute.
   // The workspace you are standing in is marked (.here), not moved: promoting
   // it to the top would fight the ranking, which is the one thing this board
   // is for.

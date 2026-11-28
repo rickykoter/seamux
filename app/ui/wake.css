@@ -13,6 +13,11 @@
 .w-sub .risk { color: var(--bad-t); }
 .w-sub .kept { color: var(--good-t); }
 .w-ws { font: inherit; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--fg); max-width: 260px; min-width: 0; }
+/* The picked worktree's colour before its name, as at the head of the pane
+   row (index.html .sheet-ws-dot): a rounded square, hollow without one. */
+.w-ws-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.w-ws-dot { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws); transition: background-color 0.18s ease; }
+.w-ws-dot.none { background: none; box-shadow: inset 0 0 0 1px var(--muted); }
 
 /* The bar and a prompt's head wrap rather than run past a narrow column (the
    Dock's side column can be under 200px wide): the search box shrinks first. */

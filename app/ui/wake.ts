@@ -155,6 +155,8 @@ function goMark(by: "person" | "auto" | "parent"): HTMLElement {
 export class Wake {
   private stats = el("span", "w-stats");
   private picker = el("select", "w-ws");
+  /** The picked worktree's workspace colour, before the picker (Sheet.colorOfDir). */
+  private swatch = el("i", "w-ws-dot");
   private q = el("input", "w-q");
   private list = el("div", "w-list");
   private toastEl = el("div", "w-toast");
@@ -324,7 +326,10 @@ export class Wake {
       b.addEventListener("click", () => this.setMode(m));
       seg.append(b);
     }
-    head.append(ttl, this.picker, seg);
+    this.swatch.setAttribute("aria-hidden", "true");
+    const pick = el("span", "w-ws-pick");
+    pick.append(this.swatch, this.picker);
+    head.append(ttl, pick, seg);
     const bar = el("div", "w-bar");
     bar.append(this.q, keys);
     this.toastEl.setAttribute("role", "status");
@@ -522,6 +527,14 @@ export class Wake {
     }
   }
 
+  /** The swatch wears the picked worktree's colour; hollow when it has none. */
+  private paintSwatch(): void {
+    const hex = this.host.colorOfDir(this.ws);
+    if (hex) this.swatch.style.setProperty("--ws-raw", hex);
+    else this.swatch.style.removeProperty("--ws-raw");
+    this.swatch.classList.toggle("none", !hex);
+  }
+
   private draw(): void {
     // The picker: names, with the parent folder where two share one.
     const names = new Map<string, number>();
@@ -550,6 +563,7 @@ export class Wake {
       opts.unshift(o);
     }
     this.picker.replaceChildren(...opts);
+    this.paintSwatch();
 
     const rows = this.data.rows;
 

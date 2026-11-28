@@ -29,6 +29,11 @@ export type Shown = { kind: "image" | "video" | "html" | "pdf" | "bpmn"; title: 
 
 const SVG = "http://www.w3.org/2000/svg";
 
+/** `c` when it is a plain hex colour, else "": it lands in a style. */
+function hexOf(c: string | null | undefined): string {
+  return c && /^#[0-9a-f]{3,8}$/i.test(c) ? c : "";
+}
+
 function mark(d: string): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "0 0 10 10");
@@ -83,6 +88,10 @@ class Chat {
   private icons: HTMLElement[] = [];
   /** The Dock's sheet header, moved into this row (sheet.ts Sheet): one row of tools. */
   private extra: HTMLElement[] = [];
+  /** Where you are: the workspace's name after a swatch of its colour, at
+   *  the head of the tab row. The colour is the sheet's --ws (Sheet.paintWs). */
+  private wsEl = document.createElement("span");
+  private wsName = document.createElement("span");
 
   /** Take the sheet's own tools into the tab row. Its cmux button replaces
    *  this row's jump, so there is one way to cmux, not two. */
@@ -150,6 +159,14 @@ class Chat {
 
   constructor() {
     this.el.className = "sheet-chat";
+    this.wsEl.className = "sheet-ws";
+    const dot = document.createElement("i");
+    dot.className = "sheet-ws-dot";
+    dot.setAttribute("aria-hidden", "true");
+    this.wsName.className = "sheet-ws-name";
+    this.wsEl.append(dot, this.wsName);
+    // The column's width moves with the window and the splitter: refit then.
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitName()).observe(this.bar);
     this.bar.className = "sheet-chat-sessions";
     this.bar.hidden = true;
     this.tabsEl.className = "sheet-chat-tabs";
@@ -426,6 +443,16 @@ class Chat {
     el.classList.toggle("clip-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
   }
 
+  /** The workspace's name gives way first: where the row would wrap with it,
+   *  it is the swatch alone (its tooltip names it), so the tools keep their line. */
+  private fitName(): void {
+    const bar = this.bar;
+    if (bar.hidden || !this.wsEl.isConnected) return;
+    bar.classList.remove("ws-tight");
+    const last = bar.lastElementChild as HTMLElement | null;
+    if (last && last.offsetTop > this.wsEl.offsetTop + 4) bar.classList.add("ws-tight");
+  }
+
   /** The tab row's tools: + (a new native session), History ▾ (the workspace's
    *  stored conversations), and Resume Claude on a shell with one to resume. */
   private drawSessions(t: Tile): void {
@@ -541,6 +568,11 @@ class Chat {
     // The row carries the tabs and icons: draw it now, sessions fill in when they load.
     if (this.bar.hidden) this.drawSessions(t);
     else this.drawTabs();
+    // The workspace's name leads the row, whatever redrew the rest of it.
+    this.wsName.textContent = t.workspace_title || t.label;
+    this.wsEl.title = `You are in ${this.wsName.textContent}`;
+    if (this.bar.firstChild !== this.wsEl) this.bar.prepend(this.wsEl);
+    this.fitName();
     this.term.show(t.surface);
     this.term.agentState(t.state, t.since);
     this.drawPlain(t);
@@ -964,8 +996,29 @@ export class Sheet {
     this.kin.replaceChildren(label, ...chips);
   }
 
+  /** The workspace's own colour (its cmux custom_color) on the sheet as
+   *  --ws-raw: the band across its top and the swatch before its name wear
+   *  it (index.html lifts it per theme as --ws). Only a plain hex gets
+   *  through, as on the board; none leaves the band clear. */
+  private paintWs(): void {
+    const ws = this.workspace();
+    const hex = ws ? hexOf(this.tiles.find((t) => t.workspace === ws && t.color)?.color) : "";
+    if (hex) this.el.style.setProperty("--ws-raw", hex);
+    else this.el.style.removeProperty("--ws-raw");
+    this.el.classList.toggle("ws-owned", !!hex);
+  }
+
+  /** The colour of the workspace whose worktree is `dir`, for the Wake's
+   *  picker: "" when no live pane works there. */
+  colorOfDir(dir: string): string {
+    if (!dir) return "";
+    const t = this.tiles.find((x) => x.color && (x.root === dir || x.cwd === dir));
+    return hexOf(t?.color);
+  }
+
   private drawChat(): void {
     const t = this.tile();
+    this.paintWs();
     this.body.classList.toggle("with-chat", !!t);
     this.fold();
     if (t) this.chat.show(t, this.paneTiles());

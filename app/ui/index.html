@@ -33,6 +33,15 @@
       @media (prefers-color-scheme: dark) {
         :root { --shade: rgba(0, 0, 0, 0.4); }
       }
+      /* A workspace's own colour, where you are (Sheet.paintWs sets --ws-raw).
+         cmux's sixteen are dark (Charcoal, Navy) and Everforest's light, so
+         --ws holds its lightness to a band that clears 3:1 on each theme's
+         ground, and floors its chroma so a grey still reads as a hue. It is
+         never a word colour: text stays on the text roles (ADR 0044). */
+      :root { --ws-lo: 0.67; --ws-hi: 0.82; }
+      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --ws-lo: 0.4; --ws-hi: 0.54; } }
+      :root[data-theme="light"] { --ws-lo: 0.4; --ws-hi: 0.54; }
+      [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) max(c, 0.07) h); }
       html, body { height: 100%; }
       body {
         margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
@@ -106,6 +115,11 @@
       .sheet { display: flex; height: 100%; background: var(--bg); }
       .sheet[hidden] { display: none; }
       .sheet-card { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--card); }
+      /* Where you are: a band of the workspace's colour across the top of
+         its terminal and the column beside it, the same hex as its card's
+         ring on the board. A switch glides it to the next colour; it never
+         moves. Clear for a workspace with no colour. */
+      .sheet-card { border-top: 3px solid var(--ws, transparent); transition: border-top-color 0.18s ease; }
       .sheet-say { flex: 1; color: var(--bad-t); font-size: var(--fs-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .sheet-btn {
         display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: var(--fs-2); color: var(--fg);
@@ -240,6 +254,21 @@
       .sheet-kin-chip.done { opacity: 0.6; }
       .sheet-kin-chip:disabled:not(.here) { opacity: 0.4; cursor: default; border-style: dashed; }
       .sheet-chat-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); }
+      /* The workspace's name leads the row, after a swatch of its colour. A
+         rounded square, not a dot: the dots on the tabs are states. Where
+         the row would wrap with the name, the swatch alone stays (Chat.fitName;
+         its tooltip names it). */
+      .sheet-ws {
+        display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 11em;
+        min-height: 24px; padding-right: 8px; border-right: 1px solid var(--line); font-weight: 600; color: var(--fg);
+      }
+      .sheet-ws-dot {
+        flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent);
+        box-shadow: inset 0 0 0 1px var(--ws, var(--muted)); transition: background-color 0.18s ease, box-shadow 0.18s ease;
+      }
+      .sheet-ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sheet-chat-sessions.ws-tight .sheet-ws-name { display: none; }
+      .sheet-chat-sessions.ws-tight .sheet-ws { padding-right: 6px; }
       /* One tab per live pane: they scroll sideways when they do not fit, and
          the edge they run past fades. + and History stay put at the end. */
       /* The tabs hold the state that needs you, so they keep room for at least one
@@ -326,6 +355,20 @@
       .menu-item:focus-visible, .sheet-tabmenu-item:focus-visible, .pb-btn:focus-visible, .ph-btn:focus-visible, .ps-btn:focus-visible,
       .newws-source-x:focus-visible, .rc-passed > summary:focus-visible, .sheet-btn:focus-visible, .r-rail-stage:focus-visible {
         outline: 2px solid var(--accent); outline-offset: -2px;
+      }
+      /* Press: a control dips a little while held and springs back on
+         release, so a click is felt before its result lands. Transform only,
+         so nothing around it moves; quick and ease-out, because these are
+         pressed hundreds of times a day. Off entirely under reduced motion. */
+      @media (prefers-reduced-motion: no-preference) {
+        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .tuck-btn, .tuck-chip,
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button) {
+          transition: transform 0.1s cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .tuck-btn, .tuck-chip,
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button):active:not(:disabled) {
+          transform: scale(0.97);
+        }
       }
       /* Reduced motion means nothing in this window animates (ADR 0021's rule,
          held app-wide): each file still names its own static stand-in, and this

@@ -723,12 +723,20 @@ render({ rows: [
 checks.push(["tier rules style a row's own head, never its children's",
   !/\.(attend|running|wilt|done|quiet) \.(badge|top|nm|cost|chips|dial)\b/.test(css)]);
 
-// No edge stripe and no dot. The worktree colour is only the ring round the
-// row you stand in: a dot beside the name or the branch read as one more state.
-checks.push(["the worktree colour draws no dot and no stripe, only the ring of the row you stand in",
+// No edge stripe and no dot: a dot beside the name or the branch read as one
+// more state. The worktree colour is a corner wash on every card it owns and
+// the ring round the row you stand in.
+checks.push(["the worktree colour draws no dot and no stripe: a corner wash on each card, the ring on the row you stand in",
   !/class="own"/.test(qo) && !/\.own\{/.test(css) &&
   !/inset\s+\d+px\s+0\s+0\s+0\s+var\(--own\)/.test(css) &&
+  /\.row\.owned,[^{]*\{[^}]*radial-gradient\([^)]*at 0 0/.test(css) &&
   /\.row\.here\{box-shadow:0 0 0 2px var\(--own/.test(css)]);
+// A workspace that arrives after the first push blooms its colour once; the
+// first push marks nothing fresh, and reduced motion stops the bloom.
+checks.push(["a new card blooms its colour once, never on the first push, and never under reduced motion",
+  /if \(!first\) el\.classList\.add\("fresh"\)/.test(script) &&
+  /\.row\.owned\.fresh::after\{[^}]*animation:bloom/.test(css) &&
+  /prefers-reduced-motion:reduce\)\{[\s\S]*\.row\.owned\.fresh::after\{animation:none\}/.test(css)]);
 // The header is the jump with no arrow: its ground lifts on hover.
 checks.push(["no arrow on any header, and no rule for one; the hover ground is the cue",
   !/\.go\b/.test(css) && /\.top\.jumps:hover\{background:/.test(css)]);
