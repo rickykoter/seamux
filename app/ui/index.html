@@ -130,21 +130,29 @@
          ring on the board. A background layer 3px tall, so a new workspace's
          band can sweep in (.ws-sweep). A switch changes it in the same frame
          as everything else: the most frequent act never animates. Clear for
-         a workspace with no colour. */
-      .sheet-card { padding-top: 3px; background: linear-gradient(var(--ws, transparent), var(--ws, transparent)) 0 0 / 100% 3px no-repeat, var(--card); }
+         a workspace with no colour. Its first quarter is full colour (3:1 on
+         the ground), where the eye starts and the swatch sits; past that it
+         fades to a quarter of its strength, so it marks the place without
+         shouting it. */
+      .sheet-card {
+        --band: linear-gradient(90deg, var(--ws, transparent) 0 25%, color-mix(in oklch, var(--ws, transparent) 25%, transparent));
+        padding-top: 3px; background: var(--band) 0 0 / 100% 3px no-repeat, var(--card);
+      }
       /* The header rows under the band (the family strip, the pane row, the
          side column's tabs) take a faint wash of the same colour, so the band,
          the rows and the board card read as one workspace. Its chroma is capped,
-         so a vivid colour (amber) tints no harder than a soft one. Faint enough that
+         so a vivid colour (amber) tints no harder than a soft one, and it mixes in
+         oklab: in oklch the near-grey ground has no hue to hold, so even 4% took
+         the colour's whole hue and read brown. Faint enough that
          every word on them keeps 4.5:1; plain where there is no colour. */
-      .sheet { --head: var(--bg); --head-mix: 10%; }
-      .sheet.ws-near-attend { --head-mix: 7%; }
-      .sheet[style*="--ws-raw"] { --head: color-mix(in oklch, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
+      .sheet { --head: var(--bg); --head-mix: 14%; }
+      .sheet.ws-near-attend { --head-mix: 9%; }
+      .sheet[style*="--ws-raw"] { --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
       /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
          as lines: a double rule for the band, hollow swatches, a double ring
          on its board card, a dotted collar. Solid amber stays the one thing
          that means a session waits on you; a dashed band read as caution tape. */
-      .sheet.ws-near-attend .sheet-card { background: linear-gradient(var(--ws) 0 1px, transparent 1px 2px, var(--ws) 2px 3px) 0 0 / 100% 3px no-repeat, var(--card); }
+      .sheet.ws-near-attend .sheet-card { background: linear-gradient(var(--card), var(--card)) 0 1px / 100% 1px no-repeat, var(--band) 0 0 / 100% 3px no-repeat, var(--card); }
       /* A workspace just made here: its band sweeps in from the left once,
          when its colour first arrives (Sheet.paintWs). Never on a switch. */
       @media (prefers-reduced-motion: no-preference) {

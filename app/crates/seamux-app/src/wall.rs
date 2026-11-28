@@ -194,16 +194,36 @@ pub fn is_outside(cwd: &str, root: &str) -> bool {
     !(c == r || c.starts_with(&format!("{r}/")))
 }
 
-/// Workspace UUID to its cmux colour (custom_color), from workspace.list;
-/// only workspaces that have one.
+/// Workspace UUID to its colour, from workspace.list: cmux's own
+/// custom_color, else the colour crew-color registered for its worktree (the
+/// root: pin in its description, else its folder), the same lookup the
+/// board's cards use (crew-board state.rs). The tmux backend has no
+/// custom_color, so there the registry is the only source; without it the
+/// Dock showed no colour while the board's cards wore theirs. Only
+/// workspaces that have a colour.
 pub fn colors(workspaces: &Value) -> HashMap<String, String> {
+    colors_with(workspaces, &crew_core::colors::peek)
+}
+
+/// `colors`, with the registry lookup passed in (tests pass a fake one).
+pub fn colors_with(workspaces: &Value, registered: &dyn Fn(&str) -> Option<String>) -> HashMap<String, String> {
     let rows = workspaces.get("workspaces").unwrap_or(workspaces);
+    let text = |w: &Value, k: &str| w.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
     rows.as_array()
         .map(|a| {
             a.iter()
                 .filter_map(|w| {
                     let id = w.get("id")?.as_str()?.to_string();
-                    let c = w.get("custom_color")?.as_str()?.trim().to_string();
+                    let own = text(w, "custom_color");
+                    if !own.is_empty() {
+                        return Some((id, own));
+                    }
+                    let dir = text(w, "current_directory");
+                    if dir.is_empty() {
+                        return None;
+                    }
+                    let c = registered(&crew_core::worktree::root_or(&text(w, "description"), &dir))?;
+                    let c = c.trim().to_string();
                     (!c.is_empty()).then_some((id, c))
                 })
                 .collect()
@@ -905,6 +925,29 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_workspace_wears_cmux_colour_else_the_one_crew_registered_for_its_root() {
+        let list = serde_json::json!({ "workspaces": [
+            // cmux's own colour wins over the registry's.
+            { "id": "A", "custom_color": "#C0392B", "current_directory": "/w/a" },
+            // The tmux backend: no custom_color, so the registry's, keyed by its folder.
+            { "id": "B", "current_directory": "/w/b" },
+            // A folder the registry has no colour for: none.
+            { "id": "C", "current_directory": "/w/c" },
+            // No folder: nothing to look up.
+            { "id": "D", "custom_color": "" },
+        ]});
+        let reg = |root: &str| match root {
+            "/w/a" => Some("#000000".to_string()),
+            "/w/b" => Some("#1565C0".to_string()),
+            _ => None,
+        };
+        let c = colors_with(&list, &reg);
+        assert_eq!(c.get("A").map(String::as_str), Some("#C0392B"));
+        assert_eq!(c.get("B").map(String::as_str), Some("#1565C0"));
+        assert!(!c.contains_key("C") && !c.contains_key("D"));
+    }
 
     #[test]
     fn resume_line_starts_in_a_shell_and_swaps_in_an_agent() {
