@@ -50,7 +50,8 @@ fn root_of(cwd: &str) -> String {
 }
 
 /// Mark each row whose worktree is quieted: `"tuck": "mute"|"snooze"|"tuck"`,
-/// and on a snoozed row `"until"` (ms since the epoch).
+/// on a snoozed row `"until"` (ms since the epoch), and on a parked one
+/// `"parked": "pending"|"closed"`.
 pub fn mark(rows: &mut [Value], levels: &HashMap<String, Quiet>, root: impl Fn(&str) -> String) {
     if levels.is_empty() {
         return;
@@ -63,9 +64,36 @@ pub fn mark(rows: &mut [Value], levels: &HashMap<String, Quiet>, root: impl Fn(&
                 if let Some(u) = q.until {
                     o.insert("until".into(), Value::from(u));
                 }
+                if let Some(p) = &q.park {
+                    o.insert("parked".into(), Value::String(p.clone()));
+                }
             }
         }
     }
+}
+
+/// A row for each parked worktree that has none: its workspaces are closed,
+/// so no workspace row carries it, yet the Dock's hidden shelf still lists
+/// it, to be brought back. Its id is the first workspace it closed (the id
+/// a tmux restore reopens it under), else its path.
+pub fn parked_rows(rows: &[Value], levels: &HashMap<String, Quiet>, root: impl Fn(&str) -> String) -> Vec<Value> {
+    let held: std::collections::HashSet<String> = rows.iter()
+        .filter_map(|r| r.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()))
+        .map(&root)
+        .collect();
+    let mut out: Vec<(String, Value)> = levels.iter()
+        .filter(|(path, q)| q.level == "tuck" && q.park.is_some() && !held.contains(*path))
+        .map(|(path, q)| {
+            let id = q.workspaces.first().cloned().unwrap_or_else(|| path.clone());
+            let name = if q.name.is_empty() { path.rsplit('/').next().unwrap_or(path).to_string() } else { q.name.clone() };
+            (path.clone(), serde_json::json!({
+                "id": id, "name": name, "cwd": path, "kind": "quiet", "badge": "parked", "said": "",
+                "chips": [], "tuck": "tuck", "parked": q.park.clone().unwrap_or_default(),
+            }))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.into_iter().map(|(_, r)| r).collect()
 }
 
 /// A row that needs you (the attend tier) breaks its snooze: it loses its
@@ -82,10 +110,14 @@ pub fn break_snoozes(rows: &mut [Value]) {
     }
 }
 
-/// The live store, laid over `rows`.
-pub fn mark_live(rows: &mut [Value]) {
+/// The live store, laid over `rows`, with a row added for each parked
+/// worktree that has nothing open.
+pub fn mark_live(rows: &mut Vec<Value>) {
     let text = std::fs::read_to_string(file()).unwrap_or_default();
-    mark(rows, &levels(&text, crew_core::history::now_ms()), root_of);
+    let lv = levels(&text, crew_core::history::now_ms());
+    mark(rows, &lv, root_of);
+    let more = parked_rows(rows, &lv, root_of);
+    rows.extend(more);
 }
 
 #[cfg(test)]
@@ -102,6 +134,25 @@ mod tests {
         let got: Vec<_> = rows.iter().map(|r| r.get("tuck").and_then(Value::as_str).unwrap_or("")).collect();
         assert_eq!(got, vec!["tuck", "mute", "", ""]);
         assert!(levels("not json", 0).is_empty());
+    }
+
+    #[test]
+    fn a_parked_worktree_keeps_a_shelf_row_once_its_workspaces_are_closed() {
+        let text = r#"{"version":1,"entries":[
+            {"path":"/w/a","level":"tuck","at":1,"name":"alpha","park":"closed","workspaces":["W1","W2"]},
+            {"path":"/w/b","level":"tuck","at":1,"name":"beta","park":"pending","workspaces":["W3"]},
+            {"path":"/w/c","level":"tuck","at":1,"name":"gamma"},
+            {"path":"/w/d","level":"tuck","at":1,"park":"closed"}]}"#;
+        let lv = levels(text, 0);
+        let mut rows = vec![json!({"id": "W3", "cwd": "/w/b/sub"})];
+        let root = |c: &str| if c.starts_with("/w/b") { "/w/b".to_string() } else { c.to_string() };
+        mark(&mut rows, &lv, root);
+        assert_eq!((rows[0]["tuck"].as_str(), rows[0]["parked"].as_str()), (Some("tuck"), Some("pending")));
+        let more = parked_rows(&rows, &lv, root);
+        assert_eq!(more.len(), 2, "b has its own row and c is not parked: {more:?}");
+        assert_eq!(more[0], json!({"id": "W1", "name": "alpha", "cwd": "/w/a", "kind": "quiet", "badge": "parked", "said": "",
+                                   "chips": [], "tuck": "tuck", "parked": "closed"}));
+        assert_eq!((more[1]["id"].as_str(), more[1]["name"].as_str()), (Some("/w/d"), Some("d")), "no workspaces, no name: its path");
     }
 
     #[test]

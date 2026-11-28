@@ -324,6 +324,12 @@ in one collapsed "hidden" shelf at the foot of the rail, each saying why.
   tomorrow 9am, until Monday 9am, or until you bring it back. A timed row
   says when it comes back. A question, a shut gate or a review brings it
   back early. Red CI or a conflict waits until the time is up.
+- **Park** a row to hide it with nothing running. Its terminal and Claude
+  close now, or when the turn ends if one is running, and the session is
+  kept. Show it again from the hidden shelf or the search palette and the
+  workspace reopens with Claude resumed. Park refuses when something else
+  (a dev server, a build) runs in the workspace, or a plan holds it. Bringing back
+  any hidden row whose terminal was closed reopens it on its newest session.
 - **Settle** needs no click. A row whose PR merged, with no agent working
   and no pane activity for 2 hours, moves to the hidden shelf as "merged
   and idle". Any new activity brings it back. `"settleHours"` in

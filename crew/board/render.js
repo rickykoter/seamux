@@ -979,17 +979,29 @@ function __boardRender(d) {
   // only on a row a usage limit stopped (or one already armed, to undo it).
   var SNOOZES = [["1h", "Hide for 1 hour"], ["3h", "Hide for 3 hours"],
     ["tomorrow", "Hide until tomorrow 9 AM"], ["monday", "Hide until Monday 9 AM"]];
+  // Park sits with the tuck: it hides the same way, and also closes the
+  // workspace's terminal and Claude (now, or when the turn ends). A parked
+  // row with nothing open has one way out: back, resumed.
+  var PARK_TIP = "Close its terminal and Claude (when the turn ends, if one is running). Bringing it back resumes the session.";
   function tuckOf(a) {
     if (!inApp || !a.cwd) return "";
-    var item = function (label, x) { return '<span class="tki" data-a="tuck" data-x="' + x + '">' + label + "</span>"; };
+    var item = function (label, x, tip) {
+      return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ">" + label + "</span>";
+    };
     var sep = '<span class="tks" role="separator"></span>';
+    if (a.parked === "closed") {
+      return '<span class="tk" data-a="tk" title="Bring back" aria-label="Bring back and resume">' +
+        '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
+        '<span class="tkm">' + item("Bring back and resume", "none") + "</span>";
+    }
     var back = item("Show again", "none");
     var snooze = a.tuck === "snooze" ? back :
       SNOOZES.map(function (s) { return item(s[1], "snooze:" + s[0]); }).join("");
     return '<span class="tk" data-a="tk" title="Hide" aria-label="Hide or show again">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
       '<span class="tkm">' + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
-      (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) + resumeOf(a, sep) + "</span>";
+      (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
+      (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) + "</span>";
   }
   function resumeOf(a, sep) {
     if (!a.limited && !a.armed) return "";
@@ -1001,7 +1013,8 @@ function __boardRender(d) {
   // Why a row is on the hidden shelf, in muted words of its own: a snoozed
   // row says when it comes back ("until 3:00 PM" today, else "until Mon
   // 9:00 AM", clockOf's format), a settled one that it is merged and idle, a
-  // tucked one that it waits for you.
+  // tucked one that it waits for you (a parked one, that it is closed and
+  // resumes on its way back, or that it closes when its turn ends).
   // A settled row's reclaim is a link in its reason, so every shelf row has
   // the one shape: name, why. No badge: "idle" or "merged" beside "merged and
   // idle" said the row's state twice.
@@ -1009,6 +1022,8 @@ function __boardRender(d) {
     var s = shelfOf(a);
     if (s === "settled") return '<span class="why">merged and idle' + ((a.chips || []).indexOf("reclaim") >= 0 ?
       ' \u00b7 <span class="rcl" data-a="reclaim" title="' + esc(TIP.reclaim) + '">reclaim</span>' : "") + "</span>";
+    if (s === "tucked" && a.parked === "closed") return '<span class="why">parked, resumes when you bring it back</span>';
+    if (s === "tucked" && a.parked) return '<span class="why">parking when the turn ends</span>';
     if (s === "tucked") return '<span class="why">until you bring it back</span>';
     if (s !== "snoozed") return "";
     if (!a.until) return '<span class="why">for now</span>';

@@ -9,12 +9,18 @@ import { say, UNTIL_SHORT, untilSaid, wakesAt, type Level, type TuckRow } from "
 /** A hidden row's until: "until it needs you", "until 3:00 PM", "until you
  *  bring it back". Every level reads as hidden; only the until differs. */
 const untilOf = (r: Row): string =>
+  r.park ? PARKED[r.park] :
   r.level === "mute" || r.level === "snooze" || r.level === "tuck" ? untilSaid(r.level as Level, r.until || undefined) : "";
+
+/** A parked row's words, full and cut to the narrow column. */
+const PARKED = { closed: "parked, resumes when you bring it back", pending: "parking when the turn ends" } as const;
+const PARKED_SHORT = { closed: "parked", pending: "parking" } as const;
 
 /** A hidden row's until, for the row's narrow right column: "until needed",
  *  a snooze's "until 3 PM" (its :00 dropped), or "until you ask" for a plain
  *  hide. The full words (untilOf) are in the row's tooltip. */
 const untilShort = (r: Row): string =>
+  r.park ? PARKED_SHORT[r.park] :
   r.level === "snooze" ? (r.until ? `until ${wakesAt(r.until).replace(/:00(?=\s)/, "")}` : "for now") : r.level === "mute" || r.level === "tuck" ? UNTIL_SHORT[r.level] : "";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -616,8 +622,7 @@ export class Palette {
     if (!r) return;
     if (r.tuckPath && (restore || !r.ws)) {
       try {
-        await invoke("tuck_restore", { path: r.tuckPath });
-        say(`Showing again: ${r.name}`);
+        say(await invoke<string>("tuck_restore", { path: r.tuckPath }));
       } catch (e) {
         say(String(e), undefined, true);
         return;

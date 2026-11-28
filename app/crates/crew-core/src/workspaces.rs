@@ -1076,8 +1076,19 @@ pub fn restore(cwd: &str) -> (bool, String) {
     let sid = sval(rec.get("session_id"));
     let cmd = if sid.is_empty() { "claude".to_string() } else { format!("claude --resume {sid}") };
     let title = sval(rec.get("title"));
-    let Some(c) = cmux() else { return restore_on_tmux(cwd, &rec, &title, &cmd) };
-    let out = match c.workspace_create(if title.is_empty() { None } else { Some(&title) }, cwd, &cmd, true) {
+    let (ok, msg) = open_at(cwd, &title, &sval(rec.get("color")), &cmd, &sval(rec.get("workspace_id")));
+    if ok {
+        let _ = update(|recs| recs.remove(cwd));
+    }
+    (ok, msg)
+}
+
+/// Open a workspace at `cwd` running `cmd`, titled `title` (and coloured
+/// `color` on cmux), and show it. On tmux it comes back under `old_id` when
+/// that id is free, so what is keyed by it carries on. -> (ok, message)
+pub fn open_at(cwd: &str, title: &str, color: &str, cmd: &str, old_id: &str) -> (bool, String) {
+    let Some(c) = cmux() else { return open_on_tmux(cwd, title, cmd, old_id) };
+    let out = match c.workspace_create(if title.is_empty() { None } else { Some(title) }, cwd, cmd, true) {
         Ok(o) => o,
         Err(e) => return (false, format!("cmux did not open {cwd} ({e})")),
     };
@@ -1087,29 +1098,24 @@ pub fn restore(cwd: &str) -> (bool, String) {
         return (false, format!("cmux did not open {cwd} ({why})"));
     }
     let r = out.stdout.split_whitespace().find(|t| t.starts_with("workspace:")).unwrap_or("").to_string();
-    let color = sval(rec.get("color"));
     if !r.is_empty() && !color.is_empty() {
-        let _ = c.workspace_action(&r, &cmux::WorkspaceAction::SetColor(color));
+        let _ = c.workspace_action(&r, &cmux::WorkspaceAction::SetColor(color.to_string()));
     }
-    let _ = update(|recs| recs.remove(cwd));
-    let shown = if title.is_empty() { cwd.to_string() } else { title };
+    let shown = if title.is_empty() { cwd } else { title };
     (true, format!("restored {shown}{}", if r.is_empty() { String::new() } else { format!(" in {r}") }))
 }
 
-/// `restore` on the tmux backend: the archived workspace again under its
-/// old id when it is free (what is keyed by it carries on), else a new one.
-fn restore_on_tmux(cwd: &str, rec: &Value, title: &str, cmd: &str) -> (bool, String) {
+/// `open_at` on the tmux backend: under `old_id` when it is free, else a new one.
+fn open_on_tmux(cwd: &str, title: &str, cmd: &str, old_id: &str) -> (bool, String) {
     use crate::backend::Backend;
     let t = crate::backend::tmux::TmuxBackend::default();
-    let old = sval(rec.get("workspace_id"));
-    let opened = if cmux::is_uuid(&old) {
-        t.revive(&old, title, cwd, cmd).map(|_| old.clone()).or_else(|_| t.open_workspace(Path::new(cwd), cmd).map(|(r, _)| r))
+    let opened = if cmux::is_uuid(old_id) {
+        t.revive(old_id, title, cwd, cmd).map(|_| old_id.to_string()).or_else(|_| t.open_workspace(Path::new(cwd), cmd).map(|(r, _)| r))
     } else {
         t.open_workspace(Path::new(cwd), cmd).map(|(r, _)| r)
     };
     match opened {
         Ok(ws) => {
-            let _ = update(|recs| recs.remove(cwd));
             crate::focus::open(&ws, None);
             (true, format!("restored {}", if title.is_empty() { cwd } else { title }))
         }

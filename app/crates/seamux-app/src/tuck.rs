@@ -12,6 +12,10 @@
 //! snooze hides it until `until` passes or it asks; tuck hides it from the
 //! Dock until it is restored. Nothing here
 //! touches cmux: the workspace and its agent keep running.
+//!
+//! A park is a tuck that also closes the worktree's workspaces (park.rs):
+//! `"park": "pending"` until each one's turn ends and it is archived, then
+//! `"closed"`. Bringing it back reopens them and resumes their Claude.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -50,6 +54,23 @@ impl Level {
     }
 }
 
+/// Where a park is: waiting on a turn to end, or closed (archived).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Park {
+    Pending,
+    Closed,
+}
+
+impl Park {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Park::Pending => "pending",
+            Park::Closed => "closed",
+        }
+    }
+}
+
 /// One quieted worktree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
@@ -64,6 +85,13 @@ pub struct Entry {
     /// When a snooze ends (ms since the epoch); only snooze sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<u64>,
+    /// Set on a parked tuck only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub park: Option<Park>,
+    /// The workspaces a park closes (ids), so the Dock can keep a row for
+    /// them once they are gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<String>,
 }
 
 /// One change to the store at a time in this process (the app is its only
@@ -128,9 +156,49 @@ impl Store {
         let _held = WRITE.lock().unwrap_or_else(|p| p.into_inner());
         let mut entries: Vec<Entry> = self.load().into_iter().filter(|e| e.path != root).collect();
         if let Some(level) = level {
-            entries.push(Entry { path: root.to_string(), level, at, name: name.to_string(), until });
+            entries.push(Entry { path: root.to_string(), level, at, name: name.to_string(), until, park: None, workspaces: Vec::new() });
         }
         self.save(&entries)
+    }
+
+    /// The entry for `root`, if it has one.
+    pub fn get(&self, root: &str) -> Option<Entry> {
+        self.load().into_iter().find(|e| e.path == root)
+    }
+
+    /// Park `root`: a tuck, pending until `workspaces` are closed. Replaces
+    /// any entry it had.
+    pub fn park(&self, root: &str, name: &str, at: u64, workspaces: &[String]) -> Result<(), String> {
+        if root.is_empty() {
+            return Err("no worktree to park".into());
+        }
+        let _held = WRITE.lock().unwrap_or_else(|p| p.into_inner());
+        let mut entries: Vec<Entry> = self.load().into_iter().filter(|e| e.path != root).collect();
+        entries.push(Entry {
+            path: root.to_string(),
+            level: Level::Tuck,
+            at,
+            name: name.to_string(),
+            until: None,
+            park: Some(Park::Pending),
+            workspaces: workspaces.to_vec(),
+        });
+        self.save(&entries)
+    }
+
+    /// Move `root`'s park on: `Some(Closed)` once its workspaces are closed,
+    /// `None` to leave it a plain tuck (a park that could not close). The
+    /// ids stay, so bringing it back reopens any it did close. Only a
+    /// parked entry changes; returns whether one did.
+    pub fn set_park(&self, root: &str, park: Option<Park>) -> Result<bool, String> {
+        let _held = WRITE.lock().unwrap_or_else(|p| p.into_inner());
+        let mut entries = self.load();
+        let Some(e) = entries.iter_mut().find(|e| e.path == root && e.park.is_some()) else { return Ok(false) };
+        if e.park == park {
+            return Ok(false);
+        }
+        e.park = park;
+        self.save(&entries).map(|_| true)
     }
 
     /// Unmute every muted worktree; tucked ones stay. Returns how many.
@@ -275,6 +343,31 @@ mod tests {
         assert_eq!(root_of(&d.join("plain").to_string_lossy()), crew_store::wskey(&d.join("plain").to_string_lossy()));
         assert_eq!(root_of(""), "");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn tuck_a_park_is_a_tuck_that_moves_from_pending_to_closed() {
+        let s = store("park");
+        assert!(s.park("", "x", 1, &[]).is_err());
+        s.set("/w/b", Some(Level::Mute), "b", 1).unwrap();
+        s.park("/w/a", "a", 2, &["W1".into()]).unwrap();
+        let a = s.get("/w/a").unwrap();
+        assert_eq!((a.level, a.park, a.workspaces.clone()), (Level::Tuck, Some(Park::Pending), vec!["W1".to_string()]));
+        let text = std::fs::read_to_string(&s.file).unwrap();
+        assert!(text.contains("\"park\": \"pending\""), "{text}");
+        assert_eq!(text.matches("\"park\"").count(), 1, "a mute writes no park: {text}");
+        assert!(s.set_park("/w/a", Some(Park::Closed)).unwrap());
+        assert!(!s.set_park("/w/a", Some(Park::Closed)).unwrap(), "no change, no write");
+        assert!(!s.set_park("/w/b", Some(Park::Closed)).unwrap(), "a mute is not parked");
+        assert_eq!(s.get("/w/a").unwrap().park, Some(Park::Closed));
+        assert!(s.set_park("/w/a", None).unwrap());
+        let a = s.get("/w/a").unwrap();
+        assert_eq!((a.level, a.park, a.workspaces.len()), (Level::Tuck, None, 1), "a park that could not close stays tucked, keeping its ids");
+        // Hiding it another way drops the park.
+        s.park("/w/a", "a", 3, &[]).unwrap();
+        s.set("/w/a", Some(Level::Tuck), "a", 4).unwrap();
+        assert_eq!(s.get("/w/a").unwrap().park, None);
+        let _ = std::fs::remove_dir_all(s.file.parent().unwrap());
     }
 
     #[test]
