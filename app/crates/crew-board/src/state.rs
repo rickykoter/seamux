@@ -189,8 +189,9 @@ pub fn tmux_rows(
             };
             let pr_str = |k: &str| pr.get(k).and_then(Value::as_str).unwrap_or("").to_string();
             // The colour crew-color gave the worktree, keyed by its root (the
-            // root: pin, else its folder); none when it gave none, as cmux
-            // shows no custom_color then.
+            // root: pin, else its folder, or the worktree that folder sits in:
+            // colors::peek_within); none when it gave none, as cmux shows no
+            // custom_color then.
             let color = if w.cwd.is_empty() { String::new() } else {
                 color(&crew_core::worktree::root_or(&synced, &w.cwd)).unwrap_or_default()
             };
@@ -217,7 +218,7 @@ pub fn workspaces(fast: bool, forced: Option<&str>) -> Vec<Value> {
             .into_iter()
             .map(|(id, d, pr)| (id.to_ascii_uppercase(), (d, pr)))
             .collect();
-        return tmux_rows(&rows, &live, forced, &|p| crew_core::status::read(&dir, p), &facts, &crew_core::colors::peek);
+        return tmux_rows(&rows, &live, forced, &|p| crew_core::status::read(&dir, p), &facts, &crew_core::colors::peek_within);
     }
     let Some(c) = cmux_cli::client() else { return Vec::new() };
     let listed = match c.workspace_list(None) {
