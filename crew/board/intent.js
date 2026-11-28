@@ -59,7 +59,7 @@ function __boardIntent(cfg) {
   // newer handler, and the check inside the listener retires the older one --
   // which is why removeEventListener is not needed (and not possible: the old
   // function is not reachable from here).
-  var V = "24";
+  var V = "25";
   var host = document.getElementById("rows");
   if (!host) return "no #rows";
 
@@ -110,13 +110,29 @@ function __boardIntent(cfg) {
       // with a line of ground between: "here" and "needs you" stay two
       // strokes even when the worktree's own colour is amber.
       // The ground is background-color, so the card's corner wash stays.
-      ".row.appsel{outline:2px solid var(--own-r,var(--fg2));outline-offset:-3px;background-color:var(--bg-hover)}" +
+      ".row.appsel{outline:2px solid var(--own-r,var(--fg2));outline-offset:-3px;background-color:var(--sel-body)}" +
       // A worktree colour near amber rings as a double line, as the app's band
       // is a double rule: a solid amber stroke stays "needs you".
       ".row.appsel.near{outline-style:double;outline-width:3px;outline-offset:-4px}" +
       // ...and on a card that needs you, the ring is neutral: its amber
       // hairline is the card's one amber stroke.
       ".row.appsel.near.attend{outline:2px solid var(--fg2);outline-offset:-3px}" +
+      // Its header is a title bar: darker than the card, edge to edge. The
+      // header reaches out over the row's padding (--hp-y, --hp-x, the padding
+      // each kind of row has) and pads back by the same, so nothing moves when
+      // the app switches. Folded, the header is the whole card.
+      ".row.appsel{--hp-y:6px;--hp-x:9px}.row.appsel.quiet{--hp-y:3px}" +
+      "#rows details.away>.row.appsel{--hp-y:3px;--hp-x:5px}.kids>.row.kid.appsel{--hp-y:0px;--hp-x:2px}" +
+      ".row.appsel>.top{background:var(--sel-head);margin:calc(-1*var(--hp-y)) calc(-1*var(--hp-x)) -3px;" +
+      "padding:var(--hp-y) var(--hp-x) 3px;border-radius:9px 9px 0 0}" +
+      ".row.appsel.fd:not(.open)>.top{margin-bottom:calc(-1*var(--hp-y));padding-bottom:var(--hp-y);border-radius:9px}" +
+      ".row.appsel.quiet>.top{border-radius:7px 7px 0 0}.row.appsel.quiet.fd:not(.open)>.top{border-radius:7px}" +
+      "#rows .kids>.row.kid.appsel>.kidhd{margin-bottom:0;padding-bottom:0;border-radius:6px}" +
+      // Hovered or pressed, the lift lies over the dark rather than replacing it;
+      // on the fold gutter the header stays as it is.
+      ".row.appsel>.top.jumps:hover{background:linear-gradient(var(--hover-a),var(--hover-a)),var(--sel-head)}" +
+      ".row.appsel>.top.jumps.hit{background:linear-gradient(var(--hover-c),var(--hover-c)),var(--sel-head)}" +
+      ".row.appsel>.top.jumps:has(>.caret:hover),#rows details.away>.row.appsel>.top.jumps:hover{background:var(--sel-head)}" +
       // Why a click failed, for a few seconds: the red flash alone said nothing.
       "#intent-toast{position:fixed;left:12px;right:12px;bottom:12px;z-index:50;padding:8px 12px;" +
       "border-radius:6px;background:var(--toast-bg);border:1px solid var(--wilt);color:var(--toast-tx);font:12px/1.4 system-ui,sans-serif;" +
