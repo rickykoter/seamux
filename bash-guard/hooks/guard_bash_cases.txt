@@ -451,6 +451,8 @@ block gh api -iXPUT repos/o/r/pulls/12/merge
 block gh api -X GET repos/o/r/pulls/12/merge -X PUT
 block gh api --method GET repos/o/r/pulls/12/merge --method=PUT
 allow gh api -iX PUT repos/o/r/issues/12/labels -f labels[]=bug
+allow gh api -XPUT repos/o/r/issues/12/labels -f labels[]=bug
+allow gh api '-XPUT' repos/o/r/issues/12/labels -f labels[]=bug
 block gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'
 block gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'
 block gh pr review 12 --approve

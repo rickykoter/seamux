@@ -632,8 +632,9 @@ session_allowed_push() {
 # merge from the shell's cwd, which is the payload's.
 gh_pr="(^|[^[:alnum:]_.-])gh[[:space:]]+(${word}[[:space:]]+)*pr[[:space:]]+"
 # gh api whose endpoint word, after any -X/--method/-H options (the flag
-# quoted or not), is a literal repos/ path with no expansion in it.
-gh_api_literal_re="gh[[:space:]]+api([[:space:]]+[\"${q}]?(-[A-Za-z]*X|--method|-H|--header)[\"${q}]?([[:space:]]+|=)(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
+# quoted or not, its value apart or attached: -X PUT, -XPUT), is a literal
+# repos/ path with no expansion in it.
+gh_api_literal_re="gh[[:space:]]+api([[:space:]]+[\"${q}]?(-[A-Za-z]*X|--method|-H|--header)[\"${q}]?([[:space:]]+|=)?(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
 # `gh pr merge [<pr>] --disable-auto` and nothing else.
 disable_auto_re="^[[:space:]]*gh[[:space:]]+pr[[:space:]]+merge([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]+--disable-auto([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]*\$"
 # The owner/repo gh resolves a bare PR to in the payload's cwd, from a GitHub
