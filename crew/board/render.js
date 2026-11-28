@@ -959,10 +959,12 @@ function __boardRender(d) {
   }
   // A card that has something to fold carries .fd, its open state, and its
   // tier in data-k, which is what intent.js writes into data-fold.
-  // Whether this push draws any card open: "collapse all" shows when it does.
-  var anyOpen = false;
+  // Whether this push draws any card that folds, and any open: the fold-all
+  // button shows for the first, and collapses or expands by the second.
+  var anyOpen = false, anyFold = false;
   function foldCls(id, kind, foldable, isKid) {
     if (!foldable) return "";
+    anyFold = true;
     var open = isOpen(id, kind, isKid);
     if (open) anyOpen = true;
     return " fd" + (open ? " open" : "");
@@ -1260,10 +1262,13 @@ function __boardRender(d) {
     return sect + card(g.lead, kids, g.kids.length ? rollup(g.kids, g.lead.kind) : "", g.kids.length ? g : null);
   }).join("") :
     '<div class="empty">Nothing is waiting on you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
-  // "collapse all" shows while any card is open (intent.js hides it again
-  // once a fold or its own click leaves none open).
+  // The fold-all button: there while any card folds; "Collapse all" while
+  // one is open, else "Expand all" (intent.js keeps it so after a click).
   var fa = $("foldall");
-  if (fa) fa.hidden = !anyOpen;
+  if (fa) {
+    fa.hidden = !anyFold;
+    fa.setAttribute("data-mode", anyOpen ? "collapse" : "expand");
+  }
   for (var fid in fold) {
     var ff = fold[fid];
     if (!(fid in keptFold) && Array.isArray(ff) && foldNow - (+ff[2] || foldNow) < FOLD_KEEP_MS) keptFold[fid] = ff;

@@ -995,18 +995,23 @@ checks.push(["and it has something to say about each",
   els.rows.attrs["data-prev"] = "{}";
 }
 
-// "collapse all" shows while a card is open and hides when none is.
+// The fold-all button: "Collapse all" while a card is open, "Expand all"
+// while cards fold but none is open, and hidden when no card folds.
 {
   els.rows.attrs["data-fold"] = "{}";
   render({ rows: [{ id: "o", name: "o", kind: "attend", badge: "asked you", said: "Which env?", chips: [], frac: null, meta: "" }], quiet: "" });
-  const shownWithOpen = els.foldall.hidden === false;
+  const collapse = els.foldall.hidden === false && els.foldall.attrs["data-mode"] === "collapse";
+  render({ rows: [{ id: "f", name: "f", kind: "running", badge: "working", said: "Reading the route.", chips: [], frac: null, meta: "" }], quiet: "" });
+  const expand = els.foldall.hidden === false && els.foldall.attrs["data-mode"] === "expand";
   render({ rows: [{ id: "w", name: "w", kind: "running", badge: "working", said: "", chips: [], frac: null, meta: "" }], quiet: "" });
-  checks.push(["collapse all: shown while a card is open, hidden when none is", shownWithOpen && els.foldall.hidden === true]);
+  checks.push(["fold all: collapse while a card is open, expand while cards fold but none is open, hidden when none folds",
+    collapse && expand && els.foldall.hidden === true]);
   const intent = readFileSync(join(HERE, "intent.js"), "utf8"), page = readFileSync(join(HERE, "board.html"), "utf8");
-  checks.push(["collapse all: the header carries it, and a click folds every open card as a remembered choice",
-    page.includes('<button type="button" id="foldall" hidden>collapse all</button>') &&
+  checks.push(["fold all: the header carries both words; a click folds every open card, or opens every top-level one, as remembered choices",
+    page.includes('<button type="button" id="foldall" data-mode="collapse" hidden><span class="fa-c">Collapse all</span><span class="fa-e">Expand all</span></button>') &&
     /var open = host\.querySelectorAll\("\.row\.fd\.open"\);\s*for \(var i = 0; i < open\.length; i\+\+\) fold\(open\[i\]/.test(intent) &&
-    /function showFoldAll\(\) \{[^}]*\.row\.fd\.open/.test(intent)]);
+    /if \(!open\.length\) \{\s*var shut = host\.querySelectorAll\("\.row\.fd:not\(\.open\):not\(\.kid\)"\)/.test(intent) &&
+    /function showFoldAll\(\) \{[\s\S]*?\.row\.fd\.open/.test(intent)]);
 }
 
 // The tally counts every tier, in the ranking's own order, and says nothing about

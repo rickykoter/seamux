@@ -279,10 +279,13 @@ function __boardIntent(cfg) {
     showFoldAll();
   }
 
-  // "collapse all" is there while any card is open.
+  // The fold-all button: there while any card folds; it collapses while one
+  // is open, else it expands.
   function showFoldAll() {
     var fa = document.getElementById("foldall");
-    if (fa) fa.hidden = !host.querySelector(".row.fd.open");
+    if (!fa) return;
+    fa.hidden = !host.querySelector(".row.fd");
+    fa.setAttribute("data-mode", host.querySelector(".row.fd.open") ? "collapse" : "expand");
   }
 
   // ⌘. in the app: open the card it jumped to for the visit, and when the
@@ -620,14 +623,19 @@ function __boardIntent(cfg) {
     host.setAttribute("data-intent", V);
   }
 
-  // "collapse all": fold every open card, each remembered as a choice, as a
-  // click on its caret would be.
+  // The fold-all button: with any card open, fold every open card; with
+  // none open, open every top-level card (a family's children keep their
+  // own state). Each is remembered as a choice, as a click on its caret is.
   var foldAll = document.getElementById("foldall");
   if (foldAll && foldAll.getAttribute("data-intent") !== V) {
     foldAll.addEventListener("click", function () {
       if (foldAll.getAttribute("data-intent") !== V) return;
       var open = host.querySelectorAll(".row.fd.open");
       for (var i = 0; i < open.length; i++) fold(open[i], open[i].getAttribute("data-id") || "");
+      if (!open.length) {
+        var shut = host.querySelectorAll(".row.fd:not(.open):not(.kid)");
+        for (var j = 0; j < shut.length; j++) fold(shut[j], shut[j].getAttribute("data-id") || "");
+      }
       showFoldAll();
     });
     foldAll.setAttribute("data-intent", V);
