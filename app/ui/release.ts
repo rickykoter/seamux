@@ -215,6 +215,14 @@ export function watchLine(v: ShipView | null): string | undefined {
   return `Watch on PR #${w.pr}: running at ${w.level}, ${w.rounds} of ${w.maxRounds} rounds${spend}.${w.last ? ` Last: ${w.last}.` : ""}`;
 }
 
+/** Whether the Merge stage asks deep-plan ship for its verdict: for an open
+ *  PR, and for a merged one too, since the watch goes on watching the
+ *  landing and its line and Stop watch come from that verdict. Not for a
+ *  closed PR, nor a row with no worktree. Pure, for the probe. */
+export function asksShip(pr: PrRow): boolean {
+  return pr.state !== "closed" && !!pr.cwd;
+}
+
 /** Whether the Merge stage offers Stop watch: only for a running watch on
  *  this PR. The app never offers to start one. Pure, for the probe. */
 export function watchStopOffer(v: ShipView | null, prNumber: number | null): boolean {

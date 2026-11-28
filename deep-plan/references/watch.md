@@ -49,10 +49,11 @@ kept.
 
 **review** (fix+reviews only): a new review comment. A small, specific
 request (a rename, a missing check, a typo) gets the fix. A design question,
-or anything that would change what the PR does, gets a reply on the PR
-explaining the current choice, and no push. After the reply, run
-`deep-plan watch replied <slug> <comment id> --why "<one line>"` with the
-comment's `id` from the record.
+or anything that would change what the PR does, gets a reply explaining
+the current choice, and no push. Post it only with `deep-plan watch replied
+<slug> <comment id> --body "<reply>" --why "<one line>"` (the `id` from the
+record), which marks it as the watch's own. A reply you post yourself comes
+back in the next record as a new review comment.
 
 **review-push**: someone pushed to the PR without the watch (a hand push,
 `/steward`, the built-in `/ship`). `watch next` has opened a lookout review

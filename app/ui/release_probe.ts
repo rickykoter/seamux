@@ -1,7 +1,7 @@
 // node app/ui/release_probe.ts — the Lookout tab's rail from review to
 // release (release.ts): each stage's state, where a change opens, and a
 // list row's chip, with no DOM. Node runs this file as TypeScript.
-import { chipFor, shipItOffer, shipItSaid, shipSummary, stageFor, stagesOf, took, watchLine, watchStopOffer, watchStopSaid, type Landing, type PrRow, type ShipView, type WatchRecord } from "./release.ts";
+import { asksShip, chipFor, shipItOffer, shipItSaid, shipSummary, stageFor, stagesOf, took, watchLine, watchStopOffer, watchStopSaid, type Landing, type PrRow, type ShipView, type WatchRecord } from "./release.ts";
 
 const checks: [string, boolean, string?][] = [];
 const ok = (name: string, cond: boolean, detail = "") => checks.push([name, cond, detail]);
@@ -100,6 +100,8 @@ ok("open: a merged PR with no landing opens at Merge", stageFor(true, merged(), 
   ok("watch: the Stop answer says what happened",
     watchStopSaid({ status: "stopped", why: "stopped by the person" }) === "Watch stopped: stopped by the person." &&
     watchStopSaid({ status: "none" }) === "There was no watch to stop." && watchStopSaid({ status: "done", why: "PR #7 was closed" }) === "The watch had already ended (done: PR #7 was closed).");
+  ok("watch: a merged PR still asks for ship's verdict, so the watch on its landing shows and can be stopped; a closed one or a row with no worktree does not",
+    asksShip(pr()) && asksShip(merged()) && !asksShip(pr({ state: "closed" })) && !asksShip(pr({ cwd: "" })));
 }
 
 // ---- a stage's time -------------------------------------------------------------

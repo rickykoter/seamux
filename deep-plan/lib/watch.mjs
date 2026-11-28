@@ -272,9 +272,14 @@ function ghJson(root, args) {
 export function commentsSince(root, n, since) {
   const out = [];
   for (const [kind, ep] of [["issue", `repos/{owner}/{repo}/issues/${n}/comments?per_page=100`], ["inline", `repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`]]) {
-    const r = ghJson(root, ["api", ep]);
+    // Every page: a /seamux stop or a review comment past the first 100
+    // must still be read. --slurp gives one array of pages (gh 2.48+); a gh
+    // without it reads the first page, as before.
+    let r = ghJson(root, ["api", ep, "--paginate", "--slurp"]);
+    if (r.error && /unknown flag.*slurp/i.test(r.error)) r = ghJson(root, ["api", ep]);
     if (r.error) return { error: `${kind} comments: ${r.error}` };
-    for (const c of Array.isArray(r.value) ? r.value : []) {
+    const rows = !Array.isArray(r.value) ? [] : r.value.length && r.value.every(Array.isArray) ? r.value.flat() : r.value;
+    for (const c of rows) {
       if (!c || typeof c.body !== "string" || c.body.startsWith(MARK)) continue;
       if (since && c.created_at && Date.parse(c.created_at) < Date.parse(since)) continue;
       out.push({ id: `${kind}:${c.id}`, kind, author: (c.user && c.user.login) || "", access: c.author_association || "",
@@ -335,7 +340,14 @@ export function look({ slug, root, level, at = nowMs(), session = "", openReview
   const pv = CI.prView(root);
   if (pv.error) return { status: "running", wait: `the PR could not be read: ${pv.error}`, pr: w.pr };
   const pr = pv.pr;
-  if (!pr) return end("the branch has no PR", "done");
+  if (!pr) {
+    // Another branch checked out with no PR of its own is a switch, as below:
+    // the watched PR is still there, so the watch waits for its branch.
+    const here = (git(root, "rev-parse", "--abbrev-ref", "HEAD").stdout || "").trim();
+    if (w.branch && here && here !== w.branch)
+      return { status: "running", wait: `the branch here is ${here}, with no PR, but this watch is on PR #${w.pr} (${w.branch}): check out ${w.branch} again, or stop this watch`, pr: w.pr };
+    return end("the branch has no PR", "done");
+  }
   // The PR is found through the checked-out branch: on another branch it is
   // another PR, and this watch's record (its comments, heads, bounds) is not
   // that PR's (found on djai, a worktree switched from #25 to #26).
@@ -489,6 +501,10 @@ export function roundOf(root, w, sha) {
   const undo = parents > 1 && one ? `git revert -m 1 ${full.slice(0, 12)}` : one ? `git revert ${full.slice(0, 12)}` : `git revert --no-edit ${from.slice(0, 12)}..${full.slice(0, 12)}`;
   return { round: { n: w.rounds.length + 1, from, sha: full, merge: parents > 1, files, undo } };
 }
+
+// The session's reply to a review comment, as watch replied posts it: the
+// marker first, so commentsSince leaves it out.
+export const replyBody = text => `${MARK}\n${String(text).trim()}`;
 
 const FILES_SHOWN = 20;
 export function pushComment(r, why, review) {

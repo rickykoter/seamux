@@ -10749,6 +10749,34 @@ if (want("watch: next, the deterministic loop")) {
   r = dp(LK, "watch", "replied", "wl", "inline:99", "--why", "a design question: kept the shape", "--json");
   ok("watch replied: records the reply, and the comment is not handed over again",
     shipJ().watch.replies.some(x => x.comment === "inline:99" && /kept the shape/.test(x.why)) && shipJ().watch.seenComments.includes("inline:99"), r.stdout + r.stderr);
+  // With --body it posts the reply itself, marked, so it is never read back.
+  map({ ...PR26, "pr comment 26": { stdout: "https://github.com/o/r/pull/26#issuecomment-7\n" }, "api -X POST repos/{owner}/{repo}/pulls/26/comments/98/replies": { stdout: "{}" } });
+  r = dp(LK, "watch", "replied", "wl", "inline:98", "--body", "Kept the shape: the record is read by slug.", "--why", "a design question", "--json");
+  const rpl = calls().find(c => /^api -X POST repos\/\{owner\}\/\{repo\}\/pulls\/26\/comments\/98\/replies -f body=/.test(c)) || "";
+  ok("watch replied --body: posts the reply in the inline comment's thread, starting with the watch's marker, and records it",
+    r.status === 0 && /-f body=<!-- seamux-watch -->\nKept the shape: the record is read by slug\.$/.test(rpl) &&
+    shipJ().watch.replies.some(x => x.comment === "inline:98" && x.posted === "in the inline comment's thread"), r.stdout + r.stderr + rpl);
+  r = dp(LK, "watch", "replied", "wl", "issue:97", "--body", "Answered: it stays a draft.", "--json");
+  ok("watch replied --body: a conversation comment's reply is a PR comment, marked the same way",
+    r.status === 0 && calls().some(c => /^pr comment 26 --body <!-- seamux-watch -->\nAnswered: it stays a draft\.$/.test(c)), r.stdout + r.stderr + calls().join("\n"));
+  map(PR26);
+  r = dp(LK, "watch", "replied", "wl", "issue:96", "--body", "Not posted.");
+  ok("watch replied --body: a reply that cannot be posted is not recorded", r.status !== 0 && /could not be posted, so nothing is recorded/.test(r.stderr) &&
+    !shipJ().watch.replies.some(x => x.comment === "issue:96"), r.stderr);
+  {
+    // Every page of comments is read (--paginate --slurp), and the watch's
+    // own marked reply is left out of them.
+    map({ ...PR26, "api repos/{owner}/{repo}/issues/26/comments?per_page=100": { stdout: JSON.stringify([
+      [{ id: 1, body: "looks fine", user: { login: "owner" }, author_association: "OWNER", created_at: "2026-11-27T10:00:00Z" }],
+      [{ id: 2, body: "<!-- seamux-watch -->\nKept the shape.", user: { login: "owner" }, author_association: "OWNER", created_at: "2026-11-27T11:00:00Z" },
+       { id: 3, body: "/seamux stop", user: { login: "owner" }, author_association: "OWNER", created_at: "2026-11-27T12:00:00Z" }]]) },
+      "api repos/{owner}/{repo}/pulls/26/comments?per_page=100": { stdout: "[[]]" } });
+    const cs = spawnSync("node", ["--input-type=module", "-e", `const W = await import(${JSON.stringify(path.join(HERE, "lib", "watch.mjs"))}); console.log(JSON.stringify(W.commentsSince(${JSON.stringify(WR)}, 26, "")));`], { encoding: "utf8", env: WENV, cwd: WR });
+    let cj = {}; try { cj = JSON.parse(cs.stdout.trim()); } catch { /* below */ }
+    ok("watch: comments are read every page, so a /seamux stop on the second page counts, and the watch's own reply is left out",
+      (cj.comments || []).map(c => c.id).join() === "issue:1,issue:3" && calls().some(c => /^api repos\/\{owner\}\/\{repo\}\/issues\/26\/comments\?per_page=100 --paginate --slurp$/.test(c)),
+      cs.stdout + cs.stderr + calls().join("\n"));
+  }
   // Three rounds are recorded now: a fourth push is refused as a round, the
   // watch stops at its bound, and ship's merge still waits on the push.
   map(PR26); fs.rmSync(SLOG, { force: true }); fs.rmSync(LKLOG, { force: true });
@@ -10846,6 +10874,14 @@ if (want("watch: next, the deterministic loop")) {
   ok("watch next: when the branch's PR is not the one on record, the watch holds and names both",
     x.status === "running" && /the branch here has PR #29, but this watch is on PR #26 \(dev\/w\)/.test(x.wait || "") && !calls().some(c => /^pr comment 29/.test(c)), JSON.stringify(x));
   ok("watch start: a second start names the PR it is already watching", /already watching PR #26: deep-plan watch stop wl first/.test(dp(LK, "watch", "start", "wl", "--no-pane").stdout));
+  // A branch with no PR of its own checked out here: the watch waits for its
+  // branch, as for another PR, and does not end.
+  execSync("git switch -q -c elsewhere", { cwd: WR });
+  map({ ...prAt(h6), [PRV]: { status: 1, stderr: 'no pull requests found for branch "elsewhere"' } });
+  x = nx(LK);
+  ok("watch next: when the branch here has no PR at all, the watch holds for its own branch instead of ending",
+    x.status === "running" && /the branch here is elsewhere, with no PR, but this watch is on PR #26 \(dev\/w\)/.test(x.wait || "") && shipJ().watch.status === "running", JSON.stringify(x));
+  execSync("git switch -q dev/w && git branch -q -D elsewhere", { cwd: WR });
   // A commit after the watch is stopped: nothing can open its review, so it
   // does not hold the merge; the reviews already opened still do.
   dp({}, "watch", "stop", "wl");
@@ -10920,6 +10956,14 @@ if (want("watch: after the landing")) {
   let x = nx();
   ok("after the landing: once merged, the watch waits for the merge's landing before it watches anything",
     x.status === "running" && x.phase === "deploy" && /the landing of [0-9a-f]{8} is not done yet/.test(x.wait || ""), JSON.stringify(x));
+  {
+    // The app's Merge stage reads the watch from ship's dry run on a merged
+    // PR too (asksShip), and ship_of takes any exit but 0 as an error.
+    const sd = dp({}, "ship", "wd", "--dry-run", "--json");
+    let sv = {}; try { sv = JSON.parse(sd.stdout); } catch { /* below */ }
+    ok("ship --dry-run --json: on a merged PR it exits 0 and still carries the running watch for the app",
+      sd.status === 0 && sv.watch && sv.watch.record && sv.watch.record.status === "running" && sv.watch.record.pr === 31, sd.status + " " + sd.stdout.slice(0, 400) + sd.stderr.slice(-400));
+  }
   landIs("done");
   x = nx();
   const obsId = ((x.checks || [])[0] || {}).id;

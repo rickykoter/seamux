@@ -6129,17 +6129,31 @@ async function watchCmd(args, flags) {
     return out({ status: "running", slug, pr: w.pr, observed: cid, verdict });
   }
   if (sub === "replied") {
-    // watch replied <slug> <comment-id> [--why TEXT]: a reply in place of a push.
+    // watch replied <slug> <comment-id> --body TEXT [--why TEXT]: a reply in
+    // place of a push. With --body it posts the reply itself, starting with
+    // the watch's marker, so the next look never reads it back as a new
+    // review comment (the session and the person share one account).
     const w = WATCH.readWatch(slug);
-    const cid = more.find(x => !x.startsWith("--") && x !== opt("--why"));
+    const body = opt("--body");
+    const cid = more.find(x => !x.startsWith("--") && x !== opt("--why") && x !== body);
     if (!w || w.status !== "running") die("watch replied: no watch is running on " + slug);
-    if (!cid) die("watch replied <slug> <comment-id> [--why TEXT]");
-    w.replies = [...(w.replies || []), { comment: cid, why: opt("--why") || "", at: new Date().toISOString() }];
+    if (!cid) die("watch replied <slug> <comment-id> --body TEXT [--why TEXT]");
+    let posted = "";
+    if (body !== undefined) {
+      if (!String(body).trim()) die("watch replied: --body is empty");
+      const marked = WATCH.replyBody(body);
+      const m = /^inline:(\d+)$/.exec(cid);
+      const r = m ? CI.ghAct(["api", "-X", "POST", `repos/{owner}/{repo}/pulls/${w.pr}/comments/${m[1]}/replies`, "-f", `body=${marked}`], root)
+        : CI.ghAct(["pr", "comment", String(w.pr), "--body", marked], root);
+      if (!r.ok) die(`watch replied: the reply could not be posted, so nothing is recorded: ${r.out.split("\n").pop()}`);
+      posted = m ? "in the inline comment's thread" : "as a PR comment";
+    }
+    w.replies = [...(w.replies || []), { comment: cid, why: opt("--why") || "", at: new Date().toISOString(), ...(posted ? { posted } : {}) }];
     if (!w.seenComments.includes(cid)) w.seenComments.push(cid);
     WATCH.writeWatch(slug, w);
     log1(st, `watch: replied to ${cid}${opt("--why") ? ` (${opt("--why")})` : ""}`); writeState(st);
     WATCH.notifyWatch(slug, w, `watch replied on PR #${w.pr}`, opt("--why") || `a reply to ${cid}, in place of a push`);
-    return out({ status: "running", slug, pr: w.pr, replied: cid });
+    return out({ status: "running", slug, pr: w.pr, replied: cid, ...(posted ? { posted } : {}) });
   }
   // next
   // A push the watch did not make gets a review of its own, by the plan's
@@ -7823,11 +7837,13 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   notes [--all] [--plan <slug>] [--json]      open notes of every plan in this repo
                                               (--all adds closed ones)
   ship <slug> [--dry-run] [--json]            after deliver: open the PR (auto-pr) or merge it
+                                              (auto-merge) as the base branch's policy allows,
+                                              or say what it waits on (--at DIR for a worktree)
   watch start|next|stop|status <slug>         the watch on the plan's open PR: next does
         [--once] [--json] [--from person]     every rule-bound step and hands the session
                                               what needs judgment (references/watch.md)
-                                              (auto-merge) as the base branch's policy allows,
-                                              or say what it waits on (--at DIR for a worktree)
+  watch pushed <slug> <sha> [--why T]         the session's round: its PR comment and review
+  watch replied <slug> <id> --body T [--why T]  post the session's reply to a review comment
   policy show [--at DIR] [--json] [file...]   the base branch's .seamux/policy.json and each
                                               file's level; policy check validates the worktree's
   pack list | show <pack> [--json]            the packs deep-plan can add (deep-plan/packs,

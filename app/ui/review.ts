@@ -3,7 +3,7 @@ import { follow, openFramed, openPage } from "./panelinks";
 import { openAsk } from "./bosun_ask";
 import { reviewAsk, type AskContext } from "./bosun_model";
 import { listen } from "@tauri-apps/api/event";
-import { chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
+import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
 
 // A job as review_app.rs serves it.
 /** What review_app's orphan() refusal says: an agent from the last session still runs there. */
@@ -496,7 +496,7 @@ export class ReviewView {
   /** Ship's verdict for an open PR's worktree, from the cache; asks for a
    *  fresh one when there is none or it is a minute old, and redraws then. */
   private shipFor(pr: PrRow): ShipView | null {
-    if (pr.state === "merged" || pr.state === "closed" || !pr.cwd) return null;
+    if (!asksShip(pr)) return null;
     const c = this.ships.get(pr.cwd);
     if (!c || (!c.asking && Date.now() - c.at > 300_000)) {
       this.ships.set(pr.cwd, { at: c?.at ?? 0, v: c?.v ?? null, asking: true });
