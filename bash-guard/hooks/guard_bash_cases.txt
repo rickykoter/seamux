@@ -441,6 +441,11 @@ block gh pr merge 12 --squash --body \"done\"
 block gh api -X PUT repos/o/r/pulls/12/merge
 block gh api --method PUT \"repos/{owner}/{repo}/pulls/12/merge\" -f merge_method=squash
 block gh api --method=PUT repos/o/r/pulls/12/merge
+block gh api '-X' PUT repos/o/r/pulls/12/merge
+block gh api \"--method\" PUT repos/o/r/pulls/12/merge
+block gh api \"-X\" \"PUT\" repos/o/r/pulls/12/merge
+block gh api '-X' PUT \"repos/o/r/pulls/$PR/merge\"
+allow gh api '-X' PUT repos/o/r/issues/12/labels -f labels[]=bug
 block gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'
 block gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'
 block gh pr review 12 --approve
@@ -502,6 +507,8 @@ allow gh api graphql -f query='mutation($id: ID!) { addStar(input: {starrableId:
 # the same through curl or another client at GitHub's API
 block curl -X PUT -H \"Authorization: token $GH_TOKEN\" https://api.github.com/repos/o/r/pulls/12/merge
 block curl --request PUT https://api.github.com/repos/o/r/pulls/$PR/merge -d '{}'
+block curl '-X' PUT https://api.github.com/repos/o/r/pulls/12/merge
+block curl \"--request\" PUT https://api.github.com/repos/o/r/pulls/12/merge
 block curl -s https://api.github.com/graphql -d '{\"query\":\"mutation { mergePullRequest(input: {pullRequestId: \\\"x\\\"}) { clientMutationId } }\"}'
 block curl -X POST https://api.github.com/repos/o/r/pulls/12/reviews -d '{\"event\":\"APPROVE\"}'
 block http PUT https://api.github.com/repos/o/r/pulls/12/merge
@@ -619,6 +626,14 @@ allow gh api repos/o/r/issues/21/comments -fbody=done
 allow gh api -X GET repos/o/r/contents/src/a.js -fref=main
 allow gh api repos/o/r/pulls/21 -q .head.ref
 allow gh api repos/o/r/pulls/21 --jq .title
+block gh api '-X' DELETE repos/o/r/git/refs/heads/dev/w
+block gh api \"--method\" PATCH repos/o/r/pulls/21
+block gh api '-X' 'DELETE' repos/o/r/issues/comments/9
+block gh api '-XPATCH' repos/o/r/pulls/21
+block gh api repos/o/r/git/refs '-fref=refs/heads/x' '-fsha=abc'
+block gh api repos/o/r/git/refs \"--field\" ref=refs/heads/x
+allow gh api '-X' POST repos/o/r/check-runs/77/rerequest
+allow gh api '-X' GET repos/o/r/pulls/21
 block gh alias set m 'pr merge'
 block git config alias.fp 'push --force'
 block git config --global alias.st status

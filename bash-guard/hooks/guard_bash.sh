@@ -631,9 +631,9 @@ session_allowed_push() {
 # payload's cwd, when the merge is the whole command. gh resolves a bare
 # merge from the shell's cwd, which is the payload's.
 gh_pr="(^|[^[:alnum:]_.-])gh[[:space:]]+(${word}[[:space:]]+)*pr[[:space:]]+"
-# gh api whose endpoint word, after any -X/--method/-H options, is a literal
-# repos/ path with no expansion in it.
-gh_api_literal_re="gh[[:space:]]+api([[:space:]]+(-X|--method|-H|--header)([[:space:]]+|=)(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
+# gh api whose endpoint word, after any -X/--method/-H options (the flag
+# quoted or not), is a literal repos/ path with no expansion in it.
+gh_api_literal_re="gh[[:space:]]+api([[:space:]]+[\"${q}]?(-X|--method|-H|--header)[\"${q}]?([[:space:]]+|=)(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
 # `gh pr merge [<pr>] --disable-auto` and nothing else.
 disable_auto_re="^[[:space:]]*gh[[:space:]]+pr[[:space:]]+merge([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]+--disable-auto([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]*\$"
 # The owner/repo gh resolves a bare PR to in the payload's cwd, from a GitHub
@@ -793,9 +793,10 @@ check_segment() {
   # on the command line. Like the allow folder's check, this stops the
   # routine merge and the accident, not a command built to slip past it.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]]; then
-    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ (-X|--method)[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
+    # The method flag may be quoted as well as its value ('-X' PUT, f10).
+    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
       [[ "$1" =~ (mergePullRequest|enablePullRequestAutoMerge) ]] ||
-      { [[ "$1" =~ (-X|--method)[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
+      { [[ "$1" =~ [\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
       block "gh api merge"
     fi
     if [[ "$1" =~ pulls/[^/[:space:]]+/reviews ]] &&
@@ -816,7 +817,7 @@ check_segment() {
   # xh): a PUT on a pull's merge endpoint, a merge or auto-merge mutation, or
   # an approving review.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])(curl|wget|http|https|xh)([[:space:]]|$) ]] && [[ "$1" =~ (api\.github\.com|/api/v3/|/api/graphql) ]]; then
-    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ (-X|--request|--method)[[:space:]=]*[\"${q}]?(PUT|\$)|(^|[[:space:]])PUT([[:space:]]|$) ]]; } ||
+    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-X|--request|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$)|(^|[[:space:]])PUT([[:space:]]|$) ]]; } ||
       [[ "$1" =~ (mergePullRequest|enablePullRequestAutoMerge) ]]; then
       block "gh api merge"
     fi
@@ -1003,13 +1004,15 @@ watch_api() {
   local raw="$1" s method="" writes=0 path ok=1
   # Methods are compared with [[ == ]], which nocasematch (on here) makes
   # case-blind: get and GET are one.
-  if [[ "$raw" =~ (-X|--method)[[:space:]=]*[\"${q}]?([A-Za-z]+|\$) ]]; then method="${BASH_REMATCH[2]}"; fi
+  # The flag may be quoted as well as its value: '-X' DELETE, "--method" PATCH
+  # (f10).
+  if [[ "$raw" =~ [\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$) ]]; then method="${BASH_REMATCH[2]}"; fi
   # A field is a write whatever its spelling: -f or -F alone, with the value
   # attached (-fref=x), or last in a cluster of short flags (-if); and
-  # --field, --raw-field or --input, alone or with =.
+  # --field, --raw-field or --input, alone or with =; each quoted or not.
   if [ -n "$method" ]; then
     [[ "$method" == GET ]] || writes=1
-  elif [[ "$raw" =~ [[:space:]]-[A-Za-z]*[fF] ]] || [[ "$raw" =~ [[:space:]](--field|--raw-field|--input)([[:space:]=]|$) ]]; then
+  elif [[ "$raw" =~ [[:space:]][\"${q}]?-[A-Za-z]*[fF] ]] || [[ "$raw" =~ [[:space:]][\"${q}]?(--field|--raw-field|--input)[\"${q}]?([[:space:]=]|$) ]]; then
     writes=1
   fi
   # graphql: a query reads, a mutation writes, whatever the method.
