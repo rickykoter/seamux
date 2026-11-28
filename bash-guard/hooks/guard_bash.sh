@@ -1001,18 +1001,29 @@ watch_push_ok() {
 # go through.
 watch_api_ok_re='^repos/[^/[:space:]]+/[^/[:space:]]+/(check-runs/[0-9]+/rerequest|actions/runs/[0-9]+/rerun(-failed-jobs)?|actions/jobs/[0-9]+/rerun|issues/[0-9]+/comments|pulls/[0-9]+/comments(/[0-9]+/replies)?)$'
 watch_api() {
-  local raw="$1" s method="" writes=0 path ok=1
+  local raw="$1" s method="" m writes=0 other=0 path ok=1
   # Methods are compared with [[ == ]], which nocasematch (on here) makes
   # case-blind: get and GET are one.
-  # The flag may be quoted as well as its value: '-X' DELETE, "--method" PATCH
-  # (f10).
-  if [[ "$raw" =~ [\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$) ]]; then method="${BASH_REMATCH[2]}"; fi
+  # Every method flag is read, since gh uses the last of several (f12): any
+  # method but GET makes the command a write, and any but GET or POST is
+  # refused. The flag starts a word and may be quoted as well as its value:
+  # '-X' DELETE, "--method" PATCH (f10); so -X inside a field's value
+  # (body="-X GET") is not taken for one.
+  s="$raw"
+  while [[ "$s" =~ (^|[[:space:]])[\"${q}]?(-X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$)(.*)$ ]]; do
+    m="${BASH_REMATCH[3]}"
+    s="${BASH_REMATCH[4]}"
+    method="$m"
+    [[ "$m" == GET ]] && continue
+    writes=1
+    [[ "$m" == POST ]] || other=1
+  done
   # A field is a write whatever its spelling: -f or -F alone, with the value
   # attached (-fref=x), or last in a cluster of short flags (-if); and
   # --field, --raw-field or --input, alone or with =; each quoted or not.
-  if [ -n "$method" ]; then
-    [[ "$method" == GET ]] || writes=1
-  elif [[ "$raw" =~ [[:space:]][\"${q}]?-[A-Za-z]*[fF] ]] || [[ "$raw" =~ [[:space:]][\"${q}]?(--field|--raw-field|--input)[\"${q}]?([[:space:]=]|$) ]]; then
+  # With a method named, fields go as that method sends them (a GET's as its
+  # query); with none, gh sends them as a POST.
+  if [ -z "$method" ] && { [[ "$raw" =~ [[:space:]][\"${q}]?-[A-Za-z]*[fF] ]] || [[ "$raw" =~ [[:space:]][\"${q}]?(--field|--raw-field|--input)[\"${q}]?([[:space:]=]|$) ]]; }; then
     writes=1
   fi
   # graphql: a query reads, a mutation writes, whatever the method.
@@ -1021,7 +1032,7 @@ watch_api() {
     return 0
   fi
   [ "$writes" = 1 ] || return 0
-  [ -z "$method" ] || [[ "$method" == POST ]] || return 1
+  [ "$other" = 0 ] || return 1
   # Every repos/ path the command names is one of the watch's own writes.
   s="$raw"
   while [[ "$s" =~ [[:space:]][\"${q}]?/?(repos/[^[:space:]\"${q}?]+)(.*)$ ]]; do

@@ -522,7 +522,11 @@ export class ReviewView {
    *  shows the watch ended. */
   private async stopWatch(pr: PrRow): Promise<WatchStopped> {
     const r = await invoke<WatchStopped>("ship_watch_stop", { cwd: pr.cwd });
-    this.ships.delete(pr.cwd);
+    // Ask ship again now, keeping the old verdict until the new one comes, so
+    // the watch line says stopped and Stop goes; shipFor redraws on its answer.
+    const c = this.ships.get(pr.cwd);
+    if (c) this.ships.set(pr.cwd, { ...c, at: 0, asking: false });
+    this.shipFor(pr);
     void this.loadPrs();
     return r;
   }

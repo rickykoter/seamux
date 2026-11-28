@@ -619,6 +619,18 @@ const SHIP = {
       record: { status: "running", why: "", pr: 45, level: "diagnose", rounds: 0, maxRounds: 3, spend: "$0.42 of $5", startedAt: iso(ago(20)),
         last: "labelled link-check main fails too" } },
   },
+  // #41 is merged and landing. Its watch goes on past the merge, to watch the
+  // landing, so the Merge stage of a merged PR shows the watch's line and
+  // Stop watch too (asksShip in release.ts).
+  [treeOf(W.search)]: {
+    plan: "search-reindex", level: "auto-merge", levelBy: "src/** (auto-merge)",
+    policy: { source: "base", ref: "origin/main", why: "origin/main:.seamux/policy.json" },
+    gates: [], action: "none", waits: [], say: "PR #41 is merged",
+    pr: { number: 41, url: prUrl(41), state: "MERGED", draft: false },
+    watch: { level: "fix", ask: "fix", cap: "fix", capBy: "src/search/reindex.ts: src/** (fix)",
+      record: { status: "running", why: "", pr: 41, level: "fix", rounds: 1, maxRounds: 3, spend: "$1.10 of $5", startedAt: iso(ago(95)),
+        last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products" } },
+  },
 };
 // The one held command in the demo: Claude's gh pr merge in the docs pane,
 // held by bash-guard (held_app.rs). "Run and allow" adds its PR to the

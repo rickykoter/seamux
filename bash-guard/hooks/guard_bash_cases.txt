@@ -634,6 +634,13 @@ block gh api repos/o/r/git/refs '-fref=refs/heads/x' '-fsha=abc'
 block gh api repos/o/r/git/refs \"--field\" ref=refs/heads/x
 allow gh api '-X' POST repos/o/r/check-runs/77/rerequest
 allow gh api '-X' GET repos/o/r/pulls/21
+block gh api -X GET repos/o/r/pulls/5 -X PATCH
+block gh api --method GET repos/o/r/pulls/5 --method=DELETE
+block gh api -X GET repos/o/r/pulls/5 '-X' 'PATCH'
+block gh api -X POST repos/o/r/pulls/21/comments -X PUT
+block gh api repos/o/r/git/refs -f ref=refs/heads/x -f body=\"-X GET\"
+allow gh api -X GET repos/o/r/pulls/5 -X GET
+allow gh api -X GET repos/o/r/issues/21/comments -X POST -f body=ok
 block gh alias set m 'pr merge'
 block git config alias.fp 'push --force'
 block git config --global alias.st status
