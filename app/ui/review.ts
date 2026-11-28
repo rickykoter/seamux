@@ -3,7 +3,7 @@ import { follow, openFramed, openPage } from "./panelinks";
 import { openAsk } from "./bosun_ask";
 import { reviewAsk, type AskContext } from "./bosun_model";
 import { listen } from "@tauri-apps/api/event";
-import { chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage } from "./release";
+import { chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
 
 // A job as review_app.rs serves it.
 /** What review_app's orphan() refusal says: an agent from the last session still runs there. */
@@ -517,6 +517,16 @@ export class ReviewView {
     return r;
   }
 
+  /** The person's Stop watch: deep-plan watch stop --from person for the
+   *  PR's worktree. Ship's verdict is read again after it, so the stage
+   *  shows the watch ended. */
+  private async stopWatch(pr: PrRow): Promise<WatchStopped> {
+    const r = await invoke<WatchStopped>("ship_watch_stop", { cwd: pr.cwd });
+    this.ships.delete(pr.cwd);
+    void this.loadPrs();
+    return r;
+  }
+
   private async loadLanding(pr: PrRow, draw: boolean): Promise<void> {
     if (await readLandings([pr], this.lands, getLanding) && draw) this.render();
   }
@@ -970,7 +980,7 @@ export class ReviewView {
     // the browser, a localhost page (a preview) into the Dock.
     const open = (url: string) => void follow(url, null, undefined, (m) => (this.err.textContent = m));
     const panel = stage === "pr" ? prPanel(pr, open)
-      : stage === "merge" ? mergePanel(pr, open, this.shipFor(pr), () => this.shipIt(pr))
+      : stage === "merge" ? mergePanel(pr, open, this.shipFor(pr), () => this.shipIt(pr), () => this.stopWatch(pr))
       : stage === "land" ? landPanel(land, pr.state === "merged", {
           open,
           act: (recipe, what) => void invoke<string>("land_act", { cwd: pr.cwd, merge: pr.merge?.sha ?? "", recipe, act: what }).then(

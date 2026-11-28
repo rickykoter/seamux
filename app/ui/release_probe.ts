@@ -1,7 +1,7 @@
 // node app/ui/release_probe.ts — the Lookout tab's rail from review to
 // release (release.ts): each stage's state, where a change opens, and a
 // list row's chip, with no DOM. Node runs this file as TypeScript.
-import { chipFor, shipItOffer, shipItSaid, shipSummary, stageFor, stagesOf, took, type Landing, type PrRow, type ShipView } from "./release.ts";
+import { chipFor, shipItOffer, shipItSaid, shipSummary, stageFor, stagesOf, took, watchLine, watchStopOffer, watchStopSaid, type Landing, type PrRow, type ShipView, type WatchRecord } from "./release.ts";
 
 const checks: [string, boolean, string?][] = [];
 const ok = (name: string, cond: boolean, detail = "") => checks.push([name, cond, detail]);
@@ -83,6 +83,23 @@ ok("open: a merged PR with no landing opens at Merge", stageFor(true, merged(), 
   ok("ship it: the answer says what ship did or waits on",
     shipItSaid({ ...v({ action: "merge" }), result: { ok: true, note: "merged PR #7 on your ship --merge; its landing runs from the app" } }) === "Merged PR #7 on your ship --merge; its landing runs from the app." &&
     shipItSaid({ ...v({ action: "wait", waits: ["1 PR check(s) failed: CI / probes"] }), result: { ok: true, note: "" } }) === "Ship waits on: 1 PR check(s) failed: CI / probes.");
+
+  // The plan's watch (ship-watch): its line, the Stop offer, and the answer.
+  const rec = (o: Partial<WatchRecord> = {}): WatchRecord => ({ status: "running", why: "", pr: 7, level: "fix", rounds: 1, maxRounds: 3,
+    spend: "16,773 of 2,000,000 tokens", startedAt: "2026-11-27T17:00:00Z", last: "pushed round 1 (6dc76531): the probe asserted the old text", ...o });
+  const wv = (r: WatchRecord | null) => v({ watch: { level: "fix", ask: "fix", cap: "fix", capBy: "src/a.js: no fix set", record: r } });
+  ok("watch: a running watch's line says its level, rounds, spend and last act, and shipSummary carries it",
+    watchLine(wv(rec())) === "Watch on PR #7: running at fix, 1 of 3 rounds, 16,773 of 2,000,000 tokens. Last: pushed round 1 (6dc76531): the probe asserted the old text." &&
+    shipSummary(wv(rec())).watch === watchLine(wv(rec())));
+  ok("watch: an ended watch says how it ended and why",
+    watchLine(wv(rec({ status: "bound", why: "3 fix rounds are pushed, and a fourth would pass the bound" }))) === "Watch on PR #7 stopped at a bound: 3 fix rounds are pushed, and a fourth would pass the bound." &&
+    watchLine(wv(rec({ status: "unlanded", why: "the landing never went live" }))) === "Watch on PR #7 saw the landing never go live: the landing never went live.");
+  ok("watch: no watch, no line", watchLine(v()) === undefined && watchLine(wv(null)) === undefined && shipSummary(v()).watch === undefined);
+  ok("watch: Stop is offered only for a running watch on this PR, and never to start one",
+    watchStopOffer(wv(rec()), 7) && !watchStopOffer(wv(rec()), 8) && !watchStopOffer(wv(rec({ status: "stopped" })), 7) && !watchStopOffer(wv(null), 7) && !watchStopOffer(null, 7));
+  ok("watch: the Stop answer says what happened",
+    watchStopSaid({ status: "stopped", why: "stopped by the person" }) === "Watch stopped: stopped by the person." &&
+    watchStopSaid({ status: "none" }) === "There was no watch to stop." && watchStopSaid({ status: "done", why: "PR #7 was closed" }) === "The watch had already ended (done: PR #7 was closed).");
 }
 
 // ---- a stage's time -------------------------------------------------------------

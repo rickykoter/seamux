@@ -111,6 +111,26 @@ export function newWatch({ pr, branch, level, ask, cap, capBy, startHead = "", a
     rounds: [], foreign: [], heads: {}, commented: [], seenComments: [], ignoredStops: [], handed: {}, held: "", stoppedBy: "" };
 }
 
+// What the app's Merge stage shows of a watch: its state, level, rounds, its
+// spend at the last look, and its last act in words. Pure: it reads the
+// record and nothing else. null when there is no watch.
+export function watchView(w) {
+  if (!w) return null;
+  const at = x => Date.parse(x || "") || 0;
+  const rounds = w.rounds || [];
+  const acts = [];
+  const r = rounds[rounds.length - 1];
+  if (r) acts.push({ at: at(r.at), says: `pushed round ${r.n} (${String(r.sha).slice(0, 8)})${r.why ? `: ${r.why}` : ""}` });
+  const p = (w.foreign || []).filter(f => f.by !== "ship").pop();
+  if (p) acts.push({ at: at(p.at), says: `opened a review of a push it did not make (${String(p.sha).slice(0, 8)})` });
+  for (const h of Object.values(w.heads || {}))
+    for (const [check, l] of Object.entries(h.labels || {})) acts.push({ at: at(l.at), says: `labelled ${check} ${LABELS[l.label] || l.label}` });
+  if (w.status !== "running") acts.push({ at: Infinity, says: w.why || w.status });
+  acts.sort((a, b) => a.at - b.at);
+  return { status: w.status, why: w.why || "", pr: w.pr, level: w.level, rounds: rounds.length, maxRounds: BOUNDS.rounds,
+    spend: w.spend || "", startedAt: w.startedAt, last: acts.length ? acts[acts.length - 1].says : "" };
+}
+
 // ---------------------------------------------------------------- coverage
 
 // The first-parent commits of from..to, oldest first: a merge of the base is
@@ -331,6 +351,9 @@ export function look({ slug, root, level, at = nowMs(), session = "", openReview
     }
   }
   const sp = spendOf(w.session);
+  // Kept for the app's Merge stage, which reads the record and never runs
+  // ccusage itself (watchView).
+  w.spend = spendWords(sp);
   // After the merge the PR's 24 hours no longer count; spend still does.
   const hit = boundHit(w, sp, at, { hours: !merged });
   if (hit) return end(hit, "bound");

@@ -10790,6 +10790,13 @@ if (want("watch: next, the deterministic loop")) {
   ok("watch pushed: a merge of the base is reviewed as its remerge diff, a patch that shows the hand-resolved hunk",
     pj.round && pj.round.merge && pj.round.undo === `git revert -m 1 ${h6.slice(0, 12)}` && !mlo.includes("--range") && patchF && fs.existsSync(patchF) &&
     /^-<{7} /m.test(fs.readFileSync(patchF, "utf8")) && /^-main$/m.test(fs.readFileSync(patchF, "utf8")), JSON.stringify(mlo) + r.stdout + r.stderr);
+  {
+    const dj = (() => { try { return JSON.parse(dp(LK, "ship", "wl", "--dry-run", "--json").stdout || "{}"); } catch { return {}; } })();
+    const rv = (dj.watch || {}).record || {};
+    ok("ship --dry-run --json: carries the watch's record for the app (state, level, rounds, spend at the last look, last act)",
+      rv.status === "running" && rv.pr === 26 && rv.level === "fix" && rv.rounds === 1 && rv.maxRounds === 3 && /of \$5|tokens/.test(rv.spend) &&
+      /^pushed round 1 \([0-9a-f]{8}\): merged main in$/.test(rv.last), JSON.stringify(dj.watch));
+  }
   ok("watch pushed: the round comment says which side each conflicted hunk kept",
     pj.round && JSON.stringify(pj.round.kept) === JSON.stringify([{ file: "src/c.js", kept: "the PR's side" }]) && /resolved by hand: `src\/c\.js` kept the PR's side/.test(mc), JSON.stringify(pj.round) + mc);
   {
