@@ -10,6 +10,7 @@ pub use crew_core::codeowners;
 pub mod frames;
 pub mod ghostty;
 pub mod pane;
+pub mod park;
 pub mod pty;
 pub use crew_core::radar;
 pub mod reclaim;

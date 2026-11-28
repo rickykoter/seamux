@@ -2770,16 +2770,35 @@ if (live && Array.isArray(live.rows)) {
   // between dividers; whatever hid the row reads Show again.
   const T = (x, label) => '<span class="tki" data-a="tuck" data-x="' + x + '">' + label + "</span>";
   const SEP = '<span class="tks" role="separator"></span>';
-  checks.push(["menu: framed by the app, one Hide verb with its until, the presets grouped by dividers, and no resume on a row no limit stopped",
+  const PK = '<span class="tki" data-a="tuck" data-x="park" title="Close its terminal and Claude (when the turn ends, if one is running). ' +
+    'Bringing it back resumes the session.">Park: close it, resume on return</span>';
+  checks.push(["menu: framed by the app, one Hide verb with its until, the presets grouped by dividers, Park beside the tuck, and no resume on a row no limit stopped",
     hf.includes(T("mute", "Hide until it needs you") + SEP + T("snooze:1h", "Hide for 1 hour") + T("snooze:3h", "Hide for 3 hours") +
       T("snooze:tomorrow", "Hide until tomorrow 9 AM") + T("snooze:monday", "Hide until Monday 9 AM") + SEP +
-      T("tuck", "Hide until you bring it back") + "</span>") && !/data-a="resume"/.test(hf) &&
+      T("tuck", "Hide until you bring it back") + PK + "</span>") && !/data-a="resume"/.test(hf) &&
     /title="Hide" aria-label="Hide or show again"/.test(hf) && !/Mute|Snooze|Tuck away|Unmute|Wake now|Bring back/.test(hf)]);
   checks.push(["snooze: framed by the app, the ⋯ menu offers the four presets, or Show again on a snoozed row",
     /data-id="q"[^]*?data-x="snooze:1h">Hide for 1 hour<[^]*?data-x="tuck">Hide until you bring it back</.test(hf) &&
     /data-id="zq"[^]*?data-x="none">Show again<[^]*?data-x="tuck">Hide until you bring it back</.test(hf) &&
     !hf.slice(hf.indexOf('data-id="zq"'), hf.indexOf('<div class="row ', hf.indexOf('data-id="zq"'))).includes("snooze:1h")]);
   checks.push(["shelf: it stays open across a push when it was open", /<details class="away" open>/.test(hf)]);
+  // A parked row: closing (pending) keeps the usual menu less Park; closed,
+  // its one item brings it back resumed, and its why says so.
+  {
+    sandbox.parent = { postMessage() {} };
+    render({ rows: [R("pp", { tuck: "tuck", parked: "pending" }), R("pc", { tuck: "tuck", parked: "closed", chips: [], badge: "parked" }), R("pt", { tuck: "tuck" })], quiet: "" });
+    const hp = els.rows.innerHTML;
+    delete sandbox.parent;
+    const cutP = (id) => { const i = hp.indexOf('data-id="' + id + '"'), j = hp.indexOf('<div class="row ', i + 1); return hp.slice(i, j > 0 ? j : hp.indexOf("</details>", i)); };
+    const whyP = (id) => (/<span class="why[^"]*"[^>]*>([^<]*)</.exec(cutP(id)) || [])[1];
+    checks.push(["park: a parked row says it resumes when you bring it back, one closing says it parks at the turn's end, a plain tuck is unchanged",
+      whyP("pc") === "parked, resumes when you bring it back" && whyP("pp") === "parking when the turn ends" && whyP("pt") === "until you bring it back",
+      [whyP("pc"), whyP("pp"), whyP("pt")].join(" | ")]);
+    checks.push(["park: a closed park's menu is one item, Bring back and resume; a closing one offers Show again and no second Park; a plain tuck offers Park",
+      /<span class="tkm"><span class="tki" data-a="tuck" data-x="none">Bring back and resume<\/span><\/span>/.test(cutP("pc")) &&
+      !/data-x="(mute|snooze|park)/.test(cutP("pc")) &&
+      /data-x="none">Show again</.test(cutP("pp")) && !/data-x="park"/.test(cutP("pp")) && /data-x="park"/.test(cutP("pt")), cutP("pc")]);
+  }
   // The ⋯ waits for a pointer or focus on its row (or its own open menu);
   // a touch screen, with no hover, always shows it.
   const hovBlocks = [...css.matchAll(/@media \(hover:hover\)\{([^]*?)\}\s*\}/g)].map((m) => m[1]).join("\n");
@@ -2878,7 +2897,7 @@ if (live && Array.isArray(live.rows)) {
   const cutF = (id) => { const i = hf.indexOf('data-id="' + id + '"'), j = hf.indexOf('<div class="row ', i + 1); return hf.slice(i, j > 0 ? j : undefined); };
   const SEPL = '<span class="tks" role="separator"></span>';
   checks.push(["limits: framed, a stopped row's ⋯ menu offers to resume when the limit resets, below the Hide group, or on an armed row its undoing",
-    cutF("un").includes('data-x="tuck">Hide until you bring it back</span>' + SEPL + '<span class="tki tkr" data-a="resume" data-x="on"') &&
+    cutF("un").includes('>Park: close it, resume on return</span>' + SEPL + '<span class="tki tkr" data-a="resume" data-x="on"') &&
     /data-a="resume" data-x="on"[^>]*>Resume when the limit resets<\/span><\/span>/.test(cutF("un")) &&
     /data-a="resume" data-x="off"[^>]*>Don\u2019t resume when the limit resets</.test(cutF("ar")) &&
     !/Resume at reset|resume at reset/.test(hf), hf.slice(0, 1500)]);

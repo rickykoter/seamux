@@ -6,6 +6,14 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Park a workspace.** The Hide menu has a new item, Park: close it,
+  resume on return. It hides the row and closes the workspace's terminal
+  and Claude, at once or when the running turn ends, and keeps the
+  session. The row stays on the hidden shelf as parked. Bring back and
+  resume, the palette, or the Doctor's Restore reopens it with
+  `claude --resume`, on tmux under the same workspace id. Bringing back
+  any hidden worktree whose terminal was closed now reopens it on its
+  newest session instead of showing nothing.
 - **Who gives each go, and the plan's policies.** A plan's working page
   draws a line before each increment: a bar where it waits for a person's
   go (or the family's parent agent's, dashed) with the reason, an arrow

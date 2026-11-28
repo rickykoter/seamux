@@ -35,7 +35,7 @@ export type FamilyIn = { parent: string; members: { slug: string; role?: string;
 export type GateIn = { ws: string; slug: string; n: number; checks: { name: string; status: string }[] };
 
 /** The parts of a tucked row search reads (tuck.ts TuckRow). */
-export type TuckIn = { path: string; name: string; branch: string; level: string; until?: number; waiting: boolean; last: number; workspaces: string[] };
+export type TuckIn = { path: string; name: string; branch: string; level: string; until?: number; waiting: boolean; last: number; workspaces: string[]; park?: "pending" | "closed" };
 
 export type Inputs = {
   tiles: TileIn[];
@@ -90,6 +90,9 @@ export type Row = {
   lines: string[];
   /** The tucked worktree's path, for bringing it back; "" when live. */
   tuckPath: string;
+  /** A parked tuck's state (views.rs TuckRow.park): bringing a closed one
+   *  back resumes it. */
+  park?: "pending" | "closed";
   /** The workspace's plan progress, null without a plan. */
   progress: Progress | null;
   /** Every pane in the workspace, agents first. */
@@ -206,7 +209,7 @@ export function rowsOf(i: Inputs): Row[] {
       name: t.name, branch: t.branch, topic: tiles.map((x) => x.topic).filter(Boolean).join(" · "),
       plan: ws ? planOf(ws) : "", ask: ws ? askOf(ws) : "", path: t.path,
       state: t.waiting ? "needs_input" : lead?.agent ? lead.state : "idle",
-      since: t.last, priority: ws ? i.priority[ws] ?? 0 : 0, lines: lead?.lines ?? [], tuckPath: t.path,
+      since: t.last, priority: ws ? i.priority[ws] ?? 0 : 0, lines: lead?.lines ?? [], tuckPath: t.path, park: t.park,
       progress: ws ? progressOf(ws) : null, panes: panesOf(tiles), family: ws ? familyOf(ws) : null, pr: ws ? i.pr?.[ws] ?? null : null,
     });
   }

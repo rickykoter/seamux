@@ -302,6 +302,10 @@ pub struct TuckRow {
     pub waiting: bool,
     /// Its newest state change in the history, else when it was quieted.
     pub last: u64,
+    /// A parked tuck's state: "pending" (closing when its turn ends) or
+    /// "closed" (nothing of it open; bringing it back resumes it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub park: Option<&'static str>,
 }
 
 /// A workspace's plan, in brief.
@@ -1225,6 +1229,7 @@ impl Feed {
                     waiting: !asks(&ws).is_empty(),
                     workspaces: ws,
                     last,
+                    park: e.park.map(|p| p.as_str()),
                 }
             })
             .collect();

@@ -24,6 +24,7 @@ mod focus_log;
 mod reclaim_app;
 mod resume;
 mod resume_app;
+mod park_watch;
 mod resume_watch;
 mod review_app;
 mod shell;
@@ -226,6 +227,8 @@ fn main() {
             sync_watch::start();
             // Armed sessions a usage limit stopped, continued at the reset.
             resume_watch::start(app.handle().clone());
+            // Parked worktrees, closed once their turns end.
+            park_watch::start(app.handle().clone());
             // A Bosun started once comes back after a reboot or a tmux
             // kill-server, so its loops run (tmux only).
             bosun_app::start();
