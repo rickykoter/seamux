@@ -132,6 +132,14 @@
          as everything else: the most frequent act never animates. Clear for
          a workspace with no colour. */
       .sheet-card { padding-top: 3px; background: linear-gradient(var(--ws, transparent), var(--ws, transparent)) 0 0 / 100% 3px no-repeat, var(--card); }
+      /* The header rows under the band (the family strip, the pane row, the
+         side column's tabs) take a faint wash of the same colour, so the band,
+         the rows and the board card read as one workspace. Its chroma is capped,
+         so a vivid colour (amber) tints no harder than a soft one. Faint enough that
+         every word on them keeps 4.5:1; plain where there is no colour. */
+      .sheet { --head: var(--bg); --head-mix: 10%; }
+      .sheet.ws-near-attend { --head-mix: 7%; }
+      .sheet[style*="--ws-raw"] { --head: color-mix(in oklch, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
       /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
          as lines: a double rule for the band, hollow swatches, a double ring
          on its board card, a dotted collar. Solid amber stays the one thing
@@ -163,7 +171,7 @@
          (.sheet-tabmenu) from its count. */
       .sheet-page { container-type: inline-size; }
       /* On the ground the pane row sits on, so the chip shown (a card) stands out as it does there. */
-      .sheet-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: none; background: var(--bg); }
+      .sheet-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: none; background: var(--head); }
       .sheet-grp {
         display: inline-flex; align-items: stretch; flex: none; overflow: hidden;
         border-radius: 8px; border: 1px solid transparent; color: var(--muted);
@@ -173,7 +181,7 @@
          its words at full weight, so it is the strongest chip, never the faintest. */
       .sheet-grp.on { background: var(--card); border-color: var(--line2); color: var(--fg); flex: 0 1 auto; min-width: 0; }
       /* The way back is never squeezed or scrolled away. */
-      .sheet-grp.wake:not(.on) { background: var(--bg); }
+      .sheet-grp.wake:not(.on) { background: var(--head); }
       .sheet-grp.wake { position: sticky; left: 0; z-index: 1; flex: none; }
       /* However long its name, the chip shown keeps room to say which page it is. */
       .sheet-grp.on:not(.wake) { min-width: min(6.5rem, 30%); }
@@ -266,7 +274,7 @@
       body.splitting-y, body.splitting-y * { cursor: row-resize !important; }
       .sheet-chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--term-pad); font: var(--term-font); color: var(--pane-fg-or); background: var(--pane-bg-or); }
       .sheet-chat-body .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
-      .sheet-kin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); }
+      .sheet-kin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); background: var(--head); }
       .sheet-kin[hidden] { display: none; }
       .sheet-kin-label { color: var(--muted, inherit); opacity: 0.8; margin-right: 4px; }
       .sheet-kin-chip { display: inline-flex; gap: 6px; align-items: baseline; font: inherit; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
@@ -275,7 +283,7 @@
       .sheet-kin-chip.here { background: var(--on); font-weight: 600; cursor: default; }
       .sheet-kin-chip.done { opacity: 0.6; }
       .sheet-kin-chip:disabled:not(.here) { opacity: 0.4; cursor: default; border-style: dashed; }
-      .sheet-chat-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); }
+      .sheet-chat-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); background: var(--head); }
       /* The workspace's swatch leads the row (its name is in the window's
          bar, #here). A rounded square, not a dot: the dots on the tabs are states. */
       .sheet-ws {
