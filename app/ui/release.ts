@@ -197,9 +197,9 @@ type Summary = { level: string; next: string; observe?: string; reads?: string[]
 /** The Merge stage's lines from ship's verdict: the level and where it came
  *  from, who merges and what ship waits on, and the plan's watch when it has
  *  one. Pure, for the probe. */
-export function shipSummary(v: ShipView): Summary {
+export function shipSummary(v: ShipView, prNumber: number | null = null): Summary {
   const s = shipLines(v);
-  const w = watchLine(v);
+  const w = watchLine(v, prNumber);
   return w ? { ...s, watch: w } : s;
 }
 
@@ -306,7 +306,7 @@ export function mergePanel(pr: PrRow, open: (url: string) => void, ship: ShipVie
     if (pr.review && pr.review !== "APPROVED") holds.push(`review is ${pr.review.toLowerCase().replace(/_/g, " ")}`);
     box.append(el("p", "r-detail", holds.length ? `Not ready to merge: ${holds.join(", ")}.` : "Nothing seen stands in the way of a merge."));
     if (ship) {
-      const s = shipSummary(ship);
+      const s = shipSummary(ship, pr.n);
       box.append(el("p", "r-detail", s.level), el("p", "r-detail", s.next));
       for (const r of s.reads ?? []) box.append(el("p", "r-detail", r));
       if (s.observe) box.append(el("p", "r-detail r-observe", s.observe));
