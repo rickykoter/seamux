@@ -41,7 +41,9 @@
       :root { --ws-lo: 0.67; --ws-hi: 0.82; }
       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --ws-lo: 0.4; --ws-hi: 0.54; } }
       :root[data-theme="light"] { --ws-lo: 0.4; --ws-hi: 0.54; }
-      [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) c h); }
+      [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) c h); --ws-odd: var(--ws); }
+      /* Near amber, the cat's collar is dotted: its odd cells keep their own colour (panecat.ts). */
+      .sheet.ws-near-attend { --ws-odd: initial; }
       html, body { height: 100%; }
       body {
         margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
@@ -131,9 +133,10 @@
          a workspace with no colour. */
       .sheet-card { padding-top: 3px; background: linear-gradient(var(--ws, transparent), var(--ws, transparent)) 0 0 / 100% 3px no-repeat, var(--card); }
       /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
-         broken: a dashed band and a hollow swatch, so solid amber stays the
-         one thing that means a session waits on you. */
-      .sheet.ws-near-attend .sheet-card { background: repeating-linear-gradient(90deg, var(--ws) 0 12px, transparent 12px 16px) 0 0 / 100% 3px no-repeat, var(--card); }
+         as lines: a double rule for the band, hollow swatches, a double ring
+         on its board card, a dotted collar. Solid amber stays the one thing
+         that means a session waits on you; a dashed band read as caution tape. */
+      .sheet.ws-near-attend .sheet-card { background: linear-gradient(var(--ws) 0 1px, transparent 1px 2px, var(--ws) 2px 3px) 0 0 / 100% 3px no-repeat, var(--card); }
       /* A workspace just made here: its band sweeps in from the left once,
          when its colour first arrives (Sheet.paintWs). Never on a switch. */
       @media (prefers-reduced-motion: no-preference) {
@@ -217,7 +220,7 @@
       /* The modifiers small and tight, so a whole key fits and still reads as one (not a bare letter to type). */
       .sheet-tab kbd .mod { font-size: 0.85em; letter-spacing: -0.06em; margin-right: 1px; }
       /* The chip shown keeps its name before its state when room is short. */
-      @container (max-width: 640px) { .sheet-grp.on .sheet-tab-state, .sheet-grp.on:not(.wake) .sheet-tab kbd { display: none; } }
+      @container (max-width: 640px) { .sheet-grp.on .sheet-tab-state, .sheet-grp.on .sheet-tab kbd { display: none; } }
       .sheet-tab-kind { font-weight: 600; }
       .sheet-tab-name { font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
       /* The state gives way first, then the name. */
@@ -273,23 +276,16 @@
       .sheet-kin-chip.done { opacity: 0.6; }
       .sheet-kin-chip:disabled:not(.here) { opacity: 0.4; cursor: default; border-style: dashed; }
       .sheet-chat-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); }
-      /* The workspace's name leads the row, after a swatch of its colour. A
-         rounded square, not a dot: the dots on the tabs are states. Where
-         the row would wrap with the name, the swatch alone stays (Chat.fitName;
-         its tooltip names it). */
+      /* The workspace's swatch leads the row (its name is in the window's
+         bar, #here). A rounded square, not a dot: the dots on the tabs are states. */
       .sheet-ws {
-        display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 11em;
-        min-height: 24px; padding-right: 8px; border-right: 1px solid var(--line); font-weight: 600; color: var(--fg);
+        display: inline-flex; align-items: center; flex: none; min-height: 24px; padding: 0 8px 0 2px; border-right: 1px solid var(--line);
       }
       .sheet-ws-dot {
         flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent);
         box-shadow: inset 0 0 0 1px var(--ws, var(--muted));
       }
       .sheet.ws-near-attend .sheet-ws-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--ws); }
-      .sheet-ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .sheet-chat-sessions.ws-short .sheet-ws { max-width: 6em; }
-      .sheet-chat-sessions.ws-tight .sheet-ws-name { display: none; }
-      .sheet-chat-sessions.ws-tight .sheet-ws { padding-right: 6px; }
       /* One tab per live pane: they scroll sideways when they do not fit, and
          the edge they run past fades. + and History stay put at the end. */
       /* The tabs hold the state that needs you, so they keep room for at least one

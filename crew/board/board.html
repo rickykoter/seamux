@@ -459,7 +459,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
   font:500 var(--fs-1)/1.35 system-ui;color:var(--grey)}
 #tally:empty{display:none}
 /* Shown while any card is open (render.js, intent.js): folds them all. */
-#foldall{margin:0 -4px 0 auto;flex:none;align-self:center;background:none;border:0;padding:0 6px;cursor:pointer;
+#foldall{margin:-5px -4px -5px auto;flex:none;align-self:center;background:none;border:0;padding:0 6px;cursor:pointer;
   display:inline-flex;align-items:center;min-height:24px;
   font:500 var(--fs-1)/1.35 system-ui;color:var(--grey);text-decoration:underline;text-decoration-color:var(--edge);
   text-underline-offset:3px}
@@ -553,6 +553,9 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    ground does not change: a lighter ground was the one place text fell under
    4.5:1. Falls back to grey when a workspace has no colour set. */
 .row.here{box-shadow:0 0 0 2px var(--own,var(--grey))}
+/* The ring sits outside the card: room below it, so it never touches the
+   next card's header (a near-miss there jumps). */
+.row.here{margin-bottom:7px}
 /* Both: the amber hairline stays, just outside the worktree's ring. */
 .row.attend.here{box-shadow:0 0 0 2px var(--own,var(--grey)),0 0 0 3px var(--attend)}
 /* Every card wears its worktree's colour quietly: a wash from the corner
@@ -786,7 +789,8 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .why{flex:none;margin-left:6px;color:var(--grey);font:400 var(--fs-2)/1.2 system-ui;white-space:nowrap}
 /* A settled row's reclaim, a link in its why. */
 .why>.rcl{color:var(--fg2);cursor:pointer;text-decoration:underline;text-decoration-color:var(--edge);
-  text-decoration-thickness:1px;text-underline-offset:3px}
+  text-decoration-thickness:1px;text-underline-offset:3px;
+  display:inline-flex;align-items:center;min-height:24px;margin:-6px -3px;padding:0 3px}
 .why>.rcl:hover{color:var(--fg);text-decoration-color:var(--fg)}
 /* The badge's slot: the badge, then the ⋯ after it in the line, never over it,
    so the badge and a limit's pill read in full while you point at them. */

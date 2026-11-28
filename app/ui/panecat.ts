@@ -46,7 +46,8 @@ export function frameSvg(id: SpriteId, frame: Frame, cell = CELL, collar = false
       const c = row[x];
       let n = 1;
       if (neck && y === neck[0] && x >= neck[1] && x <= neck[2] && c !== ".") {
-        rects += `<rect x="${x}" y="${y}" width="1" height="1" style="fill:var(--ws, ${sp.palette[c]})"/>`;
+        const v = x % 2 ? "--ws-odd" : "--ws";
+        rects += `<rect x="${x}" y="${y}" width="1" height="1" style="fill:var(${v}, ${sp.palette[c]})"/>`;
         x += 1;
         continue;
       }

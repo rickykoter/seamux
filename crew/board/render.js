@@ -848,6 +848,22 @@ function __boardRender(d) {
     return open || (!!peek && id === peek);
   }
 
+  // Whether a worktree colour sits near "needs you" amber (#dfa000, hue 43°),
+  // the app's tiles.ts nearAttend: its card's ring is then a double line
+  // (intent.js .row.appsel.near), so a solid amber stroke keeps one meaning.
+  function nearAttend(hex) {
+    var m = /^#([0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(hex || "");
+    if (!m) return false;
+    var h6 = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1];
+    var r = parseInt(h6.slice(0, 2), 16) / 255, g = parseInt(h6.slice(2, 4), 16) / 255, b = parseInt(h6.slice(4, 6), 16) / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    var s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    if (s < 0.35) return false;
+    var h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    return Math.abs(h - 43) <= 22;
+  }
+
   // The opening tag every row shares, card or sub-row.
   // data-id is the delegation handle intent.js needs: #rows survives a push but
   // its children do not, so a click is resolved from the row's id at click time.
@@ -957,7 +973,7 @@ function __boardRender(d) {
     // Its ⋯ menu was open before this push: it stays open (intent.js keeps which).
     if (tkOpen && a.id === tkOpen) muted += " tkopen" + (tkUp ? " tkup" : "");
     return '<div class="row ' + a.kind + ripple + inert + muted + (a.selected ? " here" : "") + cls +
-      (hex ? " owned" : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
+      (hex ? " owned" + (nearAttend(hex) ? " near" : "") : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
       (hid ? ' aria-description="' + esc(hid.slice(3)) + '"' : "") +
       (inCard ? ' data-in="' + esc(inCard) + '"' : "") +
       (hex ? ' style="--own:' + hex + '"' : "") + ">" + (ripple ? confetti(a.id, inCard ? 8 : 12) : "");

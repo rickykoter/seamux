@@ -324,8 +324,10 @@ render({ rows: [
     signals: [], feedby: 0, feedgate: "", selected: false, ref: "workspace:2", cwd: "/tmp" },
 ], quiet: "" });
 const h = els.rows.innerHTML;
-checks.push(["the current workspace's card is marked",
-  /class="row running here owned" data-id="h"/.test(h) &&
+// h is cmux Amber, so its card is also .near (a double ring, intent.js); t is
+// cmux Blue, which is not.
+checks.push(["the current workspace's card is marked, and an amber-ish colour is .near",
+  /class="row running here owned near" data-id="h"/.test(h) &&
   /class="row running owned" data-id="t"/.test(h)]);
 checks.push(["exactly one card is marked", (h.match(/ here /g) || []).length === 1]);
 

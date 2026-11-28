@@ -546,8 +546,16 @@ export class Wake {
     const away = this.picked && !!this.askedDir && this.ws !== this.askedDir;
     this.back.hidden = !away;
     if (away) {
-      const mine = this.data.workspaces.find((w) => w.ws === this.askedDir)?.name ?? this.askedDir.split("/").pop();
-      this.back.textContent = `Not this workspace · back to ${mine}`;
+      const nameOf = (dir: string) => this.data.workspaces.find((w) => w.ws === dir)?.name ?? dir.split("/").pop() ?? dir;
+      const mine = nameOf(this.askedDir), shown = nameOf(this.ws);
+      // Whose Wake this is, in words, and the way home with home's swatch.
+      const dot = el("i", "w-ws-dot");
+      dot.setAttribute("aria-hidden", "true");
+      const home = this.host.colorOfDir(this.askedDir);
+      if (home) dot.style.setProperty("--ws-raw", home);
+      dot.classList.toggle("none", !home);
+      dot.classList.toggle("near", !!home && nearAttend(home));
+      this.back.replaceChildren(document.createTextNode(`${shown}'s Wake · back to `), dot, document.createTextNode(mine));
       this.back.title = `Show ${mine}'s Wake, the workspace open beside it`;
     }
   }

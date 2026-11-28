@@ -88,10 +88,11 @@ class Chat {
   private icons: HTMLElement[] = [];
   /** The Dock's sheet header, moved into this row (sheet.ts Sheet): one row of tools. */
   private extra: HTMLElement[] = [];
-  /** Where you are: the workspace's name after a swatch of its colour, at
-   *  the head of the tab row. The colour is the sheet's --ws (Sheet.paintWs). */
+  /** Where you are: a swatch of the workspace's colour at the head of the
+   *  tab row (the sheet's --ws, Sheet.paintWs). The window's bar names it
+   *  (index.html #here); here the swatch ties the row to that name and
+   *  costs the crowded row no width. Its tooltip names it too. */
   private wsEl = document.createElement("span");
-  private wsName = document.createElement("span");
 
   /** Take the sheet's own tools into the tab row. Its cmux button replaces
    *  this row's jump, so there is one way to cmux, not two. */
@@ -163,10 +164,7 @@ class Chat {
     const dot = document.createElement("i");
     dot.className = "sheet-ws-dot";
     dot.setAttribute("aria-hidden", "true");
-    this.wsName.className = "sheet-ws-name";
-    this.wsEl.append(dot, this.wsName);
-    // The column's width moves with the window and the splitter: refit then.
-    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitName()).observe(this.bar);
+    this.wsEl.append(dot);
     this.bar.className = "sheet-chat-sessions";
     this.bar.hidden = true;
     this.tabsEl.className = "sheet-chat-tabs";
@@ -443,32 +441,6 @@ class Chat {
     el.classList.toggle("clip-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
   }
 
-  /** The workspace's name gives way first, a step at a time, and only where
-   *  that keeps the tools on its line: whole, then cut short, then the swatch
-   *  alone (its tooltip names it). Where the row wraps whatever the name
-   *  does, the name stays whole: hiding it would cost the answer and save
-   *  nothing. History's open list takes a line of its own and is not a wrap. */
-  private fitName(): void {
-    const bar = this.bar;
-    if (bar.hidden || !this.wsEl.isConnected) return;
-    const wraps = () => {
-      const top = this.wsEl.offsetTop;
-      for (const c of bar.children) {
-        const e = c as HTMLElement;
-        if (e.classList.contains("sheet-chat-sess-list") || e.offsetParent === null) continue;
-        if (e.offsetTop > top + 4) return true;
-      }
-      return false;
-    };
-    bar.classList.remove("ws-short", "ws-tight");
-    if (!wraps()) return;
-    bar.classList.add("ws-short");
-    if (!wraps()) return;
-    bar.classList.replace("ws-short", "ws-tight");
-    if (!wraps()) return;
-    bar.classList.remove("ws-tight");
-  }
-
   /** The tab row's tools: + (a new native session), History ▾ (the workspace's
    *  stored conversations), and Resume Claude on a shell with one to resume. */
   private drawSessions(t: Tile): void {
@@ -584,11 +556,9 @@ class Chat {
     // The row carries the tabs and icons: draw it now, sessions fill in when they load.
     if (this.bar.hidden) this.drawSessions(t);
     else this.drawTabs();
-    // The workspace's name leads the row, whatever redrew the rest of it.
-    this.wsName.textContent = t.workspace_title || t.label;
-    this.wsEl.title = `You are in ${this.wsName.textContent}`;
+    // The workspace's swatch leads the row, whatever redrew the rest of it.
+    this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
     if (this.bar.firstChild !== this.wsEl) this.bar.prepend(this.wsEl);
-    this.fitName();
     this.term.show(t.surface);
     this.term.agentState(t.state, t.since);
     this.drawPlain(t);
@@ -728,6 +698,9 @@ export class Sheet {
     this.kin.className = "sheet-kin";
     this.kin.hidden = true;
     this.card.className = "sheet-card";
+    const swept = () => this.card.classList.remove("ws-sweep");
+    this.card.addEventListener("animationend", swept);
+    this.card.addEventListener("animationcancel", swept);
     this.say.className = "sheet-say";
     // The Dock folds the Wake away until asked: this brings it back.
     this.wakeBtn.type = "button";
@@ -1024,6 +997,11 @@ export class Sheet {
     // A workspace just made here: the first time its colour shows, the band
     // sweeps in from the left, once. A switch never moves it (rubric: the
     // most frequent act does not animate); this is the rare moment that may.
+    // It is cleared when it ends: a class left on would replay each time the
+    // Dock is shown again (WebKit restarts a CSS animation after display:none).
+    // A switch away before the colour arrives drops it, so it never plays on
+    // a switch back.
+    if (this.sweepWs && ws !== this.sweepWs) this.sweepWs = "";
     if (hex && ws && ws === this.sweepWs) {
       this.sweepWs = "";
       this.card.classList.remove("ws-sweep");

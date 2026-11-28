@@ -111,6 +111,12 @@ function __boardIntent(cfg) {
       // strokes even when the worktree's own colour is amber.
       // The ground is background-color, so the card's corner wash stays.
       ".row.appsel{outline:2px solid var(--own-r,var(--fg2));outline-offset:-3px;background-color:var(--bg-hover)}" +
+      // A worktree colour near amber rings as a double line, as the app's band
+      // is a double rule: a solid amber stroke stays "needs you".
+      ".row.appsel.near{outline-style:double;outline-width:3px;outline-offset:-4px}" +
+      // ...and on a card that needs you, the ring is neutral: its amber
+      // hairline is the card's one amber stroke.
+      ".row.appsel.near.attend{outline:2px solid var(--fg2);outline-offset:-3px}" +
       // Why a click failed, for a few seconds: the red flash alone said nothing.
       "#intent-toast{position:fixed;left:12px;right:12px;bottom:12px;z-index:50;padding:8px 12px;" +
       "border-radius:6px;background:var(--toast-bg);border:1px solid var(--wilt);color:var(--toast-tx);font:12px/1.4 system-ui,sans-serif;" +
