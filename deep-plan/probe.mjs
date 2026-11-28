@@ -10567,13 +10567,22 @@ if (want("watch: next, the deterministic loop")) {
   map({ ...red, ...runsOf(head, [run(12, "probes", "failure"), run(13, "probes", "failure"), run(15, "probes", "failure")]) });
   x = nx();
   ok("watch next: at fix a dirty worktree holds the fix round and says why",
-    x.todo.length === 0 && /uncommitted changes/.test(x.held || "") && x.handBack === true, JSON.stringify(x));
+    x.todo.length === 0 && /uncommitted changes \(src\/a\.js\)/.test(x.held || "") && x.handBack === true, JSON.stringify(x));
+  ok("watch next: on a dirty worktree the watch waits before acting: a wait, and no rerun, label or comment",
+    x.status === "running" && x.wait === x.held && !(x.labels || []).length && !calls().some(c => /^(run rerun|pr comment)/.test(c)), JSON.stringify(x) + calls().join("\n"));
+  x = nx();
+  ok("watch next: the same dirty wait is handed over once per head", x.handBack === false && /uncommitted changes/.test(x.held || ""), JSON.stringify(x));
   execSync("git checkout -q -- src/a.js", { cwd: WR });
   x = nx();
   ok("watch next: once the tree is clean the fix is handed to the session, with the labels and bounds",
     x.todo.join() === "fix" && x.handBack === true && x.bounds.rounds === 0 && x.bounds.maxRounds === 3 && /\$0\.01 of \$5/.test(x.bounds.spend), JSON.stringify(x));
   x = nx();
   ok("watch next: the same work is not handed twice for one head", x.todo.length === 0 && x.handBack === false, JSON.stringify(x));
+  fs.writeFileSync(path.join(WR, "src", "new.js"), "not added yet\n");
+  x = nx();
+  ok("watch next: an untracked file is uncommitted work too, and the watch waits on it",
+    /uncommitted changes \(src\/new\.js\)/.test(x.wait || "") && x.handBack === true, JSON.stringify(x));
+  fs.rmSync(path.join(WR, "src", "new.js"));
   const ship = shipJ(); ship.watch.rounds = [{ sha: "1" }, { sha: "2" }, { sha: "3" }]; ship.watch.handed = {};
   fs.writeFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wl.ship.json"), JSON.stringify(ship));
   x = nx();
@@ -10708,7 +10717,9 @@ if (want("watch: next, the deterministic loop")) {
   const h2 = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
   r = dp(LK, "watch", "pushed", "wl", h2);
   ok("watch pushed: a commit origin's branch does not hold is refused, and no round is counted",
-    r.status !== 0 && /origin's dev\/w is at [0-9a-f]{8}, not [0-9a-f]{8}: push it/.test(r.stderr) && shipJ().watch.rounds.length === 1, r.stderr);
+    r.status !== 0 && /origin's dev\/w is at [0-9a-f]{8}, which does not hold [0-9a-f]{8}: push it/.test(r.stderr) && shipJ().watch.rounds.length === 1, r.stderr);
+  r = dp(LK, "watch", "pushed", "wl", h0);
+  ok("watch pushed: the commit the watch began on is no push of the watch's", r.status !== 0 && /was on the PR before the watch began/.test(r.stderr) && shipJ().watch.rounds.length === 1, r.stderr);
   fs.writeFileSync(path.join(WR, "src", "b.js"), "b\n");
   execSync(`git add -A && ${G} commit -q -m second && git push -q origin dev/w`, { cwd: WR });
   const h3 = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
@@ -10738,6 +10749,29 @@ if (want("watch: next, the deterministic loop")) {
   r = dp(LK, "watch", "replied", "wl", "inline:99", "--why", "a design question: kept the shape", "--json");
   ok("watch replied: records the reply, and the comment is not handed over again",
     shipJ().watch.replies.some(x => x.comment === "inline:99" && /kept the shape/.test(x.why)) && shipJ().watch.seenComments.includes("inline:99"), r.stdout + r.stderr);
+  // Three rounds are recorded now: a fourth push is refused as a round, the
+  // watch stops at its bound, and ship's merge still waits on the push.
+  map(PR26); fs.rmSync(SLOG, { force: true }); fs.rmSync(LKLOG, { force: true });
+  r = dp({ ...LK, ...HOSTED }, "watch", "pushed", "wl", h3, "--why", "one more", "--json");
+  const xid = `wl-watch-x-${h3.slice(0, 8)}`;
+  const bc = calls().find(c => /^pr comment 26 --body/.test(c)) || "";
+  ok("watch pushed: a fourth round is refused at the 3-round bound, is not counted, and stops the watch with a comment and a banner",
+    r.status !== 0 && /refused as a round: [0-9a-f]{8} was pushed past the 3-round bound/.test(r.stderr) && shipJ().watch.rounds.length === 3 &&
+    shipJ().watch.status === "bound" && /\*\*seamux watch stopped at a bound\*\*: [0-9a-f]{8} was pushed past the 3-round bound/.test(bc) && !/pushed round 4/.test(bc) &&
+    smxCalls().some(a => a[0] === "notify" && a[a.indexOf("--title") + 1] === "wl · watch stopped at a bound (PR #26)"), r.stderr + bc + JSON.stringify(smxCalls()));
+  ok("watch pushed: the refused push still gets its lookout review, held in the record",
+    (lkCalls().find(a => a[0] === "open") || []).includes(xid) && shipJ().watch.foreign.some(f => f.by === "past-end" && f.sha === h3 && f.review === xid), JSON.stringify(shipJ().watch.foreign));
+  map({ ...PR26, [PRV]: { stdout: JSON.stringify({ number: 26, url: "https://github.com/o/r/pull/26", headRefOid: h3, isDraft: false, state: "OPEN", baseRefName: "main", headRefName: "dev/w", mergeable: "MERGEABLE" }) } });
+  g = gateOf({});
+  ok("ship --merge: a push past the watch's end holds the merge until its review passes, though the watch has ended",
+    g && !g.ok && new RegExp(`the review of the push past the watch's end ${xid}: no reviewer has reported`).test(g.why), JSON.stringify(g));
+  g = gateOf({ FAKE_GATE_CODE: "0" });
+  ok("ship --merge: once the push past the end passes review, only round 3, whose review never opened, still holds",
+    g && !g.ok && /round 3 \([0-9a-f]{8}\) has no lookout review \(lookout: cannot open\)/.test(g.why) && !/past the watch's end/.test(g.why), JSON.stringify(g));
+  map(PR26);
+  r = dp(LK, "watch", "pushed", "wl", h3);
+  ok("watch pushed: after the bound the same push is not held twice", r.status !== 0 && /already held as a push after the watch ended/.test(r.stderr) &&
+    shipJ().watch.foreign.filter(f => f.by === "past-end").length === 1, r.stderr);
   execSync(`git reset -q --hard ${h3}`, { cwd: WR });
 
   // Found in the live run on djai. A fresh watch from h3, so its rounds and

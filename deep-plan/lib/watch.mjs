@@ -359,6 +359,20 @@ export function look({ slug, root, level, at = nowMs(), session = "", openReview
   if (hit) return end(hit, "bound");
   if (merged) return deployLook({ slug, root, w, pr, at });
   const head = pr.headRefOid;
+  // The watch shares the plan's worktree. While it holds changes no commit
+  // has (untracked files too, which a fix's commit could sweep in), the
+  // watch waits before doing anything: no rerun, no comment, no review, no
+  // round. It hands the wait over once per head, and goes on once it is clean.
+  const dirty = (git(root, "status", "--porcelain").stdout || "").split("\n").filter(Boolean).map(l => l.slice(3));
+  if (dirty.length) {
+    const held = `the worktree has uncommitted changes (${dirty.slice(0, 5).join(", ")}${dirty.length > 5 ? `, and ${dirty.length - 5} more` : ""}): ` +
+      "commit them or set them aside, and the watch goes on";
+    const handBack = w.held !== `${head}\0dirty`;
+    w.held = `${head}\0dirty`;
+    writeWatch(slug, w);
+    return { status: "running", wait: held, held, handBack, todo: [], pr: pr.number, url: pr.url, head };
+  }
+  w.held = "";
   // A push the watch did not make (a /steward session, the built-in /ship,
   // anyone's by hand): its commits get a review of their own, which ship's
   // watch-review gate waits on as on a round's. Once per uncovered head.
@@ -424,17 +438,10 @@ export function look({ slug, root, level, at = nowMs(), session = "", openReview
   }
   if (todo.length) {
     const tkey = `${todo.join(",")}\0${key}\0${fresh.map(c => c.id).join(",")}`;
-    const dirty = (git(root, "status", "--porcelain", "--untracked-files=no").stdout || "").trim();
-    if (dirty) {
-      // A review needs no clean tree, and is handed over only once.
-      record.todo = todo.filter(t => t === "review-push");
-      record.held = "the worktree has uncommitted changes: commit them or set them aside, and the watch hands the work over";
-      record.handBack = w.held !== `${head}\0dirty`;
-      w.held = `${head}\0dirty`;
-    } else if (w.handed[head] === tkey) {
+    if (w.handed[head] === tkey) {
       record.todo = []; record.handBack = false;
     } else {
-      w.handed[head] = tkey; w.held = "";
+      w.handed[head] = tkey;
       for (const c of fresh) if (!w.seenComments.includes(c.id)) w.seenComments.push(c.id);
       record.handBack = true;
     }
@@ -466,8 +473,14 @@ export async function next({ slug, root, level, session, once = false, say = () 
 export function roundOf(root, w, sha) {
   const full = (git(root, "rev-parse", "--verify", "--quiet", `${sha}^{commit}`).stdout || "").trim();
   if (!full) return { error: `${sha} is not a commit here: push it first, then say watch pushed` };
+  // origin's branch must hold sha: at its tip, or under it when someone
+  // pushed on top since.
   const remote = (git(root, "ls-remote", "origin", `refs/heads/${w.branch}`).stdout || "").split(/\s/)[0];
-  if (remote !== full) return { error: `origin's ${w.branch} is at ${(remote || "nothing").slice(0, 8)}, not ${full.slice(0, 8)}: push it to origin ${w.branch} first` };
+  if (remote && remote !== full && !haveCommit(root, remote)) git(root, "fetch", "-q", "origin", w.branch);
+  const holds = remote && (remote === full || (haveCommit(root, remote) && git(root, "merge-base", "--is-ancestor", full, remote).status === 0));
+  if (!holds) return { error: `origin's ${w.branch} is at ${(remote || "nothing").slice(0, 8)}, which does not hold ${full.slice(0, 8)}: push it to origin ${w.branch} first` };
+  if (w.startHead && (full === w.startHead || git(root, "merge-base", "--is-ancestor", full, w.startHead).status === 0))
+    return { error: `${full.slice(0, 8)} was on the PR before the watch began, so it is no push of the watch's` };
   const under = w.lastHead && w.lastHead !== full && git(root, "merge-base", "--is-ancestor", w.lastHead, full).status === 0;
   const from = under ? w.lastHead : (git(root, "rev-parse", `${full}^`).stdout || "").trim();
   const parents = (git(root, "rev-list", "--parents", "-n", "1", full).stdout || "").trim().split(/\s+/).length - 1;
@@ -486,6 +499,24 @@ export function pushComment(r, why, review) {
     `- to undo it: \`${r.undo}\`, then push`,
     review ? `- lookout review \`${review}\` holds ship's own merge until it passes` : "- no lookout review could be opened for it: ship's own merge waits",
     "", STOP_HOW].join("\n");
+}
+
+// A push the session made past the round bound, or after the watch ended at
+// a bound or a stop: refused as a round. It is held as a push the watch did
+// not make is, by a lookout review of its own that ship's merge waits on
+// (watchReviewGate), so the watch's end never lets it through unreviewed. A
+// running watch ends at its bound; the PR and a banner hear why either way.
+export function holdPastEnd(slug, root, w, round, past) {
+  const held = { by: "past-end", from: round.from, sha: round.sha, at: round.at, why: round.why,
+    review: round.review, reviewError: round.reviewError || "", kept: round.kept || [], undo: round.undo };
+  const why = `${round.sha.slice(0, 8)} was pushed ${past}, so it is not a round; ship's merge waits on ` +
+    `${round.review ? `its lookout review ${round.review}` : "a lookout review of it, which could not be opened"}, and \`${round.undo}\` undoes it`;
+  const cur = { ...w, foreign: [...(w.foreign || []), held] };
+  writeWatch(slug, cur);
+  if (cur.status === "running") return endWatch(slug, root, cur, why, "bound");
+  if (cur.pr) CI.ghAct(["pr", "comment", String(cur.pr), "--body", `${MARK}\n**seamux watch refused a push past its end**: ${why}.`], root);
+  notifyWatch(slug, cur, `watch refused a push past its end (PR #${cur.pr})`, why);
+  return { ...cur, why };
 }
 
 // ---------------------------------------------------------------- after the merge

@@ -5426,8 +5426,12 @@ function watchReviewGate(st, pr, gate) {
   const waits = [];
   if (!un) waits.push(`PR #${pr.number}'s head ${String(pr.headRefOid).slice(0, 8)} could not be read here, so its commits since the watch began are unchecked`);
   else if (un.commits.length) waits.push(`${un.commits.length} commit(s) on PR #${pr.number} that the watch did not push have no review yet: deep-plan watch next ${st.slug} opens one`);
+  // A push the session made past the watch's end (holdPastEnd) holds it too.
   const items = [...rounds.map(r => ({ ...r, name: `round ${r.n}`, of: `round ${r.n}'s review` })),
-    ...pushes.map(p => ({ ...p, name: `the push at ${String(p.sha).slice(0, 8)} that the watch did not make`, of: "the review of the push the watch did not make" }))];
+    ...pushes.map(p => p.by === "past-end"
+      ? { ...p, name: `the push at ${String(p.sha).slice(0, 8)} past the watch's end`, of: "the review of the push past the watch's end" }
+      : { ...p, name: `the push at ${String(p.sha).slice(0, 8)} that the watch did not make`, of: "the review of the push the watch did not make" })];
+  const late = pushes.filter(p => p.by === "past-end").length, others = pushes.length - late;
   for (const r of items) {
     if (!r.review) { waits.push(`${r.name} (${r.sha.slice(0, 8)}) has no lookout review${r.reviewError ? ` (${r.reviewError})` : ""}`); continue; }
     const g = runLookout(["gate", r.review, "--json"]);
@@ -5436,7 +5440,7 @@ function watchReviewGate(st, pr, gate) {
     if (!(j && j.code === 0)) waits.push(`${r.of} ${r.review}: ${j && j.why ? j.why : g.out.split("\n")[0] || "no verdict"}`);
   }
   gate("watch review", !waits.length, waits.length ? `the watch's pushes wait on lookout: ${waits.join("; ")}`
-    : `the watch's ${rounds.length} round(s)${pushes.length ? ` and ${pushes.length} push(es) it did not make` : ""} passed lookout review`);
+    : `the watch's ${rounds.length} round(s)${others ? ` and ${others} push(es) it did not make` : ""}${late ? `${others ? "," : ""} and ${late} push(es) past its end` : ""} passed lookout review`);
 }
 
 // merge: the person's `ship --merge`. It waives the policy level and the
@@ -6069,35 +6073,45 @@ async function watchCmd(args, flags) {
     // watch pushed <slug> <sha> [--why TEXT]: the session pushed a round.
     const w = WATCH.readWatch(slug);
     const sha = more.find(x => !x.startsWith("--") && x !== opt("--why"));
-    if (!w || w.status !== "running") die("watch pushed: no watch is running on " + slug);
+    // A push after the watch ended at a bound or a stop is still the
+    // session's: it is refused as a round but held for review below.
+    if (!w || !["running", "bound", "stopped"].includes(w.status)) die("watch pushed: no watch is running on " + slug);
     if (!sha) die("watch pushed <slug> <sha> [--why TEXT]");
     const rr = WATCH.roundOf(root, w, sha);
     if (rr.error) die(`watch pushed: ${rr.error}`);
+    const past = w.status !== "running" ? `after the watch ended (${w.status}: ${w.why})`
+      : (w.rounds || []).length >= WATCH.BOUNDS.rounds ? `past the ${WATCH.BOUNDS.rounds}-round bound, with ${w.rounds.length} rounds already pushed` : "";
+    if (past && (w.foreign || []).some(f => f.by === "past-end" && f.sha === rr.round.sha))
+      die(`watch pushed: ${rr.round.sha.slice(0, 8)} is already held as a push ${past}; ship's merge waits on its review`);
     const round = { ...rr.round, why: opt("--why") || "", at: new Date().toISOString() };
     // Its lookout review, over the round's commits alone, by the plan's own
     // review settings: ship's own merge waits on it (watchReviewGate).
-    const id = `${slug}-watch-r${round.n}-${round.sha.slice(0, 8)}`.toLowerCase();
+    const id = (past ? `${slug}-watch-x-${round.sha.slice(0, 8)}` : `${slug}-watch-r${round.n}-${round.sha.slice(0, 8)}`).toLowerCase();
     // A merge of the base is reviewed as its resolution (its remerge diff).
     const src = WATCH.reviewSource(root, slug, id, round.from, round.sha);
     round.kept = src.kept;
-    const lo = runLookout(["open", ...src.args, "--id", id, "--at", root, "--title", `${slug} watch round ${round.n}`,
+    const lo = runLookout(["open", ...src.args, "--id", id, "--at", root, "--title", past ? `${slug}: a watch push past its end` : `${slug} watch round ${round.n}`,
       ...reviewPolicy(slug).flags], { cwd: root });
     round.review = lo.ok ? id : "";
     if (!lo.ok) round.reviewError = lo.out.split("\n")[0];
+    if (past) {
+      const ended = WATCH.holdPastEnd(slug, root, WATCH.readWatch(slug), round, past);
+      log1(st, `watch: refused ${round.sha.slice(0, 8)} as a round: ${ended.why}`); writeState(st);
+      die(`watch pushed: refused as a round: ${ended.why}. Stop pushing to this PR.`);
+    }
     const cur = WATCH.readWatch(slug);
     cur.rounds = [...(cur.rounds || []), round];
+    // The next round starts here, even before watch next looks again.
+    cur.lastHead = round.sha;
     WATCH.writeWatch(slug, cur);
     CI.ghAct(["pr", "comment", String(cur.pr), "--body", WATCH.pushComment(round, round.why, round.review)], root);
     log1(st, `watch: round ${round.n} pushed at ${round.sha.slice(0, 8)} (${round.files.length} file(s))`); writeState(st);
-    let ended = null;
-    if (cur.rounds.length > WATCH.BOUNDS.rounds) ended = WATCH.endWatch(slug, root, cur, `round ${round.n} was pushed past the ${WATCH.BOUNDS.rounds}-round bound`, "bound");
-    const r = { status: ended ? ended.status : "running", why: ended ? ended.why : "", pr: cur.pr, round,
+    const r = { status: "running", why: "", pr: cur.pr, round,
       next: round.review ? `review it: spawn ONE fresh reviewer subagent with lookout prompt ${round.review}, then deep-plan watch next ${slug}`
         : `no lookout review opened (${round.reviewError}); ship's own merge waits, so say so on the PR` };
     if (flags.json) return out(r);
     say(`watch ${slug}: round ${round.n} recorded (${round.from.slice(0, 8)}..${round.sha.slice(0, 8)}), undo: ${round.undo}`);
     say(`  → ${r.next}`);
-    if (ended) say(`  watch ${ended.status}: ${ended.why}`);
     return;
   }
   if (sub === "observed") {
