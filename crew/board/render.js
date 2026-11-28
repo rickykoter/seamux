@@ -238,6 +238,10 @@ function __boardRender(d) {
     // measuring pixels, just one step further from the reader's mental model.
     var survivors = [], first = true;
     for (var k in was.at) { if (Object.prototype.hasOwnProperty.call(was.at, k)) { first = false; break; } }
+    // Every card this page has drawn, kept on #rows across pushes: a card
+    // that drops out for a push and comes back is not news.
+    var host = document.getElementById("rows"), seen = {};
+    try { seen = JSON.parse((host && host.getAttribute("data-seen")) || "{}"); } catch (e) { seen = {}; }
     for (var s = 0; s < els.length; s++) {
       var sid = els[s].getAttribute("data-id");
       if (sid in was.idx) survivors.push(sid);
@@ -262,10 +266,12 @@ function __boardRender(d) {
                     { opacity: 1, transform: "none" }],
                    { duration: 240, easing: "cubic-bezier(.2,.7,.3,1)" });
         el.classList.add("enter");
-        // A card that joined a board already drawn is a new workspace: it
-        // lands in its colour (board.html .row.owned.fresh). The first push
-        // draws every card; blooming them all would be a light show, not news.
-        if (!first) el.classList.add("fresh");
+        // A card that joined a board already drawn, and that this page has
+        // never drawn, is a new workspace: it lands in its colour (board.html
+        // .row.owned.fresh). Not on the first push (every card would bloom),
+        // not a family's child (its card is the news), not a card coming back.
+        if (!first && !seen[id] && !el.getAttribute("data-in")) el.classList.add("fresh");
+        seen[id] = 1;
         continue;
       }
       // Slide on any pixel move, so a row never teleports when something above
@@ -280,7 +286,9 @@ function __boardRender(d) {
       }
       var moved = wasRank[id] - nowRank[id];
       if (moved !== 0) el.classList.add(moved > 0 ? "up" : "down");
+      seen[id] = 1;
     }
+    if (host) host.setAttribute("data-seen", JSON.stringify(seen));
   }
 
   // catMood() from crew.swift, on this board's tiers. Three moods, not four: the

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Sheet, Shown } from "./sheet";
 import { openElsewhere } from "./panelinks";
+import { nearAttend } from "./tiles";
 import { dotsMenu, type MenuItem, type TuckRow } from "./tuck";
 import { fileUrl, mediaOf, PREVIEW, previewable, thumbUrl, Viewer } from "./wakeview";
 import { age, badgeOf, byUrl, groupOf, type Group, type Pr } from "./prs";
@@ -157,6 +158,9 @@ export class Wake {
   private picker = el("select", "w-ws");
   /** The picked worktree's workspace colour, before the picker (Sheet.colorOfDir). */
   private swatch = el("i", "w-ws-dot");
+  /** Another worktree picked: says so in words, and goes back to the sheet's. */
+  private back = el("button", "w-back");
+  private askedAlso: string[] = [];
   private q = el("input", "w-q");
   private list = el("div", "w-list");
   private toastEl = el("div", "w-toast");
@@ -315,8 +319,12 @@ export class Wake {
     const ttl = el("div", "w-ttl");
     const sub = el("div", "w-sub");
     sub.append(this.stats);
-    // The sheet already names the workspace.
-    ttl.append(sub);
+    // The sheet already names the workspace; this says when the Wake shows
+    // another one's, which its band (the sheet's colour) would not.
+    this.back.type = "button";
+    this.back.hidden = true;
+    this.back.addEventListener("click", () => this.showDir(this.askedDir, this.askedAlso));
+    ttl.append(sub, this.back);
     const seg = el("div", "w-seg");
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "layout");
@@ -400,6 +408,7 @@ export class Wake {
     this.picked = false;
     this.askedDir = dir;
     this.also = [...new Set(also.filter((d) => d && d !== dir))];
+    this.askedAlso = this.also;
     if (dir && dir !== this.ws) {
       this.clearPreview();
       this.ws = dir;
@@ -533,6 +542,14 @@ export class Wake {
     if (hex) this.swatch.style.setProperty("--ws-raw", hex);
     else this.swatch.style.removeProperty("--ws-raw");
     this.swatch.classList.toggle("none", !hex);
+    this.swatch.classList.toggle("near", !!hex && nearAttend(hex));
+    const away = this.picked && !!this.askedDir && this.ws !== this.askedDir;
+    this.back.hidden = !away;
+    if (away) {
+      const mine = this.data.workspaces.find((w) => w.ws === this.askedDir)?.name ?? this.askedDir.split("/").pop();
+      this.back.textContent = `Another workspace's Wake · back to ${mine}`;
+      this.back.title = `Show ${mine}'s Wake, the workspace open beside it`;
+    }
   }
 
   private draw(): void {

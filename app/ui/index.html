@@ -36,12 +36,12 @@
       /* A workspace's own colour, where you are (Sheet.paintWs sets --ws-raw).
          cmux's sixteen are dark (Charcoal, Navy) and Everforest's light, so
          --ws holds its lightness to a band that clears 3:1 on each theme's
-         ground, and floors its chroma so a grey still reads as a hue. It is
+         ground and keeps its chroma, so Charcoal stays a grey beside Navy. It is
          never a word colour: text stays on the text roles (ADR 0044). */
       :root { --ws-lo: 0.67; --ws-hi: 0.82; }
       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --ws-lo: 0.4; --ws-hi: 0.54; } }
       :root[data-theme="light"] { --ws-lo: 0.4; --ws-hi: 0.54; }
-      [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) max(c, 0.07) h); }
+      [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) c h); }
       html, body { height: 100%; }
       body {
         margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
@@ -78,6 +78,14 @@
       #appearance:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
       #appearance svg { width: 15px; height: 15px; }
       #conn { color: var(--muted); font-size: var(--fs-2); margin-right: 8px; white-space: nowrap; }
+      /* Where you are, in one place that never gives way: the Dock's
+         workspace, its swatch and name, in the window's own bar (Sheet.paintWs).
+         Only while the Dock is up; the other tabs are not a workspace's. */
+      #here { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 22em; margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--line); font-size: var(--fs-2); font-weight: 600; color: var(--fg); }
+      #here[hidden], body:has(#dock[hidden]) #here { display: none; }
+      #here > i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent); box-shadow: inset 0 0 0 1px var(--ws, var(--muted)); }
+      #here.near > i { background: transparent; box-shadow: inset 0 0 0 2px var(--ws); }
+      #here > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #conn::before {
         content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
         margin-right: 6px; vertical-align: 1px; background: var(--muted);
@@ -117,9 +125,21 @@
       .sheet-card { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--card); }
       /* Where you are: a band of the workspace's colour across the top of
          its terminal and the column beside it, the same hex as its card's
-         ring on the board. A switch glides it to the next colour; it never
-         moves. Clear for a workspace with no colour. */
-      .sheet-card { border-top: 3px solid var(--ws, transparent); transition: border-top-color 0.18s ease; }
+         ring on the board. A background layer 3px tall, so a new workspace's
+         band can sweep in (.ws-sweep). A switch changes it in the same frame
+         as everything else: the most frequent act never animates. Clear for
+         a workspace with no colour. */
+      .sheet-card { padding-top: 3px; background: linear-gradient(var(--ws, transparent), var(--ws, transparent)) 0 0 / 100% 3px no-repeat, var(--card); }
+      /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
+         broken: a dashed band and a hollow swatch, so solid amber stays the
+         one thing that means a session waits on you. */
+      .sheet.ws-near-attend .sheet-card { background: repeating-linear-gradient(90deg, var(--ws) 0 12px, transparent 12px 16px) 0 0 / 100% 3px no-repeat, var(--card); }
+      /* A workspace just made here: its band sweeps in from the left once,
+         when its colour first arrives (Sheet.paintWs). Never on a switch. */
+      @media (prefers-reduced-motion: no-preference) {
+        .sheet-card.ws-sweep { animation: ws-sweep 0.5s cubic-bezier(0.23, 1, 0.32, 1) 1; }
+      }
+      @keyframes ws-sweep { from { background-size: 0% 3px; } to { background-size: 100% 3px; } }
       .sheet-say { flex: 1; color: var(--bad-t); font-size: var(--fs-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .sheet-btn {
         display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: var(--fs-2); color: var(--fg);
@@ -146,7 +166,9 @@
         border-radius: 8px; border: 1px solid transparent; color: var(--muted);
       }
       .sheet-grp:hover { background: var(--card); color: var(--fg); }
-      .sheet-grp.on { background: var(--card); border-color: var(--line); color: var(--fg); flex: 0 1 auto; min-width: 0; }
+      /* The chip shown: a card on the strip's ground with a firmer edge, and
+         its words at full weight, so it is the strongest chip, never the faintest. */
+      .sheet-grp.on { background: var(--card); border-color: var(--line2); color: var(--fg); flex: 0 1 auto; min-width: 0; }
       /* The way back is never squeezed or scrolled away. */
       .sheet-grp.wake:not(.on) { background: var(--bg); }
       .sheet-grp.wake { position: sticky; left: 0; z-index: 1; flex: none; }
@@ -158,7 +180,7 @@
       }
       .sheet-tab-more {
         display: inline-flex; align-items: center; gap: 2px; flex: none; font: inherit; font-size: var(--fs-1); font-variant-numeric: tabular-nums;
-        padding: 0 7px 0 6px; margin: 4px 0; border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer;
+        padding: 0 8px 0 7px; min-height: 24px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer;
       }
       .sheet-tab-more:hover, .sheet-tab-more[aria-expanded="true"] { color: var(--fg); }
       .sheet-tab-more svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -184,12 +206,10 @@
       /* Each chip's key while the column has room for it; the Wake's always. */
       .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
       @container (min-width: 340px) { .sheet-grp:not(.wake) .sheet-tab kbd { display: inline; } }
-      /* A narrow column: a chip at rest is its key and its dot (the kind is in its tooltip), so every kind still fits. */
+      /* A narrow column: a chip at rest is its word and its dot; its key moves
+         to its tooltip. A bare key ("⌘⇧P") told a newcomer nothing. */
       @container (max-width: 480px) {
-        .sheet-grp:not(.on):not(.wake) .sheet-tab-kind { display: none; }
-        .sheet-grp:not(.on):not(.wake) .sheet-tab kbd { display: inline; color: var(--fg); }
-        .sheet-grp.waiting:not(.on):not(.wake) .sheet-tab-kind { display: inline; }
-        .sheet-grp.waiting:not(.on):not(.wake) .sheet-tab kbd { display: none; }
+        .sheet-grp:not(.on):not(.wake) .sheet-tab kbd { display: none; }
         .sheet-grp:not(.on):not(.wake) .sheet-tab { padding: 4px 6px; }
         .sheet-tabs { gap: 2px; padding: 6px; }
         .sheet-grp.on:not(.wake) { min-width: min(5rem, 26%); }
@@ -200,7 +220,6 @@
       @container (max-width: 640px) { .sheet-grp.on .sheet-tab-state, .sheet-grp.on:not(.wake) .sheet-tab kbd { display: none; } }
       .sheet-tab-kind { font-weight: 600; }
       .sheet-tab-name { font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-      .sheet-grp.on .sheet-tab-kind { font-weight: 500; }
       /* The state gives way first, then the name. */
       .sheet-tab-state { white-space: nowrap; color: var(--muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100 auto; }
       .sheet-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ask); flex: none; }
@@ -264,9 +283,11 @@
       }
       .sheet-ws-dot {
         flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent);
-        box-shadow: inset 0 0 0 1px var(--ws, var(--muted)); transition: background-color 0.18s ease, box-shadow 0.18s ease;
+        box-shadow: inset 0 0 0 1px var(--ws, var(--muted));
       }
+      .sheet.ws-near-attend .sheet-ws-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--ws); }
       .sheet-ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sheet-chat-sessions.ws-short .sheet-ws { max-width: 6em; }
       .sheet-chat-sessions.ws-tight .sheet-ws-name { display: none; }
       .sheet-chat-sessions.ws-tight .sheet-ws { padding-right: 6px; }
       /* One tab per live pane: they scroll sideways when they do not fit, and
@@ -387,6 +408,7 @@
         <path d="M4.5 9.5l2 2M6.5 7.5l2 2M8.5 5.5l2 2" stroke="var(--accent)" stroke-width="1.2" stroke-linecap="round" />
       </svg>
       <nav id="strip"></nav>
+      <span id="here" hidden><i aria-hidden="true"></i><span></span></span>
       <div class="grow" data-tauri-drag-region></div>
       <span id="conn">cmux</span>
     </header>

@@ -732,9 +732,10 @@ checks.push(["the worktree colour draws no dot and no stripe: a corner wash on e
   /\.row\.owned,[^{]*\{[^}]*radial-gradient\([^)]*at 0 0/.test(css) &&
   /\.row\.here\{box-shadow:0 0 0 2px var\(--own/.test(css)]);
 // A workspace that arrives after the first push blooms its colour once; the
-// first push marks nothing fresh, and reduced motion stops the bloom.
+// first push marks nothing fresh, nor a family's child or a card the page has
+// drawn before, and reduced motion stops the bloom.
 checks.push(["a new card blooms its colour once, never on the first push, and never under reduced motion",
-  /if \(!first\) el\.classList\.add\("fresh"\)/.test(script) &&
+  /if \(!first && !seen\[id\] && !el\.getAttribute\("data-in"\)\) el\.classList\.add\("fresh"\)/.test(script) &&
   /\.row\.owned\.fresh::after\{[^}]*animation:bloom/.test(css) &&
   /prefers-reduced-motion:reduce\)\{[\s\S]*\.row\.owned\.fresh::after\{animation:none\}/.test(css)]);
 // The header is the jump with no arrow: its ground lifts on hover.

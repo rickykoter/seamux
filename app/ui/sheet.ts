@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { reflow } from "./reflow";
-import type { Frame as WallFrame, Tile } from "./tiles";
+import { nearAttend, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
 import { splitter } from "./splitter";
@@ -443,14 +443,30 @@ class Chat {
     el.classList.toggle("clip-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
   }
 
-  /** The workspace's name gives way first: where the row would wrap with it,
-   *  it is the swatch alone (its tooltip names it), so the tools keep their line. */
+  /** The workspace's name gives way first, a step at a time, and only where
+   *  that keeps the tools on its line: whole, then cut short, then the swatch
+   *  alone (its tooltip names it). Where the row wraps whatever the name
+   *  does, the name stays whole: hiding it would cost the answer and save
+   *  nothing. History's open list takes a line of its own and is not a wrap. */
   private fitName(): void {
     const bar = this.bar;
     if (bar.hidden || !this.wsEl.isConnected) return;
+    const wraps = () => {
+      const top = this.wsEl.offsetTop;
+      for (const c of bar.children) {
+        const e = c as HTMLElement;
+        if (e.classList.contains("sheet-chat-sess-list") || e.offsetParent === null) continue;
+        if (e.offsetTop > top + 4) return true;
+      }
+      return false;
+    };
+    bar.classList.remove("ws-short", "ws-tight");
+    if (!wraps()) return;
+    bar.classList.add("ws-short");
+    if (!wraps()) return;
+    bar.classList.replace("ws-short", "ws-tight");
+    if (!wraps()) return;
     bar.classList.remove("ws-tight");
-    const last = bar.lastElementChild as HTMLElement | null;
-    if (last && last.offsetTop > this.wsEl.offsetTop + 4) bar.classList.add("ws-tight");
   }
 
   /** The tab row's tools: + (a new native session), History ▾ (the workspace's
@@ -1005,7 +1021,36 @@ export class Sheet {
     const hex = ws ? hexOf(this.tiles.find((t) => t.workspace === ws && t.color)?.color) : "";
     if (hex) this.el.style.setProperty("--ws-raw", hex);
     else this.el.style.removeProperty("--ws-raw");
+    // A workspace just made here: the first time its colour shows, the band
+    // sweeps in from the left, once. A switch never moves it (rubric: the
+    // most frequent act does not animate); this is the rare moment that may.
+    if (hex && ws && ws === this.sweepWs) {
+      this.sweepWs = "";
+      this.card.classList.remove("ws-sweep");
+      void this.card.offsetWidth;
+      this.card.classList.add("ws-sweep");
+    }
     this.el.classList.toggle("ws-owned", !!hex);
+    this.el.classList.toggle("ws-near-attend", !!hex && nearAttend(hex));
+    // The window's bar names it too, where it never gives way (index.html #here).
+    const here = document.getElementById("here");
+    const name = ws ? this.tiles.find((t) => t.workspace === ws)?.workspace_title ?? "" : "";
+    if (here) {
+      here.hidden = !name;
+      if (hex) here.style.setProperty("--ws-raw", hex);
+      else here.style.removeProperty("--ws-raw");
+      here.classList.toggle("near", !!hex && nearAttend(hex));
+      const label = here.querySelector("span");
+      if (label && label.textContent !== name) label.textContent = name;
+      here.title = name ? `You are in ${name}` : "";
+    }
+  }
+
+  /** A workspace just made here (dock.ts onMade): its band sweeps in once. */
+  private sweepWs = "";
+  sweepFor(ws: string): void {
+    this.sweepWs = ws;
+    this.paintWs();
   }
 
   /** The colour of the workspace whose worktree is `dir`, for the Wake's

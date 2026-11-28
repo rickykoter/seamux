@@ -106,8 +106,11 @@ function __boardIntent(cfg) {
       // on the ground), the same hex as the band across the app's terminal,
       // and a lifted ground; neutral where the worktree has none. Never one
       // yellow for every card: that read as a second card that needs you.
+      // Inset (-3px), so a card that needs you keeps its amber hairline outside
+      // with a line of ground between: "here" and "needs you" stay two
+      // strokes even when the worktree's own colour is amber.
       // The ground is background-color, so the card's corner wash stays.
-      ".row.appsel{outline:2px solid var(--own-r,var(--fg2));outline-offset:-1px;background-color:var(--bg-hover)}" +
+      ".row.appsel{outline:2px solid var(--own-r,var(--fg2));outline-offset:-3px;background-color:var(--bg-hover)}" +
       // Why a click failed, for a few seconds: the red flash alone said nothing.
       "#intent-toast{position:fixed;left:12px;right:12px;bottom:12px;z-index:50;padding:8px 12px;" +
       "border-radius:6px;background:var(--toast-bg);border:1px solid var(--wilt);color:var(--toast-tx);font:12px/1.4 system-ui,sans-serif;" +
