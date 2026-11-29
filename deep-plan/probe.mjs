@@ -3736,19 +3736,47 @@ if (want("verify init: detector, templates, setup prompt")) {
 if (want("spec fields that used to be dropped")) {
   const s = JSON.parse(JSON.stringify(spec));
   s.slug = "fields-plan";
-  s.nonGoals = ["Rewriting the scheduler", "Touching the billing path"];
+  s.nonGoals = ["Rewriting the scheduler", "Touching the billing path",
+    { nonGoal: "Posting the digest to Slack", why: "credential", later: "Wire the Slack MCP server once a bot token exists" }];
   // Both shapes occur on real specs, so both are accepted rather than one
   // being made a floor nobody asked for.
   s.commits = [{ sha: "abc123def4567890", subject: "seed the outbox table" }, "deadbeefcafe manual entry"];
   s.deliverables[0].verification = ["bundle exec rspec spec/outbox"];
   s.deliverables[0].commits = [{ sha: "1111111111111111", subject: "publisher retry" }];
-  ok("a spec carrying all of them renders", cli("render", tmpSpec(s)).status === 0);
+  const fr = cli("render", tmpSpec(s));
+  ok("a spec carrying all of them renders", fr.status === 0);
   const md = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.md"), "utf8");
   const rv = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.review.html"), "utf8");
   const wk = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.working.html"), "utf8");
   const onAll = (label, needle) => ok(label,
     md.includes(needle) && rv.includes(needle) && wk.includes(needle));
   onAll("nonGoals reach all three surfaces", "Rewriting the scheduler");
+  // A tagged deferral: the reason as a label and the later line, on every
+  // surface that shows non-goals, the cutover increments included.
+  const cutDir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.cutover");
+  const cut1 = fs.readFileSync(path.join(cutDir, fs.readdirSync(cutDir).filter(f => /^01-/.test(f))[0]), "utf8");
+  onAll("a tagged nonGoal shows its reason on all three", "needs a credential or connector");
+  onAll("a tagged nonGoal shows its later line on all three", "later: Wire the Slack MCP server once a bot token exists");
+  ok("the cutover increment shows the reason and the later line",
+    cut1.includes("- Posting the digest to Slack (needs a credential or connector)") &&
+    cut1.includes("  - later: Wire the Slack MCP server once a bot token exists"));
+  ok("a plain string nonGoal renders as it always did", md.includes("- Rewriting the scheduler\n"));
+  ok("tagged nonGoals with a later line and a known why render quiet", !/nonGoals/.test(fr.stderr));
+  // Advisory only: a why with no later line, and a why outside the three.
+  const ng = JSON.parse(JSON.stringify(spec));
+  ng.slug = "nongoal-warn-plan";
+  ng.nonGoals = [{ nonGoal: "Sending email", why: "scope" }, { nonGoal: "Live calls", why: "nope", later: "Never" },
+    { nonGoal: "An object with no why" }, "A plain string"];
+  const nw = cli("render", tmpSpec(ng));
+  ok("a nonGoal warning never refuses a render", nw.status === 0);
+  ok("render warns on a why with no later line",
+    /nonGoals\[0\] \("Sending email"\) says why it waits but not how it could be done later/.test(nw.stderr));
+  ok("render warns on a why outside cant, credential and scope",
+    /nonGoals\[1\] \("Live calls"\) has why "nope"; use one of cant, credential, scope/.test(nw.stderr));
+  ok("an object with no why and a plain string stay quiet",
+    !/nonGoals\[2\]|nonGoals\[3\]/.test(nw.stderr));
+  cli("close", "nongoal-warn-plan");
+  fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "nongoal-warn-plan.json"), { force: true });
   onAll("top-level commits reach all three (object form)", "seed the outbox table");
   onAll("top-level commits reach all three (string form)", "deadbeefcafe manual entry");
   onAll("per-deliverable verification reaches all three", "bundle exec rspec spec/outbox");
@@ -4746,6 +4774,119 @@ if (want("the start sha comes from go")) {
   commit("cleanup");
   cli("close", "sha-plan");
   fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "sha-plan.json"), { force: true });
+}
+
+// -------------------------------------------------- the stale scan at go
+//
+// Before new work, go and plain status name earlier increments' recipe-backed
+// passes that no longer hold on the tree now, skipping one a later increment
+// re-proved with the same recipe. They run nothing and refuse nothing.
+if (want("the stale scan at go")) {
+  const ROOT = path.join(TMP, "stale-scan-root");
+  fs.mkdirSync(path.join(ROOT, "src"), { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), "first\n");
+  fs.mkdirSync(path.join(ROOT, ".seamux"));
+  fs.writeFileSync(path.join(ROOT, ".seamux", "verify.json"), JSON.stringify({ recipes: [
+    { id: "unit", kind: "test", run: "true", match: ["src/**"] },
+    { id: "lint", kind: "test", run: "true", match: ["src/**"] },
+  ] }));
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: ROOT });
+  const commit = m => execSync(`git add -A && ${G} commit -q --allow-empty -m ${m}`, { cwd: ROOT });
+  const third = { ...spec.deliverables[1], title: "a third increment" };
+  const mk = (slug, extra = {}) => {
+    const s = JSON.parse(JSON.stringify({ ...spec, slug, deliverables: [...spec.deliverables, third], ...extra }));
+    s.deliverables[0].checks = [{ kind: "test", name: "unit", recipe: "unit" }, { kind: "test", name: "lint", recipe: "lint" },
+      { kind: "manual", name: "Read the sweep log", id: "log" }];
+    s.deliverables[1].checks = [{ kind: "test", name: "unit", recipe: "unit" }];
+    s.deliverables[2].checks = [{ kind: "test", name: "unit", recipe: "unit" }];
+    return s;
+  };
+  const arm = (slug, extra) => {
+    cli("render", tmpSpec(mk(slug, extra)), "--root", ROOT);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    cli("grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  };
+  const statusOf = slug => {
+    const out = cli("status").stdout.split("\n");
+    const at = out.findIndex(l => l.startsWith(slug + "  "));
+    const end = out.findIndex((l, k) => k > at && /^\S/.test(l));
+    return out.slice(at, end < 0 ? undefined : end).join("\n");
+  };
+  // Increment 1 proven and done; increment 2 edits what increment 1's
+  // recipes cover, re-runs unit only, and is done.
+  const through2 = (slug, { auto = false } = {}) => {
+    cli("go", slug, "1");
+    cli("check", "run", slug, "1"); cli("check", "pass", slug, "1", "log", "3 rows requeued");
+    commit(slug + "-1");
+    const d1 = cli("done", slug, "1");
+    const g2 = auto ? d1 : cli("go", slug, "2");
+    fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), `edited by ${slug} increment 2\n`);
+    cli("check", "run", slug, "2");
+    commit(slug + "-2");
+    return { g2, d2: cli("done", slug, "2") };
+  };
+
+  arm("stale-plan");
+  const { g2 } = through2("stale-plan");
+  ok("go after a done whose passes still hold prints no stale list",
+    g2.status === 0 && !/went stale/.test(g2.stdout), g2.stdout);
+  const g3 = cli("go", "stale-plan", "3");
+  ok("go names an earlier recipe-backed pass that went stale, and still authorizes",
+    g3.status === 0 && /went stale since done/.test(g3.stdout) && /increment 1 test-lint  \(recipe lint\)/.test(g3.stdout) &&
+    JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json"), "utf8")).increments[2].status === "authorized",
+    g3.stdout);
+  ok("the stale line names what changed since the pass", /changed since: src\/sweep\.rb/.test(g3.stdout), g3.stdout);
+  ok("an ordinary stale pass does not repeat its run note", !/exit 0 in/.test(g3.stdout), g3.stdout);
+  {
+    // A hand-written note that only looks like the reason is not shown as one.
+    const p = path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json");
+    const st = JSON.parse(fs.readFileSync(p, "utf8"));
+    const was = st.increments[0].checks["test-lint"].note;
+    st.increments[0].checks["test-lint"].note = "unverifiable by eye, ran it twice";
+    fs.writeFileSync(p, JSON.stringify(st));
+    ok("a pass note that starts with 'unverifiable' is not taken for the reason",
+      !/unverifiable by eye/.test(statusOf("stale-plan")) && /increment 1 test-lint/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+    const back = JSON.parse(fs.readFileSync(p, "utf8"));
+    back.increments[0].checks["test-lint"].note = was;
+    fs.writeFileSync(p, JSON.stringify(back));
+  }
+  ok("…and the command that re-runs it", /deep-plan check run stale-plan 1$/m.test(g3.stdout));
+  ok("a stale pass a later increment re-proved with the same recipe is skipped", !/test-unit/.test(g3.stdout));
+  ok("a check with no recipe is left out", !/ log /.test(g3.stdout));
+  ok("plain status shows the same list while the increment is authorized",
+    /increment 1 test-lint/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  ok("status --json carries no stale list", !/went stale/.test(cli("status", "--json").stdout));
+  cli("check", "run", "stale-plan", "1");
+  ok("re-running the stale check clears it from status", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  // A pass git could not hash is stale with no two trees: the line says why.
+  {
+    const p = path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json");
+    const st = JSON.parse(fs.readFileSync(p, "utf8"));
+    const keep = st.increments[0].checks["test-lint"].tree;
+    st.increments[0].checks["test-lint"].tree = { ...keep, content: "", error: "git write-tree failed" };
+    fs.writeFileSync(p, JSON.stringify(st));
+    ok("an unverifiable pass is listed with its reason",
+      /increment 1 test-lint  \(recipe lint\) · unverifiable: git write-tree failed/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+    const back = JSON.parse(fs.readFileSync(p, "utf8"));
+    back.increments[0].checks["test-lint"].tree = keep;
+    fs.writeFileSync(p, JSON.stringify(back));
+  }
+  fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), "a later edit\n");
+  cli("start", "stale-plan", "3");
+  ok("once the increment is working, status stays quiet", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  execSync(`git checkout -q -- src/sweep.rb`, { cwd: ROOT });
+
+  // Auto-go after done prints the same list.
+  arm("stale-auto", { go: "auto" });
+  const { d2 } = through2("stale-auto", { auto: true });
+  ok("auto-go after done names the stale earlier pass",
+    d2.status === 0 && /auto-go: increment 3/.test(d2.stdout) && /increment 1 test-lint/.test(d2.stdout), d2.stdout);
+
+  for (const n of ["stale-plan", "stale-auto"]) {
+    cli("close", n);
+    fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), { force: true });
+  }
 }
 
 // -------------------------------------------------- auto-go

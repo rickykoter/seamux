@@ -21,7 +21,8 @@ import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { validateDiagrams, validateSurface, mermaidPath, mermaidCandidates, VENDOR_DIR, MERMAID_HOME } from "./lib/validate.mjs";
 import { loadAdrConfig, resolveAdrDir, nextNumber, adrFileName, renderAdr, adrEntries, adrScanReport, followRenamed, numberTaken } from "./lib/adr.mjs";
-import { epicHtml, incrementMd, bundleReadme, incrementFileNames, checkLinesMd, handoffMd } from "./lib/cutover.mjs";
+import { epicHtml, incrementMd, bundleReadme, incrementFileNames, checkLinesMd, handoffMd,
+  nonGoalParts, nonGoalMd, nonGoalWarnings } from "./lib/cutover.mjs";
 import { checkEvidence } from "./lib/evidence.mjs";
 import { buildMap } from "./lib/map.mjs";
 import { SURFACE_CSS, SURFACE_JS, surfaceOpen, surfaceClose, fileTreeHtml, diagramCardHtml, diagramsForValidation } from "./lib/surface.mjs";
@@ -1161,7 +1162,7 @@ function mdPlan(spec, adrs = []) {
   // who learns that only at the end has already argued with the wrong plan.
   if ((spec.nonGoals || []).length) {
     L.push("## Non-goals", "");
-    for (const g of spec.nonGoals) L.push(`- ${typeof g === "string" ? g : g.nonGoal || JSON.stringify(g)}`);
+    for (const g of spec.nonGoals) L.push(nonGoalMd(g, JSON.stringify(g)));
     L.push("");
   }
   if (spec.simpler && spec.simpler.alternative)
@@ -2066,8 +2067,11 @@ ${obGaps ? `<p class="dim">gaps this plan fills:</p><ul>${obGaps}</ul>` : ""}` :
   // is to learn first why it exists and what it is deliberately not doing. A
   // reader who finds that out at the end has already argued with a plan
   // nobody proposed.
-  const nonGoals = (spec.nonGoals || []).map(g =>
-    `<li>${esc(typeof g === "string" ? g : g.nonGoal || "")}</li>`).join("");
+  const nonGoals = (spec.nonGoals || []).map(g => {
+    const p = nonGoalParts(g);
+    return `<li>${esc(p.text)}${p.label ? ` <span class="dim">· ${esc(p.label)}</span>` : ""}` +
+      `${p.later ? `<br><span class="dim">later: ${esc(p.later)}</span>` : ""}</li>`;
+  }).join("");
   const commits = (spec.commits || []).map(c => commitLi(c)).join("");
   return `<h1>${esc(spec.title)}</h1>
 <p class="dim">plan <code>${esc(spec.slug)}</code></p>
@@ -3211,6 +3215,8 @@ async function render(specPath, opts) {
   // The simplest approach the plan turned down: advisory.
   if (!spec.simpler)
     console.error('  ⚠ simpler: name the simplest approach you turned down and why — "simpler": { "alternative": "…", "whyNot": "…" }');
+  // A tagged non-goal says why it waits and how it could be done later.
+  for (const w of nonGoalWarnings(spec)) console.error("  ⚠ nonGoals: " + w);
   // Refuse-first extends to the diagrams: parse each with the vendored
   // mermaid before any surface is written — a plan page with a parse error
   // where a drawing should be fails the reader exactly where it matters.
@@ -3945,6 +3951,59 @@ function resolveSlugAt(dir) {
   return null;
 }
 
+// The stale scan: before new work, which earlier increments' passes no longer
+// hold. done proved each increment on the tree it saw; a rebase, a merge or a
+// later increment's edits can change what a pass covered since. Only
+// recipe-backed checks count (a manual or review check has nothing to re-run),
+// and a stale pass is dropped when a later done increment holds a fresh pass
+// of the same recipe, which already re-proved it. Nothing runs and nothing is
+// refused: go and plain status print the list, and the skill has Claude
+// re-run them and fix any break before its first edit.
+function staleEarlier(st) {
+  const done = (st.increments || []).filter(i => i.status === "done");
+  if (!done.length || !st.root) return [];
+  const trees = treesAt(st.root);
+  const rows = done.map(inc => {
+    const blocked = checksBlock(inc, needsTree(inc) ? trees : null);
+    const notFresh = new Set(blocked.map(c => c.id));
+    const fresh = new Set(Object.entries(checksOf(inc))
+      .filter(([id, v]) => !v.retired && v.recipe && v.status === "pass" && !notFresh.has(id))
+      .map(([, v]) => v.recipe));
+    return { inc, stale: blocked.filter(c => c.status === "stale" && c.recipe), fresh };
+  });
+  const out = [];
+  rows.forEach((r, k) => {
+    for (const c of r.stale) {
+      if (rows.slice(k + 1).some(later => later.fresh.has(c.recipe))) continue;
+      // A pass whose tree git could not hash is stale with no two trees to
+      // compare: its note ("unverifiable: …") says why instead.
+      // checksBlock writes that note exactly when one of the two hashes is
+      // missing; a stale pass with both carries only its old run note.
+      out.push({ n: r.inc.n, id: c.id, recipe: c.recipe, note: c.was && c.now ? "" : c.note || "",
+        changed: treeChanges(st.root, c.was, c.now, 4) });
+    }
+  });
+  return out;
+}
+
+function staleEarlierLines(st, list = staleEarlier(st)) {
+  if (!list.length) return [];
+  const lines = ["  earlier passes went stale since done; re-run them and fix any break before new work:"];
+  for (const s of list)
+    lines.push(`    ${CHECK_MARK.stale} increment ${s.n} ${s.id}  (recipe ${s.recipe})` +
+      (s.changed.length ? ` · changed since: ${s.changed.slice(0, 3).join(", ")}${s.changed.length > 3 ? ", …" : ""}` : "") +
+      (s.note ? ` · ${s.note}` : ""));
+  for (const n of [...new Set(list.map(s => s.n))])
+    lines.push(`    deep-plan check run ${st.slug} ${n}`);
+  return lines;
+}
+
+// The scan is advice: a tree git cannot hash never turns a go or a status
+// into an error.
+function safeStaleLines(st) {
+  try { return staleEarlierLines(st); } catch { return []; }
+}
+
 // The refusal reads top-down for a person and bottom-up for a machine: crew's
 // board shows only the LAST line of a refused command, so the reason goes
 // there, never a hint.
@@ -4081,6 +4140,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
         (pol.between === "draft-pr"
           ? "Push the branch and open a draft PR (or update the open one), then start it."
           : "Start it."));
+      for (const l of safeStaleLines(st)) say(l);
       const url = openWorkingSurface(st);
       if (url) say(`  served at ${url} (host: ${detectHost().host})`);
     } else if (nx && nx.stop) {
@@ -4092,6 +4152,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
   }
   say(`${action} ${slug} ${plan.n}`);
   if (action === "go") {
+    for (const l of safeStaleLines(st)) say(l);
     const url = openWorkingSurface(st);
     if (url) say(`  served at ${url} (host: ${detectHost().host})`);
     else if (!process.env.DEEP_PLAN_FROM_SERVE && detectHost().host === "remote")
@@ -6411,6 +6472,13 @@ function status(json) {
     say(`  ${r.progress.done}/${r.progress.total} increments` +
       (r.progress.next ? ` · next: ${r.progress.next.n}. ${r.progress.next.title}` : "") +
       (r.progress.blocked.length ? ` · blocked: ${r.progress.blocked.map(b => b.title).join(", ")}` : ""));
+    // The stale scan, between a go and the first edit: a go from the board's
+    // chip or the plan pane never shows go's own output to the session, and
+    // this is the status Claude runs before its first edit (lesson L1).
+    // Only here, on the plain listing: --json stays a cheap read.
+    const sst = readState(r.slug);
+    if (sst && (sst.increments || []).some(i => i.status === "authorized"))
+      for (const l of safeStaleLines(sst)) say(l);
   }
 }
 
