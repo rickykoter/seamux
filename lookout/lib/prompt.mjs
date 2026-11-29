@@ -64,12 +64,15 @@ export function findingsSchema() {
   return { type: "object", required: ["findings"],
     properties: { findings: { type: "array", maxItems: 15, items: FINDING, description: "defects; [] when none" } } };
 }
-// A skeptic's reply on the one finding it was given.
+// A skeptic's reply on the one finding it was given. Three verdicts, not two:
+// a check that must pick a side drops right answers (the prompt tutorial's
+// appendix 10.1), so one the skeptic cannot settle stays for a person.
+export const SKEPTIC_VERDICTS = ["refuted", "holds", "unsure"];
 export const SKEPTIC_SCHEMA = {
-  type: "object", required: ["refuted", "why"],
+  type: "object", required: ["verdict", "why"],
   properties: {
-    refuted: { type: "boolean", description: "true when the code does not fail as the finding says, or when you could not trace that it does" },
-    why: { type: "string", description: "one or two sentences: what you traced, naming the file and line" },
+    verdict: { enum: SKEPTIC_VERDICTS, description: "refuted: you traced why the code does not fail that way; holds: you traced the failure; unsure: you could not trace it either way" },
+    why: { type: "string", description: "one or two sentences: what you traced, or what you could not, naming the file and line" },
   },
 };
 
@@ -148,13 +151,19 @@ What you find goes in the group's note as assumptions, or in a
 const SKEPTIC_JUDGE = `## How to judge it
 
 Read the hunks the finding points at and the code around them: its callers,
-what it calls, its tests. Then trace the failure_scenario the finding gives.
+what it calls, its tests. Then trace the failure_scenario the finding gives,
+and answer with one verdict:
 
-- refuted: true when the code does not fail that way (a guard upstream, a
-  caller that never passes that input, a test that shows otherwise), or when
-  you could not trace that it does. A finding you cannot confirm is refuted.
-- refuted: false only when you traced the failure through the code to the
-  wrong result the finding names.
+- refuted: you found why the code does not fail that way, such as a guard
+  upstream, a caller that never passes that input, or a test that shows
+  otherwise. Name it, with its file and line.
+- holds: you traced the failure through the code to the wrong result the
+  finding names. When the finding is right, say so and stop; a finding that
+  holds needs nothing more from you.
+- unsure: you could not trace it either way, for example because it depends
+  on code that is not in this repo or that you cannot read. Say what you
+  could not trace. An unsure finding stays for a person to judge, so do not
+  turn a doubt into refuted.
 
 Severity and wording are not yours to judge, only whether the failure is real.
 `;
@@ -218,7 +227,8 @@ ${round.findings.map(f => {
 
   const intro = skeptic
     ? "Another reviewer reported a defect in a code change; it is quoted at the end of\n" +
-      "this brief. Try to refute it, and answer as one JSON object."
+      "this brief. Try to refute it; if you cannot, say whether it holds or you\n" +
+      "cannot tell. Answer as one JSON object."
     : dimension
       ? `You are one of several reviewers of a code change, and you look only for
 ${dimension} defects. Report them as one JSON object.`
