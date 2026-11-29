@@ -919,7 +919,16 @@ check_segment() {
     shopt -s nocasematch
   fi
 
-  [ "$watching" = 1 ] && watch_segment "$seg" "$1"
+  # In a watch, text a shell runs is checked as the command it runs, when its
+  # words can be read; otherwise the segment is read as written (nc1aa85c3).
+  if [ "$watching" = 1 ]; then
+    if [ "$sdepth" -lt 3 ] && shell_text "$1"; then
+      check_text "$runs"
+    else
+      watch_segment "$seg" "$1"
+    fi
+  fi
+  return 0
 }
 
 # ---------------------------------------------------------------- a watch
@@ -1149,9 +1158,253 @@ watch_segment() {
 # above where a flag's case changes its meaning turn it off for themselves.
 shopt -s nocasematch
 
-for seg in "${segments[@]}"; do
-  case "$seg" in *rm* | *git* | *gh*) check_segment "$seg" ;; esac
-done
+# ---------------------------------------------------------------- text a shell runs
+#
+# In a watch, text that sh -c (bash, zsh, dash, ksh), eval or watch(1) runs is
+# checked as the command it runs (nc1aa85c3): its words are read with quotes
+# and backslash escapes resolved, the way the shell reads them, and the text
+# goes through every check again, three levels deep. So `bash -c
+# gh\ api\ -X\ PATCH ...` and spliced quotes are the PATCH they run, and a
+# comment through bash -c may name -X PATCH in its body. A variable such a
+# shell runs is read as the value the same command gives it, and a pipe into
+# a shell, or xargs running one, as what echo or printf writes into it. Text
+# holding $( ), a backtick or $'...', or nested deeper, is read as written,
+# as are python, node -e and the other runners.
+
+# A segment whose command word (past assignments and env, command, exec,
+# nohup, time) is a shell, eval, watch or xargs: only these are read word by
+# word, so a line that merely names sh costs nothing more.
+shell_cmd_re="^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|exec|nohup|time|builtin)[[:space:]]+)*[\"${q}]?([^[:space:]\"${q}]*/)?(eval|watch|xargs|(ba|z|da|k)?sh)[\"${q}]?([[:space:]]|$)"
+echo_cmd_re="^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|builtin)[[:space:]]+)*[\"${q}]?([^[:space:]\"${q}]*/)?(echo|printf)[\"${q}]?([[:space:]]|$)"
+
+# shwords TEXT: sets sw to TEXT's shell words, quotes and backslash escapes
+# resolved and nothing expanded ($c stays $c). Returns 1 on an unclosed
+# quote, $'...', or $( ) or a backtick outside single quotes: code the shell
+# would run first.
+sw=()
+shwords() {
+  local s="$1" i=0 n=${#1} c x w="" inw=0 st=""
+  sw=()
+  while [ "$i" -lt "$n" ]; do
+    c="${s:i:1}"
+    if [ "$st" = "$q" ]; then
+      if [ "$c" = "$q" ]; then st=""; else w="$w$c"; fi
+    elif [ "$st" = '"' ]; then
+      case "$c" in
+        '"') st="" ;;
+        \\)
+          x="${s:i+1:1}"
+          case "$x" in
+            '"' | \\ | '$' | '`') w="$w$x"; i=$((i + 1)) ;;
+            "$NL") i=$((i + 1)) ;;
+            *) w="$w$c" ;;
+          esac
+          ;;
+        '`') return 1 ;;
+        '$') [ "${s:i+1:1}" != "(" ] || return 1; w="$w$c" ;;
+        *) w="$w$c" ;;
+      esac
+    else
+      case "$c" in
+        ' ' | $'\t' | "$NL") [ "$inw" = 0 ] || sw+=("$w"); w=""; inw=0 ;;
+        "$q") st="$q"; inw=1 ;;
+        '"') st='"'; inw=1 ;;
+        \\) i=$((i + 1)); x="${s:i:1}"; [ "$x" = "$NL" ] || { w="$w$x"; inw=1; } ;;
+        '`') return 1 ;;
+        '$')
+          case "${s:i+1:1}" in '(' | "$q") return 1 ;; esac
+          w="$w$c"; inw=1
+          ;;
+        *) w="$w$c"; inw=1 ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+  [ -z "$st" ] || return 1
+  [ "$inw" = 0 ] || sw+=("$w")
+  return 0
+}
+
+# The values this command gives its variables (c='...'; eval "$c"), read
+# once from its segments, in a watch.
+vnames=()
+vvals=()
+read_assignments() {
+  local s w
+  for s in "${segments[@]-}"; do
+    [[ "$s" =~ ^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+    shwords "$s" || continue
+    [ "${#sw[@]}" -gt 0 ] || continue
+    for w in "${sw[@]}"; do
+      [ "$w" = export ] && continue
+      [[ "$w" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || break
+      vnames+=("${BASH_REMATCH[1]}")
+      vvals+=("${BASH_REMATCH[2]}")
+    done
+  done
+}
+
+# first_cmd: the index in sw of the command word, past assignments and the
+# wrappers that run the next word (env, command, exec, nohup, time).
+first_cmd() {
+  local i=0
+  while [ "$i" -lt "${#sw[@]}" ]; do
+    if [[ "${sw[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then i=$((i + 1)); continue; fi
+    case "${sw[i]}" in env | command | exec | nohup | time | builtin) i=$((i + 1)); continue ;; esac
+    break
+  done
+  fc=$i
+}
+
+# shell_text SEG: sets runs to the text SEG has a shell run, its variables
+# put in. Returns 1 when SEG runs none, or it cannot be read (shwords, or
+# text holding $( ), a backtick or $'...').
+runs=""
+shell_text() {
+  local i n w c=0 k IFS=' '
+  runs=""
+  [[ "$1" =~ $shell_cmd_re ]] || return 1
+  [ "${#1}" -le 4000 ] || return 1
+  shwords "$1" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  w="${sw[i]##*/}"
+  i=$((i + 1))
+  case "$w" in
+    eval) runs="${sw[*]:i}" ;;
+    watch)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in
+          -n | --interval | -q | --equexit) i=$((i + 2)) ;;
+          -*) i=$((i + 1)) ;;
+          *) break ;;
+        esac
+      done
+      runs="${sw[*]:i}"
+      ;;
+    sh | bash | zsh | dash | ksh)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in
+          -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)) ;;
+          --) i=$((i + 1)); break ;;
+          --*) i=$((i + 1)) ;;
+          -*c*) c=1; i=$((i + 1)) ;;
+          -* | +*) i=$((i + 1)) ;;
+          *) break ;;
+        esac
+      done
+      [ "$c" = 1 ] && [ "$i" -lt "$n" ] || return 1
+      runs="${sw[i]}"
+      ;;
+    *) return 1 ;;
+  esac
+  if [ "${#vnames[@]}" -gt 0 ]; then
+    for k in "${!vnames[@]}"; do
+      runs="${runs//\$\{${vnames[k]}\}/${vvals[k]}}"
+      runs="${runs//\$${vnames[k]}/${vvals[k]}}"
+    done
+  fi
+  case "$runs" in *'$('* | *'`'* | *"\$$q"*) return 1 ;; esac
+  return 0
+}
+
+# pipe_text PREV SEG: when SEG is a shell reading its input (sh, bash, ... with
+# no -c and no script) or xargs running a shell, and PREV is echo or printf,
+# sets runs to what PREV writes. The guard's segments do not keep which
+# separator came between, so `echo ...; sh` counts too: it can only hold more.
+pipe_text() {
+  local i n w IFS=' '
+  runs=""
+  [ -n "$1" ] || return 1
+  [[ "$2" =~ $shell_cmd_re ]] && [[ "$1" =~ $echo_cmd_re ]] || return 1
+  [ "${#1}" -le 4000 ] && [ "${#2}" -le 4000 ] || return 1
+  shwords "$2" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  w="${sw[i]##*/}"
+  i=$((i + 1))
+  case "$w" in
+    xargs)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]##*/}" in sh | bash | zsh | dash | ksh) break ;; esac
+        i=$((i + 1))
+      done
+      [ "$i" -lt "$n" ] || return 1
+      ;;
+    sh | bash | zsh | dash | ksh)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in
+          -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)) ;;
+          --*) i=$((i + 1)) ;;
+          -*c*) return 1 ;;
+          -* | +*) i=$((i + 1)) ;;
+          *) return 1 ;;
+        esac
+      done
+      ;;
+    *) return 1 ;;
+  esac
+  shwords "$1" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  case "${sw[i]##*/}" in
+    echo)
+      i=$((i + 1))
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in -n | -e | -E | -ne | -en) i=$((i + 1)) ;; *) break ;; esac
+      done
+      ;;
+    printf)
+      i=$((i + 1))
+      [ "$i" -lt "$n" ] && [ "${sw[i]}" = -v ] && i=$((i + 2))
+      # With arguments after it, the format only lays them out.
+      [ $((n - i)) -gt 1 ] && i=$((i + 1))
+      ;;
+    *) return 1 ;;
+  esac
+  runs="${sw[*]:i}"
+  [ -n "$runs" ] || return 1
+  case "$runs" in *'$('* | *'`'*) return 1 ;; esac
+  return 0
+}
+
+# check_segments: every check on each of segments; in a watch, also on the
+# text a shell runs (check_segment) or reads from a pipe.
+sdepth=0
+check_segments() {
+  local s prev=""
+  for s in "${segments[@]-}"; do
+    case "$s" in
+      *rm* | *git* | *gh*) check_segment "$s" ;;
+      *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! [[ "$s" =~ $shell_cmd_re ]] || check_segment "$s" ;;
+    esac
+    if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ] && pipe_text "$prev" "$s"; then
+      check_text "$runs"
+    fi
+    prev="$s"
+  done
+}
+
+# check_text TEXT: TEXT checked as a command of its own, one level down.
+check_text() {
+  local code="$1" segments=() held=() cur=""
+  sdepth=$((sdepth + 1))
+  case "$code" in
+    *[\;\&\|]* | *"$NL"*) split_commands ;;
+    *) segments=("$code") ;;
+  esac
+  check_segments
+  sdepth=$((sdepth - 1))
+}
+
+[ "$watching" = 0 ] || read_assignments
+check_segments
 
 # ---------------------------------------------------------------- whole command
 #

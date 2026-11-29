@@ -679,6 +679,32 @@ block gh api -X PUT repos/o/r/contents/README.md -f message='like repos/o/r/issu
 block gh api -X POST repos/o/r/issues/21/comments -f body='unbalanced --method PATCH
 block node -e \"require('child_process').execSync('gh api -X PATCH repos/o/r/pulls/5')\"
 block node deep-plan/deep_plan.mjs watch replied demo 1 --body ok; gh api -X PATCH repos/o/r/pulls/5
+# text sh -c, eval or watch(1) runs is checked as the command it runs, its
+# quotes and escapes resolved; a variable it runs is the value this command
+# gives it, and a pipe into a shell is what echo or printf writes (nc1aa85c3)
+block bash -c 'gh api -X PATCH repos/o/r/pulls/5'
+block eval \"gh api --method DELETE repos/o/r/git/refs/heads/main\"
+block watch -n 5 'gh api -X PATCH repos/o/r/pulls/5'
+block bash -c gh\\ api\\ -X\\ PATCH\\ repos/o/r/pulls/12
+block eval 'gh api '\"'\"'-X'\"'\"' PATCH repos/o/r/pulls/12'
+block c='gh api -X PATCH repos/o/r/pulls/12'; eval \"$c\"
+block c='gh api -X PATCH repos/o/r/pulls/12' && bash -c \"$c\"
+block export c=\"gh api -X PATCH repos/o/r/pulls/12\"; eval ${c}
+block echo 'gh api -X PATCH repos/o/r/pulls/12' | sh
+block echo gh api -X PATCH repos/o/r/pulls/12 | bash
+block printf '%s\\n' 'gh api -X PATCH repos/o/r/pulls/12' | xargs -I{} sh -c {}
+block bash -c \"bash -c 'gh api -X PATCH repos/o/r/pulls/12'\"
+block bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=\"$(gh api -X PATCH repos/o/r/pulls/12)\"'
+block bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=ok; git push --force origin feat/x'
+block sudo bash -c 'gh api -X PATCH repos/o/r/pulls/12'
+block python3 -c \"import os; os.system('gh api -X PATCH repos/o/r/pulls/12')\"
+allow bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=\"reads -X PATCH now\"'
+allow bash -c \"bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=hi'\"
+allow c='gh api -X POST repos/o/r/issues/12/comments -f body=\"reads -X PATCH\"'; eval \"$c\"
+allow watch -n 30 'gh api repos/o/r/pulls/12 --jq .mergeable_state'
+allow echo 'gh api -X PATCH is refused' | grep PATCH
+allow bash -c \"$UNSET_HERE\"
+allow sh -c 'cd app && npm run build'
 block gh api -X POST repos/o/r/issues/21/comments -f body='hi' -X PATCH
 block gh api -f 'body=hi' -X DELETE repos/o/r/git/refs/heads/dev/w
 block gh api -X GET repos/o/r/pulls/21 -f 'x=a b' -X PATCH
