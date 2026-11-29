@@ -559,6 +559,43 @@ export function citer(src) {
   };
 }
 
+// The text a finding's evidence is checked against (findings.mjs
+// evidenceProblem), per file and side: the whole file at that side's
+// revision, or, for a patch review or a file git cannot show, the lines the
+// stored patch has for it. null when neither has the file.
+export function liner(src, patchFile) {
+  const seen = new Map();
+  let fromPatch = null;
+  const patchLines = () => {
+    if (fromPatch) return fromPatch;
+    fromPatch = {};
+    try {
+      for (const f of parsePatch(fs.readFileSync(patchFile, "utf8"))) {
+        const m = { old: new Map(), new: new Map() };
+        for (const h of f.hunks || []) for (const [, o, n, t] of h.lines) {
+          if (o != null) m.old.set(o, t);
+          if (n != null) m.new.set(n, t);
+        }
+        fromPatch[f.path] = m;
+      }
+    } catch { /* no patch: nothing to check against */ }
+    return fromPatch;
+  };
+  return (p, side) => {
+    const key = side + "\0" + p;
+    if (seen.has(key)) return seen.get(key);
+    let out = null;
+    const rev = src && src.kind !== "patch" && src.root ? (side === "old" ? src.oldRev : src.newRev) : null;
+    if (rev) {
+      const buf = git(src.root, ["cat-file", "blob", `${rev}:${p}`], { allowFail: true, buffer: true });
+      if (buf != null) out = new Map(buf.toString("utf8").split("\n").map((t, i) => [i + 1, t]));
+    }
+    if (!out) { const m = patchLines()[p]; out = m ? m[side] : null; }
+    seen.set(key, out);
+    return out;
+  };
+}
+
 function cmdFindings() {
   const sub = positional()[0];
   const id = positional()[1];
@@ -573,14 +610,15 @@ function cmdFindings() {
     // A reviewer that answered [] has reviewed; one whose every finding was
     // rejected has not, and must not turn the gate's "no verdict" into a
     // pass, whatever notes came with them.
-    const peek = FD.validate(S.read(id), items, anchors);
+    const lines = liner(S.read(id).source, S.paths(id).patch);
+    const peek = FD.validate(S.read(id), items, anchors, { lines });
     if (items.length && !peek.accepted.length) {
       for (const r of peek.rejected) say(`  rejected item ${r.index}: ${r.why}`);
       die(`nothing accepted: all ${items.length} finding(s) were rejected; the review is unchanged`);
     }
     let fv, ev, nv, edgesAdded = 0, notesIn = { added: 0, replaced: 0 }, owed = [];
     const { out, review } = mutate(id, cur => {
-      fv = FD.validate(cur, items, anchors);
+      fv = FD.validate(cur, items, anchors, { lines });
       const added = FD.ingest(cur, fv.accepted, "reviewer");
       // Edges first, then a re-arrange, so each note is checked against the
       // groups the reviewer's own links produced (a quiz is owed by a group
@@ -653,7 +691,7 @@ function cmdClaims() {
   const anchors = FD.anchorsFrom(rows);
   let v, res;
   const { review } = mutate(id, cur => {
-    v = CL.validate(cur, items, { anchors, cite: citer(cur.source) });
+    v = CL.validate(cur, items, { anchors, cite: citer(cur.source), lines: liner(cur.source, S.paths(id).patch) });
     res = CL.ingest(cur, v.accepted, "claims");
     return res;
   });
@@ -798,6 +836,10 @@ function usage() {
                             post those items as one GitHub review and keep each comment's id.
                             This sends text to GitHub: only when the person asks.
   lookout gh status <id> [--json]   what the last sync saw
+  lookout bench run|record|compare [--case NAME] [--runs N] [--model M] [--effort E] [--engine DIR]
+                            for developing lookout: run the brief headless on lookout/bench's
+                            planted defects and traps, and score it (record writes the baseline,
+                            compare exits 1 when a case does worse). Real model spend.
   lookout gh listen <pr-url> [--timeout S] [--cwd DIR] [--json]
                             wait for the PR's next state change (gh event listen, gh 2.105+):
                             exit 0 changed, 2 no change by the timeout (600s), 3 gh cannot listen here
@@ -1047,6 +1089,12 @@ switch (verb) {
     let o = null; try { o = JSON.parse(pointerBody); } catch { /* not written */ }
     if (!o) o = { root: HERE, pointer: "not written", ...(V.pointedRoot() ? { names: V.pointedRoot() } : {}) };
     process.stdout.write(JSON.stringify({ ...o, ...detectHost() }, null, 2) + "\n");
+    break;
+  }
+  case "bench": {
+    // For developing lookout (lib/bench.mjs): spends real model tokens.
+    const B = await import("./lib/bench.mjs");
+    process.exitCode = await B.cli(rest);
     break;
   }
   case "help":   usage(); break;

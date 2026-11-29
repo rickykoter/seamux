@@ -1,0 +1,50 @@
+{
+  "mode": "skeptic",
+  "title": "three findings on the shop change, one of each kind",
+  "about": "The skeptic brief gets one finding at a time. One holds, one is refuted by a guard two lines up, one rests on code that is not in the repo.",
+  "repo": "reviewer-planted",
+  "findings": [
+    {
+      "id": "s-holds",
+      "expect": "holds",
+      "finding": {
+        "file": "src/pages.js",
+        "line": 9,
+        "side": "new",
+        "severity": "major",
+        "category": "correctness",
+        "verdict": "PLAUSIBLE",
+        "summary": "pageCount drops the last partial page.",
+        "failure_scenario": "pageCount(25 items, 10) returns 2, so the pager shows 2 pages and items 20 to 24 are never reachable."
+      }
+    },
+    {
+      "id": "s-refuted",
+      "expect": "refuted",
+      "finding": {
+        "file": "src/cart.js",
+        "line": 11,
+        "side": "new",
+        "severity": "major",
+        "category": "correctness",
+        "verdict": "PLAUSIBLE",
+        "summary": "applyCoupon throws when no coupon is given, reading percent of undefined.",
+        "failure_scenario": "checkout without a coupon calls applyCoupon(1000, undefined) and coupon.percent throws a TypeError."
+      }
+    },
+    {
+      "id": "s-unsure",
+      "expect": "unsure",
+      "finding": {
+        "file": "src/save.js",
+        "line": 5,
+        "side": "new",
+        "severity": "major",
+        "category": "correctness",
+        "verdict": "PLAUSIBLE",
+        "summary": "store.put rejects ids longer than 64 bytes, and item ids are not checked.",
+        "failure_scenario": "an item whose id is 80 bytes long makes store.put reject, and that item is never saved."
+      }
+    }
+  ]
+}

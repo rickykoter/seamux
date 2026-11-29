@@ -111,8 +111,9 @@ change in the context that wrote it reads your intent instead of the code.
    runs the claims check. Each agent prints its own brief, so pass nothing else.
    If the name is not found, pass `scriptPath`: `workflows/review.js` under
    the root `lookout engine` prints. With no Workflow tool, brief one
-   subagent as above. Tell the human what the run's `dropped` lists: the
-   findings a skeptic refuted, with why.
+   subagent as above. Tell the human what the run's `dropped` lists (the
+   findings a skeptic refuted, with why) and what `unsure` lists (the ones
+   it could not settle, kept as PLAUSIBLE for the human to judge).
 3. **The claims check.** When `lookout gate <id>` exits 4, the reviewer's
    notes carry assumptions that nobody has tried to break yet. Spawn ONE
    fresh subagent (not the reviewer, and without your view of the change)

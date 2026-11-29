@@ -651,7 +651,9 @@
       // Open, a stale card says why under its title (the chip's tooltip says it too).
       body && staleWhy(x) ? el("div", { class: "stale-why" + (prDone() ? " muted" : "") }, "Stale: " + staleWhy(x) + ".") : null,
       body && finding ? el("div", { class: "card-body" },
-        el("div", { class: "failure" }, el("span", { class: "label" }, "Fails when: "), el("span", { class: "scenario" }, x.failure_scenario))) : null,
+        el("div", { class: "failure" }, el("span", { class: "label" }, "Fails when: "), el("span", { class: "scenario" }, x.failure_scenario)),
+        // The code the finding rests on, as the reviewer quoted it (lookout checked it is there).
+        x.evidence ? el("div", { class: "evidence" }, el("span", { class: "label" }, "Evidence:"), el("pre", {}, x.evidence)) : null) : null,
       // A posted item: its part on GitHub first, then the replies only lookout
       // holds, under their own head.
       body && posted ? ghReplies(x) : null,
