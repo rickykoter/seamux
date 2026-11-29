@@ -1306,33 +1306,46 @@ shell_text() {
   esac
   # Every value the command gives a variable the text names is checked: the
   # text goes out once per value, so neither an earlier nor a later one hides
-  # another (necba17fb). Past 32 versions the command is refused, not passed.
+  # another (necba17fb). A value can name another variable (c='$d'), so the
+  # substitution repeats until a pass puts nothing in, whatever order the
+  # assignments came in (n4563c3b9). Past 32 versions, or still putting
+  # values in after 4 passes, the command is refused, not passed.
   runs_all=("$runs")
   if [ "${#vnames[@]}" -gt 0 ]; then
-    local name seen=" " t j v out
-    for k in "${!vnames[@]}"; do
-      name="${vnames[k]}"
-      case "$seen" in *" $name "*) continue ;; esac
-      seen="$seen$name "
-      out=()
-      for t in "${runs_all[@]}"; do
-        case "$t" in
-          *"\$$name"* | *"\${$name}"*) ;;
-          *) out+=("$t"); continue ;;
-        esac
-        for j in "${!vnames[@]}"; do
-          [ "${vnames[j]}" = "$name" ] || continue
-          v="${t//\$\{$name\}/${vvals[j]}}"
-          out+=("${v//\$$name/${vvals[j]}}")
+    local name seen t j v out pass put=0
+    for pass in 1 2 3 4; do
+      put=0
+      seen=" "
+      for k in "${!vnames[@]}"; do
+        name="${vnames[k]}"
+        case "$seen" in *" $name "*) continue ;; esac
+        seen="$seen$name "
+        out=()
+        for t in "${runs_all[@]}"; do
+          case "$t" in
+            *"\$$name"* | *"\${$name}"*) ;;
+            *) out+=("$t"); continue ;;
+          esac
+          put=1
+          for j in "${!vnames[@]}"; do
+            [ "${vnames[j]}" = "$name" ] || continue
+            v="${t//\$\{$name\}/${vvals[j]}}"
+            out+=("${v//\$$name/${vvals[j]}}")
+          done
         done
+        runs_all=("${out[@]}")
+        if [ "${#runs_all[@]}" -gt 32 ]; then
+          block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
+          runs_all=("$runs")
+          put=0
+          break 2
+        fi
       done
-      runs_all=("${out[@]}")
-      if [ "${#runs_all[@]}" -gt 32 ]; then
-        block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
-        runs_all=("$runs")
-        break
-      fi
+      [ "$put" = 1 ] || break
     done
+    if [ "$put" = 1 ]; then
+      block "a command whose variables name each other more than 4 deep, in a watch"
+    fi
   fi
   for t in "${runs_all[@]}"; do
     case "$t" in *'$('* | *'`'* | *"\$$q"*) return 1 ;; esac

@@ -713,6 +713,12 @@ block c='gh api -X PATCH repos/o/r/pulls/5'; bash -c \"$c\"; c='echo hi'
 block a='gh api'; m='GET'; m='PATCH'; eval \"$a -X $m repos/o/r/pulls/5\"
 allow c='echo hi'; c='gh api -X POST repos/o/r/issues/5/comments -f body=hi'; eval \"$c\"
 allow c=one; c=two; eval \"echo $c\"
+# a value that names another variable is put in too, in any order (n4563c3b9)
+block d='gh api -X PATCH repos/o/r/pulls/5'; c='$d'; eval \"$c\"
+block d='gh api -X PATCH repos/o/r/pulls/5'; c='$d'; bash -c \"$c\"
+block c='$d'; d='gh api -X PATCH repos/o/r/pulls/5'; eval \"$c\"
+block e='gh api -X PATCH repos/o/r/pulls/5'; d='$e'; c='${d}'; eval \"$c\"
+allow d='gh api -X POST repos/o/r/issues/5/comments -f body=hi'; c='$d'; eval \"$c\"
 block gh api -X POST repos/o/r/issues/21/comments -f body='hi' -X PATCH
 block gh api -f 'body=hi' -X DELETE repos/o/r/git/refs/heads/dev/w
 block gh api -X GET repos/o/r/pulls/21 -f 'x=a b' -X PATCH
