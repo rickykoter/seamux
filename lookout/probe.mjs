@@ -3412,6 +3412,120 @@ if (want("bpmn")) {
     hb.includes("BpmnJS=") && !hb.includes("var SeamuxBpmnLayout=") && db.bpmnWhy === "" && /sha256/.test(db.bpmnLayoutWhy), db.bpmnLayoutWhy);
 }
 
+// ---------------------------------------------------------------- bench
+// lookout bench (lib/bench.mjs) with a fake claude: the fixture keys point at
+// real lines, the scorer sorts hits, traps and strays, nothing reaches the
+// person's reviews, and compare holds a case to its baseline's spread.
+if (want("bench")) {
+  const B = await import("./lib/bench.mjs");
+  const cases = B.loadCases();
+  ok("bench: the shipped cases load, a reviewer case and a skeptic case",
+    cases.some(c => c.key.mode === "reviewer") && cases.some(c => c.key.mode === "skeptic"), cases.map(c => c.name));
+  const lineOf = (key, file, n) => ((key.change || {})[file] || "").split("\n")[n - 1];
+  for (const c of cases.filter(c => c.key.mode === "reviewer")) {
+    const bad = [...c.key.defects, ...c.key.traps].filter(x => !x.lines.every(n => (lineOf(c.key, x.file, n) || "").trim()));
+    ok(`bench: every defect and trap in ${c.name} names lines the change has`, !bad.length, bad.map(x => x.id));
+    ok(`bench: ${c.name} plants a defect and traps`, c.key.defects.length >= 1 && c.key.traps.length >= 3);
+  }
+  for (const c of cases.filter(c => c.key.mode === "skeptic")) {
+    const repo = cases.find(x => x.name === c.key.repo);
+    const bad = c.key.findings.filter(x => !repo || !(lineOf(repo.key, x.finding.file, x.finding.line) || "").trim() ||
+      !["holds", "refuted", "unsure"].includes(x.expect));
+    ok(`bench: every finding in ${c.name} sits on a line of its repo and expects a verdict`, !!repo && !bad.length, bad.map(x => x.id));
+  }
+
+  // The scorer, on its own.
+  const key = { defects: [{ id: "d1", file: "a.js", lines: [10, 12] }], traps: [{ id: "t1", file: "a.js", lines: [20, 20] }] };
+  const s = B.scoreReviewer(key, [
+    { file: "a.js", line: 11, severity: "major" }, { file: "./a.js", line: 13, severity: "minor" },
+    { file: "a.js", line: 21, severity: "nit" }, { file: "a.js", line: 40, severity: "minor", summary: "elsewhere" }]);
+  ok("bench: a finding on or within two lines of a planted item counts for it; one on neither is a stray",
+    s.hits === 1 && s.traps === 1 && s.strays === 1 && s.findings === 4 && /a\.js:40/.test(s.strayList[0]), JSON.stringify(s));
+  ok("bench: a skeptic's verdict reads from either schema",
+    B.skepticVerdict({ verdict: "unsure" }) === "unsure" && B.skepticVerdict({ refuted: true }) === "refuted" &&
+    B.skepticVerdict({ refuted: false }) === "holds" && B.skepticVerdict({ verdict: "maybe" }) === null);
+
+  // compare: worse only past the baseline's spread, half a finding at least.
+  const st = (mean, min = mean, max = mean) => ({ mean, min, max });
+  const slot = (hits, traps, strays) => ({ mode: "reviewer", summary: { ran: 3, failed: 0, hits, traps, strays } });
+  const base = { cases: { r: slot(st(2), st(1), st(1)), k: { mode: "skeptic", summary: { ran: 3, right: st(2, 1, 3), of: 3 } } } };
+  const same = B.compare(base, { cases: { r: slot(st(2), st(1.4), st(0)), k: { mode: "skeptic", summary: { ran: 3, right: st(1.2), of: 3 } } } });
+  ok("bench: compare lets noise inside the margin pass", same.ok, same.lines.join(" / "));
+  const worse = B.compare(base, { cases: { r: slot(st(1.3), st(1), st(2)), k: { mode: "skeptic", summary: { ran: 3, right: st(0.9), of: 3 } } } });
+  ok("bench: compare names each case that lost hits, gained strays or got fewer verdicts right",
+    !worse.ok && worse.worse.includes("r hits") && worse.worse.includes("r strays") && worse.worse.includes("k right") && !worse.worse.includes("r traps"),
+    worse.worse.join(", "));
+
+  // The whole loop, with a fake claude that logs what it was given.
+  const fake = path.join(TMP, "fake-claude");
+  const flog = path.join(TMP, "fake-claude.jsonl");
+  fs.writeFileSync(fake, `#!/usr/bin/env node
+const fs = require("fs");
+const input = fs.readFileSync(0, "utf8");
+fs.appendFileSync(${JSON.stringify(flog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).filter(k => /^LOOKOUT_|^CLAUDECODE$/.test(k)), input }) + "\\n");
+let v;
+if (/Try to refute it/.test(input) && process.env.FAKE_SKEPTIC_FAIL && /store\.put rejects/.test(input)) {
+  process.stdout.write(JSON.stringify({ type: "result", is_error: true, result: "overloaded", total_cost_usd: 0 }));
+  process.exit(0);
+}
+if (/Try to refute it/.test(input)) {
+  v = /last partial page/.test(input) ? { refuted: false, why: "traced to src/pages.js:9" } : { refuted: true, why: "guard at src/cart.js:10" };
+} else {
+  v = { findings: [
+    { file: "src/pages.js", line: 9, side: "new", severity: "major", summary: "floor drops a page", failure_scenario: "25 items, 2 pages" },
+    { file: "src/legacy.js", line: 3, side: "new", severity: "major", summary: "assignment", failure_scenario: "isBlank throws" },
+    { file: "src/cart.js", line: 3, side: "new", severity: "minor", summary: "subtotal", failure_scenario: "a stray" },
+    { file: "nope.js", line: 1, side: "new", severity: "minor", summary: "no such file", failure_scenario: "x" } ], edges: [], notes: [] };
+}
+process.stdout.write(JSON.stringify({ type: "result", is_error: false, structured_output: v, total_cost_usd: 0.01 }));
+`);
+  fs.chmodSync(fake, 0o755);
+  const baseFile = path.join(TMP, "bench-baseline.json");
+  const benchEnv = { ...ENV, LOOKOUT_BENCH_CLAUDE: fake };
+  const runBench = (...a) => spawnSync("node", [path.join(HERE, "lookout.mjs"), "bench", ...a], { encoding: "utf8", env: benchEnv, cwd: TMP });
+  const rec = runBench("record", "--runs", "2", "--jobs", "2", "--baseline", baseFile);
+  const saved = (() => { try { return JSON.parse(fs.readFileSync(baseFile, "utf8")); } catch { return null; } })();
+  const rp = saved && saved.cases["reviewer-planted"], sk = saved && saved.cases["skeptic-verdicts"];
+  ok("bench: record runs every case twice and writes the baseline", rec.status === 0 && rp && rp.runs.length === 2 && sk && sk.runs.length === 2,
+    rec.stdout + rec.stderr);
+  ok("bench: a reviewer run scores what findings add kept: one hit, one trap, one stray, the bad file rejected",
+    rp && rp.summary.hits.mean === 1 && rp.summary.traps.mean === 1 && rp.summary.strays.mean === 1 &&
+    rp.runs[0].trapped[0] === "t-pre-existing" && rp.runs[0].rejected.length === 1 && rp.runs[0].offered === 4, JSON.stringify(rp && rp.runs[0]));
+  ok("bench: a skeptic run scores each verdict against the key (the old schema has no unsure)",
+    sk && sk.summary.right.mean === 2 && sk.runs[0].per.find(p => p.id === "s-unsure").got === "refuted", JSON.stringify(sk && sk.runs[0]));
+  ok("bench: the report says the cost", saved && saved.cost > 0 && /cost \$/.test(rec.stdout));
+  const calls = fs.readFileSync(flog, "utf8").trim().split("\n").map(l => JSON.parse(l));
+  const rv = calls.find(c => !/Try to refute it/.test(c.input)), skc = calls.find(c => /Try to refute it/.test(c.input));
+  const arg = (c, n) => c.argv[c.argv.indexOf(n) + 1];
+  ok("bench: claude runs headless on sonnet at medium, with no settings, no MCP and no write tools",
+    calls.every(c => arg(c, "--model") === "sonnet" && arg(c, "--effort") === "medium" && c.argv.includes("--strict-mcp-config") &&
+      arg(c, "--setting-sources") === "" && !/Write|Edit/.test(arg(c, "--tools")) && /Bash\(\*--output\*\)/.test(arg(c, "--disallowedTools")) &&
+      !/git (diff|log)/.test(arg(c, "--allowedTools"))), JSON.stringify(rv && rv.argv));
+  ok("bench: the reviewer gets the printed brief; the skeptic gets its brief with the finding fenced after it",
+    rv && /## How to review/.test(rv.input) && skc && /The finding to refute \(the brief ends where it goes\)/.test(skc.input) && /```json\n\{/.test(skc.input));
+  ok("bench: claude runs in the case's repo and sees no LOOKOUT_ or CLAUDECODE variable of the session",
+    calls.every(c => c.env.every(k => /^LOOKOUT_(REVIEWS_DIR|ENGINE_FILE|VENDOR_DIR|BIN_DIR|HLJS_SRC|TYPESAFE_CLIENT|GH|GH_STATE)$/.test(k)) &&
+      /lookout-bench-.*\/repos\//.test(c.cwd)), JSON.stringify(calls.map(c => c.env)));
+  ok("bench: nothing lands in the session's own reviews",
+    !fs.existsSync(ENV.LOOKOUT_REVIEWS_DIR) || !fs.readdirSync(ENV.LOOKOUT_REVIEWS_DIR).some(n => n.startsWith("bench-")));
+  const cmp = runBench("compare", "--runs", "1", "--case", "reviewer-planted", "--baseline", baseFile);
+  ok("bench: compare against the baseline it just wrote passes", cmp.status === 0 && /no case did worse/.test(cmp.stdout), cmp.stdout + cmp.stderr);
+  const none = runBench("compare", "--baseline", path.join(TMP, "no-baseline.json"));
+  ok("bench: compare with no baseline says so and exits 2", none.status === 2 && /no baseline/.test(none.stderr));
+  ok("bench: an unknown subcommand prints its usage", runBench("nope").status === 2);
+  ok("bench: --runs and --jobs want a whole number, 1 or more",
+    runBench("run", "--runs", "0").status === 2 && runBench("run", "--jobs", "x").status === 2 && /--runs wants/.test(runBench("run", "--runs", "0").stderr));
+  const before = fs.readFileSync(baseFile, "utf8");
+  const failed = spawnSync("node", [path.join(HERE, "lookout.mjs"), "bench", "record", "--runs", "1", "--case", "skeptic-verdicts", "--baseline", baseFile],
+    { encoding: "utf8", env: { ...benchEnv, FAKE_SKEPTIC_FAIL: "1" }, cwd: TMP });
+  ok("bench: a skeptic call that fails makes its run failed, not a wrong verdict, and record then writes nothing",
+    failed.status === 1 && /1 skeptic call\(s\) gave no verdict \(s-unsure: overloaded\)/.test(failed.stdout) && /no baseline was written/.test(failed.stdout) &&
+    fs.readFileSync(baseFile, "utf8") === before, failed.stdout + failed.stderr);
+  ok("bench: each recorded case carries its own stamp", saved && Object.values(saved.cases).every(c => c.at && c.engine && c.model === "sonnet" && c.effort === "medium"));
+  ok("bench: the temp folder is removed after a run", !fs.readdirSync(os.tmpdir()).some(n => n.startsWith("lookout-bench-") &&
+    calls.some(c => c.cwd.includes(n))));
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(`lookout probe: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

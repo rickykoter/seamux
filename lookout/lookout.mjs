@@ -798,6 +798,10 @@ function usage() {
                             post those items as one GitHub review and keep each comment's id.
                             This sends text to GitHub: only when the person asks.
   lookout gh status <id> [--json]   what the last sync saw
+  lookout bench run|record|compare [--case NAME] [--runs N] [--model M] [--effort E] [--engine DIR]
+                            for developing lookout: run the brief headless on lookout/bench's
+                            planted defects and traps, and score it (record writes the baseline,
+                            compare exits 1 when a case does worse). Real model spend.
   lookout gh listen <pr-url> [--timeout S] [--cwd DIR] [--json]
                             wait for the PR's next state change (gh event listen, gh 2.105+):
                             exit 0 changed, 2 no change by the timeout (600s), 3 gh cannot listen here
@@ -1047,6 +1051,12 @@ switch (verb) {
     let o = null; try { o = JSON.parse(pointerBody); } catch { /* not written */ }
     if (!o) o = { root: HERE, pointer: "not written", ...(V.pointedRoot() ? { names: V.pointedRoot() } : {}) };
     process.stdout.write(JSON.stringify({ ...o, ...detectHost() }, null, 2) + "\n");
+    break;
+  }
+  case "bench": {
+    // For developing lookout (lib/bench.mjs): spends real model tokens.
+    const B = await import("./lib/bench.mjs");
+    process.exitCode = await B.cli(rest);
     break;
   }
   case "help":   usage(); break;

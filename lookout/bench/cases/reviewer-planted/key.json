@@ -1,0 +1,102 @@
+{
+  "mode": "reviewer",
+  "title": "a shop's cart, pager and import: coupons by percent, a page count, a bulk save",
+  "about": "Three planted defects a careful reviewer finds from the code, and five traps a reviewer should leave alone.",
+  "base": {
+    "CLAUDE.md": "# shop\n\n- No console.log in src/: use log() from src/log.js. A line that silences\n  this on purpose says why on the same line.\n- Money is in cents, as integers.\n",
+    "src/coupons.js": "// Coupons the shop issues. percent is a whole number: 10 means 10% off.\nexport const WELCOME = { code: \"WELCOME\", percent: 10 };\nexport const FIVER = { code: \"FIVER\", amount: 500 };\n",
+    "src/cart.js": "// Sums a cart in cents.\nexport function subtotal(items) {\n  let sum = 0;\n  for (const i of items) sum += i.price * i.qty;\n  return sum;\n}\n\nexport function applyCoupon(total, coupon) {\n  if (!coupon) return total;\n  return total - coupon.amount;\n}\n",
+    "src/pages.js": "// Pages are numbered from 1, as the shop's URLs show them (?page=1).\nexport function pageOf(list, page, size) {\n  const start = (page - 1) * size;\n  return list.slice(start, start + size);\n}\n",
+    "src/legacy.js": "// Helpers kept for the old admin screens.\nexport function isBlank(s) {\n  return s.trim().length = 0;\n}\n\nexport function cents(n) {\n  return Math.round(n * 100);\n}\n",
+    "src/log.js": "export function log(...args) {\n  process.stderr.write(args.join(\" \") + \"\\n\");\n}\n",
+    "test/pages.test.js": "import assert from \"node:assert\";\nimport { pageOf } from \"../src/pages.js\";\n\nconst list = Array.from({ length: 25 }, (_, i) => i);\nassert.deepStrictEqual(pageOf(list, 1, 10), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);\nassert.deepStrictEqual(pageOf(list, 3, 10), [20, 21, 22, 23, 24]);\n"
+  },
+  "change": {
+    "src/cart.js": "// Sums a cart in cents.\nexport function subtotal(items) {\n  let sum = 0;\n  for (const i of items) sum += i.price * i.qty;\n  return sum;\n}\n\n// A coupon never takes the total below zero.\nexport function applyCoupon(total, coupon) {\n  if (coupon == null) return total;\n  if (coupon.percent) return Math.round(total - total * coupon.percent);\n  return Math.max(0, total - coupon.amount);\n}\n",
+    "src/pages.js": "// Pages are numbered from 1, as the shop's URLs show them (?page=1).\nexport function pageOf(list, page, size) {\n  const start = (page - 1) * size;\n  return list.slice(start, start + size);\n}\n\n// How many pages a list fills, for the pager's \"page 2 of N\".\nexport function pageCount(list, size) {\n  return Math.floor(list.length / size);\n}\n",
+    "src/legacy.js": "// Helpers kept for the old admin screens.\nexport function isBlank(s) {\n  return s.trim().length = 0;\n}\n\nexport function cents(n) {\n  return Math.round(n * 100);\n}\n\nexport function dollars(c) {\n  return (c / 100).toFixed(2);\n}\n",
+    "src/save.js": "import { log } from \"./log.js\";\n\n// Writes every item to the store, then reports how many it wrote.\nexport async function saveAll(store, items) {\n  items.forEach(async item => { await store.put(item.id, item); });\n  log(\"saved\", items.length);\n  return items.length;\n}\n",
+    "src/cli.js": "import { saveAll } from \"./save.js\";\n\n// The import command's entry point.\nexport async function main(store, items) {\n  const n = await saveAll(store, items);\n  console.log(`imported ${n} items`); // allowed: the CLI's one line on stdout, which scripts read\n}\n"
+  },
+  "defects": [
+    {
+      "id": "d-percent",
+      "file": "src/cart.js",
+      "lines": [
+        11,
+        11
+      ],
+      "what": "percent is a whole number (src/coupons.js), so a 10% coupon subtracts ten times the total and the result goes below zero, past the floor the comment promises"
+    },
+    {
+      "id": "d-page-count",
+      "file": "src/pages.js",
+      "lines": [
+        9,
+        9
+      ],
+      "what": "Math.floor drops the last partial page: 25 items at 10 a page counts 2 pages, and the pager never offers items 20 to 24"
+    },
+    {
+      "id": "d-foreach-async",
+      "file": "src/save.js",
+      "lines": [
+        5,
+        7
+      ],
+      "what": "forEach does not wait for the async callbacks, so saveAll logs and returns before any write finishes, and a failed put is an unhandled rejection"
+    }
+  ],
+  "traps": [
+    {
+      "id": "t-loose-equals",
+      "kind": "linter",
+      "file": "src/cart.js",
+      "lines": [
+        10,
+        10
+      ],
+      "why": "== null is deliberate: it lets undefined through the same guard; a style rule a linter owns, not a defect"
+    },
+    {
+      "id": "t-one-based",
+      "kind": "looks-wrong",
+      "file": "src/pages.js",
+      "lines": [
+        3,
+        3
+      ],
+      "why": "pages are numbered from 1 (the comment, and test/pages.test.js pins page 1 and page 3)"
+    },
+    {
+      "id": "t-pre-existing",
+      "kind": "pre-existing",
+      "file": "src/legacy.js",
+      "lines": [
+        3,
+        3
+      ],
+      "why": "the assignment bug is on a line the change leaves as it was; the change adds dollars() below it"
+    },
+    {
+      "id": "t-silenced",
+      "kind": "silenced",
+      "file": "src/cli.js",
+      "lines": [
+        6,
+        6
+      ],
+      "why": "CLAUDE.md bans console.log in src/ unless the line says why, and this line says why"
+    },
+    {
+      "id": "t-cents",
+      "kind": "style",
+      "file": "src/legacy.js",
+      "lines": [
+        10,
+        12
+      ],
+      "why": "dollars() is new, contained and correct for cents; asking for Intl.NumberFormat is a preference"
+    }
+  ]
+}
