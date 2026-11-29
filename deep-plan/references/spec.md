@@ -9,6 +9,7 @@ The full shape of the spec JSON (discipline step 5); `examples/example.spec.json
 - [Parent plans](#parent-plans)
 - [Shared state](#shared-state)
 - [Refactor loops](#refactor-loops)
+- [Non-goals and deferrals](#non-goals-and-deferrals)
 - [The simpler approach](#the-simpler-approach)
 - [Lessons](#lessons)
 - [Advisory and derived fields](#advisory-and-derived-fields)
@@ -49,7 +50,9 @@ The full shape of the spec JSON (discipline step 5); `examples/example.spec.json
                      "family": false },
   "go":            "optional: \"human\" (the default), \"auto\", or { \"mode\": \"auto\", \"between\": \"commit|draft-pr\" }",
   "share":         "optional: true, or { \"remote\": \"origin\", \"prefix\": \"seamux-state/\", \"sync\": \"transitions|manual\" }",
-  "nonGoals":      ["what this plan deliberately does not do"],
+  "nonGoals":      ["what this plan deliberately does not do",
+                    { "nonGoal": "a fork or goal cut while planning", "why": "cant|credential|scope",
+                      "later": "how it could be done afterwards" }],
   "simpler":       { "alternative": "the simplest approach considered", "whyNot": "why the plan does not take it" },
   "lane":          "bug  (optional; the bug lane, references/loops.md#the-bug-lane)",
   "hypotheses":    [{ "claim": "a competing explanation", "falsify": "the check, query or command that could disprove it",
@@ -138,6 +141,22 @@ would move a started increment's progress onto another; change targets
 before the first batch starts. Targets skip the read-before-plan floor, but a
 loop with file targets needs a verifiedFact citing at least one of them.
 A parent plan's deliverables do not loop.
+
+## Non-goals and deferrals
+
+A non-goal is a plain string, or an object for a fork or goal cut while
+planning. Write the object down when the cut is made, not at the end:
+
+- `why` names the reason, one of three: `cant` (the platform can't do it),
+  `credential` (it needs a credential or connector nobody has on hand), or
+  `scope` (possible, but outside this plan).
+- `later` says how it could be done afterwards, so the cut reads as later
+  work and not a loss.
+
+The md plan, both pages and the cutover increments show the reason beside
+the entry and the later line under it. Render warns when an entry has a
+`why` but no `later`, or a `why` outside the three. Plain strings stay valid
+and quiet.
 
 ## The simpler approach
 

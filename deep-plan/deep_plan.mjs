@@ -21,7 +21,8 @@ import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { validateDiagrams, validateSurface, mermaidPath, mermaidCandidates, VENDOR_DIR, MERMAID_HOME } from "./lib/validate.mjs";
 import { loadAdrConfig, resolveAdrDir, nextNumber, adrFileName, renderAdr, adrEntries, adrScanReport, followRenamed, numberTaken } from "./lib/adr.mjs";
-import { epicHtml, incrementMd, bundleReadme, incrementFileNames, checkLinesMd, handoffMd } from "./lib/cutover.mjs";
+import { epicHtml, incrementMd, bundleReadme, incrementFileNames, checkLinesMd, handoffMd,
+  nonGoalParts, nonGoalMd, nonGoalWarnings } from "./lib/cutover.mjs";
 import { checkEvidence } from "./lib/evidence.mjs";
 import { buildMap } from "./lib/map.mjs";
 import { SURFACE_CSS, SURFACE_JS, surfaceOpen, surfaceClose, fileTreeHtml, diagramCardHtml, diagramsForValidation } from "./lib/surface.mjs";
@@ -1161,7 +1162,7 @@ function mdPlan(spec, adrs = []) {
   // who learns that only at the end has already argued with the wrong plan.
   if ((spec.nonGoals || []).length) {
     L.push("## Non-goals", "");
-    for (const g of spec.nonGoals) L.push(`- ${typeof g === "string" ? g : g.nonGoal || JSON.stringify(g)}`);
+    for (const g of spec.nonGoals) L.push(nonGoalMd(g, JSON.stringify(g)));
     L.push("");
   }
   if (spec.simpler && spec.simpler.alternative)
@@ -2066,8 +2067,11 @@ ${obGaps ? `<p class="dim">gaps this plan fills:</p><ul>${obGaps}</ul>` : ""}` :
   // is to learn first why it exists and what it is deliberately not doing. A
   // reader who finds that out at the end has already argued with a plan
   // nobody proposed.
-  const nonGoals = (spec.nonGoals || []).map(g =>
-    `<li>${esc(typeof g === "string" ? g : g.nonGoal || "")}</li>`).join("");
+  const nonGoals = (spec.nonGoals || []).map(g => {
+    const p = nonGoalParts(g);
+    return `<li>${esc(p.text)}${p.label ? ` <span class="dim">· ${esc(p.label)}</span>` : ""}` +
+      `${p.later ? `<br><span class="dim">later: ${esc(p.later)}</span>` : ""}</li>`;
+  }).join("");
   const commits = (spec.commits || []).map(c => commitLi(c)).join("");
   return `<h1>${esc(spec.title)}</h1>
 <p class="dim">plan <code>${esc(spec.slug)}</code></p>
@@ -3211,6 +3215,8 @@ async function render(specPath, opts) {
   // The simplest approach the plan turned down: advisory.
   if (!spec.simpler)
     console.error('  ⚠ simpler: name the simplest approach you turned down and why — "simpler": { "alternative": "…", "whyNot": "…" }');
+  // A tagged non-goal says why it waits and how it could be done later.
+  for (const w of nonGoalWarnings(spec)) console.error("  ⚠ nonGoals: " + w);
   // Refuse-first extends to the diagrams: parse each with the vendored
   // mermaid before any surface is written — a plan page with a parse error
   // where a drawing should be fails the reader exactly where it matters.

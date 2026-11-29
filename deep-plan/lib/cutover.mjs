@@ -33,6 +33,55 @@ const commitText = c => typeof c === "string"
   ? c
   : `${c.sha ? String(c.sha).slice(0, 12) + " " : ""}${c.subject || c.ref || ""}`.trim();
 
+// A nonGoals entry is a string, or { nonGoal, why, later }: why says why it
+// waits (the platform can't do it, it needs a credential or connector nobody
+// has on hand, or it is out of this plan's scope) and later says how it could
+// be done afterwards, so a plan's cuts read as later work rather than losses.
+// Every surface that shows non-goals (the md plan, the pages, the cutover
+// increments) reads an entry through nonGoalParts, so they cannot drift.
+export const NONGOAL_WHY = {
+  cant: "the platform can't",
+  credential: "needs a credential or connector",
+  scope: "out of scope",
+};
+
+export function nonGoalParts(g) {
+  if (typeof g === "string") return { text: g, why: "", label: "", later: "" };
+  const o = g && typeof g === "object" ? g : {};
+  const why = typeof o.why === "string" ? o.why.trim() : "";
+  return {
+    text: typeof o.nonGoal === "string" ? o.nonGoal : "",
+    why,
+    label: NONGOAL_WHY[why] || why,
+    later: typeof o.later === "string" ? o.later.trim() : "",
+  };
+}
+
+// One entry as a markdown list item: the text, its reason in brackets, and
+// the later line indented under it.
+export function nonGoalMd(g, fallback = "") {
+  const p = nonGoalParts(g);
+  return `- ${p.text || fallback}${p.label ? ` (${p.label})` : ""}` +
+    (p.later ? `\n  - later: ${p.later}` : "");
+}
+
+// Advisory, never a refusal: a reason with no later line, or a reason
+// outside the three. Plain strings and objects with no why stay quiet, so a
+// plan written before tags existed re-renders clean.
+export function nonGoalWarnings(spec) {
+  const out = [];
+  (Array.isArray(spec.nonGoals) ? spec.nonGoals : []).forEach((g, i) => {
+    const p = nonGoalParts(g);
+    if (!p.why) return;
+    const name = `nonGoals[${i}] ("${p.text.length > 50 ? p.text.slice(0, 47) + "…" : p.text}")`;
+    if (!NONGOAL_WHY[p.why])
+      out.push(`${name} has why "${p.why}"; use one of ${Object.keys(NONGOAL_WHY).join(", ")}`);
+    if (!p.later)
+      out.push(`${name} says why it waits but not how it could be done later: add "later": "…"`);
+  });
+  return out;
+}
+
 // One check as markdown: a head line and its detail lines, shared by every
 // surface that shows a plan's checks (the HTML ones render the backticks as
 // code). A recipe's steps say what each one does, and an acquire step says
@@ -151,7 +200,7 @@ export function incrementMd({ spec, index, total, checks }) {
   }
   if ((spec.nonGoals || []).length) {
     out.push("## Out of scope", "");
-    for (const g of spec.nonGoals) out.push(`- ${typeof g === "string" ? g : g.nonGoal || ""}`);
+    for (const g of spec.nonGoals) out.push(nonGoalMd(g));
     out.push("");
   }
 

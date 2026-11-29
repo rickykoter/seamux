@@ -3736,19 +3736,47 @@ if (want("verify init: detector, templates, setup prompt")) {
 if (want("spec fields that used to be dropped")) {
   const s = JSON.parse(JSON.stringify(spec));
   s.slug = "fields-plan";
-  s.nonGoals = ["Rewriting the scheduler", "Touching the billing path"];
+  s.nonGoals = ["Rewriting the scheduler", "Touching the billing path",
+    { nonGoal: "Posting the digest to Slack", why: "credential", later: "Wire the Slack MCP server once a bot token exists" }];
   // Both shapes occur on real specs, so both are accepted rather than one
   // being made a floor nobody asked for.
   s.commits = [{ sha: "abc123def4567890", subject: "seed the outbox table" }, "deadbeefcafe manual entry"];
   s.deliverables[0].verification = ["bundle exec rspec spec/outbox"];
   s.deliverables[0].commits = [{ sha: "1111111111111111", subject: "publisher retry" }];
-  ok("a spec carrying all of them renders", cli("render", tmpSpec(s)).status === 0);
+  const fr = cli("render", tmpSpec(s));
+  ok("a spec carrying all of them renders", fr.status === 0);
   const md = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.md"), "utf8");
   const rv = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.review.html"), "utf8");
   const wk = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.working.html"), "utf8");
   const onAll = (label, needle) => ok(label,
     md.includes(needle) && rv.includes(needle) && wk.includes(needle));
   onAll("nonGoals reach all three surfaces", "Rewriting the scheduler");
+  // A tagged deferral: the reason as a label and the later line, on every
+  // surface that shows non-goals, the cutover increments included.
+  const cutDir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.cutover");
+  const cut1 = fs.readFileSync(path.join(cutDir, fs.readdirSync(cutDir).filter(f => /^01-/.test(f))[0]), "utf8");
+  onAll("a tagged nonGoal shows its reason on all three", "needs a credential or connector");
+  onAll("a tagged nonGoal shows its later line on all three", "later: Wire the Slack MCP server once a bot token exists");
+  ok("the cutover increment shows the reason and the later line",
+    cut1.includes("- Posting the digest to Slack (needs a credential or connector)") &&
+    cut1.includes("  - later: Wire the Slack MCP server once a bot token exists"));
+  ok("a plain string nonGoal renders as it always did", md.includes("- Rewriting the scheduler\n"));
+  ok("tagged nonGoals with a later line and a known why render quiet", !/nonGoals/.test(fr.stderr));
+  // Advisory only: a why with no later line, and a why outside the three.
+  const ng = JSON.parse(JSON.stringify(spec));
+  ng.slug = "nongoal-warn-plan";
+  ng.nonGoals = [{ nonGoal: "Sending email", why: "scope" }, { nonGoal: "Live calls", why: "nope", later: "Never" },
+    { nonGoal: "An object with no why" }, "A plain string"];
+  const nw = cli("render", tmpSpec(ng));
+  ok("a nonGoal warning never refuses a render", nw.status === 0);
+  ok("render warns on a why with no later line",
+    /nonGoals\[0\] \("Sending email"\) says why it waits but not how it could be done later/.test(nw.stderr));
+  ok("render warns on a why outside cant, credential and scope",
+    /nonGoals\[1\] \("Live calls"\) has why "nope"; use one of cant, credential, scope/.test(nw.stderr));
+  ok("an object with no why and a plain string stay quiet",
+    !/nonGoals\[2\]|nonGoals\[3\]/.test(nw.stderr));
+  cli("close", "nongoal-warn-plan");
+  fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "nongoal-warn-plan.json"), { force: true });
   onAll("top-level commits reach all three (object form)", "seed the outbox table");
   onAll("top-level commits reach all three (string form)", "deadbeefcafe manual entry");
   onAll("per-deliverable verification reaches all three", "bundle exec rspec spec/outbox");
