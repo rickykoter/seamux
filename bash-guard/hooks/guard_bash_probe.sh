@@ -574,6 +574,11 @@ for mode in $modes; do
   # A forced checkout that names its files is measured over those files.
   m_says "$mode" 'git checkout -f -- f3.txt' 'It would have: discard uncommitted changes in 1 file' ' M f3.txt'
   m_says "$mode" 'git checkout -f feat f3.txt f4.txt' 'It would have: discard uncommitted changes in 2 files'
+  # A word that is no commit and no file (a remote branch git would start)
+  # is not taken for a path; a new branch's name is skipped, joined or not.
+  m_says "$mode" 'git checkout -f nowhere' 'Not measured: nowhere is no commit and no file here'
+  m_says "$mode" 'git checkout -f -b newname origin/main' 'It would have: discard uncommitted changes in 12 files'
+  m_says "$mode" 'git checkout -fb newname origin/main' 'It would have: discard uncommitted changes in 12 files'
   # The prefix naming the command starts at git, not at sudo.
   m_says "$mode" 'sudo git reset --hard; git clean -fd' 'It would have: git reset --hard: discard'
   runs=$((runs + 1))

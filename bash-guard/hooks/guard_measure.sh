@@ -219,9 +219,11 @@ m_git() {
 # git knows as a commit is its revision). None means the whole tree. They
 # go to git after `--`, so none is read as an option.
 m_spec=()
+m_spec_why=""
 m_specs() {
   local w i=0 n="${#m_rest[@]}" rev=0 dd=0
   m_spec=()
+  m_spec_why=""
   while [ "$i" -lt "$n" ]; do
     w="${m_rest[$i]}"
     i=$((i + 1))
@@ -235,14 +237,24 @@ m_specs() {
       # Options that take the next word: restore's source, checkout's new
       # branch and conflict style.
       -s | --source | -b | -B | --orphan | --conflict) i=$((i + 1)) ;;
+      # A cluster ending in one of them (-fb NAME) takes the next word too.
+      -[!-]*[sbB]) i=$((i + 1)) ;;
       -*) ;;
       *)
         case "$m_sub" in
+          # Before `--`, git reads a checkout's word as a revision, a file,
+          # or a remote branch to start (origin/NAME for NAME). Only a word
+          # that is a commit or a file here is read; any other leaves the
+          # command unmeasured, since narrowing to it could say nothing is
+          # lost when a branch switch loses it all.
           checkout)
             if [ "$rev" = 0 ] && m_git rev-parse --verify -q "$w^{commit}" >/dev/null; then
               rev=1
-            else
+            elif [ -e "$m_dir/$w" ]; then
               m_spec[${#m_spec[@]}]="$w"
+            else
+              m_spec_why="$w is no commit and no file here, so what checkout does with it is not known"
+              return 0
             fi ;;
           restore) m_spec[${#m_spec[@]}]="$w" ;;
         esac ;;
@@ -271,6 +283,7 @@ m_plural() {
 m_discard() {
   local out l rows=() n=0 stat specs=() rev="${2-}" off=0 offs=() summary note
   m_specs
+  [ -z "$m_spec_why" ] || { echo "!$m_spec_why"; return; }
   specs=(${m_spec[@]+"${m_spec[@]}"})
   if [ -n "$rev" ]; then
     case "$rev" in -*) echo "!the revision is not plain"; return ;; esac
