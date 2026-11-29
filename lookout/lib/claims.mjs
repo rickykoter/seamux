@@ -27,7 +27,8 @@ const AT = {
 };
 const CLAIM_FINDING = {
   ...FINDING,
-  required: ["file", "line", "severity", "summary", "failure_scenario"],
+  // FINDING's own list: ingest rejects a finding without evidence, so the schema says so.
+  required: FINDING.required,
   description: "broken or unchecked only: the defect, anchored on a file in the diff (the line the claim rests on); category and verdict are set for you",
 };
 export const VERDICT_SCHEMA = {
@@ -77,7 +78,7 @@ export function parse(text) {
 // is skipped, as a repeated finding is: a corrected reply carries the whole
 // object again. Returns { accepted: [{id, status, why, at?, finding?}],
 // rejected: [{index, why}], repeats }.
-export function validate(review, items, { anchors, cite = () => null } = {}) {
+export function validate(review, items, { anchors, cite = () => null, lines } = {}) {
   const owed = new Map(pending(review).map(a => [a.id, a]));
   const known = new Set((review.notes || []).flatMap(n => (n.assumptions || []).map(a => a.id)));
   const done = new Map((review.notes || []).flatMap(n => (n.assumptions || []).filter(a => a.verdict).map(a => [a.id, a.verdict.status])));
@@ -113,7 +114,7 @@ export function validate(review, items, { anchors, cite = () => null } = {}) {
     }
     if (!x.finding || typeof x.finding !== "object") return bad(`${id}: a ${status} claim needs a finding on a file in the diff`);
     const f = { ...x.finding, category: CROSS, verdict: status === "broken" ? "CONFIRMED" : "PLAUSIBLE" };
-    const fv = validateFindings(review, [f], anchors);
+    const fv = validateFindings(review, [f], anchors, { lines });
     if (!fv.accepted.length) return bad(`${id}: finding: ${fv.rejected[0].why}`);
     seen.add(id);
     accepted.push({ id, status, why, finding: fv.accepted[0] });

@@ -5862,7 +5862,7 @@ if (want("review checks (lookout)")) {
     rv.source.plan === "rv-1" && rv.source.inc === 1 && rv.files.some(f => f.path === "src/a.ts") &&
     rv.policy.agentMayClose === false);
   const fjson = path.join(TMP, "rv-findings.json");
-  fs.writeFileSync(fjson, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 2", failure_scenario: "callers expect 1" }]));
+  fs.writeFileSync(fjson, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 2", failure_scenario: "callers expect 1", evidence: "export const a = 2;" }]));
   lk("findings", "add", "rv-1-inc1", fjson);
   r = lc(LENV, "check", "run", "rv-1", "1", "review-code-review");
   ok("review check: fails while a major is open, saying the human closes it",
@@ -5988,7 +5988,9 @@ if (want("review checks (lookout)")) {
       d.stdout.trim().split("\n").pop() === "review: spawn a reviewer — lookout prompt rv-d-delivery" &&
       /then: deep-plan deliver rv-d/.test(d.stdout), d.stdout + d.stderr);
     ok("the delivery brief carries the plan, every increment", /the plan it delivers, every increment/.test(lk("prompt", "rv-d-delivery").stdout));
-    lk("findings", "add", "rv-d-delivery", fjson);
+    const djson = path.join(TMP, "rv-d-findings.json");
+    fs.writeFileSync(djson, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 5", failure_scenario: "callers expect 1", evidence: "export const a = 5;" }]));
+    lk("findings", "add", "rv-d-delivery", djson);
     d = lc(LENV, "deliver", "rv-d");
     ok("deliver is refused while a blocker or major is open", d.status === 1 && /deliver refused/.test(d.stderr) && stOf("rv-d").phase === "delivery", d.stderr);
     const cl = JSON.parse(fs.readFileSync(dstore, "utf8"));
@@ -6161,7 +6163,7 @@ if (want("review checks (lookout)")) {
     const empty = path.join(TMP, "frv-empty.json"); fs.writeFileSync(empty, "[]");
     lk("findings", "add", ids[0], empty);
     const kjson = path.join(TMP, "frv-kid-findings.json");
-    fs.writeFileSync(kjson, JSON.stringify([{ file: "frv-kid-1.txt", line: 1, severity: "major", summary: "the seam is off", failure_scenario: "the parent's session type changes" }]));
+    fs.writeFileSync(kjson, JSON.stringify([{ file: "frv-kid-1.txt", line: 1, severity: "major", summary: "the seam is off", failure_scenario: "the parent's session type changes", evidence: "work 1" }]));
     lk("findings", "add", ids[1], kjson);
     r = lc(LENV, "deliver", "frv-par");
     ok("family review: a major open on one member holds the parent", r.status === 1 && /✗ frv-par-family-frv-kid/.test(r.stdout) &&

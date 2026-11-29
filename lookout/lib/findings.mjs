@@ -43,13 +43,69 @@ const now = () => new Date().toISOString();
 // The commit a finding or comment was made against (lib/github.mjs reads it).
 const headOf = review => review.source && review.source.head ? { at: review.source.head } : {};
 
+// A finding's evidence: the code it rests on, quoted (tutorial ch. 8, quote
+// before you answer). Checked at ingest against the file on that side: each
+// quoted line, its runs of whitespace squashed, must appear in order (the
+// first and last may be part of a line, the middle ones whole), within
+// EVIDENCE_WINDOW lines of the finding's line. A quote that is not there means
+// the reviewer described code it did not read.
+export const EVIDENCE_WINDOW = 10;
+export const EVIDENCE_MAX_LINES = 12;
+const squash = s => String(s).replace(/\s+/g, " ").trim();
+
+// Where a quote sits in a file's lines (a Map of line number to text: the
+// whole file, or only the lines a patch shows). Returns the first line of
+// each place it matches.
+export function findQuote(evidence, lines) {
+  const q = String(evidence).split("\n").map(squash).filter(Boolean);
+  const src = [...lines.entries()].map(([n, t]) => [n, squash(t)]).filter(([, t]) => t).sort((a, b) => a[0] - b[0]);
+  const at = [];
+  for (let i = 0; i + q.length <= src.length; i++) {
+    let ok = true;
+    for (let j = 0; j < q.length && ok; j++) {
+      const [n, t] = src[i + j];
+      // Blank lines may sit between quoted ones, but no more than a few.
+      if (j && n - src[i + j - 1][0] > 3) ok = false;
+      else ok = j === 0 || j === q.length - 1 ? t.includes(q[j]) : t === q[j];
+    }
+    if (ok) at.push(src[i][0]);
+  }
+  return at;
+}
+
+// Checks one finding's evidence. lines is that file's side (a Map), or null
+// when nothing could be read, which leaves the quote unchecked. Returns a
+// reason to reject, or "".
+export function evidenceProblem(x, file, side, line, lines) {
+  const ev = String(x.evidence ?? "");
+  const where = `${file} on the ${side} side`;
+  if (!ev.trim()) return `evidence is required: the line or lines the finding rests on, copied from ${where}`;
+  const q = ev.split("\n").map(squash).filter(Boolean);
+  if (q.length > EVIDENCE_MAX_LINES) return `evidence: quote at most ${EVIDENCE_MAX_LINES} lines, the ones the finding rests on`;
+  if (q.join("").replace(/\s/g, "").length < 3) return "evidence: too short to place; quote the whole line, or the lines around it";
+  if (!lines) return "";
+  const at = findQuote(ev, lines);
+  const n = q.length;
+  if (at.some(a => a + n - 1 >= line - EVIDENCE_WINDOW && a <= line + EVIDENCE_WINDOW)) return "";
+  if (at.length) {
+    const near = at.reduce((b, a) => Math.abs(a - line) < Math.abs(b - line) ? a : b);
+    return `evidence: the quote is at line ${near} of ${where}, more than ${EVIDENCE_WINDOW} lines from line ${line}; ` +
+      "anchor the finding at the line it is about, or quote the code at its line";
+  }
+  const here = lines.get(line);
+  return `evidence: the quote is not in ${where}; copy the code as it reads there` +
+    (here !== undefined ? ` (line ${line} reads: ${JSON.stringify(squash(here).slice(0, 160))})` : ` (it has no line ${line})`);
+}
+
 // One finding as a reviewer writes it. The whole output (findings with the
 // reviewer's edges and notes) is notes.mjs outputSchema, printed by
 // `lookout prompt`.
 export const FINDING = {
     type: "object",
-    required: ["file", "line", "severity", "summary", "failure_scenario"],
+    required: ["evidence", "file", "line", "severity", "summary", "failure_scenario"],
     properties: {
+      // First, so the reviewer copies the code before it writes the claim.
+      evidence: { type: "string", description: `the line or lines the finding rests on, copied exactly from \`file\` on \`side\` (at most ${EVIDENCE_MAX_LINES}); lookout checks the quote is there, within ${EVIDENCE_WINDOW} lines of \`line\`` },
       file: { type: "string", description: "repo-relative path, exactly as the review lists it" },
       line: { type: "integer", minimum: 1, description: "line number on `side`" },
       side: { enum: ["new", "old"], default: "new", description: "old only for a removed line" },
@@ -114,7 +170,10 @@ const nextNum = (list, prefix) =>
 // finding on a file the review does not contain is rejected; one on a line
 // the diff does not show is kept, flagged `outside`, and drawn at the top of
 // its file — a reviewer may rightly point at context the hunk left out.
-export function validate(review, items, anchors) {
+// lines(file, side): that side's text as a Map of line number to text, or
+// null (the evidence then goes unchecked); omitted, nothing is checked but
+// presence and length.
+export function validate(review, items, anchors, { lines = () => null } = {}) {
   const files = new Set((review.files || []).map(f => f.path));
   const accepted = [], rejected = [];
   items.forEach((x, index) => {
@@ -141,9 +200,12 @@ export function validate(review, items, anchors) {
     if (drift && !(review.source && review.source.plan))
       return bad("plan-drift needs a plan increment to drift from, and this review has none; use another category");
     const summary = clip(x.summary, 1000);
+    // Last, so a finding wrong in a plainer way is told that first.
+    const ev = evidenceProblem(x, file, side, line, lines(file, side));
+    if (ev) return bad(ev);
     const a = anchors && anchors[file];
     accepted.push({
-      file, line, side, category, verdict, summary,
+      file, line, side, category, verdict, summary, evidence: clip(x.evidence, 2000),
       severity: drift && !BLOCKING.has(severity) ? "major" : severity,
       short_summary: clip(x.short_summary || summary, 60),
       failure_scenario: clip(x.failure_scenario),

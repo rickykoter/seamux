@@ -85,6 +85,21 @@ function repo(name) {
 const write = (d, f, s) => { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), s); };
 const sh = (d, c) => execSync(c, { cwd: d, encoding: "utf8" });
 const sha = f => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+// A finding as a careful reviewer files it: its evidence quoted from the line
+// it anchors to (the working tree for the new side, HEAD for the old), with
+// the lines after it while the quote is shorter than ten characters.
+function quoted(dir, f) {
+  if (!f || f.evidence !== undefined) return f;
+  let text;
+  try {
+    text = f.side === "old" ? spawnSync("git", ["-C", dir, "show", `HEAD:${f.file}`], { encoding: "utf8" }).stdout
+      : fs.readFileSync(path.join(dir, f.file), "utf8");
+  } catch { return f; }
+  const lines = String(text || "").split("\n");
+  const out = [];
+  for (let i = f.line - 1; i < lines.length && (i === f.line - 1 || out.join("").replace(/\s/g, "").length < 10); i++) out.push(lines[i]);
+  return out.length && out[0] !== undefined ? { ...f, evidence: out.join("\n") } : f;
+}
 
 // ---------------------------------------------------------------- parse
 if (want("parse")) {
@@ -454,20 +469,21 @@ if (want("findings + gate")) {
   ok("input: no array is an error, not an empty review", threw);
 
   const R4 = repo("r4");
+  const pyTail = Array.from({ length: 45 }, (_, i) => `y${i + 2} = ${i + 2}`).join("\n") + "\n";
   write(R4, "a.js", "const a = 1;\nconst b = 2;\n");
-  write(R4, "b.py", "x = 1\n");
+  write(R4, "b.py", "x = 1\n" + pyTail);
   sh(R4, `git add -A && ${G} commit -q -m base`);
   write(R4, "a.js", "const a = 1;\nconst b = 3;\nconst c = 4;\n");
-  write(R4, "b.py", "x = 2\n");
+  write(R4, "b.py", "x = 2\n" + pyTail);
   const id = JSON.parse(cli(R4, "open", "--worktree", "--json").stdout).id;
   const gate = (...a) => cli(R4, "gate", ...a);
   ok("gate: 3 before any reviewer has reported", gate(id).status === 3 && gate("no-such-review").status === 3);
 
   const ffile = path.join(TMP, "findings.json");
   fs.writeFileSync(ffile, JSON.stringify([
-    { file: "a.js", line: 2, severity: "major", category: "Correctness", verdict: "confirmed", summary: "b is wrong", failure_scenario: "b=3 breaks x" },
-    { file: "a.js", line: 1, side: "old", severity: "nit", summary: "old line", failure_scenario: "f" },
-    { file: "b.py", line: 40, severity: "minor", summary: "outside", failure_scenario: "f", short_summary: "x".repeat(90) },
+    quoted(R4, { file: "a.js", line: 2, severity: "major", category: "Correctness", verdict: "confirmed", summary: "b is wrong", failure_scenario: "b=3 breaks x" }),
+    quoted(R4, { file: "a.js", line: 1, side: "old", severity: "nit", summary: "old line", failure_scenario: "f" }),
+    quoted(R4, { file: "b.py", line: 40, severity: "minor", summary: "outside", failure_scenario: "f", short_summary: "x".repeat(90) }),
     { file: "zzz.js", line: 1, severity: "major", summary: "s", failure_scenario: "f" },
     { file: "a.js", line: 1, severity: "urgent", summary: "s", failure_scenario: "f" },
     { file: "a.js", line: 0, severity: "minor", summary: "s", failure_scenario: "f" },
@@ -495,6 +511,48 @@ if (want("findings + gate")) {
     fs.writeFileSync(empty, "[]");
     ok("findings add: an explicit [] is a review that found nothing (gate passes)",
        cli(R4, "findings", "add", fresh, empty).status === 0 && cli(R4, "gate", fresh).status === 0);
+  }
+  // Evidence: the quote is checked against the file on its side.
+  {
+    const ev = JSON.parse(cli(R4, "open", "--worktree", "--id", "r4-ev", "--json").stdout).id;
+    const tryOne = f => { const fp = path.join(TMP, "ev-one.json"); fs.writeFileSync(fp, JSON.stringify([f])); return cli(R4, "findings", "add", ev, fp); };
+    const F = (over) => ({ file: "a.js", line: 2, severity: "minor", summary: "s", failure_scenario: "f", ...over });
+    ok("evidence: a finding without one is rejected, saying what to quote",
+      /evidence is required: the line or lines the finding rests on, copied from a\.js on the new side/.test(tryOne(F({})).stdout + tryOne(F({})).stderr));
+    const notThere = tryOne(F({ evidence: "const b = 99;" }));
+    ok("evidence: a quote that is not in the file is rejected, with the line as it reads",
+      notThere.status !== 0 && /the quote is not in a\.js on the new side.*line 2 reads: "const b = 3;"/.test(notThere.stdout), notThere.stdout);
+    const far = tryOne(F({ file: "b.py", line: 2, evidence: "y40 = 40" }));
+    ok("evidence: a quote more than 10 lines from the finding names where it is",
+      /the quote is at line 40 of b\.py on the new side, more than 10 lines from line 2/.test(far.stdout), far.stdout);
+    ok("evidence: a line past the end of the file is rejected", /it has no line 90/.test(tryOne(F({ file: "b.py", line: 90, evidence: "zzz = 0" })).stdout));
+    ok("evidence: too short to place is rejected", /too short to place/.test(tryOne(F({ evidence: " ; " })).stdout));
+    const multi = tryOne(F({ evidence: "b = 3;\n  const c" }));
+    ok("evidence: several lines match in order, the first and last as parts of lines, spacing squashed",
+      multi.status === 0 && /1 finding\(s\) added/.test(multi.stdout), multi.stdout + multi.stderr);
+    ok("evidence: the quote is stored on the finding", S.read(ev).findings[0].evidence === "b = 3;\n  const c");
+    const oldOk = tryOne(F({ side: "old", summary: "old side", evidence: "const b = 2;" }));
+    const newNo = tryOne(F({ summary: "new side", evidence: "const b = 2;" }));
+    ok("evidence: the old side is checked at the old revision, the new side at the new",
+      oldOk.status === 0 && /1 finding\(s\) added/.test(oldOk.stdout) && /the quote is not in a\.js on the new side/.test(newNo.stdout), oldOk.stdout + newNo.stdout);
+    const pf = path.join(TMP, "ev.patch");
+    fs.writeFileSync(pf, "diff --git a/q.js b/q.js\n--- a/q.js\n+++ b/q.js\n@@ -1,2 +1,2 @@\n const keep = 1;\n-const was = 2;\n+const now = 3;\n");
+    const pid = JSON.parse(cli(R4, "open", "--patch", pf, "--id", "r4-ev-patch", "--json").stdout).id;
+    const pAdd = f => { const fp = path.join(TMP, "ev-p.json"); fs.writeFileSync(fp, JSON.stringify([f])); return cli(R4, "findings", "add", pid, fp); };
+    ok("evidence: a patch review checks the quote against the patch's own lines",
+      pAdd(F({ file: "q.js", evidence: "const now = 3;" })).status === 0 &&
+      /the quote is not in q\.js on the new side/.test(pAdd(F({ file: "q.js", summary: "t", evidence: "const was = 2;" })).stdout));
+    const brief = cli(R4, "prompt", ev).stdout;
+    ok("evidence: the brief says to quote first and names the check, and the schema asks for evidence first",
+      /Quote before you claim\. A finding's evidence is the line or lines it rests\s+on/.test(brief) && /within 10 lines of its line/.test(brief) &&
+      /"required": \[\s*"evidence",/.test(brief), brief.slice(brief.indexOf("Rules:"), brief.indexOf("Rules:") + 400));
+    const CLm = await import("./lib/claims.mjs");
+    ok("evidence: the claims check's schema requires it as findings add does",
+      CLm.OUTPUT_SCHEMA.properties.verdicts.items.properties.finding.required.includes("evidence"), JSON.stringify(CLm.OUTPUT_SCHEMA).slice(0, 300));
+    ok("evidence: a finder's brief and a re-review round's say it too",
+      /Quote before you claim/.test(cli(R4, "prompt", ev, "--dimension", "security").stdout));
+    const js = fs.readFileSync(path.join(HERE, "page", "review.js"), "utf8");
+    ok("evidence: the page draws it as text under Fails when", /x\.evidence \? el\("div", \{ class: "evidence" \}, el\("span", \{ class: "label" \}, "Evidence:"\), el\("pre", \{\}, x\.evidence\)\)/.test(js));
   }
   ok("findings move risk: the file with the major ranks first", S.read(id).groups[0].files[0] === "a.js" &&
      S.read(id).files.find(f => f.path === "a.js").reasons.includes("open major finding"));
@@ -541,13 +599,13 @@ if (want("findings + gate")) {
   // is drawn in the page's "no longer in the diff" list.
   {
     const R5 = repo("r5");
-    write(R5, "x.js", "a\n"); sh(R5, `git add -A && ${G} commit -q -m base`);
-    write(R5, "x.js", "b\n"); write(R5, "y.js", "c\n");
+    write(R5, "x.js", "aaa = 1\n"); sh(R5, `git add -A && ${G} commit -q -m base`);
+    write(R5, "x.js", "bbb = 2\n"); write(R5, "y.js", "c\n");
     const gid = JSON.parse(cli(R5, "open", "--worktree", "--json").stdout).id;
     const gf = path.join(TMP, "ghost.json");
-    fs.writeFileSync(gf, JSON.stringify([{ file: "x.js", line: 1, severity: "major", summary: "ghostly", failure_scenario: "f" }]));
+    fs.writeFileSync(gf, JSON.stringify([quoted(R5, { file: "x.js", line: 1, severity: "major", summary: "ghostly", failure_scenario: "f" })]));
     cli(R5, "findings", "add", gid, gf);
-    write(R5, "x.js", "a\n");
+    write(R5, "x.js", "aaa = 1\n");
     cli(R5, "open", "--worktree", "--json");
     const gr = S.read(gid);
     ok("left the diff: the finding is kept and still gates", !gr.files.some(f => f.path === "x.js") &&
@@ -636,7 +694,7 @@ if (want("smells and the repo's conventions")) {
   const f = path.join(TMP, "smell.json");
   fs.writeFileSync(f, JSON.stringify([
     { file: "a.js", line: 1, severity: "nit", category: "smell", summary: "comment restates the code", failure_scenario: "a reader learns nothing; the comment drifts when a changes" },
-    { file: "a.js", line: 2, severity: "major", category: "smell", summary: "too big", failure_scenario: "f" }]));
+    { file: "a.js", line: 2, severity: "major", category: "smell", summary: "too big", failure_scenario: "f" }].map(f => quoted(RS, f))));
   const add = cli(RS, "findings", "add", id, f);
   const r = S.read(id);
   ok("smell: a nit smell is accepted, a major one refused with the reason",
@@ -900,7 +958,7 @@ if (want("notes, edges, quiz")) {
   const inFile = (name, obj) => { const f = path.join(TMP, name); fs.writeFileSync(f, JSON.stringify(obj)); return f; };
   const base = { why_risky: "a forged cookie reaches every route", direction: "verification moves from each route to one middleware",
                  watch: [{ text: "check() still throws on a bad signature", file: "src/auth/session.js", line: 2 }], touches: ["security-boundary"] };
-  const major = { file: "src/auth/session.js", line: 2, severity: "major", summary: "null cookie passes", failure_scenario: "c=null returns null, read as ok" };
+  const major = quoted(R8, { file: "src/auth/session.js", line: 2, severity: "major", summary: "null cookie passes", failure_scenario: "c=null returns null, read as ok" });
   const r1 = cli(R8, "findings", "add", id, inFile("n1.json", {
     findings: [major],
     edges: [{ a: "server/routes.js", b: "src/auth/session.js", why: "routes mount verify from session" },
@@ -1341,7 +1399,7 @@ if (want("lookout serve")) {
   const o = JSON.parse(lk(RS, "open", "--json", "--no-open").stdout);
   const id = o.id;
   const fj = path.join(SV, "f.json");
-  fs.writeFileSync(fj, JSON.stringify([{ file: "a.txt", line: 2, severity: "major", summary: "two is shouted", failure_scenario: "a reader sees TWO" }]));
+  fs.writeFileSync(fj, JSON.stringify([quoted(RS, { file: "a.txt", line: 2, severity: "major", summary: "two is shouted", failure_scenario: "a reader sees TWO" })]));
   lk(RS, "findings", "add", id, fj);
   const fid = S.read(id).findings[0].id;
 
@@ -1473,11 +1531,11 @@ if (want("remote host: reviews in the repo")) {
 // ---------------------------------------------------------------- Artifact export and pull
 if (want("Artifact export and pull")) {
   const R9 = repo("r9");
-  write(R9, "a.js", "1\n"); sh(R9, `git add -A && ${G} commit -q -m base`);
-  write(R9, "a.js", "2\n3\n");
+  write(R9, "a.js", "one = 1\n"); sh(R9, `git add -A && ${G} commit -q -m base`);
+  write(R9, "a.js", "two = 2\nthree = 3\n");
   const id = JSON.parse(cli(R9, "open", "--worktree", "--json").stdout).id;
   const fj = path.join(TMP, "r9-f.json");
-  fs.writeFileSync(fj, JSON.stringify([{ file: "a.js", line: 1, severity: "major", summary: "two", failure_scenario: "x" }]));
+  fs.writeFileSync(fj, JSON.stringify([quoted(R9, { file: "a.js", line: 1, severity: "major", summary: "two", failure_scenario: "x" })]));
   cli(R9, "findings", "add", id, fj);
   let r = cli(R9, "export-artifact", id, "--json");
   const meta = JSON.parse(r.stdout || "{}");
@@ -2449,7 +2507,7 @@ if (want("github: link, sync, staleness, post")) {
   const fpath = path.join(TMP, "gh-findings.json");
   fs.writeFileSync(fpath, JSON.stringify([
     { file: "a.txt", line: 3, severity: "major", summary: "near the change", failure_scenario: "x" },
-    { file: "a.txt", line: 20, severity: "minor", summary: "far from it", failure_scenario: "y" }]));
+    { file: "a.txt", line: 20, severity: "minor", summary: "far from it", failure_scenario: "y" }].map(f => quoted(d, f))));
   const fa = cli(d, "findings", "add", id, fpath);
   ok("gh: findings ingest", fa.status === 0, fa.stderr);
   ok("gh: a finding records the head it was read on", S.read(id).findings.every(f => f.at === one));
@@ -2988,8 +3046,8 @@ if (want("assumptions ingest")) {
   ok("refused: the old side is checked at the old revision", r5 === true, r5);
 
   open("as-cross");
-  const cross = add("as-cross", { findings: [{ file: SCHEMA, line: 4, severity: "major", category: "cross-system", verdict: "PLAUSIBLE",
-    summary: "old consumers may reject reason", failure_scenario: "an old image validates with additionalProperties false" }], edges: [], notes: [note()] });
+  const cross = add("as-cross", { findings: [quoted(RA, { file: SCHEMA, line: 4, severity: "major", category: "cross-system", verdict: "PLAUSIBLE",
+    summary: "old consumers may reject reason", failure_scenario: "an old image validates with additionalProperties false" })], edges: [], notes: [note()] });
   ok("accepted: a cross-system finding on its files stands in for an assumption",
     /1 finding\(s\) added/.test(cross.stdout) && /1 note\(s\) added/.test(cross.stdout) && !/rejected/.test(cross.stdout), cross.stdout);
   open("as-nit");
@@ -3153,7 +3211,7 @@ if (want("claims check")) {
     /rejected item 3: .*minor or worse/.test(bad.stdout) && /rejected item 4: .*status must be one of held, broken, unchecked/.test(bad.stdout) &&
     /rejected item 5: .*needs at:/.test(bad.stdout) && cli(RC, "gate", "cl-a").status === 4, bad.stdout);
   const good = add("cl-a", { verdicts: [
-    { id: `${nid}.a1`, status: "broken", why: "BusHandler.run validates before handle", finding: { file: SCHEMA, line: 4, severity: "blocker", summary: "old consumers reject reason", failure_scenario: "an old image validates with additionalProperties false" } },
+    { id: `${nid}.a1`, status: "broken", why: "BusHandler.run validates before handle", finding: quoted(RC, { file: SCHEMA, line: 4, severity: "blocker", summary: "old consumers reject reason", failure_scenario: "an old image validates with additionalProperties false" }) },
     { id: `${nid}.a2`, status: "held", why: "the producer sets it", at: { path: "libs/bus/BusHandler.kt", line: 4 } }] });
   const st = S.read("cl-a");
   const [a1, a2, a3] = st.notes[0].assumptions;
@@ -3169,7 +3227,7 @@ if (want("claims check")) {
   ok("claims add: a corrected reply that repeats a stored verdict is skipped, not rejected",
     resent.status === 0 && /1 already there/.test(resent.stdout) && !/rejected/.test(resent.stdout), resent.stdout);
   const last = add("cl-a", JSON.stringify({ verdicts: [{ id: `${nid}.a3`, status: "unchecked", why: "the consumer is in another repo",
-    finding: { file: SCHEMA, line: 4, severity: "minor", summary: "unknown consumer unchecked", failure_scenario: "a consumer outside this repo may reject reason" } }] }));
+    finding: quoted(RC, { file: SCHEMA, line: 4, severity: "minor", summary: "unknown consumer unchecked", failure_scenario: "a consumer outside this repo may reject reason" }) }] }));
   const st2 = S.read("cl-a");
   const f3 = st2.findings.find(f => f.id === st2.notes[0].assumptions[2].verdict.finding);
   ok("claims add: an unchecked claim files a PLAUSIBLE cross-system finding", f3 && f3.verdict === "PLAUSIBLE" && f3.category === "cross-system", last.stdout);
@@ -3472,9 +3530,9 @@ if (/Try to refute it/.test(input)) {
   v = /last partial page/.test(input) ? { refuted: false, why: "traced to src/pages.js:9" } : { refuted: true, why: "guard at src/cart.js:10" };
 } else {
   v = { findings: [
-    { file: "src/pages.js", line: 9, side: "new", severity: "major", summary: "floor drops a page", failure_scenario: "25 items, 2 pages" },
-    { file: "src/legacy.js", line: 3, side: "new", severity: "major", summary: "assignment", failure_scenario: "isBlank throws" },
-    { file: "src/cart.js", line: 3, side: "new", severity: "minor", summary: "subtotal", failure_scenario: "a stray" },
+    { file: "src/pages.js", line: 9, side: "new", severity: "major", summary: "floor drops a page", failure_scenario: "25 items, 2 pages", evidence: "return Math.floor(list.length / size);" },
+    { file: "src/legacy.js", line: 3, side: "new", severity: "major", summary: "assignment", failure_scenario: "isBlank throws", evidence: "return s.trim().length = 0;" },
+    { file: "src/cart.js", line: 3, side: "new", severity: "minor", summary: "subtotal", failure_scenario: "a stray", evidence: "let sum = 0;" },
     { file: "nope.js", line: 1, side: "new", severity: "minor", summary: "no such file", failure_scenario: "x" } ], edges: [], notes: [] };
 }
 process.stdout.write(JSON.stringify({ type: "result", is_error: false, structured_output: v, total_cost_usd: 0.01 }));

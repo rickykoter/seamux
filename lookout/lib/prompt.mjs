@@ -14,7 +14,7 @@
 // conceptual ownership instead of inheriting the agent's account.
 import fs from "node:fs";
 import path from "node:path";
-import { SEVERITIES, DRIFT, SMELL, FINDING, CROSS } from "./findings.mjs";
+import { SEVERITIES, DRIFT, SMELL, FINDING, CROSS, EVIDENCE_WINDOW, EVIDENCE_MAX_LINES } from "./findings.mjs";
 import { outputSchema, TOUCHES, MAX_WATCH, MAX_EDGES } from "./notes.mjs";
 import { OUTPUT_SCHEMA as CLAIMS_SCHEMA, pending as pendingClaims } from "./claims.mjs";
 
@@ -262,6 +262,11 @@ as a smell here; hold the change to them:
 ${conv.join("\n")}
 ` : ""}
 Rules:
+- Quote before you claim. A finding's evidence is the line or lines it rests
+  on, copied exactly from the file on its side (\`git show\`, or the file
+  itself), at most ${EVIDENCE_MAX_LINES} lines. Write it first, then the claim from what
+  you quoted. lookout rejects a finding whose quote is not in that file
+  within ${EVIDENCE_WINDOW} lines of its line.
 - Every finding needs a concrete failure_scenario: the input or state, and
   the wrong result. If you cannot name one, it is not a finding.
 - Verify before you report: read the surrounding code and the callers. When
@@ -410,6 +415,10 @@ Answer each claim with one status:
   repo, say). Give a finding on a file in the diff, minor or worse, saying
   what is unchecked and what breaks if the claim is false. It is filed as
   PLAUSIBLE.
+
+A finding's evidence is the line or lines it rests on, copied exactly from
+that file on its side. lookout rejects a finding whose quote is not there,
+within ${EVIDENCE_WINDOW} lines of its line.
 
 ## The claims
 
