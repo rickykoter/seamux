@@ -21,6 +21,9 @@ bash_bin="$(command -v bash)"
 # The opt-in force-push cases need this set; the checks below clear it.
 leased='git push --force-with-lease=deploy-5:0123456789abcdef0123456789abcdef01234567 origin x:deploy-5'
 export BASH_GUARD_FORCE_PUSH_BRANCHES='deploy-([1-9]|1[0-9]|20)'
+# Apple's /usr/bin/python3 writes a bytecode cache under $HOME/Library/Caches,
+# which the checks on a temp HOME would take for a file the guard wrote.
+export PYTHONDONTWRITEBYTECODE=1
 
 # A PATH with only what the guard needs besides builtins, and no python3.
 nopy="$(mktemp -d "${TMPDIR:-/tmp}/guard-probe.XXXXXX")"
