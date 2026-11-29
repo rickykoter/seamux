@@ -51,7 +51,10 @@ These survive a compaction; everything below them is how.
 
 ## The discipline, in order
 
-0. **Challenge the goal.** The stated goal is a claim too. Restate it in your
+0. **Challenge the goal.** If the brief names no concrete change, only a
+   wish ("make onboarding better"), first ask one open question, not a list
+   (what should it do, and what would a good first version be?), and wait; a brief that names
+   a change goes straight to the challenge. The stated goal is a claim too. Restate it in your
    own words, list the assumptions in it, and put the strongest
    counter-position to the human as an `AskUserQuestion` ("the simpler fix is
    X", "this symptom usually means Y", "is this worth doing at all?"). A
@@ -70,7 +73,11 @@ These survive a compaction; everything below them is how.
    without one), the human's words the consequences. Contract forks are
    always asked ([adrs-contracts-risks.md](references/adrs-contracts-risks.md)). When a
    fork is about shape, placement, flow or a payload, show it on an ask page
-   ([asks.md](references/asks.md)).
+   ([asks.md](references/asks.md)). At most one open question per turn;
+   anything with listable answers goes through `AskUserQuestion`. Write a
+   cut fork or goal down as it is cut: a non-goal with `why` (`cant`,
+   `credential` or `scope`) and a `later` line
+   ([spec.md](references/spec.md#non-goals-and-deferrals)).
 2. **Survey the terrain before drafting.** The interrogation covers the
    human's unknowns; this covers the code's. Grep the codebase for the
    feature's own vocabulary and read every file a deliverable will touch —
@@ -201,7 +208,9 @@ These survive a compaction; everything below them is how.
    prints `served at <url> (host: …)`; on desktop, open that URL in the
    browser pane if it is not already showing. `go` records HEAD as the increment's start sha, the base of
    its patch and its review; the first edit inside the root marks it
-   `working`. `deep-plan done <slug> <n>` closes it and writes its patch to
+   `working`. `go` and plain `status` list earlier passes that went stale:
+   re-run each and fix any break before that first edit
+   ([checks.md](references/checks.md#earlier-passes-before-new-work)). `deep-plan done <slug> <n>` closes it and writes its patch to
    `~/.claude/plans/<slug>.inc<n>.patch`. `deep-plan diff <slug> [n]` opens
    it in lookout (or `cmux diff`, in cmux only) when someone wants to look. A bug or idea
    found outside the current increment's plan goes into `deep-plan note
