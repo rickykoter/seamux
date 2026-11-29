@@ -4845,6 +4845,19 @@ if (want("the stale scan at go")) {
   ok("status --json carries no stale list", !/went stale/.test(cli("status", "--json").stdout));
   cli("check", "run", "stale-plan", "1");
   ok("re-running the stale check clears it from status", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  // A pass git could not hash is stale with no two trees: the line says why.
+  {
+    const p = path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json");
+    const st = JSON.parse(fs.readFileSync(p, "utf8"));
+    const keep = st.increments[0].checks["test-lint"].tree;
+    st.increments[0].checks["test-lint"].tree = { ...keep, content: "", error: "git write-tree failed" };
+    fs.writeFileSync(p, JSON.stringify(st));
+    ok("an unverifiable pass is listed with its reason",
+      /increment 1 test-lint  \(recipe lint\) · unverifiable: git write-tree failed/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+    const back = JSON.parse(fs.readFileSync(p, "utf8"));
+    back.increments[0].checks["test-lint"].tree = keep;
+    fs.writeFileSync(p, JSON.stringify(back));
+  }
   fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), "a later edit\n");
   cli("start", "stale-plan", "3");
   ok("once the increment is working, status stays quiet", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));

@@ -3975,7 +3975,9 @@ function staleEarlier(st) {
   rows.forEach((r, k) => {
     for (const c of r.stale) {
       if (rows.slice(k + 1).some(later => later.fresh.has(c.recipe))) continue;
-      out.push({ n: r.inc.n, id: c.id, recipe: c.recipe, changed: treeChanges(st.root, c.was, c.now, 4) });
+      // A pass whose tree git could not hash is stale with no two trees to
+      // compare: its note ("unverifiable: …") says why instead.
+      out.push({ n: r.inc.n, id: c.id, recipe: c.recipe, note: c.note || "", changed: treeChanges(st.root, c.was, c.now, 4) });
     }
   });
   return out;
@@ -3986,7 +3988,8 @@ function staleEarlierLines(st, list = staleEarlier(st)) {
   const lines = ["  earlier passes went stale since done; re-run them and fix any break before new work:"];
   for (const s of list)
     lines.push(`    ${CHECK_MARK.stale} increment ${s.n} ${s.id}  (recipe ${s.recipe})` +
-      (s.changed.length ? ` · changed since: ${s.changed.slice(0, 3).join(", ")}${s.changed.length > 3 ? ", …" : ""}` : ""));
+      (s.changed.length ? ` · changed since: ${s.changed.slice(0, 3).join(", ")}${s.changed.length > 3 ? ", …" : ""}` : "") +
+      (s.note ? ` · ${s.note}` : ""));
   for (const n of [...new Set(list.map(s => s.n))])
     lines.push(`    deep-plan check run ${st.slug} ${n}`);
   return lines;
