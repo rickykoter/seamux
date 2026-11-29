@@ -463,11 +463,14 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The band is shared: other plugins' bands and the engine's own are drawn
+  // beneath this hook, so the gate's row goes on top of what next(e) drew
+  // rather than in its place, which would hide every band beneath.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const d = await read($, denied)
     if (e.props.hasSurvey || d === null) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    return (
+    const mine = (
       <Box key="gate-band" flexDirection="row" gap={1} width={e.props.bodyColumns}>
         <Text color="yellow" wrap="truncate-end">
           deep-plan gate [{d.slug}]: {d.why}
@@ -477,6 +480,8 @@ export const register: Register = on => {
         <Button key="dismiss" label="dismiss" hotkey="x" role="dismiss" onPress={() => update($, denied, () => null)} />
       </Box>
     )
+    const beneath = await next(e)
+    return beneath ? <Box key="gate-band-stack" flexDirection="column">{mine}{beneath}</Box> : mine
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

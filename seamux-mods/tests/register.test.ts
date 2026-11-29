@@ -263,11 +263,17 @@ describe('seamux-mods', () => {
       const band = await $.ui.mount({ plugin: 'seamux-mods', surface, component: 'AbovePrompt',
         props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100 } as never })
       expect((await band.find({ key: 'gate-band' }))?.text).toMatch(/deep-plan gate \[demo\]: No increment is authorized/)
+      // The band is shared: what is drawn beneath the plugin (here the
+      // engine's own band) still shows under the gate's row, once. Claude
+      // Code 2.1.332 stacks a band that skips next() itself; composing
+      // through next() must not then draw what is beneath a second time.
+      expect(await band.findAll({ key: 'engine-band' })).toHaveLength(1)
       await band.press({ key: 'go' })
       expect(w.calls).toContainEqual(['go', 'demo', 'next', '--by', 'human'])
       expect(w.incs[1]?.status).toBe('authorized')
       expect(w.prompts).toEqual([expect.stringMatching(/increment 2 of demo is authorized/)])
       expect(await band.find({ key: 'gate-band' })).toBeUndefined()
+      expect(await band.find({ key: 'engine-band' })).toBeDefined()
       await band.unmount()
     }
   })
