@@ -727,13 +727,18 @@ session_allowed_merge() {
 }
 
 check_segment() {
-  local seg="$1"
+  local seg="$1" rq
   # Quoted text goes out of the way unless the command runs it as code. A very
   # long command is checked as written: squashing it would be slow, and
   # checking it as written can only block more.
   if [ -z "$as_written" ] && [ "${#seg}" -le 20000 ]; then
     squash "$seg"
-    [[ "$squashed" =~ $runner_re ]] || seg="$squashed"
+    # deep-plan's watch subcommand is not watch(1), which runs its words as
+    # code: `deep-plan watch replied <slug> <id> --body '...'` has its quoted
+    # reply squashed like any other command's text (nd8d9f3a4).
+    rq="$squashed"
+    [[ "$rq" =~ ^[[:space:]]*([^[:space:]\"${q}]*/)?deep-plan[[:space:]]+watch([[:space:]].*)?$ ]] && rq="${BASH_REMATCH[2]}"
+    [[ "$rq" =~ $runner_re ]] || seg="$squashed"
   fi
 
   # rm -r on the root / home / parent / everything: recursive flag anywhere
@@ -1092,7 +1097,11 @@ watch_segment() {
   if after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
     block "gh pr close, edit or ready in a watch"
   fi
-  if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]] && ! watch_api "$2"; then
+  # watch_api reads SEGMENT, squashed like every other hold's text, so a
+  # field's quoted value (-f body='reads --method PATCH now') holds no
+  # separate flag or repos/ path (n2366ee04, n5b1d97f4); a command that runs
+  # code (bash -c '...') stays as written and is read whole.
+  if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]] && ! watch_api "$seg"; then
     block "a gh api write in a watch other than a rerun or a comment on its PR"
   fi
   # One side's whole file (L13): checkout or restore --ours/--theirs, any
