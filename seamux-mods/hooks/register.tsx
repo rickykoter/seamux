@@ -480,8 +480,14 @@ export const register: Register = on => {
         <Button key="dismiss" label="dismiss" hotkey="x" role="dismiss" onPress={() => update($, denied, () => null)} />
       </Box>
     )
-    const beneath = await next(e)
-    return beneath ? <Box key="gate-band-stack" flexDirection="column">{mine}{beneath}</Box> : mine
+    // next(e) is always a tree: other bands, or core's own drawing when no
+    // band is beneath, so the gate's row always goes on top of it.
+    return (
+      <Box key="gate-band-stack" flexDirection="column">
+        {mine}
+        {await next(e)}
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
