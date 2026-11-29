@@ -133,11 +133,26 @@ a day when Datadog needed a login is read the next day, not skipped. A
 section with no bookmark yet looks at the last 24 hours. Write asks
 relative to the run ("since this section's last read"), not with a date.
 
+A report can carry a `rubric` of up to six pass/fail criteria, and the
+starter reports get three: every checked section names its source, a
+section marked needs says what waits on you, and no line repeats another.
+The Bosun grades each run against them, with evidence. When a run reads
+well, keep it with `seamux bosun report keep <run>`. A later run that fails
+a criterion the kept run passed gets a Rubric section that needs you, so a
+report that got worse shows on its card and in a banner. The Bosun can't
+keep a run itself.
+
+```json
+"rubric": ["Every checked section names the source behind its line",
+           "A section marked needs says what waits on the person"]
+```
+
 | Command | What it does |
 |---|---|
 | `seamux bosun report list` | each report and its next run |
 | `seamux bosun report run <id>` | runs one now |
 | `seamux bosun report run <id> --dry-run` | runs one end to end but leaves the doc, the bookmarks and the banner alone, and titles its card "<title> (dry run)" |
+| `seamux bosun report keep <run>` | keeps a finished run as the report's known-good one |
 | `seamux bosun report check [<id>]` | which sources work right now |
 
 Fire a new report by hand once before you trust its schedule. `report check`

@@ -76,6 +76,42 @@ pub struct Report {
     pub doc: bool,
     /// `to` holds "banner": a run that finds something for the person posts one.
     pub banner: bool,
+    /// Up to RUBRIC_MAX pass/fail criteria the Bosun grades each run by.
+    pub rubric: Vec<String>,
+}
+
+/// The most criteria a report's rubric holds.
+pub const RUBRIC_MAX: usize = 6;
+
+/// The rubric the starter reports get.
+pub const STARTER_RUBRIC: &[&str] = &[
+    "Every checked section names the source behind its line",
+    "A section marked needs says what waits on the person",
+    "No section's line repeats another section's",
+];
+
+/// A report's `rubric`: absent, or 1 to RUBRIC_MAX distinct criteria, each one line.
+fn rubric_of(v: &Value) -> Result<Vec<String>, String> {
+    let list = match v.get("rubric") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(a)) => a,
+        Some(x) => return Err(format!("rubric {x} is not a list")),
+    };
+    if list.is_empty() || list.len() > RUBRIC_MAX {
+        return Err(format!("rubric: give 1 to {RUBRIC_MAX} criteria, not {}", list.len()));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for x in list {
+        let c = x.as_str().map(|c| c.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        if c.is_empty() || c.chars().count() > 200 {
+            return Err(format!("rubric: {x} is not a criterion of one line, up to 200 characters"));
+        }
+        if out.iter().any(|o| o.eq_ignore_ascii_case(&c)) {
+            return Err(format!("rubric: {c:?} is listed twice"));
+        }
+        out.push(c);
+    }
+    Ok(out)
 }
 
 /// The Claude Docs connector, as a source a doc-bound run needs.
@@ -140,7 +176,8 @@ pub fn parse(v: &Value) -> Result<Report, String> {
         Some(x) => return Err(format!("{id}: to {x} is not a list")),
     };
     let title = Some(text(v, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| title_of(&id));
-    Ok(Report { when: Loop { id: id.clone(), sched, days, prompt: String::new(), enabled }, id, title, sections, doc, banner })
+    let rubric = rubric_of(v).map_err(|e| format!("{id}: {e}"))?;
+    Ok(Report { when: Loop { id: id.clone(), sched, days, prompt: String::new(), enabled }, id, title, sections, doc, banner, rubric })
 }
 
 fn bosun_json(dir: &Path) -> PathBuf {
@@ -469,6 +506,13 @@ pub fn prompt_text(r: &Report, run: &str, slot: &str, checked_at: &str, sections
         }
     }
     out.push_str(&format!("\n{NEEDS_RULE}\n\n"));
+    if !r.rubric.is_empty() {
+        out.push_str("Rubric: when the sections are done, grade this run against each criterion, pass or fail, with the evidence from this run that shows it:\n");
+        for (i, c) in r.rubric.iter().enumerate() {
+            out.push_str(&format!("{}. {c}\n", i + 1));
+        }
+        out.push('\n');
+    }
     match doc {
         Doc::Off => out.push_str("Doc: this report has no doc.\n"),
         Doc::Down(why) => out.push_str(&format!("Doc: not updated this run, because {why}. Put that as the results' docWhy.\n")),
@@ -526,6 +570,7 @@ pub fn prepare_with(dir: &Path, item: &queue::Item, found: &Found, now_secs: i64
         Doc::Dry => json!({"to": false, "dry": true}),
     };
     run_v["banner"] = json!(r.banner && !dry);
+    run_v["criteria"] = json!(r.rubric);
     // The queue gets the prompt first: a stop between the two writes leaves
     // the run unbuilt, so the next try checks and builds it again, rather
     // than a built run whose queue item still holds the placeholder.
@@ -682,7 +727,16 @@ pub fn done(dir: &Path, run: &str, v: &Value, now_secs: i64) -> Result<Value, St
     if !doc.is_empty() {
         sources.push(json!({"kind": "doc", "ref": doc, "label": format!("{title} doc")}));
     }
+    let graded = graded_of(&rv, v)?;
+    // A criterion the kept run passed and this one fails shows as a section
+    // that needs the person, so it reaches the card and the banner.
+    if let Some(sec) = regression(dir, &id, &graded) {
+        sections.push(sec);
+    }
     let mut report = json!({"id": id, "run": run, "title": title, "sections": sections});
+    if !graded.is_empty() {
+        report["rubric"] = json!(graded);
+    }
     if dry {
         report["dry"] = json!(true);
         report["preview"] = json!(preview);
@@ -758,12 +812,90 @@ pub fn done(dir: &Path, run: &str, v: &Value, now_secs: i64) -> Result<Value, St
     if !doc_why.is_empty() {
         rv["doc"]["docWhy"] = json!(doc_why);
     }
+    if !graded.is_empty() {
+        rv["graded"] = json!(graded);
+    }
     rv["done"] = json!(true);
     rv["doneAt"] = json!(now_secs);
     rv["needs"] = json!(needs);
     rv["bannered"] = json!(false);
     write_run(dir, run, &rv)?;
     Ok(logged)
+}
+
+/// The results' rubric, one verdict per criterion the prompt listed, each
+/// `{criterion, pass, evidence}`, or why it is refused. Empty when the run
+/// had no rubric.
+fn graded_of(rv: &Value, v: &Value) -> Result<Vec<Value>, String> {
+    let criteria: Vec<String> = rv["criteria"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(str::to_string)).collect();
+    if criteria.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sent = v.get("rubric").and_then(Value::as_array).ok_or("no rubric: the prompt listed criteria, so the results need a rubric list of {criterion, pass, evidence}, one per criterion")?;
+    let mut out = Vec::new();
+    for (i, c) in criteria.iter().enumerate() {
+        let g = sent
+            .iter()
+            .find(|g| text(g, "criterion").eq_ignore_ascii_case(c))
+            .ok_or(format!("rubric: no verdict for criterion {} ({c:?}): send its criterion word for word, with pass and evidence", i + 1))?;
+        let pass = g.get("pass").and_then(Value::as_bool).ok_or(format!("rubric: {c:?}: pass is true or false"))?;
+        let evidence = one_line(&text(g, "evidence"), 300);
+        if evidence.is_empty() {
+            return Err(format!("rubric: {c:?}: no evidence: say what in this run shows it passed or failed"));
+        }
+        out.push(json!({"criterion": c, "pass": pass, "evidence": evidence}));
+    }
+    Ok(out)
+}
+
+pub fn kept_dir(dir: &Path) -> PathBuf {
+    dir.join("reports").join("kept")
+}
+
+/// The run a person kept as report `id`'s known-good one, if any.
+pub fn kept_run(dir: &Path, id: &str) -> Option<Value> {
+    queue::valid_id(id).then(|| loops::read_json(&kept_dir(dir).join(format!("{id}.json")))).flatten()
+}
+
+/// The Rubric section for a run whose grades fail a criterion the kept run
+/// passed, or None.
+fn regression(dir: &Path, id: &str, graded: &[Value]) -> Option<Value> {
+    let kept = kept_run(dir, id)?;
+    let passed = |c: &str| kept["graded"].as_array().into_iter().flatten().any(|g| g["pass"] == true && g["criterion"].as_str().is_some_and(|k| k.eq_ignore_ascii_case(c)));
+    let failed: Vec<&Value> = graded.iter().filter(|g| g["pass"] == false && passed(g["criterion"].as_str().unwrap_or(""))).collect();
+    if failed.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = failed.iter().filter_map(|g| g["criterion"].as_str()).collect();
+    let detail = failed.iter().map(|g| format!("- {}: {}", g["criterion"].as_str().unwrap_or(""), g["evidence"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n");
+    let kept_run = kept["run"].as_str().unwrap_or("");
+    Some(json!({
+        "title": "Rubric", "status": "needs",
+        "line": one_line(&format!("Fails what kept run {kept_run} passed: {}", names.join("; ")), 200),
+        "detail": format!("The kept run {kept_run} passed these, and this run failed them:\n\n{detail}"),
+    }))
+}
+
+/// `report keep <run>`: save a finished run as its report's known-good one,
+/// in reports/kept/<id>.json (the Bosun's settings deny it that folder).
+pub fn keep(dir: &Path, run: &str, now_secs: i64) -> Result<String, String> {
+    let mut rv = read_run(dir, run).ok_or(format!("no run {run:?} (seamux bosun report list names each report's last run)"))?;
+    if rv["done"] != true {
+        return Err(format!("run {run} is not done yet: keep a run once its results are in"));
+    }
+    if rv["dry"] == true {
+        return Err(format!("run {run} was a dry run, which wrote no doc: keep a real run, so later runs are held to one that did the whole job"));
+    }
+    if rv["graded"].as_array().is_none_or(|g| g.is_empty()) {
+        return Err(format!("run {run} has no rubric grades to hold later runs to: give the report a rubric, and keep a run made after that"));
+    }
+    let id = rv["report"].as_str().unwrap_or("").to_string();
+    if !queue::valid_id(&id) {
+        return Err(format!("run {run} names no report"));
+    }
+    rv["keptAt"] = json!(now_secs);
+    loops::write_json(&kept_dir(dir).join(format!("{id}.json")), &rv)?;
+    Ok(id)
 }
 
 /// The banner one finished run posts, when it posts one: (title, body).
@@ -846,8 +978,8 @@ pub fn starters(found: &Found) -> Value {
         }
     }
     json!([
-        {"id": "morning", "title": "Morning report", "at": ["09:00"], "days": "weekdays", "sections": morning, "to": ["doc", "banner"], "enabled": true},
-        {"id": "afternoon", "title": "Afternoon PRs", "at": ["14:00"], "days": "weekdays", "sections": [prs], "to": ["doc", "banner"], "enabled": true},
+        {"id": "morning", "title": "Morning report", "at": ["09:00"], "days": "weekdays", "sections": morning, "to": ["doc", "banner"], "rubric": STARTER_RUBRIC, "enabled": true},
+        {"id": "afternoon", "title": "Afternoon PRs", "at": ["14:00"], "days": "weekdays", "sections": [prs], "to": ["doc", "banner"], "rubric": STARTER_RUBRIC, "enabled": true},
     ])
 }
 
@@ -1026,6 +1158,8 @@ pub fn list(dir: &Path, now_secs: i64) -> Vec<Value> {
                     "last": k.as_ref().map(|k| k.last.last).filter(|x| *x > 0),
                     "lastRun": k.as_ref().map(|k| k.last.queued.clone()).unwrap_or_default(),
                     "doc": k.map(|k| k.doc).unwrap_or_default(),
+                    "rubric": r.rubric,
+                    "kept": kept_run(dir, &r.id).and_then(|v| v["run"].as_str().map(str::to_string)),
                     "sections": r.sections.iter().map(|s| json!({"title": s.title, "via": s.via.iter().map(Via::text).collect::<Vec<_>>(), "hosts": s.hosts})).collect::<Vec<_>>(),
                 })
             }
@@ -1171,7 +1305,7 @@ fn print_errors_or(rows: &[Value], empty: &str, each: impl Fn(&Value)) {
     }
 }
 
-const USAGE: &str = "usage: seamux bosun report [list] [--json] | report run <id> [--dry-run] [--json] | report check [<id>] [--json] | report doctor | report done <run> (results on stdin)";
+const USAGE: &str = "usage: seamux bosun report [list] [--json] | report run <id> [--dry-run] [--json] | report check [<id>] [--json] | report doctor | report done <run> (results on stdin) | report keep <run>";
 
 /// `seamux bosun report …`.
 pub fn main(args: &[String], dir: &Path) -> i32 {
@@ -1220,6 +1354,16 @@ pub fn main(args: &[String], dir: &Path) -> i32 {
                 }
             }
         }
+        ["keep", run] => match keep(dir, run, now) {
+            Ok(id) => {
+                println!("kept run {run} as report {id}'s known-good run: a later run that fails a criterion it passed shows a Rubric section");
+                0
+            }
+            Err(e) => {
+                eprintln!("bosun report keep: {e}");
+                1
+            }
+        },
         ["done", run] => {
             let mut s = String::new();
             let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s);
@@ -1973,5 +2117,122 @@ plugin:engineering:google calendar:  (HTTP) - - Not configured\n";
         assert_eq!(w.len(), 2);
         assert_ne!(kept(&load_state(&d), "morning").unwrap().last.queued, dry);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    fn graded(c: &[(&str, bool)]) -> Value {
+        json!(c.iter().map(|(c, p)| json!({"criterion": c, "pass": p, "evidence": "seen in this run"})).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_rubric_parses_and_bad_ones_say_why() {
+        let with = |r: Value| { let mut v = morning(); v["rubric"] = r; parse(&v) };
+        assert!(parse(&morning()).unwrap().rubric.is_empty());
+        assert_eq!(with(json!(["  names its   source", "says what waits"])).unwrap().rubric, ["names its source", "says what waits"]);
+        for bad in [json!([]), json!(["a", "b", "c", "d", "e", "f", "g"]), json!("one"), json!([""]), json!([3]), json!(["a", "A"]), json!(["x".repeat(201)])] {
+            assert!(with(bad.clone()).is_err(), "{bad}");
+        }
+        let st = starters(&found());
+        for i in 0..2 {
+            assert_eq!(parse(&st[i]).unwrap().rubric, STARTER_RUBRIC, "each starter gets the three defaults");
+        }
+    }
+
+    #[test]
+    fn done_needs_a_verdict_and_evidence_for_each_criterion() {
+        let d = tmp("rubric-done");
+        let mut v = morning();
+        v["rubric"] = json!(["Every line names its source", "No line repeats another"]);
+        loops::write_json(&d.join("bosun.json"), &json!({"reports": [v]})).unwrap();
+        let run = run_now(&d, "morning", 100).unwrap();
+        let item = queue::waiting(&d).into_iter().find(|i| i.id == run).unwrap();
+        let t = prepare_with(&d, &item, &found(), 100, "/bin/seamux").unwrap().text;
+        assert!(t.contains("Rubric: when the sections are done, grade this run against each criterion, pass or fail, with the evidence from this run that shows it:\n1. Every line names its source\n2. No line repeats another\n"), "{t}");
+        let src = json!([{"kind": "q", "ref": "q", "label": "q"}]);
+        let base = |rubric: Value| json!({"answer": "a", "docWhy": "t", "rubric": rubric, "sections": [
+            {"title": "Tickets", "status": "ok", "line": "fine", "sources": src}, {"title": "Notes", "status": "ok", "line": "fine too", "sources": src}]});
+        let mut none = base(json!([]));
+        none.as_object_mut().unwrap().remove("rubric");
+        for (bad, says) in [
+            (none, "no rubric"),
+            (base(graded(&[("Every line names its source", true)])), "criterion 2"),
+            (base(json!([{"criterion": "Every line names its source", "pass": "yes", "evidence": "e"}, {"criterion": "No line repeats another", "pass": true, "evidence": "e"}])), "true or false"),
+            (base(json!([{"criterion": "Every line names its source", "pass": true, "evidence": " "}, {"criterion": "No line repeats another", "pass": true, "evidence": "e"}])), "no evidence"),
+        ] {
+            let e = done(&d, &run, &bad, 200).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+        let e = done(&d, &run, &base(graded(&[("every line names its source", true), ("No line repeats another", false)])), 200).unwrap();
+        assert_eq!(e["report"]["rubric"][0]["criterion"], "Every line names its source", "matched without case, logged as the report says it");
+        assert_eq!(e["report"]["rubric"][1]["pass"], false);
+        assert!(!e["report"]["sections"].as_array().unwrap().iter().any(|s| s["title"] == "Rubric"), "no kept run: nothing to fall short of");
+        assert_eq!(read_run(&d, &run).unwrap()["graded"].as_array().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_that_fails_what_the_kept_run_passed_needs_the_person() {
+        let d = tmp("rubric-keep");
+        let notes = d.join("state");
+        let mut v = morning();
+        v["rubric"] = json!(["Every line names its source", "No line repeats another"]);
+        loops::write_json(&d.join("bosun.json"), &json!({"reports": [v]})).unwrap();
+        let src = json!([{"kind": "q", "ref": "q", "label": "q"}]);
+        let results = |rubric: Value, change: bool| {
+            let sec = |t: &str| { let mut s = json!({"title": t, "status": "ok", "line": format!("{t} fine"), "sources": src}); if change { s["change"] = json!("still"); } s };
+            json!({"answer": "a", "docWhy": "t", "rubric": rubric, "sections": [sec("Tickets"), sec("Notes")]})
+        };
+        let one = |at: i64| { let r = run_now(&d, "morning", at).unwrap(); let i = queue::waiting(&d).into_iter().find(|i| i.id == r).unwrap(); prepare_with(&d, &i, &found(), at, "/bin/seamux").unwrap(); r };
+        let monday = one(100);
+        assert!(keep(&d, &monday, 150).unwrap_err().contains("not done"));
+        done(&d, &monday, &results(graded(&[("Every line names its source", true), ("No line repeats another", false)]), false), 200).unwrap();
+        assert_eq!(keep(&d, &monday, 250).unwrap(), "morning");
+        assert_eq!(kept_run(&d, "morning").unwrap()["run"], json!(monday));
+        assert_eq!(list(&d, 300)[0]["kept"], json!(monday));
+        // Thursday fails what Monday passed, and the one Monday failed too.
+        let thursday = one(300);
+        let e = done(&d, &thursday, &results(graded(&[("Every line names its source", false), ("No line repeats another", false)]), true), 400).unwrap();
+        let rub = e["report"]["sections"].as_array().unwrap().iter().find(|s| s["title"] == "Rubric").unwrap().clone();
+        assert_eq!(rub["status"], "needs");
+        assert_eq!(rub["line"], format!("Fails what kept run {monday} passed: Every line names its source"));
+        assert!(rub["detail"].as_str().unwrap().contains("- Every line names its source: seen in this run"));
+        assert!(!rub["line"].as_str().unwrap().contains("repeats"), "a criterion the kept run failed too is no regression");
+        assert_eq!(banner_pass(&d, &notes, 410), [thursday.clone()], "the Rubric section needs the person, so it posts a banner");
+        // A run that holds up adds no Rubric section.
+        let friday = one(500);
+        let e = done(&d, &friday, &results(graded(&[("Every line names its source", true), ("No line repeats another", true)]), true), 600).unwrap();
+        assert!(!e["report"]["sections"].as_array().unwrap().iter().any(|s| s["title"] == "Rubric"));
+        // A dry run can't be kept, though it was graded.
+        let dry = run_as(&d, "morning", 650, true).unwrap();
+        let i = queue::waiting(&d).into_iter().find(|i| i.id == dry).unwrap();
+        prepare_with(&d, &i, &found(), 650, "/bin/seamux").unwrap();
+        let mut res = results(graded(&[("Every line names its source", true), ("No line repeats another", true)]), true);
+        res.as_object_mut().unwrap().remove("docWhy");
+        res["preview"] = json!("## a section");
+        done(&d, &dry, &res, 660).unwrap();
+        assert!(keep(&d, &dry, 670).unwrap_err().contains("dry run"));
+        assert_eq!(kept_run(&d, "morning").unwrap()["run"], json!(monday), "the kept run stays");
+        // A run with no grades can't be kept.
+        loops::write_json(&d.join("bosun.json"), &json!({"reports": [morning()]})).unwrap();
+        let plain = one(700);
+        done(&d, &plain, &results(json!([]), true), 800).unwrap();
+        assert!(keep(&d, &plain, 900).unwrap_err().contains("no rubric grades"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_grades_its_rubric_eval_prompt_reads_as_the_supervisor_writes() {
+        let eval = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bosun/evals/grades-its-rubric/prompt.md")).unwrap();
+        let mut v = json!({"id": "morning", "at": ["09:00"], "to": [], "sections": [{"title": "Pull requests", "via": ["cmd:gh"], "ask": "a"}]});
+        v["rubric"] = json!(STARTER_RUBRIC);
+        let r = parse(&v).unwrap();
+        let checked = vec![Checked { section: r.sections[0].clone(), via: vec![(Via::Cmd("gh".into()), Ok(()))] }];
+        let t = prompt_text(&r, "r1", "", "09:00", &checked, &Doc::Off, &Kept::default(), "/bin/seamux", Path::new("/d"));
+        let from = t.find("Rubric: ").unwrap();
+        let block = &t[from..t[from..].find("\n\n").map(|i| from + i).unwrap()];
+        assert!(eval.contains(block), "the eval's rubric block drifted from prompt_text's:\n{block}");
+        let first = t.lines().find(|l| l.trim_start().starts_with("First read: ")).unwrap();
+        assert!(eval.contains(first), "the eval's First read line drifted: {first}");
+        assert!(eval.contains(NEEDS_RULE));
+        assert!(eval.contains("Doc: this report has no doc."));
     }
 }

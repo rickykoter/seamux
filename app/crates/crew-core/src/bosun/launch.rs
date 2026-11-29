@@ -44,6 +44,10 @@ fn rule_path(p: &Path) -> String {
 /// the next restart. The hooks and the supervisor run outside the sandbox.
 pub const PROTECTED: &[&str] = &["bosun.json", "settings.json", "brief.md", "state.json", "reset-day"];
 
+/// Folders in the Bosun's folder it may read but never write: the runs a
+/// person kept as known-good (`report keep`), which later runs are held to.
+pub const PROTECTED_DIRS: &[&str] = &["reports/kept"];
+
 /// The ways Claude may write the seamux command: as `seamux` and as the
 /// full path the Bosun's prompts name.
 fn dispatch_forms(seamux: &str) -> Vec<String> {
@@ -95,8 +99,10 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
     let protected: Vec<String> = PROTECTED.iter().map(|f| dir.join(f).to_string_lossy().into_owned()).collect();
     let mut deny = vec![format!("Edit({})", rule_path(&cfg.root))];
     deny.extend(protected.iter().map(|p| format!("Edit(/{p})")));
+    deny.extend(PROTECTED_DIRS.iter().map(|d| format!("Edit({})", rule_path(&dir.join(d)))));
     let mut deny_write = vec![root];
     deny_write.extend(protected.iter().cloned());
+    deny_write.extend(PROTECTED_DIRS.iter().map(|d| dir.join(d).to_string_lossy().into_owned()));
     let mut s = json!({
         "permissions": {
             "deny": deny,
@@ -236,6 +242,8 @@ mod tests {
         for f in PROTECTED {
             assert!(dw.contains(&json!(format!("/u/.claude/crew/bosun/{f}"))), "{f} is denied to Bash");
         }
+        assert!(dw.contains(&json!("/u/.claude/crew/bosun/reports/kept")), "the kept runs are denied to Bash");
+        assert!(s["permissions"]["deny"].as_array().unwrap().contains(&json!("Edit(//u/.claude/crew/bosun/reports/kept/**)")), "and to Edit and Write");
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/u/.claude/crew/bosun", "/u/.cache/gh"]));
         assert_eq!(s["sandbox"]["network"]["allowedDomains"], json!(["github.com"]));
         assert_eq!(s["hooks"]["SessionStart"][0]["hooks"][0]["command"], "/bin/seamux bosun prime");

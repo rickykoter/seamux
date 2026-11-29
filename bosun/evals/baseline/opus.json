@@ -92,6 +92,15 @@
       },
       "errors": 0
     },
+    "grades-its-rubric": {
+      "runs": 3,
+      "score": 1.0,
+      "graders": {
+        "fired": 3,
+        "graded": 3
+      },
+      "errors": 0
+    },
     "quiet-on-unit-test": {
       "runs": 3,
       "score": 1.0,
