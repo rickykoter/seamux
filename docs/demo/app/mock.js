@@ -197,6 +197,9 @@ pane(W.ui.surface, {
     ...tool("Bash", "npm run lint", `${C.ok("✓")} 0 problems`),
     ...say("The field posts the code and waits for the server's answer before it shows a discount, as the parent plan decided."),
     ...tool("Update", "src/checkout/form.html", "Updated src/checkout/form.html with 6 additions"),
+    ...tool("Bash", "git checkout -- .", "Blocked by bash-guard: git checkout/restore -- (discards uncommitted changes)",
+      "It would have: discard uncommitted changes in 2 files"),
+    ...say("That would throw away the form and route edits, so I'll undo only my last change by hand. The banner above can run it if you do want a clean tree."),
   ],
   spin: () => spinner("Wiring the field", ago(1.6), 1.2),
   mode: "⏵⏵ accept edits on · deep-plan inc 1/2",
@@ -643,21 +646,38 @@ const SHIP = {
         last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products" } },
   },
 };
-// The one held command in the demo: Claude's gh pr merge in the docs pane,
-// held by bash-guard (held_app.rs). "Run and allow" adds its PR to the
-// session's merge allow; an approval would be copy only, with no allow.
-let heldDocs = {
-  pane: W.docs.surface, workspace: W.docs.id, session: "demo-docs", cwd: treeOf(W.docs), reason: "gh pr merge", kind: "run",
-  command: "gh pr merge 45 --squash", truncated: false, branch: null, pr: `${GH}#45`, at: ago(1),
-  run: true, chat: true, allow: `${GH}#45`, allowKind: "merge", lines: 1, idle: true,
+// The held commands in the demo (held_app.rs). Claude's gh pr merge in the
+// docs pane: "Run and allow" adds its PR to the session's merge allow; an
+// approval would be copy only, with no allow. And in the coupons-ui pane,
+// mid-turn, a whole-tree checkout bash-guard measured before refusing: the
+// banner says what it would have done (guard_measure.sh's effect).
+const HELD = {
+  [W.docs.surface]: {
+    pane: W.docs.surface, workspace: W.docs.id, session: "demo-docs", cwd: treeOf(W.docs), reason: "gh pr merge", kind: "run",
+    command: "gh pr merge 45 --squash", truncated: false, branch: null, pr: `${GH}#45`, at: ago(1),
+    run: true, chat: true, allow: `${GH}#45`, allowKind: "merge", lines: 1, idle: true, effect: null,
+  },
+  [W.ui.surface]: {
+    pane: W.ui.surface, workspace: W.ui.id, session: "demo-ui", cwd: treeOf(W.ui),
+    reason: "git checkout/restore -- (discards uncommitted changes)", kind: "run",
+    command: "git checkout -- .", truncated: false, branch: null, pr: null, at: ago(0.4),
+    run: true, chat: true, allow: null, allowKind: null, lines: 1, idle: false,
+    effect: {
+      summary: "discard uncommitted changes in 2 files",
+      lines: [" M src/checkout/form.html", " M src/checkout/route.js"],
+      more: 0,
+      note: "2 files changed, 9 insertions(+), 1 deletion(-). Uncommitted changes are not in git, so nothing brings them back.",
+    },
+  },
 };
 const mergeAllow = [];
 function heldAct(surface, at, act) {
-  if (surface !== W.docs.surface || !heldDocs) throw "nothing is held in this pane now";
-  if (at !== heldDocs.at) throw "a newer command was held since: look again";
+  const h = HELD[surface];
+  if (!h) throw "nothing is held in this pane now";
+  if (at !== h.at) throw "a newer command was held since: look again";
   if (!["ran", "dismiss", "allow"].includes(act)) throw `unknown answer: ${act}`;
-  if (act === "allow") mergeAllow.push(heldDocs.pr);
-  heldDocs = null;
+  if (act === "allow") mergeAllow.push(h.pr);
+  delete HELD[surface];
   return true;
 }
 
@@ -1494,7 +1514,7 @@ const handlers = {
   },
   bg_shells: ({ surface, tails }) => shellsOf(surface, tails),
   bg_stop: ({ surface, id }) => stopShell(surface, id),
-  pane_held: ({ surface }) => (surface === W.docs.surface ? heldDocs : null),
+  pane_held: ({ surface }) => HELD[surface] ?? null,
   held_act: ({ surface, at, act }) => heldAct(surface, at, act),
   pane_stop: () => null,
   pane_stop_cancel: () => false,
