@@ -765,3 +765,94 @@ allow git push origin HEAD:main
 allow gh pr close 21
 allow git checkout --theirs src/a.js
 allow gh alias set co 'pr checkout'
+
+# ---- find that deletes from a root, home or parent folder (guard-dry-run):
+# refused like rm -rf there. Starting from here counts only with no test to
+# narrow it; a folder with a name in it goes through.
+block find ~ -delete
+block find / -name x -exec rm -rf {} +
+block find .. -type f -delete
+block find \"$HOME\" -delete
+block find ${HOME} -execdir rm {} \;
+block find -L ~ -delete
+block find / -ok rm {} \;
+block find ~ -exec /bin/rm -r {} +
+block find . -delete
+block find -delete
+block find ./ -exec rm -rf {} +
+block find * -delete
+block cd x && find . -delete
+allow find . -name \"*.pyc\" -delete
+allow find . -type d -empty -delete
+allow find . -name x -exec rm -f {} +
+allow find /tmp/x -delete
+allow find ~/proj/build -delete
+allow find ../sibling -name x -delete
+allow find . -name x
+allow find / -name x -print
+allow find ~ -name \"*.md\" -exec grep -l x {} +
+allow echo \"find ~ -delete is refused\"
+# A test narrows find only ahead of its action, and never past an -o.
+block find . -name x -o -delete
+block find . -delete -name x
+block find . -name x -or -exec rm -rf {} +
+block find . -name x , -delete
+block find . ! -name keep -delete
+block find . -not -name keep -delete
+block find . \\! -name keep -exec rm -f {} +
+allow find . -name x -delete ! -name y
+
+# ---- rm -r whose targets the command does not name: xargs feeds them from
+# stdin, or a bare variable is the whole folder (empty, it is the root).
+# The person decides in the permission prompt.
+ask echo a | xargs rm -rf
+ask ls | xargs -0 rm -r
+ask xargs -I{} rm -rf {}
+ask find . -name x -print0 | xargs -0 rm -rf
+ask rm -rf \"$DIR\"/
+ask rm -rf $DIR/
+ask rm -rf $DIR/*
+ask rm -rf \"$DIR\"/*
+ask rm -rf \"${DIR}/\"
+ask rm -r \"$1\"/
+ask cd x && rm -rf \"$OUT\"/
+block echo ~ | xargs rm -rf ~
+allow ls | xargs rm -f
+allow ls | xargs rm
+allow rm -rf \"${DIR:?}\"/
+allow rm -rf \"${DIR:?unset}\"/*
+allow rm -rf \"$DIR/build\"
+allow rm -rf \"$DIR\"
+allow rm -f \"$DIR\"/
+allow rm -rf '$DIR/'
+allow d=$(mktemp -d) && rm -rf \"$d\"/
+allow DIR=/tmp/x; rm -rf \"$DIR\"/
+allow for d in a b; do rm -rf \"$d\"/; done
+# Only an unquoted assignment ahead of the rm sets its variable; read does
+# not (an empty input line leaves it empty).
+ask rm -rf \"$DIR\"/; DIR=x
+ask echo \"DIR=x\"; rm -rf \"$DIR\"/
+ask echo DIR=1; rm -rf \"$DIR\"/
+ask echo $DIR=; rm -rf $DIR/
+allow export DIR=/tmp/x && rm -rf \"$DIR\"/
+allow if true; then DIR=/tmp/x; rm -rf \"$DIR\"/; fi
+allow cd x; OUT=build; rm -rf \"$OUT\"/
+ask while read d; do rm -rf \"$d\"/; done
+ask rm -rf $DIR//
+ask rm -rf \"$DIR\"/.
+# The home folder through a quoted variable is the rm check's own.
+block rm -rf \"$HOME\"/
+block rm -rf \"$HOME\"/*
+block rm -rf \"${HOME}\"/
+# Any rm after xargs, through a wrapper or a shell's -c too; git rm is not
+# it (git can give back what it takes out).
+ask ls | xargs -n 1 rm -rf
+ask ls | xargs -I {} rm -rf {}
+ask ls | xargs --null -P 4 rm -rf
+ask ls | xargs sudo rm -rf
+ask ls | xargs env rm -rf
+ask ls | xargs -0 -- rm -rf
+ask ls | xargs sh -c 'rm -rf \"$0\"'
+ask ls | xargs echo rm -r
+allow ls | xargs git rm -r
+allow ls | xargs git rm -r --cached

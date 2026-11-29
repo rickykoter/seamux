@@ -271,10 +271,16 @@ finish_block() {
 # the checks go on, so a block later in the same command still wins; the
 # answer is printed once every check has passed (end of file), as PreToolUse
 # JSON on stdout with exit 0.
+#
+# ask LABEL WHY: LABEL names what was asked about, WHY says what to weigh
+# before approving; each WHY is said once, after the labels that share it.
 ask_reason=""
+ask_why=""
+remote_branch_why="renames or deletes a branch on the remote, which closes any open PR on it. Approve only if no PR is open on that branch."
 ask() {
   case ", $ask_reason, " in *", $1, "*) return 0 ;; esac
   ask_reason="${ask_reason:+$ask_reason, }$1"
+  case "$ask_why" in *"$2"*) ;; *) ask_why="${ask_why:+$ask_why }$2" ;; esac
 }
 
 # ---------------------------------------------------------------- simple commands
@@ -494,10 +500,124 @@ git_args() {
 
 # A target that is the root, a home directory, the parent, or everything here,
 # i.e. one with no name in it: `/`, `/*`, `/*/`, `~`, `~/`, `~bob`, `$HOME`,
-# `${HOME}/*`, `..`, `../..`, `*`, `./*`, `.*`. `/tmp/x`, `~/proj/build` and
-# `../sibling` name something, so they go through.
-danger_target='(~[[:alnum:]_-]*|\$HOME|\$\{HOME\})[/.*]*|[/.*]+'
+# `${HOME}/*`, `"$HOME"/`, `..`, `../..`, `*`, `./*`, `.*`. `/tmp/x`,
+# `~/proj/build` and `../sibling` name something, so they go through.
+danger_target='(~[[:alnum:]_-]*|\$HOME|\$\{HOME\})"?[/.*]*|[/.*]+'
 rm_re="(^|[^[:alnum:]_.-])rm[\"${q}]?([[:space:]]|\$)"
+
+# xargs running rm: an rm word anywhere after xargs, since xargs may run it
+# through a wrapper (sudo, env, --) or a shell's -c. `git rm` only takes
+# tracked files out of the index and tree, which git can give back, so it
+# is not this.
+xargs_re="(^|[^[:alnum:]_.-])xargs([[:space:]]|\$)"
+xargs_runs_rm() {
+  after "$1" "$xargs_re" || return 1
+  local t="$args"
+  while [[ "$t" =~ ^(.*[^[:alnum:]_.-])git([[:space:]]+)rm(([^[:alnum:]_.-].*)?)$ ]]; do
+    t="${BASH_REMATCH[1]}git${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
+  done
+  [[ "$t" =~ $rm_re ]]
+}
+
+# bare_var_target ARGS BEFORE: whether one of rm's targets is a variable
+# and then only slashes, dots and stars (`$DIR/`, `"$DIR"/`, `"${DIR}/"`,
+# `$DIR/*`, `$DIR//`, `$DIR/.`), which an empty variable turns into the
+# root. Sets bare_var to its name. `${DIR:?}` stops an empty variable, so it
+# goes through. So does a variable assigned in BEFORE, the command's text
+# ahead of this rm (`d=$(mktemp -d) && rm -rf "$d"/`, `for d in a b; do`),
+# read outside quotes: a later or quoted `DIR=` does not count. A variable
+# filled by `read` is not set this way: an empty input line leaves it
+# empty. A single-quoted `'$DIR/'` is a literal name, not a variable.
+bare_var=""
+bare_var_re='^\$(\{)?([A-Za-z_][A-Za-z0-9_]*|[0-9]|[@*])(\})?(/[/.*]*)$'
+bare_var_target() {
+  local w x name words assigned set_re before="$2"
+  bare_var=""
+  read -r -a words <<<"$1"
+  for w in "${words[@]-}"; do
+    case "$w" in -*) continue ;; esac
+    x="${w//\"/}"
+    [[ "$x" =~ $bare_var_re ]] || continue
+    # Braces come in pairs: `${DIR}/` is this shape, `${DIR/` is not.
+    if { [ -n "${BASH_REMATCH[1]}" ] && [ -z "${BASH_REMATCH[3]}" ]; } ||
+      { [ -z "${BASH_REMATCH[1]}" ] && [ -n "${BASH_REMATCH[3]}" ]; }; then
+      continue
+    fi
+    name="${BASH_REMATCH[2]}"
+    # Case matters here: a shell variable's name is case-sensitive.
+    shopt -u nocasematch
+    assigned=1
+    # An assignment where a command starts: the line's start, after a
+    # separator, or after then/do/else or a declaring builtin and its flags.
+    # `echo DIR=1` only prints the words.
+    set_re="(^|[;&|({!][[:space:]]*|(^|[[:space:];&|({])(then|do|else|export|local|declare|typeset|readonly)[[:space:]]+(-[^[:space:]]*[[:space:]]+)*)${name}=|(^|[[:space:];&|(])for[[:space:]]+${name}[[:space:]]+in([[:space:]]|\$)"
+    if [[ "$name" =~ ^[A-Za-z_] ]] && [[ "$before" =~ $set_re ]]; then
+      assigned=0
+    fi
+    shopt -s nocasematch
+    [ "$assigned" = 0 ] && continue
+    bare_var="$name"
+    return 0
+  done
+  return 1
+}
+
+# find, and what makes it delete: -delete, or an -exec, -execdir, -ok or
+# -okdir that runs rm.
+find_re="(^|[^[:alnum:]_.-])find[\"${q}]?([[:space:]]|\$)"
+find_exec_rm_re="[[:space:]][\"${q}]?-(exec|execdir|ok|okdir)[\"${q}]?[[:space:]]+[\"${q}]?([^[:space:]]*/)?rm[\"${q}]?([[:space:]]|\$)"
+find_deletes() {
+  has "$1" '-delete' || [[ "$1" =~ $find_exec_rm_re ]]
+}
+# find_danger_start ARGS: whether find starts from a target with no name in
+# it (danger_target, as rm reads it). Starting from here (`.`, `./`, `*`,
+# `./*`, or no starting point, which GNU find reads as `.`) counts only
+# when no test narrows what it deletes: a test narrows it only ahead of the
+# first action (-delete, -exec and the rest), and never in an expression
+# with -o, -or or a comma, where the action can run on what the test left
+# out (`find . -name x -o -delete`).
+find_test_re="^-(i?name|i?path|i?wholename|i?regex|x?type|newer[[:alpha:]]*|[acm]time|[acm]min|size|empty|user|group|nouser|nogroup|perm|links|inum|samefile|i?lname)\$"
+find_danger_start() {
+  local w x words i=0 n starts=0 here=0 narrowed=0 orred=0 acted=0
+  read -r -a words <<<"$1"
+  n="${#words[@]}"
+  # find's own options come before the starting points.
+  while [ "$i" -lt "$n" ]; do
+    case "${words[$i]}" in
+      -H | -L | -P | -E | -X | -s | -x | -d | -O*) i=$((i + 1)) ;;
+      -D | -f) i=$((i + 2)) ;;
+      *) break ;;
+    esac
+  done
+  while [ "$i" -lt "$n" ]; do
+    w="${words[$i]}"
+    case "$w" in -* | '(' | '\(' | '!' | '\!' | [\"${q}]-*) break ;; esac
+    starts=$((starts + 1))
+    x="${w//\"/}"
+    x="${x//$q/}"
+    if [[ "$x" =~ ^(\.|\./|\*|\./\*)$ ]]; then
+      here=1
+    elif [[ "$x" =~ ^(${danger_target})$ ]]; then
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  [ "$starts" -gt 0 ] || here=1
+  while [ "$i" -lt "$n" ]; do
+    w="${words[$i]//\"/}"
+    w="${w//$q/}"
+    case "$w" in
+      -o | -or | , | '\,') orred=1 ;;
+      # A negation ahead of the action makes a test match everything but
+      # its pattern, which narrows nothing.
+      '!' | '\!' | -not) [ "$acted" = 1 ] || orred=1 ;;
+      -delete | -exec | -execdir | -ok | -okdir) acted=1 ;;
+      *) [ "$acted" = 1 ] || ! [[ "$w" =~ $find_test_re ]] || narrowed=1 ;;
+    esac
+    i=$((i + 1))
+  done
+  [ "$here" = 1 ] && { [ "$narrowed" = 0 ] || [ "$orred" = 1 ]; }
+}
 
 # The one force-push the guard can let through, and only when the person opts
 # in: BASH_GUARD_FORCE_PUSH_BRANCHES holds an extended regex for branch names
@@ -727,7 +847,7 @@ session_allowed_merge() {
 }
 
 check_segment() {
-  local seg="$1" rq
+  local seg="$1" rq ahead
   # Quoted text goes out of the way unless the command runs it as code. A very
   # long command is checked as written: squashing it would be slow, and
   # checking it as written can only block more.
@@ -746,9 +866,33 @@ check_segment() {
   # rm -r on the root / home / parent / everything: recursive flag anywhere
   # among its words, joined (-rf, -Rfv) or split (-r -f), with or without -f.
   if after "$seg" "$rm_re"; then
-    if has "$args" '-[[:alnum:]]*[rR][[:alnum:]]*|--r[a-z]*' && has "$args" "$danger_target"; then
-      block "rm -rf at dangerous path"
+    if has "$args" '-[[:alnum:]]*[rR][[:alnum:]]*|--r[a-z]*'; then
+      if has "$args" "$danger_target"; then
+        block "rm -rf at dangerous path"
+      fi
+      # xargs hands rm its targets from stdin, so nothing here names them.
+      if xargs_runs_rm "$seg"; then
+        ask "xargs rm -r" "takes its targets from stdin, so the command does not say what it deletes. Approve only if you know what the input lists."
+      fi
+      # What runs ahead of this rm, outside quotes, may set its variable. A
+      # long command keeps no such text: then every bare variable asks.
+      ahead=""
+      if [ "${#code}" -le 4000 ]; then
+        unquoted "${code%%"$1"*}"
+        ahead="$bare"
+      fi
+      if bare_var_target "$args" "$ahead"; then
+        ask "rm -r on \$$bare_var/" "deletes from a folder named only by a variable, and an empty variable makes that the root. Write \${$bare_var:?} so an empty one stops the command, or approve if it is set."
+      fi
     fi
+  fi
+
+  # find that deletes (-delete, or -exec/-execdir/-ok/-okdir running rm)
+  # from a root, home or parent folder: the same as rm -rf there. Starting
+  # from here (`.`, `./`, `*`) counts only with no test to narrow it, so
+  # `find . -name '*.pyc' -delete` goes through and `find . -delete` does not.
+  if after "$seg" "$find_re" && find_deletes "$args" && find_danger_start "$args"; then
+    block "find -delete at dangerous path"
   fi
 
   # force-push (any flavor): --force and its prefixes, --force-with-lease,
@@ -775,9 +919,9 @@ check_segment() {
   if git_args "$seg" push; then
     shopt -u nocasematch
     if has "$args" '--d[a-z]*|-[[:alnum:]]*d[[:alnum:]]*'; then
-      ask "git push --delete"
+      ask "git push --delete" "$remote_branch_why"
     elif [[ "$args" =~ [[:space:]][\"${q}]?:[^[:space:]:] ]]; then
-      ask "git push <remote> :<branch>"
+      ask "git push <remote> :<branch>" "$remote_branch_why"
     fi
     shopt -s nocasematch
   fi
@@ -785,12 +929,12 @@ check_segment() {
   # segment as given.
   if [[ "$1" =~ (^|[^[:alnum:]_-])gh[[:space:]]+api([[:space:]]|$) ]]; then
     if [[ "$1" =~ /branches/[^[:space:]/]+/rename ]]; then
-      ask "gh api .../branches/<b>/rename"
+      ask "gh api .../branches/<b>/rename" "$remote_branch_why"
     # The method flag may be quoted as well as its value ('-X' DELETE,
     # "--method" 'DELETE'), may end a cluster (-iX), and may be one of several
     # (s25): any DELETE among them asks.
     elif [[ "$1" =~ git/refs/heads/ ]] && [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?DELETE ]]; then
-      ask "gh api DELETE .../git/refs/heads/..."
+      ask "gh api DELETE .../git/refs/heads/..." "$remote_branch_why"
     fi
   fi
   # A merge or approval through gh api (merge_dest, below): only when gh api
@@ -1437,7 +1581,7 @@ check_segments() {
   local s prev=""
   for s in "${segments[@]-}"; do
     case "$s" in
-      *rm* | *git* | *gh*) check_segment "$s" ;;
+      *rm* | *git* | *gh* | *find*) check_segment "$s" ;;
       *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! [[ "$s" =~ $shell_cmd_re ]] || check_segment "$s" ;;
     esac
     if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ] && pipe_text "$prev" "$s"; then
@@ -1533,7 +1677,7 @@ fi
 [ "${#reasons[@]}" = 0 ] || finish_block
 
 if [ -n "$ask_reason" ]; then
-  why="bash-guard: $ask_reason renames or deletes a branch on the remote, which closes any open PR on it. Approve only if no PR is open on that branch."
+  why="bash-guard: $ask_reason: $ask_why"
   printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": %s}}\n' "$(json_str "$why")"
 fi
 exit 0
