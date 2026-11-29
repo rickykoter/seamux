@@ -222,9 +222,10 @@ tell_block() {
     fi
     [ -z "$held_branch" ] || branch="$(json_str "$held_branch")"
     [ -z "$held_pr" ] || pr="$(json_str "$held_pr")"
-    write_state "held-$key.json" "$(printf '{"pane": %s, "workspace": %s, "session": %s, "cwd": %s, "reason": %s, "kind": "%s", "command": %s, "truncated": %s, "branch": %s, "pr": %s, "at": %s}' \
+    # effect: what the command would have done (guard_measure.sh), or null.
+    write_state "held-$key.json" "$(printf '{"pane": %s, "workspace": %s, "session": %s, "cwd": %s, "reason": %s, "kind": "%s", "command": %s, "truncated": %s, "branch": %s, "pr": %s, "effect": %s, "at": %s}' \
       "$(json_str "${SEAMUX_PANE_ID:-}")" "$(json_str "${SEAMUX_WORKSPACE_ID:-}")" "$(json_str "$sid")" \
-      "$(json_str "$pcwd")" "$(json_str "$reason")" "$kind" "$(held_cmd_json)" "$cut" "$branch" "$pr" "$(held_at)")"
+      "$(json_str "$pcwd")" "$(json_str "$reason")" "$kind" "$(held_cmd_json)" "$cut" "$branch" "$pr" "$effect_json" "$(held_at)")"
     return 0
   fi
   if command -v cmux >/dev/null 2>&1 && [ -n "${CMUX_WORKSPACE_ID:-}" ]; then
@@ -260,11 +261,26 @@ finish_block() {
   [ "$reason" = "git push --force" ] || held_branch=""
   # A merge's PR likewise, when the merge is all that was blocked.
   [ "$reason" = "gh pr merge" ] || held_pr=""
+  # What it would have done, for Claude and for the held record.
+  measure_effect
   tell_block "$reason" "$kind"
-  printf 'Blocked by bash-guard: %s\nCommand: %s\nIf this is intentional, ask the user to run it manually.\n' \
-    "$reason" "$cmd" >&2
+  printf 'Blocked by bash-guard: %s\nCommand: %s\n%s%sIf this is intentional, ask the user to run it manually.\n' \
+    "$reason" "$cmd" "$effect_text" "${effect_text:+$NL}" >&2
   exit 2
 }
+
+# The measuring half (guard_measure.sh). Without it the guard still refuses
+# as before and only says less.
+effect_text=""
+effect_json=null
+guard_dir="${BASH_SOURCE[0]%/*}"
+[ "$guard_dir" != "${BASH_SOURCE[0]}" ] || guard_dir=.
+if [ -r "$guard_dir/guard_measure.sh" ]; then
+  . "$guard_dir/guard_measure.sh"
+else
+  want_measure() { :; }
+  measure_effect() { :; }
+fi
 
 # The ask outcome: the person approves or declines the command in Claude
 # Code's own permission prompt, even in auto mode. ask records the reason and
@@ -908,6 +924,7 @@ check_segment() {
         pushes_held=$((pushes_held + 1))
         [ "$pushes_held" = 1 ] || held_branch=""
         block "git push --force"
+        want_measure push "$1"
       fi
     fi
   fi
@@ -1014,13 +1031,16 @@ check_segment() {
   # tree (`.`, `:/`, `*`) or forces a branch switch is blocked.
   if git_args "$seg" reset && has "$args" '--ha[a-z]*'; then
     block "git reset --hard"
+    want_measure reset "$1"
   fi
   whole_tree="${danger_target}|:/[.*]*|:\(top\)[.*]*"
   if git_args "$seg" checkout && has "$args" "--f[a-z]*|-[[:alnum:]]*f[[:alnum:]]*|${whole_tree}"; then
     block "git checkout/restore -- (discards uncommitted changes)"
+    want_measure checkout "$1"
   fi
   if git_args "$seg" switch && has "$args" '--di[a-z-]*|--f[a-z]*|-[[:alnum:]]*f[[:alnum:]]*'; then
     block "git switch --discard-changes (discards uncommitted changes)"
+    want_measure reset "$1"
   fi
   # restore writes the worktree unless it is told --staged (-S) alone; that
   # only unstages, so it goes through, and so does one that names its files.
@@ -1035,12 +1055,14 @@ check_segment() {
         has "$args" "$whole_tree"; }; then
       shopt -s nocasematch
       block "git checkout/restore -- (discards uncommitted changes)"
+      want_measure checkout "$1"
     fi
     shopt -s nocasematch
   fi
   if git_args "$seg" clean &&
     { has "$args" '--f[a-z]*|-[[:alnum:]]*f[[:alnum:]]*' || [[ "$seg" =~ requireforce ]]; }; then
     block "git clean -f"
+    want_measure clean "$1"
   fi
   # -D is force-delete and -d is the safe one, so case matters: -D (or
   # joined, -rD), or -d/--delete together with -f/--force.
@@ -1050,6 +1072,7 @@ check_segment() {
       { has "$args" '--d[a-z]*|-[[:alpha:]]*d[[:alpha:]]*' && has "$args" '--forc[a-z]*|-[[:alpha:]]*f[[:alpha:]]*'; }; then
       shopt -s nocasematch
       block "git branch -D (force-delete)"
+      want_measure branch "$1"
     fi
     shopt -s nocasematch
   fi
@@ -1588,12 +1611,14 @@ check_segments() {
       check_text "$runs"
     fi
     prev="$s"
+    [ "$sdepth" != 0 ] || seg_idx=$((seg_idx + 1))
   done
 }
 
 # check_text TEXT: TEXT checked as a command of its own, one level down.
 check_text() {
-  local code="$1" segments=() held=() cur=""
+  # It has no place on the line, so nothing in it is measured.
+  local code="$1" segments=() held=() cur="" seg_idx=-1
   sdepth=$((sdepth + 1))
   case "$code" in
     *[\;\&\|]* | *"$NL"*) split_commands ;;
@@ -1604,6 +1629,9 @@ check_text() {
 }
 
 [ "$watching" = 0 ] || read_assignments
+# seg_idx is the segment's place on the line: guard_measure.sh measures a
+# command only when nothing but `cd` runs ahead of it.
+seg_idx=0
 check_segments
 
 # ---------------------------------------------------------------- whole command

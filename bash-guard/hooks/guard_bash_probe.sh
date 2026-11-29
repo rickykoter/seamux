@@ -25,7 +25,8 @@ export BASH_GUARD_FORCE_PUSH_BRANCHES='deploy-([1-9]|1[0-9]|20)'
 # A PATH with only what the guard needs besides builtins, and no python3.
 nopy="$(mktemp -d "${TMPDIR:-/tmp}/guard-probe.XXXXXX")"
 trap 'rm -r "$nopy"' EXIT
-for t in cat head mkdir mv rm date git; do ln -s "$(command -v "$t")" "$nopy/$t"; done
+# sleep is guard_measure.sh's watchdog.
+for t in cat head mkdir mv rm date git sleep; do ln -s "$(command -v "$t")" "$nopy/$t"; done
 
 modes="shell"
 if command -v python3 >/dev/null 2>&1; then
@@ -465,6 +466,147 @@ assert d["pane"]=="P-1" and d["workspace"]=="W-1" and isinstance(d["at"], int), 
   [ -f "$bh/xdg/cmux-crew/held-P-1.json" ] || fail "[$mode] XDG_CACHE_HOME: no held record under it"
 done
 rm -rf "$bh" "$repo" "$rorigin"
+
+# ---- what a refused command would have done (guard_measure.sh). A scratch
+# repo: 12 tracked files changed (so the list of 10 says "+ 2 more"), one
+# untracked file, a branch with a commit no other branch has, and an origin
+# two commits ahead of main. Its config names an fsmonitor program that
+# leaves a mark if it ever starts: the measurement must never start it,
+# nor one named by the command's own -c.
+mrepo="$(mktemp -d "${TMPDIR:-/tmp}/guard-measure.XXXXXX")"
+morigin="$mrepo-origin.git"
+mark="$mrepo-fsmonitor-ran"
+mg() { git -C "$mrepo" -c user.email=probe@example.invalid -c user.name=probe "$@" >/dev/null 2>&1; }
+mg init -q -b main || { mg init -q && mg checkout -q -b main; }
+i=0
+while [ $i -lt 12 ]; do echo one >"$mrepo/f$i.txt"; i=$((i + 1)); done
+# A clean filter on every file, defined only after the commit: a git that
+# reads attributes from the tree would start it (it leaves the same mark).
+echo '*.txt filter=probe' >"$mrepo/.gitattributes"
+mg add -A
+mg commit -q -m base
+git init -q --bare "$morigin"
+mg remote add origin "$morigin"
+mg push -q -u origin main
+mg commit -q --allow-empty -m "remote one"
+mg commit -q --allow-empty -m "remote two"
+mg push -q origin main
+mg reset -q --hard HEAD~2
+mg checkout -q -b feat
+mg commit -q --allow-empty -m "feat only"
+# A branch whose only commit a tag keeps.
+mg checkout -q -b tagged main
+mg commit -q --allow-empty -m "tagged only"
+mg tag kept
+mg checkout -q main
+# A local commit on main, which a reset to main's parent takes off.
+mg commit -q --allow-empty -m "local one"
+i=0
+while [ $i -lt 12 ]; do echo two >>"$mrepo/f$i.txt"; i=$((i + 1)); done
+# f0 staged: a plain whole-tree checkout leaves it, a reset or a checkout
+# from a revision does not.
+mg add f0.txt
+echo x >"$mrepo/new.txt"
+printf '#!/bin/sh\n: >"%s"\n' "$mark" >"$mrepo-fsmonitor"
+chmod +x "$mrepo-fsmonitor"
+printf '#!/bin/sh\n: >"%s"\ncat\n' "$mark" >"$mrepo-filter"
+chmod +x "$mrepo-filter"
+mg config core.fsmonitor "$mrepo-fsmonitor"
+mg config filter.probe.clean "$mrepo-filter"
+# The same mark from filters named where the tree's attributes are not:
+# .git/info/attributes, a clean filter and a long-running process filter.
+mg config filter.info.clean "$mrepo-filter"
+mg config filter.proc.process "$mrepo-filter"
+printf 'f1.txt filter=info\nf2.txt filter=proc\n' >"$mrepo/.git/info/attributes"
+
+# m_hook MODE COMMAND: the guard fed COMMAND (a JSON string body) run in
+# the scratch repo, outside tmux; sets rc and err.
+m_hook() {
+  hook "$1" "{\"session_id\":\"s1\",\"cwd\":\"$mrepo\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$2\"}}"
+}
+# m_says MODE COMMAND TEXT...: refused, and the refusal holds each TEXT.
+m_says() {
+  local mode="$1" c="$2" t
+  shift 2
+  m_hook "$mode" "$c"
+  runs=$((runs + 1))
+  [ "$rc" = 2 ] || fail "[$mode] measure: want block, exit $rc: $c"
+  for t in "$@"; do
+    case "$err" in *"$t"*) ;; *) fail "[$mode] measure: no '$t' in the refusal of: $c ($err)" ;; esac
+  done
+}
+for mode in $modes; do
+  m_says "$mode" 'git reset --hard' 'It would have: discard uncommitted changes in 12 files' 'M  f0.txt' ' M f1.txt' '+ 2 more' \
+    '12 files changed' 'nothing brings them back'
+  m_says "$mode" 'git checkout -- .' 'It would have: discard uncommitted changes in 11 files'
+  m_says "$mode" 'git clean -fd' 'It would have: remove 1 untracked path' '  new.txt' 'From git clean -n.'
+  m_says "$mode" 'git branch -D feat' 'It would have: delete branch feat: 1 commit nothing else keeps' 'feat only'
+  m_says "$mode" 'git branch -D main2' 'main2: no such branch'
+  m_says "$mode" 'git push --force origin main' 'It would have: force-push to origin/main: drops 2 commits' \
+    'remote two' 'as of the last fetch'
+  m_says "$mode" 'git push -f origin feat:nowhere' 'No local copy of origin/nowhere'
+  m_says "$mode" 'cd . && git reset --hard' 'It would have: discard uncommitted changes in 12 files'
+  # A reset to a revision also takes commits off; a checkout from one
+  # overwrites staged changes too (f0 is staged below).
+  m_says "$mode" 'git reset --hard HEAD~1' \
+    'It would have: discard uncommitted changes in 12 files, and take 1 commit off the branch' \
+    'reflog for a while'
+  m_says "$mode" 'git checkout feat -- .' 'It would have: discard uncommitted changes in 12 files'
+  m_says "$mode" 'git branch -D tagged' 'every commit on it is kept by another branch, a tag or the stash'
+  m_says "$mode" 'git branch -D feat feat2' 'It would have: delete 2 branches: 1 commit nothing else keeps' 'feat2: no such branch'
+  # With several reasons, the effect says which command it is of.
+  m_says "$mode" 'git reset --hard; git clean -fd' 'It would have: git reset --hard: discard uncommitted changes'
+  # Not measured: something else runs first, an expansion, another repo.
+  m_says "$mode" 'echo hi && git reset --hard' 'Not measured: echo runs first on the line'
+  m_says "$mode" 'git reset --hard \"$REV\"' 'Not measured: the command has expansions'
+  m_says "$mode" 'git --git-dir=/x reset --hard' 'Not measured: --git-dir=/x points git at another repository'
+  m_says "$mode" 'GIT_DIR=/x git reset --hard' 'Not measured: GIT_DIR points git at another repository'
+  m_says "$mode" 'cd . || git reset --hard' 'Not measured: a cd joined by ||, | or & may not apply'
+  m_says "$mode" 'cd . | git reset --hard' 'Not measured: a cd joined by ||, | or & may not apply'
+  m_says "$mode" 'cd . && git reset \\\n--hard' 'Not measured: the command runs across lines'
+  m_says "$mode" 'git push --mirror --force' 'Not measured: --mirror pushes more than one branch'
+  # The command's -c is never replayed, and the repo's fsmonitor never runs.
+  m_says "$mode" "git -c core.fsmonitor=$mrepo-fsmonitor reset --hard" 'It would have: discard uncommitted changes in 12 files'
+  runs=$((runs + 1))
+  # Neither the fsmonitor nor the clean filter the repo's config names ever
+  # ran, through any measurement above.
+  [ ! -e "$mark" ] || fail "[$mode] measure: a program the repo's config names ran"
+  rm -f "$mark"
+  # A root or home target is not measured, and says nothing of it.
+  m_hook "$mode" 'rm -rf ~'
+  runs=$((runs + 1))
+  case "$err" in *'It would have'* | *'Not measured'*) fail "[$mode] measure: rm -rf ~ was measured: $err" ;; esac
+  # The held record carries the effect, and null where nothing was measured.
+  fresh
+  tmux_hook "$mode" "$bh" 'git reset --hard' s1 "$mrepo"
+  held_is "$bh" "[$mode] measured held record" 'e=d["effect"]; assert e["summary"]=="discard uncommitted changes in 12 files" and len(e["lines"])==10 and e["more"]==2 and e["lines"][0].endswith("f0.txt") and "nothing brings them back" in e["note"], d'
+  fresh
+  tmux_hook "$mode" "$bh" 'echo hi; git reset --hard' s1 "$mrepo"
+  held_is "$bh" "[$mode] unmeasured held record" 'assert d["effect"] is None, d'
+done
+# A git that hangs: the watchdog stops the measurement and the refusal
+# still comes inside the hook's timeout, with nothing left holding its
+# output (hook's $( ) waits for every writer to close).
+slow="$(mktemp -d "${TMPDIR:-/tmp}/guard-slow.XXXXXX")"
+printf '#!/bin/sh\nexec sleep 8\n' >"$slow/git"
+chmod +x "$slow/git"
+for mode in $modes; do
+  start=$SECONDS
+  if [ "$mode" = python3 ]; then
+    err="$(printf '%s' "{\"cwd\":\"$mrepo\",\"tool_input\":{\"command\":\"git reset --hard\"}}" |
+      CMUX_WORKSPACE_ID='' PATH="$slow:$PATH" "$bash_bin" "$hook" 2>&1 >/dev/null)"
+  else
+    err="$(printf '%s' "{\"cwd\":\"$mrepo\",\"tool_input\":{\"command\":\"git reset --hard\"}}" |
+      CMUX_WORKSPACE_ID='' PATH="$slow:$nopy" "$bash_bin" "$hook" 2>&1 >/dev/null)"
+  fi
+  rc=$?
+  took=$((SECONDS - start))
+  runs=$((runs + 1))
+  [ "$rc" = 2 ] || fail "[$mode] slow git: want block, exit $rc"
+  [ "$took" -le 3 ] || fail "[$mode] slow git: the refusal took ${took}s"
+  case "$err" in *'Not measured: it took longer than 1.5 seconds'*) ;; *) fail "[$mode] slow git: $err" ;; esac
+done
+rm -rf "$mrepo" "$morigin" "$mrepo-fsmonitor" "$mrepo-filter" "$mark" "$slow"
 
 # ---- guard_write.sh: an edit tool may not write the allow folder.
 wguard="$here/guard_write.sh"
