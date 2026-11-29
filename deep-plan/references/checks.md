@@ -393,3 +393,20 @@ check and what it runs.
 
 `deep-plan obs check|pass|fail|reset` still works, on the observability
 checks only.
+
+### Earlier passes, before new work
+
+`done` proves an increment on the tree it sees, and anything that changes
+the tree afterwards can undo that: a rebase, a merge, or a later
+increment's edits. After a `go` (a person's, or auto-go's after `done`),
+deep-plan lists each earlier recipe-backed pass that no longer holds,
+with what changed and the command that re-runs it. Plain `deep-plan status`
+shows the same list while an increment is authorized and not yet
+started, which covers a go given from the board or the plan pane.
+
+The list leaves out checks with no recipe, and any pass a later done
+increment re-proved with the same recipe. It runs nothing and refuses
+nothing. Before the first edit, run each `deep-plan check run <slug> <n>`
+it names and wait for it to finish. If one fails, fix the break first,
+inside the current increment (amend the spec if the fix touches files it
+does not name).

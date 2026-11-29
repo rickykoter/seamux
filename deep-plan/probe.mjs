@@ -4776,6 +4776,92 @@ if (want("the start sha comes from go")) {
   fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "sha-plan.json"), { force: true });
 }
 
+// -------------------------------------------------- the stale scan at go
+//
+// Before new work, go and plain status name earlier increments' recipe-backed
+// passes that no longer hold on the tree now, skipping one a later increment
+// re-proved with the same recipe. They run nothing and refuse nothing.
+if (want("the stale scan at go")) {
+  const ROOT = path.join(TMP, "stale-scan-root");
+  fs.mkdirSync(path.join(ROOT, "src"), { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), "first\n");
+  fs.mkdirSync(path.join(ROOT, ".seamux"));
+  fs.writeFileSync(path.join(ROOT, ".seamux", "verify.json"), JSON.stringify({ recipes: [
+    { id: "unit", kind: "test", run: "true", match: ["src/**"] },
+    { id: "lint", kind: "test", run: "true", match: ["src/**"] },
+  ] }));
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: ROOT });
+  const commit = m => execSync(`git add -A && ${G} commit -q --allow-empty -m ${m}`, { cwd: ROOT });
+  const third = { ...spec.deliverables[1], title: "a third increment" };
+  const mk = (slug, extra = {}) => {
+    const s = JSON.parse(JSON.stringify({ ...spec, slug, deliverables: [...spec.deliverables, third], ...extra }));
+    s.deliverables[0].checks = [{ kind: "test", name: "unit", recipe: "unit" }, { kind: "test", name: "lint", recipe: "lint" },
+      { kind: "manual", name: "Read the sweep log", id: "log" }];
+    s.deliverables[1].checks = [{ kind: "test", name: "unit", recipe: "unit" }];
+    s.deliverables[2].checks = [{ kind: "test", name: "unit", recipe: "unit" }];
+    return s;
+  };
+  const arm = (slug, extra) => {
+    cli("render", tmpSpec(mk(slug, extra)), "--root", ROOT);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    cli("grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  };
+  const statusOf = slug => {
+    const out = cli("status").stdout.split("\n");
+    const at = out.findIndex(l => l.startsWith(slug + "  "));
+    const end = out.findIndex((l, k) => k > at && /^\S/.test(l));
+    return out.slice(at, end < 0 ? undefined : end).join("\n");
+  };
+  // Increment 1 proven and done; increment 2 edits what increment 1's
+  // recipes cover, re-runs unit only, and is done.
+  const through2 = (slug, { auto = false } = {}) => {
+    cli("go", slug, "1");
+    cli("check", "run", slug, "1"); cli("check", "pass", slug, "1", "log", "3 rows requeued");
+    commit(slug + "-1");
+    const d1 = cli("done", slug, "1");
+    const g2 = auto ? d1 : cli("go", slug, "2");
+    fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), `edited by ${slug} increment 2\n`);
+    cli("check", "run", slug, "2");
+    commit(slug + "-2");
+    return { g2, d2: cli("done", slug, "2") };
+  };
+
+  arm("stale-plan");
+  const { g2 } = through2("stale-plan");
+  ok("go after a done whose passes still hold prints no stale list",
+    g2.status === 0 && !/went stale/.test(g2.stdout), g2.stdout);
+  const g3 = cli("go", "stale-plan", "3");
+  ok("go names an earlier recipe-backed pass that went stale, and still authorizes",
+    g3.status === 0 && /went stale since done/.test(g3.stdout) && /increment 1 test-lint  \(recipe lint\)/.test(g3.stdout) &&
+    JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json"), "utf8")).increments[2].status === "authorized",
+    g3.stdout);
+  ok("the stale line names what changed since the pass", /changed since: src\/sweep\.rb/.test(g3.stdout), g3.stdout);
+  ok("…and the command that re-runs it", /deep-plan check run stale-plan 1$/m.test(g3.stdout));
+  ok("a stale pass a later increment re-proved with the same recipe is skipped", !/test-unit/.test(g3.stdout));
+  ok("a check with no recipe is left out", !/ log /.test(g3.stdout));
+  ok("plain status shows the same list while the increment is authorized",
+    /increment 1 test-lint/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  ok("status --json carries no stale list", !/went stale/.test(cli("status", "--json").stdout));
+  cli("check", "run", "stale-plan", "1");
+  ok("re-running the stale check clears it from status", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), "a later edit\n");
+  cli("start", "stale-plan", "3");
+  ok("once the increment is working, status stays quiet", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  execSync(`git checkout -q -- src/sweep.rb`, { cwd: ROOT });
+
+  // Auto-go after done prints the same list.
+  arm("stale-auto", { go: "auto" });
+  const { d2 } = through2("stale-auto", { auto: true });
+  ok("auto-go after done names the stale earlier pass",
+    d2.status === 0 && /auto-go: increment 3/.test(d2.stdout) && /increment 1 test-lint/.test(d2.stdout), d2.stdout);
+
+  for (const n of ["stale-plan", "stale-auto"]) {
+    cli("close", n);
+    fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), { force: true });
+  }
+}
+
 // -------------------------------------------------- auto-go
 //
 // A plan whose spec says go auto: `done` gives the next increment's go itself

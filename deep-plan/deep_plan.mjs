@@ -3951,6 +3951,53 @@ function resolveSlugAt(dir) {
   return null;
 }
 
+// The stale scan: before new work, which earlier increments' passes no longer
+// hold. done proved each increment on the tree it saw; a rebase, a merge or a
+// later increment's edits can change what a pass covered since. Only
+// recipe-backed checks count (a manual or review check has nothing to re-run),
+// and a stale pass is dropped when a later done increment holds a fresh pass
+// of the same recipe, which already re-proved it. Nothing runs and nothing is
+// refused: go and plain status print the list, and the skill has Claude
+// re-run them and fix any break before its first edit.
+function staleEarlier(st) {
+  const done = (st.increments || []).filter(i => i.status === "done");
+  if (!done.length || !st.root) return [];
+  const trees = treesAt(st.root);
+  const rows = done.map(inc => {
+    const blocked = checksBlock(inc, needsTree(inc) ? trees : null);
+    const notFresh = new Set(blocked.map(c => c.id));
+    const fresh = new Set(Object.entries(checksOf(inc))
+      .filter(([id, v]) => !v.retired && v.recipe && v.status === "pass" && !notFresh.has(id))
+      .map(([, v]) => v.recipe));
+    return { inc, stale: blocked.filter(c => c.status === "stale" && c.recipe), fresh };
+  });
+  const out = [];
+  rows.forEach((r, k) => {
+    for (const c of r.stale) {
+      if (rows.slice(k + 1).some(later => later.fresh.has(c.recipe))) continue;
+      out.push({ n: r.inc.n, id: c.id, recipe: c.recipe, changed: treeChanges(st.root, c.was, c.now, 4) });
+    }
+  });
+  return out;
+}
+
+function staleEarlierLines(st, list = staleEarlier(st)) {
+  if (!list.length) return [];
+  const lines = ["  earlier passes went stale since done; re-run them and fix any break before new work:"];
+  for (const s of list)
+    lines.push(`    ${CHECK_MARK.stale} increment ${s.n} ${s.id}  (recipe ${s.recipe})` +
+      (s.changed.length ? ` · changed since: ${s.changed.slice(0, 3).join(", ")}${s.changed.length > 3 ? ", …" : ""}` : ""));
+  for (const n of [...new Set(list.map(s => s.n))])
+    lines.push(`    deep-plan check run ${st.slug} ${n}`);
+  return lines;
+}
+
+// The scan is advice: a tree git cannot hash never turns a go or a status
+// into an error.
+function safeStaleLines(st) {
+  try { return staleEarlierLines(st); } catch { return []; }
+}
+
 // The refusal reads top-down for a person and bottom-up for a machine: crew's
 // board shows only the LAST line of a refused command, so the reason goes
 // there, never a hint.
@@ -4087,6 +4134,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
         (pol.between === "draft-pr"
           ? "Push the branch and open a draft PR (or update the open one), then start it."
           : "Start it."));
+      for (const l of safeStaleLines(st)) say(l);
       const url = openWorkingSurface(st);
       if (url) say(`  served at ${url} (host: ${detectHost().host})`);
     } else if (nx && nx.stop) {
@@ -4098,6 +4146,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
   }
   say(`${action} ${slug} ${plan.n}`);
   if (action === "go") {
+    for (const l of safeStaleLines(st)) say(l);
     const url = openWorkingSurface(st);
     if (url) say(`  served at ${url} (host: ${detectHost().host})`);
     else if (!process.env.DEEP_PLAN_FROM_SERVE && detectHost().host === "remote")
@@ -6417,6 +6466,13 @@ function status(json) {
     say(`  ${r.progress.done}/${r.progress.total} increments` +
       (r.progress.next ? ` · next: ${r.progress.next.n}. ${r.progress.next.title}` : "") +
       (r.progress.blocked.length ? ` · blocked: ${r.progress.blocked.map(b => b.title).join(", ")}` : ""));
+    // The stale scan, between a go and the first edit: a go from the board's
+    // chip or the plan pane never shows go's own output to the session, and
+    // this is the status Claude runs before its first edit (lesson L1).
+    // Only here, on the plain listing: --json stays a cheap read.
+    const sst = readState(r.slug);
+    if (sst && (sst.increments || []).some(i => i.status === "authorized"))
+      for (const l of safeStaleLines(sst)) say(l);
   }
 }
 
