@@ -253,5 +253,74 @@ with tempfile.TemporaryDirectory() as root:
     code, out = run_cli(["compare", "plug", "--model", "opus", "--result", two, "--root", root])
     check("a plain compare still refuses a two-arm result", code == 1 and "not --ablation none" in out, out)
 
+# audit: a throwaway suite with one of each problem
+FIRED = "---\ntype: tool_used\ntool: Skill\ninput_match: '\"skill\"'\n---\n"
+QUIET = "---\ntype: tool_used\ntool: Skill\nmin: 0\nmax: 0\narm: both\n---\n"
+LLM = "---\ntype: llm\n---\n\nPASS if the reply is good.\n"
+
+
+def suite(root, cases, baselines=None, arms=None):
+    for name, (prompt, graders) in cases.items():
+        os.makedirs(os.path.join(root, "plug", "evals", name, "graders"), exist_ok=True)
+        with open(os.path.join(root, "plug", "evals", name, "prompt.md"), "w") as fh:
+            fh.write(prompt)
+        for g, text in graders.items():
+            with open(os.path.join(root, "plug", "evals", name, "graders", g + ".md"), "w") as fh:
+                fh.write(text)
+    for sub, prefix, docs in (("baseline", "", baselines or {}), ("results", "arms-", arms or {})):
+        os.makedirs(os.path.join(root, "plug", "evals", sub), exist_ok=True)
+        for m, doc in docs.items():
+            with open(os.path.join(root, "plug", "evals", sub, f"{prefix}{m}.json"), "w") as fh:
+                json.dump(doc, fh)
+
+
+def bl(model, cases):
+    return {"schema": 1, "plugin": "plug", "model": model,
+            "cases": {n: {"runs": 3, "score": 1.0, "graders": g, "errors": 0} for n, g in cases.items()}}
+
+
+def arm(cases):
+    return {"schema": 1, "kind": "arms", "plugin": "plug", "model": "haiku", "cases": {
+        n: {"runs": {"with": 3, "without": 3},
+            "graders": {g: {"with": w, "without": wo, "withOnly": only} for g, (w, wo, only) in gs.items()}}
+        for n, gs in cases.items()}}
+
+
+with tempfile.TemporaryDirectory() as root:
+    suite(root, {"fires-on-x": ("Mock up a page.", {"fired": FIRED}),
+                 "does-y": ("Use the plug skill. Do y.", {"fired": FIRED, "good": LLM, "broken": LLM})},
+          baselines={"opus": bl("opus", {"fires-on-x": {"fired": 3}, "does-y": {"fired": 3, "good": 2, "broken": 0}}),
+                     "haiku": bl("haiku", {"fires-on-x": {"fired": 3}, "does-y": {"fired": 3, "good": 3, "broken": 0}})})
+    lines = se.audit(root, "plug")
+    txt = "\n".join(lines)
+    check("audit names a case whose graders are all tool_used", "fires-on-x: only-trigger" in txt, txt)
+    check("audit leaves a case with an outcome grader off only-trigger", "does-y: only-trigger" not in txt, txt)
+    check("audit names a suite with no quiet case", "(suite): no-quiet-case" in txt, txt)
+    check("audit names a grader that split a baseline's runs",
+          "does-y/good: flaky: opus passed 2 of 3" in txt and "haiku passed 3" not in txt, txt)
+    check("audit names a grader that failed every run on every model", "does-y/broken: never-passes" in txt, txt)
+    check("audit with no arms summary says how to get one", "need a two-arm run" in txt and "arms: none" in txt, txt)
+    check("audit without arms makes no arms claim", "measures-nothing:" not in txt and "skill-hurts:" not in txt, txt)
+    code, out = run_cli(["audit", "plug", "--root", root])
+    check("the audit CLI exits 0 with findings", code == 0 and "only-trigger" in out, out)
+    code, out = run_cli(["audit", "plug", "--root", root, "--model", "opus"])
+    check("audit refuses --model as usage", code == 2, out)
+
+with tempfile.TemporaryDirectory() as root:
+    suite(root, {"quiet-on-z": ("What is z?", {"quiet": QUIET}),
+                 "does-y": ("Use the plug skill. Do y.", {"fired": FIRED, "same": LLM, "worse": LLM, "fine": LLM})},
+          arms={"haiku": arm({"quiet-on-z": {"quiet": (3, 3, False)},
+                              "does-y": {"fired": (3, 0, True), "same": (3, 3, False),
+                                         "worse": (1, 3, False), "fine": (3, 1, False)}})})
+    txt = "\n".join(se.audit(root, "plug"))
+    check("audit names a grader that passes every run in both arms, and the prompt skew",
+          "does-y/same: measures-nothing: haiku" in txt and "names the skill" in txt, txt)
+    check("audit names a grader that passes more often without the skill", "does-y/worse: skill-hurts" in txt, txt)
+    check("audit leaves a grader that separates the arms alone", "does-y/fine" not in txt, txt)
+    check("audit never calls a quiet grader measures-nothing", "quiet-on-z" not in txt, txt)
+    check("audit never calls a with-only grader measures-nothing", "does-y/fired" not in txt, txt)
+    check("a suite with a quiet case has no no-quiet-case finding", "no-quiet-case" not in txt, txt)
+    check("audit with an arms summary drops the hint", "need a two-arm run" not in txt, txt)
+
 print(f"\n{'all good' if not FAILS else f'{len(FAILS)} failed'}")
 sys.exit(1 if FAILS else 0)

@@ -21,6 +21,16 @@ per run, and writes that summary to <plugin>/evals/results/arms-<model>.json
 failed: a two-arm score is not comparable to a one-arm baseline (below), and
 it costs about twice a compare. record refuses --arms.
 
+    audit   <plugin>                             name the cases that measure nothing
+
+audit runs no model. It reads the case files, every committed baseline and
+any arms summary, and prints one line per finding: only-trigger (every grader
+is tool_used), no-quiet-case, flaky (a grader that passed some runs of a
+model's baseline), never-passes (failed every run on every model),
+measures-nothing (passed every run in both arms) and skill-hurts (passed more
+often without the skill). The last two need an arms summary. It always exits
+0: it is for a person reading a suite, not a gate.
+
 Why the shape is what it is:
 
 - Record and compare both run with `--ablation none`. Under the default
@@ -264,6 +274,119 @@ def arms_report(arms):
     return lines
 
 
+def grader_fields(path):
+    """The flat `key: value` lines of a grader's frontmatter."""
+    out = {}
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().split("\n")
+    if not lines or lines[0].strip() != "---":
+        return out
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        m = re.match(r"^([A-Za-z_]\w*):\s*(.*)$", line)
+        if m:
+            out[m.group(1)] = m.group(2).strip().strip("'\"")
+    return out
+
+
+def suite_cases(root, plugin):
+    """{case: {"graders": {name: fields}, "namesSkill": bool}} for every case
+    directory (one holding prompt.md) under <plugin>/evals."""
+    evals = os.path.join(root, plugin, "evals")
+    cases = {}
+    for name in sorted(os.listdir(evals)):
+        prompt = os.path.join(evals, name, "prompt.md")
+        if not os.path.isfile(prompt):
+            continue
+        gdir = os.path.join(evals, name, "graders")
+        graders = {}
+        if os.path.isdir(gdir):
+            for g in sorted(os.listdir(gdir)):
+                if g.endswith(".md"):
+                    graders[g[:-3]] = grader_fields(os.path.join(gdir, g))
+        with open(prompt, encoding="utf-8") as fh:
+            cases[name] = {"graders": graders, "namesSkill": bool(NAMES_SKILL.search(fh.read()))}
+    return cases
+
+
+def stays_quiet(fields):
+    """A grader that requires the Skill tool to stay unused (a quiet-on case)."""
+    return fields.get("type") == "tool_used" and fields.get("tool") == "Skill" and fields.get("max") == "0"
+
+
+def read_json_dir(path, prefix=""):
+    """{model: parsed json} for <path>/<prefix><model>.json; unreadable files are skipped."""
+    out = {}
+    if not os.path.isdir(path):
+        return out
+    for f in sorted(os.listdir(path)):
+        if f.startswith(prefix) and f.endswith(".json"):
+            try:
+                with open(os.path.join(path, f)) as fh:
+                    out[f[len(prefix):-5]] = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                continue
+    return out
+
+
+def audit(root, plugin):
+    """Lines naming every eval case or grader that can't tell a good skill from
+    a bad one, from the case files, the committed baselines and any arms
+    summary. Runs no model; the caller prints the lines and exits 0."""
+    cases = suite_cases(root, plugin)
+    evals = os.path.join(root, plugin, "evals")
+    baselines = read_json_dir(os.path.join(evals, "baseline"))
+    arms = {m: a for m, a in read_json_dir(os.path.join(evals, "results"), "arms-").items()
+            if a.get("kind") == "arms"}
+    out = []
+
+    def say(case, grader, flag, detail):
+        where = case if grader is None else f"{case}/{grader}"
+        out.append(f"  {where}: {flag}: {detail}")
+
+    if not any(stays_quiet(f) for c in cases.values() for f in c["graders"].values()):
+        say("(suite)", None, "no-quiet-case", "no grader requires the skill to stay unused, "
+            "so nothing checks that it stays quiet off-topic")
+    for case, c in cases.items():
+        types = {f.get("type") for f in c["graders"].values()}
+        if not c["graders"]:
+            say(case, None, "no-graders", "the case has no graders/*.md")
+        elif types == {"tool_used"} and not all(stays_quiet(f) for f in c["graders"].values()):
+            # A quiet-on case's outcome is that the skill stayed unused, so tool_used is its outcome grader.
+            say(case, None, "only-trigger", "every grader is tool_used; no grader checks what the reply says")
+        for g in c["graders"]:
+            counts = {m: (b["cases"][case]["graders"].get(g), b["cases"][case]["runs"])
+                      for m, b in baselines.items() if case in b.get("cases", {})}
+            for m, (passes, runs) in counts.items():
+                if passes is not None and 0 < passes < runs:
+                    say(case, g, "flaky", f"{m} passed {passes} of {runs} runs in its baseline")
+            seen = [(p, r) for p, r in counts.values() if p is not None]
+            if seen and all(p == 0 for p, _ in seen):
+                say(case, g, "never-passes", f"failed every run in every baseline ({', '.join(sorted(counts))})")
+            for m, a in arms.items():
+                ac = a.get("cases", {}).get(case)
+                if not ac or g not in ac.get("graders", {}):
+                    continue
+                ag, runs = ac["graders"][g], ac["runs"]
+                if not runs.get("without") or ag.get("withOnly") or stays_quiet(c["graders"][g]):
+                    continue  # the without arm can't fire the skill, so these pass or fail there by construction
+                skew = " (the prompt names the skill, which the without arm lacks)" if c["namesSkill"] else ""
+                if ag["with"] == runs["with"] and ag["without"] == runs["without"]:
+                    say(case, g, "measures-nothing",
+                        f"{m} passed every run with the skill and every run without it{skew}")
+                elif ag["without"] / runs["without"] > ag["with"] / max(runs["with"], 1):
+                    say(case, g, "skill-hurts", f"{m} passed {ag['without']}/{runs['without']} without the skill, "
+                        f"{ag['with']}/{runs['with']} with it{skew}")
+    head = (f"{plugin}: audit, {len(out)} finding(s), no model run "
+            f"(baselines: {', '.join(sorted(baselines)) or 'none'}; arms: {', '.join(sorted(arms)) or 'none'})")
+    lines = [head] + out
+    if not arms:
+        lines.append(f"  measures-nothing and skill-hurts need a two-arm run: "
+                     f"python3 tools/skill_evals.py compare {plugin} --model <m> --arms")
+    return lines
+
+
 def run_suite(root, plugin, model, cap, runs, concurrency, ablation="none"):
     """Run the suite once for one model; the raw `--json` result."""
     with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:
@@ -316,9 +439,9 @@ def run_arms(args, model):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("verb", choices=["record", "compare"])
+    ap.add_argument("verb", choices=["record", "compare", "audit"])
     ap.add_argument("plugin", help="plugin directory under the repo root, e.g. deep-plan")
-    ap.add_argument("--model", action="append", required=True)
+    ap.add_argument("--model", action="append", help="record and compare: required, repeatable")
     ap.add_argument("--result", help="trim or compare this --json result instead of running")
     ap.add_argument("--root", default=repo_root(), help="repo root (default: this checkout)")
     ap.add_argument("--max-cost-usd", type=float, default=DEFAULT_CAP_USD, help="per model")
@@ -327,6 +450,15 @@ def main(argv=None):
     ap.add_argument("--arms", action="store_true",
                     help="compare only: run with and without the skill and report; holds nothing")
     args = ap.parse_args(argv)
+    if args.verb == "audit":
+        if args.model or args.result or args.arms:
+            ap.error("audit reads the committed files and runs nothing; it takes no --model, --result or --arms")
+        if not os.path.isdir(os.path.join(args.root, args.plugin, "evals")):
+            ap.error(f"{args.plugin}/evals does not exist under {args.root}")
+        print("\n".join(audit(args.root, args.plugin)))
+        return 0
+    if not args.model:
+        ap.error(f"{args.verb} needs at least one --model")
     if args.result and len(args.model) != 1:
         ap.error("--result holds one model's run; pass exactly one --model")
     if args.arms and args.verb != "compare":
