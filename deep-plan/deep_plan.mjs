@@ -6234,11 +6234,15 @@ function shownStatus(v, status = v && v.status) {
 
 // lookout gate's verdict is not in: exit 3, the review is open and no reviewer
 // has reported (a review that could not be opened is a real fail), or exit 4,
-// the reviewer's claims are not checked yet.
+// the reviewer's claims are not checked yet. The note says which: check run
+// writes it with the verdict, and any later write (a lost runner keeps the
+// old run's exit code, a fail by hand) replaces it.
+const REVIEW_OPENED = "review opened, no reviewer yet";
+const CLAIMS_UNCHECKED = "the reviewer's assumptions are unchecked";
 function reviewWaits(v) {
-  const code = v && v.ran && v.ran.code;
+  const code = v && v.ran && v.ran.code, note = (v && v.note) || "";
   return !!v && v.synth === "review" && v.status === "fail" &&
-    (code === LOOKOUT_CLAIMS || (code === 3 && /^review opened/.test(v.note || "")));
+    ((code === 3 && note.startsWith(REVIEW_OPENED)) || (code === LOOKOUT_CLAIMS && note.startsWith(CLAIMS_UNCHECKED)));
 }
 
 // A plan's sealed scenarios as `scenarios list` tells them to anyone: how
@@ -6820,13 +6824,13 @@ function checkRun(slug, n, ids, opts) {
         // to spawn the reviewer. It stays failed until a reviewer reports.
         const o = openReview(readState(slug), findInc(readState(slug), n));
         res.note = o.ok ? (o.reviewer === "panel"
-            ? `review opened, no reviewer yet — run the review panel: /lookout:review ${reviewId(slug, n)}`
-            : `review opened, no reviewer yet — spawn ONE fresh reviewer subagent with lookout prompt ${reviewId(slug, n)}`)
+            ? `${REVIEW_OPENED} — run the review panel: /lookout:review ${reviewId(slug, n)}`
+            : `${REVIEW_OPENED} — spawn ONE fresh reviewer subagent with lookout prompt ${reviewId(slug, n)}`)
           : `no verdict yet, and the review could not be opened: ${(o.out || "").split("\n").pop()}`;
         if (o.ok) kickoffs.push({ out: o.out, agent: o.agent, quiz: o.quiz, reviewer: o.reviewer });
       } else res.note = code === 127 ? LOOKOUT_MISSING
         : code === 1 ? "a blocker or major finding is open — the human closes it on the review page"
-        : code === LOOKOUT_CLAIMS ? `the reviewer's assumptions are unchecked — ${claimsLine(reviewId(slug, n))}`
+        : code === LOOKOUT_CLAIMS ? `${CLAIMS_UNCHECKED} — ${claimsLine(reviewId(slug, n))}`
         : res.note;
       if (code === 1 && /^\d+$/.test(String(n))) engineMiss(readState(slug), "review",
         `the lookout review of increment ${n} held a blocker or major finding open`, Number(n));
