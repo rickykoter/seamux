@@ -225,6 +225,12 @@
      Lifts and shades. Hover grounds sit under text (--gnd); the rest are
      washes over whatever ground is there. */
   --bg-hover:#2f3639; --bg-press:#374145; --bg-kid-hover:#323b40; --track:#727d76; --sel:#dbbc7f;
+  /* The card the app shows (intent.js .appsel): its body is lifted
+     (--sel-body), and its header sits darker than the body, a wash over
+     whatever ground and corner colour are there (--sel-head). Light keeps the
+     body at the card's own ground, so the darker header still leaves amber
+     words 4.5:1. */
+  --sel-head:rgba(0,0,0,.24); --sel-body:var(--bg-hover);
   --hover-a:rgba(255,255,255,.05); --hover-b:rgba(255,255,255,.07); --hover-c:rgba(255,255,255,.1);
   --hover-fg:rgba(211,198,170,.07); --shadow:rgba(0,0,0,.35);
   /* intent.js's: a delegated go chip, and the toast that says why a click failed. */
@@ -257,6 +263,7 @@
   --quiet:#7f8b80;
   --issue:#5f4bb6;
   --bg-hover:#ebe6cd; --bg-press:#e4dfc5; --bg-kid-hover:#e6e1c8; --track:#dcd8c0; --sel:#c08000;
+  --sel-head:rgba(60,50,20,.07); --sel-body:var(--bg1);
   --hover-a:rgba(60,50,20,.05); --hover-b:rgba(60,50,20,.07); --hover-c:rgba(60,50,20,.1);
   --hover-fg:rgba(92,106,114,.08); --shadow:rgba(60,50,20,.16);
   --muted-edge:#c9cdb6; --muted-tx:#55625a; --toast-bg:#fde3da; --toast-tx:#8f2f2e;
@@ -276,6 +283,7 @@
   --quiet:#7f8b80;
   --issue:#5f4bb6;
   --bg-hover:#ebe6cd; --bg-press:#e4dfc5; --bg-kid-hover:#e6e1c8; --track:#dcd8c0; --sel:#c08000;
+  --sel-head:rgba(60,50,20,.07); --sel-body:var(--bg1);
   --hover-a:rgba(60,50,20,.05); --hover-b:rgba(60,50,20,.07); --hover-c:rgba(60,50,20,.1);
   --hover-fg:rgba(92,106,114,.08); --shadow:rgba(60,50,20,.16);
   --muted-edge:#c9cdb6; --muted-tx:#55625a; --toast-bg:#fde3da; --toast-tx:#8f2f2e;
