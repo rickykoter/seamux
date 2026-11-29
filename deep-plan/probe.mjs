@@ -4837,6 +4837,7 @@ if (want("the stale scan at go")) {
     JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json"), "utf8")).increments[2].status === "authorized",
     g3.stdout);
   ok("the stale line names what changed since the pass", /changed since: src\/sweep\.rb/.test(g3.stdout), g3.stdout);
+  ok("an ordinary stale pass does not repeat its run note", !/exit 0 in/.test(g3.stdout), g3.stdout);
   ok("…and the command that re-runs it", /deep-plan check run stale-plan 1$/m.test(g3.stdout));
   ok("a stale pass a later increment re-proved with the same recipe is skipped", !/test-unit/.test(g3.stdout));
   ok("a check with no recipe is left out", !/ log /.test(g3.stdout));

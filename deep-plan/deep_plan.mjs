@@ -3977,7 +3977,8 @@ function staleEarlier(st) {
       if (rows.slice(k + 1).some(later => later.fresh.has(c.recipe))) continue;
       // A pass whose tree git could not hash is stale with no two trees to
       // compare: its note ("unverifiable: …") says why instead.
-      out.push({ n: r.inc.n, id: c.id, recipe: c.recipe, note: c.note || "", changed: treeChanges(st.root, c.was, c.now, 4) });
+      out.push({ n: r.inc.n, id: c.id, recipe: c.recipe, note: /^unverifiable/.test(c.note || "") ? c.note : "",
+        changed: treeChanges(st.root, c.was, c.now, 4) });
     }
   });
   return out;
