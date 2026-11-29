@@ -45,8 +45,10 @@ fn rule_path(p: &Path) -> String {
 pub const PROTECTED: &[&str] = &["bosun.json", "settings.json", "brief.md", "state.json", "reset-day"];
 
 /// Folders in the Bosun's folder it may read but never write: the runs a
-/// person kept as known-good (`report keep`), which later runs are held to.
-pub const PROTECTED_DIRS: &[&str] = &["reports/kept"];
+/// person kept as known-good (`report keep`), which later runs are held to,
+/// and the outbox items a person sent or dropped, so the Bosun can't mark
+/// a waiting dispatch done without them.
+pub const PROTECTED_DIRS: &[&str] = &["reports/kept", "outbox/sent", "outbox/dropped"];
 
 /// The ways Claude may write the seamux command: as `seamux` and as the
 /// full path the Bosun's prompts name.
@@ -91,13 +93,19 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
     // bosun-routines: what a compaction keeps, and that index again after it.
     let precompact = format!("{} bosun precompact", crate::native::sh_quote(seamux));
     let recall = format!("{} bosun recall", crate::native::sh_quote(seamux));
-    // Dispatch is the one command let out of the sandbox, and only with the
-    // person's yes each time: an ask rule prompts even in auto mode. Rules
-    // match the command as typed, so the bare name and the full path each
-    // get one; any other form (a wrapper, sh -c) stays sandboxed and fails.
-    let dispatch: Vec<String> = dispatch_forms(seamux).iter().map(|c| format!("{c} bosun dispatch *")).collect();
+    // Nothing leaves the sandbox (the bosun-unattended plan's outbox ADR):
+    // the Bosun writes each dispatch to its outbox, and a person sends it.
+    // A prompt waiting with nobody there would park the Bosun. Dispatch and
+    // the outbox's send and drop are denied as typed, the bare name and the
+    // full path each; any other form (a wrapper, sh -c) runs in the sandbox,
+    // where making a worktree fails.
+    let person_only: Vec<String> = dispatch_forms(seamux)
+        .iter()
+        .flat_map(|c| ["dispatch", "outbox send", "outbox drop", "report keep"].map(|w| format!("Bash({c} bosun {w} *)")))
+        .collect();
     let protected: Vec<String> = PROTECTED.iter().map(|f| dir.join(f).to_string_lossy().into_owned()).collect();
     let mut deny = vec![format!("Edit({})", rule_path(&cfg.root))];
+    deny.extend(person_only);
     deny.extend(protected.iter().map(|p| format!("Edit(/{p})")));
     deny.extend(PROTECTED_DIRS.iter().map(|d| format!("Edit({})", rule_path(&dir.join(d)))));
     let mut deny_write = vec![root];
@@ -106,7 +114,6 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
     let mut s = json!({
         "permissions": {
             "deny": deny,
-            "ask": dispatch.iter().map(|d| format!("Bash({d})")).collect::<Vec<_>>(),
             "allow": [format!("Edit({})", rule_path(dir)), format!("Read({})", rule_path(dir))],
             // A working directory too: shell input redirection reads only from
             // those, so `bosun answer <id> < <dir>/drafts/<id>.md` works.
@@ -116,7 +123,6 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
             "enabled": true,
             "failIfUnavailable": true,
             "allowUnsandboxedCommands": false,
-            "excludedCommands": dispatch,
             "filesystem": {"denyWrite": deny_write, "allowWrite": allow_write},
             "network": network,
         },
@@ -194,6 +200,11 @@ pub fn launched_domains(dir: &Path) -> Vec<String> {
 /// Writes settings.json and brief.md into `dir`: (settings, brief).
 pub fn write_files(cfg: &Config, dir: &Path, seamux: &str) -> Result<(PathBuf, PathBuf), String> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // The protected folders exist before the Bosun starts, made from outside
+    // its sandbox, so its deny rules hold on a real folder from the first run.
+    for d in PROTECTED_DIRS {
+        fs::create_dir_all(dir.join(d)).map_err(|e| format!("{}: {e}", dir.join(d).display()))?;
+    }
     let settings_path = dir.join("settings.json");
     let brief_path = dir.join("brief.md");
     let text = serde_json::to_string_pretty(&settings(cfg, dir, seamux)).unwrap_or_default();
@@ -243,6 +254,9 @@ mod tests {
             assert!(dw.contains(&json!(format!("/u/.claude/crew/bosun/{f}"))), "{f} is denied to Bash");
         }
         assert!(dw.contains(&json!("/u/.claude/crew/bosun/reports/kept")), "the kept runs are denied to Bash");
+        for d in ["outbox/sent", "outbox/dropped"] {
+            assert!(dw.contains(&json!(format!("/u/.claude/crew/bosun/{d}"))), "{d} is the person's");
+        }
         assert!(s["permissions"]["deny"].as_array().unwrap().contains(&json!("Edit(//u/.claude/crew/bosun/reports/kept/**)")), "and to Edit and Write");
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"], json!(["/u/.claude/crew/bosun", "/u/.cache/gh"]));
         assert_eq!(s["sandbox"]["network"]["allowedDomains"], json!(["github.com"]));
@@ -250,9 +264,15 @@ mod tests {
         assert_eq!(s["hooks"]["SessionStart"][1]["matcher"], "compact");
         assert_eq!(s["hooks"]["SessionStart"][1]["hooks"][0]["command"], "/bin/seamux bosun recall");
         assert_eq!(s["hooks"]["PreCompact"][0]["hooks"][0]["command"], "/bin/seamux bosun precompact");
-        let out = json!(["seamux bosun dispatch *", "/bin/seamux bosun dispatch *"]);
-        assert_eq!(s["sandbox"]["excludedCommands"], out, "dispatch alone leaves the sandbox");
-        assert_eq!(s["permissions"]["ask"], json!(["Bash(seamux bosun dispatch *)", "Bash(/bin/seamux bosun dispatch *)"]), "and asks every time");
+        assert!(s["sandbox"].get("excludedCommands").is_none(), "nothing leaves the sandbox: dispatch goes through the outbox");
+        assert!(s["permissions"].get("ask").is_none(), "and nothing waits at a prompt with nobody there");
+        let deny = s["permissions"]["deny"].as_array().unwrap();
+        for c in ["seamux", "/bin/seamux"] {
+            for w in ["dispatch", "outbox send", "outbox drop", "report keep"] {
+                assert!(deny.contains(&json!(format!("Bash({c} bosun {w} *)"))), "{c} bosun {w} is the person's");
+            }
+        }
+        assert!(!deny.iter().any(|d| d.as_str().is_some_and(|d| d.contains("outbox add"))), "outbox add is the Bosun's");
     }
 
     #[test]
@@ -294,6 +314,9 @@ mod tests {
         c.allowed_domains.clear();
         write_files(&c, &d, "seamux").unwrap();
         assert!(launched_domains(&d).is_empty(), "added after the launch: not let out until a restart");
+        for p in PROTECTED_DIRS {
+            assert!(d.join(p).is_dir(), "{p} is made before the Bosun starts, so its deny holds on a real folder");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 

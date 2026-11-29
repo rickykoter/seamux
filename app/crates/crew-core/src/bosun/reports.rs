@@ -914,6 +914,8 @@ pub fn banner_of(rv: &Value) -> Option<(String, String)> {
 /// something for the person, and is marked so it never posts twice. Runs
 /// older than two weeks are deleted. The runs bannered.
 pub fn banner_pass(dir: &Path, notes: &Path, now_secs: i64) -> Vec<String> {
+    // A dispatch waiting in the outbox posts its banner here too, once.
+    super::outbox::banner_pass(dir, notes);
     let mut posted = Vec::new();
     for e in fs::read_dir(runs_dir(dir)).into_iter().flatten().flatten() {
         let path = e.path();

@@ -69,5 +69,6 @@ sitrep and a dispatch are logged the same way.
 ## 5. If the answer is real work
 
 Say so at the end of the answer, and offer a dispatch (the skill's dispatch
-steps). A dispatch always waits on the person's yes at its prompt, so for a
-queued ask, answer first and offer the dispatch in that answer.
+steps). A dispatch waits in the outbox until the person sends it, so for a
+queued ask, answer first, put the dispatch in the outbox, and say in that
+answer that the work waits under its id.

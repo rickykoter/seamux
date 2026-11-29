@@ -22,6 +22,41 @@ export type Status = {
   ws?: string; pane?: string; state?: string; session?: string; day?: string; root?: string; why?: string;
 };
 
+/** One dispatch waiting in the Bosun's outbox (crew_core::bosun::outbox):
+ *  what a send would hand dispatch, and the sha of the file as read. `at`
+ *  is seconds since the epoch. */
+export type OutboxItem = { id: string; repo: string; branch: string; brief: string; at: number; sha: string };
+
+/** bosun_outbox's answer, each item checked: one missing a field, or with
+ *  a sha that is not 64 hex characters, is left out (a send would fail). */
+export function outboxItems(v: unknown): OutboxItem[] {
+  const items = (v as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) return [];
+  const str = (x: unknown) => (typeof x === "string" ? x : "");
+  return items
+    .map((i) => ({ id: str(i?.id), repo: str(i?.repo), branch: str(i?.branch), brief: str(i?.brief), at: typeof i?.at === "number" ? i.at : 0, sha: str(i?.sha) }))
+    .filter((i) => i.id && i.repo && i.branch && i.brief.trim() && /^[0-9a-f]{64}$/.test(i.sha));
+}
+
+/** An outbox file that can't be sent (a broken payload): it can only be dropped. */
+export type OutboxBad = { id: string; sha: string; why: string };
+
+/** bosun_outbox's broken files, each with the sha a drop needs. */
+export function outboxBad(v: unknown): OutboxBad[] {
+  const bad = (v as { bad?: unknown } | null)?.bad;
+  if (!Array.isArray(bad)) return [];
+  const str = (x: unknown) => (typeof x === "string" ? x : "");
+  return bad.map((b) => ({ id: str(b?.id), sha: str(b?.sha), why: str(b?.why) })).filter((b) => b.id && /^[0-9a-f]{64}$/.test(b.sha));
+}
+
+/** What a failed send or drop says on its card. The file changed after
+ *  the card read it: the card now shows what the file says. */
+export function outboxError(err: string): string {
+  if (err.includes("changed after it was shown")) return "Not sent: the Bosun changed this brief after it was shown. The card shows it as it is now. Read it again, then send.";
+  if (err.includes("no outbox item")) return "This dispatch is no longer waiting: it was sent or dropped elsewhere.";
+  return err;
+}
+
 /** A day of cards in the rail: Today, Yesterday, then the date. */
 export type Day = { day: string; label: string; cards: Card[] };
 /** What a rail card shows. */
