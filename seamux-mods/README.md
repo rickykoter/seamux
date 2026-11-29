@@ -96,8 +96,9 @@ Two rules for any hook added here:
   what `await next(e)` returns, never in its place. claude-code-playground's
   PR #7 found that a band returning only its own tree hid every other band.
   Claude Code 2.1.332 stacks such a band with the rest itself, but this
-  plugin supports versions back to 2.1.287, and composing draws each band
-  once on both.
+  plugin supports versions back to 2.1.287, so it composes. The plugin's
+  test checks that composing draws what is beneath once; whether 2.1.332's
+  own stacking then draws anything twice is checked in the app, not there.
 - **Never hold a tool call while waiting on a person.** A hook that keeps a
   call waiting (a sleep loop until a button is pressed) raises no hook while
   it waits. crew's last word is then the call's PreToolUse, so the Dock card

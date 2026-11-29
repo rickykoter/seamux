@@ -565,8 +565,17 @@ for mode in $modes; do
   m_says "$mode" 'cd . | git reset --hard' 'Not measured: a cd joined by ||, | or & may not apply'
   m_says "$mode" 'cd . && git reset \\\n--hard' 'Not measured: the command runs across lines'
   m_says "$mode" 'git push --mirror --force' 'Not measured: --mirror pushes more than one branch'
-  # The command's -c is never replayed, and the repo's fsmonitor never runs.
-  m_says "$mode" "git -c core.fsmonitor=$mrepo-fsmonitor reset --hard" 'It would have: discard uncommitted changes in 12 files'
+  # A command's -c is never replayed: it can point git at another tree, so
+  # that command is not measured at all.
+  m_says "$mode" "git -c core.fsmonitor=$mrepo-fsmonitor reset --hard" 'Not measured: it sets git config with -c'
+  m_says "$mode" 'git -c core.worktree=/x reset --hard' 'Not measured: it sets git config with -c'
+  # -e inside a flag cluster keeps its pattern: new.txt is excluded.
+  m_says "$mode" 'git clean -fde new.txt' 'It would have: remove nothing'
+  # A forced checkout that names its files is measured over those files.
+  m_says "$mode" 'git checkout -f -- f3.txt' 'It would have: discard uncommitted changes in 1 file' ' M f3.txt'
+  m_says "$mode" 'git checkout -f feat f3.txt f4.txt' 'It would have: discard uncommitted changes in 2 files'
+  # The prefix naming the command starts at git, not at sudo.
+  m_says "$mode" 'sudo git reset --hard; git clean -fd' 'It would have: git reset --hard: discard'
   runs=$((runs + 1))
   # Neither the fsmonitor nor the clean filter the repo's config names ever
   # ran, through any measurement above.

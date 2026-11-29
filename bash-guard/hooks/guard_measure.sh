@@ -155,13 +155,17 @@ m_where() {
     i=$((i + 1))
   done
   # Git's own options: -C moves where it runs; the rest are skipped, never
-  # replayed. One that points git at another repository is not measured.
+  # replayed. One that points git at another repository is not measured,
+  # and nor is a -c, which can (core.worktree, core.bare, an include).
   i=$((g + 1))
   while [ "$i" -lt "$n" ]; do
     w="${words[$i]}"
     case "$w" in
       -C) m_dir="$(m_join "$m_dir" "${words[$((i + 1))]-}")"; i=$((i + 2)) ;;
-      -c | --config-env | --exec-path) i=$((i + 2)) ;;
+      -c | --config-env*)
+        m_why="it sets git config with $w, which can point git at another tree"
+        return 1 ;;
+      --exec-path) i=$((i + 2)) ;;
       --git-dir* | --work-tree* | --namespace*)
         m_why="$w points git at another repository"
         return 1 ;;
@@ -209,16 +213,39 @@ m_git() {
     ${m_off[@]+"${m_off[@]}"} --no-optional-locks "$@" </dev/null 2>/dev/null
 }
 
-# m_specs: sets m_spec to the whole-tree pathspecs a checkout or restore
-# names (`.`, `./`, `:/`, `:(top)`, `*`), which are what the guard refused
-# it for; none means the whole tree.
+# m_specs: sets m_spec to the pathspecs a checkout or restore names: the
+# whole-tree ones (`.`, `./`, `:/`, `:(top)`, `*`), every word after `--`,
+# and a plain word that is no revision (a checkout's first plain word that
+# git knows as a commit is its revision). None means the whole tree. They
+# go to git after `--`, so none is read as an option.
 m_spec=()
 m_specs() {
-  local w
+  local w i=0 n="${#m_rest[@]}" rev=0 dd=0
   m_spec=()
-  for w in ${m_rest[@]+"${m_rest[@]}"}; do
+  while [ "$i" -lt "$n" ]; do
+    w="${m_rest[$i]}"
+    i=$((i + 1))
+    if [ "$dd" = 1 ]; then
+      m_spec[${#m_spec[@]}]="$w"
+      continue
+    fi
     case "$w" in
+      --) dd=1 ;;
       . | ./ | ./. | :/ | ':(top)' | '*' | './*') m_spec[${#m_spec[@]}]="$w" ;;
+      # Options that take the next word: restore's source, checkout's new
+      # branch and conflict style.
+      -s | --source | -b | -B | --orphan | --conflict) i=$((i + 1)) ;;
+      -*) ;;
+      *)
+        case "$m_sub" in
+          checkout)
+            if [ "$rev" = 0 ] && m_git rev-parse --verify -q "$w^{commit}" >/dev/null; then
+              rev=1
+            else
+              m_spec[${#m_spec[@]}]="$w"
+            fi ;;
+          restore) m_spec[${#m_spec[@]}]="$w" ;;
+        esac ;;
     esac
   done
 }
@@ -234,7 +261,7 @@ m_plural() {
 }
 
 # m_discard MODE [REV]: what is lost for good, the uncommitted changes to
-# tracked files, under the whole-tree pathspecs the command names (`.` from
+# tracked files, under the pathspecs the command names (m_specs; `.` from
 # a subfolder is only that folder). MODE `all` counts staged and unstaged
 # changes (a hard reset, a forced switch or checkout, a checkout from a
 # revision, a restore of the index too); `unstaged` only the working
@@ -309,7 +336,7 @@ m_rev() {
 # git clean: what git clean -n says, with only the command's -d, -x, -X
 # and -e kept (never -f, -i or -q).
 m_clean() {
-  local flags=() paths=() w k i=0 n="${#m_rest[@]}" out l gone=() all=0
+  local flags=() paths=() w k c i=0 n="${#m_rest[@]}" out l gone=() all=0
   while [ "$i" -lt "$n" ]; do
     w="${m_rest[$i]}"
     i=$((i + 1))
@@ -317,11 +344,26 @@ m_clean() {
       --) while [ "$i" -lt "$n" ]; do paths[${#paths[@]}]="${m_rest[$i]}"; i=$((i + 1)); done ;;
       -e | --exclude) flags[${#flags[@]}]="--exclude=${m_rest[$i]-}"; i=$((i + 1)) ;;
       --exclude=*) flags[${#flags[@]}]="$w" ;;
-      -e?*) flags[${#flags[@]}]="--exclude=${w#-e}" ;;
       --*) ;;
+      # A cluster (-fdx, -fde PAT, -fdePAT), read letter by letter as git
+      # does: e takes the rest of the cluster, or else the next word.
       -*)
-        k="${w//[!dxX]/}"
-        [ -z "$k" ] || flags[${#flags[@]}]="-$k" ;;
+        k="${w#-}"
+        while [ -n "$k" ]; do
+          c="${k:0:1}"
+          k="${k:1}"
+          case "$c" in
+            d | x | X) flags[${#flags[@]}]="-$c" ;;
+            e)
+              if [ -n "$k" ]; then
+                flags[${#flags[@]}]="--exclude=$k"
+              else
+                flags[${#flags[@]}]="--exclude=${m_rest[$i]-}"
+                i=$((i + 1))
+              fi
+              k="" ;;
+          esac
+        done ;;
       *) paths[${#paths[@]}]="$w" ;;
     esac
   done
@@ -559,10 +601,10 @@ measure_run() {
     '!'*) effect_text="Not measured: ${summary#!}."; return 0 ;;
   esac
   [[ "${more-}" =~ ^[0-9]+$ ]] || more=0
-  # With several reasons refused, say which command this effect is of.
+  # With several reasons refused, say which command this effect is of. It
+  # starts at git (not sudo, env or a path to it), so it reads as a name.
   if [ "${#reasons[@]}" -gt 1 ]; then
-    what="${m_seg#"${m_seg%%[![:space:]]*}"}"
-    what="${what%"${what##*[![:space:]]}"}"
+    what="git $m_sub${m_rest[*]+ ${m_rest[*]}}"
     summary="$what: $summary"
   fi
   effect_text="It would have: $summary"

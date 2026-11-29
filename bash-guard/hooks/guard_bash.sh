@@ -528,7 +528,13 @@ rm_re="(^|[^[:alnum:]_.-])rm[\"${q}]?([[:space:]]|\$)"
 xargs_re="(^|[^[:alnum:]_.-])xargs([[:space:]]|\$)"
 xargs_runs_rm() {
   after "$1" "$xargs_re" || return 1
-  local t="$args"
+  rm_not_git "$args"
+}
+
+# rm_not_git TEXT: whether TEXT runs an rm other than git rm, which only
+# removes tracked files that git can give back.
+rm_not_git() {
+  local t=" $1"
   while [[ "$t" =~ ^(.*[^[:alnum:]_.-])git([[:space:]]+)rm(([^[:alnum:]_.-].*)?)$ ]]; do
     t="${BASH_REMATCH[1]}git${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
   done
@@ -891,13 +897,20 @@ check_segment() {
         ask "xargs rm -r" "takes its targets from stdin, so the command does not say what it deletes. Approve only if you know what the input lists."
       fi
       # What runs ahead of this rm, outside quotes, may set its variable. A
-      # long command keeps no such text: then every bare variable asks.
+      # long command keeps no such text: then every bare variable asks. So
+      # does a segment not found as written (a backslash-newline in it reads
+      # as a space), since the text ahead of it is then not known.
       ahead=""
       if [ "${#code}" -le 4000 ]; then
-        unquoted "${code%%"$1"*}"
-        ahead="$bare"
+        ahead="${code%%"$1"*}"
+        if [ "$ahead" = "$code" ]; then
+          ahead=""
+        else
+          unquoted "$ahead"
+          ahead="$bare"
+        fi
       fi
-      if bare_var_target "$args" "$ahead"; then
+      if rm_not_git "$seg" && bare_var_target "$args" "$ahead"; then
         ask "rm -r on \$$bare_var/" "deletes from a folder named only by a variable, and an empty variable makes that the root. Write \${$bare_var:?} so an empty one stops the command, or approve if it is set."
       fi
     fi

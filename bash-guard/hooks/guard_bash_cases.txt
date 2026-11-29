@@ -827,6 +827,12 @@ allow rm -f \"$DIR\"/
 allow rm -rf '$DIR/'
 allow d=$(mktemp -d) && rm -rf \"$d\"/
 allow DIR=/tmp/x; rm -rf \"$DIR\"/
+# git rm removes only tracked files, which git gives back.
+allow git rm -r \"$DIR\"/
+allow git rm -rf $DIR/
+# An rm split by a backslash-newline is not found as written, so nothing
+# after it counts as setting its variable.
+ask rm -rf \\\n\"$d\"/; d=x
 allow for d in a b; do rm -rf \"$d\"/; done
 # Only an unquoted assignment ahead of the rm sets its variable; read does
 # not (an empty input line leaves it empty).
