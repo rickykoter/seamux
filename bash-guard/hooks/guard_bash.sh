@@ -923,7 +923,9 @@ check_segment() {
   # words can be read; otherwise the segment is read as written (nc1aa85c3).
   if [ "$watching" = 1 ]; then
     if [ "$sdepth" -lt 3 ] && shell_text "$1"; then
-      check_text "$runs"
+      # A copy: a nested shell_text sets runs_all again.
+      local texts=("${runs_all[@]}") text
+      for text in "${texts[@]}"; do check_text "$text"; done
     else
       watch_segment "$seg" "$1"
     fi
@@ -1256,10 +1258,12 @@ first_cmd() {
   fc=$i
 }
 
-# shell_text SEG: sets runs to the text SEG has a shell run, its variables
-# put in. Returns 1 when SEG runs none, or it cannot be read (shwords, or
-# text holding $( ), a backtick or $'...').
+# shell_text SEG: sets runs to the text SEG has a shell run, and runs_all to
+# that text with its variables put in, one version per value. Returns 1 when
+# SEG runs none, or it cannot be read (shwords, or text holding $( ), a
+# backtick or $'...').
 runs=""
+runs_all=()
 shell_text() {
   local i n w c=0 k IFS=' '
   runs=""
@@ -1300,13 +1304,39 @@ shell_text() {
       ;;
     *) return 1 ;;
   esac
+  # Every value the command gives a variable the text names is checked: the
+  # text goes out once per value, so neither an earlier nor a later one hides
+  # another (necba17fb). Past 32 versions the command is refused, not passed.
+  runs_all=("$runs")
   if [ "${#vnames[@]}" -gt 0 ]; then
+    local name seen=" " t j v out
     for k in "${!vnames[@]}"; do
-      runs="${runs//\$\{${vnames[k]}\}/${vvals[k]}}"
-      runs="${runs//\$${vnames[k]}/${vvals[k]}}"
+      name="${vnames[k]}"
+      case "$seen" in *" $name "*) continue ;; esac
+      seen="$seen$name "
+      out=()
+      for t in "${runs_all[@]}"; do
+        case "$t" in
+          *"\$$name"* | *"\${$name}"*) ;;
+          *) out+=("$t"); continue ;;
+        esac
+        for j in "${!vnames[@]}"; do
+          [ "${vnames[j]}" = "$name" ] || continue
+          v="${t//\$\{$name\}/${vvals[j]}}"
+          out+=("${v//\$$name/${vvals[j]}}")
+        done
+      done
+      runs_all=("${out[@]}")
+      if [ "${#runs_all[@]}" -gt 32 ]; then
+        block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
+        runs_all=("$runs")
+        break
+      fi
     done
   fi
-  case "$runs" in *'$('* | *'`'* | *"\$$q"*) return 1 ;; esac
+  for t in "${runs_all[@]}"; do
+    case "$t" in *'$('* | *'`'* | *"\$$q"*) return 1 ;; esac
+  done
   return 0
 }
 
