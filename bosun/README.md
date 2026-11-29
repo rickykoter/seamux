@@ -125,11 +125,24 @@ off:
  "ask": "failed Cloud Run deploys today"}
 ```
 
+Each section keeps a bookmark in `reports-state.json`: the time its source
+was last read, and the line it reported then. The next run's prompt gives
+both, so the Bosun reads from then on and marks the section `new` or
+`still`. A bookmark moves only when the run read that section's source, so
+a day when Datadog needed a login is read the next day, not skipped. A
+section with no bookmark yet looks at the last 24 hours. Write asks
+relative to the run ("since this section's last read"), not with a date.
+
 | Command | What it does |
 |---|---|
 | `seamux bosun report list` | each report and its next run |
 | `seamux bosun report run <id>` | runs one now |
 | `seamux bosun report check [<id>]` | which sources work right now |
+
+Fire a new report by hand once before you trust its schedule. `report check`
+and `crew doctor` also flag an ask that names a date, and a fixed window
+shorter than the longest gap between runs: a weekday report that asks for
+"the last 24 hours" never reads the weekend.
 
 ## The sandbox
 

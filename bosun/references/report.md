@@ -28,6 +28,17 @@ Each numbered section is one of three kinds:
 A down source is never reported as quiet. "No alerts" from a Datadog server
 that needs a login is a guess, so the line stays `Not checked`.
 
+Under each `Ask:`, the prompt says what this section saw last:
+
+| The prompt says | What you do |
+|---|---|
+| `Last read: <when>, when its line was "<line>"` | Read from then on, wherever the ask says "since", and compare with that line. Set the section's `change` to `new` when something changed, or `still` when it is the same thing still there |
+| `First read: ... look at the last 24 hours` | The section has no bookmark yet. Read the last 24 hours, wherever the ask leaves the window open. It needs no `change` |
+
+A section's bookmark moves only when its run reads the source. A day when
+Datadog needed a login leaves Monitors' bookmark where it was, so the next
+run reads what that day missed.
+
 ## 2. Run the sections
 
 Answer each ask read-only, the way the answers reference says, with a
@@ -46,7 +57,8 @@ Give each section one status:
 
 Give each section one line, finding first, under about 120 characters:
 `#412 "retry cap" waits 2 days on your review`, `3 monitors warning, none
-alerting`.
+alerting`. A `still` line says how long the thing has been there: `#412
+still waits on your review, since Saturday`.
 
 ## 3. Add the run to the doc
 
@@ -102,7 +114,7 @@ seamux bosun report done <run> < <dir>/drafts/<run>.json
  "docWhy": "<only when the doc was not updated: why>",
  "answer": "<two or three sentences: what needs the person first, and anything said once>",
  "sections": [
-   {"title": "Pull requests", "status": "needs", "line": "#412 waits 2 days on your review",
+   {"title": "Pull requests", "status": "needs", "change": "still", "line": "#412 still waits on your review, since Saturday",
     "detail": "| PR | Age | Checks |\n| --- | --- | --- |\n| [shop#412](https://github.com/acme/shop/pull/412) \"retry cap\" | 2d | green |",
     "sources": [{"kind": "url", "ref": "https://github.com/acme/shop/pull/412", "label": "PR 412"}]},
    {"title": "Monitors", "status": "unchecked", "line": "Not checked: datadog needs authentication",
@@ -127,6 +139,8 @@ the person opens it. So:
 
 - `answer`, at the top level, not one per section.
 - Each section's `status` and `line`.
+- `change` (`new` or `still`) on each `ok` or `needs` section whose
+  prompt gave a `Last read`.
 - `sources` on each `ok` or `needs` section, every one with a `kind`
   (`url`, `query`, `ticket`, `command`, `file`, ...) and a `ref`.
 - `doc` when the doc was written, else `docWhy`.
