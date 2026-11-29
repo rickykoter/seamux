@@ -42,7 +42,9 @@ guessing, preview with `./install.sh --dry-run`, verify with
   `python3 tools/skill_evals.py compare <plugin> --model opus --model haiku`
   (the `evals-<plugin>` recipes; real model spend, so name them on purpose).
   Re-record with `record` only when a change is meant to move the scores,
-  and say so in the PR.
+  and say so in the PR. `compare ... --arms` also runs each case without
+  the skill and reports the delta, holding nothing (about twice the spend);
+  `audit <plugin>` runs no model and names cases that can't fail.
 - Type-check seamux-mods after changing it: copy
   `~/.claude/plugins/cache/seamux/seamux-mods/<version>/.claude-plugin/types`
   to `seamux-mods/.claude-plugin/types` (git ignores the copy), then

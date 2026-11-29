@@ -7,9 +7,11 @@ skills/ directory -- so nothing checked these files. The rules below are the
 ones Anthropic's guidance states precisely enough to test (October 2026):
 
   name            at most 64 chars, lowercase letters, digits and hyphens,
-                  no "anthropic" or "claude"
-  description     present, at most 1,024 chars, no XML tags, third person
-                  (does not open "I " or "You ")
+                  no "anthropic" or "claude", no hyphen at either end and
+                  none doubled
+  description     present, at most 1,024 chars, no < or > at all (an XML tag
+                  or a bare bracket), third person (does not open "I " or
+                  "You ")
   listing         description + when_to_use at most 1,536 chars, the cap
                   Claude Code truncates the skill listing at
   length          body at most 500 lines
@@ -20,6 +22,16 @@ ones Anthropic's guidance states precisely enough to test (October 2026):
   orphan          every file under references/ is linked from SKILL.md
   depth           no reference links another reference (one level deep)
   contents        a reference over 100 lines opens with a contents list
+
+The bracket and hyphen rules come from skill-creator's quick_validate.py
+(anthropics/skills, November 2026). Two of its rules are left out on purpose.
+Its closed list of frontmatter keys follows the Agent Skills spec, and Claude
+Code accepts keys that list lacks (when_to_use, model, argument-hint), so here
+it would go stale. Its 500-char compatibility cap covers a key no seamux
+skill uses. The third-person rule stays: skill-creator's advice to write in
+the imperative is about the instructions in the body, and its advice for a
+description (say what and when, a little pushy) fits a third-person opener
+or a "Use when ..." one.
 
     python3 tools/skill_lint.py [plugin ...]    default: every plugin with a root SKILL.md
 
@@ -126,6 +138,8 @@ def lint_plugin(root, plugin):
             say(skill, where["name"], "name", "only lowercase letters, digits and hyphens")
         if re.search(r"anthropic|claude", name):
             say(skill, where["name"], "name", "reserved word")
+        if name.startswith("-") or name.endswith("-") or "--" in name:
+            say(skill, where["name"], "name", "starts or ends with a hyphen, or has two in a row")
 
     desc = fields.get("description", "")
     if not desc:
@@ -136,6 +150,8 @@ def lint_plugin(root, plugin):
             say(skill, dl, "description", f"{len(desc)} chars, over {DESC_MAX}")
         if XML_TAG.search(desc):
             say(skill, dl, "description", "contains an XML tag")
+        elif "<" in desc or ">" in desc:
+            say(skill, dl, "description", "contains < or >; write the words out (an arrow is \u2192)")
         if re.match(r"^(I|I'm|I'll|You|You're|You'll|We)\b", desc):
             say(skill, dl, "description", "write it in third person, not first or second")
         listing = len(desc) + len(fields.get("when_to_use", ""))

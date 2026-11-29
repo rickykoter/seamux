@@ -67,6 +67,21 @@ with tempfile.TemporaryDirectory() as root:
     plugin(root, "fenced", GOOD_FM + "Example:\n\n```js\nhandlers[0](event)\n```\n")
     check("link-like code inside a fence is not a link", lint(root, "fenced") == [], str(lint(root, "fenced")))
 
+    for label, desc in (("a bare <", "Plans when x < y."), ("a bare >", "Turns a spec > a plan."),
+                        ("a placeholder", "Opens deep-plan go <slug>.")):
+        plugin(root, "brackets", f"---\nname: brackets\ndescription: {desc}\n---\nbody\n")
+        got = lint(root, "brackets")
+        check(f"a description with {label} is a finding", rules(got) == ["description"] and
+              any("<" in g or "XML" in g for g in got), str(got))
+    plugin(root, "arrow", "---\nname: arrow\ndescription: Plans a change: spec → plan.\n---\nbody\n")
+    check("an arrow character is not a bracket", lint(root, "arrow") == [], str(lint(root, "arrow")))
+    for bad in ("-lead", "trail-", "two--hyphens"):
+        plugin(root, "hyphen", f"---\nname: {bad}\ndescription: Plans a change.\n---\nbody\n")
+        got = lint(root, "hyphen")
+        check(f"a name like {bad} is a finding", rules(got) == ["name"] and "hyphen" in got[0], str(got))
+    plugin(root, "hyphen", "---\nname: one-two-three\ndescription: Plans a change.\n---\nbody\n")
+    check("single inner hyphens are fine", lint(root, "hyphen") == [], str(lint(root, "hyphen")))
+
     plugin(root, "nofm", "# No frontmatter\n")
     check("a missing frontmatter block is reported", rules(lint(root, "nofm")) == ["frontmatter"])
 

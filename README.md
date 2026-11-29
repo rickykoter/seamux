@@ -933,7 +933,7 @@ Read these before you rely on seamux.
 | `docs/SYNCING.md` | who owns which path, and how a change moves between the repo and your machine |
 | `tools/scrub_check.py` | refuses internal identifiers in tracked files; the first step in CI |
 | `tools/skill_lint.py` | holds every root SKILL.md and its `references/` to Anthropic's authoring rules; CI runs it after the scrub |
-| `tools/skill_evals.py` | runs a skill's `evals/` suite and holds it to the committed baseline in `evals/baseline/` |
+| `tools/skill_evals.py` | runs a skill's `evals/` suite and holds it to the committed baseline in `evals/baseline/`; `compare --arms` also runs it without the skill and reports what the skill adds, and `audit` names the cases that measure nothing |
 
 Never committed: rendered cmux configs, deep-plan state and keys, the mermaid
 and highlight.js files, reviews, and your `~/.claude/settings.json`.
