@@ -551,6 +551,15 @@ if (want("findings + gate")) {
       CLm.OUTPUT_SCHEMA.properties.verdicts.items.properties.finding.required.includes("evidence"), JSON.stringify(CLm.OUTPUT_SCHEMA).slice(0, 300));
     ok("evidence: a finder's brief and a re-review round's say it too",
       /Quote before you claim/.test(cli(R4, "prompt", ev, "--dimension", "security").stdout));
+    // What is not a finding (code-review's false positives) and the out.
+    const notList = t => /Not a finding, however it looks at first:/.test(t) && /left as they were, unless the change makes\s+it reachable/.test(t) &&
+      /holds once you read its guard, its caller or its\s+test/.test(t) && /linter, type checker or compiler already catches/.test(t) &&
+      /A general concern that names no input this change mishandles/.test(t) && /sets aside on purpose: a lint-ignore/.test(t) &&
+      /quotes, in its\s+summary, the words of the rule it breaks that apply, exactly as the file has\s+them/.test(t) && /mark it PLAUSIBLE and say in the\s+failure_scenario what you could not trace, or leave it out/.test(t);
+    ok("not a finding: the reviewer's brief lists what to leave out and gives the out", notList(brief), brief.slice(brief.indexOf("Not a finding"), brief.indexOf("Not a finding") + 300));
+    ok("not a finding: each finder's brief carries it too, and the skeptic's does not",
+      ["correctness", "security", "performance"].every(d => notList(cli(R4, "prompt", ev, "--dimension", d).stdout)) &&
+      !/Not a finding, however/.test(cli(R4, "prompt", ev, "--skeptic").stdout));
     const js = fs.readFileSync(path.join(HERE, "page", "review.js"), "utf8");
     ok("evidence: the page draws it as text under Fails when", /x\.evidence \? el\("div", \{ class: "evidence" \}, el\("span", \{ class: "label" \}, "Evidence:"\), el\("pre", \{\}, x\.evidence\)\)/.test(js));
   }

@@ -287,6 +287,30 @@ ${plan && lead ? `- Plan drift: when a group heads somewhere the ${src.inc === "
   mention), file a finding with category "${DRIFT}" at the line that shows
   it. It is always major or worse; the human dismisses it if it was meant.
 ` : ""}
+Not a finding, however it looks at first:
+- A problem on lines the change left as they were, unless the change makes
+  it reachable or worse. Then name the line of the change that does.
+- Code that looks wrong but holds once you read its guard, its caller or its
+  test. Read those before you report it.
+- What this repo's linter, type checker or compiler already catches. Do not
+  run them to find out.
+- Style, naming, formatting or a missing test, unless the repo's CLAUDE.md
+  or AGENTS.md asks for it.
+- A general concern that names no input this change mishandles ("no auth
+  anywhere", "input should be validated"). A missing check at a trust
+  boundary this change adds is a finding: name the request that gets past it.
+- A rule the code sets aside on purpose: a lint-ignore, or a comment on the
+  line that says why.
+
+A finding that rests on the repo's CLAUDE.md or AGENTS.md quotes, in its
+summary, the words of the rule it breaks that apply, exactly as the file has
+them, and the rule must cover that file.
+
+When you cannot tell whether the code is wrong (it depends on code you cannot
+read, or you could not trace it), say so: mark it PLAUSIBLE and say in the
+failure_scenario what you could not trace, or leave it out. A guess written
+as a fact costs the reader more than a finding left out.
+
 Severity:
 - blocker — data loss, a security hole, or the change cannot work at all.
 - major — a real bug users or callers will hit; must be fixed before merge.
