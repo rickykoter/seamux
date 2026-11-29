@@ -639,20 +639,15 @@ fn stop(h: &mut Hook) -> String {
     // Idle is written first, before any git: in a slow repo the git calls
     // below can run past the hook's timeout, and the pane must not stay
     // working because they did. The review flag follows in a second write.
-    // A turn that leaves background sub-agents or a workflow running keeps
-    // the pane working, with each task on its background list, until a
-    // later Stop or the last SubagentStop finds none.
+    // A turn that leaves background sub-agents, a workflow or a shell
+    // running keeps the pane working, with each task on its background
+    // list, until a later Stop or the last SubagentStop finds none.
     let sid = h.json("session_id");
     let payload: Value = serde_json::from_str(&h.payload).unwrap_or(Value::Null);
     let now = crew_core::history::now_ms();
     let mut had_bg = false;
-    // A sub-agent that stopped since may have left a shell running: its
-    // transcript says which.
-    let known = status::read(&h.state, status::key(&h.ws, &surface())).map(|p| p.background).unwrap_or_default();
-    let left = status::Background::agents_left(&payload, &known);
-    let owned = status::Background::shells_owned(&payload, &agent_transcripts(&h.json("transcript_path"), &left));
     let (before, _, pane) = status::update(&h.state, &h.ws, &surface(), &sid, now, |p| {
-        let bg = status::Background::from_payload(&payload, "", &p.background, &owned, now);
+        let bg = status::Background::from_payload(&payload, "", &p.background, now);
         had_bg = !p.background.is_empty();
         p.state = if bg.is_empty() { "idle" } else { "working" }.into();
         p.bg_only = !bg.is_empty();
@@ -767,14 +762,9 @@ fn subagent_stop(h: &mut Hook) {
     let Some(seen) = status::read(&h.state, &k) else { return };
     let payload: Value = serde_json::from_str(&h.payload).unwrap_or(Value::Null);
     let now = crew_core::history::now_ms();
-    // The shells this agent left running, by its own transcript.
-    let mine = h.json("agent_transcript_path");
-    let mut transcripts: Vec<PathBuf> = if mine.is_empty() { Vec::new() } else { vec![PathBuf::from(&mine)] };
-    transcripts.extend(agent_transcripts(&h.json("transcript_path"), &status::Background::agents_left(&payload, &seen.background)));
-    let owned = status::Background::shells_owned(&payload, &transcripts);
     let left = |known: &[status::Background]| -> Vec<status::Background> {
         if payload.get("background_tasks").is_some_and(Value::is_array) {
-            status::Background::from_payload(&payload, &agent, known, &owned, now)
+            status::Background::from_payload(&payload, &agent, known, now)
         } else {
             known.iter().filter(|b| b.id != agent).cloned().collect()
         }
@@ -795,13 +785,6 @@ fn subagent_stop(h: &mut Hook) {
     if done {
         h.history("working", "background-done");
     }
-}
-
-/// Where Claude Code keeps these sub-agents' transcripts: beside the main
-/// transcript, in <session>/subagents/agent-<id>.jsonl.
-fn agent_transcripts(main: &str, agents: &[String]) -> Vec<PathBuf> {
-    let Some(dir) = main.strip_suffix(".jsonl") else { return Vec::new() };
-    agents.iter().map(|a| Path::new(dir).join("subagents").join(format!("agent-{a}.jsonl"))).collect()
 }
 
 /// PermissionRequest (`on`) and PermissionDenied: a background agent
