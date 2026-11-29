@@ -137,6 +137,7 @@ relative to the run ("since this section's last read"), not with a date.
 |---|---|
 | `seamux bosun report list` | each report and its next run |
 | `seamux bosun report run <id>` | runs one now |
+| `seamux bosun report run <id> --dry-run` | runs one end to end but leaves the doc, the bookmarks and the banner alone, and titles its card "<title> (dry run)" |
 | `seamux bosun report check [<id>]` | which sources work right now |
 
 Fire a new report by hand once before you trust its schedule. `report check`

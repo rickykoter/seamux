@@ -70,6 +70,7 @@ Follow the prompt's `Doc:` line:
 | `none yet` | Make a doc with the Claude Docs connector, named as the prompt says, holding this run's section |
 | `not updated this run` | Skip the doc. Put the reason in the results' `docWhy` |
 | `this report has no doc` | Skip the doc |
+| `this is a dry run` | Leave the doc alone: don't make, open or update it. Put the section you would have added in the results' `preview`, as markdown |
 
 Load the Claude Docs connector's guide first if no docs skill is loaded.
 The connector's own instructions assume a person watching: open the doc,
@@ -143,11 +144,17 @@ the person opens it. So:
   prompt gave a `Last read`.
 - `sources` on each `ok` or `needs` section, every one with a `kind`
   (`url`, `query`, `ticket`, `command`, `file`, ...) and a `ref`.
-- `doc` when the doc was written, else `docWhy`.
+- `doc` when the doc was written, else `docWhy`. A dry run sends
+  `preview` instead, and no `doc`.
 
 It keeps the supervisor's `Not checked` lines whatever the file says, and
 posts a banner when a section `needs` the person. Fix the file and run it
 again.
+
+A dry run's prompt opens `[Report <id> run <run>, dry run]`. Run its
+sections as you would any other. `report done` logs its card as "<title>
+(dry run)" and leaves the bookmarks, the doc link and the banner as they
+were, so the next real run reads from where the last real one stopped.
 
 When the prompt has a line such as "Say once, at the top of this run: …",
 put that sentence first in `answer` and at the top of the doc's section.
