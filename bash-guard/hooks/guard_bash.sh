@@ -734,10 +734,12 @@ check_segment() {
   if [ -z "$as_written" ] && [ "${#seg}" -le 20000 ]; then
     squash "$seg"
     # deep-plan's watch subcommand is not watch(1), which runs its words as
-    # code: `deep-plan watch replied <slug> <id> --body '...'` has its quoted
-    # reply squashed like any other command's text (nd8d9f3a4).
+    # code: `deep-plan watch replied <slug> <id> --body '...'`, or the same
+    # through node and deep_plan.mjs, has its quoted reply squashed like any
+    # other command's text (nd8d9f3a4). node with the script as its first
+    # word runs that script, not text (node -e stays a runner).
     rq="$squashed"
-    [[ "$rq" =~ ^[[:space:]]*([^[:space:]\"${q}]*/)?deep-plan[[:space:]]+watch([[:space:]].*)?$ ]] && rq="${BASH_REMATCH[2]}"
+    [[ "$rq" =~ ^[[:space:]]*((node|nodejs)[[:space:]]+)?([^[:space:]\"${q}]*/)?(deep-plan|deep_plan\.mjs)[[:space:]]+watch([[:space:]].*)?$ ]] && rq="${BASH_REMATCH[5]}"
     [[ "$rq" =~ $runner_re ]] || seg="$squashed"
   fi
 
@@ -799,10 +801,14 @@ check_segment() {
   # on the command line. Like the allow folder's check, this stops the
   # routine merge and the accident, not a command built to slip past it.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]]; then
-    # The method flag may be quoted as well as its value ('-X' PUT, f10).
-    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
+    # The method flag may be quoted as well as its value ('-X' PUT, f10). It
+    # starts a word of the squashed segment, so one named inside a field's
+    # quoted value (-f body='try --method PUT on .../merge') is data, not
+    # the command's method (n160f2688); a command that runs code is read as
+    # written.
+    if { [[ "$seg" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$seg" =~ (^|[[:space:]])[\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
       [[ "$1" =~ (mergePullRequest|enablePullRequestAutoMerge) ]] ||
-      { [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
+      { [[ "$seg" =~ (^|[[:space:]])[\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
       block "gh api merge"
     fi
     if [[ "$1" =~ pulls/[^/[:space:]]+/reviews ]] &&

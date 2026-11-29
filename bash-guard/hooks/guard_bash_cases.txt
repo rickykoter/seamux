@@ -511,6 +511,12 @@ block gh api $URL -X $M
 allow gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA==
 allow gh api -H 'Accept: application/vnd.github+json' -X PUT repos/o/r/subscription -f subscribed=true
 allow gh api graphql -f query='mutation($id: ID!) { addStar(input: {starrableId: $id}) { clientMutationId } }' -f id=x
+# a merge named inside a field's quoted value is the comment's text (n160f2688)
+allow gh api repos/o/r/issues/21/comments --raw-field=body=\"try --method PUT on repos/o/r/pulls/5/merge\"
+allow gh api -X POST repos/o/r/issues/12/comments -f body='retry: gh api -X PUT repos/o/r/pulls/12/merge'
+block gh api -X POST repos/o/r/issues/12/comments -f body='a b' -X PUT repos/o/r/pulls/12/merge
+block gh api -X GET repos/o/r/pulls/12/merge --method=PUT
+block bash -c 'gh api -X PUT repos/o/r/pulls/12/merge'
 # the same through curl or another client at GitHub's API
 block curl -X PUT -H \"Authorization: token $GH_TOKEN\" https://api.github.com/repos/o/r/pulls/12/merge
 block curl --request PUT https://api.github.com/repos/o/r/pulls/$PR/merge -d '{}'
@@ -666,6 +672,13 @@ allow gh api -X POST repos/o/r/issues/21/comments -f body='fixed in repos/o/r/pu
 allow gh api '-X' 'POST' 'repos/o/r/issues/21/comments' -f 'body=see repos/o/r/git/refs/heads/dev/w'
 allow deep-plan watch replied ship-watch 55 --body 'gh api -X PATCH is read now' --why fixed
 allow deep-plan watch replied ship-watch 55 --body \"a quoted -X DELETE on a ref is refused\" --why \"gh api reads it\"
+allow node deep-plan/deep_plan.mjs watch replied demo 123 --body 'run gh api -X PATCH repos/o/r/pulls/5' --why 'reads gh api --method DELETE'
+allow gh api repos/o/r/issues/21/comments --raw-field=body=\"try --method PUT on repos/o/r/pulls/5/merge\"
+allow gh api repos/o/r/issues/21/comments -f 'body=a note that says -X DELETE'
+block gh api -X PUT repos/o/r/contents/README.md -f message='like repos/o/r/issues/21/comments' -f content=eA==
+block gh api -X POST repos/o/r/issues/21/comments -f body='unbalanced --method PATCH
+block node -e \"require('child_process').execSync('gh api -X PATCH repos/o/r/pulls/5')\"
+block node deep-plan/deep_plan.mjs watch replied demo 1 --body ok; gh api -X PATCH repos/o/r/pulls/5
 block gh api -X POST repos/o/r/issues/21/comments -f body='hi' -X PATCH
 block gh api -f 'body=hi' -X DELETE repos/o/r/git/refs/heads/dev/w
 block gh api -X GET repos/o/r/pulls/21 -f 'x=a b' -X PATCH
@@ -677,7 +690,7 @@ block gh api -X POST repos/o/r/issues/21/comments -f body=\"$(gh api -X PATCH re
 block deep-plan watch replied ship-watch 55 --body \"$(gh api -X PATCH repos/o/r/pulls/21)\" --why x
 block deep-plan watch replied ship-watch 55 --body ok --why x && gh api -X PATCH repos/o/r/pulls/21
 block deep-plan watch replied ship-watch 55 --body ok --why x; watch 'gh api -X PATCH repos/o/r/pulls/21'
-block gh api -X POST repos/o/r/issues/21/comments -f body='retry: gh api -X PUT repos/o/r/pulls/21/merge'
+allow gh api -X POST repos/o/r/issues/21/comments -f body='retry: gh api -X PUT repos/o/r/pulls/21/merge'
 block gh alias set m 'pr merge'
 block git config alias.fp 'push --force'
 block git config --global alias.st status
