@@ -786,7 +786,10 @@ check_segment() {
   if [[ "$1" =~ (^|[^[:alnum:]_-])gh[[:space:]]+api([[:space:]]|$) ]]; then
     if [[ "$1" =~ /branches/[^[:space:]/]+/rename ]]; then
       ask "gh api .../branches/<b>/rename"
-    elif [[ "$1" =~ git/refs/heads/ ]] && [[ "$1" =~ (-X[[:space:]]*|--method[[:space:]=]+)[\"${q}]?DELETE ]]; then
+    # The method flag may be quoted as well as its value ('-X' DELETE,
+    # "--method" 'DELETE'), may end a cluster (-iX), and may be one of several
+    # (s25): any DELETE among them asks.
+    elif [[ "$1" =~ git/refs/heads/ ]] && [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?DELETE ]]; then
       ask "gh api DELETE .../git/refs/heads/..."
     fi
   fi
