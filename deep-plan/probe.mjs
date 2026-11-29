@@ -4838,6 +4838,19 @@ if (want("the stale scan at go")) {
     g3.stdout);
   ok("the stale line names what changed since the pass", /changed since: src\/sweep\.rb/.test(g3.stdout), g3.stdout);
   ok("an ordinary stale pass does not repeat its run note", !/exit 0 in/.test(g3.stdout), g3.stdout);
+  {
+    // A hand-written note that only looks like the reason is not shown as one.
+    const p = path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json");
+    const st = JSON.parse(fs.readFileSync(p, "utf8"));
+    const was = st.increments[0].checks["test-lint"].note;
+    st.increments[0].checks["test-lint"].note = "unverifiable by eye, ran it twice";
+    fs.writeFileSync(p, JSON.stringify(st));
+    ok("a pass note that starts with 'unverifiable' is not taken for the reason",
+      !/unverifiable by eye/.test(statusOf("stale-plan")) && /increment 1 test-lint/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+    const back = JSON.parse(fs.readFileSync(p, "utf8"));
+    back.increments[0].checks["test-lint"].note = was;
+    fs.writeFileSync(p, JSON.stringify(back));
+  }
   ok("…and the command that re-runs it", /deep-plan check run stale-plan 1$/m.test(g3.stdout));
   ok("a stale pass a later increment re-proved with the same recipe is skipped", !/test-unit/.test(g3.stdout));
   ok("a check with no recipe is left out", !/ log /.test(g3.stdout));
