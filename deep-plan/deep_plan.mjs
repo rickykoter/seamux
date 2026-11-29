@@ -6225,8 +6225,20 @@ function stateMtime(slug) {
 // `status --json` stays a read (the pane polls it), so a running check whose
 // runner died is not reaped here, only reported as `lost`: the same judgment
 // reapLost makes, without the write. The next `check run|status|wait` records it.
-function shownStatus(v, status = v.status) {
-  return status === "running" && runnerGone(v) ? "lost" : status;
+// A review check still waiting on its reviewer is recorded as a fail, so the
+// gate holds, but nothing has failed yet: it is reported as `reviewing`.
+function shownStatus(v, status = v && v.status) {
+  if (status === "running" && runnerGone(v)) return "lost";
+  return status === "fail" && reviewWaits(v) ? "reviewing" : status;
+}
+
+// lookout gate's verdict is not in: exit 3, the review is open and no reviewer
+// has reported (a review that could not be opened is a real fail), or exit 4,
+// the reviewer's claims are not checked yet.
+function reviewWaits(v) {
+  const code = v && v.ran && v.ran.code;
+  return !!v && v.synth === "review" && v.status === "fail" &&
+    (code === LOOKOUT_CLAIMS || (code === 3 && /^review opened/.test(v.note || "")));
 }
 
 // A plan's sealed scenarios as `scenarios list` tells them to anyone: how

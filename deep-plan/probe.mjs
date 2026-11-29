@@ -5822,6 +5822,16 @@ if (want("review checks (lookout)")) {
   }
   ok("review check: the last line is the board's: spawn a reviewer",
     r.stdout.trim().split("\n").pop() === "review: spawn a reviewer — lookout prompt rv-1-inc1", r.stdout);
+  // Waiting on its reviewer is no failure: status says reviewing (the board
+  // and the Dock show red only for fail and lost), while the gate still holds.
+  const shown = (slug, id) => {
+    const row = JSON.parse(lc(LENV, "status", "--json").stdout).find(x => x.slug === slug) || {};
+    const out = (row.checksOutstanding || []).find(c => c.id === id) || {};
+    const inc = (row.increments || []).flatMap(i => i.checks || []).find(c => c.id === id) || {};
+    return [out.status, inc.status].join(" ");
+  };
+  ok("review check: with no reviewer's verdict yet, status reports it reviewing, not fail",
+    shown("rv-1", "review-code-review") === "reviewing reviewing", shown("rv-1", "review-code-review"));
   {
     ok("review.reviewer: anything but agent or panel is refused", /review\.reviewer: "agent" or "panel"/.test(bad([{ kind: "review" }], { review: { reviewer: "crowd" } }).stderr));
     arm("rv-pn", [{ kind: "review" }], { review: { reviewer: "panel" } });
@@ -5867,6 +5877,7 @@ if (want("review checks (lookout)")) {
   r = lc(LENV, "check", "run", "rv-1", "1", "review-code-review");
   ok("review check: fails while a major is open, saying the human closes it",
     r.status === 1 && /human closes it/.test(ck("rv-1", "review-code-review").note));
+  ok("review check: an open major is a fail in status", shown("rv-1", "review-code-review") === "fail fail", shown("rv-1", "review-code-review"));
   const dr = lc(LENV, "done", "rv-1", "1");
   ok("done is refused while the review check fails, naming the reviewer's brief",
     dr.status === 1 && /spawn ONE fresh reviewer subagent whose prompt is the output of `lookout prompt rv-1-inc1`/.test(dr.stderr), dr.stderr);
@@ -5907,6 +5918,7 @@ if (want("review checks (lookout)")) {
   r = lc({ ...LENV, LOOKOUT_ENGINE: path.join(TMP, "no-lookout-here") }, "check", "run", "rv-2", "1", "review-code-review");
   ok("review check: without lookout it fails with the install hint",
     r.status === 1 && /lookout is not installed/.test(ck("rv-2", "review-code-review").note));
+  ok("review check: without lookout it is a fail in status, not reviewing", shown("rv-2", "review-code-review") === "fail fail", shown("rv-2", "review-code-review"));
   r = lc(LENV, "diff", "rv-2", "1");
   ok("deep-plan diff opens the increment in lookout, view-only (no reviewer hint)",
     r.status === 0 && /lookout rv-2-inc1/.test(r.stdout) && !/next:\s+brief/.test(r.stdout), r.stdout + r.stderr);
@@ -5957,6 +5969,7 @@ if (want("review checks (lookout)")) {
       r.status === 1 && ck("rv-cl", "review-code-review").status === "fail" &&
       /assumptions are unchecked — run the claims check — spawn ONE fresh agent \(not the reviewer\) with lookout prompt rv-cl-inc1 --claims/.test(ck("rv-cl", "review-code-review").note) &&
       !/lesson candidate/.test(r.stderr), ck("rv-cl", "review-code-review").note + r.stderr);
+    ok("review check: unchecked claims read as reviewing in status", shown("rv-cl", "review-code-review") === "reviewing reviewing", shown("rv-cl", "review-code-review"));
     const h = heldAll("rv-cl-inc1", "src/a.ts");
     r = lc(LENV, "check", "run", "rv-cl", "1", "review-code-review");
     ok("review check: passes once the claims check answered every assumption", h.status === 0 && r.status === 0 &&
