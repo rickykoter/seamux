@@ -35,7 +35,7 @@
 // window.__seamuxDemo.opened lists what the app asked to open elsewhere
 // (open_url, open_in_editor, open_in_cmux).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf } from "./world.mjs";
+import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
 
 const T0 = Date.now();
@@ -657,17 +657,11 @@ const HELD = {
     command: "gh pr merge 45 --squash", truncated: false, branch: null, pr: `${GH}#45`, at: ago(1),
     run: true, chat: true, allow: `${GH}#45`, allowKind: "merge", lines: 1, idle: true, effect: null,
   },
+  // The board's card draws the same record (world.mjs boardCast).
   [W.ui.surface]: {
     pane: W.ui.surface, workspace: W.ui.id, session: "demo-ui", cwd: treeOf(W.ui),
-    reason: "git checkout/restore -- (discards uncommitted changes)", kind: "run",
-    command: "git checkout -- .", truncated: false, branch: null, pr: null, at: ago(0.4),
-    run: true, chat: true, allow: null, allowKind: null, lines: 1, idle: false,
-    effect: {
-      summary: "discard uncommitted changes in 2 files",
-      lines: [" M src/checkout/form.html", " M src/checkout/route.js"],
-      more: 0,
-      note: "2 files changed, 9 insertions(+), 1 deletion(-). Uncommitted changes are not in git, so nothing brings them back.",
-    },
+    reason: HELD_UI.reason, kind: "run", command: HELD_UI.command, truncated: false, branch: null, pr: null,
+    at: HELD_UI.at, run: true, chat: true, allow: null, allowKind: null, lines: 1, idle: false, effect: HELD_UI.effect,
   },
 };
 const mergeAllow = [];

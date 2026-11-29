@@ -3886,8 +3886,12 @@ setInterval(() => { try { fs.mkdirSync(p); fs.utimesSync(p, old, old); } catch {
   els.rows.removeAttribute("data-held-open");
   render({ rows: [R("hw", { held: { ...held, effect } })], quiet: "" });
   const f = els.rows.innerHTML;
-  checks.push(["held: a folded row shows the summary alone",
-    /<span class="he">Would discard uncommitted changes in 12 files<\/span><\/div>/.test(f) && !/class="hel"/.test(f) && !/class="hn"/.test(f),
+  // Folded, the files and note are drawn but hidden (board.html shows them
+  // on .open), so a click's class toggle opens them with no new draw.
+  checks.push(["held: a folded row draws the files and note for its open state, and board.html shows them only then",
+    /<div class="held" data-a="heldfold"[^>]*><code class="hc">[^<]*<\/code><span class="he">Would discard uncommitted changes in 12 files<\/span><code class="hel">/.test(f) &&
+    /\.held \.hel\{display:none/.test(pageHtml) && /\.held \.hn\{display:none/.test(pageHtml) &&
+    /\.held\.open \.hel,\.held\.open \.hn\{display:block\}/.test(pageHtml),
     f.slice(0, 1400)]);
   // Several commands refused: the summary names the one measured.
   render({ rows: [R("hw", { held: { ...held, effect: { ...effect, summary: "git reset --hard: discard uncommitted changes in 12 files" } } })], quiet: "" });

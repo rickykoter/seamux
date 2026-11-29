@@ -1095,10 +1095,12 @@ function __boardRender(d) {
     var more = e ? (+e.more || 0) : 0;
     var long = (h.lines || 1) > 1 || !!h.clipped || String(h.command).length > 80 || lines.length > 0;
     // The summary always shows; its files or commits and the note once the
-    // row is opened, like the rest of the command.
+    // row is opened, like the rest of the command. They are always drawn and
+    // board.html shows them on .open: a click toggles the class (intent.js
+    // heldfold) and draws nothing.
     var eff = !e ? "" : '<span class="he">' + esc(effectLine(e)) + "</span>" +
-      (open && lines.length ? '<code class="hel">' + esc(lines.join("\n") + (more > 0 ? "\n+ " + more + " more" : "")) + "</code>" : "") +
-      (open && e.note ? '<span class="hn">' + esc(e.note) + "</span>" : "");
+      (lines.length ? '<code class="hel">' + esc(lines.join("\n") + (more > 0 ? "\n+ " + more + " more" : "")) + "</code>" : "") +
+      (e.note ? '<span class="hn">' + esc(e.note) + "</span>" : "");
     return '<div class="held' + (open ? " open" : "") + '" data-a="heldfold" data-x="' + esc(key) + '"' +
       (long ? ' title="' + (open ? "Fold" : "Show the whole command") + '"' : "") + ">" +
       '<code class="hc">' + esc(h.command) + "</code>" +
