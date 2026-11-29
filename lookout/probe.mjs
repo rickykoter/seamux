@@ -3549,6 +3549,9 @@ if (want("bench")) {
   const same = B.compare(base, { cases: { r: slot(st(2), st(1.4), st(0)), k: { mode: "skeptic", summary: { ran: 3, right: st(1.2), of: 3 } } } });
   ok("bench: compare lets noise inside the margin pass", same.ok, same.lines.join(" / "));
   const worse = B.compare(base, { cases: { r: slot(st(1.3), st(1), st(2)), k: { mode: "skeptic", summary: { ran: 3, right: st(0.9), of: 3 } } } });
+  const part = B.compare(base, { cases: { r: { mode: "reviewer", summary: { ran: 2, failed: 1, hits: st(2), traps: st(1), strays: st(1) } } } });
+  ok("bench: a case where some runs failed is not compared, and fails", !part.ok && part.worse.includes("r failed runs") &&
+    /1 of 3 run\(s\) failed/.test(part.lines.join(" ")), part.lines.join(" / "));
   ok("bench: compare names each case that lost hits, gained strays or got fewer verdicts right",
     !worse.ok && worse.worse.includes("r hits") && worse.worse.includes("r strays") && worse.worse.includes("k right") && !worse.worse.includes("r traps"),
     worse.worse.join(", "));
@@ -3575,7 +3578,8 @@ if (/Try to refute it/.test(input)) {
     { file: "src/cart.js", line: 3, side: "new", severity: "minor", summary: "subtotal", failure_scenario: "a stray", evidence: "let sum = 0;" },
     { file: "nope.js", line: 1, side: "new", severity: "minor", summary: "no such file", failure_scenario: "x" } ], edges: [], notes: [] };
 }
-process.stdout.write(JSON.stringify({ type: "result", is_error: false, structured_output: v, total_cost_usd: 0.01 }));
+if (process.argv.includes("--resume") && v.findings) v = { ...v, findings: v.findings.filter(f => f.file !== "nope.js") };
+process.stdout.write(JSON.stringify({ type: "result", is_error: false, structured_output: v, total_cost_usd: 0.01, session_id: "fake-session" }));
 `);
   fs.chmodSync(fake, 0o755);
   const baseFile = path.join(TMP, "bench-baseline.json");
@@ -3592,6 +3596,11 @@ process.stdout.write(JSON.stringify({ type: "result", is_error: false, structure
   ok("bench: a skeptic run scores each verdict against the key",
     sk && sk.summary.right.mean === 3 && sk.runs[0].per.find(p => p.id === "s-unsure").got === "unsure", JSON.stringify(sk && sk.runs[0]));
   ok("bench: the report says the cost", saved && saved.cost > 0 && /cost \$/.test(rec.stdout));
+  const fixCall = fs.readFileSync(flog, "utf8").trim().split("\n").map(l => JSON.parse(l)).find(c => c.argv.includes("--resume"));
+  ok("bench: a rejected reply gets one repair round in the same session, told what lookout said",
+    rp && rp.runs[0].repaired === 1 && fixCall && fixCall.argv[fixCall.argv.indexOf("--resume") + 1] === "fake-session" &&
+    /^lookout said:\n\n/.test(fixCall.input) && /rejected item 3: file "nope\.js" is not in this review/.test(fixCall.input) &&
+    /reply with the whole corrected JSON object again/.test(fixCall.input), JSON.stringify(fixCall && fixCall.argv));
   const calls = fs.readFileSync(flog, "utf8").trim().split("\n").map(l => JSON.parse(l));
   const rv = calls.find(c => !/Try to refute it/.test(c.input)), skc = calls.find(c => /Try to refute it/.test(c.input));
   const arg = (c, n) => c.argv[c.argv.indexOf(n) + 1];
@@ -3601,6 +3610,8 @@ process.stdout.write(JSON.stringify({ type: "result", is_error: false, structure
       !/git (diff|log)/.test(arg(c, "--allowedTools"))), JSON.stringify(rv && rv.argv));
   ok("bench: the reviewer gets the printed brief; the skeptic gets its brief with the finding fenced after it",
     rv && /## How to review/.test(rv.input) && skc && /The finding to refute \(the brief ends where it goes\)/.test(skc.input) && /```json\n\{/.test(skc.input));
+  ok("bench: a reviewer's session is kept so it can be resumed; a skeptic's is not",
+    rv && !rv.argv.includes("--no-session-persistence") && skc && skc.argv.includes("--no-session-persistence"));
   ok("bench: claude runs in the case's repo and sees no LOOKOUT_ or CLAUDECODE variable of the session",
     calls.every(c => c.env.every(k => /^LOOKOUT_(REVIEWS_DIR|ENGINE_FILE|VENDOR_DIR|BIN_DIR|HLJS_SRC|TYPESAFE_CLIENT|GH|GH_STATE)$/.test(k)) &&
       /lookout-bench-.*\/repos\//.test(c.cwd)), JSON.stringify(calls.map(c => c.env)));

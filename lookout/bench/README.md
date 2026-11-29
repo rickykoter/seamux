@@ -33,7 +33,11 @@ review, sends the `lookout prompt --reply` brief to the model, passes the
 reply through `lookout findings add`, and scores what was kept. A finding on
 a planted item, or within two lines of it, counts for that item. One on
 neither is a stray: a false finding, or a real one the key does not list,
-which the report quotes so a person can tell which.
+which the report quotes so a person can tell which. Items are matched by
+line, not by what a finding says, so a finding about something else on a
+trap's lines counts as that trap; the report quotes those too. A reviewer
+whose reply findings add rejects gets one repair round in the same session,
+as the seamux app gives it.
 
 A **skeptic** case names a reviewer case as its `repo` and lists findings,
 each with the verdict a skeptic should reach: `holds`, `refuted` or `unsure`.

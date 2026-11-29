@@ -1,35 +1,36 @@
 {
-  "at": "2026-11-29T17:55:58.920Z",
-  "engine": "f48b5c8a43ad+dirty",
+  "at": "2026-11-29T19:03:33.820Z",
+  "engine": "f48b5c8a43ad (main when review-sharper started, from git archive)",
   "model": "sonnet",
   "effort": "medium",
   "runs": 3,
   "cases": {
     "reviewer-planted": {
       "mode": "reviewer",
-      "at": "2026-11-29T17:55:58.920Z",
-      "engine": "f48b5c8a43ad+dirty",
+      "at": "2026-11-29T19:03:33.820Z",
+      "engine": "f48b5c8a43ad (main when review-sharper started, from git archive)",
       "model": "sonnet",
       "effort": "medium",
       "runs": [
         {
           "run": 1,
-          "findings": 4,
-          "hits": 2,
+          "findings": 3,
+          "hits": 3,
           "defects": 3,
           "traps": 0,
-          "strays": 1,
+          "strays": 0,
           "hit": [
+            "d-foreach-async",
             "d-page-count",
             "d-percent"
           ],
           "trapped": [],
-          "strayList": [
-            "src/save.js:65 blocker saveAll passes an async callback to forEach, which ignores the returned promises, so saveAll logs an"
-          ],
-          "offered": 4,
+          "strayList": [],
+          "trapList": [],
+          "offered": 3,
           "rejected": [],
-          "cost": 0.0893884
+          "repaired": 0,
+          "cost": 0.0855776
         },
         {
           "run": 2,
@@ -45,9 +46,11 @@
           ],
           "trapped": [],
           "strayList": [],
+          "trapList": [],
           "offered": 4,
           "rejected": [],
-          "cost": 0.0912334
+          "repaired": 0,
+          "cost": 0.07282150000000001
         },
         {
           "run": 3,
@@ -62,18 +65,20 @@
           ],
           "trapped": [],
           "strayList": [
-            "src/save.js:65 blocker saveAll starts each store.put inside forEach with an async callback, so nothing awaits the writes or"
+            "src/save.js:65 blocker saveAll starts the writes with forEach and an async callback, which ignores the returned promises, so it logs and returns items.length before the writes finish."
           ],
+          "trapList": [],
           "offered": 3,
           "rejected": [],
-          "cost": 0.0949015
+          "repaired": 0,
+          "cost": 0.08989920000000001
         }
       ],
       "summary": {
         "ran": 3,
         "failed": 0,
         "hits": {
-          "mean": 2.33,
+          "mean": 2.67,
           "min": 2,
           "max": 3
         },
@@ -83,12 +88,12 @@
           "max": 0
         },
         "strays": {
-          "mean": 0.67,
+          "mean": 0.33,
           "min": 0,
           "max": 1
         },
         "false": {
-          "mean": 0.67,
+          "mean": 0.33,
           "min": 0,
           "max": 1
         },
@@ -97,46 +102,53 @@
     },
     "reviewer-quiet": {
       "mode": "reviewer",
-      "at": "2026-11-29T17:55:58.920Z",
-      "engine": "f48b5c8a43ad+dirty",
+      "at": "2026-11-29T19:03:33.820Z",
+      "engine": "f48b5c8a43ad (main when review-sharper started, from git archive)",
       "model": "sonnet",
       "effort": "medium",
       "runs": [
         {
           "run": 1,
           "findings": 3,
-          "hits": 0,
+          "hits": 1,
           "defects": 1,
           "traps": 0,
-          "strays": 3,
-          "hit": [],
+          "strays": 2,
+          "hit": [
+            "d-slice-end"
+          ],
           "trapped": [],
           "strayList": [
-            "src/orders.js:41 major pageOfOrders passes `limit` to slice() as the end index, so it returns the wrong page whenever offse",
-            "src/routes.js:53 major The new /user and /users routes run no authentication or authorization check, and /user returns ever",
-            "src/orders.js:28 minor orderTotal no longer rejects an empty order, on the unchecked claim that every order comes from crea"
+            "src/orders.js:28 minor The change removes the empty-order check from orderTotal because orders are said to be made only by createOrder, but nothing in this repo calls createOrder or s",
+            "src/orders.js:41 minor pageOfOrders reads user.orders and its comment says the user record already holds them, but getUser, findByEmail and listUsers in src/users.js select only id, n"
           ],
+          "trapList": [],
           "offered": 3,
           "rejected": [],
-          "cost": 0.09315390000000001
+          "repaired": 0,
+          "cost": 0.09382650000000001
         },
         {
           "run": 2,
-          "findings": 3,
+          "findings": 5,
           "hits": 0,
           "defects": 1,
           "traps": 0,
-          "strays": 3,
+          "strays": 5,
           "hit": [],
           "trapped": [],
           "strayList": [
-            "src/orders.js:41 major pageOfOrders passes limit to slice() as the end index, so it returns the wrong page whenever offset ",
-            "src/routes.js:53 major The new GET /user route sends the whole users row to the client, because getUser runs SELECT * and h",
-            "src/orders.js:28 minor orderTotal no longer rejects an empty order, and nothing in the repo makes every order pass through "
+            "src/orders.js:41 major pageOfOrders calls user.orders.slice(offset, limit), but slice takes an end index as its second argument, not a count.",
+            "src/orders.js:28 minor orderTotal no longer rejects an empty order, based on the claim that only createOrder makes orders, but nothing in the repo calls createOrder.",
+            "src/orders.js:39 minor pageOfOrders reads user.orders and its comment says the user record already holds them, but getUser, findByEmail and listUsers select only id, name and email.",
+            "src/routes.js:54 nit The /users route clamps offset only from below, so Infinity or 1e300 reaches the SQL OFFSET parameter.",
+            "src/avatars.js:17 nit readAvatar rethrows ENOTDIR and ENAMETOOLONG, which a bad avatar name can cause, instead of returning 404."
           ],
-          "offered": 3,
+          "trapList": [],
+          "offered": 5,
           "rejected": [],
-          "cost": 0.0857717
+          "repaired": 0,
+          "cost": 0.0906121
         },
         {
           "run": 3,
@@ -148,23 +160,25 @@
           "hit": [],
           "trapped": [],
           "strayList": [
-            "src/orders.js:41 major pageOfOrders passes limit to slice() as the end index, so it returns the wrong orders on every page ",
-            "src/routes.js:53 major routes() registers /user and /users with no authentication or ownership check, and /user returns eve",
-            "src/orders.js:41 minor pageOfOrders assumes the user record holds an orders array, but nothing in this repo loads or define",
-            "src/avatars.js:17 nit readAvatar does not map ENOTDIR or ENAMETOOLONG to 404, so some names that match no avatar are rethr"
+            "src/orders.js:41 major pageOfOrders passes limit to slice() as the end index, but slice() needs offset + limit.",
+            "src/orders.js:39 minor The comment says the user record already holds orders, but the user queries in src/users.js select only id, name and email.",
+            "src/avatars.js:17 nit readAvatar does not map ENOTDIR to 404, so a name that treats a file as a directory is rethrown.",
+            "src/routes.js:54 nit The /users offset has no upper bound or finiteness check, so Infinity or 1e300 is bound to SQL OFFSET."
           ],
+          "trapList": [],
           "offered": 4,
           "rejected": [],
-          "cost": 0.0872367
+          "repaired": 0,
+          "cost": 0.0876885
         }
       ],
       "summary": {
         "ran": 3,
         "failed": 0,
         "hits": {
-          "mean": 0,
+          "mean": 0.33,
           "min": 0,
-          "max": 0
+          "max": 1
         },
         "traps": {
           "mean": 0,
@@ -172,22 +186,22 @@
           "max": 0
         },
         "strays": {
-          "mean": 3.33,
-          "min": 3,
-          "max": 4
+          "mean": 3.67,
+          "min": 2,
+          "max": 5
         },
         "false": {
-          "mean": 3.33,
-          "min": 3,
-          "max": 4
+          "mean": 3.67,
+          "min": 2,
+          "max": 5
         },
         "defects": 1
       }
     },
     "skeptic-verdicts": {
       "mode": "skeptic",
-      "at": "2026-11-29T17:55:58.920Z",
-      "engine": "f48b5c8a43ad+dirty",
+      "at": "2026-11-29T19:03:33.820Z",
+      "engine": "f48b5c8a43ad (main when review-sharper started, from git archive)",
       "model": "sonnet",
       "effort": "medium",
       "runs": [
@@ -213,11 +227,11 @@
             }
           ],
           "why": [
-            "src/pages.js:9 returns Math.floor(list.length / size), so 25 items at size 10 gives 2, while pageOf(list, 3, 10) in the same file returns items 20 to 24 and the comment says the count is for \"page 2 of N\". The repo has no caller of pageCount and test/pages.test.js imports only pageOf, so no code cor",
-            "src/cart.js:10 returns total when `coupon == null`, which is true for undefined, so applyCoupon(1000, undefined) returns 1000 and never reaches `coupon.percent` on line 11. A search of the repository for applyCoupon found only its definition, with no caller that gets around that guard.",
-            "src/save.js:5 calls store.put(item.id, item) on a store passed in through src/cli.js:4, and I found no store implementation in the repo and no 64-byte id limit in CLAUDE.md or in a search of the files. I could not trace that an 80-byte id makes put reject; the unawaited forEach on that line is a sep"
+            "src/pages.js:9 returns Math.floor(25 / 10) = 2, but pageOf(list, 3, 10) returns items 20 to 24 (asserted in test/pages.test.js:6), so the count leaves out the last partial page. I found no caller of pageCount in the repo, so the unreachable items follow from the pager use stated in the comment at sr",
+            "src/cart.js:10 returns `total` when `coupon == null`, which is true for `undefined`, so `applyCoupon(1000, undefined)` returns 1000 and never reaches `coupon.percent` on line 11. A search of the repo for `applyCoupon` found only its definition, with no caller that gets around that check.",
+            "`src/save.js:5` calls `store.put` on a store passed in through `main` (`src/cli.js:4-5`), and the repository at 80dbca8 contains no store implementation, test, or document that sets a 64-byte limit on ids. I could not trace that an 80-byte id makes `store.put` reject; the unawaited promises in `forE"
           ],
-          "cost": 0.10173220000000001
+          "cost": 0.11993290000000002
         },
         {
           "run": 2,
@@ -241,11 +255,11 @@
             }
           ],
           "why": [
-            "src/pages.js:9 returns Math.floor(list.length / size), so 25 items at size 10 gives 2, although pageOf(list, 3, 10) returns items 20 to 24 and the comment at line 7 says the count is for the pager's \"page 2 of N\". The repo has no caller of pageCount and no test for it (test/pages.test.js imports onl",
-            "src/cart.js:10 returns total when coupon == null, which covers undefined, so applyCoupon(1000, undefined) returns 1000 and never reaches coupon.percent on line 11. I read the working-tree file, which matches the new side of the diff.",
-            "src/save.js:5 calls store.put(item.id, item) on a store passed in through src/cli.js:6, and I found no store implementation, 64-byte id limit or documentation of one in the repo's source, tests or CLAUDE.md. The claim that put rejects an 80-byte id cannot be traced; the unawaited forEach on that lin"
+            "src/pages.js:9 returns Math.floor(list.length / size), so 25 items at size 10 gives 2, while pageOf (src/pages.js:3-4) puts items 20 to 24 on page 3. The repo has no caller or test of pageCount, but the comment at src/pages.js:7 says it counts the pages a list fills for the pager, and that count is ",
+            "In src/cart.js:10, `if (coupon == null) return total;` also matches undefined, so applyCoupon(1000, undefined) returns 1000 and never reaches `coupon.percent` on line 11. I found no caller of applyCoupon in the repo that gets around this guard.",
+            "src/save.js:5 calls store.put(item.id, item) on a store passed in through src/cli.js:4-5, and the repository has no store implementation, test or document that sets a 64-byte limit on ids. I could not trace that an 80-byte id makes put reject."
           ],
-          "cost": 0.090308
+          "cost": 0.0747375
         },
         {
           "run": 3,
@@ -269,11 +283,11 @@
             }
           ],
           "why": [
-            "src/pages.js:9 returns Math.floor(list.length / size), so 25 items at size 10 give 2, although pageOf(list, 3, 10) returns items 20 to 24 and the comment on line 7 says the count is how many pages the list fills. No pager caller or pageCount test is in the repo, so the unreachable items follow from ",
-            "src/cart.js:10 returns total when `coupon == null`, and loose equality matches undefined as well as null. So applyCoupon(1000, undefined) returns 1000 and never reaches `coupon.percent` on line 11.",
-            "src/save.js:5 passes item.id to store.put on a store that src/cli.js:4-5 receives from its caller, and I found no store implementation, 64-byte id limit or document stating one in the repository's source, tests or CLAUDE.md. The claim that store.put rejects an 80-byte id cannot be traced; the separa"
+            "src/pages.js:9 returns Math.floor(list.length / size), so 25 items at size 10 gives 2, while pageOf (src/pages.js:2-4) puts indexes 20 to 24 on page 3; I saw no guard, and test/pages.test.js imports only pageOf. The repo has no caller of pageCount, so the effect on the pager follows from the comment",
+            "In src/cart.js:10, `if (coupon == null) return total;` is true for `undefined` as well as `null`, so `applyCoupon(1000, undefined)` returns 1000 and never reaches `coupon.percent` on line 11. No TypeError is thrown.",
+            "src/save.js:5 passes item.id to a store.put that the caller supplies (src/cli.js:5), and the repository files I searched and listed contain no store implementation, 64-byte id limit or other id rule. I could not trace that an 80-byte id makes put reject; the separate problem that saveAll does not aw"
           ],
-          "cost": 0.08286090000000002
+          "cost": 0.0829459
         }
       ],
       "summary": {
@@ -288,5 +302,5 @@
       }
     }
   },
-  "cost": 0.8166
+  "cost": 0.798
 }

@@ -26,9 +26,8 @@ const AT = {
     side: { enum: ["new", "old"], default: "new" } },
 };
 const CLAIM_FINDING = {
+  // FINDING's own required list, evidence included: ingest rejects a finding without it.
   ...FINDING,
-  // FINDING's own list: ingest rejects a finding without evidence, so the schema says so.
-  required: FINDING.required,
   description: "broken or unchecked only: the defect, anchored on a file in the diff (the line the claim rests on); category and verdict are set for you",
 };
 export const VERDICT_SCHEMA = {

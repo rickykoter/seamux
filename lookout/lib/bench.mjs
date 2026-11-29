@@ -4,7 +4,8 @@
 // should leave alone. A reviewer case runs the brief `lookout prompt --reply`
 // prints, headless, several times, passes each reply through `lookout
 // findings add` and scores what it accepted: defects hit, traps hit, and
-// strays (findings on neither). A skeptic case hands `lookout prompt
+// strays (findings on neither); a rejected reply gets one repair round, as
+// the seamux app gives it. A skeptic case hands `lookout prompt
 // --skeptic` one finding at a time and scores its verdict against the key.
 //
 // Everything lands in a temp dir: the reviews (LOOKOUT_REVIEWS_DIR), the
@@ -80,14 +81,16 @@ export function placeFinding(key, f) {
 }
 
 export function scoreReviewer(key, findings) {
-  const hit = new Set(), trapped = new Set(), strays = [];
+  const hit = new Set(), trapped = new Set(), strays = [], trapList = [];
+  const line = f => `${f.file}:${f.line} ${f.severity} ${String(f.summary || "").slice(0, 160)}`;
   for (const f of findings) {
     const x = placeFinding(key, f);
-    if (!x) strays.push(`${f.file}:${f.line} ${f.severity} ${String(f.summary || "").slice(0, 100)}`);
+    if (!x) strays.push(line(f));
     else (x.is === "defect" ? hit : trapped).add(x.id);
+    if (x && x.is === "trap") trapList.push(`${x.id}: ${line(f)}`);
   }
   return { findings: findings.length, hits: hit.size, defects: key.defects.length, traps: trapped.size,
-           strays: strays.length, hit: [...hit].sort(), trapped: [...trapped].sort(), strayList: strays };
+           strays: strays.length, hit: [...hit].sort(), trapped: [...trapped].sort(), strayList: strays, trapList };
 }
 
 // A skeptic's reply, from either schema: { verdict } (refuted | holds |
@@ -138,9 +141,13 @@ const claudeBin = () => process.env.LOOKOUT_BENCH_CLAUDE || "claude";
 
 // One headless claude run, async so several go at once. Returns { ok, value,
 // cost, error }.
-export function runClaude({ prompt, cwd, env, model, effort, tools, allowed, denied = [], addDirs = [], schema, timeoutS = 900 }) {
+// resume continues a session (a reviewer's repair round), so a run that may
+// be resumed keeps its session: persist true.
+export function runClaude({ prompt, cwd, env, model, effort, tools, allowed, denied = [], addDirs = [], schema, timeoutS = 900,
+  persist = false, resume = "" }) {
   const args = ["-p", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config",
-    "--no-session-persistence", "--tools", tools.join(","), "--allowedTools", allowed.join(",")];
+    ...(persist || resume ? [] : ["--no-session-persistence"]), "--tools", tools.join(","), "--allowedTools", allowed.join(",")];
+  if (resume) args.push("--resume", resume);
   if (denied.length) args.push("--disallowedTools", denied.join(","));
   for (const d of addDirs) args.push("--add-dir", d);
   if (model) args.push("--model", model);
@@ -162,7 +169,7 @@ export function runClaude({ prompt, cwd, env, model, effort, tools, allowed, den
       if (o.is_error) return finish({ ok: false, error: String(o.result || o.subtype || "the run failed").slice(0, 300), cost });
       let value = o.structured_output;
       if (!value && typeof o.result === "string") value = jsonIn(o.result);
-      finish(value ? { ok: true, value, cost } : { ok: false, error: "the run returned no JSON", cost });
+      finish(value ? { ok: true, value, cost, session: o.session_id || "" } : { ok: false, error: "the run returned no JSON", cost });
     });
     child.stdin.end(prompt);
   });
@@ -202,18 +209,29 @@ async function reviewerRun(ctx, c, repo, k) {
   const opened = openReview(ctx.engine, ctx.env, repo, id);
   const b = lookout(ctx.engine, ctx.env, repo.root, ["prompt", id, "--reply"]);
   if (!b.ok) throw new Error(`lookout prompt ${id}: ${b.err.trim()}`);
-  const r = await ctx.claude({ prompt: b.out, cwd: repo.root, env: ctx.env, model: ctx.model, effort: ctx.effort,
-    tools: TOOLS, allowed: allowedFor(repo.root), denied: DENIED, addDirs: [path.dirname(opened.patch)], schema: ctx.schemas.reviewer });
+  const turn = { cwd: repo.root, env: ctx.env, model: ctx.model, effort: ctx.effort, tools: TOOLS, allowed: allowedFor(repo.root),
+    denied: DENIED, addDirs: [path.dirname(opened.patch)], schema: ctx.schemas.reviewer, persist: true };
+  const r = await ctx.claude({ prompt: b.out, ...turn });
   if (!r.ok) return { run: k, error: r.error, cost: r.cost || 0 };
-  const add = lookout(ctx.engine, ctx.env, repo.root, ["findings", "add", id, "-"], JSON.stringify(r.value));
+  let cost = r.cost || 0, offered = (r.value.findings || []).length, repaired = 0;
+  let add = lookout(ctx.engine, ctx.env, repo.root, ["findings", "add", id, "-"], JSON.stringify(r.value));
   const rejected = add.out.match(/rejected item \d+: .*/g) || [];
+  // One repair round, as the seamux app and lookout/tools/replay give a
+  // reviewer: findings add's own words go back to the same session, which
+  // replies with the whole corrected object (repeats are skipped).
+  if ((rejected.length || /nothing accepted/.test(add.err)) && r.session) {
+    const fix = await ctx.claude({ ...turn, resume: r.session,
+      prompt: `lookout said:\n\n${(add.out + "\n" + add.err).trim()}\n\nFix what it names and reply with the whole corrected JSON object again, and nothing else.` });
+    cost += fix.cost || 0;
+    if (fix.ok) { repaired = 1; add = lookout(ctx.engine, ctx.env, repo.root, ["findings", "add", id, "-"], JSON.stringify(fix.value)); }
+  }
   // Every finding rejected is a score (none kept); any other failure of
   // findings add, or of the list after it, means nothing was measured.
-  if (!add.ok && !/nothing accepted/.test(add.err)) return { run: k, error: `findings add: ${(add.err || add.out).trim().split("\n").pop()}`, cost: r.cost };
+  if (!add.ok && !/nothing accepted/.test(add.err)) return { run: k, error: `findings add: ${(add.err || add.out).trim().split("\n").pop()}`, cost };
   const listed = lookout(ctx.engine, ctx.env, repo.root, ["findings", "list", id, "--json"]);
-  if (!listed.ok) return { run: k, error: `findings list: ${listed.err.trim().split("\n").pop()}`, cost: r.cost };
+  if (!listed.ok) return { run: k, error: `findings list: ${listed.err.trim().split("\n").pop()}`, cost };
   const findings = JSON.parse(listed.out).findings;
-  return { run: k, ...scoreReviewer(c.key, findings), offered: (r.value.findings || []).length, rejected, cost: r.cost };
+  return { run: k, ...scoreReviewer(c.key, findings), offered, rejected, repaired, cost };
 }
 
 async function skepticRun(ctx, c, repo, k) {
@@ -308,6 +326,8 @@ export function compare(base, cur) {
     const s = slot.summary;
     if (!b) { lines.push(`  ${name}: no baseline, nothing to compare`); continue; }
     if (!s.ran) { worse.push(name); lines.push(`  ${name}: no run finished`); continue; }
+    // A run that failed measured nothing; the survivors alone cannot pass a case.
+    if (s.failed) { worse.push(`${name} failed runs`); lines.push(`  ${name}: ${s.failed} of ${s.ran + s.failed} run(s) failed, so it is not compared`); continue; }
     const row = (label, now, was, better) => {
       if (now.mean == null || was.mean == null) return `${label} n/a`;
       const d = Math.round((now.mean - was.mean) * 100) / 100;
@@ -334,7 +354,9 @@ export function report(res) {
         (s.failed ? `, ${s.failed} run(s) failed` : ""));
       for (const r of slot.runs) lines.push(`    run ${r.run}: ` + (r.error ? `error: ${r.error}` :
         `${r.findings} kept of ${r.offered}; hit ${r.hit.join(" ") || "none"}; trapped ${r.trapped.join(" ") || "none"}` +
-        (r.strays ? `; ${r.strays} stray: ${r.strayList.join(" | ")}` : "") + (r.rejected.length ? `; rejected: ${r.rejected.join(" | ")}` : "")));
+        (r.trapList && r.trapList.length ? ` (${r.trapList.join(" | ")})` : "") +
+        (r.strays ? `; ${r.strays} stray: ${r.strayList.join(" | ")}` : "") + (r.rejected.length ? `; rejected: ${r.rejected.join(" | ")}` : "") +
+        (r.repaired ? "; one repair round" : "")));
     }
   }
   return lines.join("\n");

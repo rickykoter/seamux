@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L21 -->
+<!-- next: L22 -->
 
 ## L1
 applies: **
@@ -119,3 +119,9 @@ applies: **
 from: ship-and-land (correction ceb39cb67), 2026-11-26
 
 Commit the increment before running a scenarios check: the judge scores a throwaway worktree at HEAD, not the working tree.
+
+## L21
+applies: **
+from: review-sharper inc 2 (correction c1810475a), 2026-11-29
+
+Before planning a new harness, benchmark or tool, grep for what it measures by role words too (replay, harness, headless, recall, hit rate), not only by the metric's name, and cite what you find.
