@@ -24,6 +24,17 @@ export type Page = {
   dir?: string;
 };
 
+/** A frame shows once its page has loaded (or is slow to): until then the
+ *  column's own ground does. In dark, WebKit paints a frame white before the
+ *  first paint of a page that declares no color-scheme. A color-scheme on the
+ *  frame would stop that, but the page would then read as light. */
+function fadeIn(f: HTMLIFrameElement): void {
+  const show = () => f.classList.remove("coming");
+  f.classList.add("coming");
+  f.addEventListener("load", show, { once: true });
+  window.setTimeout(show, 2000);
+}
+
 /** A file the sheet shows itself: an image, a sandboxed HTML page or a PDF. */
 export type Shown = { kind: "image" | "video" | "html" | "pdf" | "bpmn"; title: string; data: string };
 
@@ -1687,6 +1698,7 @@ export class Sheet {
           const bin = atob(s.data.slice(s.data.indexOf(",") + 1));
           frame.srcdoc = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
         } else frame.src = s.data;
+        fadeIn(frame);
         box.append(frame);
       }
       return;
@@ -1723,6 +1735,7 @@ export class Sheet {
       const f = document.createElement("iframe");
       f.src = src;
       f.title = t.label;
+      fadeIn(f);
       box.append(f);
     }, (e) => down(String(e)));
   }
