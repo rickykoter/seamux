@@ -151,7 +151,7 @@ function __boardRender(d) {
   }
   function dial(frac, kind, meta) {
     var r = 13, c = 2 * Math.PI * r, col = COL[kind] || COL.quiet;
-    // .pending marks a dial with no number to show; CSS spins its .arc for a row
+    // .pending marks a dial with no number to show; CSS spins it for a row
     // that is mid-turn, which is the honest shape for "working, cannot say how
     // far". A dial that HAS a percentage never spins -- it already answered.
     var indet = frac === null || frac === undefined;

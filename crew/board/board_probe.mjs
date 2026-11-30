@@ -663,7 +663,14 @@ checks.push(["a broken card whose first chip is only jump fills nothing, folded 
     `dark ${ratio(TOK.ink, TOK.pri).toFixed(2)}:1, light ${ratio(TOKL.ink, TOKL.pri).toFixed(2)}:1`]);
   checks.push(["...and no rule paints a button in a tier colour or breathes amber round it",
     ![...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some(([, sel, b]) => /\.chip/.test(sel) && /background:var\(--(c|attend|running|wilt|done)\)/.test(b)) &&
-    /@keyframes breathe\{[^}]*var\(--pri\)/.test(css) && !/@keyframes breathe\{[^}]*--attend/.test(css)]);
+    /var\(--pri\)/.test(rb(".row.attend .chip.pri::after")) && !/--attend/.test(rb(".row.attend .chip.pri::after"))]);
+  // An endless animation of anything else repaints the page on every frame.
+  const frames = (n) => (css.match(new RegExp("@keyframes " + n + "\\{((?:[^{}]*\\{[^}]*\\})*)\\}")) || [])[1] || "";
+  const moves = (n) => [...new Set([...frames(n).matchAll(/([\w-]+):/g)].map((m) => m[1]))].join();
+  checks.push(["the halo and the working dial move only by opacity and transform, on a layer of their own",
+    moves("breathe") === "opacity" && moves("sweep") === "transform" &&
+    /will-change:opacity/.test(rb(".row.attend .chip.pri::after")) &&
+    /animation:sweep/.test(rb(".row.running>.top>.dial.pending"))]);
 }
 
 // A quiet row is one line: dot, name, badge if it has one. No dial, no said,

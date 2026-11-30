@@ -4,6 +4,7 @@
 //
 // TermSlot puts it where a pane is tmux-backed. Any other pane is "plain":
 // the slot draws nothing, and the sheet offers Move to native instead.
+import { nearAttend } from "./tiles";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Terminal, type ITheme } from "@xterm/xterm";
@@ -73,6 +74,23 @@ function colours(): (ITheme & { background: string }) | null {
   const ext = Array.from({ length: 240 }, (_, i) => std256(i + 16));
   for (let n = 16; n < 256; n++) ext[n - 16] = v(String(n)) || ext[n - 16];
   return { ...theme, extendedAnsi: ext } as ITheme & { background: string };
+}
+
+/** A workspace's colour as the page shows it in the mode in force (index.html's
+ *  --ws), as the plain hex xterm.js can read. */
+function lifted(raw: string): string {
+  const el = document.createElement("i");
+  el.style.setProperty("--ws-raw", raw);
+  el.style.color = "var(--ws)";
+  document.body.append(el);
+  const c = getComputedStyle(el).color;
+  el.remove();
+  const g = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+  if (!g) return raw;
+  g.fillStyle = raw;
+  g.fillStyle = c;
+  g.fillRect(0, 0, 1, 1);
+  return "#" + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, "0")).join("");
 }
 
 /** The font a Ghostty or cmux config names, if any: the one thing seamux
@@ -267,6 +285,7 @@ export class NativeTerm {
   /** The mode's colours, before the cursor takes Claude's state. */
   private baseTheme: ITheme | null = null;
   private cursorKey = "";
+  private wsHex = "";
   /** Wheel reports gathering for one write, until the write before it is done. */
   private mouseLink: string[] | null = null;
 
@@ -347,7 +366,7 @@ export class NativeTerm {
       fontFamily: FONT,
       fontSize: 12,
       lineHeight: 1.25,
-      cursorBlink: true,
+      cursorBlink: false,
       // tmux keeps the history; this is only what scrolled by while attached.
       scrollback: 1000,
       macOptionIsMeta: true,
@@ -363,6 +382,14 @@ export class NativeTerm {
         leave: left,
       },
     });
+    // The cursor never blinks: a blink redraws the terminal all day. A program
+    // can ask for one (DECSCUSR, private mode 12), so it is taken back.
+    const solid = () => {
+      queueMicrotask(() => (this.term.options.cursorBlink = false));
+      return false;
+    };
+    this.term.parser.registerCsiHandler({ intermediates: " ", final: "q" }, solid);
+    this.term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (ps) => (ps.includes(12) ? solid() : false));
     this.term.loadAddon(this.fit);
     // Emoji and CJK two cells wide, as tmux counts them, so Claude's boxes
     // and columns line up.
@@ -499,22 +526,32 @@ export class NativeTerm {
     this.paintCursor();
   }
 
-  /** The cursor shows Claude's state: steady while Claude waits for you,
-   *  blinking otherwise. With DOM rows pane.css also tints and breathes it;
-   *  the GPU draws no DOM cursor, so there the theme tints it amber. */
+  /** The workspace's own colour, a plain hex, or "" for none. */
+  wsColor(hex: string): void {
+    this.wsHex = hex;
+    this.paintCursor();
+  }
+
+  /** The cursor wears the workspace's colour, and amber while Claude waits
+   *  for you. A workspace near amber, or near the cursor's own (#e69875, hue
+   *  19°), or with no colour, wears the text's: the theme's own cursor is that
+   *  amber in dark, and amber here means one thing. With DOM rows pane.css
+   *  tints it amber; the GPU draws no DOM cursor, so there the theme does. */
   private paintCursor(): void {
     const base = this.baseTheme;
     if (!base) return;
     const waits = this.el.dataset.agent === "needs_input";
     const amber = waits && !!this.webgl;
-    // The GPU renderer blinks the caret from a timer no CSS can stop: reduced
-    // motion turns the blink off here (the hard bar: nothing animates).
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const key = `${waits}|${amber}|${still}|${base.background}`;
+    const own = this.wsHex && !nearAttend(this.wsHex) && !nearAttend(this.wsHex, 19) ? this.wsHex : "";
+    const key = `${waits}|${amber}|${own}|${base.background}`;
     if (key === this.cursorKey) return;
     this.cursorKey = key;
-    this.term.options.theme = amber ? { ...base, cursor: "#e69875", cursorAccent: "#1e2326" } : base;
-    this.term.options.cursorBlink = !waits && !still;
+    const ws = own && !amber ? lifted(own) : "";
+    this.term.options.theme = amber
+      ? { ...base, cursor: "#e69875", cursorAccent: "#1e2326" }
+      : ws
+        ? { ...base, cursor: ws, cursorAccent: base.background }
+        : { ...base, cursor: base.foreground, cursorAccent: base.background };
   }
 
   /** Bytes to the pane, in order. A typed key after a wheel scroll first
@@ -901,7 +938,7 @@ export class NativeTerm {
   }
 
   /** Claude's state in this pane (wall.rs's Tile.state) and when it began:
-   *  the cursor breathes while it works, the cat peeks while it waits. */
+   *  the cursor turns amber and the cat peeks while it waits. */
   agentState(state: string, since: number): void {
     this.el.dataset.agent = state;
     this.cat.update(state, since);
@@ -1155,6 +1192,10 @@ export class TermSlot {
    *  native terminal forgets its state when it is shown: without it the
    *  cursor and cat stayed blank until the next tile push, up to 2s. */
   private agent: { state: string; since: number } | null = null;
+  /** The workspace's colour, for the native terminal's cursor. */
+  wsColor(hex: string): void {
+    this.native.wsColor(hex);
+  }
   agentState(state: string, since: number): void {
     this.agent = { state, since };
     this.native.agentState(state, since);

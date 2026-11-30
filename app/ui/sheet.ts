@@ -571,6 +571,7 @@ class Chat {
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
     if (this.bar.firstChild !== this.wsEl) this.bar.prepend(this.wsEl);
     this.term.show(t.surface);
+    this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
     this.term.agentState(t.state, t.since);
     this.drawPlain(t);
     this.loadSessions(t);
