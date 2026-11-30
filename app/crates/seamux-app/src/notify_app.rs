@@ -514,6 +514,10 @@ fn post(app: &AppHandle, n: &Note) {
         }
         p.insert(id, n.clone());
     }
+    #[cfg(target_os = "macos")]
+    if n.options.is_empty() {
+        return show_plain(app, id, n);
+    }
     let mut b = app.notification().builder().id(id).title(&n.title).body(&n.body).sound(n.kind.sound());
     if !n.options.is_empty() {
         // One type per pane, replaced each time: a banner reads its type's
@@ -523,6 +527,32 @@ fn post(app: &AppHandle, n: &Note) {
         b = b.action_type_id(ty);
     }
     let _ = b.show();
+}
+
+/// How long a banner with no buttons can be clicked. The library takes it out
+/// of Notification Center after this, so it is long.
+#[cfg(target_os = "macos")]
+const PLAIN_KEEP: Duration = Duration::from_secs(24 * 3600);
+
+/// Post a banner with no buttons and wait for its click, without the plugin
+/// (ADR 0055). The plugin sets no timeout, and for such a banner the library
+/// then asks for every delivered notification twice a second, on a thread of
+/// the banner's own, until the banner leaves Notification Center. With a
+/// timeout it only waits for the click.
+#[cfg(target_os = "macos")]
+fn show_plain(app: &AppHandle, id: i32, n: &Note) {
+    let banner = mac_usernotifications::Notification::new().title(&n.title).message(&n.body).sound(n.kind.sound()).timeout(PLAIN_KEEP);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let handle = match banner.send().await {
+            Ok(h) => h,
+            Err(e) => return eprintln!("seamux: banner not posted: {e}"),
+        };
+        if handle.response().await.is_ok_and(|r| r.is_default_action()) {
+            // Off the runtime, as the plugin's actions are.
+            std::thread::spawn(move || on_action(&app, Some(id), "tap"));
+        }
+    });
 }
 
 /// Bring the app forward on the note's pane, or on its review in the Lookout tab.

@@ -3262,6 +3262,7 @@ dependencies = [
  "crew-core",
  "crew-store",
  "libc",
+ "mac-usernotifications",
  "notify-rust",
  "objc2",
  "objc2-app-kit",
