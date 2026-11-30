@@ -547,7 +547,7 @@ export class Wake {
       this.draw();
       const reads = [prs ? this.loadPrs() : null, side ? this.loadSide() : null];
       if (!this.hold) return;
-      await Promise.race([Promise.all(reads), new Promise((r) => window.setTimeout(r, HOLD_MS))]);
+      await Promise.race([Promise.allSettled(reads),new Promise((r) => window.setTimeout(r, HOLD_MS))]);
       if (this.hold !== ws) return; // another worktree came
       this.hold = "";
       if (this.ws === ws) this.draw();
