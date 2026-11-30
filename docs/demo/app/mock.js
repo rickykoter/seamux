@@ -390,7 +390,17 @@ const WAKE = [
   [21, "api", "temp", "totals-report.html", 27, { path: "/tmp/claude/totals-report.html", prompt: "go 2" }],
   // A recording a Bash command saved in the repo: a video row wherever it lands.
   [22, "checkout", "video", "coupon-error-flow.mp4", 18, { path: `${TREES}/checkout-flow/docs/demo/coupon-error-flow.mp4`, prompt: "go 2" }],
+  // chartroom charts: a layout picked, and an architecture still open.
+  [23, "api", "chart", "Coupon field layout", 70, { path: `${TREES}/coupons-api/.chartroom/coupon-field`, locator: "r1/coupon-field", source: "chartroom", prompt: "Take coupon codes at checkout", url: "https://claude.ai/artifact/demo-coupon-field" }],
+  [24, "api", "chart", "Coupon lookup flow", 15, { path: `${TREES}/coupons-api/.chartroom/coupon-lookup`, locator: "r1/coupon-lookup", source: "chartroom", prompt: "go 2" }],
 ];
+// The chart cards wake_charts reads from chartroom's files, by folder.
+const CHARTS = {
+  "coupon-field": { kind: "ux", title: "Coupon field layout", purpose: "Pick where the coupon field sits on checkout", status: "chosen", decision: "inline under the total",
+    chosen: { version: 2, key: "b", label: "Inline under the total" }, versions: 3, panes: 3, role: "option", open: 0, waiting: 0, threads: 4, published: "https://claude.ai/artifact/demo-coupon-field" },
+  "coupon-lookup": { kind: "arch", title: "Coupon lookup flow", purpose: "How a code reaches the pricing service", status: "exploring", decision: "",
+    chosen: null, versions: 1, panes: 3, role: "view", open: 2, waiting: 1, threads: 2, published: "" },
+};
 
 /** A stand-in screenshot for a Wake image row: a checkout card in the row's hue. */
 function demoShot(id) {
@@ -463,7 +473,7 @@ const PAGE_LIST = [
 // Every workspace's open pages, as views.rs sends them: framed from the
 // stand-in's placeholder unless a real intent server is given (PAGES).
 const pages = () =>
-  PAGE_LIST.filter(([k]) => ws.some((w) => w.key === k)).map(([k, kind, path, label, state, waiting]) => ({ ws: byKey[k].id, kind, path, label, state, waiting, since: ago(10) }));
+  PAGE_LIST.filter(([k]) => ws.some((w) => w.key === k)).map(([k, kind, path, label, state, waiting]) => ({ ws: byKey[k].id, kind, path, label, state, waiting, since: ago(10), root: treeOf(byKey[k]) }));
 let tucked = [
   { path: `${TREES}/legacy-cart`, level: "tuck", at: ago(60 * 26), name: "legacy-cart", branch: "sam/legacy-cart", workspaces: [], waiting: false, last: ago(60 * 26) },
   { path: `${TREES}/gift-cards`, level: "tuck", at: ago(60 * 50), name: "gift-cards", branch: "sam/gift-cards", workspaces: [], waiting: false, last: ago(60 * 49) },
@@ -567,7 +577,8 @@ const landing41 = {
       },
     },
   },
-  overall: { status: "landing", stage: "deploy", recipe: "deploy", live: false },
+  // As crew-core's landing.rs overall() reads it: a recipe waiting on a person comes first.
+  overall: { status: "awaiting", stage: "notebook", recipe: "notebook", live: false },
 };
 const LAND_LOG = {
   deploy: ["$ npm ci", "added 412 packages in 9s", "$ npm run build", "built dist/ in 3.1s", "$ scripts/deploy.sh", "uploading dist/ (2.4 MB)", "waiting on the rollout: 2 of 4 hosts"],
@@ -784,6 +795,88 @@ const EXCHANGE = {
   ui: ["Put the coupon field above the total, with its error under it.", "Wiring the field into the checkout form now: it posts to /api/coupons/apply and shows the server's message under the input."],
   search: ["Merge it once the checks pass.", "PR #41 merged into main. The worktree has nothing unpushed, so it can be reclaimed."],
 };
+// A review as `lookout list --json --root` reports it (lookout/lib/summary.mjs).
+function reviewSum(id, title, min, o = {}) {
+  const counts = { blocker: 0, major: 0, minor: 0, nit: 0, ...(o.counts ?? {}) };
+  const stage = o.stage ?? "past";
+  return {
+    id, title, root: o.root ?? "", branch: "", plan: o.plan ?? "", inc: o.inc ?? null,
+    createdAt: iso(ago(min + 20)), updatedAt: iso(ago(min)), reviewedAt: stage === "finding" ? null : iso(ago(min + 5)),
+    reviewer: o.reviewer ?? "agent", agentMayClose: !!o.agentMayClose, stage,
+    gate: o.gate ?? { code: 0, why: "no open findings" }, counts,
+    unaddressed: o.unaddressed ?? 0, addressed: o.addressed ?? 0,
+    round: { sealed: 0, pending: 0, max: 2, n: 0, ...(o.round ?? {}) },
+    claims: { unchecked: 0, broken: 0, ...(o.claims ?? {}) },
+    needsPerson: !!o.needsPerson, closeIds: o.closeIds ?? [], past: stage === "past",
+    closedAt: stage === "past" ? iso(ago(min)) : null, files: o.files ?? 4,
+  };
+}
+// The Wake's Reviews shelf, by worktree: live reviews at each stage, and past ones.
+const REVIEWS = {
+  api: [
+    reviewSum("demo-coupons-inc2", "demo-coupons · increment 2", 6, { plan: "demo-coupons", inc: 2, stage: "finding", reviewer: "panel", gate: { code: 3, why: "no reviewer has reported on this review yet" } }),
+    reviewSum("rv-coupons-inc1", "demo-coupons · increment 1", 60, { plan: "demo-coupons", inc: 1, stage: "close", needsPerson: true, closeIds: ["f2"], addressed: 1, counts: { minor: 1 }, round: { sealed: 1, n: 1 } }),
+    reviewSum("coupons-api-spike", "coupons-api vs main · the lookup spike", 60 * 26, { round: { sealed: 1, n: 1 } }),
+    reviewSum("coupons-ui-inc1", "coupons-ui · increment 1", 60 * 50, { reviewer: "panel", round: { sealed: 2, n: 2 } }),
+  ],
+  checkout: [
+    reviewSum("checkout-errors-delivery", "checkout-errors · delivery", 40, { plan: "checkout-errors", inc: "all", stage: "claims", gate: { code: 4, why: "3 assumption(s) wait on the claims check" }, claims: { unchecked: 3 }, addressed: 2, counts: { major: 1, minor: 2 }, unaddressed: 1 }),
+  ],
+  search: [reviewSum("rv-search-41", "search-index · increment 3", 43, { plan: "search-index", inc: 3, round: { sealed: 1, n: 1 } })],
+};
+// deep-plan status rows for a worktree's plan, each increment's go and done
+// times placed around the Wake rows its "go N" turns left.
+function plansOf(w) {
+  if (!w.plan) return [];
+  const rows = WAKE.filter(([, k]) => k === w.key);
+  const increments = Array.from({ length: w.plan.total }, (_, i) => {
+    const n = i + 1;
+    const mins = rows.filter((r) => r[5].prompt === `go ${n}`).map((r) => r[4]);
+    const done = n <= w.plan.done;
+    if (!mins.length) return { n, title: `increment ${n}`, status: done ? "done" : "pending", authorizedAt: 0, doneAt: 0 };
+    return { n, title: `increment ${n}`, status: done ? "done" : "working", authorizedAt: ago(Math.max(...mins) + 3), doneAt: done ? ago(Math.min(...mins) - 2) : 0 };
+  });
+  // As deep-plan status gives them: phase, progress, checks still to run on
+  // the open increment, and the sealed scenarios' summary (titles and scores).
+  const open = increments.find((i) => i.status === "working");
+  const scenarios = {
+    "demo-coupons": { count: 6, last: { at: iso(ago(25)), pass: false, full: true, threshold: 0.8, met: 5, total: 6, failing: [{ id: "s4", title: "A percent-off code rounds the total down", score: 0.4 }] }, waiting: 0 },
+    "checkout-errors": { count: 4, last: null, waiting: 2 },
+    "search-index": { count: 5, last: { at: iso(ago(60 * 20)), pass: true, full: true, threshold: 0.8, met: 5, total: 5, failing: [] }, waiting: 0 },
+  }[w.plan.slug];
+  return [{
+    slug: w.plan.slug, title: w.plan.title, root: treeOf(w), realRoot: treeOf(w),
+    phase: w.plan.phase === "working" ? "implementing" : w.plan.phase, progress: { total: w.plan.total, done: w.plan.done },
+    checksOutstanding: open ? [{ n: open.n, id: "test-unit", kind: "test", status: "pending" }, { n: open.n, id: "review", kind: "review", status: "pending" }] : [],
+    ...(scenarios ? { scenarios } : {}),
+    // Who gives each go, as deep-plan status says it: demo-coupons goes on by
+    // itself and stops for a person at its last increment; the rest are a person's.
+    ...goOf(w.plan.slug, increments),
+  }];
+}
+function goOf(slug, increments) {
+  const auto = slug === "demo-coupons";
+  const stop = { 3: "the coupon table's migration runs on prod data" };
+  return {
+    go: auto ? { mode: "auto", between: "draft-pr" } : { mode: "human" },
+    review: { increments: auto ? [1, 2] : [1], delivery: true, reviewer: "agent", agentMayClose: auto },
+    policy: { why: ".seamux/policy.json on origin/main" },
+    increments: increments.map((i) => ({
+      ...i,
+      level: auto && i.n === 3 ? "supervised" : "auto-go",
+      go: !auto ? { by: "person", why: "this plan's go is a person's" }
+        : i.n === 1 ? { by: "person", why: "the first go comes after the alignment check, from a person" }
+        : stop[i.n] ? { by: "person", why: stop[i.n] }
+        : { by: "auto", why: `follows on once increment ${i.n - 1}'s checks pass, after a draft PR` },
+    })),
+  };
+}
+// The demo workspace whose worktree is `dir`.
+function wakeOf(dir) {
+  const d = (dir ?? "").replace(/\/+$/, "");
+  return WORKSPACES.find((w) => treeOf(w) === d) ?? null;
+}
+
 /** A workspace's PRs as the Wake lists them (crew-sync's list for its worktree). */
 function wakePrs(dir) {
   const d = (dir ?? "").replace(/\/+$/, "");
@@ -1285,10 +1378,17 @@ const handlers = {
   },
   // A plan, ask or review row opens as a sheet page, as the app's does with
   // here: the rest says it went to cmux.
-  wake_open: ({ id, here }) => {
+  wake_open: ({ id, sub, here }) => {
     const row = WAKE.find(([i]) => i === id);
     const kind = row?.[2];
+    // A plan's scenarios page, as wake.rs opens it (the app adds the page's key).
+    if (here && kind === "plan" && sub === "scenarios" && row?.[5].locator) return { sheet: `/scenarios/${row[5].locator}`, detail: "" };
     if (here && row?.[5].locator && ["plan", "ask", "review"].includes(kind)) return { sheet: `/${kind}/${row[5].locator}`, detail: "" };
+    // A chart's studio is a page on this machine, for the Dock's web view.
+    if (here && kind === "chart" && (sub === "" || sub === "studio")) {
+      opening("wake_open", { id, sub, here });
+      return { sheet: null, web: `http://127.0.0.1:7360/room/r1/#${row[5].locator.split("/")[1]}`, detail: "" };
+    }
     opening("wake_open", { id, here });
     return { sheet: null, detail: "opened in cmux" };
   },
@@ -1379,6 +1479,18 @@ const handlers = {
   // A pane's strips and banners. Nothing is held and nothing stopped in the
   // demo, so those banners stay away, as on a quiet pane.
   wake_prs: ({ dir }) => wakePrs(dir),
+  wake_reviews: ({ dir }) => {
+    const w = wakeOf(dir);
+    return w ? (REVIEWS[w.key] ?? []).map((r) => ({ ...r, root: treeOf(w) })) : [];
+  },
+  wake_charts: ({ paths }) => (paths ?? []).map((p) => {
+    const id = p.split("/").pop();
+    return CHARTS[id] ? { path: p, room: "r1", id, ...CHARTS[id] } : null;
+  }).filter(Boolean),
+  wake_plans: ({ dir }) => {
+    const w = wakeOf(dir);
+    return w ? plansOf(w) : [];
+  },
   bg_shells: ({ surface, tails }) => shellsOf(surface, tails),
   bg_stop: ({ surface, id }) => stopShell(surface, id),
   pane_held: ({ surface }) => (surface === W.docs.surface ? heldDocs : null),
@@ -1467,7 +1579,53 @@ const handlers = {
 const unknown = new Set();
 mockWindows("main");
 // The Wake's images stream from the app's wakefile: scheme by row id; here, drawn.
-window.__TAURI_INTERNALS__.convertFileSrc = (id, protocol) => (protocol === "wakefile" && WAKE.some(([i, , kind]) => String(i) === id && kind === "image") ? demoShot(id) : `${protocol}://localhost/${id}`);
+// The Wake's videos: the demo has no video files, so one short clip is drawn
+// on a canvas and recorded at load; every video row streams it. Without a
+// recorder, video rows keep their play tile.
+let demoClip = null;
+(async () => {
+  try {
+    const c = document.createElement("canvas");
+    c.width = 320;
+    c.height = 200;
+    const g = c.getContext("2d");
+    const rec = new MediaRecorder(c.captureStream(15), { mimeType: "video/webm" });
+    const parts = [];
+    rec.ondataavailable = (e) => parts.push(e.data);
+    const stopped = new Promise((r) => (rec.onstop = r));
+    rec.start();
+    const t0 = performance.now();
+    await new Promise((done) => {
+      const frame = () => {
+        const t = (performance.now() - t0) / 1000;
+        g.fillStyle = "hsl(200 30% 88%)";
+        g.fillRect(0, 0, 320, 200);
+        g.fillStyle = "hsl(200 35% 30%)";
+        g.fillRect(0, 0, 320, 22);
+        g.fillStyle = "#fff";
+        g.fillRect(90, 40, 140, 130);
+        g.fillStyle = "hsl(150 45% 40%)";
+        g.fillRect(105, 140, 110 * Math.min(1, t / 1.2), 14);
+        g.fillStyle = "#333";
+        g.font = "14px sans-serif";
+        g.fillText("Order summary", 105, 66);
+        if (t < 1.2) requestAnimationFrame(frame);
+        else done();
+      };
+      frame();
+    });
+    rec.stop();
+    await stopped;
+    demoClip = URL.createObjectURL(new Blob(parts, { type: "video/webm" }));
+  } catch {
+    /* no recorder here */
+  }
+})();
+const kindOfRow = (id) => WAKE.find(([i]) => String(i) === id)?.[2];
+window.__TAURI_INTERNALS__.convertFileSrc = (id, protocol) =>
+  protocol === "wakefile" && kindOfRow(id) === "image" ? demoShot(id)
+  : protocol === "wakefile" && kindOfRow(id) === "video" && demoClip ? demoClip
+  : `${protocol}://localhost/${id}`;
 mockIPC(
   async (cmd, args) => {
     const h = handlers[cmd];

@@ -10,10 +10,16 @@ use serde_json::Value;
 
 /// How a worktree is quieted: "mute" (until it needs you) | "snooze" (until
 /// `until`, ms since the epoch) | "tuck" (until the person brings it back).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A parked tuck also carries `park` ("pending" until its workspaces close,
+/// then "closed"), the workspaces it closes, and its name, so a reader can
+/// show it once nothing of it is open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Quiet {
     pub level: String,
     pub until: Option<u64>,
+    pub park: Option<String>,
+    pub name: String,
+    pub workspaces: Vec<String>,
 }
 
 impl Quiet {
@@ -40,7 +46,17 @@ pub fn levels(text: &str, now_ms: u64) -> HashMap<String, Quiet> {
                 "snooze" => Some(e.get("until")?.as_u64().filter(|u| *u > now_ms)?),
                 _ => return None,
             };
-            Some((path.to_string(), Quiet { level: level.to_string(), until }))
+            let park = match (level, e.get("park").and_then(Value::as_str)) {
+                ("tuck", Some(p @ ("pending" | "closed"))) => Some(p.to_string()),
+                _ => None,
+            };
+            let workspaces = if park.is_some() {
+                e.get("workspaces").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
+            } else {
+                Vec::new()
+            };
+            let name = e.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            Some((path.to_string(), Quiet { level: level.to_string(), until, park, name, workspaces }))
         })
         .collect()
 }
@@ -61,8 +77,17 @@ mod tests {
     }
 
     #[test]
+    fn a_park_rides_on_a_tuck_only() {
+        let text = r#"{"version":1,"entries":[{"path":"/w/a","level":"tuck","at":1,"name":"a","park":"closed","workspaces":["W1"]},{"path":"/w/b","level":"mute","at":1,"park":"closed"},{"path":"/w/c","level":"tuck","at":1,"park":"odd","workspaces":["W2"]}]}"#;
+        let lv = levels(text, 0);
+        assert_eq!((lv["/w/a"].park.as_deref(), lv["/w/a"].workspaces.clone(), lv["/w/a"].name.as_str()), (Some("closed"), vec!["W1".to_string()], "a"));
+        assert_eq!(lv["/w/b"].park, None, "a mute is never parked");
+        assert_eq!((lv["/w/c"].park.clone(), lv["/w/c"].workspaces.len()), (None, 0), "an unknown park word is a plain tuck");
+    }
+
+    #[test]
     fn snoozed_and_tucked_are_hidden_and_muted_is_not() {
-        let q = |l: &str| Quiet { level: l.into(), until: None };
+        let q = |l: &str| Quiet { level: l.into(), ..Default::default() };
         assert!(q("tuck").hidden() && q("snooze").hidden());
         assert!(!q("mute").hidden(), "muted shows when it needs you");
     }

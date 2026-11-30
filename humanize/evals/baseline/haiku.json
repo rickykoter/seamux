@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "plugin": "humanize",
+  "model": "haiku",
+  "claudeVersion": "2.1.332",
+  "costUsd": 0.0363,
+  "cases": {
+    "fires-on-humanize-request": {
+      "runs": 3,
+      "score": 0.5,
+      "graders": {
+        "fired": 0,
+        "no-em-dash": 3
+      },
+      "errors": 0,
+      "perRun": {
+        "score": [
+          0.5,
+          0.0
+        ],
+        "costUsd": [
+          0.0014,
+          0.0001
+        ],
+        "seconds": [
+          2.3333,
+          0.5774
+        ],
+        "turns": [
+          1.0,
+          0.0
+        ]
+      }
+    },
+    "keeps-ids-and-code": {
+      "runs": 3,
+      "score": 1.0,
+      "graders": {
+        "code-kept": 3,
+        "file-kept": 3,
+        "fired": 3,
+        "id-kept": 3,
+        "no-em-dash": 3
+      },
+      "errors": 0,
+      "perRun": {
+        "score": [
+          1.0,
+          0.0
+        ],
+        "costUsd": [
+          0.0026,
+          0.0001
+        ],
+        "seconds": [
+          5.6667,
+          0.5774
+        ],
+        "turns": [
+          3.0,
+          0.0
+        ]
+      }
+    },
+    "leaves-plain-text": {
+      "runs": 3,
+      "score": 1.0,
+      "graders": {
+        "fired": 3,
+        "rule-kept": 3,
+        "unchanged": 3
+      },
+      "errors": 0,
+      "perRun": {
+        "score": [
+          1.0,
+          0.0
+        ],
+        "costUsd": [
+          0.0026,
+          0.0001
+        ],
+        "seconds": [
+          8.3333,
+          0.5774
+        ],
+        "turns": [
+          3.0,
+          0.0
+        ]
+      }
+    },
+    "quiet-on-grammar-question": {
+      "runs": 3,
+      "score": 1.0,
+      "graders": {
+        "quiet": 3
+      },
+      "errors": 0,
+      "perRun": {
+        "score": [
+          1.0,
+          0.0
+        ],
+        "costUsd": [
+          0.0014,
+          0.0
+        ],
+        "seconds": [
+          2.0,
+          0.0
+        ],
+        "turns": [
+          1.0,
+          0.0
+        ]
+      }
+    },
+    "rewrites-puffery": {
+      "runs": 3,
+      "score": 0.9167,
+      "graders": {
+        "claims-kept": 2,
+        "fired": 3,
+        "no-em-dash": 3,
+        "no-puffery": 3
+      },
+      "errors": 0,
+      "perRun": {
+        "score": [
+          0.9167,
+          0.1443
+        ],
+        "costUsd": [
+          0.0041,
+          0.0002
+        ],
+        "seconds": [
+          11.3333,
+          0.5774
+        ],
+        "turns": [
+          3.0,
+          0.0
+        ]
+      }
+    }
+  }
+}

@@ -83,6 +83,8 @@ export class DockView {
     this.newws.onMade = (ws) => {
       this.fresh = { ws, until: Date.now() + 20_000 };
       this.select(ws, true);
+      // Its band sweeps in once, when its colour first arrives.
+      this.sheet.sweepFor(ws);
     };
     const grip = document.createElement("div");
     grip.className = "dock-grip";
@@ -129,11 +131,11 @@ export class DockView {
         this.select(d.ws, true, "wake");
         this.sheet.showPrs(typeof pg?.group === "string" ? pg.group : "");
       }
-      // The board's ⋯ menu: mute, snooze, tuck away or bring back, as the
-      // views do. A snooze carries its end (ms since the epoch).
+      // The board's ⋯ menu: mute, snooze, tuck away, park or bring back, as
+      // the views do. A snooze carries its end (ms since the epoch).
       const t = d as { level?: unknown; name?: unknown; until?: unknown } | null;
       const until = typeof t?.until === "number" && Number.isFinite(t.until) ? t.until : undefined;
-      const lvl = t?.level === "snooze" ? (until ? "snooze" : null) : t?.level === "mute" || t?.level === "tuck" || t?.level === "none" ? t.level : null;
+      const lvl = t?.level === "snooze" ? (until ? "snooze" : null) : t?.level === "mute" || t?.level === "tuck" || t?.level === "park" || t?.level === "none" ? t.level : null;
       if (d?.crew === "tuck" && typeof d.ws === "string" && d.ws && lvl) {
         void setLevel(d.ws, typeof t?.name === "string" ? t.name : d.ws, lvl, this.levels[d.ws], until);
       }

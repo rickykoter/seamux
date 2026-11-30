@@ -225,12 +225,24 @@
      Lifts and shades. Hover grounds sit under text (--gnd); the rest are
      washes over whatever ground is there. */
   --bg-hover:#2f3639; --bg-press:#374145; --bg-kid-hover:#323b40; --track:#727d76; --sel:#dbbc7f;
+  /* The card the app shows (intent.js .appsel): its body is lifted
+     (--sel-body), and its header sits darker than the body, a wash over
+     whatever ground and corner colour are there (--sel-head). Light keeps the
+     body at the card's own ground, so the darker header still leaves amber
+     words 4.5:1. */
+  --sel-head:rgba(0,0,0,.24); --sel-body:var(--bg-hover);
   --hover-a:rgba(255,255,255,.05); --hover-b:rgba(255,255,255,.07); --hover-c:rgba(255,255,255,.1);
   --hover-fg:rgba(211,198,170,.07); --shadow:rgba(0,0,0,.35);
   /* intent.js's: a delegated go chip, and the toast that says why a click failed. */
   --muted-edge:#4f585e; --muted-tx:#9da9a0; --toast-bg:#3a2a2c; --toast-tx:#f2d4d4;
   /* The confetti's pale bit. */
   --spark:#F5F5F7;
+  /* How light a worktree's own colour is held when it washes a card's
+     corner (.row.owned): cmux's are dark, Everforest's light. */
+  --own-lo:.62; --own-hi:.8;
+  /* ...and when it rings the card the app shows (intent.js .appsel): 3:1
+     on the ground in both themes. */
+  --ring-lo:.67; --ring-hi:.82;
   /* The cat's shelf and its skies. Dark: the cat's charcoal was picked
      against a near-black ground. Light: pale skies, where the charcoal
      carries the cat. */
@@ -251,10 +263,12 @@
   --quiet:#7f8b80;
   --issue:#5f4bb6;
   --bg-hover:#ebe6cd; --bg-press:#e4dfc5; --bg-kid-hover:#e6e1c8; --track:#dcd8c0; --sel:#c08000;
+  --sel-head:rgba(60,50,20,.07); --sel-body:var(--bg1);
   --hover-a:rgba(60,50,20,.05); --hover-b:rgba(60,50,20,.07); --hover-c:rgba(60,50,20,.1);
   --hover-fg:rgba(92,106,114,.08); --shadow:rgba(60,50,20,.16);
   --muted-edge:#c9cdb6; --muted-tx:#55625a; --toast-bg:#fde3da; --toast-tx:#8f2f2e;
   --spark:#5c6a72;
+  --own-lo:.8; --own-hi:.9; --ring-lo:.4; --ring-hi:.54;
   --shelf:#e6e2cc; --shelf-edge:#d5d0b8;
   --sky-dawn:linear-gradient(#eadbd0,#f0cdb6); --sky-day:linear-gradient(#d3e4e6,#c0d8dc);
   --sky-dusk:linear-gradient(#dccbd8,#eac4aa); --sky-night:#a9b6c7;
@@ -269,10 +283,12 @@
   --quiet:#7f8b80;
   --issue:#5f4bb6;
   --bg-hover:#ebe6cd; --bg-press:#e4dfc5; --bg-kid-hover:#e6e1c8; --track:#dcd8c0; --sel:#c08000;
+  --sel-head:rgba(60,50,20,.07); --sel-body:var(--bg1);
   --hover-a:rgba(60,50,20,.05); --hover-b:rgba(60,50,20,.07); --hover-c:rgba(60,50,20,.1);
   --hover-fg:rgba(92,106,114,.08); --shadow:rgba(60,50,20,.16);
   --muted-edge:#c9cdb6; --muted-tx:#55625a; --toast-bg:#fde3da; --toast-tx:#8f2f2e;
   --spark:#5c6a72;
+  --own-lo:.8; --own-hi:.9; --ring-lo:.4; --ring-hi:.54;
   --shelf:#e6e2cc; --shelf-edge:#d5d0b8;
   --sky-dawn:linear-gradient(#eadbd0,#f0cdb6); --sky-day:linear-gradient(#d3e4e6,#c0d8dc);
   --sky-dusk:linear-gradient(#dccbd8,#eac4aa); --sky-night:#a9b6c7;
@@ -450,11 +466,24 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 #tally{display:inline-flex;flex-wrap:wrap;gap:2px 9px;
   font:500 var(--fs-1)/1.35 system-ui;color:var(--grey)}
 #tally:empty{display:none}
-/* Shown while any card is open (render.js, intent.js): folds them all. */
-#foldall{margin-left:auto;flex:none;align-self:center;background:none;border:0;padding:0 2px;cursor:pointer;
-  font:500 var(--fs-1)/1.35 system-ui;color:var(--grey);text-decoration:underline;text-decoration-color:var(--edge);
-  text-underline-offset:3px}
-#foldall:hover,#foldall:focus-visible{color:var(--fg);text-decoration-color:currentColor}
+/* One button folds every open card, or opens every folded one when none
+   is open (render.js, intent.js set data-mode). It shows while the board has
+   any card that folds. A ghost button with a chevron and words, 24px tall,
+   at the right end of the line under the headline (after the cat's words and
+   the stamp, which shows on hover):
+   the headline line has no room for it, and its negative block margin keeps
+   the line it is on from growing. */
+#foldall{margin:-5px 0 -5px 8px;flex:none;align-self:center;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 9px 0 8px;
+  border:1px solid var(--edge);border-radius:6px;background:transparent;
+  font:500 var(--fs-2)/1 system-ui;color:var(--fg2)}
+#foldall:hover{background:var(--hover-b);color:var(--fg)}
+#foldall:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+#foldall::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:1.6px 0 0 1.6px;
+  transform:translateY(2px) rotate(45deg)}
+#foldall[data-mode=expand]::before{transform:translateY(-2px) rotate(225deg)}
+#foldall .fa-e,#foldall[data-mode=expand] .fa-c{display:none}
+#foldall[data-mode=expand] .fa-e{display:inline}
 /* Hidden, it keeps its room: the row wraps the same whether it shows or not,
    so opening or folding a card never moves the rows below. */
 #foldall[hidden]{display:inline-block;visibility:hidden}
@@ -472,9 +501,9 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 /* --- a card ------------------------------------------------------------ */
 /* A card. No edge stripe: the tier is on the badge, the dial and the frame
    (--c), and the card that needs you keeps its tinted ground, the
-   page's one loud thing. The worktree's own colour is the ring round the
-   row you stand in, and only that: a dot beside the name or the branch
-   read as one more state.
+   page's one loud thing. The worktree's own colour is a wash in every
+   card's corner (.row.owned) and the ring round the row you stand in; never
+   a dot or a stripe, which read as one more state.
    The header is the jump (.top.jumps, render.js): the same target folded or
    not, its ground lifting on hover; a pressed header says how it went
    (.hit/.ok/.bad, intent.js). The caret folds.
@@ -536,15 +565,40 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .said .rsn{color:var(--fg);font-weight:600}
 .said code{font:var(--fs-2) ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--running-t)}
 
+/* A card that needs you keeps an amber hairline wherever you stand, so the
+   strongest stroke on the rail is never only "you are here". */
+.row.attend{box-shadow:0 0 0 1px var(--attend)}
 /* Where you are standing. A ring in the worktree's OWN colour, so the card, the
    VS Code title bar and the pane frame are all wearing the same hex. The card's
    ground does not change: a lighter ground was the one place text fell under
    4.5:1. Falls back to grey when a workspace has no colour set. */
 .row.here{box-shadow:0 0 0 2px var(--own,var(--grey))}
+/* The ring sits outside the card: room below it, so it never touches the
+   next card's header (a near-miss there jumps). */
+.row.here{margin-bottom:7px}
+/* Both: the amber hairline stays, just outside the worktree's ring. */
+.row.attend.here{box-shadow:0 0 0 2px var(--own,var(--grey)),0 0 0 3px var(--attend)}
+/* Every card wears its worktree's colour quietly: a wash from the corner
+   behind the dial that fades out before the words, so it reads as whose
+   card, not how it is doing (a dot or a stripe read as one more state).
+   The colour's lightness is held per theme (--own-lo/--own-hi) so a dark
+   cmux colour still shows and the ground under the name keeps 4.5:1. */
+.row.owned,.kids>.row.kid.owned{--own-w:oklch(from var(--own) clamp(var(--own-lo),l,var(--own-hi)) c h);
+  --own-r:oklch(from var(--own) clamp(var(--ring-lo),l,var(--ring-hi)) c h);
+  background-image:radial-gradient(150px 64px at 0 0,color-mix(in oklch,var(--own-w) 30%,transparent),color-mix(in oklch,var(--own-w) 0%,transparent) 85%)}
+/* A workspace made since the last push lands in its colour: once the card
+   has faded in and its neighbours have slid (200ms), the wash blooms over
+   the whole card once and settles to the corner. render.js marks it
+   .fresh, never on the first push, so a reload does not bloom every card. */
+.row.owned.fresh{isolation:isolate}
+.row.owned.fresh::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(130% 160% at 0 0,color-mix(in oklch,var(--own-w) 45%,transparent),transparent 70%);
+  opacity:0;animation:bloom 520ms cubic-bezier(.23,1,.32,1) 200ms 1 backwards}
+@keyframes bloom{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
 
 /* --- the button row ---------------------------------------------------- */
-/* Every target is at least 22px tall: small, since they are clicked rarely,
-   but still easy to hit while doing something else. The first chip is the one that resolves the row, and on the
+/* Every target is at least 24px tall (WCAG 2.5.8's floor): small, since they
+   are clicked rarely, but still easy to hit while doing something else. The first chip is the one that resolves the row, and on the
    tiers that ask something of you -- attend, wilt, done -- it is filled, in
    the app's one primary style (--pri), never the tier's colour: the tier is
    on the card's ring, badge and frame, and amber spent on a fifth thing
@@ -561,10 +615,19 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .held.open .hc{white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto}
 .held .hm{display:block;margin-top:2px;color:inherit;font:italic var(--fs-1)/1.3 system-ui}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
-.chip{display:inline-flex;align-items:center;min-height:22px;padding:0 8px;border-radius:6px;
+/* Room between a card's buttons and the branch link under them, so the
+   filled one is never a near-miss for the link. */
+.chips+.foot{margin-top:6px}
+.chip{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:6px;
   border:1px solid var(--edge);background:transparent;color:var(--fg);
   font:500 var(--fs-2)/1 system-ui;white-space:nowrap;user-select:none;-webkit-user-select:none}
 .chip.pri{background:var(--pri);border-color:var(--pri);color:var(--ink);font-weight:600}
+/* Press: a chip dips while held and springs back, the app's own press
+   (index.html). Transform only; none of it under reduced motion. */
+@media (prefers-reduced-motion:no-preference){
+.chip,#foldall{transition:transform .1s cubic-bezier(.23,1,.32,1)}
+.chip:active,#foldall:active{transform:scale(.97)}
+}
 .chip.pri:hover{filter:brightness(1.12)}
 .chip.sig{font-weight:500}
 /* A signal the collector sends in attend's amber (lookout running, CI
@@ -611,7 +674,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    elapsed time (render.js ticks it) and a finished agent's badge. Indented
    under the pane's dot. A notice row (.note) says no adapter reads the work,
    or one failed. Only a row new on this push fades in. */
-.ag{display:flex;align-items:center;gap:6px;min-height:22px;padding:0 6px 0 20px;margin:0 -6px;
+.ag{display:flex;align-items:center;gap:6px;min-height:24px;padding:0 6px 0 20px;margin:0 -6px;
   border-radius:5px;font:var(--fs-1)/1.3 system-ui;color:var(--fg);cursor:pointer;min-width:0;--ac:var(--quiet)}
 .ag:hover{background:var(--hover-fg)}
 .ag.run{--ac:var(--running)} .ag.ok{--ac:var(--done)} .ag.bad{--ac:var(--wilt)} .ag.need{--ac:var(--attend)}
@@ -660,7 +723,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 /* A worktree's many PRs as tally pills (crew-core prs.rs): open, a dashed
    draft, amber for those waiting on people, then a plain merged count. Red
    only where a check failed; a gate is never red. */
-.foot>.prp{display:inline-flex;align-items:center;gap:4px;min-height:20px;line-height:18px;padding:0 6px;
+.foot>.prp{display:inline-flex;align-items:center;gap:4px;min-height:24px;box-sizing:border-box;line-height:18px;padding:0 6px;
   border:1px solid var(--edge);border-radius:9px;cursor:pointer;color:var(--fg2)}
 .foot>.prp.draft{border-style:dashed}
 .foot>.prp.people{color:var(--attend-t);border-color:var(--attend)}
@@ -746,13 +809,14 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .why{flex:none;margin-left:6px;color:var(--grey);font:400 var(--fs-2)/1.2 system-ui;white-space:nowrap}
 /* A settled row's reclaim, a link in its why. */
 .why>.rcl{color:var(--fg2);cursor:pointer;text-decoration:underline;text-decoration-color:var(--edge);
-  text-decoration-thickness:1px;text-underline-offset:3px}
+  text-decoration-thickness:1px;text-underline-offset:3px;
+  display:inline-flex;align-items:center;min-height:24px;margin:-6px -3px;padding:0 3px}
 .why>.rcl:hover{color:var(--fg);text-decoration-color:var(--fg)}
 /* The badge's slot: the badge, then the ⋯ after it in the line, never over it,
    so the badge and a limit's pill read in full while you point at them. */
 .bs{flex:none;display:inline-flex;align-items:center;min-height:20px}
 .bs.nob{margin-left:-7px}
-.tk{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:20px;
+.tk{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;
   margin-left:2px;border-radius:5px;color:var(--grey);cursor:pointer}
 .tk:hover,.row.tkopen .tk{background:var(--bg2);color:var(--fg)}
 /* The ⋯ waits for the pointer or the keyboard on its row, or its open menu,
@@ -792,13 +856,27 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .kid .kidhd .nm{font-size:var(--fs-3);font-weight:500}
 .kid.attend .kidhd .nm,.kid.wilt .kidhd .nm{font-weight:600}
 .kidhd .chip{flex:none;padding:0 7px}
-/* The fold: a real button with a 24px target, though the mark is small. */
-.caret{flex:none;width:24px;height:24px;margin:-4px -6px -4px -8px;padding:0;border:0;border-radius:5px;
-  background:none;color:var(--grey);font-size:var(--fs-1);line-height:24px;text-align:center;cursor:pointer}
+/* The fold: a gutter, the strip from the card's left edge to its dial, the
+   full height of its header line (a card's: its top edge to its bottom edge
+   folded). A hover lights the whole strip; the header beside it still jumps.
+   The negative right margin gives back what the strip took, so the dial and
+   the name sit where they always did. The chevron is drawn, not a glyph:
+   a 6px stroke reads at a glance where a ▸ was a grey speck. No motion: a
+   fold is instant. */
+.caret{flex:none;align-self:stretch;display:inline-flex;align-items:center;justify-content:center;
+  width:28px;min-height:24px;margin:-6px -5px -6px -9px;padding:0;border:0;border-radius:9px 4px 4px 9px;
+  background:none;color:var(--fg2);cursor:pointer}
+.row.open>.top>.caret{margin-bottom:-2px;border-radius:9px 4px 4px 4px}
+.row.quiet>.top>.caret{margin-top:-4px;margin-bottom:-4px;border-radius:7px 4px 4px 7px}
+.kids>.row.kid>.kidhd>.caret{margin:-3px -6px -3px -8px;border-radius:6px}
 .caret:hover{background:var(--hover-b);color:var(--fg)}
+/* While the pointer is on the gutter, the header around it does not light as
+   the jump: the one lit thing is what a click will do. */
+.top.jumps:has(>.caret:hover){background:none}
 .caret:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.caret::before{content:"\25B8"}
-.row.open>.top>.caret::before{content:"\25BE"}
+.caret::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.6px 1.6px 0;
+  transform:translateX(-1px) rotate(-45deg)}
+.row.open>.top>.caret::before{transform:translateY(-1px) rotate(45deg)}
 .said.nest{margin:0 0 8px 35px;cursor:pointer}
 .kbody{display:none;padding:0 0 10px 15px}
 .kbody>.said:first-child{margin-top:0}
@@ -889,7 +967,8 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   /* The board. */
   .row.up,.row.attend .chip.pri,.row.running>.top>.dial.pending .arc,.row.ripple,
   .row.famdone,.row.up.ripple,.row.up.famdone,.confetti i,#shelf[data-sky=night] .stars,
-  .ag.new{animation:none}
+  .ag.new,.row.owned.fresh::after{animation:none}
+  .right{transition:none}
   #shelf .sky,#shelf .orb{transition:none}
 }
 
@@ -919,7 +998,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 #news-lede b,#news-body b{color:var(--fg);font-weight:600}
 #news-lede code,#news-body code{color:var(--running-t);font-size:var(--fs-2)}
 #news-body{margin-top:5px}
-.ni{margin:0 0 4px;padding-left:7px;border-left:2px solid var(--quiet);
+.ni{margin:0 0 4px;padding:2px 0 2px 7px;min-height:24px;box-sizing:border-box;border-left:2px solid var(--quiet);
   color:var(--fg2);font-size:var(--fs-3);line-height:1.45}
 .ni.attend{border-left-color:var(--attend)}
 .ni.wilt{border-left-color:var(--wilt)}
@@ -964,11 +1043,11 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   <div class="hud">
     <span id="need">…</span>
     <span id="tally"></span>
-    <button type="button" id="foldall" hidden>collapse all</button>
   </div>
   <div class="hud2">
     <span id="says"></span>
     <span class="right"><span id="src"></span><span id="stamp-label"></span><span id="stamp"></span></span>
+    <button type="button" id="foldall" data-mode="collapse" hidden><span class="fa-c">Collapse all</span><span class="fa-e">Expand all</span></button>
   </div>
 </header>
 <div id="rows" data-prev="{}" data-open="[]">

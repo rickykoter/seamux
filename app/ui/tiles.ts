@@ -33,6 +33,25 @@ export type Tile = {
 };
 export type Frame = { tiles: Tile[]; error: string | null };
 
+/** Whether a workspace colour sits near "needs you" amber (--role-attend,
+ *  #dfa000, hue 43°): cmux's Amber, Orange and Brown, Everforest's yellow.
+ *  Its marks then wear the colour as an outline, never a solid square, so a
+ *  solid amber mark keeps one meaning. A grey (low saturation) never is. */
+export function nearAttend(hex: string): boolean {
+  // #rgb, #rgba, #rrggbb or #rrggbbaa, as hexOf (sheet.ts) lets through; alpha is ignored.
+  const m = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(hex);
+  if (!m) return false;
+  const h6 = m[1] ?? [...m[2]].map((c) => c + c).join("");
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h6.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (s < 0.35) return false;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  return Math.abs(h - 43) <= 22;
+}
+
 /** 45s, 4m, 1h 5m, 2d: how long, short. */
 export function ago(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));

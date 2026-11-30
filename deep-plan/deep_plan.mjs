@@ -21,7 +21,8 @@ import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { validateDiagrams, validateSurface, mermaidPath, mermaidCandidates, VENDOR_DIR, MERMAID_HOME } from "./lib/validate.mjs";
 import { loadAdrConfig, resolveAdrDir, nextNumber, adrFileName, renderAdr, adrEntries, adrScanReport, followRenamed, numberTaken } from "./lib/adr.mjs";
-import { epicHtml, incrementMd, bundleReadme, incrementFileNames, checkLinesMd, handoffMd } from "./lib/cutover.mjs";
+import { epicHtml, incrementMd, bundleReadme, incrementFileNames, checkLinesMd, handoffMd,
+  nonGoalParts, nonGoalMd, nonGoalWarnings } from "./lib/cutover.mjs";
 import { checkEvidence } from "./lib/evidence.mjs";
 import { buildMap } from "./lib/map.mjs";
 import { SURFACE_CSS, SURFACE_JS, surfaceOpen, surfaceClose, fileTreeHtml, diagramCardHtml, diagramsForValidation } from "./lib/surface.mjs";
@@ -38,7 +39,7 @@ import * as SYNC from "./lib/sync.mjs";
 import { mergeStates, mergeFiles } from "./lib/merge.mjs";
 import { installRepo, checkRepo, targetRoot } from "./lib/install.mjs";
 import { EXT_DIR, listExt, runExt, extPath } from "./lib/ext.mjs";
-import { goPolicy, humanStop, goProblems, autoNext, policyProblems } from "./lib/autogo.mjs";
+import { goPolicy, humanStop, goProblems, autoNext, policyProblems, goOf, reviewedIncrements } from "./lib/autogo.mjs";
 import * as POL from "./lib/policy.mjs";
 import * as PACK from "./lib/pack.mjs";
 import { parseLink, gather, seedId, writeSeed, GH, ACLI } from "./lib/intake.mjs";
@@ -1177,7 +1178,7 @@ function mdPlan(spec, adrs = []) {
   // who learns that only at the end has already argued with the wrong plan.
   if ((spec.nonGoals || []).length) {
     L.push("## Non-goals", "");
-    for (const g of spec.nonGoals) L.push(`- ${typeof g === "string" ? g : g.nonGoal || JSON.stringify(g)}`);
+    for (const g of spec.nonGoals) L.push(nonGoalMd(g, JSON.stringify(g)));
     L.push("");
   }
   if (spec.simpler && spec.simpler.alternative)
@@ -1614,6 +1615,11 @@ code{background:var(--card);border-radius:4px;padding:1px 5px;font:var(--fs-3) v
 .inc{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:10px 0}
 .inc .st{float:right;font-size:var(--fs-2);padding:2px 8px;border-radius:10px;border:1px solid var(--line)}
 .dp-level{font-size:var(--fs-2);color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:0 6px;margin-left:6px}
+.dp-hand{display:flex;align-items:center;gap:6px;margin:-2px 0 -2px 14px;font-size:var(--fs-2);color:var(--dim)}
+.dp-hand .dp-mark{flex:none}
+.dp-hand[data-by="person"],.dp-hand[data-by="parent"]{color:var(--accent-t);font-weight:600}
+.dp-hand[data-by="person"] .dim,.dp-hand[data-by="parent"] .dim{font-weight:400}
+.dp-pol{list-style:none;padding-left:0;margin:8px 0}.dp-pol li{margin:4px 0}
 .st-done{color:var(--good-t)}.st-working{color:var(--accent-t)}.st-authorized{color:var(--accent-t)}
 .st-blocked{color:var(--bad-t)}.st-pending{color:var(--dim)}
 .dp-checks-st{list-style:none;padding-left:0;margin-bottom:4px}
@@ -2077,8 +2083,11 @@ ${obGaps ? `<p class="dim">gaps this plan fills:</p><ul>${obGaps}</ul>` : ""}` :
   // is to learn first why it exists and what it is deliberately not doing. A
   // reader who finds that out at the end has already argued with a plan
   // nobody proposed.
-  const nonGoals = (spec.nonGoals || []).map(g =>
-    `<li>${esc(typeof g === "string" ? g : g.nonGoal || "")}</li>`).join("");
+  const nonGoals = (spec.nonGoals || []).map(g => {
+    const p = nonGoalParts(g);
+    return `<li>${esc(p.text)}${p.label ? ` <span class="dim">· ${esc(p.label)}</span>` : ""}` +
+      `${p.later ? `<br><span class="dim">later: ${esc(p.later)}</span>` : ""}</li>`;
+  }).join("");
   const commits = (spec.commits || []).map(c => commitLi(c)).join("");
   return `<h1>${esc(spec.title)}</h1>
 <p class="dim">plan <code>${esc(spec.slug)}</code></p>
@@ -2808,6 +2817,51 @@ const PHASE_WORDS = { review: "waiting on the review", implementing: "building",
 // check passed, nothing is blocked and the plan matches what was approved,
 // the line says it is ready in the accent colour rather than a red "shut".
 const READY_GLYPH = glyphSvg(RING("var(--accent)") + `<path d="M5 3.9v4.2L8.2 6z" fill="var(--accent)"/>`);
+// Who gives an increment's go, drawn between the cards: a gate (a solid bar,
+// dashed for the family's parent) where the chain waits, a short arrow where
+// it follows on by itself. The Wake's plan card draws the same bar.
+const HAND_GLYPH = {
+  person: glyphSvg(`<path d="M6 0.6v10.8" fill="none" stroke="currentColor" stroke-width="2.8"/>`),
+  parent: glyphSvg(`<path d="M6 0.6v10.8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-dasharray="2.2 1.3"/>`),
+  auto: glyphSvg(`<path d="M6 1.5v8M3.4 6.9L6 9.5l2.6-2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`),
+};
+const HAND_SAID = { person: "waits for a person's go", parent: "waits for the parent agent's go", auto: "follows on by itself" };
+function handoffHtml(go, n, humanPlan) {
+  // On a plan where a person gives every go, the reason is the same at every
+  // gate: it goes in the tooltip, not on each line.
+  const why = go.by === "auto" ? go.why.replace(/^follows on /, "") : humanPlan && go.by === "person" ? "" : go.why;
+  return `<div class="dp-hand" data-by="${go.by}" title="increment ${n}: ${esc(go.why)}">${HAND_GLYPH[go.by] || ""}` +
+    `<span>${HAND_SAID[go.by] || go.by}</span>${why ? `<span class="dim"> · ${esc(why)}</span>` : ""}</div>`;
+}
+// "1", "1 and 2", "1, 2 and 3"
+const andList = ns => ns.length < 2 ? ns.join("") : `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`;
+// What the plan lets go alone and what it holds for a person: its go, the
+// repo policy's level for each increment's files, its reviews and scenarios.
+function policiesHtml(spec, st, gv) {
+  const incs = st.increments || [];
+  const stops = incs.filter(i => gv.incGo(i.n).by !== "auto").map(i => i.n);
+  const go = gv.go.mode === "parent" ? "the family's parent agent gives each increment its go, after reading its verdicts."
+    : gv.go.mode === "auto" ? `auto. Each increment follows on by itself once the one before passes its checks, ` +
+      `after ${gv.go.between === "draft-pr" ? "a draft PR" : "a commit"}. ${stops.length === 1 ? "Increment" : "Increments"} ${andList(stops)} wait for a person.`
+    : "a person gives every increment its go.";
+  const byLevel = new Map();
+  for (const i of incs) if (i.level) byLevel.set(i.level, [...(byLevel.get(i.level) || []), i.n]);
+  const level = !byLevel.size ? "" : byLevel.size === 1 ? `${esc([...byLevel.keys()][0])} for every increment's files`
+    : [...byLevel].map(([l, ns]) => `${esc(l)} for ${ns.length === 1 ? "increment" : "increments"} ${andList(ns)}`).join("; ");
+  const from = st.policy && st.policy.why ? ` <span class="dim">(${esc(st.policy.why)})</span>` : "";
+  const rv = gv.review, ri = rv.increments;
+  const reviews = [ri.length ? `a lookout review on ${ri.length === 1 ? "increment" : "increments"} ${andList(ri)}` : "",
+    rv.delivery ? "a delivery review of the whole change" : ""].filter(Boolean).join(", and ");
+  const scen = (spec.deliverables || []).map((d, i) => ((d.checks || []).some(c => c && c.kind === "scenarios") ? i + 1 : 0)).filter(Boolean);
+  const li = (k, v) => `<li><b>${k}</b> ${v}</li>`;
+  return `<ul class="dp-pol">` +
+    li("Go:", esc(go)) +
+    (level ? li("Repo policy:", level + from) : "") +
+    li("Reviews:", reviews ? `${esc(reviews)}, by ${rv.reviewer === "panel" ? "lookout's review panel" : "one reviewer"}; ` +
+      `${rv.agentMayClose ? "the agent may close findings" : "only a person closes findings"}.` : "none.") +
+    (scen.length ? li("Scenarios:", `sealed scenarios judged on ${scen.length === 1 ? "increment" : "increments"} ${andList(scen)}.`) : "") +
+    `</ul>`;
+}
 function gateLineHtml(st, g, next, nextAct, drift) {
   const p = progress(st);
   const ready = g.between && next && next.status === "pending" && nextAct === "go" && !drift &&
@@ -2870,6 +2924,8 @@ function workingHtml(spec, st, b64) {
   const curI = Math.max(0, next ? (st.increments || []).indexOf(next) : lists.length - 1);
   const cur = (st.increments || [])[curI];
   const sharedLine = sharedLineHtml((lists[curI] || []).filter(c => isShared(shared, c)), cur && cur.n);
+  const fams = familiesBySlug();
+  const gv = goView(st, spec, fams.has(st.slug) ? familyRow(fams.get(st.slug), st.slug) : null);
   const rows = (st.increments || []).map(inc => {
     const d = (spec.deliverables || [])[inc.n - 1] || {};
     const files = fileTreeHtml(planPaths(d));
@@ -2901,7 +2957,8 @@ function workingHtml(spec, st, b64) {
     // Edits the gate let through outside this increment's files (decide.mjs).
     const oos = (inc.outOfScope || []).length
       ? `<p class="dim">edited outside this increment's files: ${inc.outOfScope.map(f => `<code>${esc(f)}</code>`).join(", ")}</p>` : "";
-    return `<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(inc.status)}</span>
+    return handoffHtml(gv.incGo(inc.n), inc.n, gv.go.mode === "human") +
+`<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(inc.status)}</span>
 <b>${inc.n}. ${esc(inc.title)}</b>${inc.level ? ` <span class="dp-level" title="the repo policy's level for this increment's files (${esc(inc.levelBy || "")})">${esc(inc.level)}</span>` : ""}
 <p>${esc(d.body || "")}</p>
 ${files}
@@ -2923,6 +2980,7 @@ ${acts ? `<div class="dp-acts">${acts}</div>` : ""}</div>`;
       drift ? ' · <span class="dp-drift">changed since you approved it</span>' : ""}</p>\n` : "";
   const work = familyStripHtml(spec.slug) + "\n" + approved +
     `<h2>Gate</h2>${gateLineHtml(st, g, next, nextAct, drift)}
+<h2>Policies</h2>${policiesHtml(spec, st, gv)}
 <h2>Increments</h2>${sharedLine}${rows}
 `;
   const body = commonBody(spec, st.adrs || [], true,
@@ -3173,6 +3231,8 @@ async function render(specPath, opts) {
   // The simplest approach the plan turned down: advisory.
   if (!spec.simpler)
     console.error('  ⚠ simpler: name the simplest approach you turned down and why — "simpler": { "alternative": "…", "whyNot": "…" }');
+  // A tagged non-goal says why it waits and how it could be done later.
+  for (const w of nonGoalWarnings(spec)) console.error("  ⚠ nonGoals: " + w);
   // Refuse-first extends to the diagrams: parse each with the vendored
   // mermaid before any surface is written — a plan page with a parse error
   // where a drawing should be fails the reader exactly where it matters.
@@ -3909,6 +3969,59 @@ function resolveSlugAt(dir) {
   return null;
 }
 
+// The stale scan: before new work, which earlier increments' passes no longer
+// hold. done proved each increment on the tree it saw; a rebase, a merge or a
+// later increment's edits can change what a pass covered since. Only
+// recipe-backed checks count (a manual or review check has nothing to re-run),
+// and a stale pass is dropped when a later done increment holds a fresh pass
+// of the same recipe, which already re-proved it. Nothing runs and nothing is
+// refused: go and plain status print the list, and the skill has Claude
+// re-run them and fix any break before its first edit.
+function staleEarlier(st) {
+  const done = (st.increments || []).filter(i => i.status === "done");
+  if (!done.length || !st.root) return [];
+  const trees = treesAt(st.root);
+  const rows = done.map(inc => {
+    const blocked = checksBlock(inc, needsTree(inc) ? trees : null);
+    const notFresh = new Set(blocked.map(c => c.id));
+    const fresh = new Set(Object.entries(checksOf(inc))
+      .filter(([id, v]) => !v.retired && v.recipe && v.status === "pass" && !notFresh.has(id))
+      .map(([, v]) => v.recipe));
+    return { inc, stale: blocked.filter(c => c.status === "stale" && c.recipe), fresh };
+  });
+  const out = [];
+  rows.forEach((r, k) => {
+    for (const c of r.stale) {
+      if (rows.slice(k + 1).some(later => later.fresh.has(c.recipe))) continue;
+      // A pass whose tree git could not hash is stale with no two trees to
+      // compare: its note ("unverifiable: …") says why instead.
+      // checksBlock writes that note exactly when one of the two hashes is
+      // missing; a stale pass with both carries only its old run note.
+      out.push({ n: r.inc.n, id: c.id, recipe: c.recipe, note: c.was && c.now ? "" : c.note || "",
+        changed: treeChanges(st.root, c.was, c.now, 4) });
+    }
+  });
+  return out;
+}
+
+function staleEarlierLines(st, list = staleEarlier(st)) {
+  if (!list.length) return [];
+  const lines = ["  earlier passes went stale since done; re-run them and fix any break before new work:"];
+  for (const s of list)
+    lines.push(`    ${CHECK_MARK.stale} increment ${s.n} ${s.id}  (recipe ${s.recipe})` +
+      (s.changed.length ? ` · changed since: ${s.changed.slice(0, 3).join(", ")}${s.changed.length > 3 ? ", …" : ""}` : "") +
+      (s.note ? ` · ${s.note}` : ""));
+  for (const n of [...new Set(list.map(s => s.n))])
+    lines.push(`    deep-plan check run ${st.slug} ${n}`);
+  return lines;
+}
+
+// The scan is advice: a tree git cannot hash never turns a go or a status
+// into an error.
+function safeStaleLines(st) {
+  try { return staleEarlierLines(st); } catch { return []; }
+}
+
 // The refusal reads top-down for a person and bottom-up for a machine: crew's
 // board shows only the LAST line of a refused command, so the reason goes
 // there, never a hint.
@@ -4045,6 +4158,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
         (pol.between === "draft-pr"
           ? "Push the branch and open a draft PR (or update the open one), then start it."
           : "Start it."));
+      for (const l of safeStaleLines(st)) say(l);
       const url = openWorkingSurface(st);
       if (url) say(`  served at ${url} (host: ${detectHost().host})`);
     } else if (nx && nx.stop) {
@@ -4056,6 +4170,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
   }
   say(`${action} ${slug} ${plan.n}`);
   if (action === "go") {
+    for (const l of safeStaleLines(st)) say(l);
     const url = openWorkingSurface(st);
     if (url) say(`  served at ${url} (host: ${detectHost().host})`);
     else if (!process.env.DEEP_PLAN_FROM_SERVE && detectHost().host === "remote")
@@ -6469,14 +6584,76 @@ function stateMtime(slug) {
 // `status --json` stays a read (the pane polls it), so a running check whose
 // runner died is not reaped here, only reported as `lost`: the same judgment
 // reapLost makes, without the write. The next `check run|status|wait` records it.
-function shownStatus(v, status = v.status) {
-  return status === "running" && runnerGone(v) ? "lost" : status;
+// A review check still waiting on its reviewer is recorded as a fail, so the
+// gate holds, but nothing has failed yet: it is reported as `reviewing`.
+function shownStatus(v, status = v && v.status) {
+  if (status === "running" && runnerGone(v)) return "lost";
+  return status === "fail" && reviewWaits(v) ? "reviewing" : status;
+}
+
+// lookout gate's verdict is not in: exit 3, the review is open and no reviewer
+// has reported (a review that could not be opened is a real fail), or exit 4,
+// the reviewer's claims are not checked yet. The note says which: check run
+// writes it with the verdict, and any later write (a lost runner keeps the
+// old run's exit code, a fail by hand) replaces it.
+const REVIEW_OPENED = "review opened, no reviewer yet";
+const CLAIMS_UNCHECKED = "the reviewer's assumptions are unchecked";
+function reviewWaits(v) {
+  const code = v && v.ran && v.ran.code, note = (v && v.note) || "";
+  return !!v && v.synth === "review" && v.status === "fail" &&
+    ((code === 3 && note.startsWith(REVIEW_OPENED)) || (code === LOOKOUT_CLAIMS && note.startsWith(CLAIMS_UNCHECKED)));
+}
+
+// A plan's sealed scenarios as `scenarios list` tells them to anyone: how
+// many, the last run's verdict and what fell short (titles and scores only,
+// never a step or a reason), and revisions waiting on the person. null with
+// no scenarios. The seamux app's Wake draws it on the plan's card.
+function scenarioSummary(slug) {
+  const t = SCN.titles(slug);
+  if (!t) return null;
+  // The last run that scored anything, as the scenarios page shows it: a
+  // harness that broke or a judge that did not answer leaves the one before.
+  const newest = SCN.lastVerdict(slug);
+  const v = newest && (newest.scores || []).length ? newest : SCN.priorVerdict(slug);
+  const r = SCN.revisionState(slug);
+  const scores = v ? v.scores || [] : [];
+  // As the scenarios page reads it: missing or null is the default, not 0.
+  const th = v && v.threshold != null && Number.isFinite(Number(v.threshold)) ? Number(v.threshold) : SCN.DEFAULT_THRESHOLD;
+  return {
+    count: t.count,
+    last: v ? { at: v.at, pass: !!v.pass, full: !!v.full, threshold: th, met: scores.filter(s => s.score >= th).length, total: scores.length,
+      failing: scores.filter(s => s.score < th).map(s => ({ id: s.id, title: s.title, score: s.score })) } : null,
+    waiting: r.stale ? r.waiting : 0,
+  };
+}
+
+// What a plan's spec and family say about how far it goes alone: its go
+// (who gives each increment's, under "increments"), its reviews, and the
+// repo policy it rendered under. The plan page and the Wake's plan card
+// draw it; `fam` is the plan's familyRow, or null.
+function goView(st, spec, fam) {
+  const pol = goPolicy(spec);
+  const delegated = !!(fam && fam.members && (fam.members.find(m => m.slug === st.slug) || {}).go === "parent");
+  const rv = spec.review || {};
+  const reviewer = REVIEWERS.includes(rv.reviewer) ? rv.reviewer : (st.root ? repoReviewer(st.slug) : "agent");
+  return {
+    go: { mode: delegated ? "parent" : pol.auto ? "auto" : "human", ...(pol.auto ? { between: pol.between } : {}) },
+    review: { increments: reviewedIncrements(spec), delivery: rv.delivery !== false && !!spec.review,
+      reviewer, agentMayClose: !!rv.agentMayClose },
+    incGo: n => goOf(spec, n, delegated),
+  };
 }
 
 function statusRows() {
   const fams = familiesBySlug();
-  return allStates().filter(st => st.phase !== "closed").map(st => ({
+  return allStates().filter(st => st.phase !== "closed").map(st => {
+    const spec = planSpec(st.slug);
+    const fam = fams.has(st.slug) ? familyRow(fams.get(st.slug), st.slug) : null;
+    const gv = goView(st, spec, fam);
+    return {
     slug: st.slug, root: st.root || "", phase: st.phase,
+    // The plan's title from its archived spec, "" when there is none.
+    title: spec.title || "",
     // The root with symlinks resolved, as the gate compares it: a session in
     // /private/tmp/x is inside a plan rooted at /tmp/x on macOS.
     realRoot: st.root ? canon(st.root) : "",
@@ -6490,7 +6667,10 @@ function statusRows() {
     touchedAt: (st.owner && st.owner.at) || stateMtime(st.slug),
     // Who this plan is to its family, when it is in one; absent otherwise, so
     // a reader that predates families sees the row it always saw.
-    ...(fams.has(st.slug) ? { family: familyRow(fams.get(st.slug), st.slug) } : {}),
+    ...(fam ? { family: fam } : {}),
+    // Who gives each go and how the plan is reviewed (goView); every
+    // increment's own `go` is below.
+    go: gv.go, review: gv.review,
     // Checks still outstanding. Their increments cannot go `done` without
     // --force, so a plan that looks one step from finished may not be — the
     // board reads this from --json. A pass is taken as recorded here; whether
@@ -6507,10 +6687,18 @@ function statusRows() {
     // checks folded to one word, for a pane built before checks.
     // Where the repo policy came from at the last render (lib/policy.mjs).
     ...(st.policy ? { policy: st.policy } : {}),
+    ...((sc => sc ? { scenarios: sc } : {})(scenarioSummary(st.slug))),
     increments: (st.increments || []).map(i => ({
       n: i.n, title: i.title, status: i.status, obs: checksAggregate(i), by: i.by || "",
+      // When the increment's go came and when it was done (ms, 0 when not
+      // yet): a reader can match a turn to the increment whose window holds
+      // it (the seamux app's Wake names its turn cards this way).
+      authorizedAt: i.authorizedAt || 0, doneAt: i.doneAt || 0,
+      // Who gives its go ("person", "auto", "parent") and why (goOf).
+      go: gv.incGo(i.n),
       // The policy's level for the increment's files, from the last render.
       ...(i.level ? { level: i.level } : {}),
+      ...(i.levelBy ? { levelBy: i.levelBy } : {}),
       checks: Object.entries(checksOf(i)).filter(([, v]) => !v.retired).map(([id, v]) => {
         const status = shownStatus(v) || "pending";
         return {
@@ -6526,7 +6714,8 @@ function statusRows() {
         };
       }),
     })),
-  }));
+    };
+  });
 }
 
 // gateView, plus why a shut gate will stay shut: a family child waiting on
@@ -6581,6 +6770,13 @@ function status(json) {
     say(`  ${r.progress.done}/${r.progress.total} increments` +
       (r.progress.next ? ` · next: ${r.progress.next.n}. ${r.progress.next.title}` : "") +
       (r.progress.blocked.length ? ` · blocked: ${r.progress.blocked.map(b => b.title).join(", ")}` : ""));
+    // The stale scan, between a go and the first edit: a go from the board's
+    // chip or the plan pane never shows go's own output to the session, and
+    // this is the status Claude runs before its first edit (lesson L1).
+    // Only here, on the plain listing: --json stays a cheap read.
+    const sst = readState(r.slug);
+    if (sst && (sst.increments || []).some(i => i.status === "authorized"))
+      for (const l of safeStaleLines(sst)) say(l);
   }
 }
 
@@ -6994,13 +7190,13 @@ function checkRun(slug, n, ids, opts) {
         // to spawn the reviewer. It stays failed until a reviewer reports.
         const o = openReview(readState(slug), findInc(readState(slug), n));
         res.note = o.ok ? (o.reviewer === "panel"
-            ? `review opened, no reviewer yet — run the review panel: /lookout:review ${reviewId(slug, n)}`
-            : `review opened, no reviewer yet — spawn ONE fresh reviewer subagent with lookout prompt ${reviewId(slug, n)}`)
+            ? `${REVIEW_OPENED} — run the review panel: /lookout:review ${reviewId(slug, n)}`
+            : `${REVIEW_OPENED} — spawn ONE fresh reviewer subagent with lookout prompt ${reviewId(slug, n)}`)
           : `no verdict yet, and the review could not be opened: ${(o.out || "").split("\n").pop()}`;
         if (o.ok) kickoffs.push({ out: o.out, agent: o.agent, quiz: o.quiz, reviewer: o.reviewer });
       } else res.note = code === 127 ? LOOKOUT_MISSING
         : code === 1 ? "a blocker or major finding is open — the human closes it on the review page"
-        : code === LOOKOUT_CLAIMS ? `the reviewer's assumptions are unchecked — ${claimsLine(reviewId(slug, n))}`
+        : code === LOOKOUT_CLAIMS ? `${CLAIMS_UNCHECKED} — ${claimsLine(reviewId(slug, n))}`
         : res.note;
       if (code === 1 && /^\d+$/.test(String(n))) engineMiss(readState(slug), "review",
         `the lookout review of increment ${n} held a blocker or major finding open`, Number(n));

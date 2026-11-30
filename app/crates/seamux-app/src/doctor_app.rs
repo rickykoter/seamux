@@ -68,15 +68,27 @@ pub async fn doctor_archive(cwd: String) -> Result<String, String> {
     .await
 }
 
-/// Reopen the archived workspace at `cwd`, resuming its Claude.
+/// Reopen the archived workspace at `cwd`, resuming its Claude. One a park
+/// closed comes back with the rest of its park (park::bring_back), so its
+/// worktree is never left half hidden.
 #[tauri::command]
 pub async fn doctor_restore(cwd: String) -> Result<String, String> {
-    blocking(move || {
+    let out = blocking(move || {
         row_in(&cwd, "archived")?;
+        let store = seamux_app::tuck::Store::live();
+        let root = seamux_app::tuck::root_of(&cwd);
+        let ws = crew_core::workspaces::load_archive().get(&cwd)
+            .and_then(|r| r.get("workspace_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let parked = store.get(&root).is_some_and(|e| e.workspaces.iter().any(|w| !ws.is_empty() && w.eq_ignore_ascii_case(&ws)));
+        if parked {
+            return seamux_app::park::bring_back(&store, &root);
+        }
         let (ok, msg) = crew_core::workspaces::restore(&cwd);
         if ok { Ok(msg) } else { Err(msg) }
     })
-    .await
+    .await;
+    crate::views_app::nudge();
+    out
 }
 
 /// Drop the archive record at `cwd`.

@@ -9,12 +9,18 @@ import { say, UNTIL_SHORT, untilSaid, wakesAt, type Level, type TuckRow } from "
 /** A hidden row's until: "until it needs you", "until 3:00 PM", "until you
  *  bring it back". Every level reads as hidden; only the until differs. */
 const untilOf = (r: Row): string =>
+  r.park ? PARKED[r.park] :
   r.level === "mute" || r.level === "snooze" || r.level === "tuck" ? untilSaid(r.level as Level, r.until || undefined) : "";
+
+/** A parked row's words, full and cut to the narrow column. */
+const PARKED = { closed: "parked, resumes when you bring it back", pending: "parking when the turn ends" } as const;
+const PARKED_SHORT = { closed: "parked", pending: "parking" } as const;
 
 /** A hidden row's until, for the row's narrow right column: "until needed",
  *  a snooze's "until 3 PM" (its :00 dropped), or "until you ask" for a plain
  *  hide. The full words (untilOf) are in the row's tooltip. */
 const untilShort = (r: Row): string =>
+  r.park ? PARKED_SHORT[r.park] :
   r.level === "snooze" ? (r.until ? `until ${wakesAt(r.until).replace(/:00(?=\s)/, "")}` : "for now") : r.level === "mute" || r.level === "tuck" ? UNTIL_SHORT[r.level] : "";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -269,7 +275,7 @@ export class Palette {
       empty.append(cat, el("p", "", this.rows.length ? "nobody by that name" : "no sessions open yet"));
       this.list.replaceChildren(empty);
       this.preview.replaceChildren();
-      this.drawFoot(undefined);
+      this.drawFoot(undefined, true);
       return;
     }
     const kids: Node[] = [];
@@ -388,15 +394,20 @@ export class Palette {
    *  while some row is hidden until needed. ⇧⌘↵ (tuck_unmute_all) brings
    *  back those alone, never a snoozed or tucked one, and its hint says just
    *  that, in the words the rows use (never "muted"). */
-  private drawFoot(sel: Row | undefined): void {
-    const keys = ["↵ jump"];
-    if (sel?.level) keys.push("⌘↵ show again");
+  private drawFoot(sel: Row | undefined, none = false): void {
+    // [key, what it does]: the key set as a keycap, so the line scans as a list.
+    const keys: [string, string][] = none ? [] : [["↵", "jump"]];
+    if (sel?.level) keys.push(["⌘↵", "show again"]);
     const muted = this.rows.filter((r) => r.level === "mute").length;
-    if (muted) keys.push("⇧⌘↵ show the ones hidden until needed");
+    if (muted) keys.push(["⇧⌘↵", "show the ones hidden until needed"]);
     const recent = Math.min(STRIP, (this.views.notes ?? []).length);
-    if (recent) keys.push(recent === 1 ? "⌥1 newest notification" : `⌥1-${recent} recent notifications`);
-    keys.push("esc");
-    this.foot.textContent = keys.join(" · ");
+    if (recent) keys.push([recent === 1 ? "⌥1" : `⌥1-${recent}`, recent === 1 ? "newest notification" : "recent notifications"]);
+    keys.push(["esc", "close"]);
+    this.foot.replaceChildren(...keys.map(([k, what]) => {
+      const item = el("span", "palette-key");
+      item.append(el("kbd", "", k), ` ${what}`);
+      return item;
+    }));
   }
 
   /** One line: the name, then (muted) what else is worth seeing (asideOf),
@@ -421,7 +432,9 @@ export class Palette {
     }
     const where = this.tilde(r.path);
     row.title = r.level ? `Hidden ${untilOf(r)}\n${where}` : where;
-    row.append(el("span", "palette-when", r.level ? untilShort(r) : ago(Date.now() - r.since)));
+    // A session that needs you says so in words, not only by its dot's hue.
+    const asks = !r.level && r.state === "needs_input";
+    row.append(el("span", `palette-when${asks ? " asks" : ""}`, r.level ? untilShort(r) : `${asks ? "needs you · " : ""}${ago(Date.now() - r.since)}`));
     row.addEventListener("mousemove", () => {
       if (this.sel !== i) { this.sel = i; this.selKey = r.key; this.draw(); }
     });
@@ -609,8 +622,7 @@ export class Palette {
     if (!r) return;
     if (r.tuckPath && (restore || !r.ws)) {
       try {
-        await invoke("tuck_restore", { path: r.tuckPath });
-        say(`Showing again: ${r.name}`);
+        say(await invoke<string>("tuck_restore", { path: r.tuckPath }));
       } catch (e) {
         say(String(e), undefined, true);
         return;

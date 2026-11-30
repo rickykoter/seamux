@@ -324,6 +324,12 @@ in one collapsed "hidden" shelf at the foot of the rail, each saying why.
   tomorrow 9am, until Monday 9am, or until you bring it back. A timed row
   says when it comes back. A question, a shut gate or a review brings it
   back early. Red CI or a conflict waits until the time is up.
+- **Park** a row to hide it with nothing running. Its terminal and Claude
+  close now, or when the turn ends if one is running, and the session is
+  kept. Show it again from the hidden shelf or the search palette and the
+  workspace reopens with Claude resumed. Park refuses when something else
+  (a dev server, a build) runs in the workspace, or a plan holds it. Bringing back
+  any hidden row whose terminal was closed reopens it on its newest session.
 - **Settle** needs no click. A row whose PR merged, with no agent working
   and no pane activity for 2 hours, moves to the hidden shelf as "merged
   and idle". Any new activity brings it back. `"settleHours"` in
@@ -557,6 +563,25 @@ that isn't native shows its last lines and a reply box, with **Move to
 native** to restart its Claude in a native session and **Open in cmux** to go
 there. The other tabs are the Wake and Lookout; Usage and the Board sit
 behind the ⋯ menu.
+
+The **Wake** is what a workspace's sessions left behind, on shelves: Needs
+you, Reviews (each lookout review's stage and open findings, and past
+reviews to search), Plans and asks, Charts, Pull requests and landings,
+Pictures and recordings, Files, and Commits. A shelf with nothing on it is not drawn, and
+when nothing waits on you the page says so in one line (a search hides it).
+Reviews, plans, asks, charts and pull requests are never folded away; files
+and pictures that are gone wait behind a "▸ N gone" fold. Each plan is a card
+with its increments and one click to its plan, scenarios (with how the last
+run went), review and markdown pages. Its strip puts a bar before an
+increment that waits for a person's go and a line where it follows on by
+itself, and a line under it says the plan's go, policy levels and reviews.
+Each chartroom chart is a card with its status, the option picked or its
+open threads, and one click to its studio, published page and folder. A video shows a frame of itself once
+it scrolls into view. `t` switches to Timeline: one card per turn, split
+into the same sections, and named after the plan increment it worked on.
+`j` and `k` walk the items drawn on the page in the order it shows them,
+folds included, Enter opens the picked one, Space opens its turn's whole
+prompt, `s` a picked plan's scenarios, and `?` lists the rest.
 
 On its own tmux, the app also does what cmux did for it. It posts a
 notification when a Claude waits on you, finishes a turn, or is blocked by
@@ -908,7 +933,7 @@ Read these before you rely on seamux.
 | `docs/SYNCING.md` | who owns which path, and how a change moves between the repo and your machine |
 | `tools/scrub_check.py` | refuses internal identifiers in tracked files; the first step in CI |
 | `tools/skill_lint.py` | holds every root SKILL.md and its `references/` to Anthropic's authoring rules; CI runs it after the scrub |
-| `tools/skill_evals.py` | runs a skill's `evals/` suite and holds it to the committed baseline in `evals/baseline/` |
+| `tools/skill_evals.py` | runs a skill's `evals/` suite and holds it to the committed baseline in `evals/baseline/`; `compare --arms` also runs it without the skill and reports what the skill adds, and `audit` names the cases that measure nothing |
 
 Never committed: rendered cmux configs, deep-plan state and keys, the mermaid
 and highlight.js files, reviews, and your `~/.claude/settings.json`.

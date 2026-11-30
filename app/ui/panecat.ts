@@ -20,18 +20,38 @@ export const sprite = new Choice<SpriteId>(SPRITE_IDS, DEFAULT_SPRITE, (() => {
 
 const drawn = new Map<string, string>();
 
-/** A frame as SVG markup, a run of same-coloured cells one rect, at `cell` px a cell. */
-export function frameSvg(id: SpriteId, frame: Frame, cell = CELL): string {
-  const key = `${id}/${frame}/${cell}`;
+/** Where each sprite's neck is in the poses the pane cat takes: [row, first
+ *  cell, last cell]. The pane's cat wears its workspace's colour there, a
+ *  collar; the shelf's and search's do not. sit-blink is sit's shape. */
+const NECK: Record<SpriteId, Partial<Record<Frame, [number, number, number]>>> = {
+  tuxedo: { sit: [9, 2, 19], perk: [9, 2, 19], "hop-crouch": [11, 1, 20], "hop-air": [8, 2, 19] },
+  sandy: { sit: [10, 7, 16], perk: [10, 7, 16], "hop-crouch": [10, 7, 16], "hop-air": [8, 7, 16] },
+  penguin: { sit: [9, 5, 18], perk: [8, 5, 18], "hop-crouch": [10, 5, 18], "hop-air": [8, 5, 18] },
+  owl: { sit: [9, 6, 17], perk: [9, 6, 17], "hop-crouch": [10, 5, 18], "hop-air": [8, 6, 17] },
+  robot: { sit: [10, 6, 17], perk: [10, 6, 17], "hop-crouch": [11, 5, 18], "hop-air": [8, 6, 17] },
+};
+
+/** A frame as SVG markup, a run of same-coloured cells one rect, at `cell` px
+ *  a cell. `collar`: the neck's cells fill with the workspace's --ws, or keep
+ *  their own colour where there is none. */
+export function frameSvg(id: SpriteId, frame: Frame, cell = CELL, collar = false): string {
+  const key = `${id}/${frame}/${cell}${collar ? "/c" : ""}`;
   let s = drawn.get(key);
   if (s) return s;
   const sp = SPRITES[id];
+  const neck = collar ? NECK[id][frame === "sit-blink" ? "sit" : frame] : undefined;
   let rects = "";
   sp.frames[frame].forEach((row, y) => {
     for (let x = 0; x < row.length; ) {
       const c = row[x];
       let n = 1;
-      while (x + n < row.length && row[x + n] === c) n++;
+      if (neck && y === neck[0] && x >= neck[1] && x <= neck[2] && c !== ".") {
+        const v = x % 2 ? "--ws-odd" : "--ws";
+        rects += `<rect x="${x}" y="${y}" width="1" height="1" style="fill:var(${v}, ${sp.palette[c]})"/>`;
+        x += 1;
+        continue;
+      }
+      while (x + n < row.length && row[x + n] === c && !(neck && y === neck[0] && x + n >= neck[1] && x + n <= neck[2])) n++;
       if (c !== ".") rects += `<rect x="${x}" y="${y}" width="${n}" height="1" fill="${sp.palette[c]}"/>`;
       x += n;
     }
@@ -81,14 +101,24 @@ export class PaneCat {
     this.since = since || Date.now();
     this.clear();
     if (move === "hop") this.hop(state === "needs_input");
+    else if (first) this.settle(() => this.place(move === "peek"));
     else this.place(move === "peek");
+  }
+
+  /** A pane just shown: the cat is already where its state puts it. Only a
+   *  change seen live moves it (the frequency test: a switch happens all day). */
+  private settle(f: () => void): void {
+    this.cat.style.transition = "none";
+    f();
+    void this.cat.offsetHeight;
+    this.cat.style.transition = "";
   }
 
   /** A different pane: forget the last one's state. */
   reset(): void {
     this.state = "";
     this.clear();
-    this.place(false);
+    this.settle(() => this.place(false));
   }
 
   private clear(): void {
@@ -102,7 +132,7 @@ export class PaneCat {
   private pose(f: Frame): void {
     this.frame = f;
     const id = sprite.get();
-    this.cat.innerHTML = frameSvg(id, f);
+    this.cat.innerHTML = frameSvg(id, f, CELL, true);
     this.heart.innerHTML = frameSvg(id, "heart");
   }
 
@@ -113,11 +143,17 @@ export class PaneCat {
   private place(up: boolean): void {
     this.cat.dataset.at = up ? "peek" : "away";
     this.pose("sit");
-    // Peeking, it blinks now and then and looks up at you: ears up a moment.
+    // Peeking, it blinks and looks up at you a few times, then sits still: it
+    // is beside the question you are reading, on the pane you look at most.
     if (up && !still()) {
       let n = 0;
       this.blink = window.setInterval(() => {
         if (this.cat.dataset.at !== "peek") return;
+        if (n >= 3) {
+          clearInterval(this.blink);
+          this.blink = 0;
+          return;
+        }
         const f: Frame = ++n % 2 ? "sit-blink" : "perk";
         this.pose(f);
         this.later(f === "perk" ? 1200 : 180, () => this.cat.dataset.at === "peek" && this.pose("sit"));
@@ -132,7 +168,10 @@ export class PaneCat {
     this.heart.classList.add("up");
     if (still()) {
       this.pose("hop-air");
-      this.later(1600, () => this.place(thenPeek));
+      this.later(1600, () => {
+        this.heart.classList.remove("up");
+        this.place(thenPeek);
+      });
       return;
     }
     const steps: [Frame, string][] = [["hop-crouch", "up"], ["hop-air", "air"], ["hop-crouch", "up"], ["hop-air", "air"], ["hop-crouch", "up"]];

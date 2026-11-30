@@ -19,6 +19,9 @@ export type TuckRow = {
   workspaces: string[];
   waiting: boolean;
   last: number;
+  /** A parked tuck: "pending" while it closes, "closed" once nothing of it
+   *  is open (bringing it back resumes it). */
+  park?: "pending" | "closed";
 };
 
 export function levelOf(levels: Levels | undefined, ws: string): Level | undefined {
@@ -93,15 +96,23 @@ export function wakesAt(until: number, now = new Date()): string {
   return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
 }
 
-/** Set `ws`'s level ("none" restores), with a note that can undo it. A
- *  snooze takes `until`; undoing back to a snooze is not offered, since its
- *  end is not known here. */
-export async function setLevel(ws: string, name: string, level: Level | "none", was: Level | undefined, until?: number): Promise<void> {
+/** Set `ws`'s level ("none" brings it back, "park" also closes it), with a
+ *  note that can undo it. A snooze takes `until`; undoing back to a snooze
+ *  is not offered, since its end is not known here. Park and bring-back
+ *  close or reopen workspaces, so their notes are the backend's words; a
+ *  park's Undo brings it back, and a resume has no Undo. */
+export async function setLevel(ws: string, name: string, level: Level | "park" | "none", was: Level | undefined, until?: number): Promise<void> {
   try {
-    await invoke("tuck_set", { workspace: ws, level, until: level === "snooze" ? until : undefined });
+    const said = await invoke<string>("tuck_set", { workspace: ws, level, until: level === "snooze" ? until : undefined });
+    if (level === "park") {
+      say(said, { label: "Undo", run: () => void setLevel(ws, name, "none", "tuck") });
+      return;
+    }
     const back = was ?? "none";
-    const text = level === "none" ? `Showing again: ${name}` : `Hidden ${untilSaid(level, until)}: ${name}`;
-    say(text, back === "snooze" ? undefined : { label: "Undo", run: () => void setLevel(ws, name, back, level === "none" ? undefined : level) });
+    const text = level === "none" ? said || `Showing again: ${name}` : `Hidden ${untilSaid(level, until)}: ${name}`;
+    const resumed = level === "none" && /^Resumed/.test(said);
+    say(text, back === "snooze" || resumed ? undefined
+      : { label: "Undo", run: () => void setLevel(ws, name, back, level === "none" ? undefined : level) });
   } catch (e) {
     say(String(e), undefined, true);
   }

@@ -292,6 +292,16 @@ pub fn failed_check(plan: Option<&Value>) -> Option<&Value> {
     })
 }
 
+/// The plan's review check still waiting on its reviewer (deep-plan status
+/// says `reviewing`): no failure, the verdict is not in yet.
+pub fn reviewing_check(plan: Option<&Value>) -> Option<&Value> {
+    let plan = plan.filter(|p| truthy(p))?;
+    if get(plan, "phase") == "done" {
+        return None;
+    }
+    get(plan, "checksOutstanding").as_array()?.iter().find(|c| c.get("status").and_then(Value::as_str) == Some("reviewing"))
+}
+
 /// `d.get(k, default)` printed with %s.
 fn get_s(d: &Value, k: &str, default: &str) -> String {
     d.get(k).map(py_str).unwrap_or_else(|| default.to_string())
@@ -749,6 +759,9 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
                 format!("{{{{Increment {}'s check `{}`}}}} waits on {} background agent{}.",
                         py_str(get(f, "n")), py_str(get(f, "id")), n, if n == 1 { "" } else { "s" })
             });
+            let waits = waits.or_else(|| reviewing_check(plan).map(|c| {
+                format!("{{{{Increment {}'s check `{}`}}}} waits on its reviewer.", py_str(get(c, "n")), py_str(get(c, "id")))
+            }));
             match open.and_then(|o| o.first()) {
                 _ if waits.is_some() => said = waits.unwrap_or_default(),
                 Some(o0) => said = format!("{{{{{}}}}} in progress.", py_str(&o0["title"])),
@@ -1193,6 +1206,25 @@ mod tests {
         assert_eq!(rows[0]["said"], "{{Increment 2's check `review-code-review`}} waits on 1 background agent.");
         let (rows, _) = rank_with(&wss, &plans, false, Default::default(), Default::default());
         assert_eq!((rows[0]["kind"].as_str(), rows[0]["badge"].as_str()), (Some("wilt"), Some("check failed")), "the agents are done: it shows");
+    }
+
+    #[test]
+    fn a_review_check_waiting_on_its_reviewer_is_never_a_failed_check() {
+        let mut plans = Map::new();
+        plans.insert("/w/p".into(), json!({"slug": "p", "phase": "implementing", "gate": {"allow": true},
+            "checksOutstanding": [{"n": 2, "id": "review-code-review", "kind": "review", "status": "reviewing"}],
+            "progress": {"open": [{"title": "Runs"}]}}));
+        let working = vec![json!({"id": "w-p", "title": "p", "cwd": "/w/p", "desc": "phase:working", "running": true})];
+        let (rows, _) = rank_with(&working, &plans, false, Default::default(), Default::default());
+        assert_eq!((rows[0]["kind"].as_str(), rows[0]["badge"].as_str()), (Some("running"), Some("working")));
+        assert_eq!(rows[0]["said"], "{{Increment 2's check `review-code-review`}} waits on its reviewer.");
+        let idle = vec![json!({"id": "w-p", "title": "p", "cwd": "/w/p", "desc": ""})];
+        let (rows, _) = rank_with(&idle, &plans, false, Default::default(), Default::default());
+        assert!(rows.iter().all(|r| r["badge"] != "check failed"), "the reviewer has not reported: nothing failed");
+        // The same plan with the check failed (a major left open) does show it.
+        plans["/w/p"]["checksOutstanding"][0]["status"] = json!("fail");
+        let (rows, _) = rank_with(&idle, &plans, false, Default::default(), Default::default());
+        assert_eq!(rows[0]["badge"], "check failed");
     }
 
     #[test]

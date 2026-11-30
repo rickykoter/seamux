@@ -1803,6 +1803,19 @@ ok("status --json gate/progress shapes",
 ok("done is refused while the example's checks are pending", cli("done", spec.slug, "1").status === 1);
 passAll(spec.slug, 1);
 ok("done closes the increment once they pass", cli("done", spec.slug, "1").status === 0);
+{
+  const row = JSON.parse(cli("status", "--json").stdout).find(x => x.slug === spec.slug);
+  const [i1, i2] = row.increments;
+  ok("status --json carries the plan's title from its spec", row.title === spec.title, row.title);
+  ok("status --json: a done increment has its go and done times", i1.authorizedAt > 0 && i1.doneAt >= i1.authorizedAt, JSON.stringify(i1));
+  ok("status --json: an increment not yet done has doneAt 0", i2.doneAt === 0 && "authorizedAt" in i2, JSON.stringify(i2));
+  ok("status --json: a plan with no go of its own is a person's at every increment",
+    row.go.mode === "human" && row.increments.every(i => i.go.by === "person"), JSON.stringify(row.go));
+  const html = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, spec.slug + ".working.html"), "utf8");
+  ok("…and its page draws a gate before each card, the reason said once in Policies, not on every gate",
+    [...html.matchAll(/class="dp-hand" data-by="person"/g)].length === row.increments.length &&
+    !/waits for a person's go<\/span><span class="dim">/.test(html) && /<b>Go:<\/b> a person gives every increment its go\./.test(html));
+}
 ok("block records a note", cli("block", spec.slug, "2", "waiting on schema call").status === 0 &&
   JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, spec.slug + ".json"), "utf8"))
     .increments[1].note === "waiting on schema call");
@@ -3723,19 +3736,47 @@ if (want("verify init: detector, templates, setup prompt")) {
 if (want("spec fields that used to be dropped")) {
   const s = JSON.parse(JSON.stringify(spec));
   s.slug = "fields-plan";
-  s.nonGoals = ["Rewriting the scheduler", "Touching the billing path"];
+  s.nonGoals = ["Rewriting the scheduler", "Touching the billing path",
+    { nonGoal: "Posting the digest to Slack", why: "credential", later: "Wire the Slack MCP server once a bot token exists" }];
   // Both shapes occur on real specs, so both are accepted rather than one
   // being made a floor nobody asked for.
   s.commits = [{ sha: "abc123def4567890", subject: "seed the outbox table" }, "deadbeefcafe manual entry"];
   s.deliverables[0].verification = ["bundle exec rspec spec/outbox"];
   s.deliverables[0].commits = [{ sha: "1111111111111111", subject: "publisher retry" }];
-  ok("a spec carrying all of them renders", cli("render", tmpSpec(s)).status === 0);
+  const fr = cli("render", tmpSpec(s));
+  ok("a spec carrying all of them renders", fr.status === 0);
   const md = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.md"), "utf8");
   const rv = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.review.html"), "utf8");
   const wk = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.working.html"), "utf8");
   const onAll = (label, needle) => ok(label,
     md.includes(needle) && rv.includes(needle) && wk.includes(needle));
   onAll("nonGoals reach all three surfaces", "Rewriting the scheduler");
+  // A tagged deferral: the reason as a label and the later line, on every
+  // surface that shows non-goals, the cutover increments included.
+  const cutDir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "fields-plan.cutover");
+  const cut1 = fs.readFileSync(path.join(cutDir, fs.readdirSync(cutDir).filter(f => /^01-/.test(f))[0]), "utf8");
+  onAll("a tagged nonGoal shows its reason on all three", "needs a credential or connector");
+  onAll("a tagged nonGoal shows its later line on all three", "later: Wire the Slack MCP server once a bot token exists");
+  ok("the cutover increment shows the reason and the later line",
+    cut1.includes("- Posting the digest to Slack (needs a credential or connector)") &&
+    cut1.includes("  - later: Wire the Slack MCP server once a bot token exists"));
+  ok("a plain string nonGoal renders as it always did", md.includes("- Rewriting the scheduler\n"));
+  ok("tagged nonGoals with a later line and a known why render quiet", !/nonGoals/.test(fr.stderr));
+  // Advisory only: a why with no later line, and a why outside the three.
+  const ng = JSON.parse(JSON.stringify(spec));
+  ng.slug = "nongoal-warn-plan";
+  ng.nonGoals = [{ nonGoal: "Sending email", why: "scope" }, { nonGoal: "Live calls", why: "nope", later: "Never" },
+    { nonGoal: "An object with no why" }, "A plain string"];
+  const nw = cli("render", tmpSpec(ng));
+  ok("a nonGoal warning never refuses a render", nw.status === 0);
+  ok("render warns on a why with no later line",
+    /nonGoals\[0\] \("Sending email"\) says why it waits but not how it could be done later/.test(nw.stderr));
+  ok("render warns on a why outside cant, credential and scope",
+    /nonGoals\[1\] \("Live calls"\) has why "nope"; use one of cant, credential, scope/.test(nw.stderr));
+  ok("an object with no why and a plain string stay quiet",
+    !/nonGoals\[2\]|nonGoals\[3\]/.test(nw.stderr));
+  cli("close", "nongoal-warn-plan");
+  fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "nongoal-warn-plan.json"), { force: true });
   onAll("top-level commits reach all three (object form)", "seed the outbox table");
   onAll("top-level commits reach all three (string form)", "deadbeefcafe manual entry");
   onAll("per-deliverable verification reaches all three", "bundle exec rspec spec/outbox");
@@ -4735,6 +4776,119 @@ if (want("the start sha comes from go")) {
   fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "sha-plan.json"), { force: true });
 }
 
+// -------------------------------------------------- the stale scan at go
+//
+// Before new work, go and plain status name earlier increments' recipe-backed
+// passes that no longer hold on the tree now, skipping one a later increment
+// re-proved with the same recipe. They run nothing and refuse nothing.
+if (want("the stale scan at go")) {
+  const ROOT = path.join(TMP, "stale-scan-root");
+  fs.mkdirSync(path.join(ROOT, "src"), { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), "first\n");
+  fs.mkdirSync(path.join(ROOT, ".seamux"));
+  fs.writeFileSync(path.join(ROOT, ".seamux", "verify.json"), JSON.stringify({ recipes: [
+    { id: "unit", kind: "test", run: "true", match: ["src/**"] },
+    { id: "lint", kind: "test", run: "true", match: ["src/**"] },
+  ] }));
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: ROOT });
+  const commit = m => execSync(`git add -A && ${G} commit -q --allow-empty -m ${m}`, { cwd: ROOT });
+  const third = { ...spec.deliverables[1], title: "a third increment" };
+  const mk = (slug, extra = {}) => {
+    const s = JSON.parse(JSON.stringify({ ...spec, slug, deliverables: [...spec.deliverables, third], ...extra }));
+    s.deliverables[0].checks = [{ kind: "test", name: "unit", recipe: "unit" }, { kind: "test", name: "lint", recipe: "lint" },
+      { kind: "manual", name: "Read the sweep log", id: "log" }];
+    s.deliverables[1].checks = [{ kind: "test", name: "unit", recipe: "unit" }];
+    s.deliverables[2].checks = [{ kind: "test", name: "unit", recipe: "unit" }];
+    return s;
+  };
+  const arm = (slug, extra) => {
+    cli("render", tmpSpec(mk(slug, extra)), "--root", ROOT);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    cli("grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  };
+  const statusOf = slug => {
+    const out = cli("status").stdout.split("\n");
+    const at = out.findIndex(l => l.startsWith(slug + "  "));
+    const end = out.findIndex((l, k) => k > at && /^\S/.test(l));
+    return out.slice(at, end < 0 ? undefined : end).join("\n");
+  };
+  // Increment 1 proven and done; increment 2 edits what increment 1's
+  // recipes cover, re-runs unit only, and is done.
+  const through2 = (slug, { auto = false } = {}) => {
+    cli("go", slug, "1");
+    cli("check", "run", slug, "1"); cli("check", "pass", slug, "1", "log", "3 rows requeued");
+    commit(slug + "-1");
+    const d1 = cli("done", slug, "1");
+    const g2 = auto ? d1 : cli("go", slug, "2");
+    fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), `edited by ${slug} increment 2\n`);
+    cli("check", "run", slug, "2");
+    commit(slug + "-2");
+    return { g2, d2: cli("done", slug, "2") };
+  };
+
+  arm("stale-plan");
+  const { g2 } = through2("stale-plan");
+  ok("go after a done whose passes still hold prints no stale list",
+    g2.status === 0 && !/went stale/.test(g2.stdout), g2.stdout);
+  const g3 = cli("go", "stale-plan", "3");
+  ok("go names an earlier recipe-backed pass that went stale, and still authorizes",
+    g3.status === 0 && /went stale since done/.test(g3.stdout) && /increment 1 test-lint  \(recipe lint\)/.test(g3.stdout) &&
+    JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json"), "utf8")).increments[2].status === "authorized",
+    g3.stdout);
+  ok("the stale line names what changed since the pass", /changed since: src\/sweep\.rb/.test(g3.stdout), g3.stdout);
+  ok("an ordinary stale pass does not repeat its run note", !/exit 0 in/.test(g3.stdout), g3.stdout);
+  {
+    // A hand-written note that only looks like the reason is not shown as one.
+    const p = path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json");
+    const st = JSON.parse(fs.readFileSync(p, "utf8"));
+    const was = st.increments[0].checks["test-lint"].note;
+    st.increments[0].checks["test-lint"].note = "unverifiable by eye, ran it twice";
+    fs.writeFileSync(p, JSON.stringify(st));
+    ok("a pass note that starts with 'unverifiable' is not taken for the reason",
+      !/unverifiable by eye/.test(statusOf("stale-plan")) && /increment 1 test-lint/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+    const back = JSON.parse(fs.readFileSync(p, "utf8"));
+    back.increments[0].checks["test-lint"].note = was;
+    fs.writeFileSync(p, JSON.stringify(back));
+  }
+  ok("…and the command that re-runs it", /deep-plan check run stale-plan 1$/m.test(g3.stdout));
+  ok("a stale pass a later increment re-proved with the same recipe is skipped", !/test-unit/.test(g3.stdout));
+  ok("a check with no recipe is left out", !/ log /.test(g3.stdout));
+  ok("plain status shows the same list while the increment is authorized",
+    /increment 1 test-lint/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  ok("status --json carries no stale list", !/went stale/.test(cli("status", "--json").stdout));
+  cli("check", "run", "stale-plan", "1");
+  ok("re-running the stale check clears it from status", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  // A pass git could not hash is stale with no two trees: the line says why.
+  {
+    const p = path.join(ENV.DEEP_PLAN_STATE_DIR, "stale-plan.json");
+    const st = JSON.parse(fs.readFileSync(p, "utf8"));
+    const keep = st.increments[0].checks["test-lint"].tree;
+    st.increments[0].checks["test-lint"].tree = { ...keep, content: "", error: "git write-tree failed" };
+    fs.writeFileSync(p, JSON.stringify(st));
+    ok("an unverifiable pass is listed with its reason",
+      /increment 1 test-lint  \(recipe lint\) · unverifiable: git write-tree failed/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+    const back = JSON.parse(fs.readFileSync(p, "utf8"));
+    back.increments[0].checks["test-lint"].tree = keep;
+    fs.writeFileSync(p, JSON.stringify(back));
+  }
+  fs.writeFileSync(path.join(ROOT, "src", "sweep.rb"), "a later edit\n");
+  cli("start", "stale-plan", "3");
+  ok("once the increment is working, status stays quiet", !/went stale/.test(statusOf("stale-plan")), statusOf("stale-plan"));
+  execSync(`git checkout -q -- src/sweep.rb`, { cwd: ROOT });
+
+  // Auto-go after done prints the same list.
+  arm("stale-auto", { go: "auto" });
+  const { d2 } = through2("stale-auto", { auto: true });
+  ok("auto-go after done names the stale earlier pass",
+    d2.status === 0 && /auto-go: increment 3/.test(d2.stdout) && /increment 1 test-lint/.test(d2.stdout), d2.stdout);
+
+  for (const n of ["stale-plan", "stale-auto"]) {
+    cli("close", n);
+    fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), { force: true });
+  }
+}
+
 // -------------------------------------------------- auto-go
 //
 // A plan whose spec says go auto: `done` gives the next increment's go itself
@@ -4775,6 +4929,22 @@ if (want("auto-go")) {
   ok("the plan's markdown says it auto-goes and names the stop",
     /Go: auto\..*draft PR/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "ag-plan.md"), "utf8")) &&
     /Go: a person's — the migration runs on prod data/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "ag-plan.md"), "utf8")));
+  {
+    // Who gives each go, for the plan page's gates and the Wake's plan card.
+    const row = JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "ag-plan") || {};
+    const by = (row.increments || []).map(i => i.go && i.go.by).join(",");
+    ok("status --json: the plan's go, and who gives each increment's (a person, auto, a person at the stop)",
+      row.go && row.go.mode === "auto" && row.go.between === "draft-pr" && by === "person,auto,person" &&
+      row.increments[2].go.why === "the migration runs on prod data" && /draft PR/.test(row.increments[1].go.why), JSON.stringify([row.go, row.increments && row.increments.map(i => i.go)]));
+    ok("status --json: the plan's reviews", row.review && Array.isArray(row.review.increments) && typeof row.review.agentMayClose === "boolean" &&
+      ["agent", "panel"].includes(row.review.reviewer), JSON.stringify(row.review));
+    const html = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "ag-plan.working.html"), "utf8");
+    const marks = [...html.matchAll(/class="dp-hand" data-by="(\w+)"/g)].map(m => m[1]).join(",");
+    ok("the working page draws who gives each go before its card: a gate, an arrow, a gate with its why",
+      marks === "person,auto,person" && /waits for a person's go<\/span><span class="dim"> · the migration runs on prod data/.test(html), marks);
+    ok("the working page's Policies say the plan auto-goes and which increments wait",
+      /<h2>Policies<\/h2><ul class="dp-pol"><li><b>Go:<\/b> auto\. .*after a draft PR\. Increments 1 and 3 wait for a person\./.test(html), (html.match(/<ul class="dp-pol">[\s\S]*?<\/ul>/) || [""])[0]);
+  }
   graded("ag-plan");
   ok("grading an auto plan authorizes nothing: the first go is a person's", inc("ag-plan", 1).status === "pending");
   cli("go", "ag-plan", "next");
@@ -5793,6 +5963,16 @@ if (want("review checks (lookout)")) {
   }
   ok("review check: the last line is the board's: spawn a reviewer",
     r.stdout.trim().split("\n").pop() === "review: spawn a reviewer — lookout prompt rv-1-inc1", r.stdout);
+  // Waiting on its reviewer is no failure: status says reviewing (the board
+  // and the Dock show red only for fail and lost), while the gate still holds.
+  const shown = (slug, id) => {
+    const row = JSON.parse(lc(LENV, "status", "--json").stdout).find(x => x.slug === slug) || {};
+    const out = (row.checksOutstanding || []).find(c => c.id === id) || {};
+    const inc = (row.increments || []).flatMap(i => i.checks || []).find(c => c.id === id) || {};
+    return [out.status, inc.status].join(" ");
+  };
+  ok("review check: with no reviewer's verdict yet, status reports it reviewing, not fail",
+    shown("rv-1", "review-code-review") === "reviewing reviewing", shown("rv-1", "review-code-review"));
   {
     ok("review.reviewer: anything but agent or panel is refused", /review\.reviewer: "agent" or "panel"/.test(bad([{ kind: "review" }], { review: { reviewer: "crowd" } }).stderr));
     arm("rv-pn", [{ kind: "review" }], { review: { reviewer: "panel" } });
@@ -5833,11 +6013,12 @@ if (want("review checks (lookout)")) {
     rv.source.plan === "rv-1" && rv.source.inc === 1 && rv.files.some(f => f.path === "src/a.ts") &&
     rv.policy.agentMayClose === false);
   const fjson = path.join(TMP, "rv-findings.json");
-  fs.writeFileSync(fjson, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 2", failure_scenario: "callers expect 1" }]));
+  fs.writeFileSync(fjson, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 2", failure_scenario: "callers expect 1", evidence: "export const a = 2;" }]));
   lk("findings", "add", "rv-1-inc1", fjson);
   r = lc(LENV, "check", "run", "rv-1", "1", "review-code-review");
   ok("review check: fails while a major is open, saying the human closes it",
     r.status === 1 && /human closes it/.test(ck("rv-1", "review-code-review").note));
+  ok("review check: an open major is a fail in status", shown("rv-1", "review-code-review") === "fail fail", shown("rv-1", "review-code-review"));
   const dr = lc(LENV, "done", "rv-1", "1");
   ok("done is refused while the review check fails, naming the reviewer's brief",
     dr.status === 1 && /spawn ONE fresh reviewer subagent whose prompt is the output of `lookout prompt rv-1-inc1`/.test(dr.stderr), dr.stderr);
@@ -5878,6 +6059,7 @@ if (want("review checks (lookout)")) {
   r = lc({ ...LENV, LOOKOUT_ENGINE: path.join(TMP, "no-lookout-here") }, "check", "run", "rv-2", "1", "review-code-review");
   ok("review check: without lookout it fails with the install hint",
     r.status === 1 && /lookout is not installed/.test(ck("rv-2", "review-code-review").note));
+  ok("review check: without lookout it is a fail in status, not reviewing", shown("rv-2", "review-code-review") === "fail fail", shown("rv-2", "review-code-review"));
   r = lc(LENV, "diff", "rv-2", "1");
   ok("deep-plan diff opens the increment in lookout, view-only (no reviewer hint)",
     r.status === 0 && /lookout rv-2-inc1/.test(r.stdout) && !/next:\s+brief/.test(r.stdout), r.stdout + r.stderr);
@@ -5928,6 +6110,7 @@ if (want("review checks (lookout)")) {
       r.status === 1 && ck("rv-cl", "review-code-review").status === "fail" &&
       /assumptions are unchecked — run the claims check — spawn ONE fresh agent \(not the reviewer\) with lookout prompt rv-cl-inc1 --claims/.test(ck("rv-cl", "review-code-review").note) &&
       !/lesson candidate/.test(r.stderr), ck("rv-cl", "review-code-review").note + r.stderr);
+    ok("review check: unchecked claims read as reviewing in status", shown("rv-cl", "review-code-review") === "reviewing reviewing", shown("rv-cl", "review-code-review"));
     const h = heldAll("rv-cl-inc1", "src/a.ts");
     r = lc(LENV, "check", "run", "rv-cl", "1", "review-code-review");
     ok("review check: passes once the claims check answered every assumption", h.status === 0 && r.status === 0 &&
@@ -5959,7 +6142,9 @@ if (want("review checks (lookout)")) {
       d.stdout.trim().split("\n").pop() === "review: spawn a reviewer — lookout prompt rv-d-delivery" &&
       /then: deep-plan deliver rv-d/.test(d.stdout), d.stdout + d.stderr);
     ok("the delivery brief carries the plan, every increment", /the plan it delivers, every increment/.test(lk("prompt", "rv-d-delivery").stdout));
-    lk("findings", "add", "rv-d-delivery", fjson);
+    const djson = path.join(TMP, "rv-d-findings.json");
+    fs.writeFileSync(djson, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 5", failure_scenario: "callers expect 1", evidence: "export const a = 5;" }]));
+    lk("findings", "add", "rv-d-delivery", djson);
     d = lc(LENV, "deliver", "rv-d");
     ok("deliver is refused while a blocker or major is open", d.status === 1 && /deliver refused/.test(d.stderr) && stOf("rv-d").phase === "delivery", d.stderr);
     const cl = JSON.parse(fs.readFileSync(dstore, "utf8"));
@@ -6132,7 +6317,7 @@ if (want("review checks (lookout)")) {
     const empty = path.join(TMP, "frv-empty.json"); fs.writeFileSync(empty, "[]");
     lk("findings", "add", ids[0], empty);
     const kjson = path.join(TMP, "frv-kid-findings.json");
-    fs.writeFileSync(kjson, JSON.stringify([{ file: "frv-kid-1.txt", line: 1, severity: "major", summary: "the seam is off", failure_scenario: "the parent's session type changes" }]));
+    fs.writeFileSync(kjson, JSON.stringify([{ file: "frv-kid-1.txt", line: 1, severity: "major", summary: "the seam is off", failure_scenario: "the parent's session type changes", evidence: "work 1" }]));
     lk("findings", "add", ids[1], kjson);
     r = lc(LENV, "deliver", "frv-par");
     ok("family review: a major open on one member holds the parent", r.status === 1 && /✗ frv-par-family-frv-kid/.test(r.stdout) &&
@@ -9394,6 +9579,14 @@ console.log(JSON.stringify([logSlugs(["scn-a"], "b"), logSlugs(["scn-a", "scn-z"
     r.status !== 0 && chk("scn-a").status === "fail" && chk("scn-a").fails === 1 &&
     /1 of 2 met the threshold 0\.7/.test(r.stdout) && /0\.30 {2}s2 {2}A dead letter is kept/.test(r.stdout) &&
     !/REASON|SECRET|dead-letter path/.test(r.stdout + JSON.stringify(chk("scn-a"))), r.stdout);
+  {
+    const row = JSON.parse(sc("status", "--json").stdout).find(x => x.slug === "scn-a") || {};
+    const s = row.scenarios || {};
+    ok("status --json: a plan's scenarios summary, titles and scores only (the Wake's plan card)",
+      s.count === 2 && s.last && s.last.pass === false && s.last.met === 1 && s.last.total === 2 &&
+      s.last.failing.length === 1 && s.last.failing[0].id === "s2" && s.last.failing[0].title === "A dead letter is kept" && s.waiting === 0 &&
+      !/REASON|SECRET|dead-letter path/.test(JSON.stringify(s)), JSON.stringify(s));
+  }
   ok("scenarios judge: the schema and prompt ask for a cause below 1, and say what product, harness and scenario mean",
     j.args.some(a => /"cause":\{"type":"string","enum":\["product","harness","scenario"\]\}/.test(a)) &&
     /harness: you could not run what the scenario needs/.test(j.prompt) && /scenario: the scenario asks for something/.test(j.prompt), j.args.join(" ").slice(0, 400));
@@ -9611,6 +9804,19 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   ok("scenarios revise: while proposals wait, neither the judge nor revise runs a model again",
     r.status === 3 && /wait for the person/.test(r2.stdout) && calls().length === nCalls &&
     /stale: 2 proposed revision\(s\) after an amend wait for the person/.test(sc("scenarios", "list", "scn-a").stdout), r.stdout + r2.stdout);
+  {
+    // A verdict saved with no threshold is read at the default (0.8), not 0.
+    const vf = path.join(SEALED, "scn-a", "verdicts.json");
+    const keep = fs.readFileSync(vf, "utf8");
+    const all = JSON.parse(keep);
+    if (all.last) all.last.threshold = null;
+    fs.writeFileSync(vf, JSON.stringify(all));
+    const s = (JSON.parse(sc("status", "--json").stdout).find(x => x.slug === "scn-a") || {}).scenarios || {};
+    fs.writeFileSync(vf, keep);
+    ok("status --json: a verdict whose threshold is null is read at the default (as the scenarios page reads it)", !!s.last && s.last.total > 0 && s.last.threshold === 0.8 && s.last.met + s.last.failing.length === s.last.total, JSON.stringify(s));
+  }
+  ok("status --json: revisions waiting on the person show in the plan's scenarios summary",
+    ((JSON.parse(sc("status", "--json").stdout).find(x => x.slug === "scn-a") || {}).scenarios || {}).waiting === 2);
   g = await fetch(`${B}/scenarios/scn-a?k=${KEY}`);
   const rhtml = await g.text();
   ok("scenarios page: it shows the amendments and each proposal beside what it changes, with the writer's why",

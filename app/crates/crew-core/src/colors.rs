@@ -11,6 +11,30 @@ pub fn registry() -> PathBuf {
     crate::home::xdg_cache().join("colors")
 }
 
+/// The colour of the worktree that holds `dir`: `dir`'s own entry, else each
+/// parent's, up to and including the first that holds a `.git` (the worktree's
+/// top, where crew-color registers: `git rev-parse --show-toplevel`). A
+/// workspace opened in a subfolder then still wears its worktree's colour,
+/// and the walk never reaches a parent repository's. No git process runs:
+/// the board and the Dock call this on every refresh.
+pub fn peek_within(dir: &str) -> Option<String> {
+    peek_within_in(&registry(), dir)
+}
+
+/// `peek_within`, in a given registry folder (tests pass a temp one).
+pub fn peek_within_in(reg: &Path, dir: &str) -> Option<String> {
+    let mut at = Path::new(dir.trim_end_matches('/'));
+    loop {
+        if let Some(c) = peek_in(reg, &at.to_string_lossy()) {
+            return Some(c);
+        }
+        if at.join(".git").exists() {
+            return None;
+        }
+        at = at.parent().filter(|p| !p.as_os_str().is_empty())?;
+    }
+}
+
 /// The colour crew-color registered for `root`, allocating nothing. None when
 /// it registered none, or the entry has no COLOR.
 pub fn peek(root: &str) -> Option<String> {
@@ -50,6 +74,30 @@ mod tests {
         assert_eq!(peek_in(&d, root).as_deref(), Some("#2aa198"));
         assert_eq!(peek_in(&d, "/w/other"), None, "another root has no entry");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_inside_a_worktree_wears_the_worktree_colour_but_never_a_parent_repos() {
+        let reg = dir("within-reg");
+        let tree = dir("within-tree");
+        // An outer repository with a colour, and a worktree inside it with its own.
+        let outer = tree.to_string_lossy().into_owned();
+        let wt = tree.join("wt");
+        let sub = wt.join("src/deep");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(tree.join(".git")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: elsewhere\n").unwrap();
+        let entry = |root: &str, c: &str| std::fs::write(reg.join(crate::md5::hex(root.as_bytes())), format!("ROOT={root}\nCOLOR={c}\n")).unwrap();
+        entry(&outer, "#111111");
+        let wt_s = wt.to_string_lossy().into_owned();
+        entry(&wt_s, "#1565C0");
+        assert_eq!(peek_within_in(&reg, &sub.to_string_lossy()).as_deref(), Some("#1565C0"), "a subfolder reads its worktree's");
+        assert_eq!(peek_within_in(&reg, &format!("{wt_s}/")).as_deref(), Some("#1565C0"), "a trailing slash is the same folder");
+        // The worktree with no entry: the walk stops at its .git, never reaching the outer repo's.
+        std::fs::remove_file(reg.join(crate::md5::hex(wt_s.as_bytes()))).unwrap();
+        assert_eq!(peek_within_in(&reg, &sub.to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(&reg);
+        let _ = std::fs::remove_dir_all(&tree);
     }
 
     #[test]

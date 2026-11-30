@@ -33,6 +33,17 @@
       @media (prefers-color-scheme: dark) {
         :root { --shade: rgba(0, 0, 0, 0.4); }
       }
+      /* A workspace's own colour, where you are (Sheet.paintWs sets --ws-raw).
+         cmux's sixteen are dark (Charcoal, Navy) and Everforest's light, so
+         --ws holds its lightness to a band that clears 3:1 on each theme's
+         ground and keeps its chroma, so Charcoal stays a grey beside Navy. It is
+         never a word colour: text stays on the text roles (ADR 0044). */
+      :root { --ws-lo: 0.67; --ws-hi: 0.82; }
+      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --ws-lo: 0.4; --ws-hi: 0.54; } }
+      :root[data-theme="light"] { --ws-lo: 0.4; --ws-hi: 0.54; }
+      [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) c h); --ws-odd: var(--ws); }
+      /* Near amber, the cat's collar is dotted: its odd cells keep their own colour (panecat.ts). */
+      .sheet.ws-near-attend { --ws-odd: initial; }
       html, body { height: 100%; }
       body {
         margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
@@ -69,6 +80,14 @@
       #appearance:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
       #appearance svg { width: 15px; height: 15px; }
       #conn { color: var(--muted); font-size: var(--fs-2); margin-right: 8px; white-space: nowrap; }
+      /* Where you are, in one place that never gives way: the Dock's
+         workspace, its swatch and name, in the window's own bar (Sheet.paintWs).
+         Only while the Dock is up; the other tabs are not a workspace's. */
+      #here { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 22em; margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--line); font-size: var(--fs-2); font-weight: 600; color: var(--fg); }
+      #here[hidden], body:has(#dock[hidden]) #here { display: none; }
+      #here > i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent); box-shadow: inset 0 0 0 1px var(--ws, var(--muted)); }
+      #here.near > i { background: transparent; box-shadow: inset 0 0 0 2px var(--ws); }
+      #here > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #conn::before {
         content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
         margin-right: 6px; vertical-align: 1px; background: var(--muted);
@@ -100,19 +119,55 @@
         display: block; width: 100%; text-align: left; font: inherit; color: var(--fg);
         background: none; border: 0; border-radius: 6px; padding: 6px 10px; cursor: pointer;
       }
-      .menu-item:hover, .menu-item:focus-visible { background: var(--on); outline: none; }
+      .menu-item:hover, .menu-item:focus-visible { background: var(--on); }
 
       /* ---- the sheet: the Dock's columns, a workspace's terminal and its pages beside it ---- */
       .sheet { display: flex; height: 100%; background: var(--bg); }
       .sheet[hidden] { display: none; }
       .sheet-card { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--card); }
+      /* Where you are: a band of the workspace's colour across the top of
+         its terminal and the column beside it, the same hex as its card's
+         ring on the board. A background layer 3px tall, so a new workspace's
+         band can sweep in (.ws-sweep). A switch changes it in the same frame
+         as everything else: the most frequent act never animates. Clear for
+         a workspace with no colour. Its first quarter is full colour (3:1 on
+         the ground), where the eye starts and the swatch sits; past that it
+         fades to a quarter of its strength, so it marks the place without
+         shouting it. */
+      .sheet-card {
+        --band: linear-gradient(90deg, var(--ws, transparent) 0 25%, color-mix(in oklch, var(--ws, transparent) 25%, transparent));
+        padding-top: 3px; background: var(--band) 0 0 / 100% 3px no-repeat, var(--card);
+      }
+      /* The header rows under the band (the family strip, the pane row, the
+         side column's tabs) take a faint wash of the same colour, so the band,
+         the rows and the board card read as one workspace. Its chroma is capped,
+         so a vivid colour (amber) tints no harder than a soft one, and it mixes in
+         oklab: in oklch the near-grey ground has no hue to hold, so even 4% took
+         the colour's whole hue and read brown. Faint enough that
+         every word on them keeps 4.5:1; plain where there is no colour. */
+      .sheet { --head: var(--bg); --head-mix: 14%; }
+      .sheet.ws-near-attend { --head-mix: 9%; }
+      .sheet[style*="--ws-raw"] { --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
+      /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
+         as lines: a double rule for the band, hollow swatches, a double ring
+         on its board card, a dotted collar. Solid amber stays the one thing
+         that means a session waits on you; a dashed band read as caution tape. */
+      .sheet.ws-near-attend .sheet-card { background: linear-gradient(var(--card), var(--card)) 0 1px / 100% 1px no-repeat, var(--band) 0 0 / 100% 3px no-repeat, var(--card); }
+      /* A workspace just made here: its band sweeps in from the left once,
+         when its colour first arrives (Sheet.paintWs). Never on a switch. */
+      @media (prefers-reduced-motion: no-preference) {
+        .sheet-card.ws-sweep { animation: ws-sweep 0.5s cubic-bezier(0.23, 1, 0.32, 1) 1; }
+      }
+      @keyframes ws-sweep { from { background-size: 0% 3px; } to { background-size: 100% 3px; } }
       .sheet-say { flex: 1; color: var(--bad-t); font-size: var(--fs-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .sheet-btn {
         display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: var(--fs-2); color: var(--fg);
         background: var(--on); border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; cursor: pointer;
       }
+      /* display:inline-flex above would beat the hidden attribute: a hidden tool really goes. */
+      .sheet-btn[hidden] { display: none; }
       .sheet-btn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
-      .sheet-btn.icon { padding: 5px 7px; }
+      .sheet-btn.icon { padding: 5px 7px; min-height: 24px; min-width: 24px; justify-content: center; }
       .sheet-body { flex: 1; min-height: 0; display: flex; }
       .sheet-page { flex: 1; min-width: 0; display: flex; flex-direction: column; }
       .sheet-page iframe { flex: 1; border: 0; background: var(--bg); }
@@ -124,15 +179,17 @@
          (.sheet-tabmenu) from its count. */
       .sheet-page { container-type: inline-size; }
       /* On the ground the pane row sits on, so the chip shown (a card) stands out as it does there. */
-      .sheet-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: none; background: var(--bg); }
+      .sheet-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: none; background: var(--head); }
       .sheet-grp {
         display: inline-flex; align-items: stretch; flex: none; overflow: hidden;
         border-radius: 8px; border: 1px solid transparent; color: var(--muted);
       }
       .sheet-grp:hover { background: var(--card); color: var(--fg); }
-      .sheet-grp.on { background: var(--card); border-color: var(--line); color: var(--fg); flex: 0 1 auto; min-width: 0; }
+      /* The chip shown: a card on the strip's ground with a firmer edge, and
+         its words at full weight, so it is the strongest chip, never the faintest. */
+      .sheet-grp.on { background: var(--card); border-color: var(--line2); color: var(--fg); flex: 0 1 auto; min-width: 0; }
       /* The way back is never squeezed or scrolled away. */
-      .sheet-grp.wake:not(.on) { background: var(--bg); }
+      .sheet-grp.wake:not(.on) { background: var(--head); }
       .sheet-grp.wake { position: sticky; left: 0; z-index: 1; flex: none; }
       /* However long its name, the chip shown keeps room to say which page it is. */
       .sheet-grp.on:not(.wake) { min-width: min(6.5rem, 30%); }
@@ -142,7 +199,7 @@
       }
       .sheet-tab-more {
         display: inline-flex; align-items: center; gap: 2px; flex: none; font: inherit; font-size: var(--fs-1); font-variant-numeric: tabular-nums;
-        padding: 0 7px 0 6px; margin: 4px 0; border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer;
+        padding: 0 8px 0 7px; min-height: 24px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer;
       }
       .sheet-tab-more:hover, .sheet-tab-more[aria-expanded="true"] { color: var(--fg); }
       .sheet-tab-more svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -158,7 +215,7 @@
         display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: var(--fs-2); color: var(--fg);
         background: none; border: 0; border-left: 2px solid transparent; border-radius: 6px; padding: 6px 10px; cursor: pointer;
       }
-      .sheet-tabmenu-item:hover, .sheet-tabmenu-item:focus-visible { background: var(--on); outline: none; }
+      .sheet-tabmenu-item:hover, .sheet-tabmenu-item:focus-visible { background: var(--on); }
       .sheet-tabmenu-item.on { border-left-color: var(--accent); }
       .sheet-tabmenu-item .sheet-tab-name { flex: 0 1 auto; }
       .sheet-tab kbd, .sheet-tab-kind, .sheet-tab-dot { flex: none; }
@@ -168,22 +225,20 @@
       /* Each chip's key while the column has room for it; the Wake's always. */
       .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
       @container (min-width: 340px) { .sheet-grp:not(.wake) .sheet-tab kbd { display: inline; } }
-      /* A narrow column: a chip at rest is its key and its dot (the kind is in its tooltip), so every kind still fits. */
+      /* A narrow column: a chip at rest is its word and its dot; its key moves
+         to its tooltip. A bare key ("⌘⇧P") told a newcomer nothing. */
       @container (max-width: 480px) {
-        .sheet-grp:not(.on):not(.wake) .sheet-tab-kind { display: none; }
-        .sheet-grp:not(.on):not(.wake) .sheet-tab kbd { display: inline; color: var(--fg); }
+        .sheet-grp:not(.on):not(.wake) .sheet-tab kbd { display: none; }
         .sheet-grp:not(.on):not(.wake) .sheet-tab { padding: 4px 6px; }
         .sheet-tabs { gap: 2px; padding: 6px; }
         .sheet-grp.on:not(.wake) { min-width: min(5rem, 26%); }
       }
       /* The modifiers small and tight, so a whole key fits and still reads as one (not a bare letter to type). */
-      .sheet-tab kbd .mod { display: none; font-size: 0.85em; letter-spacing: -0.06em; margin-right: 1px; }
-      @container (min-width: 640px) { .sheet-tab kbd .mod { display: inline; } }
+      .sheet-tab kbd .mod { font-size: 0.85em; letter-spacing: -0.06em; margin-right: 1px; }
       /* The chip shown keeps its name before its state when room is short. */
-      @container (max-width: 640px) { .sheet-grp.on .sheet-tab-state, .sheet-grp.on:not(.wake) .sheet-tab kbd { display: none; } }
+      @container (max-width: 640px) { .sheet-grp.on .sheet-tab-state, .sheet-grp.on .sheet-tab kbd { display: none; } }
       .sheet-tab-kind { font-weight: 600; }
       .sheet-tab-name { font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-      .sheet-grp.on .sheet-tab-kind { font-weight: 500; }
       /* The state gives way first, then the name. */
       .sheet-tab-state { white-space: nowrap; color: var(--muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100 auto; }
       .sheet-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ask); flex: none; }
@@ -227,7 +282,7 @@
       body.splitting-y, body.splitting-y * { cursor: row-resize !important; }
       .sheet-chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--term-pad); font: var(--term-font); color: var(--pane-fg-or); background: var(--pane-bg-or); }
       .sheet-chat-body .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
-      .sheet-kin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); }
+      .sheet-kin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); background: var(--head); }
       .sheet-kin[hidden] { display: none; }
       .sheet-kin-label { color: var(--muted, inherit); opacity: 0.8; margin-right: 4px; }
       .sheet-kin-chip { display: inline-flex; gap: 6px; align-items: baseline; font: inherit; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
@@ -236,10 +291,22 @@
       .sheet-kin-chip.here { background: var(--on); font-weight: 600; cursor: default; }
       .sheet-kin-chip.done { opacity: 0.6; }
       .sheet-kin-chip:disabled:not(.here) { opacity: 0.4; cursor: default; border-style: dashed; }
-      .sheet-chat-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); }
+      .sheet-chat-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); background: var(--head); }
+      /* The workspace's swatch leads the row (its name is in the window's
+         bar, #here). A rounded square, not a dot: the dots on the tabs are states. */
+      .sheet-ws {
+        display: inline-flex; align-items: center; flex: none; min-height: 24px; padding: 0 8px 0 2px; border-right: 1px solid var(--line);
+      }
+      .sheet-ws-dot {
+        flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent);
+        box-shadow: inset 0 0 0 1px var(--ws, var(--muted));
+      }
+      .sheet.ws-near-attend .sheet-ws-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--ws); }
       /* One tab per live pane: they scroll sideways when they do not fit, and
          the edge they run past fades. + and History stay put at the end. */
-      .sheet-chat-tabs { flex: 1 1 0; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+      /* The tabs hold the state that needs you, so they keep room for at least one
+         whole tab; the tools wrap under them before the tabs give way. */
+      .sheet-chat-tabs { flex: 0 0 auto; max-width: 100%; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
       .sheet-chat-tabs::-webkit-scrollbar { display: none; }
       .sheet-chat-tabs.clip-r { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
       .sheet-chat-tabs.clip-l { mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
@@ -283,14 +350,14 @@
       .native-term.focused { box-shadow: inset 0 0 0 2px var(--accent); }
       .native-term .xterm { height: 100%; }
       .sheet-chat-body[hidden] { display: none; }
-      .sheet-chat-code { margin-left: auto; align-self: center; padding: 3px 8px; }
+      .sheet-chat-code { margin-left: auto; align-self: center; padding: 3px 8px; min-height: 24px; }
       .sheet-chat-sessions .sheet-say { flex: 0 1 auto; max-width: 30%; }
       .sheet-chat-sessions .sheet-say:empty { display: none; }
       /* The tool row: quiet buttons (an outline on hover) so no one of them shouts. */
       .sheet-chat-sessions .sheet-btn:not(.primary) { background: none; border-color: transparent; }
       .sheet-chat-sessions .sheet-btn:not(.primary):hover, .sheet-chat-sessions .sheet-btn:not(.primary):focus-visible { border-color: var(--line); background: var(--on); }
       .sheet-chat-sessions .sheet-wake-btn.on { color: var(--fg); }
-      .sheet-chat-jump { align-self: center; padding: 3px 6px; }
+      .sheet-chat-jump { align-self: center; padding: 3px 6px; min-height: 24px; }
       .sheet-chat-reply[hidden], .sheet-chat-note:empty { display: none; }
       .sheet-chat-note { padding: 0 12px 6px; font-size: var(--fs-2); color: var(--muted); }
       /* On the tmux backend nothing goes through cmux: its controls hide, and
@@ -313,6 +380,36 @@
       .muted { color: var(--muted); }
       .bad { color: var(--bad-t); }
       code { font: var(--fs-2) ui-monospace, Menlo, monospace; }
+      /* Checkboxes, radios and ranges wear the theme's focus colour, not the system blue. */
+      :root { accent-color: var(--accent); }
+      /* Keyboard focus is one ring everywhere: controls that only tinted on
+         focus (menus, chips, Search) get the same 2px accent ring as the tabs. */
+      .dock-new:focus-visible, .tuck-btn:focus-visible, .tuck-item:focus-visible, .tuck-chip:focus-visible,
+      .menu-item:focus-visible, .sheet-tabmenu-item:focus-visible, .pb-btn:focus-visible, .ph-btn:focus-visible, .ps-btn:focus-visible,
+      .newws-source-x:focus-visible, .rc-passed > summary:focus-visible, .sheet-btn:focus-visible, .r-rail-stage:focus-visible {
+        outline: 2px solid var(--accent); outline-offset: -2px;
+      }
+      /* Press: a control dips a little while held and springs back on
+         release, so a click is felt before its result lands. Transform only,
+         so nothing around it moves; quick and ease-out, because these are
+         pressed hundreds of times a day. Off entirely under reduced motion. */
+      @media (prefers-reduced-motion: no-preference) {
+        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .tuck-btn, .tuck-chip,
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button) {
+          transition: transform 0.1s cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .tuck-btn, .tuck-chip,
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button):active:not(:disabled) {
+          transform: scale(0.97);
+        }
+      }
+      /* Reduced motion means nothing in this window animates (ADR 0021's rule,
+         held app-wide): each file still names its own static stand-in, and this
+         catches any transition or animation one of them forgets. The board is
+         its own document, with its own block. */
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+      }
     </style>
   </head>
   <body>
@@ -323,6 +420,7 @@
         <path d="M4.5 9.5l2 2M6.5 7.5l2 2M8.5 5.5l2 2" stroke="var(--accent)" stroke-width="1.2" stroke-linecap="round" />
       </svg>
       <nav id="strip"></nav>
+      <span id="here" hidden><i aria-hidden="true"></i><span></span></span>
       <div class="grow" data-tauri-drag-region></div>
       <span id="conn">cmux</span>
     </header>

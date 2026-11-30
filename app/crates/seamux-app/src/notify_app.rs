@@ -702,18 +702,15 @@ pub fn start(app: AppHandle) {
             if tick % 60 == 0 {
                 dots.clear();
             }
-            let ws: HashMap<String, (String, String)> = t
-                .workspaces()
-                .unwrap_or_default()
+            let (workspaces, panes) = t.rows().unwrap_or_default();
+            let ws: HashMap<String, (String, String)> = workspaces
                 .into_iter()
                 .map(|w| {
                     let d = dots.entry(w.cwd.clone()).or_insert_with(|| dot_for(&w.cwd)).clone();
                     (w.id.to_ascii_uppercase(), (w.title, d))
                 })
                 .collect();
-            let views: Vec<PaneView> = t
-                .panes(None)
-                .unwrap_or_default()
+            let views: Vec<PaneView> = panes
                 .into_iter()
                 .filter_map(|p| {
                     let s = crew_core::status::read(&state, &p.id)?;

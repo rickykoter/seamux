@@ -236,7 +236,12 @@ function __boardRender(d) {
     // wrong answer here: inserting one row at the top demotes every row beneath
     // it by a slot, and crediting all of them with a change is the same noise as
     // measuring pixels, just one step further from the reader's mental model.
-    var survivors = [];
+    var survivors = [], first = true;
+    for (var k in was.at) { if (Object.prototype.hasOwnProperty.call(was.at, k)) { first = false; break; } }
+    // Every card this page has drawn, kept on #rows across pushes: a card
+    // that drops out for a push and comes back is not news.
+    var host = document.getElementById("rows"), seen = {};
+    try { seen = JSON.parse((host && host.getAttribute("data-seen")) || "{}"); } catch (e) { seen = {}; }
     for (var s = 0; s < els.length; s++) {
       var sid = els[s].getAttribute("data-id");
       if (sid in was.idx) survivors.push(sid);
@@ -261,6 +266,12 @@ function __boardRender(d) {
                     { opacity: 1, transform: "none" }],
                    { duration: 240, easing: "cubic-bezier(.2,.7,.3,1)" });
         el.classList.add("enter");
+        // A card that joined a board already drawn, and that this page has
+        // never drawn, is a new workspace: it lands in its colour (board.html
+        // .row.owned.fresh). Not on the first push (every card would bloom),
+        // not a family's child (its card is the news), not a card coming back.
+        if (!first && !seen[id] && !el.getAttribute("data-in")) el.classList.add("fresh");
+        seen[id] = 1;
         continue;
       }
       // Slide on any pixel move, so a row never teleports when something above
@@ -271,11 +282,20 @@ function __boardRender(d) {
       if (inCard && inCard in was.at && inCard in now) dy -= was.at[inCard] - now[inCard];
       if (Math.abs(dy) >= 2) {
         el.animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }],
-                   { duration: 300, easing: "cubic-bezier(.2,.7,.3,1)" });
+                   { duration: 200, easing: "cubic-bezier(.65,0,.35,1)" });
       }
       var moved = wasRank[id] - nowRank[id];
       if (moved !== 0) el.classList.add(moved > 0 ? "up" : "down");
+      seen[id] = 1;
     }
+    // Bounded: past 400 ids, keep only the cards drawn now. A card gone that
+    // long coming back may bloom once; the map never grows without end.
+    var ids = Object.keys(seen);
+    if (ids.length > 400) {
+      seen = {};
+      for (var q = 0; q < els.length; q++) seen[els[q].getAttribute("data-id")] = 1;
+    }
+    if (host) host.setAttribute("data-seen", JSON.stringify(seen));
   }
 
   // catMood() from crew.swift, on this board's tiers. Three moods, not four: the
@@ -835,6 +855,23 @@ function __boardRender(d) {
     return open || (!!peek && id === peek);
   }
 
+  // Whether a worktree colour sits near "needs you" amber (#dfa000, hue 43°),
+  // the app's tiles.ts nearAttend: its card's ring is then a double line
+  // (intent.js .row.appsel.near), so a solid amber stroke keeps one meaning.
+  function nearAttend(hex) {
+    // #rgb, #rgba, #rrggbb or #rrggbbaa, as the row's colour check lets through; alpha is ignored.
+    var m = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(hex || "");
+    if (!m) return false;
+    var h6 = m[1] || m[2].replace(/./g, "$&$&");
+    var r = parseInt(h6.slice(0, 2), 16) / 255, g = parseInt(h6.slice(2, 4), 16) / 255, b = parseInt(h6.slice(4, 6), 16) / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    var s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    if (s < 0.35) return false;
+    var h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    return Math.abs(h - 43) <= 22;
+  }
+
   // The opening tag every row shares, card or sub-row.
   // data-id is the delegation handle intent.js needs: #rows survives a push but
   // its children do not, so a click is resolved from the row's id at click time.
@@ -845,10 +882,10 @@ function __boardRender(d) {
   // read the whole thing.
   // --own is the worktree's identity colour, the same hex Peacock paints the
   // VS Code window with. It says which worktree, not how the row is doing,
-  // so it stays off the header, where a dot beside the name read as a second
-  // state dot: it is the ring round the row you stand in (.here), and a dot
-  // before the branch in the footer, the worktree's own line. Only a plain
-  // hex gets through: it lands in a style attribute.
+  // so it is never a dot (beside the name one read as a second state dot):
+  // it washes every card's corner (board.html .row.owned) and rings the row
+  // you stand in (.here). Only a plain hex gets through: it lands in a style
+  // attribute.
   // The workspace you are standing in is marked (.here), not moved: promoting
   // it to the top would fight the ranking, which is the one thing this board
   // is for.
@@ -922,10 +959,12 @@ function __boardRender(d) {
   }
   // A card that has something to fold carries .fd, its open state, and its
   // tier in data-k, which is what intent.js writes into data-fold.
-  // Whether this push draws any card open: "collapse all" shows when it does.
-  var anyOpen = false;
+  // Whether this push draws any card that folds, and any open: the fold-all
+  // button shows for the first, and collapses or expands by the second.
+  var anyOpen = false, anyFold = false;
   function foldCls(id, kind, foldable, isKid) {
     if (!foldable) return "";
+    anyFold = true;
     var open = isOpen(id, kind, isKid);
     if (open) anyOpen = true;
     return " fd" + (open ? " open" : "");
@@ -944,7 +983,7 @@ function __boardRender(d) {
     // Its ⋯ menu was open before this push: it stays open (intent.js keeps which).
     if (tkOpen && a.id === tkOpen) muted += " tkopen" + (tkUp ? " tkup" : "");
     return '<div class="row ' + a.kind + ripple + inert + muted + (a.selected ? " here" : "") + cls +
-      (hex ? " owned" : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
+      (hex ? " owned" + (nearAttend(hex) ? " near" : "") : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
       (hid ? ' aria-description="' + esc(hid.slice(3)) + '"' : "") +
       (inCard ? ' data-in="' + esc(inCard) + '"' : "") +
       (hex ? ' style="--own:' + hex + '"' : "") + ">" + (ripple ? confetti(a.id, inCard ? 8 : 12) : "");
@@ -979,17 +1018,29 @@ function __boardRender(d) {
   // only on a row a usage limit stopped (or one already armed, to undo it).
   var SNOOZES = [["1h", "Hide for 1 hour"], ["3h", "Hide for 3 hours"],
     ["tomorrow", "Hide until tomorrow 9 AM"], ["monday", "Hide until Monday 9 AM"]];
+  // Park sits with the tuck: it hides the same way, and also closes the
+  // workspace's terminal and Claude (now, or when the turn ends). A parked
+  // row with nothing open has one way out: back, resumed.
+  var PARK_TIP = "Close its terminal and Claude (when the turn ends, if one is running). Bringing it back resumes the session.";
   function tuckOf(a) {
     if (!inApp || !a.cwd) return "";
-    var item = function (label, x) { return '<span class="tki" data-a="tuck" data-x="' + x + '">' + label + "</span>"; };
+    var item = function (label, x, tip) {
+      return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ">" + label + "</span>";
+    };
     var sep = '<span class="tks" role="separator"></span>';
+    if (a.parked === "closed") {
+      return '<span class="tk" data-a="tk" title="Bring back" aria-label="Bring back and resume">' +
+        '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
+        '<span class="tkm">' + item("Bring back and resume", "none") + "</span>";
+    }
     var back = item("Show again", "none");
     var snooze = a.tuck === "snooze" ? back :
       SNOOZES.map(function (s) { return item(s[1], "snooze:" + s[0]); }).join("");
     return '<span class="tk" data-a="tk" title="Hide" aria-label="Hide or show again">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
       '<span class="tkm">' + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
-      (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) + resumeOf(a, sep) + "</span>";
+      (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
+      (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) + "</span>";
   }
   function resumeOf(a, sep) {
     if (!a.limited && !a.armed) return "";
@@ -1001,7 +1052,8 @@ function __boardRender(d) {
   // Why a row is on the hidden shelf, in muted words of its own: a snoozed
   // row says when it comes back ("until 3:00 PM" today, else "until Mon
   // 9:00 AM", clockOf's format), a settled one that it is merged and idle, a
-  // tucked one that it waits for you.
+  // tucked one that it waits for you (a parked one, that it is closed and
+  // resumes on its way back, or that it closes when its turn ends).
   // A settled row's reclaim is a link in its reason, so every shelf row has
   // the one shape: name, why. No badge: "idle" or "merged" beside "merged and
   // idle" said the row's state twice.
@@ -1009,6 +1061,8 @@ function __boardRender(d) {
     var s = shelfOf(a);
     if (s === "settled") return '<span class="why">merged and idle' + ((a.chips || []).indexOf("reclaim") >= 0 ?
       ' \u00b7 <span class="rcl" data-a="reclaim" title="' + esc(TIP.reclaim) + '">reclaim</span>' : "") + "</span>";
+    if (s === "tucked" && a.parked === "closed") return '<span class="why">parked, resumes when you bring it back</span>';
+    if (s === "tucked" && a.parked) return '<span class="why">parking when the turn ends</span>';
     if (s === "tucked") return '<span class="why">until you bring it back</span>';
     if (s !== "snoozed") return "";
     if (!a.until) return '<span class="why">for now</span>';
@@ -1208,10 +1262,13 @@ function __boardRender(d) {
     return sect + card(g.lead, kids, g.kids.length ? rollup(g.kids, g.lead.kind) : "", g.kids.length ? g : null);
   }).join("") :
     '<div class="empty">Nothing is waiting on you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
-  // "collapse all" shows while any card is open (intent.js hides it again
-  // once a fold or its own click leaves none open).
+  // The fold-all button: there while any card folds; "Collapse all" while
+  // one is open, else "Expand all" (intent.js keeps it so after a click).
   var fa = $("foldall");
-  if (fa) fa.hidden = !anyOpen;
+  if (fa) {
+    fa.hidden = !anyFold;
+    fa.setAttribute("data-mode", anyOpen ? "collapse" : "expand");
+  }
   for (var fid in fold) {
     var ff = fold[fid];
     if (!(fid in keptFold) && Array.isArray(ff) && foldNow - (+ff[2] || foldNow) < FOLD_KEEP_MS) keptFold[fid] = ff;

@@ -381,6 +381,11 @@ tr.thread-row > td { padding: 6px 12px 10px 60px; background: var(--side); borde
 /* The label is quiet: normal weight and muted, the scenario after it in the text colour. */
 .card-body .failure .label { color: var(--muted); font-weight: 400; }
 .card-body .failure .scenario { color: var(--fg); }
+/* The quoted code: the same quiet label, then the lines in the code font, wrapped, never scrolled sideways. */
+.card-body .evidence { margin-top: 4px; }
+.card-body .evidence .label { color: var(--muted); font-weight: 400; }
+.card-body .evidence pre { margin: 2px 0 0; padding: 4px 6px; border-left: 2px solid var(--border); font-family: var(--mono); font-size: var(--fs-1);
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
 .msgs { border-top: 1px solid var(--border); }
 .msgs:empty { display: none; }
 .msg { padding: 6px 10px; border-top: 1px solid var(--border); }

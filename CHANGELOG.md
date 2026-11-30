@@ -6,6 +6,80 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Park a workspace.** The Hide menu has a new item, Park: close it,
+  resume on return. It hides the row and closes the workspace's terminal
+  and Claude, at once or when the running turn ends, and keeps the
+  session. The row stays on the hidden shelf as parked. Bring back and
+  resume, the palette, or the Doctor's Restore reopens it with
+  `claude --resume`, on tmux under the same workspace id. Bringing back
+  any hidden worktree whose terminal was closed now reopens it on its
+  newest session instead of showing nothing.
+- **Who gives each go, and the plan's policies.** A plan's working page
+  draws a line before each increment: a bar where it waits for a person's
+  go (or the family's parent agent's, dashed) with the reason, an arrow
+  where it follows on by itself. A new Policies block says the plan's go,
+  the repo policy's level for each increment's files, its lookout reviews
+  and its scenarios. The Wake's plan card draws the same bars and lines in
+  its increment strip, with a line for the go, the policy levels and the
+  reviews. `deep-plan status --json` gives each plan `go` and `review`, and
+  each increment its `go` ({by: person, auto or parent, why}).
+- **Charts in the Wake.** chartroom's charts get their own shelf, after
+  Plans and asks, and are never folded away. Each is a card with its kind,
+  status, purpose, the option picked (by name) or its panes, its version and
+  its open threads (saying how many wait on Claude), and chips for its
+  Studio (in the Dock), its published page and its folder. The store reads
+  them from the rooms chartroom has served (`~/.claude/chartroom/rooms.json`),
+  and a new chart keeps the session it was made in, so Timeline puts it on
+  that turn's card.
+- **The Wake at real scale.** Judged on a worktree of over a thousand rows,
+  most of them temp files long gone. Gone files and pictures now wait
+  behind a "▸ N gone" fold after what is at risk and what lasts, and a turn
+  that left only gone files is one line. A background task's notification
+  no longer titles a Timeline card: its rows join the prompt you typed
+  before it, as "+N background tasks". An increment has one name
+  everywhere ("wake-shelves · increment 7"). The header counts what is
+  left. The risk tile says how many files and pictures will be lost and a
+  click shows them; keeping them all is its button. A failing pull request
+  the board files elsewhere is named under Needs you. Folds and day
+  headings are stops on the j/k walk, keys that can't act say why, and the
+  keys help is grouped.
+- **Reviews, plans, asks and pull requests are never hidden.** The Wake
+  shows them all, unfolded, on Shelves and in Timeline cards, and the
+  store's read brings them back whole when a worktree's rows pass its limit
+  (`WAKE_KEEP` in crew-board).
+- **Plan cards.** Each plan on Plans and asks is a card: its phase, the
+  increment it is on and that increment's checks still to run, a strip of
+  its increments, and chips for its Plan, Scenarios, Review and Markdown
+  pages. The Scenarios chip says how the last run went ("12/13 ✗ s8", or
+  how many revisions wait for you). `s` opens a picked plan's scenarios.
+  `deep-plan status --json` gives each plan a `scenarios` summary for it:
+  the count, the last run's titles and scores, and revisions waiting.
+
+- **The Wake, on shelves.** The Wake now opens on shelves in a fixed order:
+  Needs you, Reviews, Plans and asks, Pull requests and landings, Pictures
+  and recordings, Files, and Commits. Reviews shows each lookout review in
+  the workspace with its stage (finding, claims left to check, a round of a
+  re-review, rounds used up and your call, fixing, or closing), its open
+  findings by severity, and a search over past reviews. It reads `lookout
+  list --json --root`, which now gives a summary of each review. Needs you
+  gathers what waits on a person: a review to close or to decide on, an
+  open pull request the board files under you (failing checks, a
+  conflict, changes requested), a landing step to approve, and files at
+  risk. Asks stay on Plans and asks, not in Needs you: an ask answered in
+  Claude's terminal still reads as waiting on its page. A shelf with
+  nothing on it is not drawn. `t` switches to Timeline, where each turn is
+  a card split into the same sections and named after its plan increment;
+  `deep-plan status --json` now gives each plan's title and when each
+  increment was authorized and done. In either mode `j` and `k` walk the
+  items drawn on the page in the order it shows them (folded ones wait
+  until you unfold them), and the pick carries across. The kind chips and
+  the separate PR block are gone.
+- **Videos show a frame in the Wake.** A video on Pictures and recordings
+  shows a muted frame of itself as its poster, and its length when the file
+  states it, read only once it scrolls into view. One whose file is inside
+  the worktree's folder is marked `repo`; that says where it is, not that
+  git tracks it. A video that will not load keeps its play tile after one
+  retry.
 - **Videos in the Wake.** A recording is now a `video` row, wherever it is
   saved: the repo, `/tmp`, or the session's scratchpad. Before, one in the
   workspace was dropped and one in `/tmp` was filed as `temp`. Since ffmpeg,

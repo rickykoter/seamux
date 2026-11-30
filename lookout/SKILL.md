@@ -111,8 +111,9 @@ change in the context that wrote it reads your intent instead of the code.
    runs the claims check. Each agent prints its own brief, so pass nothing else.
    If the name is not found, pass `scriptPath`: `workflows/review.js` under
    the root `lookout engine` prints. With no Workflow tool, brief one
-   subagent as above. Tell the human what the run's `dropped` lists: the
-   findings a skeptic refuted, with why.
+   subagent as above. Tell the human what the run's `dropped` lists (the
+   findings a skeptic refuted, with why) and what `unsure` lists (the ones
+   it could not settle, kept as PLAUSIBLE for the human to judge).
 3. **The claims check.** When `lookout gate <id>` exits 4, the reviewer's
    notes carry assumptions that nobody has tried to break yet. Spawn ONE
    fresh subagent (not the reviewer, and without your view of the change)
@@ -233,7 +234,7 @@ lookout gate <id> | --plan SLUG --inc N
 lookout gh link|sync|status <id>     the review's pull request (see above)
 lookout gh post <id> <f#|t#>…        post to it, only when the person asks
 lookout show <id> [--json]   files of a review (or the whole store as JSON)
-lookout list [--json]        every review, newest first
+lookout list [--json] [--root DIR]  every review, newest first; --root keeps one worktree's, --json adds each one's stage, gate, round and open findings
 lookout render <id>          redraw the page from the store
 lookout setup                engine pointer, ~/.local/bin shim, pinned highlight.js
 lookout engine               which copy of the engine runs, and the host
