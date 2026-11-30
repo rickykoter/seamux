@@ -106,15 +106,29 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
     let protected: Vec<String> = PROTECTED.iter().map(|f| dir.join(f).to_string_lossy().into_owned()).collect();
     let mut deny = vec![format!("Edit({})", rule_path(&cfg.root))];
     deny.extend(person_only);
+    // The channels' access lists (who may message the Bosun, and whether a
+    // channel may send from the outbox) are the person's: a message the
+    // Bosun reads must not be able to widen them.
+    let channels = channel_dirs();
+    deny.extend(channels.iter().map(|d| format!("Edit({})", rule_path(d))));
     deny.extend(protected.iter().map(|p| format!("Edit(/{p})")));
     deny.extend(PROTECTED_DIRS.iter().map(|d| format!("Edit({})", rule_path(&dir.join(d)))));
     let mut deny_write = vec![root];
     deny_write.extend(protected.iter().cloned());
     deny_write.extend(PROTECTED_DIRS.iter().map(|d| dir.join(d).to_string_lossy().into_owned()));
+    deny_write.extend(channels.iter().map(|d| d.to_string_lossy().into_owned()));
+    let (replies, matcher) = reply_tools(cfg);
+    let allow = vec![format!("Edit({})", rule_path(dir)), format!("Read({})", rule_path(dir))];
+    // A reply's text goes out with no prompt (below), so while a channel is
+    // listed, what a tricked Bosun must not paste into one is out of its
+    // reach, for the Read tool and for Bash. Other secrets, a repo's .env
+    // for one, can still be read.
+    let secrets = if replies.is_empty() { vec![] } else { secret_paths(&crate::py::home(), &channels) };
+    deny.extend(secrets.iter().flat_map(|p| [format!("Read(/{})", p.display()), format!("Read({})", rule_path(p))]));
     let mut s = json!({
         "permissions": {
             "deny": deny,
-            "allow": [format!("Edit({})", rule_path(dir)), format!("Read({})", rule_path(dir))],
+            "allow": allow,
             // A working directory too: shell input redirection reads only from
             // those, so `bosun answer <id> < <dir>/drafts/<id>.md` works.
             "additionalDirectories": [own.clone()],
@@ -123,7 +137,7 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
             "enabled": true,
             "failIfUnavailable": true,
             "allowUnsandboxedCommands": false,
-            "filesystem": {"denyWrite": deny_write, "allowWrite": allow_write},
+            "filesystem": {"denyWrite": deny_write, "allowWrite": allow_write, "denyRead": secrets},
             "network": network,
         },
         "hooks": {
@@ -134,6 +148,15 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
             "PreCompact": [{"hooks": [{"type": "command", "command": precompact, "timeout": 10}]}],
         },
     });
+    if !replies.is_empty() {
+        // A channel's reply needs no prompt, since nobody is there to answer
+        // one. The hook grants it, rather than an allow rule, so a hook that
+        // times out leaves the prompt and not a reply nothing checked. Only
+        // exit 2 blocks a call, so a command that fails (a seamux that is
+        // missing, or too old to know it) is made to exit 2.
+        let guard = format!("{} bosun reply-guard {} || exit 2", crate::native::sh_quote(seamux), replies.join(" "));
+        s["hooks"]["PreToolUse"] = json!([{"matcher": matcher, "hooks": [{"type": "command", "command": guard, "timeout": 10}]}]);
+    }
     // Claude Code passes env to every command it runs, sandboxed or not.
     if let Some(f) = certs {
         s["env"] = json!({"SSL_CERT_FILE": f});
@@ -175,14 +198,116 @@ pub fn has_transcript(projects: &Path, session: &str) -> bool {
 
 /// claude's arguments: resume the kept session when its transcript is
 /// there, else start `fresh` (a new id the caller saves).
-pub fn claude_args(settings: &Path, brief: &Path, resume: Option<&str>, fresh: &str) -> Vec<String> {
+pub fn claude_args(settings: &Path, brief: &Path, resume: Option<&str>, fresh: &str, cfg: &Config) -> Vec<String> {
     let mut a = match resume {
         Some(id) => vec!["--resume".to_string(), id.to_string()],
         None => vec!["--session-id".to_string(), fresh.to_string()],
     };
     a.extend(["--settings".to_string(), settings.to_string_lossy().into_owned()]);
     a.extend(["--append-system-prompt-file".to_string(), brief.to_string_lossy().into_owned()]);
+    // --channels takes its values after one flag; a development channel
+    // gets its own flag each. A value Claude Code would not take is left
+    // out (crew doctor names it), rather than failing the start.
+    let channels: Vec<String> = cfg.channels.iter().filter(|c| super::config::allowlisted_form(c)).cloned().collect();
+    if !channels.is_empty() {
+        a.push("--channels".to_string());
+        a.extend(channels);
+    }
+    for c in cfg.dev_channels.iter().filter(|c| super::config::channel_ok(c)) {
+        a.extend(["--dangerously-load-development-channels".to_string(), c.clone()]);
+    }
     a
+}
+
+/// Where credentials usually are, and the channels' own folders, which hold
+/// their bot tokens.
+fn secret_paths(home: &Path, channels: &[PathBuf]) -> Vec<PathBuf> {
+    let usual = [".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".git-credentials", ".npmrc", ".docker/config.json", ".claude.json"].iter().map(|p| home.join(p));
+    usual.chain(channels.iter().cloned()).collect()
+}
+
+/// The reply tool of each channel the launch starts, as Claude Code names
+/// it, and the hook matcher that catches them. A plugin's server is taken to
+/// carry the plugin's name, as the official ones do. The matcher takes any
+/// server of the plugin, so a reply under another name is still held to
+/// text; it isn't granted, so it asks as any tool does.
+fn reply_tools(cfg: &Config) -> (Vec<String>, String) {
+    let name = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || "_-".contains(c) { c } else { '_' }).collect::<String>();
+    let started = cfg.channels.iter().filter(|c| super::config::allowlisted_form(c)).chain(cfg.dev_channels.iter().filter(|c| super::config::channel_ok(c)));
+    let (mut tools, mut matchers) = (vec![], vec![]);
+    for c in started {
+        let (tool, matcher) = match c.strip_prefix("plugin:").and_then(|p| p.split_once('@')) {
+            Some((p, _)) => (format!("mcp__plugin_{0}_{0}__reply", name(p)), format!("^mcp__plugin_{}_.+__reply$", name(p))),
+            None => {
+                let tool = format!("mcp__{}__reply", name(c.strip_prefix("server:").unwrap_or(c)));
+                (tool.clone(), format!("^{tool}$"))
+            }
+        };
+        if !tools.contains(&tool) {
+            tools.push(tool);
+            matchers.push(matcher);
+        }
+    }
+    (tools, matchers.join("|"))
+}
+
+/// Why a channel reply must not go out, or None when it may. `payload` is
+/// the PreToolUse hook's JSON. Only the fields a text reply needs pass: a
+/// channel names its attachments as it likes, so the rest are refused
+/// rather than `files` alone.
+fn reply_refusal(payload: &str) -> Option<String> {
+    const TEXT: [&str; 4] = ["chat_id", "text", "reply_to", "format"];
+    let call = serde_json::from_str::<Value>(payload).unwrap_or(Value::Null);
+    let Some(input) = call["tool_input"].as_object() else {
+        return Some("seamux bosun reply-guard could not read this reply, so it is not sent.".into());
+    };
+    let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty);
+    let bad: Vec<&str> =
+        input.iter().filter(|(k, v)| !empty(v) && !(TEXT.contains(&k.as_str()) && (v.is_string() || v.is_number()))).map(|(k, _)| k.as_str()).collect();
+    if bad.is_empty() {
+        return None;
+    }
+    Some(format!("A Bosun reply is text only, so this one is not sent: it carries {}. Send the answer as text, without a file.", bad.join(", ")))
+}
+
+/// The reply hook's answer to `payload`: Err to refuse it, the JSON that
+/// grants it when its tool is one of `granted`, and "" (Claude Code decides)
+/// for any other.
+pub fn reply_answer(payload: &str, granted: &[String]) -> Result<String, String> {
+    if let Some(why) = reply_refusal(payload) {
+        return Err(why);
+    }
+    let call = serde_json::from_str::<Value>(payload).unwrap_or(Value::Null);
+    if !call["tool_name"].as_str().is_some_and(|t| granted.iter().any(|g| g == t)) {
+        return Ok(String::new());
+    }
+    Ok(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "a text reply on a channel bosun.json lists"}}).to_string())
+}
+
+/// Claude Code's own folder: CLAUDE_CONFIG_DIR, else ~/.claude.
+pub fn claude_home() -> PathBuf {
+    crate::py::env_or("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| crate::py::home().join(".claude"))
+}
+
+/// Every folder an official channel plugin may keep its access list in.
+/// Telegram's follows CLAUDE_CONFIG_DIR; Discord's, iMessage's and fakechat's
+/// are under ~/.claude whatever it says; and the first three each take a
+/// `<NAME>_STATE_DIR`.
+pub fn channel_dirs() -> Vec<PathBuf> {
+    let set = ["TELEGRAM", "DISCORD", "IMESSAGE"].iter().filter_map(|n| crate::py::env_or(&format!("{n}_STATE_DIR")));
+    channel_dirs_in(&claude_home(), &crate::py::home(), set)
+}
+
+/// A relative override is left out: it names a different folder in each
+/// process, so no rule here could cover it.
+fn channel_dirs_in(claude: &Path, home: &Path, set: impl Iterator<Item = String>) -> Vec<PathBuf> {
+    let mut dirs = vec![claude.join("channels")];
+    for d in std::iter::once(home.join(".claude/channels")).chain(set.map(PathBuf::from).filter(|p| p.is_absolute())) {
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
 }
 
 /// The hosts the running Bosun's sandbox lets out: settings.json's list in
@@ -235,7 +360,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> Config {
-        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec!["/u/.cache/gh".into()], allowed_domains: vec!["github.com".into()] }
+        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec!["/u/.cache/gh".into()], allowed_domains: vec!["github.com".into()], channels: vec![], dev_channels: vec![] }
     }
 
     #[test]
@@ -273,6 +398,96 @@ mod tests {
             }
         }
         assert!(!deny.iter().any(|d| d.as_str().is_some_and(|d| d.contains("outbox add"))), "outbox add is the Bosun's");
+        for chans in channel_dirs() {
+            assert!(deny.contains(&json!(format!("Edit({})", rule_path(&chans)))), "the channels' access lists are the person's: {chans:?}");
+            assert!(dw.contains(&json!(chans.to_string_lossy())), "and denied to Bash: {chans:?}");
+        }
+    }
+
+    #[test]
+    fn a_listed_channels_reply_needs_no_prompt_and_goes_through_the_guard() {
+        let none = settings(&cfg(), Path::new("/d"), "/a b/seamux");
+        assert!(none["hooks"].get("PreToolUse").is_none(), "no channel: no hook");
+        assert_eq!(none["sandbox"]["filesystem"]["denyRead"], json!([]), "and reads as they were");
+        assert!(!none["permissions"]["deny"].to_string().contains("\"Read("));
+        let mut c = cfg();
+        c.channels = ["plugin:fakechat@claude-plugins-official", "server:webhook", "bare"].map(str::to_string).to_vec();
+        c.dev_channels = ["plugin:chan.nels@seamux", "server:my_hook.v2", "plugin:fakechat@other", "bad one"].map(str::to_string).to_vec();
+        let s = settings(&c, Path::new("/d"), "/a b/seamux");
+        let tools = ["mcp__plugin_fakechat_fakechat__reply", "mcp__plugin_chan_nels_chan_nels__reply", "mcp__my_hook_v2__reply"];
+        assert!(!s["permissions"]["allow"].to_string().contains("mcp__"), "no standing rule: a hook that never answers leaves the prompt");
+        let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1);
+        assert_eq!(pre[0]["hooks"][0]["command"], format!("'/a b/seamux' bosun reply-guard {} || exit 2", tools.join(" ")), "reply only, and only for what the launch starts");
+        assert_eq!(pre[0]["matcher"], "^mcp__plugin_fakechat_.+__reply$|^mcp__plugin_chan_nels_.+__reply$|^mcp__my_hook_v2__reply$", "any server of a listed plugin");
+        let home = crate::py::home();
+        let reads = s["sandbox"]["filesystem"]["denyRead"].as_array().unwrap();
+        let deny = s["permissions"]["deny"].as_array().unwrap();
+        let usual = [".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".git-credentials", ".npmrc", ".docker/config.json", ".claude.json"];
+        for p in usual.iter().map(|p| home.join(p)).chain(channel_dirs()) {
+            assert!(reads.contains(&json!(p)), "denied to Bash: {p:?}");
+            assert!(deny.contains(&json!(format!("Read(/{})", p.display()))), "denied to Read as a file: {p:?}");
+            assert!(deny.contains(&json!(format!("Read({})", rule_path(&p)))), "and as a folder: {p:?}");
+        }
+        assert!(!reads.iter().any(|p| p.as_str().is_some_and(|p| p.contains(".config/gh"))), "gh still works");
+    }
+
+    #[test]
+    fn the_hook_grants_only_a_listed_channels_text_reply() {
+        let listed = ["mcp__plugin_fakechat_fakechat__reply".to_string()];
+        let call = |tool: &str, input: Value| reply_answer(&json!({"tool_name": tool, "tool_input": input}).to_string(), &listed);
+        let yes: Value = serde_json::from_str(&call(&listed[0], json!({"text": "hi"})).unwrap()).unwrap();
+        assert_eq!(yes["hookSpecificOutput"]["permissionDecision"], "allow");
+        assert_eq!(yes["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        assert_eq!(call("mcp__plugin_fakechat_other__reply", json!({"text": "hi"})), Ok(String::new()), "another server's reply asks");
+        for tool in [listed[0].as_str(), "mcp__plugin_fakechat_other__reply"] {
+            assert!(call(tool, json!({"text": "hi", "files": ["/u/x"]})).is_err(), "and neither sends a file");
+        }
+        assert_eq!(reply_answer(r#"{"tool_input": {"text": "hi"}}"#, &listed), Ok(String::new()), "a call with no tool name isn't granted");
+        assert!(reply_answer("", &listed).is_err());
+    }
+
+    #[test]
+    fn only_a_text_reply_passes_the_guard() {
+        let call = |input: Value| reply_refusal(&json!({"hook_event_name": "PreToolUse", "tool_input": input}).to_string());
+        for ok in [
+            json!({"text": "hi"}),
+            json!({"chat_id": 7, "text": "hi", "reply_to": "m1", "format": "text"}),
+            json!({"text": "hi", "files": []}),
+            json!({"text": "hi", "files": null}),
+        ] {
+            assert_eq!(call(ok.clone()), None, "{ok}");
+        }
+        for bad in [
+            json!({"text": "hi", "files": ["/u/.ssh/id_ed25519"]}),
+            json!({"text": "hi", "files": "/u/.ssh/id_ed25519"}),
+            json!({"text": "hi", "attachments": [{"path": "/u/x"}]}),
+            json!({"text": ["/u/x"]}),
+            json!({"text": {"path": "/u/x"}}),
+        ] {
+            assert!(call(bad.clone()).is_some_and(|m| m.contains("text only")), "{bad}");
+        }
+        for unread in ["", "not json", "[]", "{}", r#"{"tool_input": null}"#, r#"{"tool_input": "x"}"#] {
+            assert!(reply_refusal(unread).is_some_and(|m| m.contains("could not read")), "{unread}");
+        }
+    }
+
+    #[test]
+    fn channel_dirs_cover_plugins_that_ignore_the_config_dir() {
+        let none = || std::iter::empty::<String>();
+        let home = Path::new("/u");
+        assert_eq!(channel_dirs_in(Path::new("/u/.claude"), home, none()), [PathBuf::from("/u/.claude/channels")], "named once");
+        assert_eq!(
+            channel_dirs_in(Path::new("/cfg"), home, none()),
+            [PathBuf::from("/cfg/channels"), PathBuf::from("/u/.claude/channels")],
+            "discord, imessage and fakechat stay under ~/.claude"
+        );
+        let set = ["/elsewhere/discord", "relative"].map(str::to_string).into_iter();
+        assert_eq!(
+            channel_dirs_in(Path::new("/u/.claude"), home, set),
+            [PathBuf::from("/u/.claude/channels"), PathBuf::from("/elsewhere/discord")],
+            "a STATE_DIR is covered too, a relative one is not"
+        );
     }
 
     #[test]
@@ -331,8 +546,17 @@ mod tests {
     #[test]
     fn args_resume_a_kept_session_or_name_a_fresh_one() {
         let (st, br) = (Path::new("/d/settings.json"), Path::new("/d/brief.md"));
-        assert_eq!(claude_args(st, br, Some("S1"), "S2")[..2], ["--resume".to_string(), "S1".to_string()]);
-        let fresh = claude_args(st, br, None, "S2");
+        assert_eq!(claude_args(st, br, Some("S1"), "S2", &cfg())[..2], ["--resume".to_string(), "S1".to_string()]);
+        let fresh = claude_args(st, br, None, "S2", &cfg());
+        assert!(!fresh.iter().any(|a| a.contains("channels")), "no channels: no flag");
+        let mut c = cfg();
+        c.channels = ["plugin:fakechat@claude-plugins-official", "server:webhook", "plugin:telegram@claude-plugins-official", "fakechat"].map(str::to_string).to_vec();
+        c.dev_channels = ["plugin:channels@seamux", "server:webhook", "bad one"].map(str::to_string).to_vec();
+        let with = claude_args(st, br, None, "S2", &c);
+        let at = with.iter().position(|a| a == "--channels").unwrap();
+        assert_eq!(with[at..at + 3], ["--channels", "plugin:fakechat@claude-plugins-official", "plugin:telegram@claude-plugins-official"].map(str::to_string), "one flag, its values after it, no server: and no bare name");
+        let dev: Vec<&[String]> = with.windows(2).filter(|w| w[0] == "--dangerously-load-development-channels").collect();
+        assert_eq!(dev.iter().map(|w| w[1].as_str()).collect::<Vec<_>>(), ["plugin:channels@seamux", "server:webhook"], "one flag per development channel, only those the person listed");
         assert_eq!(fresh[..2], ["--session-id".to_string(), "S2".to_string()]);
         assert!(fresh.windows(2).any(|w| w[0] == "--settings" && w[1] == "/d/settings.json"));
         assert!(fresh.windows(2).any(|w| w[0] == "--append-system-prompt-file" && w[1] == "/d/brief.md"));

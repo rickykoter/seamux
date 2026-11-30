@@ -23,6 +23,9 @@
 //! seamux bosun report [list] [--json] | report run <id> | report check [<id>]
 //!                                bosun.json's reports: checked sections (reports.rs)
 //! seamux bosun precompact        the PreCompact hook (stdin: its payload)
+//! seamux bosun reply-guard <tool>...
+//!                                the PreToolUse hook on a channel's reply (stdin: its payload): grants
+//!                                a text reply by one of these tools, and exits 2 on one with a file
 //! seamux bosun recall            the SessionStart hook after a compaction
 //! seamux bosun context radar|lookout [--json]
 //!                                what the app's Radar and Lookout tabs show (read-only)
@@ -431,6 +434,16 @@ pub fn main(args: &[String]) -> i32 {
         "loops" => loops::main(&args[1..], &dir),
         "report" | "reports" => reports::main(&args[1..], &dir),
         "context" => context::main(&args[1..]),
+        "reply-guard" => match launch::reply_answer(&stdin_text(), &args[1..]) {
+            Ok(answer) => {
+                print!("{answer}");
+                0
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                2
+            }
+        },
         "precompact" | "recall" => {
             let since = compact::conversation_day(&dir);
             let (today, _) = launch::local_day_hour(launch::now_secs());
@@ -449,7 +462,7 @@ mod tests {
 
     #[test]
     fn the_note_names_the_day_and_the_root() {
-        let cfg = Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![] };
+        let cfg = Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], channels: vec![], dev_channels: vec![] };
         let n = prime_note(&cfg, "2026-11-22", "clear");
         assert!(n.contains("2026-11-22") && n.contains("/u/code") && n.contains("new day"));
     }

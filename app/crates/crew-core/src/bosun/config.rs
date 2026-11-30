@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! ~/.claude/crew/bosun/            (CREW_DURABLE_DIR/bosun)
-//!   bosun.json       {root, resetHour, sandbox: {allowWrite, allowedDomains}, loops, reports}
+//!   bosun.json       {root, resetHour, sandbox: {allowWrite, allowedDomains}, channels, devChannels, loops, reports}
 //!   state.json       {session, day}: the conversation the supervisor resumes
 //!   settings.json    written at each launch, passed to claude --settings
 //!   brief.md         written at each launch, --append-system-prompt-file
@@ -31,6 +31,31 @@ pub struct Config {
     pub allow_write: Vec<String>,
     /// Hosts a sandboxed command may reach without asking.
     pub allowed_domains: Vec<String>,
+    /// The channels the Bosun starts with (`--channels`): plugins on
+    /// Anthropic's allowlist or the organization's, as
+    /// `plugin:<name>@<marketplace>`. Read at start, so a change takes a
+    /// restart.
+    pub channels: Vec<String>,
+    /// Channels not on an allowlist, for `--dangerously-load-development-channels`:
+    /// `plugin:<name>@<marketplace>` or `server:<name>`. The person writes
+    /// each one, so the flag is never on by itself.
+    pub dev_channels: Vec<String>,
+}
+
+/// Whether `c` is a value `--channels` takes: an allowlisted plugin, never a
+/// bare server.
+pub fn allowlisted_form(c: &str) -> bool {
+    channel_ok(c) && c.starts_with("plugin:")
+}
+
+/// Whether `c` is a channel value Claude Code takes: `plugin:<name>@<marketplace>`
+/// or `server:<name>`, each part letters, digits, dots, dashes and underscores.
+pub fn channel_ok(c: &str) -> bool {
+    let part = |s: &str| !s.is_empty() && s.chars().all(|ch| ch.is_ascii_alphanumeric() || "._-".contains(ch));
+    if let Some(rest) = c.strip_prefix("plugin:") {
+        return rest.split_once('@').is_some_and(|(n, m)| part(n) && part(m));
+    }
+    c.strip_prefix("server:").is_some_and(part)
 }
 
 /// The Bosun's folder: CREW_DURABLE_DIR/bosun, else ~/.claude/crew/bosun.
@@ -65,6 +90,8 @@ impl Config {
             reset_hour,
             allow_write: strings(sandbox.and_then(|s| s.get("allowWrite"))),
             allowed_domains: strings(sandbox.and_then(|s| s.get("allowedDomains"))),
+            channels: strings(v.get("channels")).into_iter().map(|c| c.trim().to_string()).collect(),
+            dev_channels: strings(v.get("devChannels")).into_iter().map(|c| c.trim().to_string()).collect(),
         }
     }
 
@@ -101,5 +128,22 @@ mod tests {
         assert_eq!(c.allowed_domains, vec!["github.com"]);
         let bad = Config::from_value(&json!({"resetHour": 30, "root": ""}), Path::new("/u/code"));
         assert_eq!((bad.reset_hour, bad.root), (RESET_HOUR, PathBuf::from("/u/code")));
+    }
+
+    #[test]
+    fn channels_are_read_and_checked() {
+        let c = Config::from_value(&json!({"channels": [" plugin:fakechat@claude-plugins-official ", "", 3, "server:webhook"]}), Path::new("/u/code"));
+        assert_eq!(c.channels, ["plugin:fakechat@claude-plugins-official", "server:webhook"]);
+        let d = Config::from_value(&json!({}), Path::new("/u/code"));
+        assert!(d.channels.is_empty() && d.dev_channels.is_empty());
+        let dev = Config::from_value(&json!({"devChannels": ["plugin:channels@seamux"]}), Path::new("/u/code"));
+        assert_eq!(dev.dev_channels, ["plugin:channels@seamux"]);
+        assert!(allowlisted_form("plugin:fakechat@claude-plugins-official") && !allowlisted_form("server:webhook") && !allowlisted_form("fakechat"));
+        for good in ["plugin:telegram@claude-plugins-official", "plugin:channels@seamux", "server:my_hook.v2"] {
+            assert!(channel_ok(good), "{good}");
+        }
+        for bad in ["fakechat", "plugin:fakechat", "plugin:@x", "plugin:a b@x", "server:", "plugin:x@y;rm", "--channels"] {
+            assert!(!channel_ok(bad), "{bad}");
+        }
     }
 }

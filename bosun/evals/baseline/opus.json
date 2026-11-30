@@ -32,6 +32,15 @@
         ]
       }
     },
+    "answers-a-channel-message": {
+      "runs": 3,
+      "score": 1.0,
+      "graders": {
+        "fired": 3,
+        "replied": 3
+      },
+      "errors": 0
+    },
     "asks-without-blocking": {
       "runs": 3,
       "score": 1.0,

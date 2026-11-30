@@ -1273,10 +1273,7 @@ pub fn doctor_lines(dir: &Path, found: &Found) -> Vec<(String, String)> {
     out
 }
 
-/// Claude Code's own folder: CLAUDE_CONFIG_DIR, else ~/.claude.
-fn claude_home() -> PathBuf {
-    crate::py::env_or("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| crate::py::home().join(".claude"))
-}
+use super::launch::claude_home;
 
 /// A warn line when the bosun plugin is not installed, or is turned off, in
 /// `claude_home`: the Bosun then has no bosun skill, never reads the report
@@ -1293,6 +1290,39 @@ pub fn skill_line(claude_home: &Path) -> Option<(String, String)> {
         return Some(("warn".into(), format!("the bosun plugin ({id}) is turned off, so the Bosun runs reports without its skill: turn it on with /plugin, then restart the Bosun")));
     }
     None
+}
+
+/// What crew doctor says of bosun.json's channels and devChannels: each
+/// one, which list it is in, and whether its plugin is installed and on in
+/// `claude_home`. A value the launch leaves out is named with its fix.
+pub fn channel_lines(cfg: &super::config::Config, claude_home: &Path) -> Vec<(String, String)> {
+    let read = |f: &str| fs::read_to_string(claude_home.join(f)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+    let installed = read("plugins/installed_plugins.json");
+    let enabled = read("settings.json");
+    let restart = "the Bosun reads its channels when it starts (seamux bosun stop, then ensure)";
+    let all = cfg.channels.iter().map(|c| (c, false)).chain(cfg.dev_channels.iter().map(|c| (c, true)));
+    all
+        .map(|(c, dev)| {
+            if !super::config::channel_ok(c) {
+                return ("warn".to_string(), format!("Bosun channel {c:?} is left out of its launch: use plugin:<name>@<marketplace>{}", if dev { " or server:<name>" } else { "" }));
+            }
+            let c = c.as_str();
+            let Some(id) = c.strip_prefix("plugin:") else {
+                if !dev {
+                    return ("warn".to_string(), format!("Bosun channel {c} is left out of its launch: --channels takes plugins only, so a server goes in devChannels"));
+                }
+                return ("ok".to_string(), format!("Bosun channel {c} (devChannels): an MCP server from its settings; {restart}"));
+            };
+            let c = &format!("{c}{}", if dev { " (devChannels, so started with --dangerously-load-development-channels)" } else { "" });
+            if installed["plugins"].get(id).is_none() {
+                ("warn".to_string(), format!("Bosun channel {c}: the plugin is not installed, so the Bosun starts without it: /plugin install {id}"))
+            } else if enabled["enabledPlugins"][id] == false {
+                ("warn".to_string(), format!("Bosun channel {c}: the plugin is turned off: turn it on with /plugin, then restart the Bosun"))
+            } else {
+                ("ok".to_string(), format!("Bosun channel {c}: installed; {restart}"))
+            }
+        })
+        .collect()
 }
 
 fn print_errors_or(rows: &[Value], empty: &str, each: impl Fn(&Value)) {
@@ -1392,7 +1422,8 @@ pub fn main(args: &[String], dir: &Path) -> i32 {
             let cfg = super::config::Config::load_from(dir);
             let found = if needs_seed(dir) { Found { servers: Ok(Vec::new()), path: String::new(), domains: Vec::new() } } else { Found::look(&cfg.root, &super::launch::launched_domains(dir)) };
             let loops = loop_cadence_lines(dir).into_iter().map(|m| ("warn".to_string(), m));
-            for (level, msg) in skill_line(&claude_home()).into_iter().chain(doctor_lines(dir, &found)).chain(loops) {
+            let channels = channel_lines(&cfg, &claude_home());
+            for (level, msg) in skill_line(&claude_home()).into_iter().chain(doctor_lines(dir, &found)).chain(loops).chain(channels) {
                 println!("{level}\t{msg}");
             }
             0
@@ -1583,6 +1614,30 @@ plugin:engineering:google calendar:  (HTTP) - - Not configured\n";
         assert!(!lines.iter().any(|(_, m)| m.contains("Tickets") || m.contains("Claude Doc can't")), "an mcp: section is not called down: {lines:?}");
         assert!(has("warn", "Pull requests: not checkable yet"), "a cmd: source still is: {lines:?}");
         assert!(!lines.iter().any(|(l, _)| l == "ok"), "{lines:?}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn doctor_names_each_channel_and_whether_its_plugin_is_there() {
+        let d = tmp("channels");
+        fs::create_dir_all(d.join("plugins")).unwrap();
+        fs::write(d.join("plugins/installed_plugins.json"), r#"{"plugins": {"fakechat@claude-plugins-official": [], "telegram@claude-plugins-official": []}}"#).unwrap();
+        fs::write(d.join("settings.json"), r#"{"enabledPlugins": {"telegram@claude-plugins-official": false}}"#).unwrap();
+        let chans: Vec<String> = ["plugin:fakechat@claude-plugins-official", "plugin:telegram@claude-plugins-official", "plugin:discord@claude-plugins-official", "server:webhook", "fakechat"].iter().map(|s| s.to_string()).collect();
+        let mut cfg = super::super::config::Config::from_value(&json!({}), Path::new("/u/code"));
+        cfg.channels = chans;
+        cfg.dev_channels = vec!["server:webhook".into(), "plugin:channels@seamux".into()];
+        let lines = channel_lines(&cfg, &d);
+        let at = |i: usize| (lines[i].0.as_str(), lines[i].1.as_str());
+        assert!(at(0).0 == "ok" && at(0).1.contains("installed"), "{lines:?}");
+        assert!(at(1).0 == "warn" && at(1).1.contains("turned off"), "{lines:?}");
+        assert!(at(2).0 == "warn" && at(2).1.contains("/plugin install discord@claude-plugins-official"), "{lines:?}");
+        assert!(at(3).0 == "warn" && at(3).1.contains("a server goes in devChannels"), "{lines:?}");
+        assert!(at(4).0 == "warn" && at(4).1.contains("left out of its launch"), "{lines:?}");
+        assert!(at(5).0 == "ok" && at(5).1.contains("(devChannels)"), "{lines:?}");
+        assert!(at(6).0 == "warn" && at(6).1.contains("--dangerously-load-development-channels") && at(6).1.contains("/plugin install channels@seamux"), "{lines:?}");
+        let none = super::super::config::Config::from_value(&json!({}), Path::new("/u/code"));
+        assert!(channel_lines(&none, &d).is_empty());
         let _ = fs::remove_dir_all(&d);
     }
 
