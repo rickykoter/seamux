@@ -53,6 +53,7 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("costs", costs::main),
     ("crew-native", native::main),
     ("families", families::main),
+    ("notify", notifications::main),
     ("pricing", pricing::main),
     ("runs", runs::main),
     ("typesafe", typesafe::main),

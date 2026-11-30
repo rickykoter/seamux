@@ -3,7 +3,7 @@ import { follow, openFramed, openPage } from "./panelinks";
 import { openAsk } from "./bosun_ask";
 import { reviewAsk, type AskContext } from "./bosun_model";
 import { listen } from "@tauri-apps/api/event";
-import { chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage } from "./release";
+import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
 
 // A job as review_app.rs serves it.
 /** What review_app's orphan() refusal says: an agent from the last session still runs there. */
@@ -506,7 +506,7 @@ export class ReviewView {
   /** Ship's verdict for an open PR's worktree, from the cache; asks for a
    *  fresh one when there is none or it is a minute old, and redraws then. */
   private shipFor(pr: PrRow): ShipView | null {
-    if (pr.state === "merged" || pr.state === "closed" || !pr.cwd) return null;
+    if (!asksShip(pr)) return null;
     const c = this.ships.get(pr.cwd);
     if (!c || (!c.asking && Date.now() - c.at > 300_000)) {
       this.ships.set(pr.cwd, { at: c?.at ?? 0, v: c?.v ?? null, asking: true });
@@ -523,6 +523,20 @@ export class ReviewView {
   private async shipIt(pr: PrRow): Promise<ShipMerged> {
     const r = await invoke<ShipMerged>("ship_merge", { cwd: pr.cwd });
     this.ships.delete(pr.cwd);
+    void this.loadPrs();
+    return r;
+  }
+
+  /** The person's Stop watch: deep-plan watch stop --from person for the
+   *  PR's worktree. Ship's verdict is read again after it, so the stage
+   *  shows the watch ended. */
+  private async stopWatch(pr: PrRow): Promise<WatchStopped> {
+    const r = await invoke<WatchStopped>("ship_watch_stop", { cwd: pr.cwd });
+    // Ask ship again now, keeping the old verdict until the new one comes, so
+    // the watch line says stopped and Stop goes; shipFor redraws on its answer.
+    const c = this.ships.get(pr.cwd);
+    if (c) this.ships.set(pr.cwd, { ...c, at: 0, asking: false });
+    this.shipFor(pr);
     void this.loadPrs();
     return r;
   }
@@ -984,7 +998,7 @@ export class ReviewView {
     // the browser, a localhost page (a preview) into the Dock.
     const open = (url: string) => void follow(url, null, undefined, (m) => (this.err.textContent = m));
     const panel = stage === "pr" ? prPanel(pr, open)
-      : stage === "merge" ? mergePanel(pr, open, this.shipFor(pr), () => this.shipIt(pr))
+      : stage === "merge" ? mergePanel(pr, open, this.shipFor(pr), () => this.shipIt(pr), () => this.stopWatch(pr))
       : stage === "land" ? landPanel(land, pr.state === "merged", {
           open,
           act: (recipe, what) => void invoke<string>("land_act", { cwd: pr.cwd, merge: pr.merge?.sha ?? "", recipe, act: what }).then(

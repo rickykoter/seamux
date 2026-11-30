@@ -40,7 +40,23 @@ export function forkOf(root, parentHead, base) {
 // other side's edits.
 export function restackLine(base, fork) {
   return `git fetch origin && git rebase --onto ${base} ${fork.slice(0, 12)}, resolving each conflicting hunk by hand ` +
-    `(never git checkout --ours or --theirs on a file both sides changed)`;
+    `(never git checkout --ours or --theirs on a file both sides changed); or, where a force-push is not allowed (a watch), ` +
+    `git merge ${base}, each hunk by hand the same way`;
+}
+
+// A stacked child that has caught up without a rebase (ship-watch, the ADR
+// "a stacked family child catches up by merging the base in"): HEAD holds
+// the base commit that is the parent's squash. A watch merges the base in,
+// since it never force-pushes; the parent's old commits stay on the branch
+// until the child's own squash merge drops them. That the parent's PR is
+// merged and HEAD holds the base proves nothing on its own: a base not yet
+// fetched since the squash is in every branch cut from it. A squash that
+// differs from the parent's patch is not found, so that child still hears
+// to restack or merge.
+export function caughtUp(root, parentHead, base) {
+  if (!root || !base || !parentHead || !fs.existsSync(root)) return false;
+  const sq = squashOf(root, parentHead, base);
+  return !!sq && git(root, ["merge-base", "--is-ancestor", sq, "HEAD"]).status === 0;
 }
 
 // The commit on the base whose patch is the parent's whole branch squashed,

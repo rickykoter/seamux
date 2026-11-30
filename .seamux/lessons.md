@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L23 -->
+<!-- next: L24 -->
 
 ## L1
 applies: **
@@ -26,7 +26,7 @@ A bug or idea found mid-plan becomes a deep-plan note first. It joins a plan onl
 
 ## L4
 applies: **
-from: dock-density-and-hopping (grade c03e73c60), 2026-11-06; landing-latency (grade c6243f494), 2026-11-22; window-keeps-focus (grade c768b8e3e), 2026-11-22; scenarios-true (grade cb8a68459), 2026-11-23; gate-leftovers (grade c6bcbfc5a), 2026-11-26; skill-evals-arms (grade c571269a0), 2026-11-29; plan-interview (grade c26589ef8), 2026-11-29
+from: dock-density-and-hopping (grade c03e73c60), 2026-11-06; landing-latency (grade c6243f494), 2026-11-22; window-keeps-focus (grade c768b8e3e), 2026-11-22; scenarios-true (grade cb8a68459), 2026-11-23; gate-leftovers (grade c6bcbfc5a), 2026-11-26; skill-evals-arms (grade c571269a0), 2026-11-29; plan-interview (grade c26589ef8), 2026-11-29; ship-watch (grade c0937e28c), 2026-11-27
 
 A quiz question names the change it asks about, never an increment number, and states every input its answer depends on. After adding an increment or changing a decision, re-read each question whose answer it can move before the quiz is taken. When a grade fails and the person confirms the plan, the question is the broken one: reword it to state the input it left out.
 
@@ -131,3 +131,9 @@ applies: **
 from: plan-interview (correction cb1303c25), 2026-11-29
 
 Join an increment's commit and done with &&, never ';', and confirm HEAD moved and the tree is clean before done or the next go: after done the gate refuses git commit, and go stamps HEAD as the next increment's start.
+
+## L23
+applies: bash-guard/**
+from: ship-watch inc 16 (retry c92027456), 2026-11-28
+
+A change to bash-guard is compared with the version before it over generated commands, in and out of a watch, on the whole decision (refused, asked or allowed). Every command that became looser is listed and tied to a line in the plan before the increment is done.

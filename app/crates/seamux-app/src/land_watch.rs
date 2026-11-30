@@ -832,12 +832,7 @@ pub async fn ship_view(cwd: String) -> Result<Value, String> {
 /// hold it, and the result says what it did or waits on. A wait (exit 3) is
 /// an answer, not an error.
 fn ship_merge_of(cwd: &str) -> Result<Value, String> {
-    // Only a worktree whose open PR the Lookout tab lists: the page names the
-    // folder, so this side checks it is one the person was shown.
-    let listed = workspace_prs().iter().any(|p| {
-        p.get("cwd").and_then(Value::as_str) == Some(cwd) && matches!(p.get("state").and_then(Value::as_str), Some("open" | "draft"))
-    });
-    if !listed {
+    if !listed_with_pr(cwd, &["open", "draft"]) {
         return Err("Ship it acts only on a worktree with an open PR in the Lookout tab".into());
     }
     let path = format!("PATH={}", crate::shell::login_path());
@@ -854,6 +849,40 @@ fn ship_merge_of(cwd: &str) -> Result<Value, String> {
 #[tauri::command]
 pub async fn ship_merge(cwd: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || ship_merge_of(&cwd)).await.map_err(|e| e.to_string())?
+}
+
+/// Whether the Lookout tab lists a PR for the worktree at `cwd` in one of
+/// `states`: the page names the folder, so this side checks it is one the
+/// person was shown.
+fn listed_with_pr(cwd: &str, states: &[&str]) -> bool {
+    workspace_prs().iter().any(|p| {
+        p.get("cwd").and_then(Value::as_str) == Some(cwd) && p.get("state").and_then(Value::as_str).is_some_and(|s| states.contains(&s))
+    })
+}
+
+/// The person's Stop watch: `deep-plan watch stop --at <cwd> --from person
+/// --json` (--from, not --by: --by is deep-plan's own flag for a person's
+/// go). Run as them, as ship_of. Only for a worktree whose PR the Lookout tab
+/// lists; a merged one counts, since the watch goes on to the landing. The
+/// app stops a watch and never starts one.
+fn ship_watch_stop_of(cwd: &str) -> Result<Value, String> {
+    if !listed_with_pr(cwd, &["open", "draft", "merged"]) {
+        return Err("Stop watch acts only on a worktree with a PR in the Lookout tab".into());
+    }
+    let path = format!("PATH={}", crate::shell::login_path());
+    let script = crew_core::dp_engine::script().to_string_lossy().into_owned();
+    let args = ["-u", "CLAUDECODE", path.as_str(), "node", script.as_str(), "watch", "stop", "--at", cwd, "--from", "person", "--json"];
+    let (code, out, err) = crew_core::py::run("env", &args, Duration::from_secs(60)).ok_or("deep-plan did not run (no node, or it timed out)")?;
+    match serde_json::from_str::<Value>(out.trim().lines().last().unwrap_or("")) {
+        Ok(v) => Ok(v),
+        Err(_) if code != 0 => Err(err.trim().lines().last().unwrap_or("deep-plan watch stop failed").to_string()),
+        Err(e) => Err(format!("deep-plan watch stop's answer was not JSON: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn ship_watch_stop(cwd: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || ship_watch_stop_of(&cwd)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

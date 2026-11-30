@@ -26,8 +26,16 @@
 // is the lowest level at which ship acting alone needs a scenarios check;
 // scenarios.paths, when set, limits that to a change touching a matching
 // file (the ADR in docs/adr titled "Per-path require lives in
-// scenarios.paths", from plan scenarios-true). `fix` (off,
-// diagnose, draft-pr) is the next plan's: validated and shown, never acted on.
+// scenarios.paths", from plan scenarios-true).
+//
+// `fix` (ship-watch), on the policy or on a paths entry, caps how far the
+// watch on a shipped PR may go: off (no watch), diagnose (reruns and labels,
+// pushes nothing) or fix (it may push fixes, and answer review comments when
+// the plan asks). A plan opts in with its spec's ship.watch; the watch acts
+// at the lower of the two. A file's cap is the lowest of its matching
+// entries' fix (an entry without one takes the policy's), and a change's is
+// the lowest of its files'. Nothing set caps nothing (fix), so only a policy
+// entry lowers a plan's opt-in; an unreadable policy caps at diagnose.
 //
 // `observe` (ship-and-land), on the policy or on a paths entry, names a level
 // above its `level` (or `default`) to watch: ship acts at the level and
@@ -39,7 +47,30 @@ import { matchesGlob } from "./verify.mjs";
 
 export const POLICY_REL = ".seamux/policy.json";
 export const LEVELS = ["supervised", "auto-go", "auto-pr", "auto-merge"];
-export const FIX_LEVELS = ["off", "diagnose", "draft-pr"];
+export const FIX_LEVELS = ["off", "diagnose", "fix"];
+// What a plan's ship.watch may ask for, lowest first: fix+reviews is fix
+// that also makes small fixes for review comments.
+export const WATCH_LEVELS = ["off", "diagnose", "fix", "fix+reviews"];
+export const WATCH_DEFAULT = "diagnose";
+// The cap where nothing sets one, and where the policy cannot be read.
+export const NO_FIX_CAP = "fix";
+export const FALLBACK_FIX = "diagnose";
+const fixRank = f => FIX_LEVELS.indexOf(f);
+export const lowerFix = (a, b) => (fixRank(b) < fixRank(a) ? b : a);
+// The watch's level: the plan's ask under the policy's cap. A cap of fix
+// lets fix+reviews through; diagnose and off hold everything above them.
+export function watchAt(ask, cap) {
+  const want = WATCH_LEVELS.includes(ask) ? ask : WATCH_DEFAULT;
+  if (cap === "fix") return want;
+  return WATCH_LEVELS.indexOf(want) < WATCH_LEVELS.indexOf(cap) ? want : cap;
+}
+// A fix value a policy may hold, or why not: draft-pr was this field's old
+// name for fix, set by nothing before the watch acted on it.
+function fixProblem(at, f) {
+  if (f === undefined || FIX_LEVELS.includes(f)) return "";
+  if (f === "draft-pr") return `${at}: draft-pr is now fix (the watch pushes its fixes to the PR itself)`;
+  return `${at}: one of ${FIX_LEVELS.join(", ")}`;
+}
 export const MERGE_METHODS = ["merge", "squash", "rebase"];
 // Today's behavior, for a repo that has no policy.
 export const NO_POLICY_LEVEL = "auto-go";
@@ -53,8 +84,10 @@ export const atLeast = (l, floor) => rank(l) >= rank(floor);
 export function validatePolicy(p) {
   const errs = [];
   if (!p || typeof p !== "object" || Array.isArray(p)) return ["the policy is a JSON object"];
-  for (const k of Object.keys(p)) if (!["default", "observe", "paths", "scenarios", "merge", "$schema", "note"].includes(k)) errs.push(`${k}: not a policy field (default, observe, paths, scenarios, merge)`);
+  for (const k of Object.keys(p)) if (!["default", "observe", "fix", "paths", "scenarios", "merge", "$schema", "note"].includes(k)) errs.push(`${k}: not a policy field (default, observe, fix, paths, scenarios, merge)`);
   if (!LEVELS.includes(p.default)) errs.push(`default: one of ${LEVELS.join(", ")}`);
+  const fp = fixProblem("fix", p.fix);
+  if (fp) errs.push(fp);
   const above = (at, o, l) => {
     if (o === undefined) return;
     if (!LEVELS.includes(o)) errs.push(`${at}: one of ${LEVELS.join(", ")}`);
@@ -69,7 +102,8 @@ export function validatePolicy(p) {
       const m = Array.isArray(e.match) ? e.match : [e.match];
       if (!m.length || m.some(x => typeof x !== "string" || !x.trim())) errs.push(`${at}.match: a glob, or a list of globs`);
       if (!LEVELS.includes(e.level)) errs.push(`${at}.level: one of ${LEVELS.join(", ")}`);
-      if (e.fix !== undefined && !FIX_LEVELS.includes(e.fix)) errs.push(`${at}.fix: one of ${FIX_LEVELS.join(", ")}`);
+      const ef = fixProblem(`${at}.fix`, e.fix);
+      if (ef) errs.push(ef);
       above(`${at}.observe`, e.observe, e.level);
       for (const k of Object.keys(e)) if (!["match", "level", "observe", "fix", "note"].includes(k)) errs.push(`${at}.${k}: not a path field (match, level, observe, fix)`);
     });
@@ -132,18 +166,23 @@ export function readPolicy(root, { fetch = true, base } = {}) {
 }
 
 // One path's level and the entry that set it, and its observed level and the
-// entry that set that: { level, by, fix, observe, observeBy }. observe is the
-// level itself where nothing observes higher.
+// entry that set that, and its fix cap and what set it: { level, by, fix,
+// fixBy, observe, observeBy }. observe is the level itself where nothing
+// observes higher.
 export function levelOf(pol, file) {
-  if (!pol || pol.source === "none") return { level: NO_POLICY_LEVEL, by: "no policy", fix: "off", observe: NO_POLICY_LEVEL, observeBy: "no policy" };
-  if (pol.source !== "base") return { level: FALLBACK_LEVEL, by: pol.why, fix: "off", observe: FALLBACK_LEVEL, observeBy: pol.why };
+  if (!pol || pol.source === "none") return { level: NO_POLICY_LEVEL, by: "no policy", fix: NO_FIX_CAP, fixBy: "no policy", observe: NO_POLICY_LEVEL, observeBy: "no policy" };
+  if (pol.source !== "base") return { level: FALLBACK_LEVEL, by: pol.why, fix: FALLBACK_FIX, fixBy: pol.why, observe: FALLBACK_LEVEL, observeBy: pol.why };
   const p = pol.policy;
+  const top = p.fix || NO_FIX_CAP, topBy = p.fix ? "the policy's fix" : "no fix set";
   const hits = (p.paths || []).filter(e => (Array.isArray(e.match) ? e.match : [e.match]).some(g => matchesGlob(file, g)));
-  if (!hits.length) return { level: p.default, by: "default", fix: "off", observe: p.observe || p.default, observeBy: "default" };
+  if (!hits.length) return { level: p.default, by: "default", fix: top, fixBy: topBy, observe: p.observe || p.default, observeBy: "default" };
   const low = hits.reduce((a, b) => (rank(b.level) < rank(a.level) ? b : a));
   const seen = e => e.observe || e.level;
   const lowSeen = hits.reduce((a, b) => (rank(seen(b)) < rank(seen(a)) ? b : a));
-  return { level: low.level, by: [].concat(low.match).join(", "), fix: low.fix || "off",
+  // An entry without fix takes the policy's; the lowest of the entries wins.
+  const capOf = e => e.fix || top;
+  const lowFix = hits.reduce((a, b) => (fixRank(capOf(b)) < fixRank(capOf(a)) ? b : a));
+  return { level: low.level, by: [].concat(low.match).join(", "), fix: capOf(lowFix), fixBy: lowFix.fix ? [].concat(lowFix.match).join(", ") : topBy,
     observe: seen(lowSeen), observeBy: [].concat(lowSeen.match).join(", ") };
 }
 
@@ -156,15 +195,17 @@ export function changeLevel(pol, files) {
     const base = pol && pol.source === "base";
     const lv = base ? pol.policy.default : l.level;
     return { level: lv, file: "", by: base ? "default" : l.by,
-      observe: base ? (pol.policy.observe || lv) : l.observe, observeFile: "", observeBy: base ? "default" : l.observeBy };
+      observe: base ? (pol.policy.observe || lv) : l.observe, observeFile: "", observeBy: base ? "default" : l.observeBy,
+      fix: l.fix, fixFile: "", fixBy: l.fixBy };
   }
-  let best = null, seen = null;
+  let best = null, seen = null, cap = null;
   for (const f of list) {
     const l = levelOf(pol, f);
     if (!best || rank(l.level) < rank(best.level)) best = { ...l, file: f };
     if (!seen || rank(l.observe) < rank(seen.observe)) seen = { observe: l.observe, observeFile: f, observeBy: l.observeBy };
+    if (!cap || fixRank(l.fix) < fixRank(cap.fix)) cap = { fix: l.fix, fixFile: f, fixBy: l.fixBy };
   }
-  return { ...best, ...seen };
+  return { ...best, ...seen, ...cap };
 }
 
 // The lowest level at which the policy wants a scenarios check, or null.
@@ -225,9 +266,10 @@ export function describe(pol, files = []) {
   else if (pol.source === "unreadable") out.push(`policy unreadable: ${pol.why}; every path falls to ${FALLBACK_LEVEL}`);
   else {
     const p = pol.policy;
-    out.push(`policy from ${pol.ref}: default ${p.default}${p.observe ? ` (observe ${p.observe})` : ""}`);
+    out.push(`policy from ${pol.ref}: default ${p.default}${p.observe ? ` (observe ${p.observe})` : ""}` +
+      `; the watch's fix cap ${p.fix ? p.fix : `${NO_FIX_CAP} (none set)`}`);
     for (const e of p.paths || []) out.push(`  ${[].concat(e.match).join(", ")}  ${e.level}${e.observe ? ` (observe ${e.observe})` : ""}` +
-      `${e.fix && e.fix !== "off" ? `  (fix: ${e.fix}, not acted on yet)` : ""}`);
+      `${e.fix ? `  (fix: ${e.fix})` : ""}`);
     const req = scenariosRequiredAt(pol);
     const globs = scenariosPaths(pol);
     if (req) out.push(`  scenarios required at ${req} and above${globs ? ` for a change touching ${globs.join(", ")}` : ""}` +
@@ -238,7 +280,8 @@ export function describe(pol, files = []) {
     const l = levelOf(pol, f);
     const req = scenariosRequiredFor(pol, [f]);
     out.push(`${f}: ${l.level} (${l.by})${l.observe !== l.level ? `; observed at ${l.observe} (${l.observeBy})` : ""}` +
-      `${req && atLeast(l.level, req) ? `; needs a scenarios check (at ${req} and above)` : ""}`);
+      `${req && atLeast(l.level, req) ? `; needs a scenarios check (at ${req} and above)` : ""}` +
+      `${l.fix !== NO_FIX_CAP ? `; the watch goes no further than ${l.fix} (${l.fixBy})` : ""}`);
   }
   return out;
 }

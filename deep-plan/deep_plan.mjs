@@ -46,6 +46,7 @@ import { parseLink, gather, seedId, writeSeed, GH, ACLI } from "./lib/intake.mjs
 import { CI_TIMEOUT_S } from "./lib/ci.mjs";
 import * as CI from "./lib/ci.mjs";
 import * as STACK from "./lib/stack.mjs";
+import * as WATCH from "./lib/watch.mjs";
 import * as SCN from "./lib/scenarios.mjs";
 import { JUDGE_TIMEOUT_S, staleLines } from "./lib/judge.mjs";
 import { loopProblems, expandLoops, isLoopTarget, uncitedLoops, movedProgress } from "./lib/loop.mjs";
@@ -139,6 +140,18 @@ function gitRoot(dir) {
 const QUIZ_TYPES = ["scenario", "placement", "boundary", "tradeoff"];
 // Where a bug-lane hypothesis stands after its falsify check ran.
 const HYPOTHESIS_VERDICTS = ["open", "confirmed", "refuted"];
+
+// The spec's ship block (ship-watch): only watch, one of POL.WATCH_LEVELS.
+function shipSpecProblems(ship) {
+  if (ship === undefined) return [];
+  if (!ship || typeof ship !== "object" || Array.isArray(ship))
+    return [`ship: an object, e.g. { "watch": "fix" } (watch: ${POL.WATCH_LEVELS.join(", ")})`];
+  const errs = [];
+  for (const k of Object.keys(ship)) if (k !== "watch") errs.push(`ship.${k}: not a ship field (watch)`);
+  if (ship.watch !== undefined && !POL.WATCH_LEVELS.includes(ship.watch))
+    errs.push(`ship.watch: one of ${POL.WATCH_LEVELS.join(", ")} (${POL.WATCH_DEFAULT} when left out)`);
+  return errs;
+}
 
 function validate(spec, force) {
   const errs = [];
@@ -447,6 +460,9 @@ function validate(spec, force) {
   }
   // Whether the plan's state syncs to a branch, and where (lib/sync.mjs).
   errs.push(...SYNC.shareProblems(spec.share));
+  // How far the watch on the plan's PR may go (ship-watch), under the
+  // policy's fix cap: { "watch": off | diagnose | fix | fix+reviews }.
+  errs.push(...shipSpecProblems(spec.ship));
   // Whether each increment follows the last on its own (lib/autogo.mjs).
   errs.push(...goProblems(spec));
   if (errs.length && !force) {
@@ -893,7 +909,7 @@ function familyDeliver(st, spec) {
   }
   settleNotes(st, "deliver");
   settleCandidates(st, "deliver");
-  st.phase = "done";
+  st.phase = "done"; st.deliveredHead = headSha(st.root);
   log1(st, `deliver: the family review passed for every member (${passed.join(", ")}); the gate retires`);
   writeState(st); rerenderWorking(slug);
   say(`delivered ${slug} — the family review passed for all ${passed.length} members; plan complete`);
@@ -3357,6 +3373,8 @@ async function render(specPath, opts) {
   }
   // The plan holds its own sync setting: the spec's share, false when unset.
   st.share = spec.share === undefined ? false : spec.share;
+  // And what its watch asks for, diagnose when the spec says nothing.
+  st.watch = (spec.ship && spec.ship.watch) || POL.WATCH_DEFAULT;
   st.map = map;
   // An amend's record (amendCmd): kept with the plan and logged, before the
   // working page below is written, so the page lists it at once.
@@ -4269,6 +4287,9 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
       // complete until that review passes: `deep-plan deliver` closes it.
       const delivery = !!((spec || planSpec(slug)).review || {}).delivery;
       st.phase = delivery ? "delivery" : "done";
+      // The head the plan delivered: the watch's gate counts what it reaches
+      // as the plan's own, reviewed work, not a push the watch must review.
+      if (st.phase === "done") st.deliveredHead = headSha(st.root);
       log1(st, delivery ? `every increment done; the delivery review closes the plan — deep-plan deliver ${slug}`
                         : "every increment done; the gate retires");
     }
@@ -5442,12 +5463,14 @@ const SHIP_WAIT_S = () => Number(process.env.DEEP_PLAN_SHIP_WAIT_S) || 7200;
 const SHIP_INTERVAL_S = () => process.env.DEEP_PLAN_SHIP_INTERVAL_S !== undefined ? Number(process.env.DEEP_PLAN_SHIP_INTERVAL_S) : 60;
 const shipFile = slug => path.join(PLANS_DIR, `${slug}.ship.json`);
 function readShip(slug) { try { return JSON.parse(fs.readFileSync(shipFile(slug), "utf8")); } catch { return null; } }
-// A record replaces the last one, but keeps its observed list (observe mode).
+// A record replaces the last one, but keeps its observed list (observe mode)
+// and its watch (ship-watch, lib/watch.mjs), which only the watch writes.
 function writeShip(slug, rec) {
   fs.mkdirSync(PLANS_DIR, { recursive: true });
   const prior = readShip(slug);
   const observed = rec.observed || (prior && prior.observed);
-  fs.writeFileSync(shipFile(slug), JSON.stringify({ ...rec, ...(observed ? { observed } : {}), at: new Date().toISOString() }, null, 2) + "\n");
+  const watch = rec.watch || (prior && prior.watch);
+  fs.writeFileSync(shipFile(slug), JSON.stringify({ ...rec, ...(observed ? { observed } : {}), ...(watch ? { watch } : {}), at: new Date().toISOString() }, null, 2) + "\n");
 }
 // One entry per head and observed action: what ship would have done at the
 // observed level on this commit.
@@ -5490,6 +5513,51 @@ function wouldSay(w) {
   return { none: w.say || "would do nothing", wait: "would wait", push: "would push", open: "would open the PR",
     ready: "would mark it ready", merge: "would merge", "merge-when-green": "would merge once CI is green" }[w.action] || w.action;
 }
+// How far the watch on this plan's PR may go (ship-watch): the plan's ask
+// under the lowest fix cap of the change's files on the base's policy. Files
+// that could not be read cap at the fallback, as an unreadable policy does.
+function watchLevel(st, lv) {
+  const ask = (st && st.watch) || POL.WATCH_DEFAULT;
+  const cap = lv.fix || POL.FALLBACK_FIX;
+  const capBy = lv.fix ? (lv.fixFile ? `${lv.fixFile}: ${lv.fixBy}` : lv.fixBy) : lv.by;
+  return { level: POL.watchAt(ask, cap), ask, cap, capBy };
+}
+
+// The watch's rounds on this PR, each held until `lookout gate <its review>`
+// passes; a round whose review could not be opened holds too. Nothing when
+// the watch pushed nothing.
+function watchReviewGate(st, pr, gate) {
+  const w = WATCH.readWatch(st.slug);
+  if (!w || w.pr !== pr.number) return;
+  const rounds = w.rounds || [];
+  // Pushes the watch did not make (ship's own excepted) are reviewed too,
+  // and a commit on the PR's head that nothing covers yet holds the merge.
+  const pushes = (w.foreign || []).filter(f => f.by !== "ship");
+  // Only a running watch opens reviews of pushes it did not make, so only
+  // then can an uncovered commit wait on one: after a stop, the person has
+  // taken the PR back, and what the watch already opened still holds.
+  const un = w.status === "running" ? WATCH.uncoveredOf(st.root, w, pr.headRefOid, st.deliveredHead || "") : { commits: [] };
+  if (!rounds.length && !pushes.length && un && !un.commits.length) return;
+  const waits = [];
+  if (!un) waits.push(`PR #${pr.number}'s head ${String(pr.headRefOid).slice(0, 8)} could not be read here, so its commits since the watch began are unchecked`);
+  else if (un.commits.length) waits.push(`${un.commits.length} commit(s) on PR #${pr.number} that the watch did not push have no review yet: deep-plan watch next ${st.slug} opens one`);
+  // A push the session made past the watch's end (holdPastEnd) holds it too.
+  const items = [...rounds.map(r => ({ ...r, name: `round ${r.n}`, of: `round ${r.n}'s review` })),
+    ...pushes.map(p => p.by === "past-end"
+      ? { ...p, name: `the push at ${String(p.sha).slice(0, 8)} past the watch's end`, of: "the review of the push past the watch's end" }
+      : { ...p, name: `the push at ${String(p.sha).slice(0, 8)} that the watch did not make`, of: "the review of the push the watch did not make" })];
+  const late = pushes.filter(p => p.by === "past-end").length, others = pushes.length - late;
+  for (const r of items) {
+    if (!r.review) { waits.push(`${r.name} (${r.sha.slice(0, 8)}) has no lookout review${r.reviewError ? ` (${r.reviewError})` : ""}`); continue; }
+    const g = runLookout(["gate", r.review, "--json"]);
+    let j = null;
+    try { j = JSON.parse(g.out.split("\n").filter(Boolean).pop() || ""); } catch { /* below */ }
+    if (!(j && j.code === 0)) waits.push(`${r.of} ${r.review}: ${j && j.why ? j.why : g.out.split("\n")[0] || "no verdict"}`);
+  }
+  gate("watch review", !waits.length, waits.length ? `the watch's pushes wait on lookout: ${waits.join("; ")}`
+    : `the watch's ${rounds.length} round(s)${others ? ` and ${others} push(es) it did not make` : ""}${late ? `${others ? "," : ""} and ${late} push(es) past its end` : ""} passed lookout review`);
+}
+
 // merge: the person's `ship --merge`. It waives the policy level and the
 // .seamux/ cap, and nothing else: ship then acts as at auto-merge, so the kept
 // checkout gate waits and a red check holds the merge.
@@ -5516,6 +5584,9 @@ function verdictCore({ st, root, fetch = true, merge = false, as = null }) {
     policy: { source: pol.source, ref: pol.ref, why: pol.why }, level, levelBy: lv.file ? `${lv.file}: ${lv.by}` : lv.by,
     capped, files: files ? files.length : null, gates: [], pr: null, action: "none", waits: [], method: POL.mergeMethod(pol),
     lever: merge ? "ship --merge" : null,
+    // The level ship would start a watch at, and (record) the watch this
+    // plan has, as the app's Merge stage shows it.
+    watch: { ...watchLevel(st, lv), record: st ? WATCH.watchView(WATCH.readWatch(st.slug)) : null },
     observeAt: !as && lv.observe && lv.observe !== lv.level ? { level: lv.observe, by: lv.observeFile ? `${lv.observeFile}: ${lv.observeBy}` : lv.observeBy } : null };
   // The level ship acts at: the policy's, or auto-merge on the person's word.
   const acting = merge ? "auto-merge" : level;
@@ -5573,6 +5644,9 @@ function verdictCore({ st, root, fetch = true, merge = false, as = null }) {
   const baseBranch = ref.replace(/^origin\//, "");
   if (pr && pr.baseRefName && pr.baseRefName !== baseBranch)
     gate("pr base", false, `PR #${pr.number} targets ${pr.baseRefName}, not ${baseBranch}, whose policy set the level: a person merges it`);
+  // A round the watch pushed is merged by ship only once its lookout review
+  // passes (ship-watch): at auto-merge, and on the person's ship --merge.
+  if (acting === "auto-merge" && st && pr) watchReviewGate(st, pr, gate);
   const blocked = () => v.gates.some(x => !x.ok);
   // When the push is all that waits, it is ship's own act.
   if (blocked()) { v.action = v.gates.every(x => x.ok || x.gate === "pushed") ? "push" : "wait"; return v; }
@@ -5712,6 +5786,9 @@ function stackedGate(st, root, ref, v, gate) {
   const pv = CI.prViewBranch(root, p.branch);
   const pr = pv.pr;
   if (pv.error) gate("stacked", false, `this branch carries ${parent.slug}'s commits up to ${at}, and the parent's PR could not be read (${pv.error})`);
+  else if (pr && pr.state === "MERGED" && STACK.caughtUp(root, p.head, ref))
+    v.gates.push({ gate: "stacked", ok: true, why: `${parent.slug}'s PR #${pr.number} is merged, and this branch has merged ${ref} since: ` +
+      `caught up without a rebase (its own squash merge drops ${parent.slug}'s commits up to ${at})` });
   else if (pr && pr.state === "MERGED")
     gate("stacked", false, `${parent.slug}'s PR #${pr.number} is merged, and this branch still carries its commits up to ${at}: restack with ${line}`);
   else if (pr && pr.state === "OPEN")
@@ -5726,6 +5803,7 @@ function shipLines(v) {
     (v.lever ? " — ship --merge: the person's merge, the level waived" : "")];
   for (const g of v.gates) out.push(`  ${!g.ok ? "·" : g.warn ? "!" : "✓"} ${g.gate}: ${g.why}`);
   if (v.pr) out.push(`  PR #${v.pr.number}${v.pr.draft ? " (draft)" : ""} ${v.pr.url}`);
+  if (v.watch) out.push(`  watch: ${v.watch.level} (the plan asks ${v.watch.ask}; the policy caps it at ${v.watch.cap}, ${v.watch.capBy})`);
   const what = { none: v.say || "nothing for ship to do", wait: `waits on: ${v.waits.join("; ")}`, push: `pushes ${v.branch} to origin (fast-forward only)`, open: "opens the PR", ready: `marks PR #${v.pr && v.pr.number} ready for review`,
     merge: `merges PR #${v.pr && v.pr.number} (${v.method})`,
     "merge-when-green": `merges PR #${v.pr && v.pr.number} (${v.method}) once its checks are green` +
@@ -5852,11 +5930,14 @@ function shipCmd(args, flags) {
   // A required seamux/ship that did not go up refuses the merge; say why.
   if (!done.ok && v.action === "merge" && !posted.posted)
     done = { ...done, note: `${done.note} (seamux/ship was not posted: ${posted.why}; a ruleset that requires it refuses the merge until it is)` };
-  if (flags.json) process.stdout.write(JSON.stringify({ ...v, result: done, pushed, statusPosted: posted }) + "\n");
+  // The PR is open (opened now, or already): a watch keeps it (ship-watch).
+  const watchNote = done.ok && v.action !== "merge" ? shipStartsWatch(readState(st.slug) || st, root) : "";
+  if (flags.json) process.stdout.write(JSON.stringify({ ...v, result: done, pushed, statusPosted: posted, watchNote }) + "\n");
   else {
     for (const l of lines) say(l);
     if (!pushed || pushed.ok) { for (const l of shipLines(v)) say(l); if (done.note) say(done.note); }
     say(`  seamux/ship ${posted.posted ? "posted" : "not posted"}: ${posted.why}`);
+    if (watchNote) say(`  ${watchNote}`);
   }
   process.exitCode = done.ok ? (v.action === "wait" ? 3 : 0) : 1;
 }
@@ -5881,6 +5962,8 @@ function shipAct(st, root, v) {
       return { ok: false, note };
     }
     log(`pushed ${v.branch} to origin at ${v.head.slice(0, 8)}`);
+    // Ship's own push, after the plan's gates: not one the watch must review.
+    if (v.pr) WATCH.coverShip(slug, v.pr.number, v.remote, v.head);
     return { ok: true, note: `pushed ${v.branch} to origin at ${v.head.slice(0, 8)} (fast-forward)` };
   }
   if (v.action === "open") {
@@ -5985,6 +6068,221 @@ function shipStop(slug, note, status = "stopped", bad = true) {
   if (s && status !== "merged") { log1(s, `ship: ${note}`); writeState(s); }
   console.log(note);
   process.exitCode = bad ? 1 : 0;
+}
+
+// `deep-plan watch` (ship-watch, lib/watch.mjs): the watch on a plan's open
+// PR. start records one, next is the session's loop (every rule-bound step
+// done here, the judgment handed back), stop ends it, status says where it is.
+//   watch start <slug>
+//   watch next <slug> [--once] [--json]
+//   watch stop <slug> [--from person|session] [--why TEXT]   (not --by: deep-plan's own flag)
+//   watch status <slug> [--json]
+// The level is read again on each call: the plan's ask under the base's
+// policy cap for the branch's files, as ship's verdict reads it.
+function watchLevelNow(st, root) {
+  const pol = POL.readPolicy(root, { fetch: false });
+  const ref = pol.ref || POL.baseOf(root) || "";
+  const files = ref ? POL.branchFiles(root, ref) : null;
+  const lv = files ? POL.changeLevel(pol, files) : { level: POL.FALLBACK_LEVEL, by: `the branch's files against ${ref || "its base"} could not be read` };
+  return watchLevel(st, lv);
+}
+// What the watch pane's Claude is told: which PR and plan, where its rules
+// are, and the loop. The rules themselves live in references/watch.md.
+function watchPrompt(slug, pr) {
+  return `You are the watch on PR #${pr} for deep-plan plan ${slug}. Read ${path.join(HERE, "references", "watch.md")} in full and follow it: ` +
+    `loop on \`deep-plan watch next ${slug} --json\`, and do only what each record hands you.`;
+}
+// Record a watch on the plan's open PR and open its pane (ADR: the watch is
+// a Claude session in a new pane of the plan's workspace): seamux
+// workspace-open --pane with SEAMUX_WATCH=<slug>:<branch>, which bash-guard
+// reads, as familyOpen opens a child's workspace. On a host that cannot open
+// one, the note says how to start it by hand. {w, pane, note}; w null when
+// nothing was started.
+function startWatch(st, root, pr, { pane = true } = {}) {
+  const slug = st.slug;
+  const lvl = watchLevelNow(st, root);
+  if (lvl.level === "off") return { w: null, note: `the fix level is off for this change (${lvl.capBy}; the plan asks ${lvl.ask})` };
+  const branch = pr.headRefName || (spawnSync("git", ["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).stdout || "").trim();
+  const w = WATCH.newWatch({ pr: pr.number, branch, startHead: pr.headRefOid || "", level: lvl.level, ask: lvl.ask, cap: lvl.cap, capBy: lvl.capBy });
+  WATCH.writeWatch(slug, w);
+  log1(st, `watch: started on PR #${pr.number} at ${lvl.level}`); writeState(st);
+  if (!pane) return { w, note: "" };
+  const env = `SEAMUX_WATCH=${slug}:${branch}`;
+  const args = ["workspace-open", root, "--pane", "--no-remote", "--env", env, "--prompt", watchPrompt(slug, pr.number), "--json"];
+  const byHand = `start it by hand in ${root}: ${env} claude, and tell it to read ${path.join(HERE, "references", "watch.md")} and loop on deep-plan watch next ${slug}`;
+  const host = detectHost().host;
+  if (host !== "cmux" && host !== "seamux") return { w, note: `watch on PR #${pr.number} at ${lvl.level}: host ${host} cannot open a pane; ${byHand}` };
+  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
+  if (!fs.existsSync(bin)) return { w, note: `watch on PR #${pr.number} at ${lvl.level}: no seamux at ${bin}; ${byHand}` };
+  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 60000 });
+  let o = null;
+  try { o = JSON.parse((r.stdout || "").trim().split("\n").pop()); } catch { /* an older seamux */ }
+  if (!o || o.state !== "pane") {
+    const why = o && o.error ? o.error : (r.stderr || "").trim().split("\n").pop() || (r.stdout || "").trim().split("\n").pop() || "no pane";
+    return { w, note: `watch on PR #${pr.number} at ${lvl.level}: seamux could not open its pane (${why}); update seamux with ./install.sh --app, or ${byHand}` };
+  }
+  const cur = WATCH.readWatch(slug);
+  WATCH.writeWatch(slug, { ...cur, workspace: o.workspace, pane: o.pane });
+  return { w: { ...cur, workspace: o.workspace, pane: o.pane }, pane: o.pane, note: `watch on PR #${pr.number} at ${lvl.level}: opened pane ${o.pane} in ${o.workspace}` };
+}
+// After ship's act: a watch for the plan's open PR, at every level, unless
+// one was ever recorded for this PR. A watch that was stopped, or ended at a
+// bound, is never reopened by ship; deep-plan watch start does that.
+function shipStartsWatch(st, root) {
+  const pv = CI.prView(root);
+  const pr = pv.pr;
+  if (!pr || pr.state !== "OPEN") return "";
+  const prior = WATCH.readWatch(st.slug);
+  if (prior && prior.pr === pr.number) return "";
+  return startWatch(st, root, pr).note;
+}
+function watchLines(r) {
+  const out = [`watch ${r.slug || ""}: ${r.status}${r.why ? ` (${r.why})` : ""}${r.pr ? `, PR #${r.pr}` : ""}${r.level ? ` at ${r.level}` : ""}`];
+  if (r.wait) out.push(`  waits: ${r.wait}`);
+  if (r.phase === "deploy" && r.live) out.push(`  after the landing of ${String(r.merge).slice(0, 8)} (live ${r.live})`);
+  for (const x of r.recipes || []) out.push(`  observability ${x.key}: ${x.status}${x.note ? ` (${x.note})` : ""}`);
+  for (const c of r.checks || []) out.push(`  to observe: ${c.id} ${c.name}${c.system ? ` in ${c.system}` : ""}${c.expect ? `, expect ${c.expect}` : ""}`);
+  for (const l of r.labels || []) out.push(`  ${l.check}: ${l.words} (${l.note})`);
+  if (r.conflict) out.push("  conflicts with the base");
+  for (const c of r.comments || []) out.push(`  comment ${c.id} by @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""}`);
+  if (r.pushReview) out.push(r.pushReview.review
+    ? `  a push the watch did not make (${r.pushReview.commits} commit(s) at ${String(r.pushReview.sha).slice(0, 8)}): spawn ONE fresh reviewer subagent with lookout prompt ${r.pushReview.review}`
+    : `  a push the watch did not make (${String(r.pushReview.sha).slice(0, 8)}) has no lookout review (${r.pushReview.reviewError}); ship's own merge waits`);
+  if (r.held) out.push(`  held: ${r.held}`);
+  if (r.todo && r.todo.length) out.push(`  → for the session: ${r.todo.join(", ")}`);
+  if (r.bounds) out.push(`  bounds: ${r.bounds.rounds} of ${r.bounds.maxRounds} rounds, ${r.bounds.hours} of ${r.bounds.maxHours} hours, ${r.bounds.spend}`);
+  if (r.idle) out.push("  nothing new: run watch next again");
+  return out;
+}
+async function watchCmd(args, flags) {
+  const [sub, slugArg, ...more] = args;
+  const usage = "watch start|next|stop|status|pushed|replied|observed <slug> [<sha>|<comment-id>|<check-id> pass|fail TEXT] [--once] [--json] [--from person|session] [--body TEXT] [--why TEXT]";
+  if (!["start", "next", "stop", "status", "pushed", "replied", "observed"].includes(sub)) die(usage);
+  const st = slugArg ? readState(slugArg) : planFor(path.resolve(flags.at || process.cwd()));
+  if (!st) die(slugArg ? `no plan ${slugArg}` : `watch: no plan at this worktree (${usage})`);
+  const slug = st.slug, root = st.root;
+  const opt = k => { const i = more.indexOf(k); return i >= 0 ? more[i + 1] : undefined; };
+  const out = r => { if (flags.json) process.stdout.write(JSON.stringify(r) + "\n"); else for (const l of watchLines({ slug, ...r })) say(l); };
+  if (sub === "status") { const w = WATCH.readWatch(slug); return out(w ? { ...w, slug, pr: w.pr } : { status: "none", why: "no watch yet" }); }
+  if (sub === "stop") {
+    const w = WATCH.readWatch(slug);
+    if (!w || w.status !== "running") return out(w ? { ...w, slug } : { status: "none", why: "no watch to stop" });
+    // --from is parsed with deep-plan's other flags (flags.from).
+    const by = flags.from === "person" ? "the person" : "its session";
+    const done = WATCH.endWatch(slug, root, w, opt("--why") || `stopped by ${by}`, "stopped");
+    log1(st, `watch: ${done.why}`); writeState(st);
+    return out({ ...done, slug });
+  }
+  if (sub === "start") {
+    const prior = WATCH.readWatch(slug);
+    if (prior && prior.status === "running") return out({ ...prior, slug, why: `already watching PR #${prior.pr}: deep-plan watch stop ${slug} first to watch another` });
+    const pv = CI.prView(root);
+    if (pv.error) die(`watch: the PR could not be read: ${pv.error}`);
+    if (!pv.pr || pv.pr.state !== "OPEN") die(`watch: ${st.slug} has no open PR to watch`);
+    const s = startWatch(st, root, pv.pr, { pane: !more.includes("--no-pane") });
+    if (!s.w) die(`watch: ${s.note}`);
+    if (!flags.json && s.note) say(s.note);
+    return out({ ...s.w, slug, pane: s.pane || null });
+  }
+  if (sub === "pushed") {
+    // watch pushed <slug> <sha> [--why TEXT]: the session pushed a round.
+    const w = WATCH.readWatch(slug);
+    const sha = more.find(x => !x.startsWith("--") && x !== opt("--why"));
+    // A push after the watch ended at a bound or a stop is still the
+    // session's: it is refused as a round but held for review below.
+    if (!w || !["running", "bound", "stopped"].includes(w.status)) die("watch pushed: no watch is running on " + slug);
+    if (!sha) die("watch pushed <slug> <sha> [--why TEXT]");
+    const rr = WATCH.roundOf(root, w, sha);
+    if (rr.error) die(`watch pushed: ${rr.error}`);
+    const past = w.status !== "running" ? `after the watch ended (${w.status}: ${w.why})`
+      : (w.rounds || []).length >= WATCH.BOUNDS.rounds ? `past the ${WATCH.BOUNDS.rounds}-round bound, with ${w.rounds.length} rounds already pushed` : "";
+    if (past && (w.foreign || []).some(f => f.by === "past-end" && f.sha === rr.round.sha))
+      die(`watch pushed: ${rr.round.sha.slice(0, 8)} is already held as a push ${past}; ship's merge waits on its review`);
+    const round = { ...rr.round, why: opt("--why") || "", at: new Date().toISOString() };
+    // Its lookout review, over the round's commits alone, by the plan's own
+    // review settings: ship's own merge waits on it (watchReviewGate).
+    const id = (past ? `${slug}-watch-x-${round.sha.slice(0, 8)}` : `${slug}-watch-r${round.n}-${round.sha.slice(0, 8)}`).toLowerCase();
+    // A merge of the base is reviewed as its resolution (its remerge diff).
+    const src = WATCH.reviewSource(root, slug, id, round.from, round.sha);
+    round.kept = src.kept;
+    const lo = runLookout(["open", ...src.args, "--id", id, "--at", root, "--title", past ? `${slug}: a watch push past its end` : `${slug} watch round ${round.n}`,
+      ...reviewPolicy(slug).flags], { cwd: root });
+    round.review = lo.ok ? id : "";
+    if (!lo.ok) round.reviewError = lo.out.split("\n")[0];
+    if (past) {
+      const ended = WATCH.holdPastEnd(slug, root, WATCH.readWatch(slug), round, past);
+      log1(st, `watch: refused ${round.sha.slice(0, 8)} as a round: ${ended.why}`); writeState(st);
+      die(`watch pushed: refused as a round: ${ended.why}. Stop pushing to this PR.`);
+    }
+    const cur = WATCH.readWatch(slug);
+    cur.rounds = [...(cur.rounds || []), round];
+    // The next round starts here, even before watch next looks again.
+    cur.lastHead = round.sha;
+    WATCH.writeWatch(slug, cur);
+    CI.ghAct(["pr", "comment", String(cur.pr), "--body", WATCH.pushComment(round, round.why, round.review)], root);
+    log1(st, `watch: round ${round.n} pushed at ${round.sha.slice(0, 8)} (${round.files.length} file(s))`); writeState(st);
+    const r = { status: "running", why: "", pr: cur.pr, round,
+      next: round.review ? `review it: spawn ONE fresh reviewer subagent with lookout prompt ${round.review}, then deep-plan watch next ${slug}`
+        : `no lookout review opened (${round.reviewError}); ship's own merge waits, so say so on the PR` };
+    if (flags.json) return out(r);
+    say(`watch ${slug}: round ${round.n} recorded (${round.from.slice(0, 8)}..${round.sha.slice(0, 8)}), undo: ${round.undo}`);
+    say(`  → ${r.next}`);
+    return;
+  }
+  if (sub === "observed") {
+    // watch observed <slug> <check-id> pass|fail "<what you saw>": the
+    // session's reading of one of the plan's observability checks after the
+    // landing. A fail ends the watch red, with a draft revert (watch next).
+    const w = WATCH.readWatch(slug);
+    const [cid, verdict, ...seen] = more.filter(x => !x.startsWith("--"));
+    if (!w || w.status !== "running" || !w.deploy) die("watch observed: no watch is past its landing on " + slug);
+    if (!w.deploy.checks.some(c => c.id === cid)) die(`watch observed: ${cid} is none of the plan's observability checks (${w.deploy.checks.map(c => c.id).join(", ")})`);
+    if (!["pass", "fail"].includes(verdict) || !seen.join(" ").trim()) die('watch observed <slug> <check-id> pass|fail "<what you saw>"');
+    w.deploy.observed[cid] = { status: verdict, seen: seen.join(" ").trim(), at: new Date().toISOString() };
+    WATCH.writeWatch(slug, w);
+    log1(st, `watch: observed ${cid} ${verdict} after the landing`); writeState(st);
+    return out({ status: "running", slug, pr: w.pr, observed: cid, verdict });
+  }
+  if (sub === "replied") {
+    // watch replied <slug> <comment-id> --body TEXT [--why TEXT]: a reply in
+    // place of a push. With --body it posts the reply itself, starting with
+    // the watch's marker, so the next look never reads it back as a new
+    // review comment (the session and the person share one account).
+    const w = WATCH.readWatch(slug);
+    const body = opt("--body");
+    const cid = more.find(x => !x.startsWith("--") && x !== opt("--why") && x !== body);
+    if (!w || w.status !== "running") die("watch replied: no watch is running on " + slug);
+    if (!cid) die("watch replied <slug> <comment-id> --body TEXT [--why TEXT]");
+    let posted = "";
+    if (body !== undefined) {
+      if (!String(body).trim()) die("watch replied: --body is empty");
+      const marked = WATCH.replyBody(body);
+      const m = /^inline:(\d+)$/.exec(cid);
+      const r = m ? CI.ghAct(["api", "-X", "POST", `repos/{owner}/{repo}/pulls/${w.pr}/comments/${m[1]}/replies`, "-f", `body=${marked}`], root)
+        : CI.ghAct(["pr", "comment", String(w.pr), "--body", marked], root);
+      if (!r.ok) die(`watch replied: the reply could not be posted, so nothing is recorded: ${r.out.split("\n").pop()}`);
+      posted = m ? "in the inline comment's thread" : "as a PR comment";
+    }
+    w.replies = [...(w.replies || []), { comment: cid, why: opt("--why") || "", at: new Date().toISOString(), ...(posted ? { posted } : {}) }];
+    if (!w.seenComments.includes(cid)) w.seenComments.push(cid);
+    WATCH.writeWatch(slug, w);
+    log1(st, `watch: replied to ${cid}${opt("--why") ? ` (${opt("--why")})` : ""}`); writeState(st);
+    WATCH.notifyWatch(slug, w, `watch replied on PR #${w.pr}`, opt("--why") || `a reply to ${cid}, in place of a push`);
+    return out({ status: "running", slug, pr: w.pr, replied: cid, ...(posted ? { posted } : {}) });
+  }
+  // next
+  // A push the watch did not make gets a review of its own, by the plan's
+  // review settings, as a round's does.
+  const openReview = ({ from, sha, n }) => {
+    const id = `${slug}-watch-p${n}-${sha.slice(0, 8)}`.toLowerCase();
+    const src = WATCH.reviewSource(root, slug, id, from, sha);
+    const lo = runLookout(["open", ...src.args, "--id", id, "--at", root, "--title", `${slug}: a push the watch did not make`, ...reviewPolicy(slug).flags], { cwd: root });
+    return lo.ok ? { id, kept: src.kept } : { error: lo.out.split("\n")[0] || "lookout could not open it" };
+  };
+  const r = await WATCH.next({ slug, root, level: watchLevelNow(st, root).level, session: sessionId(), once: more.includes("--once"),
+    say: m => { if (!flags.json) console.error(m); }, openReview });
+  if (r.status !== "running" && r.status !== "none") { const s = readState(slug); if (s && !(s.log || []).some(e => String(e.what || e).includes(`watch: ${r.why}`))) { log1(s, `watch: ${r.why}`); writeState(s); } }
+  out({ ...r, slug });
 }
 
 // `deep-plan pack` (lib/pack.mjs, ADR 0109): set a repo up for a stack from a
@@ -7737,6 +8035,15 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   ship <slug> [--dry-run] [--json]            after deliver: open the PR (auto-pr) or merge it
                                               (auto-merge) as the base branch's policy allows,
                                               or say what it waits on (--at DIR for a worktree)
+  watch start|next|stop|status <slug>         the watch on the plan's open PR: next does
+        [--once] [--json] [--from person]     every rule-bound step and hands the session
+                                              what needs judgment (references/watch.md)
+  watch pushed <slug> <sha> [--why T]         record the session's push as a round: its PR
+                                              comment, its lookout review, the round bound
+  watch replied <slug> <id> --body T          post the session's reply to a review comment,
+        [--why T]                             marked as the watch's own, and record it
+  watch observed <slug> <check> pass|fail T   the session's reading of an observability check
+                                              after the landing (a fail ends the watch red)
   policy show [--at DIR] [--json] [file...]   the base branch's .seamux/policy.json and each
                                               file's level; policy check validates the worktree's
   pack list | show <pack> [--json]            the packs deep-plan can add (deep-plan/packs,
@@ -7821,7 +8128,7 @@ const BUILTIN_VERBS = new Set([
   "render", "rehydrate", "validate", "adr", "export-artifact", "attach-artifact",
   "grade", "status", "go", "start", "done", "reset", "block", "check", "obs",
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
-  "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "scenarios", "ship", "policy", "pack", "ci",
+  "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
   "intake", "handoff", "retro", "land", "seamux",
 ]);
@@ -8193,6 +8500,7 @@ switch (cmd) {
   case "intake": intakeCmd(args, flags); break;
   case "scenarios": scenariosCmd(args, flags); break;
   case "ship": await shipCmd(args, flags); break;
+  case "watch": await watchCmd(args, flags); break;
   case "policy": policyCmd(args, flags); break;
   case "pack": packCmd(args, flags); break;
   case "ci": {
@@ -8375,7 +8683,7 @@ switch (cmd) {
     { const hold = scenariosHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
     settleNotes(st, "deliver");
     settleCandidates(st, "deliver");
-    st.phase = "done";
+    st.phase = "done"; st.deliveredHead = headSha(st.root);
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);
     say(`delivered ${slug} — plan complete`);

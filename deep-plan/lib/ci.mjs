@@ -153,12 +153,100 @@ export function actionsChecks(cwd, sha) {
   return bucketed(rows);
 }
 
-// The checks failing on a commit (the base's tip), read from its Actions
-// runs so any token that reads PRs can tell: a Set of check names, or null
-// when they could not be read.
+// Every check on a commit as GitHub's checks API holds it (ship-watch, the
+// diagnose labels): its check runs, from whichever app posted them, and its
+// commit statuses, from a CI that posts only those. One row per check name,
+// the newest run of it: { check, app, id, url, bucket, title, summary },
+// where app is the check run's app slug (github-actions, …) or "status" for
+// a commit status, and bucket is pass, fail or pending. seamux/ship is ship's
+// own and left out. {rows} or {error}.
+const RUN_PASS = new Set(["success", "neutral", "skipped"]);
+const STATUS_BUCKET = { success: "pass", pending: "pending", failure: "fail", error: "fail" };
+const SUMMARY_MAX = 600;
+// A token without checks=read (a fine-grained one, often) is refused the
+// check runs: then they come from the commit's Actions runs, as checksNow's
+// do, one row per job with its job id (a rerun's job has a new one) and
+// link; a check from another app is not seen that way, and is said so.
+function actionsRows(cwd, sha, why) {
+  const a = actionsChecks(cwd, sha);
+  if (a.error) return { error: `the check runs were refused (${why}), and the Actions runs could not be read either: ${a.error}` };
+  const row = (r, bucket) => ({ check: r.check, app: "github-actions", id: Number((/\/job\/(\d+)/.exec(r.link) || [])[1]) || null, url: r.link,
+    bucket, title: "", summary: "" });
+  return { rows: [...a.pending.map(r => row(r, "pending")), ...a.failed.map(r => row(r, "fail")), ...a.passed.map(r => row(r, "pass"))], via: "actions", refused: why };
+}
+export function checksAt(cwd, sha) {
+  if (!sha) return { error: "no commit to read the checks of" };
+  const cr = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`], cwd);
+  if (cr.err) return { error: cr.err };
+  const runs = cr.status === 0 ? (parse(cr.out) || {}).check_runs : null;
+  if (!Array.isArray(runs)) {
+    const why = cr.errText.split("\n").pop() || "no JSON";
+    if (TOKEN_REFUSED.test(cr.errText)) return actionsRows(cwd, sha, why);
+    return { error: `check runs of ${sha.slice(0, 8)}: ${why}` };
+  }
+  const st = gh(["api", `repos/{owner}/{repo}/commits/${sha}/status`], cwd);
+  if (st.err) return { error: st.err };
+  // Statuses a token may not read either: then only the check runs count.
+  const statuses = st.status === 0 ? (parse(st.out) || {}).statuses : (TOKEN_REFUSED.test(st.errText) ? [] : null);
+  if (!Array.isArray(statuses)) return { error: `statuses of ${sha.slice(0, 8)}: ${st.errText.split("\n").pop() || "no JSON"}` };
+  const byName = new Map();
+  // Newest first: a rerun's check run has the higher id.
+  for (const r of [...runs].sort((a, b) => (b.id || 0) - (a.id || 0))) {
+    if (!r || !r.name || byName.has(r.name)) continue;
+    const bucket = r.status !== "completed" ? "pending" : RUN_PASS.has(r.conclusion) ? "pass" : "fail";
+    const o = r.output || {};
+    byName.set(r.name, { check: r.name, app: (r.app && r.app.slug) || "unknown", id: r.id, url: r.html_url || r.details_url || "",
+      bucket, title: String(o.title || ""), summary: String(o.summary || "").slice(0, SUMMARY_MAX) });
+  }
+  // The combined status lists each context once, its latest state.
+  for (const s of statuses) {
+    if (!s || !s.context || s.context === STATUS_CONTEXT || byName.has(s.context)) continue;
+    byName.set(s.context, { check: s.context, app: "status", id: null, url: s.target_url || "",
+      bucket: STATUS_BUCKET[s.state] || "fail", title: String(s.description || ""), summary: "" });
+  }
+  return { rows: [...byName.values()] };
+}
+
+// The checks failing on a commit (the base's tip): a Set of check names, or
+// null when they could not be read. Read from the checks API, so a check
+// from any CI counts; a token that cannot read check runs falls back to the
+// commit's Actions runs, which it still reads.
 export function failingAt(cwd, sha) {
+  const c = checksAt(cwd, sha);
+  if (!c.error) return new Set(c.rows.filter(r => r.bucket === "fail").map(r => r.check));
   const a = actionsChecks(cwd, sha);
   return a.error ? null : new Set(a.failed.map(f => f.check));
+}
+
+// The two acts diagnose takes that differ by CI (ADR: diagnose labels from
+// the checks API): rerunning a red check, and an excerpt of why it failed.
+// Each takes a row of checksAt. An app this does not know is never rerun.
+// An Actions check reruns as its own job (its check run id is the job's
+// id): --failed would rerun every red job of the run, giving another check
+// a rerun it never asked for (found live on djai, a flaky check's rerun
+// rerunning main-red's job). --failed is kept for a row with no job id.
+export function rerunCheck(cwd, row) {
+  if (row.app === "github-actions") {
+    if (row.id) {
+      const r = ghAct(["run", "rerun", "--job", String(row.id)], cwd);
+      return r.ok ? { ok: true, how: `gh run rerun --job ${row.id}` } : { ok: false, why: `gh run rerun --job ${row.id}: ${r.out}` };
+    }
+    const m = /\/actions\/runs\/(\d+)/.exec(row.url || "");
+    if (!m) return { ok: false, why: `no Actions run in ${row.url || "the check's link"}` };
+    const r = ghAct(["run", "rerun", m[1], "--failed"], cwd);
+    return r.ok ? { ok: true, how: `gh run rerun ${m[1]} --failed` } : { ok: false, why: `gh run rerun ${m[1]}: ${r.out}` };
+  }
+  if (row.app === "status" || !row.id) return { ok: false, why: `${row.check} is a commit status, which cannot be rerun from here` };
+  const r = ghAct(["api", "-X", "POST", `repos/{owner}/{repo}/check-runs/${row.id}/rerequest`], cwd);
+  return r.ok ? { ok: true, how: `rerequested check run ${row.id} (${row.app})` }
+    : { ok: false, why: `${row.app} did not take a rerequest of check run ${row.id}: ${r.out.split("\n").pop()}` };
+}
+export function checkExcerpt(cwd, row) {
+  if (row.app === "github-actions") {
+    const t = jobTail(row.url, cwd);
+    if (t) return t;
+  }
+  return [row.title, row.summary, row.url].filter(Boolean).join("\n");
 }
 
 // What ship's token reads (ADR 0108, the token gate): one GET each for the

@@ -631,9 +631,10 @@ session_allowed_push() {
 # payload's cwd, when the merge is the whole command. gh resolves a bare
 # merge from the shell's cwd, which is the payload's.
 gh_pr="(^|[^[:alnum:]_.-])gh[[:space:]]+(${word}[[:space:]]+)*pr[[:space:]]+"
-# gh api whose endpoint word, after any -X/--method/-H options, is a literal
+# gh api whose endpoint word, after any -X/--method/-H options (the flag
+# quoted or not, its value apart or attached: -X PUT, -XPUT), is a literal
 # repos/ path with no expansion in it.
-gh_api_literal_re="gh[[:space:]]+api([[:space:]]+(-X|--method|-H|--header)([[:space:]]+|=)(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
+gh_api_literal_re="gh[[:space:]]+api([[:space:]]+[\"${q}]?(-[A-Za-z]*X|--method|-H|--header)[\"${q}]?([[:space:]]+|=)?(${sqs}|${dqs}|[^[:space:]]+))*[[:space:]]+[\"${q}]?/?repos/[^[:space:]\"${q}\$\`]+[\"${q}]?([[:space:]]|\$)"
 # `gh pr merge [<pr>] --disable-auto` and nothing else.
 disable_auto_re="^[[:space:]]*gh[[:space:]]+pr[[:space:]]+merge([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]+--disable-auto([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]*\$"
 # The owner/repo gh resolves a bare PR to in the payload's cwd, from a GitHub
@@ -726,13 +727,20 @@ session_allowed_merge() {
 }
 
 check_segment() {
-  local seg="$1"
+  local seg="$1" rq
   # Quoted text goes out of the way unless the command runs it as code. A very
   # long command is checked as written: squashing it would be slow, and
   # checking it as written can only block more.
   if [ -z "$as_written" ] && [ "${#seg}" -le 20000 ]; then
     squash "$seg"
-    [[ "$squashed" =~ $runner_re ]] || seg="$squashed"
+    # deep-plan's watch subcommand is not watch(1), which runs its words as
+    # code: `deep-plan watch replied <slug> <id> --body '...'`, or the same
+    # through node and deep_plan.mjs, has its quoted reply squashed like any
+    # other command's text (nd8d9f3a4). node with the script as its first
+    # word runs that script, not text (node -e stays a runner).
+    rq="$squashed"
+    [[ "$rq" =~ ^[[:space:]]*((node|nodejs)[[:space:]]+)?([^[:space:]\"${q}]*/)?(deep-plan|deep_plan\.mjs)[[:space:]]+watch([[:space:]].*)?$ ]] && rq="${BASH_REMATCH[5]}"
+    [[ "$rq" =~ $runner_re ]] || seg="$squashed"
   fi
 
   # rm -r on the root / home / parent / everything: recursive flag anywhere
@@ -778,7 +786,10 @@ check_segment() {
   if [[ "$1" =~ (^|[^[:alnum:]_-])gh[[:space:]]+api([[:space:]]|$) ]]; then
     if [[ "$1" =~ /branches/[^[:space:]/]+/rename ]]; then
       ask "gh api .../branches/<b>/rename"
-    elif [[ "$1" =~ git/refs/heads/ ]] && [[ "$1" =~ (-X[[:space:]]*|--method[[:space:]=]+)[\"${q}]?DELETE ]]; then
+    # The method flag may be quoted as well as its value ('-X' DELETE,
+    # "--method" 'DELETE'), may end a cluster (-iX), and may be one of several
+    # (s25): any DELETE among them asks.
+    elif [[ "$1" =~ git/refs/heads/ ]] && [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?DELETE ]]; then
       ask "gh api DELETE .../git/refs/heads/..."
     fi
   fi
@@ -793,9 +804,14 @@ check_segment() {
   # on the command line. Like the allow folder's check, this stops the
   # routine merge and the accident, not a command built to slip past it.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]]; then
-    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ (-X|--method)[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
+    # The method flag may be quoted as well as its value ('-X' PUT, f10). It
+    # starts a word of the squashed segment, so one named inside a field's
+    # quoted value (-f body='try --method PUT on .../merge') is data, not
+    # the command's method (n160f2688); a command that runs code is read as
+    # written.
+    if { [[ "$seg" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$seg" =~ (^|[[:space:]])[\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]]; } ||
       [[ "$1" =~ (mergePullRequest|enablePullRequestAutoMerge) ]] ||
-      { [[ "$1" =~ (-X|--method)[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
+      { [[ "$seg" =~ (^|[[:space:]])[\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$) ]] && ! [[ "$1" =~ $gh_api_literal_re ]]; }; then
       block "gh api merge"
     fi
     if [[ "$1" =~ pulls/[^/[:space:]]+/reviews ]] &&
@@ -816,7 +832,7 @@ check_segment() {
   # xh): a PUT on a pull's merge endpoint, a merge or auto-merge mutation, or
   # an approving review.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])(curl|wget|http|https|xh)([[:space:]]|$) ]] && [[ "$1" =~ (api\.github\.com|/api/v3/|/api/graphql) ]]; then
-    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ (-X|--request|--method)[[:space:]=]*[\"${q}]?(PUT|\$)|(^|[[:space:]])PUT([[:space:]]|$) ]]; } ||
+    if { [[ "$1" =~ pulls/[^/[:space:]]+/merge([^[:alnum:]_]|$) ]] && [[ "$1" =~ [\"${q}]?(-[A-Za-z]*X|--request|--method)[\"${q}]?[[:space:]=]*[\"${q}]?(PUT|\$)|(^|[[:space:]])PUT([[:space:]]|$) ]]; } ||
       [[ "$1" =~ (mergePullRequest|enablePullRequestAutoMerge) ]]; then
       block "gh api merge"
     fi
@@ -905,6 +921,246 @@ check_segment() {
     fi
     shopt -s nocasematch
   fi
+
+  # In a watch, text a shell runs is checked as the command it runs, when its
+  # words can be read; otherwise the segment is read as written (nc1aa85c3).
+  if [ "$watching" = 1 ]; then
+    if [ "$sdepth" -lt 3 ] && shell_text "$1"; then
+      # A copy: a nested shell_text sets runs_all again.
+      local texts=("${runs_all[@]}") text
+      local rest="$shell_rest"
+      for text in "${texts[@]}"; do check_text "$text"; done
+      # Words after the text reach it as "$@", and <( ) or >( ) runs a
+      # command of its own: then the segment is read as written too
+      # (n9d7c1a84).
+      if [ "$rest" = 1 ] || [[ "$1" == *[\<\>]\(* ]]; then watch_segment "$seg" "$1"; fi
+    else
+      watch_segment "$seg" "$1"
+    fi
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- a watch
+#
+# A watch session (ship-watch: deep-plan watch, the ADR "bash-guard holds a
+# watch session to its PR's branch") starts with SEAMUX_WATCH=<slug>:<branch>
+# in claude's own environment, which ship's pane sets and a Bash command
+# cannot unset for the hook. While it is set, on top of every hold above
+# (merges, approvals, auto-merge and force-pushes stay refused for every
+# agent), the session may push only to its PR's branch, and may not close,
+# retarget or ready the PR, take one side's whole file in a conflict (lesson
+# L13), or set an alias that would hide any of this. Without it nothing here
+# runs. A value with no branch refuses every push.
+watching=0
+watch_branch=""
+if [ -n "${SEAMUX_WATCH-}" ]; then
+  watching=1
+  case "$SEAMUX_WATCH" in *:?*) watch_branch="${SEAMUX_WATCH#*:}" ;; esac
+fi
+
+# watch_push_ok ARGS: the words after `git push` land only on watch_branch
+# at origin. A plain push: no option but -u, -q, -v (and their long names)
+# and --progress, at most a remote, which is origin, and one refspec, which
+# is a branch, src:branch or HEAD:branch (refs/heads/ allowed), never
+# +refspec or :branch. With no refspec, or HEAD alone, the branch is read
+# from the payload's cwd, and only when the push is the whole command.
+# Quoting, expansion and redirection other than 2>&1 or >/dev/null mean it
+# cannot be read: refused. (git's own options before push are refused by
+# watch_segment.)
+watch_push_ok() {
+  local a="$1" w words n=0 remote="" refspec="" dest="" ok=1
+  # Redirections to /dev/null or between stdout and stderr are taken off,
+  # the way bash reads them: a digit is a file descriptor only as a word of
+  # its own, so `dev/w1>/dev/null` pushes dev/w1 and keeps its 1. The
+  # command splitter cuts 2>&1 at its &, leaving a bare 2> on the push.
+  # Each is taken off only as a whole token, ending at a space or the end:
+  # `>/dev/nullx` writes a file named nullx, and stays, so the push is
+  # refused as unreadable.
+  a=" $a "
+  while [[ "$a" =~ ^(.*[[:space:]])[12](\>/dev/null|\>\&[12])([[:space:]].*)$ ]]; do a="${BASH_REMATCH[1]}${BASH_REMATCH[3]}"; done
+  while [[ "$a" =~ ^(.*)\>/dev/null([[:space:]].*)$ ]]; do a="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; done
+  [[ "$a" =~ ^(.*[[:space:]])[12]\>[[:space:]]*$ ]] && a="${BASH_REMATCH[1]}"
+  shopt -u nocasematch
+  case "$a" in
+    *[\"\'\$\`\\\<\>\(\)\;\&\|]*) shopt -s nocasematch; return 1 ;;
+  esac
+  read -r -a words <<<"$a"
+  for w in "${words[@]-}"; do
+    case "$w" in
+      '') ;;
+      -u | --set-upstream | -q | --quiet | -v | --verbose | --progress | --no-progress) ;;
+      -*) shopt -s nocasematch; return 1 ;;
+      *)
+        n=$((n + 1))
+        [ "$n" = 1 ] && remote="$w"
+        [ "$n" = 2 ] && refspec="$w"
+        ;;
+    esac
+  done
+  if [ "$n" -gt 2 ] || [ -z "$watch_branch" ] || { [ -n "$remote" ] && [ "$remote" != origin ]; }; then
+    shopt -s nocasematch
+    return 1
+  fi
+  case "$refspec" in
+    +* | :* | *:) shopt -s nocasematch; return 1 ;;
+    *:*) dest="${refspec#*:}" ;;
+    *) dest="$refspec" ;;
+  esac
+  dest="${dest#refs/heads/}"
+  if [ -z "$refspec" ] || [ "$dest" = HEAD ]; then
+    dest=""
+    if [ "${#segments[@]}" = 1 ]; then
+      if [ -n "$refspec" ]; then
+        dest="$(git -C "${pcwd:-.}" symbolic-ref --short -q HEAD 2>/dev/null)"
+      else
+        w="$(git -C "${pcwd:-.}" rev-parse --abbrev-ref --symbolic-full-name '@{push}' 2>/dev/null)"
+        [[ "$w" == ?*/?* ]] && dest="${w#*/}"
+      fi
+    fi
+  fi
+  [ -n "$dest" ] && [ "$dest" = "$watch_branch" ] && ok=0
+  shopt -s nocasematch
+  return $ok
+}
+
+# The only writes a watch makes through gh api: a rerun of a check or a
+# job, and a comment or a reply on its PR. Every other write (a PUT, PATCH,
+# DELETE or POST, or fields with no method, which gh sends as a POST) is
+# refused, so neither the contents API, a ref, the issue that is the PR nor
+# the PR itself can be changed that way; a GraphQL mutation likewise. Reads
+# go through.
+watch_api_ok_re='^repos/[^/[:space:]]+/[^/[:space:]]+/(check-runs/[0-9]+/rerequest|actions/runs/[0-9]+/rerun(-failed-jobs)?|actions/jobs/[0-9]+/rerun|issues/[0-9]+/comments|pulls/[0-9]+/comments(/[0-9]+/replies)?)$'
+watch_api() {
+  local raw="$1" s method="" m writes=0 other=0 path ok=1
+  # Methods are compared with [[ == ]], which nocasematch (on here) makes
+  # case-blind: get and GET are one.
+  # Every method flag is read, since gh uses the last of several (f12): any
+  # method but GET makes the command a write, and any but GET or POST is
+  # refused. The flag starts a word, may end a cluster of short flags (-iX,
+  # since X takes a value it comes last), and may be quoted as well as its value:
+  # '-X' DELETE, "--method" PATCH (f10); so -X inside a field's value
+  # (body="-X GET") is not taken for one.
+  s="$raw"
+  while [[ "$s" =~ (^|[[:space:]])[\"${q}]?(-[A-Za-z]*X|--method)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$)(.*)$ ]]; do
+    m="${BASH_REMATCH[3]}"
+    s="${BASH_REMATCH[4]}"
+    method="$m"
+    [[ "$m" == GET ]] && continue
+    writes=1
+    [[ "$m" == POST ]] || other=1
+  done
+  # A field is a write whatever its spelling: -f or -F alone, with the value
+  # attached (-fref=x), or last in a cluster of short flags (-if); and
+  # --field, --raw-field or --input, alone or with =; each quoted or not.
+  # With a method named, fields go as that method sends them (a GET's as its
+  # query); with none, gh sends them as a POST.
+  if [ -z "$method" ] && { [[ "$raw" =~ [[:space:]][\"${q}]?-[A-Za-z]*[fF] ]] || [[ "$raw" =~ [[:space:]][\"${q}]?(--field|--raw-field|--input)[\"${q}]?([[:space:]=]|$) ]]; }; then
+    writes=1
+  fi
+  # graphql: a query reads, a mutation writes, whatever the method.
+  if [[ "$raw" =~ [[:space:]][\"${q}]?/?graphql([\"${q}[:space:]]|$) ]]; then
+    [[ "$raw" =~ mutation ]] && return 1
+    return 0
+  fi
+  [ "$writes" = 1 ] || return 0
+  [ "$other" = 0 ] || return 1
+  # Every repos/ path the command names is one of the watch's own writes.
+  s="$raw"
+  while [[ "$s" =~ [[:space:]][\"${q}]?/?(repos/[^[:space:]\"${q}?]+)(.*)$ ]]; do
+    path="${BASH_REMATCH[1]}"
+    s="${BASH_REMATCH[2]}"
+    shopt -u nocasematch
+    if [[ "$path" =~ $watch_api_ok_re ]]; then ok=0; else shopt -s nocasematch; return 1; fi
+    shopt -s nocasematch
+  done
+  return $ok
+}
+
+# watch_from_ref checkout|restore ARGS: whether ARGS take a file from a ref
+# other than HEAD. For checkout, any word before a lone -- that is not an
+# option (git checkout origin/main -- src/a.js); for restore, the ref
+# --source or -s names (any prefix git takes: --so, --sou). Words are read
+# with read -a, which expands no glob; -s is matched case-blind off, since
+# -S is restore's --staged.
+watch_from_ref() {
+  local ref="" w words=() found=1
+  if [ "$1" = checkout ]; then
+    [[ "$2" =~ ^(.*)[[:space:]]--([[:space:]]|$) ]] || return 1
+    read -r -a words <<< "${BASH_REMATCH[1]}"
+    # bash 3.2 under set -u calls an empty array's expansion unbound.
+    [ "${#words[@]}" -gt 0 ] || return 1
+    for w in "${words[@]}"; do
+      w="${w//[\"${q}]/}"
+      case "$w" in -*|"") continue ;; esac
+      [[ "$w" == HEAD ]] && continue
+      return 0
+    done
+    return 1
+  fi
+  shopt -u nocasematch
+  if [[ "$2" =~ [[:space:]](--so[a-z]*|-s)[[:space:]=]*[\"${q}]?([^[:space:]\"${q}]+) ]]; then
+    ref="${BASH_REMATCH[2]}"
+    [ "$ref" != HEAD ] && found=0
+  fi
+  shopt -s nocasematch
+  return $found
+}
+
+# watch_segment SEGMENT RAW: the watch's holds on one command. SEGMENT has
+# quoted text squashed (a commit message or a comment's body is one word, so
+# naming a command in it is not running it); RAW is the segment as given.
+watch_segment() {
+  local seg="$1"
+  if git_args "$seg" push; then
+    # git's own options before push (-C another repo, -c config) are refused.
+    if ! [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+push([[:space:]]|$) ]] || ! watch_push_ok "$args"; then
+      block "a push in a watch to anything but origin's ${watch_branch:-(SEAMUX_WATCH names no branch)}"
+    fi
+  fi
+  # A subcommand in quotes is read too: `gh pr "close"`.
+  if after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
+    block "gh pr close, edit or ready in a watch"
+  fi
+  # watch_api reads SEGMENT, squashed like every other hold's text, so a
+  # field's quoted value (-f body='reads --method PATCH now') holds no
+  # separate flag or repos/ path (n2366ee04, n5b1d97f4); a command that runs
+  # code (bash -c '...') stays as written and is read whole.
+  if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]] && ! watch_api "$seg"; then
+    block "a gh api write in a watch other than a rerun or a comment on its PR"
+  fi
+  # One side's whole file (L13): checkout or restore --ours/--theirs, any
+  # prefix git takes (--ou, --th), or the index stage numbers -2/-3; a
+  # merge, pull, cherry-pick, rebase or revert that resolves every conflict
+  # to one side (-s ours, -X ours/theirs); git merge-file --ours, --theirs
+  # or --union; and a file checked out or restored from a ref other than
+  # HEAD (git checkout <ref> -- <path>, git restore --source <ref>). A
+  # checkout of <ref> <path> with no -- reads like a branch switch, and is
+  # not caught here.
+  if { git_args "$seg" checkout || git_args "$seg" restore; } && has "$args" '--ou[a-z]*|--th[a-z]*|-2|-3'; then
+    block "git checkout/restore --ours or --theirs in a watch (L13: resolve each hunk by hand)"
+  fi
+  if git_args "$seg" 'merge|pull|cherry-pick|rebase|revert' &&
+    [[ "$args" =~ (-X|--strategy-option)[[:space:]=]*[\"${q}]?(ours|theirs)|(-s|--strategy)[[:space:]=]*[\"${q}]?ours ]]; then
+    block "a merge taking one side of every conflict in a watch (L13: resolve each hunk by hand)"
+  fi
+  if git_args "$seg" merge-file && has "$args" '--ou[a-z]*|--t[a-z]*|--u[a-z]*'; then
+    block "git merge-file --ours, --theirs or --union in a watch (L13: resolve each hunk by hand)"
+  fi
+  if git_args "$seg" checkout && watch_from_ref checkout "$args"; then
+    block "git checkout of a file from another ref in a watch (L13: resolve each hunk by hand)"
+  fi
+  if git_args "$seg" restore && watch_from_ref restore "$args"; then
+    block "git restore --source of another ref in a watch (L13: resolve each hunk by hand)"
+  fi
+  # An alias would hide a merge, an approval or a force-push from the checks
+  # above: gh alias set or import, git config alias.*, and git -c alias.*,
+  # their words quoted or not.
+  if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+alias[[:space:]]+[\"${q}]?(set|import)[\"${q}]?([[:space:]]|$) ]] ||
+    { git_args "$seg" config && [[ "$args" =~ [[:space:]][\"${q}]?alias\. ]]; } ||
+    [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+(.*[[:space:]])?-c[[:space:]]*[\"${q}]?alias\. ]]; then
+    block "setting an alias in a watch"
+  fi
 }
 
 # Case-insensitive by default, as the guard always was: SQL needs it, and on
@@ -912,9 +1168,299 @@ check_segment() {
 # above where a flag's case changes its meaning turn it off for themselves.
 shopt -s nocasematch
 
-for seg in "${segments[@]}"; do
-  case "$seg" in *rm* | *git* | *gh*) check_segment "$seg" ;; esac
-done
+# ---------------------------------------------------------------- text a shell runs
+#
+# In a watch, text that sh -c (bash, zsh, dash, ksh), eval or watch(1) runs is
+# checked as the command it runs (nc1aa85c3): its words are read with quotes
+# and backslash escapes resolved, the way the shell reads them, and the text
+# goes through every check again, three levels deep. So `bash -c
+# gh\ api\ -X\ PATCH ...` and spliced quotes are the PATCH they run, and a
+# comment through bash -c may name -X PATCH in its body. A variable such a
+# shell runs is read as the value the same command gives it, and a pipe into
+# a shell, or xargs running one, as what echo or printf writes into it. Text
+# holding $( ), a backtick or $'...', or nested deeper, is read as written,
+# as are python, node -e and the other runners.
+
+# A segment whose command word (past assignments and env, command, exec,
+# nohup, time) is a shell, eval, watch or xargs: only these are read word by
+# word, so a line that merely names sh costs nothing more.
+shell_cmd_re="^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|exec|nohup|time|builtin)[[:space:]]+)*[\"${q}]?([^[:space:]\"${q}]*/)?(eval|watch|xargs|(ba|z|da|k)?sh)[\"${q}]?([[:space:]]|$)"
+echo_cmd_re="^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|builtin)[[:space:]]+)*[\"${q}]?([^[:space:]\"${q}]*/)?(echo|printf)[\"${q}]?([[:space:]]|$)"
+
+# shwords TEXT: sets sw to TEXT's shell words, quotes and backslash escapes
+# resolved and nothing expanded ($c stays $c). Returns 1 on an unclosed
+# quote, $'...', or $( ) or a backtick outside single quotes: code the shell
+# would run first.
+sw=()
+shwords() {
+  local s="$1" i=0 n=${#1} c x w="" inw=0 st=""
+  sw=()
+  while [ "$i" -lt "$n" ]; do
+    c="${s:i:1}"
+    if [ "$st" = "$q" ]; then
+      if [ "$c" = "$q" ]; then st=""; else w="$w$c"; fi
+    elif [ "$st" = '"' ]; then
+      case "$c" in
+        '"') st="" ;;
+        \\)
+          x="${s:i+1:1}"
+          case "$x" in
+            '"' | \\ | '$' | '`') w="$w$x"; i=$((i + 1)) ;;
+            "$NL") i=$((i + 1)) ;;
+            *) w="$w$c" ;;
+          esac
+          ;;
+        '`') return 1 ;;
+        '$') [ "${s:i+1:1}" != "(" ] || return 1; w="$w$c" ;;
+        *) w="$w$c" ;;
+      esac
+    else
+      case "$c" in
+        ' ' | $'\t' | "$NL") [ "$inw" = 0 ] || sw+=("$w"); w=""; inw=0 ;;
+        "$q") st="$q"; inw=1 ;;
+        '"') st='"'; inw=1 ;;
+        \\) i=$((i + 1)); x="${s:i:1}"; [ "$x" = "$NL" ] || { w="$w$x"; inw=1; } ;;
+        '`') return 1 ;;
+        '$')
+          case "${s:i+1:1}" in '(' | "$q") return 1 ;; esac
+          w="$w$c"; inw=1
+          ;;
+        *) w="$w$c"; inw=1 ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+  [ -z "$st" ] || return 1
+  [ "$inw" = 0 ] || sw+=("$w")
+  return 0
+}
+
+# The values this command gives its variables (c='...'; eval "$c"), read
+# once from its segments, in a watch.
+vnames=()
+vvals=()
+read_assignments() {
+  local s w
+  for s in "${segments[@]-}"; do
+    [[ "$s" =~ ^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+    shwords "$s" || continue
+    [ "${#sw[@]}" -gt 0 ] || continue
+    for w in "${sw[@]}"; do
+      [ "$w" = export ] && continue
+      [[ "$w" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || break
+      vnames+=("${BASH_REMATCH[1]}")
+      vvals+=("${BASH_REMATCH[2]}")
+    done
+  done
+}
+
+# first_cmd: the index in sw of the command word, past assignments and the
+# wrappers that run the next word (env, command, exec, nohup, time).
+first_cmd() {
+  local i=0
+  while [ "$i" -lt "${#sw[@]}" ]; do
+    if [[ "${sw[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then i=$((i + 1)); continue; fi
+    case "${sw[i]}" in env | command | exec | nohup | time | builtin) i=$((i + 1)); continue ;; esac
+    break
+  done
+  fc=$i
+}
+
+# shell_text SEG: sets runs to the text SEG has a shell run, and runs_all to
+# that text with its variables put in, one version per value. Returns 1 when
+# SEG runs none, or it cannot be read (shwords, or text holding $( ), a
+# backtick or $'...').
+# shell_rest is 1 when words follow a -c text: they are its arguments, or
+# when an option's value was passed over (bash -o, watch -n, watch -q).
+runs=""
+runs_all=()
+shell_rest=0
+shell_text() {
+  shell_rest=0
+  local i n w c=0 k IFS=' '
+  runs=""
+  [[ "$1" =~ $shell_cmd_re ]] || return 1
+  [ "${#1}" -le 4000 ] || return 1
+  shwords "$1" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  w="${sw[i]##*/}"
+  i=$((i + 1))
+  case "$w" in
+    eval) runs="${sw[*]:i}" ;;
+    watch)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in
+          -n | --interval | -q | --equexit) i=$((i + 2)); shell_rest=1 ;;
+          -*) i=$((i + 1)) ;;
+          *) break ;;
+        esac
+      done
+      runs="${sw[*]:i}"
+      ;;
+    sh | bash | zsh | dash | ksh)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in
+          -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)); shell_rest=1 ;;
+          --) i=$((i + 1)); break ;;
+          --*) i=$((i + 1)) ;;
+          -*c*) c=1; i=$((i + 1)) ;;
+          -* | +*) i=$((i + 1)) ;;
+          *) break ;;
+        esac
+      done
+      [ "$c" = 1 ] && [ "$i" -lt "$n" ] || return 1
+      runs="${sw[i]}"
+      [ $((i + 1)) -eq "$n" ] || shell_rest=1
+      ;;
+    *) return 1 ;;
+  esac
+  # Every value the command gives a variable the text names is checked: the
+  # text goes out once per value, so neither an earlier nor a later one hides
+  # another (necba17fb). A value can name another variable (c='$d'), so the
+  # substitution repeats until a pass puts nothing in, whatever order the
+  # assignments came in (n4563c3b9). Past 32 versions, or still putting
+  # values in after 4 passes, the command is refused, not passed.
+  runs_all=("$runs")
+  if [ "${#vnames[@]}" -gt 0 ]; then
+    local name seen t j v out pass put=0
+    for pass in 1 2 3 4; do
+      put=0
+      seen=" "
+      for k in "${!vnames[@]}"; do
+        name="${vnames[k]}"
+        case "$seen" in *" $name "*) continue ;; esac
+        seen="$seen$name "
+        out=()
+        for t in "${runs_all[@]}"; do
+          case "$t" in
+            *"\$$name"* | *"\${$name}"*) ;;
+            *) out+=("$t"); continue ;;
+          esac
+          put=1
+          for j in "${!vnames[@]}"; do
+            [ "${vnames[j]}" = "$name" ] || continue
+            v="${t//\$\{$name\}/${vvals[j]}}"
+            out+=("${v//\$$name/${vvals[j]}}")
+          done
+        done
+        runs_all=("${out[@]}")
+        if [ "${#runs_all[@]}" -gt 32 ]; then
+          block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
+          runs_all=("$runs")
+          put=0
+          break 2
+        fi
+      done
+      [ "$put" = 1 ] || break
+    done
+    if [ "$put" = 1 ]; then
+      block "a command whose variables name each other more than 4 deep, in a watch"
+    fi
+  fi
+  for t in "${runs_all[@]}"; do
+    case "$t" in *'$('* | *'`'* | *"\$$q"*) return 1 ;; esac
+  done
+  return 0
+}
+
+# pipe_text PREV SEG: when SEG is a shell reading its input (sh, bash, ... with
+# no -c and no script) or xargs running a shell, and PREV is echo or printf,
+# sets runs to what PREV writes. The guard's segments do not keep which
+# separator came between, so `echo ...; sh` counts too: it can only hold more.
+pipe_text() {
+  local i n w IFS=' '
+  runs=""
+  [ -n "$1" ] || return 1
+  [[ "$2" =~ $shell_cmd_re ]] && [[ "$1" =~ $echo_cmd_re ]] || return 1
+  [ "${#1}" -le 4000 ] && [ "${#2}" -le 4000 ] || return 1
+  shwords "$2" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  w="${sw[i]##*/}"
+  i=$((i + 1))
+  case "$w" in
+    xargs)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]##*/}" in sh | bash | zsh | dash | ksh) break ;; esac
+        i=$((i + 1))
+      done
+      [ "$i" -lt "$n" ] || return 1
+      ;;
+    sh | bash | zsh | dash | ksh)
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in
+          -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)) ;;
+          --*) i=$((i + 1)) ;;
+          -*c*) return 1 ;;
+          -* | +*) i=$((i + 1)) ;;
+          *) return 1 ;;
+        esac
+      done
+      ;;
+    *) return 1 ;;
+  esac
+  shwords "$1" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  case "${sw[i]##*/}" in
+    echo)
+      i=$((i + 1))
+      while [ "$i" -lt "$n" ]; do
+        case "${sw[i]}" in -n | -e | -E | -ne | -en) i=$((i + 1)) ;; *) break ;; esac
+      done
+      ;;
+    printf)
+      i=$((i + 1))
+      [ "$i" -lt "$n" ] && [ "${sw[i]}" = -v ] && i=$((i + 2))
+      # With arguments after it, the format only lays them out.
+      [ $((n - i)) -gt 1 ] && i=$((i + 1))
+      ;;
+    *) return 1 ;;
+  esac
+  runs="${sw[*]:i}"
+  [ -n "$runs" ] || return 1
+  case "$runs" in *'$('* | *'`'*) return 1 ;; esac
+  return 0
+}
+
+# check_segments: every check on each of segments; in a watch, also on the
+# text a shell runs (check_segment) or reads from a pipe.
+sdepth=0
+check_segments() {
+  local s prev=""
+  for s in "${segments[@]-}"; do
+    case "$s" in
+      *rm* | *git* | *gh*) check_segment "$s" ;;
+      *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! [[ "$s" =~ $shell_cmd_re ]] || check_segment "$s" ;;
+    esac
+    if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ] && pipe_text "$prev" "$s"; then
+      check_text "$runs"
+    fi
+    prev="$s"
+  done
+}
+
+# check_text TEXT: TEXT checked as a command of its own, one level down.
+check_text() {
+  local code="$1" segments=() held=() cur=""
+  sdepth=$((sdepth + 1))
+  case "$code" in
+    *[\;\&\|]* | *"$NL"*) split_commands ;;
+    *) segments=("$code") ;;
+  esac
+  check_segments
+  sdepth=$((sdepth - 1))
+}
+
+[ "$watching" = 0 ] || read_assignments
+check_segments
 
 # ---------------------------------------------------------------- whole command
 #

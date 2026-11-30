@@ -286,9 +286,70 @@ pub fn post(kind: &str, title: &str, body: &str, ws: &str) -> bool {
     write_note(&crate::home::home_cache(), kind, title, body, ws, "")
 }
 
+// --- seamux notify (ship-watch) ----------------------------------------------
+
+/// The kinds `seamux notify` posts: the note-file senders' kinds the app
+/// knows (notify_app.rs sent_note).
+pub const NOTIFY_KINDS: [&str; 5] = ["ship", "pr", "digest", "stale", "bosun"];
+
+/// `seamux notify --kind K --title T [--body B] [--ws W]`'s arguments:
+/// (kind, title, body, ws).
+pub fn parse_notify(args: &[String]) -> Result<(String, String, String, String), String> {
+    let (mut kind, mut title, mut body, mut ws) = (None, None, String::new(), String::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = |f: &str| it.next().cloned().ok_or(format!("{f} wants a value"));
+        match a.as_str() {
+            "--kind" => kind = Some(val("--kind")?),
+            "--title" => title = Some(val("--title")?),
+            "--body" => body = val("--body")?,
+            "--ws" => ws = val("--ws")?,
+            x => return Err(format!("unknown argument {x}")),
+        }
+    }
+    let kind = kind.ok_or("which --kind?")?;
+    if !NOTIFY_KINDS.contains(&kind.as_str()) {
+        return Err(format!("--kind is one of {}", NOTIFY_KINDS.join(", ")));
+    }
+    let title = title.filter(|t| !t.trim().is_empty()).ok_or("--title wants text")?;
+    Ok((kind, title, body, ws))
+}
+
+/// `seamux notify`: a banner from a script (deep-plan's watch), through
+/// post: cmux notify on cmux, else a note file the app posts and logs.
+/// Exit 0 when it went, 1 when it could not, 2 on bad arguments.
+pub fn main(args: &[String]) -> i32 {
+    match parse_notify(args) {
+        Ok((kind, title, body, ws)) => {
+            if post(&kind, &title, &body, &ws) {
+                0
+            } else {
+                eprintln!("notify: the banner could not be posted");
+                1
+            }
+        }
+        Err(e) => {
+            eprintln!("notify: {e}");
+            2
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notify_takes_a_known_kind_and_a_title() {
+        let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_notify(&v(&["--kind", "ship", "--title", "wl · watch stopped", "--body", "why", "--ws", "W1"])).unwrap(),
+            ("ship".into(), "wl · watch stopped".into(), "why".into(), "W1".into()));
+        assert_eq!(parse_notify(&v(&["--title", "t", "--kind", "pr"])).unwrap().2, "", "no body is empty");
+        for bad in [&["--kind", "nope", "--title", "t"][..], &["--title", "t"][..], &["--kind", "ship"][..], &["--kind", "ship", "--title", " "][..],
+            &["--kind", "ship", "--title"][..], &["--kind", "ship", "--title", "t", "--bogus"][..]] {
+            assert!(parse_notify(&v(bad)).is_err(), "{bad:?}");
+        }
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("crew-notes-{name}-{}", std::process::id()));

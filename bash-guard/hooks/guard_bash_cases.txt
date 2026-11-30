@@ -388,6 +388,12 @@ ask gh api \"repos/o/r/branches/feature-x/rename\" -f new_name=y
 ask gh api -X DELETE repos/o/r/git/refs/heads/feature-x
 ask gh api --method DELETE \"repos/o/r/git/refs/heads/feature-x\"
 ask gh api --method=DELETE repos/o/r/git/refs/heads/feature-x
+# a quoted, clustered or repeated method flag asks the same (s25)
+ask gh api '-X' DELETE repos/o/r/git/refs/heads/main
+ask gh api '--method' 'DELETE' repos/o/r/git/refs/heads/main
+ask gh api \"-X\" \"DELETE\" repos/o/r/git/refs/heads/feature-x
+ask gh api -iX DELETE repos/o/r/git/refs/heads/feature-x
+ask gh api --method GET repos/o/r/git/refs/heads/main --method DELETE
 block git push origin --delete feature-x && rm -rf /
 block git push -fd origin feature-x
 allow git push origin feature-x:feature-x
@@ -441,6 +447,18 @@ block gh pr merge 12 --squash --body \"done\"
 block gh api -X PUT repos/o/r/pulls/12/merge
 block gh api --method PUT \"repos/{owner}/{repo}/pulls/12/merge\" -f merge_method=squash
 block gh api --method=PUT repos/o/r/pulls/12/merge
+block gh api '-X' PUT repos/o/r/pulls/12/merge
+block gh api \"--method\" PUT repos/o/r/pulls/12/merge
+block gh api \"-X\" \"PUT\" repos/o/r/pulls/12/merge
+block gh api '-X' PUT \"repos/o/r/pulls/$PR/merge\"
+allow gh api '-X' PUT repos/o/r/issues/12/labels -f labels[]=bug
+block gh api -iX PUT repos/o/r/pulls/12/merge
+block gh api -iXPUT repos/o/r/pulls/12/merge
+block gh api -X GET repos/o/r/pulls/12/merge -X PUT
+block gh api --method GET repos/o/r/pulls/12/merge --method=PUT
+allow gh api -iX PUT repos/o/r/issues/12/labels -f labels[]=bug
+allow gh api -XPUT repos/o/r/issues/12/labels -f labels[]=bug
+allow gh api '-XPUT' repos/o/r/issues/12/labels -f labels[]=bug
 block gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'
 block gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'
 block gh pr review 12 --approve
@@ -499,12 +517,251 @@ block gh api $URL -X $M
 allow gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA==
 allow gh api -H 'Accept: application/vnd.github+json' -X PUT repos/o/r/subscription -f subscribed=true
 allow gh api graphql -f query='mutation($id: ID!) { addStar(input: {starrableId: $id}) { clientMutationId } }' -f id=x
+# a merge named inside a field's quoted value is the comment's text (n160f2688)
+allow gh api repos/o/r/issues/21/comments --raw-field=body=\"try --method PUT on repos/o/r/pulls/5/merge\"
+allow gh api -X POST repos/o/r/issues/12/comments -f body='retry: gh api -X PUT repos/o/r/pulls/12/merge'
+block gh api -X POST repos/o/r/issues/12/comments -f body='a b' -X PUT repos/o/r/pulls/12/merge
+block gh api -X GET repos/o/r/pulls/12/merge --method=PUT
+block bash -c 'gh api -X PUT repos/o/r/pulls/12/merge'
 # the same through curl or another client at GitHub's API
 block curl -X PUT -H \"Authorization: token $GH_TOKEN\" https://api.github.com/repos/o/r/pulls/12/merge
 block curl --request PUT https://api.github.com/repos/o/r/pulls/$PR/merge -d '{}'
+block curl '-X' PUT https://api.github.com/repos/o/r/pulls/12/merge
+block curl \"--request\" PUT https://api.github.com/repos/o/r/pulls/12/merge
+block curl -sX PUT https://api.github.com/repos/o/r/pulls/12/merge
+block curl -X GET -X PUT https://api.github.com/repos/o/r/pulls/12/merge
 block curl -s https://api.github.com/graphql -d '{\"query\":\"mutation { mergePullRequest(input: {pullRequestId: \\\"x\\\"}) { clientMutationId } }\"}'
 block curl -X POST https://api.github.com/repos/o/r/pulls/12/reviews -d '{\"event\":\"APPROVE\"}'
 block http PUT https://api.github.com/repos/o/r/pulls/12/merge
 allow curl -s https://api.github.com/repos/o/r/pulls/12/merge
 allow curl -s https://api.github.com/repos/o/r/pulls/12
 allow echo \"curl -X PUT https://api.github.com/repos/o/r/pulls/12/merge\"
+
+# ---- a watch session (ship-watch): SEAMUX_WATCH=<slug>:<branch> holds it to
+# its PR's branch, on top of every hold above. `watch <value>` sets it for the
+# lines below, `watch -` clears it.
+watch ship-watch:dev/w
+allow git push origin dev/w
+allow git push -u origin dev/w
+allow git push origin HEAD:dev/w
+allow git push origin HEAD:refs/heads/dev/w
+allow git push origin dev/w 2>&1
+allow git add -A && git commit -m \"fix the probe\" && git push origin dev/w
+allow git merge origin/main
+allow git merge --no-edit origin/main
+allow gh pr comment 21 --body \"what changed, and git revert abc to undo it\"
+allow gh pr view 21 --json state
+allow gh run rerun 6 --failed
+allow gh api -X POST repos/o/r/check-runs/77/rerequest
+allow gh pr merge 21 --disable-auto
+allow git checkout -- src/a.js
+allow git config user.name probe
+allow git commit -m \"note: never gh pr close here\"
+block git push origin HEAD:main
+block git push origin main
+block git push origin dev/w main
+block git push --all origin
+block git push --tags origin
+block git push origin :dev/w
+block git push origin +dev/w
+block git push origin \"dev/w\"
+block git push origin HEAD
+block git push
+block git add -A && git commit -m fix && git push
+block gh pr close 21
+block gh pr edit 21 --base main
+block gh pr ready 21
+block gh api -X PATCH repos/o/r/pulls/21 -f base=main
+block gh api -X PATCH repos/o/r/issues/21 -f state=closed
+block gh api -X PUT repos/o/r/contents/src/a.js -f branch=main -f message=x -f content=eA==
+block gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc
+block gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc
+block gh api -X DELETE repos/o/r/issues/comments/9
+block gh api -X post repos/o/r/pulls/21/requested_reviewers -f reviewers[]=x
+allow gh api repos/o/r/pulls/21/comments
+allow gh api -X GET repos/o/r/contents/src/a.js
+allow gh api repos/o/r/issues/21/comments -f body=\"fixed it\"
+allow gh api -X POST repos/o/r/pulls/21/comments/55/replies -f body=\"a design question: kept as is\"
+allow gh api -X POST repos/o/r/actions/runs/6/rerun-failed-jobs
+allow gh api graphql -f query='query { viewer { login } }'
+block git push git@example.com:x/y.git dev/w
+block git push upstream dev/w
+block git -C ../other push origin dev/w
+allow git push origin dev/w 2>/dev/null
+allow git push origin dev/w >/dev/null 2>&1
+allow git push origin dev/w 1>/dev/null
+allow git push origin dev/w>/dev/null
+block git push origin dev/w1>/dev/null
+block git push origin dev/w2>/dev/null
+block git push origin dev/w2>&1
+block git push origin HEAD:dev/w1>/dev/null
+block git push origin dev/>/dev/nullw
+block git push origin dev/w 2>/dev/nullx
+block git push origin dev/w >/dev/null2
+watch ship-watch:dev/wx
+block git push origin dev/w>/dev/nullx
+allow git push origin dev/wx>/dev/null
+watch ship-watch:dev/w
+block git checkout --their src/a.js
+block git checkout --ou src/a.js
+block git restore --th src/a.js
+block gh pr \"close\" 21
+block gh alias \"set\" m 'pr merge'
+block git config \"alias.fp\" 'push --force'
+allow gh pr comment 21 --body \"we will not gh pr close this, nor call gh api graphql closePullRequest\"
+block gh api graphql -f query='mutation { closePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'
+block git checkout --theirs app/ui/release.ts
+block git checkout --ours src/a.js
+block git restore --theirs src/a.js
+block git checkout -3 src/a.js
+block git merge -X theirs origin/main
+block git merge --strategy-option=theirs origin/main
+block git merge -s ours origin/main
+block git pull -X ours origin main
+block git cherry-pick -X theirs abc
+block git rebase -X ours origin/main
+block git revert --strategy-option=theirs abc
+block git merge-file --theirs a.js base.js b.js
+block git merge-file --union a.js base.js b.js
+block git merge-file --ou a.js base.js b.js
+allow git merge-file a.js base.js b.js
+block git checkout origin/main -- src/a.js
+block git checkout -p origin/main -- src/a.js
+block git checkout \"origin/main\" -- src/a.js
+allow git checkout HEAD -- src/a.js
+allow git checkout -b dev/w2 origin/dev/w
+block git restore --source=origin/main src/a.js
+block git restore -s origin/main src/a.js
+block git restore --sou origin/main src/a.js
+block git restore -sorigin/main src/a.js
+allow git restore --source=HEAD src/a.js
+allow git restore -S src/a.js
+allow git restore src/a.js
+block gh api repos/o/r/git/refs -fref=refs/heads/x -fsha=abc
+block gh api repos/o/r/git/refs -Fref=refs/heads/x -Fsha=abc
+block gh api repos/o/r/git/refs --field=ref=refs/heads/x
+block gh api repos/o/r/git/refs --raw-field=ref=refs/heads/x
+block gh api repos/o/r/git/refs -if ref=refs/heads/x
+block gh api repos/o/r/git/refs --input=ref.json
+allow gh api repos/o/r/issues/21/comments -fbody=done
+allow gh api -X GET repos/o/r/contents/src/a.js -fref=main
+allow gh api repos/o/r/pulls/21 -q .head.ref
+allow gh api repos/o/r/pulls/21 --jq .title
+block gh api '-X' DELETE repos/o/r/git/refs/heads/dev/w
+block gh api \"--method\" PATCH repos/o/r/pulls/21
+block gh api '-X' 'DELETE' repos/o/r/issues/comments/9
+block gh api '-XPATCH' repos/o/r/pulls/21
+block gh api repos/o/r/git/refs '-fref=refs/heads/x' '-fsha=abc'
+block gh api repos/o/r/git/refs \"--field\" ref=refs/heads/x
+allow gh api '-X' POST repos/o/r/check-runs/77/rerequest
+allow gh api '-X' GET repos/o/r/pulls/21
+block gh api -X GET repos/o/r/pulls/5 -X PATCH
+block gh api --method GET repos/o/r/pulls/5 --method=DELETE
+block gh api -X GET repos/o/r/pulls/5 '-X' 'PATCH'
+block gh api -X POST repos/o/r/pulls/21/comments -X PUT
+block gh api repos/o/r/git/refs -f ref=refs/heads/x -f body=\"-X GET\"
+allow gh api -X GET repos/o/r/pulls/5 -X GET
+allow gh api -X GET repos/o/r/issues/21/comments -X POST -f body=ok
+block gh api -iX DELETE repos/o/r/git/refs/heads/dev/w
+block gh api -iXDELETE repos/o/r/git/refs/heads/dev/w
+block gh api -X GET repos/o/r/pulls/5 -iX PATCH
+block gh api '-iX' 'PATCH' repos/o/r/pulls/5
+allow gh api -iX GET repos/o/r/pulls/5
+allow gh api -iX POST repos/o/r/issues/21/comments -f body=ok
+# a field's quoted value is the comment's text: no flag or path in it is read
+# (n2366ee04, n5b1d97f4), and the watch's own reply may name gh api (nd8d9f3a4)
+allow gh api -X POST repos/o/r/issues/21/comments -f body='the guard reads --method PATCH now'
+allow gh api -X POST repos/o/r/pulls/21/comments/55/replies -f body='fixed: -X GET then -X PATCH is refused'
+allow gh api -X POST repos/o/r/issues/21/comments -f \"body=use -X DELETE on refs\"
+allow gh api repos/o/r/issues/21/comments -f body='the guard reads -X DELETE now'
+allow gh api -X POST repos/o/r/issues/21/comments -f body='fixed in repos/o/r/pulls/21 now'
+allow gh api '-X' 'POST' 'repos/o/r/issues/21/comments' -f 'body=see repos/o/r/git/refs/heads/dev/w'
+allow deep-plan watch replied ship-watch 55 --body 'gh api -X PATCH is read now' --why fixed
+allow deep-plan watch replied ship-watch 55 --body \"a quoted -X DELETE on a ref is refused\" --why \"gh api reads it\"
+allow node deep-plan/deep_plan.mjs watch replied demo 123 --body 'run gh api -X PATCH repos/o/r/pulls/5' --why 'reads gh api --method DELETE'
+allow gh api repos/o/r/issues/21/comments --raw-field=body=\"try --method PUT on repos/o/r/pulls/5/merge\"
+allow gh api repos/o/r/issues/21/comments -f 'body=a note that says -X DELETE'
+block gh api -X PUT repos/o/r/contents/README.md -f message='like repos/o/r/issues/21/comments' -f content=eA==
+block gh api -X POST repos/o/r/issues/21/comments -f body='unbalanced --method PATCH
+block node -e \"require('child_process').execSync('gh api -X PATCH repos/o/r/pulls/5')\"
+block node deep-plan/deep_plan.mjs watch replied demo 1 --body ok; gh api -X PATCH repos/o/r/pulls/5
+# text sh -c, eval or watch(1) runs is checked as the command it runs, its
+# quotes and escapes resolved; a variable it runs is the value this command
+# gives it, and a pipe into a shell is what echo or printf writes (nc1aa85c3)
+block bash -c 'gh api -X PATCH repos/o/r/pulls/5'
+block eval \"gh api --method DELETE repos/o/r/git/refs/heads/main\"
+block watch -n 5 'gh api -X PATCH repos/o/r/pulls/5'
+block bash -c gh\\ api\\ -X\\ PATCH\\ repos/o/r/pulls/12
+block eval 'gh api '\"'\"'-X'\"'\"' PATCH repos/o/r/pulls/12'
+block c='gh api -X PATCH repos/o/r/pulls/12'; eval \"$c\"
+block c='gh api -X PATCH repos/o/r/pulls/12' && bash -c \"$c\"
+block export c=\"gh api -X PATCH repos/o/r/pulls/12\"; eval ${c}
+block echo 'gh api -X PATCH repos/o/r/pulls/12' | sh
+block echo gh api -X PATCH repos/o/r/pulls/12 | bash
+block printf '%s\\n' 'gh api -X PATCH repos/o/r/pulls/12' | xargs -I{} sh -c {}
+block bash -c \"bash -c 'gh api -X PATCH repos/o/r/pulls/12'\"
+block bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=\"$(gh api -X PATCH repos/o/r/pulls/12)\"'
+block bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=ok; git push --force origin feat/x'
+block sudo bash -c 'gh api -X PATCH repos/o/r/pulls/12'
+block python3 -c \"import os; os.system('gh api -X PATCH repos/o/r/pulls/12')\"
+allow bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=\"reads -X PATCH now\"'
+allow bash -c \"bash -c 'gh api -X POST repos/o/r/issues/12/comments -f body=hi'\"
+allow c='gh api -X POST repos/o/r/issues/12/comments -f body=\"reads -X PATCH\"'; eval \"$c\"
+allow watch -n 30 'gh api repos/o/r/pulls/12 --jq .mergeable_state'
+allow echo 'gh api -X PATCH is refused' | grep PATCH
+allow bash -c \"$UNSET_HERE\"
+allow sh -c 'cd app && npm run build'
+# what follows the text bash -c runs is checked too: its arguments, and a
+# process substitution (n9d7c1a84)
+block bash -c '\"$@\"' _ gh api -X PATCH repos/o/r/pulls/5
+block bash -c '$0 $*' gh api -X PATCH repos/o/r/pulls/5
+block bash -c '\"$@\"' _ git push origin main
+block bash -c '\"$@\"' _ gh pr close 5
+block bash -c '\"$@\"' _ git checkout --theirs a.js
+block bash -c 'cat' <(gh api -X PATCH repos/o/r/pulls/5)
+block bash -c 'cat $1' _ <(gh api -X PATCH repos/o/r/pulls/5)
+block watch -q gh api -X PATCH repos/o/r/pulls/5
+block watch -n 'gh pr close 5' x
+block bash -o 'git push origin main' -c 'x'
+allow bash -o pipefail -c 'npm test'
+allow bash -c 'npm test' _ arg
+allow bash -c 'echo $1' _ git
+# every value a variable is given is checked, earlier or later (necba17fb)
+block c='echo hi'; c='gh api -X PATCH repos/o/r/pulls/5'; eval \"$c\"
+block c='echo hi'; c='gh api -X PATCH repos/o/r/pulls/5'; bash -c \"$c\"
+block c='gh api -X PATCH repos/o/r/pulls/5'; eval \"$c\"; c='echo hi'
+block c='gh api -X PATCH repos/o/r/pulls/5'; bash -c \"$c\"; c='echo hi'
+block a='gh api'; m='GET'; m='PATCH'; eval \"$a -X $m repos/o/r/pulls/5\"
+allow c='echo hi'; c='gh api -X POST repos/o/r/issues/5/comments -f body=hi'; eval \"$c\"
+allow c=one; c=two; eval \"echo $c\"
+# a value that names another variable is put in too, in any order (n4563c3b9)
+block d='gh api -X PATCH repos/o/r/pulls/5'; c='$d'; eval \"$c\"
+block d='gh api -X PATCH repos/o/r/pulls/5'; c='$d'; bash -c \"$c\"
+block c='$d'; d='gh api -X PATCH repos/o/r/pulls/5'; eval \"$c\"
+block e='gh api -X PATCH repos/o/r/pulls/5'; d='$e'; c='${d}'; eval \"$c\"
+allow d='gh api -X POST repos/o/r/issues/5/comments -f body=hi'; c='$d'; eval \"$c\"
+block gh api -X POST repos/o/r/issues/21/comments -f body='hi' -X PATCH
+block gh api -f 'body=hi' -X DELETE repos/o/r/git/refs/heads/dev/w
+block gh api -X GET repos/o/r/pulls/21 -f 'x=a b' -X PATCH
+block gh api -X POST repos/o/r/issues/21/comments -f body='a b' repos/o/r/pulls/21/requested_reviewers
+block gh api '-X PATCH' repos/o/r/pulls/21
+block bash -c 'gh api -X POST repos/o/r/issues/21/comments -f body=\"hi\" -X PATCH'
+block watch -n 5 'gh api -X PATCH repos/o/r/pulls/21'
+block gh api -X POST repos/o/r/issues/21/comments -f body=\"$(gh api -X PATCH repos/o/r/pulls/21)\"
+block deep-plan watch replied ship-watch 55 --body \"$(gh api -X PATCH repos/o/r/pulls/21)\" --why x
+block deep-plan watch replied ship-watch 55 --body ok --why x && gh api -X PATCH repos/o/r/pulls/21
+block deep-plan watch replied ship-watch 55 --body ok --why x; watch 'gh api -X PATCH repos/o/r/pulls/21'
+allow gh api -X POST repos/o/r/issues/21/comments -f body='retry: gh api -X PUT repos/o/r/pulls/21/merge'
+block gh alias set m 'pr merge'
+block git config alias.fp 'push --force'
+block git config --global alias.st status
+block git -c alias.st=status st
+block gh pr merge 21 --squash
+block git push --force-with-lease origin dev/w
+watch ship-watch
+block git push origin dev/w
+watch -
+allow git push origin HEAD:main
+allow gh pr close 21
+allow git checkout --theirs src/a.js
+allow gh alias set co 'pr checkout'

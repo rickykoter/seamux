@@ -166,15 +166,81 @@ export type ShipView = {
   observe?: { level: string; by: string; action: string; would: string; waits: string[]; capped?: string } | null;
   /** "ship --merge" on the person's merge through ship. */
   lever?: string | null;
+  /** The level a watch starts at, and the plan's watch as its record says. */
+  watch?: { level: string; ask: string; cap: string; capBy: string; record?: WatchRecord | null } | null;
 };
+
+/** A plan's PR watch, as `deep-plan watch` keeps it (watchView in
+ *  deep-plan/lib/watch.mjs): its state, level, rounds, its spend at the last
+ *  look, and its last act in words. */
+export type WatchRecord = {
+  status: "running" | "stopped" | "bound" | "done" | "red" | "unlanded" | string;
+  why: string;
+  pr: number;
+  level: string;
+  rounds: number;
+  maxRounds: number;
+  spend: string;
+  startedAt: string;
+  last: string;
+};
+
+/** What `deep-plan watch stop --from person --json` answered the person's
+ *  Stop watch (ship_watch_stop in land_watch.rs). */
+export type WatchStopped = { status: string; why?: string; pr?: number };
 
 /** What `deep-plan ship --merge --json` answered the person's Ship it
  *  (ship_merge in land_watch.rs): the verdict it acted on, and what it did. */
 export type ShipMerged = ShipView & { result?: { ok: boolean; note: string } };
 
-/** The Merge stage's two lines from ship's verdict: the level and where it
- *  came from, and who merges and what ship waits on. Pure, for the probe. */
-export function shipSummary(v: ShipView): { level: string; next: string; observe?: string; reads?: string[] } {
+type Summary = { level: string; next: string; observe?: string; reads?: string[]; watch?: string };
+
+/** The Merge stage's lines from ship's verdict: the level and where it came
+ *  from, who merges and what ship waits on, and the plan's watch when it has
+ *  one. Pure, for the probe. */
+export function shipSummary(v: ShipView, prNumber: number | null = null): Summary {
+  const s = shipLines(v);
+  const w = watchLine(v, prNumber);
+  return w ? { ...s, watch: w } : s;
+}
+
+const WATCH_ENDED: Record<string, string> = { stopped: "stopped", bound: "stopped at a bound", done: "ended",
+  red: "found a red signal after the landing", unlanded: "saw the landing never go live" };
+
+/** The watch's line: where it stands, and its last act. With prNumber, only
+ *  for a watch on that PR: the verdict is cached per worktree, and one
+ *  worktree can list a merged PR and a newer one (f9). Pure, for the probe. */
+export function watchLine(v: ShipView | null, prNumber: number | null = null): string | undefined {
+  const w = v?.watch?.record;
+  if (!w || (prNumber !== null && w.pr !== prNumber)) return undefined;
+  if (w.status !== "running") return `Watch on PR #${w.pr} ${WATCH_ENDED[w.status] ?? w.status}: ${w.why || "no reason recorded"}.`;
+  const spend = w.spend ? `, ${w.spend}` : "";
+  return `Watch on PR #${w.pr}: running at ${w.level}, ${w.rounds} of ${w.maxRounds} rounds${spend}.${w.last ? ` Last: ${w.last}.` : ""}`;
+}
+
+/** Whether the Merge stage asks deep-plan ship for its verdict: for an open
+ *  PR, and for a merged one too, since the watch goes on watching the
+ *  landing and its line and Stop watch come from that verdict. Not for a
+ *  closed PR, nor a row with no worktree. Pure, for the probe. */
+export function asksShip(pr: PrRow): boolean {
+  return pr.state !== "closed" && !!pr.cwd;
+}
+
+/** Whether the Merge stage offers Stop watch: only for a running watch on
+ *  this PR. The app never offers to start one. Pure, for the probe. */
+export function watchStopOffer(v: ShipView | null, prNumber: number | null): boolean {
+  const w = v?.watch?.record;
+  return !!w && w.status === "running" && (prNumber === null || w.pr === prNumber);
+}
+
+/** What the Stop watch answer says, in a line. Pure, for the probe. */
+export function watchStopSaid(r: WatchStopped): string {
+  if (r.status === "stopped") return `Watch stopped: ${r.why || "stopped by the person"}.`;
+  if (r.status === "none") return "There was no watch to stop.";
+  return `The watch had already ended (${r.status}${r.why ? `: ${r.why}` : ""}).`;
+}
+
+function shipLines(v: ShipView): Summary {
   const from = v.policy.source === "none" ? "no repo policy, so as before" : v.policy.source === "unreadable" ? `the policy could not be read: ${v.policy.why}` : v.levelBy;
   const level = `Policy level: ${v.level} (${from}).`;
   if (!v.plan) return { level, next: "No deep-plan plan is at this worktree, so ship does not act on it: a person opens and merges the PR." };
@@ -224,7 +290,7 @@ export function shipItSaid(r: ShipMerged): string {
  *  waits on, what an observed level would do, and the person's Ship it.
  *  Merging is ship's at auto-merge, else the person's: on GitHub, or here. */
 export function mergePanel(pr: PrRow, open: (url: string) => void, ship: ShipView | null = null,
-  shipIt: (() => Promise<ShipMerged>) | null = null): HTMLElement {
+  shipIt: (() => Promise<ShipMerged>) | null = null, stopWatch: (() => Promise<WatchStopped>) | null = null): HTMLElement {
   const box = el("div", "r-stage-panel");
   if (pr.state === "merged") {
     const m = pr.merge;
@@ -241,7 +307,7 @@ export function mergePanel(pr: PrRow, open: (url: string) => void, ship: ShipVie
     if (pr.review && pr.review !== "APPROVED") holds.push(`review is ${pr.review.toLowerCase().replace(/_/g, " ")}`);
     box.append(el("p", "r-detail", holds.length ? `Not ready to merge: ${holds.join(", ")}.` : "Nothing seen stands in the way of a merge."));
     if (ship) {
-      const s = shipSummary(ship);
+      const s = shipSummary(ship, pr.n);
       box.append(el("p", "r-detail", s.level), el("p", "r-detail", s.next));
       for (const r of s.reads ?? []) box.append(el("p", "r-detail", r));
       if (s.observe) box.append(el("p", "r-detail r-observe", s.observe));
@@ -253,8 +319,36 @@ export function mergePanel(pr: PrRow, open: (url: string) => void, ship: ShipVie
       : offer.show ? "Merge here with Ship it, or on GitHub; seamux lands the merge once it is in."
       : "Merging happens on GitHub; seamux lands the merge once it is in."));
   }
+  // The watch goes on after the merge (it watches the landing), so its line
+  // and Stop show at every state.
+  const wl = watchLine(ship, pr.n);
+  if (wl) box.append(el("p", "r-detail r-watch", wl));
+  if (stopWatch && watchStopOffer(ship, pr.n)) box.append(stopWatchButton(ship!, stopWatch));
   box.append(button("Open on GitHub", "Open the pull request in the browser", () => open(pr.url)));
   return box;
+}
+
+/** Stop watch, in two clicks, as Ship it: the first asks, the second stops.
+ *  It takes no focus when drawn (L12), and says what the watch answered. */
+function stopWatchButton(v: ShipView, go: () => Promise<WatchStopped>): HTMLElement {
+  const wrap = el("div", "r-watchstop");
+  const said = el("p", "r-detail");
+  const n = v.watch?.record?.pr;
+  const b = button("Stop watch", `Stop the watch on PR #${n}: it pushes nothing more and says so on the PR`, () => {
+    if (b.dataset.ask !== "1") {
+      b.dataset.ask = "1";
+      b.textContent = `Stop the watch on PR #${n}`;
+      b.title = "Click again to stop it";
+      return;
+    }
+    b.disabled = true;
+    b.textContent = "Stopping…";
+    void go().then(
+      (r) => { said.textContent = watchStopSaid(r); b.textContent = "Stopped"; delete b.dataset.ask; },
+      (e) => { said.textContent = `Could not stop the watch: ${e}`; b.textContent = "Stop watch"; b.disabled = false; delete b.dataset.ask; });
+  });
+  wrap.append(b, said);
+  return wrap;
 }
 
 /** Ship it, in two clicks: the first asks, the second merges. It takes no

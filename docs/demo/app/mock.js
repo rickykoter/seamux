@@ -624,6 +624,23 @@ const SHIP = {
     pr: { number: 45, url: prUrl(45), state: "OPEN", draft: false },
     observe: { level: "auto-merge", by: "docs/help/coupons.md: docs/**", action: "merge", would: "would merge", waits: [] },
     status: { state: "success", description: "ship's gates passed at auto-pr; a person merges; observe auto-merge: would merge" },
+    // Ship's watch on #45 (deep-plan watch, watchView): the Merge stage shows
+    // its line and a Stop watch, which ship_watch_stop answers.
+    watch: { level: "diagnose", ask: "diagnose", cap: "fix", capBy: "docs/help/coupons.md: no fix set",
+      record: { status: "running", why: "", pr: 45, level: "diagnose", rounds: 0, maxRounds: 3, spend: "$0.42 of $5", startedAt: iso(ago(20)),
+        last: "labelled link-check main fails too" } },
+  },
+  // #41 is merged and landing. Its watch goes on past the merge, to watch the
+  // landing, so the Merge stage of a merged PR shows the watch's line and
+  // Stop watch too (asksShip in release.ts).
+  [treeOf(W.search)]: {
+    plan: "search-reindex", level: "auto-merge", levelBy: "src/** (auto-merge)",
+    policy: { source: "base", ref: "origin/main", why: "origin/main:.seamux/policy.json" },
+    gates: [], action: "none", waits: [], say: "PR #41 is merged",
+    pr: { number: 41, url: prUrl(41), state: "MERGED", draft: false },
+    watch: { level: "fix", ask: "fix", cap: "fix", capBy: "src/search/reindex.ts: src/** (fix)",
+      record: { status: "running", why: "", pr: 41, level: "fix", rounds: 1, maxRounds: 3, spend: "$1.10 of $5", startedAt: iso(ago(95)),
+        last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products" } },
   },
 };
 // The one held command in the demo: Claude's gh pr merge in the docs pane,
@@ -657,6 +674,18 @@ function shipMerge(cwd) {
   pr.merge = { sha: "7b2e9d41c08a5f36e1d4b7c90a2f5e83d6c1b049", at: iso(ago(0)), base: "main" };
   SHIP[cwd] = { ...v, pr: { ...v.pr, state: "MERGED" }, action: "none", say: `PR #${pr.n} is merged`, observe: undefined, status: null };
   return { ...v, lever: "ship --merge", action: "merge", result: { ok: true, note: `merged PR #${pr.n} on your ship --merge; its landing runs from the app` } };
+}
+
+/** ship_watch_stop: deep-plan watch stop --from person's answer. A running
+ *  watch ends, and ship's verdict then carries it stopped. */
+function shipWatchStop(cwd) {
+  const v = SHIP[cwd];
+  const w = v && v.watch && v.watch.record;
+  if (!w) return { status: "none", why: "no watch to stop" };
+  if (w.status !== "running") return { status: w.status, why: w.why, pr: w.pr };
+  const done = { ...w, status: "stopped", why: "stopped by the person" };
+  SHIP[cwd] = { ...v, watch: { ...v.watch, record: done } };
+  return { status: "stopped", why: done.why, pr: w.pr };
 }
 
 /** land_act: what the person did at the Land stage, as the watcher tells it. */
@@ -1422,6 +1451,8 @@ const handlers = {
   // The person's Ship it (land_watch.rs ship_merge, deep-plan ship --merge):
   // it merges a verdict with nothing to wait on, and says what a wait holds.
   ship_merge: ({ cwd }) => shipMerge(cwd),
+  // The person's Stop watch (land_watch.rs ship_watch_stop).
+  ship_watch_stop: ({ cwd }) => shipWatchStop(cwd),
 
   radar_frame: radarFrame,
 
