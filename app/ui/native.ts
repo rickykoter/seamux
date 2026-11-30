@@ -546,7 +546,10 @@ export class NativeTerm {
     const key = `${waits}|${amber}|${own}|${base.background}`;
     if (key === this.cursorKey) return;
     this.cursorKey = key;
-    const ws = own && !amber ? lifted(own) : "";
+    const ws = own ? lifted(own) : "";
+    // The focus ring wears it too, waiting or not (index.html): amber is the cursor's.
+    if (ws) this.el.style.setProperty("--term-ring", ws);
+    else this.el.style.removeProperty("--term-ring");
     this.term.options.theme = amber
       ? { ...base, cursor: "#e69875", cursorAccent: "#1e2326" }
       : ws
