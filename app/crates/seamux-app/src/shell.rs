@@ -485,12 +485,24 @@ fn join_full_screen_spaces<R: Runtime>(w: &WebviewWindow<R>) {
     let obj: &AnyObject = unsafe { &*(ptr as *const AnyObject) };
     let panel = panel_class();
     if layout_matches(obj.class(), panel) {
+        // The content view (the web view in it) comes out for the swap.
+        // WebKit observes the window that its view is in, and those
+        // observers cannot be removed once the window's class has changed:
+        // a video going full screen then aborted the app.
+        // SAFETY: the window is live and this is the main thread, as above.
+        let win: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        let content = win.contentView();
+        let focused = win.firstResponder();
+        win.setContentView(None);
         // SAFETY: checked above that the instance's layout is the panel
         // class's, so tao's ivar stays where tao reads it. This is the
         // swap tauri-nspanel does.
         unsafe {
             objc2::ffi::object_setClass(ptr as *mut AnyObject, panel);
         }
+        win.setContentView(content.as_deref());
+        // Taking the view out took the keyboard focus off the web view.
+        win.makeFirstResponder(focused.as_deref());
     } else {
         eprintln!("seamux: window class layout differs from the panel's; staying a plain window (no full-screen Spaces)");
     }
