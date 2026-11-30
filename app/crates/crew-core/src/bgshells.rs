@@ -101,6 +101,13 @@ impl Shells {
             return;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        // `api-request-blob` (and `api-request`) lines replay a message the
+        // transcript already holds, with no timestamp. Read as new, they
+        // would start a second copy of each shell at the epoch that no
+        // notification ever ends.
+        if v.get("type").and_then(Value::as_str).is_some_and(|t| t.starts_with("api-request")) {
+            return;
+        }
         let at = ts(&v);
         let content = v.pointer("/message/content");
         if let Some(blocks) = content.and_then(Value::as_array) {
@@ -164,6 +171,9 @@ impl Shells {
             .or_else(|| text.split("with ID: ").nth(1).map(|r| r.split(|c: char| c == '.' || c.is_whitespace()).next().unwrap_or("").to_string()))
             .filter(|i| !i.is_empty());
         let Some(id) = id else { return };
+        if self.list.iter().any(|s| s.id == id) {
+            return;
+        }
         let output = text.split("written to: ").nth(1).and_then(|r| r.split(".output").next()).map(|p| format!("{p}.output"));
         self.list.push(Shell { id, command, label, status: "running".into(), exit: None, output, at: if started > 0 { started } else { at }, ended: None });
     }
@@ -533,6 +543,33 @@ mod tests {
         let sh = &s.list[0];
         assert_eq!((sh.status.as_str(), sh.exit), ("failed", Some(1)));
         assert_eq!(sh.ended, Some(1_794_391_500_000));
+    }
+
+    #[test]
+    fn a_replayed_request_blob_adds_no_second_shell() {
+        let blob = |l: &str| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            json!({"type": "api-request-blob", "sessionId": "s", "hash": "h", "message": v["message"]}).to_string()
+        };
+        let mut s = Shells::default();
+        s.line(USE);
+        s.line(RES);
+        s.line(&blob(USE));
+        s.line(&blob(RES));
+        s.line(DONE);
+        s.line(&blob(DONE));
+        assert_eq!(s.list.len(), 1);
+        assert_eq!((s.list[0].status.as_str(), s.list[0].at, s.list[0].ended), ("failed", 1_794_391_200_000, Some(1_794_391_500_000)));
+    }
+
+    #[test]
+    fn a_repeated_result_for_a_known_task_adds_no_second_shell() {
+        let mut s = Shells::default();
+        s.line(USE);
+        s.line(RES);
+        s.line(USE);
+        s.line(RES);
+        assert_eq!(s.list.len(), 1);
     }
 
     #[test]
