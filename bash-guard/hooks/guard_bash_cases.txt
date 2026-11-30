@@ -711,6 +711,21 @@ allow watch -n 30 'gh api repos/o/r/pulls/12 --jq .mergeable_state'
 allow echo 'gh api -X PATCH is refused' | grep PATCH
 allow bash -c \"$UNSET_HERE\"
 allow sh -c 'cd app && npm run build'
+# what follows the text bash -c runs is checked too: its arguments, and a
+# process substitution (n9d7c1a84)
+block bash -c '\"$@\"' _ gh api -X PATCH repos/o/r/pulls/5
+block bash -c '$0 $*' gh api -X PATCH repos/o/r/pulls/5
+block bash -c '\"$@\"' _ git push origin main
+block bash -c '\"$@\"' _ gh pr close 5
+block bash -c '\"$@\"' _ git checkout --theirs a.js
+block bash -c 'cat' <(gh api -X PATCH repos/o/r/pulls/5)
+block bash -c 'cat $1' _ <(gh api -X PATCH repos/o/r/pulls/5)
+block watch -q gh api -X PATCH repos/o/r/pulls/5
+block watch -n 'gh pr close 5' x
+block bash -o 'git push origin main' -c 'x'
+allow bash -o pipefail -c 'npm test'
+allow bash -c 'npm test' _ arg
+allow bash -c 'echo $1' _ git
 # every value a variable is given is checked, earlier or later (necba17fb)
 block c='echo hi'; c='gh api -X PATCH repos/o/r/pulls/5'; eval \"$c\"
 block c='echo hi'; c='gh api -X PATCH repos/o/r/pulls/5'; bash -c \"$c\"

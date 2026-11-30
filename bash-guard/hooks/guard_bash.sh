@@ -928,7 +928,12 @@ check_segment() {
     if [ "$sdepth" -lt 3 ] && shell_text "$1"; then
       # A copy: a nested shell_text sets runs_all again.
       local texts=("${runs_all[@]}") text
+      local rest="$shell_rest"
       for text in "${texts[@]}"; do check_text "$text"; done
+      # Words after the text reach it as "$@", and <( ) or >( ) runs a
+      # command of its own: then the segment is read as written too
+      # (n9d7c1a84).
+      if [ "$rest" = 1 ] || [[ "$1" == *[\<\>]\(* ]]; then watch_segment "$seg" "$1"; fi
     else
       watch_segment "$seg" "$1"
     fi
@@ -1265,9 +1270,13 @@ first_cmd() {
 # that text with its variables put in, one version per value. Returns 1 when
 # SEG runs none, or it cannot be read (shwords, or text holding $( ), a
 # backtick or $'...').
+# shell_rest is 1 when words follow a -c text: they are its arguments, or
+# when an option's value was passed over (bash -o, watch -n, watch -q).
 runs=""
 runs_all=()
+shell_rest=0
 shell_text() {
+  shell_rest=0
   local i n w c=0 k IFS=' '
   runs=""
   [[ "$1" =~ $shell_cmd_re ]] || return 1
@@ -1284,7 +1293,7 @@ shell_text() {
     watch)
       while [ "$i" -lt "$n" ]; do
         case "${sw[i]}" in
-          -n | --interval | -q | --equexit) i=$((i + 2)) ;;
+          -n | --interval | -q | --equexit) i=$((i + 2)); shell_rest=1 ;;
           -*) i=$((i + 1)) ;;
           *) break ;;
         esac
@@ -1294,7 +1303,7 @@ shell_text() {
     sh | bash | zsh | dash | ksh)
       while [ "$i" -lt "$n" ]; do
         case "${sw[i]}" in
-          -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)) ;;
+          -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)); shell_rest=1 ;;
           --) i=$((i + 1)); break ;;
           --*) i=$((i + 1)) ;;
           -*c*) c=1; i=$((i + 1)) ;;
@@ -1304,6 +1313,7 @@ shell_text() {
       done
       [ "$c" = 1 ] && [ "$i" -lt "$n" ] || return 1
       runs="${sw[i]}"
+      [ $((i + 1)) -eq "$n" ] || shell_rest=1
       ;;
     *) return 1 ;;
   esac
