@@ -16,6 +16,7 @@
 //! may carry its own `socket` (a session adopted from elsewhere); the rest
 //! use tmux.sock.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -100,6 +101,22 @@ pub fn server_says(socket: &str) -> Server {
         Ok(o) if o.status.success() => Server::Up,
         Ok(o) if server_gone(&String::from_utf8_lossy(&o.stderr)) => Server::Gone,
         _ => Server::Unknown,
+    }
+}
+
+/// The sessions on one socket, as prune asks for them: Server, with the
+/// names when it answered.
+enum Sessions {
+    Up(HashSet<String>),
+    Gone,
+    Unknown,
+}
+
+fn sessions_on(socket: &str) -> Sessions {
+    match tmux(socket, &["list-sessions", "-F", "#{session_name}"]) {
+        Ok(o) if o.status.success() => Sessions::Up(String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect()),
+        Ok(o) if server_gone(&String::from_utf8_lossy(&o.stderr)) => Sessions::Gone,
+        _ => Sessions::Unknown,
     }
 }
 
@@ -313,12 +330,16 @@ impl TmuxBackend {
     fn update<T>(&self, change: impl FnOnce(&mut Value) -> Result<T, String>) -> Result<T, String> {
         let _l = self.lock();
         let mut reg = self.read()?;
-        let before = list(&reg, "panes").len();
+        let before = reg.clone();
         self.prune(&mut reg);
-        let pruned = list(&reg, "panes").len() != before;
+        let pruned = reg != before;
         match change(&mut reg) {
             Ok(t) => {
-                self.write(&reg)?;
+                // A read that changed nothing leaves the file and its mtime
+                // alone: the board rebuilds whenever that mtime moves.
+                if reg != before {
+                    self.write(&reg)?;
+                }
                 Ok(t)
             }
             Err(e) => {
@@ -367,27 +388,35 @@ impl TmuxBackend {
     /// proof it is gone, and a read must not move every pane to `gone`.
     fn prune(&self, reg: &mut Value) {
         let panes = list(reg, "panes");
-        if panes.iter().all(|p| self.alive(&self.pane_target(p))) {
-            return;
-        }
+        // Each socket is asked once for all its sessions, not once per pane.
+        let mut asked: HashMap<String, Sessions> = HashMap::new();
+        let mut gone = list(reg, "gone");
         // In the registry's order: a kept pane stays where it was.
         let mut kept = Vec::new();
-        let mut gone = list(reg, "gone");
-        for p in panes {
-            let t = self.pane_target(&p);
-            if self.alive(&t) {
-                kept.push(p);
-                continue;
-            }
-            match server_says(&t.socket) {
+        for p in &panes {
+            let t = self.pane_target(p);
+            let says = match asked.entry(t.socket.clone()).or_insert_with_key(|k| sessions_on(k)) {
+                Sessions::Up(names) if names.contains(&t.session) => Server::Unknown,
+                // Not listed: asked by name before it is dropped, since tmux
+                // can print a name otherwise than it is stored (non-ASCII,
+                // with no UTF-8 locale), and the server may have gone since.
+                Sessions::Up(_) if self.alive(&t) => Server::Unknown,
+                Sessions::Up(_) => server_says(&t.socket),
+                Sessions::Gone => Server::Gone,
+                Sessions::Unknown => Server::Unknown,
+            };
+            match says {
                 Server::Up => {}
                 Server::Gone => {
-                    if !gone.iter().any(|g| s(g, "id").eq_ignore_ascii_case(&s(&p, "id"))) {
-                        gone.push(p);
+                    if !gone.iter().any(|g| s(g, "id").eq_ignore_ascii_case(&s(p, "id"))) {
+                        gone.push(p.clone());
                     }
                 }
-                Server::Unknown => kept.push(p),
+                Server::Unknown => kept.push(p.clone()),
             }
+        }
+        if kept.len() == panes.len() {
+            return;
         }
         reg["panes"] = Value::Array(kept);
         reg["gone"] = Value::Array(gone);
@@ -624,6 +653,13 @@ impl TmuxBackend {
         })
     }
 
+    /// Every workspace and every pane from one read of the registry: what a
+    /// loop that wants both asks, instead of two reads.
+    pub fn rows(&self) -> Result<(Vec<WorkspaceRow>, Vec<PaneRow>), String> {
+        let reg = self.snapshot()?;
+        Ok((workspace_rows(&reg), pane_rows(&reg, None)))
+    }
+
     /// The workspace marked `kind`, with its live and gone panes; None when
     /// the registry has none. Read under the lock, dead panes moved to gone.
     pub fn kind_row(&self, kind: &str) -> Result<Option<KindRow>, String> {
@@ -713,29 +749,35 @@ impl TmuxBackend {
     }
 }
 
+fn workspace_rows(reg: &Value) -> Vec<WorkspaceRow> {
+    list(reg, "workspaces")
+        .iter()
+        .filter(|w| !has_kind(w))
+        .map(|w| WorkspaceRow { id: s(w, "id"), title: s(w, "title"), cwd: s(w, "cwd") })
+        .collect()
+}
+
+fn pane_rows(reg: &Value, ws: Option<&str>) -> Vec<PaneRow> {
+    let hidden = hidden_ids(reg);
+    list(reg, "panes")
+        .iter()
+        .filter(|p| !hidden.contains(&s(p, "ws").to_ascii_uppercase()))
+        .filter(|p| ws.is_none_or(|w| s(p, "ws").eq_ignore_ascii_case(w)))
+        .map(|p| PaneRow { id: s(p, "id"), workspace: s(p, "ws"), cwd: s(p, "cwd"), label: "Claude".into() })
+        .collect()
+}
+
 impl Backend for TmuxBackend {
     fn kind(&self) -> Kind {
         Kind::Tmux
     }
 
     fn workspaces(&self) -> Result<Vec<WorkspaceRow>, String> {
-        let reg = self.snapshot()?;
-        Ok(list(&reg, "workspaces")
-            .iter()
-            .filter(|w| !has_kind(w))
-            .map(|w| WorkspaceRow { id: s(w, "id"), title: s(w, "title"), cwd: s(w, "cwd") })
-            .collect())
+        Ok(workspace_rows(&self.snapshot()?))
     }
 
     fn panes(&self, ws: Option<&str>) -> Result<Vec<PaneRow>, String> {
-        let reg = self.snapshot()?;
-        let hidden = hidden_ids(&reg);
-        Ok(list(&reg, "panes")
-            .iter()
-            .filter(|p| !hidden.contains(&s(p, "ws").to_ascii_uppercase()))
-            .filter(|p| ws.is_none_or(|w| s(p, "ws").eq_ignore_ascii_case(w)))
-            .map(|p| PaneRow { id: s(p, "id"), workspace: s(p, "ws"), cwd: s(p, "cwd"), label: "Claude".into() })
-            .collect())
+        Ok(pane_rows(&self.snapshot()?, ws))
     }
 
     fn open_workspace(&self, cwd: &Path, cmd: &str) -> Result<(String, Option<String>), String> {
@@ -855,6 +897,42 @@ mod tests {
         let _ = b.panes(None);
         b.forget(&id).unwrap();
         assert!(b.gone().unwrap().is_empty(), "a declined restart is forgotten");
+    }
+
+    #[test]
+    fn a_read_that_changes_nothing_does_not_write_the_registry() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("quiet");
+        let (ws, _) = f.0.open_workspace(&f.1, "sleep 600").unwrap();
+        // A write renames a new file into place: the inode tells.
+        let ino = || std::os::unix::fs::MetadataExt::ino(&fs::metadata(f.1.join("workspaces.json")).unwrap());
+        let before = ino();
+        let (w, p) = f.0.rows().unwrap();
+        assert_eq!((w, p), (f.0.workspaces().unwrap(), f.0.panes(None).unwrap()));
+        assert_eq!(ino(), before);
+        f.0.set_title(&ws, "new").unwrap();
+        assert_ne!(ino(), before, "a change is written");
+    }
+
+    #[test]
+    fn a_listed_prefix_does_not_stand_in_for_a_session_that_ended() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("pre");
+        let (ws, _) = f.0.open_workspace(&f.1, "sleep 600").unwrap();
+        let cwd = f.1.to_string_lossy().into_owned();
+        tmux_ok(&f.0.socket(), &["new-session", "-d", "-s", "dog-2", "sleep 600"]).unwrap();
+        f.0.adopt(&ws, "t", &cwd, &new_id(), &f.0.socket(), "dog").unwrap();
+        assert_eq!(f.0.panes(None).unwrap().len(), 1, "dropped: only dog-2 runs");
+        f.0.adopt(&ws, "t", &cwd, &new_id(), &f.0.socket(), "dog-2").unwrap();
+        assert_eq!(f.0.panes(None).unwrap().len(), 2);
+        // A non-ASCII name lists differently with no UTF-8 locale; it stays.
+        tmux_ok(&f.0.socket(), &["new-session", "-d", "-s", "caf\u{e9}", "sleep 600"]).unwrap();
+        f.0.adopt(&ws, "t", &cwd, &new_id(), &f.0.socket(), "caf\u{e9}").unwrap();
+        assert_eq!(f.0.panes(None).unwrap().len(), 3);
     }
 
     #[test]
