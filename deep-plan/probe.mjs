@@ -11055,7 +11055,7 @@ if (want("watch: next, the deterministic loop")) {
   x = nx(LK);
   ok("watch next: nor does it open one", !(x.todo || []).includes("review-push") && lkCalls().filter(a => a[0] === "open").length === 1, JSON.stringify(x));
   // A merge of the base, resolved by hand: reviewed as its remerge diff.
-  spawnSync("git", ["merge", "-q", "--no-edit", "origin/main"], { cwd: WR, encoding: "utf8" });
+  spawnSync("git", ["-c", "user.email=probe@deep-plan", "-c", "user.name=probe", "merge", "-q", "--no-edit", "origin/main"], { cwd: WR, encoding: "utf8" });
   fs.writeFileSync(path.join(WR, "src", "c.js"), "pr\n");
   execSync(`git add -A && ${G} commit -q --no-edit && git push -q origin dev/w`, { cwd: WR });
   const h6 = shaOf();
