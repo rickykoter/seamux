@@ -21,3 +21,5 @@ A notification click and the hotkey both count the window as in front only when 
 The first launch of this build asks whether seamux may send notifications. If you decline, no banners appear until you allow seamux in System Settings → Notifications.
 
 The hotkey's hide now needs the window visibly in front. A window that is open but covered comes forward on the first press. It is raised in place. Ordering it out and back in, which makes it blink, happens only when it is hidden, on another Space, or on another screen.
+
+A banner with no buttons is posted through mac-usernotifications directly, with a 24 hour timeout. The plugin sets no timeout, and without one the library asks for every delivered notification twice a second for as long as such a banner stays in Notification Center. With a timeout it waits only for the click. After 24 hours, if the app is still running, the banner is removed from Notification Center. A banner with buttons still goes through the plugin, where the library does not poll.
