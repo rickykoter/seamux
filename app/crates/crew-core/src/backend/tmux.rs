@@ -396,12 +396,16 @@ impl TmuxBackend {
         for p in &panes {
             let t = self.pane_target(p);
             let says = match asked.entry(t.socket.clone()).or_insert_with_key(|k| sessions_on(k)) {
-                Sessions::Up(names) if names.contains(&t.session) => Server::Unknown,
                 // Not listed: asked by name before it is dropped, since tmux
                 // can print a name otherwise than it is stored (non-ASCII,
                 // with no UTF-8 locale), and the server may have gone since.
-                Sessions::Up(_) if self.alive(&t) => Server::Unknown,
-                Sessions::Up(_) => server_says(&t.socket),
+                Sessions::Up(names) => {
+                    if names.contains(&t.session) || self.alive(&t) {
+                        kept.push(p.clone());
+                        continue;
+                    }
+                    server_says(&t.socket)
+                }
                 Sessions::Gone => Server::Gone,
                 Sessions::Unknown => Server::Unknown,
             };
