@@ -50,7 +50,8 @@ export function nearAttend(hex: string, hue = 43): boolean {
   if (s < 0.35) return false;
   let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   h = (h * 60 + 360) % 360;
-  return Math.abs(h - hue) <= 22;
+  const off = Math.abs(h - hue);
+  return Math.min(off, 360 - off) <= 22;
 }
 
 /** 45s, 4m, 1h 5m, 2d: how long, short. */
