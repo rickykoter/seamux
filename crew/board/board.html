@@ -938,20 +938,26 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 /* Pending. A gate nobody has opened, a question nobody has answered: the one
    button that would resolve it breathes a halo. Exactly one element per row
    moves, only on rows that are actually waiting on a human, and the button
-   itself never fades -- its label stays at full contrast. */
-@keyframes breathe{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pri) 0%,transparent)}
-  50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--pri) 22%,transparent)}}
-.row.attend .chip.pri{animation:breathe 2.2s ease-in-out infinite}
+   itself never fades -- its label stays at full contrast. The halo is its own
+   layer and only its opacity moves: an animated box-shadow repaints the page
+   on every frame. */
+@keyframes breathe{50%{opacity:1}}
+.row.attend .chip.pri{position:relative}
+.row.attend .chip.pri::after{content:"";position:absolute;inset:-1px;border-radius:6px;pointer-events:none;
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--pri) 22%,transparent);opacity:0;will-change:opacity;
+  animation:breathe 2.2s ease-in-out infinite}
 /* ...its own button, that is: not a done child's, inside an attend family. */
-.row.kid:not(.attend) .chip.pri{animation:none}
+.row.kid:not(.attend) .chip.pri::after{content:none}
 
 /* Mid-turn with no measurable progress: an indeterminate sweep on the dial,
    which is the honest shape for "working, cannot say how far". A dial WITH a
    percentage does not spin -- it already answers the question. */
 @keyframes sweep{to{transform:rotate(360deg)}}
 /* Its OWN dial (>.top>): a family card holds children of every tier. Only a
-   working row's dial is drawn with an arc at all, so nothing else can spin. */
-.row.running>.top>.dial.pending .arc{transform-origin:16px 16px;animation:sweep 1.9s linear infinite}
+   working row's dial is drawn with an arc at all, so nothing else can spin.
+   The whole svg turns (its track and dot look the same at any angle): WebKit
+   gives a turning svg a layer, but repaints for a part turning inside one. */
+.row.running>.top>.dial.pending{will-change:transform;animation:sweep 1.9s linear infinite}
 
 /* Everything above is decoration. If the reader has asked the OS for less
    motion, none of it is worth overriding that. */
@@ -965,7 +971,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   #cat.nap.stretch .body,#cat.pace.stretch .body,#cat.swat.stretch .body,
   #cat.hop .heart,#cat.nap .zz,#cat.nap.hop .zz,#cat.nap.perk .zz,#cat.nap.stretch .zz,
   /* The board. */
-  .row.up,.row.attend .chip.pri,.row.running>.top>.dial.pending .arc,.row.ripple,
+  .row.up,.row.attend .chip.pri::after,.row.running>.top>.dial.pending,.row.ripple,
   .row.famdone,.row.up.ripple,.row.up.famdone,.confetti i,#shelf[data-sky=night] .stars,
   .ag.new,.row.owned.fresh::after{animation:none}
   .right{transition:none}

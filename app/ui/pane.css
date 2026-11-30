@@ -68,18 +68,14 @@
 .pane-cat-heart.up { animation: pane-heart 1.5s ease-out forwards; }
 @keyframes pane-heart { 0% { opacity: 0; transform: translateY(0); } 15% { opacity: 1; } 100% { opacity: 0; transform: translateY(-36px); } }
 
-/* The cursor shows Claude's state: it breathes while Claude works and is a
-   steady amber while Claude waits for you (data-agent, from the pane's tile). */
-@keyframes pane-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-.native-term[data-agent="working"] .xterm-cursor { animation: pane-breathe 2.4s ease-in-out infinite !important; }
-.native-term[data-agent="needs_input"] .xterm-cursor { animation: none !important; }
+/* With DOM rows, the cursor's amber while Claude waits for you (data-agent,
+   from the pane's tile). Its other colours are the theme's (native.ts paintCursor). */
 .native-term[data-agent="needs_input"] .xterm-cursor.xterm-cursor-block { background-color: #e69875 !important; color: #1e2326 !important; }
 .native-term[data-agent="needs_input"] .xterm-cursor.xterm-cursor-outline { outline-color: #e69875 !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .pane-cat { transition: none; }
   .pane-cat-heart.up { animation: none; opacity: 1; }
-  .native-term[data-agent="working"] .xterm-cursor { animation: none !important; opacity: 0.45; }
 }
 
 /* A `!` command's menu (bangmenu.ts): what it runs, and where. */
