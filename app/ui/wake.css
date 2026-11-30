@@ -40,7 +40,10 @@
 .w-chip[hidden] { display: none; }
 
 /* Always a column beside a terminal: narrow margins, a row's path under it at full width. */
-.w-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; }
+.w-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; transition: opacity 0.12s; }
+/* Another worktree is being read: the last one's rows dim, and take no clicks. */
+.w-list.switching { opacity: 0.35; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .w-list { transition: none; } }
 .wake :is(.w-act, .w-st) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-day h2 { font-size: var(--fs-2); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); margin: 14px 0 6px; }
 /* The day heading folds its day: a folded day is its heading and a count. */

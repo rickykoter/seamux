@@ -153,6 +153,8 @@ function goMark(by: "person" | "auto" | "parent"): HTMLElement {
   return w;
 }
 
+const HOLD_MS = 350; // the longest a worktree's first draw waits for its shelves
+
 export class Wake {
   private stats = el("span", "w-stats");
   private picker = el("select", "w-ws");
@@ -231,6 +233,10 @@ export class Wake {
   private spaceOpened: string[] = [];
   private home = "";
   private seq = 0;
+  /** The worktree the list shows, and one whose first draw waits for its
+   *  shelves (load). */
+  private drawnWs = "";
+  private hold = "";
   private lastTop = -1;
   /** Muted and tucked worktrees, from the views feed: tucked ones sink in the picker. */
   private tucked: TuckRow[] = [];
@@ -519,6 +525,8 @@ export class Wake {
 
   async load(quiet = false): Promise<void> {
     const seq = ++this.seq;
+    // Another worktree: the last one's rows dim until its own are drawn.
+    this.list.classList.toggle("switching", !!this.drawnWs && this.ws !== this.drawnWs);
     try {
       const d = await invoke<Data>("wake_data", { ws: this.ws, q: this.query, dirs: this.also });
       if (seq !== this.seq) return; // a newer search or workspace is in flight
@@ -528,10 +536,26 @@ export class Wake {
         this.ws = d.workspaces[0].ws; // the most recent workspace
         return this.load(quiet);
       }
+      const ws = this.ws;
+      // A refresh while its first draw waits: that draw shows this.
+      if (this.hold === ws) return;
+      const prs = ws !== this.prsWs || Date.now() - this.prsAt > 30_000;
+      const side = ws !== this.sideWs || Date.now() - this.sideAt > 30_000;
+      // A worktree's first draw waits a moment for its pull requests, reviews
+      // and plans, so its shelves come in together.
+      this.hold = this.drawnWs && ws !== this.drawnWs && (prs || side) ? ws : "";
       this.draw();
-      if (this.ws !== this.prsWs || Date.now() - this.prsAt > 30_000) void this.loadPrs();
-      if (this.ws !== this.sideWs || Date.now() - this.sideAt > 30_000) void this.loadSide();
+      const reads = [prs ? this.loadPrs() : null, side ? this.loadSide() : null];
+      if (!this.hold) return;
+      await Promise.race([Promise.all(reads), new Promise((r) => window.setTimeout(r, HOLD_MS))]);
+      if (this.hold !== ws) return; // another worktree came
+      this.hold = "";
+      if (this.ws === ws) this.draw();
     } catch (e) {
+      if (seq === this.seq) {
+        this.hold = "";
+        this.list.classList.remove("switching");
+      }
       if (!quiet) this.toast(`the Wake log could not be read: ${String(e)}`, true);
     }
   }
@@ -561,6 +585,9 @@ export class Wake {
   }
 
   private draw(): void {
+    if (this.hold && this.hold === this.ws) return;
+    this.drawnWs = this.data.ws;
+    if (this.ws === this.drawnWs) this.list.classList.remove("switching");
     // The picker: names, with the parent folder where two share one.
     const names = new Map<string, number>();
     for (const w of this.data.workspaces) names.set(w.name, (names.get(w.name) ?? 0) + 1);
