@@ -567,6 +567,11 @@ for mode in $modes; do
   m_says "$mode" 'cd . || git reset --hard' 'Not measured: a cd joined by ||, | or & may not apply'
   m_says "$mode" 'cd . | git reset --hard' 'Not measured: a cd joined by ||, | or & may not apply'
   m_says "$mode" 'cd . && git reset \\\n--hard' 'Not measured: the command runs across lines'
+  # In a watch, text a shell runs is checked too, and never measured.
+  export SEAMUX_WATCH=ship-watch:dev/w
+  m_says "$mode" "bash -c 'git reset --hard'" 'Not measured: '
+  m_says "$mode" "cd . && bash -c 'cd /; git reset --hard'" 'Not measured: '
+  unset SEAMUX_WATCH
   m_says "$mode" 'git push --mirror --force' 'Not measured: --mirror pushes more than one branch'
   # A command's -c is never replayed: it can point git at another tree, so
   # that command is not measured at all.
