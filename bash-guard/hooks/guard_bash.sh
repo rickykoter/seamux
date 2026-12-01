@@ -1248,16 +1248,443 @@ watch_api() {
   fi
   [ "$writes" = 1 ] || return 0
   [ "$other" = 0 ] || return 1
-  # Every repos/ path the command names is one of the watch's own writes.
+  # Every repos/ path the command names is one of the watch's own writes, as
+  # a path or as a full API URL (nea389fcc).
   s="$raw"
-  while [[ "$s" =~ [[:space:]][\"${q}]?/?(repos/[^[:space:]\"${q}?]+)(.*)$ ]]; do
+  while [[ "$s" =~ [[:space:]][\"${q}]?(/?repos/[^[:space:]\"${q}?]+|https?://[^[:space:]\"${q}]+)(.*)$ ]]; do
     path="${BASH_REMATCH[1]}"
     s="${BASH_REMATCH[2]}"
+    if [[ "$path" == http* ]]; then
+      is_gh_url "$path" || continue
+      api_path "$path" || return 1
+      path="$apath"
+    fi
+    path="${path#/}"
     shopt -u nocasematch
     if [[ "$path" =~ $watch_api_ok_re ]]; then ok=0; else shopt -s nocasematch; return 1; fi
     shopt -s nocasematch
   done
   return $ok
+}
+
+# ---- an HTTP client at GitHub's API (n981ec598)
+#
+# curl, wget, httpie (http, https) and xh reach the API gh api reaches, so in
+# a watch their writes are held the same way. A command whose words can be
+# read is read for its method, its data and its URLs; any other (a $( ) in
+# it, a subshell, text a runner runs) is scanned as written, which can only
+# refuse more. Only a URL at GitHub's API counts: api.github.com, a
+# data-residency host, uploads.github.com, or a GHE host's /api/v3, /api/uploads
+# or /api/graphql. A URL whose host is a variable counts when this command
+# gives the variable such a value, or when its path is repos/ or graphql.
+http_client_re="(^|[^[:alnum:]_.-])(curl|wget|https?|xhs?)[\"${q}]?([[:space:]]|\$)"
+gh_host_re="(api|uploads)\\.github\\.com|api\\.[A-Za-z0-9-]+\\.ghe\\.com|/api/(v3|uploads)(/|\$|[^[:alnum:]_.-])|/api/graphql"
+gh_var_re='\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)[^/[:space:]]*/+(api/v3/+)?(repos/|graphql)'
+gh_url_re='^(https?://)?([^/@]*@)?((api\.github\.com|api\.[A-Za-z0-9-]+\.ghe\.com)(:[0-9]+)?|[A-Za-z0-9.-]+(:[0-9]+)?/api/v3)/+(.*)$'
+gh_gql_re='^(https?://)?([^/@]*@)?[A-Za-z0-9.-]+(:[0-9]+)?/api/graphql/?$'
+
+# nocase COMMAND...: COMMAND with case ignored, then as it was set.
+nocase() {
+  local was ok
+  shopt -q nocasematch; was=$?
+  shopt -s nocasematch
+  "$@"; ok=$?
+  [ "$was" = 0 ] || shopt -u nocasematch
+  return $ok
+}
+
+# is_gh_url WORD: WORD names GitHub's API (see above). Values this command
+# gives a variable WORD names are read too.
+local_host_re='^(https?://)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:[0-9]+)?(/|$)'
+is_gh_url_() {
+  local k
+  [[ "$1" =~ $local_host_re ]] && return 1
+  [[ "$1" =~ $gh_host_re ]] && return 0
+  case "$1" in *'$'*) ;; *) return 1 ;; esac
+  [[ "$1" =~ $gh_var_re ]] && return 0
+  for k in "${!vnames[@]}"; do
+    case "$1" in
+      *"\$${vnames[k]}"* | *"\${${vnames[k]}}"*) [[ "${vvals[k]}" =~ $gh_host_re ]] && return 0 ;;
+    esac
+  done
+  return 1
+}
+is_gh_url() { nocase is_gh_url_ "$1"; }
+
+# http_target WORD: is_gh_url, or WORD is a variable that cannot be read in a
+# command that names GitHub's API somewhere (a loop's list, a value with $( )).
+http_cmd_names() { [[ "$cmd" =~ $gh_host_re ]]; }
+http_target() {
+  is_gh_url "$1" && return 0
+  case "$1" in '$'*) nocase http_cmd_names ;; *) return 1 ;; esac
+}
+
+# api_path URL: sets apath to the path a full API URL names ('repos/o/r/...'
+# or 'graphql'), without its query. Fails on a URL it cannot read: another
+# host, or a path with an expansion, a curl glob, an escape or a dot segment.
+# gh api reads its own full URLs through this too (nea389fcc).
+apath=""
+api_path_() {
+  local u="$1" p
+  apath=""
+  u="${u%%[?#]*}"
+  if [[ "$u" =~ $gh_gql_re ]]; then apath=graphql; return 0; fi
+  [[ "$u" =~ $gh_url_re ]] || return 1
+  p="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
+  case "/$p/" in *[\$\`\{\}\[\]%\\]* | */./* | */../* | *//*/*) return 1 ;; esac
+  [ "$p" != graphql/ ] || p=graphql
+  apath="$p"
+}
+api_path() { nocase api_path_ "$1"; }
+
+# http_word WORD: sets hword to WORD with the variables this command gives
+# exactly one value put in (a whole name, so $API is not $API_URL). One with
+# several values, or none, stays as it is and cannot be read.
+hword=""
+http_word() {
+  local re='^(.*)\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(.*)$' pass k name val found
+  hword="$1"
+  for pass in 1 2 3 4 5 6 7 8; do
+    [[ "$hword" =~ $re ]] || return 0
+    local pre="${BASH_REMATCH[1]}" post="${BASH_REMATCH[5]}"
+    name="${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+    found=0
+    for k in "${!vnames[@]}"; do
+      [ "${vnames[k]}" = "$name" ] || continue
+      if [ "$found" = 0 ]; then val="${vvals[k]}"; found=1; elif [ "${vvals[k]}" != "$val" ]; then return 0; fi
+    done
+    [ "$found" = 1 ] || return 0
+    hword="$pre$val$post"
+  done
+}
+
+# curl's long options that take a value, from curl --help all (the ones read
+# for the method, the data or the URL are cases of their own).
+curl_value_opts=" abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers \
+connect-timeout connect-to continue-at cookie cookie-jar create-file-mode crlfile curves \
+delegation dns-interface dns-ipv4-addr dns-ipv6-addr dns-servers doh-url dump-header \
+egd-file engine etag-compare etag-save expect100-timeout ftp-account \
+ftp-alternative-to-user ftp-method ftp-port ftp-ssl-ccc-mode happy-eyeballs-timeout-ms \
+haproxy-clientip header hostpubmd5 hostpubsha256 hsts interface ipfs-gateway \
+keepalive-time key key-type krb libcurl limit-rate local-port login-options mail-auth \
+mail-from mail-rcpt max-filesize max-redirs max-time netrc-file noproxy oauth2-bearer \
+output output-dir parallel-max pass pinnedpubkey preproxy proto proto-default proto-redir \
+proxy proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers proxy-crlfile \
+proxy-header proxy-key proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name \
+proxy-tls13-ciphers proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 \
+pubkey quote random-file range rate referer resolve retry retry-delay retry-max-time \
+sasl-authzid service-name socks4 socks4a socks5 socks5-gssapi-service socks5-hostname \
+speed-limit speed-time stderr telnet-option tftp-blksize time-cond tls-max tls13-ciphers \
+tlsauthtype tlspassword tlsuser trace trace-ascii trace-config unix-socket user user-agent \
+write-out "
+
+# http_words: reads hw, the words of one client command from its client on
+# (hl marks a word a variable is still in), and judges it. 0: goes through.
+hw=()
+hl=()
+http_words() {
+  local client="${hw[0]##*/}" n=${#hw[@]} i=1 w o v live ch unk=0 credit
+  local data=0 put=0 get=0 next=0 opaque=0 method="" read=0 writes=0 other=0
+  local bad=0 body="" urls=() seen=0 hidden=0 nostdin=0
+  # take: v is the rest of a short cluster, or the next word.
+  take() {
+    if [ -n "$1" ]; then v="$1"; live="${hl[i-1]}"; else v="${hw[i]-}"; live="${hl[i]-0}"; i=$((i + 1)); fi
+  }
+  # meth NAME: one method the command names.
+  meth() {
+    method=1
+    case "$1" in
+      GET | get | HEAD | head | OPTIONS | options) [ "$credit" = 0 ] || read=1 ;;
+      POST | post) writes=1 ;;
+      *) other=1 ;;
+    esac
+  }
+  # payload VALUE: data sent, kept for the GraphQL check.
+  payload() {
+    data=1
+    body="$body $1"
+    case "$1" in @*) bad=1 ;; esac
+    [ "$live" = 0 ] || bad=1
+  }
+  while [ "$i" -lt "$n" ]; do
+    w="${hw[i]}"
+    live="${hl[i]}"
+    i=$((i + 1))
+    # After a long option this does not know, a word may be that option's
+    # value: it counts as a write, never as proof of a read.
+    credit=$((1 - unk))
+    unk=0
+    case "$client:$w" in
+      *:--'$'* | *:-'$'*) opaque=1 ;;
+      curl:--) ;;
+      curl:--next) next=1 ;;
+      curl:--req*-t*) opaque=1; i=$((i + 1)) ;;
+      curl:--req*=*) meth "${w#*=}" ;;
+      curl:--req*) take ""; meth "$v" ;;
+      curl:--data-u*) take ""; payload "$v"; case "$v" in *@*) bad=1 ;; esac ;;
+      curl:--da* | curl:--js*) take ""; payload "$v" ;;
+      curl:--form-e*) ;;
+      curl:--fo*) take ""; payload "$v"; bad=1 ;;
+      curl:--upload-fl*) i=$((i + 1)) ;;
+      curl:--up*) take ""; put=1; bad=1 ;;
+      curl:--ge | curl:--get | curl:--head) [ "$credit" = 0 ] || get=1 ;;
+      curl:--conf* | curl:--var* | curl:--expa*) opaque=1; i=$((i + 1)) ;;
+      curl:--url) take ""; urls+=("$v") ;;
+      curl:--url-query) i=$((i + 1)) ;;
+      curl:--silent | curl:--show-error | curl:--location | curl:--fail | curl:--fail-with-body | \
+        curl:--compressed | curl:--insecure | curl:--include | curl:--verbose | curl:--no-progress-meter | \
+        curl:--globoff | curl:--ipv4 | curl:--ipv6 | curl:--http1.1 | curl:--http2) ;;
+      curl:--*) case "$curl_value_opts" in *" ${w#--} "*) i=$((i + 1)) ;; *) unk=1 ;; esac ;;
+      curl:-?*)
+        o="${w#-}"
+        while [ -n "$o" ]; do
+          ch="${o:0:1}"
+          o="${o:1}"
+          case "$ch" in
+            X) take "$o"; meth "$v"; break ;;
+            d) take "$o"; payload "$v"; break ;;
+            F) take "$o"; payload "$v"; bad=1; break ;;
+            T) take "$o"; put=1; bad=1; break ;;
+            K) take "$o"; opaque=1; break ;;
+            G | I) [ "$credit" = 0 ] || get=1 ;;
+            :) next=1 ;;
+            '$') opaque=1; break ;;
+            [AbcCDeEHmoPQrtuUwxyYz]) take "$o"; break ;;
+          esac
+        done
+        ;;
+
+      wget:--metal*) ;;
+      wget:--me*=*) meth "${w#*=}" ;;
+      wget:--me*) take ""; meth "$v" ;;
+      wget:--post-f*=* | wget:--body-f*=*) data=1; bad=1 ;;
+      wget:--post-f* | wget:--body-f*) take ""; data=1; bad=1 ;;
+      wget:--post*=* | wget:--bo*=*) payload "${w#*=}" ;;
+      wget:--post* | wget:--bo*) take ""; payload "$v" ;;
+      wget:--exe*=* | wget:--conf*=* | wget:--input-f*=*) opaque=1 ;;
+      wget:--exe* | wget:--conf* | wget:--input-f*) opaque=1; i=$((i + 1)) ;;
+      wget:--*) ;;
+      wget:-?*)
+        o="${w#-}"
+        while [ -n "$o" ]; do
+          ch="${o:0:1}"
+          o="${o:1}"
+          case "$ch" in
+            e | i) take "$o"; opaque=1; break ;;
+            [oaBtOTwQPUlARDIX]) take "$o"; break ;;
+            n) break ;;
+            '$') opaque=1; break ;;
+          esac
+        done
+        ;;
+
+      curl:* | wget:*) urls+=("$w") ;;
+
+      # httpie and xh: [options] [METHOD] URL [item ...]
+      *:--ignore-stdin) nostdin=1 ;;
+      *:--raw=*) payload "${w#*=}" ;;
+      *:--raw) take ""; payload "$v" ;;
+      *:--*=*) ;;
+      *:--output | *:--auth | *:--auth-type | *:--style | *:--print | *:--history-print | *:--session | \
+        *:--session-read-only | *:--pretty | *:--verify | *:--ssl | *:--cert | *:--cert-key | *:--timeout | \
+        *:--max-redirects | *:--proxy | *:--default-scheme | *:--response-charset | *:--response-mime | \
+        *:--format-options | *:--boundary | *:--bearer) i=$((i + 1)) ;;
+      *:--*) ;;
+      *:-?*)
+        o="${w#-}"
+        while [ -n "$o" ]; do
+          ch="${o:0:1}"
+          o="${o:1}"
+          case "$ch" in
+            I) nostdin=1 ;;
+            [oaAspP]) take "$o"; break ;;
+          esac
+        done
+        ;;
+      *:'<'*) data=1; bad=1 ;;
+      *)
+        if [ "$seen" = 0 ]; then
+          if [[ "$w" =~ ^[A-Za-z]+$ ]]; then meth "$w"
+          elif [ "$live" = 1 ] && ! is_gh_url "$w"; then hidden=1
+          else seen=1; urls+=("$w"); [ "$hidden" = 0 ] || other=1
+          fi
+        else
+          case "$w" in '$'*) opaque=1; continue ;; esac
+          [[ "$w" =~ ^[^=:@]*(==|:=|=|:|@) ]] || continue
+          case "${BASH_REMATCH[1]}:$w" in
+            # A query or a header sends nothing, unless an escape hides the
+            # separator httpie would split at.
+            ==:* | ::*) [[ "$w" != *\\* ]] || { data=1; bad=1; } ;;
+            @:* | *=@*) data=1; bad=1 ;;
+            *) payload "${w#*=}" ;;
+          esac
+        fi
+        ;;
+    esac
+  done
+
+  local u any=0 plain=0 vague=0
+  for u in "${urls[@]-}"; do
+    [ -n "$u" ] || continue
+    is_gh_url "$u" && plain=1
+    http_target "$u" && any=1
+    case "$u" in '$'*) is_gh_url "$u" || vague=1 ;; esac
+  done
+  # $OPTS beside a GitHub URL may hold the method or the data: it cannot be
+  # read as a read.
+  [ "$plain$vague" != 11 ] || return 1
+  if [ "$any" = 0 ]; then
+    # Options read from elsewhere may hold the URL; with GitHub's API named
+    # anywhere in the command, that cannot be read.
+    [ "$opaque" = 1 ] || return 0
+    for u in "${hw[@]}"; do is_gh_url "$u" && return 1; done
+    return 0
+  fi
+  [ "$opaque" = 0 ] || return 1
+  case "$client" in
+    curl)
+      [ "$next" = 0 ] || { get=0; read=0; }
+      [ "$data" = 0 ] || [ "$read" = 1 ] || { [ "$get" = 1 ] && [ -z "$method" ]; } || writes=1
+      if [ "$put" = 1 ]; then
+        if [ -n "$method" ]; then [ "$read" = 1 ] || writes=1; else other=1; fi
+      fi
+      ;;
+    wget) [ "$data" = 0 ] || writes=1 ;;
+    *)
+      # With a pipe or a redirection into it and no method, httpie and xh
+      # send what they read as a POST.
+      if [ -z "$method" ] && [ "$nostdin" = 0 ] && nocase http_piped; then data=1; bad=1; fi
+      [ "$data" = 0 ] || writes=1
+      ;;
+  esac
+  [ "$other" = 0 ] || return 1
+  [ "$writes" = 1 ] || return 0
+  for u in "${urls[@]}"; do
+    http_target "$u" || continue
+    api_path "$u" || return 1
+    if [ "$apath" = graphql ]; then
+      # A query reads: its text is on the command line and names no mutation.
+      [ "$bad" = 0 ] && [ -n "$body" ] || return 1
+      case "$body" in *\\u*) return 1 ;; esac
+      nocase http_mutates "$body" && return 1
+    else
+      [[ "$apath" =~ $watch_api_ok_re ]] || return 1
+    fi
+  done
+  return 0
+}
+http_mutates() { [[ "$1" == *mutation* ]]; }
+http_piped_re="(^|[^|])\\|&?[[:space:]]*([^;&|]*[^[:alnum:]_.-])?(https?|xhs?)[[:space:]]"
+http_piped() { [[ "$code" =~ $http_piped_re ]]; }
+
+# http_scan TEXT: the same on text whose words cannot be read. Any method but
+# GET or HEAD, any data and any option read from elsewhere is a write, and a
+# write goes through only when every API URL in the text is one the watch may
+# write to; a GraphQL call that sends anything is refused.
+http_url_word_re="([^[:space:]\"${q}()=]*(github\\.com|ghe\\.com|/api/|\\\$)[^[:space:]\"${q}();]*)(.*)\$"
+http_scan() {
+  local s="$1" m u writes=0 found=0 sp="[[:space:]\"${q}]"
+  nocase http_scan_names "$1" || return 0
+  while [[ "$s" =~ (^|$sp)(-[A-Za-z]*X|--req[a-z]*|--me[a-z]*)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$)(.*)$ ]]; do
+    m="${BASH_REMATCH[3]}"
+    s="${BASH_REMATCH[4]}"
+    case "$m" in
+      GET | get | HEAD | head) ;;
+      POST | post) writes=1 ;;
+      *) return 1 ;;
+    esac
+  done
+  [[ "$1" =~ ${sp}(PUT|PATCH|DELETE|put|patch|delete)($sp|$) ]] && return 1
+  [[ "$1" =~ ${sp}(-K|--req[a-z]*-t|--conf|--var|--exp|--exe|--input-f|--up|-[A-Za-z]*T) ]] && return 1
+  [[ "$1" =~ ${sp}(POST|post)($sp|$) ]] && writes=1
+  [[ "$1" =~ ${sp}(-[A-Za-z]*[dF]|--da|--js|--fo|--post|--bo|--raw) ]] && writes=1
+  # httpie's and xh's items and stdin.
+  if [[ "$1" =~ (^|[^[:alnum:]_.-])(https?|xhs?)[\"${q}]?[[:space:]] ]]; then
+    { [[ "$1" =~ [[:space:]][\"${q}]?[][A-Za-z0-9_.-]+(:?=[^=]|@) ]] || [[ "$1" == *'<'* ]] || nocase http_piped; } && writes=1
+  fi
+  [ "$writes" = 1 ] || return 0
+  s="$1"
+  while [[ "$s" =~ $http_url_word_re ]]; do
+    u="${BASH_REMATCH[1]}"
+    s="${BASH_REMATCH[3]}"
+    is_gh_url "$u" || continue
+    found=1
+    api_path "$u" && [[ "$apath" =~ $watch_api_ok_re ]] || return 1
+  done
+  [ "$found" = 1 ]
+}
+# A variable may reach the API through another (A=https://api.github.com;
+# B=$A/repos), so any variable counts once one of this command's values does.
+http_scan_names() {
+  local k
+  is_gh_url_ "$1" && return 0
+  case "$1" in *'$'*) ;; *) return 1 ;; esac
+  for k in "${!vvals[@]}"; do [[ "${vvals[k]}" =~ $gh_host_re ]] && return 0; done
+  [[ "$cmd" =~ $gh_host_re ]]
+}
+
+http_paren_re='^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=)?("?\$)?\()([^()|;&]*)(\)"?)?[[:space:]]*$'
+
+# watch_http SEGMENT RAW: whether a watch may run this HTTP client command.
+# $(gh auth token) and a backtick of it only read a token, so they do not
+# stop the words from being read.
+watch_http() {
+  local ok
+  shopt -u nocasematch
+  watch_http_ "$1" "$2"
+  ok=$?
+  shopt -s nocasematch
+  return $ok
+}
+watch_http_() {
+  local raw="$2" k n at=-1 count=0 cw=() cl=() w parts
+  nocase http_scan_names "$raw" || return 0
+  if [ "${#raw}" -le 4000 ]; then
+    raw="${raw//\$(gh auth token)/TOKEN}"
+    raw="${raw//\`gh auth token\`/TOKEN}"
+    # One client alone in ( ), $( ) or "$( )", assigned or not, is read without
+    # them; with a paren, a pipe or a separator left in it, it is scanned.
+    [[ "$raw" =~ $http_paren_re ]] && raw="${BASH_REMATCH[4]}"
+    if shwords "$raw"; then
+      n=${#sw[@]}
+      k=0
+      while [ "$k" -lt "$n" ]; do
+        case "${sw[k]##*/}" in
+          curl | wget | http | https | xh | xhs) [ "$count" = 0 ] && at=$k; count=$((count + 1)) ;;
+        esac
+        k=$((k + 1))
+      done
+      if [ "$count" = 1 ]; then
+        hw=()
+        hl=()
+        k=$at
+        while [ "$k" -lt "$n" ]; do
+          w="${sw[k]}"
+          if [ "${swl[k]}" = 1 ]; then
+            http_word "$w"
+            # An unquoted $OPTS splits into its words.
+            if [[ "$hword" == -*[[:space:]]* ]] && [[ "$w" =~ ^\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$ ]]; then
+              read -r -a parts <<<"$hword"
+              for w in "${parts[@]}"; do
+                hw+=("$w")
+                case "$w" in *'$'*) hl+=(1) ;; *) hl+=(0) ;; esac
+              done
+            else
+              hw+=("$hword")
+              case "$hword" in *'$'*) hl+=(1) ;; *) hl+=(0) ;; esac
+            fi
+          else
+            hw+=("$w")
+            hl+=(0)
+          fi
+          k=$((k + 1))
+        done
+        http_words
+        return
+      fi
+    fi
+  fi
+  http_scan "$1"
 }
 
 # watch_from_ref checkout|restore ARGS: whether ARGS take a file from a ref
@@ -1311,6 +1738,9 @@ watch_segment() {
   # code (bash -c '...') stays as written and is read whole.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]] && ! watch_api "$seg"; then
     block "a gh api write in a watch other than a rerun or a comment on its PR"
+  fi
+  if [[ "$seg" =~ $http_client_re ]] && ! watch_http "$seg" "$2"; then
+    block "a curl, wget, httpie or xh write to GitHub's API in a watch other than a rerun or a comment on its PR"
   fi
   # One side's whole file (L13): checkout or restore --ours/--theirs, any
   # prefix git takes (--ou, --th), or the index stage numbers -2/-3; a
@@ -1373,11 +1803,13 @@ echo_cmd_re="^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|bui
 # shwords TEXT: sets sw to TEXT's shell words, quotes and backslash escapes
 # resolved and nothing expanded ($c stays $c). Returns 1 on an unclosed
 # quote, $'...', or $( ) or a backtick outside single quotes: code the shell
-# would run first.
+# would run first. swl holds 1 for each word a live $ is in, else 0.
 sw=()
+swl=()
 shwords() {
-  local s="$1" i=0 n=${#1} c x w="" inw=0 st=""
+  local s="$1" i=0 n=${#1} c x w="" inw=0 st="" lv=0
   sw=()
+  swl=()
   while [ "$i" -lt "$n" ]; do
     c="${s:i:1}"
     if [ "$st" = "$q" ]; then
@@ -1394,19 +1826,19 @@ shwords() {
           esac
           ;;
         '`') return 1 ;;
-        '$') [ "${s:i+1:1}" != "(" ] || return 1; w="$w$c" ;;
+        '$') [ "${s:i+1:1}" != "(" ] || return 1; w="$w$c"; lv=1 ;;
         *) w="$w$c" ;;
       esac
     else
       case "$c" in
-        ' ' | $'\t' | "$NL") [ "$inw" = 0 ] || sw+=("$w"); w=""; inw=0 ;;
+        ' ' | $'\t' | "$NL") [ "$inw" = 0 ] || { sw+=("$w"); swl+=("$lv"); }; w=""; inw=0; lv=0 ;;
         "$q") st="$q"; inw=1 ;;
         '"') st='"'; inw=1 ;;
         \\) i=$((i + 1)); x="${s:i:1}"; [ "$x" = "$NL" ] || { w="$w$x"; inw=1; } ;;
         '`') return 1 ;;
         '$')
           case "${s:i+1:1}" in '(' | "$q") return 1 ;; esac
-          w="$w$c"; inw=1
+          w="$w$c"; inw=1; lv=1
           ;;
         *) w="$w$c"; inw=1 ;;
       esac
@@ -1414,7 +1846,7 @@ shwords() {
     i=$((i + 1))
   done
   [ -z "$st" ] || return 1
-  [ "$inw" = 0 ] || sw+=("$w")
+  [ "$inw" = 0 ] || { sw+=("$w"); swl+=("$lv"); }
   return 0
 }
 
@@ -1621,6 +2053,10 @@ check_segments() {
   for s in "${segments[@]-}"; do
     case "$s" in
       *rm* | *git* | *gh* | *find*) check_segment "$s" ;;
+      # A GHE host's name need not hold git or gh.
+      *curl* | *wget* | *http* | *xh*)
+        [ "$watching" = 0 ] || ! { { [[ "$s" =~ $http_client_re ]] && http_scan_names "$s"; } || [[ "$s" =~ $shell_cmd_re ]]; } || check_segment "$s"
+        ;;
       *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! [[ "$s" =~ $shell_cmd_re ]] || check_segment "$s" ;;
     esac
     if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ] && pipe_text "$prev" "$s"; then

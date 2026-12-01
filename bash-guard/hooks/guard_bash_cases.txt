@@ -758,6 +758,159 @@ block deep-plan watch replied ship-watch 55 --body \"$(gh api -X PATCH repos/o/r
 block deep-plan watch replied ship-watch 55 --body ok --why x && gh api -X PATCH repos/o/r/pulls/21
 block deep-plan watch replied ship-watch 55 --body ok --why x; watch 'gh api -X PATCH repos/o/r/pulls/21'
 allow gh api -X POST repos/o/r/issues/21/comments -f body='retry: gh api -X PUT repos/o/r/pulls/21/merge'
+# an HTTP client at GitHub's API is held as gh api is (n981ec598): its method,
+# its data and its URLs are read
+block curl -X PATCH https://api.github.com/repos/o/r/pulls/21 -d '{\"state\":\"closed\"}'
+block curl -XPATCH https://api.github.com/repos/o/r/pulls/21
+block curl -sSX DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl --request DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl --req DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl '-X' 'DELETE' 'https://api.github.com/repos/o/r/git/refs/heads/dev/w'
+block curl -X \"$M\" https://api.github.com/repos/o/r/pulls/21
+block curl -X patch https://api.github.com/repos/o/r/pulls/21
+block curl https://api.github.com/repos/o/r/git/refs -d '{\"ref\":\"refs/heads/x\",\"sha\":\"abc\"}'
+block curl https://api.github.com/repos/o/r/git/refs -d@ref.json
+block curl --data-raw '{}' https://api.github.com/repos/o/r/git/refs
+block curl --json '{}' https://api.github.com/repos/o/r/git/refs
+block curl -sF a=b https://api.github.com/repos/o/r/git/refs
+block curl -T f https://api.github.com/repos/o/r/contents/a.js
+block curl --upload-file f https://api.github.com/repos/o/r/contents/a.js
+block curl -X POST https://api.github.com/repos/o/r/pulls/21/requested_reviewers -d '{}'
+block curl -H \"Authorization: Bearer $GH_TOKEN\" -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl -H \"Authorization: Bearer $(gh auth token)\" -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl -H \"Authorization: Bearer $(cat t)\" -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl -H \"Authorization: Bearer $(cat t)\" -d '{}' https://api.github.com/repos/o/r/git/refs
+block curl -X DELETE api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl -X DELETE HTTPS://API.GITHUB.COM/repos/o/r/git/refs/heads/dev/w
+block curl -X DELETE --url https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl -X DELETE https://code.corp.example/api/v3/repos/o/r/pulls/21
+block curl -X PATCH https://api.acme.ghe.com/repos/o/r/pulls/21
+block curl -d x https://uploads.github.com/repos/o/r/releases/1/assets
+block curl -K opts https://api.github.com/repos/o/r/pulls/21
+block curl -G -d a=b https://api.github.com/user --next -d '{}' https://api.github.com/repos/o/r/git/refs
+block curl -X POST https://api.github.com/repos/o/r/issues/21/comments https://api.github.com/repos/o/r/git/refs -d '{}'
+block curl -X POST https://api.github.com/repos/o/r/issues/../../../repos/o/r/issues/21/comments -d '{}'
+block curl -X POST 'https://api.github.com/repos/o/r/{git/refs,issues/21/comments}' -d '{}'
+block curl --user-agent -G -d '{}' https://api.github.com/repos/o/r/git/refs
+block API=https://api.github.com; curl -X DELETE \"$API/repos/o/r/git/refs/heads/dev/w\"
+block A=https://api.github.com; B=$A/repos; curl -X DELETE $B/o/r/git/refs/heads/dev/w
+block U=https://example.com; U=https://api.github.com/repos/o/r/pulls/21; curl -X PATCH $U
+block F='-s --request DELETE'; curl $F https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl -X DELETE $API/repos/o/r/git/refs/heads/dev/w
+block (curl -X DELETE https://api.github.com/repos/o/r/pulls/21/requested_reviewers)
+block x=$(curl -s -X PATCH https://api.github.com/repos/o/r/pulls/21)
+block timeout 5 curl -X PATCH https://api.github.com/repos/o/r/pulls/21
+block /usr/bin/curl -X PATCH https://api.github.com/repos/o/r/pulls/21
+block cd x && curl -X PATCH https://code.corp.example/api/v3/repos/o/r/pulls/21
+block bash -c 'curl -X PATCH https://api.github.com/repos/o/r/pulls/21'
+block bash -c 'curl -X PATCH https://code.corp.example/api/v3/repos/o/r/pulls/21'
+block python3 -c \"import os; os.system('curl -X PATCH https://api.github.com/repos/o/r/pulls/21')\"
+block ssh h 'curl -X PATCH https://api.github.com/repos/o/r/pulls/21'
+block curl -s https://api.github.com/graphql -d '{\"query\":\"mutation { closePullRequest(input: {pullRequestId: \\\"x\\\"}) { clientMutationId } }\"}'
+block curl -s https://api.github.com/graphql -d @q.json
+block curl -s https://api.github.com/graphql -d \"$Q\"
+block curl -s https://api.github.com/graphql -d '{\"query\":\"\\\\u006dutation { x }\"}'
+block curl -s https://code.corp.example/api/graphql -d '{\"query\":\"mutation { x }\"}'
+block curl $FLAGS https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl \"${ARGS[@]}\" https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block curl -s$F https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block wget $FLAGS https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block http $FLAGS https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block http https://api.github.com/repos/o/r/git/refs $ITEMS
+block for u in https://api.github.com/repos/o/r/git/refs/heads/dev/w; do curl -X DELETE \"$u\"; done
+block U=\"https://api.github.com/repos/$(gh repo view -q .x)/pulls/21\"; curl -X PATCH \"$U\" -d '{}'
+block U=\"https://code.corp.example/api/v3/repos/$(cat r)/pulls/21\" && curl -X PATCH $U
+allow for p in 1 2; do curl -s \"https://api.github.com/repos/o/r/pulls/$p\"; done
+allow for u in https://api.github.com/repos/o/r/pulls/21; do curl -s \"$u\"; done
+allow curl -X DELETE \"$URL\"
+allow curl -X POST http://localhost:8080/api/v3/users -d '{}'
+block curl -X PATCH 'https://api.github.com/repos/o/r/pulls/21?a=//localhost/' -d '{}'
+block curl -X DELETE https://api.github.com/repos/o/r/git/refs/heads/a@localhost/b
+block curl -X DELETE 'https://code.corp.example/api/v3/repos/o/r/pulls/21?u=//localhost/'
+block http PATCH 'https://api.github.com/repos/o/r/pulls/21?a=//localhost/' state=closed
+block wget --method=DELETE 'https://api.github.com/repos/o/r/git/refs/heads/x?a=//127.0.0.1/'
+block H=x; H=api.github; curl -X DELETE https://$H.com/repos/o/r/git/refs/heads/dev/w
+block for H in api.github other; do curl -X DELETE https://$H.com/repos/o/r/git/refs/heads/dev/w; done
+block curl -X DELETE https://$HOST:443/repos/o/r/git/refs/heads/dev/w
+allow curl -s --key \"$K\" https://api.github.com/repos/o/r/pulls/21
+allow curl -s --resolve \"$R\" --proxy-user \"$U\" https://api.github.com/repos/o/r/pulls/21
+allow curl -s --output-dir \"$D\" -O https://api.github.com/repos/o/r/pulls/21
+allow curl -s --connect-timeout $T https://api.github.com/repos/o/r/pulls
+allow curl -s --proxy-key-type $T --egd-file $F --proxy-tlsauthtype $A https://api.github.com/repos/o/r/pulls
+block curl --key -G -d '{}' https://api.github.com/repos/o/r/git/refs
+block curl --retry-connrefused -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+allow curl -X DELETE 127.0.0.1:8080/api/v3/users/1
+block curl -X DELETE https://localhost.corp.example/api/v3/repos/o/r/git/refs/heads/dev/w
+allow curl -s https://api.github.com/repos/o/r/pulls/21
+allow curl -fsSL -H \"Authorization: Bearer $(cat t)\" https://api.github.com/repos/o/r/pulls/21
+allow curl -sI https://api.github.com/repos/o/r/pulls/21
+allow curl -s -G -d state=open https://api.github.com/repos/o/r/pulls
+allow curl -X GET https://api.github.com/repos/o/r/pulls/21
+allow x=$(curl -sG -d state=open https://api.github.com/repos/o/r/pulls)
+allow x=\"$(curl -s -G -d state=open https://api.github.com/repos/o/r/pulls)\"
+allow (curl -s -G -d state=open https://api.github.com/repos/o/r/pulls)
+allow x=$(curl -s https://api.github.com/repos/o/r/pulls/21 | jq -r .head.sha)
+block x=$(curl -d '{}' https://api.github.com/repos/o/r/git/refs) y -G
+block x=\"$(curl -d '{}' https://api.github.com/repos/o/r/git/refs | cat -G)\"
+block x=\"$(curl -s -X PATCH https://api.github.com/repos/o/r/pulls/21)\"
+allow curl -X HEAD https://api.github.com/repos/o/r/pulls/21
+allow curl -s -o DELETE https://api.github.com/repos/o/r/pulls/21
+allow curl -s https://code.corp.example/api/v3/repos/o/r/pulls/21
+allow curl -X POST https://api.github.com/repos/o/r/issues/21/comments -d '{\"body\":\"fixed: -X PATCH is refused\"}'
+allow curl https://api.github.com/repos/o/r/issues/21/comments -d '{\"body\":\"hi\"}'
+allow curl -sX POST -H \"Authorization: Bearer $(gh auth token)\" https://api.github.com/repos/o/r/pulls/21/comments/55/replies --json '{\"body\":\"hi\"}'
+allow curl -sX POST -H \"Authorization: Bearer $(cat t)\" https://api.github.com/repos/o/r/issues/21/comments -d '{\"body\":\"hi\"}'
+allow curl -X POST https://code.corp.example/api/v3/repos/o/r/issues/21/comments -d '{\"body\":\"hi\"}'
+allow curl -X POST https://api.github.com/repos/o/r/check-runs/77/rerequest
+allow curl -X POST https://api.github.com/repos/o/r/actions/runs/6/rerun-failed-jobs
+allow API=https://api.github.com; curl -X POST \"$API/repos/o/r/issues/21/comments\" -d '{\"body\":\"hi\"}'
+allow bash -c 'curl -X POST https://api.github.com/repos/o/r/issues/21/comments -d \"{}\"'
+allow curl -s https://api.github.com/graphql -d '{\"query\":\"query { viewer { login } }\"}'
+allow curl -s -H \"Authorization: bearer $(gh auth token)\" https://api.github.com/graphql -d '{\"query\":\"query($n:Int!) { viewer { login } }\"}'
+allow curl -X DELETE https://example.com/repos/o/r/git/refs/heads/dev/w
+allow curl -X POST https://hooks.example.com/x -d '{\"url\":\"https://api.github.com/repos/o/r/pulls/21\"}'
+allow curl -X DELETE http://localhost:8080/items/1
+allow git commit -m \"hold curl -X PATCH https://api.github.com/repos/o/r/pulls/21 too\"
+allow echo \"curl -X DELETE https://api.github.com/repos/o/r/git/refs/heads/x\"
+allow grep -rn 'curl -X PATCH https://api.github.com' docs
+block wget --method=DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block wget --method DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block wget -qO- --post-data='{}' https://api.github.com/repos/o/r/git/refs
+block wget --post-file=f https://api.github.com/repos/o/r/git/refs
+block wget -e method=DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+allow wget -qO- https://api.github.com/repos/o/r/pulls/21
+allow wget -qO- -T 5 -X a https://api.github.com/repos/o/r/pulls/21
+allow wget -qO- --post-data='{}' https://api.github.com/repos/o/r/issues/21/comments
+block http PATCH https://api.github.com/repos/o/r/pulls/21 state=closed
+block http DELETE api.github.com/repos/o/r/git/refs/heads/dev/w
+block https delete api.github.com/repos/o/r/git/refs/heads/dev/w
+block http -a u:t https://api.github.com/repos/o/r/git/refs ref=refs/heads/x sha=abc
+block http https://api.github.com/repos/o/r/git/refs draft:=false
+block http --raw '{}' https://api.github.com/repos/o/r/git/refs
+block cat b.json | http https://api.github.com/repos/o/r/git/refs
+block http https://api.github.com/repos/o/r/git/refs <b.json
+block http $M https://api.github.com/repos/o/r/pulls/21
+block xh PATCH https://code.corp.example/api/v3/repos/o/r/pulls/21 state=closed
+block xhs delete api.github.com/repos/o/r/git/refs/heads/dev/w
+block http POST api.github.com/graphql query='mutation { x }'
+allow http api.github.com/repos/o/r/pulls/21 Accept:application/json
+allow http GET https://api.github.com/repos/o/r/pulls state==open
+allow xh https://api.github.com/repos/o/r/pulls/21
+allow http POST https://api.github.com/repos/o/r/issues/21/comments body='hi: -X PATCH'
+allow xh post https://api.github.com/repos/o/r/issues/21/comments body=hi
+allow http DELETE localhost:8080/items/1
+# gh api reads a full API URL as the path it names (nea389fcc)
+allow gh api -X POST https://api.github.com/repos/o/r/issues/21/comments -f body=hi
+allow gh api https://api.github.com/repos/o/r/pulls/21/comments/55/replies -f body='a reply'
+allow gh api -X POST 'https://code.corp.example/api/v3/repos/o/r/issues/21/comments' -f body=hi
+allow gh api https://api.github.com/repos/o/r/pulls/21
+block gh api -X PATCH https://api.github.com/repos/o/r/pulls/21 -f state=closed
+block gh api -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block gh api -X POST https://api.github.com/repos/o/r/pulls/21/requested_reviewers -f a=b
+block gh api -X POST https://example.com/repos/o/r/issues/21/comments -f body=hi
+block gh api https://api.github.com/graphql -f query='mutation { x }'
+block gh api https://api.github.com/graphql --input q.json
+# aliases, merges and force-pushes
 block gh alias set m 'pr merge'
 block git config alias.fp 'push --force'
 block git config --global alias.st status
@@ -768,6 +921,9 @@ watch ship-watch
 block git push origin dev/w
 watch -
 allow git push origin HEAD:main
+allow curl -X PATCH https://api.github.com/repos/o/r/pulls/21 -d '{}'
+allow curl -X DELETE https://code.corp.example/api/v3/repos/o/r/pulls/21
+allow http PATCH https://api.github.com/repos/o/r/pulls/21 state=closed
 allow gh pr close 21
 allow git checkout --theirs src/a.js
 allow gh alias set co 'pr checkout'
