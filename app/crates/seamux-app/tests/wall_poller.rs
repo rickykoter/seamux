@@ -322,18 +322,23 @@ fn a_stream_of_events_never_starves_the_poll() {
         let w = w.clone();
         std::thread::spawn(move || w.run(rx, |_| true))
     };
-    // Events for A far faster than a read takes, for half a second.
+    // Events for A far faster than a read takes, until the poll has ticked
+    // six times (only ticks read B). A starved poll never gets there; a busy
+    // machine only takes longer.
     let t0 = Instant::now();
-    while t0.elapsed() < Duration::from_millis(500) {
+    while fake.reads_of(B).len() < 6 && t0.elapsed() < Duration::from_secs(60) {
         let _ = tx.send(A.into());
         std::thread::sleep(Duration::from_millis(2));
     }
     drop(tx);
     runner.join().unwrap();
+    let took = t0.elapsed();
     let b = fake.reads_of(B).len();
-    assert!(b >= 3, "B is only read by ticks; it was read {b} times");
+    assert!(b >= 6, "B is only read by ticks; it was read {b} times in {took:?}");
+    // A is read once a tick, and by at most one pull each PULL_GAP.
     let a = fake.reads_of(A).len();
-    assert!(a <= 12, "pulls of A are throttled; it was read {a} times");
+    let most = b + 1 + (took.as_millis() / seamux_app::wall::PULL_GAP.as_millis()) as usize + 1;
+    assert!(a <= most, "pulls of A are throttled; it was read {a} times in {took:?}, at most {most} expected");
 }
 
 #[test]
