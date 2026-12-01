@@ -40,6 +40,7 @@ pub mod status;
 pub mod tucked;
 pub mod typesafe;
 pub mod upgrade;
+pub mod watch;
 pub mod workspace_open;
 pub mod workspaces;
 pub mod worktree;
