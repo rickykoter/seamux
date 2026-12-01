@@ -68,6 +68,21 @@ pub fn feed() -> &'static Feed {
 }
 
 impl Feed {
+    /// A turn ended with Esc fires no hook: building the board finds it, and
+    /// with no page listening nothing builds. Other things read the pane's
+    /// state then (a park waits on it), so it is looked for here, for the
+    /// server's life, whether or not a page has ever listened.
+    pub fn settle_unseen(&self) {
+        loop {
+            std::thread::sleep(heartbeat());
+            if self.inner.lock().unwrap_or_else(|p| p.into_inner()).subs.is_empty()
+                && std::panic::catch_unwind(state::settle_quiet).is_err()
+            {
+                log("FAIL settling quiet panes: it panicked; trying again on the next beat");
+            }
+        }
+    }
+
     /// Something the board shows changed outside the files the feed watches
     /// (a run report, crate::agents): build again.
     pub fn poke(&self) {
