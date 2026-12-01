@@ -207,6 +207,8 @@ export class DockView {
       this.seen = e.payload;
       this.tellSeen();
     });
+    // It may have gone before this page was listening.
+    this.seen = await invoke<boolean>("window_seen").catch(() => true);
     await listen<WallFrame>("wall:frame", (e) => {
       this.tiles = e.payload.tiles;
       this.fallback();

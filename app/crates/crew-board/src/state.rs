@@ -44,9 +44,17 @@ fn pin_of(w: &Value) -> Option<String> {
 }
 
 /// How long a folder's git state is kept: a build runs on every pane-file
-/// write, and `git status` in each worktree was most of what one cost. Without
-/// an event the board already learned of an edit only at its 30 s heartbeat.
-const GIT_KEEP: Duration = Duration::from_secs(10);
+/// write, and `git status` in each worktree was most of what one cost. A build
+/// that reused any says so (took_kept_git), and the feed builds again once it
+/// has aged: the edits of a turn that just ended show within this long.
+pub const GIT_KEEP: Duration = Duration::from_secs(10);
+
+static KEPT_GIT_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a build reused kept git state since this was last asked.
+pub fn took_kept_git() -> bool {
+    KEPT_GIT_USED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
 
 /// git_state, kept per folder for GIT_KEEP in this process.
 fn git_state(dir: &str) -> (String, bool) {
@@ -55,6 +63,7 @@ fn git_state(dir: &str) -> (String, bool) {
     let lock = || KEPT.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((at, st)) = lock().as_ref().and_then(|m| m.get(dir)) {
         if at.elapsed() < GIT_KEEP {
+            KEPT_GIT_USED.store(true, std::sync::atomic::Ordering::Relaxed);
             return st.clone();
         }
     }

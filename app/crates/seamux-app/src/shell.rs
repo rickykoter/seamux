@@ -927,6 +927,12 @@ fn tell_seen<R: Runtime>(to: &impl Emitter<R>, seen: bool) {
     }
 }
 
+/// Whether the window can be seen, for a page that loads after it was told.
+#[tauri::command]
+pub fn window_seen() -> bool {
+    seamux_app::pace::window().seen()
+}
+
 /// Set the feeds' pace (pace.rs) from whether any of the window can be seen
 /// now. Asked on the main thread; a window it cannot read counts as seen.
 pub fn look<R: Runtime>(app: &AppHandle<R>) {

@@ -73,11 +73,9 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                 }
             }
             // The next tick, or sooner when a command nudges or the window
-            // comes back (seen again here in case macOS never said).
+            // comes back. Looked at each tick too, in case macOS never said.
             let pace = seamux_app::pace::window();
-            if !pace.seen() {
-                crate::shell::look(&app);
-            }
+            crate::shell::look(&app);
             if rx.recv_timeout(pace.every(EVERY, seamux_app::pace::VIEWS_HIDDEN)).is_ok() {
                 while rx.try_recv().is_ok() {}
             }

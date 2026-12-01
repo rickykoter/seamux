@@ -35,6 +35,11 @@ fn heartbeat() -> Duration {
     Duration::from_secs_f64(if h.is_finite() && h > 0.0 { h.clamp(0.1, 3600.0) } else { 30.0 })
 }
 
+/// How long to wait for a wake before building anyway.
+fn next_build(heartbeat: Duration, kept_git: bool) -> Duration {
+    if kept_git { heartbeat.min(state::GIT_KEEP) } else { heartbeat }
+}
+
 pub type Sub = Arc<Mutex<VecDeque<String>>>;
 
 struct Inner {
@@ -150,7 +155,8 @@ impl Feed {
         let mut last_payload: Option<String> = None;
         let mut idle_since: Option<Instant> = None;
         loop {
-            let woke = self.wait_dirty(heartbeat());
+            // A build that reused git state is followed by one that cannot have.
+            let woke = self.wait_dirty(next_build(heartbeat(), state::took_kept_git()));
             {
                 let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
                 let nobody = inner.subs.is_empty();
@@ -317,6 +323,14 @@ fn fingerprint(dir: &std::path::Path, keep: &dyn Fn(&str) -> bool) -> Print {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_on_kept_git_state_is_followed_once_it_has_aged() {
+        let s = Duration::from_secs;
+        assert_eq!(next_build(s(30), true), state::GIT_KEEP);
+        assert_eq!(next_build(s(30), false), s(30));
+        assert_eq!(next_build(s(1), true), s(1), "never later than the heartbeat");
+    }
 
     #[test]
     fn a_pane_file_write_changes_the_fingerprint() {
