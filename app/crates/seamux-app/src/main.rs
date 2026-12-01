@@ -319,6 +319,7 @@ fn main() {
             pty_app::pty_reset,
             pty_app::native_session,
             views_app::views_frame,
+            shell::window_seen,
             radar_app::radar_frame,
             shell::open_in_cmux,
             wake_app::wake_data,

@@ -23,6 +23,8 @@ const WAKE_EVENTS: [&str; 6] = [
     "agent.hook.Notification", "agent.hook.Stop", "workspace.created",
     "workspace.closed", "workspace.renamed", "workspace.selected",
 ];
+/// How long the watcher rests while no page listens.
+const NOBODY: Duration = Duration::from_secs(1);
 const IDLE_STOP: Duration = Duration::from_secs(60);
 
 /// CREW_BOARD_HEARTBEAT seconds (30 by default): the backstop for what no
@@ -31,6 +33,11 @@ fn heartbeat() -> Duration {
     let h = std::env::var("CREW_BOARD_HEARTBEAT").ok().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(30.0);
     // Clamped: a nonsense value (0, inf, 1e30) must not stop the feed.
     Duration::from_secs_f64(if h.is_finite() && h > 0.0 { h.clamp(0.1, 3600.0) } else { 30.0 })
+}
+
+/// How long to wait for a wake before building anyway.
+fn next_build(heartbeat: Duration, kept_git: bool) -> Duration {
+    if kept_git { heartbeat.min(state::GIT_KEEP) } else { heartbeat }
 }
 
 pub type Sub = Arc<Mutex<VecDeque<String>>>;
@@ -89,7 +96,12 @@ impl Feed {
         if let Some(l) = &inner.last {
             q.lock().unwrap().push_back(l.clone());
         }
+        // Nobody was listening, so what is kept may be old: build again.
+        let first = inner.subs.is_empty();
         inner.subs.push(q.clone());
+        if first {
+            self.mark_dirty();
+        }
         if !inner.watching {
             inner.watching = true;
             // cmux's events wake the board only when cmux is its backend;
@@ -143,10 +155,12 @@ impl Feed {
         let mut last_payload: Option<String> = None;
         let mut idle_since: Option<Instant> = None;
         loop {
-            let woke = self.wait_dirty(heartbeat());
+            // A build that reused git state is followed by one that cannot have.
+            let woke = self.wait_dirty(next_build(heartbeat(), state::took_kept_git()));
             {
                 let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if inner.subs.is_empty() {
+                let nobody = inner.subs.is_empty();
+                if nobody {
                     let since = *idle_since.get_or_insert_with(Instant::now);
                     if since.elapsed() > IDLE_STOP {
                         // The next page builds afresh rather than paint an old snapshot.
@@ -156,6 +170,14 @@ impl Feed {
                     }
                 } else {
                     idle_since = None;
+                }
+                // A change nobody can see is left unbuilt: the next page to
+                // listen marks the board dirty itself.
+                if nobody {
+                    // Cleared under the lock a subscriber marks under, so
+                    // its mark is never the one cleared.
+                    self.clear_dirty();
+                    continue;
                 }
             }
             if woke {
@@ -227,6 +249,10 @@ impl Feed {
         let mut last = print();
         loop {
             std::thread::sleep(Duration::from_millis(250));
+            if self.inner.lock().unwrap_or_else(|p| p.into_inner()).subs.is_empty() {
+                std::thread::sleep(NOBODY);
+                continue;
+            }
             let cur = print();
             if cur != last {
                 last = cur;
@@ -297,6 +323,14 @@ fn fingerprint(dir: &std::path::Path, keep: &dyn Fn(&str) -> bool) -> Print {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_on_kept_git_state_is_followed_once_it_has_aged() {
+        let s = Duration::from_secs;
+        assert_eq!(next_build(s(30), true), state::GIT_KEEP);
+        assert_eq!(next_build(s(30), false), s(30));
+        assert_eq!(next_build(s(1), true), s(1), "never later than the heartbeat");
+    }
 
     #[test]
     fn a_pane_file_write_changes_the_fingerprint() {

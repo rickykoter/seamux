@@ -448,6 +448,8 @@ pub struct Wall {
     /// behind a tick's reads (a Cmux serializes calls on its connection).
     actions: Arc<dyn Source>,
     pub interval: Duration,
+    /// How long until the next tick; `interval` when none is set.
+    pace: Mutex<Option<Box<dyn Fn() -> Duration + Send + Sync>>>,
     state: Mutex<State>,
     pulled: Mutex<HashMap<String, Instant>>,
     /// Where an agent's state comes from when cmux says `unknown`: surface
@@ -487,7 +489,12 @@ impl Wall {
     /// As `new`, with a separate source for reply and jump.
     pub fn with_actions(pool: Vec<Arc<dyn Source>>, actions: Arc<dyn Source>, interval: Duration) -> Wall {
         assert!(!pool.is_empty(), "the wall needs a source");
-        Wall { pool, actions, interval, state: Mutex::new(State::default()), pulled: Mutex::default(), hint: Mutex::default(), native: Mutex::default(), signals: Mutex::default(), truth: Mutex::default(), crew: Mutex::default() }
+        Wall { pool, actions, interval, pace: Mutex::default(), state: Mutex::new(State::default()), pulled: Mutex::default(), hint: Mutex::default(), native: Mutex::default(), signals: Mutex::default(), truth: Mutex::default(), crew: Mutex::default() }
+    }
+
+    /// Ask `pace` for the time between ticks instead of `interval`.
+    pub fn set_pace(&self, pace: Box<dyn Fn() -> Duration + Send + Sync>) {
+        *self.pace.lock().unwrap() = Some(pace);
     }
 
     /// Where crew keeps pane files and history: each poll then settles a
@@ -828,8 +835,8 @@ impl Wall {
         self.actions.focus(&t.surface, &t.workspace).map_err(|e| e.to_string())
     }
 
-    /// Poll every `interval`, and re-read a surface as soon as its id comes in
-    /// on `pulls`. Each changed frame goes to `emit`, which says whether the
+    /// Poll every `interval` (or at set_pace's), and re-read a surface as soon
+    /// as its id comes in on `pulls`; "" there ticks at once. Each changed frame goes to `emit`, which says whether the
     /// page got it. Returns when `pulls` closes.
     pub fn run(&self, pulls: Receiver<String>, emit: impl Fn(Frame) -> bool) {
         let send = |f: Frame| {
@@ -845,7 +852,7 @@ impl Wall {
                 if let Some(f) = self.tick() {
                     send(f);
                 }
-                next = Instant::now() + self.interval;
+                next = Instant::now() + self.pace.lock().unwrap().as_ref().map_or(self.interval, |p| p());
             }
             let wait = next.saturating_duration_since(Instant::now());
             match pulls.recv_timeout(wait) {
@@ -853,6 +860,11 @@ impl Wall {
                     // Take what else is queued, so a burst of events is one read each.
                     let mut want: HashSet<String> = HashSet::from([first]);
                     want.extend(pulls.try_iter());
+                    // "" names no surface: it asks for the whole tick now.
+                    if want.remove("") {
+                        next = Instant::now();
+                        continue;
+                    }
                     for s in want {
                         if let Some(f) = self.pull(&s) {
                             send(f);

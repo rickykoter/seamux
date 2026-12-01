@@ -875,6 +875,7 @@ fn guard_focus<R: Runtime>(w: &WebviewWindow<R>) {
 /// out directly as well. `by` names who asked, for the focus log.
 fn hide<R: Runtime>(w: &WebviewWindow<R>, by: &str) {
     crate::focus_log::hid(by);
+    tell_seen(w, false);
     let _ = w.hide();
     #[cfg(target_os = "macos")]
     if let Ok(ptr) = w.ns_window() {
@@ -885,6 +886,8 @@ fn hide<R: Runtime>(w: &WebviewWindow<R>, by: &str) {
 }
 
 fn show<R: Runtime>(w: &WebviewWindow<R>) {
+    // First, so the feeds are already reading when the page is drawn.
+    tell_seen(w, true);
     // Every summon lands on Desk: the page switches when it hears this.
     let _ = w.emit("app:summoned", ());
     // Minimized with the yellow button: showing alone would leave it in the Dock.
@@ -915,6 +918,46 @@ pub fn summon<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+
+/// Set the feeds' pace, and tell the page when that changes it: a hidden
+/// window's framed board hears no visibilitychange, so the page passes it on.
+fn tell_seen<R: Runtime>(to: &impl Emitter<R>, seen: bool) {
+    if seamux_app::pace::window().set(seen) {
+        let _ = to.emit("app:seen", seen);
+    }
+}
+
+/// Whether the window can be seen, for a page that loads after it was told.
+#[tauri::command]
+pub fn window_seen() -> bool {
+    seamux_app::pace::window().seen()
+}
+
+/// Set the feeds' pace (pace.rs) from whether any of the window can be seen
+/// now. Asked on the main thread; a window it cannot read counts as seen.
+pub fn look<R: Runtime>(app: &AppHandle<R>) {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let seen = a.get_webview_window("main").is_none_or(|w| w.is_visible().unwrap_or(true) && uncovered(&w));
+        tell_seen(&a, seen);
+    });
+}
+
+/// Look again whenever macOS covers or uncovers a window of ours (another
+/// window over it, another Space, the screen locked).
+#[cfg(target_os = "macos")]
+fn watch_occlusion<R: Runtime>(app: &AppHandle<R>) {
+    let a = app.clone();
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<objc2_foundation::NSNotification>| look(&a));
+    // SAFETY: the block takes the notification it is given and only asks the
+    // main thread to look; the name is AppKit's own constant.
+    let token = unsafe {
+        objc2_foundation::NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(objc2_app_kit::NSWindowDidChangeOcclusionStateNotification), None, None, &block)
+    };
+    // It watches for the whole life of the app.
+    std::mem::forget(token);
+}
 
 /// Whether the window is the one in front: it has focus, its app is
 /// macOS's frontmost (a panel keeps focus after another app is clicked),
@@ -949,6 +992,8 @@ pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
         // Clicks this app gets, to tell them from a click on cmux.
         #[cfg(target_os = "macos")]
         front::watch_own_clicks();
+        #[cfg(target_os = "macos")]
+        watch_occlusion(app.handle());
         // The window starts hidden (tauri.conf.json) so its first placement
         // already carries the Space flags; macOS reads them only on placement.
         show(&w);

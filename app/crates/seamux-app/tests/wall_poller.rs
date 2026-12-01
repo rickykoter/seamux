@@ -363,3 +363,29 @@ fn a_failed_emit_is_sent_again() {
     runner.join().unwrap();
     assert_eq!(*calls.lock().unwrap(), 2, "the unchanged frame went again once, then stopped");
 }
+
+#[test]
+fn a_slow_pace_holds_the_tick_until_an_empty_pull_asks_for_it() {
+    let fake = Fake::new();
+    let w = wall(&fake, Duration::from_millis(20));
+    w.set_pace(Box::new(|| Duration::from_secs(60)));
+    let (tx, rx) = mpsc::channel::<String>();
+    let runner = {
+        let w = w.clone();
+        std::thread::spawn(move || w.run(rx, |_| true))
+    };
+    let until = |n: usize| {
+        let end = Instant::now() + Duration::from_secs(5);
+        while fake.reads_of(B).len() < n && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fake.reads_of(B).len()
+    };
+    assert_eq!(until(1), 1, "the first tick runs at once");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(fake.reads_of(B).len(), 1, "the pace, not the 20 ms interval, says when the next one is");
+    tx.send(String::new()).unwrap();
+    assert_eq!(until(2), 2, "the window came back: a tick now");
+    drop(tx);
+    runner.join().unwrap();
+}

@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use crew_core::{dp_engine, py, pyjson};
+use crew_core::{py, pyjson};
 
 use crate::cmux_cli::{self, cmux};
 use crate::pyval::{get, py_str, truthy};
@@ -43,9 +43,41 @@ fn pin_of(w: &Value) -> Option<String> {
     crew_core::worktree::root_of(get(w, "description").as_str().unwrap_or("")).filter(|r| std::path::Path::new(r).is_dir())
 }
 
+/// How long a folder's git state is kept: a build runs on every pane-file
+/// write, and `git status` in each worktree was most of what one cost. A build
+/// that reused any says so (took_kept_git), and the feed builds again once it
+/// has aged: the edits of a turn that just ended show within this long.
+pub const GIT_KEEP: Duration = Duration::from_secs(10);
+
+static KEPT_GIT_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a build reused kept git state since this was last asked.
+pub fn took_kept_git() -> bool {
+    KEPT_GIT_USED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// git_state, kept per folder for GIT_KEEP in this process.
+fn git_state(dir: &str) -> (String, bool) {
+    type Kept = HashMap<String, (std::time::Instant, (String, bool))>;
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let lock = || KEPT.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((at, st)) = lock().as_ref().and_then(|m| m.get(dir)) {
+        if at.elapsed() < GIT_KEEP {
+            KEPT_GIT_USED.store(true, std::sync::atomic::Ordering::Relaxed);
+            return st.clone();
+        }
+    }
+    let st = git_state_now(dir);
+    let mut kept = lock();
+    let m = kept.get_or_insert_with(HashMap::new);
+    m.retain(|_, (at, _)| at.elapsed() < GIT_KEEP);
+    m.insert(dir.to_string(), (std::time::Instant::now(), st.clone()));
+    st
+}
+
 /// `git branch --show-current` ("none" when detached or not a repo) and
 /// whether `git status --porcelain` lists anything, in `dir`.
-fn git_state(dir: &str) -> (String, bool) {
+fn git_state_now(dir: &str) -> (String, bool) {
     let run = |args: &[&str]| {
         std::process::Command::new("git")
             .arg("-C")
@@ -71,16 +103,8 @@ fn sidebar_cache_file() -> PathBuf {
 
 /// deep-plan's tracked plans, keyed by worktree root. Works with cmux down.
 pub fn plans() -> Map<String, Value> {
-    let script = dp_engine::script();
     let node = crate::act::node().unwrap_or_else(|| "node".into());
-    let (ok, out) = cmux_cli::run(&node, &[&script.to_string_lossy(), "status", "--json"], Duration::from_secs(15));
-    if !ok || out.is_empty() {
-        return Map::new();
-    }
-    match serde_json::from_str::<Value>(&out) {
-        Ok(Value::Array(rows)) => by_root(rows),
-        _ => Map::new(),
-    }
+    crew_core::plan_rows::rows(&node).map(by_root).unwrap_or_default()
 }
 
 fn by_root(rows: Vec<Value>) -> Map<String, Value> {

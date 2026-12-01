@@ -93,6 +93,11 @@ pub trait Backend: Send + Sync {
     fn workspaces(&self) -> Result<Vec<WorkspaceRow>, String>;
     /// The terminal panes of `ws`, or of every workspace.
     fn panes(&self, ws: Option<&str>) -> Result<Vec<PaneRow>, String>;
+    /// Every workspace and pane, from a read at most `max_age` old when one
+    /// was kept. For polls only: a decision about one pane reads fresh.
+    fn rows_within(&self, _max_age: std::time::Duration) -> Result<(Vec<WorkspaceRow>, Vec<PaneRow>), String> {
+        Ok((self.workspaces()?, self.panes(None)?))
+    }
     /// A new workspace at `cwd` running `cmd` (Claude and its first prompt),
     /// in worktree::create's opener shape: its ref, and its id when known.
     fn open_workspace(&self, cwd: &Path, cmd: &str) -> Result<(String, Option<String>), String>;

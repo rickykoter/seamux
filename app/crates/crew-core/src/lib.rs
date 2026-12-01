@@ -28,6 +28,7 @@ pub mod limits;
 pub mod native;
 pub mod md5;
 pub mod notifications;
+pub mod plan_rows;
 pub mod pricing;
 pub mod prs;
 pub mod published;

@@ -32,6 +32,8 @@ export class DockView {
   private peek = "";
   /** Each workspace's priority from the turn-end judgments (views:frame). */
   private priority: Record<string, number> = {};
+  /** Whether the window can be seen; the framed board is told. */
+  private seen = true;
   private note = document.createElement("p");
   private sheet = new Sheet();
   private origin: string | null = null;
@@ -200,6 +202,13 @@ export class DockView {
   async start(): Promise<void> {
     void this.migrate.start();
     await this.sheet.start();
+    // shell.rs: the window went out of sight, or came back.
+    await listen<boolean>("app:seen", (e) => {
+      this.seen = e.payload;
+      this.tellSeen();
+    });
+    // It may have gone before this page was listening.
+    this.seen = await invoke<boolean>("window_seen").catch(() => true);
     await listen<WallFrame>("wall:frame", (e) => {
       this.tiles = e.payload.tiles;
       this.fallback();
@@ -288,7 +297,10 @@ export class DockView {
     const f = document.createElement("iframe");
     f.title = "Dock";
     f.src = `${server.origin}/board`;
-    f.addEventListener("load", () => this.tell());
+    f.addEventListener("load", () => {
+      this.tell();
+      this.tellSeen();
+    });
     this.frame = f;
     this.board.append(f);
   }
@@ -333,6 +345,11 @@ export class DockView {
     const peek = !!this.peek && this.peek === this.ws;
     if (this.frame?.contentWindow && this.origin)
       this.frame.contentWindow.postMessage({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", ...(document.body.dataset.backend === "tmux" ? ["diff"] : [])], peek, sprite: sprite.get() }, this.origin);
+  }
+
+  /** The board lets its feed go while nobody can see it (inject/board.js). */
+  private tellSeen(): void {
+    if (this.frame?.contentWindow && this.origin) this.frame.contentWindow.postMessage({ crew: "seen", on: this.seen }, this.origin);
   }
 
   /** The board's diff chip, on the tmux backend only (its can list says

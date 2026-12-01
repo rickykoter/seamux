@@ -1262,6 +1262,7 @@ const handlers = {
   backend_status: () => ({ state: "connected", backend, transport: backend === "cmux" ? "socket" : "tmux", access_mode: null, workspaces: ws.map((w) => ({ id: w.id, ref: w.ref, title: w.title })) }),
   wall_frame: wallFrame,
   views_frame: viewsFrame,
+  window_seen: () => true,
   wall_reply: ({ surfaceId, text }) => reply(surfaceId, text),
   wall_jump: () => null,
   desk_cleanup_plan: () => [],

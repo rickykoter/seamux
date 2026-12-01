@@ -732,7 +732,7 @@ pub fn start(app: AppHandle) {
             if tick % 60 == 0 {
                 dots.clear();
             }
-            let (workspaces, panes) = t.rows().unwrap_or_default();
+            let (workspaces, panes) = t.rows_within(seamux_app::tmux_feed::POLL_AGE).unwrap_or_default();
             let ws: HashMap<String, (String, String)> = workspaces
                 .into_iter()
                 .map(|w| {
