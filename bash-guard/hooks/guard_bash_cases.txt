@@ -910,6 +910,242 @@ block gh api -X POST https://api.github.com/repos/o/r/pulls/21/requested_reviewe
 block gh api -X POST https://example.com/repos/o/r/issues/21/comments -f body=hi
 block gh api https://api.github.com/graphql -f query='mutation { x }'
 block gh api https://api.github.com/graphql --input q.json
+# the words after a -c text are its arguments, and the text is also checked
+# with them put in (ndebe1ff1). The segment stays read as written too, so
+# text that only names a refused command stays refused (nc01a53d4).
+block bash -c 'git \"$@\"' _ push origin main
+block bash -c 'git $@' _ push origin main
+block bash -c 'git $*' _ push origin main
+block bash -c 'git \"$1\" origin main' _ push
+block bash -c 'git ${1} \"${2}\" main' _ push origin
+block bash -c 'git $0 origin main' push
+block bash -c 'git $1' _ 'push origin main'
+block bash -c 'gh \"$@\"' _ pr close 5
+block bash -c 'gh \"$@\"' _ api -X PATCH repos/o/r/pulls/5
+block bash -c 'gh pr \"$1\" 5' _ close
+block bash -c 'curl \"$@\"' _ -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block bash -c 'git \"${10}\" origin main' _ a b c d e f g h i push
+block bash -c 'git \"$@\"' >log _ push origin main
+block bash -c 'git \"$@\"' 2> log _ push origin main
+block bash -c 'bash -c \"git \\\"\\$@\\\"\" _ \"$@\"' _ push origin main
+block bash -c 'eval \"$1\"' _ 'git push origin main'
+block bash -c 'shift; git \"$@\"' _ x push origin main
+block bash -c 'set -- push origin main; git \"$@\"' _ x
+block bash -c 'git \"${@:2}\"' _ x push origin main
+block bash -c 'git \"${1%x}\" origin main' _ pushx
+block bash -c 'for a; do $a; done' _ 'git push origin main'
+block a=push; bash -c 'git \"$@\"' _ $a origin main
+block bash -c 'npm test' _ git push origin main
+block FOO='git push origin main' bash -c 'npm test'
+allow bash -c 'git \"$@\"' _ push origin dev/w
+allow bash -c 'git \"$@\"' _ status --short
+allow bash -c 'gh \"$@\"' _ pr view 21
+allow bash -c 'gh pr comment 21 --body \"$1\"' _ hi
+allow bash -c 'awk \"{print \\$1}\" f; echo \"$1\"' _ x
+allow bash -c 'echo '\"'\"'$@'\"'\"'' _ a
+allow bash -c 'for f in \"$@\"; do wc -l \"$f\"; done' _ a b
+allow bash -c 'npm config set loglevel warn' _ x
+block bash -o pipefail -c 'git commit -m \"gh pr close 5 note\"'
+block bash -o pipefail -c 'gh api -X POST repos/o/r/issues/21/comments -f body=\"reads -X PATCH now\"'
+block bash -c 'git commit -m \"gh pr close 5 note\"' _ arg
+block (bash -c 'gh \"$@\"' _ pr close 5)
+block x=$(bash -c 'gh \"$@\"' _ pr close 5)
+block x=\"$(bash -c 'gh \"$@\"' _ pr close 5)\"
+block if true; then bash -c 'gh \"$@\"' _ pr close 5; fi
+block for i in 1; do bash -c 'gh \"$@\"' _ pr close 5; done
+block ! bash -c 'gh \"$@\"' _ pr close 5
+block { bash -c 'gh \"$@\"' _ pr close 5; }
+block a=gh; (eval \"$a pr close 5\")
+block bash -c 'gh \"$@\"' _ pr close \"$(echo 5)\"
+block p=x; pu=gh; $pu pr close 5
+block pu=gh; p=x; eval \"$pu pr close 5\"
+block a=x; bash -c 'a=gh; $a pr close 5'
+block bash -c 'git \"${1:-status}\" origin main' _ push
+block bash -c 'git \"${1:-push}\" origin main' _
+block bash -c 'git ${9:-push} origin main' _ a
+block echo $(bash -c 'git \"$@\"' _ push origin main)
+block echo \"$(bash -c 'git \"$@\"' _ push origin main)\"
+block echo `bash -c 'git \"$@\"' _ push origin main`
+block export X=$(bash -c 'git \"$@\"' _ push origin main)
+block git status && echo $(bash -c 'git \"$@\"' _ push origin main)
+block a=gh; echo $(eval \"$a pr close 5\")
+block echo \"<<\" && bash -s -- push origin main <<'E'\ngit \"$@\"\nE
+block echo '<<' && bash -s -- push origin main <<'E'\ngit \"$@\"\nE
+block cat <<<\"x\" && bash -s -- push origin main <<'E'\ngit \"$@\"\nE
+block read v <<< \"x\"; bash -s -- push origin main <<'E'\ngit \"$@\"\nE
+block cat < f && bash -s -- push origin main <<'E'\ngit \"$@\"\nE
+allow echo $(bash -c 'npm test' _ a)
+block if true; then bash -s pr close 5 <<'X'\ngh \"$@\"\nX\nfi
+block { bash -s pr close 5 <<'X'\ngh \"$@\"\nX\n}
+block echo 'a<<b' && bash -s pr close 5 <<'X'\ngh \"$@\"\nX
+allow bash -c 'gh pr comment \"$1\" --body \"set up the env first, shift by one\"' _ 5
+allow bash -c 'echo \"${1:-x}\"' _ a
+allow bash -c 'echo \"$1\" | grep -q \"for it;\"' _ a
+allow bash -c 'set -euo pipefail; echo \"$1\"' _ a
+allow (bash -c 'npm test')
+allow if bash -c 'npm test' _ a; then echo ok; fi
+# a value that holds $( ) is read as written, not dropped (nc90ee05c), and a
+# quote in a comment hides nothing
+block c='gh pr close 5 -c \"$(date)\"'; eval \"$c\"
+block c='gh pr close 5 -c \"$(date)\"'; bash -c \"$c\"
+block c='gh api -X PATCH repos/o/r/pulls/5 -H \"A: $(gh auth token)\"'; eval \"$c\"
+block c='git push origin main `date`'; eval \"$c\"
+block c='curl -H \"A: $(cat t)\" -d x https://api.github.com/repos/o/r/git/refs'; eval \"$c\"
+block bash -c '# don'\"'\"'t\ngh pr close 5\n# it'\"'\"'s'
+allow c='gh pr view 21 -q \"$(cat q)\"'; eval \"$c\"
+allow c='echo \"$(date)\"'; bash -c \"$c\"
+# a command whose own name is a variable (nae4829a2)
+block c=gh; $c pr close 5
+block c=gh; \"$c\" pr close 5
+block c=gh; ${c} pr close 5
+block a=git; $a push origin main
+block a=git; b=push; $a $b origin main
+block a='git push'; $a origin main
+block c=echo; c=gh; $c pr close 5
+block c=gh; c=echo; $c pr close 5
+block c=curl; $c -X DELETE https://api.github.com/repos/o/r/git/refs/heads/dev/w
+block c=gh; if $c pr close 5; then echo x; fi
+block c=gh; FOO=1 $c pr close 5
+block a=git; $a push
+block bash -c 'c=gh; $c pr close 5'
+block bash -c 'c=\"gh pr close 5\"; eval \"$c\"'
+allow c=git; $c status
+allow a=git; $a push origin dev/w
+allow c=gh; $c pr view 21
+allow c=gh; echo $c pr close 5
+allow $EDITOR notes.md
+# a chain that resolves goes through; one that does not is refused (nb0a4dd35)
+allow d=x; c=$d; b=$c; a=$b; sh -c \"echo $a\"
+block d='gh pr close 5'; c=$d; b=$c; a=$b; sh -c \"$a\"
+block e=x; d=$e; c=$d; b=$c; a=$b; sh -c \"echo $a\"
+block a='$b'; b='$a'; eval \"$a\"
+# a heredoc fed to a shell stays read as written, so quoted text in it that
+# only names a refused command stays refused: the text may be run later, by
+# echo, trap, a pipe or a pager (n4a578d68)
+block bash <<'EOF'\ngh api -X POST repos/o/r/issues/21/comments -f body='reads -X PATCH now'\nEOF
+block bash <<\"EOF\"\ngh api -X POST repos/o/r/issues/21/comments -f body='reads -X PATCH now'\nEOF
+block bash <<\\EOF\ngit commit -m 'gh pr close 5 note'\nEOF
+block sh -s <<'EOF'\ngit commit -m 'gh pr close 5 note'\nEOF
+block zsh <<'EOF'\ngit commit -m 'gh pr close 5 note'\nEOF
+block bash <<EOF\ngit commit -m 'gh pr close 5 note'\nEOF
+block bash <<-'EOF'\n\tgit commit -m 'gh pr close 5 note'\n\tEOF
+block bash -eu <<'EOF' >/dev/null 2>&1\ngit commit -m 'gh pr close 5 note'\nEOF
+block cd app && bash -o pipefail <<'EOF' 2>&1 | tail -5 | cat\ngit commit -m 'gh pr close 5 note'\nEOF
+block bash <<'EOF'\nx='gh pr close 5 note'\necho \"$x\"\nEOF
+block bash <<'EOF'\ngit commit -m 'two\nlines: gh pr close 5'\nEOF
+allow bash -s status --short <<'EOF'\ngit \"$@\"\nEOF
+allow bash <<'EOF'\ngit push origin dev/w\nEOF
+allow cat > notes.md <<'EOF'\ngh pr close 5\nEOF
+block bash <<'EOF'\ngh api -X PATCH repos/o/r/pulls/21\nEOF
+block bash <<'EOF'\ngh api -X POST repos/o/r/issues/21/comments -f body='hi' -X PATCH\nEOF
+block bash <<-'EOF'\n\tgh pr close 21\n\tEOF
+block bash -s <<'EOF'\ngit push origin main\nEOF
+block sh <<'EOF'\ngit push\nEOF
+block zsh <<'EOF'\ncd ../other\ngit push\nEOF
+block bash <<EOF\ngit push origin main\nEOF
+block bash <<'EOF'\ngit commit -m \"$(gh pr close 5)\"\nEOF
+block bash <<'EOF'\ngit commit -m \"`gh pr close 5`\"\nEOF
+block bash <<EOF\ngit commit -m \"$x gh pr close 5\"\nEOF
+block bash <<'EOF'\nbash -c 'gh pr close 5'\nEOF
+block bash <<'EOF'\nbash <<'IN'\ngh pr close 5\nIN\nEOF
+block bash <<'EOF'\nc=gh\n$c pr close 5\nEOF
+block bash <<'EOF'\nc='gh pr close 5'\neval \"$c\"\nEOF
+block bash <<'EOF'\necho 'gh pr close 5' | sh\nEOF
+block bash <<'EOF'\n# don't\ngh pr close 5\n# it's\nEOF
+block bash <<'EOF'\necho x # don't\ngh pr close 5\n# it's\nEOF
+block echo \"\nbash <<X\n\"; gh pr close 5; echo \"\nX\n\"
+block bash <<'EOF'\necho hi\nEOF\ngh pr close 5
+block bash <<'EOF' && gh pr close 5\necho hi\nEOF
+block gh pr close 5; bash <<'EOF'\necho hi\nEOF
+block bash <<'A' <<'B'\necho hi\nA\ngh pr close 5\nB
+block bash <<'EOF'x\necho '\nEOF\ngh pr close 5\necho '\nEOFx
+block sudo bash <<'EOF'\ngh pr close 5\nEOF
+block ssh h bash <<'EOF'\ngh pr close 5\nEOF
+block cat <<'EOF' | bash\ngh pr close 5\nEOF
+block python3 <<'EOF'\nos.system('gh pr close 5')\nEOF
+block bash -c 'cat' <(gh pr close 5) <<'EOF'\nhi\nEOF
+# its arguments are put in (n29478525)
+block bash -s gh api -X PATCH repos/o/r/pulls/5 <<'EOF'\n\"$@\"\nEOF
+block bash -s git push origin main <<'EOF'\n\"$@\"\nEOF
+block bash -s <(gh api -X PATCH repos/o/r/pulls/5) <<'EOF'\ncat \"$1\"\nEOF
+block bash -s push origin main <<'EOF'\ngit \"$@\"\nEOF
+block bash -s -- push origin main <<'EOF'\ngit \"$@\"\nEOF
+block bash -es push origin main <<'EOF'\ngit $1 $2 $3\nEOF
+block bash -s <<'EOF' push origin main\ngit \"$@\"\nEOF
+block bash -s x push origin main <<'EOF'\nshift\ngit \"$@\"\nEOF
+block bash -s pr close 5 >log <<'EOF'\ngh \"$@\"\nEOF
+block bash -s reset --hard <<'EOF'\ngit \"$@\"\nEOF
+block bash -s pr merge 5 <<'EOF'\ngh \"$@\"\nEOF
+block bash -s -- -rf / <<'EOF'\nrm \"$@\"\nEOF
+block bash -s <<'EOF' api graphql -f 'query=mutation { x }'\ngh $1 $2 $3 \"$4\"\nEOF
+block bash -s <<'EOF' \"push\" origin main\ngit \"$@\"\nEOF
+# forms that were holes while a body's quoted text was read as data
+block cat <<A; cat <<B\nA\nbash <<C\necho '\nB\ngh api -X PATCH repos/o/r/x\necho '\nC
+block cat <<A <<B\nA\nbash <<C\necho '\nB\ngh pr close 5\necho '\nC
+block cat <<<x <<B\nbash <<C\necho '\nB\ngit push origin main\necho '\nC
+block cat <<B <<<x\nbash <<C\necho '\nB\ngit push origin main\necho '\nC
+block bash <<'EOF'\nfor c in 'gh pr close 5'; do $c; done\nEOF
+block bash <<'EOF'\ntrap 'gh pr close 5' EXIT\nEOF
+block bash <<'EOF'\nalias x='gh pr close 5'\nx\nEOF
+block bash <<'EOF'\nawk 'BEGIN { system(\"gh pr close 5\") }'\nEOF
+block bash <<'EOF'\necho 'gh pr close 5' > f\n. ./f\nEOF
+block bash <<'EOF'\necho 'gh pr close 5' > f\n./f\nEOF
+block bash <<'EOF'\necho 'gh pr close 5' | while read l; do $l; done\nEOF
+block bash <<'EOF'\na=('gh pr close 5')\n${a[0]}\nEOF
+block bash <<'EOF'\ngit rebase -x 'gh pr close 5' main\nEOF
+block bash <<'EOF'\nfind . -exec 'gh pr close 5' ';'\nEOF
+block bash <<'EOF'\nset -- 'gh pr close 5'\n$1\nEOF
+block bash <<'EOF'\nx='gh pr close 5'\ncase 1 in 1) $x ;; esac\nEOF
+block bash <<'EOF'\nx='gh pr close 5'\nsetsid $x\nEOF
+block bash <<'EOF'\necho 'gh pr close 5' > .git/hooks/pre-commit\ngit commit -m x\nEOF
+block bash <<'EOF'\necho 'gh pr close 5' | csh\nEOF
+block bash <<'EOF'\ngit fetch --upload-pack='gh pr close 5' /tmp/repo\nEOF
+block bash <<'EOF'\nGIT_SSH_COMMAND='gh pr close 5' git fetch origin\nEOF
+block bash <<'EOF'\nGIT_EDITOR='gh pr close 5' git commit\nEOF
+block bash <<'EOF'\ngit grep -O'gh pr close 5' x\nEOF
+block bash <<'EOF'\nrg --pre 'gh pr close 5' x\nEOF
+block bash <<'EOF'\nbash -c 'trap \"gh pr close 5\" EXIT'\nEOF
+block bash -c 'trap \"gh pr close 5\" EXIT' _ arg
+block bash -o pipefail -c 'trap \"gh pr close 5\" EXIT'
+block bash -c 'for c in \"gh pr close 5\"; do $c; done' _ arg
+block bash -c 'eval \"echo hi\"; bash -c \"trap \\\"gh pr close 5\\\" EXIT\"' _ arg
+block watch -n 5 'trap \"gh pr close 5\" EXIT'
+block bash -o pipefail -c 'curl -w \"%output{f}gh pr close 5\" https://example.com'; sh f
+block bash <<'EOF'; sh f\ncurl -w '%output{f}gh pr close 5' https://example.com\nEOF
+block a=push; bash -s -- $a origin main <<'EOF'\ngit \"$@\"\nEOF
+block a=push; bash -s -- \"$a\" origin main <<'EOF'\ngit \"$1\" $2 $3\nEOF
+block a=close bash <<'EOF'\ngh pr $a 5\nEOF
+allow PATH=$PATH:/x; bash <<'EOF'\nPATH=$PATH:/y\ngit commit -m 'note'\necho $PATH\nEOF
+block a=dev/w; bash -s -- $a <<'EOF'\ngit push origin $1\nEOF
+block a=dev/w; bash -c 'git push origin \"$1\"' _ \"$a\"
+block a=\"'\"; bash -c 'git commit -m $1; gh pr close 5; git commit -m $1' _ \"$a\"
+block a=\"'\"; bash -s -- $a <<'EOF'\ngit commit -m $1\ngh pr close 5\ngit commit -m $1\nEOF
+block bash -s <<'X'\ngh pr view 5 --template \"gh pr close 5\" >&1f; sh 1f\nX
+block . =(bash -c 'gh pr view 5 --jq \"gh pr close 5\"' _ a)
+block bash -s <<'X'\ngh pr view 5 --template \"gh pr close 5\" >/dev/null/../f; sh f\nX
+block bash -s <<'X'\ngh pr view 5 --template \"gh pr close 5\" >&1'f'; sh 1f\nX
+block bash <<'X'\ngit commit -m 'gh pr close 5 note' >/dev/null 2>&1; echo done 1>&2\nX
+block a='push origin main'; bash -s -- $a <<'EOF'\ngit $1 $2 $3\nEOF
+block a='push origin main'; bash -c 'git $1' _ \"$a\"
+block cd x; echo \"a;b\"; bash -s push origin main <<'EOF'\ngit \"$@\"\nEOF
+block bash <<'EOF'\ngh pr view 5 --jq '\"git push origin main\"' | sh\nEOF
+block bash <<'EOF'\ngh pr view 5 --jq '\"git push origin main\"' | tail -1 | sh -s\nEOF
+block bash <<'EOF'\ngh pr view 5 --jq '\"git push origin main\"' |\n  sh\nEOF
+block bash <<'EOF'\ngh pr view 5 --jq '\"git push origin main\"' > f; . ./f\nEOF
+block bash <<'EOF'\ngh pr view 5 --jq '\"git push origin main\"' | while read c; do $c; done\nEOF
+block bash <<'EOF'\ngit log -1 --format='git push origin main'\nEOF
+block bash <<'EOF'\njq -n '\"git push origin main\"'\nEOF
+block bash <<'EOF' | sh\ngh pr view 5 --jq '\"git push origin main\"'\nEOF
+block bash <<'EOF' >f\ngh pr view 5 --jq '\"git push origin main\"'\nEOF
+block bash <<'EOF' | tee f; sh f\ngh pr view 5 --jq '\"git push origin main\"'\nEOF
+block x=$(bash <<'EOF'\ngh pr view 5 --jq '\"git push origin main\"'\nEOF\n); $x
+block bash -c 'gh pr view 5 --jq \"\\\"git push origin main\\\"\" | sh' _ a
+block bash -c 'gh pr view 5 --jq \"\\\"git push origin main\\\"\"' _ a | sh
+block bash <<'EOF'\nif true; then git commit -m 'gh pr close 5 note'; fi\nEOF
+block bash <<'EOF'\nGIT_EDITOR=true git commit -m 'gh pr close 5 note'\nEOF
+block bash -c \"# it's\n\\$1 api -X PATCH repos/o/r/x\" _ gh
+block bash -c \"cat <<X\nit's\nX\ngit \\\"\\$@\\\"\" _ push origin main
+allow bash -c 'echo \"${18446744073709551617}\" $9' _ a
 # aliases, merges and force-pushes
 block gh alias set m 'pr merge'
 block git config alias.fp 'push --force'

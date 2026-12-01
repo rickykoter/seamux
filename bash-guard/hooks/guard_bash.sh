@@ -1105,22 +1105,7 @@ check_segment() {
     shopt -s nocasematch
   fi
 
-  # In a watch, text a shell runs is checked as the command it runs, when its
-  # words can be read; otherwise the segment is read as written (nc1aa85c3).
-  if [ "$watching" = 1 ]; then
-    if [ "$sdepth" -lt 3 ] && shell_text "$1"; then
-      # A copy: a nested shell_text sets runs_all again.
-      local texts=("${runs_all[@]}") text
-      local rest="$shell_rest"
-      for text in "${texts[@]}"; do check_text "$text"; done
-      # Words after the text reach it as "$@", and <( ) or >( ) runs a
-      # command of its own: then the segment is read as written too
-      # (n9d7c1a84).
-      if [ "$rest" = 1 ] || [[ "$1" == *[\<\>]\(* ]]; then watch_segment "$seg" "$1"; fi
-    else
-      watch_segment "$seg" "$1"
-    fi
-  fi
+  [ "$watching" = 0 ] || watch_checks "$seg" "$1"
   return 0
 }
 
@@ -1789,10 +1774,11 @@ shopt -s nocasematch
 # goes through every check again, three levels deep. So `bash -c
 # gh\ api\ -X\ PATCH ...` and spliced quotes are the PATCH they run, and a
 # comment through bash -c may name -X PATCH in its body. A variable such a
-# shell runs is read as the value the same command gives it, and a pipe into
-# a shell, or xargs running one, as what echo or printf writes into it. Text
-# holding $( ), a backtick or $'...', or nested deeper, is read as written,
-# as are python, node -e and the other runners.
+# shell runs is read as the value the same command gives it, the words after
+# a -c text as its arguments, and a pipe into a shell, or xargs running one,
+# as what echo or printf writes into it. Text holding $( ), a backtick or
+# $'...', or nested deeper, is read as written, as are a heredoc's body,
+# python, node -e and the other runners.
 
 # A segment whose command word (past assignments and env, command, exec,
 # nohup, time) is a shell, eval, watch or xargs: only these are read word by
@@ -1881,19 +1867,308 @@ first_cmd() {
   fc=$i
 }
 
-# shell_text SEG: sets runs to the text SEG has a shell run, and runs_all to
-# that text with its variables put in, one version per value. Returns 1 when
-# SEG runs none, or it cannot be read (shwords, or text holding $( ), a
-# backtick or $'...').
-# shell_rest is 1 when words follow a -c text: they are its arguments, or
-# when an option's value was passed over (bash -o, watch -n, watch -q).
-runs=""
+# unread TEXT: TEXT holds what the guard does not read as the shell would:
+# $( ), a backtick, $'...', or a comment with a quote or a backslash in it,
+# which the shell skips and quote matching would not. It is read as written.
+unread_re="(^|[[:space:];&|()])#[^${NL}]*[\"${q}\\\\]"
+unread() {
+  case "$1" in *'$('* | *'`'* | *"\$$q"*) return 0 ;; esac
+  [[ "$1" =~ $unread_re ]]
+}
+
+# quoted_word WORD LIVE: sets qword to WORD spelled as one shell word: bare
+# when it needs no quotes, so `git "$@"` with push reads as git push. LIVE 1
+# means a variable is still in WORD, and it stays one.
+qword=""
+live_word_re='^[A-Za-z0-9_./:=@%+,^${}-]+$'
+quoted_word() {
+  local w="$1"
+  if [[ "$w" =~ ^[A-Za-z0-9_./:=@%+,^-]+$ ]]; then
+    qword="$w"
+  elif [ "$2" = 1 ]; then
+    if [[ "$w" =~ $live_word_re ]]; then
+      qword="$w"
+    else
+      w="${w//\\/\\\\}"
+      qword="\"${w//\"/\\\"}\""
+    fi
+  else
+    qword="$q${w//$q/$q\"$q\"$q}$q"
+  fi
+}
+
+# put_args TEXT: sets put to TEXT with the shell's arguments put in (pa, $0
+# first; pl 1 for one a variable is in): $1, ${1}, $@ and $* as the shell
+# would, a word each inside double quotes, split at spaces outside them,
+# and left alone in single quotes. Returns 1 when TEXT uses them in a form
+# this cannot put in: shift, set --, a for loop over them, ${@:2}, ${1%x}.
+pa=()
+pl=()
+put=""
+args_re='\$(\{!?)?[0-9@*]|\$\{!|BASH_ARGV'
+args_at='(^|[;&|({]|(^|[[:space:]])(then|do|else))[[:space:]]*'
+args_for_re="${args_at}for[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*(;|do([[:space:]]|\$))"
+args_odd_re="\\\$\\{([0-9]+[^0-9}:=?-]|[0-9]+:[^=?-]|[@*][^}])|\\\$\\{!|BASH_ARGV|${args_at}((shift|getopts)([^[:alnum:]_.-]|\$)|set[[:space:]]+(-[[:space:]]|--|[^-+[:space:];&|]))"
+# ${1:-x}, ${1-x}, ${1:=x} and ${1:?x}: the argument, or the default.
+arg_default_re='^\$\{([0-9][0-9]?[0-9]?):?[-=?]([^{}]*)\}(.*)$'
+arg_re='^\$(\{([0-9][0-9]?[0-9]?|[@*])\}|([0-9@*]))(.*)$'
+put_args() {
+  local s="$1" o="" st="" c k w v j n=${#pa[@]} sep rest nl="${NL}" ws
+  local IFS=$' \t\n'
+  put="$1"
+  [[ "$s" =~ $args_re ]] || [[ "${s//$nl/ ; }" =~ $args_for_re ]] || return 0
+  [[ "${s//$nl/ ; }" =~ $args_for_re ]] && return 1
+  [[ "${s//$nl/ ; }" =~ $args_odd_re ]] && return 1
+  # Longer than this is read as written only, as longer -c text is.
+  [ "${#s}" -le 4000 ] || return 0
+  while [ -n "$s" ]; do
+    c="${s:0:1}"
+    if [ "$st" = "$q" ]; then
+      o="$o$c"
+      [ "$c" = "$q" ] && st=""
+      s="${s:1}"
+      continue
+    fi
+    if [ "$c" = '$' ] && [ "$st" != "$q" ] && [[ "$s" =~ $arg_default_re ]]; then
+      k="${BASH_REMATCH[1]}"
+      if [ -n "${pa[10#$k]-}" ]; then s="\${$k}${BASH_REMATCH[3]}"; else s="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"; fi
+      continue
+    fi
+    case "$c" in
+      # A comment's quotes are no quotes.
+      '#')
+        if [ -z "$st" ] && [[ "${o: -1}" == [[:space:]\;\&\|\(\)] || -z "$o" ]]; then
+          v="${s%%"$NL"*}"
+          o="$o$v"
+          s="${s:${#v}}"
+          continue
+        fi
+        ;;
+      \\) o="$o${s:0:2}"; s="${s:2}"; continue ;;
+      "$q") [ -n "$st" ] || st="$q" ;;
+      '"')
+        if [ -z "$st" ] && [[ "${s:1}" =~ $arg_default_re ]] && [ "${BASH_REMATCH[3]:0:1}" = '"' ]; then
+          k="${BASH_REMATCH[1]}"
+          rest="${BASH_REMATCH[3]:1}"
+          v="${pa[10#$k]-}"
+          if [ -n "$v" ]; then quoted_word "$v" "${pl[10#$k]-0}"; else quoted_word "${BASH_REMATCH[2]}" 1; fi
+          o="$o$qword"
+          s="$rest"
+          continue
+        fi
+        # A string that is one argument, or all of them, is those words.
+        if [ -z "$st" ] && [[ "${s:1}" =~ $arg_re ]] && [ "${BASH_REMATCH[4]:0:1}" = '"' ]; then
+          k="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+          s="${BASH_REMATCH[4]:1}"
+          case "$k" in
+            @)
+              sep=""
+              for ((j = 1; j < n; j++)); do quoted_word "${pa[j]}" "${pl[j]}"; o="$o$sep$qword"; sep=" "; done
+              ;;
+            '*')
+              w=""
+              for ((j = 1; j < n; j++)); do w="$w${w:+ }${pa[j]}"; done
+              quoted_word "$w" 0; o="$o$qword"
+              ;;
+            *) quoted_word "${pa[10#$k]-}" "${pl[10#$k]-0}"; o="$o$qword" ;;
+          esac
+          continue
+        fi
+        if [ -n "$st" ]; then st=""; else st='"'; fi
+        ;;
+      '$')
+        if [[ "$s" =~ $arg_re ]]; then
+          k="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+          rest="${BASH_REMATCH[4]}"
+          case "$k" in
+            @ | '*') ws=("${pa[@]:1}") ;;
+            *) ws=("${pa[10#$k]-}") ;;
+          esac
+          sep=""
+          for v in ${ws[@]+"${ws[@]}"}; do
+            if [ -n "$st" ]; then
+              v="${v//\\/\\\\}"
+              o="$o$sep${v//\"/\\\"}"
+              if [ "$k" = @ ]; then sep='" "'; else sep=" "; fi
+            else
+              set -f
+              for j in $v; do quoted_word "$j" 1; o="$o$sep$qword"; sep=" "; done
+              set +f
+            fi
+          done
+          s="$rest"
+          continue
+        fi
+        ;;
+    esac
+    o="$o$c"
+    s="${s:1}"
+  done
+  put="$o"
+}
+
+# put_values: puts the values this command gives its variables into every
+# text of runs_all. Every value a variable is given is checked: a text goes
+# out once per value, so neither an earlier nor a later one hides another
+# (necba17fb). A value can name another variable (c='$d'), so the
+# substitution repeats until a pass puts nothing in, whatever order the
+# assignments came in (n4563c3b9). Past 32 versions, or still naming a
+# variable the command assigns after 4 passes, the command is refused
+# (nb0a4dd35).
 runs_all=()
+put_values() {
+  [ "${#vnames[@]}" -gt 0 ] || return 0
+  local name seen t j k v out pass more IFS=' ' order=() len max=0
+  if [ "${#vnames[@]}" -le 64 ]; then
+    for name in "${vnames[@]}"; do [ "${#name}" -le "$max" ] || max=${#name}; done
+    for ((len = max; len > 0; len--)); do
+      for k in "${!vnames[@]}"; do [ "${#vnames[k]}" != "$len" ] || order+=("$k"); done
+    done
+  else
+    order=("${!vnames[@]}")
+  fi
+  for pass in 1 2 3 4; do
+    more=0
+    seen=" "
+    for k in "${order[@]}"; do
+      name="${vnames[k]}"
+      case "$seen" in *" $name "*) continue ;; esac
+      seen="$seen$name "
+      out=()
+      for t in "${runs_all[@]}"; do
+        case "$t" in
+          *"\$$name"* | *"\${$name}"*) ;;
+          *) out+=("$t"); continue ;;
+        esac
+        more=1
+        for j in "${!vnames[@]}"; do
+          [ "${vnames[j]}" = "$name" ] || continue
+          v="${t//\$\{$name\}/${vvals[j]}}"
+          out+=("${v//\$$name/${vvals[j]}}")
+        done
+      done
+      if [ "${#out[@]}" -gt 32 ]; then
+        block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
+        return 0
+      fi
+      runs_all=("${out[@]}")
+    done
+    [ "$more" = 1 ] || return 0
+  done
+  for t in "${runs_all[@]}"; do
+    for name in "${vnames[@]}"; do
+      case "$t" in
+        *"\$$name"* | *"\${$name}"*)
+          block "a command whose variables name each other more than 4 deep, in a watch"
+          return 0
+          ;;
+      esac
+    done
+  done
+}
+
+# take_args FROM: sets pa and pl from sw's words from FROM on. A redirection
+# among them (>log, 2> f, <( )) is no argument, but a quoted word may look
+# like one, so pa2 holds them without those when there are any.
+pa2=()
+pl2=()
+odd_args=0
+redir_re='^([0-9]*|&)[<>]'
+redir_alone_re='^([0-9]*|&)(<|>|>>|>[|]|<>)$'
+take_args() {
+  local i="$1" n=${#sw[@]} w skip=0 sub=0
+  pa=()
+  pl=()
+  pa2=()
+  pl2=()
+  odd_args=0
+  while [ "$i" -lt "$n" ]; do
+    w="${sw[i]}"
+    if [ "${swl[i]}" = 1 ]; then
+      http_word "$w"
+      case "$hword" in
+        '' | *[!A-Za-z0-9_./:=@%+,-]*) ;;
+        *) w="$hword"; sw[i]="$w"; swl[i]=0 ;;
+      esac
+    fi
+    pa+=("$w")
+    pl+=("${swl[i]}")
+    if [ "$sub" = 1 ]; then
+      case "$w" in *\)) sub=0 ;; esac
+    elif [ "$skip" = 1 ]; then
+      skip=0
+    else
+      case "$w" in
+        [\<\>]\(*) odd_args=1; pa2+=(/dev/fd/63); pl2+=(0); case "$w" in *\)) ;; *) sub=1 ;; esac ;;
+        *)
+          if [[ "$w" =~ $redir_re ]]; then
+            odd_args=1
+            [[ "$w" =~ $redir_alone_re ]] && skip=1
+          else
+            pa2+=("$w")
+            pl2+=("${swl[i]}")
+          fi
+          ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+}
+
+# with_args TEXT: sets runs_all to TEXT and, when the shell has arguments, to
+# TEXT with those put in: without the words that may be redirections too when
+# there are any, and without TEXT's quotes too when they cannot be followed
+# (a quote in a comment, $( ), a heredoc). An argument that still holds a
+# variable gets this command's values put in, and the text that names it is
+# checked beside them.
+with_args() {
+  local plain="${1//[\"$q]/}" odd=0 w
+  runs_all=("$1")
+  [ "${#pa[@]}" -gt 0 ] || { args_values; return 0; }
+  if unread "$1" || [[ "$1" == *'<<'* ]]; then odd=1; fi
+  if ! put_args "$1"; then
+    block "text given arguments it uses in a way the guard cannot put in, in a watch"
+    return 0
+  fi
+  if [ "$put" != "$1" ] || [[ "$1" =~ $args_re ]]; then
+    runs_all+=("$put")
+    if [ "$odd" = 1 ] && put_args "$plain"; then runs_all+=("$put"); fi
+    if [ "$odd_args" = 1 ]; then
+      pa=(${pa2[@]+"${pa2[@]}"})
+      pl=(${pl2[@]+"${pl2[@]}"})
+      if [ "${#pa[@]}" -gt 0 ]; then
+        put_args "$1" && runs_all+=("$put")
+        if [ "$odd" = 1 ] && put_args "$plain"; then runs_all+=("$put"); fi
+      fi
+    fi
+  fi
+  args_values
+}
+args_values() {
+  local base=("${runs_all[@]}") w
+  put_values
+  for w in ${pl[@]+"${pl[@]}"}; do
+    if [ "$w" = 1 ]; then runs_all+=("${base[@]}"); return 0; fi
+  done
+  # A text that gives one of those variables a value of its own.
+  for w in ${vnames[@]+"${vnames[@]}"}; do
+    if [[ "${base[0]}" =~ (^|[^[:alnum:]_])$w= ]]; then runs_all+=("${base[@]}"); return 0; fi
+  done
+}
+
+# shell_text SEG: sets runs to the text SEG has a shell run, and runs_all to
+# that text, with the shell's arguments put in, and with its variables put
+# in, one version per value. Returns 1 when SEG runs none, or its words
+# cannot be read (shwords). shell_rest is 1 when words follow a -c text: they
+# are its arguments, or when an option's value was passed over (bash -o,
+# watch -n, watch -q).
+runs=""
 shell_rest=0
 shell_text() {
+  local i n w c=0 IFS=' '
   shell_rest=0
-  local i n w c=0 k IFS=' '
   runs=""
+  runs_all=()
   [[ "$1" =~ $shell_cmd_re ]] || return 1
   [ "${#1}" -le 4000 ] || return 1
   shwords "$1" || return 1
@@ -1903,6 +2178,8 @@ shell_text() {
   [ "$i" -lt "$n" ] || return 1
   w="${sw[i]##*/}"
   i=$((i + 1))
+  pa=()
+  pl=()
   case "$w" in
     eval) runs="${sw[*]:i}" ;;
     watch)
@@ -1929,56 +2206,66 @@ shell_text() {
       [ "$c" = 1 ] && [ "$i" -lt "$n" ] || return 1
       runs="${sw[i]}"
       [ $((i + 1)) -eq "$n" ] || shell_rest=1
+      take_args $((i + 1))
       ;;
     *) return 1 ;;
   esac
-  # Every value the command gives a variable the text names is checked: the
-  # text goes out once per value, so neither an earlier nor a later one hides
-  # another (necba17fb). A value can name another variable (c='$d'), so the
-  # substitution repeats until a pass puts nothing in, whatever order the
-  # assignments came in (n4563c3b9). Past 32 versions, or still putting
-  # values in after 4 passes, the command is refused, not passed.
-  runs_all=("$runs")
-  if [ "${#vnames[@]}" -gt 0 ]; then
-    local name seen t j v out pass put=0
-    for pass in 1 2 3 4; do
-      put=0
-      seen=" "
-      for k in "${!vnames[@]}"; do
-        name="${vnames[k]}"
-        case "$seen" in *" $name "*) continue ;; esac
-        seen="$seen$name "
-        out=()
-        for t in "${runs_all[@]}"; do
-          case "$t" in
-            *"\$$name"* | *"\${$name}"*) ;;
-            *) out+=("$t"); continue ;;
-          esac
-          put=1
-          for j in "${!vnames[@]}"; do
-            [ "${vnames[j]}" = "$name" ] || continue
-            v="${t//\$\{$name\}/${vvals[j]}}"
-            out+=("${v//\$$name/${vvals[j]}}")
-          done
-        done
-        runs_all=("${out[@]}")
-        if [ "${#runs_all[@]}" -gt 32 ]; then
-          block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
-          runs_all=("$runs")
-          put=0
-          break 2
-        fi
-      done
-      [ "$put" = 1 ] || break
-    done
-    if [ "$put" = 1 ]; then
-      block "a command whose variables name each other more than 4 deep, in a watch"
-    fi
-  fi
-  for t in "${runs_all[@]}"; do
-    case "$t" in *'$('* | *'`'* | *"\$$q"*) return 1 ;; esac
-  done
+  with_args "$runs"
   return 0
+}
+
+# watch_checks SEGMENT RAW: the watch's holds on one command, and on the text
+# it has a shell run, as the commands that text is (nc1aa85c3). Every reading
+# only adds to what is refused. The segment is also read as written when
+# words follow the text or an option's value was passed over, when it holds
+# <( ) or >( ), which run commands of their own (n9d7c1a84), and when a
+# version of the text holds what cannot be read; that version is then read
+# as written too, so a value with $( ) in it is not dropped (nc90ee05c).
+# A shell in ( ), { }, $( ) or a backtick or after a keyword, and one with a
+# $( ) among its words, is read on top of the segment as written.
+wrap_re="^[[:space:]]*([({!]|\\\$\\(|\`|[A-Za-z_][A-Za-z0-9_]*=[\"]?(\\\$\\(|\`)|(if|then|do|else|elif|while|until|time)[[:space:]])(.*)\$"
+sub_re='^(.*)(\$\([^()]*\)|`[^`]*`)(.*)$'
+watch_wrapped() {
+  local t="$1" n=0 text texts subs=()
+  while [ "$n" -lt 8 ] && [[ "$t" =~ $wrap_re ]]; do t="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"; n=$((n + 1)); done
+  if [ "$n" -gt 0 ]; then
+    [[ "$t" =~ ^(.*)[\)\`][\"]?[[:space:]]*$ ]] && t="${BASH_REMATCH[1]}"
+  fi
+  n=0
+  while [ "$n" -lt 8 ] && [[ "$t" =~ $sub_re ]]; do
+    t="${BASH_REMATCH[1]}X${BASH_REMATCH[3]}"
+    # A shell inside the $( ) is a command of its own.
+    text="${BASH_REMATCH[2]}"
+    case "$text" in '$('*) text="${text:2}" ;; *) text="${text:1}" ;; esac
+    subs+=("${text%?}")
+    n=$((n + 1))
+  done
+  for text in ${subs[@]+"${subs[@]}"}; do
+    if shell_seg "$text"; then check_text "$text" '' 1; fi
+  done
+  [ "$t" != "$1" ] && shell_text "$t" || return 0
+  texts=("${runs_all[@]}")
+  for text in "${texts[@]}"; do check_text "$text"; done
+}
+
+watch_checks() {
+  local seg="$1" raw="$2"
+  if [ "$sdepth" -lt 3 ] && [ "${#raw}" -le 4000 ]; then watch_wrapped "$raw"; fi
+  if [ "$sdepth" -ge 3 ] || ! shell_text "$raw"; then
+    watch_segment "$seg" "$raw"
+    return 0
+  fi
+  # A copy: a nested shell_text sets runs_all again.
+  local texts=("${runs_all[@]}") text whole="$shell_rest"
+  [[ "$raw" != *[\<\>]\(* ]] || whole=1
+  for text in "${texts[@]}"; do
+    check_text "$text"
+    if unread "$text"; then
+      whole=1
+      check_text "$text" 1
+    fi
+  done
+  [ "$whole" = 0 ] || watch_segment "$seg" "$raw"
 }
 
 # pipe_text PREV SEG: when SEG is a shell reading its input (sh, bash, ... with
@@ -2045,6 +2332,9 @@ pipe_text() {
   return 0
 }
 
+# shell_seg SEG: SEG runs a shell, by itself or inside ( ), a keyword or $( ).
+shell_seg() { [[ "$1" =~ $shell_cmd_re ]] || { { [[ "$1" =~ $wrap_re ]] || [[ "$1" == *'$('* || "$1" == *'`'* ]]; } && [[ "$1" =~ (^|[^[:alnum:]_.-])(eval|watch|(ba|z|da|k)?sh)[[:space:]] ]]; }; }
+
 # check_segments: every check on each of segments; in a watch, also on the
 # text a shell runs (check_segment) or reads from a pipe.
 sdepth=0
@@ -2055,36 +2345,194 @@ check_segments() {
       *rm* | *git* | *gh* | *find*) check_segment "$s" ;;
       # A GHE host's name need not hold git or gh.
       *curl* | *wget* | *http* | *xh*)
-        [ "$watching" = 0 ] || ! { { [[ "$s" =~ $http_client_re ]] && http_scan_names "$s"; } || [[ "$s" =~ $shell_cmd_re ]]; } || check_segment "$s"
+        [ "$watching" = 0 ] || ! { { [[ "$s" =~ $http_client_re ]] && http_scan_names "$s"; } || shell_seg "$s"; } || check_segment "$s"
         ;;
-      *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! [[ "$s" =~ $shell_cmd_re ]] || check_segment "$s" ;;
+      *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! shell_seg "$s" || check_segment "$s" ;;
     esac
-    if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ] && pipe_text "$prev" "$s"; then
-      check_text "$runs"
+    if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ]; then
+      if pipe_text "$prev" "$s"; then check_text "$runs"; fi
+      var_command "$s"
     fi
     prev="$s"
     [ "$sdepth" != 0 ] || seg_idx=$((seg_idx + 1))
   done
 }
 
-# check_text TEXT: TEXT checked as a command of its own, one level down.
+# var_command SEG: a command whose own name is a variable this command gives
+# a value is checked with each value put in (nae4829a2).
+var_cmd_re="^[[:space:]({!]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|exec|nohup|time|builtin|sudo|if|then|do|else|elif|while|until|[!{(])[[:space:]]+)*[\"${q}]?\\\$(\\{([A-Za-z_][A-Za-z0-9_]*)\\}|([A-Za-z_][A-Za-z0-9_]*))"
+var_command() {
+  local k name text texts bare_name pat
+  case "$1" in *'$'*) ;; *) return 0 ;; esac
+  [ "${#vnames[@]}" -gt 0 ] && [ "${#1}" -le 20000 ] && [[ "$1" =~ $var_cmd_re ]] || return 0
+  k=${#BASH_REMATCH[@]}
+  name="${BASH_REMATCH[k-2]}${BASH_REMATCH[k-1]}"
+  for k in "${!vnames[@]}"; do
+    [ "${vnames[k]}" = "$name" ] || continue
+    # A value in quotes is the bare word: git "push" is not read, git push is.
+    text="$1"
+    bare_name="\$$name"
+    pat="\"\$$name\""
+    text=${text//$pat/$bare_name}
+    pat="\"\${$name}\""
+    text=${text//$pat/$bare_name}
+    runs_all=("$text")
+    put_values
+    texts=("${runs_all[@]}")
+    for text in "${texts[@]}"; do
+      if unread "$text"; then check_text "$text" 1 1; else check_text "$text" '' 1; fi
+    done
+    return 0
+  done
+}
+
+# check_text TEXT [WRITTEN] [PART]: TEXT checked as a command of its own, one
+# level down, with the values it gives its own variables known too. WRITTEN
+# 1 reads its quoted text as written. PART 1 says TEXT is one command of
+# several, so a push that names no branch is not taken for the whole command.
 check_text() {
   # It has no place on the line, so nothing in it is measured.
-  local code="$1" segments=() held=() cur="" seg_idx=-1
+  local code="$1" held=() cur="" seg_idx=-1 n="${#vnames[@]}"
+  local segments=()
+  [ -z "${2-}" ] || local as_written=1
   sdepth=$((sdepth + 1))
   case "$code" in
     *[\;\&\|]* | *"$NL"*) split_commands ;;
     *) segments=("$code") ;;
   esac
+  [ -z "${3-}" ] || segments+=("")
+  read_assignments
   check_segments
+  # Its own variables go with it.
+  while [ "${#vnames[@]}" -gt "$n" ]; do
+    unset "vnames[${#vnames[@]}-1]"
+    unset "vvals[${#vvals[@]}-1]"
+  done
   sdepth=$((sdepth - 1))
 }
 
-[ "$watching" = 0 ] || read_assignments
+# ---- a heredoc fed to a shell that is given arguments (n29478525)
+#
+# In a watch, the body of a heredoc whose command is a shell reading its
+# input (sh, bash, zsh, dash or ksh with -s and arguments, or with a
+# VAR=value prefix) is checked again with the arguments and the values put
+# in, as written like the body itself.
+hd_re="^(([^<]|<[^<])*)<<(-?)[[:space:]]*[\\\\\"${q}]?([A-Za-z_][A-Za-z0-9_.-]*)[\"${q}]?(.*)\$"
+hd_redirect_re="^(.*[[:space:]])?([0-9]*|&)>(>|\\||&)?[[:space:]]*[^[:space:]<>&|;()]+(.*)\$"
+
+# hd_last BEFORE: sets hd_cmd to the last command in what comes before <<,
+# taking off the ones before it that have no quotes in them.
+hd_cmd=""
+hd_lead_re="^([^\"${q}\\\\;&|(\`]|${esc}|${dqs}|${sqs})*[;&|(\`]+(.*)\$"
+hd_last() {
+  hd_cmd="$1"
+  while [[ "$hd_cmd" =~ $hd_lead_re ]]; do hd_cmd="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"; done
+  while [[ "$hd_cmd" =~ $wrap_re ]]; do hd_cmd="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"; done
+}
+
+# hd_shell BEFORE AFTER: whether the command around << is a shell reading its
+# script there with arguments or a VAR=value prefix; take_args then has the
+# arguments, on either side of <<.
+hd_shell() {
+  local after="$2" i n s=0
+  hd_last "$1"
+  # The words after the delimiter, up to the command's end.
+  if [[ "$after" =~ $seg_re ]]; then after="${BASH_REMATCH[0]}"; fi
+  while [[ "$after" =~ $hd_redirect_re ]]; do after="${BASH_REMATCH[1]} ${BASH_REMATCH[4]}"; done
+  [[ "$hd_cmd" =~ $shell_cmd_re ]] && [ "${#1}" -le 4000 ] && [ "${#after}" -le 4000 ] || return 1
+  shwords "$hd_cmd $after" || shwords "$hd_cmd" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  case "${sw[i]##*/}" in sh | bash | zsh | dash | ksh) ;; *) return 1 ;; esac
+  i=$((i + 1))
+  while [ "$i" -lt "$n" ]; do
+    case "${sw[i]}" in
+      -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)) ;;
+      --) i=$((i + 1)); break ;;
+      --*) i=$((i + 1)) ;;
+      -*c*) return 1 ;;
+      -*s*) s=1; i=$((i + 1)) ;;
+      -?* | +*) i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  pa=()
+  pl=()
+  pa2=()
+  pl2=()
+  [ "$s" = 0 ] || take_args "$i"
+  if [ "${#pa[@]}" -gt 0 ]; then
+    # $0 is the shell's own name.
+    pa=(sh "${pa[@]}")
+    pl=(0 "${pl[@]}")
+    pa2=(sh ${pa2[@]+"${pa2[@]}"})
+    pl2=(0 ${pl2[@]+"${pl2[@]}"})
+    return 0
+  fi
+  [[ "$hd_cmd" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*= ]]
+}
+
+# hd_check: checks every such body of the command. What it cannot follow it
+# leaves to the reading as written, which every line has had already.
+hd_check() {
+  local line delim="" dash="" body=() text texts before rest
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$delim" ]; then
+      if [ "$line" = "$delim" ] || { [ -n "$dash" ] && [[ "$line" =~ ^$'\t'*"$delim"$ ]]; }; then
+        hd_body
+        delim=""
+      else
+        body[${#body[@]}]="$line"
+      fi
+      continue
+    fi
+    case "$line" in *'<<'*) ;; *) continue ;; esac
+    # Each << on the line, until one is a shell's.
+    before=""
+    rest="$line"
+    body=()
+    while [[ "$rest" == *'<<'* ]]; do
+      # A << that starts no heredoc (quoted, <<<) is passed over.
+      if ! [[ "$rest" =~ $hd_re ]]; then
+        rest="${rest#*<<}"
+        before="${line%"$rest"}"
+        continue
+      fi
+      dash="${BASH_REMATCH[3]}"
+      text="$before${BASH_REMATCH[1]}"
+      delim="${BASH_REMATCH[4]}"
+      rest="${BASH_REMATCH[5]}"
+      if hd_shell "$text" "$rest"; then break; fi
+      before="${line%"$rest"}"
+      delim=""
+    done
+  done <<<"$cmd"
+  # A body the text ends in runs to its end.
+  [ -z "$delim" ] || hd_body
+}
+hd_body() {
+  local IFS=$'\n'
+  text="${body[*]-}"
+  IFS=$' \t\n'
+  with_args "$text"
+  texts=("${runs_all[@]}")
+  for text in "${texts[@]}"; do
+    [ "$text" = "${body[*]-}" ] || check_text "$text" 1 1
+  done
+}
+
 # seg_idx is the segment's place on the line: guard_measure.sh measures a
 # command only when nothing but `cd` runs ahead of it.
 seg_idx=0
-check_segments
+if [ "$watching" = 1 ]; then
+  read_assignments
+  check_segments
+  case "$cmd" in *'<<'*) hd_check ;; esac
+else
+  check_segments
+fi
 
 # ---------------------------------------------------------------- whole command
 #
