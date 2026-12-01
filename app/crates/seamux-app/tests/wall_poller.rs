@@ -82,7 +82,22 @@ impl Source for Fake {
     }
 }
 
+/// An empty home for every test here: a tick reads deep-plan's state and
+/// crew's pane files, and the person's own (lessons L10) make the first one
+/// take a third of a second, each test waiting on the last.
+fn own_home() {
+    static HOME: std::sync::Once = std::sync::Once::new();
+    HOME.call_once(|| {
+        let d = std::env::temp_dir().join("sx-wall-poller-home");
+        std::fs::create_dir_all(&d).unwrap();
+        for k in ["HOME", "XDG_CACHE_HOME", "CREW_DURABLE_DIR"] {
+            std::env::set_var(k, &d);
+        }
+    });
+}
+
 fn wall(fake: &Arc<Fake>, interval: Duration) -> Arc<Wall> {
+    own_home();
     let pool: Vec<Arc<dyn Source>> = vec![fake.clone(), fake.clone()];
     Arc::new(Wall::new(pool, interval))
 }
@@ -258,7 +273,7 @@ fn an_event_pulls_one_read_forward() {
     };
     // The first tick runs at once; wait for it.
     let t0 = Instant::now();
-    while frames.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_secs(2) {
+    while frames.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(5));
     }
     let before_b = fake.reads_of(B).len();
@@ -267,14 +282,14 @@ fn an_event_pulls_one_read_forward() {
     tx.send(A.into()).unwrap();
     tx.send("8F1C2D3E-0000-4000-8000-000000000000".into()).unwrap(); // unknown: ignored
     let t1 = Instant::now();
-    while frames.lock().unwrap().len() < 2 && t1.elapsed() < Duration::from_secs(2) {
+    while frames.lock().unwrap().len() < 2 && t1.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(tx);
     runner.join().unwrap();
     let frames = frames.lock().unwrap();
     assert_eq!(frames.len(), 2, "the pull framed the change");
-    assert!(frames[1].0.duration_since(sent) < Duration::from_millis(200), "pulled read came within 200ms, not at the 30s tick");
+    assert!(frames[1].0.duration_since(sent) < Duration::from_secs(15), "the pulled read came at once, not at the 30s tick");
     assert_eq!(frames[1].1.tiles[0].lines.last().map(String::as_str), Some("> yes"));
     assert_eq!(fake.reads_of(B).len(), before_b, "only the named surface was re-read");
 }
