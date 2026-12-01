@@ -177,9 +177,39 @@ struct Files {
     want: BTreeMap<String, Vec<Folder>>,
     /// What is watched now, and whether the folders under it are too.
     on: BTreeMap<PathBuf, bool>,
+    /// Each wanted folder as last seen on disk.
+    known: BTreeMap<PathBuf, Option<Id>>,
+}
+
+/// Which folder is at a path: its device and inode.
+type Id = (u64, u64);
+
+fn id(dir: &Path) -> Option<Id> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(dir).ok().filter(|m| m.is_dir()).map(|m| (m.dev(), m.ino()))
 }
 
 impl Files {
+    /// The keys of the folders that came, went or were replaced since last
+    /// looked at. Asked of the disk: FSEvents gives a folder's flags added up,
+    /// so a chmod of one made a moment ago still says it was made.
+    fn turned(&mut self) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        let mut now = BTreeMap::new();
+        for (key, folders) in &self.want {
+            for f in folders {
+                let is = *now.entry(f.dir.clone()).or_insert_with(|| id(&f.dir));
+                if self.known.get(&f.dir).is_some_and(|was| *was != is) {
+                    keys.insert(key.clone());
+                    // Another folder at the same path: watched afresh.
+                    self.on.remove(&f.dir);
+                }
+            }
+        }
+        self.known = now;
+        keys
+    }
+
     /// Watch what `want` needs now, looking again after each change: a folder
     /// made after the look and before the watch on its parent told nobody.
     fn settle(&mut self) -> Result<BTreeSet<String>, String> {
@@ -251,12 +281,9 @@ impl Files {
         Ok(moved)
     }
 
-    /// The keys a change at `path` is for, and whether a watched folder (or
-    /// one waited for) itself came, went or moved.
-    /// A change to what a folder is (its mode, its times) is neither.
-    fn heard(&self, kind: &notify::EventKind, path: &Path) -> (BTreeSet<String>, bool) {
-        use notify::event::{EventKind, ModifyKind};
-        let itself = !matches!(kind, EventKind::Modify(ModifyKind::Metadata(_) | ModifyKind::Data(_)));
+    /// The keys a change at `path` is for, and whether it is at a wanted
+    /// folder, or one above it: `turned` says what that came to.
+    fn heard(&self, path: &Path) -> (BTreeSet<String>, bool) {
         let mut keys = BTreeSet::new();
         let mut moved = false;
         for (key, folders) in &self.want {
@@ -264,10 +291,7 @@ impl Files {
                 if f.hears(path) {
                     keys.insert(key.clone());
                 }
-                if itself && f.dir.starts_with(path) {
-                    moved = true;
-                    keys.insert(key.clone());
-                }
+                moved |= f.dir.starts_with(path);
             }
         }
         (keys, moved)
@@ -306,7 +330,7 @@ impl Watch {
         let watcher = notify::RecommendedWatcher::new(move |e| { let _ = t.send(Msg::Heard(e)); }, config).map_err(|e| e.to_string())?;
         let t = tx.clone();
         let kq = kq::Queue::start(move |key| { let _ = t.send(key.map_or(Msg::Failed, Msg::Now)); })?;
-        let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new() };
+        let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
         std::thread::Builder::new().name("watch".into()).spawn(move || run(files, every, &rx, &out)).map_err(|e| e.to_string())?;
         Ok((Watch { _stop: Arc::new(Stop(tx.clone())), tx, kq: Arc::new(kq) }, wakes))
     }
@@ -365,6 +389,7 @@ fn run(mut files: Files, every: Duration, rx: &Receiver<Msg>, out: &Sender<Wake>
 }
 
 fn settle(files: &mut Files, core: &mut Core) {
+    files.turned().iter().for_each(|k| core.mark(Instant::now(), k));
     match files.settle() {
         Ok(keys) => keys.iter().for_each(|k| core.mark(Instant::now(), k)),
         Err(e) => {
@@ -383,7 +408,7 @@ fn hear(files: &mut Files, core: &mut Core, m: Msg) {
             }
             let mut moved = e.need_rescan();
             for p in &e.paths {
-                let (keys, m) = files.heard(&e.kind, p);
+                let (keys, m) = files.heard(p);
                 keys.iter().for_each(|k| core.mark(now, k));
                 moved |= m;
             }
@@ -678,6 +703,24 @@ mod tests {
         }
     }
 
+    /// A process to watch, gone when the test ends, however it ends.
+    #[cfg(target_os = "macos")]
+    struct Sleeper(std::process::Child);
+    #[cfg(target_os = "macos")]
+    impl Sleeper {
+        fn new() -> Sleeper {
+            let null = std::process::Stdio::null;
+            Sleeper(std::process::Command::new("/bin/sleep").arg("600").stdin(null()).stdout(null()).stderr(null()).spawn().unwrap())
+        }
+    }
+    #[cfg(target_os = "macos")]
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     /// Wakes until `key` is in one, or `wait` goes by.
     fn heard(rx: &Receiver<Wake>, key: &str, wait: Duration) -> bool {
         let end = Instant::now() + wait;
@@ -775,6 +818,12 @@ mod tests {
         let (w, rx) = Watch::start().unwrap();
         w.folders("deep", vec![Folder::new(&d.0, json).deep()]);
         w.folders("flat", vec![Folder::new(&d.0, json)]);
+        // Each wakes once it is watched: both must have, before what follows
+        // counts. Starting a stream can take longer than a drain waits.
+        let mut first = BTreeSet::new();
+        while first.len() < 2 {
+            first.extend(rx.recv_timeout(SOON).expect("both keys wake").keys);
+        }
         drain(&rx);
         fs::write(d.0.join("repo/x.json"), "1").unwrap();
         let end = Instant::now() + SOON;
@@ -826,7 +875,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let t = tx.clone();
         let watcher = notify::RecommendedWatcher::new(move |e| { let _ = t.send(Msg::Heard(e)); }, notify::Config::default()).unwrap();
-        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new() };
+        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
         let mut core = Core::new((Instant::now(), SystemTime::now()), SWEEP);
         let e = notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan).add_path("/".into());
         hear(&mut files, &mut core, Msg::Heard(Ok(e)));
@@ -840,13 +889,13 @@ mod tests {
     #[test]
     fn a_killed_process_is_heard_and_one_long_gone_is_heard_at_once() {
         let (w, rx) = Watch::start().unwrap();
-        let mut c = std::process::Command::new("/bin/sleep").arg("600").spawn().unwrap();
-        w.exit("server", c.id() as i32);
+        let mut c = Sleeper::new();
+        w.exit("server", c.0.id() as i32);
         assert!(!heard(&rx, "server", QUIET), "it runs");
-        c.kill().unwrap();
+        c.0.kill().unwrap();
         assert!(heard(&rx, "server", SOON), "killed");
-        c.wait().unwrap();
-        w.exit("server", c.id() as i32);
+        c.0.wait().unwrap();
+        w.exit("server", c.0.id() as i32);
         assert!(heard(&rx, "server", SOON), "already gone");
     }
 
@@ -876,8 +925,8 @@ mod tests {
         let p = d.0.join("log.jsonl");
         fs::write(&p, "").unwrap();
         let (w, rx) = Watch::start().unwrap();
-        let mut c = std::process::Command::new("/bin/sleep").arg("600").spawn().unwrap();
-        w.exit("server", c.id() as i32);
+        let c = Sleeper::new();
+        w.exit("server", c.0.id() as i32);
         assert!(w.file("log", &p));
         drain(&rx);
         w.kq.fail();
@@ -892,11 +941,9 @@ mod tests {
         assert_eq!((full, seen), (Some(Full::Dropped), keys(&["log", "server"])));
         drain(&rx);
         // Its process still runs, but nobody would tell of its end: look now.
-        w.exit("again", c.id() as i32);
+        w.exit("again", c.0.id() as i32);
         assert!(heard(&rx, "again", SOON));
         assert!(!w.file("log", &p));
-        c.kill().unwrap();
-        c.wait().unwrap();
     }
 
     #[cfg(unix)]
@@ -914,6 +961,42 @@ mod tests {
         assert!(!heard(&rx, "k", QUIET));
         fs::rename(&sub, d.0.join("moved")).unwrap();
         assert!(heard(&rx, "k", SOON), "the folder itself moved away");
+    }
+
+    #[test]
+    fn an_event_that_claims_a_folder_was_made_wakes_nobody_unless_it_was() {
+        let d = Dir::new("claims");
+        let watcher = notify::RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
+        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
+        let mut core = Core::new((Instant::now(), SystemTime::now()), SWEEP);
+        hear(&mut files, &mut core, Msg::Folders("k".into(), vec![Folder::new(&d.0, json)]));
+        core.keys.clear();
+        // What FSEvents sends for a chmod of a folder made a moment before.
+        let made = || notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder)).add_path(d.0.clone());
+        hear(&mut files, &mut core, Msg::Heard(Ok(made())));
+        assert_eq!(core.keys, keys(&[]), "it is the same folder");
+        let other = d.0.with_extension("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("x.json"), "1").unwrap();
+        fs::remove_dir_all(&d.0).unwrap();
+        fs::rename(&other, &d.0).unwrap();
+        hear(&mut files, &mut core, Msg::Heard(Ok(made())));
+        assert_eq!(core.keys, keys(&["k"]), "another folder stands there now");
+    }
+
+    #[test]
+    fn a_folder_swapped_for_another_is_still_heard() {
+        let d = Dir::new("swap");
+        let (a, b) = (d.0.join("a"), d.0.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let (_w, rx) = watching(&a);
+        fs::rename(&a, d.0.join("old")).unwrap();
+        fs::rename(&b, &a).unwrap();
+        assert!(heard(&rx, "k", SOON), "swapped");
+        drain(&rx);
+        fs::write(a.join("x.json"), "1").unwrap();
+        assert!(heard(&rx, "k", SOON), "a file in the one there now");
     }
 
     #[test]
