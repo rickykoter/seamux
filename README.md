@@ -457,7 +457,21 @@ checks CI would, and stops before the push.
 A PreToolUse hook on every Bash call. It refuses commands that destroy work,
 leak secrets or rewrite shared history, and tells Claude to ask you instead:
 `rm -rf` on a home or root folder, a force push, `git reset --hard`, `curl |
-sh`, `--no-verify`, destructive SQL and more.
+sh`, `--no-verify`, destructive SQL and more. `find -delete` from a home,
+root or parent folder is refused like `rm -rf` there. An `rm -r` whose
+targets the command doesn't name (fed by `xargs`, or a bare `"$DIR"/` that
+an empty variable turns into `/`) is asked about in Claude Code's own
+permission prompt instead.
+
+A refused git command says what it would have done. bash-guard measures
+it first, without running it: the files a hard reset or a whole-tree
+checkout would discard (from `git status`), what `git clean` would remove
+(`git clean -n`), the commits a `git branch -D` or a force push would lose.
+Claude reads that in the refusal, and the banner below shows it. The
+measurement runs git itself with its own arguments, never anything from the
+command, and gives up after 1.5 seconds. A command with something other
+than `cd` ahead of it on the line, or with `$` expansions, is not measured,
+since what it would touch isn't on the line.
 
 PR merges and approvals are yours too, in every Claude session. bash-guard
 holds:

@@ -1019,6 +1019,7 @@ pub fn serve() -> i32 {
         return 1;
     }
     log(&format!("listening on 127.0.0.1:{port} (pid {})", std::process::id()));
+    std::thread::spawn(|| crate::board_feed::feed().settle_unseen());
     // An install replaced this binary: start the new one, hand it the lock,
     // and leave only once it has taken it (it then waits for this process to
     // go and binds the same port; the token carries over). A successor that

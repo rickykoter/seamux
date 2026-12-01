@@ -778,6 +778,14 @@ fn interrupt_turn(suspects: Vec<crew_core::status::Pane>, checked: &HashMap<Stri
 /// runner) and settled (crew_core::status::settle_interrupted). The app's
 /// wall does the same with the screens it already reads; the board does it
 /// for a cmux with no app. A read that fails changes nothing.
+pub fn settle_quiet() {
+    let now = crew_core::history::now_ms();
+    if !crew_core::status::interrupt_suspects(&state_dir(), now).is_empty() {
+        settle_interrupts(&live_panes());
+    }
+}
+
+/// `settle_quiet`, for the live panes a caller has already listed.
 fn settle_interrupts(live: &[LivePane]) {
     use crate::ask::Runner;
     let dir = state_dir();

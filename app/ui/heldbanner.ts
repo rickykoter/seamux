@@ -28,7 +28,27 @@ export type Held = {
   pr?: string | null;
   lines: number;
   idle: boolean;
+  /** What the command would have done, when bash-guard measured it before
+   *  refusing (guard_measure.sh); null or absent otherwise. */
+  effect?: Effect | null;
 };
+
+/** A held command's measured effect: "discard uncommitted changes in 3
+ *  files", up to ten of the files or commits it names, how many more there
+ *  are, and what can be got back. */
+export type Effect = {
+  summary: string;
+  lines: string[];
+  more: number;
+  note: string;
+};
+
+/** The effect's summary as a sentence. bash-guard writes it as a verb
+ *  phrase ("discard ..."), or, when it refused several commands, names the
+ *  one it measured first ("git reset --hard: discard ..."). */
+export function effectLine(e: Effect): string {
+  return /^git\s/.test(e.summary) ? e.summary : `Would ${e.summary}`;
+}
 
 /** How the pane runs a command. `chat` types `!cmd` into Claude's empty
  *  prompt and says whether it could; `shell` runs it in the ⌘J shell. */
@@ -91,6 +111,12 @@ export class HeldBanner {
   private where = el("div", "ph-where");
   private cmd = el("pre", "ph-cmd");
   private more = el("button", "ph-more");
+  /** What the command would have done: the summary, its files or commits
+   *  (folded with the command), and the note. */
+  private eff = el("div", "ph-eff");
+  private effSum = el("div", "ph-eff-sum");
+  private effLines = el("pre", "ph-eff-lines");
+  private effNote = el("div", "ph-eff-note");
   private buttons = el("div", "ph-btns");
 
   constructor(private act: HeldActions) {
@@ -119,7 +145,8 @@ export class HeldBanner {
       this.open = !this.open;
       this.draw();
     });
-    this.el.append(head, this.where, this.cmd, this.more, this.buttons);
+    this.eff.append(this.effSum, this.effLines, this.effNote);
+    this.el.append(head, this.where, this.cmd, this.eff, this.more, this.buttons);
     // Its clicks are its own, never tmux's.
     this.el.addEventListener("mousedown", (e) => e.stopPropagation(), true);
   }
@@ -266,8 +293,21 @@ export class HeldBanner {
     const long = h.lines > FOLD;
     this.cmd.textContent = long && !this.open ? h.command.split("\n").slice(0, FOLD).join("\n") + "\n…" : h.command;
     this.cmd.title = h.truncated ? "Only the start of a longer command was kept: it can be copied, not run" : "";
-    this.more.hidden = !long;
-    this.more.textContent = this.open ? "Fold" : `Show all ${h.lines} lines`;
+    // What it would have done, under the command: its files fold with it.
+    const e = h.effect ?? null;
+    const effLong = !!e && (e.lines.length > FOLD || e.more > 0);
+    this.eff.hidden = !e;
+    if (e) {
+      this.effSum.textContent = effectLine(e);
+      const shown = this.open ? e.lines : e.lines.slice(0, FOLD);
+      const rest = e.lines.length - shown.length + e.more;
+      this.effLines.textContent = [...shown, ...(rest > 0 ? [`+ ${rest} more`] : [])].join("\n");
+      this.effLines.hidden = e.lines.length === 0;
+      this.effNote.textContent = e.note;
+      this.effNote.hidden = !e.note;
+    }
+    this.more.hidden = !long && !effLong;
+    this.more.textContent = this.open ? "Fold" : long ? `Show all ${h.lines} lines` : "Show all";
     const busy = h.idle ? undefined : "Claude is still working: this runs once its turn ends";
     const btns: HTMLButtonElement[] = [];
     if (h.run && h.chat) {

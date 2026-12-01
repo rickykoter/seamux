@@ -203,6 +203,16 @@
   margin: 0; padding: 6px 8px; border-radius: 6px; max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-all;
   background: var(--term, var(--strip)); color: var(--term-fg, var(--fg)); font: var(--fs-1)/1.45 ui-monospace, Menlo, monospace;
 }
+/* What the command would have done: the summary, its files or commits in
+   the command's monospace, and the note quiet beneath. */
+.ph-eff { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ph-eff[hidden], .ph-eff-lines[hidden], .ph-eff-note[hidden] { display: none; }
+.ph-eff-sum { font-weight: 600; color: var(--role-attend-t); overflow-wrap: anywhere; }
+.ph-eff-lines {
+  margin: 0; padding-left: 8px; max-height: 30vh; overflow: auto; white-space: pre; color: var(--fg);
+  font: var(--fs-1)/1.45 ui-monospace, Menlo, monospace;
+}
+.ph-eff-note { color: var(--muted); font-size: var(--fs-1); }
 .ph-more { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--accent); font: var(--fs-1) -apple-system, system-ui, sans-serif; cursor: pointer; }
 .ph-more[hidden] { display: none; }
 .ph-btns { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -59,6 +59,10 @@ type WorldOpts = {
   holdFirstStatus?: Promise<void>
 }
 
+// What a drawn element holds, in order: each child's key, or its type.
+const holds = (el: { children?: unknown } | undefined) =>
+  ((el?.children ?? []) as { type: string; props?: { key?: string } }[]).map(c => c.props?.key ?? c.type)
+
 function world(on: On, opts: WorldOpts = {}) {
   const incs: Inc[] = opts.legacy
     ? [
@@ -263,13 +267,51 @@ describe('seamux-mods', () => {
       const band = await $.ui.mount({ plugin: 'seamux-mods', surface, component: 'AbovePrompt',
         props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100 } as never })
       expect((await band.find({ key: 'gate-band' }))?.text).toMatch(/deep-plan gate \[demo\]: No increment is authorized/)
+      // The band is shared: what is drawn beneath the plugin (here the
+      // engine's own band) still shows under the gate's row, once.
+      expect(await band.findAll({ key: 'engine-band' })).toHaveLength(1)
+      // Claude Code 2.1.332 draws a band that skipped next() all the same, so
+      // the lookup above passes for a hook that replaced it. What composing
+      // leaves is the engine's placeholder for next(e), once, under the row.
+      expect(holds(await band.find({ key: 'gate-band-stack' }))).toEqual(['gate-band', 'engine'])
       await band.press({ key: 'go' })
       expect(w.calls).toContainEqual(['go', 'demo', 'next', '--by', 'human'])
       expect(w.incs[1]?.status).toBe('authorized')
       expect(w.prompts).toEqual([expect.stringMatching(/increment 2 of demo is authorized/)])
       expect(await band.find({ key: 'gate-band' })).toBeUndefined()
+      expect(await band.find({ key: 'engine-band' })).toBeDefined()
       await band.unmount()
     }
+  })
+
+  for (const surface of ['terminal', 'desktop'] as const) test(`another mod's band draws once beneath the gate's row, and stays when the gate has nothing to show (${surface})`, async ($, on) => {
+    // Another band mod beneath the plugin, composing the same way.
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+      const { Box, Text } = $.ui.resolve(e)
+      return h(Box, { key: 'other-stack', flexDirection: 'column' },
+        h(Box, { key: 'other-band' }, h(Text, {}, 'other mod')), await next(e)) as RenderElement
+    })
+    world(on)
+    on('classic.PreToolUse', () => ({ deny: DENY }))
+    const band = await $.ui.mount({ plugin: 'seamux-mods', surface, component: 'AbovePrompt',
+      props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100 } as never })
+    const draws = async (gate: number) => {
+      expect(await band.findAll({ key: 'gate-band' })).toHaveLength(gate)
+      expect(await band.findAll({ key: 'other-band' })).toHaveLength(1)
+      expect(await band.findAll({ key: 'engine-band' })).toHaveLength(1)
+    }
+    // Nothing refused: only what is beneath draws.
+    await draws(0)
+    await $.tool.call({ tool: 'Edit', file_path: `${ROOT}/a.txt`, old_string: 'a', new_string: 'b' } as never)
+    await draws(1)
+    // The hook returned its row together with what next(e) returned.
+    expect(holds(await band.find({ key: 'gate-band-stack' }))).toEqual(['gate-band', 'engine'])
+    // On the whole drawing, the gate's row is above the other mod's.
+    const keys = (await band.findAll({})).map(f => f.key)
+    expect(keys.indexOf('gate-band')).toBeLessThan(keys.indexOf('other-band'))
+    await band.press({ key: 'dismiss' })
+    await draws(0)
+    await band.unmount()
   })
 
   test('a check that needs a variant shows what a person runs, and `variant ready` resumes it from the wait', async ($, on) => {

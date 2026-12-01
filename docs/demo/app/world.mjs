@@ -97,6 +97,23 @@ export const QUESTION = {
   ],
 };
 
+/** The command bash-guard holds in the coupons-ui pane, measured before it
+ *  refused it (guard_measure.sh's effect). The pane's banner (mock.js
+ *  pane_held) and the board's card (boardCast) both draw it, and a card's
+ *  run or copy names it by its time, so the time is fixed here: the board
+ *  runs in its own process, with its own clock. */
+export const HELD_UI = {
+  reason: "git checkout/restore -- (discards uncommitted changes)",
+  command: "git checkout -- .",
+  at: 1764424800000,
+  effect: {
+    summary: "discard uncommitted changes in 2 files",
+    lines: [" M src/checkout/form.html", " M src/checkout/route.js"],
+    more: 0,
+    note: "2 files changed, 9 insertions(+), 1 deletion(-). Uncommitted changes are not in git, so nothing brings them back.",
+  },
+};
+
 /** The board's cast (crew/board render.js rows), keyed by workspace id so a
  *  click selects that workspace in the app. */
 export function boardCast(nowSec) {
@@ -117,11 +134,16 @@ export function boardCast(nowSec) {
         family: "demo-coupons", famrole: "parent", famtier: "running", famkid: false,
         signals: [sig("● lookout", "#F5A524", "A lookout review of this branch is running")],
       }),
+      // bash-guard holds a command in this pane, mid-turn: the card needs you
+      // (as rank.rs ranks a held record) and carries the held row with what
+      // the command would have done.
       row({
-        id: u.id, kind: "running", name: u.title, badge: "working", ref: u.ref, slug: u.plan.slug,
-        said: "{{Coupon field}} in progress.", frac: 0, branch: u.branch, dirty: true, cost: 0.92,
-        chips: ["diff", "jump"], meta: "0/2 increments", color: u.color,
-        family: "demo-coupons", famrole: "child", famtier: "running", famkid: true,
+        id: u.id, kind: "attend", name: u.title, badge: "held", ref: u.ref, slug: u.plan.slug,
+        said: `bash-guard held a command: {{${HELD_UI.reason}}}.`, frac: 0, branch: u.branch, dirty: true, cost: 0.92,
+        chips: ["run held", "copy held", "dismiss held", "jump"], meta: "0/2 increments", color: u.color,
+        family: "demo-coupons", famrole: "child", famtier: "attend", famkid: true,
+        held: { pane: u.surface, at: HELD_UI.at, reason: HELD_UI.reason, kind: "run", command: HELD_UI.command,
+          clipped: false, lines: 1, run: true, chat: true, effect: HELD_UI.effect },
       }),
       row({
         id: s.id, kind: "done", name: s.title, badge: "merged", ref: s.ref, slug: s.plan.slug,
