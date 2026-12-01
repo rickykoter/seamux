@@ -74,7 +74,7 @@ one for the job before acting, even in a session told not to open files.
 | The job | Read |
 |---|---|
 | "Sitrep", "where do things stand", a morning check-in | [references/sitrep.md](references/sitrep.md) |
-| Any question, typed by the person, queued as `[Ask <id> from <who>]`, or sent from a phone as `<channel source="...">` | [references/answers.md](references/answers.md) |
+| Any question, typed by the person or queued as `[Ask <id> from <who>]` | [references/answers.md](references/answers.md) |
 | "Send this to a workspace", or an answer that turns into real work | [references/dispatch.md](references/dispatch.md) |
 | A queued `[Report <id> run <run>]`: a scheduled report's sections | [references/report.md](references/report.md) |
 | A session other than the Bosun with a cross-repo question | [references/ask.md](references/ask.md) |

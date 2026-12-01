@@ -289,14 +289,14 @@ pub fn run() -> i32 {
         };
         let mut state = State::load(&dir);
         // Claude Code keeps transcripts under CLAUDE_CONFIG_DIR when set.
-        let projects = launch::claude_home().join("projects");
+        let projects = crate::py::env_or("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| crate::py::home().join(".claude")).join("projects");
         let resume = Some(state.session.clone()).filter(|s| !s.is_empty() && launch::has_transcript(&projects, s));
         let fresh = tmux::new_id().to_ascii_lowercase();
         if resume.is_none() {
             state = State { session: fresh.clone(), day: launch::local_day_hour(launch::now_secs()).0 };
             let _ = state.save(&dir);
         }
-        let args = launch::claude_args(&settings, &brief, resume.as_deref(), &fresh, &cfg);
+        let args = launch::claude_args(&settings, &brief, resume.as_deref(), &fresh);
         let running = Arc::new(AtomicBool::new(true));
         let ticker = {
             let (pane, dir, running) = (pane.clone(), dir.clone(), running.clone());
@@ -358,7 +358,7 @@ mod tests {
     }
 
     fn cfg() -> Config {
-        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], channels: vec![], dev_channels: vec![] }
+        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![] }
     }
 
     #[test]

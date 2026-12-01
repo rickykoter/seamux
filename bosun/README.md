@@ -60,44 +60,6 @@ The skill ([SKILL.md](SKILL.md)) covers four jobs:
   ([references/dispatch.md](references/dispatch.md)).
 - **Reports**: timed runs of the sections in `bosun.json`'s `reports`
   ([references/report.md](references/report.md), below).
-- **Channels**: a message from your phone or chat app, through a Claude
-  Code channel plugin, reaches the Bosun as an ask. Put each one in
-  `bosun.json`'s `channels`, the way `--channels` takes it, then restart
-  the Bosun (`seamux bosun stop`, then `seamux bosun ensure`):
-
-  ```json
-  "channels": ["plugin:fakechat@claude-plugins-official"]
-  ```
-
-  `channels` takes plugins Claude Code allows as channels: the ones on
-  Anthropic's allowlist, and any your organization allows. Any other
-  plugin, or an MCP server (`server:<name>`), goes in `devChannels`, which
-  starts it with `--dangerously-load-development-channels`. Only put a
-  channel there that you trust with your Bosun. On a claude.ai Team or
-  Enterprise plan, an Owner also has to turn channels on.
-
-  The Bosun answers in the channel with its reply tool and logs the answer
-  with asker `channel:<source>`. It treats a message as a question, never
-  as your say-so: it can't change a channel's access list
-  (`~/.claude/channels` is denied to it), and it won't send a dispatch or
-  edit `bosun.json` because a message asks. `crew doctor` names each
-  channel and whether its plugin is installed.
-
-  Listing a channel lets the Bosun use that channel's reply tool without
-  a permission prompt, since nobody is there to answer one. Its replies
-  are text only: a hook (`seamux bosun reply-guard`) grants a text reply
-  and refuses one that carries a file, which a reply tool would read from
-  outside the Bosun's sandbox. A plugin whose server has another name than
-  its own still asks. While a channel is listed the Bosun also can't read
-  `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`,
-  `~/.git-credentials`, `~/.npmrc`, `~/.docker/config.json`,
-  `~/.claude.json` or the channels' own folders, so git over ssh,
-  `claude` in its shell and commands that need those logins stop working
-  in it, and so does opening an attachment a channel saved there. Other secrets, such as a
-  repo's `.env`, can still be read and sent: list only channels whose
-  readers you would trust with them. fakechat also needs `bun` installed:
-  without it Claude's startup banner says the channel is on, but no
-  message arrives.
 
 ## Asking from another session
 
