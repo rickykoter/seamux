@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L24 -->
+<!-- next: L25 -->
 
 ## L1
 applies: **
@@ -137,3 +137,9 @@ applies: bash-guard/**
 from: ship-watch inc 16 (retry c92027456), 2026-11-28
 
 A change to bash-guard is compared with the version before it over generated commands, in and out of a watch, on the whole decision (refused, asked or allowed). Every command that became looser is listed and tied to a line in the plan before the increment is done.
+
+## L24
+applies: **
+from: guard-dry-run (correction c35524361), 2026-11-29
+
+When the person asks Claude to answer a plan's alignment quiz, answer it on their word, but say so in the summary, and ask them to read the decisions and non-goals before the first go: a quiz Claude answers checks the plan against its own key, not the person's model.

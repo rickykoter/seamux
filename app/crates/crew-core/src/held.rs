@@ -38,8 +38,41 @@ pub struct Held {
     pub branch: Option<String>,
     /// A held merge's PR with its repository, when bash-guard could name it.
     pub pr: Option<String>,
+    /// What the command would have done, when bash-guard measured it
+    /// (guard_measure.sh): absent in a record from an older bash-guard.
+    pub effect: Option<Effect>,
     /// Seconds since the epoch, bash-guard's clock.
     pub at: u64,
+}
+
+/// What a held command would have done, as bash-guard measured it before
+/// refusing: a summary ("discard uncommitted changes in 3 files"), up to
+/// ten of the files or commits it names, how many more there are, and a
+/// note on what can be got back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Effect {
+    pub summary: String,
+    pub lines: Vec<String>,
+    pub more: u64,
+    pub note: String,
+}
+
+impl Effect {
+    /// The most lines a record's effect keeps, as bash-guard writes it.
+    pub const MAX_LINES: usize = 10;
+
+    fn from_json(v: &Value) -> Option<Effect> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let lines = v.get("lines").and_then(Value::as_array).map(|a| {
+            a.iter().filter_map(Value::as_str).take(Self::MAX_LINES).map(str::to_string).collect()
+        }).unwrap_or_default();
+        let e = Effect { summary: s("summary"), lines, more: v.get("more").and_then(Value::as_u64).unwrap_or(0), note: s("note") };
+        (!e.summary.is_empty()).then_some(e)
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({"summary": self.summary, "lines": self.lines, "more": self.more, "note": self.note})
+    }
 }
 
 impl Held {
@@ -56,6 +89,7 @@ impl Held {
             truncated: v.get("truncated").and_then(Value::as_bool).unwrap_or(false),
             branch: v.get("branch").and_then(Value::as_str).filter(|b| branch_ok(b)).map(str::to_string),
             pr: v.get("pr").and_then(Value::as_str).filter(|p| pr_ok(p)).map(str::to_string),
+            effect: v.get("effect").and_then(Effect::from_json),
             at: v.get("at").and_then(Value::as_u64).unwrap_or(0),
         };
         (!h.command.is_empty() && matches!(h.kind.as_str(), "run" | "copy")).then_some(h)
@@ -101,7 +135,8 @@ impl Held {
         json!({"pane": self.pane, "workspace": self.workspace, "session": self.session, "cwd": self.cwd,
                "reason": self.reason, "kind": self.kind, "command": self.command, "truncated": self.truncated,
                "branch": self.branch, "pr": self.pr, "at": self.at, "run": self.runnable(), "chat": self.chat(),
-               "allow": allow, "allowKind": kind, "lines": self.command.lines().count().max(1)})
+               "allow": allow, "allowKind": kind, "lines": self.command.lines().count().max(1),
+               "effect": self.effect.as_ref().map(Effect::to_json)})
     }
 }
 
@@ -335,6 +370,32 @@ mod tests {
         assert_eq!(Held::from_json(&rec("run", FORCE_PUSH, "x", Some("../main"))).unwrap().branch, None);
         assert!(Held::from_json(&rec("none", "x", "x", None)).is_none());
         assert!(Held::from_json(&rec("run", "x", "", None)).is_none());
+    }
+
+    #[test]
+    fn a_record_carries_what_the_command_would_have_done() {
+        let mut v = rec("run", "git reset --hard", "git reset --hard", None);
+        v["effect"] = json!({"summary": "discard uncommitted changes in 12 files",
+            "lines": (0..12).map(|i| format!(" M f{i}.txt")).collect::<Vec<_>>(), "more": 2,
+            "note": "Nothing brings them back.", "extra": true});
+        let h = Held::from_json(&v).unwrap();
+        let e = h.effect.as_ref().unwrap();
+        assert_eq!((e.summary.as_str(), e.lines.len(), e.more), ("discard uncommitted changes in 12 files", Effect::MAX_LINES, 2));
+        assert_eq!(e.lines[0], " M f0.txt");
+        let out = h.to_json();
+        assert_eq!(out["effect"]["summary"], "discard uncommitted changes in 12 files");
+        assert_eq!(out["effect"]["lines"].as_array().map(Vec::len), Some(Effect::MAX_LINES));
+        assert_eq!(out["effect"]["note"], "Nothing brings them back.");
+        // An older bash-guard's record, a null effect, or one with no
+        // summary: no effect, and the record reads as before.
+        for e in [None, Some(json!(null)), Some(json!({"lines": ["x"]})), Some(json!("text"))] {
+            let mut v = rec("run", "git reset --hard", "git reset --hard", None);
+            if let Some(e) = e { v["effect"] = e; }
+            let h = Held::from_json(&v).unwrap();
+            assert_eq!(h.effect, None);
+            assert!(h.runnable());
+            assert!(h.to_json()["effect"].is_null());
+        }
     }
 
     #[test]

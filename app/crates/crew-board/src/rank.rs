@@ -505,14 +505,15 @@ fn kind_was_quiet(said: &str) -> bool {
     said.is_empty() || said == "Mid-turn."
 }
 
-/// What a card says of a held command: the reason in its markup, and the
-/// command for its row, clipped (the pane's banner shows it whole).
+/// What a card says of a held command: the reason in its markup, the
+/// command for its row, clipped (the pane's banner shows it whole), and what
+/// the command would have done, when bash-guard measured it.
 pub fn held_row(h: &crew_core::held::Held) -> Value {
     const CLIP: usize = 600;
     let clipped: String = h.command.chars().take(CLIP).collect();
     json!({"pane": h.pane, "at": h.at, "reason": h.reason, "kind": h.kind, "command": clipped,
            "clipped": h.command.chars().count() > CLIP, "lines": h.command.lines().count().max(1),
-           "run": h.runnable(), "chat": h.chat()})
+           "run": h.runnable(), "chat": h.chat(), "effect": h.effect.as_ref().map(|e| e.to_json())})
 }
 
 /// A working card's badge while background work runs: short, so it fits
@@ -1180,7 +1181,12 @@ mod tests {
             command: command.into(), at, ..Default::default()
         };
         let mut by = std::collections::HashMap::new();
-        by.insert("W-H".to_string(), vec![held("run", "git reset --hard", "git reset --hard HEAD~1", 9)]);
+        let mut reset = held("run", "git reset --hard", "git reset --hard HEAD~1", 9);
+        reset.effect = Some(crew_core::held::Effect {
+            summary: "discard uncommitted changes in 2 files".into(), lines: vec![" M a.ts".into(), "M  b.ts".into()],
+            more: 0, note: "Nothing brings them back.".into(),
+        });
+        by.insert("W-H".to_string(), vec![reset]);
         by.insert("W-C".to_string(), vec![held("copy", "curl | sh", &"x".repeat(700), 3)]);
         let (rows, _) = rank_with_held(&wss, &Map::new(), true, Default::default(), Default::default(), by);
         let row = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap();
@@ -1189,10 +1195,15 @@ mod tests {
         assert_eq!(h["said"], "bash-guard held a command: {{git reset --hard}}.", "the screen's last line does not replace it");
         assert_eq!(h["chips"].as_array().unwrap()[..3], [json!("run held"), json!("copy held"), json!("dismiss held")]);
         assert_eq!((h["held"]["pane"].as_str(), h["held"]["at"].as_u64(), h["held"]["run"].as_bool()), (Some("P1"), Some(9), Some(true)));
+        // What it would have done reaches the card.
+        assert_eq!(h["held"]["effect"]["summary"], "discard uncommitted changes in 2 files");
+        assert_eq!(h["held"]["effect"]["lines"], json!([" M a.ts", "M  b.ts"]));
         // Copy only: no run chip, and a long command is clipped for the card.
+        // Nothing measured: the effect is null.
         let c = row("w-c");
         assert!(!c["chips"].as_array().unwrap().contains(&json!("run held")));
         assert_eq!((c["held"]["clipped"].as_bool(), c["held"]["command"].as_str().map(str::len)), (Some(true), Some(600)));
+        assert!(c["held"]["effect"].is_null());
     }
 
     #[test]

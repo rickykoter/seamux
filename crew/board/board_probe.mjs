@@ -3874,7 +3874,32 @@ setInterval(() => { try { fs.mkdirSync(p); fs.utimesSync(p, old, old); } catch {
   const o = els.rows.innerHTML;
   checks.push(["held: an open line stays open on the next push, and a clipped one points at the pane",
     /<div class="held open" data-a="heldfold" data-x="P-1:42"/.test(o) && /the pane shows the rest/.test(o), o.slice(0, 1200)]);
+  // What it would have done (bash-guard's effect): the summary under the
+  // command, escaped; the files, the rest's count and the note once opened.
+  const effect = { summary: "discard uncommitted changes in 12 files", lines: [" M <a>.ts", "M  b.ts"], more: 10,
+                   note: "Nothing brings them back." };
+  render({ rows: [R("hw", { held: { ...held, effect } })], quiet: "" });
+  const e = els.rows.innerHTML;
+  checks.push(["held: an open row shows the effect's summary, its files with the rest counted, and the note",
+    /<span class="he">Would discard uncommitted changes in 12 files<\/span><code class="hel"> M &lt;a&gt;\.ts\nM  b\.ts\n\+ 10 more<\/code><span class="hn">Nothing brings them back\.<\/span>/.test(e) &&
+    !/<a>/.test(e), e.slice(0, 1400)]);
   els.rows.removeAttribute("data-held-open");
+  render({ rows: [R("hw", { held: { ...held, effect } })], quiet: "" });
+  const f = els.rows.innerHTML;
+  // Folded, the files and note are drawn but hidden (board.html shows them
+  // on .open), so a click's class toggle opens them with no new draw.
+  checks.push(["held: a folded row draws the files and note for its open state, and board.html shows them only then",
+    /<div class="held" data-a="heldfold"[^>]*><code class="hc">[^<]*<\/code><span class="he">Would discard uncommitted changes in 12 files<\/span><code class="hel">/.test(f) &&
+    /\.held \.hel\{display:none/.test(pageHtml) && /\.held \.hn\{display:none/.test(pageHtml) &&
+    /\.held\.open \.hel,\.held\.open \.hn\{display:block\}/.test(pageHtml),
+    f.slice(0, 1400)]);
+  // Several commands refused: the summary names the one measured.
+  render({ rows: [R("hw", { held: { ...held, effect: { ...effect, summary: "git reset --hard: discard uncommitted changes in 12 files" } } })], quiet: "" });
+  checks.push(["held: a summary that names its command is not prefixed",
+    /<span class="he">git reset --hard: discard uncommitted changes in 12 files<\/span>/.test(els.rows.innerHTML), els.rows.innerHTML.slice(0, 1400)]);
+  // No effect (nothing measured, or an older bash-guard): the row as before.
+  render({ rows: [R("hw", { held: { ...held, effect: null } })], quiet: "" });
+  checks.push(["held: a record with no effect draws no effect line", !/class="he"/.test(els.rows.innerHTML), els.rows.innerHTML.slice(0, 1200)]);
 }
 
 // ---- a landing (rank.rs landing, render.js heldAttrs/LAND_ACT) -------------
