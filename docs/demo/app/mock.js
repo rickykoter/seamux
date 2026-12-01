@@ -628,13 +628,19 @@ const SHIP = {
     observe: { level: "auto-merge", by: "docs/help/coupons.md: docs/**", action: "merge", would: "would merge", waits: [] },
     status: { state: "success", description: "ship's gates passed at auto-pr; a person merges; observe auto-merge: would merge" },
     // Ship's watch on #45 (deep-plan watch, watchView): the Merge stage shows
-    // its line and a Stop watch, which ship_watch_stop answers.
+    // its card with a Stop watch, which ship_watch_stop answers, and what
+    // bash-guard refused it.
     watch: { level: "diagnose", ask: "diagnose", cap: "fix", capBy: "docs/help/coupons.md: no fix set",
       record: { status: "running", why: "", pr: 45, level: "diagnose", rounds: 0, maxRounds: 3, spend: "$0.42 of $5", startedAt: iso(ago(20)),
-        last: "labelled link-check main fails too" } },
+        last: "labelled link-check main fails too",
+        refused: { count: 2, last: [
+          { at: ago(6), reason: "a curl, wget, httpie or xh write to GitHub's API in a watch other than a rerun or a comment on its PR",
+            command: `curl -X PATCH https://api.github.com/repos/${GH}/pulls/45 -d '{"state":"closed"}'` },
+          { at: ago(10), reason: "a push in a watch to anything but origin's dev/docs-copy", command: "git push origin HEAD:main" },
+        ] } } },
   },
   // #41 is merged and landing. Its watch goes on past the merge, to watch the
-  // landing, so the Merge stage of a merged PR shows the watch's line and
+  // landing, so the Merge stage of a merged PR shows the watch's card and
   // Stop watch too (asksShip in release.ts).
   [treeOf(W.search)]: {
     plan: "search-reindex", level: "auto-merge", levelBy: "src/** (auto-merge)",
@@ -643,7 +649,7 @@ const SHIP = {
     pr: { number: 41, url: prUrl(41), state: "MERGED", draft: false },
     watch: { level: "fix", ask: "fix", cap: "fix", capBy: "src/search/reindex.ts: src/** (fix)",
       record: { status: "running", why: "", pr: 41, level: "fix", rounds: 1, maxRounds: 3, spend: "$1.10 of $5", startedAt: iso(ago(95)),
-        last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products" } },
+        last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products", refused: { count: 0, last: [] } } },
   },
 };
 // The held commands in the demo (held_app.rs). Claude's gh pr merge in the

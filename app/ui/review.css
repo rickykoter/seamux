@@ -114,6 +114,44 @@ button.r-link:hover { text-decoration: underline; }
 /* The Merge stage's observe line and the person's Ship it (release.ts). */
 .r-detail.r-observe { font-style: italic; }
 .r-shipit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The watch's card on the Merge stage (release.ts): where it stands, Stop
+   watch, and what bash-guard refused it, folded. */
+.rw-card { align-self: stretch; box-sizing: border-box; max-width: 820px; border: 1px solid var(--line2); border-radius: 12px; background: var(--card); padding: 10px 12px 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+.rw-card.ended { background: none; }
+.rw-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 28px; font-size: var(--fs-3); }
+.rw-word { font-weight: 600; color: var(--muted); }
+.rw-word.running { color: var(--accent-t); }
+.rw-title { color: var(--fg); }
+.rw-ico { width: 10px; height: 10px; flex: none; fill: currentColor; }
+.rw-ico.line { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+/* The ask's width at rest too, so the second click lands where the first did. */
+.rw-stop { margin-left: auto; min-width: 214px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: inherit; font-size: var(--fs-3); padding: 4px 11px; border-radius: 8px;
+  border: 1px solid var(--muted); background: none; color: var(--fg); cursor: pointer; white-space: nowrap;
+  transition: color 120ms cubic-bezier(.2,.8,.2,1), border-color 120ms cubic-bezier(.2,.8,.2,1), background-color 120ms cubic-bezier(.2,.8,.2,1), transform 120ms cubic-bezier(.2,.8,.2,1); }
+@media (hover: hover) and (pointer: fine) { .rw-stop:hover:not(:disabled) { border-color: var(--bad-t); } }
+.rw-stop[data-ask="1"] { border-color: var(--bad-t); color: var(--bad-t); background: color-mix(in srgb, var(--bad) 8%, transparent); font-weight: 600; }
+.rw-stop:active:not(:disabled) { transform: scale(0.97); }
+.rw-stop:disabled { opacity: 0.6; cursor: default; }
+.rw-stop:focus-visible, .rw-held summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rw-card .r-detail { padding-left: 15px; font-variant-numeric: tabular-nums; }
+.rw-said { margin: 0; padding-left: 15px; text-align: right; font-size: var(--fs-2); color: var(--muted); }
+/* Empty it takes no room, but stays: a live region drawn from nothing is not read out. */
+.rw-said:empty { margin-top: -4px; }
+.rw-said.ask { color: var(--fg); }
+.rw-said.bad { color: var(--bad-t); }
+/* Amber is needs-you (ADR 0044), so only while the watch runs. */
+.rw-refused { color: var(--ask-t); }
+.ended .rw-refused { color: var(--muted); }
+.rw-held { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 6px; font-size: var(--fs-2); }
+.rw-held summary { list-style: none; display: flex; align-items: center; gap: 7px; min-height: 24px; border-radius: 6px; cursor: pointer; }
+.rw-held summary::-webkit-details-marker { display: none; }
+.rw-held[open] .rw-chev { transform: rotate(90deg); }
+.rw-held-list { list-style: none; margin: 4px 0 0; padding: 0 0 0 19px; display: flex; flex-direction: column; gap: 4px; }
+.rw-held-row { display: grid; grid-template-columns: minmax(40px, max-content) minmax(0, 1fr); gap: 0 8px; color: var(--muted); }
+.rw-held-at { font-variant-numeric: tabular-nums; }
+.rw-held-why { overflow-wrap: anywhere; }
+.rw-held-cmd { grid-column: 2; font: var(--fs-2) ui-monospace, Menlo, monospace; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rw-held-rest { margin: 4px 0 0; padding-left: 19px; color: var(--muted); }
 /* A done post or a Re-review's ask, in its review's detail line: news, not an error. */
 .r-note { margin: 0; font-size: var(--fs-2); color: var(--fg); display: flex; flex-wrap: wrap; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 .r-note .r-link { text-decoration: none; }
@@ -187,6 +225,7 @@ button.r-link:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   .r-steps li.now .r-mark, .r-dot.running { animation: none; }
   .r-steps li.now .r-mark { border-top-color: var(--accent); }
+  .rw-stop { transition: none; }
 }
 
 .r-log-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-2); color: var(--muted); }
