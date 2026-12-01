@@ -221,13 +221,19 @@ pub fn finished(p: &PaneView) -> Note {
 }
 
 /// A blocked-<key>.json from bash-guard, as a notification. `pane` finds the
-/// pane it names, for the label and the click.
+/// pane it names, for the label and the click. One that names a watch (the
+/// plan's slug) is titled by the watch: its pane shares the workspace's name
+/// with the person's own session.
 pub fn blocked_note(v: &Value, pane: &dyn Fn(&str) -> Option<PaneView>) -> Option<Note> {
     let reason = v.get("reason").and_then(Value::as_str).filter(|r| !r.is_empty())?;
     let cmd = v.get("command").and_then(Value::as_str).unwrap_or("");
     let id = v.get("pane").and_then(Value::as_str).unwrap_or("");
     let p = pane(id).unwrap_or_else(|| PaneView { id: id.into(), ..Default::default() });
-    let who = if p.title.is_empty() { "Claude".to_string() } else { p.label() };
+    let who = match v.get("watch").and_then(Value::as_str).filter(|w| !w.is_empty()) {
+        Some(slug) => format!("{slug} watch"),
+        None if p.title.is_empty() => "Claude".to_string(),
+        None => p.label(),
+    };
     Some(note(NoteKind::Blocked, &p, format!("{who} · blocked: {reason}"), clip(cmd, 200)))
 }
 
@@ -1121,6 +1127,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let unknown = blocked_note(&json!({"pane": "PX", "reason": "rm -rf"}), &|_| None).unwrap();
         assert_eq!(unknown.title, "Claude · blocked: rm -rf");
+    }
+
+    #[test]
+    fn a_watchs_blocked_banner_names_the_watch() {
+        let v = json!({"pane": "P1", "reason": "gh pr close, edit or ready in a watch", "command": "gh pr close 5", "watch": "shop-cart"});
+        let find = |id: &str| (id == "P1").then(|| pane("P1", "working"));
+        let n = blocked_note(&v, &find).unwrap();
+        assert_eq!(n.title, "shop-cart watch · blocked: gh pr close, edit or ready in a watch");
+        assert_eq!((n.body.as_str(), n.pane.as_str()), ("gh pr close 5", "P1"), "the click still goes to its pane");
+        assert_eq!(blocked_note(&v, &|_| None).unwrap().title, n.title, "a pane it can't find changes nothing");
+        // Merged with another, it is still named by its watch.
+        let other = blocked_note(&json!({"pane": "P1", "reason": "rm -rf", "command": "x", "watch": ""}), &find).unwrap();
+        assert_eq!(other.title, "🟢 shop-P1 · blocked: rm -rf", "no watch, the pane's label");
+        let m = merge(vec![n, other]);
+        assert_eq!((m.len(), m[0].body.as_str()), (1, "shop-cart watch, 🟢 shop-P1"));
     }
 
     #[test]

@@ -5590,7 +5590,7 @@ function verdictCore({ st, root, fetch = true, merge = false, as = null }) {
     lever: merge ? "ship --merge" : null,
     // The level ship would start a watch at, and (record) the watch this
     // plan has, as the app's Merge stage shows it.
-    watch: { ...watchLevel(st, lv), record: st ? WATCH.watchView(WATCH.readWatch(st.slug)) : null },
+    watch: { ...watchLevel(st, lv), record: st ? WATCH.watchView(WATCH.readWatch(st.slug), st.slug) : null },
     observeAt: !as && lv.observe && lv.observe !== lv.level ? { level: lv.observe, by: lv.observeFile ? `${lv.observeFile}: ${lv.observeBy}` : lv.observeBy } : null };
   // The level ship acts at: the policy's, or auto-merge on the person's word.
   const acting = merge ? "auto-merge" : level;

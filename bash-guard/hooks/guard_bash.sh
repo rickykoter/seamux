@@ -192,6 +192,73 @@ write_state() {
   fi
 }
 
+# clip TEXT N: sets clipped to TEXT's first N bytes, less a character cut in
+# two at their end (matching is byte-wise here, and a reader of UTF-8 may
+# refuse a file that holds half of one).
+clipped=""
+clip() {
+  local c k=0 need=0
+  clipped="${1:0:$2}"
+  [ "${#1}" -gt "$2" ] || return 0
+  while [ "$k" -lt 4 ] && [ "$k" -lt "${#clipped}" ]; do
+    k=$((k + 1))
+    c="${clipped:${#clipped}-k:1}"
+    case "$c" in
+      [$'\x80'-$'\xbf']) ;;
+      [$'\xc0'-$'\xdf']) need=2; break ;;
+      [$'\xe0'-$'\xef']) need=3; break ;;
+      [$'\xf0'-$'\xf7']) need=4; break ;;
+      *) break ;;
+    esac
+  done
+  [ "$need" -le "$k" ] || clipped="${clipped:0:${#clipped}-k}"
+}
+
+# What bash-guard refused a watch (ADR: the record of a watch's refusals): one
+# JSON line per refusal in watch-held-<slug>.jsonl in crew's state folder, its
+# last 50 kept. deep-plan's watchView reads the lines since the watch began,
+# and the Merge stage lists them; the file outlives the watch. It is written
+# whatever terminal the watch runs in. watch_slug is the plan's slug, read
+# from SEAMUX_WATCH (<slug>:<branch>); one that is not a plain name is not
+# written, since it becomes a file's name. Two refusals in the same instant
+# may lose a line: the record is for showing, and bash 3.2 has no lock. The
+# file is the person's alone to read, and a GitHub token or the word after
+# Bearer, token or Basic is masked in it, since the Merge stage draws it.
+watch_slug=""
+if [ -n "${SEAMUX_WATCH-}" ]; then
+  watch_slug="${SEAMUX_WATCH%%:*}"
+  [[ "$watch_slug" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}$ ]] || watch_slug=""
+fi
+mask_re='^(.*)((gh[pousr]_|github_pat_)[A-Za-z0-9_]+|(bearer|token|basic)[[:space:]]+[A-Za-z0-9_./+=-]{12,})(.*)$'
+masked=""
+mask() {
+  local n=0 t="$1"
+  while [ "$n" -lt 20 ] && [[ "$t" =~ $mask_re ]]; do
+    t="${BASH_REMATCH[1]}${BASH_REMATCH[3]:-${BASH_REMATCH[4]} }***${BASH_REMATCH[5]}"
+    n=$((n + 1))
+  done
+  masked="$t"
+}
+record_watch() {
+  local f tmp line lines=()
+  [ -n "$watch_slug" ] || return 0
+  f="$state_dir/watch-held-$watch_slug.jsonl"
+  mask "${cmd:0:1000}"
+  clip "$masked" 200
+  mkdir -p "$state_dir" 2>/dev/null || return 0
+  umask 077
+  { printf '{"at": %s, "reason": %s, "command": %s, "pane": %s}\n' "$(held_at)" "$(json_str "$1")" \
+    "$(json_str "$clipped")" "$(json_str "${SEAMUX_PANE_ID:-}")" >>"$f"; } 2>/dev/null || return 0
+  { while IFS= read -r line; do lines+=("$line"); done <"$f"; } 2>/dev/null
+  [ "${#lines[@]}" -gt 50 ] || return 0
+  tmp="$f.$$"
+  if { printf '%s\n' "${lines[@]:${#lines[@]}-50}" >"$tmp"; } 2>/dev/null; then
+    mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  else
+    rm -f "$tmp" 2>/dev/null
+  fi
+}
+
 # How a block reaches the person. In cmux, cmux notify. In a pane of the
 # seamux app's own tmux (SEAMUX_BACKEND=tmux), files in crew's state folder:
 # blocked-<pane>.json, which the app posts as a banner and deletes (ADR 0053),
@@ -203,14 +270,17 @@ write_state() {
 held_branch=""
 held_pr=""
 tell_block() {
-  local reason="$1" kind="$2" body key cut=false branch=null pr=null
-  body="$(printf '%s' "$cmd" | head -c 200)"
+  local reason="$1" kind="$2" body key cut=false branch=null pr=null watch=""
+  clip "$cmd" 200
+  body="$clipped"
+  # The banner names the watch whose command this was.
+  [ -z "$watch_slug" ] || watch=", \"watch\": $(json_str "$watch_slug")"
   if [ "${SEAMUX_BACKEND:-}" = tmux ]; then
     key="${SEAMUX_PANE_ID:-${SEAMUX_WORKSPACE_ID:-}}"
     [[ "$key" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || return 0
-    write_state "blocked-$key.json" "$(printf '{"pane": %s, "workspace": %s, "reason": %s, "command": %s, "at": %s}' \
+    write_state "blocked-$key.json" "$(printf '{"pane": %s, "workspace": %s, "reason": %s, "command": %s, "at": %s%s}' \
       "$(json_str "${SEAMUX_PANE_ID:-}")" "$(json_str "${SEAMUX_WORKSPACE_ID:-}")" \
-      "$(json_str "$reason")" "$(json_str "$body")" "$(date +%s)")"
+      "$(json_str "$reason")" "$(json_str "$body")" "$(date +%s)" "$watch")"
     # Nothing to offer: an earlier block's record must not stay on offer
     # either, since it is no longer what this pane was last refused.
     if [ "$kind" = none ]; then
@@ -266,6 +336,7 @@ finish_block() {
   # What it would have done, for Claude and for the held record.
   measure_effect
   tell_block "$reason" "$kind"
+  record_watch "$reason"
   printf 'Blocked by bash-guard: %s\nCommand: %s\n%s%sIf this is intentional, ask the user to run it manually.\n' \
     "$reason" "$cmd" "$effect_text" "${effect_text:+$NL}" >&2
   exit 2

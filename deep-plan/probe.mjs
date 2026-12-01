@@ -11190,6 +11190,41 @@ if (want("watch: after the landing")) {
     ok("ship --dry-run --json: on a merged PR it exits 0 and still carries the running watch for the app",
       sd.status === 0 && sv.watch && sv.watch.record && sv.watch.record.status === "running" && sv.watch.record.pr === 31, sd.status + " " + sd.stdout.slice(0, 400) + sd.stderr.slice(-400));
   }
+  {
+    // What bash-guard refused the watch, from its record in crew's state
+    // folder: since the watch began, the newest three first.
+    const cache = path.join(WT, "cache"), held = path.join(cache, "cmux-crew", "watch-held-wd.jsonl");
+    const refused = (env = {}) => { const r = dp({ XDG_CACHE_HOME: cache, ...env }, "ship", "wd", "--dry-run", "--json"); try { return JSON.parse(r.stdout).watch.record.refused; } catch { return r.stdout + r.stderr; } };
+    const none = refused();
+    ok("watchView: with no record of refusals, refused is empty", none && none.count === 0 && none.last.length === 0, JSON.stringify(none));
+    const t0 = Date.parse(JSON.parse(dp({}, "ship", "wd", "--dry-run", "--json").stdout).watch.record.startedAt);
+    const line = (at, n) => JSON.stringify({ at, reason: `reason ${n}`, command: `cmd ${n}`, pane: "P-1" });
+    fs.mkdirSync(path.dirname(held), { recursive: true });
+    fs.writeFileSync(held, [line(t0 - 1, "before"), line(t0, 1), "not json", "null", '{"at": "x"}', line(t0 + 5, 2), line(t0 + 6, 3), line(t0 + 7, 4), '{"at": 1'].join("\n"));
+    const r = refused();
+    ok("watchView: refused counts the lines since the watch began, not one before it or one it can't read", r && r.count === 4, JSON.stringify(r));
+    ok("watchView: last is the newest three, newest first, each with at, reason and command",
+      JSON.stringify(r.last) === JSON.stringify([4, 3, 2].map(n => ({ at: t0 + n + 3, reason: `reason ${n}`, command: `cmd ${n}` }))), JSON.stringify(r));
+    fs.writeFileSync(held, "x".repeat(3e6) + "\n" + line(t0 + 8, 5) + "\n");
+    const big = refused();
+    ok("watchView: of a file grown past what the guard keeps, only the end is read", big && big.count === 1 && big.last[0].command === "cmd 5", JSON.stringify(big));
+    fs.rmSync(held); fs.mkdirSync(held);
+    const dir = refused();
+    ok("watchView: a record that is a folder reads as none", dir && dir.count === 0, JSON.stringify(dir));
+    fs.rmdirSync(held);
+    const W = await import("./lib/watch.mjs");
+    const was = process.env.XDG_CACHE_HOME;
+    process.env.XDG_CACHE_HOME = cache;
+    const bare = W.watchView({ status: "running", startedAt: new Date(t0).toISOString() }, "../cmux-crew/watch-held-wd");
+    const noSlug = W.watchView({ status: "running", startedAt: new Date(t0).toISOString() });
+    if (was === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = was;
+    ok("watchView: a slug that is no plain name, or none, reads no file", bare.refused.count === 0 && noSlug.refused.count === 0, JSON.stringify([bare, noSlug]));
+    // The guard's own line reads back: the two sides agree on the file and its fields.
+    const g = spawnSync("bash", [path.join(HERE, "..", "bash-guard", "hooks", "guard_bash.sh")], { encoding: "utf8", input: JSON.stringify({ tool_input: { command: "gh pr close 31" } }),
+      env: { PATH: process.env.PATH, HOME: path.join(WT, "home"), XDG_CACHE_HOME: cache, SEAMUX_WATCH: "wd:dev/d" } });
+    const gr = refused();
+    ok("watchView: a command bash-guard refuses in this watch is read back", g.status === 2 && gr.count === 1 && gr.last[0].command === "gh pr close 31" && /^gh pr close/.test(gr.last[0].reason) && gr.last[0].at >= t0, g.status + JSON.stringify(gr));
+  }
   landIs("done");
   x = nx();
   const obsId = ((x.checks || [])[0] || {}).id;
