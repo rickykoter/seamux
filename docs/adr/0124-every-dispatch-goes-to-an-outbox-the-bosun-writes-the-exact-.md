@@ -1,6 +1,6 @@
 # 0124. Every dispatch goes to an outbox. The Bosun writes the exact payload with `seamux bosun outbox add`, and a person sends it from the app's rail card or with `seamux bosun outbox send <id>`. The Bosun's settings no longer let dispatch out of the sandbox or prompt for it.
 
-Date: 2026-12-01
+Date: 2026-11-30
 
 ## Status
 

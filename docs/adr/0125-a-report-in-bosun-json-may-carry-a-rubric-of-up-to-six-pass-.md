@@ -1,6 +1,6 @@
 # 0125. A report in bosun.json may carry a rubric of up to six pass/fail criteria, and the starters get defaults. The Bosun grades each criterion in its results with evidence, and `report done` refuses a missing verdict. `seamux bosun report keep <run>` saves a run as known-good. When a later run fails a criterion the kept run passed, that shows as a Rubric section that needs the person.
 
-Date: 2026-12-01
+Date: 2026-11-30
 
 ## Status
 
