@@ -81,6 +81,8 @@ enum Msg {
     Folders(String, Vec<Folder>),
     At(String, Option<SystemTime>),
     Now(String),
+    /// The kqueue thread ended: nothing more comes of exits and files.
+    Failed,
     Ask,
     Stop,
 }
@@ -251,7 +253,10 @@ impl Files {
 
     /// The keys a change at `path` is for, and whether a watched folder (or
     /// one waited for) itself came, went or moved.
-    fn heard(&self, path: &Path) -> (BTreeSet<String>, bool) {
+    /// A change to what a folder is (its mode, its times) is neither.
+    fn heard(&self, kind: &notify::EventKind, path: &Path) -> (BTreeSet<String>, bool) {
+        use notify::event::{EventKind, ModifyKind};
+        let itself = !matches!(kind, EventKind::Modify(ModifyKind::Metadata(_) | ModifyKind::Data(_)));
         let mut keys = BTreeSet::new();
         let mut moved = false;
         for (key, folders) in &self.want {
@@ -259,7 +264,7 @@ impl Files {
                 if f.hears(path) {
                     keys.insert(key.clone());
                 }
-                if f.dir.starts_with(path) {
+                if itself && f.dir.starts_with(path) {
                     moved = true;
                     keys.insert(key.clone());
                 }
@@ -300,7 +305,7 @@ impl Watch {
         let config = notify::Config::default().with_event_kinds(EventKindMask::CORE);
         let watcher = notify::RecommendedWatcher::new(move |e| { let _ = t.send(Msg::Heard(e)); }, config).map_err(|e| e.to_string())?;
         let t = tx.clone();
-        let kq = kq::Queue::start(move |key| { let _ = t.send(Msg::Now(key)); })?;
+        let kq = kq::Queue::start(move |key| { let _ = t.send(key.map_or(Msg::Failed, Msg::Now)); })?;
         let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new() };
         std::thread::Builder::new().name("watch".into()).spawn(move || run(files, every, &rx, &out)).map_err(|e| e.to_string())?;
         Ok((Watch { _stop: Arc::new(Stop(tx.clone())), tx, kq: Arc::new(kq) }, wakes))
@@ -378,7 +383,7 @@ fn hear(files: &mut Files, core: &mut Core, m: Msg) {
             }
             let mut moved = e.need_rescan();
             for p in &e.paths {
-                let (keys, m) = files.heard(p);
+                let (keys, m) = files.heard(&e.kind, p);
                 keys.iter().for_each(|k| core.mark(now, k));
                 moved |= m;
             }
@@ -406,6 +411,7 @@ fn hear(files: &mut Files, core: &mut Core, m: Msg) {
             core.at.insert(key, t);
         }
         Msg::Now(key) => core.mark(now, &key),
+        Msg::Failed => core.mark_full(now, Full::Dropped),
         Msg::Ask => core.mark_full(now, Full::Asked),
         Msg::Stop => {}
     }
@@ -427,6 +433,8 @@ mod kq {
     struct Held {
         pids: HashMap<usize, Vec<String>>,
         files: HashMap<usize, (String, OwnedFd)>,
+        /// The thread failed: no key given from here on would be heard of.
+        dead: bool,
     }
 
     pub struct Queue {
@@ -436,6 +444,9 @@ mod kq {
 
     /// The user event that ends the thread.
     const STOP: usize = 1;
+    /// The one a test sends to have its wait fail.
+    #[cfg(test)]
+    const FAIL: usize = 2;
 
     fn change(fd: &OwnedFd, ident: usize, filter: i16, flags: u16, fflags: u32) -> bool {
         let ev = libc::kevent { ident, filter, flags, fflags, data: 0, udata: std::ptr::null_mut() };
@@ -444,7 +455,7 @@ mod kq {
     }
 
     impl Queue {
-        pub fn start(heard: impl Fn(String) + Send + 'static) -> Result<Queue, String> {
+        pub fn start(heard: impl Fn(Option<String>) + Send + 'static) -> Result<Queue, String> {
             // SAFETY: kqueue() returns a new descriptor or -1.
             let raw = unsafe { libc::kqueue() };
             if raw < 0 {
@@ -467,7 +478,7 @@ mod kq {
             }
             // Held through the change, so an exit at once finds its key.
             let mut h = self.held.lock().unwrap_or_else(|p| p.into_inner());
-            let on = change(&self.fd, pid as usize, libc::EVFILT_PROC, libc::EV_ADD | libc::EV_ONESHOT, libc::NOTE_EXIT);
+            let on = !h.dead && change(&self.fd, pid as usize, libc::EVFILT_PROC, libc::EV_ADD | libc::EV_ONESHOT, libc::NOTE_EXIT);
             if on {
                 let keys = h.pids.entry(pid as usize).or_default();
                 if !keys.iter().any(|k| k == key) {
@@ -486,11 +497,19 @@ mod kq {
             let mut h = self.held.lock().unwrap_or_else(|p| p.into_inner());
             // One file per key: the one before is closed, which ends its filter.
             h.files.retain(|_, (k, _)| k != key);
-            let on = change(&self.fd, ident, libc::EVFILT_VNODE, libc::EV_ADD | libc::EV_CLEAR, what);
+            let on = !h.dead && change(&self.fd, ident, libc::EVFILT_VNODE, libc::EV_ADD | libc::EV_CLEAR, what);
             if on {
                 h.files.insert(ident, (key.into(), fd));
             }
             on
+        }
+    }
+
+    #[cfg(test)]
+    impl Queue {
+        pub fn fail(&self) {
+            change(&self.fd, FAIL, libc::EVFILT_USER, libc::EV_ADD | libc::EV_CLEAR, 0);
+            change(&self.fd, FAIL, libc::EVFILT_USER, 0, libc::NOTE_TRIGGER);
         }
     }
 
@@ -500,23 +519,39 @@ mod kq {
         }
     }
 
-    fn run(fd: &OwnedFd, held: &Mutex<Held>, heard: impl Fn(String)) {
+    /// The thread: its wait failing is told, as is every key it had.
+    fn run(fd: &OwnedFd, held: &Mutex<Held>, heard: impl Fn(Option<String>)) {
+        let Err(e) = serve(fd, held, &heard) else { return };
+        eprintln!("seamux: watch: kqueue: {e}");
+        let mut h = held.lock().unwrap_or_else(|p| p.into_inner());
+        h.dead = true;
+        let files = std::mem::take(&mut h.files).into_values().map(|(k, _)| k);
+        let pids = std::mem::take(&mut h.pids).into_values().flatten();
+        pids.chain(files).for_each(|k| heard(Some(k)));
+        heard(None);
+    }
+
+    /// Until STOP, or an error.
+    fn serve(fd: &OwnedFd, held: &Mutex<Held>, heard: &impl Fn(Option<String>)) -> std::io::Result<()> {
         loop {
             // SAFETY: an all-zero kevent is valid, and the kernel fills it.
             let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
             // SAFETY: room for the one event asked for; no timeout.
             let n = unsafe { libc::kevent(fd.as_raw_fd(), std::ptr::null(), 0, &mut ev, 1, std::ptr::null()) };
             if n < 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
                     continue;
                 }
-                return;
+                return Err(e);
             }
             let mut keys = Vec::new();
             // Copied out: kevent is packed, and a field of it cannot be borrowed.
             let (filter, ident, fflags) = (ev.filter, ev.ident, ev.fflags);
             match filter {
-                libc::EVFILT_USER => return,
+                #[cfg(test)]
+                libc::EVFILT_USER if ident == FAIL => return Err(std::io::Error::other("a test's")),
+                libc::EVFILT_USER => return Ok(()),
                 libc::EVFILT_PROC => {
                     keys = held.lock().unwrap_or_else(|p| p.into_inner()).pids.remove(&ident).unwrap_or_default();
                 }
@@ -529,7 +564,7 @@ mod kq {
                 }
                 _ => {}
             }
-            keys.into_iter().for_each(&heard);
+            keys.into_iter().for_each(|k| heard(Some(k)));
         }
     }
 }
@@ -539,7 +574,7 @@ mod kq {
     //! No kqueue: a process's exit and a held-open file wait for the sweep.
     pub struct Queue;
     impl Queue {
-        pub fn start(_: impl Fn(String) + Send + 'static) -> Result<Queue, String> {
+        pub fn start(_: impl Fn(Option<String>) + Send + 'static) -> Result<Queue, String> {
             Ok(Queue)
         }
         pub fn exit(&self, _: &str, pid: i32) -> bool {
@@ -832,6 +867,53 @@ mod tests {
         fs::remove_file(&p).unwrap();
         assert!(heard(&rx, "log", SOON), "removed: a last wake");
         assert!(!w.file("log", &p), "and there is no file to watch");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_kqueue_that_fails_says_so_and_later_asks_are_not_lost() {
+        let d = Dir::new("kqfail");
+        let p = d.0.join("log.jsonl");
+        fs::write(&p, "").unwrap();
+        let (w, rx) = Watch::start().unwrap();
+        let mut c = std::process::Command::new("/bin/sleep").arg("600").spawn().unwrap();
+        w.exit("server", c.id() as i32);
+        assert!(w.file("log", &p));
+        drain(&rx);
+        w.kq.fail();
+        let end = Instant::now() + SOON;
+        let (mut seen, mut full) = (BTreeSet::new(), None);
+        while full.is_none() && Instant::now() < end {
+            if let Ok(w) = rx.recv_timeout(SOON) {
+                seen.extend(w.keys);
+                full = full.or(w.full);
+            }
+        }
+        assert_eq!((full, seen), (Some(Full::Dropped), keys(&["log", "server"])));
+        drain(&rx);
+        // Its process still runs, but nobody would tell of its end: look now.
+        w.exit("again", c.id() as i32);
+        assert!(heard(&rx, "again", SOON));
+        assert!(!w.file("log", &p));
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folders_own_mode_and_times_wake_nobody() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("itself");
+        let sub = d.0.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let (_w, rx) = watching(&sub);
+        for mode in [0o700, 0o755] {
+            fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        fs::File::open(&sub).unwrap().set_modified(SystemTime::now() - S(60)).unwrap();
+        assert!(!heard(&rx, "k", QUIET));
+        fs::rename(&sub, d.0.join("moved")).unwrap();
+        assert!(heard(&rx, "k", SOON), "the folder itself moved away");
     }
 
     #[test]
