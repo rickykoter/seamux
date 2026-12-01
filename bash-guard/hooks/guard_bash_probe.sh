@@ -571,6 +571,7 @@ for mode in $modes; do
   m_says "$mode" 'git -c core.worktree=/x reset --hard' 'Not measured: it sets git config with -c'
   # -e inside a flag cluster keeps its pattern: new.txt is excluded.
   m_says "$mode" 'git clean -fde new.txt' 'It would have: remove nothing'
+  m_says "$mode" 'git clean -fdenew.txt' 'It would have: remove nothing'
   # A forced checkout that names its files is measured over those files.
   m_says "$mode" 'git checkout -f -- f3.txt' 'It would have: discard uncommitted changes in 1 file' ' M f3.txt'
   m_says "$mode" 'git checkout -f feat f3.txt f4.txt' 'It would have: discard uncommitted changes in 2 files'

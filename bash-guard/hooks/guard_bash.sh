@@ -1072,8 +1072,11 @@ check_segment() {
     fi
     shopt -s nocasematch
   fi
+  # -e takes the rest of its cluster as a pattern (-fdenew.txt is -f -d
+  # -e new.txt), so an f ahead of any e forces it, whatever follows.
   if git_args "$seg" clean &&
-    { has "$args" '--f[a-z]*|-[[:alnum:]]*f[[:alnum:]]*' || [[ "$seg" =~ requireforce ]]; }; then
+    { has "$args" '--f[a-z]*|-[[:alnum:]]*f[[:alnum:]]*|-[a-df-z0-9]*f[^[:space:]]*' ||
+      [[ "$seg" =~ requireforce ]]; }; then
     block "git clean -f"
     want_measure clean "$1"
   fi

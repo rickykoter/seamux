@@ -220,6 +220,12 @@ block git clean --force
 block git clean --force -d
 block git clean -d --force
 block git -c clean.requireForce=false clean -d
+# -e takes the rest of its cluster: these force, with a joined pattern.
+block git clean -fdenew.txt
+block git clean -fde.cache
+block git clean -dfe*.log
+# Here the f is in -e's pattern, so nothing forces it.
+allow git clean -ndef.txt
 allow git clean -n
 allow git clean -nd
 allow git clean --dry-run
