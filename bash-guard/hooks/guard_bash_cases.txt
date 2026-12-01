@@ -1146,6 +1146,10 @@ block bash <<'EOF'\nGIT_EDITOR=true git commit -m 'gh pr close 5 note'\nEOF
 block bash -c \"# it's\n\\$1 api -X PATCH repos/o/r/x\" _ gh
 block bash -c \"cat <<X\nit's\nX\ngit \\\"\\$@\\\"\" _ push origin main
 allow bash -c 'echo \"${18446744073709551617}\" $9' _ a
+# a word the cheap tests look for may be spelled as the regex reads it
+block git commit -m 'fix $(xargs gh api -X PATCH repos/o/r/pulls/1)'
+block echo 'git push origin main' | xargs s'h' -c
+block a=git; b=push; eval \"$a $b origin main\"
 # aliases, merges and force-pushes
 block gh alias set m 'pr merge'
 block git config alias.fp 'push --force'

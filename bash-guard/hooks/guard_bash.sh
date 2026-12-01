@@ -142,7 +142,9 @@ json_str() {
 
 # crew's state folder, where the app reads what bash-guard writes: the same
 # place crew-core's xdg_cache() names.
-state_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/cmux-crew"
+# With no HOME there is no folder, and nothing is told: the guard still checks
+# the command (set -u would end it, and its hook fails closed).
+state_dir="${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/cmux-crew"
 
 # What a held record lets the person do with a blocked command (ADR 0095):
 # run it (the git blocks), only copy it (the rest), or nothing (a hook or
@@ -309,8 +311,9 @@ ask() {
 # unclosed quote keeps the rest as one command, which can only match more.
 #
 # The split goes line by line: matching a regex against the whole remainder
-# at every separator made a 3000-line heredoc take 20s, past the hook's 5s
-# timeout. guard_bash_probe.sh times three long commands.
+# at every separator made a 3000-line heredoc take 20s, past the hook's
+# 15 s timeout, which refuses the command. guard_bash_probe.sh times long
+# commands, in a watch and outside one.
 
 NL=$'\n'
 q="'"
@@ -1705,16 +1708,26 @@ watch_from_ref() {
 # watch_segment SEGMENT RAW: the watch's holds on one command. SEGMENT has
 # quoted text squashed (a commit message or a comment's body is one word, so
 # naming a command in it is not running it); RAW is the segment as given.
+#
+# A cheap test comes first (n0e6f2117): every hold below needs one of these
+# words in SEGMENT, spelled out, so a line that names none is done. Only this
+# function's own tests are skipped, on the text it is given: what a shell
+# runs, a pipe, a value or an argument is looked at before it.
 watch_segment() {
   local seg="$1"
-  if git_args "$seg" push; then
+  case "$seg" in
+    *push* | *gh* | *checkout* | *restore* | *merge* | *pull* | *cherry-pick* | *rebase* | *revert* | \
+      *config* | *alias* | *curl* | *wget* | *http* | *xh*) ;;
+    *) return 0 ;;
+  esac
+  if [[ "$seg" == *push* ]] && git_args "$seg" push; then
     # git's own options before push (-C another repo, -c config) are refused.
     if ! [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+push([[:space:]]|$) ]] || ! watch_push_ok "$args"; then
       block "a push in a watch to anything but origin's ${watch_branch:-(SEAMUX_WATCH names no branch)}"
     fi
   fi
   # A subcommand in quotes is read too: `gh pr "close"`.
-  if after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
+  if [[ "$seg" == *gh* && "$seg" == *pr* ]] && after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
     block "gh pr close, edit or ready in a watch"
   fi
   # watch_api reads SEGMENT, squashed like every other hold's text, so a
@@ -1735,25 +1748,27 @@ watch_segment() {
   # HEAD (git checkout <ref> -- <path>, git restore --source <ref>). A
   # checkout of <ref> <path> with no -- reads like a branch switch, and is
   # not caught here.
-  if { git_args "$seg" checkout || git_args "$seg" restore; } && has "$args" '--ou[a-z]*|--th[a-z]*|-2|-3'; then
+  if [[ "$seg" == *checkout* || "$seg" == *restore* ]] && { git_args "$seg" checkout || git_args "$seg" restore; } && has "$args" '--ou[a-z]*|--th[a-z]*|-2|-3'; then
     block "git checkout/restore --ours or --theirs in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" 'merge|pull|cherry-pick|rebase|revert' &&
+  if [[ "$seg" == *merge* || "$seg" == *pull* || "$seg" == *cherry-pick* || "$seg" == *rebase* || "$seg" == *revert* ]] &&
+    git_args "$seg" 'merge|pull|cherry-pick|rebase|revert' &&
     [[ "$args" =~ (-X|--strategy-option)[[:space:]=]*[\"${q}]?(ours|theirs)|(-s|--strategy)[[:space:]=]*[\"${q}]?ours ]]; then
     block "a merge taking one side of every conflict in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" merge-file && has "$args" '--ou[a-z]*|--t[a-z]*|--u[a-z]*'; then
+  if [[ "$seg" == *merge-file* ]] && git_args "$seg" merge-file && has "$args" '--ou[a-z]*|--t[a-z]*|--u[a-z]*'; then
     block "git merge-file --ours, --theirs or --union in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" checkout && watch_from_ref checkout "$args"; then
+  if [[ "$seg" == *checkout* ]] && git_args "$seg" checkout && watch_from_ref checkout "$args"; then
     block "git checkout of a file from another ref in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" restore && watch_from_ref restore "$args"; then
+  if [[ "$seg" == *restore* ]] && git_args "$seg" restore && watch_from_ref restore "$args"; then
     block "git restore --source of another ref in a watch (L13: resolve each hunk by hand)"
   fi
   # An alias would hide a merge, an approval or a force-push from the checks
   # above: gh alias set or import, git config alias.*, and git -c alias.*,
   # their words quoted or not.
+  [[ "$seg" == *alias* ]] || return 0
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+alias[[:space:]]+[\"${q}]?(set|import)[\"${q}]?([[:space:]]|$) ]] ||
     { git_args "$seg" config && [[ "$args" =~ [[:space:]][\"${q}]?alias\. ]]; } ||
     [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+(.*[[:space:]])?-c[[:space:]]*[\"${q}]?alias\. ]]; then
@@ -2250,6 +2265,11 @@ watch_wrapped() {
 
 watch_checks() {
   local seg="$1" raw="$2"
+  # No shell, eval, watch(1) or xargs named: there is no text to read.
+  case "$raw" in
+    *sh* | *eval* | *watch* | *xargs*) ;;
+    *) watch_segment "$seg" "$raw"; return 0 ;;
+  esac
   if [ "$sdepth" -lt 3 ] && [ "${#raw}" -le 4000 ]; then watch_wrapped "$raw"; fi
   if [ "$sdepth" -ge 3 ] || ! shell_text "$raw"; then
     watch_segment "$seg" "$raw"
@@ -2275,7 +2295,8 @@ watch_checks() {
 pipe_text() {
   local i n w IFS=' '
   runs=""
-  [ -n "$1" ] || return 1
+  case "$2" in *sh* | *xargs*) ;; *) return 1 ;; esac
+  case "$1" in *echo* | *printf*) ;; *) return 1 ;; esac
   [[ "$2" =~ $shell_cmd_re ]] && [[ "$1" =~ $echo_cmd_re ]] || return 1
   [ "${#1}" -le 4000 ] && [ "${#2}" -le 4000 ] || return 1
   shwords "$2" || return 1

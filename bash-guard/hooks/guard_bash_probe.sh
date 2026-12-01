@@ -5,7 +5,8 @@
 # runs twice: once with python3 reading the payload, once with python3 off
 # PATH so the plain-shell fallback reads it. Then a few checks on the guard
 # itself: the fallback says so, an unreadable payload is waved through loudly,
-# and a long heredoc stays well inside the hook's 5s timeout.
+# and a long heredoc, in a watch and outside one, stays well inside the hook's
+# 15 s timeout, which refuses the command when it runs out (onFailure block).
 #
 #   bash bash-guard/hooks/guard_bash_probe.sh
 set -u
@@ -177,6 +178,68 @@ for big in "$quoted\\nEOF\\nrm -rf ~" "$stray\\nEOF\\nrm -rf ~" "echo $oneline; 
     runs=$((runs + 1))
   done
 done
+
+# With HOME and XDG_CACHE_HOME unset the guard still answers with 0 or 2: any
+# other exit refuses the command (onFailure block).
+for mode in $modes; do
+  for c in 'git status|0' 'git reset --hard|2'; do
+    (unset HOME XDG_CACHE_HOME; export SEAMUX_BACKEND=tmux SEAMUX_PANE_ID=P-1; hook "$mode" "{\"tool_input\":{\"command\":\"${c%|*}\"}}"; exit "$rc")
+    got=$?
+    [ "$got" = "${c##*|}" ] || fail "[$mode] no HOME, ${c%|*}: want exit ${c##*|}, got $got"
+    runs=$((runs + 1))
+  done
+done
+
+# A long heredoc into a shell, every line a command the guard looks at, with
+# a dangerous line at its end: in a watch too, where each line also meets the
+# watch's holds (n0e6f2117). Held by CPU time, since load and a sleeping
+# machine stretch the clock: 12 s of the hook's 15 on any machine, and in a
+# watch at most 1.7 times what it takes outside one, which no machine's speed
+# changes (it was 2.2 times before the watch's holds skipped a line that
+# names none of their words).
+# child_cpu: sets cpu to the CPU milliseconds of this shell's children so far.
+child_cpu() {
+  local line m s f
+  times >"$nopy/times"
+  { read -r line; read -r line; } <"$nopy/times"
+  cpu=0
+  for m in $line; do
+    m="${m%s}"
+    s="${m##*m}"
+    f="${s#*[.,]}000"
+    cpu=$((cpu + (${m%%m*} * 60 + ${s%%[.,]*}) * 1000 + 10#${f:0:3}))
+  done
+}
+for kind in "git add a b" "gh pr view 5 -q 'x y'"; do
+  long="bash <<'EOF'"
+  i=0
+  while [ $i -lt 3000 ]; do
+    long="$long\\n$kind $i"
+    i=$((i + 1))
+  done
+  for wenv in "" "demo:dev/x"; do
+    last="rm -rf ~"
+    [ -z "$wenv" ] || last="git push origin main"
+    for mode in $modes; do
+      child_cpu
+      start=$cpu
+      hook "$mode" "{\"tool_input\":{\"command\":\"$long\\n$last\\nEOF\"}}"
+      child_cpu
+      took=$((cpu - start))
+      [ "$rc" = 2 ] || fail "[$mode] a 3000-line heredoc of '$kind' ending in '$last', SEAMUX_WATCH '$wenv': want block, exit $rc"
+      [ "$took" -le 12000 ] || fail "[$mode] a 3000-line heredoc of '$kind', SEAMUX_WATCH '$wenv', took $took ms of CPU"
+      if [ -z "$wenv" ]; then
+        case "$mode" in python3) out_py=$took ;; *) out_sh=$took ;; esac
+      else
+        case "$mode" in python3) base=$out_py ;; *) base=$out_sh ;; esac
+        [ $((took * 10)) -le $((base * 17)) ] ||
+          fail "[$mode] a 3000-line heredoc of '$kind' took $took ms of CPU in a watch, $base ms outside one"
+      fi
+      runs=$((runs + 1))
+    done
+  done
+done
+wenv=""
 
 # How a block is told. In a pane of the seamux app's tmux (SEAMUX_BACKEND=tmux)
 # it writes blocked-<pane>.json into crew's state folder, a JSON object with
