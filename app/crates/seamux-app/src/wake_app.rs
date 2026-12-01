@@ -45,7 +45,7 @@ pub async fn wake_reviews(dir: String) -> Result<Value, String> {
         if dir.is_empty() {
             return Ok(Value::Array(Vec::new()));
         }
-        let stamp = folder_stamp(&crew_board::review::reviews_dir(), is_review_file);
+        let stamp = crew_core::plan_rows::folder_stamp(&crew_board::review::reviews_dir(), is_review_file);
         static CACHE: Cache = std::sync::OnceLock::new();
         if let Some(v) = cached(&CACHE, &dir, stamp) {
             return Ok(v);
@@ -98,39 +98,6 @@ fn is_review_file(name: &str) -> bool {
     name.ends_with(".json") && ![".rows.json", ".seen.json", ".incoming.json"].iter().any(|x| name.ends_with(x))
 }
 
-/// A stamp that moves whenever a file `keep` names is written, added or
-/// removed: the newest change time among them, and their count. lookout and
-/// deep-plan rewrite their files in place, so the folder's own time is not
-/// enough. None when the folder cannot be read.
-fn folder_stamp(folder: &std::path::Path, keep: fn(&str) -> bool) -> Option<u128> {
-    let entries = std::fs::read_dir(folder).ok()?;
-    let (mut newest, mut n) = (0u128, 0u128);
-    for e in entries.flatten() {
-        if !keep(&e.file_name().to_string_lossy()) {
-            continue;
-        }
-        n += 1;
-        let t = e.metadata().and_then(|m| m.modified()).ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
-        newest = newest.max(t);
-    }
-    Some(newest.wrapping_mul(1_000_003).wrapping_add(n))
-}
-
-/// A stamp over every plan's sealed scenarios, verdicts and revisions, by
-/// their files' times alone (never their contents); 0 with no sealed folder.
-fn sealed_stamp(root: &std::path::Path) -> u128 {
-    let Ok(entries) = std::fs::read_dir(root) else { return 0 };
-    let mut acc = 0u128;
-    for e in entries.flatten() {
-        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            let s = folder_stamp(&e.path(), |n| n == "scenarios.json" || n == "verdicts.json" || n == "revisions.json").unwrap_or(0);
-            acc = acc.wrapping_mul(31).wrapping_add(s);
-        }
-    }
-    acc
-}
-
 /// The plans rooted at worktree `dir`, as `deep-plan status --json` gives
 /// them (each with its title and every increment's go and done times): the
 /// Wake names a turn after the increment whose window holds it.
@@ -140,39 +107,8 @@ pub async fn wake_plans(dir: String) -> Result<Value, String> {
         if dir.is_empty() {
             return Ok(Value::Array(Vec::new()));
         }
-        // A row comes from a plan's state file and, for its title, its
-        // archived spec (deep-plan's keys folder), so the answer is kept until
-        // a file in either is written. Each folder as deep-plan resolves it.
-        let folder = |var: &str, name: &str| {
-            std::env::var_os(var).filter(|s| !s.is_empty()).map(std::path::PathBuf::from)
-                .unwrap_or_else(|| crew_core::py::home().join(".claude/deep-plan").join(name))
-        };
-        let stamp = match (
-            folder_stamp(&folder("DEEP_PLAN_STATE_DIR", "state"), |n| n.ends_with(".json")),
-            folder_stamp(&folder("DEEP_PLAN_KEYS_DIR", "keys"), |n| n.ends_with(".spec.json")),
-        ) {
-            (Some(a), Some(b)) => Some(a.wrapping_mul(31).wrapping_add(b)),
-            (Some(a), None) => Some(a),
-            _ => None,
-        }
-        // A plan's scenarios summary comes from its sealed folder: a judge or
-        // revise run that writes only there moves the stamp too (times only).
-        .map(|s| s.wrapping_mul(31).wrapping_add(sealed_stamp(&folder("DEEP_PLAN_SEALED_DIR", "sealed"))));
-        static CACHE: Cache = std::sync::OnceLock::new();
-        if let Some(v) = cached(&CACHE, &dir, stamp) {
-            return Ok(v);
-        }
-        let script = crew_core::dp_engine::script();
         let node = crew_board::act::node().unwrap_or_else(|| "node".into());
-        let (code, out, err) = crew_core::py::run(&node, &[&script.to_string_lossy(), "status", "--json"], std::time::Duration::from_secs(15))
-            .ok_or("deep-plan status did not run (no node, or it timed out)")?;
-        if code != 0 {
-            return Err(format!("deep-plan status failed: {}", err.trim().lines().last().unwrap_or("")));
-        }
-        let rows: Vec<Value> = serde_json::from_str(&out).map_err(|_| "deep-plan status printed no plans".to_string())?;
-        let v = Value::Array(plans_rooted(rows, &dir));
-        store(&CACHE, dir, stamp, &v);
-        Ok(v)
+        Ok(Value::Array(plans_rooted(crew_core::plan_rows::rows(&node)?, &dir)))
     })
     .await
 }
@@ -462,6 +398,7 @@ pub fn wakefile(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crew_core::plan_rows::{folder_stamp, sealed_stamp};
 
     #[test]
     fn plans_rooted_keeps_the_worktrees_plans_only() {

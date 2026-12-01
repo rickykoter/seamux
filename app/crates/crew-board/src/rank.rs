@@ -388,6 +388,8 @@ struct Ctx {
     landings: std::collections::HashMap<String, crew_core::landing::View>,
     cost_map: Map<String, Value>,
     jmap: Map<String, Value>,
+    /// Every pane file, read once for the whole ranking.
+    panes: Vec<crew_core::status::Pane>,
     stuck_t: f64,
     ghi_on: bool,
     jira_site: String,
@@ -590,6 +592,7 @@ pub fn rank_with_landings(wss: &[Value], plan_by_root: &Map<String, Value>, scre
         landings,
         cost_map: costs::costs_for(&cwds),
         jmap: judgments::fresh_map(None, None),
+        panes: crew_core::status::all(&crate::state::state_dir()),
         stuck_t: judgments::stuck_threshold(),
         ghi_on: truthy(get(gh, "enabled")),
         jira_site: if truthy(get(j, "enabled")) { crate::pyval::str_or_empty(get(j, "site")) } else { String::new() },
@@ -862,7 +865,8 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
             tail(&mut r, Vec::new(), json!(0), json!(""));
             // Quiet rows sort by when their panes last did anything (newest
             // first); a row whose panes never wrote carries no time.
-            let active = crew_core::status::panes(&crate::state::state_dir(), &py_str(get(w, "id"))).iter().map(|p| p.at).max().unwrap_or(0);
+            let id = py_str(get(w, "id"));
+            let active = ctx.panes.iter().filter(|p| p.ws == id).map(|p| p.at).max().unwrap_or(0);
             if active > 0 {
                 r.insert("active".into(), json!(active));
             }
@@ -903,7 +907,7 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
         r.insert("urgency".into(), pyjson::float(judgments::urgency_for(w, &ctx.jmap)));
         // The within-tier order (judgments::priority_for); left off a row with
         // nothing known, so such a board ranks as it did before.
-        let pri = judgments::priority_for(w, &ctx.jmap, ctx.now as f64);
+        let pri = judgments::priority_in(w, &ctx.jmap, ctx.now as f64, &ctx.panes);
         if pri > 0.0 {
             r.insert("priority".into(), pyjson::float(pri));
         }

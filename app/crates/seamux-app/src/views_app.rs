@@ -38,6 +38,7 @@ pub fn observe(f: &Frame) {
 pub fn start<R: Runtime>(app: AppHandle<R>) {
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let _ = NUDGE.set(Mutex::new(tx));
+    seamux_app::pace::window().on_return(Box::new(nudge));
     std::thread::spawn(move || {
         let feed = Feed::new(Inputs::live());
         // The first frame should already carry the plans and the Wake.
@@ -71,8 +72,13 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                     Err(e) => eprintln!("seamux: views frame not sent: {e}"),
                 }
             }
-            // The next tick, or sooner when a command nudges.
-            if rx.recv_timeout(EVERY).is_ok() {
+            // The next tick, or sooner when a command nudges or the window
+            // comes back (seen again here in case macOS never said).
+            let pace = seamux_app::pace::window();
+            if !pace.seen() {
+                crate::shell::look(&app);
+            }
+            if rx.recv_timeout(pace.every(EVERY, seamux_app::pace::VIEWS_HIDDEN)).is_ok() {
                 while rx.try_recv().is_ok() {}
             }
         }

@@ -201,10 +201,16 @@ fn entry_for<'a>(w: &Value, jmap: &'a Map<String, Value>, pane: PaneState) -> Op
 /// else from its panes' last write. A running row waits on nobody, so it has
 /// no age term. 0 when nothing is known.
 pub fn priority_for(w: &Value, jmap: &Map<String, Value>, now: f64) -> f64 {
-    priority_with(w, jmap, now, &pane_state_now)
+    priority_in(w, jmap, now, &crew_core::status::all(&crate::state::state_dir()))
 }
 
-fn priority_with(w: &Value, jmap: &Map<String, Value>, now: f64, pane: PaneState) -> f64 {
+/// priority_for over pane files already read (status::all), for a caller with
+/// many workspaces to rank.
+pub fn priority_in(w: &Value, jmap: &Map<String, Value>, now: f64, panes: &[crew_core::status::Pane]) -> f64 {
+    priority_with(w, jmap, now, panes, &|s| panes.iter().find(|p| p.key() == s || p.surface == s).map(|p| p.state.clone()))
+}
+
+fn priority_with(w: &Value, jmap: &Map<String, Value>, now: f64, panes: &[crew_core::status::Pane], pane: PaneState) -> f64 {
     let f = |e: &Value, k: &str| e.get(k).and_then(py_float).unwrap_or(0.0).clamp(0.0, 3.0);
     let running = truthy(get(w, "running"));
     let (jev, since) = match entry_for(w, jmap, pane) {
@@ -214,7 +220,7 @@ fn priority_with(w: &Value, jmap: &Map<String, Value>, now: f64, pane: PaneState
         }
         None => {
             let ws = crate::pyval::py_str(get(w, "id"));
-            let last = crew_core::status::panes(&crate::state::state_dir(), &ws).iter().map(|p| p.at).max().unwrap_or(0);
+            let last = panes.iter().filter(|p| p.ws == ws).map(|p| p.at).max().unwrap_or(0);
             (0.0, last as f64 / 1000.0)
         }
     };
@@ -388,7 +394,7 @@ mod tests {
             ("pane:B".to_string(), json!({"at": now - 1800.0, "ws": "W2", "surface": "B", "blocked": 0.1, "urgency": 3.0})),
         ].into_iter().collect();
         let idle = |_: &str| Some("idle".to_string());
-        let p = |w: Value| priority_with(&w, &jmap, now, &idle);
+        let p = |w: Value| priority_with(&w, &jmap, now, &[], &idle);
         assert_eq!(p(json!({"id": "W1"})), 0.84, "0.6×0.9 + 0.2×0.5 + 0.2×1");
         assert_eq!(p(json!({"id": "W2"})), 0.7, "0.6×(3/3) + 0.2×0.5");
         assert_eq!(p(json!({"id": "W1", "running": true})), 0.64, "running: no age term");

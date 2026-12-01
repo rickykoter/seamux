@@ -25,11 +25,23 @@ pub fn workspaces_of(rows: &[WorkspaceRow]) -> Value {
 pub struct TmuxSource {
     backend: &'static dyn Backend,
     state_dir: PathBuf,
+    /// How old a read of the registry may be.
+    max_age: std::time::Duration,
 }
+
+/// What a poll may reuse: under the wall's and the notifier's 1 s, so each
+/// tick reads at least as new a registry as the one before it, and the two
+/// loops (and the wall's two questions) share one tmux call.
+pub const POLL_AGE: std::time::Duration = std::time::Duration::from_millis(800);
 
 impl TmuxSource {
     pub fn new(backend: &'static dyn Backend, state_dir: PathBuf) -> TmuxSource {
-        TmuxSource { backend, state_dir }
+        TmuxSource { backend, state_dir, max_age: std::time::Duration::ZERO }
+    }
+
+    /// The wall's poller's: a read up to POLL_AGE old will do.
+    pub fn polling(backend: &'static dyn Backend, state_dir: PathBuf) -> TmuxSource {
+        TmuxSource { max_age: POLL_AGE, ..TmuxSource::new(backend, state_dir) }
     }
 }
 
@@ -39,11 +51,11 @@ fn no_cmux(what: &str) -> cmux::Error {
 
 impl Source for TmuxSource {
     fn current(&self) -> Result<Value, cmux::Error> {
-        let panes = self.backend.panes(None).map_err(cmux::Error::Unavailable)?;
+        let (_, panes) = self.backend.rows_within(self.max_age).map_err(cmux::Error::Unavailable)?;
         Ok(current_of(&panes, &|p| agent_state(&self.state_dir, p)))
     }
     fn workspaces(&self) -> Result<Value, cmux::Error> {
-        self.backend.workspaces().map(|w| workspaces_of(&w)).map_err(cmux::Error::Unavailable)
+        self.backend.rows_within(self.max_age).map(|(w, _)| workspaces_of(&w)).map_err(cmux::Error::Unavailable)
     }
     /// Status only: the Dock's terminal shows the pane itself.
     fn read(&self, _surface: &str, _lines: u32) -> Result<String, cmux::Error> {

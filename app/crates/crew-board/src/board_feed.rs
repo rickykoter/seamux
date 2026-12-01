@@ -23,6 +23,8 @@ const WAKE_EVENTS: [&str; 6] = [
     "agent.hook.Notification", "agent.hook.Stop", "workspace.created",
     "workspace.closed", "workspace.renamed", "workspace.selected",
 ];
+/// How long the watcher rests while no page listens.
+const NOBODY: Duration = Duration::from_secs(1);
 const IDLE_STOP: Duration = Duration::from_secs(60);
 
 /// CREW_BOARD_HEARTBEAT seconds (30 by default): the backstop for what no
@@ -89,7 +91,12 @@ impl Feed {
         if let Some(l) = &inner.last {
             q.lock().unwrap().push_back(l.clone());
         }
+        // Nobody was listening, so what is kept may be old: build again.
+        let first = inner.subs.is_empty();
         inner.subs.push(q.clone());
+        if first {
+            self.mark_dirty();
+        }
         if !inner.watching {
             inner.watching = true;
             // cmux's events wake the board only when cmux is its backend;
@@ -146,7 +153,8 @@ impl Feed {
             let woke = self.wait_dirty(heartbeat());
             {
                 let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if inner.subs.is_empty() {
+                let nobody = inner.subs.is_empty();
+                if nobody {
                     let since = *idle_since.get_or_insert_with(Instant::now);
                     if since.elapsed() > IDLE_STOP {
                         // The next page builds afresh rather than paint an old snapshot.
@@ -156,6 +164,14 @@ impl Feed {
                     }
                 } else {
                     idle_since = None;
+                }
+                // A change nobody can see is left unbuilt: the next page to
+                // listen marks the board dirty itself.
+                if nobody {
+                    // Cleared under the lock a subscriber marks under, so
+                    // its mark is never the one cleared.
+                    self.clear_dirty();
+                    continue;
                 }
             }
             if woke {
@@ -227,6 +243,10 @@ impl Feed {
         let mut last = print();
         loop {
             std::thread::sleep(Duration::from_millis(250));
+            if self.inner.lock().unwrap_or_else(|p| p.into_inner()).subs.is_empty() {
+                std::thread::sleep(NOBODY);
+                continue;
+            }
             let cur = print();
             if cur != last {
                 last = cur;

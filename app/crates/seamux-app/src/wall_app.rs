@@ -53,7 +53,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_secs(30));
             };
-            let src: Arc<dyn Source> = Arc::new(seamux_app::tmux_feed::TmuxSource::new(b, crew_board::state::state_dir()));
+            let src: Arc<dyn Source> = Arc::new(seamux_app::tmux_feed::TmuxSource::polling(b, crew_board::state::state_dir()));
             return run_wall(app, vec![src], false);
         }
         // cmux may start after the app (a login item, or a cmux restart): keep
@@ -80,7 +80,12 @@ fn run_wall<R: Runtime>(app: AppHandle<R>, pool: Vec<Arc<dyn Source>>, on_cmux: 
     // behind a tick's reads.
     let actions: Arc<dyn Source> = match on_cmux.then(cmux::Cmux::connect) {
         Some(Ok(c)) => Arc::new(c),
-        _ => pool[0].clone(),
+        // On tmux a fresh read each time: the poller's own shares a recent
+        // one, and what is typed into a pane is checked against now.
+        _ => match seamux_app::backend::get() {
+            Ok(b) if !on_cmux => Arc::new(seamux_app::tmux_feed::TmuxSource::new(b, crew_board::state::state_dir())),
+            _ => pool[0].clone(),
+        },
     };
     let wall = Arc::new(Wall::with_actions(pool, actions, Duration::from_secs(1)));
     // cmux reports a session's state as `unknown` when it gets no lifecycle
@@ -136,6 +141,11 @@ fn run_wall<R: Runtime>(app: AppHandle<R>, pool: Vec<Arc<dyn Source>>, on_cmux: 
     }
     let _ = WALL.set(wall.clone());
     let (tx, rx) = mpsc::channel::<String>();
+    let pace = seamux_app::pace::window();
+    let usual = wall.interval;
+    wall.set_pace(Box::new(move || pace.every(usual, seamux_app::pace::WALL_HIDDEN)));
+    let back = tx.clone();
+    pace.on_return(Box::new(move || { let _ = back.send(String::new()); }));
 
     // Events that name a terminal on the wall pull its read forward. The
     // stream reconnects by itself; when it cannot start or ends, try again

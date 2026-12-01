@@ -207,6 +207,8 @@ pub struct FamilyBrief {
 /// priorities above 0 are kept.
 pub fn priorities(tiles: &[Tile], jmap: &serde_json::Map<String, Value>, now_ms: u64) -> std::collections::BTreeMap<String, f64> {
     let mut out = std::collections::BTreeMap::new();
+    // Every pane file once: one read per workspace lists the whole folder each time.
+    let panes = crew_core::status::all(&crew_board::state::state_dir());
     for t in tiles {
         if t.workspace.is_empty() || out.contains_key(&t.workspace) {
             continue;
@@ -214,7 +216,7 @@ pub fn priorities(tiles: &[Tile], jmap: &serde_json::Map<String, Value>, now_ms:
         let running = tiles.iter().any(|x| x.workspace == t.workspace && x.state == "working");
         let cwd = if t.root.is_empty() { t.cwd.clone() } else { t.root.clone() };
         let w = serde_json::json!({"id": t.workspace, "cwd": cwd, "running": running});
-        let p = crew_board::judgments::priority_for(&w, jmap, now_ms as f64 / 1000.0);
+        let p = crew_board::judgments::priority_in(&w, jmap, now_ms as f64 / 1000.0, &panes);
         if p > 0.0 {
             out.insert(t.workspace.clone(), p);
         }
@@ -488,18 +490,9 @@ impl Inputs {
     }
 }
 
-/// `deep-plan status --json`, through the engine crew resolves.
+/// `deep-plan status --json`'s rows, run again only when a plan's files moved.
 fn plans_now() -> Result<Vec<Value>, String> {
-    let script = crew_core::dp_engine::script();
-    let (code, out, err) = crew_core::py::run("node", &[&script.to_string_lossy(), "status", "--json"], Duration::from_secs(15))
-        .ok_or("deep-plan status did not run (no node, or it timed out)")?;
-    if code != 0 {
-        return Err(format!("deep-plan status failed: {}", err.trim().lines().last().unwrap_or("")));
-    }
-    match serde_json::from_str::<Value>(&out) {
-        Ok(Value::Array(rows)) => Ok(rows),
-        _ => Err("deep-plan status printed no plans".into()),
-    }
+    crew_core::plan_rows::rows("node")
 }
 
 fn ms(t: SystemTime) -> u64 {
