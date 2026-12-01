@@ -298,13 +298,14 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--fg)}
+html{overscroll-behavior:none}
 /* No padding on top: the sticky header owns the top edge. With padding here the
    header started 11px down and a sliver of page background sat above the cat's
    shelf -- the negative side margins below cancel the LEFT and RIGHT padding, and
    nothing was cancelling this one. */
 /* A column at least the pane's height, so the notifications footer's margin-top:auto
    lands it on the bottom edge even when the board is two rows long. */
-body{display:flex;flex-direction:column;min-height:100vh;
+body{overflow-wrap:anywhere;display:flex;flex-direction:column;min-height:100vh;
   padding:0 11px 11px;font:var(--fs-3)/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
   -webkit-font-smoothing:antialiased}
 

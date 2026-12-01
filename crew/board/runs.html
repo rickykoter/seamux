@@ -141,7 +141,8 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink)}
-body{font:var(--fs-3)/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html{overscroll-behavior:none}
+body{overflow-wrap:anywhere;font:var(--fs-3)/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:980px;margin:0 auto;padding:0 16px 48px}
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 16px 10px;margin:0 -16px;border-bottom:1px solid var(--line)}
 h1{font:600 var(--fs-5)/1.25 system-ui;margin:0}

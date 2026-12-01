@@ -3,6 +3,8 @@ import { follow, openFramed, openPage } from "./panelinks";
 import { openAsk } from "./bosun_ask";
 import { reviewAsk, type AskContext } from "./bosun_model";
 import { listen } from "@tauri-apps/api/event";
+import { NavBar, moveFrame, sendTo } from "./navbar";
+import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
 
 // A job as review_app.rs serves it.
@@ -323,6 +325,13 @@ export class ReviewView {
   private confirm = new Map<string, "post" | "push" | "remove" | "remove-unreadable" | "orphan" | "stop-orphan">();
   /** Whether the Lookout tab is the one in view (main.ts says). */
   private shown = false;
+  /** The reviews and places in them shown, for Back and Forward. */
+  private nav = new NavStack<Stop>();
+  private navbar = new NavBar((by) => this.travel(by));
+  private moving = false;
+  /** Where the framed page is (inject/nav.js), and where it is to go once it loads. */
+  private frameAt: string | undefined;
+  private frameWant: { path: string; y?: number } | null = null;
   /** A banner's target, waiting for its review's page to say it is ready. */
   private pendingFocus: { review: string; item: string; at: number } | null = null;
   /** The review last told to the notifier as on screen. */
@@ -443,6 +452,7 @@ export class ReviewView {
       if (!d || typeof d !== "object") return;
       // Its other links, as any seamux page hands them over (panelinks.ts).
       if (d.seamux === "open") return void openFramed(d, e.origin);
+      if (d.seamux === "at") return this.at(f, d as object);
       if (d.lookout === "hello") {
         // A page that says hello is new (or reloaded itself): it holds no
         // picks, so the next render sends them again.
@@ -809,7 +819,14 @@ export class ReviewView {
     // Picking another review drops a banner target still waiting for its own.
     const p = this.pendingFocus;
     if (p && sel !== `job:${this.jobs.find((j) => j.review_id === p.review)?.id}` && sel !== `other:${p.review}`) this.pendingFocus = null;
-    if (sel !== this.selected) this.note = null;
+    if (sel !== this.selected) {
+      this.note = null;
+      if (!this.moving) {
+        // The one it began on was never picked: it is where Back starts.
+        if (!this.nav.current() && this.selected) this.nav.visit({ key: this.selected, path: this.frameAt });
+        if (sel) this.nav.visit({ key: sel });
+      }
+    }
     this.selected = sel;
     try {
       if (sel) localStorage.setItem(SEL_KEY, sel);
@@ -818,6 +835,54 @@ export class ReviewView {
       /* a convenience only */
     }
     this.render(true);
+  }
+
+  /** The stop is still listed, so Back can show it. */
+  private stands = (s: Stop): boolean =>
+    this.jobs.some((j) => `job:${j.id}` === s.key) || this.others.some((o) => `other:${o.id}` === s.key) || !!this.prFor(s.key);
+
+  /** ⌘[ and ⌘]: back and forward, through reviews and places in one. */
+  travel(by: 1 | -1): void {
+    const s = this.nav.go(by, this.stands);
+    if (!s) return;
+    this.moving = true;
+    // An earlier stop whose page never came (not ready yet) must not aim this one.
+    this.frameWant = null;
+    const f = this.frameBox.querySelector("iframe");
+    if (s.path && this.selected === s.key && f) {
+      if (this.frameAt !== s.path && moveFrame(f, this.frameAt, s.path, s.y) === "loads") this.frameWant = { path: s.path, y: s.y };
+      this.frameAt = s.path;
+    } else if (s.path) this.frameWant = { path: s.path, y: s.y };
+    if (this.selected !== s.key) this.pick(s.key);
+    this.moving = false;
+    this.drawNav();
+  }
+
+  private drawNav(): void {
+    this.navbar.show(!!this.nav.peek(-1, this.stands), !!this.nav.peek(1, this.stands));
+  }
+
+  /** The framed page says where it is. */
+  private at(f: HTMLIFrameElement, d: { path?: unknown; load?: unknown; y?: unknown }): void {
+    const path = pagePath(d.path);
+    const key = this.selected;
+    if (!path || !key) return;
+    const was = this.frameAt;
+    this.frameAt = path;
+    if (d.load === true && this.frameWant) {
+      const w = this.frameWant;
+      this.frameWant = null;
+      this.frameAt = w.path;
+      sendTo(f, w.path, w.y);
+    } else {
+      if (!this.nav.current()) this.nav.visit({ key });
+      if (d.load === true && (was === undefined || samePage(was, path))) this.nav.amend(key, path);
+      else {
+        if (typeof d.y === "number" && d.load !== true) this.nav.leave(key, d.y);
+        this.nav.visit({ key, path });
+      }
+    }
+    this.drawNav();
   }
 
   // ---- drawing ----
@@ -931,6 +996,9 @@ export class ReviewView {
     const page = job && job.status === "ready" && job.review_id ? job.review_id : other ? other.id : "";
     if (page !== this.framed) {
       this.framed = page;
+      this.frameAt = undefined;
+      // A stop of another review, picked over before it loaded.
+      if (!this.moving) this.frameWant = null;
       this.pageState = null;
       this.frameBox.replaceChildren();
       this.frameBox.hidden = !page;
@@ -1085,7 +1153,8 @@ export class ReviewView {
     const list = btn(shown ? "◂ Reviews" : "Reviews ▸", () => this.toggleList(), "r-btn quiet r-list-btn");
     list.setAttribute("aria-expanded", String(shown));
     list.title = shown ? "Hide the review list" : "Show the review list";
-    h.append(list);
+    h.append(list, this.navbar.el);
+    this.drawNav();
     const n = el("h2", "r-name", name);
     n.title = meta;
     h.append(n);
@@ -1503,7 +1572,7 @@ export class ReviewView {
       }
       const f = el("iframe");
       // embed=app: the page leaves the title to this tab's header.
-      f.src = `${s.origin}/review/${encodeURIComponent(rid)}?embed=app`;
+      f.src = s.origin + (this.frameWant?.path ?? `/review/${encodeURIComponent(rid)}?embed=app`);
       f.title = title;
       this.frameBox.replaceChildren(f);
     }, (e) => down(String(e)));

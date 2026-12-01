@@ -140,7 +140,8 @@ export function epicHtml({ spec, body, b64, hasDiagrams }) {
 @media (prefers-color-scheme:dark){
   :root{--bg:#16181d;--fg:#e8e8ea;--dim:#9aa0a6;--line:#2c3038;--card:#1c1f26;--card2:#22262e}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);
+html{overscroll-behavior:none}
+body{overflow-wrap:anywhere;margin:0;background:var(--bg);color:var(--fg);
   font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
 .wrap{max-width:920px;margin:0 auto;padding:32px 24px 64px}
 h1{font-size:25px;line-height:1.3;margin:0 0 4px}

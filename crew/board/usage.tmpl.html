@@ -164,7 +164,8 @@
 :root[data-theme="light"]{--line:var(--ef-line); --data-tx:var(--ef-text-orange); --shadow:rgba(60,50,20,.16)}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink)}
-body{padding:11px;font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+html{overscroll-behavior:none}
+body{overflow-wrap:anywhere;padding:11px;font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
   -webkit-font-smoothing:antialiased}
 
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;

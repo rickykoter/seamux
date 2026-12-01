@@ -306,15 +306,32 @@ impl Request {
     /// headers it kept, with this server's length.
     pub fn relay(&mut self, code: u16, headers: &[(&str, String)], body: &[u8]) {
         let mut h: Vec<(&str, String)> = headers.to_vec();
+        let page = (code == 200 && is_html(&h)).then(|| with_nav(&self.path, body)).flatten();
+        let body = page.as_deref().unwrap_or(body);
         h.push(("Content-Length", body.len().to_string()));
         self.write(code, &h, body);
     }
 
     /// A page or file, never cached unless `cache` says otherwise.
     pub fn send(&mut self, code: u16, ctype: &str, cache: &str, body: &[u8]) {
+        let page = (code == 200 && ctype.starts_with("text/html")).then(|| with_nav(&self.path, body)).flatten();
+        let body = page.as_deref().unwrap_or(body);
         self.write(code, &[("Content-Type", ctype.into()), ("Cache-Control", cache.into()),
                            ("Content-Length", body.len().to_string())], body);
     }
+}
+
+/// `body` with the script the app's Back and Forward work through, when
+/// `path` is one of the pages the app frames with a history; None for any
+/// other. Before the last `</body>`: an inlined script may hold an earlier one.
+fn with_nav(path: &str, body: &[u8]) -> Option<Vec<u8>> {
+    const NAV_JS: &str = include_str!("inject/nav.js");
+    if !["/plan/", "/review/", "/ask/", "/agent/", "/run/", "/runs/"].iter().any(|p| path.starts_with(p)) {
+        return None;
+    }
+    let end = b"</body>";
+    let at = body.windows(end.len()).rposition(|w| w == end).unwrap_or(body.len());
+    Some([&body[..at], NAV_JS.as_bytes(), &body[at..]].concat())
 }
 
 /// Whether a response's Content-Type is a page.
@@ -1136,6 +1153,13 @@ mod tests {
         assert!(fa.starts_with("'self' http://127.0.0.1:7345 http://localhost:7345 tauri://localhost tauri: "), "{fa}");
         assert!(!fa.contains('*'));
         assert!(is_html(&[("Content-Type", "text/html; charset=utf-8".into())]));
+        // Back and Forward's script: on the pages with a history, before the last </body>.
+        let page = String::from_utf8(with_nav("/plan/x", b"<script>'</body>'</script><p></body></html>").unwrap()).unwrap();
+        assert!(page.starts_with("<script>'</body>'</script><p><script>") && page.ends_with("</script>\n</body></html>"));
+        assert!(with_nav("/review/r", b"no end").unwrap().ends_with(b"</script>\n"));
+        for other in ["/board", "/usage", "/plan-evidence/x/a.html", "/scenarios/x", "/open"] {
+            assert!(with_nav(other, b"</body>").is_none(), "{other}");
+        }
         assert!(!is_html(&[("Content-Type", "application/json".into())]));
         assert!(origin_ok("http://127.0.0.1:5199") && origin_ok("tauri://localhost"));
         for bad in ["*", "http://x\r\nSet-Cookie: a", "http://", "javascript:alert(1)", "http://a/b", "'self'", "\"x\""] {

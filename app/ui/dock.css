@@ -10,6 +10,13 @@
 /* The board's width: a grip on its right edge (splitter.ts). */
 .dockview > .dock-grip { position: absolute; top: 0; bottom: 0; left: calc(min(var(--board-w, 340px), 45%) - 4px); width: 9px; z-index: 3; }
 .dockview > .sheet, .dockview > .dock-empty { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; }
+/* Full screen (⌘⇧E): the page side over the board and the terminal. The board
+   stays laid out underneath, so it comes back where it was scrolled. */
+.dockview.full > .dock-board { visibility: hidden; }
+.dockview.full > .dock-grip { display: none; }
+.dockview > .sheet.full { grid-column: 1 / -1; position: absolute; inset: 0; }
+.sheet.full .sheet-chat, .sheet.full .sheet-divider { display: none !important; }
+.sheet.full .sheet-stack { outline: none; }
 .dock-empty { margin: 18vh auto 0; max-width: 360px; text-align: center; color: var(--muted); }
 .dock-empty[hidden] { display: none; }
 

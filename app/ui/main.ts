@@ -9,6 +9,7 @@ import "./newws.css";
 import "./reclaim.css";
 import "./wake.css";
 import "./panechips.css";
+import "./navbar.css";
 import { ReviewView } from "./review";
 import "./review.css";
 import { RadarView } from "./radar";
@@ -204,9 +205,30 @@ window.addEventListener("seamux:land-open", (e) => {
 void listen<string>("sheet:key", (e) => {
   // ⌘B: the Bosun drops down over this view, or goes away again.
   if (e.payload === "bosun") return bosunView.key(tabs.current);
+  if (e.payload === "back" || e.payload === "forward") return travel(e.payload === "back" ? -1 : 1);
   if (e.payload !== "attention") return;
   tabs.select("dock");
   dockView.nextAttention();
+});
+
+// Back and forward (⌘[ and ⌘], or a mouse's side buttons) in the view shown:
+// the Dock's side column or the Lookout tab, whichever has the history.
+function travel(by: 1 | -1): void {
+  if (bosunView.isDown()) return;
+  if (tabs.current === "dock") dockView.travel(by);
+  else if (tabs.current === "review") reviewView.travel(by);
+}
+document.addEventListener("mouseup", (e) => {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  travel(e.button === 3 ? -1 : 1);
+});
+// The same buttons over a framed page (crew-board's inject/nav.js).
+window.addEventListener("message", (e) => {
+  const d = e.data as { seamux?: unknown; by?: unknown } | null;
+  if (!d || typeof d !== "object" || d.seamux !== "travel" || (d.by !== 1 && d.by !== -1)) return;
+  const f = [...document.querySelectorAll("iframe")].find((x) => x.contentWindow === e.source);
+  if (f && f.getClientRects().length && e.origin === new URL(f.src, location.href).origin) travel(d.by);
 });
 
 // The window's own red button hides it too (shell.rs turns a close into a hide).
