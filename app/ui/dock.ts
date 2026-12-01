@@ -82,6 +82,7 @@ export class DockView {
     sprite.listen(() => this.tell());
     this.newws.onMade = (ws) => {
       this.fresh = { ws, until: Date.now() + 20_000 };
+      this.sheet.leaveFull();
       this.select(ws, true);
       // Its band sweeps in once, when its colour first arrives.
       this.sheet.sweepFor(ws);
@@ -239,6 +240,7 @@ export class DockView {
       for (const x of byAge(group)) if (x.ws && !order.includes(x.ws) && this.tiles.some((t) => t.workspace === x.ws)) order.push(x.ws);
     if (!order.length) return false;
     const next = order[(order.indexOf(this.ws) + 1) % order.length];
+    this.sheet.leaveFull();
     this.select(next, true, "any", "", true);
     return true;
   }
@@ -251,7 +253,14 @@ export class DockView {
   /** A click on a notification: show its workspace and pane. */
 
   jump(ws: string, pane: string): void {
+    // To see that pane: a full-screen Wake would cover it.
+    this.sheet.leaveFull();
     if (ws) this.select(ws, true, "any", pane);
+  }
+
+  /** ⌘[ and ⌘]: back and forward in the side column. */
+  travel(by: 1 | -1): void {
+    this.sheet.travel(by);
   }
 
   /** Called when the tab is shown (and on every summon): a board whose

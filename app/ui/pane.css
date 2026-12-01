@@ -108,7 +108,10 @@
 
 /* The terminal and, under it while any runs, the background-shell strip. */
 .native-term { display: flex; flex-direction: column; }
-.pane-screen { flex: 1; min-height: 0; position: relative; }
+.pane-screen { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; }
+/* tmux and Claude scroll, not this: no bar, and no strip kept for one (native.ts WideFit). */
+.native-term .xterm .xterm-viewport { overflow: hidden; scrollbar-width: none; }
+.native-term .xterm .xterm-viewport::-webkit-scrollbar { display: none; }
 .native-term.has-bg .pane-pill, .native-term.has-bg .pane-note { bottom: 36px; }
 
 /* Claude's background shells (bgstrip.ts). */

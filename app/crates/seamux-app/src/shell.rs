@@ -14,15 +14,18 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// The chat sheet's keys while the window has focus: ⌘E shows the Wake (or
-/// goes back), ⌘⇧E hides the Dock's side column, ⌘⇧P, ⌘⇧L, ⌘⇧A and ⌘⇧O
+/// goes back), ⌘⇧E goes from the Dock's side column to a full-screen Wake, to
+/// the column hidden, and round, ⌘⇧P, ⌘⇧L, ⌘⇧A and ⌘⇧O
 /// jump to its plan, review, ask and other tabs (sheetgroups.ts; again
-/// steps through that group), ⌘] and ⌘[ step through its tabs, ⌘. moves to the next
+/// steps through that group), ⌃Tab and ⌃⇧Tab step through its tabs, ⌘[ and
+/// ⌘] go back and forward in the Dock's column or the Lookout tab, ⌘. moves to the next
 /// workspace that needs you (DockView.nextAttention), ⌘K opens session search
 /// (palette.ts), ⌘B drops the Bosun down over any view (bosun.ts). A page in a frame keeps
 /// keys from the shell, so they are shortcuts rather than key listeners.
 /// (⌘J is a native pane's own: its companion shell.)
 fn sheet_keys() -> Vec<(Shortcut, &'static str)> {
-    [("CmdOrCtrl+KeyE", "wake"), ("CmdOrCtrl+BracketRight", "next"), ("CmdOrCtrl+BracketLeft", "prev"),
+    [("CmdOrCtrl+KeyE", "wake"), ("CmdOrCtrl+BracketRight", "forward"), ("CmdOrCtrl+BracketLeft", "back"),
+     ("Control+Tab", "next"), ("Control+Shift+Tab", "prev"),
      ("CmdOrCtrl+Period", "attention"), ("CmdOrCtrl+KeyK", "search"), ("CmdOrCtrl+Shift+KeyE", "hide"),
      ("CmdOrCtrl+Shift+KeyP", "group:plan"), ("CmdOrCtrl+Shift+KeyL", "group:review"),
      ("CmdOrCtrl+Shift+KeyA", "group:ask"), ("CmdOrCtrl+Shift+KeyO", "group:other"),
@@ -1160,7 +1163,7 @@ mod tests {
     #[test]
     fn sheet_keys_all_parse() {
         let names: Vec<&str> = sheet_keys().iter().map(|(_, n)| *n).collect();
-        assert_eq!(names, ["wake", "next", "prev", "attention", "search", "hide", "group:plan", "group:review", "group:ask", "group:other", "bosun"]);
+        assert_eq!(names, ["wake", "forward", "back", "next", "prev", "attention", "search", "hide", "group:plan", "group:review", "group:ask", "group:other", "bosun"]);
     }
 
     #[test]

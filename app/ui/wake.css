@@ -40,7 +40,8 @@
 .w-chip[hidden] { display: none; }
 
 /* Always a column beside a terminal: narrow margins, a row's path under it at full width. */
-.w-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; transition: opacity 0.12s; }
+/* Positioned: a row's clipped extras (.rep) are absolute, and must not hang off the column. */
+.w-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; transition: opacity 0.12s; }
 /* Another worktree is being read: the last one's rows dim, and take no clicks. */
 .w-list.switching { opacity: 0.35; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .w-list { transition: none; } }

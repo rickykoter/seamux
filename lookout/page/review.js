@@ -2046,6 +2046,19 @@
     return { take };
   }
 
+  // The file the # names; "" for none, or one that is not an encoding.
+  function hashFile() {
+    try { return decodeURIComponent((location.hash.match(/file=([^&]+)/) || [])[1] || ""); } catch { return ""; }
+  }
+  // The app's Back and Forward set the # (crew-board's inject/nav.js): show
+  // that place, if it is not the one shown.
+  window.addEventListener("hashchange", () => {
+    const p = hashFile();
+    if (p) { if (current !== p && (R.files || []).some(f => f.path === p)) select(p); }
+    else if (location.hash === "#map") { if (!mapOn && R.planMap) openMap(); }
+    else if (location.hash === "#overview" && !overview) openOverview();
+  });
+
   window.lookout = { get review() { return R; }, applyReview, serve, el, current: () => current,
                      overview: () => overview, openOverview, goToLine, mapView: () => mapOn, openMap };
 
@@ -2054,7 +2067,7 @@
   drawSide();
   // Architecture first: a review with notes opens on its Overview, unless the
   // link names a file.
-  const want = decodeURIComponent((location.hash.match(/file=([^&]+)/) || [])[1] || "");
+  const want = hashFile();
   if ((R.files || []).some(f => f.path === want)) select(want);
   else if (location.hash === "#map") openMap();
   else if (location.hash === "#overview" || notesOf().length) openOverview();

@@ -1098,7 +1098,8 @@ ${EVERFOREST_CSS}
 --good:var(--role-done);--good-t:var(--role-done-t);--bad:var(--role-broken);--bad-t:var(--role-broken-t);--mark:var(--role-attend);--mark-t:var(--role-attend-t);
 --link:var(--role-link);--focus:var(--role-focus);--primary:var(--role-primary);--on-primary:var(--role-on-primary)}
 :root[data-theme="light"]{color-scheme:light}:root[data-theme="dark"]{color-scheme:dark}
-body{background:var(--bg);color:var(--fg);font:var(--fs-4)/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;margin:0}
+html{overscroll-behavior:none}
+body{overflow-wrap:anywhere;background:var(--bg);color:var(--fg);font:var(--fs-4)/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;margin:0}
 main{max-width:860px;margin:0 auto;padding:24px 20px 64px}
 h1{font:600 var(--fs-6)/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.01em;margin:0 0 4px}
 h2{font:700 var(--fs-3)/1.3 system-ui;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:2em 0 10px;border-bottom:1px solid var(--line);padding-bottom:7px}

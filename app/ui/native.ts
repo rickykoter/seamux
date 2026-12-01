@@ -33,6 +33,22 @@ void invoke("pty_reset").catch(() => {});
  *  bundled, so the system's monospace stands in for it). */
 const FONT = "ui-monospace, Menlo, monospace";
 
+/** Fits the whole width: the addon keeps 15px for a scrollbar the pane never
+ *  draws (pane.css), a blank strip down its right side. */
+class WideFit extends FitAddon {
+  private term: Terminal | null = null;
+  override activate(t: Terminal): void {
+    this.term = t;
+    super.activate(t);
+  }
+  override proposeDimensions(): ReturnType<FitAddon["proposeDimensions"]> {
+    // Not in xterm's typings: the width the addon takes off.
+    const v = (this.term as unknown as { _core?: { viewport?: { scrollBarWidth: number } } } | null)?._core?.viewport;
+    if (v) v.scrollBarWidth = 0;
+    return super.proposeDimensions();
+  }
+}
+
 /** The xterm 256-colour cube and grey ramp (slots 16-255), as every
  *  terminal draws them by default. */
 function std256(n: number): string {
@@ -219,7 +235,7 @@ export class NativeTerm {
   onExit: () => void = () => {};
   el = document.createElement("div");
   private term: Terminal;
-  private fit = new FitAddon();
+  private fit = new WideFit();
   private opened = false;
   private surface = "";
   private id: number | null = null;

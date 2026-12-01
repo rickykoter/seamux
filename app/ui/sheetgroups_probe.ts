@@ -57,7 +57,7 @@ const tabs = [t(WAKE, WAKE), t("/ask/1", "ask", true), t("/review/a", "review"),
   for (const g of GROUPS) {
     ok(`keys: shell.rs registers ⌘⇧${g.key} as group:${g.id}`, shell.includes(`("CmdOrCtrl+Shift+Key${g.key}", "group:${g.id}")`));
   }
-  ok("keys: shell.rs registers ⌘⇧E to hide the side column", shell.includes(`("CmdOrCtrl+Shift+KeyE", "hide")`));
+  ok("keys: shell.rs registers ⌘⇧E to go round: column, full screen, hidden", shell.includes(`("CmdOrCtrl+Shift+KeyE", "hide")`));
   ok("keys: the sheet no longer picks tabs with bare 1–9", !/e\.key >= "1" && e\.key <= "9"/.test(sheet));
   // A page opens beside its pane, never over the stage: one sheet, the Dock's.
   const ui = (f: string) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
@@ -68,7 +68,7 @@ const tabs = [t(WAKE, WAKE), t("/ask/1", "ask", true), t("/review/a", "review"),
     /d\.lookout !== "open"/.test(sheet) && /\^https:\\\/\\\/github\\\.com\\\//.test(sheet) &&
     /x\.contentWindow === e\.source/.test(sheet) && /e\.origin !== new URL\(f\.src, location\.href\)\.origin/.test(sheet));
   ok("one sheet: a pane's link goes to the Dock's column, bringing the Dock forward", /seamux:show-dock/.test(sheet) && /seamux:show-dock/.test(ui("main.ts")));
-  ok("order: every tab opened here goes through addTab, so ⌘] steps in the strip's order", !/this\.tabs\.push\(/.test(sheet) && /this\.tabs = ordered\(/.test(sheet));
+  ok("order: every tab opened here goes through addTab, so ⌃Tab steps in the strip's order", !/this\.tabs\.push\(/.test(sheet) && /this\.tabs = ordered\(/.test(sheet));
   // Another workspace starts its Wake without the last one's preview.
   const wk = ui("wake.ts");
   const showDir = wk.slice(wk.indexOf("  showDir("), wk.indexOf("  clearPreview("));

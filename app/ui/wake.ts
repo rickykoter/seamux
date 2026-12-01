@@ -304,8 +304,9 @@ export class Wake {
       ["Pages beside the terminal", [
         ["⌘E", "the Wake, and again back to the page you were on"],
         ["⌘⇧P ⌘⇧L ⌘⇧A ⌘⇧O", "the plan, review, ask or other pages; again for the next"],
-        ["⌘[ ⌘]", "the previous · next page"],
-        ["⌘⇧E", "hide or show the column"],
+        ["⌘[ ⌘]", "back · forward, through pages and links followed"],
+        ["⌃⇧Tab ⌃Tab", "the previous · next page"],
+        ["⌘⇧E", "the Wake full screen, again to hide the column, again to show it"],
       ]],
     ];
     this.help.append(

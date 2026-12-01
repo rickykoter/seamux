@@ -1603,7 +1603,9 @@ function htmlHead(title, b64) {
 <style>
 ${EVERFOREST_CSS}
 ${DP_ALIASES}
-body{background:var(--bg);color:var(--fg);font:var(--fs-4)/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+/* A long word or path wraps, and nothing scrolls past its end: no blank side or foot. */
+html{overscroll-behavior:none}
+body{overflow-wrap:anywhere;background:var(--bg);color:var(--fg);font:var(--fs-4)/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
 -webkit-font-smoothing:antialiased;max-width:860px;margin:0 auto;padding:28px 20px 80px}
 h1{font:600 var(--fs-6)/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.01em}
 h2{font:700 var(--fs-3)/1.3 system-ui;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);
@@ -2182,7 +2184,7 @@ ${EVERFOREST_CSS.replace(/(:root[^{]*?)\s*\{/g, "$1 .dpwrap {")}
 .dpcap{font-size:var(--fs-3,13px);color:var(--text-muted,var(--role-text-quiet));margin-bottom:6px}
 .mermaid{background:var(--surface-1,var(--ef-bg1));border:1px solid var(--border,var(--role-edge));
   border-radius:var(--radius,8px);padding:12px;overflow-x:auto}
-.dpq{border:1px solid var(--border,var(--role-edge));border-radius:12px;padding:var(--pad-md,14px);
+.dpq{min-width:0;overflow-wrap:anywhere;border:1px solid var(--border,var(--role-edge));border-radius:12px;padding:var(--pad-md,14px);
   margin:0 0 var(--gap-md,16px);background:var(--surface-1,var(--ef-bg1))}
 .dpq legend{font-size:var(--fs-3,13px);color:var(--text-muted,var(--role-text-quiet));padding:0 6px}
 .dps{font-size:var(--fs-4,15px);line-height:1.6;margin:0 0 12px;color:var(--text-primary,var(--role-text))}
@@ -3670,7 +3672,9 @@ ${EVERFOREST_CSS}
 ${DP_ALIASES}
 /* The export's own names, on the plan page's. */
 :root{--card:var(--ef-bg1);--ink:var(--fg);--muted:var(--dim)}
-body{background:var(--bg);color:var(--ink);font:var(--fs-4)/1.55 -apple-system,system-ui,"Segoe UI",sans-serif;
+/* A long word or path wraps, and nothing scrolls past its end: no blank side or foot. */
+html{overscroll-behavior:none}
+body{overflow-wrap:anywhere;background:var(--bg);color:var(--ink);font:var(--fs-4)/1.55 -apple-system,system-ui,"Segoe UI",sans-serif;
 max-width:760px;margin:0 auto;padding:28px 20px 80px}
 h1{font-size:var(--fs-6);letter-spacing:-.01em}h2{font-size:var(--fs-4);margin-top:2em;
 border-bottom:1px solid var(--line);padding-bottom:4px}

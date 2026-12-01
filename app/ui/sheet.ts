@@ -9,6 +9,8 @@ import { familyOf, memberState, type FamilyBrief } from "./family";
 import { face, GROUPS, groupOf, jump, ordered, round, WAKE, type GroupId } from "./sheetgroups";
 import { drawBpmn, xmlOf } from "./bpmnview";
 import { placeFor } from "./linkroute";
+import { NavBar, moveFrame, sendTo } from "./navbar";
+import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
 
 type IntentServer = { origin: string | null; up: boolean; reason: string | null };
@@ -617,7 +619,13 @@ type Tab = {
   web?: string;
   /** Where the side column's icon sends it (panelinks.ts openElsewhere). */
   away?: Away | null;
+  /** Where its page says it is (inject/nav.js), and how far down to go once it loads. */
+  at?: string;
+  want?: { path: string; y?: number };
 };
+
+/** A place Back returns to: a tab of a workspace, kept whole so a closed one reopens. */
+type Place = Stop & { ws: string; place: { workspace?: string; dir?: string }; tab: Tab };
 
 /** Whether the Dock shows the Wake beside the terminal when no page is up.
  *  Off by default, so the terminal gets the width; ⌘E (or the header's Wake
@@ -638,7 +646,9 @@ function wakeOpenPref(): boolean {
  *  chip each for its plan, reviews, asks, and anything else opened
  *  here; a chip holding several lists them. ⌘E shows the Wake and goes
  *  back; ⌘⇧P, ⌘⇧L, ⌘⇧A and ⌘⇧O jump to a group (again: its next tab);
- *  ⌘] and ⌘[ step through every tab; ⌘⇧E hides the side column. */
+ *  ⌃Tab and ⌃⇧Tab step through every tab; ⌘[ and ⌘] go back and forward
+ *  through what it showed, links followed in a page included; ⌘⇧E goes
+ *  from the column to a full-screen Wake, to the column hidden, and round. */
 export class Sheet {
   el = document.createElement("div");
   private card = document.createElement("div");
@@ -699,6 +709,17 @@ export class Sheet {
   private seen = new Set<string>();
   private seeded = false;
   private wake: Wake | null = null;
+  /** What it showed, for Back and Forward; another workspace picked on the
+   *  board starts it afresh, a link into one does not. */
+  private nav = new NavStack<Place>();
+  private navbar = new NavBar((by) => this.travel(by));
+  /** Moving through it, or on the way to a place: nothing is recorded. */
+  private moving = false;
+  /** The page side over the board and the terminal, the Wake first. */
+  private full = false;
+  private fullBtn = document.createElement("button");
+  /** Before full screen: the tab shown, and whether the terminal had the keys. */
+  private fullFrom = { key: "", keys: false };
   /** Plan families, for the strip that gets from a parent to its children. */
   private families: FamilyBrief[] = [];
   private kin = document.createElement("div");
@@ -717,7 +738,7 @@ export class Sheet {
     // The Dock folds the Wake away until asked: this brings it back.
     this.wakeBtn.type = "button";
     this.wakeBtn.className = "sheet-btn sheet-wake-btn";
-    this.wakeBtn.title = "Show or hide the side column beside the terminal (⌘⇧E)";
+    this.wakeBtn.title = "Show or hide the side column beside the terminal";
     // An icon (a column beside a pane): what it shows or hides is in its tooltip.
     this.wakeBtn.classList.add("icon");
     this.wakeBtn.append(mark("M1.5 2h7v6h-7zM5.5 2v6"));
@@ -725,7 +746,7 @@ export class Sheet {
     this.wakeBtn.addEventListener("click", () => this.toggleSide());
     // No header row of its own: its tools join the terminal's tab row, as
     // icons so the row stays short: VS Code (the chat's own), the side
-    // column (⌘⇧E), and one way to cmux (the page beside its terminal, or
+    // column, and one way to cmux (the page beside its terminal, or
     // this pane; hidden on the tmux backend).
     // Open elsewhere: its tooltip names where (drawAway), on either backend.
     const toAway = this.awayBtn;
@@ -805,7 +826,17 @@ export class Sheet {
     });
     this.noteEl.className = "sheet-tabs-note";
     this.noteEl.setAttribute("role", "status");
-    this.pageEl.append(this.tabsEl, this.stack, this.groupMenu);
+    const strip = document.createElement("div");
+    strip.className = "sheet-strip";
+    this.fullBtn.type = "button";
+    this.fullBtn.className = "navbar-btn sheet-full-btn";
+    this.fullBtn.addEventListener("click", () => (this.full ? this.leaveFull() : this.enterFull()));
+    strip.append(this.navbar.el, this.tabsEl, this.fullBtn);
+    this.drawFull();
+    this.pageEl.append(strip, this.stack, this.groupMenu);
+    // A framed page says where it is (inject/nav.js): a link followed in it
+    // is a place Back returns to.
+    window.addEventListener("message", (e) => this.framed(e));
     this.divider.className = "sheet-divider";
     this.chat.onPick = (surface) => {
       this.picked = surface;
@@ -853,19 +884,30 @@ export class Sheet {
    *  enters it and the Dock follows (onPlace). */
   goTo(ws: string): void {
     if (ws === this.workspace() && this.active) return;
+    // On the way to the link's page: the tab it lands on first is no stop.
+    const was = this.moving;
+    this.moving = true;
     this.enter({ workspace: ws });
     this.onPlace(ws);
+    this.moving = was;
   }
 
   /** The Dock's tab was selected: keys go to the shown pane (main.ts). */
   focusMain(): boolean {
-    return !this.el.hidden && this.chat.focusTerm();
+    if (this.el.hidden) return false;
+    // Full screen, the terminal is covered: the page keeps the keys.
+    if (this.full) {
+      this.stack.focus();
+      return true;
+    }
+    return this.chat.focusTerm();
   }
 
   /** `show`: "wake" or "plan" go to that tab even when the workspace is
    *  already up. `pane`: show that pane's terminal (a pane row on the board). */
   focusWorkspace(ws: string, show = "any", pane = ""): void {
     if (ws !== this.workspace() || !this.active) {
+      if (ws !== this.workspace()) this.nav.clear();
       this.enter({ workspace: ws });
       if (!this.active) this.select(WAKE);
     }
@@ -917,9 +959,10 @@ export class Sheet {
     await listen<string>("sheet:key", (e) => {
       if (!this.keysHere()) return;
       // ⌘E goes to the Wake and back (in the Dock, bringing a hidden column
-      // back too); ⌘⇧E hides the Dock's column; ⌘⇧ and a letter, a group.
+      // back too); ⌘⇧E goes round (cycle); ⌘⇧ and a letter, a group.
+      // (Back and forward come through main.ts, which knows the view.)
       if (e.payload === "wake") this.wakeKey();
-      else if (e.payload === "hide") this.toggleSide();
+      else if (e.payload === "hide") this.cycle();
       else if (e.payload === "next" || e.payload === "prev") this.step(e.payload === "next" ? 1 : -1);
       else if (e.payload.startsWith("group:")) this.jumpTo(e.payload.slice("group:".length) as GroupId);
     });
@@ -1103,6 +1146,7 @@ export class Sheet {
       if (t.el && t.page && t.page.path !== p.path) {
         t.el.remove();
         t.el = null;
+        t.at = undefined;
       }
       t.page = p;
       t.away = away;
@@ -1156,7 +1200,7 @@ export class Sheet {
     this.select((t ?? this.tabs.find((x) => x.key === WAKE))?.key ?? WAKE);
   }
 
-  /** A tab opened here joins its kind's place in the strip, so ⌘] and ⌘[
+  /** A tab opened here joins its kind's place in the strip, so ⌃Tab and ⌃⇧Tab
    *  step through the tabs in the order the strip draws them. */
   private addTab(t: Tab): void {
     this.tabs = ordered([...this.tabs, t]);
@@ -1192,6 +1236,7 @@ export class Sheet {
         const had = this.tabs.find((t) => t.key === p.path);
         return {
           key: p.path, kind: p.kind, label: p.label, state: p.state, waiting: p.waiting, now: true, el: had?.el ?? null,
+          at: had?.at, want: had?.want,
           page: had?.page ?? { path: p.path, title: p.label, workspace: ws }, away: had?.away ?? pageAway({ path: p.path, workspace: ws }),
         };
       });
@@ -1455,8 +1500,7 @@ export class Sheet {
   }
 
   /** ⌘E in the Dock: the Wake, with the column brought back if it was
-   *  hidden; on the Wake already, back to the page before it. (⌘⇧E hides
-   *  the column.) */
+   *  hidden; on the Wake already, back to the page before it. */
   private wakeKey(): void {
     if (this.active === WAKE && !this.isFolded()) {
       // The page before the Wake; if it has closed, the first page open.
@@ -1495,7 +1539,7 @@ export class Sheet {
    *  review, an ask) while it is hidden by hand. */
   private isFolded(): boolean {
     // With no terminal to widen (a workspace before its first pane), the column stays.
-    if (!this.body.classList.contains("with-chat")) return false;
+    if (this.full || !this.body.classList.contains("with-chat")) return false;
     return this.active === WAKE ? !this.wakeOpen : this.pageHidden;
   }
 
@@ -1506,7 +1550,7 @@ export class Sheet {
     // One button, always there in the Dock: it says what it brings back, or hides.
     const t = this.tabs.find((x) => x.key === this.active);
     const what = this.active === WAKE || !t ? "Wake" : t.kind === "page" ? "page" : t.kind;
-    this.wakeBtn.title = folded ? `Show the ${what} beside the terminal${this.active === WAKE ? " (⌘E)" : ""}` : "Hide the side column (⌘⇧E)";
+    this.wakeBtn.title = folded ? `Show the ${what} beside the terminal${this.active === WAKE ? " (⌘E)" : ""}` : "Hide the side column";
     // Hidden, the column cannot show a page that waits on you: its button does.
     const waits = folded ? this.tabs.filter((x) => x.waiting).length : 0;
     if (waits) this.wakeBtn.title += ` · ${waits} waiting on you`;
@@ -1516,7 +1560,138 @@ export class Sheet {
     this.wakeBtn.hidden = !this.body.classList.contains("with-chat");
   }
 
-  /** ⌘⇧E in the Dock (and its column button): the side column away, or back, whatever it holds. */
+  /** ⌘⇧E in the Dock: the side column, then the Wake full screen, then the
+   *  column hidden, and round. With no terminal nothing hides: on and off. */
+  private cycle(): void {
+    if (this.full) this.leaveFull(true);
+    else if (this.isFolded()) this.toggleSide();
+    else this.enterFull();
+  }
+
+  /** The Wake over the board, the terminal and the column: all of the Dock
+   *  under the window's top bar. Its strip stays, for the other pages. */
+  private enterFull(): void {
+    this.fullFrom = { key: this.active, keys: this.chat.el.contains(document.activeElement) };
+    this.full = true;
+    this.drawFull();
+    this.quietly(() => this.select(WAKE, true));
+    this.stack.focus();
+  }
+
+  /** Back to the columns, on the tab that was up unless another was picked
+   *  meanwhile. `hide`: with the side column hidden. */
+  leaveFull(hide = false): void {
+    if (!this.full) return;
+    this.full = false;
+    const back = this.fullFrom.key;
+    if (this.active === WAKE && back !== WAKE && this.tabs.some((t) => t.key === back)) this.quietly(() => this.select(back, true));
+    if (hide && this.body.classList.contains("with-chat")) {
+      if (this.active === WAKE) this.setWakeOpen(false);
+      else this.pageHidden = true;
+    }
+    this.drawFull();
+    this.fold();
+    if (this.fullFrom.keys) requestAnimationFrame(() => !this.full && this.keysHere() && this.chat.focusTerm());
+  }
+
+  private drawFull(): void {
+    this.el.classList.toggle("full", this.full);
+    this.el.parentElement?.classList.toggle("full", this.full);
+    // Focusable only then: where the keys go while the terminal is covered.
+    if (this.full) this.stack.tabIndex = -1;
+    else this.stack.removeAttribute("tabindex");
+    const b = this.fullBtn;
+    b.title = this.full ? "Back to the Dock" : "Full-screen Wake (⌘⇧E)";
+    b.setAttribute("aria-label", b.title);
+    b.setAttribute("aria-pressed", String(this.full));
+    b.replaceChildren(mark(this.full ? "M4 1v3H1M6 9V6h3" : "M6 1.5h2.5V4M4 8.5H1.5V6M8.5 1.5 6 4M1.5 8.5 4 6"));
+  }
+
+  /** `f`, with nothing recorded for Back. */
+  private quietly(f: () => void): void {
+    const was = this.moving;
+    this.moving = true;
+    try {
+      f();
+    } finally {
+      this.moving = was;
+    }
+    this.drawNav();
+  }
+
+  private stands = (s: Place): boolean => s.ws === this.workspace() || this.tiles.some((t) => t.workspace === s.ws);
+
+  private drawNav(): void {
+    this.navbar.show(!!this.nav.peek(-1, this.stands), !!this.nav.peek(1, this.stands));
+  }
+
+  private stopKey(key: string): string {
+    return `${this.workspace() || this.dir()}\n${key}`;
+  }
+
+  /** The tab shown is where the person now is. */
+  private record(t: Tab): void {
+    if (this.moving) return;
+    this.nav.visit({ key: this.stopKey(t.key), path: t.at ?? undefined, ws: this.workspace() || this.dir(), place: { ...this.place }, tab: { ...t, el: null, at: undefined, want: undefined } });
+  }
+
+  /** Back (-1) or forward (1), through tabs and places within a page; into
+   *  another workspace when a link came from there. */
+  travel(by: 1 | -1): void {
+    const s = this.nav.go(by, this.stands);
+    if (!s) return this.flash(by < 0 ? "nothing to go back to" : "nothing to go forward to");
+    this.quietly(() => {
+      const crossed = s.ws !== (this.workspace() || this.dir());
+      if (crossed) this.enter(s.place, false);
+      let t = this.tabs.find((x) => x.key === s.tab.key);
+      if (!t) {
+        this.addTab({ ...s.tab, now: false, waiting: false });
+        t = this.tabs.find((x) => x.key === s.tab.key)!;
+      }
+      this.pageHidden = false;
+      const f = t.el?.querySelector("iframe");
+      if (s.path && !t.web && !t.shown) {
+        if (f && t.at !== s.path) {
+          if (moveFrame(f, t.at, s.path, s.y) === "loads") t.want = { path: s.path, y: s.y };
+        } else if (!f && t.page) t.want = { path: s.path, y: s.y };
+        t.at = s.path;
+      }
+      if (t.key === WAKE && !this.full && !this.wakeOpen) this.wakeOpen = true;
+      this.select(t.key, true);
+      if (crossed && s.place.workspace) this.onPlace(s.place.workspace);
+    });
+  }
+
+  /** A framed page's word: where it is, or a mouse's back button in it. */
+  private framed(e: MessageEvent): void {
+    const d = e.data as { seamux?: unknown; path?: unknown; load?: unknown; y?: unknown } | null;
+    if (!d || typeof d !== "object" || d.seamux !== "at") return;
+    const t = this.tabs.find((x) => x.el?.querySelector("iframe")?.contentWindow === e.source);
+    const f = t?.el?.querySelector("iframe");
+    // A seamux page's frame, speaking from its own origin, of its own kind of page.
+    const path = pagePath(d.path);
+    if (!t || !f || t.web || t.shown || !path || e.origin !== new URL(f.src, location.href).origin) return;
+    const was = t.at;
+    t.at = path;
+    if (t.want && d.load === true) {
+      const w = t.want;
+      t.want = undefined;
+      t.at = w.path;
+      sendTo(f, w.path, w.y);
+      return;
+    }
+    if (t.key !== this.active) return;
+    const key = this.stopKey(t.key);
+    // Loaded, or loaded again (a live reload): the same place, better known.
+    if (d.load === true && (was === undefined || samePage(was, path))) this.nav.amend(key, path);
+    else {
+      if (typeof d.y === "number" && d.load !== true) this.nav.leave(key, d.y);
+      this.record(t);
+    }
+    this.drawNav();
+  }
+
+  /** The column button: the side column away, or back, whatever it holds. */
   private toggleSide(): void {
     // No terminal to widen (a workspace before its first pane): nothing folds,
     // so nothing to change or remember.
@@ -1562,6 +1737,8 @@ export class Sheet {
       this.wakeRoots = this.pageRoots();
       this.wakeView().showDir(this.wakeDir, this.wakeRoots);
     }
+    this.record(t);
+    this.drawNav();
     this.drawTabs();
     this.fold();
   }
@@ -1722,7 +1899,7 @@ export class Sheet {
     invoke<IntentServer>("intent_server").then(async (server) => {
       if (!server.up || !server.origin) return down(server.reason ?? "no answer");
       // The page's own address, query and all (a lookout ?t=); the tab is its bare path.
-      let src = server.origin + (t.page?.path ?? t.key);
+      let src = server.origin + (t.want?.path ?? t.page?.path ?? t.key);
       // A plan's scenarios page asks for its key, which only the app reads
       // (shell.rs scenarios_key): the intent server never hands it out.
       const scn = /^\/scenarios\/([a-z0-9][a-z0-9._-]*)$/.exec(t.key);
