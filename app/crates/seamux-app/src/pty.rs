@@ -486,6 +486,12 @@ impl Pty {
         // A slot of its own in the hook's list, so a tmux.conf's own bell
         // hooks keep running, and setting it again changes nothing.
         let _ = tmux_ok(&t.socket, &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"]);
+        // A session's end is told (the app's own server only: cmux's is cmux's),
+        // for a server started before that was set with its first session.
+        let own = crew_core::backend::tmux::TmuxBackend::default();
+        if t.socket == own.socket() {
+            let _ = own.tell_closed();
+        }
         let features = if sync { "hyperlinks,sync" } else { "hyperlinks" };
         Self::spawn(&tmux_bin(), &["-T", features, "-S", &t.socket, "attach-session", "-t", &format!("={}", t.session)], cols, rows)
     }
