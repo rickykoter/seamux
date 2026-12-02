@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Decision } from "./decisions";
 import { MigrateBanner } from "./migrate";
 import { answerHeld } from "./native";
+import { Board } from "./board";
 import { NewWorkspace } from "./newws";
 import { sprite } from "./panecat";
 import { ReclaimWizard } from "./reclaim";
@@ -22,21 +23,18 @@ const AGENT_PAGE = /^\/(agent|run)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$|^\/runs\/[A
 import { say, setLevel, setResume, type Levels } from "./tuck";
 import type { Frame as WallFrame, Tile } from "./tiles";
 
-type IntentServer = { origin: string | null; up: boolean; reason: string | null };
 
 export class DockView {
   private board = document.createElement("div");
-  private frame: HTMLIFrameElement | null = null;
+  /** The board itself, drawn in this page (board.ts). */
+  private boardView = new Board();
   /** The workspace ⌘. jumped to, while it is still the one shown: the board
    *  opens its card for the visit without keeping that as a choice. */
   private peek = "";
   /** Each workspace's priority from the turn-end judgments (views:frame). */
   private priority: Record<string, number> = {};
-  /** Whether the window can be seen; the framed board is told. */
-  private seen = true;
   private note = document.createElement("p");
   private sheet = new Sheet();
-  private origin: string | null = null;
   /** The workspace shown; "" until one is picked or a default is found. */
   private ws = "";
   /** Picked in the board (or a family chip): kept, never replaced by a default. */
@@ -118,9 +116,9 @@ export class DockView {
       this.picked = false;
       this.fallback();
     };
-    window.addEventListener("message", (e) => {
-      if (!this.frame || e.source !== this.frame.contentWindow || e.origin !== this.origin) return;
-      const d = e.data as { crew?: string; ws?: unknown; show?: unknown; pane?: unknown } | null;
+    this.board.append(this.boardView.el);
+    this.boardView.onMessage = (msg) => {
+      const d = msg as { crew?: string; ws?: unknown; show?: unknown; pane?: unknown } | null;
       // The board's server is about to open a link outside the app (a PR,
       // its checks, VS Code): let that app keep the focus (shell.rs).
       if (d?.crew === "away") void invoke("focus_away").catch(() => {});
@@ -192,23 +190,16 @@ export class DockView {
       const r = d as { name?: unknown } | null;
       if (d?.crew === "reclaim" && typeof d.ws === "string" && d.ws) this.reclaim.open(d.ws, typeof r?.name === "string" ? r.name : d.ws);
       // The board's shelf: its Tray, just under the shelf's 30px.
-      if (d?.crew === "sprites" && this.frame) this.tray.toggle(this.frame.offsetTop + 32);
+      if (d?.crew === "sprites") this.tray.toggle(this.boardView.el.offsetTop + 32);
       // The board's click handler is installed (its first push): mark ours.
       if (d?.crew === "ready") this.tell();
-    });
+    };
     this.draw();
   }
 
   async start(): Promise<void> {
     void this.migrate.start();
     await this.sheet.start();
-    // shell.rs: the window went out of sight, or came back.
-    await listen<boolean>("app:seen", (e) => {
-      this.seen = e.payload;
-      this.tellSeen();
-    });
-    // It may have gone before this page was listening.
-    this.seen = await invoke<boolean>("window_seen").catch(() => true);
     await listen<WallFrame>("wall:frame", (e) => {
       this.tiles = e.payload.tiles;
       this.fallback();
@@ -224,7 +215,7 @@ export class DockView {
     if (v?.decisions) this.decisions = v.decisions;
     if (v?.priority) this.priority = v.priority;
     this.fallback();
-    await this.frameBoard();
+    await this.boardView.start();
   }
 
   /** ⌘.: the next workspace that needs the person, after the one shown,
@@ -272,38 +263,9 @@ export class DockView {
     this.sheet.travel(by);
   }
 
-  /** Called when the tab is shown (and on every summon): a board whose
-   *  server moved loads again. One that is only old stays, folds and all: a
-   *  page left from before a server restart reloads itself when its feed is
-   *  refused (crates/crew-board/src/inject/board.js). */
-  shown(): void {
-    void this.frameBoard();
-  }
-
-  private async frameBoard(): Promise<void> {
-    const server = await invoke<IntentServer>("intent_server").catch(() => null);
-    if (!server?.up || !server.origin) {
-      this.note.hidden = false;
-      this.note.textContent = `The Dock comes from crew-board-intent, which isn't answering${server?.reason ? ` (${server.reason})` : ""}.`;
-      this.frame?.remove();
-      this.frame = null;
-      this.origin = null;
-      return;
-    }
-    if (this.frame && this.origin === server.origin) return;
-    this.frame?.remove();
-    this.note.hidden = true;
-    this.origin = server.origin;
-    const f = document.createElement("iframe");
-    f.title = "Dock";
-    f.src = `${server.origin}/board`;
-    f.addEventListener("load", () => {
-      this.tell();
-      this.tellSeen();
-    });
-    this.frame = f;
-    this.board.append(f);
-  }
+  /** Called when the tab is shown (and on every summon): the board is the
+   *  hub's (hub:board), so nothing loads again. */
+  shown(): void {}
 
   /** Until one is shown: the one waiting longest on you, else an agent at work. */
   private fallback(): void {
@@ -343,13 +305,7 @@ export class DockView {
    *  `peek`: ⌘. brought it here, so its card opens for the visit only. */
   private tell(): void {
     const peek = !!this.peek && this.peek === this.ws;
-    if (this.frame?.contentWindow && this.origin)
-      this.frame.contentWindow.postMessage({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", ...(document.body.dataset.backend === "tmux" ? ["diff"] : [])], peek, sprite: sprite.get() }, this.origin);
-  }
-
-  /** The board lets its feed go while nobody can see it (inject/board.js). */
-  private tellSeen(): void {
-    if (this.frame?.contentWindow && this.origin) this.frame.contentWindow.postMessage({ crew: "seen", on: this.seen }, this.origin);
+    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", "diff"], peek, sprite: sprite.get() });
   }
 
   /** The board's diff chip, on the tmux backend only (its can list says

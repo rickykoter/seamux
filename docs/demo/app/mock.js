@@ -35,7 +35,7 @@
 // window.__seamuxDemo.opened lists what the app asked to open elsewhere
 // (open_url, open_in_editor, open_in_cmux).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI } from "./world.mjs";
+import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
 
 const T0 = Date.now();
@@ -1276,7 +1276,10 @@ const handlers = {
   backend_status: () => ({ state: "connected", backend, transport: backend === "cmux" ? "socket" : "tmux", access_mode: null, workspaces: ws.map((w) => ({ id: w.id, ref: w.ref, title: w.title })) }),
   wall_frame: wallFrame,
   views_frame: viewsFrame,
-  window_seen: () => true,
+  // The board, drawn in the app's page (board.ts): the shop cast, as the
+  // hub would build it; a click is taken and does nothing.
+  board_state: () => boardCast(Math.floor(Date.now() / 1000)),
+  board_act: () => ({ ok: true, detail: "demo" }),
   wall_reply: ({ surfaceId, text }) => reply(surfaceId, text),
   wall_jump: () => null,
   desk_cleanup_plan: () => [],

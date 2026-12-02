@@ -928,22 +928,13 @@ pub fn window_shows() -> bool {
     SEEN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Note whether the window can be seen, and on a change tell the page (a
-/// hidden window's framed board hears no visibilitychange) and, coming back,
-/// the hub, so the views it held back are built at once.
-fn tell_seen<R: Runtime>(to: &impl Emitter<R>, seen: bool) {
+/// Note whether the window can be seen, and on a change wake the hub: coming
+/// back, the views and board it held back; going, banners it held back
+/// because you were looking.
+fn tell_seen<R: Runtime>(_to: &impl Emitter<R>, seen: bool) {
     if SEEN.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen {
-        let _ = to.emit("app:seen", seen);
-        // Coming back: the views it held back. Going: banners it held back
-        // because you were looking.
         crate::hub_app::wake("seen");
     }
-}
-
-/// Whether the window can be seen, for a page that loads after it was told.
-#[tauri::command]
-pub fn window_seen() -> bool {
-    window_shows()
 }
 
 /// Note from whether any of the window can be seen

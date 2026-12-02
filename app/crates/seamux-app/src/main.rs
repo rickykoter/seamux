@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bg_app;
+mod board_app;
 mod bosun_app;
 mod clip_app;
 mod held_app;
@@ -320,7 +321,8 @@ fn main() {
             pty_app::pty_reset,
             pty_app::native_session,
             views_app::views_frame,
-            shell::window_seen,
+            board_app::board_state,
+            board_app::board_act,
             radar_app::radar_frame,
             shell::open_in_cmux,
             wake_app::wake_data,

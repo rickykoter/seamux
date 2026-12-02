@@ -143,6 +143,11 @@ pub fn start(app: AppHandle) {
                 if seen || due_now || matches!(wake.full, Some(Full::Sweep | Full::Slept)) {
                     views.pass(&app);
                 }
+                // The board too: nobody sees it while the window is hidden, and
+                // it is built again when the window comes back ("seen").
+                if seen {
+                    crate::board_app::build(&app);
+                }
             }
             let views_due = views.as_ref().and_then(|v| v.due());
             drop(views);
