@@ -208,6 +208,10 @@ function copied(text: string): string {
 
 /** How long an unseen terminal stays attached: a tab flick keeps it. */
 const DETACH_AFTER = 1500;
+/** How long an unseen terminal keeps its GPU drawing: WebKit holds a few
+ *  WebGL contexts and each keeps its glyph atlas, so one out of sight for a
+ *  while gives its up and takes a new one when it shows again. */
+const GL_AFTER = 30_000;
 
 /** The Dock's answer to a command bash-guard held in `pane` (a card's run
  *  held, copy held or dismiss held), given once the Dock has brought that
@@ -240,7 +244,11 @@ export class NativeTerm {
   private surface = "";
   private id: number | null = null;
   private attaching = false;
-  private hiddenSince = 0;
+  /** The detach (and the GPU's release) waiting while the terminal is unseen. */
+  private letGo = 0;
+  private dropGl = 0;
+  /** The GPU drawing was given up unseen, and comes back when shown. */
+  private glDropped = false;
   /** When Esc last went to the pane, so a second one leaves instead. */
   private escAt = 0;
   /** When the person last clicked, let go or typed in the pane. */
@@ -500,9 +508,13 @@ export class NativeTerm {
     new ResizeObserver(() => {
       clearTimeout(this.fitTimer);
       this.fitTimer = window.setTimeout(() => this.visible() && this.fit.fit(), 40);
+      this.check();
     }).observe(this.el);
-    // Attach while on screen, let go a moment after it is not.
-    setInterval(() => this.check(), 400);
+    // Attach while on screen, let go a moment after it is not. Told, not
+    // polled: shown or hidden on the page (display none takes the size to
+    // nothing and the intersection away), and the window's own visibility.
+    new IntersectionObserver(() => this.check()).observe(this.el);
+    document.addEventListener("visibilitychange", () => this.check());
     // The lab's switches take effect at once: a new frames mode needs a
     // client attached with (or without) tmux's sync feature.
     this.lab.on((now, was) => {
@@ -975,7 +987,9 @@ export class NativeTerm {
   private check(): void {
     if (!this.surface) return;
     if (this.visible()) {
-      this.hiddenSince = 0;
+      clearTimeout(this.letGo);
+      clearTimeout(this.dropGl);
+      this.letGo = this.dropGl = 0;
       if (!this.opened) {
         this.term.open(this.screen);
         // The textarea exists only once the terminal is open.
@@ -993,9 +1007,20 @@ export class NativeTerm {
         this.applyRenderer();
       }
       if (this.id === null && !this.attaching) void this.attach();
-    } else if (this.id !== null) {
-      if (!this.hiddenSince) this.hiddenSince = performance.now();
-      else if (performance.now() - this.hiddenSince > DETACH_AFTER) this.detach();
+      else if (this.glDropped) {
+        this.glDropped = false;
+        this.applyRenderer();
+      }
+    } else {
+      if (this.id !== null && !this.letGo) this.letGo = window.setTimeout(() => !this.visible() && this.detach(), DETACH_AFTER);
+      if (this.webgl && !this.dropGl)
+        this.dropGl = window.setTimeout(() => {
+          this.dropGl = 0;
+          if (this.visible() || !this.webgl) return;
+          this.webgl.dispose();
+          this.webgl = null;
+          this.glDropped = true;
+        }, GL_AFTER);
     }
   }
 
@@ -1027,6 +1052,7 @@ export class NativeTerm {
 
   private async attach(): Promise<void> {
     this.attaching = true;
+    let again = false;
     const surface = this.surface;
     const gen = ++this.gen;
     try {
@@ -1037,6 +1063,9 @@ export class NativeTerm {
       const id = await invoke<number>("pty_attach", { surfaceId: surface, cols, rows, frames: this.lab.get().frames, onData: ch });
       if (gen !== this.gen || surface !== this.surface || !this.visible()) {
         void invoke("pty_detach", { id });
+        // Nothing polls any more: a pane changed or shown again while this
+        // attach ran (its check saw `attaching` and waited) looks now.
+        again = true;
         return;
       }
       this.id = id;
@@ -1045,8 +1074,10 @@ export class NativeTerm {
       if (this.term.cols !== cols || this.term.rows !== rows) void invoke("pty_resize", { id, cols: this.term.cols, rows: this.term.rows }).catch(() => {});
     } catch {
       if (gen === this.gen && surface === this.surface) this.onExit();
+      else again = true;
     } finally {
       this.attaching = false;
+      if (again) this.check();
     }
   }
 
@@ -1067,7 +1098,8 @@ export class NativeTerm {
     this.mouseLink = null;
     if (this.id !== null) void invoke("pty_detach", { id: this.id }).catch(() => {});
     this.id = null;
-    this.hiddenSince = 0;
+    clearTimeout(this.letGo);
+    this.letGo = 0;
   }
 
   /** The app's keys stay the app's: Command keys (⌘Esc leaves) but the

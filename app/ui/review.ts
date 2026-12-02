@@ -263,6 +263,7 @@ function stepOf(status: string): number {
 
 /** The Lookout tab: reviews on the left, the one picked filling the right. */
 export class ReviewView {
+  private clockTimer = 0;
   private jobs: Job[] = [];
   private others: Other[] = [];
   private picks: Picks | null = null;
@@ -482,10 +483,26 @@ export class ReviewView {
       void invoke("open_url", { url: a.href }).catch((err) => (this.err.textContent = String(err)));
     });
 
-    window.setInterval(() => {
+    // The ages tick only while someone can read them (clockRuns).
+    document.addEventListener("visibilitychange", () => this.clockRuns());
+  }
+
+  /** The "since" ages count up each second while the tab and the window
+   *  show; hidden, nothing ticks, and showing again puts them right at once. */
+  private clockRuns(): void {
+    const on = this.shown && !document.hidden;
+    if (on === !!this.clockTimer) return;
+    if (!on) {
+      clearInterval(this.clockTimer);
+      this.clockTimer = 0;
+      return;
+    }
+    const tick = () => {
       const now = Date.now() / 1000;
       for (const s of this.root.querySelectorAll<HTMLElement>("[data-since]")) s.textContent = clock(now - Number(s.dataset.since));
-    }, 1000);
+    };
+    tick();
+    this.clockTimer = window.setInterval(tick, 1000);
   }
 
   async begin(): Promise<void> {
@@ -627,6 +644,7 @@ export class ReviewView {
   setShown(on: boolean): void {
     this.shown = on;
     this.tellLooking();
+    this.clockRuns();
   }
 
   /**

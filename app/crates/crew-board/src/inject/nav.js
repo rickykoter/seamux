@@ -52,6 +52,13 @@
     e.preventDefault();
     say({ seamux: "travel", by: e.button === 3 ? -1 : 1 });
   }, true);
+  // How far down it is, once a scroll settles: the app unloads a page left
+  // unseen for a while and brings it back here.
+  var settle = 0;
+  addEventListener("scroll", function () {
+    clearTimeout(settle);
+    settle = setTimeout(function () { say({ seamux: "y", y: box().scrollTop }); }, 400);
+  }, true);
   say({ seamux: "at", path: last, load: true, y: 0 });
 })();
 </script>
