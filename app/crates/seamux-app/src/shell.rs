@@ -1005,6 +1005,8 @@ pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
         // The hotkey and the tray bring this window back.
         #[cfg(target_os = "macos")]
         join_full_screen_spaces(&w);
+        // A framed page's confirm() and alert() show (wry answers neither).
+        crate::dialogs_app::install(&w);
         // Clicks this app gets, to tell them from a click on cmux.
         #[cfg(target_os = "macos")]
         front::watch_own_clicks();

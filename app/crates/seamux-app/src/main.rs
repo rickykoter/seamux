@@ -22,6 +22,7 @@ mod pty_app;
 mod radar_app;
 mod doctor_app;
 mod diff_app;
+mod dialogs_app;
 mod focus_log;
 mod reclaim_app;
 mod resume;
