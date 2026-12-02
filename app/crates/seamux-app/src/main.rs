@@ -9,6 +9,7 @@ mod bg_app;
 mod bosun_app;
 mod clip_app;
 mod held_app;
+mod hub_app;
 mod land_watch;
 mod links_app;
 mod newws_app;
@@ -215,9 +216,9 @@ fn main() {
                 shell::ensure_intent();
             });
             // Notifications on the tmux backend; cmux posts its own.
-            notify_app::start(app.handle().clone());
-            wall_app::start(app.handle().clone());
-            views_app::start(app.handle().clone());
+            // The wall, the views and banners, rebuilt when something they
+            // read changed (tmux only).
+            hub_app::start(app.handle().clone());
             review_app::start(app.handle().clone());
             pr_watch::start(app.handle().clone());
             // Merged PRs landed by their land recipes (plan landing).

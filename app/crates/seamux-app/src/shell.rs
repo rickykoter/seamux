@@ -919,21 +919,34 @@ pub fn summon<R: Runtime>(app: &AppHandle<R>) {
 }
 
 
-/// Set the feeds' pace, and tell the page when that changes it: a hidden
-/// window's framed board hears no visibilitychange, so the page passes it on.
+/// Whether any of the window can be seen: unknown counts as seen, so a window
+/// whose state was never read is never the one that shows old views.
+static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the window can be seen now (hub_app.rs builds the views only then).
+pub fn window_shows() -> bool {
+    SEEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Note whether the window can be seen, and on a change tell the page (a
+/// hidden window's framed board hears no visibilitychange) and, coming back,
+/// the hub, so the views it held back are built at once.
 fn tell_seen<R: Runtime>(to: &impl Emitter<R>, seen: bool) {
-    if seamux_app::pace::window().set(seen) {
+    if SEEN.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen {
         let _ = to.emit("app:seen", seen);
+        if seen {
+            crate::hub_app::wake("seen");
+        }
     }
 }
 
 /// Whether the window can be seen, for a page that loads after it was told.
 #[tauri::command]
 pub fn window_seen() -> bool {
-    seamux_app::pace::window().seen()
+    window_shows()
 }
 
-/// Set the feeds' pace (pace.rs) from whether any of the window can be seen
+/// Note from whether any of the window can be seen
 /// now. Asked on the main thread; a window it cannot read counts as seen.
 pub fn look<R: Runtime>(app: &AppHandle<R>) {
     let a = app.clone();
@@ -956,6 +969,15 @@ fn watch_occlusion<R: Runtime>(app: &AppHandle<R>) {
             Some(objc2_app_kit::NSWindowDidChangeOcclusionStateNotification), None, None, &block)
     };
     // It watches for the whole life of the app.
+    std::mem::forget(token);
+    // A Mac waking from sleep: timers stood still through it, so the hub
+    // reads everything again now rather than at its next sweep.
+    let block = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| crate::hub_app::ask());
+    // SAFETY: as above; the center is NSWorkspace's, where AppKit posts it.
+    let token = unsafe {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().notificationCenter().addObserverForName_object_queue_usingBlock(
+            Some(objc2_app_kit::NSWorkspaceDidWakeNotification), None, None, &block)
+    };
     std::mem::forget(token);
 }
 

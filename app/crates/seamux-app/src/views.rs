@@ -1306,6 +1306,11 @@ impl GapFill {
         seen.retain(|s, _| live.contains(&s.as_str()));
     }
 
+    /// When the oldest pending change is due to be written (ms).
+    pub fn due(&self) -> Option<u64> {
+        self.pending.lock().unwrap().iter().map(|p| p.3 + GAP_GRACE.as_millis() as u64).min()
+    }
+
     /// Record each pending change older than GAP_GRACE unless a hook line
     /// for the same workspace and state lies within GAP_MATCH_MS of it.
     /// Returns how many lines the poll wrote.

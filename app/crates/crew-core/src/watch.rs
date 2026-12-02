@@ -361,6 +361,11 @@ impl Watch {
         self.kq.file(key, file)
     }
 
+    /// Wake `key` now.
+    pub fn wake(&self, key: &str) {
+        let _ = self.tx.send(Msg::Now(key.into()));
+    }
+
     /// Wake everything.
     pub fn ask(&self) {
         let _ = self.tx.send(Msg::Ask);

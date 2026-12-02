@@ -1,86 +1,87 @@
-//! The views' feed inside the app: a thread that rebuilds the decisions,
-//! Wake rows and history every couple of seconds and sends `views:frame`
-//! when they change, and the gap filler fed from the wall's frames.
+//! The views' feed inside the app: the decisions, Wake rows and history the
+//! hub (hub_app.rs) rebuilds when something they read changed, sent as
+//! `views:frame` when they change, and the gap filler fed from the wall.
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::Instant;
 
 use crew_core::{history, notifications};
 use seamux_app::views::{Feed, GapFill, Inputs, ViewsFrame};
 use seamux_app::wall::Frame;
 use tauri::{AppHandle, Emitter, Runtime};
 
-/// How often the feed is rebuilt. Files are cheap to read; deep-plan
-/// status is cached inside the feed.
-const EVERY: Duration = Duration::from_secs(2);
-
 static LAST: Mutex<Option<ViewsFrame>> = Mutex::new(None);
-/// Wakes the feed before its next tick: a mute or tuck shows at once.
-static NUDGE: OnceLock<Mutex<std::sync::mpsc::Sender<()>>> = OnceLock::new();
 
-/// Rebuild the views frame now rather than on the next tick.
+/// Rebuild the views now: a mute or tuck shows at once.
 pub fn nudge() {
-    if let Some(tx) = NUDGE.get() {
-        let _ = tx.lock().unwrap().send(());
-    }
+    crate::hub_app::wake("views");
 }
+
 static GAPS: OnceLock<Arc<GapFill>> = OnceLock::new();
 
 fn gaps() -> &'static Arc<GapFill> {
     GAPS.get_or_init(|| Arc::new(GapFill::default()))
 }
 
-/// The wall's poller calls this with each frame it sends.
+/// The wall calls this with each frame it sends.
 pub fn observe(f: &Frame) {
     gaps().observe(&f.tiles, history::now_ms());
 }
 
-pub fn start<R: Runtime>(app: AppHandle<R>) {
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
-    let _ = NUDGE.set(Mutex::new(tx));
-    seamux_app::pace::window().on_return(Box::new(nudge));
-    std::thread::spawn(move || {
+/// The views' state between passes.
+pub struct Views {
+    feed: Feed,
+    sent: Option<ViewsFrame>,
+    /// The panes last seen: the wall forgets its frame when an emit fails
+    /// (so it resends), and decisions must not vanish meanwhile.
+    tiles: Vec<seamux_app::wall::Tile>,
+    pruned: Instant,
+}
+
+impl Views {
+    pub fn new() -> Views {
         let feed = Feed::new(Inputs::live());
         // The first frame should already carry the plans and the Wake.
-        feed.prime(Duration::from_secs(20));
+        feed.prime(std::time::Duration::from_secs(20));
         let _ = history::prune(feed.history_dir(), history::now_ms(), history::KEEP_DAYS);
         let _ = notifications::prune(&notifications::dir(), history::now_ms(), notifications::KEEP_DAYS);
-        let mut sent: Option<ViewsFrame> = None;
-        // The panes last seen: the wall forgets its frame when an emit fails
-        // (so it resends), and decisions must not vanish meanwhile.
-        let mut tiles = Vec::new();
-        let mut pruned = std::time::Instant::now();
-        loop {
-            let now = history::now_ms();
-            gaps().flush(feed.history_dir(), now);
-            if pruned.elapsed() >= Duration::from_secs(3600) {
-                let _ = history::prune(feed.history_dir(), now, history::KEEP_DAYS);
-                let _ = notifications::prune(&notifications::dir(), now, notifications::KEEP_DAYS);
-                pruned = std::time::Instant::now();
-            }
-            if let Some(f) = crate::wall_app::last_frame() {
-                tiles = f.tiles;
-            }
-            // The window moves in whole minutes: an open span's end and the
-            // window's start would otherwise change every build, and every
-            // frame would go out (and every view redraw) every two seconds.
-            let frame = feed.build(&tiles, now - now % 60_000);
-            if sent.as_ref() != Some(&frame) {
-                *LAST.lock().unwrap() = Some(frame.clone());
-                match app.emit("views:frame", &frame) {
-                    Ok(()) => sent = Some(frame),
-                    Err(e) => eprintln!("seamux: views frame not sent: {e}"),
-                }
-            }
-            // The next tick, or sooner when a command nudges or the window
-            // comes back. Looked at each tick too, in case macOS never said.
-            let pace = seamux_app::pace::window();
-            crate::shell::look(&app);
-            if rx.recv_timeout(pace.every(EVERY, seamux_app::pace::VIEWS_HIDDEN)).is_ok() {
-                while rx.try_recv().is_ok() {}
+        Views { feed, sent: None, tiles: Vec::new(), pruned: Instant::now() }
+    }
+
+    /// Write what the gap filler holds that is due. Cheap; every pass.
+    pub fn flush(&self) {
+        gaps().flush(self.feed.history_dir(), history::now_ms());
+    }
+
+    /// Build and send the frame if it changed.
+    pub fn pass<R: Runtime>(&mut self, app: &AppHandle<R>) {
+        let now = history::now_ms();
+        if self.pruned.elapsed() >= std::time::Duration::from_secs(3600) {
+            let _ = history::prune(self.feed.history_dir(), now, history::KEEP_DAYS);
+            let _ = notifications::prune(&notifications::dir(), now, notifications::KEEP_DAYS);
+            self.pruned = Instant::now();
+        }
+        if let Some(f) = crate::wall_app::last_frame() {
+            self.tiles = f.tiles;
+        }
+        // The window moves in whole minutes: an open span's end and the
+        // window's start would otherwise change at every build.
+        let frame = self.feed.build(&self.tiles, now - now % 60_000);
+        if self.sent.as_ref() != Some(&frame) {
+            *LAST.lock().unwrap() = Some(frame.clone());
+            match app.emit("views:frame", &frame) {
+                Ok(()) => self.sent = Some(frame),
+                Err(e) => eprintln!("seamux: views frame not sent: {e}"),
             }
         }
-    });
+    }
+
+    /// The soonest a pass has something to do with no change to hear of: a
+    /// gap line to write, or a snooze that ends (ms since the epoch).
+    pub fn due(&self) -> Option<u64> {
+        let snooze = seamux_app::tuck::Store::live().load().into_iter().filter_map(|e| e.until).min();
+        [gaps().due(), snooze].into_iter().flatten().min()
+    }
 }
 
 /// The last views frame, for a page that loads after it was sent.
