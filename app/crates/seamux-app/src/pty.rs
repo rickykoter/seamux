@@ -722,6 +722,16 @@ mod tests {
         seen
     }
 
+    /// A test's tmux server, killed when the test ends, however it ends. One
+    /// left running holds every descriptor it was started with, other tests'
+    /// pipes among them, and their readers never see an end (note n87af2ab9).
+    struct Server(String);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = Command::new(tmux_bin()).arg("-S").arg(&self.0).arg("kill-server").output();
+        }
+    }
+
     fn tmux(sock: &str, args: &[&str]) -> String {
         let o = Command::new(tmux_bin()).arg("-S").arg(sock).args(args).output().unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
@@ -760,6 +770,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("seamux-pty2-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        let _server = Server(sock.clone());
         for n in ["a", "b"] {
             tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", n, "sh"]);
         }
@@ -798,6 +809,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("seamux-sh-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        let _server = Server(sock.clone());
         tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "c", "-x", "80", "-y", "30", "sh"]);
         let t = Target { socket: sock.clone(), session: "c".into() };
         let look = || tmux(&sock, &["list-panes", "-t", "c:", "-F", "#{@seamux_role}:#{pane_active}:#{window_zoomed_flag}"]);
@@ -833,6 +845,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("seamux-run-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        let _server = Server(sock.clone());
         tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "r", "-x", "80", "-y", "30", "sh"]);
         let t = Target { socket: sock.clone(), session: "r".into() };
         let wait_for = |p: &std::path::Path| (0..50).any(|_| p.exists() || { std::thread::sleep(Duration::from_millis(100)); false }) || p.exists();
@@ -861,6 +874,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("seamux-pty-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        let _server = Server(sock.clone());
         tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "t1", "-x", "80", "-y", "24", "sh"]);
         let t = Target { socket: sock.clone(), session: "t1".into() };
         let mut p = Pty::attach(&t, 100, 30, true).expect("attach");
@@ -906,6 +920,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("seamux-sync-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        let _server = Server(sock.clone());
         tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "t1", "-x", "80", "-y", "24", "sh"]);
         let t = Target { socket: sock.clone(), session: "t1".into() };
         for sync in [true, false] {
