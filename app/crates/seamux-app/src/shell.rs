@@ -934,6 +934,9 @@ pub fn window_shows() -> bool {
 fn tell_seen<R: Runtime>(_to: &impl Emitter<R>, seen: bool) {
     if SEEN.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen {
         crate::hub_app::wake("seen");
+        if seen {
+            crate::pr_watch::shown();
+        }
     }
 }
 

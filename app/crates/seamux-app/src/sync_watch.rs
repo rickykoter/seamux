@@ -23,6 +23,16 @@ use serde_json::Value;
 /// How often a pass looks at the registry and the clock.
 const PASS: Duration = Duration::from_secs(2);
 
+/// The least time between ticks while the window cannot be seen: a sync asks
+/// GitHub, and nobody is looking (a workspace opened or closed still syncs at
+/// once). The window coming back is a tick due at once, if one is.
+pub const HIDDEN_TICK: i64 = 600;
+
+/// The tick to keep: `tick` while the window shows, else at least HIDDEN_TICK.
+pub fn tick_for(tick: i64, shows: bool) -> i64 {
+    if shows { tick } else { tick.max(HIDDEN_TICK) }
+}
+
 /// What the passes have seen, apart from the disk and the clock.
 #[derive(Debug)]
 struct Watch {
@@ -143,7 +153,7 @@ pub fn start() {
             if let Some(ids) = read_if_changed(&registry, &mut seen) {
                 w.saw(ids);
             }
-            if let Some(why) = w.reason(now(), tick) {
+            if let Some(why) = w.reason(now(), tick_for(tick, crate::shell::window_shows())) {
                 let claimed = crew_cli::listen::claim(&state, interval);
                 if claimed {
                     spawn_sync(why);
@@ -158,6 +168,18 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_the_tick_is_ten_minutes_and_shown_it_is_as_set() {
+        assert_eq!(tick_for(120, true), 120);
+        assert_eq!(tick_for(120, false), HIDDEN_TICK);
+        assert_eq!(tick_for(1800, false), 1800, "never sooner than set");
+        // Shown again after a hidden while: the tick is due at once.
+        let mut w = Watch::new(0, 120);
+        w.tried(0, true);
+        assert_eq!(w.reason(300, tick_for(120, false)), None, "hidden, five minutes on");
+        assert_eq!(w.reason(300, tick_for(120, true)), Some("tick"), "shown: due now");
+    }
 
     fn set(ids: &[&str]) -> BTreeSet<String> {
         ids.iter().map(|s| s.to_string()).collect()
