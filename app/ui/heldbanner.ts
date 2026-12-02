@@ -8,6 +8,7 @@
 // or with a control character, is copy only. The command shown and run is
 // always the record's, read again from the app before anything is typed.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { onShown } from "./seen";
 
 export type Held = {
@@ -121,10 +122,12 @@ export class HeldBanner {
   private buttons = el("div", "ph-btns");
 
   constructor(private act: HeldActions) {
-    onShown(() => {
+    const look = () => {
       clearTimeout(this.poller);
       if (this.surface) void this.poll();
-    });
+    };
+    onShown(look);
+    void listen("hub:panes", look);
     this.el.hidden = true;
     this.el.setAttribute("role", "alertdialog");
     this.el.setAttribute("aria-label", "bash-guard held a command");
@@ -173,6 +176,12 @@ export class HeldBanner {
     if (surface) void this.poll();
   }
 
+  /** Its pane came on screen: read the record now. */
+  look(): void {
+    clearTimeout(this.poller);
+    if (this.surface) void this.poll();
+  }
+
   /** Read the record now (after a block the Dock pointed at, say). */
   async refresh(): Promise<Held | null> {
     const got = await invoke<Held | null>("pane_held", { surface: this.surface }).catch(() => undefined);
@@ -189,8 +198,10 @@ export class HeldBanner {
     if (gen !== this.gen) return;
     if (got !== undefined) this.take(got);
     clearTimeout(this.poller);
-    // A hidden window waits: onShown starts the loop again.
-    this.poller = document.hidden ? 0 : window.setTimeout(() => void this.poll(), POLL_MS);
+    // Told, not polled: the hub says when a held record changes (hub:panes),
+    // the window and the pane coming back read it again. A read the pane was
+    // too hidden to make is tried once more a moment later.
+    this.poller = !seen && !document.hidden ? window.setTimeout(() => void this.poll(), POLL_MS) : 0;
   }
 
   private take(got: Held | null): void {

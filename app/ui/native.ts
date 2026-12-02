@@ -6,6 +6,7 @@
 // the slot draws nothing, and the sheet offers Move to native instead.
 import { nearAttend } from "./tiles";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -24,7 +25,7 @@ import { HeldBanner, type HeldAct } from "./heldbanner";
 import { bangLinks, follow, HoverCard, pathLinks, screenRows, type Hovered } from "./panelinks";
 import { PaneCat } from "./panecat";
 import { LabPanel, labStore, ScrollStats, type LabStore } from "./scrolllab";
-import { whileSeen } from "./seen";
+import { onShown } from "./seen";
 
 // A page that starts (or reloads) owns no terminal yet: any its last life
 // left attached would keep its tmux client, and its size, for nothing.
@@ -250,6 +251,8 @@ export class NativeTerm {
   private dropGl = 0;
   /** The GPU drawing was given up unseen, and comes back when shown. */
   private glDropped = false;
+  /** On screen at the last check: coming on screen, the banners read again. */
+  private onPage = false;
   /** When Esc last went to the pane, so a second one leaves instead. */
   private escAt = 0;
   /** When the person last clicked, let go or typed in the pane. */
@@ -988,6 +991,13 @@ export class NativeTerm {
   private check(): void {
     if (!this.surface) return;
     if (this.visible()) {
+      if (!this.onPage) {
+        this.onPage = true;
+        // Nothing polls them any more: a pane shown again reads its records.
+        this.stopBanner.look();
+        this.heldBanner.look();
+        this.bg.look();
+      }
       clearTimeout(this.letGo);
       clearTimeout(this.dropGl);
       this.letGo = this.dropGl = 0;
@@ -1013,6 +1023,7 @@ export class NativeTerm {
         this.applyRenderer();
       }
     } else {
+      this.onPage = false;
       if (this.id !== null && !this.letGo) this.letGo = window.setTimeout(() => !this.visible() && this.detach(), DETACH_AFTER);
       if (this.webgl && !this.dropGl)
         this.dropGl = window.setTimeout(() => {
@@ -1204,12 +1215,16 @@ export class TermSlot {
     this.el.className = "term-slot";
     // On a plain pane, look again now and then: a pane can become tmux-backed
     // (a session attached there) or come back from a failed attach.
-    // Only while the window shows: it looks again as the window comes back.
-    whileSeen(CACHE_MS, () => {
+    // A plain pane turns tmux-backed when a session attaches there, which the
+    // hub hears as the registry changing (hub:reg); the window coming back
+    // looks too.
+    const again = () => {
       // The slot is hidden while plain, so ask whether it is still on the page.
       if (this.mode !== "plain" || !this.surface || !this.el.isConnected) return;
       this.recheck();
-    });
+    };
+    void listen("hub:reg", again);
+    onShown(again);
     // The client ended (the session closed): the pane is plain now.
     this.native.onExit = () => {
       nativeCache.set(this.surface, { v: false, at: performance.now() });

@@ -3,6 +3,7 @@
 // overload, a server fault or a dropped connection), and what you can do:
 // try now, stop the retries, or log in again.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { onShown } from "./seen";
 
 type Stop = {
@@ -20,8 +21,6 @@ type Stop = {
 
 /** What the banner's buttons do in the pane. */
 export type StopActions = { type: (line: string) => void; say: (text: string) => void };
-
-const POLL_MS = 3000;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -50,10 +49,8 @@ export class StopBanner {
   private buttons = el("span", "ps-btns");
 
   constructor(private act: StopActions) {
-    onShown(() => {
-      clearTimeout(this.poller);
-      if (this.surface) void this.poll();
-    });
+    onShown(() => this.look());
+    void listen("hub:panes", () => this.look());
     this.el.hidden = true;
     this.el.setAttribute("role", "status");
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -86,6 +83,12 @@ export class StopBanner {
     if (surface) void this.poll();
   }
 
+  /** Its pane came on screen: read the record now. */
+  look(): void {
+    clearTimeout(this.poller);
+    if (this.surface) void this.poll();
+  }
+
   private async poll(): Promise<void> {
     const gen = this.gen;
     const seen = this.el.isConnected && !document.hidden;
@@ -97,8 +100,9 @@ export class StopBanner {
       if (JSON.stringify(got) !== was) this.draw();
     }
     clearTimeout(this.poller);
-    // A hidden window waits: onShown starts the loop again.
-    this.poller = document.hidden ? 0 : window.setTimeout(() => void this.poll(), POLL_MS);
+    // Told, not polled: the hub says when a pane's record changes (hub:panes),
+    // and the window or the pane coming back reads it again.
+    this.poller = 0;
   }
 
   private button(label: string, title: string, go: () => void, main = false): HTMLButtonElement {

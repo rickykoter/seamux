@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crew_core::backend::tmux::TmuxBackend;
 use crew_core::watch::{Folder, Full, Watch};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 static WATCH: OnceLock<Watch> = OnceLock::new();
 
@@ -38,11 +38,39 @@ pub fn crew_file(name: &str) -> bool {
     PREFIXES.iter().any(|p| name.starts_with(p)) || name == "board-sidebar.json" || name == "judgments.json"
 }
 
+/// A hook's mark of a tool use in a pane. The hub does nothing for it but
+/// tell the page, whose shell strip looks for a background shell started.
+pub fn act_file(name: &str) -> bool {
+    name.starts_with("act-")
+}
+
+/// What the page is told, for the keys that changed: each event names what
+/// the page reads again instead of asking on a timer. Only while the window
+/// shows; a hidden page reads everything again as it comes back.
+pub fn page_events(keys: &std::collections::BTreeSet<String>, full: bool) -> Vec<&'static str> {
+    let has = |k: &str| full || keys.contains(k);
+    let mut out = Vec::new();
+    if has("crew") || has("acts") {
+        out.push("hub:panes");
+    }
+    if has("reg") {
+        out.push("hub:reg");
+    }
+    if has("landings") {
+        out.push("hub:landings");
+    }
+    if has("reviews") || has("landings") {
+        out.push("hub:reviews");
+    }
+    out
+}
+
 /// What to watch, and under which key.
 fn folders(w: &Watch) {
     let any = |_: &str| true;
     let json = |n: &str| n.ends_with(".json");
     w.folders("crew", vec![Folder::new(crew_core::status::pane_dir(), crew_file)]);
+    w.folders("acts", vec![Folder::new(crew_core::status::pane_dir(), act_file)]);
     let (state, keys, sealed) = crew_core::plan_rows::folders();
     w.folders("plans", vec![Folder::new(state, json), Folder::new(keys, |n| n.ends_with(".spec.json")), Folder::new(sealed, json).deep()]);
     w.folders("reviews", vec![Folder::new(crew_board::review::reviews_dir(), json)]);
@@ -130,6 +158,16 @@ pub fn start(app: AppHandle) {
         let crew = crew_core::status::pane_dir();
         let mut first = true;
         while let Ok(wake) = rx.recv() {
+            if crate::shell::window_shows() {
+                for e in page_events(&wake.keys, wake.full.is_some()) {
+                    let _ = app.emit(e, ());
+                }
+            }
+            // A tool use alone changes nothing the hub shows: told to the page
+            // above, and the deadline already set stands.
+            if wake.full.is_none() && wake.keys.iter().all(|k| k == "acts") {
+                continue;
+            }
             let now = ms(SystemTime::now());
             let due_now = wake.keys.contains("due");
             // The server ended, or one started: follow the one there now.
@@ -182,6 +220,19 @@ mod tests {
         for n in ["act-ABC", "done-ABC", "gh-1f2e.json", "prs-9a.json", "sync-stamp", "board-intent.log"] {
             assert!(!crew_file(n), "{n}: written all the time, or by the board for itself");
         }
+    }
+
+    #[test]
+    fn the_page_hears_what_it_used_to_ask_for() {
+        let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(page_events(&k(&["acts"]), false), vec!["hub:panes"]);
+        assert_eq!(page_events(&k(&["crew"]), false), vec!["hub:panes"]);
+        assert_eq!(page_events(&k(&["reg"]), false), vec!["hub:reg"]);
+        assert_eq!(page_events(&k(&["landings"]), false), vec!["hub:landings", "hub:reviews"]);
+        assert_eq!(page_events(&k(&["reviews"]), false), vec!["hub:reviews"]);
+        assert!(page_events(&k(&["plans", "notes", "due"]), false).is_empty(), "nothing the page polled for");
+        assert_eq!(page_events(&k(&[]), true).len(), 4, "a sweep tells it all");
+        assert!(act_file("act-ABC") && !act_file("pane-ABC.json") && !crew_file("act-ABC"));
     }
 
     #[test]

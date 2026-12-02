@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
-import { whileSeen } from "./seen";
+import { onShown } from "./seen";
 
 // A job as review_app.rs serves it.
 /** What review_app's orphan() refusal says: an agent from the last session still runs there. */
@@ -511,15 +511,22 @@ export class ReviewView {
     this.take(await invoke<Job[]>("review_jobs"));
     void this.loadOthers();
     void this.loadPrs();
-    // Read again while the window shows, and at once as it comes back.
-    whileSeen(30_000, () => {
+    // Told, not polled: the hub says when a review or a landing changes, and
+    // the window coming back reads both again.
+    const lists = () => {
       void this.loadOthers();
       void this.loadPrs();
-    });
-    // A landing moves on its own: the one on show is read every few seconds.
-    whileSeen(4000, () => {
+    };
+    // A landing moves on its own: the one on show is read again as it does.
+    const landing = () => {
       const pr = this.prFor(this.selected);
       if (this.root.isConnected && pr?.merge) void this.loadLanding(pr, true);
+    };
+    void listen("hub:reviews", lists);
+    void listen("hub:landings", landing);
+    onShown(() => {
+      lists();
+      landing();
     });
   }
 
