@@ -1157,6 +1157,139 @@ block git config --global alias.st status
 block git -c alias.st=status st
 block gh pr merge 21 --squash
 block git push --force-with-lease origin dev/w
+# ---- SEAMUX_WATCH_PR=<owner>/<repo>#<n> (watch-polish increment 7): a comment
+# or a reply goes only to the watch's PR in its repo, a rerun only to its repo
+watch ship-watch:dev/w
+# without it, the old rule: any PR in any repo
+allow gh api repos/x/y/issues/99/comments -f body=hi
+allow gh pr comment 99 --body hi
+watchpr Acme/App#21
+allow gh api repos/Acme/App/issues/21/comments -f body=\"fixed it\"
+allow gh api repos/acme/app/issues/21/comments -f body=ok
+allow gh api -X POST repos/Acme/App/pulls/21/comments/55/replies -f body=ok
+allow gh api -X POST /repos/Acme/App/pulls/021/comments -f body=ok
+allow gh api -X POST repos/Acme/App/check-runs/77/rerequest
+allow gh api -X POST repos/Acme/App/actions/runs/6/rerun-failed-jobs
+allow gh api -X POST repos/Acme/App/actions/jobs/6/rerun
+block gh api -X POST 'repos/{owner}/{repo}/issues/21/comments' -f body=ok
+block gh api -X POST repos/:owner/:repo/pulls/21/comments/5/replies -f body=ok
+allow gh api -X POST https://api.github.com/repos/Acme/App/issues/21/comments -f body=ok
+allow gh api repos/x/y/issues/99/comments
+allow gh api repos/Acme/App/pulls/22
+block gh api repos/Acme/App/issues/22/comments -f body=hi
+block gh api repos/Acme/App/issues/210/comments -f body=hi
+block gh api repos/Acme/App/issues/2/comments -f body=hi
+block gh api -X POST repos/Acme/App/pulls/22/comments/55/replies -f body=hi
+block gh api repos/Acme/Other/issues/21/comments -f body=hi
+block gh api repos/Other/App/issues/21/comments -f body=hi
+block gh api repos/Acme/App2/issues/21/comments -f body=hi
+block gh api -X POST repos/Other/App/check-runs/77/rerequest
+block gh api -X POST repos/Other/App/actions/runs/6/rerun
+block gh api -X POST https://api.github.com/repos/Acme/App/issues/22/comments -f body=hi
+block gh api -X POST https://api.github.com/repos/Other/App/issues/21/comments -f body=hi
+block gh api -X POST 'repos/{owner}/App/issues/21/comments' -f body=hi
+block gh api -X POST 'repos/{owner}/{repo}/issues/22/comments' -f body=hi
+block GH_REPO=Other/App gh api -X POST 'repos/{owner}/{repo}/issues/21/comments' -f body=hi
+block gh api repos/Acme/App/issues/21/comments -f body=ok; gh api repos/Acme/App/issues/22/comments -f body=hi
+block bash -c 'gh api repos/Acme/App/issues/22/comments -f body=hi'
+block curl -X POST https://api.github.com/repos/Acme/App/issues/22/comments -d '{\"body\":\"hi\"}'
+block curl -X POST https://api.github.com/repos/Other/App/issues/21/comments -d '{\"body\":\"hi\"}'
+allow curl -X POST https://api.github.com/repos/Acme/App/issues/21/comments -d '{\"body\":\"hi\"}'
+block http POST https://api.github.com/repos/Acme/App/pulls/9/comments/1/replies body=hi
+allow http POST https://api.github.com/repos/Acme/App/pulls/21/comments/1/replies body=hi
+block wget --post-data='{}' https://api.github.com/repos/Other/App/issues/21/comments
+block curl -X POST \"https://api.github.com/repos/Acme/App/issues/$(echo 22)/comments\" -d x
+allow gh pr comment 21 --body \"what changed\" -R Acme/App
+block gh pr comment --body \"on the branch's PR\"
+allow gh pr comment '#21' -b ok -R Acme/App
+allow gh pr comment https://github.com/Acme/App/pull/21 --body ok
+block gh pr comment dev/w --body ok -R Acme/App
+allow gh pr comment 21 -R Acme/App --body ok
+allow gh pr comment 21 --repo=acme/app -b ok
+allow gh pr comment 21 -RAcme/App -b ok
+allow gh pr comment 21 --body ok -R Acme/App 2>&1
+allow gh pr comment 21 --body \"$(cat f)\" -R Acme/App
+allow gh pr comment 21 --body=\"$(cat f)\" -R Acme/App
+allow gh pr comment 21 -b \"$(cat f)\" -R Acme/App
+allow gh pr comment 21 --body-file f.md -R Acme/App
+allow gh pr comment 21 --body \"$(cat <<'EOF'\nfixed the probe, it's green\nEOF\n)\" -R Acme/App
+allow (gh pr comment 21 -b hi -R Acme/App)
+allow x=$(gh pr comment 21 -b hi -R Acme/App)
+allow x=$(gh pr comment -b hi -R Acme/App )
+allow x=`gh pr comment 21 -b hi -R Acme/App`
+allow x=$(gh pr comment 21 -b \"$(cat f)\" -R Acme/App)
+block (gh pr comment 22 -b hi)
+block x=$(gh pr comment -b hi -R Other/App)
+block x=`gh pr comment 22 -b hi`
+block gh pr comment 22 --body \"$(cat f)\"
+block gh pr comment --body \"$(cat f)\" 22
+block gh pr comment --body \"$(cat <<'EOF'\nfixed\nEOF\n)\" 22
+allow gh pr review 21 --comment --body \"a note\" -R Acme/App
+allow gh pr review 21 -c -b ok -R Acme/App
+allow gh issue comment 21 --body ok -R Acme/App
+allow gh issue comment https://github.com/Acme/App/issues/21 --body ok
+allow gh pr view 22 --json comments
+block gh pr comment 22 --body hi
+block gh pr comment 21 22 --body hi
+block gh pr comment 21 -R Other/App --body hi
+block gh pr comment 21 --repo Acme/Other --body hi
+block gh pr comment 21 -wR Other/App
+block gh pr comment https://github.com/Other/App/pull/21 --body hi
+block gh pr comment https://github.com/Acme/App/pull/22 --body hi
+block gh pr comment main --body hi
+block gh pr comment $N --body hi
+block gh pr comment \"$(gh pr list -q '.[0].number' --json number)\" --body hi
+block gh pr review 22 --comment --body hi
+block gh pr review 21 --comment -R Other/App -b hi
+block gh issue comment 22 --body hi
+block gh issue comment 21 -R Other/App --body hi
+block GH_REPO=Other/App gh pr comment 21 --body hi
+block gh -R Other/App pr comment 21 --body hi
+block bash -c 'gh pr comment 22 --body hi'
+block echo hi | xargs gh issue comment 22 --body
+# flags between the group and the command, a quoted group, and xargs, which
+# may add a -R as well as a PR (review of increment 7, f1 and f2)
+block gh pr -R Other/App comment 21 --body hi
+block gh pr --repo Other/App comment 21 -b hi
+block gh issue -R Other/App comment 21 -b hi
+block gh \"pr\" comment 22 -b hi
+block gh 'issue' 'comment' 22 -b hi
+block gh $g comment 22 -b hi
+block echo -R Other/App | xargs gh pr comment 21 --body hi
+allow gh pr -R Acme/App comment 21 -b hi
+allow gh \"pr\" comment 21 -b hi -R Acme/App
+allow gh pr checks 22 && gh pr comment 21 -b ok -R Acme/App
+allow gh issue view 5 --comments
+# github.com's API only: no other --hostname, GH_HOST or URL host (f3)
+block gh api --hostname ghe.corp repos/Acme/App/issues/21/comments -f body=hi
+block GH_HOST=ghe.corp gh api repos/Acme/App/issues/21/comments -f body=hi
+block GH_HOST=ghe.corp gh pr comment 21 -R Acme/App -b hi
+block curl -X POST https://ghe.corp/api/v3/repos/Acme/App/issues/21/comments -d x
+block curl -X POST https://api.example.ghe.com/repos/Acme/App/issues/21/comments -d x
+allow gh api --hostname github.com repos/Acme/App/issues/21/comments -f body=hi
+allow API=https://api.github.com; curl -X POST $API/repos/Acme/App/issues/21/comments -d x
+# the repo is named outright: the cwd's can be changed unseen, by a cd, GIT_DIR, the
+# remote's URL or gh repo set-default, in this command or an earlier one (f4, f5)
+block cd /tmp/other && gh pr comment 21 --body hi
+block cd ../x; gh api -X POST 'repos/{owner}/{repo}/issues/21/comments' -f body=hi
+block pushd ../x && gh issue comment 21 -b hi
+allow cd /tmp/other && gh pr comment 21 -R Acme/App --body hi
+allow cd ../x; gh api -X POST repos/Acme/App/issues/21/comments -f body=hi
+allow cd app && gh pr view 21
+block gh pr comment 21 --body hi
+block gh issue comment 21 --body hi
+block gh pr review 21 --comment -b hi
+block gh pr comment https://github.com/Acme/App/pull/21x --body hi
+block GIT_DIR=/tmp/other/.git gh pr comment 21 --body hi
+allow gh repo set-default Other/App
+allow GIT_DIR=/tmp/other/.git gh pr comment 21 -R Acme/App --body hi
+# a value that cannot be read refuses every comment and rerun
+watchpr Acme/App
+block gh api repos/Acme/App/issues/21/comments -f body=hi
+block gh api -X POST repos/Acme/App/check-runs/77/rerequest
+block gh pr comment 21 --body hi
+allow gh pr view 21
+allow git push origin dev/w
 watch ship-watch
 block git push origin dev/w
 watch -

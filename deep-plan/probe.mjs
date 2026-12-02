@@ -10846,6 +10846,9 @@ if (want("watch: next, the deterministic loop")) {
     sc[0] === "workspace-open" && sc[1] === WR && sc.includes("--pane") && sc.includes("--no-remote") && at("--env") === "SEAMUX_WATCH=wl:dev/w" &&
     /You are the watch on PR #22 for deep-plan plan wl\. Read \S+\/references\/watch\.md in full/.test(at("--prompt") || "") &&
     shipJ().watch.pane === "P7" && shipJ().watch.workspace === "W1" && JSON.parse(r.stdout.trim().split("\n").pop()).pane === "P7", JSON.stringify(sc) + r.stderr);
+  const envs = sc.flatMap((k, i) => k === "--env" ? [sc[i + 1]] : []);
+  ok("watch start: the pane also gets SEAMUX_WATCH_PR, the PR as owner/repo#n, which holds its comments to it",
+    envs.length === 2 && envs[1] === "SEAMUX_WATCH_PR=o/r#22", JSON.stringify(sc));
   ok("watch start: a second start while it runs opens nothing", /already watching/.test(dp(HOSTED, "watch", "start", "wl").stdout) && smxCalls().length === 1);
   dp({}, "watch", "stop", "wl");
   fs.rmSync(SLOG, { force: true });
@@ -10862,8 +10865,18 @@ if (want("watch: next, the deterministic loop")) {
   fs.rmSync(SLOG, { force: true });
   r = dp({ SEAMUX_HOST: "terminal", SEAMUX_BIN: SMX }, "watch", "start", "wl");
   ok("watch start: on a host that cannot open a pane it records the watch and says how to start it by hand",
-    !smxCalls().length && /host terminal cannot open a pane; start it by hand in \S+: SEAMUX_WATCH=wl:dev\/w claude/.test(r.stdout) && shipJ().watch.pr === 24, r.stdout);
+    !smxCalls().length && /host terminal cannot open a pane; start it by hand in \S+: SEAMUX_WATCH=wl:dev\/w SEAMUX_WATCH_PR=o\/r#24 claude/.test(r.stdout) && shipJ().watch.pr === 24, r.stdout);
   dp({}, "watch", "stop", "wl");
+  for (const [url, why] of [["", "no URL"], ["https://github.com/o/r/pull/26", "a URL for another PR"], ["https://github.com/o/r$(x)/pull/25", "a repo that is not a plain name"],
+    ["https://ghe.example.com/o/r/pull/25", "a PR on another host than github.com"]]) {
+    map({ ...BASE, [PRV]: pr({ number: 25, url }) });
+    fs.rmSync(SLOG, { force: true });
+    dp(HOSTED, "watch", "start", "wl");
+    const c = smxCalls()[0] || [];
+    ok(`watch start: with ${why} the pane gets SEAMUX_WATCH alone (the older rule)`,
+      c.filter(k => k === "--env").length === 1 && !c.some(k => /SEAMUX_WATCH_PR/.test(k)), JSON.stringify(c));
+    dp({}, "watch", "stop", "wl");
+  }
   map({ ...BASE, [PRV]: pr({ number: 25, url: "https://github.com/o/r/pull/25" }) });
   r = dp({ ...HOSTED, FAKE_SEAMUX_OLD: "1" }, "watch", "start", "wl");
   ok("watch start: a seamux with no --pane says so and how to update", /seamux could not open its pane \(workspace-open: unknown flag --pane\); update seamux with \.\/install\.sh --app/.test(r.stdout), r.stdout);

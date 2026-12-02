@@ -1200,6 +1200,21 @@ if [ -n "${SEAMUX_WATCH-}" ]; then
   watching=1
   case "$SEAMUX_WATCH" in *:?*) watch_branch="${SEAMUX_WATCH#*:}" ;; esac
 fi
+# SEAMUX_WATCH_PR=<owner>/<repo>#<n>, which startWatch sets beside it, names
+# the PR. With it set, a comment or a reply goes only to that PR in that repo,
+# and a rerun only to that repo (watch_path_ok, watch_gh_ok). A value that
+# cannot be read refuses every one of them. A watch started without it keeps
+# the rule it was started with: any repo, any PR.
+watch_pr_set=0
+watch_pr_repo=""
+watch_pr_num=""
+if [ "$watching" = 1 ] && [ -n "${SEAMUX_WATCH_PR-}" ]; then
+  watch_pr_set=1
+  if [[ "$SEAMUX_WATCH_PR" =~ ^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#0*([0-9]+)$ ]]; then
+    watch_pr_repo="${BASH_REMATCH[1]}"
+    watch_pr_num="${BASH_REMATCH[2]}"
+  fi
+fi
 
 # watch_push_ok ARGS: the words after `git push` land only on watch_branch
 # at origin. A plain push: no option but -u, -q, -v (and their long names)
@@ -1273,6 +1288,55 @@ watch_push_ok() {
 # the PR itself can be changed that way; a GraphQL mutation likewise. Reads
 # go through.
 watch_api_ok_re='^repos/[^/[:space:]]+/[^/[:space:]]+/(check-runs/[0-9]+/rerequest|actions/runs/[0-9]+/rerun(-failed-jobs)?|actions/jobs/[0-9]+/rerun|issues/[0-9]+/comments|pulls/[0-9]+/comments(/[0-9]+/replies)?)$'
+
+# watch_same A B: A and B are one name, case aside (GitHub's owner and repo
+# names are case-blind).
+watch_same() { [[ "$1" == "$2" ]]; }
+
+# watch_gh_host_ok: gh talks to github.com, where startWatch's PR is (it
+# sets SEAMUX_WATCH_PR for a github.com PR only): a GH_HOST in the
+# environment other than github.com, or any in the command, is refused.
+watch_gh_host_ok() {
+  [ -z "${GH_HOST-}" ] || [ "$GH_HOST" = github.com ] || return 1
+  case "$cmd" in *GH_HOST*) return 1 ;; esac
+  return 0
+}
+
+# watch_url_ok URL: with SEAMUX_WATCH_PR set, a full API URL is github.com's
+# (api.github.com), not a GHE or data-residency host with the same path.
+watch_url_ok_() { [[ "$1" =~ ^(https?://)?([^/@]*@)?api\.github\.com(:443)?/ ]]; }
+watch_url_ok() {
+  [ "$watch_pr_set" = 1 ] || return 0
+  nocase watch_url_ok_ "$1"
+}
+
+# watch_path_ok PATH: PATH (repos/..., no query) is one of the watch's own
+# writes: watch_api_ok_re, and with SEAMUX_WATCH_PR set, in the PR's repo,
+# and for a comment or a reply, on the PR itself. A run or a check id names
+# no PR, so a rerun is held to the repo only. The repo is named outright:
+# gh api's {owner}/{repo} (or :owner/:repo) is whatever repo gh resolves
+# from the cwd, which a cd, GIT_DIR, the remote's URL or gh repo set-default,
+# in this command or an earlier one, can change unseen, so it is refused.
+watch_path_ok() {
+  local repo rest
+  [[ "$1" =~ $watch_api_ok_re ]] || return 1
+  [ "$watch_pr_set" = 1 ] || return 0
+  [ -n "$watch_pr_repo" ] || return 1
+  [[ "$1" =~ ^repos/([^/]+/[^/]+)/(.*)$ ]] || return 1
+  repo="${BASH_REMATCH[1]}"
+  rest="${BASH_REMATCH[2]}"
+  case "$repo" in
+    *[{}:]*) return 1 ;;
+    *) nocase watch_same "$repo" "$watch_pr_repo" || return 1 ;;
+  esac
+  case "$rest" in
+    issues/* | pulls/*)
+      [[ "$rest" =~ ^[a-z]+/0*([0-9]+)/ ]] && [ "${BASH_REMATCH[1]}" = "$watch_pr_num" ]
+      ;;
+    *) return 0 ;;
+  esac
+}
+
 watch_api() {
   local raw="$1" s method="" m writes=0 other=0 path ok=1
   # Methods are compared with [[ == ]], which nocasematch (on here) makes
@@ -1307,6 +1371,15 @@ watch_api() {
   fi
   [ "$writes" = 1 ] || return 0
   [ "$other" = 0 ] || return 1
+  # With SEAMUX_WATCH_PR set, the write goes to github.com: no other
+  # --hostname, and no GH_HOST.
+  if [ "$watch_pr_set" = 1 ]; then
+    watch_gh_host_ok || return 1
+    if [[ "$raw" =~ [[:space:]][\"${q}]?--hostname ]] &&
+      ! [[ "$raw" =~ [[:space:]][\"${q}]?--hostname[\"${q}]?([[:space:]]+|=)[\"${q}]?github\.com[\"${q}]?([[:space:]]|$) ]]; then
+      return 1
+    fi
+  fi
   # Every repos/ path the command names is one of the watch's own writes, as
   # a path or as a full API URL (nea389fcc).
   s="$raw"
@@ -1315,12 +1388,13 @@ watch_api() {
     s="${BASH_REMATCH[2]}"
     if [[ "$path" == http* ]]; then
       is_gh_url "$path" || continue
+      watch_url_ok "$path" || return 1
       api_path "$path" || return 1
       path="$apath"
     fi
     path="${path#/}"
     shopt -u nocasematch
-    if [[ "$path" =~ $watch_api_ok_re ]]; then ok=0; else shopt -s nocasematch; return 1; fi
+    if watch_path_ok "$path"; then ok=0; else shopt -s nocasematch; return 1; fi
     shopt -s nocasematch
   done
   return $ok
@@ -1627,7 +1701,7 @@ http_words() {
       case "$body" in *\\u*) return 1 ;; esac
       nocase http_mutates "$body" && return 1
     else
-      [[ "$apath" =~ $watch_api_ok_re ]] || return 1
+      watch_url_ok "$u" && watch_path_ok "$apath" || return 1
     fi
   done
   return 0
@@ -1668,7 +1742,7 @@ http_scan() {
     s="${BASH_REMATCH[3]}"
     is_gh_url "$u" || continue
     found=1
-    api_path "$u" && [[ "$apath" =~ $watch_api_ok_re ]] || return 1
+    api_path "$u" && watch_url_ok "$u" && watch_path_ok "$apath" || return 1
   done
   [ "$found" = 1 ]
 }
@@ -1776,6 +1850,143 @@ watch_from_ref() {
   return $found
 }
 
+# watch_word WORD: sets wword to WORD with one pair of quotes around it taken
+# off, or fails when it cannot be read: an expansion, a backtick, a quote
+# left inside, a glob.
+wword=""
+watch_word() {
+  local w="$1"
+  case "$w" in \"*\" | "$q"*"$q") w="${w:1:${#w}-2}" ;; esac
+  case "$w" in '' | *[\"\$\`\\*?\[]* | *"$q"*) return 1 ;; esac
+  wword="$w"
+}
+
+# watch_gh_repo VALUE: a -R/--repo value, [HOST/]OWNER/REPO, that is the PR's.
+watch_gh_repo() {
+  watch_word "$1" || return 1
+  [ -n "$watch_pr_repo" ] || return 1
+  wword="${wword#https://}"
+  wword="${wword#github.com/}"
+  nocase watch_same "$wword" "$watch_pr_repo"
+}
+
+# watch_more: v, a flag's value, with the words after it up to the one that
+# closes its double quote: a quoted value holding $( ) is not squashed, so it
+# spans words (--body "$(cat f)"). Uses watch_gh_ok's words, n and i.
+watch_more() {
+  local x="${v//[^\"]/}"
+  while [ $((${#x} % 2)) = 1 ] && [ "$i" -lt "$n" ]; do
+    v="$v ${words[i]}"
+    i=$((i + 1))
+    x="${v//[^\"]/}"
+  done
+}
+
+# watch_gh_ok ARGS: ARGS are the words after a gh (squashed). When they run
+# `gh pr comment`, `gh pr review` or `gh issue comment`, whether it lands on
+# the watch's PR; any other gh command passes. The words are read the way
+# gh's parser reads them: the first plain word is the group (pr, issue, in
+# quotes too) and the next the command, with flags anywhere (gh pr -R o/r
+# comment), and -b, -F and -R take a value, attached (-R=o/r, -Ro/r), next,
+# or last in a cluster (-wR o/r). The PR's repo is named outright, by
+# -R/--repo or the PR's URL: the repo gh would take from the cwd can be
+# changed unseen (see watch_path_ok). At most one PR is named: its number
+# (#n too) or its URL; a branch could name another PR (a fork's, from the
+# same branch name). Run by xargs, which adds words from its input (a PR or
+# a -R), it is refused.
+watch_gh_ok() {
+  local kind="" stage=0 words=() w v c n i=0 j named=0 url=0 repo=0 flags=1
+  # Every line: a value may span several, with the PR named after it.
+  read -r -a words <<<"${1//$NL/ }"
+  n=${#words[@]}
+  # The ) or ` that ends a ( ), $( ) or backtick the command is in sticks to
+  # its last word (x=$(gh pr comment 21 -R o/r)): taken off a word with no (.
+  j=0
+  while [ "$j" -lt "$n" ]; do
+    w="${words[j]}"
+    case "$w" in *'('*) ;; *[\)\`]) while [[ "$w" == *[\)\`] ]]; do w="${w%?}"; done; words[j]="$w" ;; esac
+    j=$((j + 1))
+  done
+  while [ "$i" -lt "$n" ]; do
+    w="${words[i]}"
+    i=$((i + 1))
+    [ -n "$w" ] || continue
+    # A redirection: 2>&1, >/dev/null, or a bare > whose file is the next word.
+    case "$w" in
+      [0-9]'>'* | [0-9]'<'* | '>'* | '<'* | '&>'*)
+        case "$w" in *'>' | *'<') i=$((i + 1)) ;; esac
+        continue
+        ;;
+    esac
+    if [ "$flags" = 1 ]; then
+      case "$w" in
+        --) flags=0; continue ;;
+        --repo | --body | --body-file)
+          v="${words[i]-}"
+          i=$((i + 1))
+          watch_more
+          if [ "$w" = --repo ]; then watch_gh_repo "$v" || return 1; repo=1; fi
+          continue
+          ;;
+        --repo=* | --body=* | --body-file=*)
+          v="${w#*=}"
+          watch_more
+          if [[ "$w" == --repo=* ]]; then watch_gh_repo "$v" || return 1; repo=1; fi
+          continue
+          ;;
+        --*) continue ;;
+        -?*)
+          j=1
+          while [ "$j" -lt "${#w}" ]; do
+            c="${w:j:1}"
+            j=$((j + 1))
+            case "$c" in
+              b | F | R)
+                v="${w:j}"
+                v="${v#=}"
+                if [ -z "$v" ]; then v="${words[i]-}"; i=$((i + 1)); fi
+                watch_more
+                if [ "$c" = R ]; then watch_gh_repo "$v" || return 1; repo=1; fi
+                break
+                ;;
+            esac
+          done
+          continue
+          ;;
+      esac
+    fi
+    # The group, then the command: a word that cannot be read there could be
+    # either, and is refused.
+    if [ "$stage" -lt 2 ]; then
+      watch_word "$w" || return 1
+      case "$stage:$wword" in
+        0:pr | 0:issue) kind="$wword" ;;
+        1:comment | 1:review) [ "$kind:$wword" != issue:review ] || return 0 ;;
+        *) return 0 ;;
+      esac
+      stage=$((stage + 1))
+      continue
+    fi
+    named=$((named + 1))
+    [ "$named" = 1 ] || return 1
+    watch_word "$w" || return 1
+    if [[ "$wword" =~ ^#?0*([0-9]+)$ ]]; then
+      [ "${BASH_REMATCH[1]}" = "$watch_pr_num" ] || return 1
+    elif [[ "$wword" =~ ^(https?://)?(www\.)?github\.com/([^/]+/[^/]+)/(pull|issues)/0*([0-9]+)([/?#].*)?$ ]]; then
+      [ "${BASH_REMATCH[5]}" = "$watch_pr_num" ] && nocase watch_same "${BASH_REMATCH[3]}" "$watch_pr_repo" || return 1
+      url=1
+    else
+      return 1
+    fi
+  done
+  [ "$stage" = 2 ] || return 0
+  [ -n "$watch_pr_repo" ] && [ "$watch_xargs" = 0 ] || return 1
+  watch_gh_host_ok || return 1
+  [ "$repo" = 1 ] || [ "$url" = 1 ]
+}
+watch_xargs=0
+watch_gh_re="(^|[^[:alnum:]_.-])[\"${q}]?gh[\"${q}]?[[:space:]]+(.*)\$"
+
 # watch_segment SEGMENT RAW: the watch's holds on one command. SEGMENT has
 # quoted text squashed (a commit message or a comment's body is one word, so
 # naming a command in it is not running it); RAW is the segment as given.
@@ -1801,15 +2012,25 @@ watch_segment() {
   if [[ "$seg" == *gh* && "$seg" == *pr* ]] && after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
     block "gh pr close, edit or ready in a watch"
   fi
+  # A comment or a review on another PR or in another repo (SEAMUX_WATCH_PR):
+  # each gh in the segment, with the words after it.
+  if [ "$watch_pr_set" = 1 ] && [[ "$seg" == *gh* ]] && [[ "$seg" == *comment* || "$seg" == *review* ]]; then
+    local ghs="$seg"
+    if [[ "$seg" =~ (^|[^[:alnum:]_.-])xargs([[:space:]]|$) ]]; then watch_xargs=1; else watch_xargs=0; fi
+    while [[ "$ghs" =~ $watch_gh_re ]]; do
+      ghs="${BASH_REMATCH[2]}"
+      watch_gh_ok "$ghs" || block "a gh pr comment, gh pr review or gh issue comment in a watch other than one on its PR, ${SEAMUX_WATCH_PR}, with the repo named (-R ${watch_pr_repo:-owner/repo})"
+    done
+  fi
   # watch_api reads SEGMENT, squashed like every other hold's text, so a
   # field's quoted value (-f body='reads --method PATCH now') holds no
   # separate flag or repos/ path (n2366ee04, n5b1d97f4); a command that runs
   # code (bash -c '...') stays as written and is read whole.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]] && ! watch_api "$seg"; then
-    block "a gh api write in a watch other than a rerun or a comment on its PR"
+    block "a gh api write in a watch other than a rerun or a comment on its PR${SEAMUX_WATCH_PR:+ (${SEAMUX_WATCH_PR}, as repos/${watch_pr_repo:-owner/repo}/...)}"
   fi
   if [[ "$seg" =~ $http_client_re ]] && ! watch_http "$seg" "$2"; then
-    block "a curl, wget, httpie or xh write to GitHub's API in a watch other than a rerun or a comment on its PR"
+    block "a curl, wget, httpie or xh write to GitHub's API in a watch other than a rerun or a comment on its PR${SEAMUX_WATCH_PR:+ (${SEAMUX_WATCH_PR}, at https://api.github.com/repos/${watch_pr_repo:-owner/repo}/...)}"
   fi
   # One side's whole file (L13): checkout or restore --ours/--theirs, any
   # prefix git takes (--ou, --th), or the index stage numbers -2/-3; a

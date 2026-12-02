@@ -6102,6 +6102,14 @@ function watchPrompt(slug, pr) {
 // reads, as familyOpen opens a child's workspace. On a host that cannot open
 // one, the note says how to start it by hand. {w, pane, note}; w null when
 // nothing was started.
+// SEAMUX_WATCH_PR for a PR: <owner>/<repo>#<n> from its URL
+// (https://github.com/<owner>/<repo>/pull/<n>), or "" when the URL cannot be
+// read. bash-guard holds a watch with it to github.com's API, so a PR on
+// another host (GHE) gets none and keeps the older rule.
+function watchPrEnv(pr) {
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(String(pr.url || ""));
+  return m && Number(m[2]) === Number(pr.number) ? `SEAMUX_WATCH_PR=${m[1]}#${m[2]}` : "";
+}
 function startWatch(st, root, pr, { pane = true } = {}) {
   const slug = st.slug;
   const lvl = watchLevelNow(st, root);
@@ -6112,8 +6120,13 @@ function startWatch(st, root, pr, { pane = true } = {}) {
   log1(st, `watch: started on PR #${pr.number} at ${lvl.level}`); writeState(st);
   if (!pane) return { w, note: "" };
   const env = `SEAMUX_WATCH=${slug}:${branch}`;
-  const args = ["workspace-open", root, "--pane", "--no-remote", "--env", env, "--prompt", watchPrompt(slug, pr.number), "--json"];
-  const byHand = `start it by hand in ${root}: ${env} claude, and tell it to read ${path.join(HERE, "references", "watch.md")} and loop on deep-plan watch next ${slug}`;
+  // SEAMUX_WATCH_PR=<owner>/<repo>#<n> holds the watch's comments and
+  // replies to this PR and its reruns to this repo (bash-guard reads it). A
+  // PR URL that names no repo leaves it out: the watch keeps the older rule.
+  const prEnv = watchPrEnv(pr);
+  const envs = prEnv ? ["--env", env, "--env", prEnv] : ["--env", env];
+  const args = ["workspace-open", root, "--pane", "--no-remote", ...envs, "--prompt", watchPrompt(slug, pr.number), "--json"];
+  const byHand = `start it by hand in ${root}: ${env}${prEnv ? " " + prEnv : ""} claude, and tell it to read ${path.join(HERE, "references", "watch.md")} and loop on deep-plan watch next ${slug}`;
   const host = detectHost().host;
   if (host !== "cmux" && host !== "seamux") return { w, note: `watch on PR #${pr.number} at ${lvl.level}: host ${host} cannot open a pane; ${byHand}` };
   const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
