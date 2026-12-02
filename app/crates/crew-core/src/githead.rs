@@ -9,18 +9,43 @@
 
 use std::path::{Path, PathBuf};
 
+/// Whether `dir` is a git folder as git's own test has it (setup.c,
+/// is_git_directory): a HEAD that is a ref or an object name, and `objects`
+/// and `refs` folders, in `dir` or, for a linked worktree, in the folder its
+/// `commondir` names. git passes over any other `.git` (an empty one, say)
+/// and looks further up; so does toplevel (review f6).
+fn is_git_folder(dir: &Path) -> bool {
+    let head = std::fs::read_to_string(dir.join("HEAD")).unwrap_or_default();
+    let head = head.trim();
+    let named = head.strip_prefix("ref:").is_some_and(|r| r.trim().starts_with("refs/"));
+    let sha = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit());
+    if !named && !sha {
+        return false;
+    }
+    let common = match std::fs::read_to_string(dir.join("commondir")) {
+        Ok(rel) => {
+            let rel = rel.trim();
+            if Path::new(rel).is_absolute() { PathBuf::from(rel) } else { dir.join(rel) }
+        }
+        Err(_) => dir.to_path_buf(),
+    };
+    common.join("objects").is_dir() && common.join("refs").is_dir()
+}
+
 /// The git folder of the checkout whose top level is `top`: `top/.git`, or
-/// the folder a `.git` file there names (`gitdir: <path>`, relative to `top`).
+/// the folder a `.git` file there names (`gitdir: <path>`, relative to `top`),
+/// when it is one git would take.
 pub fn git_dir(top: &Path) -> Option<PathBuf> {
     let dot = top.join(".git");
     let meta = std::fs::metadata(&dot).ok()?;
-    if meta.is_dir() {
-        return Some(dot);
-    }
-    let text = std::fs::read_to_string(&dot).ok()?;
-    let named = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-    let dir = if Path::new(named).is_absolute() { PathBuf::from(named) } else { top.join(named) };
-    dir.is_dir().then_some(dir)
+    let dir = if meta.is_dir() {
+        dot
+    } else {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let named = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
+        if Path::new(named).is_absolute() { PathBuf::from(named) } else { top.join(named) }
+    };
+    is_git_folder(&dir).then_some(dir)
 }
 
 /// The top level of the checkout `cwd` is in: the nearest folder holding a
@@ -134,6 +159,23 @@ mod tests {
             n += 1;
         }
         eprintln!("{n} checkouts read as git reads them");
+    }
+
+    #[test]
+    fn an_empty_dot_git_inside_a_repo_is_passed_over_as_git_does() {
+        let t = Dir(std::env::temp_dir().join(format!("sx-githead-stray-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&t.0);
+        let sub = t.0.join("inner/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        git(&t.0, &["init", "-q", "-b", "trunk"]);
+        // A stray, empty .git folder between the cwd and the real one.
+        std::fs::create_dir_all(t.0.join("inner/.git")).unwrap();
+        let theirs = PathBuf::from(git(&sub, &["rev-parse", "--show-toplevel"]));
+        let real = std::fs::canonicalize(&t.0).unwrap();
+        assert_eq!(theirs, real, "git passes over the empty .git");
+        assert_eq!(toplevel(&sub), Some(real.clone()));
+        assert_eq!(branch(&real), "trunk");
+        assert!(git_dir(&t.0.join("inner")).is_none());
     }
 
     #[test]
