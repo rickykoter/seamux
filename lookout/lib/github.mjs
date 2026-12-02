@@ -644,14 +644,23 @@ function floor(key, now) {
 // without Event Streams) is OFF; anything else is ERROR, which the caller
 // counts. LOOKOUT_GH_EVENTS=0 turns it off.
 export const STATE_EVENT = "com.github.pull_request.state.changed.v1";
-export const LISTEN = { EVENT: 0, ERROR: 1, QUIET: 2, OFF: 3 };
-const LISTEN_REFUSED = /unknown command|not enabled|HTTP 40[134]|not available|Enterprise|GHE\.com/i;
+export const LISTEN = { EVENT: 0, ERROR: 1, QUIET: 2, OFF: 3, DEAF: 4 };
+// gh can't listen anywhere: an older gh, an account outside the preview, a
+// GHE host, a token that is refused. Tested first: the preview's refusal
+// says HTTP 403 too.
+const LISTEN_REFUSED = /unknown command|not enabled|not available|Enterprise|GHE\.com|HTTP 401/i;
+// This PR can't be heard (n2b02496e): a bare 403 or 404 is a deleted PR or
+// a repo the token can't see, and listening goes on for the others.
+const LISTEN_DEAF = /HTTP 40[34]/i;
+// A rate limit says 403 too, and passes: a failure, for the caller to count.
+const LISTEN_LIMITED = /rate limit|abuse detection|HTTP 429/i;
 // gh's own exit when its --timeout ends the listen with no event.
 const GH_LISTEN_TIMEOUT = 8;
 export const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 
 // { code, why?, event? }: code is one of LISTEN. Resolves at the first
-// event, at gh's own timeout, or 15s past it if gh hangs.
+// event, at gh's own timeout, or 15s past it if gh hangs. OFF: gh can't
+// listen here at all; DEAF: not to this PR.
 export function listen(url, { timeoutS = 600, cwd } = {}) {
   if (process.env.LOOKOUT_GH_EVENTS === "0") return Promise.resolve({ code: LISTEN.OFF, why: "LOOKOUT_GH_EVENTS=0" });
   if (!PR_URL.test(url || "")) return Promise.resolve({ code: LISTEN.ERROR, why: `not a pull request URL: ${url}` });
@@ -679,8 +688,9 @@ export function listen(url, { timeoutS = 600, cwd } = {}) {
       if (code === GH_LISTEN_TIMEOUT) return finish({ code: LISTEN.QUIET });
       // The line that says why: a refusal's own, else gh's last word.
       const lines = errText.split("\n").map(l => l.trim()).filter(Boolean);
-      const why = lines.find(l => LISTEN_REFUSED.test(l)) || lines.pop() || `gh event listen exited ${code === null ? "on a signal" : code}`;
-      finish({ code: LISTEN_REFUSED.test(errText) ? LISTEN.OFF : LISTEN.ERROR, why });
+      const off = LISTEN_REFUSED.test(errText), deaf = !off && !LISTEN_LIMITED.test(errText) && LISTEN_DEAF.test(errText);
+      const why = lines.find(l => (off ? LISTEN_REFUSED : LISTEN_DEAF).test(l)) || lines.pop() || `gh event listen exited ${code === null ? "on a signal" : code}`;
+      finish({ code: off ? LISTEN.OFF : deaf ? LISTEN.DEAF : LISTEN.ERROR, why });
     });
   });
 }

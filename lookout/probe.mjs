@@ -2871,6 +2871,18 @@ if (want("github: listen for a PR's state change")) {
   ok("listen: an older gh exits 3 and says why in its own words", r.status === 3 && /unknown command "event"/.test(r.stderr) && !/accessibility/.test(r.stderr), r.stderr);
   r = listen({ [key]: { status: 1, stderr: "event subscriptions are in preview and not enabled for this account: HTTP 403\n" } }, url, "--timeout", "5");
   ok("listen: an account outside the preview exits 3", r.status === 3, r.stderr);
+  r = listen({ [key]: { status: 1, stderr: "subscribe: Bad credentials (HTTP 401)\n" } }, url, "--timeout", "5");
+  ok("listen: a refused token exits 3: gh can't listen anywhere", r.status === 3 && /HTTP 401/.test(r.stderr), r.stderr);
+  for (const s of ["GraphQL: Could not resolve to a PullRequest (HTTP 404)", "Resource not accessible by personal access token (HTTP 403)"]) {
+    r = listen({ [key]: { status: 1, stderr: `subscribe failed\n${s}\n` } }, url, "--timeout", "5");
+    ok(`listen: a bare ${s.slice(-9, -1)} exits 4: this PR can't be heard, and says why`, r.status === 4 && r.stderr.includes(s), r.status + r.stderr);
+  }
+  for (const s of ["HTTP 403: API rate limit exceeded for user ID 1.", "You have exceeded a secondary rate limit (HTTP 403)", "HTTP 429: Too Many Requests"]) {
+    r = listen({ [key]: { status: 1, stderr: `${s}\n` } }, url, "--timeout", "5");
+    ok(`listen: a rate limit (${s.slice(0, 24)}…) exits 1, a failure that passes`, r.status === 1, r.status + r.stderr);
+  }
+  r = listen({ [key]: { status: 1, stderr: "this host is GitHub Enterprise Server: HTTP 404\n" } }, url, "--timeout", "5");
+  ok("listen: a 404 that names Enterprise still exits 3", r.status === 3, r.stderr);
   r = listen({ [key]: { status: 1, stderr: "stream closed: HTTP 502\n" } }, url, "--timeout", "5");
   ok("listen: a failure that may pass exits 1, for the caller to count", r.status === 1 && /HTTP 502/.test(r.stderr), r.stderr);
   r = spawnSync("node", [path.join(HERE, "lookout.mjs"), "gh", "listen", url], { encoding: "utf8", env: { ...ENV, FAKE_GH_MAP: map, LOOKOUT_GH_EVENTS: "0" } });
