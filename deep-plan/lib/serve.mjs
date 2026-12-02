@@ -479,6 +479,16 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
           log(`DENY scenarios ${slug}: no key`);
           return reply(res, 403, '{"error":"the scenarios page needs its key: deep-plan scenarios show <slug>, in your own shell"}');
         }
+        // One file of a run's evidence (?file=STAMP/<path>), behind the same
+        // key and on the same path, so crew's proxy forwards it as it does
+        // the page. Text the judge saved is served as text, never as a page.
+        if (!edit && u.searchParams.has("file")) {
+          const f = SCN.evidenceFile(slug, one("file"));
+          if (!f) return reply(res, 404, '{"error":"no such evidence file"}');
+          res.writeHead(200, { "Content-Type": f.type, "Cache-Control": "no-store", "Content-Length": f.body.length,
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Server": SERVER_NAME });
+          return res.end(f.body);
+        }
         if (!edit) return send(res, 200, "text/html; charset=utf-8", SCN.scenariosPage(slug, one("k")));
         const op = one("op"), id = one("id");
         // A proposed revision (an amend made them stale): the person's answer.

@@ -34,7 +34,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readScenarios, saveVerdict, scenariosConfig, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
-  DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
+  saveEvidence, evidenceRel, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
 export const JUDGE_TIMEOUT_S = 1800;
@@ -57,15 +57,40 @@ const CAUSE_SAYS = {
   harness: "harness: the judge could not run what the scenario needs (the harness, a mock, a tool); file a deep-plan note on it, since .seamux/scenarios.json is the developer's",
   scenario: "scenario: it may ask for something the plan no longer promises; name its title to the person, who edits it",
   start: "start: the change did not come up under the harness, so nothing was judged; the log tail above says why. If the change broke its setup or start, fix it; if the harness lacks something, file a deep-plan note on it",
-  unscored: "unscored: the judge returned no score for it, so it counts as 0; a rerun may score it",
+  unscored: "unscored: the judge returned no score for it, or scored it without the evidence it saved, so it counts as 0; a rerun may score it",
 };
+
+// What a score is about: a page someone looks at (ui), or commands and
+// their output (cli). A ui score needs a picture among its evidence.
+export const KINDS = ["ui", "cli"];
 
 export const JUDGE_SCHEMA = {
   type: "object", required: ["scores"],
-  properties: { scores: { type: "array", items: { type: "object", required: ["id", "score", "reason"],
+  properties: { scores: { type: "array", items: { type: "object", required: ["id", "score", "reason", "kind", "evidence"],
     properties: { id: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, reason: { type: "string" },
-      cause: { type: "string", enum: CAUSES } } } } },
+      cause: { type: "string", enum: CAUSES },
+      kind: { type: "string", enum: KINDS },
+      evidence: { type: "array", items: { type: "object", required: ["path"],
+        properties: { path: { type: "string" }, note: { type: "string" } } } } } } } },
 };
+
+// A judged score, held to its evidence. Each listed path must name a file
+// the judge saved in the evidence folder; the rest are dropped. A score at
+// or above the threshold with none left, or a ui score with no picture,
+// counts as unscored: a pass nobody can check is a claim.
+export function holdToEvidence(g, evRoot, th) {
+  const n = Number.isFinite(Number(g.score)) ? Math.max(0, Math.min(1, Number(g.score))) : 0;
+  const kind = KINDS.includes(g.kind) ? g.kind : undefined;
+  const evidence = [];
+  for (const e of Array.isArray(g.evidence) ? g.evidence : []) {
+    const rel = evidenceRel(evRoot, e && e.path);
+    if (rel && !evidence.some(x => x.path === rel)) evidence.push({ path: rel, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) });
+  }
+  let why = "";
+  if (n >= th && !evidence.length) why = "the judge kept no evidence for this score";
+  else if (n >= th && kind === "ui" && !evidence.some(x => IMAGE_RE.test(x.path))) why = "the judge kept no screenshot for this ui score";
+  return { n: why ? 0 : n, kind, evidence, why, claimed: why ? n : undefined };
+}
 
 function tookLine(t, cost) {
   if (!t) return "";
@@ -99,12 +124,21 @@ export function sandboxEnv(tmp, extra = {}) {
   return { ...env, PATH, HOME: home, XDG_CACHE_HOME: path.join(tmp, "cache"), CREW_DURABLE_DIR: path.join(tmp, "crew"), ...extra };
 }
 
-export function judgePrompt({ scenarios, exports, worktree }) {
+export function judgePrompt({ scenarios, exports, worktree, evidenceDir = "$EVIDENCE_DIR", threshold = DEFAULT_THRESHOLD }) {
   return [
     `You judge acceptance scenarios against a change checked out in ${worktree}. Start each command with cd into it.`,
     "For each scenario, do what its steps say, from the outside: run commands, call the running server, read output.",
     "Score it from 0 to 1: 1 when everything it expects holds, 0 when the behavior is missing or broken, and between for partial.",
     "Give a short reason for each score, naming what you saw.",
+    "",
+    `Keep the evidence you judge by, in ${evidenceDir}/<scenario id>/ (also $EVIDENCE_DIR in your shell; the folder for each scenario exists):`,
+    "- for every step on a page: a screenshot (page.screenshot to a .png) after the step, named for it (s1/02-after-save.png);",
+    "  when the scenario is about motion or timing, also a Playwright trace (context.tracing, saved as a .zip) or a video (recordVideo, .webm);",
+    "- for every command: the command and its output, in a text file (s1/03-list.log: the command line, then what it printed and its exit code).",
+    "Give each score a kind (ui when it is about a page someone looks at, cli when it is about commands and their output) and",
+    "an evidence list naming those files (paths relative to the evidence folder) with a short note on what each shows.",
+    `A score at or above the threshold (${threshold}) whose files are missing, or a ui score with no screenshot, is not counted, so save as you go.`,
+    "",
     "For any score below 1, also give its cause:",
     "- product: the change runs, and does not do what the scenario expects;",
     "- harness: you could not run what the scenario needs (the server, a mock, a tool, the environment), so the change was not really tried;",
@@ -242,9 +276,12 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     }
     // The judge's shell: the temp stores, the sandbox's PATH and the exports,
     // sourced before each command it runs.
+    // Where the judge keeps its evidence: one folder per scenario it judges.
+    const evDir = path.join(tmp, "evidence");
+    for (const s of toJudge) fs.mkdirSync(path.join(evDir, s.id), { recursive: true });
     const envFile = path.join(tmp, "judge-env.sh");
     fs.writeFileSync(envFile, Object.entries({ PATH: env.PATH, HOME: env.HOME, XDG_CACHE_HOME: env.XDG_CACHE_HOME,
-      CREW_DURABLE_DIR: env.CREW_DURABLE_DIR, PORT: env.PORT, DEEP_PLAN_JUDGE: "1", ...exports })
+      CREW_DURABLE_DIR: env.CREW_DURABLE_DIR, PORT: env.PORT, DEEP_PLAN_JUDGE: "1", EVIDENCE_DIR: evDir, ...exports })
       .map(([k, v]) => `export ${k}=${q(v)}`).join("\n") +
       "\nunset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN " +
       Object.keys(process.env).filter(k => /^DEEP_PLAN_|^LOOKOUT_/.test(k)).join(" ") + "\n");
@@ -253,7 +290,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     // loaded as the judge's own project (it loads no settings either).
     const home = path.join(tmp, "judge");
     fs.mkdirSync(home, { recursive: true });
-    const r = runClaude({ prompt: judgePrompt({ scenarios: toJudge, exports, worktree: wt }), model: m, tools: JUDGE_TOOLS,
+    const r = runClaude({ prompt: judgePrompt({ scenarios: toJudge, exports, worktree: wt, evidenceDir: evDir, threshold: th }), model: m, tools: JUDGE_TOOLS,
       denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: headlessEnv({ CLAUDE_ENV_FILE: envFile }), schema: JUDGE_SCHEMA, timeoutS });
     lap("judge");
     if (!r.ok) {
@@ -262,20 +299,29 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       return { code: NO_VERDICT, lines: [...lines, `scenarios: the judge did not answer (${r.error})`, tookLine(tk)] };
     }
     const got = new Map((r.value.scores || []).filter(s => s && typeof s.id === "string").map(s => [s.id, s]));
+    const at = now.toISOString();
+    const stamp = verdictStamp(at);
     const scores = doc.scenarios.map(s => {
       if (carry.has(s.id)) return carry.get(s.id);
       const g = got.get(s.id);
-      const n = g && Number.isFinite(Number(g.score)) ? Math.max(0, Math.min(1, Number(g.score))) : 0;
-      const cause = !g ? "unscored" : n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
-      return { id: s.id, title: s.title, sha: scenarioSha(s), score: n, reason: g ? String(g.reason || "") : "the judge gave this scenario no score",
-        ...(cause ? { cause } : {}) };
+      if (!g) return { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: "the judge gave this scenario no score", cause: "unscored" };
+      const h = holdToEvidence(g, evDir, th);
+      const cause = h.why ? "unscored" : h.n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
+      return { id: s.id, title: s.title, sha: scenarioSha(s), score: h.n,
+        reason: h.why ? `${h.why}, so it counts as 0 (it scored ${h.claimed.toFixed(2)}): ${String(g.reason || "")}` : String(g.reason || ""),
+        ...(cause ? { cause } : {}), ...(h.kind ? { kind: h.kind } : {}),
+        ...(h.evidence.length ? { evidence: h.evidence, evidenceRun: stamp } : {}) };
     });
+    // Everything the judge saved goes beside the verdict, before the temp
+    // folder is removed: the page shows it, the builder never sees it.
+    let kept;
+    try { kept = saveEvidence(slug, stamp, evDir); } catch (e) { kept = { files: 0, bytes: 0, dropped: [], error: e.message }; }
     const met = scores.filter(s => s.score >= th).length;
     const pass = met === scores.length;
     const access = readAccess(slug).length;
     const tk = total();
-    saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass, full: isFullRun, judged: toJudge.length, carried: carry.size,
-      scores, cost: r.cost ?? null, access, took: tk }, r.raw);
+    saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun, judged: toJudge.length, carried: carry.size,
+      scores, cost: r.cost ?? null, access, took: tk, evidence: kept }, r.raw);
     lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
       `${carry.size ? `; ${toJudge.length} judged, ${carry.size} carried from earlier runs` : ""})`);
     const seen = new Set();

@@ -6438,8 +6438,9 @@ function scenariosCmd(args, flags) {
     const access = SCN.readAccess(slug).length;
     // Titles, scores, causes and earlier scores: never a reason or a step.
     const prior = SCN.scoresBefore(slug, v, 2);
+    // How many files back each score, never which: the builder sees the count.
     const scores = v ? (v.scores || []).map(s => ({ id: s.id, title: s.title, score: s.score, ...(s.cause ? { cause: s.cause } : {}),
-      before: prior[s.id] || [] })) : [];
+      evidence: (s.evidence || []).length, before: prior[s.id] || [] })) : [];
     if (flags.json) {
       process.stdout.write(JSON.stringify({ slug, count: t ? t.count : 0, titles: t ? t.titles : [], writtenAt: t ? t.writtenAt : "",
         edited: t ? t.edited : 0, last: v ? { at: v.at, head: v.head, threshold: v.threshold, pass: v.pass, scores, took: v.took || null } : null, access }) + "\n");
@@ -6451,7 +6452,8 @@ function scenariosCmd(args, flags) {
       const s = scores.find(y => y.id === x.id);
       const before = s ? s.before : [];
       say(`  ${s ? s.score.toFixed(2) : "  - "}  ${x.id}  ${x.title}${s && s.cause && s.score < v.threshold ? `  [${s.cause}]` : ""}` +
-        (before.length ? `  (before: ${before.map(n => n.toFixed(2)).join(" ")})` : ""));
+        (before.length ? `  (before: ${before.map(n => n.toFixed(2)).join(" ")})` : "") +
+        (s && s.evidence ? `  (${s.evidence} evidence file${s.evidence === 1 ? "" : "s"})` : ""));
     }
     if (v) say(`last judged ${String(v.at).slice(0, 16).replace("T", " ")} on ${String(v.head || "").slice(0, 8)}: ${v.pass ? "passed" : "not passed"} at ${v.threshold}` +
       (v.took ? `, in ${SCN.took(v.took.total)}` : ""));

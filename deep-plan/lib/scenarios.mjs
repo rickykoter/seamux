@@ -226,21 +226,109 @@ export function readAccess(slug, tail = LOG_MAX) {
 
 // ---------------------------------------------------------------- verdicts
 
+// A verdict's stamp: its time as digits, naming its transcript and evidence.
+export const verdictStamp = at => String(at || "").replace(/[^0-9]/g, "").slice(0, 17);
+export const KEEP_RUNS = 5;
+
 export function saveVerdict(slug, v, transcript) {
   const prev = readSealedJson(slug, "verdicts.json") || { history: [] };
-  const stamp = v.at.replace(/[^0-9]/g, "").slice(0, 17);
+  const stamp = verdictStamp(v.at);
   if (transcript !== undefined) {
     writeSealed(slug, `judge-${stamp}.json`, typeof transcript === "string" ? transcript : JSON.stringify(transcript, null, 2));
     // The last five transcripts; the verdicts keep their reasons longer.
-    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^judge-\d+\.json$/.test(f)).sort().slice(0, -5);
+    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^judge-\d+\.json$/.test(f)).sort().slice(0, -KEEP_RUNS);
     for (const f of old) fs.rmSync(path.join(sealedDir(slug), f), { force: true });
   }
+  // The evidence folders go with them: the last five runs that kept any.
+  try {
+    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^evidence-\d+$/.test(f)).sort().slice(0, -KEEP_RUNS);
+    for (const f of old) fs.rmSync(path.join(sealedDir(slug), f), { recursive: true, force: true });
+  } catch { /* no folder yet */ }
   // The newest full run is kept apart too: retries past the history's 20
   // must not push out the run that deliver and ship ask for.
   const lastFull = isFull(v) ? v : prev.lastFull || (prev.history || []).find(isFull) || null;
   writeSealed(slug, "verdicts.json", { last: v, history: [v, ...(prev.history || [])].slice(0, 20), ...(lastFull ? { lastFull } : {}) });
 }
 export function lastVerdict(slug) { const v = readSealedJson(slug, "verdicts.json"); return v && v.last || null; }
+
+// ---------------------------------------------------------------- evidence
+
+// What the judge saved while it judged: screenshots, traces, videos, and the
+// commands it ran with their output. It lives in the judge's temp folder,
+// one subfolder per scenario; judge.mjs copies it here, beside the run's
+// transcript, before the temp folder goes.
+export const EVIDENCE_CAP = 100 * 1024 * 1024;
+export const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
+const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+  webm: "video/webm", mp4: "video/mp4", zip: "application/zip" };
+// Text the judge wrote is shown as text, never as a page: an html or svg it
+// saved could run script on this server's origin, where the page key lives.
+const TEXT_RE = /\.(txt|log|out|err|json|md|html?|svg|csv|ya?ml|sh)$/i;
+export const evidenceType = name => {
+  const ext = String(name).split(".").pop().toLowerCase();
+  return TYPES[ext] || (TEXT_RE.test(name) ? "text/plain; charset=utf-8" : "application/octet-stream");
+};
+
+// Regular files under dir, as paths relative to it; links are not followed.
+function walk(dir, rel = "", out = []) {
+  let ents = [];
+  try { ents = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return out; }
+  for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) walk(dir, r, out);
+    else if (e.isFile()) out.push(r);
+  }
+  return out;
+}
+
+// A judge's evidence path, as a path relative to the folder it saved into,
+// when it names a regular file inside it; else null.
+export function evidenceRel(root, p) {
+  if (typeof p !== "string" || !p.trim()) return null;
+  let real;
+  try { real = fs.realpathSync(root); } catch { return null; }
+  const abs = path.isAbsolute(p) ? p : path.join(real, p);
+  let f;
+  try { f = fs.realpathSync(abs); } catch { return null; }
+  if (!f.startsWith(real + path.sep)) return null;
+  try { if (!fs.lstatSync(f).isFile()) return null; } catch { return null; }
+  return path.relative(real, f).split(path.sep).join("/");
+}
+
+// Copy a run's evidence into evidence-STAMP/, up to the cap. Files past it
+// are listed as dropped. Returns { files, bytes, dropped }.
+export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP) {
+  const files = walk(src);
+  const out = { files: 0, bytes: 0, dropped: [] };
+  if (!files.length) return out;
+  const dest = path.join(ensureDir(slug), `evidence-${stamp}`);
+  for (const r of files) {
+    let size = 0;
+    try { size = fs.lstatSync(path.join(src, r)).size; } catch { continue; }
+    if (out.bytes + size > cap) { out.dropped.push(r); continue; }
+    const to = path.join(dest, r);
+    fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+    fs.copyFileSync(path.join(src, r), to);
+    try { fs.chmodSync(to, 0o600); } catch { /* best effort */ }
+    out.files++; out.bytes += size;
+  }
+  return out;
+}
+
+// One evidence file for the page: "STAMP/rel/path". Returns { body, type }
+// or null for anything outside a kept run's folder.
+export function evidenceFile(slug, spec) {
+  const m = /^(\d{8,17})\/(.+)$/.exec(String(spec || ""));
+  if (!m || m[2].split("/").some(s => !s || s === "." || s === "..")) return null;
+  const dir = path.join(sealedDir(slug), `evidence-${m[1]}`);
+  const f = path.join(dir, ...m[2].split("/"));
+  if (!f.startsWith(dir + path.sep)) return null;
+  try {
+    if (!fs.lstatSync(f).isFile() || fs.realpathSync(f) !== path.join(fs.realpathSync(dir), ...m[2].split("/"))) return null;
+    return { body: fs.readFileSync(f), type: evidenceType(f) };
+  } catch { return null; }
+}
+const evidenceKept = (slug, stamp, rel) => { try { return fs.lstatSync(path.join(sealedDir(slug), `evidence-${stamp}`, ...rel.split("/"))).isFile(); } catch { return false; } };
 // 552 seconds as "9m12s".
 export const took = s => {
   const n = Math.max(0, Math.round(Number(s) || 0));
@@ -1033,6 +1121,33 @@ export function scenariosPage(slug, key) {
   };
   const causeRole = c => c === "product" ? "broken" : "attend";
 
+  // What the judge kept for a score: pictures inline, videos playable, a
+  // trace to download, text files shown in part. Each file is fetched from
+  // this page's own path with its key (?file=STAMP/<path>).
+  const fileUrl = (stamp, rel) => `?k=${encodeURIComponent(key)}&file=${encodeURIComponent(`${stamp}/${rel}`)}`;
+  const textOf = (stamp, rel) => {
+    const f = evidenceFile(slug, `${stamp}/${rel}`);
+    if (!f) return "";
+    const t = f.body.subarray(0, 8192).toString("utf8");
+    return t + (f.body.length > 8192 ? "\n…" : "");
+  };
+  const evidenceHtml = sc => {
+    const ev = (sc && sc.evidence) || [];
+    if (!ev.length) return "";
+    const stamp = sc.evidenceRun;
+    const items = ev.map(e => {
+      const url = fileUrl(stamp, e.path);
+      const note = e.note ? `<figcaption><code>${esc(e.path)}</code> ${esc(e.note)}</figcaption>` : `<figcaption><code>${esc(e.path)}</code></figcaption>`;
+      if (!evidenceKept(slug, stamp, e.path)) return `<li class="gone">${note}<span class="dim">no longer kept: only the last ${KEEP_RUNS} runs' evidence stays</span></li>`;
+      if (IMAGE_RE.test(e.path)) return `<li class="shot"><figure><a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="${esc(e.note || e.path)}" loading="lazy"></a>${note}</figure></li>`;
+      if (/\.(webm|mp4)$/i.test(e.path)) return `<li class="shot"><figure><video src="${esc(url)}" controls preload="metadata"></video>${note}</figure></li>`;
+      if (/\.zip$/i.test(e.path)) return `<li><figure>${note}<a href="${esc(url)}" download>download the trace</a> <span class="dim">(open it with <code>npx playwright show-trace</code>)</span></figure></li>`;
+      if (evidenceType(e.path).startsWith("text/")) return `<li><figure>${note}<pre>${esc(textOf(stamp, e.path))}</pre><a href="${esc(url)}" target="_blank" rel="noopener">the whole file</a></figure></li>`;
+      return `<li><figure>${note}<a href="${esc(url)}" download>download</a></figure></li>`;
+    }).join("");
+    return `<details class="evidence"><summary>What the judge kept (${plural(ev.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary><ul>${items}</ul></details>`;
+  };
+
   const card = s => {
     const sc = score(s.id);
     const st = stand(s);
@@ -1044,6 +1159,7 @@ export function scenariosPage(slug, key) {
   <header><code>${esc(s.id)}</code> <h3>${esc(s.title)}</h3> ${verdictPill(s, sc)}${sc && sc.cause && fails ? ` <span class="cause ${role}">${esc(sc.cause)}</span>` : ""}${before.length ? ` <span class="before" title="this scenario's earlier scores, newest first">earlier: ${before.map(x => Number(x).toFixed(2)).join(", ")}</span>` : ""}</header>
   ${fails && sc.cause && CAUSE_DO[sc.cause] ? `<p class="todo ${role}">${esc(CAUSE_DO[sc.cause])}</p>` : ""}
   ${sc && sc.reason && judged && st !== "new" ? `<details class="reason"${fails ? " open" : ""}><summary>The judge's reason${st === "edited" ? " (on the earlier text)" : ""}</summary><p>${esc(sc.reason)}</p></details>` : ""}
+  ${judged && st !== "new" ? evidenceHtml(sc) : ""}
   ${props.map(p => proposal(p, s)).join("\n")}
   <dl class="read"><dt>Steps</dt><dd class="txt">${prose(s.body)}</dd>${s.expect ? `<dt>Accept when</dt><dd class="txt">${prose(s.expect)}</dd>` : ""}
   ${s.hint ? `<dt>Hint</dt><dd>${esc(s.hint)} <span class="dim">${s.hintApproved ? "(the builder sees it when this fails)" : "(not shown to the builder)"}</span></dd>` : ""}</dl>
@@ -1152,6 +1268,12 @@ ins{background:color-mix(in srgb,var(--good) 22%,transparent);color:var(--good-t
 .diff td{display:block;border-top:0;padding:2px 0}.diff td.was::before{content:"Now: ";color:var(--dim)}.diff td.now::before{content:"Proposed: ";color:var(--dim)}}
 .log td{border-top:1px solid var(--line);padding:4px 6px;vertical-align:top}.log td:first-child{white-space:nowrap;color:var(--dim)}
 .log code{overflow-wrap:anywhere}
+details.evidence ul{list-style:none;margin:6px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+details.evidence li:not(.shot){grid-column:1 / -1}details.evidence figure{margin:0}
+details.evidence img,details.evidence video{display:block;width:100%;max-height:260px;object-fit:contain;background:var(--card);border:1px solid var(--line);border-radius:6px}
+details.evidence figcaption{font-size:var(--fs-2);color:var(--dim);margin:3px 0}details.evidence figcaption code{color:var(--fg)}
+details.evidence pre{white-space:pre-wrap;font:var(--fs-2) var(--ef-mono);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:2px 0 4px;max-height:240px;overflow:auto}
+details.evidence a:focus-visible img{outline:2px solid var(--focus);outline-offset:2px}
 @media (max-width:620px){.log tr{display:grid;grid-template-columns:auto 1fr}.log td:last-child{grid-column:1 / -1;border-top:0;padding-top:0}}
 </style></head><body><main>
 <div class="top"><h1>Scenarios for ${esc(slug)}</h1><button id="mode" type="button" aria-label="switch between light and dark">◐</button></div>

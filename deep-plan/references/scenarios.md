@@ -6,6 +6,7 @@
 - [Writing them](#writing-them)
 - [What the building session sees](#what-the-building-session-sees)
 - [The judge](#the-judge)
+- [Evidence](#evidence)
 - [The harness](#the-harness)
 - [The person's page](#the-persons-page)
 - [When the plan is amended](#when-the-plan-is-amended)
@@ -53,8 +54,8 @@ edited them, writing them again is theirs.
 
 `deep-plan scenarios list <slug>` gives the count, the titles, the last
 scores with each failing one's cause, each scenario's two scores before
-those (of its current wording only), and how long the last run took. That
-is all. A score that moved on runs where nothing the scenario tests
+those (of its current wording only), how many evidence files back each
+score, and how long the last run took. That is all. A score that moved on runs where nothing the scenario tests
 changed may be the judge's noise; a drop right after your change is yours
 to explain before you call it noise.
 
@@ -93,8 +94,9 @@ is expensive, so it runs detached; `check wait` follows it. It:
    failing ones; see below), with Bash, Read, Grep and Glob only, from an
    empty folder beside the checkout, with no settings loaded; its shell
    cannot push, run gh or change remotes;
-5. scores each scenario from 0 to 1, and passes when every one meets the
-   threshold.
+5. scores each scenario from 0 to 1, tags it `ui` or `cli`, and lists the
+   evidence it kept for it ([Evidence](#evidence)); the check passes when
+   every one meets the threshold.
 
 What the check prints is all the building session gets: each scenario's
 title and score, a failing one's cause, how long each phase took (setup,
@@ -113,7 +115,8 @@ The cause is the judge's word for why a scenario fell short:
 Two are deep-plan's own: `start`, when the harness's setup or server did
 not come up so no judge ran (the check prints the log's tail; the change
 may be what broke it), and `unscored`, when the judge returned no score
-for a scenario.
+for a scenario, or scored it at or above the threshold without the
+evidence the next section asks for.
 
 Every failed run counts toward the retry cap, whatever its cause: the
 checkout is the builder's, so a judge it could talk into saying `harness`
@@ -137,6 +140,34 @@ same run. A full run saved before verdicts recorded this counts as one.
 
 Exit 3 is no verdict: no scenarios yet, a bad harness file, or a judge that
 did not answer. It fails the check without counting toward the retry cap.
+
+## Evidence
+
+The judge keeps what it judged by. Its shell gets `EVIDENCE_DIR`, a
+folder in the judge's temp folder with one subfolder per scenario, and its
+prompt asks for:
+
+- a screenshot after every step on a page, and a Playwright trace (`.zip`)
+  or video (`.webm`) when the scenario is about motion or timing;
+- every command it ran, with its output and exit code, in a text file.
+
+Each score names its kind (`ui` for a page someone looks at, `cli` for
+commands and their output) and lists its files with a note on each.
+deep-plan keeps only listed paths that are regular files inside the
+folder. A score at or above the threshold with none left, or a `ui` score
+with no picture among them, counts as `unscored` (0). A score below the
+threshold needs no evidence.
+
+Before the temp folder is removed, the whole folder is copied into the
+sealed folder as `evidence-STAMP/`, beside that run's `judge-STAMP.json`.
+Each run's copy is capped at 100 MB (files past the cap are listed as
+dropped), links are not followed, and only the last five runs are kept, as
+with transcripts. A carried score keeps its own run's stamp. The scenarios
+page shows each score's pictures and videos, a trace to download, and the
+start of each text file, fetched from the page's own path with its key
+(`?file=STAMP/<path>`); text the judge saved, html included, is served as
+sandboxed plain text. The building session sees only how many files back
+each score.
 
 ## The harness
 

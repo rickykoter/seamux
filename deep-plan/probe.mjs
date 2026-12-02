@@ -9401,6 +9401,23 @@ else if (tools === "") out = { scenarios: [
 else {
   const s = JSON.parse(fs.readFileSync(${JSON.stringify(FSCORES)}, "utf8"));
   if (s === "garbage") { console.log("not json"); process.exit(1); }
+  // Evidence, as a judge keeps it: a score with no evidence field saves a
+  // log in its scenario's folder and lists it; files: {rel: text} writes
+  // those (a list names them); evidence given as is is passed through.
+  const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+  for (const x of Array.isArray(s) ? s : []) {
+    if (!ev) break;
+    if (x.files) for (const [rel, text] of Object.entries(x.files)) {
+      require("path").dirname(rel) && fs.mkdirSync(require("path").join(ev, require("path").dirname(rel)), { recursive: true });
+      fs.writeFileSync(require("path").join(ev, rel), text);
+    }
+    if (x.evidence === undefined) {
+      if (!x.files) { fs.mkdirSync(ev + "/" + x.id, { recursive: true }); fs.writeFileSync(ev + "/" + x.id + "/run.log", "$ deep-plan status\\nok\\nexit 0\\n"); }
+      x.evidence = x.files ? Object.keys(x.files).map(path => ({ path, note: "saved" })) : [{ path: x.id + "/run.log", note: "the command and its output" }];
+    }
+    if (x.kind === undefined) x.kind = "cli";
+    delete x.files;
+  }
   out = { scores: s };
 }
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
@@ -9858,6 +9875,87 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     { encoding: "utf8", env: VENV }).stdout.trim();
   ok("scenarios page: serve's log never holds the page key: it is redacted from every line (delivery f13)",
     !fs.readFileSync(SVLOG, "utf8").includes(KEY) && red === "FAIL GET /scenarios/x?k=<redacted>&op=save: boom", red);
+
+  // Evidence: what the judge kept, held to the rules, sealed beside the
+  // verdict, counted for the builder and shown to the person.
+  {
+    const [a, b] = sealedDoc().scenarios.map(x => x.id);
+    const vlast = () => JSON.parse(fs.readFileSync(path.join(SEALED, "scn-a", "verdicts.json"), "utf8")).last;
+    const evDirs = () => fs.readdirSync(path.join(SEALED, "scn-a")).filter(f => /^evidence-\d+$/.test(f)).sort();
+    const PNG = "PNG-BYTES";
+    scores([{ id: a, score: 0.95, reason: "R-UI", kind: "ui", files: { [`${a}/01-after.png`]: PNG, [`${a}/02.log`]: "$ ls\nok\n" } },
+      { id: b, score: 0.9, reason: "R-CLI" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    const jv = calls().pop() || {};
+    let v = vlast();
+    const dir = evDirs().pop() || "";
+    ok("scenarios evidence: the judge's shell and prompt name an evidence folder, and the schema asks each score for a kind and its evidence",
+      /export EVIDENCE_DIR='[^']*dp-judge-[^']*\/evidence'/.test(jv.envFile) && /Keep the evidence you judge by/.test(jv.prompt) &&
+      /a screenshot/.test(jv.prompt) && /a Playwright trace/.test(jv.prompt) && /the command and its output/.test(jv.prompt) &&
+      jv.args.some(x => /"kind":\{"type":"string","enum":\["ui","cli"\]\}/.test(x) && /"evidence":\{"type":"array"/.test(x)), jv.envFile);
+    ok("scenarios evidence: a ui pass with a screenshot and a cli pass with a log pass, and the folder is copied beside the verdict under its stamp",
+      r.status === 0 && v.pass && dir === `evidence-${v.at.replace(/[^0-9]/g, "").slice(0, 17)}` &&
+      fs.readFileSync(path.join(SEALED, "scn-a", dir, a, "01-after.png"), "utf8") === PNG && fs.existsSync(path.join(SEALED, "scn-a", dir, b, "run.log")) &&
+      v.scores[0].kind === "ui" && v.scores[0].evidence.map(e => e.path).join(",") === `${a}/01-after.png,${a}/02.log` &&
+      v.scores[0].evidenceRun === dir.slice("evidence-".length) && v.evidence.files === 3 && !/R-UI|01-after/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+    scores([{ id: a, score: 0.9, reason: "R-NOPIC", kind: "ui", files: { [`${a}/only.log`]: "x" } },
+      { id: b, score: 0.9, reason: "R-GONE", evidence: [{ path: `${b}/never-saved.log` }, { path: "../../../../etc/hosts" }, { path: "/etc/hosts" }] }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    ok("scenarios evidence: a ui pass with no screenshot, and a pass whose files are missing or outside the folder, count as unscored",
+      r.status !== 0 && new RegExp(`0\\.00 {2}${a} [^\\n]*\\[unscored\\]`).test(r.stdout) && new RegExp(`0\\.00 {2}${b} [^\\n]*\\[unscored\\]`).test(r.stdout) &&
+      /kept no screenshot for this ui score[^]*R-NOPIC/.test(v.scores[0].reason) && /kept no evidence for this score/.test(v.scores[1].reason) &&
+      !v.scores[1].evidence && /without the evidence it saved/.test(r.stdout), r.stdout + JSON.stringify(v.scores));
+    scores([{ id: a, score: 1, reason: "R-OK", kind: "ui", files: { [`${a}/shot.png`]: PNG, [`${a}/page.html`]: "<script>alert(1)</script>" } },
+      { id: b, score: 0.3, reason: "R-LOW", cause: "product", evidence: [] }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    ok("scenarios evidence: a score below the threshold needs no evidence and keeps its own cause",
+      v.scores[1].score === 0.3 && v.scores[1].cause === "product" && v.scores[0].score === 1, JSON.stringify(v.scores));
+    const lt = sc("scenarios", "list", "scn-a").stdout, lj3 = JSON.parse(sc("scenarios", "list", "scn-a", "--json").stdout);
+    ok("scenarios evidence: list gives the builder a count per score, never a path",
+      lj3.last.scores[0].evidence === 2 && lj3.last.scores[1].evidence === 0 && /\(2 evidence files\)/.test(lt) &&
+      !/shot\.png|page\.html|evidence-\d/.test(lt + JSON.stringify(lj3)), lt);
+    // The page, through a fresh serve: the last one may be exiting on its idle
+    // timer while the judge ran, and a fetch then would be reset.
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "scn-a"], { encoding: "utf8", env: VENV, cwd: SR });
+    const EB = `http://127.0.0.1:${JSON.parse(fs.readFileSync(VENV.DEEP_PLAN_SERVE_FILE, "utf8")).port}`;
+    const st = v.scores[0].evidenceRun;
+    const pg = await (await fetch(`${EB}/scenarios/scn-a?k=${KEY}`)).text();
+    ok("scenarios page: each score shows what the judge kept: its pictures through the keyed file route, and its text in part",
+      pg.includes(`<img src="?k=${KEY}&amp;file=${encodeURIComponent(`${st}/${a}/shot.png`)}"`) && /What the judge kept \(2 files, ui\)/.test(pg) &&
+      pg.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), pg.slice(pg.indexOf("evidence"), pg.indexOf("evidence") + 600));
+    let fg = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${st}/${a}/shot.png`)}`);
+    ok("scenarios page: an evidence file is served with the key, as its type",
+      fg.status === 200 && fg.headers.get("content-type") === "image/png" && (await fg.text()) === PNG);
+    fg = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${st}/${a}/page.html`)}`);
+    ok("scenarios page: html the judge saved is served as sandboxed text, never as a page on this origin",
+      fg.status === 200 && /^text\/plain/.test(fg.headers.get("content-type")) && /sandbox/.test(fg.headers.get("content-security-policy") || "") &&
+      fg.headers.get("x-content-type-options") === "nosniff");
+    const nokey = await fetch(`${EB}/scenarios/scn-a?file=${encodeURIComponent(`${st}/${a}/shot.png`)}`);
+    const esc1 = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${st}/../verdicts.json`)}`);
+    const esc2 = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent("../scn-a/verdicts.json")}`);
+    ok("scenarios page: an evidence file needs the key, and no path reaches outside a run's evidence folder",
+      nokey.status === 403 && esc1.status === 404 && esc2.status === 404, [nokey.status, esc1.status, esc2.status].join(" "));
+    const pr = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import fs from "node:fs"; import path from "node:path";
+      import { saveVerdict, saveEvidence, sealedDir } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      const src = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "ev-src-")); fs.mkdirSync(path.join(src, "s1"));
+      fs.writeFileSync(path.join(src, "s1", "a.log"), "123456"); fs.writeFileSync(path.join(src, "s1", "b.log"), "123456");
+      fs.symlinkSync("/etc/hosts", path.join(src, "s1", "link.log"));
+      const stamps = [];
+      for (let i = 0; i < 7; i++) { const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(); const st = at.replace(/[^0-9]/g, "").slice(0, 17);
+        stamps.push(st); saveEvidence("scn-ev", st, src); saveVerdict("scn-ev", { at, head: "a".repeat(40), pass: true, scores: [] }, "{}"); }
+      const left = fs.readdirSync(sealedDir("scn-ev")).filter(f => /^evidence-/.test(f)).sort();
+      const capped = saveEvidence("scn-ev2", "20260101000000000", src, 10);
+      console.log(JSON.stringify({ left, first: stamps.slice(2).map(s => "evidence-" + s), capped,
+        link: fs.existsSync(path.join(sealedDir("scn-ev"), left[0], "s1", "link.log")) }));`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    ok("scenarios evidence: only the last five runs' evidence is kept, as with transcripts",
+      JSON.stringify(pr.left) === JSON.stringify(pr.first), JSON.stringify(pr));
+    ok("scenarios evidence: a run's copy stops at its cap and lists what it dropped, and links are never followed",
+      pr.capped && pr.capped.files === 1 && pr.capped.dropped.length === 1 && pr.link === false, JSON.stringify(pr));
+  }
   spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
 }
 
