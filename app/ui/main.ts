@@ -20,6 +20,7 @@ import { BosunView } from "./bosun";
 import "./bosun.css";
 import { Palette } from "./palette";
 import { appearanceButton } from "./appearance";
+import { whileSeen } from "./seen";
 
 // Light, dark or the system's, before anything draws; its button sits just
 // before the connection line.
@@ -257,7 +258,8 @@ document.addEventListener("keydown", (e) => {
 const refreshStatus = () =>
   invoke<Status>("backend_status").then(show, (e) => show({ state: "failed", kind: "app", message: String(e) }));
 void refreshStatus();
-setInterval(() => void refreshStatus(), 10_000);
+// While the window shows; it is asked again as it comes back.
+whileSeen(10_000, () => void refreshStatus());
 void listen("app:summoned", () => void refreshStatus());
 dockView.start().catch((e) => console.error("dock", e));
 reviewView.begin().catch((e) => console.error("review", e));

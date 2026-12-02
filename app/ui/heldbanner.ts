@@ -8,6 +8,7 @@
 // or with a control character, is copy only. The command shown and run is
 // always the record's, read again from the app before anything is typed.
 import { invoke } from "@tauri-apps/api/core";
+import { onShown } from "./seen";
 
 export type Held = {
   pane: string;
@@ -120,6 +121,10 @@ export class HeldBanner {
   private buttons = el("div", "ph-btns");
 
   constructor(private act: HeldActions) {
+    onShown(() => {
+      clearTimeout(this.poller);
+      if (this.surface) void this.poll();
+    });
     this.el.hidden = true;
     this.el.setAttribute("role", "alertdialog");
     this.el.setAttribute("aria-label", "bash-guard held a command");
@@ -184,7 +189,8 @@ export class HeldBanner {
     if (gen !== this.gen) return;
     if (got !== undefined) this.take(got);
     clearTimeout(this.poller);
-    this.poller = window.setTimeout(() => void this.poll(), POLL_MS);
+    // A hidden window waits: onShown starts the loop again.
+    this.poller = document.hidden ? 0 : window.setTimeout(() => void this.poll(), POLL_MS);
   }
 
   private take(got: Held | null): void {

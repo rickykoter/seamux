@@ -3,6 +3,7 @@
 // overload, a server fault or a dropped connection), and what you can do:
 // try now, stop the retries, or log in again.
 import { invoke } from "@tauri-apps/api/core";
+import { onShown } from "./seen";
 
 type Stop = {
   error: string;
@@ -49,6 +50,10 @@ export class StopBanner {
   private buttons = el("span", "ps-btns");
 
   constructor(private act: StopActions) {
+    onShown(() => {
+      clearTimeout(this.poller);
+      if (this.surface) void this.poll();
+    });
     this.el.hidden = true;
     this.el.setAttribute("role", "status");
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -92,7 +97,8 @@ export class StopBanner {
       if (JSON.stringify(got) !== was) this.draw();
     }
     clearTimeout(this.poller);
-    this.poller = window.setTimeout(() => void this.poll(), POLL_MS);
+    // A hidden window waits: onShown starts the loop again.
+    this.poller = document.hidden ? 0 : window.setTimeout(() => void this.poll(), POLL_MS);
   }
 
   private button(label: string, title: string, go: () => void, main = false): HTMLButtonElement {

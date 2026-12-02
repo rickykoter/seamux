@@ -24,6 +24,7 @@ import { HeldBanner, type HeldAct } from "./heldbanner";
 import { bangLinks, follow, HoverCard, pathLinks, screenRows, type Hovered } from "./panelinks";
 import { PaneCat } from "./panecat";
 import { LabPanel, labStore, ScrollStats, type LabStore } from "./scrolllab";
+import { whileSeen } from "./seen";
 
 // A page that starts (or reloads) owns no terminal yet: any its last life
 // left attached would keep its tmux client, and its size, for nothing.
@@ -1203,11 +1204,12 @@ export class TermSlot {
     this.el.className = "term-slot";
     // On a plain pane, look again now and then: a pane can become tmux-backed
     // (a session attached there) or come back from a failed attach.
-    setInterval(() => {
+    // Only while the window shows: it looks again as the window comes back.
+    whileSeen(CACHE_MS, () => {
       // The slot is hidden while plain, so ask whether it is still on the page.
       if (this.mode !== "plain" || !this.surface || !this.el.isConnected) return;
       this.recheck();
-    }, CACHE_MS);
+    });
     // The client ended (the session closed): the pane is plain now.
     this.native.onExit = () => {
       nativeCache.set(this.surface, { v: false, at: performance.now() });

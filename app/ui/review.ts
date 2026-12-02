@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
+import { whileSeen } from "./seen";
 
 // A job as review_app.rs serves it.
 /** What review_app's orphan() refusal says: an agent from the last session still runs there. */
@@ -509,14 +510,17 @@ export class ReviewView {
     await listen<Job[]>("review:frame", (e) => this.take(e.payload));
     this.take(await invoke<Job[]>("review_jobs"));
     void this.loadOthers();
-    window.setInterval(() => void this.loadOthers(), 30_000);
     void this.loadPrs();
-    window.setInterval(() => void this.loadPrs(), 30_000);
+    // Read again while the window shows, and at once as it comes back.
+    whileSeen(30_000, () => {
+      void this.loadOthers();
+      void this.loadPrs();
+    });
     // A landing moves on its own: the one on show is read every few seconds.
-    window.setInterval(() => {
+    whileSeen(4000, () => {
       const pr = this.prFor(this.selected);
-      if (!document.hidden && this.root.isConnected && pr?.merge) void this.loadLanding(pr, true);
-    }, 4000);
+      if (this.root.isConnected && pr?.merge) void this.loadLanding(pr, true);
+    });
   }
 
   private async loadPrs(): Promise<void> {

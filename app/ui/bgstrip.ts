@@ -2,6 +2,7 @@
 // while any runs or lately ended ("2 running · npm run dev · pytest"), and
 // a list above it on click, with each one's last output and Stop.
 import { invoke } from "@tauri-apps/api/core";
+import { onShown } from "./seen";
 
 type Shell = {
   id: string;
@@ -79,6 +80,10 @@ export class BgStrip {
   private gen = 0;
 
   constructor(private say: (text: string) => void) {
+    onShown(() => {
+      clearTimeout(this.timer);
+      if (this.surface) void this.poll();
+    });
     this.el.hidden = true;
     this.list.hidden = true;
     this.list.setAttribute("role", "dialog");
@@ -120,7 +125,8 @@ export class BgStrip {
       this.draw();
     }
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => void this.poll(), POLL_MS);
+    // A hidden window waits: onShown starts the loop again.
+    this.timer = document.hidden ? 0 : window.setTimeout(() => void this.poll(), POLL_MS);
   }
 
   private toggle(to = !this.open): void {
