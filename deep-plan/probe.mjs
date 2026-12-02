@@ -9964,15 +9964,19 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       const src = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "ev-src-")); fs.mkdirSync(path.join(src, "s1"));
       fs.writeFileSync(path.join(src, "s1", "a.log"), "123456"); fs.writeFileSync(path.join(src, "s1", "b.log"), "123456");
       fs.symlinkSync("/etc/hosts", path.join(src, "s1", "link.log"));
-      const stamps = [];
+      const stamps = []; let stamps0 = "";
       for (let i = 0; i < 7; i++) { const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(); const st = at.replace(/[^0-9]/g, "").slice(0, 17);
         stamps.push(st); saveEvidence("scn-ev", st, src); saveVerdict("scn-ev", { at, head: "a".repeat(40), pass: true, scores: [] }, "{}"); }
       const left = fs.readdirSync(sealedDir("scn-ev")).filter(f => /^evidence-/.test(f)).sort();
+      for (let i = 0; i < 7; i++) { const at = new Date(Date.UTC(2026, 1, 1, 0, 0, i)).toISOString(); saveEvidence("scn-ev3", at.replace(/[^0-9]/g, "").slice(0, 17), src);
+        saveVerdict("scn-ev3", { at, head: "a".repeat(40), pass: true, scores: [{ id: "s1", score: 1, evidenceRun: stamps0 || (stamps0 = at.replace(/[^0-9]/g, "").slice(0, 17)), evidence: [{ path: "s1/a.log" }] }] }, "{}"); }
+      const held = fs.existsSync(path.join(sealedDir("scn-ev3"), "evidence-" + stamps0));
       const capped = saveEvidence("scn-ev2", "20260101000000000", src, 10);
-      console.log(JSON.stringify({ left, first: stamps.slice(2).map(s => "evidence-" + s), capped,
+      console.log(JSON.stringify({ left, first: stamps.slice(2).map(s => "evidence-" + s), capped, held,
         link: fs.existsSync(path.join(sealedDir("scn-ev"), left[0], "s1", "link.log")) }));`], { encoding: "utf8", env: SENV }).stdout || "{}");
     ok("scenarios evidence: only the last five runs' evidence is kept, as with transcripts",
       JSON.stringify(pr.left) === JSON.stringify(pr.first), JSON.stringify(pr));
+    ok("scenarios evidence: pruning never removes a folder the saved verdict still points to (a carried pass, review f4)", pr.held === true, JSON.stringify(pr));
     ok("scenarios evidence: a run's copy stops at its cap and lists what it dropped, and links are never followed",
       pr.capped && pr.capped.files === 1 && pr.capped.dropped.length === 1 && pr.link === false, JSON.stringify(pr));
   }

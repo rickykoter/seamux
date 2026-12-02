@@ -239,9 +239,11 @@ export function saveVerdict(slug, v, transcript) {
     const old = fs.readdirSync(sealedDir(slug)).filter(f => /^judge-\d+\.json$/.test(f)).sort().slice(0, -KEEP_RUNS);
     for (const f of old) fs.rmSync(path.join(sealedDir(slug), f), { force: true });
   }
-  // The evidence folders go with them: the last five runs that kept any.
+  // The evidence folders go with them: the last five runs that kept any,
+  // and never one a score in this verdict still points to (a carried pass).
   try {
-    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^evidence-\d+$/.test(f)).sort().slice(0, -KEEP_RUNS);
+    const held = new Set((v.scores || []).map(x => x.evidenceRun && `evidence-${x.evidenceRun}`).filter(Boolean));
+    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^evidence-\d+$/.test(f)).sort().slice(0, -KEEP_RUNS).filter(f => !held.has(f));
     for (const f of old) fs.rmSync(path.join(sealedDir(slug), f), { recursive: true, force: true });
   } catch { /* no folder yet */ }
   // The newest full run is kept apart too: retries past the history's 20
