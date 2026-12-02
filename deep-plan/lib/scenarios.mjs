@@ -297,9 +297,11 @@ export function evidenceRel(root, p) {
 
 // Copy a run's evidence into evidence-STAMP/, up to the cap. Files past it
 // are listed as dropped. Returns { files, bytes, dropped }.
-export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP) {
-  const files = walk(src);
-  const out = { files: 0, bytes: 0, dropped: [] };
+// The listed files go first, so the cap drops what no score names.
+export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP, first = []) {
+  const all = walk(src);
+  const files = [...first.filter(r => all.includes(r)), ...all.filter(r => !first.includes(r))];
+  const out = { files: 0, bytes: 0, dropped: [], kept: [] };
   if (!files.length) return out;
   const dest = path.join(ensureDir(slug), `evidence-${stamp}`);
   for (const r of files) {
@@ -310,7 +312,7 @@ export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP) {
     fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
     fs.copyFileSync(path.join(src, r), to);
     try { fs.chmodSync(to, 0o600); } catch { /* best effort */ }
-    out.files++; out.bytes += size;
+    out.files++; out.bytes += size; out.kept.push(r);
   }
   return out;
 }
@@ -328,7 +330,7 @@ export function evidenceFile(slug, spec) {
     return { body: fs.readFileSync(f), type: evidenceType(f) };
   } catch { return null; }
 }
-const evidenceKept = (slug, stamp, rel) => { try { return fs.lstatSync(path.join(sealedDir(slug), `evidence-${stamp}`, ...rel.split("/"))).isFile(); } catch { return false; } };
+export const evidenceKept = (slug, stamp, rel) => { try { return fs.lstatSync(path.join(sealedDir(slug), `evidence-${stamp}`, ...rel.split("/"))).isFile(); } catch { return false; } };
 // 552 seconds as "9m12s".
 export const took = s => {
   const n = Math.max(0, Math.round(Number(s) || 0));

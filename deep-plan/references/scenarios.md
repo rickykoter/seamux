@@ -154,14 +154,16 @@ prompt asks for:
 Each score names its kind (`ui` for a page someone looks at, `cli` for
 commands and their output) and lists its files with a note on each.
 deep-plan keeps only listed paths that are regular files inside the
-folder. A score at or above the threshold with none left, or a `ui` score
-with no picture among them, counts as `unscored` (0). A score below the
-threshold needs no evidence.
+folder and that the sealed copy below holds. A score at or above the
+threshold with none left, with no kind, or a `ui` score with no picture
+among them, counts as `unscored` (0). A score below the threshold needs no
+evidence. A retry carries a pass only while its evidence is still kept;
+one whose folder was pruned is judged again.
 
-Before the temp folder is removed, the whole folder is copied into the
+Before the scores are held to it, the whole folder is copied into the
 sealed folder as `evidence-STAMP/`, beside that run's `judge-STAMP.json`.
-Each run's copy is capped at 100 MB (files past the cap are listed as
-dropped), links are not followed, and only the last five runs are kept, as
+Each run's copy is capped at 100 MB, the files the scores name first
+(files past the cap are listed as dropped), links are not followed, and only the last five runs are kept, as
 with transcripts. A carried score keeps its own run's stamp. The scenarios
 page shows each score's pictures and videos, a trace to download, and the
 start of each text file, fetched from the page's own path with its key

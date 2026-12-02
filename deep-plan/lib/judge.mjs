@@ -34,7 +34,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readScenarios, saveVerdict, scenariosConfig, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
-  saveEvidence, evidenceRel, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
+  saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
 export const JUDGE_TIMEOUT_S = 1800;
@@ -78,16 +78,23 @@ export const JUDGE_SCHEMA = {
 // the judge saved in the evidence folder; the rest are dropped. A score at
 // or above the threshold with none left, or a ui score with no picture,
 // counts as unscored: a pass nobody can check is a claim.
-export function holdToEvidence(g, evRoot, th) {
+// `kept`, when given, is the set of paths the sealed copy holds: a file
+// the copy dropped (past its cap) or lost does not back a score.
+export function listedEvidence(g, evRoot) {
+  const out = [];
+  for (const e of Array.isArray(g && g.evidence) ? g.evidence : []) {
+    const rel = evidenceRel(evRoot, e && e.path);
+    if (rel && !out.some(x => x.path === rel)) out.push({ path: rel, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) });
+  }
+  return out;
+}
+export function holdToEvidence(g, evRoot, th, kept) {
   const n = Number.isFinite(Number(g.score)) ? Math.max(0, Math.min(1, Number(g.score))) : 0;
   const kind = KINDS.includes(g.kind) ? g.kind : undefined;
-  const evidence = [];
-  for (const e of Array.isArray(g.evidence) ? g.evidence : []) {
-    const rel = evidenceRel(evRoot, e && e.path);
-    if (rel && !evidence.some(x => x.path === rel)) evidence.push({ path: rel, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) });
-  }
+  const evidence = listedEvidence(g, evRoot).filter(x => !kept || kept.has(x.path));
   let why = "";
-  if (n >= th && !evidence.length) why = "the judge kept no evidence for this score";
+  if (n >= th && !kind) why = "the judge did not say whether this score is about a page (ui) or commands (cli)";
+  else if (n >= th && !evidence.length) why = "the judge kept no evidence for this score";
   else if (n >= th && kind === "ui" && !evidence.some(x => IMAGE_RE.test(x.path))) why = "the judge kept no screenshot for this ui score";
   return { n: why ? 0 : n, kind, evidence, why, claimed: why ? n : undefined };
 }
@@ -211,7 +218,10 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   const carry = new Map();
   if (prior && !prior.pass) for (const s of doc.scenarios) {
     const p = (prior.scores || []).find(x => x.id === s.id);
-    if (p && typeof p.score === "number" && p.score >= th && p.sha && p.sha === scenarioSha(s) && p.cause !== "start" && p.cause !== "unscored")
+    // A pass is carried only while its evidence is kept: one whose folder
+    // was pruned (or that predates evidence) is judged again.
+    const backed = p && (p.evidence || []).length && p.evidence.every(e => evidenceKept(slug, p.evidenceRun, e.path));
+    if (p && typeof p.score === "number" && p.score >= th && backed && p.sha && p.sha === scenarioSha(s) && p.cause !== "start" && p.cause !== "unscored")
       carry.set(s.id, { ...p, carried: p.carried || { head: prior.head, at: prior.at } });
   }
   // Nothing left to judge (the failing ones were removed): judge them all.
@@ -301,27 +311,31 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     const got = new Map((r.value.scores || []).filter(s => s && typeof s.id === "string").map(s => [s.id, s]));
     const at = now.toISOString();
     const stamp = verdictStamp(at);
+    // Everything the judge saved goes beside the verdict first, the files
+    // the scores name ahead of the rest; the scores are then held to that
+    // copy, the one the page shows after the temp folder is removed. The
+    // builder never sees it.
+    let kept;
+    try { kept = saveEvidence(slug, stamp, evDir, undefined, [...got.values()].flatMap(g => listedEvidence(g, evDir).map(x => x.path))); }
+    catch (e) { kept = { files: 0, bytes: 0, dropped: [], kept: [], error: e.message }; }
+    const keptSet = new Set(kept.kept);
     const scores = doc.scenarios.map(s => {
       if (carry.has(s.id)) return carry.get(s.id);
       const g = got.get(s.id);
       if (!g) return { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: "the judge gave this scenario no score", cause: "unscored" };
-      const h = holdToEvidence(g, evDir, th);
+      const h = holdToEvidence(g, evDir, th, keptSet);
       const cause = h.why ? "unscored" : h.n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
       return { id: s.id, title: s.title, sha: scenarioSha(s), score: h.n,
         reason: h.why ? `${h.why}, so it counts as 0 (it scored ${h.claimed.toFixed(2)}): ${String(g.reason || "")}` : String(g.reason || ""),
         ...(cause ? { cause } : {}), ...(h.kind ? { kind: h.kind } : {}),
         ...(h.evidence.length ? { evidence: h.evidence, evidenceRun: stamp } : {}) };
     });
-    // Everything the judge saved goes beside the verdict, before the temp
-    // folder is removed: the page shows it, the builder never sees it.
-    let kept;
-    try { kept = saveEvidence(slug, stamp, evDir); } catch (e) { kept = { files: 0, bytes: 0, dropped: [], error: e.message }; }
     const met = scores.filter(s => s.score >= th).length;
     const pass = met === scores.length;
     const access = readAccess(slug).length;
     const tk = total();
     saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun, judged: toJudge.length, carried: carry.size,
-      scores, cost: r.cost ?? null, access, took: tk, evidence: kept }, r.raw);
+      scores, cost: r.cost ?? null, access, took: tk, evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, r.raw);
     lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
       `${carry.size ? `; ${toJudge.length} judged, ${carry.size} carried from earlier runs` : ""})`);
     const seen = new Set();

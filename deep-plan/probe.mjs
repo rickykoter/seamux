@@ -9938,6 +9938,26 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     const esc2 = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent("../scn-a/verdicts.json")}`);
     ok("scenarios page: an evidence file needs the key, and no path reaches outside a run's evidence folder",
       nokey.status === 403 && esc1.status === 404 && esc2.status === 404, [nokey.status, esc1.status, esc2.status].join(" "));
+    // A carried pass whose evidence folder is gone is judged again (review f2).
+    fs.rmSync(path.join(SEALED, "scn-a", `evidence-${st}`), { recursive: true, force: true });
+    scores([{ id: a, score: 1, reason: "R-AGAIN", kind: "ui", files: { [`${a}/again.png`]: PNG } }, { id: b, score: 0.3, reason: "R-LOW2", cause: "product" }]);
+    spawnSync("node", ["--input-type=module", "-e", `import { judge } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
+      await judge({ slug: "scn-a", root: ${JSON.stringify(SR)}, threshold: 0.7 });`], { encoding: "utf8", env: SENV });
+    const jr2 = calls().pop() || {};
+    ok("scenarios evidence: a pass is carried only while its evidence is kept; once pruned, it is judged again",
+      jr2.prompt && jr2.prompt.includes(`"id": "${a}"`) && !vlast().scores[0].carried && vlast().scores[0].evidence[0].path === `${a}/again.png`, (jr2.prompt || "").slice(0, 300));
+    // No kind at all, and a listed file the sealed copy does not hold (review f1, f3).
+    scores([{ id: a, score: 0.9, reason: "R-NOKIND", kind: null }, { id: b, score: 0.9, reason: "R-CLI3" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    ok("scenarios evidence: a pass with no kind counts as unscored, since the screenshot rule cannot be applied to it",
+      /did not say whether this score is about a page/.test(vlast().scores[0].reason) && vlast().scores[0].score === 0 && vlast().scores[1].score === 0.9, JSON.stringify(vlast().scores));
+    const held = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import fs from "node:fs"; import path from "node:path"; import { holdToEvidence } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
+      const d = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "hold-")); fs.mkdirSync(path.join(d, "s1")); fs.writeFileSync(path.join(d, "s1", "a.log"), "x");
+      const g = { score: 1, kind: "cli", evidence: [{ path: "s1/a.log" }] };
+      console.log(JSON.stringify({ inCopy: holdToEvidence(g, d, 0.8, new Set(["s1/a.log"])), notInCopy: holdToEvidence(g, d, 0.8, new Set()) }));`], { encoding: "utf8" }).stdout || "{}");
+    ok("scenarios evidence: a score is held to the sealed copy, so a file the copy dropped (past its cap) or lost does not back it",
+      held.inCopy && held.inCopy.n === 1 && held.notInCopy && held.notInCopy.n === 0 && /kept no evidence/.test(held.notInCopy.why), JSON.stringify(held));
     const pr = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
       import fs from "node:fs"; import path from "node:path";
       import { saveVerdict, saveEvidence, sealedDir } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
