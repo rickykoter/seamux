@@ -1017,11 +1017,13 @@ export class NativeTerm {
         this.opened = true;
         this.applyRenderer();
       }
-      if (this.id === null && !this.attaching) void this.attach();
-      else if (this.glDropped) {
+      // Its GPU drawing, given up while unseen, comes back first: an attach
+      // that follows draws through it (review f2).
+      if (this.glDropped) {
         this.glDropped = false;
         this.applyRenderer();
       }
+      if (this.id === null && !this.attaching) void this.attach();
     } else {
       this.onPage = false;
       if (this.id !== null && !this.letGo) this.letGo = window.setTimeout(() => !this.visible() && this.detach(), DETACH_AFTER);

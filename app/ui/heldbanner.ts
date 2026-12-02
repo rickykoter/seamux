@@ -76,7 +76,6 @@ export function prLabel(pr: string): string {
   return b >= 0 ? `on ${pr.slice(b + 1)}` : pr;
 }
 
-const POLL_MS = 2000;
 /** Lines shown before the command folds. */
 const FOLD = 3;
 
@@ -199,9 +198,9 @@ export class HeldBanner {
     if (got !== undefined) this.take(got);
     clearTimeout(this.poller);
     // Told, not polled: the hub says when a held record changes (hub:panes),
-    // the window and the pane coming back read it again. A read the pane was
-    // too hidden to make is tried once more a moment later.
-    this.poller = !seen && !document.hidden ? window.setTimeout(() => void this.poll(), POLL_MS) : 0;
+    // and the window or the pane coming back on screen reads it again
+    // (native.ts calls look). An off-screen pane arms nothing.
+    this.poller = 0;
   }
 
   private take(got: Held | null): void {

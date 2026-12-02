@@ -44,6 +44,12 @@ pub fn act_file(name: &str) -> bool {
     name.starts_with("act-")
 }
 
+/// A worktree's PR list, as crew-sync writes it (crew_core::prs::path):
+/// Lookout's PR list reads it.
+pub fn prs_file(name: &str) -> bool {
+    name.starts_with("prs-") && name.ends_with(".json")
+}
+
 /// What the page is told, for the keys that changed: each event names what
 /// the page reads again instead of asking on a timer. Only while the window
 /// shows; a hidden page reads everything again as it comes back.
@@ -59,7 +65,7 @@ pub fn page_events(keys: &std::collections::BTreeSet<String>, full: bool) -> Vec
     if has("landings") {
         out.push("hub:landings");
     }
-    if has("reviews") || has("landings") {
+    if has("reviews") || has("landings") || has("prs") {
         out.push("hub:reviews");
     }
     out
@@ -71,6 +77,7 @@ fn folders(w: &Watch) {
     let json = |n: &str| n.ends_with(".json");
     w.folders("crew", vec![Folder::new(crew_core::status::pane_dir(), crew_file)]);
     w.folders("acts", vec![Folder::new(crew_core::status::pane_dir(), act_file)]);
+    w.folders("prs", vec![Folder::new(crew_core::status::pane_dir(), prs_file)]);
     let (state, keys, sealed) = crew_core::plan_rows::folders();
     w.folders("plans", vec![Folder::new(state, json), Folder::new(keys, |n| n.ends_with(".spec.json")), Folder::new(sealed, json).deep()]);
     w.folders("reviews", vec![Folder::new(crew_board::review::reviews_dir(), json)]);
@@ -163,9 +170,9 @@ pub fn start(app: AppHandle) {
                     let _ = app.emit(e, ());
                 }
             }
-            // A tool use alone changes nothing the hub shows: told to the page
-            // above, and the deadline already set stands.
-            if wake.full.is_none() && wake.keys.iter().all(|k| k == "acts") {
+            // A tool use or a PR list alone changes nothing the hub shows: told
+            // to the page above, and the deadline already set stands.
+            if wake.full.is_none() && wake.keys.iter().all(|k| k == "acts" || k == "prs") {
                 continue;
             }
             let now = ms(SystemTime::now());
@@ -230,6 +237,8 @@ mod tests {
         assert_eq!(page_events(&k(&["reg"]), false), vec!["hub:reg"]);
         assert_eq!(page_events(&k(&["landings"]), false), vec!["hub:landings", "hub:reviews"]);
         assert_eq!(page_events(&k(&["reviews"]), false), vec!["hub:reviews"]);
+        assert_eq!(page_events(&k(&["prs"]), false), vec!["hub:reviews"], "crew-sync's PR lists (review f3)");
+        assert!(prs_file("prs-0a1b.json") && !prs_file("gh-0a1b.json") && !crew_file("prs-0a1b.json"));
         assert!(page_events(&k(&["plans", "notes", "due"]), false).is_empty(), "nothing the page polled for");
         assert_eq!(page_events(&k(&[]), true).len(), 4, "a sweep tells it all");
         assert!(act_file("act-ABC") && !act_file("pane-ABC.json") && !crew_file("act-ABC"));

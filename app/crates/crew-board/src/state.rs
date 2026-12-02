@@ -643,7 +643,8 @@ pub fn armed_roots(text: &str) -> std::collections::HashSet<String> {
 
 
 /// The worktree a cwd is in, keyed as seamux-app's tuck::root_of keys it:
-/// git's top level (else the cwd), through crew_store::wskey. Cached 300 s.
+/// git's top level (else the cwd), through crew_store::wskey. Read from
+/// git's own files each call (crew_core::githead), nothing kept.
 fn worktree_root(cwd: &str) -> String {
     crew_store::wskey(&crew_core::githead::toplevel(std::path::Path::new(cwd)).map(|t| t.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string()))
 }
