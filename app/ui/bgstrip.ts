@@ -82,7 +82,9 @@ export class BgStrip {
 
   constructor(private say: (text: string) => void) {
     onShown(() => this.look());
+    // A pane's record, or a tool use there, which can start a shell.
     void listen("hub:panes", () => this.look());
+    void listen("hub:acts", () => this.look());
     this.el.hidden = true;
     this.list.hidden = true;
     this.list.setAttribute("role", "dialog");
@@ -130,7 +132,7 @@ export class BgStrip {
       this.draw();
     }
     clearTimeout(this.timer);
-    // Told, not polled: a tool use in the pane (hub:panes) can start a shell.
+    // Told, not polled: a tool use in the pane (hub:acts) can start a shell.
     // Only a shell still running, or the list open on its tails, is read
     // again on a timer, and only while the window shows.
     const live = this.open || this.shells.some((s) => s.state === "running");

@@ -56,8 +56,12 @@ pub fn prs_file(name: &str) -> bool {
 pub fn page_events(keys: &std::collections::BTreeSet<String>, full: bool) -> Vec<&'static str> {
     let has = |k: &str| full || keys.contains(k);
     let mut out = Vec::new();
-    if has("crew") || has("acts") {
+    if has("crew") {
         out.push("hub:panes");
+    }
+    // Only the shell strip reads for a tool use; the banners do not (review f5).
+    if has("acts") {
+        out.push("hub:acts");
     }
     if has("reg") {
         out.push("hub:reg");
@@ -232,7 +236,7 @@ mod tests {
     #[test]
     fn the_page_hears_what_it_used_to_ask_for() {
         let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(page_events(&k(&["acts"]), false), vec!["hub:panes"]);
+        assert_eq!(page_events(&k(&["acts"]), false), vec!["hub:acts"], "a tool use is not a record change (review f5)");
         assert_eq!(page_events(&k(&["crew"]), false), vec!["hub:panes"]);
         assert_eq!(page_events(&k(&["reg"]), false), vec!["hub:reg"]);
         assert_eq!(page_events(&k(&["landings"]), false), vec!["hub:landings", "hub:reviews"]);
@@ -240,7 +244,7 @@ mod tests {
         assert_eq!(page_events(&k(&["prs"]), false), vec!["hub:reviews"], "crew-sync's PR lists (review f3)");
         assert!(prs_file("prs-0a1b.json") && !prs_file("gh-0a1b.json") && !crew_file("prs-0a1b.json"));
         assert!(page_events(&k(&["plans", "notes", "due"]), false).is_empty(), "nothing the page polled for");
-        assert_eq!(page_events(&k(&[]), true).len(), 4, "a sweep tells it all");
+        assert_eq!(page_events(&k(&[]), true).len(), 5, "a sweep tells it all");
         assert!(act_file("act-ABC") && !act_file("pane-ABC.json") && !crew_file("act-ABC"));
     }
 
