@@ -1135,21 +1135,30 @@ export function scenariosPage(slug, key) {
     const t = f.body.subarray(0, 8192).toString("utf8");
     return t + (f.body.length > 8192 ? "\n…" : "");
   };
-  const evidenceHtml = sc => {
+  // The pictures run as a strip in step order (the judge numbers its
+  // files); a click opens them in the page's lightbox, a modified click in
+  // a new tab. Videos, traces and text follow the strip. Open when the
+  // scenario fails, where the person looks first.
+  const evidenceHtml = (sc, open) => {
     const ev = (sc && sc.evidence) || [];
     if (!ev.length) return "";
     const stamp = sc.evidenceRun;
-    const items = ev.map(e => {
+    const cap = e => `<figcaption><code>${esc(e.path)}</code>${e.note ? ` ${esc(e.note)}` : ""}</figcaption>`;
+    const kept = ev.filter(e => evidenceKept(slug, stamp, e.path));
+    const shots = kept.filter(e => IMAGE_RE.test(e.path)).sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
+    const strip = shots.length ? `<ol class="strip" aria-label="screenshots, in step order">${shots.map((e, i) => {
       const url = fileUrl(stamp, e.path);
-      const note = e.note ? `<figcaption><code>${esc(e.path)}</code> ${esc(e.note)}</figcaption>` : `<figcaption><code>${esc(e.path)}</code></figcaption>`;
-      if (!evidenceKept(slug, stamp, e.path)) return `<li class="gone">${note}<span class="dim">no longer kept: only the last ${KEEP_RUNS} runs' evidence stays</span></li>`;
-      if (IMAGE_RE.test(e.path)) return `<li class="shot"><figure><a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="${esc(e.note || e.path)}" loading="lazy"></a>${note}</figure></li>`;
-      if (/\.(webm|mp4)$/i.test(e.path)) return `<li class="shot"><figure><video src="${esc(url)}" controls preload="metadata"></video>${note}</figure></li>`;
-      if (/\.zip$/i.test(e.path)) return `<li><figure>${note}<a href="${esc(url)}" download>download the trace</a> <span class="dim">(open it with <code>npx playwright show-trace</code>)</span></figure></li>`;
-      if (evidenceType(e.path).startsWith("text/")) return `<li><figure>${note}<pre>${esc(textOf(stamp, e.path))}</pre><a href="${esc(url)}" target="_blank" rel="noopener">the whole file</a></figure></li>`;
-      return `<li><figure>${note}<a href="${esc(url)}" download>download</a></figure></li>`;
+      return `<li><a class="ev-shot" href="${esc(url)}" target="_blank" rel="noopener" data-name="${esc(e.path)}" data-note="${esc(e.note || "")}"><img src="${esc(url)}" alt="${esc(e.note || e.path)}" loading="lazy"><span class="step">${i + 1}</span></a>${cap(e)}</li>`;
+    }).join("")}</ol>` : "";
+    const rest = ev.filter(e => !shots.includes(e)).map(e => {
+      const url = fileUrl(stamp, e.path);
+      if (!kept.includes(e)) return `<li class="gone">${cap(e)}<span class="dim">no longer kept: only the last ${KEEP_RUNS} runs' evidence stays</span></li>`;
+      if (/\.(webm|mp4)$/i.test(e.path)) return `<li><figure>${cap(e)}<video src="${esc(url)}" controls preload="metadata"></video></figure></li>`;
+      if (/\.zip$/i.test(e.path)) return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download the trace</a> <span class="dim">(open it with <code>npx playwright show-trace</code>)</span></figure></li>`;
+      if (evidenceType(e.path).startsWith("text/")) return `<li><figure>${cap(e)}<pre>${esc(textOf(stamp, e.path))}</pre><a href="${esc(url)}" target="_blank" rel="noopener">the whole file</a></figure></li>`;
+      return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download</a></figure></li>`;
     }).join("");
-    return `<details class="evidence"><summary>What the judge kept (${plural(ev.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary><ul>${items}</ul></details>`;
+    return `<details class="evidence"${open ? " open" : ""}><summary>What the judge kept (${plural(ev.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary>${strip}${rest ? `<ul class="files">${rest}</ul>` : ""}</details>`;
   };
 
   const card = s => {
@@ -1163,7 +1172,7 @@ export function scenariosPage(slug, key) {
   <header><code>${esc(s.id)}</code> <h3>${esc(s.title)}</h3> ${verdictPill(s, sc)}${sc && sc.cause && fails ? ` <span class="cause ${role}">${esc(sc.cause)}</span>` : ""}${before.length ? ` <span class="before" title="this scenario's earlier scores, newest first">earlier: ${before.map(x => Number(x).toFixed(2)).join(", ")}</span>` : ""}</header>
   ${fails && sc.cause && CAUSE_DO[sc.cause] ? `<p class="todo ${role}">${esc(CAUSE_DO[sc.cause])}</p>` : ""}
   ${sc && sc.reason && judged && st !== "new" ? `<details class="reason"${fails ? " open" : ""}><summary>The judge's reason${st === "edited" ? " (on the earlier text)" : ""}</summary><p>${esc(sc.reason)}</p></details>` : ""}
-  ${judged && st !== "new" ? evidenceHtml(sc) : ""}
+  ${judged && st !== "new" ? evidenceHtml(sc, fails) : ""}
   ${props.map(p => proposal(p, s)).join("\n")}
   <dl class="read"><dt>Steps</dt><dd class="txt">${prose(s.body)}</dd>${s.expect ? `<dt>Accept when</dt><dd class="txt">${prose(s.expect)}</dd>` : ""}
   ${s.hint ? `<dt>Hint</dt><dd>${esc(s.hint)} <span class="dim">${s.hintApproved ? "(the builder sees it when this fails)" : "(not shown to the builder)"}</span></dd>` : ""}</dl>
@@ -1272,12 +1281,20 @@ ins{background:color-mix(in srgb,var(--good) 22%,transparent);color:var(--good-t
 .diff td{display:block;border-top:0;padding:2px 0}.diff td.was::before{content:"Now: ";color:var(--dim)}.diff td.now::before{content:"Proposed: ";color:var(--dim)}}
 .log td{border-top:1px solid var(--line);padding:4px 6px;vertical-align:top}.log td:first-child{white-space:nowrap;color:var(--dim)}
 .log code{overflow-wrap:anywhere}
-details.evidence ul{list-style:none;margin:6px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
-details.evidence li:not(.shot){grid-column:1 / -1}details.evidence figure{margin:0}
-details.evidence img,details.evidence video{display:block;width:100%;max-height:260px;object-fit:contain;background:var(--card);border:1px solid var(--line);border-radius:6px}
-details.evidence figcaption{font-size:var(--fs-2);color:var(--dim);margin:3px 0}details.evidence figcaption code{color:var(--fg)}
+details.evidence figure{margin:0}details.evidence figcaption{font-size:var(--fs-2);color:var(--dim);margin:3px 0}details.evidence figcaption code{color:var(--fg)}
+.strip{list-style:none;margin:6px 0 0;padding:0 0 6px;display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-x:contain}
+.strip li{flex:0 0 200px;scroll-snap-align:start}.strip a{position:relative;display:block;border-radius:6px}
+.strip img{display:block;width:200px;height:130px;object-fit:cover;object-position:top;background:var(--card);border:1px solid var(--line);border-radius:6px}
+.strip a:hover img{border-color:var(--focus)}.strip a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.strip .step{position:absolute;left:6px;top:6px;font:600 var(--fs-2)/1 system-ui;background:var(--bg);color:var(--fg);border:1px solid var(--line2);border-radius:999px;padding:3px 7px}
+details.evidence ul.files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+details.evidence video{display:block;width:100%;max-height:320px;background:var(--card);border:1px solid var(--line);border-radius:6px}
 details.evidence pre{white-space:pre-wrap;font:var(--fs-2) var(--ef-mono);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:2px 0 4px;max-height:240px;overflow:auto}
-details.evidence a:focus-visible img{outline:2px solid var(--focus);outline-offset:2px}
+dialog#lb{max-width:min(1100px,94vw);width:94vw;padding:0;border:1px solid var(--line2);border-radius:10px;background:var(--bg);color:var(--fg)}
+dialog#lb::backdrop{background:rgb(0 0 0 / .6)}dialog#lb figure{margin:0;padding:12px 12px 0}
+dialog#lb img{display:block;max-width:100%;max-height:74vh;margin:0 auto;border-radius:6px;background:var(--card)}
+dialog#lb figcaption{font-size:var(--fs-3);color:var(--dim);margin:8px 0 0}dialog#lb figcaption code{color:var(--fg)}
+.lb-bar{display:flex;align-items:center;gap:8px;padding:10px 12px}.lb-bar .pos{flex:1;text-align:center;color:var(--dim);font-size:var(--fs-3)}
 @media (max-width:620px){.log tr{display:grid;grid-template-columns:auto 1fr}.log td:last-child{grid-column:1 / -1;border-top:0;padding-top:0}}
 </style></head><body><main>
 <div class="top"><h1>Scenarios for ${esc(slug)}</h1><button id="mode" type="button" aria-label="switch between light and dark">◐</button></div>
@@ -1290,6 +1307,8 @@ ${doc ? `<h2>Scenarios</h2>${ordered.map(card).join("\n")}<div class="act">${rev
 ${access.length ? `<details class="log"${access.length <= 5 ? " open" : ""}><summary>${plural(access.length, "refused attempt")} to read the sealed folder${access.length > 50 ? ` (the last 50 shown)` : ""}</summary>
 <table>${shownLog.map(a => `<tr><td>${when(a.at)}</td><td>${esc(a.via || a.tool || "")}</td><td><code>${esc(a.what)}</code></td></tr>`).join("")}</table></details>`
     : `<p class="dim">No attempt to read the sealed folder was refused.</p>`}
+<dialog id="lb" aria-label="the judge's screenshots"><figure><img id="lb-img" alt=""><figcaption><code id="lb-name"></code> <span id="lb-note"></span></figcaption></figure>
+<div class="lb-bar"><button type="button" id="lb-prev" aria-label="previous step">‹ Previous</button><span class="pos" id="lb-pos" aria-live="polite"></span><button type="button" id="lb-next" aria-label="next step">Next ›</button><button type="button" id="lb-close">Close</button></div></dialog>
 </main><script>
 const KEY=${JSON.stringify(key)},SLUG=${JSON.stringify(slug)},HERE="scn-place-"+SLUG;
 async function call(op,id,fields){const q=new URLSearchParams({k:KEY,op,id,...fields});const r=await fetch("/scenarios-edit/"+SLUG+"?"+q,{cache:"no-store"});const j=await r.json().catch(()=>({detail:"no reply"}));if(!r.ok)throw new Error(j.detail||j.error||r.status);return j}
@@ -1298,6 +1317,15 @@ async function call(op,id,fields){const q=new URLSearchParams({k:KEY,op,id,...fi
 function reload(open,flash,at){try{sessionStorage.setItem(HERE,JSON.stringify({y:scrollY,open:open||"",flash:flash||"",at:at||""}))}catch(e){}location.reload()}
 try{const p=JSON.parse(sessionStorage.getItem(HERE)||"null");sessionStorage.removeItem(HERE);if(p){if(p.open){const d=document.querySelector('#sc-'+CSS.escape(p.open)+' details.edit');if(d)d.open=true}const anchor=p.at&&document.querySelector('#sc-'+CSS.escape(p.at));if(anchor)anchor.scrollIntoView({block:"start"});else scrollTo(0,p.y||0);
 if(p.flash){const box=p.at&&document.querySelector('#sc-'+CSS.escape(p.at));const m=box&&box.querySelector(".act .msg");if(m&&box.getBoundingClientRect().bottom>0&&box.getBoundingClientRect().top<innerHeight)m.textContent=p.flash;else document.querySelector(".flash").textContent=p.flash}}}catch(e){}
+// The lightbox: a strip's pictures in step order, arrow keys between them,
+// Esc or a click outside to close, focus back on the picture it opened from.
+{const lb=document.getElementById("lb"),im=document.getElementById("lb-img"),nm=document.getElementById("lb-name"),nt=document.getElementById("lb-note"),ps=document.getElementById("lb-pos"),pv=document.getElementById("lb-prev"),nx=document.getElementById("lb-next");let set=[],at=0,from=null;
+const show=()=>{const a=set[at];im.src=a.href;im.alt=a.dataset.note||a.dataset.name;nm.textContent=a.dataset.name;nt.textContent=a.dataset.note||"";ps.textContent="step "+(at+1)+" of "+set.length;pv.disabled=at===0;nx.disabled=at===set.length-1;const f=document.activeElement;if(lb.open&&(!lb.contains(f)||f.disabled))(nx.disabled?(pv.disabled?document.getElementById("lb-close"):pv):nx).focus()};
+const go=d=>{const n=at+d;if(n<0||n>=set.length)return;at=n;show()};
+document.addEventListener("click",e=>{const a=e.target.closest("a.ev-shot");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;e.preventDefault();set=[...a.closest("ol.strip").querySelectorAll("a.ev-shot")];at=set.indexOf(a);from=a;show();lb.showModal();(at<set.length-1?nx:pv).focus()});
+pv.addEventListener("click",()=>go(-1));nx.addEventListener("click",()=>go(1));document.getElementById("lb-close").addEventListener("click",()=>lb.close());
+document.addEventListener("keydown",e=>{if(!lb.open)return;if(e.key==="ArrowLeft"){e.preventDefault();go(-1)}else if(e.key==="ArrowRight"){e.preventDefault();go(1)}});
+lb.addEventListener("click",e=>{if(e.target===lb)lb.close()});lb.addEventListener("close",()=>{im.removeAttribute("src");if(from)from.focus()})}
 document.getElementById("mode").addEventListener("click",()=>{const d=document.documentElement,n=d.getAttribute("data-theme")==="light"?"dark":"light";d.setAttribute("data-theme",n);try{localStorage.setItem("dp-theme",n)}catch(e){}});
 const dirty=()=>[...document.querySelectorAll(".sc[data-dirty]")];
 const others=(sec)=>dirty().filter(s=>s!==sec);

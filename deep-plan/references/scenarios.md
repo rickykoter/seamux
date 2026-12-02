@@ -165,8 +165,10 @@ sealed folder as `evidence-STAMP/`, beside that run's `judge-STAMP.json`.
 Each run's copy is capped at 100 MB, the files the scores name first
 (files past the cap are listed as dropped), links are not followed, and only the last five runs are kept, as
 with transcripts. A carried score keeps its own run's stamp. The scenarios
-page shows each score's pictures and videos, a trace to download, and the
-start of each text file, fetched from the page's own path with its key
+page shows each score's pictures as a strip in step order (open when the
+scenario fails; a click opens a lightbox that steps through them with the
+arrow keys, a modified click a new tab), its videos, a trace to download,
+and the start of each text file, fetched from the page's own path with its key
 (`?file=STAMP/<path>`); text the judge saved, html included, is served as
 sandboxed plain text. The building session sees only how many files back
 each score.
