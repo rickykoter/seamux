@@ -40,7 +40,7 @@ pub struct Views {
 
 impl Views {
     pub fn new() -> Views {
-        let feed = Feed::new(Inputs::live());
+        let feed = Feed::new_telling(Inputs::live(), Arc::new(nudge));
         // The first frame should already carry the plans and the Wake.
         feed.prime(std::time::Duration::from_secs(20));
         let _ = history::prune(feed.history_dir(), history::now_ms(), history::KEEP_DAYS);

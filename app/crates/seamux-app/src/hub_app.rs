@@ -65,6 +65,16 @@ pub fn due(parts: &[Option<u64>]) -> Option<u64> {
     parts.iter().flatten().min().copied()
 }
 
+/// The least time between two moments the hub sets itself. Every part says
+/// a moment after now; one that does not is a bug, and must cost a wake a
+/// second at worst, never a loop (review f1).
+pub const FLOOR_MS: u64 = 1_000;
+
+/// `t`, but never sooner than FLOOR_MS from `now`.
+pub fn not_before(t: u64, now: u64) -> u64 {
+    t.max(now + FLOOR_MS)
+}
+
 /// When a working pane in `dir` next needs its screen read for an Esc.
 fn quiet_due(dir: &Path, now: u64) -> Option<u64> {
     crew_core::status::quiet_due(&crew_core::status::all(dir), |k| crew_core::status::activity(dir, k), now)
@@ -97,7 +107,14 @@ pub fn start(app: AppHandle) {
         let mut server = tmux.server_pid();
         folders(&w);
         let mut banners = crate::notify_app::Banners::new();
-        let mut views = crate::views_app::Views::new();
+        // The views read deep-plan and the Wake first, which can take seconds:
+        // made beside the hub, so the wall and banners do not wait (review f2).
+        let made: std::sync::Arc<std::sync::Mutex<Option<crate::views_app::Views>>> = Default::default();
+        let m = made.clone();
+        std::thread::spawn(move || {
+            *m.lock().unwrap_or_else(|p| p.into_inner()) = Some(crate::views_app::Views::new());
+            wake("views");
+        });
         let crew = crew_core::status::pane_dir();
         let mut first = true;
         while let Ok(wake) = rx.recv() {
@@ -111,20 +128,27 @@ pub fn start(app: AppHandle) {
                     tmux.follow(&w, "reg");
                 }
             }
-            // A pane gone quiet: its screen says whether Esc ended its turn.
-            if due_now && quiet_due(&crew, now).is_some_and(|d| d <= now + 1_000) {
+            // A moment came: a pane gone quiet among what was due, whose
+            // screen says whether Esc ended its turn (settle_quiet reads only
+            // panes quiet that long, and each at most once a minute).
+            if due_now {
                 crew_board::state::settle_quiet();
             }
             crate::wall_app::tick(&app, &wall);
             banners.pass(&app, first || wake.full.is_some() || wake.keys.contains("reg"));
-            views.flush();
-            let seen = crate::shell::window_shows();
-            if seen || due_now || matches!(wake.full, Some(Full::Sweep | Full::Slept)) {
-                views.pass(&app);
+            let mut views = made.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(views) = views.as_mut() {
+                views.flush();
+                let seen = crate::shell::window_shows();
+                if seen || due_now || matches!(wake.full, Some(Full::Sweep | Full::Slept)) {
+                    views.pass(&app);
+                }
             }
+            let views_due = views.as_ref().and_then(|v| v.due());
+            drop(views);
             first = false;
-            let next = due(&[banners.due(), views.due(), quiet_due(&crew, now)]);
-            w.at("due", next.map(|t| UNIX_EPOCH + Duration::from_millis(t.max(now + 50))));
+            let next = due(&[banners.due(), views_due, quiet_due(&crew, now)]);
+            w.at("due", next.map(|t| UNIX_EPOCH + Duration::from_millis(not_before(t, now))));
         }
     });
 }
@@ -141,6 +165,12 @@ mod tests {
         for n in ["act-ABC", "done-ABC", "gh-1f2e.json", "prs-9a.json", "sync-stamp", "board-intent.log"] {
             assert!(!crew_file(n), "{n}: written all the time, or by the board for itself");
         }
+    }
+
+    #[test]
+    fn a_moment_in_the_past_is_put_a_second_off() {
+        assert_eq!(not_before(500, 10_000), 10_000 + FLOOR_MS);
+        assert_eq!(not_before(20_000, 10_000), 20_000);
     }
 
     #[test]

@@ -329,6 +329,9 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
 struct Wait {
     since: u64,
     reminded: bool,
+    /// Its reminder came due while its pane was on screen: it goes out when
+    /// you look away, which wakes the hub, so it is no moment to wake at.
+    looked: bool,
 }
 
 /// The notifier's memory between ticks. `tick` depends on nothing else, so
@@ -351,7 +354,7 @@ impl Notifier {
     /// a held finish going out, or a reminder (ms since the epoch).
     pub fn due(&self) -> Option<u64> {
         let held = (!self.held.is_empty()).then(|| (self.held_last + SETTLE_MS).min(self.held_first + SETTLE_MAX_MS));
-        let remind = self.waits.values().filter(|w| !w.reminded).map(|w| w.since + REMIND_MS).min();
+        let remind = self.waits.values().filter(|w| !w.reminded && !w.looked).map(|w| w.since + REMIND_MS).min();
         [held, remind].into_iter().flatten().min()
     }
 
@@ -363,7 +366,7 @@ impl Notifier {
         let Some(before) = self.before.replace(states) else {
             // The first look: learn, announce nothing, remind about nothing.
             for p in panes.iter().filter(|p| p.state == "needs_input") {
-                self.waits.insert(p.id.clone(), Wait { since: now, reminded: true });
+                self.waits.insert(p.id.clone(), Wait { since: now, reminded: true, looked: false });
             }
             return Vec::new();
         };
@@ -374,7 +377,7 @@ impl Notifier {
             let was = before.get(&p.id).map(String::as_str);
             if p.state == "needs_input" {
                 if was.is_some_and(|w| w != "needs_input") {
-                    self.waits.insert(p.id.clone(), Wait { since: now, reminded: false });
+                    self.waits.insert(p.id.clone(), Wait { since: now, reminded: false, looked: false });
                     // A question right after a finished turn says it all.
                     self.held.retain(|n| n.pane != p.id);
                     if seen(&p.id) {
@@ -383,9 +386,12 @@ impl Notifier {
                         out.push(waiting(p));
                     }
                 } else if let Some(w) = self.waits.get_mut(&p.id) {
-                    if !w.reminded && now.saturating_sub(w.since) >= REMIND_MS && !seen(&p.id) {
-                        w.reminded = true;
-                        out.push(reminder(p, now - w.since));
+                    if !w.reminded && now.saturating_sub(w.since) >= REMIND_MS {
+                        w.looked = seen(&p.id);
+                        if !w.looked {
+                            w.reminded = true;
+                            out.push(reminder(p, now - w.since));
+                        }
                     }
                 }
             } else {
@@ -507,7 +513,13 @@ fn looking() -> &'static Mutex<Option<String>> {
 /// The page says which pane's terminal has focus (None when none does).
 #[tauri::command]
 pub fn notify_looking(pane: Option<String>) {
-    *looking().lock().unwrap_or_else(|p| p.into_inner()) = pane.filter(|p| !p.is_empty());
+    let pane = pane.filter(|p| !p.is_empty());
+    let mut l = looking().lock().unwrap_or_else(|p| p.into_inner());
+    if *l != pane {
+        *l = pane;
+        // A reminder held back while you looked goes out now you do not.
+        crate::hub_app::wake("looking");
+    }
 }
 
 /// What each posted banner points at, by its notification id.
@@ -815,6 +827,38 @@ mod tests {
     }
 
     /// A notifier that has had its first look at `panes`.
+    /// What the hub leans on: after any pass, nothing is due at or before
+    /// it, or it would be woken again at once, and again (review f1).
+    #[test]
+    fn after_a_pass_nothing_is_due_now_whatever_was_looked_at() {
+        let p = |id: &str, st: &str| pane(id, st);
+        let mut n = primed(&[p("A", "working"), p("B", "idle")]);
+        let mut now = 1_000;
+        let steps: Vec<(Vec<PaneView>, Option<&str>)> = vec![
+            (vec![p("A", "idle"), p("B", "needs_input")], None),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("B")),
+            (vec![p("A", "working"), p("B", "needs_input")], Some("B")),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("A")),
+            (vec![p("A", "idle"), p("B", "idle")], None),
+            // It starts to wait while you look at it, and you go on looking.
+            (vec![p("A", "idle"), p("B", "working")], Some("B")),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("B")),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("B")),
+        ];
+        for round in 0..4 {
+            for (panes, looking) in &steps {
+                for jump in [1, SETTLE_MS, SETTLE_MAX_MS, REMIND_MS, 3 * REMIND_MS] {
+                    now += jump;
+                    n.tick(now, panes, *looking);
+                    n.take_skipped();
+                    if let Some(d) = n.due() {
+                        assert!(d > now, "round {round}: due {d} at {now}, looking at {looking:?}");
+                    }
+                }
+            }
+        }
+    }
+
     fn primed(panes: &[PaneView]) -> Notifier {
         let mut n = Notifier::default();
         assert!(n.tick(0, panes, None).is_empty(), "the first look announces nothing");

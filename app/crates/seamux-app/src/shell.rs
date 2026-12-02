@@ -934,9 +934,9 @@ pub fn window_shows() -> bool {
 fn tell_seen<R: Runtime>(to: &impl Emitter<R>, seen: bool) {
     if SEEN.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen {
         let _ = to.emit("app:seen", seen);
-        if seen {
-            crate::hub_app::wake("seen");
-        }
+        // Coming back: the views it held back. Going: banners it held back
+        // because you were looking.
+        crate::hub_app::wake("seen");
     }
 }
 
