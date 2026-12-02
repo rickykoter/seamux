@@ -3,7 +3,8 @@
 //! to the Dock as `hub:board`; a click comes back as board_act, which acts on
 //! the row as /do does, resolved from the board just built (never the page).
 
-use std::sync::Mutex;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Mutex, OnceLock};
 
 use crew_core::pyjson;
 use serde_json::{json, Value};
@@ -12,9 +13,35 @@ use tauri::{AppHandle, Emitter, Runtime};
 /// The last board sent, and what a viewer would see change in it.
 static LAST: Mutex<Option<(String, Value)>> = Mutex::new(None);
 
+static ASK: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+
+/// Have the board built again soon. A build reads every worktree's git state
+/// and the plans, so it runs on a thread of its own: the hub's wall and banners
+/// never wait on it, and a burst of asks is one build (review f2).
+pub fn wanted() {
+    if let Some(tx) = ASK.get() {
+        let _ = tx.lock().unwrap_or_else(|p| p.into_inner()).send(());
+    }
+}
+
+/// Start the builder.
+pub fn start<R: Runtime>(app: AppHandle<R>) {
+    let (tx, rx) = channel::<()>();
+    if ASK.set(Mutex::new(tx)).is_err() {
+        return;
+    }
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            // What was asked while the last build ran is this one.
+            while rx.try_recv().is_ok() {}
+            build(&app);
+        }
+    });
+}
+
 /// Build the board, write its click table, and send it if its rows or
 /// notifications changed (the clock alone changes nothing a viewer sees).
-pub fn build<R: Runtime>(app: &AppHandle<R>) {
+fn build<R: Runtime>(app: &AppHandle<R>) {
     let built = std::panic::catch_unwind(|| {
         crew_board::state::build(&crew_board::state::Opts { screens: false, fast: false, selected: None, fixture: None, fixture_panes: None })
     });
@@ -53,7 +80,8 @@ pub async fn board_act(action: String, row: String, extra: String) -> Value {
     })
     .await;
     let (ok, detail) = done.unwrap_or_else(|e| (false, e.to_string()));
-    // The click may have changed what the board shows (a sync, a go).
-    crate::hub_app::wake("board");
+    // The click may have changed what the board shows (a sync, a go): built
+    // again now, whatever else it wakes (review f4).
+    wanted();
     json!({"ok": ok, "detail": detail})
 }

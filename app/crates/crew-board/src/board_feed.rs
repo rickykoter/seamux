@@ -275,8 +275,8 @@ impl Feed {
             Folder::new(crew_core::notifications::dir(), |n| n.ends_with(".jsonl")),
             Folder::new(crew_core::landing::home().join("landings"), json).deep(),
         ]);
-        // Its first wake says only that it is watching.
-        let _ = rx.recv();
+        // Its first wake is a change like any other: one made while the
+        // folders were being registered rides on it (review f7).
         while rx.recv().is_ok() {
             // A change nobody listens for builds nothing (work()).
             if !self.inner.lock().unwrap_or_else(|p| p.into_inner()).subs.is_empty() {

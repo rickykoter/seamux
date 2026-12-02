@@ -49,6 +49,13 @@ fn folders(w: &Watch) {
     w.folders("asks", vec![Folder::new(crew_board::ask::asks_dir(), any)]);
     w.folders("history", vec![Folder::new(crew_core::history::dir(), any)]);
     w.folders("notes", vec![Folder::new(crew_core::notifications::dir(), any)]);
+    // What the board shows besides: a landing's stage, an armed resume.
+    w.folders("landings", vec![Folder::new(crew_core::landing::home().join("landings"), json).deep()]);
+    let resume = crew_board::state::resume_file();
+    if let (Some(dir), Some(name)) = (resume.parent(), resume.file_name()) {
+        let name = name.to_string_lossy().into_owned();
+        w.folders("resume", vec![Folder::new(dir, move |n| n == name)]);
+    }
     let tuck = seamux_app::tuck::Store::live().file;
     if let (Some(dir), Some(name)) = (tuck.parent(), tuck.file_name()) {
         let name = name.to_string_lossy().into_owned();
@@ -87,7 +94,12 @@ pub fn start(app: AppHandle) {
             eprintln!("seamux: the hub runs on the app's own tmux only; cmux is not read");
             return;
         }
+        // The board in this process reads the backend the app picked.
+        if !crew_board::backend::adopt(crew_core::backend::Kind::Tmux) {
+            eprintln!("seamux: the board picked another backend before the hub started; its rows may be cmux's");
+        }
         crate::notify_app::setup(&app);
+        crate::board_app::start(app.clone());
         let (w, rx) = match Watch::start() {
             Ok(x) => x,
             Err(e) => return eprintln!("seamux: no watcher, so nothing in the app will update: {e}"),
@@ -146,7 +158,7 @@ pub fn start(app: AppHandle) {
                 // The board too: nobody sees it while the window is hidden, and
                 // it is built again when the window comes back ("seen").
                 if seen {
-                    crate::board_app::build(&app);
+                    crate::board_app::wanted();
                 }
             }
             let views_due = views.as_ref().and_then(|v| v.due());
