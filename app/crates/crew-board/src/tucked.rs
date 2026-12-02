@@ -7,8 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 use serde_json::Value;
 
@@ -25,28 +24,11 @@ pub fn stamp() -> Option<SystemTime> {
 /// The parser lives in crew-core, which crew-sync reads it through too.
 pub use crew_core::tucked::{levels, Quiet};
 
-static ROOTS: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
-const ROOT_TTL: Duration = Duration::from_secs(300);
 
 /// The worktree a row's cwd is in, keyed as tuck.rs keys it: git's top level
 /// (else the cwd), through crew_store::wskey. Cached per cwd.
 fn root_of(cwd: &str) -> String {
-    if let Some((r, at)) = ROOTS.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|m| m.get(cwd)) {
-        if at.elapsed() < ROOT_TTL {
-            return r.clone();
-        }
-    }
-    let run = crew_core::py::run("git", &["-C", cwd, "rev-parse", "--show-toplevel"], Duration::from_secs(3));
-    let top = run
-        .as_ref()
-        .filter(|(code, _, _)| *code == 0)
-        .map(|(_, out, _)| out.trim().to_string())
-        .filter(|t| !t.is_empty() && std::path::Path::new(t).is_dir());
-    let root = crew_store::wskey(top.as_deref().unwrap_or(cwd));
-    if run.is_some() {
-        ROOTS.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).insert(cwd.to_string(), (root.clone(), Instant::now()));
-    }
-    root
+    crew_store::wskey(&crew_core::githead::toplevel(std::path::Path::new(cwd)).map(|t| t.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string()))
 }
 
 /// Mark each row whose worktree is quieted: `"tuck": "mute"|"snooze"|"tuck"`,
