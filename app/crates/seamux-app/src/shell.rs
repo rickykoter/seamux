@@ -1090,6 +1090,9 @@ pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
                 if !*on {
                     guard_focus(&w2);
                 }
+                // A banner held back while you looked at its pane goes out
+                // once this app is not the one in front (notify_app's in_front).
+                crate::hub_app::wake("focus");
                 let gs = handle.global_shortcut();
                 for (k, _) in &sheet_keys {
                     let _ = if *on { gs.register(*k) } else { gs.unregister(*k) };
