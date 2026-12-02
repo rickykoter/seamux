@@ -86,9 +86,23 @@ mod mac {
                     std::mem::transmute::<*const (), Imp>(confirm as *const ()),
                 ),
             ];
+            let mut added = false;
             for (s, imp) in pairs {
-                let _ = objc2::ffi::class_addMethod(cls, s, imp, types);
+                added |= objc2::ffi::class_addMethod(cls, s, imp, types).as_bool();
             }
+            // WebKit reads which methods a UI delegate has when it is set
+            // (UIDelegate::setDelegate), not when a page asks: wry set it
+            // before these existed, so it is set again for WebKit to see them.
+            // Held here meanwhile, since the web view holds its delegate weakly.
+            if added {
+                let keep: Option<Retained<AnyObject>> = Retained::retain(delegate);
+                let none: *mut AnyObject = std::ptr::null_mut();
+                let _: () = msg_send![web, setUIDelegate: none];
+                let _: () = msg_send![web, setUIDelegate: delegate];
+                drop(keep);
+            }
+            let has: Bool = msg_send![delegate, respondsToSelector: sel!(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:)];
+            eprintln!("seamux: page dialogs {} (confirm answered: {})", if added { "added" } else { "already there" }, has.as_bool());
         }
     }
 }
