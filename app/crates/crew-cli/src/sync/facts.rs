@@ -344,12 +344,15 @@ pub fn kill0(pid: Option<&Value>) -> bool {
 
 // --- git ------------------------------------------------------------------------
 
+// Read from git's own files (crew_core::githead), as git branch --show-current
+// and git rev-parse --show-toplevel answer: a sync asked them about a hundred
+// times, and they were two fifths of its CPU.
 pub fn branch(cwd: &str) -> String {
-    git(&["-C", cwd, "branch", "--show-current"], 5).map(|o| py_strip(&o.stdout).to_string()).unwrap_or_default()
+    crew_core::githead::toplevel(Path::new(cwd)).map(|t| crew_core::githead::branch(&t)).unwrap_or_default()
 }
 
 pub fn toplevel(cwd: &str) -> String {
-    git(&["-C", cwd, "rev-parse", "--show-toplevel"], 5).map(|o| py_strip(&o.stdout).to_string()).unwrap_or_default()
+    crew_core::githead::toplevel(Path::new(cwd)).map(|t| t.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 fn letters(s: &str) -> bool {

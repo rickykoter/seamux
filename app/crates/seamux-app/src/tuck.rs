@@ -17,10 +17,8 @@
 //! `"park": "pending"` until each one's turn ends and it is archived, then
 //! `"closed"`. Bringing it back reopens them and resumes their Claude.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -225,9 +223,6 @@ impl Store {
     }
 }
 
-static ROOTS: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
-/// How long a cwd's root is trusted: a worktree rarely moves.
-const ROOT_TTL: Duration = Duration::from_secs(300);
 
 /// The worktree a pane works in: `git rev-parse --show-toplevel` of its cwd,
 /// else the cwd itself, symlinks resolved as crew-store keys workspaces.
@@ -236,50 +231,14 @@ pub fn root_of(cwd: &str) -> String {
     if cwd.is_empty() {
         return String::new();
     }
-    {
-        let roots = ROOTS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((r, at)) = roots.as_ref().and_then(|m| m.get(cwd)) {
-            if at.elapsed() < ROOT_TTL {
-                return r.clone();
-            }
-        }
-    } // git runs without the lock held
-    let run = crew_core::py::run("git", &["-C", cwd, "rev-parse", "--show-toplevel"], Duration::from_secs(3));
-    let top = run
-        .as_ref()
-        .filter(|(code, _, _)| *code == 0)
-        .map(|(_, out, _)| out.trim().to_string())
-        .filter(|t| !t.is_empty() && Path::new(t).is_dir());
-    let root = crew_store::wskey(top.as_deref().unwrap_or(cwd));
-    // Cache an answer git gave (a root, or "not a repository"); a git that
-    // did not run or timed out is asked again next time.
-    if run.is_some() {
-        let mut roots = ROOTS.lock().unwrap_or_else(|p| p.into_inner());
-        roots.get_or_insert_with(HashMap::new).insert(cwd.to_string(), (root.clone(), Instant::now()));
-    }
-    root
+    // Read from git's own files (crew_core::githead): no git is started.
+    crew_store::wskey(&crew_core::githead::toplevel(std::path::Path::new(cwd)).map(|t| t.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string()))
 }
 
-static BRANCHES: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
-const BRANCH_TTL: Duration = Duration::from_secs(60);
 
 /// The branch checked out at `root`, or "" (cached for a minute).
 pub fn branch_of(root: &str) -> String {
-    {
-        let b = BRANCHES.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((br, at)) = b.as_ref().and_then(|m| m.get(root)) {
-            if at.elapsed() < BRANCH_TTL {
-                return br.clone();
-            }
-        }
-    } // git runs without the lock held
-    let br = crew_core::py::run("git", &["-C", root, "branch", "--show-current"], Duration::from_secs(3))
-        .filter(|(code, _, _)| *code == 0)
-        .map(|(_, out, _)| out.trim().to_string())
-        .unwrap_or_default();
-    let mut b = BRANCHES.lock().unwrap_or_else(|p| p.into_inner());
-    b.get_or_insert_with(HashMap::new).insert(root.to_string(), (br.clone(), Instant::now()));
-    br
+    crew_core::githead::toplevel(Path::new(root)).map(|t| crew_core::githead::branch(&t)).unwrap_or_default()
 }
 
 #[cfg(test)]

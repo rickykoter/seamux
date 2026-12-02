@@ -49,17 +49,23 @@ pub fn sealed_stamp(root: &Path) -> u128 {
     acc
 }
 
-/// The stamp over every folder a row comes from, each as deep-plan resolves
-/// it; None (keep nothing) when its state folder cannot be read.
-pub fn stamp() -> Option<u128> {
+/// The folders a row comes from, as deep-plan resolves each: (state, keys, sealed).
+pub fn folders() -> (PathBuf, PathBuf, PathBuf) {
     let folder = |var: &str, name: &str| {
         std::env::var_os(var).filter(|s| !s.is_empty()).map(PathBuf::from)
             .unwrap_or_else(|| crate::py::home().join(".claude/deep-plan").join(name))
     };
-    let state = folder_stamp(&folder("DEEP_PLAN_STATE_DIR", "state"), |n| n.ends_with(".json"))?;
-    let keys = folder_stamp(&folder("DEEP_PLAN_KEYS_DIR", "keys"), |n| n.ends_with(".spec.json"));
+    (folder("DEEP_PLAN_STATE_DIR", "state"), folder("DEEP_PLAN_KEYS_DIR", "keys"), folder("DEEP_PLAN_SEALED_DIR", "sealed"))
+}
+
+/// The stamp over every folder a row comes from, each as deep-plan resolves
+/// it; None (keep nothing) when its state folder cannot be read.
+pub fn stamp() -> Option<u128> {
+    let (state, keys, sealed) = folders();
+    let state = folder_stamp(&state, |n| n.ends_with(".json"))?;
+    let keys = folder_stamp(&keys, |n| n.ends_with(".spec.json"));
     let a = keys.map_or(state, |k| state.wrapping_mul(31).wrapping_add(k));
-    Some(a.wrapping_mul(31).wrapping_add(sealed_stamp(&folder("DEEP_PLAN_SEALED_DIR", "sealed"))))
+    Some(a.wrapping_mul(31).wrapping_add(sealed_stamp(&sealed)))
 }
 
 struct Kept {

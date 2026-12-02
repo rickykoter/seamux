@@ -12,7 +12,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use cmux::Cmux;
 use crew_core::pyjson::{self, Opts};
@@ -283,13 +282,10 @@ pub fn resolve_root(arg: Option<&str>) -> R<String> {
     if !Path::new(&start).is_dir() {
         return Err(die(&format!("no such directory: {start}")));
     }
-    if let Some((0, out, _)) =
-        crew_core::py::run("git", &["-C", &start, "rev-parse", "--show-toplevel"], Duration::from_secs(10))
-    {
-        let top = py_strip(&out);
-        if !top.is_empty() {
-            return Ok(top.to_string());
-        }
+    // git's top level, read from its own files (crew_core::githead): the
+    // app's banners ask for each workspace's colour at every registry change.
+    if let Some(top) = crew_core::githead::toplevel(Path::new(&start)) {
+        return Ok(top.to_string_lossy().into_owned());
     }
     Ok(pypath::abspath(&start))
 }

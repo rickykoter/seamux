@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { onShown } from "./seen";
 import { TermSlot } from "./native";
 import { follow, openFile } from "./panelinks";
 import {
@@ -16,8 +18,6 @@ import {
 
 /** How often the Bosun's state and log are read while it shows. */
 const EVERY = 4000;
-/** How often only its state is read while neither place shows (the tab's dot). */
-const EVERY_HIDDEN = 15000;
 /** How long a fresh answer's trill lasts. */
 const TRILL_MS = 1400;
 /** How long a re-check waits for its answer before the card lets it go. */
@@ -182,6 +182,12 @@ export class BosunView {
   private before: HTMLElement | null = null;
 
   constructor(private panel: HTMLElement, stage: HTMLElement) {
+    // Unseen, its state (the tab's dot) is read when the hub says the
+    // registry or a pane's record changed, which is all it reads from.
+    const told = () => !this.visible() && this.tick();
+    void listen("hub:reg", told);
+    void listen("hub:panes", told);
+    onShown(() => this.tick());
     panel.classList.add("bosun");
     // The rail: a title with a fold, the filter, and the day groups.
     const railHead = el("div", "bosun-rail-head");
@@ -397,7 +403,9 @@ export class BosunView {
     // A re-check waiting on its answer is read for at the shown pace even from another tab, so the tab can say it landed.
     const waiting = [...this.pending.values()].some((p) => p.state === "waiting") || performance.now() < this.watchUntil;
     void (shown ? this.read() : this.readState(waiting)).finally(() => {
-      if (g === this.ticks) this.timer = window.setTimeout(() => this.tick(), this.visible() || waiting ? EVERY : EVERY_HIDDEN);
+      // Shown, or a re-check waiting, it reads on a timer; unseen it waits to
+      // be told (the constructor's hub:reg and hub:panes).
+      if (g === this.ticks && (this.visible() || waiting) && !document.hidden) this.timer = window.setTimeout(() => this.tick(), EVERY);
     });
   }
 

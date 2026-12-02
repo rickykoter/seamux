@@ -32,7 +32,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crew_core::backend::tmux::TmuxBackend;
-use crew_core::backend::{Backend, Kind};
+use crew_core::backend::Backend;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::{Action, ActionType, NotificationExt};
@@ -329,6 +329,9 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
 struct Wait {
     since: u64,
     reminded: bool,
+    /// Its reminder came due while its pane was on screen: it goes out when
+    /// you look away, which wakes the hub, so it is no moment to wake at.
+    looked: bool,
 }
 
 /// The notifier's memory between ticks. `tick` depends on nothing else, so
@@ -347,6 +350,14 @@ pub struct Notifier {
 }
 
 impl Notifier {
+    /// When a pass next has something to post with no change to the panes:
+    /// a held finish going out, or a reminder (ms since the epoch).
+    pub fn due(&self) -> Option<u64> {
+        let held = (!self.held.is_empty()).then(|| (self.held_last + SETTLE_MS).min(self.held_first + SETTLE_MAX_MS));
+        let remind = self.waits.values().filter(|w| !w.reminded && !w.looked).map(|w| w.since + REMIND_MS).min();
+        [held, remind].into_iter().flatten().min()
+    }
+
     /// What to post at `now` (ms) for these panes. `looking` is the pane on
     /// screen in the app while it is in front: it is never posted about.
     pub fn tick(&mut self, now: u64, panes: &[PaneView], looking: Option<&str>) -> Vec<Note> {
@@ -355,7 +366,7 @@ impl Notifier {
         let Some(before) = self.before.replace(states) else {
             // The first look: learn, announce nothing, remind about nothing.
             for p in panes.iter().filter(|p| p.state == "needs_input") {
-                self.waits.insert(p.id.clone(), Wait { since: now, reminded: true });
+                self.waits.insert(p.id.clone(), Wait { since: now, reminded: true, looked: false });
             }
             return Vec::new();
         };
@@ -366,7 +377,7 @@ impl Notifier {
             let was = before.get(&p.id).map(String::as_str);
             if p.state == "needs_input" {
                 if was.is_some_and(|w| w != "needs_input") {
-                    self.waits.insert(p.id.clone(), Wait { since: now, reminded: false });
+                    self.waits.insert(p.id.clone(), Wait { since: now, reminded: false, looked: false });
                     // A question right after a finished turn says it all.
                     self.held.retain(|n| n.pane != p.id);
                     if seen(&p.id) {
@@ -375,9 +386,12 @@ impl Notifier {
                         out.push(waiting(p));
                     }
                 } else if let Some(w) = self.waits.get_mut(&p.id) {
-                    if !w.reminded && now.saturating_sub(w.since) >= REMIND_MS && !seen(&p.id) {
-                        w.reminded = true;
-                        out.push(reminder(p, now - w.since));
+                    if !w.reminded && now.saturating_sub(w.since) >= REMIND_MS {
+                        w.looked = seen(&p.id);
+                        if !w.looked {
+                            w.reminded = true;
+                            out.push(reminder(p, now - w.since));
+                        }
                     }
                 }
             } else {
@@ -499,7 +513,13 @@ fn looking() -> &'static Mutex<Option<String>> {
 /// The page says which pane's terminal has focus (None when none does).
 #[tauri::command]
 pub fn notify_looking(pane: Option<String>) {
-    *looking().lock().unwrap_or_else(|p| p.into_inner()) = pane.filter(|p| !p.is_empty());
+    let pane = pane.filter(|p| !p.is_empty());
+    let mut l = looking().lock().unwrap_or_else(|p| p.into_inner());
+    if *l != pane {
+        *l = pane;
+        // A reminder held back while you looked goes out now you do not.
+        crate::hub_app::wake("looking");
+    }
 }
 
 /// What each posted banner points at, by its notification id.
@@ -704,77 +724,88 @@ fn dot_for(cwd: &str) -> String {
     dot(&hex).to_string()
 }
 
-/// The notifier's loop, started at launch; it returns at once unless the
-/// app runs on the tmux backend.
-pub fn start(app: AppHandle) {
-    std::thread::spawn(move || {
-        if seamux_app::backend::kind() != Kind::Tmux {
-            return;
-        }
-        // UNUserNotificationCenter posts nothing until the person allows it:
-        // the first launch asks once; later launches return the saved answer.
-        #[cfg(target_os = "macos")]
-        if let Err(e) = notify_rust::request_auth_blocking() {
-            eprintln!("seamux: notifications not authorized: {e}");
-        }
-        let handle = app.clone();
-        let _ = app.notification().on_action(move |a| {
-            let (h, id, action) = (handle.clone(), a.notification().map(|n| n.id()), a.action_id().to_string());
-            // Off the plugin's thread: an answer reads the screen and waits.
-            std::thread::spawn(move || on_action(&h, id, &action));
-        });
-        let state = crew_core::status::pane_dir();
-        let t = TmuxBackend::default();
-        let mut n = Notifier::default();
-        let mut dots: HashMap<String, String> = HashMap::new();
-        for tick in 0u64.. {
-            // Colors change rarely: the registry is read again once a minute.
-            if tick % 60 == 0 {
-                dots.clear();
-            }
-            let (workspaces, panes) = t.rows_within(seamux_app::tmux_feed::POLL_AGE).unwrap_or_default();
-            let ws: HashMap<String, (String, String)> = workspaces
-                .into_iter()
-                .map(|w| {
-                    let d = dots.entry(w.cwd.clone()).or_insert_with(|| dot_for(&w.cwd)).clone();
-                    (w.id.to_ascii_uppercase(), (w.title, d))
-                })
-                .collect();
-            let views: Vec<PaneView> = panes
-                .into_iter()
-                .filter_map(|p| {
-                    let s = crew_core::status::read(&state, &p.id)?;
-                    let (title, dot) = ws.get(&p.workspace.to_ascii_uppercase()).cloned().unwrap_or_default();
-                    Some(PaneView { id: p.id, ws: p.workspace, title, dot, state: s.state, question: s.question, asked: s.asked, review: s.review })
-                })
-                .collect();
-            let on_screen = looking().lock().unwrap_or_else(|p| p.into_inner()).clone().filter(|_| crate::shell::in_front(&app));
-            let mut notes = n.tick(crew_core::history::now_ms(), &views, on_screen.as_deref());
-            let mut skipped = n.take_skipped();
-            let find = |id: &str| views.iter().find(|v| v.id.eq_ignore_ascii_case(id)).cloned();
-            let here = |n: &Note| on_screen.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(&n.pane));
-            let (seen, blocked): (Vec<Note>, Vec<Note>) = take_blocked(&state, &find).into_iter().partition(|n| here(n));
-            notes.extend(blocked);
-            skipped.extend(seen);
-            // What crew-sync, the digest and cachefacts sent (ADR 0087).
-            let sent: Vec<Note> = crew_core::notifications::take_notes(&state, crew_core::history::now_ms())
-                .iter()
-                .filter_map(|v| sent_note(v, &find))
-                .collect();
-            notes.extend(sent);
-            // One line per pane, before merge: "3 agents finished" is three.
-            for note in &skipped {
-                crew_core::notifications::record(entry(note, false));
-            }
-            for note in &notes {
-                crew_core::notifications::record(entry(note, true));
-            }
-            for note in merge(notes) {
-                post(&app, &note);
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
+/// Ask for leave to post, and answer a banner's buttons: once, at launch, on
+/// the tmux backend.
+pub fn setup(app: &AppHandle) {
+    // UNUserNotificationCenter posts nothing until the person allows it:
+    // the first launch asks once; later launches return the saved answer.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = notify_rust::request_auth_blocking() {
+        eprintln!("seamux: notifications not authorized: {e}");
+    }
+    let handle = app.clone();
+    let _ = app.notification().on_action(move |a| {
+        let (h, id, action) = (handle.clone(), a.notification().map(|n| n.id()), a.action_id().to_string());
+        // Off the plugin's thread: an answer reads the screen and waits.
+        std::thread::spawn(move || on_action(&h, id, &action));
     });
+}
+
+/// The notifier between passes: what it saw, and each workspace's dot.
+pub struct Banners {
+    n: Notifier,
+    dots: HashMap<String, String>,
+    state: std::path::PathBuf,
+    t: TmuxBackend,
+}
+
+impl Banners {
+    pub fn new() -> Banners {
+        Banners { n: Notifier::default(), dots: HashMap::new(), state: crew_core::status::pane_dir(), t: TmuxBackend::default() }
+    }
+
+    /// When a held finish or a reminder is next due (ms), with nothing new.
+    pub fn due(&self) -> Option<u64> {
+        self.n.due()
+    }
+
+    /// Look at the panes once and post what is due. `fresh`: a workspace may
+    /// have been recoloured, so dots are worked out again.
+    pub fn pass(&mut self, app: &AppHandle, fresh: bool) {
+        if fresh {
+            self.dots.clear();
+        }
+        let (workspaces, panes) = self.t.rows().unwrap_or_default();
+        let ws: HashMap<String, (String, String)> = workspaces
+            .into_iter()
+            .map(|w| {
+                let d = self.dots.entry(w.cwd.clone()).or_insert_with(|| dot_for(&w.cwd)).clone();
+                (w.id.to_ascii_uppercase(), (w.title, d))
+            })
+            .collect();
+        let views: Vec<PaneView> = panes
+            .into_iter()
+            .filter_map(|p| {
+                let s = crew_core::status::read(&self.state, &p.id)?;
+                let (title, dot) = ws.get(&p.workspace.to_ascii_uppercase()).cloned().unwrap_or_default();
+                Some(PaneView { id: p.id, ws: p.workspace, title, dot, state: s.state, question: s.question, asked: s.asked, review: s.review })
+            })
+            .collect();
+        let on_screen = looking().lock().unwrap_or_else(|p| p.into_inner()).clone().filter(|_| crate::shell::in_front(app));
+        let mut notes = self.n.tick(crew_core::history::now_ms(), &views, on_screen.as_deref());
+        let mut skipped = self.n.take_skipped();
+        let find = |id: &str| views.iter().find(|v| v.id.eq_ignore_ascii_case(id)).cloned();
+        let here = |n: &Note| on_screen.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(&n.pane));
+        let (seen, blocked): (Vec<Note>, Vec<Note>) = take_blocked(&self.state, &find).into_iter().partition(|n| here(n));
+        notes.extend(blocked);
+        skipped.extend(seen);
+        // What crew-sync, the digest and cachefacts sent (ADR 0087).
+        let sent: Vec<Note> = crew_core::notifications::take_notes(&self.state, crew_core::history::now_ms())
+            .iter()
+            .filter_map(|v| sent_note(v, &find))
+            .collect();
+        notes.extend(sent);
+        // One line per pane, before merge: "3 agents finished" is three.
+        for note in &skipped {
+            crew_core::notifications::record(entry(note, false));
+        }
+        for note in &notes {
+            crew_core::notifications::record(entry(note, true));
+        }
+        for note in merge(notes) {
+            post(app, &note);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -796,6 +827,38 @@ mod tests {
     }
 
     /// A notifier that has had its first look at `panes`.
+    /// What the hub leans on: after any pass, nothing is due at or before
+    /// it, or it would be woken again at once, and again (review f1).
+    #[test]
+    fn after_a_pass_nothing_is_due_now_whatever_was_looked_at() {
+        let p = |id: &str, st: &str| pane(id, st);
+        let mut n = primed(&[p("A", "working"), p("B", "idle")]);
+        let mut now = 1_000;
+        let steps: Vec<(Vec<PaneView>, Option<&str>)> = vec![
+            (vec![p("A", "idle"), p("B", "needs_input")], None),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("B")),
+            (vec![p("A", "working"), p("B", "needs_input")], Some("B")),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("A")),
+            (vec![p("A", "idle"), p("B", "idle")], None),
+            // It starts to wait while you look at it, and you go on looking.
+            (vec![p("A", "idle"), p("B", "working")], Some("B")),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("B")),
+            (vec![p("A", "idle"), p("B", "needs_input")], Some("B")),
+        ];
+        for round in 0..4 {
+            for (panes, looking) in &steps {
+                for jump in [1, SETTLE_MS, SETTLE_MAX_MS, REMIND_MS, 3 * REMIND_MS] {
+                    now += jump;
+                    n.tick(now, panes, *looking);
+                    n.take_skipped();
+                    if let Some(d) = n.due() {
+                        assert!(d > now, "round {round}: due {d} at {now}, looking at {looking:?}");
+                    }
+                }
+            }
+        }
+    }
+
     fn primed(panes: &[PaneView]) -> Notifier {
         let mut n = Notifier::default();
         assert!(n.tick(0, panes, None).is_empty(), "the first look announces nothing");

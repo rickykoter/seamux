@@ -5,7 +5,7 @@
   grid-template-columns: min(var(--board-w, 340px), 45%) minmax(0, 1fr);
 }
 .dock-board { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg); }
-.dock-board iframe { flex: 1; width: 100%; border: 0; display: block; }
+.dock-board .dock-board-host { flex: 1; min-height: 0; width: 100%; }
 .dock-board .note { margin: 18vh 16px 0; }
 /* The board's width: a grip on its right edge (splitter.ts). */
 .dockview > .dock-grip { position: absolute; top: 0; bottom: 0; left: calc(min(var(--board-w, 340px), 45%) - 4px); width: 9px; z-index: 3; }

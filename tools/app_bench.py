@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """What the running seamux app costs: CPU, wakeups and memory, per process.
 
-  python3 tools/app_bench.py [--seconds 60] [--label idle-visible] [--out FILE]
+  python3 tools/app_bench.py [--seconds 60] [--label idle-visible] [--out FILE] [--spawns]
+
+--spawns also lists the processes the app and the board server started, by
+command: launches a minute, and the CPU each was last seen to have used, which
+is a floor (what a child spent after the last look, or one too short to be
+seen, is in `children` only). Looking costs the machine CPU of its own, none
+of it charged to the app, so take totals from a run without it.
 
 Reads only; macOS only. Covers the app, the WebKit processes it is responsible
 for, the board's intent server and the plugins' page servers. `children` is
@@ -55,6 +61,61 @@ def targets(app_name):
     return app, out
 
 
+def children(pid):
+    buf = (ctypes.c_int * 1024)()
+    n = LIB.proc_listchildpids(pid, buf, ctypes.sizeof(buf))
+    return buf[:max(0, n)]
+
+
+def argv(pid):
+    mib, n, buf = (ctypes.c_int * 3)(1, 49, pid), ctypes.c_size_t(1 << 18), ctypes.create_string_buffer(1 << 18)
+    if LIB.sysctl(mib, 3, buf, ctypes.byref(n), None, 0):  # KERN_PROCARGS2
+        return []
+    argc, rest = int.from_bytes(buf.raw[:4], sys.byteorder), buf.raw[4:n.value]
+    parts = rest.split(b"\0", 1)[1].lstrip(b"\0").split(b"\0") if b"\0" in rest else []
+    return [x.decode("utf8", "replace") for x in parts[:argc]]
+
+
+def command(args):
+    """The program and the words that say what it does: no flags, paths or ids."""
+    if not args:
+        return "?"
+    words = [os.path.basename(args[0])]
+    skip = False
+    for w in args[1:]:
+        if skip:
+            skip = False
+        elif w in ("-C", "-S", "-c", "-f", "-t", "-T"):
+            skip = True
+        elif w.endswith((".mjs", ".py", ".sh")):
+            words.append(os.path.basename(w))
+        elif w.isascii() and w.replace("-", "").isalpha() and not w.startswith("-"):
+            words.append(w)
+        if len(words) > 3:
+            break
+    return " ".join(words)
+
+
+def watch(roots, seconds):
+    """Sample the roots' direct children for `seconds`: {pid, start: [root, argv, cpu]}."""
+    seen, end = {}, time.monotonic() + seconds
+    while time.monotonic() < end:
+        for root in roots:
+            for pid in children(root):
+                u = usage(pid)
+                if not u:
+                    continue
+                cpu = u.user + u.system + u.c_user + u.c_system
+                args = argv(pid)
+                was = seen.setdefault((pid, u.start), [root, args, cpu])
+                was[2] = max(was[2], cpu)
+                # Between fork and exec a child still has its parent's argv.
+                if args:
+                    was[1] = args
+        time.sleep(0.001)
+    return seen
+
+
 def on_screen(app):
     js = ('ObjC.import("CoreGraphics");JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject('
           "$.CGWindowListCopyWindowInfo(1,0))).filter(w=>w.kCGWindowOwnerPID==%d&&w.kCGWindowLayer==0).length)" % app)
@@ -68,6 +129,7 @@ def main():
     ap.add_argument("--label", default="")
     ap.add_argument("--out", help="append the result here, one JSON line")
     ap.add_argument("--app", default="seamux-app")
+    ap.add_argument("--spawns", action="store_true", help="also price the processes started, by command")
     a = ap.parse_args()
     if not LIB:
         sys.exit("macOS only")
@@ -77,7 +139,11 @@ def main():
     app, procs = targets(a.app)
     seen0 = on_screen(app)
     t0, before = time.monotonic(), {p: usage(p) for p in procs}
-    time.sleep(a.seconds)
+    started = {}
+    if a.spawns:
+        started = watch([p for p, n in procs.items() if n in ("app", "board server")], a.seconds)
+    else:
+        time.sleep(a.seconds)
     dt, after = time.monotonic() - t0, {p: usage(p) for p in procs}
     seen1 = on_screen(app)
     rows = []
@@ -97,9 +163,20 @@ def main():
     print(f"  {'process':18}{'cpu %':>8}{'children %':>12}{'wakeups/s':>11}{'MB':>8}")
     for r in rows + [{"process": "total", **total}]:
         print(f"  {r['process']:18}{r['cpu']:8.2f}{r['children']:12.2f}{r['wakeups_s']:11.1f}{r['footprint_mb']:8.1f}")
+    spawns = {}
+    for root, args, cpu in started.values():
+        s = spawns.setdefault((procs[root], command(args)), [0, 0.0])
+        s[0] += 1
+        s[1] += secs(cpu)
+    spawned = [{"by": by, "command": c, "a_minute": round(n * 60 / dt, 1), "cpu": round(100 * t / dt, 2)}
+               for (by, c), (n, t) in sorted(spawns.items(), key=lambda kv: -kv[1][1])]
+    if a.spawns:
+        print(f"  {'started by':14}{'a minute':>9}{'cpu % >=':>10}  command")
+        for s in spawned[:25]:
+            print(f"  {s['by']:14}{s['a_minute']:9.1f}{s['cpu']:10.2f}  {s['command']}")
     if a.out:
         with open(a.out, "a") as f:
-            f.write(json.dumps({"label": a.label, "seconds": round(dt, 1), "window": [seen0, seen1], "at": time.time(), "rows": rows, "total": total}) + "\n")
+            f.write(json.dumps({"label": a.label, "seconds": round(dt, 1), "window": [seen0, seen1], "at": time.time(), "rows": rows, "total": total, "spawns": spawned}) + "\n")
 
 
 if __name__ == "__main__":

@@ -213,6 +213,12 @@ mod tests {
         let mut fds = [0; 2];
         // SAFETY: pipe(2) fills two descriptors, each owned by one File below.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // Close-on-exec: a process another test starts meanwhile (a tmux
+        // server) must not hold an end, or the reader never sees it close.
+        for fd in fds {
+            // SAFETY: fcntl(2) on a descriptor pipe(2) just made.
+            assert_ne!(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) }, -1);
+        }
         unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) }
     }
 

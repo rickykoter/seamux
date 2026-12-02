@@ -22,6 +22,30 @@ use tauri::AppHandle;
 use crate::notify_app::{self, NoteKind};
 
 pub const EVERY: Duration = Duration::from_secs(120);
+/// Between rounds while the window cannot be seen: nobody is looking, and
+/// each round is a GitHub read per linked review. Its coming back wakes a
+/// round at once (`shown`).
+pub const EVERY_HIDDEN: Duration = Duration::from_secs(600);
+
+/// The wait before the next round.
+pub fn every(shows: bool) -> Duration {
+    if shows { EVERY } else { EVERY_HIDDEN }
+}
+
+static SHOWN: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// The window came back: a round now, if one waits.
+pub fn shown() {
+    *SHOWN.0.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    SHOWN.1.notify_all();
+}
+
+/// Sleep up to `d`, or until the window comes back.
+fn nap(d: Duration) {
+    let g = SHOWN.0.lock().unwrap_or_else(|p| p.into_inner());
+    let (mut g, _) = SHOWN.1.wait_timeout_while(g, d, |back| !*back).unwrap_or_else(|p| p.into_inner());
+    *g = false;
+}
 /// A linked review untouched this long is left alone (lookout's own rule too).
 pub const IDLE_SECS: u64 = 14 * 24 * 3600;
 /// An unlinked review is asked about for this long after its last change.
@@ -216,9 +240,25 @@ pub fn start(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(20));
         loop {
             tick(&app);
-            std::thread::sleep(EVERY);
+            // Hidden, a round in ten minutes; shown again, the nap ends, and a
+            // round comes at most EVERY after the last.
+            let at = std::time::Instant::now();
+            nap(every(crate::shell::window_shows()));
+            if let Some(left) = EVERY.checked_sub(at.elapsed()) {
+                std::thread::sleep(left);
+            }
         }
     });
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+
+    #[test]
+    fn hidden_rounds_are_ten_minutes_apart() {
+        assert_eq!((every(true), every(false)), (EVERY, EVERY_HIDDEN));
+    }
 }
 
 #[cfg(test)]
