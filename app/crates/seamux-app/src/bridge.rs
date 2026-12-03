@@ -384,10 +384,12 @@ mod tests {
         assert_eq!(v, json!({"event": "review:frame", "payload": {"n": 7}}));
 
         // A banner the app would show lands in banners.jsonl instead.
-        assert!(crate::rt::bridged_banner("landing", "a title", "a body", json!({"ws": "W1"})));
+        // Found by its own title: the other test writes the same log at once.
+        assert!(crate::rt::bridged_banner("landing", "the async test's banner", "a body", json!({"ws": "W1"})));
         let log = std::fs::read_to_string(dir().join("banners.jsonl")).unwrap();
-        let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-        assert_eq!((last["kind"].as_str(), last["title"].as_str(), last["ws"].as_str()), (Some("landing"), Some("a title"), Some("W1")));
+        let mine: Value = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v["title"] == "the async test's banner").expect("its banner is in the log");
+        assert_eq!((mine["kind"].as_str(), mine["ws"].as_str(), mine["body"].as_str()), (Some("landing"), Some("W1"), Some("a body")));
         assert!(dir().starts_with(std::env::temp_dir()), "the banner log is under the test's temp folder");
     }
 }
