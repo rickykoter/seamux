@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L25 -->
+<!-- next: L26 -->
 
 ## L1
 applies: **
@@ -143,3 +143,9 @@ applies: **
 from: guard-dry-run (correction c35524361), 2026-11-29
 
 When the person asks Claude to answer a plan's alignment quiz, answer it on their word, but say so in the summary, and ask them to read the decisions and non-goals before the first go: a quiz Claude answers checks the plan against its own key, not the person's model.
+
+## L25
+applies: app/**, crew/**
+from: bosun-unattended inc 4 (retry cfd281ec7), 2026-11-29
+
+When comparing a flaky test on main and the branch, run it the way the check runs it, with the same HOME and stores: a run on an empty home can't show a failure that comes from the person's real stores, and a test that reads them gets its own home.
