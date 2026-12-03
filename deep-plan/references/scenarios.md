@@ -143,7 +143,9 @@ passed at HEAD. Without that run, `deliver` refuses, and so does the last
 same run. A full run saved before verdicts recorded this counts as one.
 
 Exit 3 is no verdict: no scenarios yet, a bad harness file, or a judge that
-did not answer (on any harness: the run then saves no scores). It fails the check without counting toward the retry cap.
+did not answer. With several harnesses, a judge that did not answer on
+one leaves only that harness's scenarios `unscored`; the run is no verdict
+only when no harness's judge answered. It fails the check without counting toward the retry cap.
 
 ## Evidence
 
@@ -230,7 +232,8 @@ The judge runs each harness's scenarios in turn: the default's first, then
 the named ones in the file's order. Each run starts its harness, judges,
 stops it, and runs its teardown. A harness that does not come up, or a
 name the file lacks, scores `start` for its own scenarios only; the
-others are still judged, and the run is not full.
+others are still judged, and the run is not full. Each run's judge
+prompt names only its own scenarios.
 
 ## The person's page
 

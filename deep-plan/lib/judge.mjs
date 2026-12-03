@@ -277,14 +277,16 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     const add = git(root, "worktree", "add", "--detach", "--quiet", wt, head);
     if (add.status !== 0) return { code: NO_VERDICT, lines: [...lines, `could not make the judge's worktree: ${(add.stderr || "").trim().split("\n").pop()}`] };
     const cache = harnessCache(root);
-    fs.mkdirSync(cache, { recursive: true });
+    try { fs.mkdirSync(cache, { recursive: true }); }
+    catch (e) { return { code: NO_VERDICT, lines: [...lines, `could not make the harness cache ${cache}: ${e.message}`] }; }
     // Where the judge keeps its evidence: one folder per scenario it judges.
     const evDir = path.join(tmp, "evidence");
     for (const s of toJudge) fs.mkdirSync(path.join(evDir, s.id), { recursive: true });
     const got = new Map();
     const broken = new Map(); // harness name -> {what, tail}
     const raws = {};
-    let cost = null, judgeError = null;
+    let cost = null;
+    const silent = new Map(); // harness name -> why its judge did not answer
     for (const g of groups) {
       const h = harnessOf(cfg, g.name);
       const tag = multi ? `${g.name}: ` : "";
@@ -348,7 +350,9 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         lap("judge");
         raws[g.name] = r.raw;
         if (typeof r.cost === "number") cost = (cost || 0) + r.cost;
-        if (!r.ok) { judgeError = tag + r.error; break; }
+        // A judge that did not answer leaves its own scenarios unscored; the
+        // other harnesses' scores stand.
+        if (!r.ok) { silent.set(g.name, tag + r.error); continue; }
         // A score counts only for a scenario this harness ran.
         const mine = new Set(g.scenarios.map(s => s.id));
         for (const x of r.value.scores || []) if (x && typeof x.id === "string" && mine.has(x.id)) got.set(x.id, x);
@@ -365,12 +369,15 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       }
     }
     const transcript = multi ? raws : raws[groups[0] && groups[0].name];
-    if (judgeError) {
+    const answered = groups.filter(g => !broken.has(g.name) && !silent.has(g.name)).length;
+    if (silent.size && !answered) {
+      const judgeError = [...silent.values()].join("; ");
       const tk = total();
       saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores: [], error: judgeError, took: tk }, transcript);
       return { code: NO_VERDICT, lines: [...lines, `scenarios: the judge did not answer (${judgeError})`, tookLine(tk)] };
     }
     const startScore = s => { const b = broken.get(s.harness || "default"); return b && { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: b.what, cause: "start" }; };
+    const silentScore = s => { const e = silent.get(s.harness || "default"); return e && { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: `the judge did not answer (${e})`, cause: "unscored" }; };
     if (broken.size === groups.length) {
       // Nothing came up: every scenario fails on it, and that is a verdict
       // (the builder can fix what does not start).
@@ -394,7 +401,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     const keptSet = new Set(kept.kept);
     const scores = doc.scenarios.map(s => {
       if (carry.has(s.id)) return carry.get(s.id);
-      const st = startScore(s);
+      const st = startScore(s) || silentScore(s);
       if (st) return st;
       const g = got.get(s.id);
       if (!g) return { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: "the judge gave this scenario no score", cause: "unscored" };
@@ -411,7 +418,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     const tk = total();
     // A harness that did not come up leaves its scenarios unjudged, so the
     // run is not full; the others' scores stand.
-    saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun && !broken.size, judged: toJudge.length, carried: carry.size,
+    saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
       scores, cost, access, took: tk, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript);
     lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
       `${carry.size ? `; ${toJudge.length} judged, ${carry.size} carried from earlier runs` : ""})`);
@@ -427,6 +434,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     }
     for (const c of Object.keys(CAUSE_SAYS)) if (seen.has(c)) lines.push(`  ${CAUSE_SAYS[c]}`);
     if (seen.size) lines.push("  every failed run counts toward the retry cap, whatever its cause");
+    for (const e of silent.values()) lines.push(`  not judged, the judge did not answer (${e})`);
     for (const b of broken.values()) { lines.push(`  not judged, ${b.what}`); if (b.tail) lines.push(...b.tail.split("\n").map(l => `  | ${l}`)); }
     lines.push(tookLine(tk, cost));
     if (pass && carry.size) lines.push(`  carried passes are not trusted to merge: deliver and ship want a full run that passes at HEAD (deep-plan scenarios judge ${slug})`);

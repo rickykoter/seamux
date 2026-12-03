@@ -10000,6 +10000,7 @@ if (want("scenarios: named harnesses")) {
         start: `node -e "${srv}"`, ready: `node -e "${rdy}"`, teardown: `echo down > '${OUT}/web-teardown.txt'`,
         export: { BASE_URL: "http://127.0.0.1:$PORT/web" }, env: ["HN_DEPLOY"], judgeEnv: ["HN_LOGIN"], timeout: 20 },
       broken: { description: "never comes up", ready: "exit 1", teardown: `echo down > '${OUT}/broken-teardown.txt'`, timeout: 2 },
+      mute: { description: "its judge never answers", export: { BASE_URL: "http://127.0.0.1:$PORT/mute" } },
     },
   };
   fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify(cfg));
@@ -10016,6 +10017,7 @@ const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
 const fenced = input.split("The scenarios:")[1] || "";
 const ids = [...new Set([...fenced.matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
 fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, envFile, ids }) + "\\n");
+if (/BASE_URL='[^']*\\/mute'/.test(envFile)) { console.log("not json"); process.exit(1); }
 const scores = ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "$ curl\\nok\\n");
   return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; });
 const out = { scores };
@@ -10073,6 +10075,14 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   ok("named harnesses: the config refuses a harness called default, a name with capitals, env names that are not names, and an empty teardown",
     be.some(e => /harnesses\.default/.test(e)) && be.some(e => /harnesses\.Web/.test(e)) && be.some(e => /harnesses\.ok\.env is a list of env var names/.test(e)) &&
     be.some(e => /harnesses\.ok\.teardown is a shell command/.test(e)), JSON.stringify(be));
+  // A judge that does not answer on one harness: the others' scores stand.
+  inNode(`S.saveScenarios("hn2", { slug: "hn2", version: 1, scenarios: [
+    { id: "s1", title: "Plain one", body: "b" }, { id: "s2", title: "On mute", body: "b", harness: "mute" }] }, { by: "writer" }); console.log("1")`);
+  const r2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "hn2", "--threshold", "0.8"], { encoding: "utf8", env: HENV, cwd: R });
+  const v2 = JSON.parse(fs.readFileSync(path.join(SEALED, "hn2", "verdicts.json"), "utf8")).last;
+  ok("named harnesses: when one harness's judge does not answer, its scenarios are unscored and the others' scores are kept (review f1)",
+    r2.status === 1 && v2.full === false && !v2.error && (v2.scores.find(x => x.id === "s1") || {}).score === 0.9 &&
+    (v2.scores.find(x => x.id === "s2") || {}).cause === "unscored" && /not judged, the judge did not answer \(mute: /.test(r2.stdout), JSON.stringify(v2.scores) + r2.stdout);
   const pk = await import(path.join(HERE, "lib", "pack.mjs"));
   ok("named harnesses: a pack may carry harnesses, and a bad one is refused",
     pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { start: "x" } } } }, TMP).length === 0 &&
