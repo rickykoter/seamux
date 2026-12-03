@@ -406,7 +406,7 @@ next plan.
 [deep-plan's README](deep-plan/README.md) has the pages, checks, contracts,
 risks, ADRs, families, loops and lessons.
 
-![a deep-plan review page: context, decisions, diagrams and the quiz](docs/img/plan-review.png)
+![a deep-plan review page: context, decisions, diagrams and the quiz](docs/demo/media/dp-review.png)
 
 ### lookout: review a diff with the agent
 
@@ -454,8 +454,8 @@ checks CI would, and stops before the push.
 
 ### bash-guard: refuse what destroys work, then hand it to you
 
-A PreToolUse hook on every Bash call. It refuses commands that destroy work,
-leak secrets or rewrite shared history, and tells Claude to ask you instead:
+A PreToolUse hook on every Bash call. It refuses commands that destroy work
+or rewrite shared history, and tells Claude to ask you instead:
 `rm -rf` on a home or root folder, a force push, `git reset --hard`, `curl |
 sh`, `--no-verify`, destructive SQL and more. `find -delete` from a home,
 root or parent folder is refused like `rm -rf` there. An `rm -r` whose
@@ -511,6 +511,7 @@ git command of more than one line, is copy only, and a hook or signing
 bypass gets no banner at all. To always allow a force push
 to some branches, set `BASH_GUARD_FORCE_PUSH_BRANCHES` to a pattern in your
 settings' `env` block. ADRs 0094 to 0097 have the details.
+[bash-guard's README](bash-guard/README.md).
 
 ### humanize: prose that reads like a person wrote it
 

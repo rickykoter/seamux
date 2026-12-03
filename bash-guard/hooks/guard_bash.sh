@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Claude Code PreToolUse(Bash) guard for destructive shell commands.
 # Exit 2 + stderr blocks the call and feeds the message back to Claude.
-# Patterns are intentionally conservative: things that destroy work, leak
-# secrets, or rewrite shared history. guard_bash_probe.sh holds the commands
+# Patterns are intentionally conservative: things that destroy work or
+# rewrite shared history. guard_bash_probe.sh holds the commands
 # each check must block and must allow; run it after any change here.
 #
 # Runs under macOS's /bin/bash 3.2, so no ${var,,}, no associative arrays.
