@@ -11182,6 +11182,10 @@ if (want("watch: after the landing")) {
   let x = nx();
   ok("after the landing: once merged, the watch waits for the merge's landing before it watches anything",
     x.status === "running" && x.phase === "deploy" && /the landing of [0-9a-f]{8} is not done yet/.test(x.wait || ""), JSON.stringify(x));
+  x = nx({ DEEP_PLAN_WATCH_NOW_MS: String(Date.now() + 11 * 60 * 1000) });
+  ok("after the landing: with no landing started 10 minutes on (no seamux app), the wait names land run for each recipe, by hand",
+    x.status === "running" && x.unstarted === true && /no landing of [0-9a-f]{8} has started/.test(x.wait || "") &&
+    x.wait.includes(`deep-plan land run --repo ${WR} --merge ${merge} --recipe <key>`) && /recipe \(ship\)/.test(x.wait), JSON.stringify(x));
   {
     // The app's Merge stage reads the watch from ship's dry run on a merged
     // PR too (asksShip), and ship_of takes any exit but 0 as an error.

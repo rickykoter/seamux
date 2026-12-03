@@ -315,12 +315,18 @@ pub fn main(args: &[String]) -> i32 {
                 }
             };
             // Asking needs a Bosun to answer; asking from inside the Bosun
-            // would queue a question back to itself.
-            if flag(&flags, "--id").is_none() {
+            // would queue a question back to itself. Waiting again on an id
+            // needs one too, unless its answer is already in: a Bosun that
+            // stopped would leave the asker re-waiting with no end.
+            let answered = flag(&flags, "--id")
+                .is_some_and(|id| queue::valid_id(id) && queue::answers_dir(&dir).join(format!("{id}.md")).is_file());
+            if !answered {
                 let row = t.kind_row(KIND).ok().flatten();
                 let pane = row.as_ref().and_then(|r| r.live.clone());
                 if pane.as_deref().is_none_or(|p| supervised(&t, p) == Some(false)) {
-                    return fail("ask", "no Bosun runs here: start it with `seamux bosun ensure` (it needs the app's tmux backend)");
+                    // Worded for the person: the asking session answers the
+                    // question itself rather than starting a Bosun.
+                    return fail("ask", "no Bosun is running (it needs the seamux app on its tmux backend); answer the question with this session's own tools");
                 }
                 if crate::py::env_or("SEAMUX_PANE_ID").is_some_and(|me| pane.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(&me))) {
                     return fail("ask", "this is the Bosun's own pane: answer the question here instead of asking yourself");

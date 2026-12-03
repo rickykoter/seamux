@@ -452,7 +452,10 @@ function cmdOpen() {
   // --view-only: someone only wants to look (deep-plan diff); no reviewer hint.
   if (!flag("view-only") && !review.reviewedAt)
     say(review.policy.reviewer === "panel"
-      ? `  next:  run the review panel: the /lookout:review workflow with args {"reviews": ["${id}"], "ingest": "agent"}`
+      ? `  next:  run the review panel: the /lookout:review workflow with args {"reviews": ["${id}"], "ingest": "agent"}` +
+        // A cloud session loads the repo's copy as skills, not as a plugin,
+        // so the workflow's name may not resolve there: name its script too.
+        (detectHost().host === "remote" ? `\n         (in a cloud session, by scriptPath: ${path.join(HERE, "workflows", "review.js")})` : "")
       : `  next:  brief ONE reviewer subagent with \`lookout prompt ${id}\``);
 }
 
@@ -847,7 +850,7 @@ function usage() {
                             those PRs' state and checks (fail, running, pass, gate) in one read;
                             a gate is a check waiting on people (.seamux/prs.json gates)
   lookout render <id>       redraw the page from the store
-  lookout sync <id>         re-rank and redraw (crew's intent server runs it after a page edit)
+  lookout sync <id>         re-rank and redraw (the page's server runs it after a page edit)
   lookout show <id> [--json]
   lookout list [--json] [--root DIR]
   lookout setup             engine pointer, ~/.local/bin shim, pinned highlight.js

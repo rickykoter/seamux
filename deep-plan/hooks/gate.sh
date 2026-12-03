@@ -61,4 +61,10 @@ esac
 if [ -n "${DEEP_PLAN_SKILL_DIR:-}" ]; then HOOKS="$DEEP_PLAN_SKILL_DIR/hooks"
 else case $0 in */*) HOOKS=${0%/*} ;; *) HOOKS=. ;; esac
 fi
-exec node "$HOOKS/decide.mjs" <<<"$PAYLOAD"
+# Node the way bin/ finds it: a session started from an app (Claude desktop,
+# not a login shell) may have no version manager on PATH.
+NODE=node
+command -v node >/dev/null 2>&1 || for c in "$HOME/.asdf/shims/node" /opt/homebrew/bin/node /usr/local/bin/node; do
+  [ -x "$c" ] && NODE="$c" && break
+done
+exec "$NODE" "$HOOKS/decide.mjs" <<<"$PAYLOAD"

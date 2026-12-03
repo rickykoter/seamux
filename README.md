@@ -770,7 +770,7 @@ All of these are optional.
 | Jira | A ticket key in your branch name becomes a chip on the row, colored by the ticket's state. Click it to open the ticket. `crew doctor` checks `acli` only if this is on. | crew plugin option |
 | GitHub Issues | The issue a PR closes (or a `123-…` branch names) gets its own chip, using the `gh` poll crew already makes. | crew plugin option |
 | Datadog, Splunk or Grafana | deep-plan reads your monitors, dashboards and runbooks before drafting a plan. What exists gets cited; what's missing becomes plan work, like new instrumentation, a monitor definition you import, or a runbook section. It only reads: changes come as files you review and apply, never as API writes. | crew plugin option `observability_stack`, or a per-repo `.seamux/observability.json` |
-| TypeSafe | Three judgment calls plain code can't make (below). | a key in `$TYPESAFE_API_KEY` or the first line of `~/.config/typesafe/api-key` |
+| TypeSafe | Three judgment calls plain code can't make (below), and lookout's file ranking. | a key in `$TYPESAFE_API_KEY` or the first line of `~/.config/typesafe/api-key`, plus the `seamux` CLI that `./install.sh --app` builds, which makes every call |
 
 Set the crew plugin's options with `/plugin` inside Claude Code, or `claude
 plugin configure crew@seamux`. If you skip them, nothing nags you and no

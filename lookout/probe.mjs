@@ -1108,8 +1108,8 @@ if (want("notes, edges, quiz")) {
        /asking\(n\) \? quizBlock\(n\) :/.test(js));
     ok("page: a file shows its group's note as a strip above the diff, and watch items go to their lines",
        js.includes("strip(f.path),") && /function goToLine\(/.test(js) && js.includes("tr.line[data-${side"));
-    ok("page: opened as a file with the quiz on, it says the quiz needs crew's server",
-       js.includes("which needs crew's intent server to record answers"));
+    ok("page: opened as a file with the quiz on, it says the quiz needs the served page and how to get it",
+       js.includes("which needs the served page to record answers (lookout serve --url /review/<id> prints its link)"));
   }
   ok("edges: a review opened before the reviewer provider still draws reviewer edges", Math.max(...S.read(cid).groups.map(g => g.files.length)) === 6);
   S.update(cid, cur => { cur.scoring.providersFromConfig = true; return cur; });
@@ -1565,6 +1565,18 @@ if (want("remote host: reviews in the repo")) {
     { encoding: "utf8", env: REnv, cwd: R8, input: JSON.stringify({ cwd: R8, hook_event_name: "UserPromptSubmit" }) });
   ok("remote: the comments hook reads reviews from the repo and passes the human's comment on",
     /from the remote page/.test(h.stdout), h.stdout + h.stderr);
+  // A cloud session loads the repo's copy as skills, so the panel's
+  // workflow name may not resolve: the hint names the script as well.
+  const R8p = repo("r8p");
+  write(R8p, "a.js", "1\n"); sh(R8p, `git add -A && ${G} commit -q -m base`);
+  write(R8p, "a.js", "2\n");
+  const script = path.join(HERE, "workflows", "review.js");
+  const panel = env => spawnSync("node", [path.join(HERE, "lookout.mjs"), "open", "--worktree", "--reviewer", "panel"], { encoding: "utf8", env, cwd: R8p });
+  let pn = panel({ ...REnv, CLAUDE_PROJECT_DIR: R8p });
+  ok("remote: the panel hint names the workflow's scriptPath, which exists",
+    pn.status === 0 && pn.stdout.includes(`by scriptPath: ${script}`) && fs.existsSync(script), pn.stdout + pn.stderr);
+  pn = panel({ ...ENV, SEAMUX_HOST: "terminal" });
+  ok("terminal: the panel hint names the workflow alone", pn.status === 0 && /run the review panel/.test(pn.stdout) && !/scriptPath/.test(pn.stdout), pn.stdout + pn.stderr);
 }
 
 // ---------------------------------------------------------------- Artifact export and pull

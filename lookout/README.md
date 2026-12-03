@@ -43,11 +43,12 @@ maintainability, and the JSON to write. Each finding is `/code-review`'s
 shape plus a severity (blocker, major, minor, nit), and it sits under its
 line with a thread. `n`/`p` step through them.
 
-When crew's intent server is running the page is live. Click a line number
+When a server serves the page it is live: crew's in cmux and the seamux
+app, lookout's own (started on demand) everywhere else. Click a line number
 to comment, reply under a finding, resolve or dismiss it. What you write
 reaches the agent at its next prompt, and its replies (`lookout reply`)
-appear on the page without a reload. Without crew the page opens as a
-read-only file.
+appear on the page without a reload. Opened as a file, the page is
+read-only; `lookout serve --url /review/<id>` prints a live link.
 
 ![a major finding under the line it names: the failure scenario, the agent's reply, its "addressed" note, your answer, and the reply box with Resolve and Dismiss](../docs/img/lookout-findings.png)
 
@@ -95,7 +96,7 @@ plan's `review.quiz`) adds a question to each high-risk group and hides its
 note until you answer, so you form your own reading of the change before
 you see the agent's. The quiz never gates anything. A wrong answer reaches
 the agent at your next prompt, so it can explain the gap if you ask; a right
-one stays yours. Answers need crew's intent server: opened as a file, the
+one stays yours. Answers need the served page: opened as a file, the
 page shows the notes in full.
 
 ![the Overview of a quizzed review: the checkout group's question with four options, waiting for an answer, and below it the session group answered right, with its reason and the note: why it is risky, the direction, and what to watch at which lines](../docs/img/lookout-overview.png)
