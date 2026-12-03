@@ -8,6 +8,7 @@
 - [The judge](#the-judge)
 - [Evidence](#evidence)
 - [The harness](#the-harness)
+  - [Named harnesses](#named-harnesses)
 - [The person's page](#the-persons-page)
 - [When the plan is amended](#when-the-plan-is-amended)
 - [When a scenarios check fails](#when-a-scenarios-check-fails)
@@ -87,8 +88,11 @@ is expensive, so it runs detached; `check wait` follows it. It:
    everything the change runs, and drops deep-plan's store overrides. The
    bin folder of the node running deep-plan goes first on PATH, so a
    version manager's shims (asdf, nodenv), which find their version through
-   the home folder, do not break `node`, `npm` and `npx` there;
-3. starts the repo's harness, if it has one;
+   the home folder, do not break `node`, `npm` and `npx` there. CARGO_HOME
+   and RUSTUP_HOME name the person's when unset, for the same reason;
+3. starts the repo's harness, if it has one. Scenarios on a named harness
+   are judged in a run of their own, one harness after another
+   ([Named harnesses](#named-harnesses));
 4. runs a different model (default sonnet, or the repo's `judge`) headless
    on the scenarios this run judges (all of them, or on a retry only the
    failing ones; see below), with Bash, Read, Grep and Glob only, from an
@@ -100,7 +104,7 @@ is expensive, so it runs detached; `check wait` follows it. It:
 
 What the check prints is all the building session gets: each scenario's
 title and score, a failing one's cause, how long each phase took (setup,
-ready, judge) and what the judge cost, and a hint under a failing one only
+ready, judge, teardown, summed over the harnesses) and what the judge cost, and a hint under a failing one only
 when the person allowed that hint. The judge's reasons and transcript stay
 sealed.
 
@@ -139,7 +143,7 @@ passed at HEAD. Without that run, `deliver` refuses, and so does the last
 same run. A full run saved before verdicts recorded this counts as one.
 
 Exit 3 is no verdict: no scenarios yet, a bad harness file, or a judge that
-did not answer. It fails the check without counting toward the retry cap.
+did not answer (on any harness: the run then saves no scores). It fails the check without counting toward the retry cap.
 
 ## Evidence
 
@@ -187,10 +191,46 @@ the writer should write. Every field is optional:
 ```
 
 `setup` runs to completion, `start` runs for the whole judging and is
-stopped after, `ready` is polled until it exits 0. `$PORT` is a free port.
-Each export reaches the judge's prompt and its shell. A harness that never
-gets ready fails every scenario, which is a verdict: the change does not
-start. A pack can write this file (`deep-plan pack add`).
+stopped after, `ready` is polled until it exits 0, and `teardown`, when
+given, runs last whatever happened, after a failed setup or ready too.
+`$PORT` is a free port. Each export reaches the judge's prompt and its
+shell. A harness that never gets ready fails every scenario on it, which
+is a verdict: the change does not start. A pack can write this file
+(`deep-plan pack add`).
+
+The person's environment reaches a harness only by name. `env` lists
+variables its commands get (a deploy token); `judgeEnv` lists ones the
+judge's shell gets as well (a login it needs to act as a user). A name in
+`env` alone is unset in the judge's shell. Every harness command also gets
+`HARNESS_CACHE`, a folder per repo under the person's cache that outlives
+the run (an incremental build goes there), and `HARNESS_NAME`.
+
+### Named harnesses
+
+A repo with more than one way to run the change names them beside the
+default:
+
+```json
+{ "harness": { "start": "…", "ready": "…", "export": { "BASE_URL": "…" } },
+  "harnesses": {
+    "qa": { "description": "the change deployed to a QA stack",
+      "setup": "./deploy-qa.sh", "ready": "curl -fsS \"$QA_URL/health\"",
+      "teardown": "./undeploy-qa.sh", "export": { "BASE_URL": "$QA_URL" },
+      "env": ["QA_DEPLOY_TOKEN"], "judgeEnv": ["QA_URL", "QA_LOGIN"], "timeout": 900 } } }
+```
+
+A name is lowercase letters, digits and dashes, and not `default`. A
+scenario's `harness` field names one; without it the scenario runs under
+the default. The writer and reviser see each harness with its
+description and set the field where a scenario needs one. The person
+edits it on the page (empty is the default). It is part of the
+scenario's text, so changing it judges the scenario again.
+
+The judge runs each harness's scenarios in turn: the default's first, then
+the named ones in the file's order. Each run starts its harness, judges,
+stops it, and runs its teardown. A harness that does not come up, or a
+name the file lacks, scores `start` for its own scenarios only; the
+others are still judged, and the run is not full.
 
 ## The person's page
 

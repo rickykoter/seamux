@@ -35,7 +35,10 @@ const SLUG_OK = /^[a-z0-9][a-z0-9._-]{0,120}$/;
 const ID_OK = /^[a-z0-9][a-z0-9-]{0,40}$/;
 // What a scenario may carry. `hint` is what the builder is told when the
 // scenario fails, and only once a person approved it (`hintApproved`).
-const FIELDS = ["id", "title", "body", "expect", "hint", "hintApproved"];
+// `harness` names one of .seamux/scenarios.json's harnesses; without it the
+// scenario runs under the default one.
+const FIELDS = ["id", "title", "body", "expect", "hint", "hintApproved", "harness"];
+export const HARNESS_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const TEXT_MAX = { title: 120, body: 4000, expect: 2000, hint: 300 };
 
 // ---------------------------------------------------------------- the folder
@@ -81,6 +84,8 @@ export function validateScenarios(doc) {
     for (const k of ["expect", "hint"]) if (s[k] !== undefined && typeof s[k] !== "string") errs.push(`${at}: ${k} is text`);
     for (const [k, n] of Object.entries(TEXT_MAX)) if (typeof s[k] === "string" && s[k].length > n) errs.push(`${at}: ${k} is over ${n} characters`);
     if (s.hintApproved !== undefined && typeof s.hintApproved !== "boolean") errs.push(`${at}: hintApproved is true or false`);
+    if (s.harness !== undefined && !(typeof s.harness === "string" && HARNESS_NAME.test(s.harness) && s.harness !== "default"))
+      errs.push(`${at}: harness names one of .seamux/scenarios.json's harnesses (lowercase letters, digits and dashes)`);
   });
   return errs;
 }
@@ -118,11 +123,15 @@ export function editScenario(slug, id, fields, by = "person") {
     if (fields.delete) list.splice(i, 1);
     else list[i] = { ...list[i], ...pick(fields) };
   }
+  // An empty harness (or "default") is the default one: no field.
+  const at = list.findIndex(s => s.id === id);
+  if (at >= 0 && (list[at].harness === "" || list[at].harness === "default")) { const { harness, ...rest } = list[at]; list[at] = rest; }
   return saveScenarios(slug, { ...doc, scenarios: list }, { by, what: `${fields.delete ? "removed" : "edited"} ${id}` });
 }
 function pick(fields) {
   const out = {};
   for (const k of ["title", "body", "expect", "hint"]) if (typeof fields[k] === "string") out[k] = fields[k];
+  if (typeof fields.harness === "string") out.harness = fields.harness.trim();
   if (fields.hintApproved !== undefined) out.hintApproved = fields.hintApproved === true || fields.hintApproved === "1" || fields.hintApproved === "true";
   return out;
 }
@@ -341,7 +350,9 @@ export const took = s => {
 // A scenario's text as judged: a score is about this wording, and an edit
 // (or a revision) makes it a different scenario under the same id.
 export function scenarioSha(s) {
-  return crypto.createHash("sha256").update([s.title, s.body, s.expect || ""].join("\0")).digest("hex").slice(0, 12);
+  // The harness joins only when set, so a scenario on the default one keeps
+  // the sha it had before harnesses had names.
+  return crypto.createHash("sha256").update([s.title, s.body, s.expect || "", ...(s.harness ? [s.harness] : [])].join("\0")).digest("hex").slice(0, 12);
 }
 // A score the judge gave in that run: not the 0 of a harness that never
 // came up (start) or of a scenario the judge left out (unscored), and not a
@@ -414,33 +425,70 @@ export function scoresBefore(slug, v, n = 2) {
 
 // .seamux/scenarios.json: how the change is run for the judge, and how the
 // writer should write. Every field is optional:
-//   harness: { setup, start, ready, export: {NAME: value}, timeout }
+//   harness: { description, setup, start, ready, teardown, export: {NAME: value},
+//              env: [NAME], judgeEnv: [NAME], timeout }
 //     setup runs to completion; start runs in the background for the whole
-//     judging, and is stopped after; ready is polled until it exits 0; each
-//     export's value has $VARS expanded ($PORT is a free port) and reaches
-//     the judge's prompt and its shell.
+//     judging, and is stopped after; ready is polled until it exits 0;
+//     teardown runs last, whatever happened (a QA undeploy); each export's
+//     value has $VARS expanded ($PORT is a free port) and reaches the judge's
+//     prompt and its shell. env names the person's variables the harness's
+//     commands get (a deploy token); judgeEnv names ones the judge's shell
+//     gets too (a QA login). A name in env alone is unset in the judge's shell.
+//   harnesses: { name: {the same fields} }, the named ones beside the default
+//     harness: a scenario's harness field picks one, and each one's scenarios
+//     are judged in a run of their own. description tells the writer and the
+//     person what it is for.
 //   style: a paragraph for the writer (what a good scenario looks like here)
 //   writer, judge: model names; threshold: 0..1
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+function harnessErrors(h, at) {
+  const errs = [];
+  if (!h || typeof h !== "object" || Array.isArray(h)) return [`${at} must be an object`];
+  for (const k of ["setup", "start", "ready", "teardown"]) if (h[k] !== undefined && (typeof h[k] !== "string" || !h[k].trim())) errs.push(`${at}.${k} is a shell command`);
+  if (h.description !== undefined && typeof h.description !== "string") errs.push(`${at}.description is text`);
+  if (h.export !== undefined && (!h.export || typeof h.export !== "object" || Object.entries(h.export).some(([k, v]) => !ENV_NAME.test(k) || typeof v !== "string")))
+    errs.push(`${at}.export maps env var names to text`);
+  for (const k of ["env", "judgeEnv"]) if (h[k] !== undefined && !(Array.isArray(h[k]) && h[k].every(n => typeof n === "string" && ENV_NAME.test(n))))
+    errs.push(`${at}.${k} is a list of env var names`);
+  if (h.timeout !== undefined && !(Number.isInteger(h.timeout) && h.timeout > 0)) errs.push(`${at}.timeout is whole seconds`);
+  return errs;
+}
+export const HARNESS_FIELDS = ["description", "setup", "start", "ready", "teardown", "export", "env", "judgeEnv", "timeout"];
 export function scenariosConfig(root) {
   const f = path.join(root || ".", SCENARIOS_REL);
   let raw = null;
   try { raw = JSON.parse(fs.readFileSync(f, "utf8")); }
-  catch (e) { if (e.code === "ENOENT") return { file: "", errors: [] }; return { file: f, errors: [`${SCENARIOS_REL}: ${e.message}`] }; }
+  catch (e) { if (e.code === "ENOENT") return { file: "", harnesses: {}, errors: [] }; return { file: f, harnesses: {}, errors: [`${SCENARIOS_REL}: ${e.message}`] }; }
   const errs = [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { file: f, harnesses: {}, errors: [`${SCENARIOS_REL}: must be an object`] };
   const h = raw.harness;
-  if (h !== undefined) {
-    if (!h || typeof h !== "object") errs.push("harness must be an object");
-    else {
-      for (const k of ["setup", "start", "ready"]) if (h[k] !== undefined && (typeof h[k] !== "string" || !h[k].trim())) errs.push(`harness.${k} is a shell command`);
-      if (h.export !== undefined && (typeof h.export !== "object" || Object.entries(h.export).some(([k, v]) => !/^[A-Z_][A-Z0-9_]*$/.test(k) || typeof v !== "string")))
-        errs.push("harness.export maps env var names to text");
-      if (h.timeout !== undefined && !(Number.isInteger(h.timeout) && h.timeout > 0)) errs.push("harness.timeout is whole seconds");
+  if (h !== undefined) errs.push(...harnessErrors(h, "harness"));
+  const hs = raw.harnesses;
+  if (hs !== undefined) {
+    if (!hs || typeof hs !== "object" || Array.isArray(hs)) errs.push("harnesses maps names to harnesses");
+    else for (const [n, x] of Object.entries(hs)) {
+      if (!HARNESS_NAME.test(n) || n === "default") errs.push(`harnesses.${n}: a name is lowercase letters, digits and dashes, and not "default"`);
+      else errs.push(...harnessErrors(x, `harnesses.${n}`));
     }
   }
   for (const k of ["style", "writer", "judge"]) if (raw[k] !== undefined && typeof raw[k] !== "string") errs.push(`${k} is text`);
   if (raw.threshold !== undefined && !(typeof raw.threshold === "number" && raw.threshold >= 0 && raw.threshold <= 1)) errs.push("threshold is a number from 0 to 1");
-  return { file: f, harness: h || null, style: raw.style || "", writer: raw.writer || "", judge: raw.judge || "",
+  return { file: f, harness: h || null, harnesses: (hs && typeof hs === "object" && !Array.isArray(hs)) ? hs : {}, style: raw.style || "", writer: raw.writer || "", judge: raw.judge || "",
     threshold: raw.threshold, errors: errs.map(e => `${SCENARIOS_REL}: ${e}`) };
+}
+// The harness a scenario runs under: its named one, or the default. null for
+// a name the config does not have.
+export function harnessOf(cfg, name) {
+  if (!name || name === "default") return cfg.harness || {};
+  return Object.prototype.hasOwnProperty.call(cfg.harnesses || {}, name) ? cfg.harnesses[name] : null;
+}
+// What the writer and the reviser are told about the harnesses.
+export function harnessesText(cfg) {
+  const names = Object.keys(cfg.harnesses || {});
+  const def = cfg.harness ? JSON.stringify(cfg.harness, null, 2) : "none: the judge runs commands in a checkout of the change";
+  if (!names.length) return def;
+  return [`default (a scenario with no harness field):`, def, "",
+    ...names.flatMap(n => [`${n}:`, JSON.stringify(cfg.harnesses[n], null, 2), ""])].join("\n");
 }
 
 // ---------------------------------------------------------------- the gate's test
@@ -673,10 +721,10 @@ export const WRITER_SCHEMA = {
   properties: { scenarios: { type: "array", minItems: 1, maxItems: MAX_SCENARIOS, items: {
     type: "object", required: ["id", "title", "body", "expect"],
     properties: { id: { type: "string" }, title: { type: "string" }, body: { type: "string" },
-      expect: { type: "string" }, hint: { type: "string" } } } } },
+      expect: { type: "string" }, hint: { type: "string" }, harness: { type: "string" } } } } },
 };
 
-export function writerPrompt({ plan, harness, style }) {
+export function writerPrompt({ plan, harness, harnesses = "", style }) {
   return [
     "You write acceptance scenarios for a change that has been planned and approved but not built yet.",
     "Another model will judge each scenario later by running the built change. The agent that builds the change never sees them,",
@@ -688,6 +736,7 @@ export function writerPrompt({ plan, harness, style }) {
     "- body: the steps to take, from the outside (commands to run, pages to open, requests to send), concrete enough that a judge can follow them",
     "- expect: what a person would accept as working, including the edge the plan cares about",
     "- hint: one line the builder may be shown if the scenario fails. It points at the area without giving away the steps. A person approves it first",
+    "- harness: only when the repo names harnesses below and the scenario needs one other than the default: its name, from the list. Leave it out otherwise",
     "",
     "Cover the plan's promises, its non-goals where breaking one would be easy, and at least one failure path. Prefer behavior that only shows when the thing runs.",
     "Return only the JSON the schema asks for.",
@@ -696,7 +745,7 @@ export function writerPrompt({ plan, harness, style }) {
     fence("approved-plan", plan),
     "",
     "How the judge will run the change (this repo's harness):",
-    fence("harness", harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change"),
+    fence("harness", harnesses || (harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change")),
     ...(style ? ["", "This repo's guidance on writing scenarios:", fence("style", style)] : []),
   ].join("\n");
 }
@@ -717,12 +766,14 @@ export function writeScenarios(slug, { root, model } = {}) {
   // nothing else of the repo's.
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dp-writer-"));
   try {
-    const r = runClaude({ prompt: writerPrompt({ plan, harness: cfg.harness, style: cfg.style }), model: m, tools: [],
+    const r = runClaude({ prompt: writerPrompt({ plan, harness: cfg.harness, harnesses: harnessesText(cfg), style: cfg.style }), model: m, tools: [],
       cwd, schema: WRITER_SCHEMA, timeoutS: 900 });
     if (!r.ok) return { error: `the writer did not finish: ${r.error}` };
     const list = (r.value.scenarios || []).map((s, i) => ({
       id: ID_OK.test(String(s.id || "")) ? s.id : `s${i + 1}`, title: String(s.title || "").trim(), body: String(s.body || "").trim(),
       ...(s.expect ? { expect: String(s.expect).trim() } : {}), ...(s.hint ? { hint: String(s.hint).trim(), hintApproved: false } : {}),
+      // A name the config does not have is dropped: the scenario runs under the default.
+      ...(s.harness && harnessOf(cfg, String(s.harness)) && s.harness !== "default" ? { harness: String(s.harness) } : {}),
     }));
     const doc = { slug, version: 1, writtenAt: new Date().toISOString(), writer: { model: m, cost: r.cost ?? null },
       planSha: crypto.createHash("sha256").update(plan).digest("hex").slice(0, 12), scenarios: list };
@@ -788,10 +839,10 @@ export const REVISE_SCHEMA = {
   properties: { changes: { type: "array", maxItems: MAX_SCENARIOS, items: {
     type: "object", required: ["action", "why"],
     properties: { action: { type: "string", enum: ["edit", "remove", "add"] }, id: { type: "string" },
-      title: { type: "string" }, body: { type: "string" }, expect: { type: "string" }, why: { type: "string" } } } } },
+      title: { type: "string" }, body: { type: "string" }, expect: { type: "string" }, harness: { type: "string" }, why: { type: "string" } } } } },
 };
 
-export function revisePrompt({ approved, live, amendments, scenarios, harness }) {
+export function revisePrompt({ approved, live, amendments, scenarios, harness, harnesses = "" }) {
   return [
     "You revise acceptance scenarios after the plan they test was amended. You wrote scenarios like these from the approved plan;",
     "since then the plan was changed, and a scenario that still tests the old promise would fail a correct change, or pass a wrong one.",
@@ -810,7 +861,7 @@ export function revisePrompt({ approved, live, amendments, scenarios, harness })
     fence("amendments", JSON.stringify(amendments, null, 2)),
     "",
     "The scenarios as they stand:",
-    fence("scenarios", JSON.stringify(scenarios.map(s => ({ id: s.id, title: s.title, body: s.body, expect: s.expect || "" })), null, 2)),
+    fence("scenarios", JSON.stringify(scenarios.map(s => ({ id: s.id, title: s.title, body: s.body, expect: s.expect || "", ...(s.harness ? { harness: s.harness } : {}) })), null, 2)),
     "",
     "The live plan, as amended:",
     fence("live-plan", live || "(the live plan could not be read)"),
@@ -818,8 +869,8 @@ export function revisePrompt({ approved, live, amendments, scenarios, harness })
     "The plan as first approved:",
     fence("approved-plan", approved || "(no approved snapshot)"),
     "",
-    "How the judge will run the change (this repo's harness):",
-    fence("harness", harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change"),
+    "How the judge will run the change (this repo's harness; a scenario's harness field, when set, names one of the named ones):",
+    fence("harness", harnesses || (harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change")),
   ].join("\n");
 }
 
@@ -842,7 +893,7 @@ export function reviseScenarios(slug, { root, model } = {}) {
   try { live = fs.readFileSync(path.join(PLANS_DIR, `${slug}.md`), "utf8"); } catch { /* said in the prompt */ }
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dp-reviser-"));
   try {
-    const out = runClaude({ prompt: revisePrompt({ approved: approvedPlan(slug), live, amendments: r.stale.amendments || [], scenarios: doc.scenarios, harness: cfg.harness }),
+    const out = runClaude({ prompt: revisePrompt({ approved: approvedPlan(slug), live, amendments: r.stale.amendments || [], scenarios: doc.scenarios, harness: cfg.harness, harnesses: harnessesText(cfg) }),
       model: m, tools: [], cwd, schema: REVISE_SCHEMA, timeoutS: 900 });
     if (!out.ok) return { error: `the writer did not finish: ${out.error}` };
     const ids = new Set(doc.scenarios.map(s => s.id));
@@ -854,6 +905,7 @@ export function reviseScenarios(slug, { root, model } = {}) {
       if (c.action !== "add" && !ids.has(c.id)) continue;
       const fields = {};
       for (const k of ["title", "body", "expect"]) if (typeof c[k] === "string" && c[k].trim()) fields[k] = c[k].trim().slice(0, TEXT_MAX[k] || 4000);
+      if (typeof c.harness === "string" && c.harness.trim() && (c.harness.trim() === "default" || harnessOf(cfg, c.harness.trim()))) fields.harness = c.harness.trim();
       if (c.action === "add" && !(fields.title && fields.body)) continue;
       if (c.action === "edit" && !Object.keys(fields).length) continue;
       proposals.push({ pid: `p${proposals.length + 1}-${draft}`, action: c.action, ...(c.action !== "add" ? { id: c.id } : {}), ...fields,
@@ -884,7 +936,7 @@ export function resolveProposal(slug, pid, accept) {
   if (!p) throw new Error(`no proposal ${pid} waits for ${slug}`);
   const gone = p.action !== "add" && !((readScenarios(slug) || {}).scenarios || []).some(x => x.id === p.id);
   if (accept && !gone) {
-    const fields = Object.fromEntries(["title", "body", "expect"].filter(k => p[k] !== undefined).map(k => [k, p[k]]));
+    const fields = Object.fromEntries(["title", "body", "expect", "harness"].filter(k => p[k] !== undefined).map(k => [k, p[k]]));
     if (p.action === "edit") editScenario(slug, p.id, fields, "person");
     else if (p.action === "remove") editScenario(slug, p.id, { delete: true }, "person");
     else editScenario(slug, "new", fields, "person");
@@ -1100,8 +1152,8 @@ export function scenariosPage(slug, key) {
   // A proposal: a word diff of each field it changes, the writer's why, and
   // its answer. A remove shows what it would remove.
   const proposal = (p, s) => {
-    const rows = ["title", "body", "expect"].filter(k => p[k] !== undefined).map(k => {
-      const name = k === "body" ? "Steps" : k === "expect" ? "Accept when" : "Title";
+    const rows = ["title", "body", "expect", "harness"].filter(k => p[k] !== undefined).map(k => {
+      const name = k === "body" ? "Steps" : k === "expect" ? "Accept when" : k === "harness" ? "Harness" : "Title";
       if (p.action !== "edit") return `<tr><th>${name}</th><td class="txt">${prose(p[k])}</td></tr>`;
       const d = wordDiff(s ? s[k] || "" : "", p[k]);
       return `<tr><th>${name}</th><td class="txt was">${d.was}</td><td class="txt now">${d.now}</td></tr>`;
@@ -1175,12 +1227,14 @@ export function scenariosPage(slug, key) {
   ${judged && st !== "new" ? evidenceHtml(sc, fails) : ""}
   ${props.map(p => proposal(p, s)).join("\n")}
   <dl class="read"><dt>Steps</dt><dd class="txt">${prose(s.body)}</dd>${s.expect ? `<dt>Accept when</dt><dd class="txt">${prose(s.expect)}</dd>` : ""}
+  ${s.harness ? `<dt>Harness</dt><dd><code>${esc(s.harness)}</code></dd>` : ""}
   ${s.hint ? `<dt>Hint</dt><dd>${esc(s.hint)} <span class="dim">${s.hintApproved ? "(the builder sees it when this fails)" : "(not shown to the builder)"}</span></dd>` : ""}</dl>
   <details class="edit"><summary>Edit</summary>
   <label>Title <input name="title" value="${esc(s.title)}" maxlength="${TEXT_MAX.title}"></label>
   <label>Steps <textarea name="body" rows="2">${esc(s.body)}</textarea></label>
   <label>Accept when <textarea name="expect" rows="2">${esc(s.expect || "")}</textarea></label>
   <label>Hint for the builder <input name="hint" value="${esc(s.hint || "")}" maxlength="${TEXT_MAX.hint}"></label>
+  <label>Harness <input name="harness" value="${esc(s.harness || "")}" placeholder="default" pattern="[a-z0-9][a-z0-9\\-]{0,40}" spellcheck="false"></label>
   <label class="row"><input type="checkbox" name="hintApproved"${s.hintApproved ? " checked" : ""}> the builder may see this hint when it fails</label>
   <div class="act"><button data-do="save" class="primary">Save</button> <button data-do="delete" class="danger">Remove</button> <span class="msg" role="status"></span></div>
   </details>

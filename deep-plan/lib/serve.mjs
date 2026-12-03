@@ -501,7 +501,7 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
         }
         try {
           const fields = op === "delete" ? { delete: true }
-            : Object.fromEntries(["title", "body", "expect", "hint", "hintApproved"].filter(k => u.searchParams.has(k)).map(k => [k, one(k)]));
+            : Object.fromEntries(["title", "body", "expect", "hint", "hintApproved", "harness"].filter(k => u.searchParams.has(k)).map(k => [k, one(k)]));
           if (!["save", "delete", "add"].includes(op)) return reply(res, 400, { ok: false, detail: "op is save, delete, add, accept, reject or current" });
           SCN.editScenario(slug, op === "add" ? "new" : id, fields, "person");
           log(`OK   scenarios ${op} ${slug} ${id}`);

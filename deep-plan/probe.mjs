@@ -9983,6 +9983,122 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
 }
 
+// Named harnesses (judge-evidence increment 2): a scenario picks where it
+// runs, each harness's scenarios are judged in a run of their own, teardown
+// always runs, and env names reach the harness only while judgeEnv names
+// reach the judge's shell too. The judge is a fake; nothing leaves TMP.
+if (want("scenarios: named harnesses")) {
+  const R = path.join(TMP, "hn-root"), SEALED = path.join(TMP, "hn-sealed"), OUT = path.join(TMP, "hn-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const srv = "require('http').createServer((q,r)=>r.end('ok')).listen(process.env.PORT,'127.0.0.1')";
+  const rdy = "require('http').get('http://127.0.0.1:'+process.env.PORT,r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))";
+  const cfg = {
+    harness: { description: "the plain one", start: `node -e "${srv}"`, ready: `node -e "${rdy}"`, export: { BASE_URL: "http://127.0.0.1:$PORT/def" }, timeout: 20 },
+    harnesses: {
+      web: { description: "a deploy that needs a token", setup: `printf '%s|%s|%s' "\${HN_DEPLOY:-none}" "\${HN_LOGIN:-none}" "$HARNESS_CACHE" > '${OUT}/web-setup.txt'`,
+        start: `node -e "${srv}"`, ready: `node -e "${rdy}"`, teardown: `echo down > '${OUT}/web-teardown.txt'`,
+        export: { BASE_URL: "http://127.0.0.1:$PORT/web" }, env: ["HN_DEPLOY"], judgeEnv: ["HN_LOGIN"], timeout: 20 },
+      broken: { description: "never comes up", ready: "exit 1", teardown: `echo down > '${OUT}/broken-teardown.txt'`, timeout: 2 },
+    },
+  };
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify(cfg));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FLOG = path.join(TMP, "hn-claude.jsonl"), FAKE = path.join(TMP, "hn-claude");
+  // The fake judge: scores every scenario its prompt names 0.9, with a log
+  // saved as cli evidence, and records its prompt and env file.
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const fenced = input.split("The scenarios:")[1] || "";
+const ids = [...new Set([...fenced.matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, envFile, ids }) + "\\n");
+const scores = ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "$ curl\\nok\\n");
+  return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const HENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R,
+    DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "hn-cache"), HN_DEPLOY: "deploy-secret-1", HN_LOGIN: "login-2" };
+  delete HENV.CLAUDECODE; delete HENV.CARGO_HOME; delete HENV.RUSTUP_HOME;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const inNode = code => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`],
+    { encoding: "utf8", env: HENV }).stdout || "null");
+  inNode(`S.saveScenarios("hn", { slug: "hn", version: 1, scenarios: [
+    { id: "s1", title: "Plain one", body: "b" }, { id: "s2", title: "On web", body: "b", harness: "web" },
+    { id: "s3", title: "Also on web", body: "b", harness: "web" }, { id: "s4", title: "On broken", body: "b", harness: "broken" },
+    { id: "s5", title: "On a missing one", body: "b", harness: "nope" }] }, { by: "writer" }); S.pageKey("hn"); console.log("1")`);
+  const r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "hn", "--threshold", "0.8"], { encoding: "utf8", env: HENV, cwd: R });
+  const calls = fs.existsSync(FLOG) ? fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
+  const v = JSON.parse(fs.readFileSync(path.join(SEALED, "hn", "verdicts.json"), "utf8")).last;
+  const sc = id => v.scores.find(x => x.id === id) || {};
+  const base = c => (c.envFile.match(/export BASE_URL='([^']*)'/) || [])[1] || "";
+  ok("named harnesses: two judge calls, the default's first, each with its own scenarios and its own exports",
+    calls.length === 2 && JSON.stringify(calls[0].ids) === '["s1"]' && JSON.stringify(calls[1].ids) === '["s2","s3"]' &&
+    /\/def$/.test(base(calls[0])) && /\/web$/.test(base(calls[1])) && base(calls[0]).split("/")[2] !== base(calls[1]).split("/")[2] &&
+    calls[1].prompt.includes(base(calls[1])), JSON.stringify(calls.map(c => [c.ids, base(c)])) + r.stdout + r.stderr);
+  ok("named harnesses: a scenario on each harness that came up is scored; one whose harness did not come up scores start",
+    sc("s1").score === 0.9 && sc("s2").score === 0.9 && sc("s3").score === 0.9 && sc("s4").cause === "start" && /broken: the harness was not ready/.test(sc("s4").reason) &&
+    r.status === 1 && /not judged, broken: the harness was not ready within 2s/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+  ok("named harnesses: a scenario naming a harness the config lacks scores start, saying so",
+    sc("s5").cause === "start" && /no harness named nope/.test(sc("s5").reason), JSON.stringify(sc("s5")));
+  ok("named harnesses: the run is not full while a harness's scenarios went unjudged, and the verdict names what broke",
+    v.full === false && v.harnesses && v.harnesses.broken && v.harnesses.nope && !v.harness &&
+    JSON.stringify(v.harnessRuns) === '["default","web","broken","nope"]', JSON.stringify({ full: v.full, h: v.harnesses, runs: v.harnessRuns }));
+  ok("named harnesses: teardown runs after a ready that failed, and after a judging",
+    fs.existsSync(path.join(OUT, "broken-teardown.txt")) && fs.existsSync(path.join(OUT, "web-teardown.txt")) && /teardown \d+s/.test(r.stdout), r.stdout);
+  const seen = (() => { try { return fs.readFileSync(path.join(OUT, "web-setup.txt"), "utf8").split("|"); } catch { return []; } })();
+  ok("named harnesses: an env name and a judgeEnv name both reach the harness's commands",
+    seen[0] === "deploy-secret-1" && seen[1] === "login-2", seen.join("|"));
+  ok("named harnesses: a judgeEnv name reaches the judge's env file; an env name does not, and is unset there",
+    /export HN_LOGIN='login-2'/.test(calls[1].envFile) && !calls[1].envFile.includes("deploy-secret-1") && /^unset [^\n]*\bHN_DEPLOY\b/m.test(calls[1].envFile) &&
+    !/HN_LOGIN/.test(calls[0].envFile), calls[1] && calls[1].envFile);
+  ok("named harnesses: cargo and rustup find the person's homes, and HARNESS_CACHE is a folder per repo that outlives the run",
+    /export CARGO_HOME='[^']*\/\.cargo'/.test(calls[0].envFile) && /export RUSTUP_HOME='[^']*\/\.rustup'/.test(calls[0].envFile) &&
+    seen[2] && seen[2].startsWith(path.join(TMP, "hn-cache")) && fs.existsSync(seen[2]) && calls[0].envFile.includes(`export HARNESS_CACHE='${seen[2]}'`), seen[2] + "\n" + (calls[0] && calls[0].envFile));
+  // The field: in the sha, through the page's edit route, from the writer's prompt, in a pack.
+  const shas = inNode(`const a = { title: "t", body: "b" }; console.log(JSON.stringify([S.scenarioSha(a), S.scenarioSha({ ...a, harness: "web" }),
+    S.validateScenarios({ scenarios: [{ id: "s1", title: "t", body: "b", harness: "Bad Name" }] }).length,
+    S.scenariosConfig(${JSON.stringify(R)}).errors, S.harnessesText(S.scenariosConfig(${JSON.stringify(R)}))]))`);
+  ok("named harnesses: a scenario's harness is part of its sha, so changing it judges it again; one without keeps its old sha",
+    shas[0] !== shas[1] && shas[0] === crypto.createHash("sha256").update(["t", "b", ""].join("\0")).digest("hex").slice(0, 12) && shas[2] === 1, JSON.stringify(shas));
+  ok("named harnesses: the writer and reviser are shown each harness's name and description",
+    /^default \(a scenario with no harness field\):/.test(shas[4]) && /web:[\s\S]*a deploy that needs a token/.test(shas[4]) && /broken:/.test(shas[4]) && shas[3].length === 0, shas[4]);
+  const bad = path.join(TMP, "hn-bad"); fs.mkdirSync(path.join(bad, ".seamux"), { recursive: true });
+  fs.writeFileSync(path.join(bad, ".seamux", "scenarios.json"), JSON.stringify({ harnesses: { default: {}, "Web": {}, ok: { env: ["lower"], teardown: "" } } }));
+  const be = inNode(`console.log(JSON.stringify(S.scenariosConfig(${JSON.stringify(bad)}).errors))`);
+  ok("named harnesses: the config refuses a harness called default, a name with capitals, env names that are not names, and an empty teardown",
+    be.some(e => /harnesses\.default/.test(e)) && be.some(e => /harnesses\.Web/.test(e)) && be.some(e => /harnesses\.ok\.env is a list of env var names/.test(e)) &&
+    be.some(e => /harnesses\.ok\.teardown is a shell command/.test(e)), JSON.stringify(be));
+  const pk = await import(path.join(HERE, "lib", "pack.mjs"));
+  ok("named harnesses: a pack may carry harnesses, and a bad one is refused",
+    pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { start: "x" } } } }, TMP).length === 0 &&
+    pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { timeout: -1 } } } }, TMP).some(e => /harnesses\.web\.timeout/.test(e)),
+    JSON.stringify(pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { start: "x" } } } }, TMP)));
+  const SV = path.join(TMP, "hn-serve"); fs.mkdirSync(SV, { recursive: true });
+  const VENV = { ...HENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "8000",
+    LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk.json"), DEEP_PLAN_OPENER: "true" };
+  spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "hn"], { encoding: "utf8", env: VENV, cwd: R });
+  try {
+    const SREC = JSON.parse(fs.readFileSync(VENV.DEEP_PLAN_SERVE_FILE, "utf8"));
+    const KEY = fs.readFileSync(path.join(SEALED, "hn", "page.key"), "utf8").trim();
+    const B = `http://127.0.0.1:${SREC.port}`;
+    const html = await (await fetch(`${B}/scenarios/hn?k=${KEY}`)).text();
+    const g1 = await fetch(`${B}/scenarios-edit/hn?k=${KEY}&op=save&id=s1&harness=web`);
+    const after1 = inNode(`console.log(JSON.stringify(S.readScenarios("hn").scenarios.find(s => s.id === "s1")))`);
+    const g2 = await fetch(`${B}/scenarios-edit/hn?k=${KEY}&op=save&id=s2&harness=`);
+    const after2 = inNode(`console.log(JSON.stringify(S.readScenarios("hn").scenarios.find(s => s.id === "s2")))`);
+    const g3 = await fetch(`${B}/scenarios-edit/hn?k=${KEY}&op=save&id=s3&harness=${encodeURIComponent("Not A Name")}`);
+    ok("named harnesses: the page shows a scenario's harness and edits it; empty goes back to the default, and a bad name is refused",
+      /<dt>Harness<\/dt><dd><code>web<\/code>/.test(html) && /name="harness" value="web"/.test(html) &&
+      g1.status === 200 && after1.harness === "web" && g2.status === 200 && after2.harness === undefined && g3.status === 400,
+      JSON.stringify([g1.status, after1, g2.status, after2, g3.status]));
+  } finally { spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV }); }
+}
+
 // The repo policy (ADR 0108): read from the base branch, levels per path,
 // render's ceiling, and ship. origin is a bare repo under TMP and gh is the
 // fake, so nothing reaches GitHub.

@@ -6,7 +6,7 @@
 //     "needs": ["node", "npx"],            tools it expects on PATH
 //     "recipes": [ …verify.json recipes… ],
 //     "land": [ …land recipes… ],
-//     "scenarios": { "harness": {…}, "style": "…" },
+//     "scenarios": { "harness": {…}, "harnesses": { name: {…} }, "style": "…" },
 //     "policy": { "default": "auto-go", "paths": [ … ] },
 //     "mcp": { "<server>": { "command": "…", "args": [ … ] } },
 //     "skills": ["skills/<name>"] }       folders holding a SKILL.md
@@ -50,7 +50,7 @@ const SKILLS_DIR = ".claude/skills";
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}$/;
 const FIELDS = ["pack", "version", "describes", "detect", "needs", "recipes", "land", "scenarios", "policy", "mcp", "skills", "$schema", "note"];
-const SCN_FIELDS = ["harness", "style", "writer", "judge", "threshold"];
+const SCN_FIELDS = ["harness", "harnesses", "style", "writer", "judge", "threshold"];
 
 // ---------------------------------------------------------------- hashing
 
