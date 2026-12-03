@@ -482,7 +482,7 @@ fn join_full_screen_spaces<R: Runtime>(w: &WebviewWindow<R>) {
         current.instance_size() == panel.instance_size() && off(current).is_some() && off(current) == off(panel)
     }
 
-    let Ok(ptr) = w.ns_window() else { return };
+    let Some(ptr) = ns_window(w) else { return };
     // SAFETY: Tauri hands back this window's live NSWindow, and setup runs on
     // the main thread.
     let obj: &AnyObject = unsafe { &*(ptr as *const AnyObject) };
@@ -528,10 +528,20 @@ fn seen<R: Runtime>(w: &WebviewWindow<R>) -> bool {
     on_active_space(w) && uncovered(w)
 }
 
+/// The window's NSWindow. None under the bridge: MockRuntime hands back a
+/// dangling pointer there, and there is no window to act on.
+#[cfg(target_os = "macos")]
+fn ns_window<R: Runtime>(w: &WebviewWindow<R>) -> Option<*mut std::ffi::c_void> {
+    if cfg!(feature = "bridge") {
+        return None;
+    }
+    w.ns_window().ok()
+}
+
 /// Whether the window is on the Space in front.
 #[cfg(target_os = "macos")]
 fn on_active_space<R: Runtime>(w: &WebviewWindow<R>) -> bool {
-    let Ok(ptr) = w.ns_window() else { return true };
+    let Some(ptr) = ns_window(w) else { return true };
     // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
     let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
     win.isOnActiveSpace()
@@ -540,7 +550,7 @@ fn on_active_space<R: Runtime>(w: &WebviewWindow<R>) -> bool {
 /// Whether some of the window is not covered by other windows.
 #[cfg(target_os = "macos")]
 fn uncovered<R: Runtime>(w: &WebviewWindow<R>) -> bool {
-    let Ok(ptr) = w.ns_window() else { return true };
+    let Some(ptr) = ns_window(w) else { return true };
     // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
     let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
     win.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible)
@@ -838,7 +848,7 @@ fn guard_focus<R: Runtime>(w: &WebviewWindow<R>) {
             std::thread::sleep(Duration::from_millis(150));
             let w2 = w.clone();
             let _ = w.run_on_main_thread(move || {
-                let Ok(ptr) = w2.ns_window() else { return };
+                let Some(ptr) = ns_window(&w2) else { return };
                 // SAFETY: as in join_full_screen_spaces; this runs on the main thread.
                 let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
                 let app = front::frontmost();
@@ -874,11 +884,15 @@ fn guard_focus<R: Runtime>(w: &WebviewWindow<R>) {
 /// panel subclass (seen: hide ran, the window stayed on screen), so order it
 /// out directly as well. `by` names who asked, for the focus log.
 fn hide<R: Runtime>(w: &WebviewWindow<R>, by: &str) {
+    // Under the bridge there is no window to bring, look at or hide.
+    if cfg!(feature = "bridge") {
+        return;
+    }
     crate::focus_log::hid(by);
     tell_seen(w, false);
     let _ = w.hide();
     #[cfg(target_os = "macos")]
-    if let Ok(ptr) = w.ns_window() {
+    if let Some(ptr) = ns_window(w) {
         // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
         let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
         win.orderOut(None);
@@ -896,7 +910,7 @@ fn show<R: Runtime>(w: &WebviewWindow<R>) {
     }
     let _ = w.show();
     #[cfg(target_os = "macos")]
-    if let Ok(ptr) = w.ns_window() {
+    if let Some(ptr) = ns_window(w) {
         // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
         let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
         // An accessory app is not active when the hotkey fires; this places
@@ -910,6 +924,10 @@ fn show<R: Runtime>(w: &WebviewWindow<R>) {
 /// hide it. A notification click is not a key press, so nothing activates
 /// the app unless this asks.
 pub fn summon<R: Runtime>(app: &AppHandle<R>) {
+    // Under the bridge there is no window to bring, look at or hide.
+    if cfg!(feature = "bridge") {
+        return;
+    }
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = a.get_webview_window("main") {
@@ -936,6 +954,10 @@ pub fn window_seen() -> bool {
 /// Set the feeds' pace (pace.rs) from whether any of the window can be seen
 /// now. Asked on the main thread; a window it cannot read counts as seen.
 pub fn look<R: Runtime>(app: &AppHandle<R>) {
+    // Under the bridge there is no window to bring, look at or hide.
+    if cfg!(feature = "bridge") {
+        return;
+    }
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         let seen = a.get_webview_window("main").is_none_or(|w| w.is_visible().unwrap_or(true) && uncovered(&w));

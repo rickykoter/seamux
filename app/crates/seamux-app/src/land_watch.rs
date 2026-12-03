@@ -37,7 +37,7 @@ use std::time::Duration;
 use crew_core::landing;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use crate::rt::AppHandle;
 
 use crate::notify_app;
 

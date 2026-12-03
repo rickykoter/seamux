@@ -34,7 +34,8 @@ use std::time::Duration;
 use crew_core::backend::tmux::TmuxBackend;
 use crew_core::backend::{Backend, Kind};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use crate::rt::AppHandle;
+use tauri::Emitter;
 use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 
 /// A finished turn waits this long for a question to replace it, and for
@@ -522,6 +523,10 @@ fn post(app: &AppHandle, n: &Note) {
         }
         p.insert(id, n.clone());
     }
+    let extra = serde_json::json!({"id": id, "pane": n.pane, "ws": n.ws, "options": n.options, "review": n.review, "item": n.item, "entry": n.entry});
+    if crate::rt::bridged_banner(n.kind.key(), &n.title, &n.body, extra) {
+        return;
+    }
     #[cfg(target_os = "macos")]
     if n.options.is_empty() {
         return show_plain(app, id, n);
@@ -713,16 +718,19 @@ pub fn start(app: AppHandle) {
         }
         // UNUserNotificationCenter posts nothing until the person allows it:
         // the first launch asks once; later launches return the saved answer.
-        #[cfg(target_os = "macos")]
-        if let Err(e) = notify_rust::request_auth_blocking() {
-            eprintln!("seamux: notifications not authorized: {e}");
+        // Under the bridge no banner is shown, so none is asked for or heard.
+        if !cfg!(feature = "bridge") {
+            #[cfg(target_os = "macos")]
+            if let Err(e) = notify_rust::request_auth_blocking() {
+                eprintln!("seamux: notifications not authorized: {e}");
+            }
+            let handle = app.clone();
+            let _ = app.notification().on_action(move |a| {
+                let (h, id, action) = (handle.clone(), a.notification().map(|n| n.id()), a.action_id().to_string());
+                // Off the plugin's thread: an answer reads the screen and waits.
+                std::thread::spawn(move || on_action(&h, id, &action));
+            });
         }
-        let handle = app.clone();
-        let _ = app.notification().on_action(move |a| {
-            let (h, id, action) = (handle.clone(), a.notification().map(|n| n.id()), a.action_id().to_string());
-            // Off the plugin's thread: an answer reads the screen and waits.
-            std::thread::spawn(move || on_action(&h, id, &action));
-        });
         let state = crew_core::status::pane_dir();
         let t = TmuxBackend::default();
         let mut n = Notifier::default();

@@ -4,8 +4,133 @@
 //! dead backend never means a blank window.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Under the bridge the window, tray and hotkey code is built but never run.
+#![cfg_attr(feature = "bridge", allow(dead_code))]
+
+/// The app's commands: one list for the shipped app and the bridge
+/// (bridge.rs), so the bridge answers with exactly what ships. Defined
+/// before the modules, so bridge.rs can use it.
+macro_rules! handlers {
+    () => {
+        tauri::generate_handler![
+            crate::backend_status,
+            crate::notify_app::notify_looking,
+            crate::notify_app::notify_review_looking,
+            crate::notify_app::notify_take_link,
+            crate::shell::intent_server,
+            crate::shell::scenarios_key,
+            crate::shell::intent_page,
+            crate::shell::hide_overlay,
+            crate::shell::focus_away,
+            crate::focus_log::focus_tab,
+            crate::wall_app::wall_frame,
+            crate::wall_app::wall_reply,
+            crate::wall_app::wall_jump,
+            crate::wall_app::move_native,
+            crate::wall_app::workspace_sessions,
+            crate::wall_app::session_last_exchange,
+            crate::wall_app::session_resume,
+            crate::wall_app::desk_cleanup_plan,
+            crate::wall_app::desk_cleanup_run,
+            crate::review_app::review_jobs,
+            crate::review_app::review_start,
+            crate::review_app::review_findings,
+            crate::review_app::review_fix,
+            crate::review_app::review_post,
+            crate::review_app::review_push,
+            crate::review_app::review_remove,
+            crate::review_app::review_stop_orphan,
+            crate::review_app::review_suggest,
+            crate::review_app::review_others,
+            crate::review_app::review_other_findings,
+            crate::review_app::review_other_post,
+            crate::pane_app::open_url,
+            crate::pane_app::copy_text,
+            crate::clip_app::clip_read,
+            crate::bg_app::bg_shells,
+            crate::bg_app::bg_stop,
+            crate::stop_app::pane_stop,
+            crate::stop_app::pane_stop_cancel,
+            crate::held_app::pane_held,
+            crate::held_app::held_act,
+            crate::land_watch::landing_get,
+            crate::land_watch::land_act,
+            crate::land_watch::landing_prs,
+            crate::land_watch::landing_log,
+            crate::land_watch::ship_view,
+            crate::land_watch::ship_merge,
+            crate::land_watch::ship_watch_stop,
+            crate::links_app::link_file,
+            crate::pane_app::open_in_vscode,
+            crate::pane_app::term_look,
+            crate::pty_app::pty_native,
+            crate::pty_app::pty_attach,
+            crate::pty_app::pty_write,
+            crate::pty_app::pty_resize,
+            crate::pty_app::pty_detach,
+            crate::pty_app::pty_leave_scroll,
+            crate::pty_app::pty_paths,
+            crate::pty_app::pty_scroll,
+            crate::pty_app::pty_seen,
+            crate::pty_app::pty_shell,
+            crate::pty_app::pty_shell_run,
+            crate::pty_app::pty_line_key,
+            crate::pty_app::pty_workspace,
+            crate::pane_app::open_in_editor,
+            crate::migrate_app::migrate_offers,
+            crate::migrate_app::migrate_apply,
+            crate::migrate_app::migrate_forget,
+            crate::pane_app::gh_card,
+            crate::doctor_app::doctor_scan,
+            crate::doctor_app::doctor_fix,
+            crate::doctor_app::doctor_fix_safe,
+            crate::doctor_app::doctor_rows,
+            crate::doctor_app::doctor_archive,
+            crate::doctor_app::doctor_restore,
+            crate::doctor_app::doctor_forget,
+            crate::doctor_app::doctor_resume,
+            crate::diff_app::board_diff,
+            crate::reclaim_app::reclaim_check,
+            crate::reclaim_app::reclaim_run,
+            crate::reclaim_app::reclaim_fix,
+            crate::reclaim_app::reclaim_claude,
+            crate::pty_app::pty_reset,
+            crate::pty_app::native_session,
+            crate::views_app::views_frame,
+            crate::shell::window_seen,
+            crate::radar_app::radar_frame,
+            crate::shell::open_in_cmux,
+            crate::wake_app::wake_data,
+            crate::wake_app::wake_prs,
+            crate::wake_app::wake_reviews,
+            crate::wake_app::wake_plans,
+            crate::wake_app::wake_charts,
+            crate::wake_app::wake_open,
+            crate::wake_app::wake_keep,
+            crate::wake_app::wake_keep_all,
+            crate::wake_app::wake_publish,
+            crate::wake_app::home_dir,
+            crate::wake_app::wake_file,
+            crate::tuck_app::tuck_set,
+            crate::resume_app::resume_set,
+            crate::resume_app::resume_list,
+            crate::tuck_app::tuck_restore,
+            crate::tuck_app::tuck_unmute_all,
+            crate::newws_app::new_ws_options,
+            crate::newws_app::new_ws_create,
+            crate::bosun_app::bosun_status,
+            crate::bosun_app::bosun_ensure,
+            crate::bosun_app::bosun_log,
+            crate::bosun_app::bosun_send,
+            crate::bosun_app::bosun_report_run
+        ]
+    };
+}
 
 mod bg_app;
+#[cfg(feature = "bridge")]
+mod bridge;
+mod rt;
 mod bosun_app;
 mod clip_app;
 mod held_app;
@@ -190,6 +315,33 @@ fn subcommand(args: &[String]) -> Option<&str> {
     args.get(1).map(String::as_str).filter(|a| !a.starts_with('-'))
 }
 
+/// What the app runs beside its window, for the shipped app and the
+/// bridge alike: the board's server, the notifier, and the watches.
+fn start_watches(app: &rt::AppHandle) {
+    // What is running, for a landing that waits on it: the commit
+    // this app was built from (plan landing).
+    seamux_app::build_stamp::write(&crew_core::home::xdg_cache());
+    // The board's server, on this app's backend.
+    std::thread::spawn(|| {
+        shell::ensure_intent();
+    });
+    // Notifications on the tmux backend; cmux posts its own.
+    notify_app::start(app.clone());
+    wall_app::start(app.clone());
+    views_app::start(app.clone());
+    review_app::start(app.clone());
+    pr_watch::start(app.clone());
+    // Merged PRs landed by their land recipes (plan landing).
+    land_watch::start_watch(app.clone());
+    // crew-sync on a tick and when a workspace opens or closes, on
+    // tmux only: on cmux, crew-listen does it.
+    sync_watch::start();
+    // Armed sessions a usage limit stopped, continued at the reset.
+    resume_watch::start(app.clone());
+    // Parked worktrees, closed once their turns end.
+    park_watch::start(app.clone());
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(sub) = subcommand(&args) {
@@ -198,6 +350,11 @@ fn main() {
     }
     adopt_login_path();
     adopt_utf8_locale();
+    // The dev-only bridge: the same commands and watches on MockRuntime,
+    // answering a browser over 127.0.0.1 (bridge.rs). Never returns.
+    #[cfg(feature = "bridge")]
+    bridge::run();
+    #[cfg(not(feature = "bridge"))]
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         // A Wake row's image or video by its id, streamed in ranges, so the
@@ -207,145 +364,13 @@ fn main() {
         })
         .setup(|app| {
             shell::install(app)?;
-            // What is running, for a landing that waits on it: the commit
-            // this app was built from (plan landing).
-            seamux_app::build_stamp::write(&crew_core::home::xdg_cache());
-            // The board's server, on this app's backend.
-            std::thread::spawn(|| {
-                shell::ensure_intent();
-            });
-            // Notifications on the tmux backend; cmux posts its own.
-            notify_app::start(app.handle().clone());
-            wall_app::start(app.handle().clone());
-            views_app::start(app.handle().clone());
-            review_app::start(app.handle().clone());
-            pr_watch::start(app.handle().clone());
-            // Merged PRs landed by their land recipes (plan landing).
-            land_watch::start_watch(app.handle().clone());
-            // crew-sync on a tick and when a workspace opens or closes, on
-            // tmux only: on cmux, crew-listen does it.
-            sync_watch::start();
-            // Armed sessions a usage limit stopped, continued at the reset.
-            resume_watch::start(app.handle().clone());
-            // Parked worktrees, closed once their turns end.
-            park_watch::start(app.handle().clone());
+            start_watches(app.handle());
             // A Bosun started once comes back after a reboot or a tmux
             // kill-server, so its loops run (tmux only).
             bosun_app::start();
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            backend_status,
-            notify_app::notify_looking,
-            notify_app::notify_review_looking,
-            notify_app::notify_take_link,
-            shell::intent_server,
-            shell::scenarios_key,
-            shell::intent_page,
-            shell::hide_overlay,
-            shell::focus_away,
-            focus_log::focus_tab,
-            wall_app::wall_frame,
-            wall_app::wall_reply,
-            wall_app::wall_jump,
-            wall_app::move_native,
-            wall_app::workspace_sessions,
-            wall_app::session_last_exchange,
-            wall_app::session_resume,
-            wall_app::desk_cleanup_plan,
-            wall_app::desk_cleanup_run,
-            review_app::review_jobs,
-            review_app::review_start,
-            review_app::review_findings,
-            review_app::review_fix,
-            review_app::review_post,
-            review_app::review_push,
-            review_app::review_remove,
-            review_app::review_stop_orphan,
-            review_app::review_suggest,
-            review_app::review_others,
-            review_app::review_other_findings,
-            review_app::review_other_post,
-            pane_app::open_url,
-            pane_app::copy_text,
-            clip_app::clip_read,
-            bg_app::bg_shells,
-            bg_app::bg_stop,
-            stop_app::pane_stop,
-            stop_app::pane_stop_cancel,
-            held_app::pane_held,
-            held_app::held_act,
-            land_watch::landing_get,
-            land_watch::land_act,
-            land_watch::landing_prs,
-            land_watch::landing_log,
-            land_watch::ship_view,
-            land_watch::ship_merge,
-            land_watch::ship_watch_stop,
-            links_app::link_file,
-            pane_app::open_in_vscode,
-            pane_app::term_look,
-            pty_app::pty_native,
-            pty_app::pty_attach,
-            pty_app::pty_write,
-            pty_app::pty_resize,
-            pty_app::pty_detach,
-            pty_app::pty_leave_scroll,
-            pty_app::pty_paths,
-            pty_app::pty_scroll,
-            pty_app::pty_seen,
-            pty_app::pty_shell,
-            pty_app::pty_shell_run,
-            pty_app::pty_line_key,
-            pty_app::pty_workspace,
-            pane_app::open_in_editor,
-            migrate_app::migrate_offers,
-            migrate_app::migrate_apply,
-            migrate_app::migrate_forget,
-            pane_app::gh_card,
-            doctor_app::doctor_scan,
-            doctor_app::doctor_fix,
-            doctor_app::doctor_fix_safe,
-            doctor_app::doctor_rows,
-            doctor_app::doctor_archive,
-            doctor_app::doctor_restore,
-            doctor_app::doctor_forget,
-            doctor_app::doctor_resume,
-            diff_app::board_diff,
-            reclaim_app::reclaim_check,
-            reclaim_app::reclaim_run,
-            reclaim_app::reclaim_fix,
-            reclaim_app::reclaim_claude,
-            pty_app::pty_reset,
-            pty_app::native_session,
-            views_app::views_frame,
-            shell::window_seen,
-            radar_app::radar_frame,
-            shell::open_in_cmux,
-            wake_app::wake_data,
-            wake_app::wake_prs,
-            wake_app::wake_reviews,
-            wake_app::wake_plans,
-            wake_app::wake_charts,
-            wake_app::wake_open,
-            wake_app::wake_keep,
-            wake_app::wake_keep_all,
-            wake_app::wake_publish,
-            wake_app::home_dir,
-            wake_app::wake_file,
-            tuck_app::tuck_set,
-            resume_app::resume_set,
-            resume_app::resume_list,
-            tuck_app::tuck_restore,
-            tuck_app::tuck_unmute_all,
-            newws_app::new_ws_options,
-            newws_app::new_ws_create,
-            bosun_app::bosun_status,
-            bosun_app::bosun_ensure,
-            bosun_app::bosun_log,
-            bosun_app::bosun_send,
-            bosun_app::bosun_report_run
-        ])
+        .invoke_handler(handlers!())
         .build(tauri::generate_context!())
         .expect("seamux app failed to start")
         .run(|app, e| match e {

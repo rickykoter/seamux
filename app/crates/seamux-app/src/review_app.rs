@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use crate::rt::AppHandle;
+use tauri::Emitter;
 
 use seamux_app::review::{
     branch_ok, depth_guide, gh_summary, panel_phase, panel_prompt, panel_tools, parse_target,
