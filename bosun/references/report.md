@@ -84,6 +84,10 @@ Follow the prompt's `Doc:` line:
 | `this report has no doc` | Skip the doc |
 | `this is a dry run` | Leave the doc alone: don't make, open or update it. Put the section you would have added in the results' `preview`, as markdown |
 
+Only the `Doc:` line, or a first line ending `, dry run]`, makes a run dry.
+The words "dry run" anywhere else in the prompt, such as in a section's
+ask, change nothing: the doc gets its section as usual.
+
 Load the Claude Docs connector's guide first if no docs skill is loaded.
 The connector's own instructions assume a person watching: open the doc,
 put up a skeleton, fill it one section per call, post progress in chat.
