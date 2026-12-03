@@ -43,6 +43,23 @@ function ghLink(r: Row): { repo: string; n: string } | null {
 }
 const SOURCE: Record<string, string> = { "deep-plan": "deep-plan", lookout: "lookout review", ask: "deep-plan ask" };
 
+/** The Lookout button's eye, drawn in the button's text colour. */
+function eyeIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 12 12");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "w-pr-look-i");
+  const lid = document.createElementNS(ns, "path");
+  lid.setAttribute("d", "M1 6c1.3-2.2 3-3.3 5-3.3S9.7 3.8 11 6c-1.3 2.2-3 3.3-5 3.3S2.3 8.2 1 6Z");
+  const pupil = document.createElementNS(ns, "circle");
+  pupil.setAttribute("cx", "6");
+  pupil.setAttribute("cy", "6");
+  pupil.setAttribute("r", "1.6");
+  svg.append(lid, pupil);
+  return svg;
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -1512,6 +1529,20 @@ ${p.url}`;
     const failing = full?.failing ?? [];
     note.append(el("span", "w-lane-s", failing.length ? `failing: ${failing.map((f) => f.name).join(", ")}`
       : p.review === "REVIEW_REQUIRED" ? "review asked" : p.updatedAt ? age(p.updatedAt) : ""));
+    // The card opens GitHub; this opens the change in the Lookout tab, at the
+    // stage it has reached (Land once it has merged and its landing began).
+    const look = el("button", "w-pr-look");
+    look.type = "button";
+    look.title = "Open this pull request in the Lookout tab, at the stage it has reached";
+    look.setAttribute("aria-label", `Open #${p.n} in Lookout`);
+    look.append(eyeIcon(), el("span", "", "Lookout"));
+    const url = p.url, cwd = this.ws;
+    look.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.selectKey(key);
+      window.dispatchEvent(new CustomEvent("seamux:pr-open", { detail: { cwd, url } }));
+    });
+    note.append(look);
     d.append(note);
     d.addEventListener("click", () => {
       this.selectKey(key);

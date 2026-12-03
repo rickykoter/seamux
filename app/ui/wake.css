@@ -320,6 +320,12 @@
 .w-lane-note { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 2px; font-size: var(--fs-2); color: var(--muted); }
 .w-lane-note .w-pr-land { margin-left: 0; }
 .w-lane-s { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The card's way into the Lookout tab: outlined, at the note line's end. */
+.w-pr-look { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-1); cursor: pointer; white-space: nowrap; }
+.w-pr-look:hover { color: var(--fg); border-color: var(--accent); }
+.w-pr-look:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.w-pr-look-i { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.w-pr-look-i circle { fill: currentColor; stroke: none; }
 .w-lane.bad .w-lane-s { color: var(--bad-t); }
 
 /* Pictures and recordings: a grid that wraps to the column's width. */

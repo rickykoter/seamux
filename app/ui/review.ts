@@ -603,14 +603,29 @@ export class ReviewView {
   /** A change's landing, from a Dock card's land log or the Wake's chip:
    *  its review (or its PR row) picked, at the Land stage. */
   async focusLanding(cwd: string, merge: string): Promise<void> {
-    if (!this.prs.some((p) => p.merge?.sha === merge)) await this.loadPrs();
-    const pr = this.prs.find((p) => p.merge?.sha === merge && (!cwd || p.cwd === cwd)) ?? this.prs.find((p) => p.merge?.sha === merge);
+    await this.focusPrBy((p) => p.merge?.sha === merge, cwd, "land");
+  }
+
+  /** A pull request, from the Wake's Lookout button on its card: its review
+   *  (or its PR row) picked, at the stage it has reached. */
+  async focusPr(cwd: string, url: string): Promise<void> {
+    const u = url.toLowerCase();
+    await this.focusPrBy((p) => p.url.toLowerCase() === u, cwd);
+  }
+
+  /** The PR row that matches, in cwd's workspace when there are two. A stage
+   *  picked by hand earlier gives way to the one asked for, or to the one
+   *  the PR has reached. */
+  private async focusPrBy(match: (p: PrRow) => boolean, cwd: string, stage?: Stage): Promise<void> {
+    if (!this.prs.some(match)) await this.loadPrs();
+    const pr = this.prs.find((p) => match(p) && (!cwd || p.cwd === cwd)) ?? this.prs.find(match);
     if (!pr) return;
     const same = (u: string) => u.toLowerCase() === pr.url.toLowerCase();
     const job = this.jobs.find((j) => j.repo && j.pr && same(`https://github.com/${j.repo}/pull/${j.pr}`));
     const other = this.others.find((o) => o.gh?.url && same(o.gh.url));
     const sel = job ? `job:${job.id}` : other ? `other:${other.id}` : `pr:${pr.url}`;
-    this.stageSel.set(sel, "land");
+    if (stage) this.stageSel.set(sel, stage);
+    else this.stageSel.delete(sel);
     await this.loadLanding(pr, false);
     this.pick(sel);
   }
