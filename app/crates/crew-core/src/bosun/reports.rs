@@ -1139,7 +1139,7 @@ pub fn loop_cadence_lines(dir: &Path) -> Vec<String> {
         .iter()
         .filter_map(|v| loops::parse(v).ok())
         .filter(|l| l.enabled)
-        .filter_map(|l| cadence_of(&l.prompt, &l, "prompt", "say \"since the last run\" instead, which the prompt's last-run line answers").map(|m| format!("Bosun loop {}: {m}", l.id)))
+        .filter_map(|l| cadence_of(&l.prompt, &l, "prompt", "say \"since the last run\" instead, which the prompt's last-run line answers from the loop's second run on").map(|m| format!("Bosun loop {}: {m}", l.id)))
         .collect()
 }
 

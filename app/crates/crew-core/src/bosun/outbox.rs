@@ -164,12 +164,37 @@ pub fn show(dir: &Path, id: &str) -> Result<Item, String> {
     read(&f)
 }
 
+/// How long a person's send or drop waits for outbox.lock. The lock file is
+/// in the Bosun's folder, so the Bosun can hold it; past this the send or
+/// drop says so instead of hanging the card or the shell.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// outbox.lock, held until the file is dropped, or an error once `wait` has
+/// passed.
+fn lock_within(dir: &Path, wait: std::time::Duration) -> Result<fs::File, String> {
+    use std::os::fd::AsRawFd;
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join("outbox.lock");
+    let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let end = std::time::Instant::now() + wait;
+    loop {
+        // SAFETY: flock on a descriptor opened above; LOCK_NB returns at once.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(f);
+        }
+        if std::time::Instant::now() >= end {
+            return Err(format!("the outbox is busy: {} was held for {:?} (by the Bosun, or another send); try again", path.display(), wait));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Take item `id` out of the queue for good, under the lock, if its file's
 /// bytes still have `sha`: moved into `to` (sent or dropped). A send needs
 /// a payload that checks; a drop takes any file, so a broken one can go.
 /// The item as taken, when it reads.
 fn take(dir: &Path, id: &str, sha: &str, to: &str) -> Result<Option<Item>, String> {
-    let _lock = crate::status::lock_file(dir, "outbox.lock");
+    let _lock = lock_within(dir, LOCK_WAIT)?;
     if !queue::valid_id(id) || !item_file(dir, id).exists() {
         return Err(format!("no outbox item {id} (seamux bosun outbox list names the waiting ones)"));
     }
@@ -207,8 +232,10 @@ fn short(sha: &str) -> &str {
 
 /// The person's send: dispatch item `id` as it was when they read it (`sha`),
 /// with `run` doing the dispatch (dispatch::run in the app and the CLI). The
-/// item is moved to sent/ first, so a second send finds nothing; a dispatch
-/// that fails puts it back. What dispatch made.
+/// item is moved to sent/ first, so a second send finds nothing. A dispatch
+/// that fails before it makes a worktree puts it back; one that fails after
+/// keeps it sent, with what failed, since a second send would make another
+/// worktree. What dispatch made.
 pub fn send_with(dir: &Path, id: &str, sha: &str, run: impl FnOnce(&Item) -> Result<Value, String>) -> Result<Value, String> {
     let i = take(dir, id, sha, "sent")?.ok_or("no outbox item to send")?;
     let sent = outbox_dir(dir).join("sent").join(format!("{id}.json"));
@@ -220,11 +247,18 @@ pub fn send_with(dir: &Path, id: &str, sha: &str, run: impl FnOnce(&Item) -> Res
             let _ = loops::write_json(&sent, &v);
             Ok(made)
         }
-        Err(e) => {
-            // Back where it was, byte for byte, so its sha still matches the card.
-            let _ = fs::rename(&sent, item_file(dir, id));
-            Err(e)
+        Err(e) if e.contains(crate::worktree::KEPT_AT) => {
+            let mut v = loops::read_json(&sent).unwrap_or_else(|| i.json());
+            v["failed"] = json!(e);
+            v["sentAt"] = json!(super::launch::now_secs());
+            let _ = loops::write_json(&sent, &v);
+            Err(format!("{e}; the item stays sent, so a second send makes no second worktree"))
         }
+        // Back where it was, byte for byte, so its sha still matches the card.
+        Err(e) => match fs::rename(&sent, item_file(dir, id)) {
+            Ok(()) => Err(e),
+            Err(r) => Err(format!("{e}; and it could not go back to the outbox ({r}), so it waits at {}", sent.display())),
+        },
     }
 }
 
@@ -461,6 +495,43 @@ mod tests {
         let i = add(&d, "3fa9c1", "shop", "retry-cap-3fa9c1", BRIEF, 100).unwrap();
         assert_eq!(send_with(&d, "3fa9c1", &i.sha, |_| Err("no repo shop".into())).unwrap_err(), "no repo shop");
         assert_eq!(show(&d, "3fa9c1").unwrap().sha, i.sha, "byte for byte, so the card can send it again");
+        // A move back that fails says where the item is.
+        let ob = outbox_dir(&d);
+        let ro = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&ob, fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let e = send_with(&d, "3fa9c1", &i.sha, |_| {
+            ro(0o555);
+            Err("no repo shop".into())
+        })
+        .unwrap_err();
+        ro(0o755);
+        assert!(e.starts_with("no repo shop; and it could not go back") && e.contains("sent/3fa9c1.json"), "{e}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_dispatch_that_made_a_worktree_stays_sent() {
+        let d = tmp("kept");
+        let i = add(&d, "3fa9c1", "shop", "retry-cap-3fa9c1", BRIEF, 100).unwrap();
+        let fail = format!("cmux is not running ({} /c/shop.worktrees/retry-cap-3fa9c1)", crate::worktree::KEPT_AT);
+        let e = send_with(&d, "3fa9c1", &i.sha, |_| Err(fail.clone())).unwrap_err();
+        assert!(e.starts_with(&fail) && e.contains("stays sent"), "{e}");
+        assert!(list(&d).0.is_empty(), "nothing left to send twice");
+        assert_eq!(loops::read_json(&d.join("outbox/sent/3fa9c1.json")).unwrap()["failed"], json!(fail));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_held_lock_fails_a_send_instead_of_hanging() {
+        let d = tmp("lock");
+        let held = lock_within(&d, std::time::Duration::ZERO).unwrap();
+        let t = std::time::Instant::now();
+        let e = lock_within(&d, std::time::Duration::from_millis(100)).unwrap_err();
+        assert!(e.contains("outbox is busy") && t.elapsed() < std::time::Duration::from_secs(5), "{e}");
+        std::mem::drop(held);
+        assert!(lock_within(&d, std::time::Duration::ZERO).is_ok(), "free once the holder lets go");
         let _ = fs::remove_dir_all(&d);
     }
 
