@@ -183,9 +183,13 @@ const shotOrThrow = async (page, file, loc) => {
     const m = 20
     const x = Math.max(0, b.x - m)
     const y = Math.max(0, b.y - m)
-    await page.screenshot({ path, fullPage: true,
-      clip: { x, y, width: Math.min(b.W - x, b.width + 2 * m), height: Math.min(b.H - y, b.height + 2 * m) } })
-    await pinned.evaluate((ns) => ns.forEach((n) => { n.style.visibility = '' }))
+    try {
+      await page.screenshot({ path, fullPage: true,
+        clip: { x, y, width: Math.min(b.W - x, b.width + 2 * m), height: Math.min(b.H - y, b.height + 2 * m) } })
+    } finally {
+      // A failed shot is reported and the take goes on: the bars come back either way.
+      await pinned.evaluate((ns) => ns.forEach((n) => { n.style.visibility = '' }))
+    }
   } else await page.screenshot({ path })
   console.log(`  shot ${file}.png`)
 }
