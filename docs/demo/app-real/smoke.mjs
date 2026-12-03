@@ -93,8 +93,13 @@ try {
     "-e", `SEAMUX_WORKSPACE_ID=${ws.id}`, "-e", `SEAMUX_PANE_ID=${pane}`, "-e", "SEAMUX_BACKEND=tmux", "/bin/sh"], { env });
   r.panes.push({ id: pane, ws: ws.id, session: `seamux-${pane}`, cwd: ws.cwd, created: Math.floor(Date.now() / 1000) });
   fs.writeFileSync(reg, JSON.stringify(r, null, 2));
-  const wall = await page.waitForFunction(() => (window.__seamuxBridge.events["wall:frame"] || 0) > 0, null, { timeout: 30000 }).then(() => true, () => false);
-  step(wall, "a wall:frame from the real wall reached the page over /events");
+  // Any frame will not do: the first pane's may already have come. The one
+  // that counts lists the new pane among its tiles.
+  const wall = await page.waitForFunction(p => {
+    const f = window.__seamuxBridge.last["wall:frame"];
+    return !!f && (f.tiles || []).some(t => String(t.surface).toUpperCase() === p);
+  }, pane, { timeout: 30000 }).then(() => true, () => false);
+  step(wall, "a wall:frame listing the new pane reached the page over /events");
 
   // 2. The Lookout tab, with the world's PR from the real landing_prs.
   await page.locator("#strip .tab", { hasText: "Lookout" }).first().click();

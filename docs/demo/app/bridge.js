@@ -11,12 +11,13 @@
 // bridge sends on /__bridge/events is emitted here, so a listener hears it as
 // it would from the app.
 //
-// window.__seamuxBridge counts what came over: events by name, invokes by
-// command, and failures, for a judge or the smoke to read.
+// window.__seamuxBridge counts what came over: events by name (and the last
+// payload of each, in `last`), invokes by command, and failures, for a judge
+// or the smoke to read.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 const BASE = "/__bridge";
-const seen = { events: {}, invokes: {}, failed: {}, connected: false };
+const seen = { events: {}, last: {}, invokes: {}, failed: {}, connected: false };
 window.__seamuxBridge = seen;
 
 mockWindows("main");
@@ -55,5 +56,6 @@ es.onmessage = (m) => {
   try { e = JSON.parse(m.data); } catch { return; }
   if (!e || typeof e.event !== "string") return;
   seen.events[e.event] = (seen.events[e.event] || 0) + 1;
+  seen.last[e.event] = e.payload;
   window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: e.event, payload: e.payload });
 };

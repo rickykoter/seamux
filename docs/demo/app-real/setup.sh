@@ -21,6 +21,13 @@
 #   $HOME/.local/bin/seamux  the seamux CLI built beside the bridge
 set -eu
 : "${HARNESS_CACHE:?the app-real harness runs under the scenarios judge, which sets HARNESS_CACHE}"
+# It deletes and remakes $HOME/world and $HOME/st: only ever under the
+# judge's temp HOME (deep-plan/lib/judge.mjs, a dp-judge-* folder), never a
+# person's.
+case "$HOME" in
+  */dp-judge-*/home) ;;
+  *) echo "app-real: HOME is $HOME, not a scenarios judge's temp home; run it through the judge or docs/demo/app-real/smoke.mjs" >&2; exit 2 ;;
+esac
 REPO=$(pwd -P)
 WORLD="$HOME/world"
 STATE="$HOME/st"
@@ -37,8 +44,16 @@ CARGO_TARGET_DIR="$HARNESS_CACHE/target" cargo build --quiet --manifest-path app
 export npm_config_cache="$HARNESS_CACHE/npm"
 # The same folder the harness exports to the judge's shell.
 export PLAYWRIGHT_BROWSERS_PATH="$HARNESS_CACHE/ms-playwright"
-(cd app && npm ci --silent --no-audit --no-fund)
-(cd docs/demo/reel && npm ci --silent --no-audit --no-fund --ignore-scripts && npx playwright-core install chromium-headless-shell >/dev/null)
+# Installed only when missing or older than the lockfile: a judge's fresh
+# worktree gets a clean install, and a checkout someone works in (smoke.mjs
+# runs in place) keeps the node_modules its tools are using.
+deps() {
+  [ -f "$1/node_modules/.package-lock.json" ] && [ "$1/node_modules/.package-lock.json" -nt "$1/package-lock.json" ] && return 0
+  (cd "$1" && shift && npm ci --silent --no-audit --no-fund "$@")
+}
+deps app
+deps docs/demo/reel --ignore-scripts
+(cd docs/demo/reel && npx playwright-core install chromium-headless-shell >/dev/null)
 
 # The world.
 rm -rf "$WORLD" "$STATE"

@@ -5,6 +5,10 @@
 set -eu
 : "${HARNESS_CACHE:?the app-real harness runs under the scenarios judge, which sets HARNESS_CACHE}"
 : "${PORT:?the judge picks a free PORT}"
+case "$HOME" in
+  */dp-judge-*/home) ;;
+  *) echo "app-real: HOME is $HOME, not a scenarios judge's temp home" >&2; exit 2 ;;
+esac
 REPO=$(pwd -P)
 HERE="$REPO/docs/demo/app-real"
 WORLD="$HOME/world"
