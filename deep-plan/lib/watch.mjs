@@ -630,13 +630,21 @@ function landFailure(e) {
   if (why.length > REASON_MAX) why = why.slice(0, REASON_MAX - 1) + "…";
   return { red: `the landing failed at ${where}: ${why || "no reason recorded"}` };
 }
-function landed(root, d) {
+// Only the seamux app starts a landing by itself. When none has started
+// this long after the merge, no app is watching: the wait says how to run
+// it by hand, so a watch outside the app does not wait on nothing forever.
+export const LAND_UNSTARTED_S = 10 * 60;
+function landed(root, d, at = Date.now()) {
   const plan = landPlan(root, d.merge);
   if (plan.error || !plan.recipes.length) return { live: d.mergedAt };
   const s = landStatus(root, d.merge);
   const rs = Object.values((s && s.recipes) || {});
   const failed = rs.find(r => r.status === "failed");
   if (failed) return landFailure(failed);
+  if (!rs.length && at - d.mergedAt > LAND_UNSTARTED_S * 1000) {
+    const keys = plan.recipes.map(r => r.key).join(", ");
+    return { wait: `no landing of ${d.merge.slice(0, 8)} has started, so the seamux app is not watching this repo: for each recipe (${keys}) the person runs \`deep-plan land run --repo ${root} --merge ${d.merge} --recipe <key>\`, or \`deep-plan land skip\` with the same flags`, unstarted: true };
+  }
   if (rs.length < plan.recipes.length || rs.some(r => r.status !== "done" && r.status !== "skipped"))
     return { wait: `the landing of ${d.merge.slice(0, 8)} is not done yet` };
   return { live: Math.max(...rs.map(r => r.ended || 0), d.mergedAt) };
@@ -696,10 +704,10 @@ export function deployLook({ slug, root, w, pr, at }) {
   }
   const d = w.deploy;
   if (!d.live) {
-    const l = landed(root, d);
+    const l = landed(root, d, at);
     if (l.unlanded) return end(`${l.unlanded}; no revert, since a landing that never went live says nothing against the code`, "unlanded");
     if (l.red) { const rv = openRevert(slug, root, w, l.red); d.revert = rv; return end(`${l.red}; ${rv.url ? `draft revert PR ${rv.url}` : `no revert opened (${rv.error})`}`, "red"); }
-    if (l.wait) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: l.wait, pr: pr.number, merge: d.merge }; }
+    if (l.wait) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: l.wait, ...(l.unstarted ? { unstarted: true } : {}), pr: pr.number, merge: d.merge }; }
     d.live = l.live;
   }
   // The recipes as the checkout holds them now, by the keys the merge chose.

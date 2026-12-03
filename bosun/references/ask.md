@@ -26,12 +26,20 @@ are told when it ends.
 | Exit | What it means | Then |
 |---|---|---|
 | 0 | the answer is on stdout | use it |
-| 3 | still waiting; stderr names the id (`bosun ask <id>: ...`) | `seamux bosun ask --id <id>`, again in the background |
-| 1 | nothing was queued | tell the person; `seamux bosun status` says whether the Bosun runs |
+| 3 | still waiting; stderr names the id (`bosun ask <id>: ...`) | `seamux bosun ask --id <id>`, again in the background, at most twice |
+| 1 | no Bosun is running, so nothing was queued or the wait stopped | answer it yourself (below) |
+| 127 | `seamux` is not installed here | answer it yourself (below) |
 | 2 | bad arguments | fix the call |
 
-The Bosun runs only on the seamux app's tmux backend. On cmux there is none
-to ask: say so to the person rather than retrying.
+## When there is no Bosun
+
+The Bosun runs only in the seamux app, on its tmux backend. In cmux, a plain
+terminal, Claude desktop or a cloud session there is usually none. Then say
+so in one line and answer the question now, with this session's own tools:
+the repos you can read, and any MCP servers this session has. Don't make the
+answer wait on a Bosun, and don't start one with `seamux bosun ensure` or ask
+the person to start the app first. After two re-waits with no answer, stop
+and tell the person the id, so they can look in the Bosun.
 
 ## Use the answer
 

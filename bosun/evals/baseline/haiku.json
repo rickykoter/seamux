@@ -5,6 +5,33 @@
   "claudeVersion": "2.1.330",
   "costUsd": 0.1182,
   "cases": {
+    "answers-without-a-bosun": {
+      "runs": 3,
+      "score": 0.8333,
+      "graders": {
+        "fallback": 2,
+        "fired": 3
+      },
+      "errors": 0,
+      "perRun": {
+        "score": [
+          0.8333,
+          0.2887
+        ],
+        "costUsd": [
+          0.0047,
+          0.0007
+        ],
+        "seconds": [
+          41.3333,
+          34.3851
+        ],
+        "turns": [
+          3.6667,
+          0.5774
+        ]
+      }
+    },
     "asks-without-blocking": {
       "runs": 3,
       "score": 1.0,

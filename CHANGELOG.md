@@ -6,6 +6,18 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Every skill checked without the app.** deep-plan, lookout, chartroom,
+  restack, humanize and bash-guard were run with no seamux app, cmux, crew
+  or `seamux` on PATH. A watch on a merge whose landing never starts, as
+  happens without the app, now names the `deep-plan land run` commands to
+  run by hand after 10 minutes instead of waiting forever. The deep-plan,
+  lookout and chartroom hooks find node outside PATH, as their `bin/`
+  scripts do, so the gate holds in a Claude desktop session started from
+  the GUI. With no Bosun running, `seamux bosun ask --id` stops at once,
+  and an asking session answers the question itself. lookout's page and
+  README no longer say comments need crew, and a cloud session's panel
+  hint names the workflow's script. docs/ADOPTING.md has a new section on
+  what works without the app.
 - **Park a workspace.** The Hide menu has a new item, Park: close it,
   resume on return. It hides the row and closes the workspace's terminal
   and Claude, at once or when the running turn ends, and keeps the

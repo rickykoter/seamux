@@ -39,7 +39,7 @@ All files are in `references/`. **Anything over about 150 words must read at lea
 If you can run code, scan the input before rewriting and the final text before returning it:
 
 ```
-python3 scripts/scan.py FILE        # or: echo "text" | python3 scripts/scan.py
+python3 <this skill's directory>/scripts/scan.py FILE    # or pipe the text in on stdin
 ```
 
 It flags dashes, curly quotes, emoji, bold density, inline-header lists, title-case headings, watched words and phrases, personified-code candidates, and very long sentences, with line numbers. Hits are candidates; judge each in context. It cannot reliably detect stacked nouns, dropped "that," or most subject-verb gaps, so read for those yourself. The final text should have zero dash hits.

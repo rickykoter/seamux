@@ -1,6 +1,6 @@
 ---
 name: "bosun"
-description: "Runs the Bosun, the long-running read-only Claude session over the code root, and hands it questions from any other session. In the Bosun (its system prompt contains 'You are the Bosun'), use it for a sitrep across the repos (branches, open PRs, live workspaces, recent deploys), for every answer, including a queued '[Ask ID from WHO]', which gets a source on every fact and a log entry, and to dispatch real work to a new workspace. In any other session, use it when a question cuts across repos or needs a Snowflake, Datadog, Splunk or Jira lookup and no code change here: ask the Bosun with seamux bosun ask instead of digging through other repos yourself."
+description: "Runs the Bosun, the long-running read-only Claude session over the code root, and hands it questions from any other session. In the Bosun (its system prompt contains 'You are the Bosun'), use it for a sitrep across the repos (branches, open PRs, live workspaces, recent deploys), for every answer, including a queued '[Ask ID from WHO]', which gets a source on every fact and a log entry, and to dispatch real work to a new workspace. In any other session, use it when a question cuts across repos or needs a Snowflake, Datadog, Splunk or Jira lookup and no code change here: ask the Bosun with seamux bosun ask instead of digging through other repos yourself, and answer it yourself when no Bosun runs."
 ---
 
 # Bosun
@@ -18,7 +18,8 @@ dashboards, tickets and data say. Real work goes out to a workspace. The
   skill's references (`~/.claude/crew/bosun` unless `CREW_DURABLE_DIR`
   moves it). That folder is the one place you may write.
 - **Any other session** (a workspace, a plain terminal) is an asker. Read
-  [references/ask.md](references/ask.md) and stop here.
+  [references/ask.md](references/ask.md) and stop here. Without the seamux
+  app there is no Bosun, and ask.md says how to answer without one.
 
 ## Rules that always apply in the Bosun
 
