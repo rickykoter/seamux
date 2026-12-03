@@ -1,7 +1,7 @@
 // node app/ui/release_probe.ts — the Lookout tab's rail from review to
 // release (release.ts): each stage's state, where a change opens, and a
 // list row's chip, with no DOM. Node runs this file as TypeScript.
-import { asksShip, chipFor, shipItOffer, shipItSaid, shipSummary, stageFor, stagesOf, took, watchLine, watchStopOffer, watchStopSaid, type Landing, type PrRow, type ShipView, type WatchRecord } from "./release.ts";
+import { asksShip, chipFor, refusedAt, shipItOffer, shipItSaid, shipSummary, stageFor, stagesOf, took, watchCard, watchLine, watchStopOffer, watchStopSaid, type Landing, type PrRow, type ShipView, type WatchRecord } from "./release.ts";
 
 const checks: [string, boolean, string?][] = [];
 const ok = (name: string, cond: boolean, detail = "") => checks.push([name, cond, detail]);
@@ -103,6 +103,33 @@ ok("open: a merged PR with no landing opens at Merge", stageFor(true, merged(), 
   ok("watch: the Stop answer says what happened",
     watchStopSaid({ status: "stopped", why: "stopped by the person" }) === "Watch stopped: stopped by the person." &&
     watchStopSaid({ status: "none" }) === "There was no watch to stop." && watchStopSaid({ status: "done", why: "PR #7 was closed" }) === "The watch had already ended (done: PR #7 was closed).");
+  // The card the Merge stage draws of it, and what bash-guard refused it.
+  const NOW = new Date(2026, 10, 27, 14, 30).getTime(), at = (h: number, m: number, d = 27) => new Date(2026, 10, d, h, m).getTime();
+  const held = (n: number, count = n) => ({ count, last: Array.from({ length: Math.min(n, 3) }, (_, i) => ({ at: at(14, 2 - i), reason: i ? "a push in a watch to anything but origin's dev/x" : "a curl, wget, httpie or xh write to GitHub's API in a watch other than a rerun or a comment on its PR", command: `cmd ${i}` })) });
+  const card = (o: Partial<WatchRecord> = {}, merged = false) => watchCard(wv(rec(o)), 7, merged, NOW);
+  {
+    const c = card();
+    ok("card: a running watch says Running, its level and PR, its rounds and spend, and its last act", !!c && c.running && c.word === "Running" &&
+      c.title === "at fix \u00b7 Watch on PR #7" && c.lines.join("|") === "1 of 3 rounds \u00b7 16,773 of 2,000,000 tokens|Last: pushed round 1 (6dc76531): the probe asserted the old text.", JSON.stringify(c));
+    ok("card: no spend, no last act, no line for them", card({ spend: "", last: "" })!.lines.join("|") === "1 of 3 rounds");
+    ok("card: on a merged PR a running watch watches the landing", card({}, true)!.title === "at fix \u00b7 Watch on PR #7 \u00b7 watching the landing");
+    const e = card({ status: "bound", why: "3 fix rounds are pushed." }, true)!;
+    ok("card: an ended watch says how it ended, why, and that it pushes nothing more", !e.running && e.word === "Stopped at a bound" && e.title === "\u00b7 Watch on PR #7" &&
+      e.lines.join("|") === "3 fix rounds are pushed: it pushes nothing more. 1 of 3 rounds \u00b7 16,773 of 2,000,000 tokens.", JSON.stringify(e));
+    ok("card: a word for every end, and a reason when none was recorded", card({ status: "stopped" })!.word === "Stopped" && card({ status: "done" })!.word === "Ended" &&
+      card({ status: "red" })!.word === "Found a red signal after the landing" && card({ status: "new" })!.word === "New" && /^No reason recorded: /.test(card({ status: "stopped" })!.lines[0]));
+    ok("card: only for a watch on this PR, as its line is (f9)", watchCard(wv(rec()), 8) === undefined && watchCard(wv(null), 7) === undefined && watchCard(null, 7) === undefined && watchCard(v(), 7) === undefined);
+    ok("card: nothing refused, or a deep-plan that does not say, shows no list", card()!.refused === null && card({ refused: { count: 0, last: [] } })!.refused === null);
+    const one = card({ refused: held(1) })!.refused!, two = card({ refused: held(2) })!.refused!;
+    ok("card: the folded line counts the refusals and says the last one, its reason cut short, and when",
+      one.summary === "1 command refused by bash-guard \u00b7 last: a curl, wget, httpie or xh write to GitHub's API at 14:02" && two.summary.startsWith("2 commands refused by bash-guard \u00b7 last: a curl"), one.summary);
+    ok("card: the list has each one's time, whole reason and command", two.rows.length === 2 && two.rest === "" && two.rows[1].at === "14:01" && two.rows[1].reason === "a push in a watch to anything but origin's dev/x" && two.rows[1].command === "cmd 1");
+    ok("card: past three, it says how many of how many", card({ refused: held(3, 12) })!.refused!.rest === "The newest 3 of 12." && card({ refused: held(3) })!.refused!.rest === "");
+    const many = card({ refused: held(3, 50) })!.refused!;
+    ok("card: 50 is 50 or more, in both places", many.summary.startsWith("50+ commands refused") && many.rest === "The newest 3 of 50+.", JSON.stringify(many));
+    ok("card: a refusal of another day says the day", refusedAt(at(9, 5), NOW) === "09:05" && /26/.test(refusedAt(at(23, 59, 26), NOW)) && refusedAt(at(23, 59, 26), NOW).endsWith(" 23:59"));
+    ok("card: an ended watch still lists what was refused", card({ status: "stopped", why: "x", refused: held(2) })!.refused!.rows.length === 2);
+  }
   ok("watch: a merged PR still asks for ship's verdict, so the watch on its landing shows and can be stopped; a closed one or a row with no worktree does not",
     asksShip(pr()) && asksShip(merged()) && !asksShip(pr({ state: "closed" })) && !asksShip(pr({ cwd: "" })));
 }

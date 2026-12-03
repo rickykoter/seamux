@@ -183,6 +183,19 @@ export type WatchRecord = {
   spend: string;
   startedAt: string;
   last: string;
+  /** What bash-guard refused it since it began (none before watchView had
+   *  it): the newest three, newest first, at in ms. It keeps the last 50. */
+  refused?: { count: number; last: { at: number; reason: string; command: string }[] };
+};
+
+/** What the Merge stage's watch card shows. */
+export type WatchCard = {
+  running: boolean;
+  pr: number;
+  word: string;
+  title: string;
+  lines: string[];
+  refused: { summary: string; rows: { at: string; reason: string; command: string }[]; rest: string } | null;
 };
 
 /** What `deep-plan watch stop --from person --json` answered the person's
@@ -216,6 +229,41 @@ export function watchLine(v: ShipView | null, prNumber: number | null = null): s
   if (w.status !== "running") return `Watch on PR #${w.pr} ${WATCH_ENDED[w.status] ?? w.status}: ${w.why || "no reason recorded"}.`;
   const spend = w.spend ? `, ${w.spend}` : "";
   return `Watch on PR #${w.pr}: running at ${w.level}, ${w.rounds} of ${w.maxRounds} rounds${spend}.${w.last ? ` Last: ${w.last}.` : ""}`;
+}
+
+/** What bash-guard keeps of a watch's refusals: a count of it is "or more". */
+const HELD_MAX = 50;
+
+/** A refusal's time: the hour and minute, with the day when it is not now's. */
+export function refusedAt(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  const t = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return d.toDateString() === new Date(now).toDateString() ? t : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${t}`;
+}
+
+/** The watch's card: only for a watch on this PR, as its line is (f9). merged:
+ *  the PR is in, so a running watch is on its landing. Pure, for the probe. */
+export function watchCard(v: ShipView | null, prNumber: number | null = null, merged = false, now = Date.now()): WatchCard | undefined {
+  const w = v?.watch?.record;
+  if (!w || (prNumber !== null && w.pr !== prNumber)) return undefined;
+  const running = w.status === "running";
+  const cap = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+  const spent = `${w.rounds} of ${w.maxRounds} rounds${w.spend ? ` \u00b7 ${w.spend}` : ""}`;
+  const why = cap((w.why || "no reason recorded").replace(/\.$/, ""));
+  const r = w.refused;
+  const n = r ? (r.count >= HELD_MAX ? `${HELD_MAX}+` : String(r.count)) : "";
+  return {
+    running, pr: w.pr,
+    word: running ? "Running" : cap(WATCH_ENDED[w.status] ?? w.status),
+    title: running ? `at ${w.level} \u00b7 Watch on PR #${w.pr}${merged ? " \u00b7 watching the landing" : ""}` : `\u00b7 Watch on PR #${w.pr}`,
+    lines: running ? [spent, ...(w.last ? [`Last: ${w.last.replace(/\.$/, "")}.`] : [])] : [`${why}: it pushes nothing more. ${spent}.`],
+    refused: r && r.count && r.last.length ? {
+      // The reason up to " in a watch": the rest of it is in the list.
+      summary: `${n} command${r.count === 1 ? "" : "s"} refused by bash-guard \u00b7 last: ${r.last[0].reason.replace(/ in a watch\b.*$/, "")} at ${refusedAt(r.last[0].at, now)}`,
+      rows: r.last.map((x) => ({ at: refusedAt(x.at, now), reason: x.reason, command: x.command })),
+      rest: r.count > r.last.length ? `The newest ${r.last.length} of ${n}.` : "",
+    } : null,
+  };
 }
 
 /** Whether the Merge stage asks deep-plan ship for its verdict: for an open
@@ -319,36 +367,141 @@ export function mergePanel(pr: PrRow, open: (url: string) => void, ship: ShipVie
       : offer.show ? "Merge here with Ship it, or on GitHub; seamux lands the merge once it is in."
       : "Merging happens on GitHub; seamux lands the merge once it is in."));
   }
-  // The watch goes on after the merge (it watches the landing), so its line
-  // and Stop show at every state.
-  const wl = watchLine(ship, pr.n);
-  if (wl) box.append(el("p", "r-detail r-watch", wl));
-  if (stopWatch && watchStopOffer(ship, pr.n)) box.append(stopWatchButton(ship!, stopWatch));
+  // The watch goes on after the merge (it watches the landing), so its card
+  // shows at every state.
+  const wc = watchCard(ship, pr.n, pr.state === "merged");
+  if (wc) box.append(watchCardEl(wc, pr.url, watchStopOffer(ship, pr.n) ? stopWatch : null));
   box.append(button("Open on GitHub", "Open the pull request in the browser", () => open(pr.url)));
   return box;
 }
 
+/** What the person has open or under way on a PR's watch card. The stage is
+ *  built again on every redraw (the PR list's is every 30 s), so this
+ *  outlives the card: the refused list open, Stop armed, Stop under way. */
+type CardUi = { open: boolean; ask: boolean; stopping: boolean };
+const cardUi = new Map<string, CardUi>();
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function icon(cls: string, box: number, shapes: [string, Record<string, string>][]): SVGSVGElement {
+  const s = document.createElementNS(SVG_NS, "svg");
+  s.setAttribute("class", cls);
+  s.setAttribute("viewBox", `0 0 ${box} ${box}`);
+  s.setAttribute("aria-hidden", "true");
+  for (const [tag, at] of shapes) {
+    const e = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(at)) e.setAttribute(k, v);
+    s.append(e);
+  }
+  return s;
+}
+const stopIcon = () => icon("rw-ico", 10, [["rect", { x: "1", y: "1", width: "8", height: "8", rx: "1.5" }]]);
+const heldIcon = () => icon("rw-ico line", 12, [["path", { d: "M6 1.2 10.2 3v3c0 2.4-1.8 4.3-4.2 4.9C3.6 10.3 1.8 8.4 1.8 6V3Z" }], ["path", { d: "M4.4 6h3.2" }]]);
+const chevIcon = () => icon("rw-ico line rw-chev", 12, [["path", { d: "M4.5 3 7.5 6 4.5 9" }]]);
+
+/** The watch's card on the Merge stage (chartroom chart watch-block's Watch
+ *  card, version 2): where it stands, Stop watch, rounds and spend, its last
+ *  act, and what bash-guard refused it, folded. */
+function watchCardEl(c: WatchCard, key: string, stop: (() => Promise<WatchStopped>) | null): HTMLElement {
+  const ui = cardUi.get(key) ?? { open: false, ask: false, stopping: false };
+  cardUi.set(key, ui);
+  const card = el("section", `rw-card${c.running ? "" : " ended"}`);
+  card.setAttribute("aria-label", `The watch on PR #${c.pr}`);
+  const head = el("div", "rw-head");
+  head.append(el("span", `r-dot${c.running ? " running" : ""}`), el("span", `rw-word${c.running ? " running" : ""}`, c.word), el("span", "rw-title", c.title));
+  card.append(head);
+  if (stop && c.running) {
+    const said = el("p", "rw-said");
+    said.setAttribute("aria-live", "polite");
+    head.append(stopWatchButton(c.pr, ui, said, stop));
+    card.append(said);
+  }
+  for (const l of c.lines) card.append(el("p", "r-detail", l));
+  const r = c.refused;
+  if (r) {
+    const d = el("details", "rw-held");
+    d.open = ui.open;
+    d.addEventListener("toggle", () => { if (d.isConnected) ui.open = d.open; });
+    const sum = el("summary", "rw-refused");
+    sum.append(heldIcon(), el("span", "", r.summary), chevIcon());
+    const ul = el("ul", "rw-held-list");
+    for (const row of r.rows) {
+      const li = el("li", "rw-held-row");
+      li.append(el("span", "rw-held-at", row.at), el("span", "rw-held-why", row.reason), el("code", "rw-held-cmd", row.command));
+      ul.append(li);
+    }
+    d.append(sum, ul);
+    if (r.rest) d.append(el("p", "rw-held-rest", r.rest));
+    card.append(d);
+  }
+  return card;
+}
+
 /** Stop watch, in two clicks, as Ship it: the first asks, the second stops.
- *  It takes no focus when drawn (L12), and says what the watch answered. */
-function stopWatchButton(v: ShipView, go: () => Promise<WatchStopped>): HTMLElement {
-  const wrap = el("div", "r-watchstop");
-  const said = el("p", "r-detail");
-  const n = v.watch?.record?.pr;
-  const b = button("Stop watch", `Stop the watch on PR #${n}: it pushes nothing more and says so on the PR`, () => {
-    if (b.dataset.ask !== "1") {
-      b.dataset.ask = "1";
-      b.textContent = `Stop the watch on PR #${n}`;
-      b.title = "Click again to stop it";
+ *  It takes no focus when drawn (L12). Armed, it takes focus itself (WebKit
+ *  gives a clicked button none), so Esc reaches it and cancels instead of
+ *  hiding the window; a click elsewhere, or focus moving on, cancels too.
+ *  One width at rest and armed, so the second click lands where the first
+ *  did. said is where it says what it asks and what the watch answered. */
+function stopWatchButton(n: number, ui: CardUi, said: HTMLElement, go: () => Promise<WatchStopped>): HTMLElement {
+  const b = el("button", "rw-stop");
+  b.type = "button";
+  const label = el("span", "");
+  b.append(stopIcon(), label);
+  const draw = () => {
+    if (ui.ask) b.dataset.ask = "1"; else delete b.dataset.ask;
+    b.disabled = ui.stopping;
+    label.textContent = ui.stopping ? "Stopping\u2026" : ui.ask ? `Stop the watch on PR #${n}?` : "Stop watch";
+    b.title = ui.ask ? "Click again to stop it" : `Stop the watch on PR #${n}: it pushes nothing more and says so on the PR`;
+    said.className = `rw-said${ui.ask ? " ask" : ""}`;
+    said.textContent = ui.stopping ? `Stopping the watch on PR #${n}\u2026`
+      : ui.ask ? "Click again to stop it: the watch pushes nothing more and says so on the PR. Esc or clicking elsewhere cancels." : "";
+  };
+  const cancel = () => { if (ui.ask) { ui.ask = false; draw(); } };
+  // A click elsewhere cancels once it is over: the hint going takes a line
+  // out of the card, and on the way down that would move what is under the
+  // pointer and lose the click.
+  let pressing = false;
+  const over = () => window.setTimeout(() => { pressing = false; if (b.isConnected) cancel(); }, 0);
+  const elsewhere = (e: Event) => {
+    if (b.isConnected && ui.ask && b.contains(e.target as Node)) return;
+    document.removeEventListener("pointerdown", elsewhere, true);
+    if (!b.isConnected || !ui.ask) return;
+    pressing = true;
+    for (const up of ["pointerup", "pointercancel"]) document.addEventListener(up, over, { capture: true, once: true });
+  };
+  const armed = () => { document.addEventListener("pointerdown", elsewhere, true); b.focus({ preventScroll: true }); };
+  b.addEventListener("click", () => {
+    if (!ui.ask) {
+      ui.ask = true;
+      draw();
+      armed();
       return;
     }
-    b.disabled = true;
-    b.textContent = "Stopping…";
+    ui.ask = false;
+    ui.stopping = true;
+    draw();
     void go().then(
-      (r) => { said.textContent = watchStopSaid(r); b.textContent = "Stopped"; delete b.dataset.ask; },
-      (e) => { said.textContent = `Could not stop the watch: ${e}`; b.textContent = "Stop watch"; b.disabled = false; delete b.dataset.ask; });
+      (r) => { ui.stopping = false; draw(); b.disabled = true; said.textContent = watchStopSaid(r); },
+      (e) => { ui.stopping = false; draw(); said.className = "rw-said bad"; said.textContent = `Could not stop the watch: ${e}`; });
   });
-  wrap.append(b, said);
-  return wrap;
+  // WebKit takes the focus from a button the mouse goes down on: armed, that
+  // would cancel the ask before the second click lands.
+  b.addEventListener("mousedown", (e) => { if (ui.ask) e.preventDefault(); });
+  b.addEventListener("keydown", (e) => {
+    // A held Enter must not ask and answer in one press.
+    if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+    if (e.key !== "Escape" || !ui.ask) return;
+    // Not the document's Escape, which hides the whole window.
+    e.stopPropagation();
+    e.preventDefault();
+    cancel();
+  });
+  // A redraw takes the armed button away and draws another: that is no blur
+  // of the person's, so it is looked at once the page has settled.
+  b.addEventListener("blur", () => window.setTimeout(() => { if (b.isConnected && !pressing && document.activeElement !== b) cancel(); }, 0));
+  draw();
+  if (ui.ask) window.setTimeout(() => { if (b.isConnected && ui.ask) armed(); }, 0);
+  return b;
 }
 
 /** Ship it, in two clicks: the first asks, the second merges. It takes no

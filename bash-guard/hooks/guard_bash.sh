@@ -142,7 +142,9 @@ json_str() {
 
 # crew's state folder, where the app reads what bash-guard writes: the same
 # place crew-core's xdg_cache() names.
-state_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/cmux-crew"
+# With no HOME there is no folder, and nothing is told: the guard still checks
+# the command (set -u would end it, and its hook fails closed).
+state_dir="${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/cmux-crew"
 
 # What a held record lets the person do with a blocked command (ADR 0095):
 # run it (the git blocks), only copy it (the rest), or nothing (a hook or
@@ -190,6 +192,73 @@ write_state() {
   fi
 }
 
+# clip TEXT N: sets clipped to TEXT's first N bytes, less a character cut in
+# two at their end (matching is byte-wise here, and a reader of UTF-8 may
+# refuse a file that holds half of one).
+clipped=""
+clip() {
+  local c k=0 need=0
+  clipped="${1:0:$2}"
+  [ "${#1}" -gt "$2" ] || return 0
+  while [ "$k" -lt 4 ] && [ "$k" -lt "${#clipped}" ]; do
+    k=$((k + 1))
+    c="${clipped:${#clipped}-k:1}"
+    case "$c" in
+      [$'\x80'-$'\xbf']) ;;
+      [$'\xc0'-$'\xdf']) need=2; break ;;
+      [$'\xe0'-$'\xef']) need=3; break ;;
+      [$'\xf0'-$'\xf7']) need=4; break ;;
+      *) break ;;
+    esac
+  done
+  [ "$need" -le "$k" ] || clipped="${clipped:0:${#clipped}-k}"
+}
+
+# What bash-guard refused a watch (ADR: the record of a watch's refusals): one
+# JSON line per refusal in watch-held-<slug>.jsonl in crew's state folder, its
+# last 50 kept. deep-plan's watchView reads the lines since the watch began,
+# and the Merge stage lists them; the file outlives the watch. It is written
+# whatever terminal the watch runs in. watch_slug is the plan's slug, read
+# from SEAMUX_WATCH (<slug>:<branch>); one that is not a plain name is not
+# written, since it becomes a file's name. Two refusals in the same instant
+# may lose a line: the record is for showing, and bash 3.2 has no lock. The
+# file is the person's alone to read, and a GitHub token or the word after
+# Bearer, token or Basic is masked in it, since the Merge stage draws it.
+watch_slug=""
+if [ -n "${SEAMUX_WATCH-}" ]; then
+  watch_slug="${SEAMUX_WATCH%%:*}"
+  [[ "$watch_slug" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}$ ]] || watch_slug=""
+fi
+mask_re='^(.*)((gh[pousr]_|github_pat_)[A-Za-z0-9_]+|(bearer|token|basic)[[:space:]]+[A-Za-z0-9_./+=-]{12,})(.*)$'
+masked=""
+mask() {
+  local n=0 t="$1"
+  while [ "$n" -lt 20 ] && [[ "$t" =~ $mask_re ]]; do
+    t="${BASH_REMATCH[1]}${BASH_REMATCH[3]:-${BASH_REMATCH[4]} }***${BASH_REMATCH[5]}"
+    n=$((n + 1))
+  done
+  masked="$t"
+}
+record_watch() {
+  local f tmp line lines=()
+  [ -n "$watch_slug" ] || return 0
+  f="$state_dir/watch-held-$watch_slug.jsonl"
+  mask "${cmd:0:1000}"
+  clip "$masked" 200
+  mkdir -p "$state_dir" 2>/dev/null || return 0
+  umask 077
+  { printf '{"at": %s, "reason": %s, "command": %s, "pane": %s}\n' "$(held_at)" "$(json_str "$1")" \
+    "$(json_str "$clipped")" "$(json_str "${SEAMUX_PANE_ID:-}")" >>"$f"; } 2>/dev/null || return 0
+  { while IFS= read -r line; do lines+=("$line"); done <"$f"; } 2>/dev/null
+  [ "${#lines[@]}" -gt 50 ] || return 0
+  tmp="$f.$$"
+  if { printf '%s\n' "${lines[@]:${#lines[@]}-50}" >"$tmp"; } 2>/dev/null; then
+    mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  else
+    rm -f "$tmp" 2>/dev/null
+  fi
+}
+
 # How a block reaches the person. In cmux, cmux notify. In a pane of the
 # seamux app's own tmux (SEAMUX_BACKEND=tmux), files in crew's state folder:
 # blocked-<pane>.json, which the app posts as a banner and deletes (ADR 0053),
@@ -201,14 +270,17 @@ write_state() {
 held_branch=""
 held_pr=""
 tell_block() {
-  local reason="$1" kind="$2" body key cut=false branch=null pr=null
-  body="$(printf '%s' "$cmd" | head -c 200)"
+  local reason="$1" kind="$2" body key cut=false branch=null pr=null watch=""
+  clip "$cmd" 200
+  body="$clipped"
+  # The banner names the watch whose command this was.
+  [ -z "$watch_slug" ] || watch=", \"watch\": $(json_str "$watch_slug")"
   if [ "${SEAMUX_BACKEND:-}" = tmux ]; then
     key="${SEAMUX_PANE_ID:-${SEAMUX_WORKSPACE_ID:-}}"
     [[ "$key" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || return 0
-    write_state "blocked-$key.json" "$(printf '{"pane": %s, "workspace": %s, "reason": %s, "command": %s, "at": %s}' \
+    write_state "blocked-$key.json" "$(printf '{"pane": %s, "workspace": %s, "reason": %s, "command": %s, "at": %s%s}' \
       "$(json_str "${SEAMUX_PANE_ID:-}")" "$(json_str "${SEAMUX_WORKSPACE_ID:-}")" \
-      "$(json_str "$reason")" "$(json_str "$body")" "$(date +%s)")"
+      "$(json_str "$reason")" "$(json_str "$body")" "$(date +%s)" "$watch")"
     # Nothing to offer: an earlier block's record must not stay on offer
     # either, since it is no longer what this pane was last refused.
     if [ "$kind" = none ]; then
@@ -264,6 +336,7 @@ finish_block() {
   # What it would have done, for Claude and for the held record.
   measure_effect
   tell_block "$reason" "$kind"
+  record_watch "$reason"
   printf 'Blocked by bash-guard: %s\nCommand: %s\n%s%sIf this is intentional, ask the user to run it manually.\n' \
     "$reason" "$cmd" "$effect_text" "${effect_text:+$NL}" >&2
   exit 2
@@ -309,8 +382,9 @@ ask() {
 # unclosed quote keeps the rest as one command, which can only match more.
 #
 # The split goes line by line: matching a regex against the whole remainder
-# at every separator made a 3000-line heredoc take 20s, past the hook's 5s
-# timeout. guard_bash_probe.sh times three long commands.
+# at every separator made a 3000-line heredoc take 20s, past the hook's
+# 15 s timeout, which refuses the command. guard_bash_probe.sh times long
+# commands, in a watch and outside one.
 
 NL=$'\n'
 q="'"
@@ -1105,22 +1179,7 @@ check_segment() {
     shopt -s nocasematch
   fi
 
-  # In a watch, text a shell runs is checked as the command it runs, when its
-  # words can be read; otherwise the segment is read as written (nc1aa85c3).
-  if [ "$watching" = 1 ]; then
-    if [ "$sdepth" -lt 3 ] && shell_text "$1"; then
-      # A copy: a nested shell_text sets runs_all again.
-      local texts=("${runs_all[@]}") text
-      local rest="$shell_rest"
-      for text in "${texts[@]}"; do check_text "$text"; done
-      # Words after the text reach it as "$@", and <( ) or >( ) runs a
-      # command of its own: then the segment is read as written too
-      # (n9d7c1a84).
-      if [ "$rest" = 1 ] || [[ "$1" == *[\<\>]\(* ]]; then watch_segment "$seg" "$1"; fi
-    else
-      watch_segment "$seg" "$1"
-    fi
-  fi
+  [ "$watching" = 0 ] || watch_checks "$seg" "$1"
   return 0
 }
 
@@ -1140,6 +1199,21 @@ watch_branch=""
 if [ -n "${SEAMUX_WATCH-}" ]; then
   watching=1
   case "$SEAMUX_WATCH" in *:?*) watch_branch="${SEAMUX_WATCH#*:}" ;; esac
+fi
+# SEAMUX_WATCH_PR=<owner>/<repo>#<n>, which startWatch sets beside it, names
+# the PR. With it set, a comment or a reply goes only to that PR in that repo,
+# and a rerun only to that repo (watch_path_ok, watch_gh_ok). A value that
+# cannot be read refuses every one of them. A watch started without it keeps
+# the rule it was started with: any repo, any PR.
+watch_pr_set=0
+watch_pr_repo=""
+watch_pr_num=""
+if [ "$watching" = 1 ] && [ -n "${SEAMUX_WATCH_PR-}" ]; then
+  watch_pr_set=1
+  if [[ "$SEAMUX_WATCH_PR" =~ ^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#0*([0-9]+)$ ]]; then
+    watch_pr_repo="${BASH_REMATCH[1]}"
+    watch_pr_num="${BASH_REMATCH[2]}"
+  fi
 fi
 
 # watch_push_ok ARGS: the words after `git push` land only on watch_branch
@@ -1214,6 +1288,55 @@ watch_push_ok() {
 # the PR itself can be changed that way; a GraphQL mutation likewise. Reads
 # go through.
 watch_api_ok_re='^repos/[^/[:space:]]+/[^/[:space:]]+/(check-runs/[0-9]+/rerequest|actions/runs/[0-9]+/rerun(-failed-jobs)?|actions/jobs/[0-9]+/rerun|issues/[0-9]+/comments|pulls/[0-9]+/comments(/[0-9]+/replies)?)$'
+
+# watch_same A B: A and B are one name, case aside (GitHub's owner and repo
+# names are case-blind).
+watch_same() { [[ "$1" == "$2" ]]; }
+
+# watch_gh_host_ok: gh talks to github.com, where startWatch's PR is (it
+# sets SEAMUX_WATCH_PR for a github.com PR only): a GH_HOST in the
+# environment other than github.com, or any in the command, is refused.
+watch_gh_host_ok() {
+  [ -z "${GH_HOST-}" ] || [ "$GH_HOST" = github.com ] || return 1
+  case "$cmd" in *GH_HOST*) return 1 ;; esac
+  return 0
+}
+
+# watch_url_ok URL: with SEAMUX_WATCH_PR set, a full API URL is github.com's
+# (api.github.com), not a GHE or data-residency host with the same path.
+watch_url_ok_() { [[ "$1" =~ ^(https?://)?([^/@]*@)?api\.github\.com(:443)?/ ]]; }
+watch_url_ok() {
+  [ "$watch_pr_set" = 1 ] || return 0
+  nocase watch_url_ok_ "$1"
+}
+
+# watch_path_ok PATH: PATH (repos/..., no query) is one of the watch's own
+# writes: watch_api_ok_re, and with SEAMUX_WATCH_PR set, in the PR's repo,
+# and for a comment or a reply, on the PR itself. A run or a check id names
+# no PR, so a rerun is held to the repo only. The repo is named outright:
+# gh api's {owner}/{repo} (or :owner/:repo) is whatever repo gh resolves
+# from the cwd, which a cd, GIT_DIR, the remote's URL or gh repo set-default,
+# in this command or an earlier one, can change unseen, so it is refused.
+watch_path_ok() {
+  local repo rest
+  [[ "$1" =~ $watch_api_ok_re ]] || return 1
+  [ "$watch_pr_set" = 1 ] || return 0
+  [ -n "$watch_pr_repo" ] || return 1
+  [[ "$1" =~ ^repos/([^/]+/[^/]+)/(.*)$ ]] || return 1
+  repo="${BASH_REMATCH[1]}"
+  rest="${BASH_REMATCH[2]}"
+  case "$repo" in
+    *[{}:]*) return 1 ;;
+    *) nocase watch_same "$repo" "$watch_pr_repo" || return 1 ;;
+  esac
+  case "$rest" in
+    issues/* | pulls/*)
+      [[ "$rest" =~ ^[a-z]+/0*([0-9]+)/ ]] && [ "${BASH_REMATCH[1]}" = "$watch_pr_num" ]
+      ;;
+    *) return 0 ;;
+  esac
+}
+
 watch_api() {
   local raw="$1" s method="" m writes=0 other=0 path ok=1
   # Methods are compared with [[ == ]], which nocasematch (on here) makes
@@ -1248,16 +1371,453 @@ watch_api() {
   fi
   [ "$writes" = 1 ] || return 0
   [ "$other" = 0 ] || return 1
-  # Every repos/ path the command names is one of the watch's own writes.
+  # With SEAMUX_WATCH_PR set, the write goes to github.com: no other
+  # --hostname, and no GH_HOST.
+  if [ "$watch_pr_set" = 1 ]; then
+    watch_gh_host_ok || return 1
+    if [[ "$raw" =~ [[:space:]][\"${q}]?--hostname ]] &&
+      ! [[ "$raw" =~ [[:space:]][\"${q}]?--hostname[\"${q}]?([[:space:]]+|=)[\"${q}]?github\.com[\"${q}]?([[:space:]]|$) ]]; then
+      return 1
+    fi
+  fi
+  # Every repos/ path the command names is one of the watch's own writes, as
+  # a path or as a full API URL (nea389fcc).
   s="$raw"
-  while [[ "$s" =~ [[:space:]][\"${q}]?/?(repos/[^[:space:]\"${q}?]+)(.*)$ ]]; do
+  while [[ "$s" =~ [[:space:]][\"${q}]?(/?repos/[^[:space:]\"${q}?]+|https?://[^[:space:]\"${q}]+)(.*)$ ]]; do
     path="${BASH_REMATCH[1]}"
     s="${BASH_REMATCH[2]}"
+    if [[ "$path" == http* ]]; then
+      is_gh_url "$path" || continue
+      watch_url_ok "$path" || return 1
+      api_path "$path" || return 1
+      path="$apath"
+    fi
+    path="${path#/}"
     shopt -u nocasematch
-    if [[ "$path" =~ $watch_api_ok_re ]]; then ok=0; else shopt -s nocasematch; return 1; fi
+    if watch_path_ok "$path"; then ok=0; else shopt -s nocasematch; return 1; fi
     shopt -s nocasematch
   done
   return $ok
+}
+
+# ---- an HTTP client at GitHub's API (n981ec598)
+#
+# curl, wget, httpie (http, https) and xh reach the API gh api reaches, so in
+# a watch their writes are held the same way. A command whose words can be
+# read is read for its method, its data and its URLs; any other (a $( ) in
+# it, a subshell, text a runner runs) is scanned as written, which can only
+# refuse more. Only a URL at GitHub's API counts: api.github.com, a
+# data-residency host, uploads.github.com, or a GHE host's /api/v3, /api/uploads
+# or /api/graphql. A URL whose host is a variable counts when this command
+# gives the variable such a value, or when its path is repos/ or graphql.
+http_client_re="(^|[^[:alnum:]_.-])(curl|wget|https?|xhs?)[\"${q}]?([[:space:]]|\$)"
+gh_host_re="(api|uploads)\\.github\\.com|api\\.[A-Za-z0-9-]+\\.ghe\\.com|/api/(v3|uploads)(/|\$|[^[:alnum:]_.-])|/api/graphql"
+gh_var_re='\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)[^/[:space:]]*/+(api/v3/+)?(repos/|graphql)'
+gh_url_re='^(https?://)?([^/@]*@)?((api\.github\.com|api\.[A-Za-z0-9-]+\.ghe\.com)(:[0-9]+)?|[A-Za-z0-9.-]+(:[0-9]+)?/api/v3)/+(.*)$'
+gh_gql_re='^(https?://)?([^/@]*@)?[A-Za-z0-9.-]+(:[0-9]+)?/api/graphql/?$'
+
+# nocase COMMAND...: COMMAND with case ignored, then as it was set.
+nocase() {
+  local was ok
+  shopt -q nocasematch; was=$?
+  shopt -s nocasematch
+  "$@"; ok=$?
+  [ "$was" = 0 ] || shopt -u nocasematch
+  return $ok
+}
+
+# is_gh_url WORD: WORD names GitHub's API (see above). Values this command
+# gives a variable WORD names are read too.
+local_host_re='^(https?://)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:[0-9]+)?(/|$)'
+is_gh_url_() {
+  local k
+  [[ "$1" =~ $local_host_re ]] && return 1
+  [[ "$1" =~ $gh_host_re ]] && return 0
+  case "$1" in *'$'*) ;; *) return 1 ;; esac
+  [[ "$1" =~ $gh_var_re ]] && return 0
+  for k in "${!vnames[@]}"; do
+    case "$1" in
+      *"\$${vnames[k]}"* | *"\${${vnames[k]}}"*) [[ "${vvals[k]}" =~ $gh_host_re ]] && return 0 ;;
+    esac
+  done
+  return 1
+}
+is_gh_url() { nocase is_gh_url_ "$1"; }
+
+# http_target WORD: is_gh_url, or WORD is a variable that cannot be read in a
+# command that names GitHub's API somewhere (a loop's list, a value with $( )).
+http_cmd_names() { [[ "$cmd" =~ $gh_host_re ]]; }
+http_target() {
+  is_gh_url "$1" && return 0
+  case "$1" in '$'*) nocase http_cmd_names ;; *) return 1 ;; esac
+}
+
+# api_path URL: sets apath to the path a full API URL names ('repos/o/r/...'
+# or 'graphql'), without its query. Fails on a URL it cannot read: another
+# host, or a path with an expansion, a curl glob, an escape or a dot segment.
+# gh api reads its own full URLs through this too (nea389fcc).
+apath=""
+api_path_() {
+  local u="$1" p
+  apath=""
+  u="${u%%[?#]*}"
+  if [[ "$u" =~ $gh_gql_re ]]; then apath=graphql; return 0; fi
+  [[ "$u" =~ $gh_url_re ]] || return 1
+  p="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
+  case "/$p/" in *[\$\`\{\}\[\]%\\]* | */./* | */../* | *//*/*) return 1 ;; esac
+  [ "$p" != graphql/ ] || p=graphql
+  apath="$p"
+}
+api_path() { nocase api_path_ "$1"; }
+
+# http_word WORD: sets hword to WORD with the variables this command gives
+# exactly one value put in (a whole name, so $API is not $API_URL). One with
+# several values, or none, stays as it is and cannot be read.
+hword=""
+http_word() {
+  local re='^(.*)\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(.*)$' pass k name val found
+  hword="$1"
+  for pass in 1 2 3 4 5 6 7 8; do
+    [[ "$hword" =~ $re ]] || return 0
+    local pre="${BASH_REMATCH[1]}" post="${BASH_REMATCH[5]}"
+    name="${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+    found=0
+    for k in "${!vnames[@]}"; do
+      [ "${vnames[k]}" = "$name" ] || continue
+      if [ "$found" = 0 ]; then val="${vvals[k]}"; found=1; elif [ "${vvals[k]}" != "$val" ]; then return 0; fi
+    done
+    [ "$found" = 1 ] || return 0
+    hword="$pre$val$post"
+  done
+}
+
+# curl's long options that take a value, from curl --help all (the ones read
+# for the method, the data or the URL are cases of their own).
+curl_value_opts=" abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers \
+connect-timeout connect-to continue-at cookie cookie-jar create-file-mode crlfile curves \
+delegation dns-interface dns-ipv4-addr dns-ipv6-addr dns-servers doh-url dump-header \
+egd-file engine etag-compare etag-save expect100-timeout ftp-account \
+ftp-alternative-to-user ftp-method ftp-port ftp-ssl-ccc-mode happy-eyeballs-timeout-ms \
+haproxy-clientip header hostpubmd5 hostpubsha256 hsts interface ipfs-gateway \
+keepalive-time key key-type krb libcurl limit-rate local-port login-options mail-auth \
+mail-from mail-rcpt max-filesize max-redirs max-time netrc-file noproxy oauth2-bearer \
+output output-dir parallel-max pass pinnedpubkey preproxy proto proto-default proto-redir \
+proxy proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers proxy-crlfile \
+proxy-header proxy-key proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name \
+proxy-tls13-ciphers proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 \
+pubkey quote random-file range rate referer resolve retry retry-delay retry-max-time \
+sasl-authzid service-name socks4 socks4a socks5 socks5-gssapi-service socks5-hostname \
+speed-limit speed-time stderr telnet-option tftp-blksize time-cond tls-max tls13-ciphers \
+tlsauthtype tlspassword tlsuser trace trace-ascii trace-config unix-socket user user-agent \
+write-out "
+
+# http_words: reads hw, the words of one client command from its client on
+# (hl marks a word a variable is still in), and judges it. 0: goes through.
+hw=()
+hl=()
+http_words() {
+  local client="${hw[0]##*/}" n=${#hw[@]} i=1 w o v live ch unk=0 credit
+  local data=0 put=0 get=0 next=0 opaque=0 method="" read=0 writes=0 other=0
+  local bad=0 body="" urls=() seen=0 hidden=0 nostdin=0
+  # take: v is the rest of a short cluster, or the next word.
+  take() {
+    if [ -n "$1" ]; then v="$1"; live="${hl[i-1]}"; else v="${hw[i]-}"; live="${hl[i]-0}"; i=$((i + 1)); fi
+  }
+  # meth NAME: one method the command names.
+  meth() {
+    method=1
+    case "$1" in
+      GET | get | HEAD | head | OPTIONS | options) [ "$credit" = 0 ] || read=1 ;;
+      POST | post) writes=1 ;;
+      *) other=1 ;;
+    esac
+  }
+  # payload VALUE: data sent, kept for the GraphQL check.
+  payload() {
+    data=1
+    body="$body $1"
+    case "$1" in @*) bad=1 ;; esac
+    [ "$live" = 0 ] || bad=1
+  }
+  while [ "$i" -lt "$n" ]; do
+    w="${hw[i]}"
+    live="${hl[i]}"
+    i=$((i + 1))
+    # After a long option this does not know, a word may be that option's
+    # value: it counts as a write, never as proof of a read.
+    credit=$((1 - unk))
+    unk=0
+    case "$client:$w" in
+      *:--'$'* | *:-'$'*) opaque=1 ;;
+      curl:--) ;;
+      curl:--next) next=1 ;;
+      curl:--req*-t*) opaque=1; i=$((i + 1)) ;;
+      curl:--req*=*) meth "${w#*=}" ;;
+      curl:--req*) take ""; meth "$v" ;;
+      curl:--data-u*) take ""; payload "$v"; case "$v" in *@*) bad=1 ;; esac ;;
+      curl:--da* | curl:--js*) take ""; payload "$v" ;;
+      curl:--form-e*) ;;
+      curl:--fo*) take ""; payload "$v"; bad=1 ;;
+      curl:--upload-fl*) i=$((i + 1)) ;;
+      curl:--up*) take ""; put=1; bad=1 ;;
+      curl:--ge | curl:--get | curl:--head) [ "$credit" = 0 ] || get=1 ;;
+      curl:--conf* | curl:--var* | curl:--expa*) opaque=1; i=$((i + 1)) ;;
+      curl:--url) take ""; urls+=("$v") ;;
+      curl:--url-query) i=$((i + 1)) ;;
+      curl:--silent | curl:--show-error | curl:--location | curl:--fail | curl:--fail-with-body | \
+        curl:--compressed | curl:--insecure | curl:--include | curl:--verbose | curl:--no-progress-meter | \
+        curl:--globoff | curl:--ipv4 | curl:--ipv6 | curl:--http1.1 | curl:--http2) ;;
+      curl:--*) case "$curl_value_opts" in *" ${w#--} "*) i=$((i + 1)) ;; *) unk=1 ;; esac ;;
+      curl:-?*)
+        o="${w#-}"
+        while [ -n "$o" ]; do
+          ch="${o:0:1}"
+          o="${o:1}"
+          case "$ch" in
+            X) take "$o"; meth "$v"; break ;;
+            d) take "$o"; payload "$v"; break ;;
+            F) take "$o"; payload "$v"; bad=1; break ;;
+            T) take "$o"; put=1; bad=1; break ;;
+            K) take "$o"; opaque=1; break ;;
+            G | I) [ "$credit" = 0 ] || get=1 ;;
+            :) next=1 ;;
+            '$') opaque=1; break ;;
+            [AbcCDeEHmoPQrtuUwxyYz]) take "$o"; break ;;
+          esac
+        done
+        ;;
+
+      wget:--metal*) ;;
+      wget:--me*=*) meth "${w#*=}" ;;
+      wget:--me*) take ""; meth "$v" ;;
+      wget:--post-f*=* | wget:--body-f*=*) data=1; bad=1 ;;
+      wget:--post-f* | wget:--body-f*) take ""; data=1; bad=1 ;;
+      wget:--post*=* | wget:--bo*=*) payload "${w#*=}" ;;
+      wget:--post* | wget:--bo*) take ""; payload "$v" ;;
+      wget:--exe*=* | wget:--conf*=* | wget:--input-f*=*) opaque=1 ;;
+      wget:--exe* | wget:--conf* | wget:--input-f*) opaque=1; i=$((i + 1)) ;;
+      wget:--*) ;;
+      wget:-?*)
+        o="${w#-}"
+        while [ -n "$o" ]; do
+          ch="${o:0:1}"
+          o="${o:1}"
+          case "$ch" in
+            e | i) take "$o"; opaque=1; break ;;
+            [oaBtOTwQPUlARDIX]) take "$o"; break ;;
+            n) break ;;
+            '$') opaque=1; break ;;
+          esac
+        done
+        ;;
+
+      curl:* | wget:*) urls+=("$w") ;;
+
+      # httpie and xh: [options] [METHOD] URL [item ...]
+      *:--ignore-stdin) nostdin=1 ;;
+      *:--raw=*) payload "${w#*=}" ;;
+      *:--raw) take ""; payload "$v" ;;
+      *:--*=*) ;;
+      *:--output | *:--auth | *:--auth-type | *:--style | *:--print | *:--history-print | *:--session | \
+        *:--session-read-only | *:--pretty | *:--verify | *:--ssl | *:--cert | *:--cert-key | *:--timeout | \
+        *:--max-redirects | *:--proxy | *:--default-scheme | *:--response-charset | *:--response-mime | \
+        *:--format-options | *:--boundary | *:--bearer) i=$((i + 1)) ;;
+      *:--*) ;;
+      *:-?*)
+        o="${w#-}"
+        while [ -n "$o" ]; do
+          ch="${o:0:1}"
+          o="${o:1}"
+          case "$ch" in
+            I) nostdin=1 ;;
+            [oaAspP]) take "$o"; break ;;
+          esac
+        done
+        ;;
+      *:'<'*) data=1; bad=1 ;;
+      *)
+        if [ "$seen" = 0 ]; then
+          if [[ "$w" =~ ^[A-Za-z]+$ ]]; then meth "$w"
+          elif [ "$live" = 1 ] && ! is_gh_url "$w"; then hidden=1
+          else seen=1; urls+=("$w"); [ "$hidden" = 0 ] || other=1
+          fi
+        else
+          case "$w" in '$'*) opaque=1; continue ;; esac
+          [[ "$w" =~ ^[^=:@]*(==|:=|=|:|@) ]] || continue
+          case "${BASH_REMATCH[1]}:$w" in
+            # A query or a header sends nothing, unless an escape hides the
+            # separator httpie would split at.
+            ==:* | ::*) [[ "$w" != *\\* ]] || { data=1; bad=1; } ;;
+            @:* | *=@*) data=1; bad=1 ;;
+            *) payload "${w#*=}" ;;
+          esac
+        fi
+        ;;
+    esac
+  done
+
+  local u any=0 plain=0 vague=0
+  for u in "${urls[@]-}"; do
+    [ -n "$u" ] || continue
+    is_gh_url "$u" && plain=1
+    http_target "$u" && any=1
+    case "$u" in '$'*) is_gh_url "$u" || vague=1 ;; esac
+  done
+  # $OPTS beside a GitHub URL may hold the method or the data: it cannot be
+  # read as a read.
+  [ "$plain$vague" != 11 ] || return 1
+  if [ "$any" = 0 ]; then
+    # Options read from elsewhere may hold the URL; with GitHub's API named
+    # anywhere in the command, that cannot be read.
+    [ "$opaque" = 1 ] || return 0
+    for u in "${hw[@]}"; do is_gh_url "$u" && return 1; done
+    return 0
+  fi
+  [ "$opaque" = 0 ] || return 1
+  case "$client" in
+    curl)
+      [ "$next" = 0 ] || { get=0; read=0; }
+      [ "$data" = 0 ] || [ "$read" = 1 ] || { [ "$get" = 1 ] && [ -z "$method" ]; } || writes=1
+      if [ "$put" = 1 ]; then
+        if [ -n "$method" ]; then [ "$read" = 1 ] || writes=1; else other=1; fi
+      fi
+      ;;
+    wget) [ "$data" = 0 ] || writes=1 ;;
+    *)
+      # With a pipe or a redirection into it and no method, httpie and xh
+      # send what they read as a POST.
+      if [ -z "$method" ] && [ "$nostdin" = 0 ] && nocase http_piped; then data=1; bad=1; fi
+      [ "$data" = 0 ] || writes=1
+      ;;
+  esac
+  [ "$other" = 0 ] || return 1
+  [ "$writes" = 1 ] || return 0
+  for u in "${urls[@]}"; do
+    http_target "$u" || continue
+    api_path "$u" || return 1
+    if [ "$apath" = graphql ]; then
+      # A query reads: its text is on the command line and names no mutation.
+      [ "$bad" = 0 ] && [ -n "$body" ] || return 1
+      case "$body" in *\\u*) return 1 ;; esac
+      nocase http_mutates "$body" && return 1
+    else
+      watch_url_ok "$u" && watch_path_ok "$apath" || return 1
+    fi
+  done
+  return 0
+}
+http_mutates() { [[ "$1" == *mutation* ]]; }
+http_piped_re="(^|[^|])\\|&?[[:space:]]*([^;&|]*[^[:alnum:]_.-])?(https?|xhs?)[[:space:]]"
+http_piped() { [[ "$code" =~ $http_piped_re ]]; }
+
+# http_scan TEXT: the same on text whose words cannot be read. Any method but
+# GET or HEAD, any data and any option read from elsewhere is a write, and a
+# write goes through only when every API URL in the text is one the watch may
+# write to; a GraphQL call that sends anything is refused.
+http_url_word_re="([^[:space:]\"${q}()=]*(github\\.com|ghe\\.com|/api/|\\\$)[^[:space:]\"${q}();]*)(.*)\$"
+http_scan() {
+  local s="$1" m u writes=0 found=0 sp="[[:space:]\"${q}]"
+  nocase http_scan_names "$1" || return 0
+  while [[ "$s" =~ (^|$sp)(-[A-Za-z]*X|--req[a-z]*|--me[a-z]*)[\"${q}]?[[:space:]=]*[\"${q}]?([A-Za-z]+|\$)(.*)$ ]]; do
+    m="${BASH_REMATCH[3]}"
+    s="${BASH_REMATCH[4]}"
+    case "$m" in
+      GET | get | HEAD | head) ;;
+      POST | post) writes=1 ;;
+      *) return 1 ;;
+    esac
+  done
+  [[ "$1" =~ ${sp}(PUT|PATCH|DELETE|put|patch|delete)($sp|$) ]] && return 1
+  [[ "$1" =~ ${sp}(-K|--req[a-z]*-t|--conf|--var|--exp|--exe|--input-f|--up|-[A-Za-z]*T) ]] && return 1
+  [[ "$1" =~ ${sp}(POST|post)($sp|$) ]] && writes=1
+  [[ "$1" =~ ${sp}(-[A-Za-z]*[dF]|--da|--js|--fo|--post|--bo|--raw) ]] && writes=1
+  # httpie's and xh's items and stdin.
+  if [[ "$1" =~ (^|[^[:alnum:]_.-])(https?|xhs?)[\"${q}]?[[:space:]] ]]; then
+    { [[ "$1" =~ [[:space:]][\"${q}]?[][A-Za-z0-9_.-]+(:?=[^=]|@) ]] || [[ "$1" == *'<'* ]] || nocase http_piped; } && writes=1
+  fi
+  [ "$writes" = 1 ] || return 0
+  s="$1"
+  while [[ "$s" =~ $http_url_word_re ]]; do
+    u="${BASH_REMATCH[1]}"
+    s="${BASH_REMATCH[3]}"
+    is_gh_url "$u" || continue
+    found=1
+    api_path "$u" && watch_url_ok "$u" && watch_path_ok "$apath" || return 1
+  done
+  [ "$found" = 1 ]
+}
+# A variable may reach the API through another (A=https://api.github.com;
+# B=$A/repos), so any variable counts once one of this command's values does.
+http_scan_names() {
+  local k
+  is_gh_url_ "$1" && return 0
+  case "$1" in *'$'*) ;; *) return 1 ;; esac
+  for k in "${!vvals[@]}"; do [[ "${vvals[k]}" =~ $gh_host_re ]] && return 0; done
+  [[ "$cmd" =~ $gh_host_re ]]
+}
+
+http_paren_re='^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=)?("?\$)?\()([^()|;&]*)(\)"?)?[[:space:]]*$'
+
+# watch_http SEGMENT RAW: whether a watch may run this HTTP client command.
+# $(gh auth token) and a backtick of it only read a token, so they do not
+# stop the words from being read.
+watch_http() {
+  local ok
+  shopt -u nocasematch
+  watch_http_ "$1" "$2"
+  ok=$?
+  shopt -s nocasematch
+  return $ok
+}
+watch_http_() {
+  local raw="$2" k n at=-1 count=0 cw=() cl=() w parts
+  nocase http_scan_names "$raw" || return 0
+  if [ "${#raw}" -le 4000 ]; then
+    raw="${raw//\$(gh auth token)/TOKEN}"
+    raw="${raw//\`gh auth token\`/TOKEN}"
+    # One client alone in ( ), $( ) or "$( )", assigned or not, is read without
+    # them; with a paren, a pipe or a separator left in it, it is scanned.
+    [[ "$raw" =~ $http_paren_re ]] && raw="${BASH_REMATCH[4]}"
+    if shwords "$raw"; then
+      n=${#sw[@]}
+      k=0
+      while [ "$k" -lt "$n" ]; do
+        case "${sw[k]##*/}" in
+          curl | wget | http | https | xh | xhs) [ "$count" = 0 ] && at=$k; count=$((count + 1)) ;;
+        esac
+        k=$((k + 1))
+      done
+      if [ "$count" = 1 ]; then
+        hw=()
+        hl=()
+        k=$at
+        while [ "$k" -lt "$n" ]; do
+          w="${sw[k]}"
+          if [ "${swl[k]}" = 1 ]; then
+            http_word "$w"
+            # An unquoted $OPTS splits into its words.
+            if [[ "$hword" == -*[[:space:]]* ]] && [[ "$w" =~ ^\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$ ]]; then
+              read -r -a parts <<<"$hword"
+              for w in "${parts[@]}"; do
+                hw+=("$w")
+                case "$w" in *'$'*) hl+=(1) ;; *) hl+=(0) ;; esac
+              done
+            else
+              hw+=("$hword")
+              case "$hword" in *'$'*) hl+=(1) ;; *) hl+=(0) ;; esac
+            fi
+          else
+            hw+=("$w")
+            hl+=(0)
+          fi
+          k=$((k + 1))
+        done
+        http_words
+        return
+      fi
+    fi
+  fi
+  http_scan "$1"
 }
 
 # watch_from_ref checkout|restore ARGS: whether ARGS take a file from a ref
@@ -1290,27 +1850,187 @@ watch_from_ref() {
   return $found
 }
 
+# watch_word WORD: sets wword to WORD with one pair of quotes around it taken
+# off, or fails when it cannot be read: an expansion, a backtick, a quote
+# left inside, a glob.
+wword=""
+watch_word() {
+  local w="$1"
+  case "$w" in \"*\" | "$q"*"$q") w="${w:1:${#w}-2}" ;; esac
+  case "$w" in '' | *[\"\$\`\\*?\[]* | *"$q"*) return 1 ;; esac
+  wword="$w"
+}
+
+# watch_gh_repo VALUE: a -R/--repo value, [HOST/]OWNER/REPO, that is the PR's.
+watch_gh_repo() {
+  watch_word "$1" || return 1
+  [ -n "$watch_pr_repo" ] || return 1
+  wword="${wword#https://}"
+  wword="${wword#github.com/}"
+  nocase watch_same "$wword" "$watch_pr_repo"
+}
+
+# watch_more: v, a flag's value, with the words after it up to the one that
+# closes its double quote: a quoted value holding $( ) is not squashed, so it
+# spans words (--body "$(cat f)"). Uses watch_gh_ok's words, n and i.
+watch_more() {
+  local x="${v//[^\"]/}"
+  while [ $((${#x} % 2)) = 1 ] && [ "$i" -lt "$n" ]; do
+    v="$v ${words[i]}"
+    i=$((i + 1))
+    x="${v//[^\"]/}"
+  done
+}
+
+# watch_gh_ok ARGS: ARGS are the words after a gh (squashed). When they run
+# `gh pr comment`, `gh pr review` or `gh issue comment`, whether it lands on
+# the watch's PR; any other gh command passes. The words are read the way
+# gh's parser reads them: the first plain word is the group (pr, issue, in
+# quotes too) and the next the command, with flags anywhere (gh pr -R o/r
+# comment), and -b, -F and -R take a value, attached (-R=o/r, -Ro/r), next,
+# or last in a cluster (-wR o/r). The PR's repo is named outright, by
+# -R/--repo or the PR's URL: the repo gh would take from the cwd can be
+# changed unseen (see watch_path_ok). At most one PR is named: its number
+# (#n too) or its URL; a branch could name another PR (a fork's, from the
+# same branch name). Run by xargs, which adds words from its input (a PR or
+# a -R), it is refused.
+watch_gh_ok() {
+  local kind="" stage=0 words=() w v c n i=0 j named=0 url=0 repo=0 flags=1
+  # Every line: a value may span several, with the PR named after it.
+  read -r -a words <<<"${1//$NL/ }"
+  n=${#words[@]}
+  # The ) or ` that ends a ( ), $( ) or backtick the command is in sticks to
+  # its last word (x=$(gh pr comment 21 -R o/r)): taken off a word with no (.
+  j=0
+  while [ "$j" -lt "$n" ]; do
+    w="${words[j]}"
+    case "$w" in *'('*) ;; *[\)\`]) while [[ "$w" == *[\)\`] ]]; do w="${w%?}"; done; words[j]="$w" ;; esac
+    j=$((j + 1))
+  done
+  while [ "$i" -lt "$n" ]; do
+    w="${words[i]}"
+    i=$((i + 1))
+    [ -n "$w" ] || continue
+    # A redirection: 2>&1, >/dev/null, or a bare > whose file is the next word.
+    case "$w" in
+      [0-9]'>'* | [0-9]'<'* | '>'* | '<'* | '&>'*)
+        case "$w" in *'>' | *'<') i=$((i + 1)) ;; esac
+        continue
+        ;;
+    esac
+    if [ "$flags" = 1 ]; then
+      case "$w" in
+        --) flags=0; continue ;;
+        --repo | --body | --body-file)
+          v="${words[i]-}"
+          i=$((i + 1))
+          watch_more
+          if [ "$w" = --repo ]; then watch_gh_repo "$v" || return 1; repo=1; fi
+          continue
+          ;;
+        --repo=* | --body=* | --body-file=*)
+          v="${w#*=}"
+          watch_more
+          if [[ "$w" == --repo=* ]]; then watch_gh_repo "$v" || return 1; repo=1; fi
+          continue
+          ;;
+        --*) continue ;;
+        -?*)
+          j=1
+          while [ "$j" -lt "${#w}" ]; do
+            c="${w:j:1}"
+            j=$((j + 1))
+            case "$c" in
+              b | F | R)
+                v="${w:j}"
+                v="${v#=}"
+                if [ -z "$v" ]; then v="${words[i]-}"; i=$((i + 1)); fi
+                watch_more
+                if [ "$c" = R ]; then watch_gh_repo "$v" || return 1; repo=1; fi
+                break
+                ;;
+            esac
+          done
+          continue
+          ;;
+      esac
+    fi
+    # The group, then the command: a word that cannot be read there could be
+    # either, and is refused.
+    if [ "$stage" -lt 2 ]; then
+      watch_word "$w" || return 1
+      case "$stage:$wword" in
+        0:pr | 0:issue) kind="$wword" ;;
+        1:comment | 1:review) [ "$kind:$wword" != issue:review ] || return 0 ;;
+        *) return 0 ;;
+      esac
+      stage=$((stage + 1))
+      continue
+    fi
+    named=$((named + 1))
+    [ "$named" = 1 ] || return 1
+    watch_word "$w" || return 1
+    if [[ "$wword" =~ ^#?0*([0-9]+)$ ]]; then
+      [ "${BASH_REMATCH[1]}" = "$watch_pr_num" ] || return 1
+    elif [[ "$wword" =~ ^(https?://)?(www\.)?github\.com/([^/]+/[^/]+)/(pull|issues)/0*([0-9]+)([/?#].*)?$ ]]; then
+      [ "${BASH_REMATCH[5]}" = "$watch_pr_num" ] && nocase watch_same "${BASH_REMATCH[3]}" "$watch_pr_repo" || return 1
+      url=1
+    else
+      return 1
+    fi
+  done
+  [ "$stage" = 2 ] || return 0
+  [ -n "$watch_pr_repo" ] && [ "$watch_xargs" = 0 ] || return 1
+  watch_gh_host_ok || return 1
+  [ "$repo" = 1 ] || [ "$url" = 1 ]
+}
+watch_xargs=0
+watch_gh_re="(^|[^[:alnum:]_.-])[\"${q}]?gh[\"${q}]?[[:space:]]+(.*)\$"
+
 # watch_segment SEGMENT RAW: the watch's holds on one command. SEGMENT has
 # quoted text squashed (a commit message or a comment's body is one word, so
 # naming a command in it is not running it); RAW is the segment as given.
+#
+# A cheap test comes first (n0e6f2117): every hold below needs one of these
+# words in SEGMENT, spelled out, so a line that names none is done. Only this
+# function's own tests are skipped, on the text it is given: what a shell
+# runs, a pipe, a value or an argument is looked at before it.
 watch_segment() {
   local seg="$1"
-  if git_args "$seg" push; then
+  case "$seg" in
+    *push* | *gh* | *checkout* | *restore* | *merge* | *pull* | *cherry-pick* | *rebase* | *revert* | \
+      *config* | *alias* | *curl* | *wget* | *http* | *xh*) ;;
+    *) return 0 ;;
+  esac
+  if [[ "$seg" == *push* ]] && git_args "$seg" push; then
     # git's own options before push (-C another repo, -c config) are refused.
     if ! [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+push([[:space:]]|$) ]] || ! watch_push_ok "$args"; then
       block "a push in a watch to anything but origin's ${watch_branch:-(SEAMUX_WATCH names no branch)}"
     fi
   fi
   # A subcommand in quotes is read too: `gh pr "close"`.
-  if after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
+  if [[ "$seg" == *gh* && "$seg" == *pr* ]] && after "$seg" "${gh_pr}[\"${q}]?(close|edit|ready)[\"${q}]?([[:space:]]|\$)"; then
     block "gh pr close, edit or ready in a watch"
+  fi
+  # A comment or a review on another PR or in another repo (SEAMUX_WATCH_PR):
+  # each gh in the segment, with the words after it.
+  if [ "$watch_pr_set" = 1 ] && [[ "$seg" == *gh* ]] && [[ "$seg" == *comment* || "$seg" == *review* ]]; then
+    local ghs="$seg"
+    if [[ "$seg" =~ (^|[^[:alnum:]_.-])xargs([[:space:]]|$) ]]; then watch_xargs=1; else watch_xargs=0; fi
+    while [[ "$ghs" =~ $watch_gh_re ]]; do
+      ghs="${BASH_REMATCH[2]}"
+      watch_gh_ok "$ghs" || block "a gh pr comment, gh pr review or gh issue comment in a watch other than one on its PR, ${SEAMUX_WATCH_PR}, with the repo named (-R ${watch_pr_repo:-owner/repo})"
+    done
   fi
   # watch_api reads SEGMENT, squashed like every other hold's text, so a
   # field's quoted value (-f body='reads --method PATCH now') holds no
   # separate flag or repos/ path (n2366ee04, n5b1d97f4); a command that runs
   # code (bash -c '...') stays as written and is read whole.
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+api([[:space:]]|$) ]] && ! watch_api "$seg"; then
-    block "a gh api write in a watch other than a rerun or a comment on its PR"
+    block "a gh api write in a watch other than a rerun or a comment on its PR${SEAMUX_WATCH_PR:+ (${SEAMUX_WATCH_PR}, as repos/${watch_pr_repo:-owner/repo}/...)}"
+  fi
+  if [[ "$seg" =~ $http_client_re ]] && ! watch_http "$seg" "$2"; then
+    block "a curl, wget, httpie or xh write to GitHub's API in a watch other than a rerun or a comment on its PR${SEAMUX_WATCH_PR:+ (${SEAMUX_WATCH_PR}, at https://api.github.com/repos/${watch_pr_repo:-owner/repo}/...)}"
   fi
   # One side's whole file (L13): checkout or restore --ours/--theirs, any
   # prefix git takes (--ou, --th), or the index stage numbers -2/-3; a
@@ -1320,25 +2040,27 @@ watch_segment() {
   # HEAD (git checkout <ref> -- <path>, git restore --source <ref>). A
   # checkout of <ref> <path> with no -- reads like a branch switch, and is
   # not caught here.
-  if { git_args "$seg" checkout || git_args "$seg" restore; } && has "$args" '--ou[a-z]*|--th[a-z]*|-2|-3'; then
+  if [[ "$seg" == *checkout* || "$seg" == *restore* ]] && { git_args "$seg" checkout || git_args "$seg" restore; } && has "$args" '--ou[a-z]*|--th[a-z]*|-2|-3'; then
     block "git checkout/restore --ours or --theirs in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" 'merge|pull|cherry-pick|rebase|revert' &&
+  if [[ "$seg" == *merge* || "$seg" == *pull* || "$seg" == *cherry-pick* || "$seg" == *rebase* || "$seg" == *revert* ]] &&
+    git_args "$seg" 'merge|pull|cherry-pick|rebase|revert' &&
     [[ "$args" =~ (-X|--strategy-option)[[:space:]=]*[\"${q}]?(ours|theirs)|(-s|--strategy)[[:space:]=]*[\"${q}]?ours ]]; then
     block "a merge taking one side of every conflict in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" merge-file && has "$args" '--ou[a-z]*|--t[a-z]*|--u[a-z]*'; then
+  if [[ "$seg" == *merge-file* ]] && git_args "$seg" merge-file && has "$args" '--ou[a-z]*|--t[a-z]*|--u[a-z]*'; then
     block "git merge-file --ours, --theirs or --union in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" checkout && watch_from_ref checkout "$args"; then
+  if [[ "$seg" == *checkout* ]] && git_args "$seg" checkout && watch_from_ref checkout "$args"; then
     block "git checkout of a file from another ref in a watch (L13: resolve each hunk by hand)"
   fi
-  if git_args "$seg" restore && watch_from_ref restore "$args"; then
+  if [[ "$seg" == *restore* ]] && git_args "$seg" restore && watch_from_ref restore "$args"; then
     block "git restore --source of another ref in a watch (L13: resolve each hunk by hand)"
   fi
   # An alias would hide a merge, an approval or a force-push from the checks
   # above: gh alias set or import, git config alias.*, and git -c alias.*,
   # their words quoted or not.
+  [[ "$seg" == *alias* ]] || return 0
   if [[ "$seg" =~ (^|[^[:alnum:]_.-])gh[[:space:]]+alias[[:space:]]+[\"${q}]?(set|import)[\"${q}]?([[:space:]]|$) ]] ||
     { git_args "$seg" config && [[ "$args" =~ [[:space:]][\"${q}]?alias\. ]]; } ||
     [[ "$seg" =~ (^|[^[:alnum:]_.-])git[[:space:]]+(.*[[:space:]])?-c[[:space:]]*[\"${q}]?alias\. ]]; then
@@ -1359,10 +2081,11 @@ shopt -s nocasematch
 # goes through every check again, three levels deep. So `bash -c
 # gh\ api\ -X\ PATCH ...` and spliced quotes are the PATCH they run, and a
 # comment through bash -c may name -X PATCH in its body. A variable such a
-# shell runs is read as the value the same command gives it, and a pipe into
-# a shell, or xargs running one, as what echo or printf writes into it. Text
-# holding $( ), a backtick or $'...', or nested deeper, is read as written,
-# as are python, node -e and the other runners.
+# shell runs is read as the value the same command gives it, the words after
+# a -c text as its arguments, and a pipe into a shell, or xargs running one,
+# as what echo or printf writes into it. Text holding $( ), a backtick or
+# $'...', or nested deeper, is read as written, as are a heredoc's body,
+# python, node -e and the other runners.
 
 # A segment whose command word (past assignments and env, command, exec,
 # nohup, time) is a shell, eval, watch or xargs: only these are read word by
@@ -1373,11 +2096,13 @@ echo_cmd_re="^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|bui
 # shwords TEXT: sets sw to TEXT's shell words, quotes and backslash escapes
 # resolved and nothing expanded ($c stays $c). Returns 1 on an unclosed
 # quote, $'...', or $( ) or a backtick outside single quotes: code the shell
-# would run first.
+# would run first. swl holds 1 for each word a live $ is in, else 0.
 sw=()
+swl=()
 shwords() {
-  local s="$1" i=0 n=${#1} c x w="" inw=0 st=""
+  local s="$1" i=0 n=${#1} c x w="" inw=0 st="" lv=0
   sw=()
+  swl=()
   while [ "$i" -lt "$n" ]; do
     c="${s:i:1}"
     if [ "$st" = "$q" ]; then
@@ -1394,19 +2119,19 @@ shwords() {
           esac
           ;;
         '`') return 1 ;;
-        '$') [ "${s:i+1:1}" != "(" ] || return 1; w="$w$c" ;;
+        '$') [ "${s:i+1:1}" != "(" ] || return 1; w="$w$c"; lv=1 ;;
         *) w="$w$c" ;;
       esac
     else
       case "$c" in
-        ' ' | $'\t' | "$NL") [ "$inw" = 0 ] || sw+=("$w"); w=""; inw=0 ;;
+        ' ' | $'\t' | "$NL") [ "$inw" = 0 ] || { sw+=("$w"); swl+=("$lv"); }; w=""; inw=0; lv=0 ;;
         "$q") st="$q"; inw=1 ;;
         '"') st='"'; inw=1 ;;
         \\) i=$((i + 1)); x="${s:i:1}"; [ "$x" = "$NL" ] || { w="$w$x"; inw=1; } ;;
         '`') return 1 ;;
         '$')
           case "${s:i+1:1}" in '(' | "$q") return 1 ;; esac
-          w="$w$c"; inw=1
+          w="$w$c"; inw=1; lv=1
           ;;
         *) w="$w$c"; inw=1 ;;
       esac
@@ -1414,7 +2139,7 @@ shwords() {
     i=$((i + 1))
   done
   [ -z "$st" ] || return 1
-  [ "$inw" = 0 ] || sw+=("$w")
+  [ "$inw" = 0 ] || { sw+=("$w"); swl+=("$lv"); }
   return 0
 }
 
@@ -1449,19 +2174,308 @@ first_cmd() {
   fc=$i
 }
 
-# shell_text SEG: sets runs to the text SEG has a shell run, and runs_all to
-# that text with its variables put in, one version per value. Returns 1 when
-# SEG runs none, or it cannot be read (shwords, or text holding $( ), a
-# backtick or $'...').
-# shell_rest is 1 when words follow a -c text: they are its arguments, or
-# when an option's value was passed over (bash -o, watch -n, watch -q).
-runs=""
+# unread TEXT: TEXT holds what the guard does not read as the shell would:
+# $( ), a backtick, $'...', or a comment with a quote or a backslash in it,
+# which the shell skips and quote matching would not. It is read as written.
+unread_re="(^|[[:space:];&|()])#[^${NL}]*[\"${q}\\\\]"
+unread() {
+  case "$1" in *'$('* | *'`'* | *"\$$q"*) return 0 ;; esac
+  [[ "$1" =~ $unread_re ]]
+}
+
+# quoted_word WORD LIVE: sets qword to WORD spelled as one shell word: bare
+# when it needs no quotes, so `git "$@"` with push reads as git push. LIVE 1
+# means a variable is still in WORD, and it stays one.
+qword=""
+live_word_re='^[A-Za-z0-9_./:=@%+,^${}-]+$'
+quoted_word() {
+  local w="$1"
+  if [[ "$w" =~ ^[A-Za-z0-9_./:=@%+,^-]+$ ]]; then
+    qword="$w"
+  elif [ "$2" = 1 ]; then
+    if [[ "$w" =~ $live_word_re ]]; then
+      qword="$w"
+    else
+      w="${w//\\/\\\\}"
+      qword="\"${w//\"/\\\"}\""
+    fi
+  else
+    qword="$q${w//$q/$q\"$q\"$q}$q"
+  fi
+}
+
+# put_args TEXT: sets put to TEXT with the shell's arguments put in (pa, $0
+# first; pl 1 for one a variable is in): $1, ${1}, $@ and $* as the shell
+# would, a word each inside double quotes, split at spaces outside them,
+# and left alone in single quotes. Returns 1 when TEXT uses them in a form
+# this cannot put in: shift, set --, a for loop over them, ${@:2}, ${1%x}.
+pa=()
+pl=()
+put=""
+args_re='\$(\{!?)?[0-9@*]|\$\{!|BASH_ARGV'
+args_at='(^|[;&|({]|(^|[[:space:]])(then|do|else))[[:space:]]*'
+args_for_re="${args_at}for[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*(;|do([[:space:]]|\$))"
+args_odd_re="\\\$\\{([0-9]+[^0-9}:=?-]|[0-9]+:[^=?-]|[@*][^}])|\\\$\\{!|BASH_ARGV|${args_at}((shift|getopts)([^[:alnum:]_.-]|\$)|set[[:space:]]+(-[[:space:]]|--|[^-+[:space:];&|]))"
+# ${1:-x}, ${1-x}, ${1:=x} and ${1:?x}: the argument, or the default.
+arg_default_re='^\$\{([0-9][0-9]?[0-9]?):?[-=?]([^{}]*)\}(.*)$'
+arg_re='^\$(\{([0-9][0-9]?[0-9]?|[@*])\}|([0-9@*]))(.*)$'
+put_args() {
+  local s="$1" o="" st="" c k w v j n=${#pa[@]} sep rest nl="${NL}" ws
+  local IFS=$' \t\n'
+  put="$1"
+  [[ "$s" =~ $args_re ]] || [[ "${s//$nl/ ; }" =~ $args_for_re ]] || return 0
+  [[ "${s//$nl/ ; }" =~ $args_for_re ]] && return 1
+  [[ "${s//$nl/ ; }" =~ $args_odd_re ]] && return 1
+  # Longer than this is read as written only, as longer -c text is.
+  [ "${#s}" -le 4000 ] || return 0
+  while [ -n "$s" ]; do
+    c="${s:0:1}"
+    if [ "$st" = "$q" ]; then
+      o="$o$c"
+      [ "$c" = "$q" ] && st=""
+      s="${s:1}"
+      continue
+    fi
+    if [ "$c" = '$' ] && [ "$st" != "$q" ] && [[ "$s" =~ $arg_default_re ]]; then
+      k="${BASH_REMATCH[1]}"
+      if [ -n "${pa[10#$k]-}" ]; then s="\${$k}${BASH_REMATCH[3]}"; else s="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"; fi
+      continue
+    fi
+    case "$c" in
+      # A comment's quotes are no quotes.
+      '#')
+        if [ -z "$st" ] && [[ "${o: -1}" == [[:space:]\;\&\|\(\)] || -z "$o" ]]; then
+          v="${s%%"$NL"*}"
+          o="$o$v"
+          s="${s:${#v}}"
+          continue
+        fi
+        ;;
+      \\) o="$o${s:0:2}"; s="${s:2}"; continue ;;
+      "$q") [ -n "$st" ] || st="$q" ;;
+      '"')
+        if [ -z "$st" ] && [[ "${s:1}" =~ $arg_default_re ]] && [ "${BASH_REMATCH[3]:0:1}" = '"' ]; then
+          k="${BASH_REMATCH[1]}"
+          rest="${BASH_REMATCH[3]:1}"
+          v="${pa[10#$k]-}"
+          if [ -n "$v" ]; then quoted_word "$v" "${pl[10#$k]-0}"; else quoted_word "${BASH_REMATCH[2]}" 1; fi
+          o="$o$qword"
+          s="$rest"
+          continue
+        fi
+        # A string that is one argument, or all of them, is those words.
+        if [ -z "$st" ] && [[ "${s:1}" =~ $arg_re ]] && [ "${BASH_REMATCH[4]:0:1}" = '"' ]; then
+          k="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+          s="${BASH_REMATCH[4]:1}"
+          case "$k" in
+            @)
+              sep=""
+              for ((j = 1; j < n; j++)); do quoted_word "${pa[j]}" "${pl[j]}"; o="$o$sep$qword"; sep=" "; done
+              ;;
+            '*')
+              w=""
+              for ((j = 1; j < n; j++)); do w="$w${w:+ }${pa[j]}"; done
+              quoted_word "$w" 0; o="$o$qword"
+              ;;
+            *) quoted_word "${pa[10#$k]-}" "${pl[10#$k]-0}"; o="$o$qword" ;;
+          esac
+          continue
+        fi
+        if [ -n "$st" ]; then st=""; else st='"'; fi
+        ;;
+      '$')
+        if [[ "$s" =~ $arg_re ]]; then
+          k="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+          rest="${BASH_REMATCH[4]}"
+          case "$k" in
+            @ | '*') ws=("${pa[@]:1}") ;;
+            *) ws=("${pa[10#$k]-}") ;;
+          esac
+          sep=""
+          for v in ${ws[@]+"${ws[@]}"}; do
+            if [ -n "$st" ]; then
+              v="${v//\\/\\\\}"
+              o="$o$sep${v//\"/\\\"}"
+              if [ "$k" = @ ]; then sep='" "'; else sep=" "; fi
+            else
+              set -f
+              for j in $v; do quoted_word "$j" 1; o="$o$sep$qword"; sep=" "; done
+              set +f
+            fi
+          done
+          s="$rest"
+          continue
+        fi
+        ;;
+    esac
+    o="$o$c"
+    s="${s:1}"
+  done
+  put="$o"
+}
+
+# put_values: puts the values this command gives its variables into every
+# text of runs_all. Every value a variable is given is checked: a text goes
+# out once per value, so neither an earlier nor a later one hides another
+# (necba17fb). A value can name another variable (c='$d'), so the
+# substitution repeats until a pass puts nothing in, whatever order the
+# assignments came in (n4563c3b9). Past 32 versions, or still naming a
+# variable the command assigns after 4 passes, the command is refused
+# (nb0a4dd35).
 runs_all=()
+put_values() {
+  [ "${#vnames[@]}" -gt 0 ] || return 0
+  local name seen t j k v out pass more IFS=' ' order=() len max=0
+  if [ "${#vnames[@]}" -le 64 ]; then
+    for name in "${vnames[@]}"; do [ "${#name}" -le "$max" ] || max=${#name}; done
+    for ((len = max; len > 0; len--)); do
+      for k in "${!vnames[@]}"; do [ "${#vnames[k]}" != "$len" ] || order+=("$k"); done
+    done
+  else
+    order=("${!vnames[@]}")
+  fi
+  for pass in 1 2 3 4; do
+    more=0
+    seen=" "
+    for k in "${order[@]}"; do
+      name="${vnames[k]}"
+      case "$seen" in *" $name "*) continue ;; esac
+      seen="$seen$name "
+      out=()
+      for t in "${runs_all[@]}"; do
+        case "$t" in
+          *"\$$name"* | *"\${$name}"*) ;;
+          *) out+=("$t"); continue ;;
+        esac
+        more=1
+        for j in "${!vnames[@]}"; do
+          [ "${vnames[j]}" = "$name" ] || continue
+          v="${t//\$\{$name\}/${vvals[j]}}"
+          out+=("${v//\$$name/${vvals[j]}}")
+        done
+      done
+      if [ "${#out[@]}" -gt 32 ]; then
+        block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
+        return 0
+      fi
+      runs_all=("${out[@]}")
+    done
+    [ "$more" = 1 ] || return 0
+  done
+  for t in "${runs_all[@]}"; do
+    for name in "${vnames[@]}"; do
+      case "$t" in
+        *"\$$name"* | *"\${$name}"*)
+          block "a command whose variables name each other more than 4 deep, in a watch"
+          return 0
+          ;;
+      esac
+    done
+  done
+}
+
+# take_args FROM: sets pa and pl from sw's words from FROM on. A redirection
+# among them (>log, 2> f, <( )) is no argument, but a quoted word may look
+# like one, so pa2 holds them without those when there are any.
+pa2=()
+pl2=()
+odd_args=0
+redir_re='^([0-9]*|&)[<>]'
+redir_alone_re='^([0-9]*|&)(<|>|>>|>[|]|<>)$'
+take_args() {
+  local i="$1" n=${#sw[@]} w skip=0 sub=0
+  pa=()
+  pl=()
+  pa2=()
+  pl2=()
+  odd_args=0
+  while [ "$i" -lt "$n" ]; do
+    w="${sw[i]}"
+    if [ "${swl[i]}" = 1 ]; then
+      http_word "$w"
+      case "$hword" in
+        '' | *[!A-Za-z0-9_./:=@%+,-]*) ;;
+        *) w="$hword"; sw[i]="$w"; swl[i]=0 ;;
+      esac
+    fi
+    pa+=("$w")
+    pl+=("${swl[i]}")
+    if [ "$sub" = 1 ]; then
+      case "$w" in *\)) sub=0 ;; esac
+    elif [ "$skip" = 1 ]; then
+      skip=0
+    else
+      case "$w" in
+        [\<\>]\(*) odd_args=1; pa2+=(/dev/fd/63); pl2+=(0); case "$w" in *\)) ;; *) sub=1 ;; esac ;;
+        *)
+          if [[ "$w" =~ $redir_re ]]; then
+            odd_args=1
+            [[ "$w" =~ $redir_alone_re ]] && skip=1
+          else
+            pa2+=("$w")
+            pl2+=("${swl[i]}")
+          fi
+          ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+}
+
+# with_args TEXT: sets runs_all to TEXT and, when the shell has arguments, to
+# TEXT with those put in: without the words that may be redirections too when
+# there are any, and without TEXT's quotes too when they cannot be followed
+# (a quote in a comment, $( ), a heredoc). An argument that still holds a
+# variable gets this command's values put in, and the text that names it is
+# checked beside them.
+with_args() {
+  local plain="${1//[\"$q]/}" odd=0 w
+  runs_all=("$1")
+  [ "${#pa[@]}" -gt 0 ] || { args_values; return 0; }
+  if unread "$1" || [[ "$1" == *'<<'* ]]; then odd=1; fi
+  if ! put_args "$1"; then
+    block "text given arguments it uses in a way the guard cannot put in, in a watch"
+    return 0
+  fi
+  if [ "$put" != "$1" ] || [[ "$1" =~ $args_re ]]; then
+    runs_all+=("$put")
+    if [ "$odd" = 1 ] && put_args "$plain"; then runs_all+=("$put"); fi
+    if [ "$odd_args" = 1 ]; then
+      pa=(${pa2[@]+"${pa2[@]}"})
+      pl=(${pl2[@]+"${pl2[@]}"})
+      if [ "${#pa[@]}" -gt 0 ]; then
+        put_args "$1" && runs_all+=("$put")
+        if [ "$odd" = 1 ] && put_args "$plain"; then runs_all+=("$put"); fi
+      fi
+    fi
+  fi
+  args_values
+}
+args_values() {
+  local base=("${runs_all[@]}") w
+  put_values
+  for w in ${pl[@]+"${pl[@]}"}; do
+    if [ "$w" = 1 ]; then runs_all+=("${base[@]}"); return 0; fi
+  done
+  # A text that gives one of those variables a value of its own.
+  for w in ${vnames[@]+"${vnames[@]}"}; do
+    if [[ "${base[0]}" =~ (^|[^[:alnum:]_])$w= ]]; then runs_all+=("${base[@]}"); return 0; fi
+  done
+}
+
+# shell_text SEG: sets runs to the text SEG has a shell run, and runs_all to
+# that text, with the shell's arguments put in, and with its variables put
+# in, one version per value. Returns 1 when SEG runs none, or its words
+# cannot be read (shwords). shell_rest is 1 when words follow a -c text: they
+# are its arguments, or when an option's value was passed over (bash -o,
+# watch -n, watch -q).
+runs=""
 shell_rest=0
 shell_text() {
+  local i n w c=0 IFS=' '
   shell_rest=0
-  local i n w c=0 k IFS=' '
   runs=""
+  runs_all=()
   [[ "$1" =~ $shell_cmd_re ]] || return 1
   [ "${#1}" -le 4000 ] || return 1
   shwords "$1" || return 1
@@ -1471,6 +2485,8 @@ shell_text() {
   [ "$i" -lt "$n" ] || return 1
   w="${sw[i]##*/}"
   i=$((i + 1))
+  pa=()
+  pl=()
   case "$w" in
     eval) runs="${sw[*]:i}" ;;
     watch)
@@ -1497,56 +2513,71 @@ shell_text() {
       [ "$c" = 1 ] && [ "$i" -lt "$n" ] || return 1
       runs="${sw[i]}"
       [ $((i + 1)) -eq "$n" ] || shell_rest=1
+      take_args $((i + 1))
       ;;
     *) return 1 ;;
   esac
-  # Every value the command gives a variable the text names is checked: the
-  # text goes out once per value, so neither an earlier nor a later one hides
-  # another (necba17fb). A value can name another variable (c='$d'), so the
-  # substitution repeats until a pass puts nothing in, whatever order the
-  # assignments came in (n4563c3b9). Past 32 versions, or still putting
-  # values in after 4 passes, the command is refused, not passed.
-  runs_all=("$runs")
-  if [ "${#vnames[@]}" -gt 0 ]; then
-    local name seen t j v out pass put=0
-    for pass in 1 2 3 4; do
-      put=0
-      seen=" "
-      for k in "${!vnames[@]}"; do
-        name="${vnames[k]}"
-        case "$seen" in *" $name "*) continue ;; esac
-        seen="$seen$name "
-        out=()
-        for t in "${runs_all[@]}"; do
-          case "$t" in
-            *"\$$name"* | *"\${$name}"*) ;;
-            *) out+=("$t"); continue ;;
-          esac
-          put=1
-          for j in "${!vnames[@]}"; do
-            [ "${vnames[j]}" = "$name" ] || continue
-            v="${t//\$\{$name\}/${vvals[j]}}"
-            out+=("${v//\$$name/${vvals[j]}}")
-          done
-        done
-        runs_all=("${out[@]}")
-        if [ "${#runs_all[@]}" -gt 32 ]; then
-          block "a command whose variables give the text a shell runs more than 32 versions, in a watch"
-          runs_all=("$runs")
-          put=0
-          break 2
-        fi
-      done
-      [ "$put" = 1 ] || break
-    done
-    if [ "$put" = 1 ]; then
-      block "a command whose variables name each other more than 4 deep, in a watch"
-    fi
-  fi
-  for t in "${runs_all[@]}"; do
-    case "$t" in *'$('* | *'`'* | *"\$$q"*) return 1 ;; esac
-  done
+  with_args "$runs"
   return 0
+}
+
+# watch_checks SEGMENT RAW: the watch's holds on one command, and on the text
+# it has a shell run, as the commands that text is (nc1aa85c3). Every reading
+# only adds to what is refused. The segment is also read as written when
+# words follow the text or an option's value was passed over, when it holds
+# <( ) or >( ), which run commands of their own (n9d7c1a84), and when a
+# version of the text holds what cannot be read; that version is then read
+# as written too, so a value with $( ) in it is not dropped (nc90ee05c).
+# A shell in ( ), { }, $( ) or a backtick or after a keyword, and one with a
+# $( ) among its words, is read on top of the segment as written.
+wrap_re="^[[:space:]]*([({!]|\\\$\\(|\`|[A-Za-z_][A-Za-z0-9_]*=[\"]?(\\\$\\(|\`)|(if|then|do|else|elif|while|until|time)[[:space:]])(.*)\$"
+sub_re='^(.*)(\$\([^()]*\)|`[^`]*`)(.*)$'
+watch_wrapped() {
+  local t="$1" n=0 text texts subs=()
+  while [ "$n" -lt 8 ] && [[ "$t" =~ $wrap_re ]]; do t="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"; n=$((n + 1)); done
+  if [ "$n" -gt 0 ]; then
+    [[ "$t" =~ ^(.*)[\)\`][\"]?[[:space:]]*$ ]] && t="${BASH_REMATCH[1]}"
+  fi
+  n=0
+  while [ "$n" -lt 8 ] && [[ "$t" =~ $sub_re ]]; do
+    t="${BASH_REMATCH[1]}X${BASH_REMATCH[3]}"
+    # A shell inside the $( ) is a command of its own.
+    text="${BASH_REMATCH[2]}"
+    case "$text" in '$('*) text="${text:2}" ;; *) text="${text:1}" ;; esac
+    subs+=("${text%?}")
+    n=$((n + 1))
+  done
+  for text in ${subs[@]+"${subs[@]}"}; do
+    if shell_seg "$text"; then check_text "$text" '' 1; fi
+  done
+  [ "$t" != "$1" ] && shell_text "$t" || return 0
+  texts=("${runs_all[@]}")
+  for text in "${texts[@]}"; do check_text "$text"; done
+}
+
+watch_checks() {
+  local seg="$1" raw="$2"
+  # No shell, eval, watch(1) or xargs named: there is no text to read.
+  case "$raw" in
+    *sh* | *eval* | *watch* | *xargs*) ;;
+    *) watch_segment "$seg" "$raw"; return 0 ;;
+  esac
+  if [ "$sdepth" -lt 3 ] && [ "${#raw}" -le 4000 ]; then watch_wrapped "$raw"; fi
+  if [ "$sdepth" -ge 3 ] || ! shell_text "$raw"; then
+    watch_segment "$seg" "$raw"
+    return 0
+  fi
+  # A copy: a nested shell_text sets runs_all again.
+  local texts=("${runs_all[@]}") text whole="$shell_rest"
+  [[ "$raw" != *[\<\>]\(* ]] || whole=1
+  for text in "${texts[@]}"; do
+    check_text "$text"
+    if unread "$text"; then
+      whole=1
+      check_text "$text" 1
+    fi
+  done
+  [ "$whole" = 0 ] || watch_segment "$seg" "$raw"
 }
 
 # pipe_text PREV SEG: when SEG is a shell reading its input (sh, bash, ... with
@@ -1556,7 +2587,8 @@ shell_text() {
 pipe_text() {
   local i n w IFS=' '
   runs=""
-  [ -n "$1" ] || return 1
+  case "$2" in *sh* | *xargs*) ;; *) return 1 ;; esac
+  case "$1" in *echo* | *printf*) ;; *) return 1 ;; esac
   [[ "$2" =~ $shell_cmd_re ]] && [[ "$1" =~ $echo_cmd_re ]] || return 1
   [ "${#1}" -le 4000 ] && [ "${#2}" -le 4000 ] || return 1
   shwords "$2" || return 1
@@ -1613,6 +2645,9 @@ pipe_text() {
   return 0
 }
 
+# shell_seg SEG: SEG runs a shell, by itself or inside ( ), a keyword or $( ).
+shell_seg() { [[ "$1" =~ $shell_cmd_re ]] || { { [[ "$1" =~ $wrap_re ]] || [[ "$1" == *'$('* || "$1" == *'`'* ]]; } && [[ "$1" =~ (^|[^[:alnum:]_.-])(eval|watch|(ba|z|da|k)?sh)[[:space:]] ]]; }; }
+
 # check_segments: every check on each of segments; in a watch, also on the
 # text a shell runs (check_segment) or reads from a pipe.
 sdepth=0
@@ -1621,34 +2656,196 @@ check_segments() {
   for s in "${segments[@]-}"; do
     case "$s" in
       *rm* | *git* | *gh* | *find*) check_segment "$s" ;;
-      *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! [[ "$s" =~ $shell_cmd_re ]] || check_segment "$s" ;;
+      # A GHE host's name need not hold git or gh.
+      *curl* | *wget* | *http* | *xh*)
+        [ "$watching" = 0 ] || ! { { [[ "$s" =~ $http_client_re ]] && http_scan_names "$s"; } || shell_seg "$s"; } || check_segment "$s"
+        ;;
+      *eval* | *sh* | *watch*) [ "$watching" = 0 ] || ! shell_seg "$s" || check_segment "$s" ;;
     esac
-    if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ] && pipe_text "$prev" "$s"; then
-      check_text "$runs"
+    if [ "$watching" = 1 ] && [ "$sdepth" -lt 3 ]; then
+      if pipe_text "$prev" "$s"; then check_text "$runs"; fi
+      var_command "$s"
     fi
     prev="$s"
     [ "$sdepth" != 0 ] || seg_idx=$((seg_idx + 1))
   done
 }
 
-# check_text TEXT: TEXT checked as a command of its own, one level down.
+# var_command SEG: a command whose own name is a variable this command gives
+# a value is checked with each value put in (nae4829a2).
+var_cmd_re="^[[:space:]({!]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|exec|nohup|time|builtin|sudo|if|then|do|else|elif|while|until|[!{(])[[:space:]]+)*[\"${q}]?\\\$(\\{([A-Za-z_][A-Za-z0-9_]*)\\}|([A-Za-z_][A-Za-z0-9_]*))"
+var_command() {
+  local k name text texts bare_name pat
+  case "$1" in *'$'*) ;; *) return 0 ;; esac
+  [ "${#vnames[@]}" -gt 0 ] && [ "${#1}" -le 20000 ] && [[ "$1" =~ $var_cmd_re ]] || return 0
+  k=${#BASH_REMATCH[@]}
+  name="${BASH_REMATCH[k-2]}${BASH_REMATCH[k-1]}"
+  for k in "${!vnames[@]}"; do
+    [ "${vnames[k]}" = "$name" ] || continue
+    # A value in quotes is the bare word: git "push" is not read, git push is.
+    text="$1"
+    bare_name="\$$name"
+    pat="\"\$$name\""
+    text=${text//$pat/$bare_name}
+    pat="\"\${$name}\""
+    text=${text//$pat/$bare_name}
+    runs_all=("$text")
+    put_values
+    texts=("${runs_all[@]}")
+    for text in "${texts[@]}"; do
+      if unread "$text"; then check_text "$text" 1 1; else check_text "$text" '' 1; fi
+    done
+    return 0
+  done
+}
+
+# check_text TEXT [WRITTEN] [PART]: TEXT checked as a command of its own, one
+# level down, with the values it gives its own variables known too. WRITTEN
+# 1 reads its quoted text as written. PART 1 says TEXT is one command of
+# several, so a push that names no branch is not taken for the whole command.
 check_text() {
   # It has no place on the line, so nothing in it is measured.
-  local code="$1" segments=() held=() cur="" seg_idx=-1
+  local code="$1" held=() cur="" seg_idx=-1 n="${#vnames[@]}"
+  local segments=()
+  [ -z "${2-}" ] || local as_written=1
   sdepth=$((sdepth + 1))
   case "$code" in
     *[\;\&\|]* | *"$NL"*) split_commands ;;
     *) segments=("$code") ;;
   esac
+  [ -z "${3-}" ] || segments+=("")
+  read_assignments
   check_segments
+  # Its own variables go with it.
+  while [ "${#vnames[@]}" -gt "$n" ]; do
+    unset "vnames[${#vnames[@]}-1]"
+    unset "vvals[${#vvals[@]}-1]"
+  done
   sdepth=$((sdepth - 1))
 }
 
-[ "$watching" = 0 ] || read_assignments
+# ---- a heredoc fed to a shell that is given arguments (n29478525)
+#
+# In a watch, the body of a heredoc whose command is a shell reading its
+# input (sh, bash, zsh, dash or ksh with -s and arguments, or with a
+# VAR=value prefix) is checked again with the arguments and the values put
+# in, as written like the body itself.
+hd_re="^(([^<]|<[^<])*)<<(-?)[[:space:]]*[\\\\\"${q}]?([A-Za-z_][A-Za-z0-9_.-]*)[\"${q}]?(.*)\$"
+hd_redirect_re="^(.*[[:space:]])?([0-9]*|&)>(>|\\||&)?[[:space:]]*[^[:space:]<>&|;()]+(.*)\$"
+
+# hd_last BEFORE: sets hd_cmd to the last command in what comes before <<,
+# taking off the ones before it that have no quotes in them.
+hd_cmd=""
+hd_lead_re="^([^\"${q}\\\\;&|(\`]|${esc}|${dqs}|${sqs})*[;&|(\`]+(.*)\$"
+hd_last() {
+  hd_cmd="$1"
+  while [[ "$hd_cmd" =~ $hd_lead_re ]]; do hd_cmd="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"; done
+  while [[ "$hd_cmd" =~ $wrap_re ]]; do hd_cmd="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"; done
+}
+
+# hd_shell BEFORE AFTER: whether the command around << is a shell reading its
+# script there with arguments or a VAR=value prefix; take_args then has the
+# arguments, on either side of <<.
+hd_shell() {
+  local after="$2" i n s=0
+  hd_last "$1"
+  # The words after the delimiter, up to the command's end.
+  if [[ "$after" =~ $seg_re ]]; then after="${BASH_REMATCH[0]}"; fi
+  while [[ "$after" =~ $hd_redirect_re ]]; do after="${BASH_REMATCH[1]} ${BASH_REMATCH[4]}"; done
+  [[ "$hd_cmd" =~ $shell_cmd_re ]] && [ "${#1}" -le 4000 ] && [ "${#after}" -le 4000 ] || return 1
+  shwords "$hd_cmd $after" || shwords "$hd_cmd" || return 1
+  n=${#sw[@]}
+  first_cmd
+  i=$fc
+  [ "$i" -lt "$n" ] || return 1
+  case "${sw[i]##*/}" in sh | bash | zsh | dash | ksh) ;; *) return 1 ;; esac
+  i=$((i + 1))
+  while [ "$i" -lt "$n" ]; do
+    case "${sw[i]}" in
+      -o | +o | -O | +O | --rcfile | --init-file) i=$((i + 2)) ;;
+      --) i=$((i + 1)); break ;;
+      --*) i=$((i + 1)) ;;
+      -*c*) return 1 ;;
+      -*s*) s=1; i=$((i + 1)) ;;
+      -?* | +*) i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  pa=()
+  pl=()
+  pa2=()
+  pl2=()
+  [ "$s" = 0 ] || take_args "$i"
+  if [ "${#pa[@]}" -gt 0 ]; then
+    # $0 is the shell's own name.
+    pa=(sh "${pa[@]}")
+    pl=(0 "${pl[@]}")
+    pa2=(sh ${pa2[@]+"${pa2[@]}"})
+    pl2=(0 ${pl2[@]+"${pl2[@]}"})
+    return 0
+  fi
+  [[ "$hd_cmd" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*= ]]
+}
+
+# hd_check: checks every such body of the command. What it cannot follow it
+# leaves to the reading as written, which every line has had already.
+hd_check() {
+  local line delim="" dash="" body=() text texts before rest
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$delim" ]; then
+      if [ "$line" = "$delim" ] || { [ -n "$dash" ] && [[ "$line" =~ ^$'\t'*"$delim"$ ]]; }; then
+        hd_body
+        delim=""
+      else
+        body[${#body[@]}]="$line"
+      fi
+      continue
+    fi
+    case "$line" in *'<<'*) ;; *) continue ;; esac
+    # Each << on the line, until one is a shell's.
+    before=""
+    rest="$line"
+    body=()
+    while [[ "$rest" == *'<<'* ]]; do
+      # A << that starts no heredoc (quoted, <<<) is passed over.
+      if ! [[ "$rest" =~ $hd_re ]]; then
+        rest="${rest#*<<}"
+        before="${line%"$rest"}"
+        continue
+      fi
+      dash="${BASH_REMATCH[3]}"
+      text="$before${BASH_REMATCH[1]}"
+      delim="${BASH_REMATCH[4]}"
+      rest="${BASH_REMATCH[5]}"
+      if hd_shell "$text" "$rest"; then break; fi
+      before="${line%"$rest"}"
+      delim=""
+    done
+  done <<<"$cmd"
+  # A body the text ends in runs to its end.
+  [ -z "$delim" ] || hd_body
+}
+hd_body() {
+  local IFS=$'\n'
+  text="${body[*]-}"
+  IFS=$' \t\n'
+  with_args "$text"
+  texts=("${runs_all[@]}")
+  for text in "${texts[@]}"; do
+    [ "$text" = "${body[*]-}" ] || check_text "$text" 1 1
+  done
+}
+
 # seg_idx is the segment's place on the line: guard_measure.sh measures a
 # command only when nothing but `cd` runs ahead of it.
 seg_idx=0
-check_segments
+if [ "$watching" = 1 ]; then
+  read_assignments
+  check_segments
+  case "$cmd" in *'<<'*) hd_check ;; esac
+else
+  check_segments
+fi
 
 # ---------------------------------------------------------------- whole command
 #

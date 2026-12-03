@@ -111,10 +111,42 @@ export function newWatch({ pr, branch, level, ask, cap, capBy, startHead = "", a
     rounds: [], foreign: [], heads: {}, commented: [], seenComments: [], ignoredStops: [], handed: {}, held: "", stoppedBy: "" };
 }
 
+// What bash-guard refused this watch: the lines it wrote to
+// watch-held-<slug>.jsonl in crew's state folder (it keeps the last 50) since
+// the watch began. { count, last }: last is the newest three, newest first,
+// each { at (ms), reason, command }. A count of 50 is 50 or more. A line that
+// cannot be read is passed over, and so is a file that is not there; of one
+// grown past what the guard keeps, only the end is read.
+const HELD_MAX = 128 * 1024;
+function refusedOf(slug, startedAt) {
+  const none = { count: 0, last: [] };
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}$/.test(slug || "")) return none;
+  const file = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "cmux-crew", `watch-held-${slug}.jsonl`);
+  let text = "";
+  let fd = -1;
+  try {
+    fd = fs.openSync(file, "r");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return none;
+    const buf = Buffer.alloc(Math.min(st.size, HELD_MAX));
+    const n = fs.readSync(fd, buf, 0, buf.length, Math.max(0, st.size - buf.length));
+    text = buf.toString("utf8", 0, n);
+  } catch { return none; } finally { if (fd >= 0) fs.closeSync(fd); }
+  const since = Date.parse(startedAt || "") || 0;
+  const rows = [];
+  for (const l of text.split("\n")) {
+    let d = null;
+    try { d = JSON.parse(l); } catch { continue; }
+    if (!d || typeof d.at !== "number" || d.at < since) continue;
+    rows.push({ at: d.at, reason: String(d.reason || ""), command: String(d.command || "") });
+  }
+  return { count: rows.length, last: rows.slice(-3).reverse() };
+}
+
 // What the app's Merge stage shows of a watch: its state, level, rounds, its
-// spend at the last look, and its last act in words. Pure: it reads the
-// record and nothing else. null when there is no watch.
-export function watchView(w) {
+// spend at the last look, its last act in words, and what bash-guard refused
+// it (slug's record). It reads nothing else. null when there is no watch.
+export function watchView(w, slug = "") {
   if (!w) return null;
   const at = x => Date.parse(x || "") || 0;
   const rounds = w.rounds || [];
@@ -128,7 +160,8 @@ export function watchView(w) {
   if (w.status !== "running") acts.push({ at: Infinity, says: w.why || w.status });
   acts.sort((a, b) => a.at - b.at);
   return { status: w.status, why: w.why || "", pr: w.pr, level: w.level, rounds: rounds.length, maxRounds: BOUNDS.rounds,
-    spend: w.spend || "", startedAt: w.startedAt, last: acts.length ? acts[acts.length - 1].says : "" };
+    spend: w.spend || "", startedAt: w.startedAt, last: acts.length ? acts[acts.length - 1].says : "",
+    refused: refusedOf(slug, w.startedAt) };
 }
 
 // ---------------------------------------------------------------- coverage

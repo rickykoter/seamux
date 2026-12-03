@@ -10846,6 +10846,9 @@ if (want("watch: next, the deterministic loop")) {
     sc[0] === "workspace-open" && sc[1] === WR && sc.includes("--pane") && sc.includes("--no-remote") && at("--env") === "SEAMUX_WATCH=wl:dev/w" &&
     /You are the watch on PR #22 for deep-plan plan wl\. Read \S+\/references\/watch\.md in full/.test(at("--prompt") || "") &&
     shipJ().watch.pane === "P7" && shipJ().watch.workspace === "W1" && JSON.parse(r.stdout.trim().split("\n").pop()).pane === "P7", JSON.stringify(sc) + r.stderr);
+  const envs = sc.flatMap((k, i) => k === "--env" ? [sc[i + 1]] : []);
+  ok("watch start: the pane also gets SEAMUX_WATCH_PR, the PR as owner/repo#n, which holds its comments to it",
+    envs.length === 2 && envs[1] === "SEAMUX_WATCH_PR=o/r#22", JSON.stringify(sc));
   ok("watch start: a second start while it runs opens nothing", /already watching/.test(dp(HOSTED, "watch", "start", "wl").stdout) && smxCalls().length === 1);
   dp({}, "watch", "stop", "wl");
   fs.rmSync(SLOG, { force: true });
@@ -10862,8 +10865,18 @@ if (want("watch: next, the deterministic loop")) {
   fs.rmSync(SLOG, { force: true });
   r = dp({ SEAMUX_HOST: "terminal", SEAMUX_BIN: SMX }, "watch", "start", "wl");
   ok("watch start: on a host that cannot open a pane it records the watch and says how to start it by hand",
-    !smxCalls().length && /host terminal cannot open a pane; start it by hand in \S+: SEAMUX_WATCH=wl:dev\/w claude/.test(r.stdout) && shipJ().watch.pr === 24, r.stdout);
+    !smxCalls().length && /host terminal cannot open a pane; start it by hand in \S+: SEAMUX_WATCH=wl:dev\/w SEAMUX_WATCH_PR=o\/r#24 claude/.test(r.stdout) && shipJ().watch.pr === 24, r.stdout);
   dp({}, "watch", "stop", "wl");
+  for (const [url, why] of [["", "no URL"], ["https://github.com/o/r/pull/26", "a URL for another PR"], ["https://github.com/o/r$(x)/pull/25", "a repo that is not a plain name"],
+    ["https://ghe.example.com/o/r/pull/25", "a PR on another host than github.com"]]) {
+    map({ ...BASE, [PRV]: pr({ number: 25, url }) });
+    fs.rmSync(SLOG, { force: true });
+    dp(HOSTED, "watch", "start", "wl");
+    const c = smxCalls()[0] || [];
+    ok(`watch start: with ${why} the pane gets SEAMUX_WATCH alone (the older rule)`,
+      c.filter(k => k === "--env").length === 1 && !c.some(k => /SEAMUX_WATCH_PR/.test(k)), JSON.stringify(c));
+    dp({}, "watch", "stop", "wl");
+  }
   map({ ...BASE, [PRV]: pr({ number: 25, url: "https://github.com/o/r/pull/25" }) });
   r = dp({ ...HOSTED, FAKE_SEAMUX_OLD: "1" }, "watch", "start", "wl");
   ok("watch start: a seamux with no --pane says so and how to update", /seamux could not open its pane \(workspace-open: unknown flag --pane\); update seamux with \.\/install\.sh --app/.test(r.stdout), r.stdout);
@@ -11189,6 +11202,41 @@ if (want("watch: after the landing")) {
     let sv = {}; try { sv = JSON.parse(sd.stdout); } catch { /* below */ }
     ok("ship --dry-run --json: on a merged PR it exits 0 and still carries the running watch for the app",
       sd.status === 0 && sv.watch && sv.watch.record && sv.watch.record.status === "running" && sv.watch.record.pr === 31, sd.status + " " + sd.stdout.slice(0, 400) + sd.stderr.slice(-400));
+  }
+  {
+    // What bash-guard refused the watch, from its record in crew's state
+    // folder: since the watch began, the newest three first.
+    const cache = path.join(WT, "cache"), held = path.join(cache, "cmux-crew", "watch-held-wd.jsonl");
+    const refused = (env = {}) => { const r = dp({ XDG_CACHE_HOME: cache, ...env }, "ship", "wd", "--dry-run", "--json"); try { return JSON.parse(r.stdout).watch.record.refused; } catch { return r.stdout + r.stderr; } };
+    const none = refused();
+    ok("watchView: with no record of refusals, refused is empty", none && none.count === 0 && none.last.length === 0, JSON.stringify(none));
+    const t0 = Date.parse(JSON.parse(dp({}, "ship", "wd", "--dry-run", "--json").stdout).watch.record.startedAt);
+    const line = (at, n) => JSON.stringify({ at, reason: `reason ${n}`, command: `cmd ${n}`, pane: "P-1" });
+    fs.mkdirSync(path.dirname(held), { recursive: true });
+    fs.writeFileSync(held, [line(t0 - 1, "before"), line(t0, 1), "not json", "null", '{"at": "x"}', line(t0 + 5, 2), line(t0 + 6, 3), line(t0 + 7, 4), '{"at": 1'].join("\n"));
+    const r = refused();
+    ok("watchView: refused counts the lines since the watch began, not one before it or one it can't read", r && r.count === 4, JSON.stringify(r));
+    ok("watchView: last is the newest three, newest first, each with at, reason and command",
+      JSON.stringify(r.last) === JSON.stringify([4, 3, 2].map(n => ({ at: t0 + n + 3, reason: `reason ${n}`, command: `cmd ${n}` }))), JSON.stringify(r));
+    fs.writeFileSync(held, "x".repeat(3e6) + "\n" + line(t0 + 8, 5) + "\n");
+    const big = refused();
+    ok("watchView: of a file grown past what the guard keeps, only the end is read", big && big.count === 1 && big.last[0].command === "cmd 5", JSON.stringify(big));
+    fs.rmSync(held); fs.mkdirSync(held);
+    const dir = refused();
+    ok("watchView: a record that is a folder reads as none", dir && dir.count === 0, JSON.stringify(dir));
+    fs.rmdirSync(held);
+    const W = await import("./lib/watch.mjs");
+    const was = process.env.XDG_CACHE_HOME;
+    process.env.XDG_CACHE_HOME = cache;
+    const bare = W.watchView({ status: "running", startedAt: new Date(t0).toISOString() }, "../cmux-crew/watch-held-wd");
+    const noSlug = W.watchView({ status: "running", startedAt: new Date(t0).toISOString() });
+    if (was === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = was;
+    ok("watchView: a slug that is no plain name, or none, reads no file", bare.refused.count === 0 && noSlug.refused.count === 0, JSON.stringify([bare, noSlug]));
+    // The guard's own line reads back: the two sides agree on the file and its fields.
+    const g = spawnSync("bash", [path.join(HERE, "..", "bash-guard", "hooks", "guard_bash.sh")], { encoding: "utf8", input: JSON.stringify({ tool_input: { command: "gh pr close 31" } }),
+      env: { PATH: process.env.PATH, HOME: path.join(WT, "home"), XDG_CACHE_HOME: cache, SEAMUX_WATCH: "wd:dev/d" } });
+    const gr = refused();
+    ok("watchView: a command bash-guard refuses in this watch is read back", g.status === 2 && gr.count === 1 && gr.last[0].command === "gh pr close 31" && /^gh pr close/.test(gr.last[0].reason) && gr.last[0].at >= t0, g.status + JSON.stringify(gr));
   }
   landIs("done");
   x = nx();
