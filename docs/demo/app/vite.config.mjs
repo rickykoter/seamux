@@ -10,6 +10,10 @@
 // serves the Dock's board (board.mjs) and, when the page is opened with
 // ?intent=http://127.0.0.1:PORT, proxies every other page (plans, reviews,
 // asks, usage) to that server.
+//
+// DEMO_SHIM=bridge serves the same pages against the real backend instead:
+// bridge.js replaces mock.js, and /__bridge is proxied to the seamux bridge
+// at SEAMUX_BRIDGE_URL (the app-real harness, docs/demo/app-real).
 import fs from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
@@ -51,6 +55,11 @@ const SCROLL_LAB_BODY = `<body class="lab">
 
 /** The stand-in intent server: its port, and where it proxies pages to. */
 const intent = { port: 0, target: "" };
+
+/** Which stand-in the pages get: the demo world (mock.js), or the bridge. */
+const SHIM = process.env.DEMO_SHIM === "bridge" ? "bridge.js" : "mock.js";
+const BRIDGE_URL = process.env.SEAMUX_BRIDGE_URL || "";
+if (SHIM === "bridge.js" && !BRIDGE_URL) throw new Error("DEMO_SHIM=bridge needs SEAMUX_BRIDGE_URL (the bridge's http://127.0.0.1:PORT)");
 
 /** What a framed seamux page posts for a new-tab link (deep-plan/serve/plan.js
  *  does the same): the app opens it as a pane's link. */
@@ -163,7 +172,7 @@ function demo() {
     transformIndexHtml() {
       return [
         { tag: "script", injectTo: "head-prepend", children: `window.__SEAMUX_DEMO__ = ${JSON.stringify({ intentPort: intent.port })};` },
-        { tag: "script", injectTo: "head-prepend", attrs: { type: "module", src: `/@fs${join(HERE, "mock.js")}` } },
+        { tag: "script", injectTo: "head-prepend", attrs: { type: "module", src: `/@fs${join(HERE, SHIM)}` } },
       ];
     },
   };
@@ -182,6 +191,8 @@ export default {
     port: Number(process.env.DEMO_PORT || 5199),
     strictPort: false,
     fs: { allow: [REPO] },
+    // The bridge's /invoke, /events and /health, same-origin for the page.
+    ...(BRIDGE_URL ? { proxy: { "/__bridge": { target: BRIDGE_URL, rewrite: p => p.replace(/^\/__bridge/, "") } } } : {}),
   },
   optimizeDeps: { include: ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-web-links", "@xterm/addon-clipboard", "@xterm/addon-webgl"] },
   plugins: [demo()],
