@@ -20,7 +20,12 @@
 //! Anything on this machine can call these commands while the bridge runs.
 //! It is never in the shipped build, and the harness runs it on a temp HOME.
 //! A POST must say Content-Type: application/json, so a page on another
-//! origin cannot send one without a preflight the bridge never answers.
+//! origin cannot send one without a preflight the bridge never answers, and
+//! every request must name 127.0.0.1 or localhost as its Host, so a page
+//! that rebinds its own name to 127.0.0.1 is refused too.
+//!
+//! A command that streams through a tauri Channel (new_ws_create) is
+//! refused: the bridge carries answers and events, not channels.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -63,10 +68,16 @@ pub fn banner(kind: &str, title: &str, body: &str, extra: Value) {
             l.entry(k).or_insert(v);
         }
     }
+    // One write of the whole line, one banner at a time: the watches post
+    // from threads of their own, and a reader takes the file a line at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _held = ONE.lock().unwrap_or_else(|p| p.into_inner());
     let f = std::fs::OpenOptions::new().create(true).append(true).open(dir().join("banners.jsonl"));
     match f {
         Ok(mut f) => {
-            let _ = writeln!(f, "{line}");
+            if let Err(e) = f.write_all(format!("{line}\n").as_bytes()) {
+                eprintln!("seamux-bridge: banner not written: {e}");
+            }
         }
         Err(e) => eprintln!("seamux-bridge: banner not written: {e}"),
     }
@@ -115,6 +126,24 @@ pub fn build(watches: bool) -> (tauri::App<MockRuntime>, WebviewWindow<MockRunti
     (app, webview, subs)
 }
 
+/// Whether a Host header names this machine by loopback: 127.0.0.1, [::1]
+/// or localhost, on any port (vite's proxy passes the page's own).
+fn loopback_host(h: &str) -> bool {
+    let name = if let Some(rest) = h.strip_prefix('[') { rest.split(']').next().unwrap_or("") } else { h.rsplit_once(':').map_or(h, |(n, _)| n) };
+    matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Whether the arguments hand the command a Channel, which the bridge
+/// cannot carry: the page's invoke sends one as "__CHANNEL__:<id>".
+fn wants_channel(args: &Value) -> bool {
+    match args {
+        Value::String(s) => s.starts_with("__CHANNEL__:"),
+        Value::Array(a) => a.iter().any(wants_channel),
+        Value::Object(o) => o.values().any(wants_channel),
+        _ => false,
+    }
+}
+
 /// One command through the webview's IPC, as the page's invoke would send it.
 pub fn invoke(webview: &WebviewWindow<MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
     let req = tauri::webview::InvokeRequest {
@@ -155,6 +184,7 @@ fn reply(s: &mut TcpStream, code: u16, ty: &str, body: &[u8]) -> std::io::Result
     let what = match code {
         200 => "OK",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
@@ -172,7 +202,7 @@ fn handle(mut s: TcpStream, w: &WebviewWindow<MockRuntime>, subs: &Subscribers) 
     let mut parts = first.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let path = target.split('?').next().unwrap_or("");
-    let (mut len, mut json_body) = (0usize, false);
+    let (mut len, mut json_body, mut host) = (0usize, false, String::new());
     loop {
         let mut h = String::new();
         if r.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
@@ -184,7 +214,12 @@ fn handle(mut s: TcpStream, w: &WebviewWindow<MockRuntime>, subs: &Subscribers) 
             len = v.parse().unwrap_or(0);
         } else if k == "content-type" {
             json_body = v.to_ascii_lowercase().starts_with("application/json");
+        } else if k == "host" {
+            host = v.to_string();
         }
+    }
+    if !loopback_host(&host) {
+        return reply(&mut s, 403, "text/plain", b"the bridge answers only 127.0.0.1 or localhost");
     }
     match (method, path) {
         ("GET", "/health") => reply(&mut s, 200, "text/plain", b"ok"),
@@ -205,7 +240,12 @@ fn handle(mut s: TcpStream, w: &WebviewWindow<MockRuntime>, subs: &Subscribers) 
             let Some(cmd) = v.get("cmd").and_then(Value::as_str) else {
                 return reply(&mut s, 400, "application/json", br#"{"error":"no cmd"}"#);
             };
-            match invoke(w, cmd, v.get("args").cloned().unwrap_or(Value::Null)) {
+            let args = v.get("args").cloned().unwrap_or(Value::Null);
+            if wants_channel(&args) {
+                return reply(&mut s, 400, "application/json",
+                    json!({"error": format!("{cmd} streams through a channel, which the bridge does not carry")}).to_string().as_bytes());
+            }
+            match invoke(w, cmd, args) {
                 Ok(v) => reply(&mut s, 200, "application/json", v.to_string().as_bytes()),
                 Err(e) => reply(&mut s, 400, "application/json", json!({"error": e}).to_string().as_bytes()),
             }
@@ -271,12 +311,30 @@ mod tests {
     }
 
     fn post(port: u16, body: &str, ty: &str) -> (u16, String) {
+        post_as(port, body, ty, "127.0.0.1")
+    }
+
+    fn post_as(port: u16, body: &str, ty: &str, host: &str) -> (u16, String) {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(s, "POST /invoke HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {ty}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        write!(s, "POST /invoke HTTP/1.1\r\nHost: {host}\r\nContent-Type: {ty}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
         (code, out.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+    }
+
+    #[test]
+    fn bridge_banners_from_many_threads_stay_whole_lines() {
+        temp_home();
+        let long = "x".repeat(20_000);
+        let hs: Vec<_> = (0..8).map(|i| { let l = long.clone(); std::thread::spawn(move || {
+            for _ in 0..20 { banner("t", &format!("thread {i}"), &l, Value::Null); }
+        }) }).collect();
+        for h in hs { h.join().unwrap(); }
+        let log = std::fs::read_to_string(dir().join("banners.jsonl")).unwrap();
+        let ours = log.lines().filter(|l| l.contains("\"kind\":\"t\"")).count();
+        assert!(log.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()), "every line is whole JSON");
+        assert_eq!(ours, 160);
     }
 
     #[test]
@@ -297,6 +355,14 @@ mod tests {
         assert_eq!(code, 400);
         let (code, _) = post(port, r#"{"cmd":"window_seen"}"#, "text/plain");
         assert_eq!(code, 415);
+        // A rebound name is refused; the page's own localhost port is not.
+        let (code, _) = post_as(port, r#"{"cmd":"window_seen"}"#, "application/json", "evil.example:80");
+        assert_eq!(code, 403);
+        let (code, _) = post_as(port, r#"{"cmd":"window_seen"}"#, "application/json", "localhost:5173");
+        assert_eq!(code, 200);
+        // A command handed a channel is refused at once, not left waiting.
+        let (code, body) = post(port, r#"{"cmd":"new_ws_create","args":{"form":{},"onStep":"__CHANNEL__:9"}}"#, "application/json");
+        assert!(code == 400 && body.contains("channel"), "{code} {body}");
 
         // An emit reaches an open /events stream.
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
