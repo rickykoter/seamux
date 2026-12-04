@@ -275,7 +275,7 @@ const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "
   webm: "video/webm", mp4: "video/mp4", zip: "application/zip" };
 // Text the judge wrote is shown as text, never as a page: an html or svg it
 // saved could run script on this server's origin, where the page key lives.
-const TEXT_RE = /\.(txt|log|out|err|json|md|html?|svg|csv|ya?ml|sh)$/i;
+const TEXT_RE = /\.(txt|log|out|err|json|md|html?|svg|csv|ya?ml|sh|m?js|cjs|ts|py)$/i;
 export const evidenceType = name => {
   const ext = String(name).split(".").pop().toLowerCase();
   return TYPES[ext] || (TEXT_RE.test(name) ? "text/plain; charset=utf-8" : "application/octet-stream");
@@ -341,6 +341,30 @@ export function evidenceFile(slug, spec) {
     if (!fs.lstatSync(f).isFile() || fs.realpathSync(f) !== path.join(fs.realpathSync(dir), ...m[2].split("/"))) return null;
     return { body: fs.readFileSync(f), type: evidenceType(f) };
   } catch { return null; }
+}
+// The scripts the judge kept for a scenario in a run (<id>/scripts/), as
+// paths relative to the run's evidence folder.
+export function scriptsOf(slug, stamp, id) {
+  if (!stamp || !/^[a-z0-9][a-z0-9-]*$/i.test(String(id || ""))) return [];
+  return walk(path.join(sealedDir(slug), `evidence-${stamp}`, id, "scripts")).map(r => `${id}/scripts/${r}`);
+}
+// The newest run that scored a scenario at or over its threshold and still
+// keeps its scripts: what scenarios promote copies. null when none does.
+export function promotable(slug, id) {
+  const all = readSealedJson(slug, "verdicts.json");
+  if (!all) return null;
+  const runs = [all.last, ...(all.history || [])].filter(Boolean);
+  for (const v of runs) {
+    const sc = (v.scores || []).find(x => x.id === id);
+    const th = v.threshold ?? DEFAULT_THRESHOLD;
+    if (!sc || typeof sc.score !== "number" || sc.score < th || !sc.evidenceRun) continue;
+    const files = scriptsOf(slug, sc.evidenceRun, id);
+    // The ones the score listed lead: the judge's own entry point.
+    const listed = (sc.evidence || []).map(e => e.path).filter(p => files.includes(p));
+    if (files.length) return { stamp: sc.evidenceRun, at: v.at, head: v.head || "", score: sc.score, threshold: th, listed,
+      dir: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`), files };
+  }
+  return null;
 }
 export const evidenceKept = (slug, stamp, rel) => { try { return fs.lstatSync(path.join(sealedDir(slug), `evidence-${stamp}`, ...rel.split("/"))).isFile(); } catch { return false; } };
 // 552 seconds as "9m12s".
@@ -1260,7 +1284,11 @@ export function scenariosPage(slug, key) {
       const url = fileUrl(stamp, e.path);
       return `<li><a class="ev-shot" href="${esc(url)}" target="_blank" rel="noopener" data-name="${esc(e.path)}" data-note="${esc(e.note || "")}"><img src="${esc(url)}" alt="${esc(e.note || e.path)}" loading="lazy"><span class="step">${i + 1}</span></a>${cap(e)}</li>`;
     }).join("")}</ol>` : "";
-    const rest = ev.filter(e => !shots.includes(e)).map(e => {
+    // The scripts it kept under <id>/scripts/ show with the text files,
+    // listed or not.
+    const scripts = scriptsOf(slug, stamp, sc.id).filter(r => !ev.some(e => e.path === r)).map(r => ({ path: r, note: "a script the judge ran" }));
+    for (const x of scripts) kept.push(x);
+    const rest = [...ev, ...scripts].filter(e => !shots.includes(e)).map(e => {
       const url = fileUrl(stamp, e.path);
       if (!kept.includes(e)) return `<li class="gone">${cap(e)}<span class="dim">no longer kept: only the last ${KEEP_RUNS} runs' evidence stays</span></li>`;
       if (/\.(webm|mp4)$/i.test(e.path)) return `<li><figure>${cap(e)}<video src="${esc(url)}" controls preload="metadata"></video></figure></li>`;
@@ -1268,7 +1296,7 @@ export function scenariosPage(slug, key) {
       if (evidenceType(e.path).startsWith("text/")) return `<li><figure>${cap(e)}<pre>${esc(textOf(stamp, e.path))}</pre><a href="${esc(url)}" target="_blank" rel="noopener">the whole file</a></figure></li>`;
       return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download</a></figure></li>`;
     }).join("");
-    return `<details class="evidence"${open ? " open" : ""}><summary>What the judge kept (${plural(ev.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary>${strip}${rest ? `<ul class="files">${rest}</ul>` : ""}</details>`;
+    return `<details class="evidence"${open ? " open" : ""}><summary>What the judge kept (${plural(ev.length + scripts.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary>${strip}${rest ? `<ul class="files">${rest}</ul>` : ""}</details>`;
   };
 
   const card = s => {

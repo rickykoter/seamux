@@ -1484,6 +1484,10 @@ export function humanLever(calls) {
     // never see. The person reads and edits them; a session gets titles.
     if (c.verb === "scenarios" && ["show", "edit"].includes(c.words.find(w => !w.startsWith("-"))))
       return "`deep-plan scenarios show` and `scenarios edit` open the sealed scenarios; they are the person's to read";
+    // A promoted script walks the sealed steps: copying it into the repo is
+    // the person's, once the scenarios have done their job.
+    if (c.verb === "scenarios" && c.words.find(w => !w.startsWith("-")) === "promote")
+      return "`deep-plan scenarios promote` copies a judge's script, which names the sealed steps, into the repo; it is the person's to do";
   }
   return "";
 }

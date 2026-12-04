@@ -7,6 +7,7 @@
 - [What the building session sees](#what-the-building-session-sees)
 - [The judge](#the-judge)
 - [Evidence](#evidence)
+  - [Promoting a walk-through to a test](#promoting-a-walk-through-to-a-test)
 - [The harness](#the-harness)
   - [Named harnesses](#named-harnesses)
 - [The person's page](#the-persons-page)
@@ -164,7 +165,9 @@ prompt asks for:
 
 - a screenshot after every step on a page, and a Playwright trace (`.zip`)
   or video (`.webm`) when the scenario is about motion or timing;
-- every command it ran, with its output and exit code, in a text file.
+- every command it ran, with its output and exit code, in a text file;
+- every script it wrote to drive the change (a Playwright `.mjs`, a shell
+  script), saved in `<id>/scripts/` before it runs it from there.
 
 Each score names its kind (`ui` for a page someone looks at, `cli` for
 commands and their output) and lists its files with a note on each.
@@ -184,9 +187,30 @@ page shows each score's pictures as a strip in step order (open when the
 scenario fails; a click opens a lightbox that steps through them with the
 arrow keys, a modified click a new tab), its videos, a trace to download,
 and the start of each text file, fetched from the page's own path with its key
-(`?file=STAMP/<path>`); text the judge saved, html included, is served as
-sandboxed plain text. The building session sees only how many files back
-each score.
+(`?file=STAMP/<path>`); text the judge saved, html and scripts included,
+is served as sandboxed plain text. A scenario's kept scripts show with its
+text files whether its score listed them or not. The building session sees
+only how many files back each score.
+
+### Promoting a walk-through to a test
+
+For a flow that exists only after the plan, the judge writes the Playwright
+on the spot. Once the scenarios have done their job, the person can keep
+it as a regression test:
+
+```
+deep-plan scenarios promote <slug> <scenario id> --to e2e/promoted [--force]
+```
+
+It copies the scripts of the newest kept run that scored that scenario at
+or over its threshold into the folder (inside the plan's root, layout kept,
+an existing file only with `--force`), and prints a recipe for
+`.seamux/verify.json` that runs the script the score listed (`default:
+false`, matched to the folder). The recipe and the files are the person's
+to review and commit; the script expects what its harness exported
+(`BASE_URL` and the like). Promote is the person's, like `show`: the gate
+and the CLI refuse it from a session, since the script walks the sealed
+steps.
 
 ## The harness
 

@@ -176,6 +176,8 @@ export function judgePrompt({ scenarios, exports, worktree, evidenceDir = "$EVID
     "- for every step on a page: a screenshot (page.screenshot to a .png) after the step, named for it (s1/02-after-save.png);",
     "  when the scenario is about motion or timing, also a Playwright trace (context.tracing, saved as a .zip) or a video (recordVideo, .webm);",
     "- for every command: the command and its output, in a text file (s1/03-list.log: the command line, then what it printed and its exit code).",
+    "- for every script you write to drive it (a Playwright .mjs, a shell script): the script itself, in <scenario id>/scripts/ (s1/scripts/walk.mjs), saved before you run it",
+    "  and run from there, so the person can rerun it as a test; list it in the evidence too.",
     "Give each score a kind (ui when it is about a page someone looks at, cli when it is about commands and their output) and",
     "an evidence list naming those files (paths relative to the evidence folder) with a short note on what each shows.",
     `A score at or above the threshold (${threshold}) whose files are missing, or a ui score with no screenshot, is not counted, so save as you go.`,

@@ -6422,7 +6422,7 @@ function policyCmd(args, flags) {
 // them from a session, and so does this); judge runs the judge as a
 // scenarios check would.
 function scenariosCmd(args, flags) {
-  const usage = "scenarios write|list|access|judge|revise|show|edit <slug> [--model M] [--threshold T] [--engine root] [--json]";
+  const usage = "scenarios write|list|access|judge|revise|show|edit|promote <slug> [--model M] [--threshold T] [--engine root] [--json]";
   const [sub, slug, ...more] = args;
   if (!sub || !slug) die(usage);
   if (!/^[a-z0-9][a-z0-9._-]{0,120}$/.test(slug)) die(`not a plan slug: ${slug}`);
@@ -6556,6 +6556,48 @@ function scenariosCmd(args, flags) {
     // The keyed URL only to a terminal: printed into a session, it is the key.
     if (process.stdout.isTTY) say(`${opened ? "opened" : "open"} ${url}`);
     else say(opened ? `opened ${slug}'s scenarios page` : `run this from a terminal to see the page's address`);
+    return;
+  }
+  if (sub === "promote") {
+    // The person's: the script walks the sealed steps, so once it is in the
+    // repo the building session can read them.
+    if (inSession) die(`scenarios promote copies a judge's script, which walks the sealed steps, into the repo: the person runs it in their own shell`);
+    if (!st) die(`no plan ${slug}`);
+    const id = more.find(w => !w.startsWith("-") && w !== opt("--to"));
+    const to = opt("--to");
+    if (!id || !to) die(`usage: deep-plan scenarios promote <slug> <scenario id> --to <folder in the repo> [--force]`);
+    const doc = SCN.readScenarios(slug);
+    const sc = doc && doc.scenarios.find(x => x.id === id);
+    if (!sc) die(`${slug} has no scenario ${id} (deep-plan scenarios list ${slug} names them)`);
+    const p = SCN.promotable(slug, id);
+    if (!p) die(`no kept run of ${id} passed with scripts: the last ${SCN.KEEP_RUNS} runs' evidence is kept, and only a passing score's scripts are promoted`);
+    const root = st.root;
+    const dest = path.resolve(root, to);
+    const rel = path.relative(root, dest);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) die(`--to is a folder inside the plan's root (${root})`);
+    const names = p.files.map(f => f.slice(`${id}/scripts/`.length));
+    const clash = names.filter(n => fs.existsSync(path.join(dest, n)));
+    if (clash.length && !flags.force) die(`${rel} already has ${clash.join(", ")}; --force overwrites`);
+    for (const n of names) {
+      const to2 = path.join(dest, n);
+      fs.mkdirSync(path.dirname(to2), { recursive: true });
+      fs.copyFileSync(path.join(p.dir, ...`${id}/scripts/${n}`.split("/")), to2);
+    }
+    const relPosix = rel.split(path.sep).join("/");
+    const runner = n => /\.(m?js|cjs|ts)$/i.test(n) ? "node" : /\.py$/i.test(n) ? "python3" : "sh";
+    // What the recipe runs: a script the score listed, else one at the top
+    // of the folder, else the first; a node script before a shell one.
+    const listed = (p.listed || []).map(f => f.slice(`${id}/scripts/`.length));
+    const pick = list => list.find(n => /\.(m?js|cjs|ts)$/i.test(n)) || list[0];
+    const main = pick(listed) || pick(names.filter(n => !n.includes("/"))) || pick(names);
+    const recipe = { id: `scenario-${slug}-${id}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 60), kind: "e2e",
+      run: `${runner(main)} ${relPosix}/${main}`, match: [`${relPosix}/**`], default: false,
+      note: `${sc.title}: promoted from ${slug}'s scenario ${id}, scored ${p.score.toFixed(2)} on ${String(p.head).slice(0, 8)} (${String(p.at).slice(0, 10)})` };
+    say(`copied ${names.length} script(s) from ${slug}'s scenario ${id} (the run of ${String(p.at).slice(0, 16).replace("T", " ")}, scored ${p.score.toFixed(2)}) to ${relPosix}/:`);
+    for (const n of names) say(`  ${relPosix}/${n}`);
+    say(`a recipe to add to .seamux/verify.json (yours to review and commit):`);
+    say(JSON.stringify(recipe, null, 2));
+    say(`it ran under the ${sc.harness || "default"} harness: start that (or set what its exports set, such as BASE_URL) before the recipe runs it`);
     return;
   }
   if (sub === "edit") {
@@ -8111,6 +8153,8 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   scenarios revise <slug>                     after an amend, the writer proposes revisions
                                               for the person to answer on the page
   scenarios show|edit <slug>                  the person's: open the keyed page, or an editor
+  scenarios promote <slug> <id> --to <dir>    the person's: copy a passing run's judge scripts
+                                              into the repo and print a recipe for them
   intake <link> [--json]                      gather an issue, PR, failed Actions run or Jira
                                               key into a seed file to plan a bug from
   lesson "<text>" [--plan <slug>] [--inc <n>] file a lesson candidate after a correction

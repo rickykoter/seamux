@@ -10318,6 +10318,90 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     r2.status === 3 && /names recipe nope/.test(r2.stdout + r2.stderr), r2.stdout + r2.stderr);
 }
 
+// The judge keeps the scripts it drove with; the person promotes a passing
+// run's scripts into the repo as a test.
+if (want("scenarios: kept scripts and promote")) {
+  const R = path.join(TMP, "pm-root"), SEALED = path.join(TMP, "pm-sealed");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness: {} }));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FAKE = path.join(TMP, "pm-claude"), FLOG = path.join(TMP, "pm-claude.jsonl");
+  // s1 passes, keeping a script it ran (and listing it); s2 fails with one.
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input }) + "\\n");
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { recursive: true }); fs.writeFileSync(path.join(ev, rel), text); };
+save("s1/scripts/walk.mjs", "// WALK-S1 opens the page\\nconsole.log('walked <s1>');\\n");
+save("s1/scripts/lib/util.mjs", "export const u = 1;\\n");
+save("s1/01-walk.log", "$ node s1/scripts/walk.mjs\\nwalked\\n");
+save("s2/scripts/try.sh", "echo TRY-S2\\n");
+save("s2/01-try.log", "$ sh s2/scripts/try.sh\\n");
+const out = { scores: [
+  { id: "s1", score: 1, reason: "fine", kind: "cli", evidence: [{ path: "s1/01-walk.log" }, { path: "s1/scripts/walk.mjs", note: "the walk" }] },
+  { id: "s2", score: 0.2, reason: "broken", cause: "product", kind: "cli", evidence: [{ path: "s2/01-try.log" }] }] };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const PENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "pm-cache") };
+  delete PENV.CLAUDECODE;
+  const pc = (env, ...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env, cwd: R });
+  // A plan to promote from.
+  const s0 = JSON.parse(JSON.stringify(spec));
+  Object.assign(s0, { slug: "pm", review: { increments: "none", delivery: false } });
+  for (const d of s0.deliverables) { d.checks = [{ kind: "scenarios" }]; d.files = []; }
+  pc(PENV, "render", tmpSpec(s0), "--root", R);
+  const SC = path.join(HERE, "lib", "scenarios.mjs");
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    S.saveScenarios("pm", { slug: "pm", version: 1, scenarios: [{ id: "s1", title: "Walk it", body: "SECRET-WALK" }, { id: "s2", title: "Try it", body: "b" }] }, { by: "writer" });`],
+    { encoding: "utf8", env: PENV });
+  const r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pm"], { encoding: "utf8", env: PENV, cwd: R });
+  const prompt = (fs.existsSync(FLOG) ? JSON.parse(fs.readFileSync(FLOG, "utf8").trim().split("\n").pop()) : {}).prompt || "";
+  ok("kept scripts: the judge's prompt asks it to save every script it writes in <id>/scripts/ and run it from there",
+    /every script you write to drive it[^\n]*<scenario id>\/scripts\//.test(prompt) && /run from there/.test(prompt), prompt.slice(0, 200));
+  const page = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)}; console.log(S.scenariosPage("pm", S.pageKey("pm")))`],
+    { encoding: "utf8", env: PENV }).stdout || "";
+  ok("kept scripts: the page shows a kept script as text, listed or not, and counts it",
+    r.status === 1 && /<code>s1\/scripts\/walk\.mjs<\/code>/.test(page) && /\/\/ WALK-S1 opens the page/.test(page) && /walked &lt;s1&gt;/.test(page) &&
+    /<code>s1\/scripts\/lib\/util\.mjs<\/code> a script the judge ran/.test(page) && /What the judge kept \(3 files/.test(page), r.stdout + page.slice(0, 200));
+  const ev = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    const v = S.lastVerdict("pm"); const f = S.evidenceFile("pm", v.scores[0].evidenceRun + "/s1/scripts/walk.mjs"); console.log(f ? f.type : "none")`], { encoding: "utf8", env: PENV }).stdout.trim();
+  ok("kept scripts: a script is served as plain text, never as a page or a script", ev === "text/plain; charset=utf-8", ev);
+  const lj = JSON.parse(pc(PENV, "scenarios", "list", "pm", "--json").stdout || "{}");
+  const lt = pc(PENV, "scenarios", "list", "pm").stdout;
+  ok("kept scripts: scenarios list counts a listed script as evidence and never shows it",
+    lj.last && lj.last.scores.find(x => x.id === "s1").evidence === 2 && !/WALK-S1|walk\.mjs|SECRET-WALK/.test(lt + JSON.stringify(lj)), lt);
+  // promote: the person's.
+  const inS = pc({ ...PENV, CLAUDECODE: "1" }, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted");
+  ok("promote: refused from a session, copying nothing",
+    inS.status !== 0 && /the person runs it in their own shell/.test(inS.stderr) && !fs.existsSync(path.join(R, "e2e")), inS.stderr);
+  const gate = spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: PENV,
+    input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "deep-plan scenarios promote pm s1 --to e2e/x" }, cwd: R, session_id: "pm-sess" }) });
+  ok("promote: the gate refuses it from a session too", gate.status === 2 && /scenarios promote[^\n]*the person's to do/.test(gate.stderr), gate.stderr);
+  const p1 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted");
+  const rec = (() => { const m = /\{[\s\S]*\}/.exec(p1.stdout); try { return m ? JSON.parse(m[0]) : null; } catch { return null; } })();
+  ok("promote: copies the passing run's scripts into the folder, keeping their layout",
+    p1.status === 0 && fs.readFileSync(path.join(R, "e2e", "promoted", "walk.mjs"), "utf8").includes("WALK-S1") &&
+    fs.existsSync(path.join(R, "e2e", "promoted", "lib", "util.mjs")), p1.stdout + p1.stderr);
+  ok("promote: prints a recipe that runs the script, matched to its folder, off by default",
+    rec && rec.id === "scenario-pm-s1" && rec.kind === "e2e" && rec.run === "node e2e/promoted/walk.mjs" && JSON.stringify(rec.match) === '["e2e/promoted/**"]' &&
+    rec.default === false && /Walk it: promoted from pm's scenario s1/.test(rec.note), p1.stdout);
+  const p2 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted");
+  const p3 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted", "--force");
+  ok("promote: an existing file is kept unless --force", p2.status !== 0 && /already has [^\n]*walk\.mjs[^\n]*--force overwrites/.test(p2.stderr) && p3.status === 0, p2.stderr + p3.stderr);
+  const p4 = pc(PENV, "scenarios", "promote", "pm", "s2", "--to", "e2e/s2");
+  ok("promote: a scenario with no passing run that kept scripts is refused",
+    p4.status !== 0 && /no kept run of s2 passed with scripts/.test(p4.stderr) && !fs.existsSync(path.join(R, "e2e", "s2")), p4.stderr);
+  const p5 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "../outside");
+  const p6 = pc(PENV, "scenarios", "promote", "pm", "s9", "--to", "e2e/x");
+  ok("promote: a folder outside the root, or an unknown scenario, is refused",
+    p5.status !== 0 && /a folder inside the plan's root/.test(p5.stderr) && p6.status !== 0 && /has no scenario s9/.test(p6.stderr), p5.stderr + p6.stderr);
+}
+
 // The repo policy (ADR 0108): read from the base branch, levels per path,
 // render's ceiling, and ship. origin is a bare repo under TMP and gh is the
 // fake, so nothing reaches GitHub.
