@@ -966,6 +966,43 @@ const push = () => {
   void emit("views:frame", viewsFrame());
 };
 
+// Sharing a pane (share_app.rs): one share at a time, live a moment after
+// Start (the tunnel), with guests and join requests the demo adds through
+// window.__seamuxDemo.knock(name, level).
+const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [] };
+let share = { ...SHARE_OFF };
+let shareNext = 1;
+const shareEmit = () => void emit("share:state", share);
+const shareToken = () => Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+function shareLinks() {
+  share.linkRw = `${share.url}/#join=${shareToken()}`;
+  share.linkRo = `${share.url}/#join=${shareToken()}`;
+}
+async function shareStart(surface) {
+  if (share.surface && share.surface !== surface && share.status !== "off" && share.status !== "error") throw "Another pane is already shared: stop that share first.";
+  share = { ...SHARE_OFF, status: "starting", surface, expiresInS: 12 * 3600 };
+  shareEmit();
+  setTimeout(() => {
+    if (share.surface !== surface || share.status !== "starting") return;
+    share.status = "live";
+    share.url = "https://quiet-harbor-lantern-demo.trycloudflare.com";
+    shareLinks();
+    shareEmit();
+  }, 700);
+  return share;
+}
+function knock(name = "Sam", level = "read-write") {
+  share.knocks.push({ id: shareNext++, name, level, waited_s: 0 });
+  shareEmit();
+}
+function shareAnswer(id, allow) {
+  const k = share.knocks.find((x) => x.id === id);
+  if (!k) throw "that join request is gone";
+  share.knocks = share.knocks.filter((x) => x.id !== id);
+  if (allow) share.guests.push({ id: k.id, name: k.name, level: k.level, typing: false });
+  shareEmit();
+}
+
 function setState(w, state) {
   if (w.state === state) return;
   w.state = state;
@@ -1521,6 +1558,23 @@ const handlers = {
   held_act: ({ surface, at, act }) => heldAct(surface, at, act),
   pane_stop: () => null,
   pane_stop_cancel: () => false,
+  share_start: ({ surfaceId }) => shareStart(surfaceId),
+  share_stop: () => {
+    share = { ...SHARE_OFF };
+    shareEmit();
+    return share;
+  },
+  share_state: () => share,
+  share_answer: ({ id, allow }) => shareAnswer(id, allow),
+  share_kick: ({ id }) => {
+    share.guests = share.guests.filter((g) => g.id !== id);
+    shareEmit();
+  },
+  share_new_links: () => {
+    shareLinks();
+    shareEmit();
+    return share;
+  },
   pty_shell_run: () => null,
   clip_read: () => ({ kind: "empty" }),
   // A file a pane links to, as links_app.rs shows it: Markdown rendered, a
@@ -1676,4 +1730,4 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print };
+window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock };

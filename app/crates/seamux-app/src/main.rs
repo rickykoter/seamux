@@ -31,6 +31,7 @@ mod park_watch;
 mod resume_watch;
 mod review_app;
 mod shell;
+mod share_app;
 mod stop_app;
 mod sync_watch;
 mod tuck_app;
@@ -224,6 +225,7 @@ fn main() {
             // read changed (tmux only).
             hub_app::start(app.handle().clone());
             review_app::start(app.handle().clone());
+            share_app::start(app.handle().clone());
             pr_watch::start(app.handle().clone());
             // Merged PRs landed by their land recipes (plan landing).
             land_watch::start_watch(app.handle().clone());
@@ -350,7 +352,13 @@ fn main() {
             bosun_app::bosun_ensure,
             bosun_app::bosun_log,
             bosun_app::bosun_send,
-            bosun_app::bosun_report_run
+            bosun_app::bosun_report_run,
+            share_app::share_start,
+            share_app::share_stop,
+            share_app::share_state,
+            share_app::share_answer,
+            share_app::share_kick,
+            share_app::share_new_links
         ])
         .build(tauri::generate_context!())
         .expect("seamux app failed to start")
