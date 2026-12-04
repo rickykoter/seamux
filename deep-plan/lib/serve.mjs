@@ -617,11 +617,16 @@ export function serveForeground({ script, version, root, port = 0 }) {
 
 // GET /health on a recorded port, synchronously (verbs are synchronous).
 // /health's reply, or { busy: true } when the port took the connection but
-// did not answer in time (a server held up under a review's lock), or null.
+// did not answer in time (a server held up under a review's lock) or the
+// check itself ran out of time, or null.
 function health(port) {
   const js = `fetch("http://127.0.0.1:${port}/health",{signal:AbortSignal.timeout(5000)}).then(r=>r.text()).then(t=>process.stdout.write(t)).catch(e=>process.exit(e&&e.name==="TimeoutError"?3:1))`;
   const r = spawnSync(process.execPath, ["-e", js], { encoding: "utf8", timeout: 8000 });
-  if (r.status === 3) return { busy: true };
+  // A check that ran out of time says nothing about the server: on a loaded
+  // machine node itself can take that long to start. Counted as gone, the
+  // caller would start a second server and the first, no longer recorded,
+  // would exit under its open pages. Busy keeps it while its pid lives.
+  if (r.status === 3 || (r.status === null && r.signal)) return { busy: true };
   if (r.status !== 0) return null;
   try { return JSON.parse(r.stdout); } catch { return null; }
 }
