@@ -24,7 +24,7 @@ impl Drop for Machine {
 
 #[test]
 fn state_through_the_tmux_registry() {
-    let have = std::process::Command::new(crew_core::native::tmux_bin()).arg("-V").output().is_ok_and(|o| o.status.success());
+    let have = std::process::Command::new(crew_core::tmuxutil::tmux_bin()).arg("-V").output().is_ok_and(|o| o.status.success());
     if !have {
         assert!(std::env::var("SEAMUX_REQUIRE_TMUX").is_err(), "tmux is not installed and SEAMUX_REQUIRE_TMUX is set");
         eprintln!("skipped: no tmux");

@@ -64,7 +64,7 @@ pub struct Where {
 
 /// The command its pane runs.
 pub fn run_line() -> String {
-    format!("{} bosun run", crate::native::sh_quote(&launch::seamux_bin()))
+    format!("{} bosun run", crate::tmuxutil::sh_quote(&launch::seamux_bin()))
 }
 
 /// Make sure the Bosun runs on `t`: its pane when it is live, a gone one

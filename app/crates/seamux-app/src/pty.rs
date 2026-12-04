@@ -16,8 +16,10 @@ use serde_json::Value;
 
 // The native start lives in crew-core, so crew's own tools start sessions
 // the same way the app does.
-use crew_core::native::{cmux_ok, tmux_ok, tmux_out};
-pub use crew_core::native::{claude_line, field, open_native_workspace, sh_quote, start_native, start_native_with, surfaces_in, tmux_bin, PANE_VARS};
+use crew_core::native::cmux_ok;
+use crew_core::tmuxutil::{tmux_ok, tmux_out};
+pub use crew_core::native::{field, open_native_workspace, start_native, start_native_with, surfaces_in, PANE_VARS};
+pub use crew_core::tmuxutil::{claude_line, sh_quote, tmux_bin};
 
 pub use crew_core::backend::cmux::{client_surface, live, live_sessions, name_ok, registry_target};
 pub use crew_core::backend::Target;
@@ -402,7 +404,7 @@ pub fn running_on(records: &[Value], surface: &str) -> Option<Running> {
         let session = str_of(r, "session_id");
         let pid = r.get("pid").and_then(Value::as_i64).filter(|p| *p > 1)? as i32;
         let cwd = ["cwd", "launch_working_directory"].iter().map(|k| str_of(r, k)).find(|c| !c.is_empty())?;
-        cmux::is_uuid(&session).then_some(Running { session, cwd, pid })
+        crew_core::ident::is_uuid(&session).then_some(Running { session, cwd, pid })
     })
 }
 
@@ -480,7 +482,7 @@ impl Pty {
         // to set the clipboard; "external", tmux's default, refuses programs.
         let _ = tmux_ok(&t.socket, &["set-option", "-s", "set-clipboard", "on"]);
         // Shift+Enter a newline in Claude, for sessions made before it was set.
-        let _ = crew_core::native::keys_through(&t.socket);
+        let _ = crew_core::tmuxutil::keys_through(&t.socket);
         // A bell marks its session (even in the window a client shows, where
         // tmux sets no flag of its own) until the pane is looked at.
         // A slot of its own in the hook's list, so a tmux.conf's own bell

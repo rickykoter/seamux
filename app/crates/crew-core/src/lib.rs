@@ -38,6 +38,7 @@ pub mod pyjson;
 pub mod radar;
 pub mod runs;
 pub mod status;
+pub mod tmuxutil;
 pub mod tucked;
 pub mod typesafe;
 pub mod upgrade;

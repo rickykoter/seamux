@@ -245,7 +245,7 @@ pub fn next_run(l: &Loop, last: Option<&Last>, now_secs: i64) -> Option<i64> {
 
 /// The text typed into the Bosun for one run of `l`.
 pub fn prompt_text(l: &Loop, item: &str, slot: &str, seamux: &str) -> String {
-    let q = crate::native::sh_quote(seamux);
+    let q = crate::tmuxutil::sh_quote(seamux);
     let when = if slot.is_empty() { String::new() } else { format!(", {slot}") };
     format!(
         "[Loop {}{when}]\n{}\n\n\

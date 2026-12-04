@@ -41,8 +41,26 @@ pub fn pane_id_in(get: &dyn Fn(&str) -> Option<String>) -> String {
     get("SEAMUX_PANE_ID").or_else(|| get("CMUX_SURFACE_ID")).unwrap_or_default()
 }
 
+/// Whether `s` is a UUID in its 8-4-4-4-12 hex form: a workspace, pane or
+/// session id. Either case.
+pub fn is_uuid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    let lens = [8, 4, 4, 4, 12];
+    parts.len() == 5
+        && parts.iter().zip(lens).all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn is_uuid_takes_the_8_4_4_4_12_form_only() {
+        assert!(super::is_uuid("1A000000-0000-4000-8000-00000000000a"));
+        assert!(!super::is_uuid("1A000000-0000-4000-8000-00000000000"));
+        assert!(!super::is_uuid("workspace:3"));
+        assert!(!super::is_uuid("1A000000-0000-4000-8000-00000000000g"));
+        assert!(!super::is_uuid(""));
+    }
+
     use super::*;
     use std::collections::HashMap;
 

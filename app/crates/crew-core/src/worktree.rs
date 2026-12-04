@@ -455,7 +455,7 @@ pub fn workspace_id(list: &serde_json::Value, wref: &str, cwd: &Path) -> Option<
         .find(|w| !wref.is_empty() && str_of(w, "ref") == wref)
         .or_else(|| ws.iter().find(|w| str_of(w, "current_directory") == cwd))
         .map(|w| str_of(w, "id"))
-        .filter(|id| cmux::is_uuid(id))
+        .filter(|id| crate::ident::is_uuid(id))
 }
 
 #[cfg(test)]

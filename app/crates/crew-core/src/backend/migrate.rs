@@ -106,7 +106,7 @@ pub fn adopt_offers(
             let surface = str_of(s, "surfaceID");
             let ws = str_of(s, "workspaceID");
             let t = super::cmux::registry_target(sessions, &surface)?;
-            if !::cmux::is_uuid(&surface) || !::cmux::is_uuid(&ws) || known(&surface) || !live(&t) {
+            if !crate::ident::is_uuid(&surface) || !crate::ident::is_uuid(&ws) || known(&surface) || !live(&t) {
                 return None;
             }
             let p = pane(&surface)?;
@@ -191,7 +191,7 @@ pub fn revive_offers(
     let mut newest: std::collections::BTreeMap<String, &Pane> = std::collections::BTreeMap::new();
     for p in panes {
         let ws = p.ws.to_ascii_uppercase();
-        if !::cmux::is_uuid(&ws) || !::cmux::is_uuid(&p.session) || known_ws(&ws) {
+        if !crate::ident::is_uuid(&ws) || !crate::ident::is_uuid(&p.session) || known_ws(&ws) {
             continue;
         }
         if now_ms.saturating_sub(p.at) > REVIVE_WINDOW_MS || (only_ended && p.state != "ended") {
@@ -237,7 +237,7 @@ pub fn revive_offers(
 /// (`~/.claude/projects/*/<id>.jsonl`, the last line that names a cwd), when
 /// that folder still exists.
 pub fn transcript_cwd(projects: &Path, session: &str) -> Option<String> {
-    if !::cmux::is_uuid(session) {
+    if !crate::ident::is_uuid(session) {
         return None;
     }
     let file = std::fs::read_dir(projects).ok()?.flatten().map(|d| d.path().join(format!("{session}.jsonl"))).find(|f| f.is_file())?;
@@ -251,7 +251,7 @@ pub fn transcript_cwd(projects: &Path, session: &str) -> Option<String> {
 
 /// The `claude --resume` line for an offer, refusing an id that is not one.
 pub fn resume_line(o: &Offer) -> Result<String, String> {
-    crate::native::claude_line(Some(&o.claude))
+    crate::tmuxutil::claude_line(Some(&o.claude))
 }
 
 /// Carry out one offer. `t` is the app's tmux backend. A busy session is

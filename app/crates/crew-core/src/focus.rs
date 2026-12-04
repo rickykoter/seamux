@@ -8,11 +8,11 @@ pub const SCHEME: &str = "seamux";
 
 /// `seamux://focus?ws=<ws>[&pane=<pane>]`, or None when an id is not a UUID.
 pub fn url(ws: &str, pane: Option<&str>) -> Option<String> {
-    if !cmux::is_uuid(ws) {
+    if !crate::ident::is_uuid(ws) {
         return None;
     }
     match pane.filter(|p| !p.is_empty()) {
-        Some(p) if cmux::is_uuid(p) => Some(format!("{SCHEME}://focus?ws={ws}&pane={p}")),
+        Some(p) if crate::ident::is_uuid(p) => Some(format!("{SCHEME}://focus?ws={ws}&pane={p}")),
         Some(_) => None,
         None => Some(format!("{SCHEME}://focus?ws={ws}")),
     }
@@ -34,7 +34,7 @@ pub fn parse(link: &str) -> Option<(String, Option<String>)> {
             "pane" => &mut pane,
             _ => continue,
         };
-        if slot.is_some() || !cmux::is_uuid(v) {
+        if slot.is_some() || !crate::ident::is_uuid(v) {
             return None;
         }
         *slot = Some(v);

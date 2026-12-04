@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use seamux_app::wall::{Frame, Source, Wall};
+use seamux_app::wall::{Frame, Source, SourceError, Wall};
 use serde_json::{json, Value};
 
 const A: &str = "088AC8B3-C1B1-4EB9-9A88-1DA89CDBFF76";
@@ -42,7 +42,7 @@ impl Fake {
 }
 
 impl Source for Fake {
-    fn current(&self) -> Result<Value, cmux::Error> {
+    fn current(&self) -> Result<Value, SourceError> {
         let items: Vec<Value> = self
             .live
             .lock()
@@ -62,21 +62,21 @@ impl Source for Fake {
             .collect();
         Ok(json!({"items": items}))
     }
-    fn workspaces(&self) -> Result<Value, cmux::Error> {
+    fn workspaces(&self) -> Result<Value, SourceError> {
         Ok(json!({"workspaces": [{"id": WS, "title": "port-store"}]}))
     }
-    fn read(&self, surface: &str, _lines: u32) -> Result<String, cmux::Error> {
+    fn read(&self, surface: &str, _lines: u32) -> Result<String, SourceError> {
         self.reads.lock().unwrap().push((surface.to_string(), Instant::now()));
         Ok(self.text.lock().unwrap().get(surface).cloned().unwrap_or_default())
     }
-    fn send_raw(&self, surface: &str, text: &str) -> Result<(), cmux::Error> {
+    fn send_raw(&self, surface: &str, text: &str) -> Result<(), SourceError> {
         self.sent.lock().unwrap().push((surface.to_string(), text.to_string()));
         Ok(())
     }
-    fn select_workspace(&self, _ws: &str) -> Result<(), cmux::Error> {
+    fn select_workspace(&self, _ws: &str) -> Result<(), SourceError> {
         Ok(())
     }
-    fn focus(&self, surface: &str, ws: &str) -> Result<(), cmux::Error> {
+    fn focus(&self, surface: &str, ws: &str) -> Result<(), SourceError> {
         self.focused.lock().unwrap().push((surface.to_string(), ws.to_string()));
         Ok(())
     }

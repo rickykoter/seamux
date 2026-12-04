@@ -623,7 +623,7 @@ fn review_ws(panes: &Panes, r: &ReviewSummary, plan_wss: &HashMap<String, String
 /// The workspace a hook file names: `<prefix><ws>`, the rest a UUID.
 fn ws_of(name: &str, prefix: &str, suffix: &str) -> Option<String> {
     let ws = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
-    cmux::is_uuid(ws).then(|| ws.to_string())
+    crew_core::ident::is_uuid(ws).then(|| ws.to_string())
 }
 
 fn questions_of(v: &Value) -> Vec<Question> {

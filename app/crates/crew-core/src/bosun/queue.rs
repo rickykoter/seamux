@@ -168,7 +168,7 @@ pub fn wait_answer(dir: &Path, id: &str, timeout: Duration) -> Option<String> {
 
 /// The prompt an ask puts in front of the Bosun.
 pub fn ask_prompt(id: &str, who: &str, question: &str, seamux: &str) -> String {
-    let q = crate::native::sh_quote(seamux);
+    let q = crate::tmuxutil::sh_quote(seamux);
     format!(
         "[Ask {id} from {who}]\n{question}\n\n\
 Answer it, saying where each fact comes from. Then send the answer back with `{q} bosun answer {id}` (the answer on stdin), \

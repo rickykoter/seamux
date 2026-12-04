@@ -83,10 +83,10 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
     if !cfg.allowed_domains.is_empty() {
         network["allowedDomains"] = json!(cfg.allowed_domains);
     }
-    let prime = format!("{} bosun prime", crate::native::sh_quote(seamux));
+    let prime = format!("{} bosun prime", crate::tmuxutil::sh_quote(seamux));
     // bosun-routines: what a compaction keeps, and that index again after it.
-    let precompact = format!("{} bosun precompact", crate::native::sh_quote(seamux));
-    let recall = format!("{} bosun recall", crate::native::sh_quote(seamux));
+    let precompact = format!("{} bosun precompact", crate::tmuxutil::sh_quote(seamux));
+    let recall = format!("{} bosun recall", crate::tmuxutil::sh_quote(seamux));
     // Dispatch is the one command let out of the sandbox, and only with the
     // person's yes each time: an ask rule prompts even in auto mode. Rules
     // match the command as typed, so the bare name and the full path each

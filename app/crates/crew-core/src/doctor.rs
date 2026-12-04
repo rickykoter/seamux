@@ -193,7 +193,7 @@ impl Doctor {
             .filter_map(|e| {
                 let p = e.path();
                 let id = p.file_stem()?.to_str()?.to_string();
-                if p.extension()? != "jsonl" || !cmux::is_uuid(&id) {
+                if p.extension()? != "jsonl" || !crate::ident::is_uuid(&id) {
                     return None;
                 }
                 Some((e.metadata().ok()?.modified().ok()?, id))
@@ -499,7 +499,7 @@ impl Doctor {
         // Sessions on tmux.sock the registry does not know.
         if let Some(names) = self.sessions() {
             for name in names {
-                let Some(id) = name.strip_prefix("seamux-").filter(|i| cmux::is_uuid(i)) else { continue };
+                let Some(id) = name.strip_prefix("seamux-").filter(|i| crate::ident::is_uuid(i)) else { continue };
                 if known_ids.contains(&up(id)) {
                     continue;
                 }
@@ -680,7 +680,7 @@ impl Doctor {
                 Ok(format!("forgot {name}"))
             }
             ("empty-workspace", "reopen") => {
-                let line = crate::native::claude_line(Some(&f.session).filter(|x| !x.is_empty()).map(String::as_str))?;
+                let line = crate::tmuxutil::claude_line(Some(&f.session).filter(|x| !x.is_empty()).map(String::as_str))?;
                 use crate::backend::Backend;
                 let pane = t.start_session(&f.ws, &f.cwd, &line)?;
                 Ok(format!("reopened {name} in pane {}", short(&pane)))
@@ -697,7 +697,7 @@ impl Doctor {
                 if !others.is_empty() {
                     return Err(format!("pane {} runs {}, not only its shell: nothing was typed", short(&f.pane), others.join(", ")));
                 }
-                let line = crate::native::claude_line(if verb == "resume" { Some(f.session.as_str()) } else { None })?;
+                let line = crate::tmuxutil::claude_line(if verb == "resume" { Some(f.session.as_str()) } else { None })?;
                 // Clear whatever is half-typed at the prompt, then the line.
                 let _ = tmux::tmux(&target.socket, &["send-keys", "-t", &tmux::pane_of(&target), "C-u"]);
                 tmux::send_text(&target, &format!("{line}\r"))?;
@@ -725,7 +725,7 @@ impl Doctor {
                 Ok(format!("forgot pane {}", short(&f.pane)))
             }
             ("lost-pane", "restart") => {
-                t.restart(&f.pane, &crate::native::claude_line(Some(&f.session))?)?;
+                t.restart(&f.pane, &crate::tmuxutil::claude_line(Some(&f.session))?)?;
                 Ok(format!("restarted pane {} in {name}", short(&f.pane)))
             }
             ("orphan-session", "adopt") => {
@@ -948,7 +948,7 @@ mod tests {
     use std::process::Command;
 
     fn have_tmux() -> bool {
-        let ok = Command::new(crate::native::tmux_bin()).arg("-V").output().map(|o| o.status.success()).unwrap_or(false);
+        let ok = Command::new(crate::tmuxutil::tmux_bin()).arg("-V").output().map(|o| o.status.success()).unwrap_or(false);
         if !ok && std::env::var("SEAMUX_REQUIRE_TMUX").is_ok_and(|v| v == "1") {
             panic!("tmux is not installed and SEAMUX_REQUIRE_TMUX=1");
         }

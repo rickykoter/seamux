@@ -26,38 +26,58 @@ pub const REPLY_MAX: usize = 4000;
 /// One surface is re-read on an event at most this often.
 pub const PULL_GAP: Duration = Duration::from_millis(250);
 
-/// What the wall needs from cmux. `cmux::Cmux` is the live one; tests pass a fake.
+/// What a [`Source`] could not do, said for a person: the Wall only ever
+/// shows it. Its own type, so the trait does not tie the app to cmux.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceError(pub String);
+
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SourceError {}
+
+impl From<cmux::Error> for SourceError {
+    fn from(e: cmux::Error) -> SourceError {
+        SourceError(e.to_string())
+    }
+}
+
+/// What the wall needs from a backend: the app's tmux (TmuxSource) or cmux
+/// (`cmux::Cmux`); tests pass a fake.
 pub trait Source: Send + Sync {
-    fn current(&self) -> Result<Value, cmux::Error>;
-    fn workspaces(&self) -> Result<Value, cmux::Error>;
-    fn read(&self, surface: &str, lines: u32) -> Result<String, cmux::Error>;
+    fn current(&self) -> Result<Value, SourceError>;
+    fn workspaces(&self) -> Result<Value, SourceError>;
+    fn read(&self, surface: &str, lines: u32) -> Result<String, SourceError>;
     /// Type `text` into `surface` exactly as given: no escapes applied.
-    fn send_raw(&self, surface: &str, text: &str) -> Result<(), cmux::Error>;
-    fn select_workspace(&self, workspace: &str) -> Result<(), cmux::Error>;
-    fn focus(&self, surface: &str, workspace: &str) -> Result<(), cmux::Error>;
+    fn send_raw(&self, surface: &str, text: &str) -> Result<(), SourceError>;
+    fn select_workspace(&self, workspace: &str) -> Result<(), SourceError>;
+    fn focus(&self, surface: &str, workspace: &str) -> Result<(), SourceError>;
 }
 
 impl Source for cmux::Cmux {
-    fn current(&self) -> Result<Value, cmux::Error> {
-        self.current_list(None)
+    fn current(&self) -> Result<Value, SourceError> {
+        Ok(self.current_list(None)?)
     }
-    fn workspaces(&self) -> Result<Value, cmux::Error> {
-        self.workspace_list(None)
+    fn workspaces(&self) -> Result<Value, SourceError> {
+        Ok(self.workspace_list(None)?)
     }
-    fn read(&self, surface: &str, lines: u32) -> Result<String, cmux::Error> {
-        self.read_text(surface, Some(lines))
+    fn read(&self, surface: &str, lines: u32) -> Result<String, SourceError> {
+        Ok(self.read_text(surface, Some(lines))?)
     }
-    fn send_raw(&self, surface: &str, text: &str) -> Result<(), cmux::Error> {
+    fn send_raw(&self, surface: &str, text: &str) -> Result<(), SourceError> {
         // Not send_text: it turns a typed backslash-n into Enter, so a reply
         // could not carry one. The v2 method types the text as given.
         cmux::check_handle("surface", surface)?;
-        self.rpc("surface.send_text", json!({"surface_id": surface, "text": text})).map(|_| ())
+        Ok(self.rpc("surface.send_text", json!({"surface_id": surface, "text": text})).map(|_| ())?)
     }
-    fn select_workspace(&self, workspace: &str) -> Result<(), cmux::Error> {
-        self.workspace_select(workspace)
+    fn select_workspace(&self, workspace: &str) -> Result<(), SourceError> {
+        Ok(self.workspace_select(workspace)?)
     }
-    fn focus(&self, surface: &str, workspace: &str) -> Result<(), cmux::Error> {
-        self.surface_focus(surface, Some(workspace))
+    fn focus(&self, surface: &str, workspace: &str) -> Result<(), SourceError> {
+        Ok(self.surface_focus(surface, Some(workspace))?)
     }
 }
 
@@ -86,7 +106,7 @@ pub fn terminals(current: &Value) -> Vec<Terminal> {
         .filter_map(|i| {
             let p = i.get("projections")?.as_array()?.first()?;
             let surface = s(p, "panel_id");
-            if !cmux::is_uuid(&surface) {
+            if !crew_core::ident::is_uuid(&surface) {
                 return None;
             }
             let agent = i.get("agents").and_then(Value::as_array).and_then(|a| a.first());
@@ -780,7 +800,7 @@ impl Wall {
     /// the page's copy may be a second old, and a closed pane's UUID must not
     /// reach send_text.
     fn live(&self, surface: &str) -> Result<Terminal, String> {
-        if !cmux::is_uuid(surface) {
+        if !crew_core::ident::is_uuid(surface) {
             return Err(format!("reply and jump take a surface UUID, not {surface:?}"));
         }
         let now = self.actions.current().map_err(|e| e.to_string())?;
@@ -902,7 +922,7 @@ pub fn reply_line(text: &str) -> Result<String, String> {
 /// The line that puts `session` in a pane. The id must be a UUID and the
 /// directory free of control characters: both end up on a command line.
 pub fn resume_line(session: &str, cwd: &str, in_agent: bool) -> Result<String, String> {
-    if !cmux::is_uuid(session) {
+    if !crew_core::ident::is_uuid(session) {
         return Err(format!("{session:?} is not a session id"));
     }
     if in_agent {

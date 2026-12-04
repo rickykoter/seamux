@@ -24,7 +24,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{json, Value};
 
 use super::{Backend, Kind, PaneRow, Target, WorkspaceRow};
-use crate::native::{has_extkeys, sh_quote, tmux_bin, EXTKEYS_FEATURE};
+use crate::tmuxutil::{has_extkeys, sh_quote, tmux_bin, EXTKEYS_FEATURE};
 
 pub struct TmuxBackend {
     dir: PathBuf,
@@ -492,7 +492,7 @@ impl TmuxBackend {
     /// keyed by it carries on) at `cwd`, with one pane running `claude`.
     /// Refuses an id the registry already has.
     pub fn revive(&self, ws: &str, title: &str, cwd: &str, claude: &str) -> Result<String, String> {
-        if !::cmux::is_uuid(ws) {
+        if !crate::ident::is_uuid(ws) {
             return Err(format!("not a workspace id: {ws:?}"));
         }
         let mut made = None;
@@ -619,7 +619,7 @@ impl TmuxBackend {
 
     /// `start`, for a pane whose id is `id` (a restart keeps it).
     fn start_as(&self, reg: &mut Value, ws: &str, cwd: &str, claude: &str, id: &str, made: &mut Option<String>) -> Result<String, String> {
-        if !::cmux::is_uuid(id) {
+        if !crate::ident::is_uuid(id) {
             return Err(format!("not a pane id: {id:?}"));
         }
         if !list(reg, "workspaces").iter().any(|w| s(w, "id").eq_ignore_ascii_case(ws)) {
@@ -1268,7 +1268,7 @@ mod tests {
     fn ids_are_v4_uuids_and_differ() {
         let (a, b) = (new_id(), new_id());
         assert_ne!(a, b);
-        assert!(::cmux::is_uuid(&a), "{a}");
+        assert!(crate::ident::is_uuid(&a), "{a}");
         assert_eq!(&a[14..15], "4");
     }
 

@@ -318,7 +318,7 @@ pub fn resume_latest(cwd: &str, kind: crew_core::backend::Kind) -> Result<String
         return Err(format!("{cwd} no longer exists"));
     }
     let id = s.get("id").map(py_str).unwrap_or_default();
-    let line = crew_core::native::claude_line(Some(&id))?;
+    let line = crew_core::tmuxutil::claude_line(Some(&id))?;
     match open_resumed_on(kind, crew_core::backend::open(kind), cwd, &line) {
         0 => Ok(format!("resumed {} in a new workspace", head(&id, 8))),
         _ => Err(format!("could not open a workspace at {cwd}")),

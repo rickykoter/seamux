@@ -398,7 +398,7 @@ pub async fn open_in_cmux<R: Runtime>(window: WebviewWindow<R>, path: String, wo
     }
     let ws = workspace.filter(|w| !w.is_empty());
     if let Some(w) = &ws {
-        if !cmux::is_uuid(w) {
+        if !crew_core::ident::is_uuid(w) {
             return Err(format!("not a workspace UUID: {w:?}"));
         }
     }

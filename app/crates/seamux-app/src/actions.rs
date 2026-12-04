@@ -40,7 +40,7 @@ pub fn plan_answer(state_dir: &Path, ws: &str, n: u32) -> Result<(String, String
 
 /// `plan_answer`, with the ask's `at` (its identity across presses).
 fn plan_answer_at(state_dir: &Path, ws: &str, n: u32) -> Result<(String, String, u64), String> {
-    if !cmux::is_uuid(ws) {
+    if !crew_core::ident::is_uuid(ws) {
         return Err(format!("not a workspace UUID: {ws:?}"));
     }
     let path = question_file(state_dir, ws).ok_or("that question is no longer open")?;
@@ -68,7 +68,7 @@ fn plan_answer_at(state_dir: &Path, ws: &str, n: u32) -> Result<(String, String,
         return Err("that option has no label to look for on screen".into());
     }
     let surface = v.get("surface").and_then(Value::as_str).unwrap_or("").to_string();
-    if !cmux::is_uuid(&surface) {
+    if !crew_core::ident::is_uuid(&surface) {
         return Err(format!("the ask recorded no terminal: press {n} in the pane"));
     }
     Ok((surface, label, v.get("at").and_then(Value::as_u64).unwrap_or(0)))

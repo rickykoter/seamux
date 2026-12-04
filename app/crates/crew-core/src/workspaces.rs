@@ -1109,7 +1109,7 @@ pub fn open_at(cwd: &str, title: &str, color: &str, cmd: &str, old_id: &str) -> 
 fn open_on_tmux(cwd: &str, title: &str, cmd: &str, old_id: &str) -> (bool, String) {
     use crate::backend::Backend;
     let t = crate::backend::tmux::TmuxBackend::default();
-    let opened = if cmux::is_uuid(old_id) {
+    let opened = if crate::ident::is_uuid(old_id) {
         t.revive(old_id, title, cwd, cmd).map(|_| old_id.to_string()).or_else(|_| t.open_workspace(Path::new(cwd), cmd).map(|(r, _)| r))
     } else {
         t.open_workspace(Path::new(cwd), cmd).map(|(r, _)| r)

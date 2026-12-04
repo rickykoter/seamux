@@ -696,7 +696,7 @@ first and do not edit or rewrite it. Then reply with only the URL.");
     // On the app's tmux: a pane in the row's workspace, else a new workspace,
     // brought forward in the app.
     if let Some(b) = crate::backend::tmux() {
-        let started = if cmux::is_uuid(&wid) {
+        let started = if crew_core::ident::is_uuid(&wid) {
             b.start_session(&wid, &cwd, &cmd).map(|pane| (wid.clone(), Some(pane)))
         } else {
             b.open_workspace(Path::new(&cwd), &cmd).map(|(r, id)| (id.unwrap_or(r), None))
@@ -711,7 +711,7 @@ first and do not edit or rewrite it. Then reply with only the URL.");
     }
     // A native session in the row's workspace, as every new session starts;
     // cmux's own terminal when there is none or the native start fails.
-    if cmux::is_uuid(&wid) {
+    if crew_core::ident::is_uuid(&wid) {
         if let Ok(surface) = crew_core::native::start_native_with(&wid, &cwd, &cmd) {
             let _ = cmux_out(&["focus-panel", "--panel", &surface, "--workspace", &wid]);
             return (true, format!("publishing {name} in a terminal; the URL lands here when it finishes"));

@@ -70,7 +70,7 @@ pub fn pane_rows(current: &Value) -> Vec<PaneRow> {
         .filter_map(|i| {
             let p = i.get("projections")?.as_array()?.first()?;
             let id = s(p, "panel_id");
-            ::cmux::is_uuid(&id).then(|| PaneRow { id, workspace: s(p, "workspace_id"), cwd: s(i, "cwd"), label: s(i, "label") })
+            crate::ident::is_uuid(&id).then(|| PaneRow { id, workspace: s(p, "workspace_id"), cwd: s(i, "cwd"), label: s(i, "label") })
         })
         .collect()
 }

@@ -378,7 +378,7 @@ pub const NEEDS_RULE: &str = "Mark a section \"needs\" when something there wait
 /// The prompt typed into the Bosun for one run, once its sources are checked.
 #[allow(clippy::too_many_arguments)]
 pub fn prompt_text(r: &Report, run: &str, slot: &str, checked_at: &str, sections: &[Checked], doc: &Doc, note: &str, seamux: &str, dir: &Path) -> String {
-    let q = crate::native::sh_quote(seamux);
+    let q = crate::tmuxutil::sh_quote(seamux);
     let when = if slot.is_empty() { String::new() } else { format!(", {slot}") };
     let mut out = format!("[Report {} run {run}{when}]\n{}. The supervisor checked its sources at {checked_at}.\n", r.id, r.title);
     if !note.is_empty() {
@@ -409,7 +409,7 @@ pub fn prompt_text(r: &Report, run: &str, slot: &str, checked_at: &str, sections
     let draft = dir.join("drafts").join(format!("{run}.json")).to_string_lossy().into_owned();
     out.push_str(&format!(
         "\nLoad the bosun skill and run it by its report reference (references/report.md), which says what the results need: `report done` refuses a file without them. Then write the results to {draft} and send them with `{q} bosun report done {run} < {}`.",
-        crate::native::sh_quote(&draft)
+        crate::tmuxutil::sh_quote(&draft)
     ));
     out
 }
