@@ -713,3 +713,38 @@ fn history_requests_are_clamped_paced_and_never_break_the_session() {
     assert!(t.wait_pane("still-here"));
     assert!(s.state().guests.iter().any(|g| g.name == "Sam"));
 }
+
+#[test]
+fn a_pane_with_no_history_gives_no_rows() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("nohist");
+    let s = Share::start(opts(&t)).unwrap();
+    let (mut a, _) = admit(&s, s.port(), &s.tokens().1, "Ana");
+    a.text(json!({"t": "history", "lines": 100}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    assert_eq!((v["rows"].clone(), v["data"].clone()), (json!(0), json!("")), "not one phantom blank row");
+}
+
+#[test]
+fn a_history_reply_stays_under_its_cap_once_escaped() {
+    use seamux_app::share::server::{history, HISTORY_MAX_BYTES};
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("histcap");
+    // Rows thick with colour escapes, which JSON escapes six bytes each.
+    tmux(&t.sock, &["set-option", "-g", "history-limit", "10000"]);
+    tmux(&t.sock, &["send-keys", "-t", "s", "e=''; j=0; while [ $j -lt 24 ]; do e=\"$e\\033[3$((j%8))m#\"; j=$((j+1)); done; i=0; while [ $i -lt 6000 ]; do printf \"$e\\033[0m row%06d\\n\" $i; i=$((i+1)); done; echo done-filling", "Enter"]);
+    let end = Instant::now() + Duration::from_secs(30);
+    while !t.pane().contains("done-filling") && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (data, rows) = history(&t.target(), 10_000);
+    assert!(rows > 100, "{rows}");
+    let sent = json!({"t": "history", "data": data, "rows": rows}).to_string();
+    assert!(sent.len() <= HISTORY_MAX_BYTES + 64, "{} bytes", sent.len());
+    assert!(!data.contains("row000000") && rows < 5900, "the oldest rows were dropped to fit: {rows} rows");
+    assert!(data.contains("row0059"), "the newest history rows are kept");
+}
