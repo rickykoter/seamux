@@ -63,6 +63,9 @@ try {
   console.log(`app-real smoke: setup (log ${log})`);
   const s = sh(setup);
   if (!step(s.status === 0, `setup exited ${s.status} in ${Math.round((Date.now() - t0) / 1000)}s`)) throw new Error("setup");
+  const board = path.join(env.HOME, ".config", "cmux", "crew", "board");
+  step(["board.html", "render.js", "intent.js"].every(f => fs.existsSync(path.join(board, f))),
+    "setup installed the board's page files (board.html, render.js, intent.js) in the temp HOME's crew folder");
   const fd = fs.openSync(log, "a");
   server = spawn("sh", ["-c", start.command], { cwd: REPO, env: { ...env, ...start.env }, detached: true, stdio: ["ignore", fd, fd] });
   fs.closeSync(fd);

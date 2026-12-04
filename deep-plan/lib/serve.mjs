@@ -638,7 +638,7 @@ export function liveServer(root) {
   // open pages' token.
   if (h && h.busy) return root && rec.root && rec.root !== root ? { ...rec, foreign: true } : rec;
   if (!h || h.server !== "deep-plan" || h.pid !== rec.pid) return null;
-  return root && h.root !== root ? { ...rec, foreign: true } : rec;
+  return root && h.root !== root ? { ...rec, root: h.root || rec.root, foreign: true } : rec;
 }
 
 // Start a server unless one of ours answers; returns its record or null.

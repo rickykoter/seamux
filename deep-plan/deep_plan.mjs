@@ -4506,7 +4506,19 @@ function servedUrl(rel) {
   if (detectHost().host === "remote") return "";
   if (process.env.DEEP_PLAN_STATE_DIR && !process.env.DEEP_PLAN_SERVE_FILE) return "";
   const rec = SERVE.ensureServer({ script: path.join(HERE, "deep_plan.mjs"), root: HERE });
+  warnForeign(rec);
   return rec ? SERVE.urlFor(rec, rel) : "";
+}
+
+// A server another engine copy started is reused as it is (its open pages
+// keep their port and token), so its pages show that copy's code. Said once
+// a run, on stderr, with the way to get this copy's own.
+let warnedForeign = false;
+function warnForeign(rec) {
+  if (!rec || !rec.foreign || warnedForeign) return;
+  warnedForeign = true;
+  process.stderr.write(`deep-plan: the page server on 127.0.0.1:${rec.port} is another engine copy's (${rec.root || "another folder"}), so these pages show its code, not ${HERE}'s.\n` +
+    `  to see this copy's pages, give it a server of its own: DEEP_PLAN_SERVE_FILE=<a file of its own> deep-plan …\n`);
 }
 
 // `deep-plan serve`: start the server if needed and print a page's URL, or
@@ -4526,6 +4538,7 @@ function serveCmd(flags, args) {
   const rel = flags.url || args[0] || "/health";
   const rec = SERVE.ensureServer({ script: path.join(HERE, "deep_plan.mjs"), root: HERE });
   if (!rec) die(`deep-plan serve did not start — see ${SERVE.LOG_FILE}`);
+  warnForeign(rec);
   say(SERVE.urlFor(rec, rel));
   return false;
 }

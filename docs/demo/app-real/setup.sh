@@ -59,6 +59,11 @@ deps docs/demo/reel --ignore-scripts
 rm -rf "$WORLD" "$STATE"
 mkdir -p "$WORLD/bridge" "$STATE/seamux" "$HOME/.local/bin" "$XDG_CACHE_HOME/cmux-crew"
 ln -sf "$HARNESS_CACHE/target/debug/seamux" "$HOME/.local/bin/seamux"
+# The board's page files, as crew apply installs them: the Dock's board reads
+# board.html, render.js and intent.js from the crew home (crew_home()).
+rm -rf "$HOME/.config/cmux/crew/board"
+mkdir -p "$HOME/.config/cmux/crew/board"
+(cd crew/board && cp -R ./*.html ./*.js "$HOME/.config/cmux/crew/board/")
 git() { command git -c user.email=world@app-real -c user.name=world "$@"; }
 git init -q --bare "$WORLD/origin.git"
 git init -q -b main "$WORLD/shop"

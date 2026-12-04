@@ -49,6 +49,9 @@ const ENV = {
   DEEP_PLAN_VENDOR_DIR: path.join(TMP, "vendor"),
   DEEP_PLAN_ENGINE_FILE: path.join(TMP, "engine.json"),
   DEEP_PLAN_BIN_DIR: path.join(TMP, "shim-bin"),
+  // A judge run makes its harness cache folder (judge.mjs harnessCache):
+  // under TMP, never in the person's ~/.cache/deep-plan/harness.
+  DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "harness-cache"),
   DEEP_PLAN_MERMAID_SRC: path.join(TMP, "no-download-in-the-probe"),
   DEEP_PLAN_MERMAID: "",
   // Authoritative and empty: no lookout, so `diff` falls back to cmux diff and
@@ -2053,6 +2056,18 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
     both.every(b => b.code === 0 && b.url === both[0].url && b.url.endsWith("/health")) && alivePids.includes(String(rec().pid)),
     JSON.stringify(both));
   sv("serve", "--stop");
+  // A server another engine copy started: reused as it is, and said so.
+  const OTHER = path.join(TMP, "other-engine");
+  const fake = spawn("node", ["-e", `const h=require("http");const s=h.createServer((q,r)=>{r.setHeader("content-type","application/json");r.end(JSON.stringify({server:"deep-plan",pid:process.pid,root:${JSON.stringify(OTHER)}}))});s.listen(0,"127.0.0.1",()=>console.log(s.address().port))`], { stdio: ["ignore", "pipe", "ignore"] });
+  const fport = await new Promise(res => fake.stdout.once("data", d => res(Number(String(d).trim()))));
+  fs.writeFileSync(SENV.DEEP_PLAN_SERVE_FILE, JSON.stringify({ port: fport, token: "t", pid: fake.pid, version: "0", started: "" }));
+  r = sv("serve", "--url", "/health");
+  ok("serve: another engine copy's server is reused, and the run says whose it is and how to get its own",
+    r.status === 0 && r.stdout.trim() === `http://127.0.0.1:${fport}/health` &&
+    r.stderr.includes(`is another engine copy's (${OTHER})`) && /DEEP_PLAN_SERVE_FILE=/.test(r.stderr) &&
+    (r.stderr.match(/another engine copy/g) || []).length === 1, r.stdout + r.stderr);
+  fake.kill();
+  fs.rmSync(SENV.DEEP_PLAN_SERVE_FILE, { force: true });
 }
 
 // -------------------------------------------------- a parked plan must not deadlock a live one
