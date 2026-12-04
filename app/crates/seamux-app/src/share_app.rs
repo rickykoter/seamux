@@ -160,6 +160,9 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         if let Some(t) = title_of(&surface_id) {
             opts.title = t;
         }
+        // The workspace's plan and review pages, as the Dock lists them now.
+        let surface = surface_id.clone();
+        opts.pages = Some(Arc::new(move || pages_of(&surface)));
         // The guest page, from the app's own bundle (vite's guest.html entry).
         if let Some(app) = app().get() {
             let app = app.clone();
@@ -195,6 +198,24 @@ fn title_of(surface: &str) -> Option<String> {
     let t = frame.tiles.iter().find(|t| t.surface == surface)?;
     let name = if t.workspace_title.is_empty() { &t.label } else { &t.workspace_title };
     (!name.is_empty()).then(|| name.clone())
+}
+
+/// The plan and review pages the views list for `surface`'s workspace:
+/// never its scenarios or asks (pages::from_view).
+fn pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
+    let Some(ws) = crate::wall_app::last_frame().and_then(|f| f.tiles.iter().find(|t| t.surface == surface).map(|t| t.workspace.clone())) else {
+        return Vec::new();
+    };
+    let Some(views) = crate::views_app::views_frame() else { return Vec::new() };
+    views
+        .pages
+        .iter()
+        .filter(|p| p.ws.eq_ignore_ascii_case(&ws))
+        .filter_map(|p| {
+            let (kind, id) = seamux_app::share::pages::from_view(&p.kind, &p.path)?;
+            Some(seamux_app::share::pages::PageRef { kind, id, label: p.label.clone(), state: p.state.clone() })
+        })
+        .collect()
 }
 
 /// Start the tunnel for `share`, then watch it: the share ending stops the

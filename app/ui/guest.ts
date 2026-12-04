@@ -119,6 +119,7 @@ function connect(name: string): void {
       drawBar();
       return;
     }
+    if (msg.t === "admitted" && typeof msg.pageKey === "string") pageKey = msg.pageKey;
     if (msg.t === "admitted" || msg.t === "waiting" || msg.t === "denied" || msg.t === "ended") go(msg as unknown as Event);
   };
   sock.onclose = () => {
@@ -129,9 +130,11 @@ function connect(name: string): void {
 function go(e: Event): void {
   const was = screen.s;
   screen = next(screen, e);
+  if (screen.s === "in" && was !== "in") watchPages();
   if (screen.s === "out") {
-    // Who is here is no longer known once out.
+    // Who is here is no longer known once out, and the pages' key is gone.
     everyone = [];
+    stopPages();
     if (ws) {
       const s = ws;
       ws = null;
@@ -143,6 +146,100 @@ function go(e: Event): void {
     term.focus();
   }
   draw();
+}
+
+// ------------------------------------------------------------ the pages
+// The workspace's plan and review pages (pages.rs), read-only: a switcher
+// over what the host's app lists, and the chosen page in a sandboxed frame
+// that reloads when its file changes. The key came with admitted and works
+// only while this guest is in.
+
+type Page = { kind: "plan" | "review"; id: string; label: string; state: string; stamp: string };
+let pageKey = "";
+let pages: Page[] = [];
+let shown = "";
+let shownStamp = "";
+let pageTimer = 0;
+const pagesEl = $("pages");
+const pagesEmpty = $("pages-empty");
+const pick = document.createElement("select");
+pick.className = "page-pick";
+pick.setAttribute("aria-label", "Which page");
+const frame = document.createElement("iframe");
+frame.className = "page-frame";
+// An origin of its own, scripts for its own drawing, nothing else.
+frame.setAttribute("sandbox", "allow-scripts allow-popups");
+frame.setAttribute("referrerpolicy", "no-referrer");
+frame.title = "Workspace page";
+const pageHead = document.createElement("div");
+pageHead.className = "page-head";
+const pageState = document.createElement("span");
+pageState.className = "page-state";
+pageHead.append(pick, pageState);
+pick.onchange = () => {
+  shown = pick.value;
+  shownStamp = "";
+  void pollPages();
+};
+
+const pageUrl = (key: string, rest = "") => `/pages/${encodeURIComponent(pageKey)}/${key}${rest}`;
+const keyOf = (p: Page) => `${p.kind}/${p.id}`;
+
+async function pollPages(): Promise<void> {
+  clearTimeout(pageTimer);
+  if (!pageKey) return;
+  try {
+    const r = await fetch(pageUrl("list"), { cache: "no-store" });
+    if (r.ok) pages = await r.json();
+  } catch {
+    // The socket will say if the share ended.
+  }
+  if (!pageKey) return;
+  if (!pages.some((p) => keyOf(p) === shown)) {
+    shown = pages[0] ? keyOf(pages[0]) : "";
+    shownStamp = "";
+  }
+  drawPages();
+  pageTimer = window.setTimeout(() => void pollPages(), document.hidden ? 10000 : 2500);
+}
+
+function drawPages(): void {
+  const cur = pages.find((p) => keyOf(p) === shown);
+  pagesEmpty.hidden = !!cur;
+  pageHead.hidden = frame.hidden = !cur;
+  if (!cur) {
+    frame.removeAttribute("src");
+    return;
+  }
+  if (!pageHead.isConnected) pagesEl.append(pageHead, frame);
+  pick.replaceChildren(
+    ...pages.map((p) => {
+      const o = document.createElement("option");
+      o.value = keyOf(p);
+      o.textContent = `${p.kind === "plan" ? "Plan" : "Review"}: ${p.label}`;
+      return o;
+    }),
+  );
+  pick.value = shown;
+  pageState.textContent = cur.state;
+  // Reload only when the file changed: a reload loses the guest's scroll.
+  if (cur.stamp !== shownStamp) {
+    shownStamp = cur.stamp;
+    frame.src = pageUrl(shown) + `?v=${encodeURIComponent(cur.stamp)}`;
+  }
+}
+
+function watchPages(): void {
+  shown = "";
+  shownStamp = "";
+  void pollPages();
+}
+
+function stopPages(): void {
+  pageKey = "";
+  pages = [];
+  clearTimeout(pageTimer);
+  drawPages();
 }
 
 // ------------------------------------------------------------ drawing

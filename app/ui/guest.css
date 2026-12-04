@@ -49,6 +49,14 @@ body {
 #term .xterm .xterm-viewport { overflow: hidden; scrollbar-width: none; }
 #pages { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 #pages-empty { margin: auto; max-width: 260px; text-align: center; color: var(--muted); }
+#pages-empty[hidden], .page-head[hidden], .page-frame[hidden] { display: none; }
+.page-head { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+.page-pick {
+  min-width: 0; max-width: 70%; height: 24px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); font: var(--fs-2, 12px) -apple-system, system-ui, sans-serif;
+}
+.page-state { color: var(--muted); font-size: var(--fs-1, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
 #pages-empty svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; opacity: 0.7; }
 
 /* Narrow screens: the terminal on top, the pages under it. */

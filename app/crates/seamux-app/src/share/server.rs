@@ -30,6 +30,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::invite::{clean_name, Invites, Level};
+use super::pages::{self, PageList};
 use super::ws::{self, Message};
 use crate::pty::{Pty, Target};
 
@@ -102,12 +103,15 @@ pub struct Options {
     pub assets: Option<Assets>,
     /// What guests see the share called (the workspace's title).
     pub title: String,
+    /// The workspace's plan and review pages guests may read. None: none.
+    pub pages: Option<PageList>,
 }
 
 impl Options {
     pub fn new(target: Target) -> Options {
         Options {
             assets: None,
+            pages: None,
             title: target.session.clone(),
             target,
             ttl: Duration::from_secs(12 * 3600),
@@ -150,6 +154,9 @@ struct Guest {
     typing: bool,
     out: SyncSender<Out>,
     sock: TcpStream,
+    /// This guest's key to the workspace's pages (pages.rs), good while
+    /// they are in.
+    page_key: String,
 }
 
 struct State {
@@ -520,10 +527,45 @@ fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
             None => respond(&mut conn, 200, "text/html; charset=utf-8", PLACEHOLDER.as_bytes()),
         },
         "/ws" => upgrade(sh, conn, &req, &host),
+        p if p.starts_with("/pages/") => serve_page(sh, &mut conn, p),
         p => match asset_name(p).and_then(|name| sh.opts.assets.as_ref().and_then(|a| a(&format!("assets/{name}")))) {
             Some((body, mime)) => respond(&mut conn, 200, &mime, &body),
             None => respond(&mut conn, 404, "text/plain", b"not found"),
         },
+    }
+}
+
+/// /pages/<key>/list, /pages/<key>/<kind>/<id> and its /stamp: the
+/// workspace's pages, to an admitted guest (their key), and only those the
+/// app lists for the workspace now.
+fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Result<()> {
+    let parts: Vec<&str> = path.trim_start_matches("/pages/").split('/').collect();
+    let key = parts.first().copied().unwrap_or("");
+    let admitted = !key.is_empty() && sh.st.lock().unwrap().guests.iter().any(|g| crew_board::server::ct_eq(key, &g.page_key));
+    if !admitted {
+        return respond(conn, 403, "text/plain", b"not admitted");
+    }
+    let list = sh.opts.pages.as_ref().map(|f| f()).unwrap_or_default();
+    match parts.as_slice() {
+        [_, "list"] => {
+            let out: Vec<Value> = list
+                .iter()
+                .map(|p| {
+                    let stamp = pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default();
+                    json!({"kind": p.kind, "id": p.id, "label": p.label, "state": p.state, "stamp": stamp})
+                })
+                .collect();
+            respond(conn, 200, "application/json", Value::Array(out).to_string().as_bytes())
+        }
+        [_, kind, id] | [_, kind, id, "stamp"] if pages::listed(&list, kind, id) => {
+            let Some(file) = pages::file_for(kind, id) else { return respond(conn, 404, "text/plain", b"not found") };
+            if parts.len() == 4 {
+                return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
+            }
+            let body = std::fs::read(&file)?;
+            respond_with(conn, 200, "text/html; charset=utf-8", &body, pages::page_headers())
+        }
+        _ => respond(conn, 404, "text/plain", b"not found"),
     }
 }
 
@@ -677,7 +719,8 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let psock = conn.try_clone()?;
     let (tx, rx) = sync_channel::<Out>(QUEUE);
     std::thread::Builder::new().name("share-out".into()).spawn(move || drain(writer, rx))?;
-    let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name, "title": sh.opts.title}).to_string()));
+    let page_key = crew_board::server::token_urlsafe(24);
+    let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name, "title": sh.opts.title, "pageKey": page_key}).to_string()));
     {
         let mut st = sh.st.lock().unwrap();
         if st.ended.is_some() {
@@ -685,7 +728,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
             let _ = tx.try_send(Out::Close(1000));
             return Ok(());
         }
-        st.guests.push(Guest { id, name, level, last_key: None, typing: false, out: tx.clone(), sock: listed });
+        st.guests.push(Guest { id, name, level, last_key: None, typing: false, out: tx.clone(), sock: listed, page_key });
     }
     changed(sh);
 

@@ -606,6 +606,20 @@ a strip at the top of the Dock offers to move them over, and after a restart
 it offers to bring back each session that was running in its tmux, with the
 same conversation.
 
+**Share a pane** with people on other machines, as tmate did. The Share chip
+at a native pane's top right starts a share and a Cloudflare quick tunnel,
+then gives you two links: one that can type and one that can only watch.
+Guests open a link in any browser, give a name, and wait. Each join asks you
+first, as a banner in the pane (or a notification with Allow and Deny when
+the app is in the background), because a guest who can type runs commands as
+you. Once in, they see the terminal live, at your size, beside the
+workspace's plan and review pages, which they can read but not act on. The
+shared pane wears an amber ring and a LIVE count, the popover lists who is
+in with Kick, and New links retires the old ones. A share ends on Stop, when
+the app quits, after 12 hours, or if the tunnel drops. It needs `cloudflared`
+(`brew install cloudflared`), and Cloudflare carries the traffic. ADRs
+0124 to 0127 say why it works this way.
+
 Install it with `./install.sh --app` (see [Install](#install)). On cmux it
 needs cmux's socket in `automation` mode, which `crew apply` sets. Without
 cmux it needs `tmux` on your PATH.
@@ -903,6 +917,13 @@ Read these before you rely on seamux.
   of your go-ahead. A determined process, or a determined agent, can get
   around a PreToolUse hook. Use the gate to keep honest work honest, not to
   contain something you don't trust.
+- **A shared pane is a shell on your Mac.** A guest you let in with the
+  read-write link types into the pane as you, so anything you can run, they
+  can: Claude Code, its shell, your credentials. Every join needs your Allow,
+  and the name a guest gives is only what they typed, so allow only people
+  you expect. The links travel in the URL fragment, which browsers don't send
+  to servers, but anyone holding one can knock. Cloudflare terminates TLS
+  for the tunnel and can see the traffic.
 - **bash-guard's session allow is a file Claude could write.** The app
   writes `~/.cache/cmux-crew/allow/<session>.json` when you allow a force
   push for a session, and bash-guard trusts it. bash-guard refuses commands
