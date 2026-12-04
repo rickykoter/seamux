@@ -1,0 +1,488 @@
+//! The share server over loopback, driven the way a guest's browser drives
+//! it, against a real tmux on a temporary socket (skipped without tmux).
+//! Nothing here opens the person's stores: the server reads none, and each
+//! test's tmux lives under its own temp dir (lesson L10).
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use seamux_app::pty::{tmux_bin, Pty, Target};
+use seamux_app::share::server::why;
+use seamux_app::share::ws::{self, Message};
+use seamux_app::share::{Level, Options, Share};
+use serde_json::{json, Value};
+
+fn have_tmux() -> bool {
+    Command::new(tmux_bin()).arg("-V").output().is_ok()
+}
+
+fn tmux(sock: &str, args: &[&str]) -> String {
+    let o = Command::new(tmux_bin()).arg("-S").arg(sock).args(args).output().unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// A tmux server on a temp socket with one session `s` running sh, killed
+/// (and its dir removed) when dropped.
+struct Tmux {
+    dir: std::path::PathBuf,
+    sock: String,
+}
+
+impl Tmux {
+    fn new(tag: &str) -> Tmux {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("seamux-share-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::create_dir_all(&dir);
+        let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "s", "-x", "100", "-y", "30", "sh"]);
+        Tmux { dir, sock }
+    }
+    fn target(&self) -> Target {
+        Target { socket: self.sock.clone(), session: "s".into() }
+    }
+    fn pane(&self) -> String {
+        tmux(&self.sock, &["capture-pane", "-p", "-t", "s"])
+    }
+    fn wait_pane(&self, needle: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if self.pane().contains(needle) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+}
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        tmux(&self.sock, &["kill-server"]);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn opts(t: &Tmux) -> Options {
+    let mut o = Options::new(t.target());
+    o.knock_wait = Duration::from_secs(5);
+    o
+}
+
+/// A raw HTTP request; the status line back.
+fn http(port: u16, req: &str) -> String {
+    let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = c.read_to_string(&mut out);
+    out.lines().next().unwrap_or("").to_string()
+}
+
+/// A guest's socket, as a browser holds it.
+struct Client {
+    c: TcpStream,
+    partial: Option<(u8, Vec<u8>)>,
+}
+
+impl Client {
+    /// Open /ws with this Host and Origin; None when the server refused the
+    /// upgrade (its status line is in the Err).
+    fn open(port: u16, host: &str, origin: Option<&str>) -> Result<Client, String> {
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let origin = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
+        let req = format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{origin}\r\n");
+        c.write_all(req.as_bytes()).unwrap();
+        // Read the head byte by byte, so no frame after it is swallowed.
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if c.read(&mut b).unwrap_or(0) == 0 {
+                break;
+            }
+            head.push(b[0]);
+        }
+        let head = String::from_utf8_lossy(&head).to_string();
+        if !head.starts_with("HTTP/1.1 101") {
+            return Err(head.lines().next().unwrap_or("").to_string());
+        }
+        assert!(head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "{head}");
+        Ok(Client { c, partial: None })
+    }
+    fn local(port: u16) -> Client {
+        Client::open(port, &format!("127.0.0.1:{port}"), Some(&format!("http://127.0.0.1:{port}"))).unwrap()
+    }
+    fn text(&mut self, v: Value) {
+        ws::write_frame(&mut self.c, ws::OP_TEXT, v.to_string().as_bytes(), Some([3, 1, 4, 1])).unwrap();
+    }
+    fn keys(&mut self, b: &[u8]) {
+        ws::write_frame(&mut self.c, ws::OP_BINARY, b, Some([2, 7, 1, 8])).unwrap();
+    }
+    fn knock(&mut self, name: &str, token: &str, cols: u16, rows: u16) {
+        self.text(json!({"t": "knock", "name": name, "token": token, "cols": cols, "rows": rows}));
+    }
+    fn next(&mut self) -> Option<Message> {
+        ws::read_message(&mut self.c, false, &mut self.partial).ok()
+    }
+    /// The next JSON message whose t is `t`, collecting terminal bytes seen
+    /// on the way into `bytes`.
+    fn until(&mut self, t: &str, bytes: &mut Vec<u8>) -> Option<Value> {
+        loop {
+            match self.next()? {
+                Message::Text(s) => {
+                    let v: Value = serde_json::from_str(&s).unwrap();
+                    if v["t"] == t {
+                        return Some(v);
+                    }
+                }
+                Message::Binary(b) => bytes.extend(b),
+                Message::Close(_) => return None,
+                _ => {}
+            }
+        }
+    }
+    /// Terminal bytes until `needle` shows up, or 5 seconds.
+    fn screen_until(&mut self, needle: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut seen = Vec::new();
+        self.c.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        while Instant::now() < end {
+            if let Some(Message::Binary(b)) = self.next() {
+                seen.extend(b);
+                if String::from_utf8_lossy(&seen).contains(needle) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+fn wait_knock(s: &Share) -> u64 {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if let Some(k) = s.state().knocks.first() {
+            return k.id;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("no knock reached the host");
+}
+
+/// Knock with `token` and have the host allow it: the admitted message.
+fn admit(s: &Share, port: u16, token: &str, name: &str) -> (Client, Value) {
+    let mut c = Client::local(port);
+    c.knock(name, token, 40, 10);
+    assert_eq!(c.until("waiting", &mut Vec::new()).unwrap()["t"], "waiting");
+    s.answer(wait_knock(s), true).unwrap();
+    let v = c.until("admitted", &mut Vec::new()).expect("admitted");
+    (c, v)
+}
+
+#[test]
+fn refuses_unknown_hosts_foreign_origins_and_anything_but_get() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("refuse");
+    let s = Share::start(opts(&t)).unwrap();
+    let p = s.port();
+    assert!(http(p, &format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n")).contains("200"));
+    assert!(http(p, "GET /health HTTP/1.1\r\nHost: evil.example\r\n\r\n").contains("403"), "a DNS-rebound Host");
+    assert!(http(p, &format!("POST /ws HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nContent-Length: 0\r\n\r\n")).contains("405"));
+    assert!(http(p, &format!("GET /nope HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n")).contains("404"));
+    let foreign = Client::open(p, &format!("127.0.0.1:{p}"), Some("https://evil.example"));
+    assert!(foreign.err().unwrap().contains("403"), "a page on another site opened the socket");
+    // The tunnel's hostname is answered once the share is told it.
+    assert!(http(p, "GET /health HTTP/1.1\r\nHost: abc.trycloudflare.com\r\n\r\n").contains("403"));
+    s.allow_host("abc.trycloudflare.com");
+    assert!(http(p, "GET /health HTTP/1.1\r\nHost: abc.trycloudflare.com\r\n\r\n").contains("200"));
+    assert!(Client::open(p, "abc.trycloudflare.com", Some("https://abc.trycloudflare.com")).is_ok());
+}
+
+#[test]
+fn a_bad_token_is_turned_away_before_the_host_hears_of_it() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("badtoken");
+    let s = Share::start(opts(&t)).unwrap();
+    let mut c = Client::local(s.port());
+    c.knock("Mallory", "not-a-token", 80, 24);
+    let v = c.until("denied", &mut Vec::new()).unwrap();
+    assert_eq!(v["why"], "invite");
+    assert!(s.state().knocks.is_empty() && s.state().guests.is_empty());
+}
+
+#[test]
+fn an_allowed_read_write_guest_types_into_the_pane_and_shows_as_typing() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("rw");
+    let changes = Arc::new(AtomicUsize::new(0));
+    let mut o = opts(&t);
+    let n = changes.clone();
+    o.on_change = Arc::new(move || {
+        n.fetch_add(1, Ordering::SeqCst);
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let mut c = Client::local(s.port());
+    c.knock("  Sam\t", &rw, 40, 10);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    let st = s.state();
+    assert_eq!(st.knocks.len(), 1);
+    assert_eq!((st.knocks[0].name.as_str(), st.knocks[0].level), ("Sam", Level::ReadWrite));
+    s.answer(st.knocks[0].id, true).unwrap();
+    let v = c.until("admitted", &mut Vec::new()).unwrap();
+    assert_eq!(v["level"], "read-write");
+    assert!(s.state().knocks.is_empty());
+    assert_eq!(s.state().guests.len(), 1);
+    c.keys(b"echo share-$((6*7))\r");
+    assert!(t.wait_pane("share-42"), "the guest's keys never reached the pane");
+    assert!(c.screen_until("share-42"), "the guest never saw its own output");
+    assert!(s.state().guests[0].typing, "a guest who just typed shows as typing");
+    std::thread::sleep(Duration::from_millis(2600));
+    assert!(!s.state().guests[0].typing, "typing clears after a quiet spell");
+    assert!(changes.load(Ordering::SeqCst) >= 4, "the host heard knock, answer, join and typing");
+}
+
+#[test]
+fn a_denied_or_unanswered_knock_never_gets_in() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("deny");
+    let mut o = opts(&t);
+    o.knock_wait = Duration::from_millis(600);
+    let s = Share::start(o).unwrap();
+    let (rw, ro) = s.tokens();
+    let mut c = Client::local(s.port());
+    c.knock("Bo", &rw, 80, 24);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    s.answer(wait_knock(&s), false).unwrap();
+    assert_eq!(c.until("denied", &mut Vec::new()).unwrap()["why"], "host");
+    let mut c = Client::local(s.port());
+    c.knock("Al", &ro, 80, 24);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    assert_eq!(c.until("denied", &mut Vec::new()).unwrap()["why"], "timeout");
+    assert!(s.state().guests.is_empty() && s.state().knocks.is_empty());
+    assert!(s.answer(999, true).is_err(), "an answer to a knock that is gone");
+}
+
+/// The server's own layer, with tmux's read-only flag turned off: a
+/// read-only guest's keys still never reach the pane (the tmux layer alone
+/// is proved in pty.rs).
+#[test]
+fn the_server_drops_a_read_only_guests_keys_on_its_own() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("ro");
+    let mut o = opts(&t);
+    o.tmux_read_only = false;
+    let s = Share::start(o).unwrap();
+    let (_, ro) = s.tokens();
+    let (mut c, v) = admit(&s, s.port(), &ro, "Ana");
+    assert_eq!(v["level"], "read-only");
+    c.keys(b"echo ro-$((6*7))\r");
+    std::thread::sleep(Duration::from_millis(800));
+    let pane = t.pane();
+    assert!(!pane.contains("ro-42") && !pane.contains("echo ro-"), "a read-only guest typed: {pane}");
+    assert!(!s.state().guests[0].typing);
+}
+
+#[test]
+fn a_small_guest_leaves_the_hosts_window_its_size() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("size");
+    let mut host = Pty::attach(&t.target(), 100, 30, true).unwrap();
+    let mut hr = host.reader().unwrap();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 4096];
+        while matches!(hr.read(&mut b), Ok(n) if n > 0) {}
+    });
+    host.write(b"echo host-up\r").unwrap();
+    assert!(t.wait_pane("host-up"));
+    let size = || tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{window_width}x#{window_height}"]);
+    let before = size();
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Phone");
+    c.text(json!({"t": "resize", "cols": 30, "rows": 12}));
+    c.keys(b"echo small-$((6*7))\r");
+    assert!(t.wait_pane("small-42"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), before, "the guest resized the host's window");
+}
+
+#[test]
+fn a_kicked_guest_is_told_and_its_client_goes() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("kick");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, v) = admit(&s, s.port(), &rw, "Sam");
+    let clients = || tmux(&t.sock, &["list-clients"]).lines().count();
+    // The guest's client registers with tmux a moment after it starts.
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end && clients() == 0 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(clients(), 1);
+    s.kick(v["id"].as_u64().unwrap()).unwrap();
+    assert_eq!(c.until("ended", &mut Vec::new()).unwrap()["why"], why::KICKED);
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end && (clients() > 0 || !s.state().guests.is_empty()) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(clients(), 0, "the kicked guest's tmux client is still attached");
+    assert!(s.state().guests.is_empty());
+    assert!(s.kick(v["id"].as_u64().unwrap()).is_err());
+}
+
+#[test]
+fn new_links_retire_the_old_tokens_and_keep_guests_in() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("renew");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (_c, _) = admit(&s, s.port(), &rw, "Sam");
+    let (l_rw, l_ro) = s.links("https://abc.trycloudflare.com/");
+    assert_eq!(l_rw, format!("https://abc.trycloudflare.com/#join={rw}"));
+    assert!(l_ro.starts_with("https://abc.trycloudflare.com/#join="));
+    s.new_links();
+    assert_ne!(s.tokens().0, rw);
+    let mut late = Client::local(s.port());
+    late.knock("Late", &rw, 80, 24);
+    assert_eq!(late.until("denied", &mut Vec::new()).unwrap()["why"], "invite");
+    assert_eq!(s.state().guests.len(), 1, "a guest already in stays in");
+}
+
+#[test]
+fn stop_and_expiry_end_every_guest_and_close_the_port() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("stop");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    let port = s.port();
+    s.stop();
+    assert_eq!(c.until("ended", &mut Vec::new()).unwrap()["why"], why::STOPPED);
+    assert!(!s.state().live);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "the port is still open after stop");
+
+    let mut o = opts(&t);
+    o.ttl = Duration::from_millis(1500);
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    assert_eq!(c.until("ended", &mut Vec::new()).unwrap()["why"], why::EXPIRED);
+    assert_eq!(s.ended(), Some(why::EXPIRED));
+}
+
+/// A socket that pings but never knocks is closed at the hello deadline,
+/// however often it pings (review f1): no slot is held without a token.
+#[test]
+fn a_socket_that_only_pings_is_closed_at_the_hello_deadline() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("pings");
+    let mut o = opts(&t);
+    o.hello_wait = Duration::from_millis(1200);
+    let s = Share::start(o).unwrap();
+    let mut c = Client::local(s.port());
+    let start = Instant::now();
+    let mut closed = false;
+    while start.elapsed() < Duration::from_secs(5) {
+        if ws::write_frame(&mut c.c, ws::OP_PING, b"x", Some([1, 2, 3, 4])).is_err() {
+            closed = true;
+            break;
+        }
+        c.c.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        match ws::read_message(&mut c.c, false, &mut c.partial) {
+            Ok(Message::Close(_)) => {
+                closed = true;
+                break;
+            }
+            Err(e) if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                closed = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(closed, "a pinging socket outlived the hello deadline");
+    assert!(start.elapsed() < Duration::from_secs(3), "closed only after {:?}", start.elapsed());
+}
+
+/// A guest who closes the tab while waiting leaves the host's list soon,
+/// not when the knock's wait runs out (review f4).
+#[test]
+fn a_knock_whose_guest_left_drops_off_the_hosts_list() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("left");
+    let mut o = opts(&t);
+    o.knock_wait = Duration::from_secs(60);
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let mut c = Client::local(s.port());
+    c.knock("Gone", &rw, 80, 24);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    wait_knock(&s);
+    // A browser closing its tab sends a Close frame first, and may keep the
+    // connection a moment after: the knock must go on the frame alone.
+    ws::write_frame(&mut c.c, ws::OP_CLOSE, &ws::close_payload(1001), Some([5, 6, 7, 8])).unwrap();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end && !s.state().knocks.is_empty() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(s.state().knocks.is_empty(), "the knock of a guest who left is still listed");
+    drop(c);
+}
+
+/// A knock trickled one byte at a time is cut off at the hello deadline,
+/// not given the whole deadline again for every byte (review f8).
+#[test]
+fn a_knock_trickled_byte_by_byte_is_cut_off_at_the_deadline() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("trickle");
+    let mut o = opts(&t);
+    o.hello_wait = Duration::from_millis(1200);
+    let s = Share::start(o).unwrap();
+    let mut c = Client::local(s.port());
+    let mut wire = Vec::new();
+    ws::write_frame(&mut wire, ws::OP_TEXT, &[b' '; 2000], Some([1, 2, 3, 4])).unwrap();
+    let start = Instant::now();
+    let mut cut = false;
+    for b in wire {
+        if c.c.write_all(&[b]).is_err() {
+            cut = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        if start.elapsed() > Duration::from_secs(4) {
+            break;
+        }
+    }
+    assert!(cut, "a trickled knock was still being read after {:?}", start.elapsed());
+}
