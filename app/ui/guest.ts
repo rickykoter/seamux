@@ -138,7 +138,9 @@ for (const el of [histEl, backBtn]) el.addEventListener("mousedown", (e) => e.pr
 histEl.querySelector("textarea")?.setAttribute("tabindex", "-1");
 backBtn.addEventListener("click", () => closeHistory());
 
-const hist = { open: false, rows: [] as string[], timer: 0, asked: "" as "" | "first" | "tail" };
+/** The view: whether it is open, its rows, the append timer, the request
+ *  waiting on a reply, and whether the guest has scrolled up in it. */
+const hist = { open: false, rows: [] as string[], timer: 0, asked: "" as "" | "first" | "tail", wentUp: false };
 
 function askHistory(kind: "first" | "tail"): void {
   if (hist.asked || ws?.readyState !== WebSocket.OPEN) return;
@@ -153,6 +155,7 @@ function askHistory(kind: "first" | "tail"): void {
 function openHistory(): void {
   if (hist.open || screen.s !== "in") return;
   hist.open = true;
+  hist.wentUp = false;
   hist.rows = [];
   histTerm.resize(term.cols, term.rows);
   histTerm.reset();
@@ -203,10 +206,21 @@ term.attachCustomWheelEventHandler((e) => {
   return false;
 });
 histTerm.attachCustomWheelEventHandler((e) => {
-  const b = histTerm.buffer.active;
-  if (e.deltaY > 0 && b.viewportY >= b.baseY) {
+  const atBottom = () => histTerm.buffer.active.viewportY >= histTerm.buffer.active.baseY;
+  if (e.deltaY < 0) {
+    hist.wentUp = true;
+    return true;
+  }
+  if (e.deltaY > 0 && atBottom()) {
     closeHistory();
     return false;
+  }
+  // Scrolling back down to the bottom is back to live: the rows below
+  // the history are the live screen. Looked at once xterm has scrolled.
+  if (e.deltaY > 0) {
+    requestAnimationFrame(() => {
+      if (hist.open && hist.wentUp && atBottom()) closeHistory();
+    });
   }
   return true;
 });
