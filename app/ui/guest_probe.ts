@@ -1,6 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
-import { badge, canRejoin, canType, first, hue, HUES, initials, next, outText, people, tokenOf, type Screen } from "./guest_model.ts";
+import { badge, canRejoin, canType, first, GAP_ROW, historyRows, hue, HUES, initials, joinHistory, keyGoesOn, next, outText, people, tokenOf, viewOpen, type Screen } from "./guest_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -88,6 +88,28 @@ const ps = [
   { id: 9, name: "Me", level: "read-only" as const, typing: false },
 ];
 ok("you first, then by join", people(ps, 9).map((p) => p.name).join() === "Me,Sam,Bo", people(ps, 9).map((p) => p.name));
+
+// History: joining the newest rows on by their overlap.
+const rows = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `r${a + i}`);
+ok("history: nothing had, all fresh rows", joinHistory([], rows(1, 5)).join() === rows(1, 5).join());
+ok("history: nothing fresh, nothing added", joinHistory(rows(1, 5), []).length === 0);
+ok("history: no new rows, nothing added", joinHistory(rows(1, 300), rows(101, 300)).length === 0);
+ok("history: new rows past the overlap are added", joinHistory(rows(1, 300), rows(111, 310)).join() === rows(301, 310).join(), joinHistory(rows(1, 300), rows(111, 310)));
+ok("history: more went by than the tail holds: a gap row, then the fresh rows", (() => {
+  const j = joinHistory(rows(1, 300), rows(600, 799));
+  return j[0] === GAP_ROW && j.length === 201 && j[1] === "r600";
+})());
+ok("history: repeated rows don't duplicate", joinHistory([...rows(1, 10), "same", "same", "same"], ["same", "same", "same", "new1"]).join() === "new1");
+ok("history: a one-row match isn't trusted when more rows could match", joinHistory(["a", "b", "x"], ["x", "c", "d"])[0] === GAP_ROW);
+ok("history: a short history matches what it has", joinHistory(["a", "b"], ["a", "b", "c"]).join() === "c");
+ok("history: rows split on CRLF, none for empty", historyRows("a\r\nb").length === 2 && historyRows("").length === 0);
+
+// History: the view's state.
+ok("view: wheel up opens", viewOpen("wheel-up"));
+ok("view: a key closes", !viewOpen("key"));
+ok("view: Back to live closes", !viewOpen("back"));
+ok("view: scrolling down past the bottom closes", !viewOpen("wheel-down-at-bottom"));
+ok("view: a read-write guest's key goes on, a read-only guest's doesn't", keyGoesOn("read-write") && !keyGoesOn("read-only"));
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

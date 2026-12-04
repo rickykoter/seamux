@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use seamux_app::pty::{tmux_bin, Pty, Target};
-use seamux_app::share::server::why;
+use seamux_app::share::server::{why, HISTORY_GAP};
 use seamux_app::share::ws::{self, Message};
 use seamux_app::share::{Level, Options, Share};
 use serde_json::{json, Value};
@@ -637,4 +637,117 @@ fn knock_ids_never_repeat_across_shares() {
     let second = wait_knock(&s);
     assert_ne!(first, second, "a banner from the first share can't answer the second's knock");
     assert!(s.answer(first, true).is_err());
+}
+
+/// Print rows h1..h<n> in the pane and wait until the last is on screen, so
+/// the early ones have scrolled into history.
+fn fill_history(t: &Tmux, n: u32) {
+    tmux(&t.sock, &["send-keys", "-t", "s", &format!("i=1; while [ $i -le {n} ]; do echo h$i; i=$((i+1)); done"), "Enter"]);
+    assert!(t.wait_pane(&format!("h{n}")), "rows printed");
+}
+
+fn in_mode(t: &Tmux) -> String {
+    tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{pane_in_mode}"])
+}
+
+#[test]
+fn a_guest_reads_the_panes_history_without_moving_anyone() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("history");
+    let s = Share::start(opts(&t)).unwrap();
+    let port = s.port();
+    let (rw, ro) = s.tokens();
+    let (mut a, _) = admit(&s, port, &rw, "Sam");
+    fill_history(&t, 200);
+    a.text(json!({"t": "history", "lines": 2000}));
+    let v = a.until("history", &mut Vec::new()).expect("a history reply");
+    let data = v["data"].as_str().unwrap();
+    assert!(data.contains("h1\r\n") || data.starts_with("h1") || data.contains("\r\nh1\r"), "the earliest rows are there");
+    assert!(v["rows"].as_u64().unwrap() >= 150, "{}", v["rows"]);
+    assert!(!data.contains("h200"), "the screen's rows are not history");
+    assert_eq!(in_mode(&t), "0", "the host's pane never entered copy mode");
+
+    // A read-only guest may read history too; a small N gives the newest rows.
+    let (mut b, _) = admit(&s, port, &ro, "Ana");
+    b.text(json!({"t": "history", "lines": 5}));
+    let v = b.until("history", &mut Vec::new()).expect("a read-only guest's reply");
+    assert_eq!(v["rows"], 5);
+    assert_eq!(in_mode(&t), "0");
+}
+
+#[test]
+fn history_requests_are_clamped_paced_and_never_break_the_session() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("histpace");
+    let s = Share::start(opts(&t)).unwrap();
+    let port = s.port();
+    let (mut a, _) = admit(&s, port, &s.tokens().0, "Sam");
+    fill_history(&t, 60);
+    // Zero and nonsense ask for at least one row; a huge N is clamped.
+    a.text(json!({"t": "history", "lines": 0}));
+    assert_eq!(a.until("history", &mut Vec::new()).unwrap()["rows"], 1);
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "lines": 999_999_999u64}));
+    assert!(a.until("history", &mut Vec::new()).unwrap()["rows"].as_u64().unwrap() > 1);
+    // Two at once: the second, too soon, is answered busy, with no rows;
+    // each reply echoes its request's id.
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "lines": 3, "id": 7}));
+    a.text(json!({"t": "history", "lines": 4, "id": 8}));
+    let mut replies = Vec::new();
+    while replies.len() < 2 {
+        replies.push(a.until("history", &mut Vec::new()).expect("a reply to each request"));
+    }
+    let by = |id: u64| replies.iter().find(|r| r["id"] == id).cloned().unwrap();
+    assert_eq!((by(7)["rows"].clone(), by(7)["busy"].clone()), (json!(3), Value::Null));
+    assert_eq!((by(8)["busy"].clone(), by(8)["rows"].clone()), (json!(true), Value::Null), "the too-soon one is busy");
+    // A malformed request is ignored and the guest still types.
+    a.c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    a.text(json!({"t": "history", "lines": "lots"}));
+    a.keys(b"echo still-here\r");
+    assert!(t.wait_pane("still-here"));
+    assert!(s.state().guests.iter().any(|g| g.name == "Sam"));
+}
+
+#[test]
+fn a_pane_with_no_history_gives_no_rows() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("nohist");
+    let s = Share::start(opts(&t)).unwrap();
+    let (mut a, _) = admit(&s, s.port(), &s.tokens().1, "Ana");
+    a.text(json!({"t": "history", "lines": 100}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    assert_eq!((v["rows"].clone(), v["data"].clone()), (json!(0), json!("")), "not one phantom blank row");
+}
+
+#[test]
+fn a_history_reply_stays_under_its_cap_once_escaped() {
+    use seamux_app::share::server::{history, HISTORY_MAX_BYTES};
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("histcap");
+    // Rows thick with colour escapes, which JSON escapes six bytes each.
+    tmux(&t.sock, &["set-option", "-g", "history-limit", "10000"]);
+    tmux(&t.sock, &["send-keys", "-t", "s", "e=''; j=0; while [ $j -lt 24 ]; do e=\"$e\\033[3$((j%8))m#\"; j=$((j+1)); done; i=0; while [ $i -lt 6000 ]; do printf \"$e\\033[0m row%06d\\n\" $i; i=$((i+1)); done; echo done-filling", "Enter"]);
+    // 6000 rows from sh take a while on a loaded machine (lesson L8).
+    // A row that is the word alone: the typed command line holds it too.
+    let done = || t.pane().lines().any(|l| l.trim() == "done-filling");
+    let end = Instant::now() + Duration::from_secs(120);
+    while !done() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(done(), "the pane finished filling");
+    let (data, rows) = history(&t.target(), 10_000);
+    assert!(rows > 100, "{rows}");
+    let sent = json!({"t": "history", "data": data, "rows": rows}).to_string();
+    assert!(sent.len() <= HISTORY_MAX_BYTES + 64, "{} bytes", sent.len());
+    assert!(!data.contains("row000000") && rows < 5900, "the oldest rows were dropped to fit: {rows} rows");
+    assert!(data.contains("row0059"), "the newest history rows are kept");
 }

@@ -128,3 +128,54 @@ export function canType(sc: Screen): boolean {
 export function people(all: Person[], me: number): Person[] {
   return [...all].sort((a, b) => (a.id === me ? -1 : b.id === me ? 1 : a.id - b.id));
 }
+
+// ------------------------------------------------------------ history
+// A guest's own scrollback (plan share-guest-scroll): tmux scrolls a pane,
+// not a client, so a guest's wheel never reaches it. The page fetches the
+// pane's history rows from the share server and keeps them here.
+
+/** Rows the first fetch asks for, and each append after it. */
+export const HISTORY_FIRST = 2000;
+export const HISTORY_TAIL = 200;
+/** The fewest rows an overlap must match before it is trusted. */
+export const MIN_OVERLAP = 3;
+/** The row a join with no overlap leaves between what was had and what came. */
+export const GAP_ROW = "\u001b[2m··· more output went by here ···\u001b[0m";
+
+/** Rows to add after `have` from `fresh` (the newest rows of history): the
+ *  rows of `fresh` past the longest stretch where `have`'s last rows are
+ *  `fresh`'s first. A match shorter than MIN_OVERLAP is trusted only when
+ *  it is all either side has. With nothing to match on, `fresh` follows a
+ *  gap row, so nothing shows twice and a skip is visible, not hidden. */
+export function joinHistory(have: string[], fresh: string[]): string[] {
+  if (!fresh.length) return [];
+  if (!have.length) return fresh;
+  const max = Math.min(have.length, fresh.length);
+  for (let j = max; j >= 1; j--) {
+    if (j < MIN_OVERLAP && j < max) break;
+    let same = true;
+    for (let i = 0; i < j && same; i++) same = have[have.length - j + i] === fresh[i];
+    if (same) return fresh.slice(j);
+  }
+  return [GAP_ROW, ...fresh];
+}
+
+/** Rows from a history reply's data (CRLF-joined). */
+export function historyRows(data: string): string[] {
+  return data ? data.split("\r\n") : [];
+}
+
+/** What can happen to the history view. */
+export type ScrollEvent = "wheel-up" | "wheel-down-at-bottom" | "key" | "back";
+
+/** Whether the history view is open after `e`: turning the wheel up opens
+ *  it; a key, Back to live, or scrolling down past its bottom closes it. */
+export function viewOpen(e: ScrollEvent): boolean {
+  return e === "wheel-up";
+}
+
+/** Whether a key pressed with the view open goes on to the pane, as well as
+ *  closing the view: a read-write guest's does, a read-only guest's doesn't. */
+export function keyGoesOn(level: Level): boolean {
+  return level === "read-write";
+}

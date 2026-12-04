@@ -63,6 +63,16 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 /// How often the shared session is looked for: when it is gone, the share ends.
 const SESSION_LOOK: Duration = Duration::from_secs(3);
 
+/// The most history rows one request may ask for: the history-limit the app
+/// sets on its sessions (pty.rs).
+pub const HISTORY_MAX_LINES: u64 = 10_000;
+/// The least time between one guest's history requests: one sooner is dropped.
+pub const HISTORY_GAP: Duration = Duration::from_millis(250);
+/// The most bytes of history in one reply, as sent (JSON-escaped): past it,
+/// the oldest rows go. Small beside a frame's 4 MiB cap, so one reply holds
+/// the writer only briefly while the pane's redraws queue behind it.
+pub const HISTORY_MAX_BYTES: usize = 512 << 10;
+
 /// Knock and guest ids, unique across every share this process runs: a
 /// banner left from an earlier share names an id no later knock can have.
 static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -445,6 +455,78 @@ fn tick_loop(sh: Arc<Shared>) {
     }
 }
 
+/// The last `lines` rows of the shared pane's history (the rows above its
+/// screen), with their colour escapes, joined by CRLF, and how many there
+/// are. Read with capture-pane, which never puts the pane in copy mode, so
+/// no other client's screen moves. At most HISTORY_MAX_BYTES once encoded
+/// as a JSON string: past it, the oldest rows are left out. Nothing (and 0)
+/// when the pane has no history or tmux can't be read in TMUX_WAIT.
+/// The target is "=<session>:": the session's active pane (a bare "=s"
+/// names no pane for capture-pane).
+pub fn history(t: &Target, lines: u64) -> (String, usize) {
+    let pane = format!("={}:", t.session);
+    // capture-pane prints one empty row for an empty history, which reads
+    // the same as one blank row: the size says which.
+    let size: u64 = tmux_read(t, &["display-message", "-p", "-t", &pane, "#{history_size}"]).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let lines = lines.min(size);
+    if lines == 0 {
+        return (String::new(), 0);
+    }
+    let Some(text) = tmux_read(t, &["capture-pane", "-p", "-e", "-S", &format!("-{lines}"), "-E", "-1", "-t", &pane]) else {
+        return (String::new(), 0);
+    };
+    let mut rows: Vec<&str> = text.lines().collect();
+    // Each row as it will weigh in the reply: JSON escapes a control byte
+    // (ESC above all) as six bytes, and the row ends in an escaped CRLF.
+    let weigh = |r: &str| r.len() + r.bytes().filter(|b| *b < 0x20 || *b == b'"' || *b == b'\\').map(|b| if b < 0x20 { 5 } else { 1 }).sum::<usize>() + 4;
+    let mut total: usize = rows.iter().map(|r| weigh(r)).sum();
+    let mut drop = 0;
+    while total > HISTORY_MAX_BYTES && drop < rows.len() {
+        total -= weigh(rows[drop]);
+        drop += 1;
+    }
+    rows.drain(..drop);
+    (rows.join("\r\n"), rows.len())
+}
+
+/// How long one tmux read for a guest may take before it is killed.
+const TMUX_WAIT: Duration = Duration::from_secs(3);
+
+/// Run tmux on the share's socket and return its stdout, or None when it
+/// fails or outlasts TMUX_WAIT (then it is killed). stdout is read on a
+/// thread of its own, so a large capture never fills the pipe and stalls.
+fn tmux_read(t: &Target, args: &[&str]) -> Option<String> {
+    let mut child = std::process::Command::new(crate::pty::tmux_bin())
+        .arg("-S")
+        .arg(&t.socket)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out.read_to_end(&mut buf);
+        buf
+    });
+    let end = Instant::now() + TMUX_WAIT;
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s.success(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let buf = reader.join().ok()?;
+    ok.then(|| String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// Whether the shared tmux session still exists. A tmux that can't be run
 /// at all says nothing either way, and the share goes on.
 fn session_alive(t: &Target) -> bool {
@@ -800,6 +882,10 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
 
     // Keys and sizes up, until the socket ends (or the pump never started).
     let mut partial = None;
+    // When this guest's last history request was answered (plan share-guest-scroll).
+    let mut last_history: Option<Instant> = None;
+    // Whether a history read for this guest is still running.
+    let history_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
     while pumped.is_ok() {
         match ws::read_message(&mut rd, true, &mut partial) {
             Ok(Message::Binary(b)) => {
@@ -826,6 +912,35 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                 if v["t"] == "resize" {
                     let d = |k: &str| v[k].as_u64().unwrap_or(0).clamp(10, 500) as u16;
                     let _ = pty.resize(d("cols"), d("rows"));
+                } else if v["t"] == "history" {
+                    // One request at a time per guest, at least HISTORY_GAP
+                    // apart. Every request is answered, echoing its id: one
+                    // that comes too soon gets {busy: true} and no rows, so
+                    // the page can tell and ask again. Read on a thread of
+                    // its own, so a slow tmux never holds up this guest's
+                    // keys, and answered with a blocking send, so a queue
+                    // full of redraws delays the reply instead of losing it.
+                    let rid = v["id"].as_u64().unwrap_or(0);
+                    if history_busy.load(Ordering::SeqCst) || last_history.is_some_and(|t| t.elapsed() < HISTORY_GAP) {
+                        let _ = tx.try_send(Out::Text(json!({"t": "history", "id": rid, "busy": true}).to_string()));
+                        continue;
+                    }
+                    let lines = v["lines"].as_u64().unwrap_or(0).clamp(1, HISTORY_MAX_LINES);
+                    last_history = Some(Instant::now());
+                    history_busy.store(true, Ordering::SeqCst);
+                    let (target, htx, busy) = (sh.opts.target.clone(), tx.clone(), history_busy.clone());
+                    std::thread::spawn(move || {
+                        // Cleared however the read ends, a panic included.
+                        struct Done(Arc<std::sync::atomic::AtomicBool>);
+                        impl Drop for Done {
+                            fn drop(&mut self) {
+                                self.0.store(false, Ordering::SeqCst);
+                            }
+                        }
+                        let _done = Done(busy);
+                        let (data, rows) = history(&target, lines);
+                        let _ = htx.send(Out::Text(json!({"t": "history", "id": rid, "data": data, "rows": rows}).to_string()));
+                    });
                 }
             }
             Ok(Message::Ping(p)) => {
