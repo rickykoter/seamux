@@ -620,6 +620,10 @@ the app quits, after 12 hours, or if the tunnel drops. It needs `cloudflared`
 (`brew install cloudflared`), and Cloudflare carries the traffic. ADRs
 0124 to 0127 say why it works this way.
 
+| The host | A guest |
+|---|---|
+| ![a shared pane in the Dock: an amber ring and a LIVE 1 pill, the Share popover with the read-write and read-only links, Sam Lee listed as a guest who can type, and a banner at the foot of the pane asking whether to let Ana Ruiz watch](docs/img/share-host.png) | ![the guest page in a browser: the shared terminal on the left showing git log, and on the right the workspace's share-session plan page; the top bar shows the share's name, two guests' initials and a READ-WRITE badge](docs/img/share-guest.png) |
+
 Install it with `./install.sh --app` (see [Install](#install)). On cmux it
 needs cmux's socket in `automation` mode, which `crew apply` sets. Without
 cmux it needs `tmux` on your PATH.

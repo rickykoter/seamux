@@ -243,6 +243,7 @@ fn pages_host() {
     let mut o = Options::new(Target { socket: t.1.clone(), session: "s".into() });
     o.pages = Some(Arc::new(move || vec![p("plan", "real", "share-session"), p("review", "real-inc1", "share-session inc 1")]));
     o.assets = Some(assets_from_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dist")));
+    o.title = "seamux · share-session".into();
     let s = Share::start(o).unwrap();
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(out.join("host.json"), json!({"port": s.port(), "rw": s.tokens().0}).to_string()).unwrap();
