@@ -9737,12 +9737,16 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   const KEY = fs.readFileSync(path.join(SEALED, "scn-a", "page.key"), "utf8").trim();
   const B = `http://127.0.0.1:${SREC.port}`;
   const before = access("scn-a").length;
-  let g = await fetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
+  // Each request reads its whole body and asks for no keep-alive: under load
+  // a reused socket the server had closed reset the next fetch (note n84a3a7ac).
+  const sfetch = async u => { const r = await fetch(u, { headers: { connection: "close" } }); const body = await r.text();
+    return { status: r.status, text: async () => body }; };
+  let g = await sfetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
   ok("scenarios page: serve's token is not its key; the request is refused and logged",
     g.status === 403 && access("scn-a").length === before + 1 && /"via":"serve"/.test(access("scn-a").pop()));
-  for (let i = 0; i < 5; i++) await fetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
+  for (let i = 0; i < 5; i++) await sfetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
   ok("scenarios page: the same refused request again within a minute is not logged again (f5)", access("scn-a").length === before + 1);
-  g = await fetch(`${B}/scenarios/scn-a?k=${KEY}`);
+  g = await sfetch(`${B}/scenarios/scn-a?k=${KEY}`);
   const html = await g.text();
   ok("scenarios page: with the key it shows the steps, the judge's reasons and the access log",
     g.status === 200 && html.includes("SECRET-STEPS kill the worker") && html.includes("Access log"));
@@ -9754,14 +9758,14 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     !/class="sc fails/.test(html) && /The scenarios below show the run before it/.test(html) && /passes 0\.90/.test(html) && /deep-plan scenarios judge scn-a/.test(html), html.slice(0, 400));
   const fullHead = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-a", "verdicts.json"), "utf8")).lastFull.head;
   const fpaBefore = fpa(fullHead);
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=save&id=s1&title=${encodeURIComponent("A retry is sent exactly once")}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=save&id=s1&title=${encodeURIComponent("A retry is sent exactly once")}`);
   ok("scenarios page: an edit with the key saves",
     g.status === 200 && /exactly once/.test(sc("scenarios", "list", "scn-a").stdout));
   ok("scenarios: a full pass no longer counts once a scenario's text changed after it (f2)",
     fpaBefore.ok === true && fpa(fullHead).ok === false && /before s1 took their current text/.test(fpa(fullHead).why), JSON.stringify([fpaBefore, fpa(fullHead)]));
   ok("scenarios: an edited scenario's earlier scores are of other wording, so list shows none for it and keeps the rest (f3)",
     (j2 => j2.last.scores[0].before.length === 0 && j2.last.scores[1].before.length === 2)(JSON.parse(sc("scenarios", "list", "scn-a", "--json").stdout)));
-  g = await fetch(`${B}/scenarios-edit/scn-a?op=delete&id=s1`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?op=delete&id=s1`);
   ok("scenarios page: an edit without the key is refused", g.status === 403 && /2 scenario/.test(sc("scenarios", "list", "scn-a").stdout));
 
   // An amend after the scenarios exist: stale, the writer proposes, the
@@ -9820,20 +9824,20 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   }
   ok("status --json: revisions waiting on the person show in the plan's scenarios summary",
     ((JSON.parse(sc("status", "--json").stdout).find(x => x.slug === "scn-a") || {}).scenarios || {}).waiting === 2);
-  g = await fetch(`${B}/scenarios/scn-a?k=${KEY}`);
+  g = await sfetch(`${B}/scenarios/scn-a?k=${KEY}`);
   const rhtml = await g.text();
   ok("scenarios page: it shows the amendments and each proposal beside what it changes, with the writer's why",
     /The plan changed after these were written/.test(rhtml) && rhtml.includes("AMEND-TWO") && rhtml.replace(/<\/?(ins|del)>/g, "").includes("NEW-STEPS-X kill the worker twice") &&
     rhtml.includes("SECRET-STEPS kill the worker") && rhtml.includes("WHY-ONE") && /data-pid="p2-[0-9a-f]{6}"/.test(rhtml) &&
     /<section class="sc[^"]*" id="sc-s2"[^]*?data-pid="p1-[0-9a-f]{6}"/.test(rhtml) && /<ins>NEW-STEPS-X<\/ins>/.test(rhtml), rhtml.slice(0, 200));
   const pid = n => rev().proposals[n].pid;
-  g = await fetch(`${B}/scenarios-edit/scn-a?op=accept&id=${pid(0)}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?op=accept&id=${pid(0)}`);
   ok("scenarios page: accepting without the key is refused", g.status === 403 && rev().proposals.length === 2);
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=accept&id=${pid(0)}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=accept&id=${pid(0)}`);
   ok("scenarios page: accepting a proposal applies it as the person's edit, and the mark stays while another waits",
     g.status === 200 && sealedDoc().scenarios.find(x => x.id === "s2").body === "NEW-STEPS-X kill the worker twice" &&
     rev().stale && rev().proposals.length === 1, JSON.stringify(rev()));
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=reject&id=${pid(0)}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=reject&id=${pid(0)}`);
   ok("scenarios page: rejecting the last proposal drops it and clears the mark",
     g.status === 200 && rev().stale === null && sealedDoc().scenarios.length === 2 && !/stale:/.test(sc("scenarios", "list", "scn-a").stdout), JSON.stringify(rev()));
   amendA("AMEND-THREE");
@@ -9853,7 +9857,7 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   ok("scenarios revise: an amend that drops waiting proposals, then a draft with none, still waits for the person to confirm (f1)",
     r.status === 3 && /earlier revisions were dropped by a later amend/.test(r.stdout) && rev().stale && rev().stale.dropped === 1 &&
     JSON.stringify(rev().proposals) === "[]" && rev().stale.seq === 2 && /the person confirms them as they are/.test(sc("scenarios", "list", "scn-a").stdout), r.stdout);
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=current&id=-`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=current&id=-`);
   ok("scenarios page: keep-them-all clears the mark and the proposals, and changes no scenario",
     g.status === 200 && rev().stale === null && rev().proposals === null && sealedDoc().scenarios.length === 2, JSON.stringify(rev()));
   const SVLOG = VENV.DEEP_PLAN_SERVE_FILE.replace(/\.json$/, "") + ".log";

@@ -1,5 +1,9 @@
 # FINDINGS
 
+> **History.** This file records what cmux did when crew ran on it. seamux no
+> longer uses cmux: the seamux app's tmux is the only backend (ADR 0124). The
+> notes below are kept as history and describe cmux, not how seamux works today.
+
 What cmux 0.64.22 and Claude Code 2.1.224 actually do on this machine, measured
 rather than assumed. Read this before changing anything in `crew` — several of
 these contradict the obvious design.

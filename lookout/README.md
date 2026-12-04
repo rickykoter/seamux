@@ -8,7 +8,7 @@ Ask Claude to "review this branch" and it opens the page, briefs a reviewer,
 and talks the findings through with you there. Opening a review never
 touches your git index.
 
-Outside cmux, lookout serves the page itself and prints `served at <url>`.
+Outside the seamux app, lookout serves the page itself and prints `served at <url>`.
 In a cloud session, where nobody can reach the sandbox, `lookout
 export-artifact` turns the review into a private Artifact page (published
 only when you say yes) and `lookout pull` brings your comments and closes
@@ -43,7 +43,7 @@ maintainability, and the JSON to write. Each finding is `/code-review`'s
 shape plus a severity (blocker, major, minor, nit), and it sits under its
 line with a thread. `n`/`p` step through them.
 
-When a server serves the page it is live: crew's in cmux and the seamux
+When a server serves the page it is live: crew's in the seamux
 app, lookout's own (started on demand) everywhere else. Click a line number
 to comment, reply under a finding, resolve or dismiss it. What you write
 reaches the agent at its next prompt, and its replies (`lookout reply`)

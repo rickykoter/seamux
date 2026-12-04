@@ -45,7 +45,7 @@ Read the playbook for the kind before writing the first pane.
 chartroom new ux "Checkout layout" --purpose "Pick the payment page layout"
 chartroom template ux a.html          # a starter per pane; edit each into a real option
 chartroom add checkout-layout "a:Single column=a.html" "b:Two columns=b.html"
-chartroom open checkout-layout        # prints the studio's URL (in cmux it opens beside the terminal)
+chartroom open checkout-layout        # prints the studio's URL
 chartroom wait checkout-layout        # run in the background: returns when the person comments or picks
 ```
 

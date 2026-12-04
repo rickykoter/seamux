@@ -39,8 +39,7 @@ stable places to pin on, and nothing loaded from the network.
 
 ## The studio
 
-`chartroom open` prints the studio's address. In cmux it opens beside the
-terminal; in the seamux app, clicking the link opens it in the Dock; in Claude
+`chartroom open` prints the studio's address. In the seamux app, clicking the link opens it in the Dock; in Claude
 desktop it opens in the browser pane; anywhere else, open it in a browser.
 The seamux app's Wake also lists every chart the studio has served on its
 Charts shelf, with a Studio chip that opens it in the Dock. A chart keeps the

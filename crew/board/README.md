@@ -4,13 +4,12 @@ One ordered list: the agents blocked on a human decision first, then the broken 
 then the working ones. Everything calm collapses to a count.
 
 The board is the page the intent server serves at `http://127.0.0.1:7345/board`, fed
-live over server-sent events. Open it as the seamux app's Board tab, with cmux's
-"Crew board" command (cmd+k c), as the Board control in the Dock, or with:
+live over server-sent events. Open it as the seamux app's Board tab, or with:
 
 ```
-crew-board open              open /board in a cmux browser tab (starts the server if needed)
+crew-board open              open /board in your browser (starts the server if needed)
 crew-board usage             open /usage the same way
-crew-board state [--json]    the ranked state, without touching cmux
+crew-board state [--json]    the ranked state, as text or JSON
 ```
 
 Only the seamux app (`tauri://localhost`) and the server's own pages may frame
@@ -19,25 +18,10 @@ by `postMessage` only to those origins. If you run the app's pages under Vite,
 start the intent server with `CREW_INTENT_FRAME_ANCESTORS=http://localhost:5173`,
 because the dev port is not trusted by default.
 
-`~/.local/bin/crew-board` is `seamux crew-board`. `push`, `watch`, `tidy` and `close`
-drove the Dock surface this README describes below; the cutover retired that surface,
-and those verbs now only say where the board went. The Python `crew-board` that still
-had them is gone (plan sunset-crew-python). Most of what follows was written for the
-Dock board, and a file named `x.py` below is the `seamux x` tool now. The ranking,
-the rendering and the click routes still apply to the served page.
-
-## Why a browser surface
-
-The custom-sidebar interpreter has no `@State`, no text input, and can only bind cmux's
-own workspace data — so it cannot host a list built from deep-plan state and agent output.
-See `../FINDINGS.md`: "The board cannot host search, or any non-cmux data".
-
-A Dock browser surface has none of those limits. And `cmux browser addscript` pushes state
-into a page that is *already open*, so the surface never reloads — scroll position and
-hover survive an update, and the daemon never rewrites the HTML.
-
-Requires `rightSidebar.beta.dock.enabled` (Settings → beta features). Without it,
-`--placement dock` returns `Dock placement is disabled`.
+`~/.local/bin/crew-board` is `seamux crew-board`. The board began as a page in cmux's
+Dock, and crew no longer uses cmux (ADR 0124). A file named `x.py` below is the
+`seamux x` tool now. The ranking, the rendering and the click routes apply to the
+served page.
 
 ## The ranking is the product
 
@@ -51,8 +35,8 @@ Five tiers. The top of the list is the whole point; the bottom is deliberately n
 | **done** | finished, needs closing | `gone:merged`, a plan whose every increment is done |
 | quiet | everything else | one line each, under a `quiet · N` divider |
 
-`--screens` adds one `cmux read-screen` per active row, so a card shows what the agent
-actually last said. It costs a socket call per row, which is why it is opt-in.
+`--screens` reads each active row's tmux pane, so a card shows what the agent
+actually last said. It costs a read per row, which is why it is opt-in.
 
 ## Reading a card
 
@@ -165,7 +149,7 @@ carries the child, and adding it again moved children twice.
 **Every piece of text reads at 4.5:1** on the ground behind it. The colours are
 tokens on `:root` in `board.html`, and `board_probe.mjs` resolves every `color:` in
 the stylesheet through them and measures it against the page, a card and an
-attend card. The collector's signal colours are the Swift sidebar's, picked for a
+attend card. The collector's signal colours came from the old Swift sidebar, picked for a
 near-black ground, and five of the seven fall short on a card (`#F97066` is 3.9:1), so
 `render.js` mixes each toward white until it passes. Nothing dims text with
 `opacity`, because the measurement cannot see it; the old board lost its meta line
@@ -173,63 +157,23 @@ and quiet rows that way.
 
 ## How it stays current
 
-No websockets, and it does not need them. A `file://` page cannot hold a socket open to
-anything without a local server, and crew deliberately has none — that was one of the
-reasons lavish was rejected. But a push stream already exists one level down, and updates
-into the page are a push too, so nothing polls the thing it cares about.
+The page holds one server-sent event stream open to the intent server, and a new
+state arrives on it as a push, so the page never polls.
 
 ```
-cmux events --reconnect ──┐
-  (unix socket, events.v1) │
-                           ├─▶ debounce 150ms ─▶ gather ─▶ diff ─▶ browser addscript
-plan state mtime (250ms) ──┘                                        (push into the page)
+pane files, registry, plan state ──┐
+  (a file watcher)                 ├─▶ gather ─▶ diff ─▶ /board/events (SSE)
+heartbeat (30s) ───────────────────┘                     (pushed into the page)
 ```
 
-**cmux side — a real push stream.** `cmux events` is line-delivered JSON over the socket
-with `--cursor-file` and `--reconnect`, so a cmux restart resumes rather than silently
-stopping. Six names are subscribed, chosen against volumes crew-listen already measured:
+One worker per server builds the ranked state when a watched file changes or the
+heartbeat beats, and hands each change to every subscriber. No request waits on a
+build. A build whose rows are unchanged is not pushed, so an idle board does no DOM
+work. The worker stops a minute after the last subscriber leaves.
 
-| Subscribed | Why |
-|---|---|
-| `agent.hook.Notification` | an agent is blocked on a human — the board's entire purpose |
-| `agent.hook.Stop` | a turn ended, so that row's status just changed |
-| `workspace.created` / `closed` | a row appeared, or went stale |
-| `workspace.renamed` / `selected` | title drift; or you are looking at it |
-
-And what is deliberately *not* subscribed matters more:
-
-| Excluded | Why |
-|---|---|
-| `agent.hook.PreToolUse` | 2838/day. The hot path — waking on it makes the board the most expensive thing in the session |
-| `sidebar.metadata.updated` | 1465/day, and it is crew's *own* `set_status`. Feeding the board its own side effects |
-| `workspace.action` | 187/day, crew-sync's `set_description`. Same loop |
-| `browser.*` | this board writes to a browser surface; waking on that is a push that triggers a push |
-
-It keeps its own cursor at `board-events.seq`. Sharing crew-listen's `events.seq` would put
-two consumers on one resume position and both would miss events.
-
-**Plan side — stat, because nothing pushes it.** No cmux event announces a deep-plan
-increment transition; `deep-plan go` writes a file and that is the whole signal. `stat` on
-a handful of files costs microseconds, so a 250ms interval is cheaper than one gather and
-gives sub-second latency on the half of the board that changes most meaningfully.
-
-**Debounce and diff.** A burst coalesces (created + renamed + selected arrive together, and
-three gathers would produce three identical boards), and a gather whose rows are unchanged
-is not pushed at all — so an idle board does no DOM work, which is the same rule whimsy
-follows.
-
-**The heartbeat is a backstop, not the mechanism.** 30s, and only for what neither source
-can see: crew-listen documents that there is no git event and no PR event in cmux's
-catalog, so CI, review and Jira state are learnable only by polling.
-
-## It keeps working when cmux does not
-
-cmux goes away for ordinary reasons — a restart, an update, a standalone launch on a
-different socket (`/tmp/cmux-nightly.sock`; override with `CMUX_SOCKET_PATH`). Plan state
-lives in files and does not.
-
-So when the socket is unreachable the board ranks plans alone rather than going blank. A
-board that blanks during a restart teaches you to stop looking at it.
+**The heartbeat is a backstop, not the mechanism.** 30s by default
+(`CREW_BOARD_HEARTBEAT`), and only for what no file announces: CI, review and Jira
+state are learnable only by polling.
 
 ## Whimsy, carried over
 
@@ -260,7 +204,7 @@ inventing one.
 ## Verifying it
 
 ```bash
-node board/board_probe.mjs   # the render path, contrast and target sizes, no cmux needed
+node board/board_probe.mjs   # the render path, contrast and target sizes
 crew-board state             # the ranking, as text
 python3 docs/demo/board-preview.py              # this checkout's board, fixed cast: prints the page's path
 python3 docs/demo/board-preview.py --listen 8791   # ...wired to a stand-in server that prints each click
@@ -432,26 +376,18 @@ that an unchanged order animates nothing.
 
 ## Where you are
 
-One colour per worktree, in four places. It is cmux's own `custom_color`, which
-`crew-sync` sets and `crew-color` hands to Peacock:
+One colour per worktree, in several places. It comes from `crew-color`'s registry,
+which `crew-sync` fills and which hands it to Peacock:
 
 | surface | how |
 |---|---|
-| the workspace tab in cmux | cmux, natively |
-| the VS Code title bar | Peacock, via `bin/crew-color` |
+| the seamux app's workspace | the app reads the registry |
+| the VS Code title bar | Peacock, via `crew-color` |
 | the board's card | a dot in that colour before the branch in the footer; a ring around `.row.here` |
-| the focused pane's frame | `bin/crew-frame` rewrites `activePaneBorderColor` |
 | Claude Code's status line | `seamux statusline` prints `▊ <title>` in it |
 
 The current workspace's card is **marked, not moved** — promoting it would fight
 the ranking, which is the one thing this board is for.
-
-Two things to know about the frame. cmux has no per-workspace border colour: the
-schema's only border keys are global, so following the selection means rewriting
-that one value and reloading (39ms, terminals refresh in place). And the schema
-says the border is drawn around the focused pane *"in split workspaces"*, so an
-unsplit workspace may show nothing. `CREW_FRAME=0` turns it off;
-`crew-frame --status` says what is set and what would be.
 
 The status line lifts the colour before printing it. Peacock hexes are chosen to
 sit *behind* white text in a title bar, so as ink on a dark terminal they are mud
@@ -621,8 +557,8 @@ Say so in `~/.config/cmux/crew-local/config.json`:
 
 **A file rather than an env var, and that was learned the hard way.** Both
 surfaces originally read only `CREW_BILLING`. The status line is spawned by
-Claude Code and this server by three different parents (`crew apply`,
-`crew-listen`, `crew-board`), none of which source a shell rc — so a value
+Claude Code and this server by different parents (`crew apply`, the seamux app,
+`crew-board`), none of which source a shell rc — so a value
 exported in a terminal reaches some of them, sometimes. In practice the server
 inherited it from the `crew apply` that spawned it and looked perfectly correct,
 while the status line never saw it at all and the next respawn would have
@@ -718,13 +654,12 @@ or a resume that gave up, green for a finished turn. A banner that was not shown
 is grey, with a dashed rail and "not shown". render.js writes only the
 element's contents, so if you leave it open it stays open across pushes. Click
 an entry to show its workspace with its pane: framed by the app, the app does
-it; in cmux's Dock, the board's `pane` verb does.
+it; on its own, the board's `pane` verb does.
 
 **Read from the notification log** (ADR 0079), one JSONL file per UTC day in
 `~/.claude/crew/notifications` (`CREW_NOTIFICATIONS_DIR` in tests). Each sender
-writes where it posts (ADR 0080). On cmux that is the crew hooks; a finished
-turn is logged as not shown there, since triage strips its banner. On the app's
-tmux it is the app's notifier, which logs each pane's banner before merging and
+writes where it posts (ADR 0080). For the hooks' banners that is the app's
+notifier, which logs each pane's banner before merging and
 also logs the ones it skipped. The feed watches the day files, so a new line
 reaches the page within a second. No model writes it and nothing leaves the
 machine.
@@ -735,43 +670,19 @@ machine.
 
 Two clocks, because they answer different questions.
 
-| | every | costs | what it answers |
-|---|---|---|---|
-| reconcile (`crew-sync`) | `CREW_TICK_SECONDS`, 120s | ~4.5s (gh, acli, sbx) | CI, review, Jira — things only a remote knows |
-| board push, fast | `CREW_BOARD_TICK`, **10s** | ~190ms | does the glass still show what is true locally |
-| board push, full | every event + every reconcile + startup | ~2.1s | everything, including branch and PR |
+| | when | what it answers |
+|---|---|---|
+| reconcile (`crew-sync`) | the seamux app's tick, a workspace opening or closing, and a turn's end | CI, review, Jira: things only a remote knows |
+| board build | a watched file changing, and the heartbeat (`CREW_BOARD_HEARTBEAT`, 30s) | does the page still show what is true locally |
 
-The board used to refresh only on the reconcile's clock, so a gate you had just
-opened or a turn that had just finished could sit unrendered for two minutes even
-though every input was already on disk.
-
-Ten seconds is affordable only because of the split. Measured over 10
-workspaces: `workspace list --json` **27ms**, deep-plan status **73ms**, and
-`cmux sidebar-state` **1564ms** — 89% of a 1754ms build, ~156ms per workspace,
-one call each, with no bulk form in the CLI. A fast pass skips those calls and
-reads branch, PR and the live-turn flag from `board-sidebar.json`, which the full
-pass writes: **2104ms → 136ms**.
-
-That is a correctness risk as much as a speed trick — a stale cache renders a
-plausible but wrong branch — so three things guard it:
-
-- the ranking never depends on cached data: `phase:*`, `ci:*`, `gone:*` and the
-  plan gate are read fresh on every pass, from the one cheap JSON call and
-  deep-plan's own files;
-- a fast pass refuses any entry older than `FAST_MAX_AGE` (300s) and pays full
-  price instead, so a dead listener degrades to slow rather than to wrong;
-- `board_probe.mjs` compares a fast build against a full one on every run, and
-  `crew-board-diag` reports the oldest cache entry.
-
-To change it: `CREW_BOARD_TICK=5 crew listen on` for a snappier board (~4% duty
-cycle), or `CREW_BOARD_TICK=0` to switch the fast tick off and go back to the
-reconcile's cadence. A push with no board open costs 42ms — `crew-board push`
-checks for a surface before it builds.
+A gate you just opened or a turn that just finished reaches the page as soon as its
+file changes, without waiting for the reconcile.
 
 ## Parity with the Swift sidebar
 
-Every interactive element in `sidebars/crew.swift` has an equivalent here. The
-list is the sixteen call sites of `onTapGesture` / `openURL` / `chipRPC` /
+The Swift sidebar is gone; this table is kept as the record of what the board had to
+match. Every interactive element in `sidebars/crew.swift` had an equivalent here,
+except the Feed's allow and deny, which went with cmux. The list is the sixteen call sites of `onTapGesture` / `openURL` / `chipRPC` /
 `chipURL` / `chipJump` in that file:
 
 | crew.swift | board | what it does |
@@ -782,7 +693,6 @@ list is the sixteen call sites of `onTapGesture` / `openURL` / `chipRPC` /
 | `▣ ▢ sandbox` (:629, :634) | `.chip.sig` `data-a=sandbox-up/-down` | starts or stops the microVM |
 | `go N` (:653) | `go N` chip / `.chip.sig` | authorizes the next increment |
 | `plan →` (:662) | `plan` chip / `.chip.sig` | opens the plan's live page |
-| `allow` / `deny` (:682, :687) | `.chip.sig` `data-a=feed-allow/-deny` | answers a blocked ask |
 | `read it →` / `jump →` (:690, :695) | `jump` chip | goes to the workspace |
 | reclaim (:736) | `reclaim` chip | dry-runs the reclaim, asks first |
 | whole row (:803) | a card's header, `.top.jumps` `data-a=jump`; an unfolded card's body | selects the workspace |
@@ -799,9 +709,7 @@ whole strip in `has(ci:) || has(review:) || has(pr:conflict) || has(sandbox:) ||
 has(planinc:)`, so a workspace whose only token was `jira:in-review` showed nothing
 at all. Each token stands on its own here.
 
-Two deliberate departures. The reply window is a bar that drains in real time
-rather than a number, because a number would be a lie by the next push. And the
-branch is clipped from the **head** (`…prelim-invoice-dedupe-match-process`), since
+One deliberate departure: the branch is clipped from the **head** (`…prelim-invoice-dedupe-match-process`), since
 every branch starts `dev/` and the tail is the half worth keeping — the full value
 is always in the tooltip.
 
@@ -809,18 +717,18 @@ is always in the tooltip.
 
 The same board also comes as a page of the intent server: `GET /board` serves
 `board.html` with `render.js`, `intent.js` and a small boot script, for the
-seamux app's tab or any cmux browser pane (`http://127.0.0.1:<port>/board`). It
+seamux app's tab or any browser on this machine (`http://127.0.0.1:<port>/board`). It
 carries the token the way `/plan/` pages do, so the Host check keeps a rebound
 page from reading it.
 
 The page does not wait for a push. Its boot script opens `GET /board/events`, a
 server-sent-events stream of the ranked state (`crew-board state --json`), one
 `state` event per change and the latest one at once on connect. One worker per
-server builds it the way `crew-board watch` does: cmux's wake events, a stat of
-deep-plan's state files, and a heartbeat (`CREW_BOARD_HEARTBEAT`, 30s) for CI,
+server builds it (see [How it stays current](#how-it-stays-current)): a file
+watcher, and a heartbeat (`CREW_BOARD_HEARTBEAT`, 30s) for CI,
 review and Jira, which no event announces. A build that changes neither rows nor
 notifications is not sent. Each build also writes `board-targets.json`, so a click on the
-served page resolves through `/do` exactly as a Dock click does. The worker stops
+served page resolves through `/do`. The worker stops
 a minute after the last page closes.
 
 `EventSource` reconnects by itself; while it is down the stamp reads
@@ -839,32 +747,11 @@ its header), the nearest one wins.
 `diff` opens the branch against its base as a **lookout** review, beside the row's
 terminal, and switches to that workspace: the branch's own review, so any threads
 and findings `/lookout` left on it come along. `crew-diff branch` is the fallback
-when lookout is not installed. Row-scoped verbs that go through the notification
-RPC (`reclaim`, `archive`, `code`, `go N`, sandbox, allow / deny) send the workspace
-as `workspace_id` only: cmux refuses the whole call over any key it does not know.
+when lookout is not installed.
 
-A webview click cannot reach cmux on its own, and the alternatives were tried first:
-
-| route | verdict |
-|---|---|
-| `window.webkit.messageHandlers` | **empty**, and no `window.cmux`. No host to call. |
-| `<a href="cmuxintent:…">` | click is swallowed: no navigation, no event. |
-| `browser.interaction` event | real, but fires with `source: socket.v2` only for **CLI-driven** clicks. It reports automation, not the human. |
-| polling `browser get value` | works — the original "intent channel" — but costs a subprocess per poll and adds up to a full interval of latency per click. |
-
-So `crew-board-intent` binds a loopback HTTP server and the page sends a plain `fetch`.
-This is the shape cmux's own Dock docs use (`"url": "http://127.0.0.1:8877/sidebar"`).
-`fetch` from a `file://` page to `127.0.0.1` **is** allowed, with
-`Access-Control-Allow-Origin: *` and no preflight (a simple GET, no custom headers) —
-verified, not assumed.
-
-Dispatch reuses what exists. Simple verbs shell out to cmux; anything touching a worktree
-or deleting goes through the same `crew:*` notification RPC the Swift sidebar used, so
-`seamux triage` remains the one place deciding what those verbs do — including its "ask
-before deleting anything" gate on `reclaim`.
-
-The original caution still holds where it matters: the board does not silently authorize
-or delete. `go N` and `reclaim` post an RPC that triage gates; the board only asks.
+`crew-board-intent` binds a loopback HTTP server and the page sends a plain `fetch`.
+The board does not silently authorize or delete: `reclaim` is left to the seamux
+app's wizard, which asks first, and `archive` runs the plan guard first.
 
 ### What the page is trusted with
 

@@ -4,7 +4,7 @@ Date: 2026-10-26
 
 ## Status
 
-Accepted
+Superseded by [0125](0125-browser-checks-run-through-playwright-only-the-plan-page-s-o.md): browser checks run through Playwright only; the repl, run.png and the `tab` verb are gone.
 
 ## Context
 

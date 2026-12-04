@@ -4,7 +4,7 @@ Date: 2026-10-17
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0124](0124-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): archive closes the app's tmux workspace; the record in archive.json is unchanged.
 
 ## Context
 

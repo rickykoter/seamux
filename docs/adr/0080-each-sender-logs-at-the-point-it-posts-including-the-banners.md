@@ -4,7 +4,7 @@ Date: 2026-11-08
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0124](0124-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): the cmux path through Hook::notify and triage is gone.
 
 ## Context
 

@@ -4,7 +4,7 @@ Date: 2026-10-31
 
 ## Status
 
-Accepted
+Superseded by [0124](0124-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): with one backend there is no other backend to move sessions from.
 
 ## Context
 

@@ -86,7 +86,7 @@ The "how" column says how each scene is captured:
 | 4.2 | Risky commands stop at the guard. | the agent tries a force push; bash-guard blocks it | term, live |
 | 4.3 | Make prose read like a person wrote it. | `scan.py`, then the agent humanizes a PR description | term, live |
 
-## V5. The crew board (cmux)
+## V5. The crew board (the seamux app)
 
 | # | cue card | shows | how |
 |---|---|---|---|

@@ -4,7 +4,7 @@ Date: 2026-10-31
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0124](0124-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): the host rule no longer checks SEAMUX_HOST=cmux or CMUX_WORKSPACE_ID.
 
 ## Context
 

@@ -26,12 +26,11 @@ cd ~/code/seamux && ./install.sh
 ```
 
 deep-plan, lookout, restack, humanize and chartroom need only Claude Code
-and `node`, and run in a terminal, Claude desktop, cmux or the seamux app.
+and `node`, and run in a terminal, Claude desktop or the seamux app.
 bash-guard needs only `bash`. crew needs macOS and the `seamux` CLI, which
 `./install.sh --app` builds with `cargo` and the Xcode command line tools;
 without them, install skips crew and bosun and installs the rest. The app
-runs your sessions in cmux when cmux is running, and in its own tmux when it
-is not. `./install.sh --check` and `deep-plan doctor` confirm the install
+runs your sessions in its own tmux. `./install.sh --check` and `deep-plan doctor` confirm the install
 and say which host the session is on. [Without the seamux
 app](#without-the-seamux-app) lists what changes when you skip it.
 
@@ -48,8 +47,7 @@ the repo, so everyone gets it from git:
 - `.seamux/verify.json`: the check recipes. Commit them; a plan's checks run
   the reviewed recipe, not one an agent wrote on the spot.
 - `.seamux/adr.json`, if your ADRs live somewhere other than the default.
-- `playwright` in the repo's dev dependencies, wherever cmux is not the
-  host, for browser checks (`npm i -D playwright && npx playwright install
+- `playwright` in the repo's dev dependencies, for browser checks (`npm i -D playwright && npx playwright install
   chromium`). Without it they stop at needs-variant rather than failing.
 - CI can run the same recipes headless with `deep-plan check run`, and
   `deep-plan proof --attach` puts a browser run's frames on the PR when a
@@ -157,7 +155,7 @@ and the skill's [sharing reference](../deep-plan/references/sharing.md#state-bra
 ## Without the seamux app
 
 Every skill but bosun works with no app running and no `seamux` CLI
-installed: in a terminal, Claude desktop, cmux, or a cloud session.
+installed: in a terminal, Claude desktop, or a cloud session.
 
 | skill | without the app |
 |---|---|
@@ -168,22 +166,20 @@ installed: in a terminal, Claude desktop, cmux, or a cloud session.
 | restack, humanize, bash-guard | all of it. Restack's optional judgment step goes through the `seamux` CLI and is skipped without it. |
 | bosun | nothing to ask: the Bosun is a session the app runs. An asking session says so and answers the question itself. |
 
-What only the app adds: the Dock and the Wake, notifications for sessions
-outside cmux, PR and CI chips on the board, landings that start on merge,
+What only the app adds: the Dock and the Wake, notifications, PR and CI chips on the board, landings that start on merge,
 and TypeSafe's judgment calls.
 
 ## Hosts in detail
 
 | host | detected by | pages | who answers an ask | plan state |
 |---|---|---|---|---|
-| cmux | `CMUX_WORKSPACE_ID`, unless `SEAMUX_BACKEND=tmux` | a pane beside the terminal, through crew's server | the page types the answer into the terminal | `~/.claude` |
 | the seamux app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the page beside the terminal | the page types the answer into the pane through tmux | `~/.claude` |
 | Claude desktop | `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop`, `claude-desktop-3p` or `local-agent` | the plugin's own server; Claude opens the URL in the browser pane | the chat prompt | `~/.claude` |
 | a terminal | none of the others | the plugin's own server; a printed `served at` link | the terminal prompt | `~/.claude` |
 | cloud | `CLAUDE_CODE_REMOTE=true` | none live; a review goes out as an Artifact | the chat prompt | the repo, under `.seamux/state/` |
 
-`SEAMUX_HOST=cmux|seamux|desktop|terminal|remote` overrides detection,
-cmux included. The plugin servers bind 127.0.0.1 and keep crew's guards: the Host
+`SEAMUX_HOST=seamux|desktop|terminal|remote` overrides detection.
+`SEAMUX_HOST=cmux` is ignored, with a note that cmux was retired. The plugin servers bind 127.0.0.1 and keep crew's guards: the Host
 header must name the server, a POST needs the server's own Origin and a
 token compared in constant time.
 
@@ -199,9 +195,8 @@ sandboxes shared a plan: one gave a go, the other saw it at start.
 ## Machine-local overlay (crew)
 
 The package genericizes everything company-shaped: `crew-spec` is a stack
-detector rather than one repo's test harness, `cmux.jsonc` names
-`~/code/main-repo` rather than your monorepo, and there is no database control in
-the Dock. That is correct for a public package and wrong for the machine it came
+detector rather than one repo's test harness, and billing defaults to a
+subscription. That is correct for a public package and wrong for the machine it came
 off. The overlay is how a real install keeps its own answers without either
 carrying them in the repo or losing them on the next `crew apply`.
 
@@ -213,30 +208,16 @@ sibling therefore survives the move *and* stays silent in the check — no entry
 to whitelist, no `live-only` line to learn to ignore. Nothing in it is ever in
 the repo.
 
-Three hook shapes, one per kind of thing you need to override:
+What it can hold:
 
 | File | Shape | What it does |
 |---|---|---|
 | `crew-spec` | executable | `crew/bin/crew-spec` `exec`s it and never runs its own detection |
 | `config.json` | JSON | crew's own machine-local settings (`billing`, `monthBudget`) read by the status line and the intent server |
-| `cmux.json` | JSON(C) | deep-merged over the rendered `config/cmux.jsonc` |
-| `dock.json`, `dock.global.json` | JSON(C) | same, over their templates |
+| `ccusage-pricing.json` | JSON | this machine's own model prices, over the package's table |
 
-Merge rules (`crew/bin/crew-overlay`): dicts recurse, scalars and lists replace
-wholesale, and **`controls` lists merge by `id`** — so an overlay can add one
-Dock control, or amend one field of an existing control, without restating the
-other eight. Both sides go through `render` first, so overlay content may use
-`__HOME__` and `__INTENT_PORT__` exactly like a template.
-
-Two properties worth relying on:
-
-- **A machine with no overlay is byte-identical to before.** `render_local`
-  falls straight through to `render`, comments and all — the merge path only
-  runs when a file is actually there. Verified against all three configs.
-- **A broken overlay fails loudly.** Invalid JSON exits non-zero with the
-  overlay's real path and writes nothing to stdout, rather than quietly shipping
-  an unmerged config. "My overlay is being ignored" is the bug class this whole
-  mechanism exists to remove, so it is never the failure mode.
+Older installs may also have `cmux.json` and `dock.json` here. They were merged
+into cmux's config, which crew no longer writes, so nothing reads them now.
 
 `crew doctor` reports the overlay and its file count, `note`s its absence (a
 machine without one is the normal case, not a symptom), and hard-fails on two

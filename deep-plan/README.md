@@ -60,7 +60,7 @@ Where the pages go depends on where Claude runs. In Claude desktop and a
 terminal, deep-plan starts its own small server and prints `served at
 <url>`; in a cloud session there is no live page, and the plan's state
 lives in the repo. Browser checks run through Playwright and headless
-Chromium wherever cmux isn't the host. `deep-plan doctor` says what it
+Chromium on every host. `deep-plan doctor` says what it
 detected.
 
 ## The review page

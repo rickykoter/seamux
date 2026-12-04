@@ -1,7 +1,7 @@
 // deep-plan's browser prelude for the Playwright driver. lib/browser.mjs fills
 // the markers, writes the result as run.mjs in the evidence directory and
-// runs it with node, where cmux is not the host (ADR 0042). It keeps the
-// contract browser/prelude.js gives a script under cmux's repl:
+// runs it with node on every host (ADR 0125). It gives a script this
+// contract:
 //   env              the recipe's earlier exports and DEEP_PLAN_*, frozen
 //   step(label, fn)  labels the frames recorded while fn runs
 //   expect(target)   the same small Playwright-style expect, polling up to 5s
@@ -10,7 +10,7 @@
 // and writes the same evidence: progress.jsonl, frame-NNNN.png, key-NN.png and
 // trace.jsonl (console messages, page errors and navigations). There is no
 // run.png and no tab to bring forward: the browser is headless and gone when
-// the run ends. The verdict is the exit code, as under cmux.
+// the run ends. The verdict is the exit code.
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
@@ -127,7 +127,7 @@ try {
   page.on("pageerror", e => __trace({ type: "pageerror", text: String(e && e.message || e).slice(0, 2000) }));
   page.on("framenavigated", f => { if (f === page.mainFrame()) __trace({ type: "navigate", url: f.url() }); });
   __dpLog({ event: "start", record: __dpDir, driver: "playwright" });
-  // A frame a second while the script runs, as cmux's recorder gives.
+  // A frame a second while the script runs, for the frames page.
   __timer = setInterval(() => { void __shoot(true); }, 1000);
   __label = "";
   await (async () => {

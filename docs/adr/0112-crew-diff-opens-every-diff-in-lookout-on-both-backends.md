@@ -4,7 +4,7 @@ Date: 2026-11-22
 
 ## Status
 
-Accepted
+Superseded by [0124](0124-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): crew-diff opens every diff in lookout, and there is only one backend.
 
 ## Context
 

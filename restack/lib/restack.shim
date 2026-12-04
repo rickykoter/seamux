@@ -10,7 +10,7 @@ if [ -z "$ROOT" ] && [ -f "$HOME/.claude/restack/engine.json" ]; then
 fi
 [ -n "$ROOT" ] && [ -f "$ROOT/restack.mjs" ] || ROOT="$HOME/.claude/skills/restack"
 # Resolve node without trusting PATH, for the same reason deep-plan's shim
-# does: callers include processes fired from the cmux app, whose environment
+# does: callers include processes fired from a GUI app, whose environment
 # has no version manager loaded, and a bare `exec node` there fails silently.
 if command -v node >/dev/null 2>&1; then
   NODE=node

@@ -1,5 +1,10 @@
 # Taking the Tour
 
+> The `terminal` and `family` clips were recorded in cmux with cmux-cua, as
+> the steps below say. seamux no longer uses cmux, and `live-family.sh` no
+> longer has `--cmux`, so a new take of those two clips needs the seamux app
+> and a screen recorder instead. The rest of this guide is unchanged.
+
 The README Tour is the full-screen end-to-end take (2c below): three real
 sessions planned, gated and checked, edited with `cut.mjs` and opened by a
 feature tour.

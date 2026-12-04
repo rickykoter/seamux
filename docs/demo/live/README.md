@@ -152,9 +152,9 @@ System Events.
 ## Known gaps
 
 - The board's chips (go, jump) are web content with no accessible button, so
-  the take can't press them, and posted clicks don't reach them. On the tmux
-  backend the go and jump chips also fail on their own: `/do` sends them as
-  cmux notifications (`act.rs` `notify`), which don't exist there. The take
-  says "go" in the terminal instead, the way the gate's own message suggests.
+  the take can't press them, and posted clicks don't reach them. When this
+  was written, `/do` also sent the go and jump chips as cmux notifications,
+  which the tmux backend lacked; that path went with cmux. The take says "go"
+  in the terminal instead, the way the gate's own message suggests.
 - The Dock keeps showing whichever workspace was picked or made last, so each
   beat opens its own workspace with the New workspace form.

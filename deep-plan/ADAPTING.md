@@ -118,7 +118,7 @@ Five rules. They matter more than any stage below.
 1. **Never build a stage the human has not chosen.** Every ◆ marker is an
    `AskUserQuestion` with real options and a recommendation. Do not infer past one.
 2. **Never carry my specifics across.** My stack is Datadog + Splunk + Snowflake, my board
-   is cmux, my tracker is Jira via `acli`. Yours is whatever you find in Stage 0. If you
+   is the seamux app, my tracker is Jira via `acli`. Yours is whatever you find in Stage 0. If you
    catch yourself writing `lh-prod-` anything, stop.
 3. **Build the probe before you wire the thing.** Anything that can block work gets a test
    first. This is not optional; see *Traps already paid for*.

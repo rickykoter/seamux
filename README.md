@@ -5,7 +5,7 @@ It is a set of Claude Code plugins. Take the one you came for, or all of them.
 
 | plugin | what it does | runs on |
 |---|---|---|
-| **crew** | A board in the [cmux](https://cmux.io) Dock that ranks your worktrees by which one needs you next. | macOS, with cmux or the seamux app |
+| **crew** | A board in the seamux app's Dock that ranks your worktrees by which one needs you next. | macOS, with the seamux app |
 | **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | anywhere Claude Code runs |
 | **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | anywhere Claude Code runs |
 | **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs |
@@ -14,7 +14,7 @@ It is a set of Claude Code plugins. Take the one you came for, or all of them.
 | **bosun** | A skill for the Bosun, a read-only Claude session the seamux app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the seamux app on tmux |
 | **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ |
 
-deep-plan and lookout don't need cmux. They serve their own pages in Claude
+deep-plan and lookout don't need the seamux app. They serve their own pages in Claude
 desktop or a terminal, a repo can carry them into claude.ai/code cloud
 sessions, and a plan can sync through git so several machines and people
 work it together. See [Where it runs](#where-it-runs) and
@@ -125,8 +125,8 @@ count.
 A big goal does not have to run down one line. A parent plan splits it into
 workstreams, each its own plan, worktree and agent, and they join at the end
 (see [Families](#families-one-goal-parallel-workstreams)). restack moves a
-branch onto its moved base without hand-merging generated files, and on cmux
-the crew board shows every worktree on the line, ranked by which one needs
+branch onto its moved base without hand-merging generated files, and in the
+seamux app the crew board shows every worktree on the line, ranked by which one needs
 you next.
 
 **deep-plan up close** (63 s). A live agent plans a coupon feature from
@@ -185,19 +185,18 @@ that host can show it.
 
 | host | detected by | pages | plan state |
 |---|---|---|---|
-| cmux | `CMUX_WORKSPACE_ID`, unless `SEAMUX_BACKEND=tmux` | a pane beside the terminal, through crew's server | `~/.claude` |
 | the seamux app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the plan, reviews and questions beside the terminal, so nothing opens, and a pick on a question page is typed into the pane through tmux | `~/.claude` |
 | Claude desktop | `CLAUDE_CODE_ENTRYPOINT` | the plugin's own server; Claude opens it in the app's browser pane | `~/.claude` |
 | a terminal | none of the others | the plugin's own server; you open the printed link | `~/.claude` |
 | claude.ai/code cloud | `CLAUDE_CODE_REMOTE=true` | no live page; a review is shared as an Artifact | the repo, under `.seamux/state/` (kept out of git) |
 | CI | no signal, or `SEAMUX_HOST=terminal` | none; checks and verdicts are the output | whatever the job restores |
 
-Outside cmux and the seamux app, deep-plan and lookout each start a small server on 127.0.0.1
+Outside the seamux app, deep-plan and lookout each start a small server on 127.0.0.1
 when a page is first wanted and stop it after 30 idle minutes. Every verb
 that opens a page prints `served at <url> (host: …)`. `deep-plan doctor`
-says which host it detected, and `SEAMUX_HOST=cmux|seamux|desktop|terminal|remote`
+says which host it detected, and `SEAMUX_HOST=seamux|desktop|terminal|remote`
 overrides it. Browser checks run through Playwright and headless Chromium
-wherever cmux is not the host.
+on every host.
 
 A cloud session does not install the plugins a repo enables, so the repo
 carries them. Run these once and commit `.claude/`:
@@ -276,7 +275,7 @@ plan touches a lesson's paths without saying how it heeds it. Details:
 
 ### Reviews across machines
 
-lookout's review page works the same in cmux, desktop and a terminal. A
+lookout's review page works the same in the seamux app, desktop and a terminal. A
 cloud session has no live page, so its review is published as an Artifact
 on your say-so, and `lookout pull` brings the comments and closes back as
 data, marked unverified. Only a person closes a blocker or a major, unless
@@ -557,25 +556,19 @@ away.
 
 ![the gate band above the prompt after a blocked edit: the reason, go next, open plan and dismiss](docs/img/gate-band.png)
 
-### The seamux app: your agents on a hotkey, with or without cmux
+### The seamux app: your agents on a hotkey
 
-A small Mac app for running your Claude sessions. When cmux is running, the
-app drives it over its socket. When it isn't, the app runs each session in
-its own tmux server and keeps a list of workspaces and panes itself. It
-chooses once at launch, and the chip at the top right says which (`cmux` or
-`tmux`); `SEAMUX_BACKEND=cmux|tmux` sets it. Press
-⌥Space (or ⌃⌥Space) from anywhere, a full-screen cmux included, and an overlay drops in
+A small Mac app for running your Claude sessions. It runs each session in
+its own tmux server and keeps a list of workspaces and panes itself. Press
+⌥Space (or ⌃⌥Space) from anywhere, a full-screen app included, and an overlay drops in
 over whatever you're doing; press it again, or Esc, and it's gone. Click
 another app and that app comes in front; the hotkey brings the overlay back.
 It has no Dock icon; a tray icon carries Show, Quit and the hotkey.
 
 The first tab is the **Dock**: the crew board on the left, the chosen
 workspace's Claude in the middle, and its Wake and open pages (its plan,
-reviews and questions) on the right. The middle is a real terminal for a
-native pane, one whose session lives in tmux: click into it and type. A pane
-that isn't native shows its last lines and a reply box, with **Move to
-native** to restart its Claude in a native session and **Open in cmux** to go
-there. The other tabs are the Wake and Lookout; Usage and the Board sit
+reviews and questions) on the right. The middle is a real terminal: click
+into it and type. The other tabs are the Wake and Lookout; Usage and the Board sit
 behind the ⋯ menu.
 
 The **Wake** is what a workspace's sessions left behind, on shelves: Needs
@@ -597,17 +590,13 @@ into the same sections, and named after the plan increment it worked on.
 folds included, Enter opens the picked one, Space opens its turn's whole
 prompt, `s` a picked plan's scenarios, and `?` lists the rest.
 
-On its own tmux, the app also does what cmux did for it. It posts a
-notification when a Claude waits on you, finishes a turn, or is blocked by
-bash-guard. crew-sync keeps PR, CI and Jira chips on the board's rows. When
-the app starts on one backend while sessions are still running on the other,
-a strip at the top of the Dock offers to move them over, and after a restart
-it offers to bring back each session that was running in its tmux, with the
+The app also posts a notification when a Claude waits on you, finishes a
+turn, or is blocked by bash-guard. crew-sync keeps PR, CI and Jira chips on
+the board's rows. After a restart it offers to bring back each session that was running in its tmux, with the
 same conversation.
 
-Install it with `./install.sh --app` (see [Install](#install)). On cmux it
-needs cmux's socket in `automation` mode, which `crew apply` sets. Without
-cmux it needs `tmux` on your PATH.
+Install it with `./install.sh --app` (see [Install](#install)). It needs
+`tmux` on your PATH.
 
 https://github.com/user-attachments/assets/dec47bb2-e619-40ba-b40c-40477d8b37bc
 
@@ -663,9 +652,8 @@ environment), or push anything.
 
 | | why | without it |
 |---|---|---|
-| macOS | cmux, the Dock and the seamux app are Mac-only | no crew or app; the other plugins still run |
-| [cmux](https://cmux.io) nightly | the terminals, workspaces and socket crew drives | the seamux app runs your sessions in its own tmux instead; without cmux or the app, files install and nothing shows |
-| `tmux` | the seamux app's sessions when cmux isn't running | the app needs cmux |
+| macOS | the seamux app and its Dock are Mac-only | no crew or app; the other plugins still run |
+| `tmux` | the seamux app runs every session in its own tmux server | no app; crew's files install and nothing shows |
 | `cargo`, `node` + Xcode CLT | build the seamux app and its `seamux` CLI, which every crew tool and hook runs as | install refuses |
 | `python3` | crew apply's and the bash tools' JSON helpers, and the probes | install refuses |
 | Claude Code | the agents this is all for | not much point |
@@ -675,7 +663,7 @@ environment), or push anything.
 | Rust (`cargo`) + Xcode command line tools *(optional)* | building the seamux app with `./install.sh --app` | no app; everything else works |
 
 deep-plan, lookout, restack, humanize and chartroom need only Claude Code and `node`;
-the macOS, cmux and tmux rows are for crew and the app.
+the macOS and tmux rows are for crew and the app.
 
 ### Install
 
@@ -748,18 +736,25 @@ For scripted installs, `--main-repo PATH`, `--with-jira=SITE`,
 options, and `--no-crew`, `--no-restack`, `--no-guard`, `--no-lookout`,
 `--no-humanize`, `--no-chartroom` and `--no-bosun` skip plugins. bosun installs only with crew.
 
-### Without cmux: the seamux app, Claude desktop, a terminal, the cloud
+### Without the app: Claude desktop, a terminal, the cloud
 
-The seamux app runs without cmux on its own tmux, as
-[The seamux app](#the-seamux-app-your-agents-on-a-hotkey-with-or-without-cmux)
-describes: start sessions from its Dock, and crew, deep-plan and lookout work
-in them as they do in cmux. `crew doctor` says which backend is in use, and
-cmux being missing is fine when it is the app's tmux.
+crew needs the seamux app, which runs your sessions on its own tmux, as
+[The seamux app](#the-seamux-app-your-agents-on-a-hotkey)
+describes. The other plugins don't.
 
-Elsewhere there is nothing more to install: deep-plan and lookout serve their
+Without the app there is nothing more to install: deep-plan and lookout serve their
 own pages, as [Where it runs](#where-it-runs) describes. A repo that cloud sessions work in
 runs `deep-plan install-repo` and `lookout install-repo` once and commits
 `.claude/`; [docs/ADOPTING.md](docs/ADOPTING.md) walks through it.
+
+### If you used cmux before
+
+seamux no longer works with cmux, and crew no longer touches it. Earlier
+versions of `crew apply` wrote `~/.config/cmux/cmux.json`, `.cmux/dock.json`
+in your repos and `~/.config/cmux/dock.json`. A new apply leaves those files
+as they are, so delete them by hand if you don't want them. crew's own
+folders keep their names: `~/.config/cmux/crew`, `~/.config/cmux/crew-local`
+and `~/.cache/cmux-crew`.
 
 ### Integrations
 
@@ -806,8 +801,7 @@ node deep-plan/probe.mjs && node restack/probe.mjs && node crew/board/board_prob
 python3 tools/skill_lint.py                      # every skill against the authoring rules
 ```
 
-Open the board with Option-Space (the seamux app's Dock tab) or
-`cmd+k c` in cmux. New Claude Code sessions pick up the plugins' hooks;
+Open the board with Option-Space (the seamux app's Dock tab). New Claude Code sessions pick up the plugins' hooks;
 sessions already running don't.
 
 Then ask Claude for a "deep plan" of any change. You'll get the review page,
@@ -820,7 +814,7 @@ yet, `deep-plan verify init` shows the checks it would draft.
 ./install.sh --uninstall
 ```
 
-This puts cmux's config back, moves the crew folder to a timestamped backup,
+This moves the crew folder to a timestamped backup,
 uninstalls the plugins, and removes the marketplace and the shims. It keeps
 your plan state (`~/.claude/deep-plan`, `~/.claude/plans`), each repo's
 `.seamux/restack.json`, and `~/.config/cmux/crew-local`. It leaves the app:
@@ -834,7 +828,7 @@ remove the `~/.local/bin/seamux` link.
 Claude runs deep-plan, restack, bash-guard, lookout and seamux-mods straight from this
 checkout, so there is nothing to sync: edit, then `/reload-plugins`.
 
-crew is the exception. cmux, launchd and the board run it from
+crew is the exception. The app, launchd and the board run it from
 `~/.config/cmux/crew`, a path that never moves, so `crew apply` copies the
 plugin there. `crew doctor` compares the two copies every time, so drift
 shows up as a failed check. (The five `crew/bin` files that contain your
@@ -867,31 +861,14 @@ active mode.
 Two things are yours and are never synced:
 
 - `integrations.json`
-- the overlay at `~/.config/cmux/crew-local`: an executable `crew-spec`,
-  plus `cmux.json` and `dock.json` fragments that are deep-merged over the
-  package's templates. That's the place for a company test harness or a
-  private repo's color, and it survives every reinstall.
+- the overlay at `~/.config/cmux/crew-local`: an executable `crew-spec`
+  and `config.json`. That's the place for a company test harness or your
+  billing settings, and it survives every reinstall.
 
 `docs/SYNCING.md` covers the rest: which path belongs to whom, and the traps
 that have actually caused problems (`--main-repo` must be expanded by the
-shell; a dry run can't prove the path substitution; `crew apply` takes no
-backup once it has run on a machine). It also lists what to check before
+shell; a dry run can't prove the path substitution). It also lists what to check before
 installing over a live setup that has files the repo never had.
-
-### Computer Use (optional)
-
-cmux's Computer Use driver lets agents operate the browser and other apps in
-the background. crew works without it; `crew doctor` just reports whether
-it's set up.
-
-1. In the cmux desktop app, open **Settings → Computer Use** (or the
-   onboarding banner). A half-finished setup shows up to agents as "Computer
-   Use onboarding is still in progress".
-2. Approve the two macOS permission prompts for the cmux helper,
-   **Accessibility** and **Screen Recording**, from cmux's own dialogs. If you
-   dismissed one earlier, turn it on in System Settings → Privacy &
-   Security. Restart cmux if Screen Recording doesn't take effect.
-3. Finish the wizard's self-test, then run `crew doctor` again.
 
 ## Security notes
 
@@ -917,7 +894,7 @@ Read these before you rely on seamux.
 - **The board's intent server listens only on `127.0.0.1`** and requires a
   per-boot token (file mode 0600) on every request that changes anything.
   Any local process running as you can read that token, but such a process
-  could drive cmux directly anyway. Don't expose the server beyond
+  could drive your tmux sessions directly anyway. Don't expose the server beyond
   localhost.
 - **The review page writes through the same server.** `POST /review/<id>`
   stores your comments and closes as data; it never types into a terminal.
@@ -942,12 +919,12 @@ Read these before you rely on seamux.
 | `crew/` | plugin: Claude hooks and options; `crew apply` copies it to `~/.config/cmux/crew` (see `crew/README.md`) |
 | `crew/claude/` | the status line, and the settings merge `crew apply` runs |
 | `seamux-mods/` | optional plugin: deep-plan drawn in the terminal (see its `README.md`) |
-| `app/` | the seamux app and the `seamux` CLI: a cargo workspace (`crates/cmux`, the only cmux client; `crates/seamux-app`, the Tauri window; `crates/seamux-cli`; the crew ports) and the pages in `ui/`; built by `./install.sh --app` |
+| `app/` | the seamux app and the `seamux` CLI: a cargo workspace (`crates/seamux-app`, the Tauri window; `crates/seamux-cli`; the crew ports) and the pages in `ui/`; built by `./install.sh --app` |
 | `docs/` | the team rollout guide (`ADOPTING.md`), the public-release checklist (`RELEASE-PREP.md`), dev history, test notes, ADRs and README images; not installed |
 | `docs/SYNCING.md` | who owns which path, and how a change moves between the repo and your machine |
 | `tools/scrub_check.py` | refuses internal identifiers in tracked files; the first step in CI |
 | `tools/skill_lint.py` | holds every root SKILL.md and its `references/` to Anthropic's authoring rules; CI runs it after the scrub |
 | `tools/skill_evals.py` | runs a skill's `evals/` suite and holds it to the committed baseline in `evals/baseline/`; `compare --arms` also runs it without the skill and reports what the skill adds, and `audit` names the cases that measure nothing |
 
-Never committed: rendered cmux configs, deep-plan state and keys, the mermaid
+Never committed: deep-plan state and keys, the mermaid
 and highlight.js files, reviews, and your `~/.claude/settings.json`.
