@@ -3,9 +3,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>crew · who needs you</title>
 <!--
-  Inert by design. There is deliberately no script tag in this file: render.js is pushed
-  with every update via `cmux browser addscript`, because a resident window.render was
-  found to be unreachable from a pushed script (isolated world), while the DOM is shared.
+  Inert by design. There is deliberately no script tag in this file: whoever shows the
+  board adds render.js and intent.js (the intent server's /board page puts them before
+  </body>; the seamux app imports them into its own page), and the two share only the DOM.
   board_probe.mjs asserts both that absence and the five ids below.
 
   The contract with render.js, and nothing more:
@@ -43,7 +43,7 @@
   .top > svg.dial + .nm + .badge (framed by the app, .bs holds the badge and
   the ⋯), .said (may contain <b> and <code>, and on an attend card a leading
   .rsn, its reason),
-  .feed > .feedbar, .pns > .pn (a pane, data-a="pane": + .agent or .term and
+  .pns > .pn (a pane, data-a="pane": + .agent or .term and
   its state, .wait/.work/.idle/.end/.unk/.sh, holding .pg, .pk, .pw and
   .ptag.plan/.outside), .pns > .ag (a pane's background sub-agent or run,
   data-a="agent" or "run" with data-path; + .run/.ok/.bad/.unk, + .new on
@@ -779,15 +779,6 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .foot>.end{display:inline-flex;align-items:center;gap:9px;margin-left:auto;
   overflow:visible;max-width:none}
 .foot>.end>.cost{margin-left:0}
-
-/* --- the reply window -------------------------------------------------- */
-/* The animation's DURATION is the time remaining, set inline per row, so the
-   bar drains in real time and empties exactly when the window closes. No
-   resident timer, and nothing to go stale between pushes. */
-@keyframes drain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
-.feed{margin-top:7px;height:3px;border-radius:2px;background:var(--bg2);overflow:hidden}
-.feedbar{display:block;height:100%;border-radius:2px;background:var(--attend);
-  transform-origin:left center;animation:drain linear 1 forwards}
 
 /* --- a quiet row ------------------------------------------------------- */
 /* One line: the dot, the name, then its ghost buttons (diff, pr) or, with none,

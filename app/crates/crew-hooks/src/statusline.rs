@@ -6,9 +6,9 @@
 //! ▊ my-project  💰 $1,288 of $3,000 (43%) · → $2,576 by Sep 30   (CREW_BILLING=usage)
 //! ```
 //!
-//! The same line, byte for byte: the workspace colour from cmux (cached 300 s
-//! in the same file, the miss cached too), lifted for dark terminals with
-//! Python's colorsys arithmetic; the window or month line from ccusage with
+//! The same line, byte for byte: the workspace colour crew-color gave its
+//! worktree and the registry's title (cached 300 s in the same file), lifted
+//! for dark terminals with Python's colorsys arithmetic; the window or month line from ccusage with
 //! crew-core's pricing args (its answer cached 45 s per args and environment,
 //! which the Python does not do: ccusage costs most of a second per render);
 //! the cache segment from cache-facts or crew-core's read_facts. Where the
@@ -17,10 +17,6 @@
 //!
 //! Both also keep limits.json (crew_core::limits) from the payload's
 //! rate_limits, written only when a window changed.
-//!
-//! One difference: the Python finds cmux through crew-cmux-bin or PATH; this
-//! goes through the cmux crate (the socket live, CREW_CMUX under the probes),
-//! with the crate's 10 s limit for the Python's 6 s.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -130,73 +126,27 @@ fn workspace_color() -> R<(Option<Value>, Option<Value>)> {
         }
     }
 
-    // No cmux at all is (None, None), uncached, as the Python's "no cmux"
-    // is; a cmux that is there but does not answer is a cached miss below.
-    // A pane outside cmux (the tmux backend) has no cmux colour to ask for.
-    if !crew_core::ident::in_cmux() {
-        // The app's tmux: crew-color's colour for the workspace's worktree and
-        // the registry's title, cached like cmux's answer below.
-        let Some((color, title)) = tmux_color(&wsid) else { return Ok((None, None)) };
-        let e = json!({"at": now() as i64, "color": color, "title": title});
-        if let Value::Object(entries) = &mut cache {
-            entries.insert(wsid.clone(), e.clone());
-            if let Some(dir) = path.parent() {
-                if std::fs::create_dir_all(dir).is_ok() {
-                    let _ = crew_core::py::write_atomic(&path, pyval::dumps(&cache, None).as_bytes());
-                }
+    // crew-color's colour for the workspace's worktree and the registry's
+    // title; a workspace the registry does not hold is (None, None), uncached.
+    let Some((color, title)) = tmux_color(&wsid) else { return Ok((None, None)) };
+    let e = json!({"at": now() as i64, "color": color, "title": title});
+    if let Value::Object(entries) = &mut cache {
+        entries.insert(wsid.clone(), e.clone());
+        // Per-pid temp file: every session's status line writes this file.
+        if let Some(dir) = path.parent() {
+            if std::fs::create_dir_all(dir).is_ok() {
+                let _ = crew_core::py::write_atomic(&path, pyval::dumps(&cache, None).as_bytes());
             }
         }
-        return Ok(pick(&e));
     }
-    let Some(cmux) = crate::spawn::connect() else { return Ok((None, None)) };
-    // Cache the miss too, or a cmux that is down costs a timeout per render.
-    let listed = match cmux.workspace_list(None) {
-        Ok(Value::Object(o)) => match o.get("workspaces") {
-            Some(w) if truthy(w) => w.clone(),
-            _ => json!([]),
-        },
-        _ => json!([]),
-    };
-    let stamp = now() as i64;
-    let Value::Object(entries) = &mut cache else { unreachable!("get() refused a non-object") };
-    let rows: Vec<Value> = match listed {
-        Value::Array(a) => a,
-        Value::Object(o) => o.keys().map(|k| Value::String(k.clone())).collect(),
-        Value::String(s) => s.chars().map(|c| Value::String(c.to_string())).collect(),
-        other => return crash(format!("TypeError: '{}' object is not iterable", pyval::type_name(&other))),
-    };
-    for w in &rows {
-        let Some(wid) = get(w, "id")?.filter(|v| truthy(v)) else { continue };
-        let title = match get(w, "title")? {
-            Some(t) if truthy(t) => match t {
-                Value::String(s) => strip(s).to_string(),
-                other => {
-                    return crash(format!("AttributeError: '{}' object has no attribute 'strip'", pyval::type_name(other)))
-                }
-            },
-            _ => String::new(),
-        };
-        let color = get(w, "custom_color")?.filter(|v| truthy(v)).cloned().unwrap_or_else(|| json!(""));
-        entries.insert(key_of(wid), json!({"at": stamp, "color": color, "title": title}));
-    }
-    entries.entry(wsid.clone()).or_insert_with(|| json!({"at": stamp, "color": "", "title": ""}));
-    // Per-pid temp file: every session's status line writes this file.
-    if let Some(dir) = path.parent() {
-        if std::fs::create_dir_all(dir).is_ok() {
-            let _ = crew_core::py::write_atomic(&path, pyval::dumps(&cache, None).as_bytes());
-        }
-    }
-    let e = cache.get(&wsid).cloned().filter(|v| truthy(v)).unwrap_or_else(|| json!({}));
     Ok(pick(&e))
 }
 
 /// (hex, title) for a workspace of the app's tmux: the colour crew-color gave
 /// its pinned worktree (else this process's folder), else the one it would
-/// hash to, as the app's own dot does. None outside the tmux backend.
+/// hash to, as the app's own dot does. None when the registry does not
+/// hold the workspace.
 fn tmux_color(ws: &str) -> Option<(String, String)> {
-    if !crew_core::backend::tmux::chosen() {
-        return None;
-    }
     let (title, desc) = crew_core::backend::tmux::TmuxBackend::default().title_and_description(ws)?;
     let dir = crew_core::worktree::root_of(&desc).or_else(|| std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()))?;
     let root = crew_cli::color::resolve_root(Some(&dir)).unwrap_or(dir);
@@ -207,16 +157,6 @@ fn tmux_color(ws: &str) -> Option<(String, String)> {
 fn pick(e: &Value) -> (Option<Value>, Option<Value>) {
     let f = |k: &str| e.get(k).filter(|v| truthy(v)).cloned();
     (f("color"), f("title"))
-}
-
-/// A JSON key as json.dump writes a Python dict key.
-fn key_of(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => b.to_string(),
-        Value::Null => "null".into(),
-        other => pyval::dumps(other, None),
-    }
 }
 
 // ---- colour arithmetic, as Python's colorsys computes it ---------------------

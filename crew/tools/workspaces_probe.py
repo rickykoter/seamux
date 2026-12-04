@@ -4,9 +4,9 @@ app's tmux backend (tmux_fixture: a throwaway registry, tmux server, pane
 files and stub ps), with a throwaway git origin and throwaway transcripts. No
 app, no network, no real cache or state: XDG_CACHE_HOME, XDG_STATE_HOME and
 every other path point into a temp dir. What only cmux does (its sessions
-list's spellings, sidebar-state, agent names and colors, restore, the board's
-triage hook, how crew-reclaim finds cmux) runs against fakecmux, in sections
-marked "cmux only", until that code goes (plan remove-cmux).
+list's spellings, sidebar-state, agent names and colors, restore, how
+crew-reclaim finds cmux) runs against fakecmux, in sections marked "cmux
+only", until that code goes (plan remove-cmux).
 
 What is asserted:
 
@@ -25,9 +25,6 @@ What is asserted:
     --resume`, and forget drops a record; two writers at once keep both;
   - merged() is true for a landed branch, false for an unlanded one and for
     main; dormant_days() reads integrations.json and defaults to 5;
-  - the board's archive chip (triage.py's crew:archive) archives in the hook,
-    refuses a mid-turn agent with a banner, and on a slow cmux hands the
-    archive to a terminal instead of overrunning the hook's 10s;
   - crew-sweep finds orphaned, merged and dormant workspaces machine-wide,
     leaves out mid-turn, planned and fresh ones, orders by Jev (a mock) or by
     merged-then-idle without it, caches by transcript size, and its wizard
@@ -36,9 +33,9 @@ What is asserted:
     (a fake here, through CREW_DEEP_PLAN), naming the plan and the family;
     --family-ok is refused without a terminal, and on one asks a y/N naming
     the family and logs the yes; a deep-plan that errs or answers nonsense is
-    a refusal, and no deep-plan at all is no guard. The board chip
-    refuses with a banner on either path, crew-sweep holds a protected card
-    back even when merged, and crew-reclaim makes it a blocker;
+    a refusal, and no deep-plan at all is no guard. crew-sweep holds a
+    protected card back even when merged, and crew-reclaim makes it a
+    blocker;
   - crew-reclaim reports the mid-turn guard on a dry run and changes nothing,
     refuses a mid-turn agent, stops before deleting when the close fails, and
     refuses to close its own terminal's workspace, blocks on an ignored file
@@ -674,139 +671,6 @@ os.environ["CREW_DEEP_PLAN"] = os.path.join(T, "no-deep-plan")
 ok, msg = W.archive(WS_F)
 check("…so archive goes ahead without it", ok and not M.workspaces(), msg)
 os.environ["CREW_DEEP_PLAN"] = _dp
-
-# --- the board's archive chip: triage.py's crew:archive ---------------------------
-# remove-cmux: stays on fakecmux — triage.py's hook and its notifications are
-# cmux-only, and go with it.
-print("board archive chip (triage.py)")
-on_cmux()
-import time  # noqa: E402
-
-
-def tap(ws_id, delay=None, **extra):
-    """One crew:archive notification through the hook, as cmux would send it."""
-    env = dict(os.environ, CMUX_CLAUDE_HOOK_CMUX_BIN=FAKE, HOME=T, **extra)
-    env.pop("FAKE_CMUX_DELAY", None)
-    if delay:
-        env["FAKE_CMUX_DELAY"] = str(delay)
-    policy = {"notification": {"subtitle": "crew:archive", "body": "x", "workspaceId": ws_id},
-              "effects": {"desktop": True, "sound": True, "record": True}}
-    open(os.path.join(FAKE_DIR, "cmux.log"), "w").close()
-    t0 = time.monotonic()
-    r = subprocess.run(crew_impl.argv("triage"), input=json.dumps(policy),
-                       env=crew_impl.env(env), capture_output=True, text=True, timeout=30)
-    return r, time.monotonic() - t0
-
-
-C = os.path.join(T, "c")
-os.makedirs(C)
-put_rows([ws("ws-c", C, process=True, title="chip")])
-put_sessions([sess("ws-c", "s-c", "idle")])
-r, took = tap("ws-c")
-out = json.loads(r.stdout or "{}")
-check("a tap archives the row's workspace in the hook",
-      not rows() and (W.load_archive().get(C) or {}).get("session_id") == "s-c", r.stderr)
-check("…and the notification is swallowed: it is an RPC, not a message",
-      not any((out.get("effects") or {}).values()), r.stdout)
-check("…and says nothing when it worked", "notify" not in log())
-before_close = log().split("workspace close")[0].splitlines()
-check("…listing the workspaces once before the close: the hook's own list is reused",
-      sum(l.startswith("list-windows") for l in before_close) == 1, log())
-put_rows([ws("ws-c", C, process=True, title="chip")])
-put_sessions([sess("ws-c", "s-c", "running")])
-W.forget(C)
-r, took = tap("ws-c")
-check("a tap on a mid-turn workspace refuses with a banner, and closes nothing",
-      len(rows()) == 1 and "notify --title crew --subtitle archive" in log() and "mid-turn" in log()
-      and C not in W.load_archive(), log())
-put_sessions([sess("ws-c", "s-c", "idle")])
-r, took = tap("ws-c")
-r, took = tap("ws-c")
-check("a second tap on a row that already went is silent", "notify" not in log() and not rows(), log())
-put_rows([ws("ws-c", C, process=True, title="chip")])
-W.forget(C)
-protect({C: verdict(C)})
-r, took = tap("ws-c")
-check("a tap on a workspace deep-plan protects refuses, the banner naming the plan and the family",
-      len(rows()) == 1 and "notify --title crew --subtitle archive" in log() and "plan kid" in log()
-      and "the fam family" in log() and "workspace close" not in log() and C not in W.load_archive(), log())
-check("…and the chip never passes the override: nothing asks a y/N", "[y/N]" not in log() + r.stderr, r.stderr)
-put_rows([ws("ws-c", C, process=True, title="chip"), ws("ws-h", A, selected=True)])
-r, took = tap("ws-c", delay=1.0)
-check("…and on a cmux slow enough for a terminal, it refuses in the hook instead of handing it off",
-      "new-pane" not in log() and "the fam family" in log() and len(rows()) == 2, log())
-protect({})
-put_rows([ws("ws-c", C, process=True, title="chip"), ws("ws-h", A, selected=True)])
-r, took = tap("ws-c", FAKE_DP_DELAY="3", CREW_ARCHIVE_BUDGET="4")
-check("a deep-plan slow to answer counts against the hook's budget: the archive goes to a terminal",
-      took < 10 and "new-pane --type terminal" in log() and "workspace close" not in log(),
-      "%.1fs\n%s" % (took, log()))
-put_rows([ws("ws-c", C, process=True, title="chip")])
-put_rows([ws("ws-c", C, process=True, title="chip")])
-W.forget(C)
-r, took = tap("ws-c", delay=0.4)
-check("with cmux at 0.4s a call, the archive still happens in the hook, inside 10s",
-      not rows() and took < 10 and "new-pane" not in log(), "%.1fs\n%s" % (took, log()))
-put_rows([ws("ws-c", C, process=True, title="chip"), ws("ws-h", A, selected=True)])
-W.forget(C)
-r, took = tap("ws-c", delay=1.0)
-check("with cmux at 1s a call, it goes to a terminal elsewhere instead, inside 10s",
-      took < 10 and "new-pane --type terminal --direction down --workspace ws-h" in log()
-      and "workspaces archive ws-c"
-      in log() and "workspace close" not in log(),
-      "%.1fs\n%s" % (took, log()))
-
-# The page names a row id and a verb; the server resolves the rest from the
-# targets file the collector writes. The id has to survive that trip, or the
-# notification reaches triage.py with no workspace on it.
-# Black-box: the collector writes the table, a real server takes the tap, and
-# the notification it posts is read back from fakecmux.
-import socket  # noqa: E402
-import urllib.parse  # noqa: E402
-import urllib.request  # noqa: E402
-
-
-def board_tool(name):
-    """The argv that runs one board tool: the one place this probe names it,
-    through crew_impl like the rest of this probe."""
-    return crew_impl.argv(name)
-
-
-IHOME = os.path.join(T, "intent-home")
-IENV = crew_impl.env(dict(ENV, HOME=IHOME))
-subprocess.run(board_tool("crew-board") + ["write-targets"], env=IENV, check=True, text=True,
-               input=json.dumps({"rows": [{"id": "UUID-1", "ref": "workspace:1", "name": "chip", "cwd": C}]}))
-_s = socket.socket()
-_s.bind(("127.0.0.1", 0))
-IENV["CREW_INTENT_PORT"] = str(_s.getsockname()[1])
-_s.close()
-_istate = os.path.join(IHOME, ".cache", "cmux-crew")
-_srv = subprocess.Popen(board_tool("crew-board-intent"), env=IENV,
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-posted, tapped = [], None
-try:
-    for _ in range(200):
-        try:
-            _port = open(os.path.join(_istate, "board-intent.port")).read().strip()
-            _tok = open(os.path.join(_istate, "board-intent.token")).read().strip()
-            urllib.request.urlopen("http://127.0.0.1:%s/health" % _port, timeout=1).read()
-            break
-        except (OSError, ValueError):
-            time.sleep(0.1)
-    open(os.path.join(FAKE_DIR, "cmux.jsonl"), "w").close()
-    tapped = json.loads(urllib.request.urlopen("http://127.0.0.1:%s/do?a=archive&r=UUID-1&t=%s" % (
-        _port, urllib.parse.quote(_tok)), timeout=30).read())
-    for line in open(os.path.join(FAKE_DIR, "cmux.jsonl")):
-        a = json.loads(line)
-        if a[:2] == ["rpc", "notification.create"]:
-            p = json.loads(a[2])
-            posted.append((p.get("subtitle"), p.get("workspace_id")))
-except Exception as exc:  # a server that never came up is a failed check, not a crash
-    tapped = {"error": str(exc)}
-finally:
-    _srv.kill()
-check("an archive tap reaches triage.py naming the row's workspace",
-      (tapped or {}).get("ok") and posted == [("crew:archive", "UUID-1")], "%s %s" % (tapped, posted))
 
 # --- crew-sweep ---------------------------------------------------------------------
 print("crew-sweep (tmux)")

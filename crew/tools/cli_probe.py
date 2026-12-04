@@ -1,26 +1,15 @@
 #!/usr/bin/env python3
-"""cli_probe — the ten crew CLIs port-cli ports, run from outside in a
+"""cli_probe — the crew CLIs port-cli ported, run from outside in a
 throwaway HOME. No app, no network, no real config.
 
-What both backends share runs on the seamux app's tmux backend (tmux_fixture:
-a registry, a tmux server on its own socket, crew's pane files, a stub ps):
-crew-plugin-root, crew-digest, crew-resume and the smoke cases. What only
-cmux has (crew-frame, crew-listen's cmux event follower, crew-feed) still
-runs against fakecmux, and goes with its code.
+Everything runs on the seamux app's tmux backend (tmux_fixture: a registry,
+a tmux server on its own socket, crew's pane files, a stub ps).
 
-Deep cases for the six no other probe runs black-box:
+Deep cases for the ones no other probe runs black-box:
 
   - crew-plugin-root: a directory marketplace's folder, an installPath, the
     fallback when the folder is gone, an unknown name, no argument;
-  - crew-frame: --status, --color, the same colour twice (no second reload),
-    a bad hex, --off, following the selected workspace and a named one,
-    CREW_FRAME=0, a cmux.json without the key; comments always survive;
-  - crew-listen: --once (reconciled, not due, disabled), and the stream: a
-    selection pushes the board and the frame with its id, a structural event
-    reconciles once and the next is throttled, an event crew emits itself is
-    ignored, the cursor is kept, a second listener steps aside;
-  - crew-feed: publish (live, stale, truncated, guard-blocked), show, clear,
-    and reply (sent, unknown mode, window closed), each audited;
+  - crew-listen: retired; it prints one line saying so and exits 0;
   - crew-digest: commits by branch, merged / red / approved PRs from gh,
     sessions waiting (pane files saying needs_input), reclaimable worktrees,
     --notify (a note file), what pinged you, and every section going quiet
@@ -34,9 +23,8 @@ And a smoke case each for the four whose deeper probes live elsewhere
 real sync (its description in the registry record), crew-color
 assign/show/peek, crew-overlay, crew-sweep --json.
 
-Every tool runs as this branch's `seamux <tool>`. Tools that call a sibling
-another crate owns (listen, digest) get a crew tree whose siblings are stubs
-logging their argv, so nothing real is started.
+Every tool runs as this branch's `seamux <tool>`. crew-digest gets a crew
+tree whose siblings are stubs logging their argv, so nothing real is started.
 
     python3 crew/tools/cli_probe.py                exit 0 when all hold
 """
@@ -47,12 +35,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CREW = os.path.join(REPO, "crew")
-FAKE = os.path.join(HERE, "fakecmux.py")
 results = []
 
 
@@ -63,8 +49,8 @@ def check(name, cond, extra=""):
 
 # --- which implementation runs ----------------------------------------------------
 # The one place a tool becomes a command: `seamux <tool>`, told where crew lives
-# (CREW_HOME) and to reach cmux through the CLI, so fakecmux still answers.
-# crew_impl (the family's shared helper) decides; this only adds the crew tree.
+# (CREW_HOME). crew_impl (the family's shared helper) decides; this only adds
+# the crew tree.
 sys.path.insert(0, HERE)
 import crew_impl  # noqa: E402
 
@@ -93,12 +79,6 @@ def run(tool, *args, env, crew_home=CREW, stdin=None, timeout=60, cwd=None):
                           timeout=timeout, cwd=cwd)
 
 
-def spawn(tool, *args, env, crew_home=CREW, cwd=None):
-    argv, env = _cmd(tool, args, env, crew_home)
-    return subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True, cwd=cwd)
-
-
 # --- the throwaway machine ------------------------------------------------------------
 
 # realpath: on macOS the temp dir sits behind /var -> /private/var, and git
@@ -106,19 +86,18 @@ def spawn(tool, *args, env, crew_home=CREW, cwd=None):
 T = os.path.realpath(tempfile.mkdtemp(prefix="cli-probe-"))
 HOME = os.path.join(T, "home")
 CACHE = os.path.join(T, "cache")
-FAKE_DIR = os.path.join(T, "fake")
 STUBS = os.path.join(T, "stubs.log")
 PATHBIN = os.path.join(T, "pathbin")
-for d in (HOME, CACHE, FAKE_DIR, PATHBIN):
+for d in (HOME, CACHE, PATHBIN):
     os.makedirs(d)
 
-# Nothing on PATH answers for gh, acli or sbx unless a case puts a stub there:
-# a real one would reach the network.
-# Nor does the seamux app's tmux: run from one of its panes, SEAMUX_* and
-# TMUX would point every case at the live backend instead of fakecmux.
+# Nothing on PATH answers for gh, acli, sbx or cmux unless a case puts a stub
+# there: a real one would reach the network or a live app.
+# Nor does the live seamux app's tmux: run from one of its panes, SEAMUX_* and
+# TMUX would point every case at it instead of the fixture.
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("CMUX_", "CREW_", "CLAUDE_", "SEAMUX_")) and k not in ("TMUX", "TMUX_PANE")}
-ENV.update(HOME=HOME, XDG_CACHE_HOME=CACHE, FAKE_CMUX_DIR=FAKE_DIR, CREW_CMUX=FAKE,
+ENV.update(HOME=HOME, XDG_CACHE_HOME=CACHE,
            CREW_SBX=os.path.join(T, "no-sbx"), CLAUDE_CONFIG_DIR=os.path.join(HOME, ".claude"),
            PATH=PATHBIN + os.pathsep + "/usr/bin:/bin:/usr/sbin:/sbin",
            GIT_CONFIG_GLOBAL=os.path.join(T, "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
@@ -130,18 +109,16 @@ with open(ENV["GIT_CONFIG_GLOBAL"], "w") as fh:
     fh.write("[user]\n\tname = Probe\n\temail = probe@example.invalid\n"
              "[init]\n\tdefaultBranch = master\n")
 
-# The app's tmux backend (tmux_fixture), for every case that tests what both
-# backends share: a registry under T/state, a tmux server on its own socket,
-# crew's pane files in CACHE. TENV has no fakecmux at all, and crew_impl.env
-# gives it no cmux transport either.
+# The app's tmux backend (tmux_fixture), for every case: a registry under
+# T/state, a tmux server on its own socket, crew's pane files in CACHE.
 import tmux_fixture  # noqa: E402  (beside this probe)
 M = tmux_fixture.Machine(T)
-TENV = {k: v for k, v in ENV.items() if k not in ("CREW_CMUX", "FAKE_CMUX_DIR")}
+TENV = dict(ENV)
 TENV.update(M.env(cache=CACHE))
 
 
 def silent_registry(name):
-    """A state dir whose registry the backend cannot read: tmux's silent cmux."""
+    """A state dir whose registry the backend cannot read: a backend that does not answer."""
     d = os.path.join(T, name)
     os.makedirs(os.path.join(d, "seamux"), exist_ok=True)
     open(os.path.join(d, "seamux", "workspaces.json"), "w").write("{ not a registry")
@@ -157,44 +134,23 @@ def git(cwd, *argv, **kw):
                           capture_output=True, text=True).stdout
 
 
-def put_rows(rows):
-    json.dump(rows, open(os.path.join(FAKE_DIR, "workspaces.json"), "w"))
-
-
-def rows():
-    return json.load(open(os.path.join(FAKE_DIR, "workspaces.json")))
-
-
-def cmux_log():
-    p = os.path.join(FAKE_DIR, "cmux.log")
-    return open(p).read().splitlines() if os.path.exists(p) else []
-
-
 def clear_log():
-    for p in (os.path.join(FAKE_DIR, "cmux.log"), STUBS):
-        if os.path.exists(p):
-            os.remove(p)
+    if os.path.exists(STUBS):
+        os.remove(STUBS)
 
 
 def stub_calls():
     return [json.loads(l) for l in open(STUBS)] if os.path.exists(STUBS) else []
 
 
-def ws(i, cwd, **kw):
-    return dict({"id": i, "ref": "workspace:" + i, "title": os.path.basename(cwd),
-                 "current_directory": cwd, "custom_color": "", "description": ""}, **kw)
-
-
-# A crew tree for the tools that call siblings: the tool under test is seamux,
-# every sibling another crate owns a stub that logs its argv and answers what
-# it is asked (crew-cli runs those by path under SEAMUX_TOOLS_BY_PATH).
+# A crew tree for crew-digest: the tool under test is seamux, every sibling
+# another crate owns a stub that logs its argv and answers what it is asked
+# (run by path under SEAMUX_TOOLS_BY_PATH).
 STUB = """#!/usr/bin/env python3
 import json, os, sys
 name = %r
 with open(%r, "a") as fh:
     fh.write(json.dumps([name] + sys.argv[1:]) + "\\n")
-if name == "crew-board-intent" and "--status" in sys.argv:
-    print('{"running": true}')
 if name == "crew-board" and sys.argv[1:2] == ["state"]:
     p = %r
     print(open(p).read() if os.path.exists(p) else "{}")
@@ -203,13 +159,11 @@ NEWS = os.path.join(T, "news.json")
 STUB_HOME = os.path.join(T, "crew")
 for sub in ("bin", "board"):
     os.makedirs(os.path.join(STUB_HOME, sub))
-for rel in ("bin/crew-sync", "bin/crew-frame", "bin/crew-plugin-root",
-            "board/crew-board", "board/crew-board-intent"):
+for rel in ("bin/crew-plugin-root", "board/crew-board"):
     p = os.path.join(STUB_HOME, rel)
     with open(p, "w") as fh:
         fh.write(STUB % (os.path.basename(rel), STUBS, NEWS))
     os.chmod(p, 0o755)
-shutil.copy2(os.path.join(CREW, "bin", "crew-cmux-bin"), os.path.join(STUB_HOME, "bin", "crew-cmux-bin"))
 
 
 # --- crew-plugin-root ---------------------------------------------------------------
@@ -252,277 +206,14 @@ check("no argument is a usage error (exit 2, on stderr)",
       r.returncode == 2 and r.stdout == "" and "crew-plugin-root <plugin-name>" in r.stderr, r.stderr)
 
 
-# --- crew-frame ---------------------------------------------------------------------
-print("crew-frame")
-CMUX_JSON = os.path.join(HOME, ".config", "cmux", "cmux.json")
-os.makedirs(os.path.dirname(CMUX_JSON))
-FRAME_SRC = """{
-  // rendered by crew apply -- keep this comment
-  "app": { "theme": "dark" },  /* and this one */
-  "activePaneBorderColor": null,
-  "url": "https://example.invalid/a//b"
-}
-"""
-open(CMUX_JSON, "w").write(FRAME_SRC)
-put_rows([ws("ws-a", "/r/a", custom_color="#1565C0"),
-          ws("ws-b", "/r/b", custom_color="#7D6608", selected=True)])
-clear_log()
-
-
-def reloads():
-    return sum(1 for l in cmux_log() if l == "reload-config")
-
-
-r = run("crew-frame", "--status", env=ENV)
-st = json.loads(r.stdout or "{}")
-check("--status: the value set, the selected workspace's colour, the file",
-      r.returncode == 0 and st == {"set": "null", "selected_workspace_color": "#7D6608", "config": CMUX_JSON},
-      r.stdout + r.stderr)
-r = run("crew-frame", "--color", "#1565C0", env=ENV)
-body = open(CMUX_JSON).read()
-check("--color writes the hex in place and reloads cmux once",
-      r.returncode == 0 and '"activePaneBorderColor": "#1565C0"' in body and reloads() == 1,
-      body + str(cmux_log()))
-check("…and every comment and the https:// string survive the edit",
-      body == FRAME_SRC.replace('"activePaneBorderColor": null', '"activePaneBorderColor": "#1565C0"'), body)
-run("crew-frame", "--color", "#1565C0", env=ENV)
-check("the same colour again touches nothing and does not reload", reloads() == 1, str(cmux_log()))
-r = run("crew-frame", "--color", "blue", env=ENV)
-check("a colour that is not #RRGGBB is refused (exit 2)",
-      r.returncode == 2 and "--color needs #RRGGBB" in r.stderr and reloads() == 1, r.stderr)
-r = run("crew-frame", "--off", env=ENV)
-check("--off puts null back and reloads",
-      r.returncode == 0 and '"activePaneBorderColor": null' in open(CMUX_JSON).read() and reloads() == 2)
-r = run("crew-frame", env=ENV)
-check("no flag follows the selected workspace's colour",
-      r.returncode == 0 and '"#7D6608"' in open(CMUX_JSON).read() and reloads() == 3)
-r = run("crew-frame", "--workspace", "ws-a", env=ENV)
-check("--workspace takes that workspace's colour, not the selected one",
-      r.returncode == 0 and '"#1565C0"' in open(CMUX_JSON).read() and reloads() == 4)
-r = run("crew-frame", "--status", "--workspace", "", env=ENV)
-check("an empty --workspace is no id: it follows the selection",
-      r.returncode == 0 and json.loads(r.stdout or "{}").get("selected_workspace_color") == "#7D6608",
-      r.stdout + r.stderr)
-r = run("crew-frame", "--off", env=dict(ENV, CREW_FRAME="0"))
-check("CREW_FRAME=0 turns it off entirely",
-      r.returncode == 0 and '"#1565C0"' in open(CMUX_JSON).read() and reloads() == 4)
-open(CMUX_JSON, "w").write('{ "app": {} }\n')
-r = run("crew-frame", "--color", "#1565C0", env=ENV)
-check("a cmux.json without the key: exit 1, says to run crew apply, writes nothing",
-      r.returncode == 1 and "run: crew apply" in r.stderr and open(CMUX_JSON).read() == '{ "app": {} }\n',
-      r.stderr)
-
-
 # --- crew-listen ----------------------------------------------------------------------
-print("crew-listen")
-LSTATE = os.path.join(CACHE, "cmux-crew")
-LENV = dict(ENV, CREW_SYNC_INTERVAL="3600", CREW_BOARD_TICK="0")
-# seamux starts crew-sync and crew-frame as `seamux <tool>`, its own tools, so
-# they are judged by what they do: a sync takes the run lock, and the frame
-# paints the workspace it was given.
-SYNC_LOCK = os.path.join(LSTATE, "sync.lock")
-
-
-def waited(cond, secs=15):
-    end = time.time() + secs
-    while time.time() < end and not cond():
-        time.sleep(0.2)
-    return cond()
-
-
-def sync_started():
-    return os.path.exists(SYNC_LOCK)
-
-
-if os.path.exists(SYNC_LOCK):
-    os.remove(SYNC_LOCK)
-clear_log()
-r = run("crew-listen", "--once", env=LENV, crew_home=STUB_HOME)
-calls = stub_calls()
-check("--once with no stamp: prints reconciled and starts crew-sync",
-      r.returncode == 0 and r.stdout.strip() == "reconciled"
-      and os.path.exists(os.path.join(LSTATE, "sync-stamp")), r.stdout + r.stderr)
-# The listener pushes no board: the Dock board is retired, and /board follows
-# the state over SSE.
-pushed = lambda c: any(x[:2] == ["crew-board", "push"] for x in c)  # noqa: E731
-waited(sync_started, 10)
-time.sleep(0.5)
-calls = stub_calls()
-check("…the sync it starts is the sibling crew-sync, and no board push (retired)",
-      sync_started() and not pushed(calls), str(calls))
-r = run("crew-listen", "--once", env=LENV, crew_home=STUB_HOME)
-check("--once again inside the throttle: not due", r.returncode == 0 and r.stdout.strip() == "not due",
-      r.stdout + r.stderr)
-open(os.path.join(LSTATE, "disabled"), "w").close()
-r = run("crew-listen", "--once", env=LENV, crew_home=STUB_HOME)
-check("--once while crew is off: disabled", r.stdout.strip() == "disabled", r.stdout)
-os.remove(os.path.join(LSTATE, "disabled"))
-os.remove(os.path.join(LSTATE, "sync-stamp"))
-
-events = [{"seq": 1, "name": "workspace.selected", "workspace_id": "ws-a",
-           "payload": {"workspace_id": "ws-b"}},
-          {"seq": 2, "name": "sidebar.metadata.updated", "workspace_id": "ws-a"},
-          {"seq": 3, "name": "workspace.created", "workspace_id": "ws-c"},
-          {"seq": 4, "name": "workspace.renamed", "workspace_id": "ws-c"}]
-with open(os.path.join(FAKE_DIR, "events.jsonl"), "w") as fh:
-    fh.write("".join(json.dumps(e) + "\n" for e in events))
-# ws-a is the selected one; the event names ws-b, whose colour the frame must take.
-put_rows([ws("ws-a", "/r/a", custom_color="#1565C0", selected=True),
-          ws("ws-b", "/r/b", custom_color="#7D6608")])
-open(CMUX_JSON, "w").write(FRAME_SRC)
-if os.path.exists(SYNC_LOCK):
-    os.remove(SYNC_LOCK)
-clear_log()
-# Started from a worktree, as a SessionStart hook starts it: it must not stay
-# there, or the intent server it starts inherits a directory that is later
-# reclaimed, and every node under that server dies on uv_cwd.
-LAUNCH_DIR = os.path.join(T, "a-worktree")
-os.makedirs(LAUNCH_DIR, exist_ok=True)
-p = spawn("crew-listen", env=LENV, crew_home=STUB_HOME, cwd=LAUNCH_DIR)
-waited(sync_started)
-time.sleep(1.0)
-pid = open(os.path.join(LSTATE, "listen.pid")).read().strip() if os.path.exists(
-    os.path.join(LSTATE, "listen.pid")) else ""
-lc = subprocess.run(["lsof", "-a", "-p", pid or "0", "-d", "cwd", "-Fn"],
-                    capture_output=True, text=True).stdout
-listen_cwd = next((l[1:] for l in lc.splitlines() if l.startswith("n")), "")
-check("started from a worktree, the listener runs from $HOME",
-      os.path.realpath(listen_cwd) == os.path.realpath(HOME), listen_cwd or lc)
-second = run("crew-listen", env=LENV, crew_home=STUB_HOME)
-p.send_signal(__import__("signal").SIGINT)      # ^C, as a person stops it
-try:
-    _, err = p.communicate(timeout=10)
-except subprocess.TimeoutExpired:
-    p.kill()
-    _, err = p.communicate()
-calls = stub_calls()
-ev_calls = [l for l in cmux_log() if l.startswith("events ")]
-check("it follows the four structural events through cmux events, with the cursor",
-      ev_calls and all(f"--name {n}" in ev_calls[0] for n in
-                       ("workspace.created", "workspace.closed", "workspace.renamed", "workspace.selected"))
-      and "--cursor-file " + os.path.join(LSTATE, "events.seq") in ev_calls[0]
-      and "--reconnect" in ev_calls[0] and "sidebar.metadata.updated" not in ev_calls[0], str(ev_calls))
-check("at startup it makes sure the click server is up, and pushes no board (retired)",
-      ["crew-board-intent", "--status"] in calls and not pushed(calls), str(calls))
-check("…and a selection repaints the frame for the payload's workspace",
-      waited(lambda: '"activePaneBorderColor": "#7D6608"' in open(CMUX_JSON).read(), 10),
-      str(calls) + open(CMUX_JSON).read())
-syncs = err.count("reconcile <- ")
-check("a structural event reconciles exactly once; the next is throttled",
-      syncs == 1 and "workspace.renamed (no reconcile: throttled)" in err, err)
-check("an event crew emits itself never reaches it",
-      "sidebar.metadata.updated" not in err, err)
-check("the cursor is kept: the last event's seq",
-      open(os.path.join(LSTATE, "events.seq")).read().strip() == "4")
-check("it holds a pidfile while running, and a second listener steps aside",
-      pid == str(p.pid) and second.returncode == 0 and f"already running as pid {p.pid}" in second.stderr,
-      f"pid={pid!r} p={p.pid} {second.stderr}")
-# Not the exit code: ^C inside the stream returns 0, ^C in the retry sleep dies by
-# the signal, and which one it lands in is timing.
-check("…and on ^C clears the pidfile", not os.path.exists(os.path.join(LSTATE, "listen.pid")),
-      f"rc={p.returncode}")
-
-
-# --- crew-feed ------------------------------------------------------------------------
-print("crew-feed")
-GUARD = os.path.join(HOME, ".claude", "hooks", "cmux", "guard_bash.sh")
-os.makedirs(os.path.dirname(GUARD))
-with open(GUARD, "w") as fh:
-    fh.write('#!/bin/bash\ngrep -q "rm -rf" && exit 2\nexit 0\n')
-os.chmod(GUARD, 0o755)
-os.makedirs(os.path.join(HOME, ".cmuxterm"))
-json.dump({"activeSessionsByWorkspace": {"ws-f": {"sessionId": "s-f"}, "ws-g": {"sessionId": "s-g"}},
-           "sessions": {"s-f": {"agentLifecycle": "needsInput", "pid": os.getpid(), "cwd": "/r/f"},
-                        "s-g": {"agentLifecycle": "running", "pid": os.getpid(), "cwd": "/r/g"}}},
-          open(os.path.join(HOME, ".cmuxterm", "claude-hook-sessions.json"), "w"))
-now = datetime.now(timezone.utc)
-iso = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-AUDIT = os.path.join(CACHE, "cmux-crew", "feed-audit.jsonl")
-
-
-def feed(*items):
-    json.dump(list(items), open(os.path.join(FAKE_DIR, "feed.json"), "w"))
-
-
-def ask(cmd, rid="r-1", age=5, status="pending", cwd="/r/f", kind="permissionRequest", **kw):
-    return dict({"kind": kind, "cwd": cwd, "status": status, "request_id": rid,
-                 "updated_at": iso(now - timedelta(seconds=age)), "tool_name": "Bash",
-                 "tool_input": json.dumps({"command": cmd}), "workstream_id": "wsm-1"}, **kw)
-
-
-def desc(wid):
-    return next(w for w in rows() if w["id"] == wid)["description"]
-
-
-def audits():
-    return [json.loads(l) for l in open(AUDIT)] if os.path.exists(AUDIT) else []
-
-
-put_rows([ws("ws-f", "/r/f", description="tag:keep feed:stale"), ws("ws-g", "/r/g")])
-feed(ask("ls -la", age=900, rid="old"), ask("ls -la"), ask("echo hi", cwd="/r/elsewhere"))
-r = run("crew-feed", "publish", "ws-f", env=ENV)
-toks = desc("ws-f").split()
-check("a live ask publishes feed:perm, its deadline, allow, its request and workstream",
-      r.returncode == 0 and toks[0] == "tag:keep" and toks[1:3] == ["feed:perm", toks[2]]
-      and toks[2].startswith("feedby:") and toks[3:] == ["feedgate:allow", "feedreq:r-1", "feedws:wsm-1"],
-      str(toks))
-check("…the deadline is the window's end, not now",
-      abs(int(toks[2].split(":")[1]) - (time.time() + 115)) < 10, toks[2])
-check("…its own old tokens are replaced and other tokens kept", "feed:stale" not in toks)
-r = run("crew-feed", "show", "ws-f", env=ENV)
-check("show says what it would publish, and why",
-      r.returncode == 0 and "  kind      permissionRequest" in r.stdout and "  live      True" in r.stdout
-      and "  text      Bash: ls -la" in r.stdout and "  allow     True" in r.stdout
-      and "(window 120s)" in r.stdout, r.stdout)
-feed(ask("ls -la", age=900))
-run("crew-feed", "publish", "ws-f", env=ENV)
-check("an ask past the window publishes feed:stale and nothing to tap",
-      desc("ws-f").split() == ["tag:keep", "feed:stale", "feedws:wsm-1"], desc("ws-f"))
-feed(ask("ls -la", status="expired"))
-run("crew-feed", "publish", "ws-f", env=ENV)
-check("…so does one Feed no longer calls pending", "feed:stale" in desc("ws-f").split())
-feed(ask("x" * 120))
-run("crew-feed", "publish", "ws-f", env=ENV)
-check("an ask too long to read on a row is read-only", "feedgate:read" in desc("ws-f").split(), desc("ws-f"))
-feed(ask("rm -rf /tmp/x"))
-run("crew-feed", "publish", "ws-f", env=ENV)
-r = run("crew-feed", "show", "ws-f", env=ENV)
-check("an ask the bash guard would block is read-only, and show says so",
-      "feedgate:read" in desc("ws-f").split() and "(guard_bash would block this command)" in r.stdout,
-      r.stdout)
-feed(ask("ls", cwd="/r/g"))
-put_rows([ws("ws-f", "/r/f", description="tag:keep"), ws("ws-g", "/r/g")])
-run("crew-feed", "publish", "ws-g", env=ENV)
-check("an agent that is not waiting makes the ask stale", desc("ws-g") == "feed:stale feedws:wsm-1",
-      desc("ws-g"))
-r = run("crew-feed", "clear", "ws-g", env=ENV)
-check("clear drops the feed tokens (and clears an empty description)",
-      r.returncode == 0 and desc("ws-g") == ""
-      and any(l.startswith("workspace-action --action clear-description") for l in cmux_log()))
-feed()
-r = run("crew-feed", "show", "ws-g", env=ENV)
-check("show with no ask says so", r.stdout == "  no Feed ask for this workspace\n", r.stdout)
-
-feed(ask("ls -la"))
-clear_log()
-r = run("crew-feed", "reply", "always", "ws-f", env=ENV)
-check("reply with a mode the board never offers: exit 2, refused, audited",
-      r.returncode == 2 and audits()[-1]["result"] == "refused" and audits()[-1]["why"] == "unknown mode",
-      r.stderr)
-r = run("crew-feed", "reply", "once", "ws-f", env=ENV)
-sent = [l for l in cmux_log() if l.startswith("rpc feed.permission.reply")]
-check("reply once on a live, allowed ask sends it through Feed",
-      r.returncode == 0 and sent and json.loads(sent[0].split(" ", 2)[2]) == {"request_id": "r-1", "mode": "once"},
-      str(cmux_log()))
-check("…audits what was sent", audits()[-1]["result"] == "sent" and audits()[-1]["text"] == "Bash: ls -la"
-      and audits()[-1]["response"] == {"ok": True}, str(audits()[-1:]))
-check("…and clears its tokens", desc("ws-f") == "tag:keep", desc("ws-f"))
-feed(ask("ls -la", age=900))
-r = run("crew-feed", "reply", "once", "ws-f", env=ENV)
-check("reply after the window closed: exit 1, refused, and the row goes stale",
-      r.returncode == 1 and audits()[-1]["why"] == "window closed" and "feed:stale" in desc("ws-f"))
-r = run("crew-feed", "show", env=ENV)
-check("no workspace at all: exit 1", r.returncode == 1 and "crew-feed: no workspace" in r.stderr)
+# Retired: it followed cmux's events, and the seamux app's sync runs instead.
+# crew's bash still calls it, so it says so and succeeds.
+print("crew-listen (retired)")
+r = run("crew-listen", env=TENV)
+check("crew-listen prints its one retirement line and exits 0",
+      r.returncode == 0 and r.stdout == "crew-listen followed cmux's events; the seamux app's sync runs instead\n"
+      and r.stderr == "", repr((r.returncode, r.stdout, r.stderr)))
 
 
 # --- crew-digest ----------------------------------------------------------------------
@@ -615,8 +306,7 @@ notes = [json.load(open(os.path.join(NOTE_DIR, n))) for n in sorted(os.listdir(N
          if n.startswith("note-")] if os.path.isdir(NOTE_DIR) else []
 check("--notify posts one line as a note file the app's notifier posts: commits, merged, reclaimable",
       [(n.get("kind"), n.get("title"), n.get("body")) for n in notes]
-      == [("digest", "crew digest", "9 commits · 1 merged · 1 reclaimable")]
-      and not any(l.startswith("notify ") for l in cmux_log()), str(notes))
+      == [("digest", "crew digest", "9 commits · 1 merged · 1 reclaimable")], str(notes))
 os.remove(NOTES_DAY)
 os.remove(GH)
 M.drop("W-WAIT")
@@ -694,9 +384,8 @@ M.drop("w-live")
 
 # --- smoke: the four with deeper probes elsewhere ------------------------------------------
 print("smoke (on tmux): crew-sync, crew-color, crew-overlay, crew-sweep")
-# On tmux crew-sync reads the registry's workspaces and writes each one's
-# description (and PR) back to its record; everything else it sets on cmux is
-# sidebar state with no tmux side (see sync/apply.rs).
+# crew-sync reads the registry's workspaces and writes each one's title,
+# description, PR and task list back to its record (see sync/apply.rs).
 # A stale phase with no session behind it: what sync would clear, so the
 # dry run has a change to report and must not write it.
 M.workspace("ws-s", "mono", MAIN, description="phase:working")

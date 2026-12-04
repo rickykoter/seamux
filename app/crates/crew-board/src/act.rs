@@ -1,10 +1,9 @@
 //! Row actions: what a click on the board does (crew-board-intent act()).
 //!
 //! A click names a row id and a verb; the row comes from the collector's
-//! snapshot (board-targets.json), never from the URL. Anything that touches a
-//! worktree or deletes goes through the same `crew:*` notification RPC the
-//! Swift sidebar used, so `seamux triage` stays the one place that decides
-//! what those verbs do, including its "ask before deleting" gate.
+//! snapshot (board-targets.json), never from the URL. Nothing here deletes
+//! without asking: reclaim is left to the seamux app's wizard, and archive
+//! runs the plan guard first.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -12,17 +11,15 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
-use crate::cmux_cli::client;
 use crate::plans::{plan_page, uuid_ok};
 use crate::server::{crew_file, current, log, quote};
-use crate::state::state_dir;
 
-pub const ACTIONS: [&str; 28] = [
+pub const ACTIONS: [&str; 26] = [
     "jump", "pane", "row", "diff", "pr", "issue", "jira", "checks", "plan", "take the check",
     "review", "code", "reclaim", "archive", "sync", "go", "close plan", "ask",
-    "sandbox-up", "sandbox-down", "feed-allow", "feed-deny", "wake", "prs", "agent", "run", "runs", "adapter",
+    "sandbox-up", "sandbox-down", "wake", "prs", "agent", "run", "runs", "adapter",
 ];
 
 /// The notice row a Create adapter click names: by its task type, or by
@@ -128,76 +125,6 @@ pub fn run_ok(program: &str, args: &[&str], cwd: Option<&str>) -> bool {
     }
 }
 
-/// A cmux verb through the client: ok when it exited 0.
-pub fn cmux_ok(argv: &[&str]) -> bool {
-    let Some(c) = client() else {
-        log(&format!("FAIL {:?} cmux is not reachable", argv.iter().take(3).collect::<Vec<_>>()));
-        return false;
-    };
-    match c.cli(argv) {
-        Ok(o) if o.ok() => true,
-        Ok(o) => {
-            log(&format!("FAIL {:?} rc={} {}", argv.iter().take(3).collect::<Vec<_>>(), o.status,
-                         o.stderr.trim().chars().take(160).collect::<String>()));
-            false
-        }
-        Err(e) => {
-            crate::cmux_cli::failed();
-            log(&format!("FAIL {:?} {e}", argv.iter().take(3).collect::<Vec<_>>()));
-            false
-        }
-    }
-}
-
-/// (returncode, stdout + stderr) of a cmux verb; a failure is a reason.
-pub fn cmux_out(argv: &[&str]) -> (i32, String) {
-    let Some(c) = client() else { return (1, "cmux could not run: not reachable".into()) };
-    match c.cli(argv) {
-        Ok(o) => (o.status, format!("{}{}", o.stdout, o.stderr)),
-        Err(e) => {
-            crate::cmux_cli::failed();
-            (1, format!("cmux could not run: {e}"))
-        }
-    }
-}
-
-fn select(ws: &str) -> bool {
-    match client() {
-        Some(c) => match c.workspace_select(ws) {
-            Ok(()) => true,
-            Err(e) => {
-                crate::cmux_cli::failed();
-                log(&format!("FAIL [\"workspace\", \"select\", {ws:?}] {e}"));
-                false
-            }
-        },
-        None => false,
-    }
-}
-
-/// Post a marked notification: the RPC channel `seamux triage` dispatches.
-/// snake_case only: cmux refuses the whole call over an unknown key.
-pub fn notify(subtitle: &str, body: &str, workspace_id: Option<&str>) -> bool {
-    let mut p = Map::new();
-    p.insert("title".into(), json!("crew"));
-    p.insert("subtitle".into(), json!(subtitle));
-    p.insert("body".into(), json!(body));
-    if let Some(w) = workspace_id.filter(|w| !w.is_empty()) {
-        p.insert("workspace_id".into(), json!(w));
-    }
-    match client() {
-        Some(c) => match c.rpc("notification.create", Value::Object(p)) {
-            Ok(_) => true,
-            Err(e) => {
-                crate::cmux_cli::failed();
-                log(&format!("FAIL [\"notification.create\"] {e}"));
-                false
-            }
-        },
-        None => false,
-    }
-}
-
 /// The collector's click table.
 pub fn targets() -> Map<String, Value> {
     std::fs::read_to_string(crate::state::targets_file())
@@ -207,36 +134,13 @@ pub fn targets() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-pub fn surface_keep(name: &str) -> std::path::PathBuf {
-    state_dir().join(format!("plan-surface-{name}"))
-}
-
-/// Show a URL in the Dock in the tab kept under `keep`, navigating it in
-/// place when it is still there rather than stacking another.
-fn dock_tab(keep: &str, url: &str) -> (bool, String) {
-    // On the app's tmux there is no cmux Dock: the browser shows the page.
-    if crate::backend::tmux().is_some() {
-        return match crate::companion::open_in_browser(url) {
-            Ok(_) => (true, url.to_string()),
-            Err(e) => (false, e),
-        };
+/// Show a URL in the default browser: outside the app there is no Dock to
+/// hold it. `keep` named the tab it once went to.
+fn dock_tab(_keep: &str, url: &str) -> (bool, String) {
+    match crate::companion::open_in_browser(url) {
+        Ok(_) => (true, url.to_string()),
+        Err(e) => (false, e),
     }
-    let path = surface_keep(keep);
-    let sid = std::fs::read_to_string(&path).map(|s| s.trim().to_string()).unwrap_or_default();
-    if !sid.is_empty() && cmux_out(&["browser", "--surface", &sid, "get", "url"]).0 == 0 {
-        cmux_ok(&["browser", "--surface", &sid, "goto", url]);
-        cmux_ok(&["focus-panel", "--panel", &sid]);
-        return (true, format!("focused {sid}"));
-    }
-    let (rc, out) = cmux_out(&["new-surface", "--type", "browser", "--placement", "dock", "--url", url]);
-    if rc != 0 {
-        return (false, format!("could not open a Dock surface: {}", out.trim().chars().take(160).collect::<String>()));
-    }
-    if let Some(new) = out.split_whitespace().find(|t| t.chars().count() == 36 && t.matches('-').count() == 4) {
-        let _ = std::fs::create_dir_all(state_dir());
-        let _ = std::fs::write(&path, format!("{new}\n"));
-    }
-    (true, url.to_string())
 }
 
 /// A plan in the Dock, served over this server's origin, in its own tab.
@@ -346,16 +250,13 @@ fn lookout_diff_run(node: &str, engine: &str, cwd: &str, wsid: &str, json: bool)
         // makes and stores the review, and names it.
         cmd.arg("--json");
     }
-    if json || crate::backend::kind() == crew_core::backend::Kind::Tmux {
-        // On the seamux host lookout opens nothing and starts no server of
-        // its own: the app's Dock lists the workspace's reviews. The board's
-        // server has no pane, so without this lookout would take the
-        // terminal host and serve the page itself.
-        cmd.env("SEAMUX_HOST", "seamux");
-    }
+    // On the seamux host lookout opens nothing and starts no server of its
+    // own: the app's Dock lists the workspace's reviews. The board's server
+    // has no pane, so without this lookout would take the terminal host and
+    // serve the page itself.
+    cmd.env("SEAMUX_HOST", "seamux");
     if !wsid.is_empty() {
-        let var = if crate::backend::kind() == crew_core::backend::Kind::Tmux { "SEAMUX_WORKSPACE_ID" } else { "CMUX_WORKSPACE_ID" };
-        cmd.env(var, wsid);
+        cmd.env("SEAMUX_WORKSPACE_ID", wsid);
     }
     match spawn_wait(cmd, Duration::from_secs(90)) {
         None => {
@@ -402,21 +303,13 @@ fn jira_key_ok(k: &str) -> bool {
         && b.chars().all(|c| c.is_ascii_digit())
 }
 
-/// One click. Returns (ok, detail) for the reply and the log.
-/// What the verbs cmux carries do on the app's own tmux. On cmux they are
-/// notifications that cmux's triage hook runs; on tmux nothing would run
-/// them, so go and sync run here and the rest say they need cmux. None
-/// leaves the verb to its cmux route.
-fn on_tmux(kind: crew_core::backend::Kind, action: &str) -> Option<(bool, String)> {
-    if kind != crew_core::backend::Kind::Tmux {
-        return None;
-    }
+/// The verbs that need no row: sync runs crew-sync here, and reclaim says
+/// where it is done. None for every other verb.
+fn on_tmux(action: &str) -> Option<(bool, String)> {
     match action {
         "sync" => Some((spawn_seamux(&["crew-sync"]), "sync".into())),
         // Reclaim asks y/N first: the app's own board does it in its wizard.
         "reclaim" => Some((false, "reclaim from the seamux app's board: its wizard shows what would go and asks first".into())),
-        // The Feed is cmux's own.
-        "feed-allow" | "feed-deny" => Some((false, format!("{action} needs cmux: the Feed is cmux's"))),
         _ => None,
     }
 }
@@ -461,8 +354,7 @@ fn spawn_detached(argv: &[String]) -> bool {
     }
 }
 
-/// The archive chip on tmux: what triage's archive_in_hook does on cmux,
-/// the plan guard first (a chip never passes the override), then the
+/// The archive chip: the plan guard first (a chip never passes the override), then the
 /// guarded archive. Its refusal is the reply.
 fn archive_here(wsid: &str) -> (bool, String) {
     use crew_core::workspaces as w;
@@ -481,7 +373,7 @@ fn archive_here(wsid: &str) -> (bool, String) {
     w::archive_with(wsid, Some(&live), None, w::Guard::Asked)
 }
 
-/// On tmux, what a jump, row or pane click asks the app to show: the row's
+/// What a jump, row or pane click asks the app to show: the row's
 /// workspace, and for a pane chip the pane, which must be one the row
 /// lists. None for every other verb.
 fn focus_target(action: &str, row: &Map<String, Value>, extra: &str) -> Option<Result<(String, Option<String>), String>> {
@@ -501,8 +393,7 @@ fn focus_target(action: &str, row: &Map<String, Value>, extra: &str) -> Option<R
     }
 }
 
-/// A person's go for increment `n` of `slug`: what triage runs for the
-/// board's go chip on cmux, run in the row's workspace.
+/// A person's go for increment `n` of `slug`, run in the row's workspace.
 fn go_args(script: &str, slug: &str, n: &str) -> Vec<String> {
     [script, "go", slug, n, "--by", "human"].iter().map(|a| a.to_string()).collect()
 }
@@ -513,7 +404,7 @@ fn run_go(node: &str, script: &str, slug: &str, n: &str, cwd: &str) -> bool {
 }
 
 /// `seamux <tool> args…` in a session of its own, not waited on (crew-sync
-/// after a go, as triage runs it on cmux).
+/// after a go).
 fn spawn_seamux(args: &[&str]) -> bool {
     use std::os::unix::process::CommandExt;
     let Some(exe) = crew_core::upgrade::exe() else { return false };
@@ -547,80 +438,30 @@ pub fn act(action: &str, row: &Map<String, Value>, extra: &str) -> (bool, String
     let pr_url = s(row, "pr_url");
     let mut slug = s(row, "slug");
     let title = s(row, "name");
-    let kind = crate::backend::kind();
-    if kind == crew_core::backend::Kind::Tmux {
-        if let Some(target) = focus_target(action, row, extra) {
-            // The board in a plain browser: the app shows the pane (ADR 0086).
-            return match target {
-                Ok((ws, pane)) if crew_core::focus::url(&ws, pane.as_deref()).is_none() => (false, format!("not a pane the app can show: {ws} {}", pane.unwrap_or_default())),
-                Ok((ws, pane)) if crew_core::focus::open(&ws, pane.as_deref()) => (true, format!("focus {ws}")),
-                Ok(_) => (false, "macOS did not open the seamux:// link: is the seamux app installed (./install.sh --app)?".into()),
-                Err(why) => (false, why),
-            };
-        }
+    if let Some(target) = focus_target(action, row, extra) {
+        // The board in a plain browser: the app shows the pane (ADR 0086).
+        return match target {
+            Ok((ws, pane)) if crew_core::focus::url(&ws, pane.as_deref()).is_none() => (false, format!("not a pane the app can show: {ws} {}", pane.unwrap_or_default())),
+            Ok((ws, pane)) if crew_core::focus::open(&ws, pane.as_deref()) => (true, format!("focus {ws}")),
+            Ok(_) => (false, "macOS did not open the seamux:// link: is the seamux app installed (./install.sh --app)?".into()),
+            Err(why) => (false, why),
+        };
     }
-    if let Some(done) = on_tmux(kind, action) {
+    if let Some(done) = on_tmux(action) {
         return done;
     }
 
     match action {
-        "jump" | "row" => {
-            if r.is_empty() {
-                return (false, "no workspace ref".into());
-            }
-            // By uuid first: a workspace:N ref is renumbered when cmux restarts.
-            if uuid_ok(&wsid) && select(&wsid) {
-                return (true, format!("select {wsid}"));
-            }
-            (select(&r), format!("select {r}"))
-        }
-        // A pane chip ([plan], [outside]): focus that pane. Only a surface the
-        // row itself lists is focused, never one the request made up.
-        "pane" => {
-            let listed = row.get("panes").and_then(Value::as_array).into_iter().flatten()
-                .any(|p| p.get("surface").and_then(Value::as_str) == Some(extra));
-            if extra.is_empty() || !listed {
-                return (false, "that pane is not this row's".into());
-            }
-            let Some(c) = client() else { return (false, "cmux is not answering".into()) };
-            let ws = if uuid_ok(&wsid) { Some(wsid.as_str()) } else { None };
-            // Its workspace first: a pane in another workspace than the one
-            // shown is focused out of sight otherwise.
-            match ws {
-                Some(w) => { select(w); }
-                None if !r.is_empty() => { select(&r); }
-                None => {}
-            }
-            match c.surface_focus(extra, ws) {
-                Ok(()) => (true, format!("focus {extra}")),
-                Err(e) => (false, format!("could not focus {extra}: {e}")),
-            }
-        }
         "diff" => {
             if cwd.is_empty() || !Path::new(&cwd).is_dir() {
                 return (false, "no worktree for this row".into());
             }
             let sel = if uuid_ok(&wsid) { wsid.clone() } else { r.clone() };
             let (ok, why) = lookout_diff(&cwd, &sel);
-            if kind == crew_core::backend::Kind::Tmux {
-                // lookout's page is in the app's Dock; cmux's diff is not there.
-                // Framed by the app, the chip never comes here (the app runs
-                // it and opens the review); from a browser, say where it is.
-                return (ok, if ok { "review made: the seamux app's Dock lists it beside this workspace's terminal".into() } else { why });
-            }
-            if ok {
-                if !sel.is_empty() {
-                    select(&sel);
-                }
-                return (true, why);
-            }
-            if run_ok("bash", &[&crew_file("bin/crew-diff").to_string_lossy(), "branch"], Some(&cwd)) {
-                return (true, format!("diff branch in {cwd}"));
-            }
-            if !r.is_empty() {
-                return (cmux_ok(&["diff", "--workspace", &r]), format!("diff --workspace {r}"));
-            }
-            (false, "no diff available".into())
+            // lookout's page is in the app's Dock. Framed by the app, the chip
+            // never comes here (the app runs it and opens the review); from a
+            // browser, say where it is.
+            (ok, if ok { "review made: the seamux app's Dock lists it beside this workspace's terminal".into() } else { why })
         }
         "pr" => {
             if pr_url.is_empty() {
@@ -752,38 +593,25 @@ pub fn act(action: &str, row: &Map<String, Value>, extra: &str) -> (bool, String
         }
         "code" => {
             let what = if cwd.is_empty() { title.clone() } else { cwd.clone() };
-            if kind == crew_core::backend::Kind::Tmux {
-                // What triage runs for crew:code on cmux, run here.
-                return match tool_args("bin/crew-code", &cwd, &wsid, &[]) {
-                    Some(argv) => (spawn_detached(&argv), format!("code {what}")),
-                    None => (false, "no worktree or workspace for this row".into()),
-                };
+            match tool_args("bin/crew-code", &cwd, &wsid, &[]) {
+                Some(argv) => (spawn_detached(&argv), format!("code {what}")),
+                None => (false, "no worktree or workspace for this row".into()),
             }
-            (notify("crew:code", &what, Some(&wsid)), format!("code {what}"))
         }
-        "reclaim" => (notify("crew:reclaim", &title, Some(&wsid)), format!("reclaim {title}")),
         "archive" => {
             if wsid.is_empty() {
                 return (false, "no workspace on this row".into());
             }
-            if kind == crew_core::backend::Kind::Tmux {
-                return archive_here(&wsid);
-            }
-            (notify("crew:archive", &title, Some(&wsid)), format!("archive {title}"))
+            archive_here(&wsid)
         }
         "sandbox-up" | "sandbox-down" => {
             let what = if cwd.is_empty() { title.clone() } else { cwd.clone() };
-            if kind == crew_core::backend::Kind::Tmux {
-                let verb = if action.ends_with("up") { "up" } else { "down" };
-                return match tool_args("bin/crew-sandbox", &cwd, &wsid, &[verb]) {
-                    Some(argv) => (spawn_detached(&argv), format!("{action} {what}")),
-                    None => (false, "no worktree or workspace for this row".into()),
-                };
+            let verb = if action.ends_with("up") { "up" } else { "down" };
+            match tool_args("bin/crew-sandbox", &cwd, &wsid, &[verb]) {
+                Some(argv) => (spawn_detached(&argv), format!("{action} {what}")),
+                None => (false, "no worktree or workspace for this row".into()),
             }
-            (notify(&format!("crew:{action}"), &what, Some(&wsid)), format!("{action} {what}"))
         }
-        "feed-allow" | "feed-deny" => (notify(&format!("crew:{action}"), &title, Some(&wsid)), format!("{action} {title}")),
-        "sync" => (notify("crew:sync-now", "refresh", None), "sync".into()),
         "go" => {
             if slug.is_empty() {
                 return (false, "no plan on this row".into());
@@ -792,16 +620,13 @@ pub fn act(action: &str, row: &Map<String, Value>, extra: &str) -> (bool, String
             if n.is_empty() {
                 return (false, "no increment number".into());
             }
-            if crate::backend::kind() == crew_core::backend::Kind::Tmux {
-                let Some(node) = node() else { return (false, "node is not installed here".into()) };
-                let script = crew_core::dp_engine::script().to_string_lossy().into_owned();
-                let ok = run_go(&node, &script, &slug, &n, &cwd);
-                if ok {
-                    spawn_seamux(&["crew-sync"]);
-                }
-                return (ok, format!("go {slug} {n}"));
+            let Some(node) = node() else { return (false, "node is not installed here".into()) };
+            let script = crew_core::dp_engine::script().to_string_lossy().into_owned();
+            let ok = run_go(&node, &script, &slug, &n, &cwd);
+            if ok {
+                spawn_seamux(&["crew-sync"]);
             }
-            (notify("crew:plan-go", &format!("{slug} {n}"), Some(&wsid)), format!("go {slug} {n}"))
+            (ok, format!("go {slug} {n}"))
         }
         "close plan" => {
             if slug.is_empty() {
@@ -833,23 +658,14 @@ mod tests {
     }
 
     #[test]
-    fn on_cmux_every_verb_keeps_its_cmux_route() {
-        for a in ["go", "sync", "jump", "archive", "feed-allow", "close plan"] {
-            assert!(on_tmux(crew_core::backend::Kind::Cmux, a).is_none(), "{a}");
-        }
-    }
-
-    #[test]
-    fn on_tmux_the_cmux_only_verbs_say_so_and_the_rest_are_left_alone() {
-        let k = crew_core::backend::Kind::Tmux;
-        for a in ["reclaim", "feed-allow", "feed-deny"] {
-            let (ok, _) = on_tmux(k, a).expect(a);
-            assert!(!ok, "{a}");
-        }
-        // go is checked in act's own arm (it needs the row); these never touch cmux.
+    fn reclaim_says_where_it_is_done_and_the_rest_are_left_alone() {
+        let (ok, _) = on_tmux("reclaim").expect("reclaim");
+        assert!(!ok, "reclaim");
+        // go is checked in act's own arm (it needs the row).
         for a in ["jump", "row", "pane", "code", "archive", "sandbox-up", "sandbox-down", "go", "plan", "wake", "ask", "diff", "pr", "close plan"] {
-            assert!(on_tmux(k, a).is_none(), "{a}");
+            assert!(on_tmux(a).is_none(), "{a}");
         }
+        assert!(!ACTIONS.contains(&"feed-allow") && !ACTIONS.contains(&"feed-deny"), "the Feed's chips are gone");
     }
 
     #[test]
@@ -870,7 +686,7 @@ mod tests {
         let s = script.to_string_lossy();
         assert!(run_go(&node, &s, "coupons", "1", &dir.to_string_lossy()));
         let ran: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("ran.json")).unwrap()).unwrap();
-        assert_eq!(ran["args"], json!(["go", "coupons", "1", "--by", "human"]));
+        assert_eq!(ran["args"], serde_json::json!(["go", "coupons", "1", "--by", "human"]));
         assert_eq!(std::fs::canonicalize(ran["cwd"].as_str().unwrap()).unwrap(), std::fs::canonicalize(&dir).unwrap());
         assert!(!run_go(&node, &s, "nope", "1", &dir.to_string_lossy()), "a refused go is reported, not swallowed");
         let _ = std::fs::remove_dir_all(dir);
@@ -922,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn on_tmux_a_jump_shows_the_rows_workspace_and_a_pane_chip_only_a_listed_pane() {
+    fn a_jump_shows_the_rows_workspace_and_a_pane_chip_only_a_listed_pane() {
         let w = "F7C77CFC-3416-43EA-BD60-2CEB74953A19";
         let p = "7B07A98B-825F-427E-9389-23086C5E3F90";
         let row: Map<String, Value> = serde_json::from_value(serde_json::json!({"id": w, "panes": [{"surface": p}]})).unwrap();

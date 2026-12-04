@@ -3,19 +3,17 @@
 //
 // Restores the affordances the Swift sidebar had. Its taxonomy, which this mirrors:
 //
-//   whole row            cmux("workspace.select")          -> a=row
-//   chipJump             cmux("workspace.select")          -> a=jump
+//   whole row            show the workspace in the app      -> a=row
+//   chipJump             show the workspace in the app      -> a=jump
 //   PR number            openURL(pr.url)                   -> a=pr
 //   CI chip              openURL(pr.url + "/checks")       -> a=checks
-//   branch text          cmux("notification.create" crew:code)  -> a=code
-//   reclaim chip         crew:reclaim (asks before deleting)    -> a=reclaim
-//                        (framed by an app that says it can: its own wizard)
-//   plan / review        openURL(file:// plan page)        -> a=plan
-//   go N                 crew:plan-go                      -> a=go&x=N
+//   branch text          crew-code on the row's worktree   -> a=code
+//   reclaim chip         the app's wizard (asks before deleting) -> a=reclaim
+//   plan / review        the plan's page                   -> a=plan
+//   go N                 deep-plan go N --by human         -> a=go&x=N
 //   parent goes · inc N  the same go, on a delegated child    -> a=go&x=N
-//   sandbox chip         crew:sandbox-up / -down           -> a=sandbox-up|-down
-//   feed allow / deny    crew:feed-allow / crew:feed-deny  -> a=feed-allow|-deny
-//   the sync clock       crew:sync-now                     -> a=sync
+//   sandbox chip         crew-sandbox up / down            -> a=sandbox-up|-down
+//   the sync clock       crew-sync                         -> a=sync
 //   resume when it resets the framing app's resume_set      -> a=resume&x=on|off
 //                        (the ⋯ menu item, and the armed chip's disarm)
 //   sub-agent / run row  its transcript or run page           -> a=agent|run&x=<id>
@@ -342,7 +340,7 @@ function __boardIntent(cfg) {
 
   // ---- framed by the seamux app ----------------------------------------
   // In a frame, the app asks for the workspace it shows to be marked, and a
-  // row click goes to it (above). Top-level, as cmux's Dock, none of this runs.
+  // row click goes to it (above). Top-level, in a plain browser, none of this runs.
   function framed() {
     if (host.__app) return true;
     try {
@@ -370,7 +368,7 @@ function __boardIntent(cfg) {
   // To the app, at its origin. Before that is known (no ancestorOrigins, and
   // no "selected" yet), the message waits on #rows (a push does not drop it)
   // and goes when the app's first message names its origin: framed, a click
-  // meant for the app never falls through to cmux instead.
+  // meant for the app never falls through to the server instead.
   // When a snooze preset taken at `now` ends (ms since the epoch, local
   // time).
   function snoozeUntil(key, now) {
@@ -437,8 +435,8 @@ function __boardIntent(cfg) {
     flush();
     mark(String(d.ws || ""));
     peekTo(d.peek === true ? String(d.ws || "") : "");
-    // What the app does itself instead of cmux (its reclaim wizard). An
-    // app that never says keeps every chip going to cmux.
+    // What the app does itself instead of the server (its reclaim wizard). An
+    // app that never says keeps every chip going to the server.
     if (Object.prototype.toString.call(d.can) === "[object Array]") host.setAttribute("data-app-can", d.can.join(" "));
     // The shelf's sprite, as chosen in the app (its Tray). A board no app
     // has told shows the default, the tuxedo.
@@ -474,7 +472,7 @@ function __boardIntent(cfg) {
   }
 
   // The shelf, framed by an app that says it can pick sprites: a button that
-  // asks the app for its Tray. Top-level, as cmux's Dock, it is only a shelf.
+  // asks the app for its Tray. Top-level, in a plain browser, it is only a shelf.
   function canPick() {
     return (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" sprites ") >= 0;
   }
@@ -604,10 +602,10 @@ function __boardIntent(cfg) {
       }
       // Framed by the seamux app, the clicks that go to a workspace or its
       // plan (a card's body, its header, Plan, the Wake) show it in the app:
-      // its terminal and pages beside the board. cmux is not asked to jump.
-      // Every other chip still does what it does in cmux's Dock.
+      // its terminal and pages beside the board. The server is not asked to
+      // jump. Every other chip goes to the server's /do.
       // Reclaim, framed by an app with a wizard of its own: the app shows what
-      // would go and asks there. Anywhere else, crew:reclaim opens a terminal.
+      // would go and asks there. Anywhere else, the server says to use it.
       if (framed() && t.a === "reclaim" && (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" reclaim ") >= 0) {
         var rn = row.querySelector ? row.querySelector(".nm") : null;
         tell({ crew: "reclaim", ws: rid, name: rn ? rn.textContent : rid });
@@ -679,8 +677,8 @@ function __boardIntent(cfg) {
   }
 
   // A notification in the footer: show its workspace with its pane, as a
-  // card's pane row does. Framed, the app does it; in cmux's Dock, the pane
-  // verb (which needs the workspace to be a row on the board).
+  // card's pane row does. Framed, the app does it; in a plain browser, the
+  // pane verb (which needs the workspace to be a row on the board).
   var newsEl = R.getElementById("news");
   if (newsEl && newsEl.getAttribute("data-intent") !== V) {
     newsEl.addEventListener("click", function (ev) {

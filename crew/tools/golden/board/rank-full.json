@@ -35,8 +35,6 @@
           "h": "Jira: In Review"
         }
       ],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/g",
       "pr_url": "",
@@ -71,8 +69,6 @@
       "color": "",
       "selected": false,
       "signals": [],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/k",
       "pr_url": "",
@@ -105,8 +101,6 @@
       "color": "",
       "selected": false,
       "signals": [],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/b",
       "pr_url": "",
@@ -138,22 +132,7 @@
       "pr_state": "",
       "color": "",
       "selected": false,
-      "signals": [
-        {
-          "t": "allow",
-          "c": "#4ADE80",
-          "h": "Approve what the agent asked for",
-          "a": "feed-allow"
-        },
-        {
-          "t": "deny",
-          "c": "#F97066",
-          "h": "Refuse it; the agent keeps waiting",
-          "a": "feed-deny"
-        }
-      ],
-      "feedby": 9999999999,
-      "feedgate": "allow",
+      "signals": [],
       "ref": "",
       "cwd": "/w/r",
       "pr_url": "",
@@ -201,8 +180,6 @@
           "x": "2"
         }
       ],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/f",
       "pr_url": "https://x/pull/5",
@@ -244,8 +221,6 @@
           "a": "sandbox-down"
         }
       ],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/c",
       "pr_url": "",
@@ -274,8 +249,6 @@
       "color": "",
       "selected": false,
       "signals": [],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/m",
       "pr_url": "",
@@ -303,8 +276,6 @@
       "color": "",
       "selected": false,
       "signals": [],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/d",
       "pr_url": "",
@@ -334,8 +305,6 @@
       "color": "#123456",
       "selected": true,
       "signals": [],
-      "feedby": 0,
-      "feedgate": "",
       "ref": "",
       "cwd": "/w/q",
       "pr_url": "",

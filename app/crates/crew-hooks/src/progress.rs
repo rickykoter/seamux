@@ -1,9 +1,9 @@
 //! The task event's publishing: the retired crew/hooks/progress.sh in Rust.
 //!
 //! Reads the plan Claude Code persists at ~/.claude/tasks/<session_id>/<n>.json
-//! and publishes the completed/total bar (set-progress), the whole checklist
-//! (todo set) and a pill naming the task in flight (set-status), with the
-//! argv the retired progress.sh sent.
+//! and renders it as the retired progress.sh did: the completed/total
+//! fraction, a label naming the task in flight, and the checklist. The label
+//! goes in the pane file.
 
 use std::path::Path;
 
@@ -88,9 +88,8 @@ pub fn render(tasks_dir: &Path) -> Option<String> {
     Some(format!("{frac}\n{label}\n{todos}"))
 }
 
-/// crew_publish_progress: cmux's sidebar progress, in a cmux pane. Returns
-/// the label ("3/5 · …") for the pane file, which the Dock's tab shows on
-/// either backend.
+/// crew_publish_progress: the label ("3/5 · …") for the pane file, which
+/// the Dock's tab shows.
 pub fn publish(h: &Hook) -> Option<String> {
     let sid = h.json("session_id");
     if sid.is_empty() {
@@ -102,24 +101,10 @@ pub fn publish(h: &Hook) -> Option<String> {
     }
     let out = render(&tasks)?;
     let out = strip_newlines(&out).to_string();
-    let (frac, label, todos) = (line(&out, 1), line(&out, 2), line(&out, 3));
-    if frac.is_empty() {
+    if line(&out, 1).is_empty() {
         return None;
     }
-    // The sidebar's progress is cmux's alone.
-    let Some(c) = &h.cmux else { return Some(label) };
-    let _ = c.cli(&["set-progress", &frac, "--label", &label]);
-    if !todos.is_empty() {
-        let _ = c.cli(&["todo", "set", &todos]);
-    }
-    // The pill: everything after the first "N/M · ".
-    if let Some(i) = label.find(" · ") {
-        let active = &label[i + " · ".len()..];
-        if !active.is_empty() {
-            let _ = c.cli(&["set-status", "claude", active, "--icon", "list.bullet", "--color", "#4C8DFF"]);
-        }
-    }
-    Some(label)
+    Some(line(&out, 2))
 }
 
 #[cfg(test)]

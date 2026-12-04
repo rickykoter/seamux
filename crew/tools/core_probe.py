@@ -39,7 +39,7 @@ def check(name, cond, extra=""):
 T = os.path.realpath(tempfile.mkdtemp(prefix="core-probe-"))
 SCRUB = ("FORCE_PROMPT_CACHING_5M", "ENABLE_PROMPT_CACHING_1H", "CLAUDE_CODE_PROMPT_CACHE_TTL",
          "CREW_BILLING", "CREW_LOCAL", "XDG_CACHE_HOME", "CLAUDE_CONFIG_DIR", "CREW_INTEGRATIONS",
-         "CREW_CMUX", "CREW_CMUX_TRANSPORT", "CREW_HOME", "FAKE_CMUX_DIR",
+         "CREW_CMUX", "CREW_CMUX_TRANSPORT", "CREW_HOME",
          # Run from one of the app's panes these name the live backend (lesson L5).
          "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE")
 
@@ -276,7 +276,7 @@ same("families echoing 400 17-digit floats", eq, r, gold="families-echo-17.txt")
 
 # ---------------------------------------------------------------- workspaces CLI
 # On the app's tmux (tmux_fixture): the registry is the list. A registry the
-# backend cannot read is the tmux side of "cmux is silent".
+# backend cannot read is a backend that does not answer.
 print("workspaces CLI (on tmux)")
 import tmux_fixture  # noqa: E402  (beside this probe)
 TX = tmux_fixture.Machine(os.path.join(T, "tmux"))

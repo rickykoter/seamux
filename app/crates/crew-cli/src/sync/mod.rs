@@ -8,12 +8,13 @@
 //!
 //! Hooks publish crew's signals, so anything that stops events arriving (a
 //! killed agent, an abandoned plan, a branch switch) leaves them pinned. This
-//! reads what is true regardless of hooks (cmux's session store, the task
+//! reads what is true regardless of hooks (the panes' sessions, the task
 //! lists, git, gh, Jira, sandboxes, deep-plan's state) and writes only where
-//! cmux's current value is wrong, so a converged board costs no writes.
+//! the seamux app's registry holds a wrong value, so a converged board costs
+//! no writes.
 //!
-//! `facts` reads, `apply` writes through crates/cmux. One run at a time: the
-//! same flock on the same `sync.lock` the Python takes.
+//! `facts` reads, `apply` writes to the app's tmux registry. One run at a
+//! time: the same flock on the same `sync.lock` the Python takes.
 
 pub mod apply;
 pub mod facts;
@@ -26,8 +27,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use cmux::{Notify, WorkspaceAction};
-use crew_core::pyjson::{self, Opts};
 use serde_json::{json, Map, Value};
 
 use crate::pypath::{basename, join};
@@ -36,7 +35,6 @@ use crate::{color, pyerr};
 use apply::Writer;
 use facts::{Paths, SIGNAL_PREFIXES};
 
-const FEED_KEYS: [&str; 5] = ["feed", "feedby", "feedgate", "feedreq", "feedws"];
 const SYNC_LOCK_WAIT: f64 = 60.0;
 
 fn words(s: &str) -> impl Iterator<Item = &str> {
@@ -46,11 +44,6 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
 /// `desc` minus the freshness stamp, for comparing real signal content.
 fn without_stamp(desc: &str) -> String {
     words(desc).filter(|t| !t.starts_with("synced:")).collect::<Vec<_>>().join(" ")
-}
-
-/// crew-feed's tokens, carried as found: not this tool's to judge.
-fn feed_tokens(desc: &str) -> Vec<String> {
-    words(desc).filter(|t| FEED_KEYS.contains(&t.split(':').next().unwrap_or(""))).map(String::from).collect()
 }
 
 /// `w.get(k) or ""` as a string.
@@ -69,26 +62,6 @@ fn title_of(w: &Value) -> String {
     } else {
         t
     }
-}
-
-/// sidebar-state's text: top-level `k=v` lines, and indented ones as pills.
-#[derive(Default)]
-struct SideState {
-    vals: HashMap<String, String>,
-    pills: HashSet<String>,
-}
-
-fn parse_state(out: &str) -> SideState {
-    let mut d = SideState::default();
-    for line in crew_core::py::splitlines(out) {
-        if line.starts_with("  ") && line.contains('=') {
-            let k = crate::pyval::py_strip(line).split('=').next().unwrap_or("").to_string();
-            d.pills.insert(k);
-        } else if let Some((k, v)) = line.split_once('=') {
-            d.vals.insert(crate::pyval::py_strip(k).into(), crate::pyval::py_strip(v).into());
-        }
-    }
-    d
 }
 
 enum Lock {
@@ -206,10 +179,9 @@ pub fn main(args: &[String]) -> i32 {
     };
 
     let out = Writer::connect(dry);
-    // On the app's tmux, cmux's session store has none of its sessions: the
-    // pane files do (ADR 0085).
-    let reviewed = if out.tmux.is_some() { facts::reviewed_prs(&reviews_dir(), std::time::SystemTime::now()) } else { Default::default() };
-    let by_ws = if out.tmux.is_some() { facts::sessions_from_tmux() } else { facts::sessions_by_ws(&p) };
+    // The sessions are the pane files' (ADR 0085).
+    let reviewed = facts::reviewed_prs(&reviews_dir(), std::time::SystemTime::now());
+    let by_ws = facts::sessions_from_tmux();
     // A workspace's worktree is its root: pin, else its current_directory.
     let dir_of = |w: &Value| crew_core::worktree::root_or(&field(w, "description"), &field(w, "current_directory"));
     let rows = out.workspaces();
@@ -217,9 +189,6 @@ pub fn main(args: &[String]) -> i32 {
         return pyerr::crash(&format!("AttributeError: '{}' object has no attribute 'get'", py_str(bad)));
     }
     let mut taken: HashSet<String> = rows.iter().map(title_of).collect();
-
-    let state_by_ws: HashMap<String, SideState> =
-        rows.iter().map(|w| (field(w, "id"), parse_state(&out.sidebar_state(&field(w, "id"))))).collect();
 
     let jira = facts::jira_status(
         &p,
@@ -257,8 +226,6 @@ pub fn main(args: &[String]) -> i32 {
         let ws = field(w, "id");
         let title = title_of(w);
         let cwd = dir_of(w);
-        let empty = SideState::default();
-        let st = state_by_ws.get(&ws).unwrap_or(&empty);
 
         // Every Claude in the workspace, not only its active one: the
         // workspace is live while any of them lives, and its state is theirs
@@ -272,13 +239,12 @@ pub fn main(args: &[String]) -> i32 {
         let any_running = in_state("running").is_some();
         // The session that speaks for the workspace: a working one, else a
         // waiting one, else the first live one, else the active record.
-        let (sid, rec) = in_state("running")
+        let sid = in_state("running")
             .or_else(|| in_state("needsInput"))
             .or_else(|| live_recs.first())
-            .map(|(s, r)| (s.clone(), r.clone()))
-            .or_else(|| recs.first().cloned())
-            .unwrap_or_else(|| (String::new(), json!({})));
-        let lifecycle = field(&rec, "agentLifecycle");
+            .map(|(s, _)| s.clone())
+            .or_else(|| recs.first().map(|(s, _)| s.clone()))
+            .unwrap_or_default();
         let sids: Vec<&String> = recs.iter().map(|(s, _)| s).collect();
 
         // --- name ---------------------------------------------------------------
@@ -296,33 +262,13 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
 
-        // --- plan / progress / pill -----------------------------------------------
+        // --- task list ------------------------------------------------------------
+        // It goes in the registry, compared there; the tab shows the count.
         let plan = if sid.is_empty() { None } else { facts::plan(&p, &sid) };
-        let has_progress = st.vals.get("progress").map(String::as_str).unwrap_or("none") != "none";
-        if out.on_tmux() {
-            // The app's tmux: the task list goes in the registry, compared
-            // there. No progress bar or pill: the tab shows the count.
-            match out.todo(&ws, plan.as_ref().map(|pl| Value::Array(pl.items.clone())).as_ref()) {
-                Some("set") => note(&mut changes, &ws, format!("todo -> {}", crate::pyval::head(&plan.as_ref().map(|pl| pl.label.clone()).unwrap_or_default(), 48))),
-                Some(_) => note(&mut changes, &ws, "cleared stale todo (no task list)".into()),
-                None => {}
-            }
-        } else if let Some(pl) = &plan {
-            if st.vals.get("progress").map(String::as_str).unwrap_or("") != format!("{:.2} {}", pl.frac, pl.label) {
-                out.set_progress(&ws, pl.frac, &pl.label);
-                let items = pyjson::dumps_with(&Value::Array(pl.items.clone()), Opts { compact: true, ..Opts::default() });
-                out.todo_set(&ws, &items);
-                note(&mut changes, &ws, format!("progress -> {}", crate::pyval::head(&pl.label, 48)));
-            }
-        } else if has_progress {
-            out.clear_progress(&ws);
-            note(&mut changes, &ws, "cleared stale progress (no plan)".into());
-        }
-        let working = live && any_running && plan.as_ref().is_some_and(|pl| !pl.active.is_empty());
-        if st.pills.contains("claude") && !working {
-            out.clear_status("claude", &ws);
-            let who = if lifecycle.is_empty() { "no session" } else { &lifecycle };
-            note(&mut changes, &ws, format!("cleared stale task pill ({who})"));
+        match out.todo(&ws, plan.as_ref().map(|pl| Value::Array(pl.items.clone())).as_ref()) {
+            Some("set") => note(&mut changes, &ws, format!("todo -> {}", crate::pyval::head(&plan.as_ref().map(|pl| pl.label.clone()).unwrap_or_default(), 48))),
+            Some(_) => note(&mut changes, &ws, "cleared stale todo (no task list)".into()),
+            None => {}
         }
 
         // --- phase and signals --------------------------------------------------
@@ -331,14 +277,13 @@ pub fn main(args: &[String]) -> i32 {
         let root = roots.get(&ws).cloned().unwrap_or_default();
         let asking = Path::new(&join(&p.state, &format!("question-{ws}"))).exists();
         // The hooks' own roll-up of the panes: a turn that ended on a question
-        // reads idle in cmux's store, but its pane file says it waits on you.
+        // can read idle in the session's record, but its pane file says it
+        // waits on you.
         let pane_waits = crew_core::status::rollup(Path::new(&p.state), &ws).state == "needs_input";
         // Working is the panes' own word where crew has files for them (ADR:
-        // crew's pane files decide whether a pane is working): cmux's store
-        // can say running after crew's Stop closed the turn, and republishing
-        // that here is what kept idle workspaces reading as working. Only the
-        // files of sessions still alive count, as the board counts only live
-        // panes'; with none, the store's word stands.
+        // crew's pane files decide whether a pane is working). Only the files
+        // of sessions still alive count, as the board counts only live
+        // panes'; with none, the session record's word stands.
         let live_sids: HashSet<&str> = live_recs.iter().map(|(s, _)| s.as_str()).collect();
         let mine: Vec<crew_core::status::Pane> = crew_core::status::panes(Path::new(&p.state), &ws).into_iter()
             .filter(|f| f.state != "ended" && live_sids.contains(f.session.as_str())).collect();
@@ -354,8 +299,8 @@ pub fn main(args: &[String]) -> i32 {
         let mut probed: Vec<String> = probe.map(|(t, _, _)| t.clone()).unwrap_or_default();
         let fresh_false = probe.and_then(|(_, raw, _)| raw.get("fresh")) == Some(&Value::Bool(false));
         let blind = probe.is_some_and(|(_, _, ok)| !ok) || (!root.is_empty() && fresh_false);
-        // The PR, on the tmux backend: like the signals, only what a probe
-        // found out, never a blind one's "no PR".
+        // The PR: like the signals, only what a probe found out, never a
+        // blind one's "no PR".
         if let (Some((_, raw, _)), false) = (probe, blind) {
             out.pr(&ws, raw);
         }
@@ -413,19 +358,19 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
 
-        // The feed tokens, and a pin a SessionStart wrote since the rows were
-        // read, come from the description `d`.
+        // A pin a SessionStart wrote since the rows were read comes from the
+        // description `d`.
         let joined = |d: &str| {
             let pin = if tok.iter().any(|t| t.starts_with("root:")) {
                 None
             } else {
                 crew_core::worktree::root_of(d).map(|r| crew_core::worktree::root_tok(&r))
             };
-            tok.iter().cloned().chain(pin).chain(feed_tokens(d)).collect::<Vec<_>>().join(" ")
+            tok.iter().cloned().chain(pin).collect::<Vec<_>>().join(" ")
         };
         let mut want_desc = joined(&have_desc);
-        // A feed publish during this run must survive the write: take the feed
-        // tokens from a fresh read, as crew-feed itself merges.
+        // A pin written during this run must survive the write: take it from
+        // a fresh read.
         if want_desc != have_desc && !dry {
             if let Some(fresh) = out.live_description(&ws) {
                 want_desc = joined(&fresh);
@@ -433,11 +378,7 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
         if want_desc != have_desc {
-            if want_desc.is_empty() {
-                out.action(&ws, WorkspaceAction::ClearDescription);
-            } else {
-                out.action(&ws, WorkspaceAction::SetDescription(want_desc.clone()));
-            }
+            out.description(&ws, &want_desc);
             if without_stamp(&want_desc) != without_stamp(&have_desc) {
                 let s = without_stamp(&want_desc);
                 note(&mut changes, &ws, format!("signals -> {}", if s.is_empty() { "(cleared)".into() } else { s }));
@@ -445,38 +386,21 @@ pub fn main(args: &[String]) -> i32 {
         }
 
         // --- identity color -------------------------------------------------------
+        // The colour lives in crew-color's registry, which the app reads; a
+        // family's shades and its restores were written there by
+        // family_signals. A root with none yet is given one.
         let real = if root.is_empty() { String::new() } else { facts::realpath(&root) };
-        let have = field(w, "custom_color").to_uppercase();
         if let Some(c) = fam.wear.get(&real) {
-            if have != c.to_uppercase() {
-                out.action(&ws, WorkspaceAction::SetColor(c.clone()));
-                note(&mut changes, &ws, format!("color -> {c} (family shade)"));
-            }
+            note(&mut changes, &ws, format!("color -> {c} (family shade)"));
         } else if let Some(back) = fam.restore.get(&real) {
-            if !back.is_empty() && have != back.to_uppercase() {
-                out.action(&ws, WorkspaceAction::SetColor(back.clone()));
+            if !back.is_empty() {
                 note(&mut changes, &ws, format!("color -> {back} (restored after its family)"));
-            } else if back.is_empty() && !have.is_empty() {
-                out.action(&ws, WorkspaceAction::ClearColor);
-                note(&mut changes, &ws, "color cleared (it had none before its family)".into());
             }
-        } else if !root.is_empty() && have.is_empty() {
+        } else if !root.is_empty() {
             let hexv = color::color_for(&root, dry);
             if !hexv.is_empty() {
-                out.action(&ws, WorkspaceAction::SetColor(hexv.clone()));
                 note(&mut changes, &ws, format!("color -> {hexv}"));
             }
-        }
-
-        // --- lane -------------------------------------------------------------------
-        let lane = out.lane(&ws);
-        let who = if lifecycle.is_empty() { "no session".to_string() } else { lifecycle.clone() };
-        if !lane.is_empty() && !live {
-            out.lane_auto(&ws);
-            note(&mut changes, &ws, format!("released stuck lane '{lane}' (session gone)"));
-        } else if lane == "needs-attention" && !want_desc.contains("phase:waiting") {
-            out.lane_auto(&ws);
-            note(&mut changes, &ws, format!("released 'needs-attention' ({who}, not blocked)"));
         }
     }
 
@@ -519,10 +443,9 @@ pub fn main(args: &[String]) -> i32 {
             }
         };
         let mut msgs: Vec<String> = Vec::new();
-        // On tmux, a PR a lookout review follows has its red checks from
-        // pr_watch, whose banner opens the review on them: one banner each.
-        let watched = out.tmux.is_some()
-            && raw.get("url").and_then(Value::as_str).and_then(facts::pr_key).is_some_and(|k| reviewed.contains(&k));
+        // A PR a lookout review follows has its red checks from pr_watch,
+        // whose banner opens the review on them: one banner each.
+        let watched = raw.get("url").and_then(Value::as_str).and_then(facts::pr_key).is_some_and(|k| reviewed.contains(&k));
         if Some(&sig["ci"]) != pg("ci") && !watched {
             if ci == "fail" {
                 let fails: Vec<String> = match raw.get("ciFail") {
@@ -555,12 +478,7 @@ pub fn main(args: &[String]) -> i32 {
         }
         if !msgs.is_empty() && truthy(Some(&prev)) {
             let body = format!("#{} {}", raw.get("pr").map(py_str).unwrap_or_default(), msgs.join(" · "));
-            out.notify(Notify {
-                title: label,
-                subtitle: Some("crew:pr".into()),
-                body: Some(body),
-                workspace: Some(ws.clone()),
-            });
+            out.notify("pr", &label, &body, &ws);
             note(&mut changes, &ws, format!("notified: {}", msgs.join(" · ")));
             // Chime on good news only.
             let good = (ci == "pass" && pg("ci") == Some(&json!("fail")))
@@ -577,8 +495,8 @@ pub fn main(args: &[String]) -> i32 {
     // Pane state files whose workspace is gone, or whose Claude died without
     // a session-end hook, would hold their workspace's roll-up: they go, and
     // the workspace's question and asked markers are rolled up again.
-    // Not on a run where cmux listed nothing (it was restarting): that is no
-    // proof any workspace is gone.
+    // Not on a run where the registry listed nothing: that is no proof any
+    // workspace is gone.
     if !dry && !rows.is_empty() && Path::new(&p.state).is_dir() {
         let live_ws: HashSet<String> = rows.iter().map(|w| field(w, "id")).collect();
         let dir = Path::new(&p.state);
@@ -589,24 +507,24 @@ pub fn main(args: &[String]) -> i32 {
         let day_ms = 86_400_000u64;
         let now_ms = crew_core::history::now_ms();
         let mut touched: HashSet<String> = HashSet::new();
-        // cmux's list answers for one window: a workspace missing from it is
-        // gone only when no Claude of it is alive either.
+        // A workspace missing from the list is gone only when no Claude of it
+        // is alive either.
         let ws_alive = |ws: &str| by_ws.get(ws).is_some_and(|l| l.iter().any(|(_, r)| facts::live(r)));
         // The Bosun's workspace (a registry row with a kind) is left out of
         // every list, so it would read as gone: its pane files are not ours
         // to prune. Its supervisor reads them to know when it is idle.
-        let kinded = if out.tmux.is_some() { crew_core::backend::tmux::TmuxBackend::default().kinded_ids() } else { HashSet::new() };
+        let kinded = crew_core::backend::tmux::TmuxBackend::default().kinded_ids();
         for pane in crew_core::status::all(dir) {
             if kinded.contains(&pane.ws.to_ascii_uppercase()) {
                 continue;
             }
-            // On the app's tmux a record carries `live` (a claude process on
-            // the pane's terminal) and no pid. A pane file still working there
-            // with no Claude is marked ended, not removed: the pane is still
-            // open, and its session id is what resumes it.
+            // A record carries `live` (a claude process on the pane's
+            // terminal) and no pid. A pane file still working with no Claude
+            // is marked ended, not removed: the pane is still open, and its
+            // session id is what resumes it.
             // Its own workspace's record: one session id may sit in two.
             let own = by_ws.get(&pane.ws).and_then(|l| l.iter().find(|(s, _)| *s == pane.session)).map(|(_, r)| r);
-            let tmux_dead = out.tmux.is_some() && live_ws.contains(&pane.ws) && claude_gone_on_tmux(&pane, own);
+            let tmux_dead = live_ws.contains(&pane.ws) && claude_gone_on_tmux(&pane, own);
             if tmux_dead {
                 if crew_core::status::end_stale_locked(dir, pane.key(), pane.at) {
                     touched.insert(pane.ws.clone());
@@ -636,11 +554,10 @@ pub fn main(args: &[String]) -> i32 {
             let r = crew_core::status::rollup(dir, ws);
             crew_core::status::write_markers(dir, ws, &r);
             // The pruned pane may have been what pinned the lane: with nothing
-            // left that pins it, the lane goes back to cmux's own.
+            // left that pins it, its marker goes.
             let marker = Path::new(&p.state).join(format!("lane-{ws}"));
             if r.lane == crew_core::status::Lane::Auto && marker.exists() {
                 let _ = fs::remove_file(&marker);
-                out.lane_auto(ws);
                 changes.push((crate::pyval::head(ws, 8), "released the lane its pruned pane held".into()));
             }
         }
@@ -763,16 +680,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sidebar_state_parses_pills_and_values() {
-        let st = parse_state("progress=0.50 1/2\n  claude=Running\nlabel = x \n");
-        assert_eq!(st.vals.get("progress").map(String::as_str), Some("0.50 1/2"));
-        assert_eq!(st.vals.get("label").map(String::as_str), Some("x"));
-        assert!(st.pills.contains("claude"));
-    }
-
-    #[test]
-    fn feed_tokens_and_stamp() {
-        assert_eq!(feed_tokens("ci:pass feed:perm feedby:9 x feedx:1"), vec!["feed:perm", "feedby:9"]);
+    fn the_stamp_is_left_out_of_the_comparison() {
         assert_eq!(without_stamp("a synced:12 b"), "a b");
     }
 
@@ -787,6 +695,6 @@ mod tests {
         assert!(!claude_gone_on_tmux(&p("ended"), Some(&dead)), "already ended");
         assert!(!claude_gone_on_tmux(&p("working"), Some(&live)));
         assert!(!claude_gone_on_tmux(&p("working"), None), "no record is no proof");
-        assert!(!claude_gone_on_tmux(&p("working"), Some(&json!({"pid": 1}))), "a cmux record has no live");
+        assert!(!claude_gone_on_tmux(&p("working"), Some(&json!({"pid": 1}))), "a record with no live says nothing");
     }
 }

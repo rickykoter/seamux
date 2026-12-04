@@ -9,24 +9,24 @@
 //! Spawned detached by the stop event. It asks `asked judge` (TypeSafe), drops
 //! the answer if the transcript moved on since the stop, records the ranking
 //! extras through judgments --record, and on "asked" marks the pane as
-//! waiting on you (the roll-up then sets the lane, the phase and the
-//! asked-<ws> marker the next tool use clears) and raises the banner.
+//! waiting on you (the roll-up then sets the lane and the asked-<ws>
+//! marker the next tool use clears).
 
 use crate::events::{self, line, Hook};
 use crate::spawn;
 
 pub fn main(args: &[String]) -> i32 {
     use std::io::Write;
-    let Some((cmux, ws, state)) = events::guard() else { return 0 };
-    let mut h = Hook::new(cmux, ws, state, events::read_payload());
+    let Some((ws, state)) = events::guard() else { return 0 };
+    let mut h = Hook::new(ws, state, events::read_payload());
     let size_at_stop = args.first().cloned().unwrap_or_default();
     let log = h.state.join("asked.log");
 
     // What the judge shows Jev beyond the transcript (asked::state_of): the
-    // workspace's label and its pull request, CI and review tokens. Both from
-    // files, never a cmux call: a judgment moves nothing in cmux.
+    // workspace's label and its pull request, CI and review tokens, both
+    // read from files.
     let label = h.label();
-    // crew-sync's facts: the board's sidebar cache on cmux, else the tmux registry.
+    // crew-sync's facts, as crew-core's published store keeps them.
     let signals = crew_core::published::of(&h.state, &crew_core::backend::tmux::state_dir(), &h.ws).signals();
     let judged = match serde_json::from_str::<serde_json::Value>(&h.payload) {
         Ok(serde_json::Value::Object(mut m)) => {
@@ -83,13 +83,10 @@ pub fn main(args: &[String]) -> i32 {
     // This pane waits on you: its asked text becomes the workspace's
     // asked-<ws> marker (the app's Desk reads the question there), and the
     // hold marker sends the next tool use here to take it back.
-    let q = question.clone();
-    h.settle(true, &[], move |p| {
+    h.settle(move |p| {
         p.state = "needs_input".into();
-        p.asked = Some(q);
+        p.asked = Some(question);
     });
     h.history("needs_input", "asked");
-    let body = if question.is_empty() { "Claude is waiting on you".to_string() } else { question };
-    h.notify("crew:blocked", &body);
     0
 }

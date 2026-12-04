@@ -1,9 +1,8 @@
 //! The served board's feed: one worker per server builds the ranked state
-//! from cmux events, plan-state stat and a heartbeat (as `crew-board watch`
-//! does) and hands each change to every /board/events subscriber. No request
-//! thread waits on a build. The worker stops a minute after the last
-//! subscriber leaves (the event tail and plan watcher it wakes on stay, one
-//! of each per server). Each build also writes the click table, so /do
+//! when a watched file changes or the heartbeat beats, and hands each change
+//! to every /board/events subscriber. No request thread waits on a build.
+//! The worker stops a minute after the last subscriber leaves (the file
+//! watcher it wakes on stays, one per server). Each build also writes the click table, so /do
 //! resolves the rows the page shows.
 
 use std::collections::VecDeque;
@@ -19,10 +18,6 @@ use crate::state::{self, Opts};
 
 pub const BOARD_JS: &str = include_str!("inject/board.js");
 
-const WAKE_EVENTS: [&str; 6] = [
-    "agent.hook.Notification", "agent.hook.Stop", "workspace.created",
-    "workspace.closed", "workspace.renamed", "workspace.selected",
-];
 const IDLE_STOP: Duration = Duration::from_secs(60);
 
 /// CREW_BOARD_HEARTBEAT seconds (30 by default): the backstop for what no
@@ -44,7 +39,7 @@ struct Inner {
     subs: Vec<Sub>,
     last: Option<String>,
     running: bool,
-    /// The event tail and the plan watcher: started once, for the server's life.
+    /// The file watcher: started once, for the server's life.
     watching: bool,
 }
 
@@ -117,11 +112,6 @@ impl Feed {
         }
         if !inner.watching {
             inner.watching = true;
-            // cmux's events wake the board only when cmux is its backend;
-            // on tmux, watch_plans' pane-file and registry checks do.
-            if crate::backend::kind() == crew_core::backend::Kind::Cmux {
-                std::thread::spawn(move || self.tail_events());
-            }
             std::thread::spawn(move || self.watch_plans());
         }
         if !inner.running {
@@ -194,7 +184,7 @@ impl Feed {
                 }
             }
             if woke {
-                // Coalesce a burst: created+renamed+selected arrive together.
+                // Coalesce a burst: one change often writes several files.
                 std::thread::sleep(Duration::from_millis(150));
                 self.clear_dirty();
             }
@@ -212,41 +202,6 @@ impl Feed {
             }
             last_payload = Some(payload);
             self.publish(pyjson::dumps(&d));
-        }
-    }
-
-    fn tail_events(&self) {
-        let mut backoff = Duration::from_secs(1);
-        // Said once when the stream goes away, not on every retry.
-        let mut said = false;
-        loop {
-            let stream = crate::cmux_cli::client().and_then(|c| {
-                c.events(cmux::EventOptions {
-                    names: WAKE_EVENTS.iter().map(|s| s.to_string()).collect(),
-                    cursor_file: None,
-                    reconnect: false,
-                })
-                .ok()
-            });
-            match stream {
-                Some(events) => {
-                    backoff = Duration::from_secs(1);
-                    said = false;
-                    for _ in events {
-                        self.mark_dirty();
-                    }
-                    crate::cmux_cli::failed();
-                }
-                None => {
-                    if !said {
-                        log("board feed: no cmux event stream; the heartbeat carries the board");
-                        said = true;
-                    }
-                    crate::cmux_cli::failed();
-                }
-            }
-            std::thread::sleep(backoff);
-            backoff = (backoff * 2).min(Duration::from_secs(30));
         }
     }
 

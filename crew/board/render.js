@@ -800,18 +800,6 @@ function __boardRender(d, env) {
     return out ? '<div class="foot' + (one ? " one" : "") + '">' + out + "</div>" : "";
   }
 
-  // A blocked ask has a deadline. The bar is a CSS animation whose duration IS
-  // the time remaining, so it drains in real time and finishes exactly when the
-  // window closes -- no resident timer, and no number that would be a lie by the
-  // next push. (The board pushes every 120s; the window is about that long.)
-  function feed(a) {
-    if (!a.feedby) return "";
-    var left = a.feedby - Math.floor(Date.now() / 1000);
-    if (left < 1) return "";
-    return '<div class="feed" title="The reply window closes at ' + esc(clockOf(a.feedby * 1000)) + '">' +
-      '<span class="feedbar" style="animation-duration:' + left + 's"></span></div>';
-  }
-
   var host = $("rows");
   // Cross-push memory lives on the DOM, the one thing both worlds can see. Without it a
   // one-shot success ripple would either never fire or fire on every push.
@@ -1097,7 +1085,7 @@ function __boardRender(d, env) {
   // Everything under a card's head: what was said, the reply window, the
   // buttons, the footer.
   function body(a) {
-    return (a.said || a.limited || reasonOf(a) ? '<p class="said">' + saidOf(a) + "</p>" : "") + heldOf(a) + thumb(a) + feed(a) + paneList(a) + buttons(a) + foot(a, true);
+    return (a.said || a.limited || reasonOf(a) ? '<p class="said">' + saidOf(a) + "</p>" : "") + heldOf(a) + thumb(a) + paneList(a) + buttons(a) + foot(a, true);
   }
 
   // A command bash-guard held in one of the card's panes (rank.rs held_row):

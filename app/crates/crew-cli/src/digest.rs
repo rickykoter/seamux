@@ -17,7 +17,7 @@ use std::time::Duration;
 use crew_core::py::{civil_from_days, days_from_civil, percent_g, splitlines};
 use serde_json::Value;
 
-use crate::pypath::{basename, join};
+use crate::pypath::basename;
 use crate::pyval::{head, py_str, py_strip, truthy};
 use crate::{proc, sibling};
 
@@ -413,47 +413,9 @@ fn run(args: &[String]) -> i32 {
     }
 
     // --- sessions still waiting ----------------------------------------------------------
-    // On the app's tmux, cmux's store has none of its sessions: the pane files do.
-    let on_tmux = tmux_waiting();
-    if let Some(stuck) = on_tmux.clone().filter(|s| !s.is_empty()) {
+    // The pane files say which sessions wait on you.
+    if let Some(stuck) = tmux_waiting().filter(|s| !s.is_empty()) {
         print_waiting(stuck);
-    }
-    let store = join(&crate::pypath::home(), ".cmuxterm/claude-hook-sessions.json");
-    if let (None, Some(Value::Object(st))) = (&on_tmux, crate::pyval::read_json(&store)) {
-        let sessions = match st.get("sessions") {
-            Some(Value::Object(o)) => Some(o.clone()),
-            Some(v) if truthy(Some(v)) => None,
-            _ => Some(Default::default()),
-        };
-        let mut stuck: Option<Vec<(f64, String, String)>> = sessions.as_ref().map(|_| Vec::new());
-        for (sid, rec) in sessions.iter().flatten() {
-            let Some(list) = stuck.as_mut() else { break };
-            let Some(r) = rec.as_object() else {
-                stuck = None;
-                break;
-            };
-            if r.get("agentLifecycle") != Some(&Value::String("needsInput".into())) {
-                continue;
-            }
-            let cwd = r.get("cwd").filter(|v| truthy(Some(v))).map(py_str).unwrap_or_default();
-            let updated = match r.get("updatedAt").filter(|v| truthy(Some(v))) {
-                None => 0.0,
-                Some(v) => match v.as_f64() {
-                    Some(f) => f,
-                    None => {
-                        stuck = None;
-                        break;
-                    }
-                },
-            };
-            let name = Some(basename(&cwd).to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| head(sid, 8));
-            // time.time() per record, as the Python reads it: equal ages break
-            // toward the later record.
-            list.push((crew_core::py::now() - updated, name, cwd));
-        }
-        if let Some(stuck) = stuck.filter(|s| !s.is_empty()) {
-            print_waiting(stuck);
-        }
     }
 
     // --- silent panes: working, with no hook event past the threshold ---------------

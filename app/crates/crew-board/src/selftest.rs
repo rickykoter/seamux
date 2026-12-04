@@ -2,7 +2,7 @@
 //! silently (crew doctor runs it). Route resolution and its refusals, the
 //! mermaid swap, /open's refusals, the usage template's contract, billing
 //! mode from a file, token and port reuse, and ask delivery against a fake
-//! terminal. No server or cmux needed; it reads the real plans directory.
+//! terminal. No server or terminal needed; it reads the real plans directory.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

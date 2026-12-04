@@ -5,20 +5,17 @@ status line, in a throwaway HOME. No app, no network.
 The hooks run through crew/hooks/seamux-hook.sh and seamux-asked.sh, so the
 work is this branch's `seamux crew-hook` and `seamux asked-hook`, from a copy
 of the crew tree. In that copy every tool a hook spawns (crew-sync,
-crew-feed, crew-color, crew-listen, crew-artifacts, cachefacts, asked,
-judgments) is a stub that appends its argv to a spawn log, and
-SEAMUX_TOOLS_BY_PATH makes seamux run those stubs, so a detached spawn is
-asserted by name rather than run for real.
+crew-color, crew-artifacts, cachefacts, asked, judgments) is a stub that
+appends its argv to a spawn log, and SEAMUX_TOOLS_BY_PATH makes seamux run
+those stubs, so a detached spawn is asserted by name rather than run for
+real.
 
-Logic both backends share runs on the tmux backend (plan remove-cmux):
-tmux_fixture's machine, with a registry, a real tmux server on its own
-socket and crew's pane files, and each hook run as in an app pane
-(SEAMUX_WORKSPACE_ID, SEAMUX_PANE_ID, SEAMUX_BACKEND=tmux). There a hook
-writes pane files, markers and the registry, and never cmux. What a hook
-writes to cmux alone (the lane and the description's phase tokens, banners,
-the tab name and colour, the progress pill, the status line's cmux colour)
-and triage keep their checks against fakecmux (`cmux` on PATH and
-$CREW_CMUX), marked "cmux only", to go with that code.
+Every hook runs on the app's tmux backend: tmux_fixture's machine, with a
+registry, a real tmux server on its own socket and crew's pane files, and
+each hook run as in an app pane (SEAMUX_WORKSPACE_ID, SEAMUX_PANE_ID,
+SEAMUX_BACKEND=tmux). A hook writes pane files, markers and the registry.
+A `cmux` on PATH (and $CREW_CMUX) only logs its argv, so a check can say
+that nothing called cmux.
 
 What is asserted, per event and tool:
 
@@ -27,16 +24,16 @@ What is asserted, per event and tool:
   - session: options rendered first (with CLAUDE_PLUGIN_ROOT), the session
     marker (never under CREW_ADOPT), the registry's title from the branch's
     ticket, the worktree pin, crew-color's colour, an idle pane and a history
-    line; on cmux the tab name, the colour and crew-listen;
+    line;
   - pretool: no hold means no binary; a lane marker is released, except for
     AskUserQuestion or a subagent's tool use; a turn-end ask is taken back;
   - ask / answered / notification: the pane's state and question, the lane
-    and question markers; on cmux the lane, phase, banner text and crew-feed;
-  - task: the pane's progress label; on cmux the bar, checklist and pill;
+    and question markers;
+  - task: the pane's progress label;
   - stop: stop_hook_active is a no-op; the review lane only on unreviewed
     work; throttled crew-sync; cachefacts --stop's stdout reaching Claude
     and --sleep detached; crew-artifacts index; the turn-end follow-up only
-    with TypeSafe available; on cmux the feed tokens, phase and banner;
+    with TypeSafe available;
   - background work: each task on the pane's list until it ends;
   - end: lane released, the pane ended;
   - asked-hook: a judgment of "asked" marks the pane, lane and asked marker;
@@ -47,8 +44,7 @@ What is asserted, per event and tool:
     another's ask;
   - StopFailure: the pane stopped with what limited it, until the next prompt;
   - options, merge_settings and statusline: their files and lines (the
-    colour lead from the registry and crew-color on tmux, from cmux on cmux);
-  - triage, cmux's notification hook, on fakecmux.
+    colour lead from the registry and crew-color).
 
     python3 crew/tools/hooks_probe.py      exit 0 when all hold
 """
@@ -67,7 +63,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SRC = os.environ.get("PROBE_CREW_SRC") or os.path.join(REPO, "crew")
-FAKE = os.path.join(HERE, "fakecmux.py")
 sys.path.insert(0, HERE)
 import crew_impl  # noqa: E402
 
@@ -137,12 +132,17 @@ def put_exe(path, text):
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-for rel in ("bin/crew-sync", "bin/crew-feed", "bin/crew-color", "bin/crew-listen",
-            "bin/crew-artifacts", "bin/crew-code", "bin/crew-sandbox", "hooks/cachefacts", "hooks/asked", "board/judgments"):
+for rel in ("bin/crew-sync", "bin/crew-color",
+            "bin/crew-artifacts", "hooks/cachefacts", "hooks/asked", "board/judgments"):
     put_exe(os.path.join(CREW, rel), STUB)
 
-put_exe(os.path.join(BIN, "cmux"), f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
-put_exe(os.path.join(NOCC, "cmux"), f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
+# No hook calls cmux: one that did would land in this log.
+CLOG = os.path.join(T, "cmux.log")
+put_exe(os.path.join(BIN, "cmux"), f'''#!{sys.executable}
+import sys
+with open({CLOG!r}, "a") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+''')
 put_exe(os.path.join(BIN, "ccusage"), f'''#!{sys.executable}
 import os, sys
 with open(os.environ["PROBE_SPAWN_LOG"], "a") as fh:
@@ -193,20 +193,10 @@ open(TRANSCRIPT, "w").write('{"type":"user"}\n')
 SIZE = str(os.path.getsize(TRANSCRIPT))
 
 # --- running things -----------------------------------------------------------------
-FAKE_DIR = os.path.join(T, "cmux")
-os.makedirs(FAKE_DIR)
-DB = os.path.join(FAKE_DIR, "workspaces.json")
-CLOG = os.path.join(FAKE_DIR, "cmux.log")
 
 
-def row(desc="", color="", title="thing", ws="ws-1"):
-    return {"id": ws, "ref": "workspace:1", "title": title, "current_directory": WT,
-            "custom_color": color, "description": desc}
-
-
-def reset(rows=None, state=True):
-    """A fresh fake cmux, spawn log and (by default) crew state."""
-    json.dump(rows if rows is not None else [row()], open(DB, "w"))
+def reset(state=True):
+    """A fresh cmux log, spawn log and (by default) crew state."""
     open(CLOG, "w").close()
     open(SPAWN, "w").close()
     if state:
@@ -214,23 +204,19 @@ def reset(rows=None, state=True):
         os.makedirs(STATE)
         # Throttled by default: a fresh stamp means no crew-sync spawn.
         open(os.path.join(STATE, "sync-stamp"), "w").write(str(int(time.time())))
-        open(os.path.join(STATE, "listen.off"), "w").close()
 
 
-def env_for(ws="ws-1", path=BIN, **extra):
+def env_for(path=BIN, **extra):
+    """A tool's env with no workspace: the throwaway HOME, the crew copy."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CMUX_", "CLAUDE_PLUGIN_", "CREW_", "TYPESAFE", "PROBE_",
                                 "XDG_", "SEAMUX_")) and k not in ("TMUX", "TMUX_PANE")}
-    env.update(HOME=HOME, XDG_CACHE_HOME=CACHE, FAKE_CMUX_DIR=FAKE_DIR,
-               CREW_CMUX=os.path.join(path, "cmux"), PROBE_SPAWN_LOG=SPAWN,
-               CREW_LIVE=LIVE, PATH=path + os.pathsep + SYS_PATH)
+    env.update(HOME=HOME, XDG_CACHE_HOME=CACHE, CREW_CMUX=os.path.join(BIN, "cmux"),
+               PROBE_SPAWN_LOG=SPAWN, CREW_LIVE=LIVE, PATH=path + os.pathsep + SYS_PATH)
     # What crew_impl.env adds, with CREW_HOME on the copy under test.
     # SEAMUX_TOOLS_BY_PATH: seamux spawns crew tools from the copy, by path,
     # so the stubs below log each spawn.
-    env.update(CREW_CMUX_TRANSPORT="cli", CREW_HOME=CREW,
-               SEAMUX_TOOLS_BY_PATH="1")
-    if ws:
-        env["CMUX_WORKSPACE_ID"] = ws
+    env.update(CREW_HOME=CREW, SEAMUX_TOOLS_BY_PATH="1")
     env.update({k: v for k, v in extra.items() if v is not None})
     return env
 
@@ -269,10 +255,6 @@ def run(argv, stdin="", env=None, settle=True):
     return r
 
 
-def hook(event, stdin=None, **env):
-    return run(hook_argv(event), payload() if stdin is None else stdin, env_for(**env))
-
-
 def quiet():
     """Wait until the detached spawns stop writing, so an absence means absence."""
     last, steady = None, 0
@@ -302,14 +284,6 @@ def spawns():
     return open(SPAWN).read().splitlines()
 
 
-def desc(ws="ws-1"):
-    return next((w.get("description") for w in json.load(open(DB)) if w["id"] == ws), None)
-
-
-def color(ws="ws-1"):
-    return next((w.get("custom_color") for w in json.load(open(DB)) if w["id"] == ws), None)
-
-
 def marker(name):
     return os.path.exists(os.path.join(STATE, name))
 
@@ -333,7 +307,7 @@ M.pane(P, "ws-1", WT)
 
 def tenv(pane=P, ws="ws-1", **extra):
     """A hook's env in a tmux pane of the app: SEAMUX_* ids, no CMUX_*."""
-    env = env_for(ws=None)
+    env = env_for()
     env.update(M.env(cache=CACHE))
     if ws:
         env["SEAMUX_WORKSPACE_ID"] = ws
@@ -349,7 +323,7 @@ def thook(event, stdin=None, pane=P, **env):
 
 def treset(desc="", title="thing", state=True):
     """reset(), and ws-1's registry record afresh."""
-    reset([row()], state)
+    reset(state)
     M.workspace("ws-1", title, WT, description=desc)
 
 
@@ -372,14 +346,14 @@ def rws(ws="ws-1"):
 
 
 print("as seamux (%s): %s" % (crew_impl.seamux_bin(), ", ".join(
-    t for t in ("crew-hook", "asked-hook", "options", "merge_settings", "statusline", "triage")
+    t for t in ("crew-hook", "asked-hook", "options", "merge_settings", "statusline")
     if crew_impl.has(t))))
 
 # --- the guard ------------------------------------------------------------------------
 print("guard")
 treset()
 r = run(hook_argv("session"), payload(), tenv(ws=None))
-check("with no workspace (no SEAMUX_WORKSPACE_ID, no CMUX_WORKSPACE_ID) a hook does nothing",
+check("with no workspace (no SEAMUX_WORKSPACE_ID) a hook does nothing",
       r.returncode == 0 and not r.stdout and not log() and not marker("session-s-1")
       and not tpane() and rws().get("title") == "thing", f"{log()} {rws()}")
 r = thook("session", CREW_DISABLED="1")
@@ -442,44 +416,6 @@ check("with CLAUDE_PLUGIN_ROOT, the plugin's options are rendered at session sta
       got.get("jira") == {"enabled": True, "site": "acme.atlassian.net"}, json.dumps(got))
 os.remove(os.path.join(LIVE, "integrations.json"))
 
-# cmux only: the workspace and tab names, the colour and crew-listen are cmux's.
-reset([row(desc="ci:green")])
-hook("session")
-L = log()
-check("cmux: the workspace is named for the branch's ticket", f"rename-workspace {LABEL}" in L, L)
-check("cmux: the tab is named dir · branch", f"rename-tab repo · {BRANCH}" in L, L)
-check("cmux: a blank colour is filled from crew-color assign",
-      f"crew-color assign {WT}" in spawns()
-      and "workspace-action --action set-color --color #1565C0" in L and color() == "#1565C0",
-      "\n".join(L + spawns()))
-check("cmux: the description is pinned to the worktree in one write",
-      desc() == f"ci:green root:{WT}" and sum("set-description" in l for l in L) == 1, f"{desc()} {L}")
-check("cmux: names, then colour, in that order",
-      [l.split()[0] for l in L if l.split()[0] in ("rename-workspace", "rename-tab", "sidebar-state")]
-      == ["rename-workspace", "rename-tab", "sidebar-state"], L)
-check("cmux: listen.off keeps crew-listen from starting", not any(s.startswith("crew-listen") for s in spawns()))
-
-reset([row(color="#922B21")])
-hook("session")
-check("cmux: a colour already set is left alone",
-      not any("set-color" in l for l in log()) and not any("crew-color" in s for s in spawns())
-      and color() == "#922B21", "\n".join(log()))
-
-reset()
-os.remove(os.path.join(STATE, "listen.off"))
-hook("session")
-check("cmux: without listen.off, crew-listen is started", wait_for(lambda: "crew-listen" in spawns()), spawns())
-reset()
-os.remove(os.path.join(STATE, "listen.off"))
-open(os.path.join(STATE, "listen.pid"), "w").write(str(os.getpid()))
-hook("session")
-check("cmux: …but not when listen.pid names a live process", "crew-listen" not in spawns(), spawns())
-
-reset()
-hook("session", stdin=payload(cwd=MAIN_WT))
-check("cmux: on main the tab is the directory and main",
-      "rename-workspace plain" in log() and "rename-tab plain · main" in log(), log())
-
 # --- pretool ----------------------------------------------------------------------------
 print("pretool")
 treset()
@@ -519,14 +455,6 @@ touch("disabled")
 thook("pretool", stdin=payload(tool_name="Bash"))
 check("the disabled file holds even on the hot path", marker("lane-ws-1") and not tpane())
 
-# cmux only: the lane and the phase token.
-reset([row(desc="phase:waiting ci:green")])
-touch("lane-ws-1")
-touch("asked-ws-1")
-hook("pretool", stdin=payload(tool_name="Edit"))
-check("cmux: the lane goes back to auto and the phase to working",
-      log()[:1] == ["workspace status set auto"] and desc() == "ci:green phase:working", f"{desc()} {log()}")
-
 # --- ask / answered / notification ----------------------------------------------------
 print("ask, answered, notification")
 treset("ci:green")
@@ -553,45 +481,6 @@ treset()
 thook("notification", stdin=payload(notification_type="idle_prompt", message="Claude is waiting for your input"))
 check("Claude Code's idle reminder marks nothing", not tpane() and not marker("lane-ws-1"), tpane())
 
-# cmux only: the lane, the phase, the banners and crew-feed.
-reset([row(desc="ci:green")])
-hook("ask", stdin=payload(tool_name="AskUserQuestion",
-                          tool_input={"questions": [{"question": "Which of the two?"}]}))
-L = log()
-check("cmux: ask pins needs-attention and publishes phase:waiting",
-      "workspace status set needs-attention" in L and desc() == "ci:green phase:waiting", f"{desc()} {L}")
-check("cmux: …and raises a blocked banner with the question",
-      f"notify --title {LABEL} --subtitle crew:blocked --body Which of the two?" in L, L)
-reset()
-hook("ask", stdin=payload(tool_name="AskUserQuestion", tool_input={"questions": []}))
-check("cmux: an ask with no question text still says something",
-      f"notify --title {LABEL} --subtitle crew:blocked --body Claude asked you a question" in log(),
-      log())
-reset([row(desc="phase:waiting")])
-touch("question-ws-1")
-touch("lane-ws-1")
-hook("answered", stdin=payload(tool_name="AskUserQuestion"))
-check("cmux: answered sets the lane to auto and the phase to working",
-      "workspace status set auto" in log() and desc() == "phase:working", f"{desc()} {log()}")
-reset([row(desc="phase:waiting")])
-hook("answered", stdin=payload(tool_name="AskUserQuestion"))
-check("cmux: …and with no lane override there is nothing to release",
-      not any(l.startswith("workspace status") for l in log()), log())
-reset()
-hook("notification", stdin=payload(message="Claude needs your permission to use Bash"))
-L = log()
-check("cmux: notification pins needs-attention and publishes phase:waiting",
-      "workspace status set needs-attention" in L and desc() == "phase:waiting", f"{desc()} {L}")
-check("cmux: …publishes the pending ask through crew-feed",
-      wait_for(lambda: "crew-feed publish ws-1" in spawns()), spawns())
-check("cmux: …and banners the message",
-      f"notify --title {LABEL} --subtitle crew:blocked --body Claude needs your permission to use Bash"
-      in L, L)
-reset()
-hook("notification", stdin=payload())
-check("cmux: a notification with no message says Claude needs attention",
-      f"notify --title {LABEL} --subtitle crew:blocked --body Claude needs attention" in log(), log())
-
 # --- task -------------------------------------------------------------------------------
 print("task")
 TASKS = os.path.join(HOME, ".claude", "tasks", "s-1")
@@ -609,21 +498,6 @@ treset()
 thook("task", stdin=payload(session_id="s-none", tool_name="TodoWrite"))
 check("no tasks directory: working, with no progress", tstate() == "working" and not tpane().get("progress"),
       tpane())
-
-# cmux only: the sidebar's progress bar, checklist and pill.
-reset()
-hook("task", stdin=payload(tool_name="TaskUpdate"))
-L = log()
-check("cmux: the progress bar is done/total with the task in flight",
-      "set-progress 0.3333 --label 1/3 · Doing B" in L, L)
-todo = next((l for l in L if l.startswith("todo set ")), "")
-check("cmux: the checklist is set in one call, in numeric file order",
-      json.loads(todo[len("todo set "):] or "[]") == [
-          {"text": "Do A", "state": "completed"}, {"text": "Do B", "state": "in-progress"},
-          {"text": "Do C", "state": "pending"}], todo)
-check("cmux: the pill names the in-flight task",
-      "set-status claude Doing B --icon list.bullet --color #4C8DFF" in L, L)
-check("cmux: …and the phase is working", desc() == "phase:working", desc())
 
 # --- stop -------------------------------------------------------------------------------
 print("stop")
@@ -718,42 +592,6 @@ check("…which is removed once it was read",
       wait_for(lambda: not [f for f in os.listdir(STATE) if f.startswith("asked-payload-")]),
       os.listdir(STATE))
 check("…and no cmux call through it all", not log(), log())
-
-# cmux only: the claude status, the description's tokens and the banners.
-reset([row(desc=FEED)])
-hook("stop")
-L = log()
-check("cmux: the claude status is cleared", "clear-status claude" in L, L)
-check("cmux: a clean tree sets no lane", not any(l.startswith("workspace status") for l in L), L)
-check("cmux: phase and the five feed tokens are dropped in one write, others kept",
-      desc() == "ci:green" and sum("set-description" in l for l in L) == 1, f"{desc()} {L}")
-check("cmux: the turn banner names the branch",
-      f"notify --title {LABEL} --subtitle crew:turn --body Turn complete — {BRANCH}" in L, L)
-N = notes()
-check("cmux: …and the notification log gets it as a turn, not shown (cmux hides crew:turn)",
-      bool(N) and N[-1].get("kind") == "turn" and N[-1].get("shown") is False
-      and N[-1].get("why") == "no banner on cmux" and N[-1].get("title") == f"{LABEL} · done"
-      and N[-1].get("source") == "hook", N[-1:] if N else N)
-open(CLOG, "w").close()
-hook("stop")
-check("cmux: nothing to clear is nothing to write", not any("description" in l for l in log()), log())
-PLAIN = os.path.join(T, "plain-dir")
-os.makedirs(PLAIN, exist_ok=True)
-reset([row()])
-hook("stop", stdin=payload(cwd=PLAIN))
-check("cmux: outside a repo the banner has no branch, titled with the directory",
-      "notify --title plain-dir --subtitle crew:turn --body Turn complete" in log(), log())
-open(os.path.join(WT, "dirty.txt"), "w").write("x\n")
-reset()
-hook("stop")
-check("cmux: a dirty tree sets the review lane", "workspace status set review" in log(), log())
-os.remove(os.path.join(WT, "dirty.txt"))
-reset([row(desc="phase:working")])
-hook("stop", PROBE_ASKED_AVAILABLE="0", PROBE_ASKED_RC="0",
-     PROBE_ASKED_OUT='0.910\nWhich of the two?\n{"stuck": 0.1}')
-check("cmux: a turn judged asked raises the blocked banner and publishes phase:waiting",
-      wait_for(lambda: any("--subtitle crew:blocked" in l for l in log()) and desc() == "phase:waiting"),
-      f"{desc()} {log()}")
 
 # --- background work (Stop's background_tasks, SubagentStart, SubagentStop) ------------
 # Payloads shaped as Claude Code 2.1.319 sends them: a background agent and a
@@ -882,22 +720,6 @@ PF = tpane()
 check("the session's end drops its background list", PF["state"] == "ended" and "background" not in PF, PF)
 check("…and no background step called cmux", not log(), log())
 
-# cmux only: the phase, the claude status and the banners while work runs on.
-reset([row(desc="phase:working")])
-hook("stop", stdin=payload(background_tasks=[AGENT, FLOW], last_assistant_message="launched"))
-L = log()
-check("cmux: background work keeps phase:working and the claude status",
-      desc() == "phase:working" and "clear-status claude" not in L, f"{desc()} {L}")
-check("cmux: …and the turn banner says what still runs",
-      any(l.endswith("2 still running in the background") for l in L), L)
-hook("permreq", stdin=payload(agent_id="a1", agent_type="general-purpose", tool_name="Bash"))
-check("cmux: a background agent's permission prompt raises a banner naming it",
-      any("crew:blocked" in l and "judge is waiting on a permission prompt (Bash)" in l for l in log()), log())
-open(CLOG, "w").close()
-hook("stop", stdin=payload(background_tasks=[]))
-check("cmux: a later stop with nothing in the background clears the claude status",
-      "clear-status claude" in log(), log())
-
 # --- asked-hook ----------------------------------------------------------------------
 print("asked-hook")
 
@@ -947,21 +769,6 @@ asked(0, '0.910\nWhich?\n{}', size="1")
 check("a transcript that grew since the stop makes the judgment stale",
       not tpane() and not any(s.startswith("judgments") for s in spawns()), spawns())
 
-# cmux only: the lane, the phase and the banner.
-reset([row(desc="phase:working")])
-asked(0, '0.910\nWhich of the two?\n{"stuck": 0.1, "urgency": 2.0}', env=env_for)
-L = log()
-check("cmux: asked sets needs-attention, phase:waiting and a banner with the question",
-      "workspace status set needs-attention" in L and desc() == "phase:waiting"
-      and f"notify --title {LABEL} --subtitle crew:blocked --body Which of the two?" in L, L)
-reset([row(desc="phase:working")])
-asked(1, '0.120\nDone.\n{"stuck": 0.0}', env=env_for)
-check("cmux: not asked moves nothing in cmux", not log() and desc() == "phase:working", log())
-reset()
-asked(0, '0.910\n\n', env=env_for)
-check("cmux: asked with no banner line says Claude is waiting on you",
-      f"notify --title {LABEL} --subtitle crew:blocked --body Claude is waiting on you" in log(), log())
-
 # --- end -------------------------------------------------------------------------------
 print("end")
 treset("ci:green")
@@ -970,14 +777,6 @@ touch("lane-ws-1")
 thook("end")
 check("end releases the lane and the pane ends",
       not marker("lane-ws-1") and tstate() == "ended" and not log(), f"{tpane()} {log()}")
-
-# cmux only: the status and the phase.
-reset([row(desc="ci:green phase:working")])
-touch("lane-ws-1")
-hook("end")
-check("cmux: end sets the lane to auto, clears the status and drops the phase",
-      "workspace status set auto" in log() and "clear-status claude" in log()
-      and desc() == "ci:green", f"{desc()} {log()}")
 
 # --- two panes in one workspace --------------------------------------------------------
 # Each pane writes its own pane-<pane>.json and the workspace's markers are
@@ -1057,39 +856,12 @@ check("a compaction's SessionStart leaves the pane working, and pins the worktre
       tstate(SA) == "working" and rws().get("description") == f"root:{WT}", f"{tpane(SA)} {rws()}")
 check("…and no two-pane step called cmux", not log(), log())
 
-# cmux only: the phase and the claude status follow the roll-up.
-def cstate(s):
-    f = os.path.join(STATE, f"pane-{s}.json")
-    return json.load(open(f)).get("state") if os.path.exists(f) else None
-
-reset([row(desc="ci:green")])
-hook("prompt", CMUX_SURFACE_ID="SA")
-hook("ask", stdin=ASK, CMUX_SURFACE_ID="SB")
-open(CLOG, "w").close()
-hook("stop", CMUX_SURFACE_ID="SA")
-L = log()
-check("cmux: A's turn ending keeps B's waiting phase, lane and claude status",
-      desc() == "ci:green phase:waiting" and not any(l == "workspace status set auto" for l in L)
-      and "clear-status claude" not in L, f"{desc()} {L}")
-hook("answered", stdin=payload(tool_name="AskUserQuestion"), CMUX_SURFACE_ID="SB")
-check("cmux: B answered: the lane is set to auto, the phase is working",
-      "workspace status set auto" in log() and desc() == "ci:green phase:working", f"{desc()} {log()}")
-open(CLOG, "w").close()
-hook("end", CMUX_SURFACE_ID="SA")
-check("cmux: A's session ending while B works keeps phase:working and B's claude status",
-      desc() == "ci:green phase:working" and "clear-status claude" not in log()
-      and cstate("SA") == "ended", f"{desc()} {log()}")
-hook("end", CMUX_SURFACE_ID="SB")
-check("cmux: the last pane ending drops the phase and clears the status",
-      desc() == "ci:green" and "clear-status claude" in log(), f"{desc()} {log()}")
-
 # A pane with only SEAMUX_* ids, in its own workspace on the machine: its
 # hooks write the pane file and never call cmux or start crew-listen.
 print("a pane with no cmux (SEAMUX_* only)")
 M.workspace("ws-t", "t", WT)
 M.pane("PT", "ws-t", WT)
 treset()
-os.remove(os.path.join(STATE, "listen.off"))
 tmux = dict(pane="PT", ws="ws-t")
 r = run(hook_argv("session"), payload(), tenv(**tmux))
 check("SessionStart with only SEAMUX_* runs, calls no cmux and starts no crew-listen",
@@ -1190,38 +962,6 @@ run([BASH, os.path.join(CREW, "hooks", "seamux-hook.sh"), "pretool"], payload(to
 check("…and pretool's fast path finds its hold and clears it",
       "limited" not in tpane() and tstate() == "working" and not marker(f"hold-{P}"), tpane())
 check("…and no StopFailure step called cmux", not log(), log())
-
-# cmux only: the banners and the phase.
-reset([row(desc="phase:working")])
-hook("prompt")
-limits(five_hour={"used_percentage": 100, "resets_at": reset_at},
-       seven_day={"used_percentage": 40, "resets_at": reset_at + 86400})
-open(CLOG, "w").close()
-hook("stopfail", stdin=stopfail("rate_limit"))
-note = [l for l in log() if l.startswith("notify ")]
-check("cmux: a limit's banner names the window and the reset, and the phase goes",
-      len(note) == 1 and "--subtitle crew:limit --body Stopped: 5h limit · resets " in note[0]
-      and desc() == "", f"{note} {desc()}")
-hook("prompt")
-open(CLOG, "w").close()
-hook("stopfail", stdin=stopfail("overloaded"))
-note = [l for l in log() if l.startswith("notify ")]
-check("cmux: an overload's banner says the app will try again",
-      len(note) == 1 and "--body Stopped: API overloaded (You've hit your limit) · seamux will try again" in note[0], note)
-hook("prompt")
-open(CLOG, "w").close()
-hook("stopfail", stdin=stopfail("authentication_failed"))
-note = [l for l in log() if l.startswith("notify ")]
-check("cmux: a lost login's banner promises no retry",
-      len(note) == 1 and note[0].endswith("--body Stopped: logged out (You've hit your limit)"), note)
-hook("prompt")
-open(CLOG, "w").close()
-hook("stopfail", stdin=stopfail("teapot"))
-check("cmux: an error Claude Code does not name calls no cmux", not log(), log())
-os.remove(os.path.join(STATE, "limits.json"))
-open(CLOG, "w").close()
-hook("stopfail", stdin=stopfail("billing_error"))
-check("cmux: a spend limit's banner says so", any("--body Stopped: Spend limit reached" in l for l in log()), log())
 
 # --- options ---------------------------------------------------------------------------
 print("options")
@@ -1408,11 +1148,11 @@ def blocks(*bs):
     json.dump({"blocks": list(bs)}, open(BLOCKS, "w"))
 
 
-def statusline(stdin="{}", ws=None, path=BIN, **env):
+def statusline(stdin="{}", path=BIN, **env):
     # Each case changes ccusage's answer: the Rust line's 45 s cache is off.
     env.setdefault("CREW_CCUSAGE_TTL", "0")
     return run(tool_argv("statusline"), stdin,
-               env_for(ws=ws, path=path, PROBE_CCUSAGE_BLOCKS=BLOCKS, PROBE_CCUSAGE_MONTHLY=MONTHLY,
+               env_for(path=path, PROBE_CCUSAGE_BLOCKS=BLOCKS, PROBE_CCUSAGE_MONTHLY=MONTHLY,
                        **env), settle=False)
 
 
@@ -1423,39 +1163,23 @@ def tint(hexcolor, text):
     return f"\033[38;2;{r_};{g_};{b_}m{text}\033[0m"
 
 
-reset([row(color="#196F3D", title="thing")])
+reset()
 WINDOW = "⏱ 42% of 5h window (420k/1.0M) · 2h 10m left · ↗ 78% by reset"
 blocks({"isGap": False, "totalTokens": 1_000_000},
        {"isGap": True, "totalTokens": 9_000_000},
        {"isActive": True, "totalTokens": 420_000,
         "projection": {"remainingMinutes": 130, "totalTokens": 780_000}})
 r = statusline()
-check("outside cmux: the window line alone", r.stdout == WINDOW + "\n", repr(r.stdout))
+check("with no workspace: the window line alone", r.stdout == WINDOW + "\n", repr(r.stdout))
 check("…asking ccusage for blocks", "ccusage blocks --json" in spawns(), spawns())
-r = statusline(ws="ws-1")
-check("in cmux: the workspace's colour bar and title lead, lifted for dark terminals",
-      r.stdout == tint("#196F3D", "▊") + " " + tint("#196F3D", "thing") + "  " + WINDOW + "\n",
-      repr(r.stdout))
-cache = json.load(open(COLORS))
-check("…and the colour is cached per workspace", cache.get("ws-1", {}).get("color") == "#196F3D"
-      and cache["ws-1"].get("title") == "thing", json.dumps(cache))
-open(CLOG, "w").close()
-statusline(ws="ws-1")
-check("a cached colour costs no cmux call", not log(), log())
-cache["ws-1"]["at"] = 0
-json.dump(cache, open(COLORS, "w"))
-statusline(ws="ws-1")
-check("a stale one is refreshed", "workspace list --json" in log(), log())
-
-# On the tmux backend the lead is crew-color's colour for the pinned
-# worktree and the registry's title, cached the same way.
+# In a workspace the lead is crew-color's colour for the pinned worktree
+# and the registry's title, cached per workspace.
 import hashlib  # noqa: E402
 COLREG = os.path.join(STATE, "colors")
 os.makedirs(COLREG, exist_ok=True)
 open(os.path.join(COLREG, hashlib.md5(WT.encode()).hexdigest()), "w").write(
     f"NAME=forest\nROOT={WT}\nCOLOR=#196F3D\n")
 M.workspace("ws-1", "thing", WT, description=f"root:{WT}")
-os.remove(COLORS)
 
 
 def tstatusline(stdin="{}", **env):
@@ -1466,7 +1190,7 @@ def tstatusline(stdin="{}", **env):
 
 open(CLOG, "w").close()
 r = tstatusline()
-check("on tmux: crew-color's colour and the registry's title lead, with no cmux call",
+check("crew-color's colour and the registry's title lead, with no cmux call",
       r.stdout == tint("#196F3D", "▊") + " " + tint("#196F3D", "thing") + "  " + WINDOW + "\n"
       and not log(), repr(r.stdout) + f" {log()}")
 cache = json.load(open(COLORS))
@@ -1480,10 +1204,6 @@ json.dump(cache, open(COLORS, "w"))
 r = tstatusline()
 check("…and a stale one is read again from the registry", tint("#196F3D", "renamed") in r.stdout, repr(r.stdout))
 M.workspace("ws-1", "thing", WT)
-reset([row(color="", title="thing")])
-os.remove(COLORS)
-r = statusline(ws="ws-1")
-check("no colour: no lead", r.stdout == WINDOW + "\n", repr(r.stdout))
 r = statusline(CREW_BLOCK_BUDGET="2000000")
 check("CREW_BLOCK_BUDGET overrides the largest block", r.stdout.startswith(
     "⏱ 21% of 5h window (420k/2.0M) · 2h 10m left · ↗ 39% by reset"), r.stdout)
@@ -1597,105 +1317,6 @@ r = statusline()
 check("an integer past 64 bits divides as Python's does",
       r.stdout == "⏱ 100% of 5h window (123456789012345685803008.0M/123456789012345685803008.0M)\n",
       r.stdout)
-
-# --- triage (cmux's notification hook) --------------------------------------------------
-print("triage")
-TLOG = os.path.join(STATE, "triage.log")
-
-
-def triage(policy, ws_rows=None, raw=None, **env):
-    if ws_rows is not None:
-        reset(ws_rows)
-    else:
-        open(CLOG, "w").close()
-        open(SPAWN, "w").close()
-    stdin = raw if raw is not None else json.dumps(policy)
-    return run(tool_argv("triage"), stdin, env_for(ws=None, **env))
-
-
-def note(sub, ws="ws-1", key="workspaceId", **effects):
-    return {"notification": {"title": "t", "subtitle": sub, "body": "b", key: ws},
-            "effects": effects or {"desktop": True, "sound": True, "record": True, "markUnread": True}}
-
-
-def tlog():
-    return open(TLOG).read() if os.path.exists(TLOG) else ""
-
-
-p = {"notification": {"title": "Claude", "subtitle": "other", "body": "é"},
-     "effects": {"desktop": True, "sound": True}}
-r = triage(p, [row()])
-check("a notification without a crew marker is printed back as cmux proposed it",
-      r.stdout == json.dumps(p) and r.returncode == 0 and not log(), r.stdout)
-p = note("crew:turn")
-r = triage(p)
-want = json.loads(json.dumps(p))
-want["effects"].update(desktop=False, sound=False)
-check("crew:turn keeps the sidebar but loses the banner and the sound", r.stdout == json.dumps(want),
-      r.stdout)
-for raw in ("not json", "[1, 2]", '{"notification": 5}', "{\r\n"):
-    r = triage(None, raw=raw)
-    check(f"input it cannot read is echoed unchanged: {raw!r}",
-          r.stdout == raw.replace("\r\n", "\n") and r.returncode == 0, repr(r.stdout))
-r = triage(note("crew:sync-now"))
-check("crew:sync-now fires crew-sync and switches every effect off",
-      wait_for(lambda: "crew-sync" in spawns()) and r.stdout == json.dumps(dict(
-          note("crew:sync-now"), effects={"desktop": False, "sound": False, "record": False,
-                                          "markUnread": False})), r.stdout)
-check("…and logs the fire to triage.log", "fire: " in tlog() and "crew-sync" in tlog(), tlog())
-triage(note("crew:feed-allow"))
-check("crew:feed-allow replies once through crew-feed",
-      wait_for(lambda: "crew-feed reply once ws-1" in spawns()), spawns())
-triage(note("crew:feed-deny", key="workspace_id"))
-check("crew:feed-deny replies deny, reading the workspace_id spelling too",
-      wait_for(lambda: "crew-feed reply deny ws-1" in spawns()), spawns())
-triage(note("crew:code"), [row()])
-check("crew:code opens the row's resolved directory",
-      wait_for(lambda: f"crew-code {WT}" in spawns()) and "sidebar-state --workspace ws-1" in log(),
-      spawns())
-triage(note("crew:code", ws="ws-x"), [row()])
-check("…and hands over the id when it has no directory",
-      wait_for(lambda: "crew-code --workspace ws-x" in spawns()), spawns())
-triage(note("crew:sandbox-up"), [row()])
-check("crew:sandbox-up builds around the resolved directory",
-      wait_for(lambda: f"crew-sandbox up {WT}" in spawns()), spawns())
-triage(note("crew:sandbox-down", ws="ws-x"), [row()])
-check("crew:sandbox-down without one names the workspace",
-      wait_for(lambda: "crew-sandbox --workspace ws-x down" in spawns()), spawns())
-host = dict(row(ws="ws-2", title="host"), selected=True)
-r = triage(note("crew:reclaim"), [row(), host])
-reclaim = os.path.join(CREW, "bin", "crew-reclaim")
-check("crew:reclaim opens a terminal in another workspace, runs the dry run there and keeps it",
-      "new-pane --type terminal --direction down --workspace ws-2 --focus true" in log()
-      and f'respawn-pane --surface surface:900 --command {reclaim} ws-1; exec "${{SHELL:-/bin/zsh}}" -l'
-      in log() and "rename-tab --surface surface:900 reclaim" in log() and not spawns(), log())
-r = triage(note("crew:reclaim"), [row()])
-check("…and with nowhere else to put it, says how to run it, never running it",
-      f"notify --title crew --subtitle reclaim --body could not open a terminal — run: crew-reclaim {WT}"
-      in log() and "respawn-pane" not in log(), log())
-triage(note("crew:plan-go"), [row()])
-check("crew:plan-go runs deep-plan's go in a login shell, then crew-sync",
-      wait_for(lambda: "crew-sync" in spawns()) and "fire: /bin/sh -lc PATH=" in tlog(), tlog())
-triage(note("crew:plan-go", ws="ws-x"), [row()])
-check("…and with no directory to name, drops it and says so",
-      "plan-go DROPPED: no cwd (ws='ws-x')" in tlog() and not spawns(), tlog())
-r = triage(note("crew:archive", ws=""), [row()])
-check("crew:archive with no workspace archives nothing", "archive : no workspace" in tlog()
-      and "workspace close" not in log(), tlog())
-bad = b'{"notification": {"subtitle": "crew:turn", "body": "\xff"}, "effects": {"sound": true}}'
-r = subprocess.run(tool_argv("triage"), input=bad, env=env_for(ws=None, LC_ALL="C", LANG="C"),
-                   capture_output=True, timeout=30)
-check("bytes that are not UTF-8 still get cmux's policy back", r.returncode == 0 and r.stdout
-      and b"crew:turn" in r.stdout, r.stdout)
-triage(dict(note("crew:feed-allow"), notification={"subtitle": "crew:feed-allow", "workspaceId": 5}))
-check("a workspace id that is not a string fails the fire, logged, and runs nothing",
-      "fire FAILED:" in tlog() and "not int" in tlog() and not wait_for(lambda: spawns(), 1.0), tlog())
-r = triage(dict(note("crew:reclaim"), notification={"subtitle": "crew:reclaim", "workspaceId": 5}), [row()])
-check("…and a reclaim for one echoes the input, opening nothing",
-      json.loads(r.stdout)["effects"]["desktop"] is True and "new-pane" not in log(), r.stdout)
-r = triage(note("crew:turn"), CREW_ARCHIVE_BUDGET="soon")
-check("a CREW_ARCHIVE_BUDGET that is not a number fails before reading anything",
-      r.returncode == 1 and not r.stdout, r.stdout)
 
 M.close()
 shutil.rmtree(MT, ignore_errors=True)

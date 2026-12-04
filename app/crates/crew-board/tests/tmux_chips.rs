@@ -1,5 +1,5 @@
 //! The board's code and sandbox chips on the tmux backend run crew's own
-//! scripts with the row's worktree, as triage does on cmux. A fake crew home
+//! scripts with the row's worktree. A fake crew home
 //! stands in for the scripts: each writes the arguments it was given.
 //! (Its own process, so SEAMUX_BACKEND is read before anything picks.)
 

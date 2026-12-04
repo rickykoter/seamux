@@ -1,5 +1,5 @@
 //! The intent server: a loopback HTTP server that serves the plan, review,
-//! ask and usage pages and turns a click into a cmux command
+//! ask and usage pages and turns a click into an action (act.rs)
 //! (crew/board/crew-board-intent).
 //!
 //! Security, as the Python's: bound to 127.0.0.1; every acting route needs
@@ -13,7 +13,7 @@
 //! Python's ThreadingHTTPServer with BaseHTTPRequestHandler does.
 //!
 //!   seamux crew-board-intent             serve (or leave a live one alone)
-//!   seamux crew-board-intent --status    {"running", "port", "cmux"}
+//!   seamux crew-board-intent --status    {"running", "port"}
 //!   seamux crew-board-intent --selftest  offline checks
 //!   --usage-json | --lock-test RID N [--jitter]   probe entry points
 
@@ -346,7 +346,7 @@ fn is_html(headers: &[(&str, String)]) -> bool {
 /// any local program could hold its port: a developer running the app under
 /// Vite sets CREW_INTENT_FRAME_ANCESTORS=http://localhost:5173 for the intent
 /// server (as does a demo harness on another port).
-/// cmux's browser pane loads a page top-level, which frame-ancestors does not
+/// A browser tab loads a page top-level, which frame-ancestors does not
 /// touch. intent.js posts to and accepts messages from these same origins.
 pub fn parent_origins() -> Vec<String> {
     let mut out: Vec<String> = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
@@ -370,7 +370,7 @@ fn origin_ok(o: &str) -> bool {
 /// CSP frame-ancestors for a page this server answers on `port`. 'self' and
 /// its two loopback names are for a page that frames another of these pages.
 /// No X-Frame-Options: SAMEORIGIN would refuse the app's frame in any engine
-/// that honoured it over CSP, and every engine the app and cmux use reads
+/// that honoured it over CSP, and every engine the app uses reads
 /// frame-ancestors.
 pub fn frame_ancestors(port: u16) -> String {
     let mut v = vec!["'self'".to_string(), format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")];
@@ -577,12 +577,12 @@ pub fn health_body() -> String {
 }
 
 /// What the intent server on `port` says of itself on /health: its pid and
-/// its backend ("cmux" for a server from before backends existed).
+/// its backend ("tmux" when it names none).
 pub fn running_backend(port: u16) -> Option<(u32, String)> {
     let (_, _, body) = health_head(port, IDENTIFY_WAIT, IDENTIFY_CAP).ok()?;
     let v: Value = serde_json::from_slice(&body).ok()?;
     let pid = v.get("pid")?.as_u64()? as u32;
-    let backend = v.get("backend").and_then(Value::as_str).unwrap_or("cmux").to_string();
+    let backend = v.get("backend").and_then(Value::as_str).unwrap_or("tmux").to_string();
     Some((pid, backend))
 }
 
@@ -944,11 +944,8 @@ pub(crate) fn selftest_bind_port() -> Option<u16> {
 /// Start the server, or leave a live one alone.
 pub fn serve() -> i32 {
     let _ = std::fs::create_dir_all(state_dir());
-    // The backend, picked before the first request: a pick can wait for cmux,
-    // and /health must answer at once.
-    let _ = crate::backend::kind();
     // One server at a time, held for its life. crew-listen, `crew-board open`
-    // and cmux's "Crew board" command can each start one at the same moment;
+    // and the seamux app can each start one at the same moment;
     // without the lock both pass the check below, the loser binds a random
     // port and rewrites the port and token files under the winner's pages.
     // Read once and removed, so nothing this server starts inherits it.
@@ -1075,11 +1072,9 @@ pub fn serve() -> i32 {
 
 pub fn status() -> i32 {
     let cur = current();
-    let cmux = cmux::resolve_cli_bin().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "cmux".into());
     println!("{}", pyjson::dumps_indent(&json!({
         "running": cur.is_some(),
         "port": cur.map(|c| json!(c.0)).unwrap_or(Value::Null),
-        "cmux": cmux,
     }), 2));
     0
 }
@@ -1098,8 +1093,8 @@ pub fn main(args: &[String]) -> i32 {
         return crate::review::lock_test(rid, n, has("--jitter"));
     }
     if let Some(i) = args.iter().position(|a| a == "--wake-tab") {
-        // --wake-tab NAME URL [--select WS]: the Wake's tab group, as /do and
-        // /artifacts/open drive it.
+        // --wake-tab NAME URL [--select WS]: the Wake, as /do and
+        // /artifacts/open open it.
         let (Some(name), Some(url)) = (args.get(i + 1), args.get(i + 2)) else {
             eprintln!("crew-board-intent: --wake-tab NAME URL [--select WS]");
             return 2;

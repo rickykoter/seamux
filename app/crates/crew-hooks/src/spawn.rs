@@ -1,8 +1,7 @@
 //! How crew-hooks starts another crew tool.
 //!
 //! A tool seamux registers runs as `seamux <tool>` on this executable; one it
-//! does not register runs from the crew tree by path (`bin/crew-code`, ...).
-//! crew-code, crew-sandbox and crew-reclaim are bash and always run by path.
+//! does not register runs from the crew tree by path (`bin/crew-sync`, ...).
 //!
 //! `SEAMUX_TOOLS_BY_PATH=1` runs every tool by path. hooks_probe sets it: its
 //! copied crew tree holds logging stubs for the tools a hook spawns, at the
@@ -15,24 +14,18 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 /// This crate's own tools: never run by path.
-const OWN: &[&str] = &["options", "merge_settings", "statusline", "triage", "crew-hook", "asked-hook"];
+const OWN: &[&str] = &["options", "merge_settings", "statusline", "crew-hook", "asked-hook"];
 
 /// Where a tool run by path lives in the crew tree.
 fn path_of(name: &str) -> &'static str {
     match name {
         "cachefacts" => "hooks/cachefacts",
         "asked" => "hooks/asked",
-        "workspaces" => "hooks/workspaces",
         "options" => "hooks/options",
         "judgments" => "board/judgments",
         "crew-sync" => "bin/crew-sync",
-        "crew-feed" => "bin/crew-feed",
         "crew-color" => "bin/crew-color",
-        "crew-listen" => "bin/crew-listen",
         "crew-artifacts" => "bin/crew-artifacts",
-        "crew-code" => "bin/crew-code",
-        "crew-sandbox" => "bin/crew-sandbox",
-        "crew-reclaim" => "bin/crew-reclaim",
         _ => "",
     }
 }
@@ -56,16 +49,6 @@ fn registered() -> &'static [String] {
             _ => Vec::new(),
         }
     })
-}
-
-/// The cmux client: the socket (or the CLI the environment asks for), else
-/// the cmux CLI when the socket cannot be reached, which is what the Python
-/// and bash, CLI-only, would still have run.
-pub fn connect() -> Option<cmux::Cmux> {
-    match cmux::Cmux::connect() {
-        Ok(c) => Some(c),
-        Err(_) => cmux::resolve_cli_bin().ok().and_then(|b| cmux::Cmux::open(cmux::Transport::Cli(b)).ok()),
-    }
 }
 
 fn by_path() -> bool {

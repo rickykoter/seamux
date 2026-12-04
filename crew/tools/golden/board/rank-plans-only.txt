@@ -5,4 +5,4 @@ T · 6 plans
   attend   r                          {{Alignment check not taken.}} 0 increments are locked behind it.
   wilt     f                          {{Increment 2's check `test-a` failed.}}
   done     d                          Every increment is done; the gate has retired.
-  quiet    cmux unreachable — plan state only, no workspaces
+  quiet    no workspaces on the app's tmux yet — plan state only

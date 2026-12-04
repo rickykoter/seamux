@@ -5,10 +5,10 @@
 //!                                                   (+ current, pane_files: the cards' panes)
 //!   seamux crew-board write-targets [FILE]          the click table from a state
 //!
-//! open, push, watch, tidy, close and usage drove the Dock surface the cutover
-//! retired. The board is now the page the intent server serves at /board, live
-//! on its own: `open` and `usage` open the served pages in a cmux tab, and the
-//! others say where the board went rather than send anyone to the Python.
+//!   seamux crew-board open | usage                  the served /board or /usage page
+//!
+//! The board is the page the intent server serves at /board, live on its
+//! own: `open` and `usage` open the served pages in the browser.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -20,15 +20,11 @@ use serde_json::{json, Map, Value};
 
 use crew_core::{py, pyjson};
 
-use crate::cmux_cli::{self, cmux};
 use crate::pyval::{get, py_str, truthy};
 use crate::rank;
 
-/// A fast pass will not trust a cached sidebar-state row older than this.
-const FAST_MAX_AGE: i64 = 300;
-
-/// crew-board's docstring, which the Python prints for an unknown subcommand.
-const DOC: &str = "crew-board — the agent board: who needs you, ranked, in a cmux Dock browser surface.\n\n    crew-board open            create the Dock surface and load the board\n    crew-board push            gather, rank, push one update into the page\n    crew-board push --fast     the same, reusing cached branch/PR (~190ms vs ~2.1s)\n    crew-board watch [secs]    event-driven; [secs] is the backstop heartbeat (30s)\n    crew-board state [--json]  the ranked state, without touching cmux\n    crew-board tidy            close duplicate board surfaces\n    crew-board close           close the surface\n    crew-board usage           open the spend dashboard (ccusage) as a Dock tab\n\n    crew-board state --json --fixture FILE   rank {\"plans\", \"workspaces\"} from FILE\n    crew-board write-targets [FILE]          the click table from a state (stdin if no FILE)\n\nThe last two are for probes: they let a probe drive the ranking and the click\ntable through the command line, so the same probe can run against the Python\nand the Rust board (`seamux crew-board`) alike.\n\nWhy a browser surface rather than the sidebar: the custom-sidebar interpreter has no\n@State, no text input, and can only bind cmux's own workspace data -- so it cannot host\na ranked list built from deep-plan state and agent output. A Dock browser surface has\nnone of those limits, and `cmux browser addscript` pushes state into a page that is\nalready open, so the surface never reloads and nothing stateful is lost.\n\nClickable. Rows and chips dispatch through crew-board-intent, a loopback HTTP server, and\nintent.js is pushed alongside the renderer on every update. See board/README.md for why a\nserver rather than the four routes that do not work. A click carries only (row id, action);\ncrew-board-intent resolves the target from the snapshot write_targets() leaves behind.\n\nStill not trusted to act unilaterally: `go N` and `reclaim` post the same `crew:*`\nnotification RPC the Swift sidebar used, and hooks/triage.py gates them -- including its\nconfirm-before-delete on reclaim. The board asks; it does not authorize.\n\nWhimsy carry-over: the four row states are whimsy's shader events -- EV_ATTEND,\nEV_RUNNING, EV_FAILURE (wilt), EV_SUCCESS (ripple) -- with its Everforest constants and,\nmost importantly, its principle: nothing animates unless something is happening. The\ncat in the header states the same thing in one word, the ranking animates when it\nactually changes, and a board with nothing on it is completely still.";
+/// What crew-board prints for an unknown subcommand.
+const DOC: &str = "crew-board — the agent board: who needs you, ranked.\n\n    crew-board open            open the served board (/board) in the browser\n    crew-board usage           open the spend dashboard (/usage) in the browser\n    crew-board state [--json]  the ranked state\n\n    crew-board state --json --fixture FILE   rank {\"plans\", \"workspaces\"} from FILE\n    crew-board write-targets [FILE]          the click table from a state (stdin if no FILE)\n\nThe last two are for probes: they let a probe drive the ranking and the click\ntable through the command line.\n\nThe board is served live by crew-board-intent, a loopback HTTP server: the seamux\napp's Board tab frames it. A click carries only (row id, action); crew-board-intent\nresolves the target from the snapshot write_targets() leaves behind.\n\nWhimsy carry-over: the four row states are whimsy's shader events -- EV_ATTEND,\nEV_RUNNING, EV_FAILURE (wilt), EV_SUCCESS (ripple) -- with its Everforest constants and,\nmost importantly, its principle: nothing animates unless something is happening. The\ncat in the header states the same thing in one word, the ranking animates when it\nactually changes, and a board with nothing on it is completely still.";
 
 pub fn state_dir() -> PathBuf {
     py::home().join(".cache").join("cmux-crew")
@@ -98,13 +94,9 @@ fn git_state_now(dir: &str) -> (String, bool) {
     (branch, dirty)
 }
 
-fn sidebar_cache_file() -> PathBuf {
-    state_dir().join("board-sidebar.json")
-}
-
 // ------------------------------------------------------------------ gather
 
-/// deep-plan's tracked plans, keyed by worktree root. Works with cmux down.
+/// deep-plan's tracked plans, keyed by worktree root. Works with the backend down.
 pub fn plans() -> Map<String, Value> {
     let node = crate::act::node().unwrap_or_else(|| "node".into());
     crew_core::plan_rows::rows(&node).map(by_root).unwrap_or_default()
@@ -130,7 +122,7 @@ pub fn remote_slug(cwd: &str) -> String {
     if let Some(s) = SLUGS.lock().unwrap().get_or_insert_with(HashMap::new).get(cwd) {
         return s.clone();
     }
-    let (ok, out) = cmux_cli::run("git", &["-C", cwd, "remote", "get-url", "origin"], Duration::from_secs(5));
+    let (ok, out) = crate::spawn::run("git", &["-C", cwd, "remote", "get-url", "origin"], Duration::from_secs(5));
     let mut slug = String::new();
     if ok && !out.is_empty() {
         let mut u = out.trim().to_string();
@@ -155,14 +147,6 @@ pub fn notes() -> Value {
     Value::Array(v.iter().map(n::Entry::to_json).collect())
 }
 
-fn load_sidebar_cache() -> Map<String, Value> {
-    std::fs::read_to_string(sidebar_cache_file())
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-}
-
 fn save_json(path: &PathBuf, v: &Value) {
     let _ = std::fs::create_dir_all(state_dir());
     let _ = py::write_atomic(path, pyjson::dumps(v).as_bytes());
@@ -173,8 +157,8 @@ fn s_or(v: &Value, default: Value) -> Value {
 }
 
 /// The rows for the tmux backend's workspaces: its registry, each folder's
-/// git state and commits. No sidebar there, so no PR yet (crew-sync's facts
-/// fill the chips), and the colour crew-color registered for the worktree.
+/// git state and commits, crew-sync's facts for the chips, and the colour
+/// crew-color registered for the worktree.
 /// What crew-sync last published for a tmux workspace: its description
 /// tokens and its pull request ({n, state, url}, or null).
 pub type Facts = HashMap<String, (String, Value)>;
@@ -191,8 +175,8 @@ pub fn tmux_rows(
         .map(|w| {
             let (branch, dirty) = if w.cwd.is_empty() { ("none".to_string(), false) } else { git_state(&w.cwd) };
             let mine: Vec<&crew_core::backend::PaneRow> = live.iter().filter(|p| p.workspace.eq_ignore_ascii_case(&w.id)).collect();
-            // No sidebar to carry the phase: token, so it comes from the
-            // panes' own files, rolled up as the hook rolls them up for cmux.
+            // The phase: token comes from the panes' own files, rolled up as
+            // the hook rolls them up.
             let panes: Vec<crew_core::status::Pane> = mine.iter().filter_map(|p| pane(&p.id)).collect();
             let rolled = crew_core::status::rollup_of(&panes);
             let phase = rolled.phase();
@@ -217,8 +201,7 @@ pub fn tmux_rows(
             let pr_str = |k: &str| pr.get(k).and_then(Value::as_str).unwrap_or("").to_string();
             // The colour crew-color gave the worktree, keyed by its root (the
             // root: pin, else its folder, or the worktree that folder sits in:
-            // colors::peek_within); none when it gave none, as cmux shows no
-            // custom_color then.
+            // colors::peek_within); none when it gave none.
             let color = if w.cwd.is_empty() { String::new() } else {
                 color(&crew_core::worktree::root_or(&synced, &w.cwd)).unwrap_or_default()
             };
@@ -232,167 +215,43 @@ pub fn tmux_rows(
         .collect()
 }
 
-/// [{id, title, cwd, desc, running, branch, pr, ...}]. Empty when the
-/// backend is down: cmux's list, or the app's tmux registry.
-pub fn workspaces(fast: bool, forced: Option<&str>) -> Vec<Value> {
-    if let Some(b) = crate::backend::tmux() {
-        let rows = b.workspaces().unwrap_or_default();
-        let live = b.panes(None).unwrap_or_default();
-        let dir = state_dir();
-        let facts: Facts = crew_core::backend::tmux::TmuxBackend::default()
-            .facts()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, d, pr)| (id.to_ascii_uppercase(), (d, pr)))
-            .collect();
-        let mut out = tmux_rows(&rows, &live, forced, &|p| crew_core::status::read(&dir, p), &facts, &crew_core::colors::peek_within);
-        // The speaking session's task list, as crew-sync last wrote it.
-        let todos = crew_core::backend::tmux::TmuxBackend::default().todos().unwrap_or_default();
-        for r in out.iter_mut() {
-            let id = r.get("id").and_then(Value::as_str).unwrap_or("").to_ascii_uppercase();
-            if let (Some(t), Some(o)) = (todos.get(&id), r.as_object_mut()) {
-                o.insert("todo".into(), t.clone());
-            }
+/// [{id, title, cwd, desc, running, branch, pr, ...}] from the app's tmux
+/// registry. Empty when it lists none. `fast` asked to reuse cached rows; a
+/// registry read is cheap, so it changes nothing here.
+pub fn workspaces(_fast: bool, forced: Option<&str>) -> Vec<Value> {
+    let b = crate::backend::tmux();
+    let rows = b.workspaces().unwrap_or_default();
+    let live = b.panes(None).unwrap_or_default();
+    let dir = state_dir();
+    let facts: Facts = crew_core::backend::tmux::TmuxBackend::default()
+        .facts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, d, pr)| (id.to_ascii_uppercase(), (d, pr)))
+        .collect();
+    let mut out = tmux_rows(&rows, &live, forced, &|p| crew_core::status::read(&dir, p), &facts, &crew_core::colors::peek_within);
+    // The speaking session's task list, as crew-sync last wrote it.
+    let todos = crew_core::backend::tmux::TmuxBackend::default().todos().unwrap_or_default();
+    for r in out.iter_mut() {
+        let id = r.get("id").and_then(Value::as_str).unwrap_or("").to_ascii_uppercase();
+        if let (Some(t), Some(o)) = (todos.get(&id), r.as_object_mut()) {
+            o.insert("todo".into(), t.clone());
         }
-        return out;
     }
-    let Some(c) = cmux_cli::client() else { return Vec::new() };
-    let listed = match c.workspace_list(None) {
-        Ok(v) => get(&v, "workspaces").as_array().cloned().unwrap_or_default(),
-        Err(_) => {
-            cmux_cli::failed();
-            return Vec::new();
-        }
-    };
-    let mut cache = load_sidebar_cache();
-    let now = py::now() as i64;
-    let mut rows: Vec<Value> = Vec::new();
-    for w in &listed {
-        let r = s_or(get(w, "ref"), s_or(get(w, "id"), json!("")));
-        if !truthy(&r) {
-            continue;
-        }
-        let rs = py_str(&r);
-        let wid = s_or(get(w, "id"), r.clone());
-        let wid_s = py_str(&wid);
-        let title_raw = get(w, "title").as_str().unwrap_or("").trim().to_string();
-        let title = if title_raw.is_empty() { r.clone() } else { json!(title_raw) };
-        let hit = if fast { cache.get(&wid_s).cloned() } else { None };
-        if let Some(hit) = hit.filter(|h| truthy(h)) {
-            let at = hit.get("at").and_then(Value::as_f64).unwrap_or(0.0) as i64;
-            if now - at < FAST_MAX_AGE {
-                let mut row = get(&hit, "row").as_object().cloned().unwrap_or_default();
-                let cached_cwd = row.get("cwd").cloned().unwrap_or(json!(""));
-                row.insert("id".into(), wid.clone());
-                row.insert("ref".into(), r.clone());
-                row.insert("title".into(), title);
-                row.insert("cwd".into(), match pin_of(w) {
-                    Some(pin) => json!(pin),
-                    None => s_or(get(w, "current_directory"), cached_cwd),
-                });
-                row.insert("desc".into(), s_or(get(w, "description"), json!("")));
-                row.insert("color".into(), s_or(get(w, "custom_color"), json!("")));
-                let sel = match forced {
-                    Some(f) => get(w, "id").as_str() == Some(f),
-                    None => truthy(get(w, "selected")),
-                };
-                row.insert("selected".into(), json!(sel));
-                rows.push(Value::Object(row));
-                continue;
-            }
-        }
-        let st = c.cli(&["sidebar-state", "--workspace", &rs]);
-        let (ok2, st) = match st {
-            Ok(o) => (o.ok(), cmux_cli::text(&o.stdout, &o.stderr)),
-            Err(e) => (false, e.to_string()),
-        };
-        let mut f: HashMap<String, String> = HashMap::new();
-        if ok2 {
-            for l in py::splitlines(&st) {
-                if let Some((k, v)) = l.trim().split_once('=') {
-                    f.insert(k.trim().to_string(), v.trim().to_string());
-                }
-            }
-        }
-        let pr_raw = f.get("pr").cloned().unwrap_or_default();
-        let pr_parts: Vec<&str> = pr_raw.split_whitespace().collect();
-        let pr_num = if !pr_parts.is_empty() && pr_raw != "none" { pr_parts[0].to_string() } else { "none".into() };
-        let pr_state = pr_parts.get(1).copied().unwrap_or("").to_string();
-        let pr_url_direct = pr_parts.iter().find(|t| t.starts_with("http")).map(|t| t.to_string()).unwrap_or_default();
-        let br_raw: Vec<String> = f.get("git_branch").map(|b| b.split_whitespace().map(String::from).collect()).unwrap_or_default();
-        let mut branch = br_raw.first().cloned().unwrap_or_else(|| "none".into());
-        let mut dirty = br_raw.len() > 1 && br_raw[1] != "clean";
-        let mut cwd = s_or(get(w, "current_directory"), json!(f.get("cwd").cloned().unwrap_or_default()));
-        // A pinned workspace is about its pinned worktree, whatever pane has
-        // focus: cmux's directory and git state follow the focused pane, so
-        // when they point elsewhere the pin's own branch and status are read.
-        if let Some(pin) = pin_of(w) {
-            // A directory inside the pin is the same worktree: cmux's git
-            // state is right there, and no git runs.
-            let here = cwd.as_str().unwrap_or("");
-            if here != pin && !here.starts_with(&format!("{}/", pin.trim_end_matches('/'))) {
-                let (b, d) = git_state(&pin);
-                branch = b;
-                dirty = d;
-            }
-            cwd = json!(pin);
-        }
-        let selected = match forced {
-            Some(fd) => wid_s == fd,
-            None => truthy(get(w, "selected")),
-        };
-        let mut row = Map::new();
-        row.insert("id".into(), s_or(get(w, "id"), r.clone()));
-        row.insert("title".into(), title);
-        row.insert("cwd".into(), cwd.clone());
-        row.insert("desc".into(), s_or(get(w, "description"), json!("")));
-        row.insert("branch".into(), json!(branch));
-        row.insert("pr".into(), json!(pr_num));
-        row.insert("dirty".into(), json!(dirty));
-        row.insert("running".into(), json!(ok2 && st.contains("claude_code=Running")));
-        row.insert("raw".into(), json!(if ok2 { st.clone() } else { String::new() }));
-        row.insert("ref".into(), r.clone());
-        row.insert("color".into(), s_or(get(w, "custom_color"), json!("")));
-        row.insert("selected".into(), json!(selected));
-        row.insert("pr_state".into(), json!(pr_state));
-        let cwd_s = cwd.as_str().unwrap_or("").to_string();
-        let pr_url = if !pr_url_direct.is_empty() {
-            pr_url_direct
-        } else {
-            let slug = if pr_num != "" && pr_num != "none" { remote_slug(&cwd_s) } else { String::new() };
-            if slug.is_empty() { String::new() } else {
-                format!("https://github.com/{}/pull/{}", slug, pr_num.trim_start_matches('#'))
-            }
-        };
-        row.insert("pr_url".into(), json!(pr_url));
-        let row = Value::Object(row);
-        if ok2 {
-            cache.insert(wid_s.clone(), json!({"at": now, "row": row.clone()}));
-        }
-        rows.push(row);
-    }
-    let live: Vec<String> = listed.iter().map(|w| py_str(&s_or(get(w, "id"), get(w, "ref").clone()))).collect();
-    cache.retain(|k, _| live.contains(k));
-    save_json(&sidebar_cache_file(), &Value::Object(cache));
-    rows
+    out
 }
 
-/// The last non-empty thing the agent said; one cmux call, so opt-in.
+/// The last non-empty thing the agent said: the workspace's first pane, read
+/// through tmux; one read per workspace, so opt-in.
 pub fn last_line(ws_id: &str) -> String {
-    let (ok, out) = match crate::backend::tmux() {
-        // On the app's tmux: the workspace's first pane, through tmux.
-        Some(b) => {
-            use crate::ask::Runner;
-            let pane = b.panes(Some(ws_id)).ok().and_then(|p| p.into_iter().next());
-            match pane.and_then(|p| crate::ask::Tmux::for_pane(&p.id).map(|t| (p.id, t))) {
-                Some((id, t)) => {
-                    let (rc, text) = t.run(&["read-screen", "--surface", &id, "--lines", "4"]);
-                    (rc == 0, text)
-                }
-                None => (false, String::new()),
-            }
+    use crate::ask::Runner;
+    let pane = crate::backend::tmux().panes(Some(ws_id)).ok().and_then(|p| p.into_iter().next());
+    let (ok, out) = match pane.and_then(|p| crate::ask::Tmux::for_pane(&p.id).map(|t| (p.id, t))) {
+        Some((id, t)) => {
+            let (rc, text) = t.run(&["read-screen", "--surface", &id, "--lines", "4"]);
+            (rc == 0, text)
         }
-        None => cmux(&["read-screen", "--workspace", ws_id, "--lines", "4"]),
+        None => (false, String::new()),
     };
     if !ok {
         return String::new();
@@ -425,7 +284,7 @@ pub struct Opts {
     pub fast: bool,
     pub selected: Option<String>,
     pub fixture: Option<(Map<String, Value>, Vec<Value>)>,
-    /// A fixture's panes: cmux's current.list and crew's pane files. Rows
+    /// A fixture's panes: a current.list result and crew's pane files. Rows
     /// from a fixture list panes only when it has them.
     pub fixture_panes: Option<(Vec<LivePane>, Vec<crew_core::status::Pane>)>,
 }
@@ -456,7 +315,7 @@ pub fn load_fixture(path: &str) -> Result<(Map<String, Value>, Vec<Value>), Stri
     Ok((plans, wss))
 }
 
-/// A running terminal pane, as cmux's current.list describes it.
+/// A running terminal pane, as a current.list result describes it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LivePane {
     pub ws: String,
@@ -464,9 +323,9 @@ pub struct LivePane {
     pub cwd: String,
     /// The pane's title: what the terminal says it is running.
     pub label: String,
-    /// The agent cmux sees in the pane (`claude`, ...), if any.
+    /// The agent seen in the pane (`claude`, ...), if any.
     pub agent: Option<String>,
-    /// That agent's state as cmux reports it (`unknown` when it gets no
+    /// That agent's state as the list reports it (`unknown` when it gets no
     /// lifecycle hooks from the agent).
     pub state: String,
 }
@@ -495,26 +354,21 @@ pub fn live_panes_of(v: &Value) -> Vec<LivePane> {
         .collect()
 }
 
-/// Every running terminal pane, from cmux's current.list; empty when cmux
-/// does not answer.
+/// Every running terminal pane on the app's tmux; empty when it lists none.
 fn live_panes() -> Vec<LivePane> {
-    if let Some(b) = crate::backend::tmux() {
-        let panes = b.panes(None).unwrap_or_default();
-        let dir = state_dir();
-        return live_panes_of(&crew_core::backend::current_list_of(&panes, &|p| crew_core::backend::pane_state(&dir, p)));
-    }
-    let Some(c) = cmux_cli::client() else { return Vec::new() };
-    c.current_list(None).map(|v| live_panes_of(&v)).unwrap_or_default()
+    let panes = crate::backend::tmux().panes(None).unwrap_or_default();
+    let dir = state_dir();
+    live_panes_of(&crew_core::backend::current_list_of(&panes, &|p| crew_core::backend::pane_state(&dir, p)))
 }
 
 /// A pane file left by a Claude that is gone (it crashed, or was killed,
 /// before its hooks wrote "ended") becomes "ended", so its pane reads as the
-/// shell it is. Only a pane cmux sees no agent in is a suspect. `alive` is
+/// shell it is. Only a pane with no agent seen in it is a suspect. `alive` is
 /// crew_core::status::liveness: by the file's own session, found in the
 /// session store by id, whether that process still runs. A suspect is ended
 /// only when its record is there and its process is not; a native pane's
 /// live Claude stays, and a session the store does not know proves nothing.
-/// It is a file read and a process check per pane, never a cmux call, and
+/// It is a file read and a process check per pane, never a terminal read, and
 /// None (no readable store) leaves every file as it is.
 pub fn drop_gone(files: &mut [crew_core::status::Pane], live: &[LivePane], alive: impl FnOnce() -> Option<std::collections::HashMap<String, (bool, String)>>) {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -541,12 +395,12 @@ pub fn drop_gone(files: &mut [crew_core::status::Pane], live: &[LivePane], alive
 /// ```
 ///
 /// A pane's state is what crew's hooks last wrote for it (`files`, the same
-/// pane files the card's roll-up reads), else what cmux sees, else `shell`
+/// pane files the card's roll-up reads), else what the pane list says, else `shell`
 /// for a terminal with no agent. `since` is when the hooks last wrote, so
 /// "waiting 4m" means four minutes since the pane asked. Agents come first,
-/// the one that needs you on top, then terminals in cmux's order.
+/// the one that needs you on top, then terminals in the list's order.
 ///
-/// Without cmux's list (`live` empty) a row lists only its open plans'
+/// Without a pane list (`live` empty) a row lists only its open plans'
 /// owner panes, with no state. A row with no panes gets no `panes` key.
 pub fn mark_panes(rows: &mut [Value], plans: &Map<String, Value>, wss: &[Value], live: &[LivePane], files: &[crew_core::status::Pane]) {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -591,7 +445,7 @@ pub fn mark_panes(rows: &mut [Value], plans: &Map<String, Value>, wss: &[Value],
         let pin = pins.get(&id.to_uppercase()).map(|p| real(p.trim_end_matches('/')).trim_end_matches('/').to_string());
         for p in live.iter().filter(|p| same(&p.ws, &id)) {
             // A pane whose hooks say its Claude ended is a terminal again,
-            // unless cmux still sees an agent there.
+            // unless the pane list still sees an agent there.
             let file = files.iter().find(|f| same(&f.surface, &p.surface));
             let (kind, state, since, asked) = match (file, &p.agent) {
                 (Some(f), _) if f.state != "ended" => {
@@ -773,10 +627,9 @@ fn interrupt_turn(suspects: Vec<crew_core::status::Pane>, checked: &HashMap<Stri
 
 /// A working pane whose turn ended with no Stop (an Esc) goes idle: each pane
 /// quiet past crew_core::status::INTERRUPT_QUIET_MS that is still live has
-/// its screen read (cmux read-screen, or tmux capture-pane through the ask
-/// runner) and settled (crew_core::status::settle_interrupted). The app's
-/// wall does the same with the screens it already reads; the board does it
-/// for a cmux with no app. A read that fails changes nothing.
+/// its screen read (tmux capture-pane through the ask runner) and settled
+/// (crew_core::status::settle_interrupted). The app's wall does the same with
+/// the screens it already reads. A read that fails changes nothing.
 pub fn settle_quiet() {
     let now = crew_core::history::now_ms();
     if !crew_core::status::interrupt_suspects(&state_dir(), now).is_empty() {
@@ -809,7 +662,6 @@ fn settle_interrupts(live: &[LivePane]) {
         let argv = ["read-screen", "--surface", p.surface.as_str(), "--lines", "20"];
         let (rc, screen) = match crate::ask::Tmux::for_pane(&p.surface) {
             Some(t) => t.run(&argv),
-            None if crate::backend::tmux().is_none() => crate::ask::Cmux.run(&argv),
             None => continue,
         };
         if rc == 0 {
@@ -819,8 +671,8 @@ fn settle_interrupts(live: &[LivePane]) {
 }
 
 /// A workspace runs when crew's pane files say so (ADR: crew's pane files
-/// decide whether a pane is working): its live panes' files, rolled up. cmux's
-/// own Running pill counts only for a workspace crew has no live file for. A
+/// decide whether a pane is working): its live panes' files, rolled up. A
+/// row's own `running` counts only for a workspace crew has no live file for. A
 /// file whose pane is gone (closed, killed before its hooks ran) is not
 /// counted: only panes `live` lists are.
 pub fn apply_pane_running(wss: &mut [Value], live: &[LivePane], files: &[crew_core::status::Pane]) {
@@ -898,8 +750,7 @@ pub fn build(o: &Opts) -> Value {
     d.insert("rows".into(), Value::Array(all));
     d.insert("quietCount".into(), json!(quiet.len()));
     d.insert("quiet".into(), json!(if !quiet.is_empty() { "" }
-        else if stale && crate::backend::kind() == crew_core::backend::Kind::Tmux { "no workspaces on the app's tmux yet — plan state only" }
-        else if stale { "cmux unreachable — plan state only, no workspaces" }
+        else if stale { "no workspaces on the app's tmux yet — plan state only" }
         else { "nothing else in flight" }));
     d.insert("stamp".into(), json!(local_hms()));
     d.insert("stale".into(), json!(stale));
@@ -1019,15 +870,6 @@ fn page_url(path: &str) -> String {
     format!("http://127.0.0.1:{port}{path}")
 }
 
-/// What a Dock verb says now that the Dock board is gone.
-fn retired(sub: &str, url: &str) -> String {
-    format!(
-        "seamux crew-board: `{sub}` drove the Dock board, which the cutover retired. \
-         The board is served live at {url}: the seamux app's Board tab, cmux's \
-         \"Crew board\" command, or `crew-board open`. There is nothing to {sub}."
-    )
-}
-
 /// Start the intent server unless one answers, and wait briefly for it. It
 /// runs from $HOME, detached: a server left in a worktree's directory outlives
 /// the worktree, and every node child it starts then dies on a missing cwd.
@@ -1053,20 +895,16 @@ fn ensure_server() -> bool {
     false
 }
 
-/// Open a served page (/board, /usage): a cmux browser tab, or the browser on tmux.
+/// Open a served page (/board, /usage) in the browser.
 fn open_page(path: &str) -> i32 {
     if !ensure_server() {
         eprintln!("seamux crew-board: the intent server did not start; see {}", crate::server::log_file().display());
         return 1;
     }
     let url = page_url(path);
-    // On the app's tmux the page goes to the browser; cmux opens it as a tab.
-    let (ok, text) = match crate::backend::tmux() {
-        Some(_) => match crate::companion::open_in_browser(&url) {
-            Ok(_) => (true, String::new()),
-            Err(e) => (false, e),
-        },
-        None => cmux(&["open", &url]),
+    let (ok, text) = match crate::companion::open_in_browser(&url) {
+        Ok(_) => (true, String::new()),
+        Err(e) => (false, e),
     };
     if ok {
         println!("{url}");
@@ -1083,10 +921,6 @@ pub fn main(args: &[String]) -> i32 {
         "write-targets" => cmd_write_targets(args),
         "open" => open_page("/board"),
         "usage" => open_page("/usage"),
-        sub @ ("push" | "watch" | "close" | "tidy") => {
-            eprintln!("{}", retired(sub, &page_url("/board")));
-            2
-        }
         _ => {
             println!("{DOC}");
             2
@@ -1118,7 +952,7 @@ mod tests {
         };
         let out = tmux_rows(&rows, &[], None, &|_| None, &facts, &color);
         assert_eq!(out[0]["color"], "#2aa198");
-        assert_eq!(out[1]["color"], "", "no registered colour: none, as on cmux");
+        assert_eq!(out[1]["color"], "", "no registered colour: none");
         assert_eq!(asked.borrow().as_slice(), &[pinned_s.clone(), "/w/api".to_string()]);
         let _ = std::fs::remove_dir_all(&pinned);
     }
@@ -1286,8 +1120,8 @@ mod tests {
             live("W1", "S-TWO", &one, "Claude Code", Some(("claude", "working"))),
             live("W2", "S-X", "/anywhere", "Claude Code", Some(("claude", "unknown"))),
         ];
-        // The owner's hooks say it waits on you, and cmux's idle loses to them;
-        // S-TWO has no file, so cmux's working stands.
+        // The owner's hooks say it waits on you, and the list's idle loses to them;
+        // S-TWO has no file, so the list's working stands.
         let files = vec![file("W1", "S-OWN", "needs_input", 1_000), file("W9", "S-GONE", "working", 5)];
         mark_panes(&mut rows, &plans, &wss, &live, &files);
         assert_eq!(
@@ -1341,14 +1175,14 @@ mod tests {
         assert_eq!(interrupt_turn(many, &HashMap::new(), now).len(), INTERRUPT_READS);
     }
 
-    /// crew's pane files decide working (ADR): cmux's pill counts only where
+    /// crew's pane files decide working (ADR): a row's own running counts only where
     /// crew has no live file, and a file whose pane is gone is not counted.
     #[test]
-    fn running_comes_from_the_live_panes_files_and_cmux_only_without_one() {
+    fn running_comes_from_the_live_panes_files_and_the_row_only_without_one() {
         let mut wss = vec![
-            json!({"id": "W1", "running": true}),  // cmux's pill, crew says idle
+            json!({"id": "W1", "running": true}),  // the row says running, crew says idle
             json!({"id": "W2", "running": false}), // crew says working
-            json!({"id": "W3", "running": true}),  // no file: cmux's word stands
+            json!({"id": "W3", "running": true}),  // no file: the row's word stands
             json!({"id": "W4", "running": false}), // only a closed pane's file
         ];
         let live = vec![
@@ -1395,7 +1229,7 @@ mod tests {
 
 
     #[test]
-    fn without_cmux_a_row_lists_its_plan_owners() {
+    fn without_a_pane_list_a_row_lists_its_plan_owners() {
         let mut rows = vec![json!({"id": "W1"})];
         let mut plans = Map::new();
         plans.insert("/w/a".into(), json!({"slug": "a", "phase": "implementing", "owner": {"workspace": "W1", "surface": "S"}}));

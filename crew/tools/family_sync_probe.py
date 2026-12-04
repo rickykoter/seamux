@@ -6,14 +6,13 @@ no network, no real plans, colors or registry.
 The family comes from deep-plan/tools/family-fixture.sh: a parent checkout and
 two worktrees (api, ui), each with a plan. Four workspaces in the backend's
 registry sit on them plus a bystander repo. crew-sync writes each one's
-description there; a colour lives in crew-color's registry (cmux's sidebar
-colour has no tmux side), so the colours from before are seeded in it and
-read back with crew-color peek. What is asserted:
+description there; a colour lives in crew-color's registry, so the colours
+from before are seeded in it and read back with crew-color peek. What is
+asserted:
 
   - the first sync tags each member family:/famrole:, keeps the parent's
     color, gives each child a shade of it, and leaves the bystander alone;
   - Peacock follows where it already colors a worktree (api), and only there;
-  - a crew-feed ask (feed:*) on the bystander survives the sync;
   - the bystander's sandbox, registered under a path with a space, is found;
   - a second sync sets no color (it is idempotent);
   - after the parent closes, the next sync gives each child its color from
@@ -101,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
     HOME = os.path.join(t, "home")
     os.makedirs(HOME)
     for k in ("SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE", "CREW_CMUX",
-              "CREW_CMUX_TRANSPORT", "FAKE_CMUX_DIR"):
+              "CREW_CMUX_TRANSPORT"):
         env.pop(k, None)
     env = {k: v for k, v in env.items() if not k.startswith("CMUX_")}
     env.update(m.env(cache=os.path.join(t, "cache")), CREW_SBX=os.path.join(t, "no-sbx"), HOME=HOME)
@@ -111,10 +110,8 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
                                             (X, "#7D6608", "Amber")), 1):
         with open(os.path.join(REG, hashlib.md5(root.encode()).hexdigest()), "w") as fh:
             fh.write(f"ROOT={root}\nCOLOR={hexv}\nNAME={name}\nCREATED={i}\n")
-    for i, cwd in (("ws-parent", P), ("ws-api", A), ("ws-ui", U)):
+    for i, cwd in (("ws-parent", P), ("ws-api", A), ("ws-ui", U), ("ws-x", X)):
         m.workspace(i, i, cwd, description="")
-    # The bystander carries a pending crew-feed ask: sync must leave it alone.
-    m.workspace("ws-x", "ws-x", X, description="feed:perm feedby:9999999999 feedgate:allow")
 
     def sync():
         subprocess.run(SYNC, env=crew_impl.env(env), capture_output=True, text=True, timeout=180)
@@ -160,9 +157,6 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
     check("each child wears its own shade, not its old color",
           len(kids) == 2 and "#006B6B" not in kids and "" not in kids and "#1565C0" not in kids, str(kids))
     check("the bystander is untouched", c[X] == "#7D6608" and not toks(w["ws-x"]), str(c))
-    check("crew-feed's ask survives the sync",
-          {"feed:perm", "feedby:9999999999", "feedgate:allow"} <= set(w["ws-x"]["description"].split()),
-          w["ws-x"]["description"])
     check("a sandbox registered under a path with a space is found",
           "sandbox:stopped" in w["ws-x"]["description"].split(), w["ws-x"]["description"])
     check("Peacock follows the shade where it already colored the worktree", peacock() == c[A], peacock())

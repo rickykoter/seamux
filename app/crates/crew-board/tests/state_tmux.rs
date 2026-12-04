@@ -1,9 +1,8 @@
 //! The board's state built end to end on the tmux backend, the way the app
 //! runs it: the registry's workspaces and panes (each live pane a real tmux
 //! session on the registry's own socket), crew's pane files, the rows ranked,
-//! and the click table in the state directory. The tmux twin of
-//! state_fakecmux.rs, in temporary folders: never the person's registry,
-//! server or caches.
+//! and the click table in the state directory, in temporary folders: never
+//! the person's registry, server or caches.
 //!
 //! One test function: the environment is process-wide, and the board's
 //! backend is picked once per process.
