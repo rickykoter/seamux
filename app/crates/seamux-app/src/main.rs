@@ -31,6 +31,7 @@ mod park_watch;
 mod resume_watch;
 mod review_app;
 mod shell;
+mod share_app;
 mod stop_app;
 mod sync_watch;
 mod tuck_app;
@@ -217,11 +218,14 @@ fn main() {
             std::thread::spawn(|| {
                 shell::ensure_intent();
             });
+            // A tunnel a crash left running (plan share-session): stop it.
+            std::thread::spawn(seamux_app::share::tunnel::stop_left_over);
             // Notifications on the tmux backend; cmux posts its own.
             // The wall, the views and banners, rebuilt when something they
             // read changed (tmux only).
             hub_app::start(app.handle().clone());
             review_app::start(app.handle().clone());
+            share_app::start(app.handle().clone());
             pr_watch::start(app.handle().clone());
             // Merged PRs landed by their land recipes (plan landing).
             land_watch::start_watch(app.handle().clone());
@@ -351,14 +355,24 @@ fn main() {
             bosun_app::bosun_report_run,
             bosun_app::bosun_outbox,
             bosun_app::bosun_outbox_send,
-            bosun_app::bosun_outbox_drop
+            bosun_app::bosun_outbox_drop,
+            share_app::share_start,
+            share_app::share_stop,
+            share_app::share_state,
+            share_app::share_answer,
+            share_app::share_kick,
+            share_app::share_new_links
         ])
         .build(tauri::generate_context!())
         .expect("seamux app failed to start")
         .run(|app, e| match e {
             // A clean quit stops a review's agents. A crash or SIGKILL skips
             // this; the saved pgid and its start time catch that next launch.
-            tauri::RunEvent::Exit => review_app::stop_all(),
+            // A share's tunnel goes too: nothing stays exposed after quit.
+            tauri::RunEvent::Exit => {
+                review_app::stop_all();
+                seamux_app::share::tunnel::stop_all();
+            }
             // seamux://focus links (crew-resume, the sweep, a board in a browser).
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => {

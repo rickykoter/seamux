@@ -496,6 +496,17 @@ impl Pty {
         Self::spawn(&tmux_bin(), &["-T", features, "-S", &t.socket, "attach-session", "-t", &format!("={}", t.session)], cols, rows)
     }
 
+    /// Attach a share's guest to `t`: a tmux client of its own that never
+    /// sizes the window (`ignore-size`, so the host's pane keeps its size
+    /// whatever the guest's browser is), and, for a read-only invite, one
+    /// tmux refuses keys from (`read-only`). Always `sync`, for the share
+    /// server's FrameGate. The session-wide setup `attach` does is the
+    /// host's: a guest changes no option.
+    pub fn attach_guest(t: &Target, cols: u16, rows: u16, read_only: bool) -> Result<Pty, String> {
+        let flags = if read_only { "ignore-size,read-only" } else { "ignore-size" };
+        Self::spawn(&tmux_bin(), &["-T", "hyperlinks,sync", "-S", &t.socket, "attach-session", "-f", flags, "-t", &format!("={}", t.session)], cols, rows)
+    }
+
     /// Run `program args` with a new PTY as its controlling terminal.
     pub fn spawn(program: &str, args: &[&str], cols: u16, rows: u16) -> Result<Pty, String> {
         let (mut m, mut s) = (0, 0);
@@ -932,6 +943,78 @@ mod tests {
             assert_eq!(got.contains("\x1b[?2026h"), sync, "markers only for a sync client (sync={sync})");
             p.close();
         }
+        tmux(&sock, &["kill-server"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Live: a guest client neither sizes the window nor, when read-only,
+    /// gets its keys into the pane. This is the tmux layer on its own; the
+    /// share server drops a read-only guest's keys as well (share tests).
+    #[test]
+    fn a_guest_client_keeps_the_hosts_size_and_a_read_only_one_types_nothing() {
+        if Command::new(tmux_bin()).arg("-V").output().is_err() {
+            eprintln!("no tmux: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("seamux-guest-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        let _server = Server(sock.clone());
+        tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "g", "-x", "80", "-y", "24", "sh"]);
+        let t = Target { socket: sock.clone(), session: "g".into() };
+        let mut host = Pty::attach(&t, 100, 30, true).expect("host");
+        let mut hr = host.reader().unwrap();
+        host.write(b"echo host-$((6*7))\r").unwrap();
+        assert!(read_until(&mut hr, "host-42", 5).contains("host-42"));
+        let size = || tmux(&sock, &["display-message", "-p", "-t", "g", "#{window_width}x#{window_height}"]);
+        // The host's client sizes the window (less tmux's status line).
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && !size().starts_with("100x") {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let host_size = size();
+        assert!(host_size.starts_with("100x"), "{host_size}");
+        // Every client's output is read away, so no PTY fills and stalls tmux.
+        let drain = |mut r: File| {
+            std::thread::spawn(move || {
+                let mut b = [0u8; 4096];
+                while matches!(r.read(&mut b), Ok(n) if n > 0) {}
+            });
+        };
+        drain(hr);
+        let clients = |n: usize| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < end && tmux(&sock, &["list-clients"]).lines().count() != n {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            tmux(&sock, &["list-clients"]).lines().count() == n
+        };
+        let pane_has = |needle: &str| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < end && !tmux(&sock, &["capture-pane", "-p", "-t", "g"]).contains(needle) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            tmux(&sock, &["capture-pane", "-p", "-t", "g"]).contains(needle)
+        };
+        // A small read-write guest types: the window keeps the host's size.
+        let mut rw = Pty::attach_guest(&t, 40, 10, false).expect("rw guest");
+        drain(rw.reader().unwrap());
+        assert!(clients(2), "the read-write guest's client never attached");
+        rw.write(b"echo rw-$((6*7))\r").unwrap();
+        assert!(pane_has("rw-42"), "the read-write guest's keys never reached the pane");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(size(), host_size, "a guest resized the host's window");
+        // A read-only guest's keys never reach the pane.
+        let mut ro = Pty::attach_guest(&t, 40, 10, true).expect("ro guest");
+        drain(ro.reader().unwrap());
+        assert!(clients(3), "the read-only guest's client never attached");
+        ro.write(b"echo ro-$((6*7))\r").unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        let pane = tmux(&sock, &["capture-pane", "-p", "-t", "g"]);
+        assert!(!pane.contains("ro-42") && !pane.contains("echo ro-"), "a read-only guest typed: {pane}");
+        ro.close();
+        rw.close();
+        host.close();
         tmux(&sock, &["kill-server"]);
         let _ = std::fs::remove_dir_all(&dir);
     }

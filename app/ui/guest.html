@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="data:," />
+    <title>seamux · shared pane</title>
+  </head>
+  <body>
+    <header id="bar">
+      <span id="title">seamux</span>
+      <span id="people" aria-label="Who is here"></span>
+      <span id="badge" hidden></span>
+    </header>
+    <main id="split">
+      <section id="term" aria-label="Shared terminal"></section>
+      <section id="pages" aria-label="Plan and review pages">
+        <div id="pages-empty">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+          <p>The workspace's plan and review pages show here when it has them.</p>
+        </div>
+      </section>
+    </main>
+    <div id="card-wrap">
+      <form id="card" autocomplete="on"></form>
+    </div>
+    <script type="module" src="./guest.ts"></script>
+  </body>
+</html>

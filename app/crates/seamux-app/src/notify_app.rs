@@ -589,6 +589,60 @@ fn show_plain(app: &AppHandle, id: i32, n: &Note) {
     });
 }
 
+/// The join requests posted as banners, by notification id: the share's
+/// knock id each one answers (share_app.rs).
+fn knocks() -> &'static Mutex<HashMap<i32, u64>> {
+    static K: OnceLock<Mutex<HashMap<i32, u64>>> = OnceLock::new();
+    K.get_or_init(Default::default)
+}
+
+/// The buttons of a join request's banner. Open goes first, as for a
+/// question: the Options menu's own button reports the first action, and
+/// that must never let anyone in.
+pub fn knock_actions() -> Vec<Action> {
+    vec![
+        Action::builder("open", "Open").build(),
+        Action::builder("share-allow", "Allow").build(),
+        Action::builder("share-deny", "Deny").build(),
+    ]
+}
+
+/// Which answer a join banner's action gives: Some(true) for Allow,
+/// Some(false) for Deny, None for a click on the banner or on Open. macOS
+/// reports a button by its title, elsewhere by its id.
+pub fn knock_answer(action: &str) -> Option<bool> {
+    match action.trim() {
+        "share-allow" | "Allow" => Some(true),
+        "share-deny" | "Deny" => Some(false),
+        _ => None,
+    }
+}
+
+/// Post a banner for a join request while the app is in the background:
+/// who (as they named themselves) and at what level, with Allow and Deny.
+/// It is logged like any banner.
+pub fn post_knock(app: &AppHandle, knock: u64, name: &str, writes: bool) {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let level = if writes { "type in your pane (read-write)" } else { "watch your pane (read-only)" };
+    let title = format!("{} wants to join your shared pane", clip(name, 40));
+    let body = format!("They asked to {level}. The name is what they typed: only allow someone you expect.");
+    let n = Note { kind: NoteKind::Waiting, title: title.clone(), body: body.clone(), pane: String::new(), ws: String::new(), options: Vec::new(),
+                   asked_at: None, review: String::new(), item: String::new(), entry: String::new() };
+    crew_core::notifications::record(entry(&n, true));
+    {
+        let mut k = knocks().lock().unwrap_or_else(|p| p.into_inner());
+        if k.len() >= 50 {
+            if let Some(&old) = k.keys().min() {
+                k.remove(&old);
+            }
+        }
+        k.insert(id, knock);
+    }
+    posted().lock().unwrap_or_else(|p| p.into_inner()).insert(id, n);
+    let _ = app.notification().register_action_types(vec![ActionType::builder("share-knock").actions(knock_actions()).build()]);
+    let _ = app.notification().builder().id(id).title(&title).body(&body).sound(NoteKind::Waiting.sound()).action_type_id("share-knock").show();
+}
+
 /// Bring the app forward on the note's pane, or on its review in the Lookout tab.
 fn jump(app: &AppHandle, n: &Note) {
     crate::shell::summon(app);
@@ -711,6 +765,15 @@ fn answer(app: &AppHandle, n: &Note, k: u32) {
 }
 
 fn on_action(app: &AppHandle, id: Option<i32>, action: &str) {
+    let knock = id.and_then(|id| knocks().lock().unwrap_or_else(|p| p.into_inner()).remove(&id));
+    if let Some(k) = knock {
+        match knock_answer(action) {
+            Some(allow) => crate::share_app::answer_from_banner(k, allow),
+            // The banner or Open: to the app, where the pane's banner asks.
+            None => crate::shell::summon(app),
+        }
+        return;
+    }
     let Some(n) = id.and_then(|id| posted().lock().unwrap_or_else(|p| p.into_inner()).get(&id).cloned()) else { return };
     match picked(action).filter(|_| !n.options.is_empty()) {
         Some(k) => answer(app, &n, k),
@@ -817,6 +880,17 @@ impl Banners {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_join_banner_lets_in_only_on_allow() {
+        assert_eq!(knock_answer("share-allow"), Some(true));
+        assert_eq!(knock_answer("Allow"), Some(true), "macOS reports the title");
+        assert_eq!(knock_answer("share-deny"), Some(false));
+        assert_eq!(knock_answer("Deny"), Some(false));
+        assert_eq!(knock_answer("open"), None);
+        assert_eq!(knock_answer("tap"), None);
+        assert_eq!(knock_actions()[0].id(), "open", "the menu's own button never allows");
+    }
     use serde_json::json;
 
     fn pane(id: &str, state: &str) -> PaneView {

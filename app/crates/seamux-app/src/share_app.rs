@@ -1,0 +1,367 @@
+//! The host's side of sharing a pane (plan share-session): start a share
+//! on a pane's tmux session, bring up its Cloudflare tunnel, answer join
+//! requests, kick guests, and stop. There is one share at a time, and it
+//! ends on Stop, on quit, after 12 hours, or when its tunnel drops.
+//!
+//! Every change goes to the page as `share:state` (a ShareView), so the
+//! pane's chip, popover, join banner and LIVE ring all draw from one value.
+//! A join request that arrives while the app is in the background is also
+//! posted as a macOS banner with Allow and Deny (notify_app::post_knock).
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use seamux_app::share::server::{GuestView, KnockView};
+use seamux_app::share::{tunnel, Options, Share, Tunnel};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+/// What the page draws: the share's status and everything the popover shows.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareView {
+    /// "off", "starting" (server up, tunnel on its way), "live", or "error".
+    pub status: String,
+    /// The shared pane (its surface id), while a share runs.
+    pub surface: String,
+    /// Why the last share failed or ended, for the popover's line.
+    pub message: String,
+    /// The tunnel's public URL, once live.
+    pub url: String,
+    pub link_rw: String,
+    pub link_ro: String,
+    pub expires_in_s: u64,
+    pub knocks: Vec<KnockView>,
+    pub guests: Vec<GuestView>,
+}
+
+/// The running share.
+struct Live {
+    surface: String,
+    share: Arc<Share>,
+    tunnel: Option<Arc<Tunnel>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    live: Option<Live>,
+    /// A share being started: its tunnel is on its way.
+    starting: bool,
+    /// The last failure or ending, shown until the next start.
+    message: String,
+    /// Knocks already seen, so each is posted as a banner once.
+    seen: HashSet<u64>,
+}
+
+fn slot() -> &'static Mutex<Slot> {
+    static S: OnceLock<Mutex<Slot>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+fn lock() -> std::sync::MutexGuard<'static, Slot> {
+    slot().lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn app() -> &'static OnceLock<AppHandle> {
+    static A: OnceLock<AppHandle> = OnceLock::new();
+    &A
+}
+
+/// Keep the handle for the event and the banners. Once, at launch.
+pub fn start(handle: AppHandle) {
+    let _ = app().set(handle);
+}
+
+/// A guest-facing reason a share ended, in the host's words.
+fn ended_text(why: &str) -> String {
+    match why {
+        "expired" => "The share ended after 12 hours.".into(),
+        "exited" => "The shared session ended, so the share did too.".into(),
+        "stopped" => String::new(),
+        other => format!("The share ended ({other})."),
+    }
+}
+
+fn view_of(s: &Slot) -> ShareView {
+    let Some(l) = &s.live else {
+        let status = if s.message.is_empty() { "off" } else { "error" };
+        return ShareView { status: status.into(), message: s.message.clone(), ..Default::default() };
+    };
+    let st = l.share.state();
+    let (url, (rw, ro)) = match &l.tunnel {
+        Some(t) => (t.url().to_string(), l.share.links(t.url())),
+        None => (String::new(), (String::new(), String::new())),
+    };
+    ShareView {
+        status: if s.starting || l.tunnel.is_none() { "starting" } else { "live" }.into(),
+        surface: l.surface.clone(),
+        message: String::new(),
+        url,
+        link_rw: rw,
+        link_ro: ro,
+        expires_in_s: st.expires_in_s,
+        knocks: st.knocks,
+        guests: st.guests,
+    }
+}
+
+/// Tell the page, and post a banner for each new knock when the app is
+/// not in front. Never called under the slot's lock.
+fn changed() {
+    let mut gone = None;
+    let (view, fresh) = {
+        let mut s = lock();
+        // A share that ended on its own (expiry, the session exited) is
+        // cleared here; its tunnel's watch stops cloudflared. It is dropped
+        // after the lock: a Share's drop calls back into here.
+        if let Some(why) = s.live.as_ref().and_then(|l| l.share.ended()) {
+            gone = s.live.take();
+            s.starting = false;
+            s.message = ended_text(why);
+        }
+        let view = view_of(&s);
+        let ids: HashSet<u64> = view.knocks.iter().map(|k| k.id).collect();
+        let fresh: Vec<KnockView> = view.knocks.iter().filter(|k| !s.seen.contains(&k.id)).cloned().collect();
+        s.seen.retain(|id| ids.contains(id));
+        s.seen.extend(fresh.iter().map(|k| k.id));
+        (view, fresh)
+    };
+    drop(gone);
+    let Some(app) = app().get() else { return };
+    let _ = app.emit("share:state", &view);
+    if !fresh.is_empty() {
+        let app = app.clone();
+        // in_front waits on the main thread: never on a server thread.
+        std::thread::spawn(move || {
+            if !crate::shell::in_front(&app) {
+                for k in fresh {
+                    crate::notify_app::post_knock(&app, k.id, &k.name, k.level.writes());
+                }
+            }
+        });
+    }
+}
+
+/// Start sharing `surface_id`'s session. The server is up when this
+/// returns ("starting"); the tunnel follows, and `share:state` says when it
+/// is live or why it failed.
+#[tauri::command]
+pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        {
+            let s = lock();
+            if let Some(l) = &s.live {
+                return if l.surface == surface_id { Ok(view_of(&s)) } else { Err("Another pane is already shared: stop that share first.".into()) };
+            }
+        }
+        let target = seamux_app::pty::target_for(&surface_id)?.ok_or("This pane is not a local tmux session, so it can't be shared.")?;
+        let mut opts = Options::new(target);
+        opts.on_change = Arc::new(changed);
+        if let Some(t) = title_of(&surface_id) {
+            opts.title = t;
+        }
+        // The workspace's plan and review pages, as the Dock lists them now.
+        let surface = surface_id.clone();
+        opts.pages = Some(Arc::new(move || pages_of(&surface)));
+        // The guest page, from the app's own bundle (vite's guest.html entry).
+        if let Some(app) = app().get() {
+            let app = app.clone();
+            opts.assets = Some(Arc::new(move |path: &str| {
+                let a = app.asset_resolver().get(path.to_string())?;
+                // For a missing file the resolver answers with the app's own
+                // index.html: only guest.html may be HTML, so that is a 404.
+                if path != "guest.html" && a.mime_type.starts_with("text/html") {
+                    return None;
+                }
+                Some((a.bytes, a.mime_type))
+            }));
+        }
+        let share = Arc::new(Share::start(opts)?);
+        let port = share.port();
+        {
+            let mut s = lock();
+            if s.live.is_some() {
+                return Err("Another share started first.".into());
+            }
+            s.live = Some(Live { surface: surface_id.clone(), share: share.clone(), tunnel: None });
+            s.starting = true;
+            s.message.clear();
+            s.seen.clear();
+        }
+        std::thread::spawn(move || bring_up(share, port));
+        let v = view_of(&lock());
+        changed();
+        Ok(v)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The workspace title guests see for `surface`, from the wall's last frame.
+fn title_of(surface: &str) -> Option<String> {
+    let frame = crate::wall_app::last_frame()?;
+    let t = frame.tiles.iter().find(|t| t.surface == surface)?;
+    let name = if t.workspace_title.is_empty() { &t.label } else { &t.workspace_title };
+    (!name.is_empty()).then(|| name.clone())
+}
+
+/// The plan and review pages the views list for `surface`'s workspace:
+/// never its scenarios or asks (pages::from_view).
+fn pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
+    let Some(ws) = crate::wall_app::last_frame().and_then(|f| f.tiles.iter().find(|t| t.surface == surface).map(|t| t.workspace.clone())) else {
+        return Vec::new();
+    };
+    let Some(views) = crate::views_app::views_frame() else { return Vec::new() };
+    views
+        .pages
+        .iter()
+        .filter(|p| p.ws.eq_ignore_ascii_case(&ws))
+        .filter_map(|p| {
+            let (kind, id) = seamux_app::share::pages::from_view(&p.kind, &p.path)?;
+            Some(seamux_app::share::pages::PageRef { kind, id, label: p.label.clone(), state: p.state.clone() })
+        })
+        .collect()
+}
+
+/// Start the tunnel for `share`, then watch it: the share ending stops the
+/// tunnel, and the tunnel dropping ends the share.
+fn bring_up(share: Arc<Share>, port: u16) {
+    let ours = |s: &Slot| s.live.as_ref().is_some_and(|l| Arc::ptr_eq(&l.share, &share));
+    match Tunnel::start(port) {
+        Ok(t) => {
+            share.allow_host(t.host());
+            let t = Arc::new(t);
+            {
+                let mut s = lock();
+                if !ours(&s) {
+                    // Stopped while the tunnel came up: it goes too (dropped here).
+                    return;
+                }
+                if let Some(l) = s.live.as_mut() {
+                    l.tunnel = Some(t.clone());
+                }
+                s.starting = false;
+            }
+            let ended = share.clone();
+            let dropped = share.clone();
+            tunnel::watch(
+                t,
+                move || ended.ended().is_some(),
+                move || {
+                    let gone = {
+                        let mut s = lock();
+                        if s.live.as_ref().is_some_and(|l| Arc::ptr_eq(&l.share, &dropped)) {
+                            s.starting = false;
+                            s.message = "The tunnel dropped, so the share ended. Guests were disconnected.".into();
+                            s.live.take()
+                        } else {
+                            None
+                        }
+                    };
+                    drop(gone);
+                    dropped.stop();
+                    changed();
+                },
+            );
+        }
+        Err(e) => {
+            let gone = {
+                let mut s = lock();
+                if ours(&s) {
+                    s.starting = false;
+                    s.message = e;
+                    s.live.take()
+                } else {
+                    None
+                }
+            };
+            drop(gone);
+            share.stop();
+        }
+    }
+    changed();
+}
+
+#[tauri::command]
+pub fn share_state() -> ShareView {
+    view_of(&lock())
+}
+
+/// Stop the share (if any) and clear its last message.
+#[tauri::command]
+pub async fn share_stop() -> Result<ShareView, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let live = {
+            let mut s = lock();
+            s.starting = false;
+            s.message.clear();
+            s.live.take()
+        };
+        if let Some(l) = live {
+            l.share.stop();
+            if let Some(t) = &l.tunnel {
+                t.stop();
+            }
+        }
+        changed();
+        Ok(view_of(&lock()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn with_share<T>(f: impl FnOnce(&Share) -> Result<T, String>) -> Result<T, String> {
+    let share = lock().live.as_ref().map(|l| l.share.clone()).ok_or("Nothing is shared.")?;
+    f(&share)
+}
+
+/// Allow or deny join request `id`.
+#[tauri::command]
+pub fn share_answer(id: u64, allow: bool) -> Result<(), String> {
+    with_share(|s| s.answer(id, allow))
+}
+
+/// From a banner's button: the same answer, with nothing to report back.
+pub fn answer_from_banner(id: u64, allow: bool) {
+    if let Err(e) = share_answer(id, allow) {
+        eprintln!("seamux: share answer from a banner: {e}");
+    }
+}
+
+#[tauri::command]
+pub fn share_kick(id: u64) -> Result<(), String> {
+    with_share(|s| s.kick(id))
+}
+
+/// New invite links: the old ones stop working; guests already in stay.
+#[tauri::command]
+pub fn share_new_links() -> Result<ShareView, String> {
+    with_share(|s| {
+        s.new_links();
+        Ok(())
+    })?;
+    changed();
+    Ok(view_of(&lock()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_no_share_the_view_is_off_or_says_why() {
+        let mut s = Slot::default();
+        assert_eq!(view_of(&s).status, "off");
+        s.message = "cloudflared isn't installed".into();
+        let v = view_of(&s);
+        assert_eq!((v.status.as_str(), v.message.as_str()), ("error", "cloudflared isn't installed"));
+        assert!(v.link_rw.is_empty() && v.guests.is_empty());
+    }
+
+    #[test]
+    fn endings_read_as_the_hosts_words() {
+        assert!(ended_text("expired").contains("12 hours"));
+        assert!(ended_text("exited").contains("session ended"));
+        assert_eq!(ended_text("stopped"), "");
+    }
+}

@@ -3350,6 +3350,7 @@ dependencies = [
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "sha1_smol",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
