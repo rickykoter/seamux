@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""cli_probe — the ten crew CLIs port-cli ports, run from outside, against a
-fake cmux in a throwaway HOME. No app, no network, no real config.
+"""cli_probe — the ten crew CLIs port-cli ports, run from outside in a
+throwaway HOME. No app, no network, no real config.
+
+What both backends share runs on the seamux app's tmux backend (tmux_fixture:
+a registry, a tmux server on its own socket, crew's pane files, a stub ps):
+crew-plugin-root, crew-digest, crew-resume and the smoke cases. What only
+cmux has (crew-frame, crew-listen's cmux event follower, crew-feed) still
+runs against fakecmux, and goes with its code.
 
 Deep cases for the six no other probe runs black-box:
 
@@ -16,14 +22,17 @@ Deep cases for the six no other probe runs black-box:
   - crew-feed: publish (live, stale, truncated, guard-blocked), show, clear,
     and reply (sent, unknown mode, window closed), each audited;
   - crew-digest: commits by branch, merged / red / approved PRs from gh,
-    sessions waiting, reclaimable worktrees, --notify, what pinged you, and every
-    section going quiet when its source is missing;
-  - crew-resume --rows-json: one row per directory, states, scope, the query's
+    sessions waiting (pane files saying needs_input), reclaimable worktrees,
+    --notify (a note file), what pinged you, and every section going quiet
+    when its source is missing;
+  - crew-resume --rows-json: one row per directory, states (live from the
+    registry; an unreadable one is live_known false), scope, the query's
     order, a session id prefix.
 
 And a smoke case each for the four whose deeper probes live elsewhere
-(family_sync_probe, board_probe, workspaces_probe): crew-sync --dry-run,
-crew-color assign/show/peek, crew-overlay, crew-sweep --json.
+(family_sync_probe, board_probe, workspaces_probe): crew-sync --dry-run and a
+real sync (its description in the registry record), crew-color
+assign/show/peek, crew-overlay, crew-sweep --json.
 
 Every tool runs as this branch's `seamux <tool>`. Tools that call a sibling
 another crate owns (listen, digest) get a crew tree whose siblings are stubs
@@ -121,6 +130,27 @@ with open(ENV["GIT_CONFIG_GLOBAL"], "w") as fh:
     fh.write("[user]\n\tname = Probe\n\temail = probe@example.invalid\n"
              "[init]\n\tdefaultBranch = master\n")
 
+# The app's tmux backend (tmux_fixture), for every case that tests what both
+# backends share: a registry under T/state, a tmux server on its own socket,
+# crew's pane files in CACHE. TENV has no fakecmux at all, and crew_impl.env
+# gives it no cmux transport either.
+import tmux_fixture  # noqa: E402  (beside this probe)
+M = tmux_fixture.Machine(T)
+TENV = {k: v for k, v in ENV.items() if k not in ("CREW_CMUX", "FAKE_CMUX_DIR")}
+TENV.update(M.env(cache=CACHE))
+
+
+def silent_registry(name):
+    """A state dir whose registry the backend cannot read: tmux's silent cmux."""
+    d = os.path.join(T, name)
+    os.makedirs(os.path.join(d, "seamux"), exist_ok=True)
+    open(os.path.join(d, "seamux", "workspaces.json"), "w").write("{ not a registry")
+    return dict(TENV, XDG_STATE_HOME=d)
+
+
+def reg_ws(ws_id):
+    return next((w for w in M.workspaces() if w.get("id") == ws_id), {})
+
 
 def git(cwd, *argv, **kw):
     return subprocess.run(["git", "-C", cwd, *argv], env=dict(ENV, **kw), check=True,
@@ -183,7 +213,7 @@ shutil.copy2(os.path.join(CREW, "bin", "crew-cmux-bin"), os.path.join(STUB_HOME,
 
 
 # --- crew-plugin-root ---------------------------------------------------------------
-print("crew-plugin-root")
+print("crew-plugin-root (on tmux)")
 CFG = ENV["CLAUDE_CONFIG_DIR"]
 os.makedirs(os.path.join(CFG, "plugins"))
 MKT = os.path.join(T, "market")
@@ -205,19 +235,19 @@ json.dump({"seamux": {"source": {"source": "directory", "path": MKT}, "installLo
            "hub": {"source": {"source": "github", "repo": "o/r"}}},
           open(os.path.join(CFG, "plugins", "known_marketplaces.json"), "w"))
 
-r = run("crew-plugin-root", "crew", env=ENV)
+r = run("crew-plugin-root", "crew", env=TENV)
 check("a directory marketplace's plugin is read from the folder, not the cache",
       r.returncode == 0 and r.stdout == os.path.join(MKT, "crew") + "\n", r.stdout + r.stderr)
-r = run("crew-plugin-root", "moved", env=ENV)
+r = run("crew-plugin-root", "moved", env=TENV)
 check("…and falls back to installPath when the folder has no such source",
       r.returncode == 0 and r.stdout.strip() == os.path.join(SNAP, "moved"), r.stdout + r.stderr)
-r = run("crew-plugin-root", "remote", env=ENV)
+r = run("crew-plugin-root", "remote", env=TENV)
 check("any other marketplace: the first installPath that exists",
       r.returncode == 0 and r.stdout.strip() == os.path.join(SNAP, "remote"), r.stdout + r.stderr)
-r = run("crew-plugin-root", "nobody", env=ENV)
+r = run("crew-plugin-root", "nobody", env=TENV)
 check("an unknown plugin prints nothing and exits 1", r.returncode == 1 and r.stdout == "",
       repr((r.returncode, r.stdout)))
-r = run("crew-plugin-root", env=ENV)
+r = run("crew-plugin-root", env=TENV)
 check("no argument is a usage error (exit 2, on stderr)",
       r.returncode == 2 and r.stdout == "" and "crew-plugin-root <plugin-name>" in r.stderr, r.stderr)
 
@@ -496,7 +526,7 @@ check("no workspace at all: exit 1", r.returncode == 1 and "crew-feed: no worksp
 
 
 # --- crew-digest ----------------------------------------------------------------------
-print("crew-digest")
+print("crew-digest (on tmux)")
 ORIGIN = os.path.join(T, "origin.git")
 MAIN = os.path.join(T, "mono")
 subprocess.run(["git", "init", "-q", "--bare", ORIGIN], check=True, env=ENV)
@@ -517,10 +547,15 @@ for n in range(8):
     git(WIP, "add", f"w{n}")
     git(WIP, "commit", "-qm", f"wip step {n}", **at(n + 1))
 git(MAIN, "fetch", "-q")
-json.dump({"sessions": {
-    "s-wait": {"agentLifecycle": "needsInput", "cwd": "/r/waiting-one", "updatedAt": time.time() - 2 * 3600 - 300},
-    "s-run": {"agentLifecycle": "running", "cwd": "/r/busy", "updatedAt": time.time()}}},
-    open(os.path.join(HOME, ".cmuxterm", "claude-hook-sessions.json"), "w"))
+# On tmux a session waits when its pane's file says needs_input: one waiting
+# for 2h 5m, one working (not waiting), each named by its workspace's folder.
+WAITING, BUSY = os.path.join(T, "r", "waiting-one"), os.path.join(T, "r", "busy")
+M.workspace("W-WAIT", "waiting-one", WAITING)
+M.pane("P-WAIT", "W-WAIT", WAITING, jobs=["zsh", "claude"], state="needs_input", session="s-wait",
+       cache=CACHE, at=int((time.time() - 2 * 3600 - 300) * 1000))
+M.workspace("W-BUSY", "busy", BUSY)
+M.pane("P-BUSY", "W-BUSY", BUSY, jobs=["zsh", "claude"], state="working", session="s-run",
+       cache=CACHE, at=int(time.time() * 1000))
 GH = os.path.join(PATHBIN, "gh")
 with open(GH, "w") as fh:
     fh.write("""#!/usr/bin/env python3
@@ -548,7 +583,7 @@ with open(NOTES_DAY, "a") as fh:
                                    (_now_ms - 600_000, "waiting", "api · waiting on you", True)):
         fh.write(json.dumps({"at": at, "ws": "W", "pane": "P", "kind": kind, "title": title, "body": "b",
                              "shown": shown, "why": "" if shown else "on screen", "source": "app"}) + "\n")
-DENV = dict(ENV, CREW_MONOLITH=MAIN)
+DENV = dict(TENV, CREW_MONOLITH=MAIN)
 clear_log()
 r = run("crew-digest", "--hours", "24", "--notify", env=DENV, crew_home=STUB_HOME, timeout=120)
 out = r.stdout
@@ -575,13 +610,17 @@ check("sessions waiting on you, with how long",
 check("worktrees merged into origin/master and clean are reclaimable; others are not",
       "♻ 1 worktree(s) shipped and reclaimable" in plain and "shipped" in plain.split("♻")[1]
       and "dev/shipped" in plain and "wip " not in plain.split("♻")[1], plain)
-notes = [l for l in cmux_log() if l.startswith("notify ")]
-check("--notify posts one line: commits, merged, reclaimable",
-      notes == ["notify --title crew digest --subtitle crew:digest --body 9 commits · 1 merged · 1 reclaimable"],
-      str(notes))
+NOTE_DIR = os.path.join(HOME, ".cache", "cmux-crew")
+notes = [json.load(open(os.path.join(NOTE_DIR, n))) for n in sorted(os.listdir(NOTE_DIR))
+         if n.startswith("note-")] if os.path.isdir(NOTE_DIR) else []
+check("--notify posts one line as a note file the app's notifier posts: commits, merged, reclaimable",
+      [(n.get("kind"), n.get("title"), n.get("body")) for n in notes]
+      == [("digest", "crew digest", "9 commits · 1 merged · 1 reclaimable")]
+      and not any(l.startswith("notify ") for l in cmux_log()), str(notes))
 os.remove(NOTES_DAY)
 os.remove(GH)
-os.remove(os.path.join(HOME, ".cmuxterm", "claude-hook-sessions.json"))
+M.drop("W-WAIT")
+M.drop("W-BUSY")
 r = run("crew-digest", "--hours", "24", env=dict(DENV, CREW_MONOLITH=os.path.join(T, "nowhere")),
         crew_home=STUB_HOME, timeout=120)
 plain = __import__("re").sub(r"\033\[[0-9;]*m", "", r.stdout)
@@ -591,7 +630,7 @@ check("with every source missing, each section goes quiet and the run still succ
 
 
 # --- crew-resume --rows-json ------------------------------------------------------------
-print("crew-resume --rows-json")
+print("crew-resume --rows-json (on tmux)")
 PROJ = os.path.join(HOME, ".claude", "projects")
 
 
@@ -617,8 +656,8 @@ transcript(GONE, "cccc1111-gone", "gone talk", base + 300)
 os.makedirs(os.path.join(CACHE, "cmux-crew"), exist_ok=True)
 json.dump({"records": {ARCH: {"cwd": ARCH, "title": "arch-one", "archived_at": base + 50}}},
           open(os.path.join(CACHE, "cmux-crew", "archive.json"), "w"))
-put_rows([ws("w-live", LIVE, title="live-one")])
-r = run("crew-resume", "--rows-json", "--all", env=ENV, cwd=T)
+M.workspace("w-live", "live-one", LIVE)
+r = run("crew-resume", "--rows-json", "--all", env=TENV, cwd=T)
 got = json.loads(r.stdout or "{}")
 got_all_live_known = got.get("live_known") is True
 by = {x["cwd"]: x for x in got.get("rows", [])}
@@ -631,85 +670,79 @@ check("a live row is named by its workspace, carries it, and its latest session"
       by[LIVE]["title"] == "live-one" and by[LIVE]["ws"] == "w-live" and by[LIVE]["latest"] == "newest talk")
 check("with no query: state first, then recency",
       [x["state"] for x in got["rows"]] == ["live", "archived", "past", "gone"], str(got["rows"]))
-r = run("crew-resume", "--rows-json", "--all", "dkorg", env=ENV, cwd=T)
+r = run("crew-resume", "--rows-json", "--all", "dkorg", env=TENV, cwd=T)
 got = json.loads(r.stdout or "{}")
 check("a query keeps only what it matches: an abbreviation of the branch",
       [x["cwd"] for x in got["rows"]] == [PAST], r.stdout)
-r = run("crew-resume", "--rows-json", "--all", "bbbb1111", env=ENV, cwd=T)
+r = run("crew-resume", "--rows-json", "--all", "bbbb1111", env=TENV, cwd=T)
 check("a session id prefix finds its row", [x["cwd"] for x in json.loads(r.stdout)["rows"]] == [PAST])
-r = run("crew-resume", "--rows-json", "--all", "zzzq", env=ENV, cwd=T)
+r = run("crew-resume", "--rows-json", "--all", "zzzq", env=TENV, cwd=T)
 check("no match, no rows (the total still counts them all)",
       json.loads(r.stdout)["rows"] == [] and json.loads(r.stdout)["total"] == 4)
-check("cmux answered, and the JSON says so", got_all_live_known)
-r = run("crew-resume", "--rows-json", "--all", "--reindex", env=dict(ENV, CREW_CMUX="/usr/bin/false"), cwd=T)
+check("the registry answered, and the JSON says so", got_all_live_known)
+r = run("crew-resume", "--rows-json", "--all", "--reindex", env=silent_registry("resume-dead"), cwd=T)
 got = json.loads(r.stdout or "{}")
-check("--reindex keeps its progress line off stdout; a silent cmux is live_known false, live rows read past",
+check("--reindex keeps its progress line off stdout; an unreadable registry is live_known false, live rows read past",
       got.get("live_known") is False and "indexed " in r.stderr
       and {x["cwd"]: x["state"] for x in got["rows"]}.get(LIVE) == "past", r.stdout[:300] + r.stderr)
-r = run("crew-resume", "--rows-json", env=ENV, cwd=MAIN)
+r = run("crew-resume", "--rows-json", env=TENV, cwd=MAIN)
 got = json.loads(r.stdout or "{}")
 check("without --all the finder scopes to the repo it runs in",
       got.get("scope") == os.path.realpath(MAIN) or got.get("scope") == MAIN, str(got.get("scope")))
+M.drop("w-live")
 
 
 # --- smoke: the four with deeper probes elsewhere ------------------------------------------
-print("smoke: crew-sync, crew-color, crew-overlay, crew-sweep")
-put_rows([ws("ws-s", MAIN, title="mono")])
-clear_log()
-r = run("crew-sync", "--dry-run", env=dict(ENV, CREW_MONOLITH=MAIN), timeout=120)
-writes = [l for l in cmux_log() if l.split(" ")[0] in
-          ("workspace-action", "rename-workspace", "set-progress", "clear-progress", "todo",
-           "clear-status", "notify") or l.startswith("workspace status set")]
-check("crew-sync --dry-run reconciles a workspace and writes nothing to cmux",
-      r.returncode == 0 and not writes and any(l.startswith("workspace list") for l in cmux_log()),
-      f"rc={r.returncode} writes={writes} {r.stderr[-300:]}")
+print("smoke (on tmux): crew-sync, crew-color, crew-overlay, crew-sweep")
+# On tmux crew-sync reads the registry's workspaces and writes each one's
+# description (and PR) back to its record; everything else it sets on cmux is
+# sidebar state with no tmux side (see sync/apply.rs).
+# A stale phase with no session behind it: what sync would clear, so the
+# dry run has a change to report and must not write it.
+M.workspace("ws-s", "mono", MAIN, description="phase:working")
+reg_before = open(M.reg_path).read()
+r = run("crew-sync", "--dry-run", env=dict(TENV, CREW_MONOLITH=MAIN), timeout=120)
+check("crew-sync --dry-run reconciles a registry workspace and writes nothing to the registry",
+      r.returncode == 0 and "ws-s" in r.stdout and open(M.reg_path).read() == reg_before,
+      f"rc={r.returncode} {r.stdout[-300:]} {r.stderr[-300:]}")
+M.drop("ws-s")
 
-# A real sync: a worktree on a ticket branch, a live session mid-task. The
-# exact cmux calls are the contract (fakecmux logs them, the board reads them).
+# A real sync: a worktree on a ticket branch, a live session mid-task: Claude
+# runs on the pane's terminal and its pane file says working.
 SYNCWT = os.path.join(T, "syncwt")
 git(MAIN, "worktree", "add", "-q", "-b", "dev/tidy-proj-3", SYNCWT)
-os.makedirs(os.path.join(HOME, ".cmuxterm"), exist_ok=True)
-json.dump({"activeSessionsByWorkspace": {"ws-y": {"sessionId": "SY"}},
-           "sessions": {"SY": {"agentLifecycle": "running", "pid": os.getpid()}}},
-          open(os.path.join(HOME, ".cmuxterm", "claude-hook-sessions.json"), "w"))
 TASKS = os.path.join(HOME, ".claude", "tasks", "SY")
 os.makedirs(TASKS)
 for i, (st, subj) in enumerate([("completed", "a"), ("in_progress", "b")], 1):
     json.dump({"subject": subj, "status": st, "activeForm": "Doing " + subj}, open(os.path.join(TASKS, f"{i}.json"), "w"))
-put_rows([ws("ws-y", SYNCWT, title="syncwt", has_custom_title=False)])
-clear_log()
-r = run("crew-sync", env=dict(ENV, CREW_GH_INTERVAL="0"), timeout=120)
-log = cmux_log()
-desc = next((l for l in log if l.startswith("workspace-action --action set-description")), "")
-check("crew-sync renames a worktree after its ticket, publishes its plan, phase and stamp, and colours it",
+M.workspace("ws-y", "syncwt", SYNCWT)
+M.pane("P-Y", "ws-y", SYNCWT, jobs=["zsh", "claude"], state="working", session="SY", cache=CACHE,
+       at=int(time.time() * 1000))
+r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0"), timeout=120)
+desc = reg_ws("ws-y").get("description") or ""
+hue = run("crew-color", "peek", SYNCWT, env=TENV).stdout.strip()
+check("crew-sync publishes a worktree's phase and stamp to its registry record, and colours it",
       r.returncode == 0
-      and "rename-workspace --workspace ws-y PROJ-3 · tidy" in log
-      and "set-progress 0.5000 --label 1/2 · Doing b --workspace ws-y" in log
-      and 'todo set [{"text":"a","state":"completed"},{"text":"b","state":"in-progress"}] --workspace ws-y' in log
       # no gone:merged: the new branch has no commits of its own and was never pushed, so it
       # is a session just starting (contained in origin's main), not a branch that shipped
-      and desc.startswith("workspace-action --action set-description --description phase:working synced:")
-      and any(l.startswith("workspace-action --action set-color --color #") for l in log),
-      f"rc={r.returncode}\n       " + "\n       ".join(log) + r.stderr[-300:])
+      and desc.startswith("phase:working synced:") and "gone:" not in desc
+      and len(hue) == 7 and hue[0] == "#",
+      f"rc={r.returncode} desc={desc!r} color={hue!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
+check("…the app's own title stays (no rename on tmux)", reg_ws("ws-y").get("title") == "syncwt",
+      str(reg_ws("ws-y")))
 
-# crew's pane files decide working: the store still says running, but the
+# crew's pane files decide working: Claude still runs on the terminal, but the
 # pane's own file says the turn ended, so no phase:working is published.
-PSTATE = os.path.join(CACHE, "cmux-crew")
-os.makedirs(PSTATE, exist_ok=True)
-json.dump({"ws": "ws-y", "surface": "S-Y", "session": "SY", "state": "idle", "at": 1},
-          open(os.path.join(PSTATE, "pane-S-Y.json"), "w"))
-clear_log()
-r = run("crew-sync", env=dict(ENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
-log = cmux_log()
-desc = next((l for l in log if l.startswith("workspace-action --action set-description")), "")
-check("crew-sync takes working from the pane's file over the store's running",
-      r.returncode == 0 and "phase:working" not in desc,
-      f"rc={r.returncode} desc={desc!r}\n       " + "\n       ".join(log) + r.stderr[-300:])
-os.remove(os.path.join(PSTATE, "pane-S-Y.json"))
-check("…and reports each change",
-      "  ws-y  name -> PROJ-3 · tidy\n  ws-y  progress -> 1/2 · Doing b\n" in r.stdout, r.stdout)
+M.pane_file("P-Y", "ws-y", "idle", session="SY", cache=CACHE, at=int(time.time() * 1000))
+r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
+desc = reg_ws("ws-y").get("description") or ""
+check("crew-sync takes working from the pane's file, not from Claude running on the terminal",
+      r.returncode == 0 and "synced:" in desc and "phase:working" not in desc,
+      f"rc={r.returncode} desc={desc!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
+check("…and reports each change", "  ws-y  progress -> 1/2 · Doing b\n" in r.stdout, r.stdout)
+M.drop("ws-y")
 
-COLOR_ENV = dict(ENV, CREW_CMUX="/usr/bin/false")
+COLOR_ENV = TENV
 r = run("crew-color", "peek", MAIN, env=COLOR_ENV)
 check("crew-color peek allocates nothing", r.returncode == 0 and r.stdout == "")
 r = run("crew-color", "assign", MAIN, env=COLOR_ENV)
@@ -805,19 +838,19 @@ TEMPLATE = """{
 OVER = os.path.join(T, "overlay.json")
 open(OVER, "w").write('{ /* mine */ "hosts": ["c"], "controls": [{"id": "two", "label": "Mine"},'
                       ' {"id": "three"}], "nested": {"swap": 2}, "extra": null }')
-r = run("crew-overlay", OVER, "my-overlay.json", env=ENV, stdin=TEMPLATE)
+r = run("crew-overlay", OVER, "my-overlay.json", env=TENV, stdin=TEMPLATE)
 check("crew-overlay: controls merge by id, lists replace, nested dicts merge, strict JSON out",
       r.returncode == 0 and r.stdout == json.dumps({
           "hosts": ["c"], "link": "https://example.invalid//x",
           "controls": [{"id": "one", "label": "One"}, {"id": "two", "label": "Mine", "x": 1}, {"id": "three"}],
           "nested": {"keep": True, "swap": 2}, "extra": None}, indent=2) + "\n", r.stdout + r.stderr)
 open(OVER, "w").write("{ nope")
-r = run("crew-overlay", OVER, "my-overlay.json", env=ENV, stdin=TEMPLATE)
+r = run("crew-overlay", OVER, "my-overlay.json", env=TENV, stdin=TEMPLATE)
 check("…an unreadable overlay fails loudly, naming the file it was given",
       r.returncode == 1 and r.stdout == "" and "cannot read overlay my-overlay.json" in r.stderr, r.stderr)
 
-put_rows([])
-r = run("crew-sweep", "--json", env=dict(ENV, CREW_CLAUDE_PROJECTS=os.path.join(T, "no-projects")), timeout=120)
+M.drop()
+r = run("crew-sweep", "--json", env=dict(TENV, CREW_CLAUDE_PROJECTS=os.path.join(T, "no-projects")), timeout=120)
 got = json.loads(r.stdout or "{}")
 check("crew-sweep --json on a machine with nothing to sweep: an empty queue",
       r.returncode == 0 and got.get("queue") == [] and "dormant_days" in got, r.stdout + r.stderr)

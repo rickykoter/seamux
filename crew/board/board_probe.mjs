@@ -6,11 +6,14 @@
 // The render path is the riskiest untested piece: a JS error there produces a *blank
 // surface*, not an error message, and the daemon would keep pushing happily into it. So
 // the script is pulled out of board.html, run against a minimal DOM stub, and asserted.
+// The board's own tools and server run too, on the seamux app's tmux backend with
+// a throwaway registry and tmux server (TmuxMachine); only what cmux alone does
+// is still asserted against fakecmux, each such case marked "remove-cmux".
 //
 // The last check is the important one. `said` can carry raw terminal text captured with
 // `cmux read-screen`, which means agent output reaches innerHTML. It must be escaped.
 
-import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createContext, runInContext } from "node:vm";
 import { execFileSync } from "node:child_process";
@@ -21,10 +24,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // The seamux app's tmux panes set these for the session running the probe;
 // every case builds its env from process.env, so they go before any does.
 for (const k of ["SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"]) delete process.env[k];
-// Pinned, not cleared: the cases drive a fake cmux, and a tmux backend
-// (inherited, or picked because no real cmux answers) opens Wake clicks in
-// the person's own browser.
-process.env.SEAMUX_BACKEND = "cmux";
+// The cases run on the seamux app's tmux backend, the one that stays (plan
+// remove-cmux), but never the person's own: TmuxMachine below gives each a
+// registry and a tmux server of its own. The probe-wide one, empty unless a
+// case seeds it, stands behind every case that sets nothing else, so no case
+// reads or prunes ~/.local/state/seamux. XDG_CACHE_HOME is cleared so crew's
+// pane files follow each case's HOME, where the board reads them. The few
+// cases that test what only cmux does pin SEAMUX_BACKEND=cmux and fakecmux
+// themselves, each marked "remove-cmux: stays on fakecmux".
+delete process.env.XDG_CACHE_HOME;
 // Every crew tool here runs as this branch's `seamux <name>`; one seamux does
 // not register throws NotPorted.
 const crewImpl = await import("../tools/crew_impl.mjs");
@@ -53,6 +61,119 @@ const stateFrom = (fx) => {
     return JSON.parse(runTool("crew-board", ["state", "--json", "--fixture", join(dir, "fx.json")]));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 };
+// ---- TmuxMachine: the seamux app's tmux backend as a throwaway machine -----
+// The node twin of crew/tools/tmux_fixture.py: a registry under
+// <root>/state/seamux/workspaces.json, a real tmux server on that folder's
+// own socket with a session seamux-<pane> (running sleep 600) per live pane,
+// and a stub ps (CREW_PS) that says what runs on each pane's terminal
+// ("claude" in jobs makes it a Claude; the last job is the foreground). The
+// root is under /tmp: a unix socket's path has a length limit that macOS's
+// own temp folder comes close to. Every server is killed at exit.
+const TMUX_BIN = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
+  .concat((process.env.PATH || "").split(":").map((d) => join(d, "tmux")))
+  .find((p) => { try { return statSync(p).isFile(); } catch { return false; } }) || "";
+const PS_STUB = `#!/usr/bin/env python3
+# A stub ps for the board probe's TmuxMachine: answers \`ps -t <tty> -o <fmt>\` from the map.
+import json, os, sys
+a = sys.argv[1:]
+tty = a[a.index("-t") + 1] if "-t" in a else ""
+fmt = a[a.index("-o") + 1] if "-o" in a else "comm="
+try:
+    jobs = json.load(open(os.environ["CREW_PS_MAP"])).get(tty.replace("/dev/", ""), [])
+except (OSError, ValueError, KeyError):
+    jobs = []
+for i, j in enumerate(jobs):
+    pid = 100 + i
+    fg = i == len(jobs) - 1
+    if fmt.replace(" ", "") == "comm=":
+        print(j)
+    else:
+        print(f" {pid} {pid if fg else 1} {pid if fg else 0} {j}")
+`;
+const MACHINES = [];
+class TmuxMachine {
+  constructor(tag = "m") {
+    if (!TMUX_BIN) throw new Error("the board probe needs tmux on PATH");
+    this.root = mkdtempSync(`/tmp/bp-${tag}-`);
+    this.state = join(this.root, "state");
+    this.dir = join(this.state, "seamux");
+    mkdirSync(this.dir, { recursive: true });
+    this.sock = join(this.dir, "tmux.sock");
+    this.regPath = join(this.dir, "workspaces.json");
+    this.ps = join(this.root, "ps-stub");
+    this.psMap = join(this.root, "ps-map.json");
+    writeFileSync(this.ps, PS_STUB, { mode: 0o755 });
+    this._ps = {};
+    writeFileSync(this.psMap, "{}");
+    this._write({ version: 1, workspaces: [], panes: [] });
+    MACHINES.push(this);
+  }
+  /** What a tool needs to find this machine (and nothing of the person's). */
+  env() {
+    return { XDG_STATE_HOME: this.state, SEAMUX_BACKEND: "tmux", CREW_PS: this.ps, CREW_PS_MAP: this.psMap };
+  }
+  registry() {
+    try { return JSON.parse(readFileSync(this.regPath, "utf8")); } catch { return { version: 1, workspaces: [], panes: [] }; }
+  }
+  _write(reg) {
+    writeFileSync(this.regPath + ".tmp", JSON.stringify(reg));
+    renameSync(this.regPath + ".tmp", this.regPath);
+  }
+  _t(...args) {
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (k.startsWith("CMUX_") || k === "TMUX" || k === "TMUX_PANE") delete env[k];
+    return execFileSync(TMUX_BIN, ["-S", this.sock, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
+  }
+  /** A workspace record; extra fields (description, pr, ...) go in as given. */
+  workspace(id, title = "", cwd = "", extra = {}) {
+    const reg = this.registry();
+    reg.workspaces = (reg.workspaces || []).filter((w) => w.id !== id)
+      .concat([{ id, title, cwd, created: Math.floor(Date.now() / 1000), ...extra }]);
+    this._write(reg);
+    return id;
+  }
+  /** A pane in `ws`: a live tmux session seamux-<id> (unless live is false)
+   *  and its registry record, with `jobs` on its terminal. */
+  pane(id, ws, cwd = "", { jobs = ["zsh"], live = true } = {}) {
+    const name = `seamux-${id}`;
+    if (live) {
+      mkdirSync(cwd || this.root, { recursive: true });
+      this._t("new-session", "-d", "-s", name, "-c", cwd || this.root, "-x", "120", "-y", "40",
+        "-e", `SEAMUX_WORKSPACE_ID=${ws}`, "-e", `SEAMUX_PANE_ID=${id}`, "-e", "SEAMUX_BACKEND=tmux", "sleep 600");
+      this.setJobs(id, jobs);
+    }
+    const reg = this.registry();
+    reg.panes = (reg.panes || []).filter((p) => p.id !== id)
+      .concat([{ id, ws, session: name, cwd, created: Math.floor(Date.now() / 1000) }]);
+    this._write(reg);
+    return id;
+  }
+  setJobs(id, jobs) {
+    const tty = this._t("display-message", "-p", "-t", `=seamux-${id}:`, "#{pane_tty}").trim().replace("/dev/", "");
+    this._ps[tty] = jobs;
+    writeFileSync(this.psMap, JSON.stringify(this._ps));
+  }
+  alive(id) {
+    try { this._t("has-session", "-t", `=seamux-${id}`); return true; } catch { return false; }
+  }
+  close() {
+    try { this._t("kill-server"); } catch { /* none ran */ }
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}
+/** crew's pane file for `pane`, where the board reads it: HOME/.cache/cmux-crew
+ *  (its `at` in ms, as crew's hooks write it). */
+const paneFile = (home, pane, ws, state, session = "") => {
+  const d = join(home, ".cache", "cmux-crew");
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, `pane-${pane}.json`),
+    JSON.stringify({ ws, surface: pane, session, state, at: Date.now() }));
+};
+process.on("exit", () => { for (const m of MACHINES) m.close(); });
+// The probe-wide machine: every case that names no other runs against it.
+const MACHINE = new TmuxMachine("all");
+Object.assign(process.env, MACHINE.env());
+
 // render.js, not an inline script in the page: the renderer is pushed with each update
 // because a page-resident entry point was not reachable, and because a wrong BOARD_HTML
 // path once loaded a nonexistent file and the failure was indistinguishable.
@@ -1195,21 +1316,45 @@ render({ rows: [], quiet: "nothing else in flight" });
 checks.push(["an empty board does not say the same thing twice",
   els.rows.innerHTML.includes("nothing else in flight") && els.quiet.textContent === ""]);
 
-// Live state still gets exercised -- which is what the old code was reaching for -- but
-// only against assertions real data can satisfy: that it renders, and that nothing leaks.
-let live = null;
-try {
-  live = JSON.parse(runTool("crew-board", ["state", "--json"]));
-} catch { /* cmux down, or no crew-board: not a probe failure */ }
-if (live && Array.isArray(live.rows)) {
-  render(live);
+// Live state still gets exercised -- which is what the old code was reaching for --
+// built end to end from a tmux machine of its own (never the person's registry):
+// that it renders, that nothing leaks, and that the rows and panes are the
+// registry's and the pane files'.
+{
+  const m = new TmuxMachine("live");
+  const home = join(m.root, "home");
+  const [WA, WB, WC] = ["7A1E0C3B-1111-4C11-8111-0000000000A1", "7A1E0C3B-2222-4C22-8222-0000000000B2", "7A1E0C3B-3333-4C33-8333-0000000000C3"];
+  const [PA, PB, PC] = ["5E1F0000-AAAA-4AAA-8AAA-0000000000A1", "5E1F0000-BBBB-4BBB-8BBB-0000000000B2", "5E1F0000-CCCC-4CCC-8CCC-0000000000C3"];
+  const wt = join(m.root, "wt");
+  mkdirSync(wt, { recursive: true });
+  m.workspace(WA, "asks", wt);
+  m.workspace(WB, "busy", wt, { description: "ci:pass", pr: { n: 41, state: "OPEN", url: "https://github.com/o/r/pull/41" } });
+  m.workspace(WC, "still", wt);
+  m.pane(PA, WA, wt, { jobs: ["zsh", "claude"] });
+  m.pane(PB, WB, wt, { jobs: ["zsh", "claude"] });
+  // A record whose session ended outside the app: dropped when read.
+  m.pane(PC, WC, wt, { live: false });
+  paneFile(home, PA, WA, "needs_input", "sess-a");
+  paneFile(home, PB, WB, "working", "sess-b");
+  let live = null;
+  try {
+    live = JSON.parse(runTool("crew-board", ["state", "--json"], { env: { ...process.env, HOME: home, ...m.env() } }));
+  } catch (e) { console.log("  --   tmux state build failed: " + String(e.message).split("\n")[0]); }
+  const rows = (live && live.rows) || [];
+  render(live || { rows: [] });
   const lout = els.rows.innerHTML;
-  checks.push([`live state renders (${live.rows.length} row(s))`,
-    live.rows.length ? (lout.match(/class="row /g) || []).length === live.rows.length
-                     : lout.includes("empty")]);
-  checks.push(["live state leaks no undefined", !lout.includes("undefined")]);
-} else {
-  console.log("  --   live state unavailable (cmux down?) — fixture checks only");
+  checks.push([`live state (tmux machine) renders (${rows.length} row(s))`,
+    rows.length === 3 && (lout.match(/class="row /g) || []).length === rows.length, JSON.stringify(live).slice(0, 400)]);
+  checks.push(["live state (tmux machine) leaks no undefined", !lout.includes("undefined")]);
+  const row = (id) => rows.find((r) => r.id === id) || {};
+  const panes = (id) => (row(id).panes || []).map((p) => `${p.surface}:${p.state}`).join(",");
+  checks.push(["live state (tmux machine): each registry workspace is a row, its pane's state from crew's pane file",
+    live?.stale === false && panes(WA) === `${PA}:needs_input` && panes(WB) === `${PB}:working` &&
+    row(WB).kind === "running" && row(WA).name === "asks", JSON.stringify(rows.map((r) => [r.id, r.kind, r.badge, r.panes]))]);
+  checks.push(["live state (tmux machine): a PR crew-sync published to the registry reaches the row",
+    row(WB).pr_url === "https://github.com/o/r/pull/41", JSON.stringify(row(WB))]);
+  checks.push(["live state (tmux machine): a pane whose session ended is dropped from the registry when read, and lists nowhere",
+    !(m.registry().panes || []).some((p) => p.id === PC) && !row(WC).panes && m.alive(PA), JSON.stringify(m.registry())]);
 }
 
 // ---- costs.py attribution: pure, fixture-driven, no ccusage needed --------
@@ -2244,8 +2389,32 @@ if (live && Array.isArray(live.rows)) {
 // per-workspace sidebar-state call and reads branch/PR/live-turn from a cache
 // (2104ms -> 136ms measured). That is a correctness risk, not just a speed
 // trick: if the cache and the full read disagree, the board quietly shows the
-// wrong branch. Compared on a fixed fakecmux, not the live machine: two live
+// wrong branch. Compared on a fixed machine, not the live one: two live
 // builds seconds apart race every agent and plan that moves between them.
+// On tmux first: a fast build there reads the same registry, and must agree.
+{
+  const m = new TmuxMachine("fast");
+  const home = join(m.root, "home"), wt = join(m.root, "wt");
+  mkdirSync(wt, { recursive: true });
+  const [WA, WB, WC] = ["FA570000-AAAA-4AAA-8AAA-0000000000A1", "FA570000-BBBB-4BBB-8BBB-0000000000B2", "FA570000-CCCC-4CCC-8CCC-0000000000C3"];
+  const PA = "FA57FA57-AAAA-4AAA-8AAA-0000000000A1";
+  m.workspace(WA, "busy", wt, { description: "ci:pass", pr: { n: 41, state: "OPEN", url: "https://github.com/o/r/pull/41" } });
+  m.workspace(WB, "merged", wt, { description: "gone:merged" });
+  m.workspace(WC, "idle", wt);
+  m.pane(PA, WA, wt, { jobs: ["zsh", "claude"] });
+  paneFile(home, PA, WA, "working", "sess-a");
+  const env = { ...process.env, HOME: home, ...m.env(), PATH: "/usr/bin:/bin:" + dirname(process.execPath) };
+  const build = (...a) => JSON.parse(runTool("crew-board", ["state", "--json", ...a], { env }));
+  const full = build(), fast = build("--fast");
+  const key = (d) => JSON.stringify((d.rows || []).map((r) =>
+    [r.id, r.kind, r.branch, r.pr, r.pr_url, r.dirty, r.meta, r.chips, (r.panes || []).map((p) => p.state)]));
+  const a = (full.rows || []).find((r) => r.id === WA) || {};
+  checks.push(["a fast build agrees with a full build (tmux)", key(fast) === key(full) && full.rows.length === 3 &&
+    a.kind === "running" && a.pr_url === "https://github.com/o/r/pull/41", key(full) + "\n" + key(fast)]);
+  checks.push(["a fast build carries the same notifications as a full build (tmux)", JSON.stringify(fast.notes) === JSON.stringify(full.notes)]);
+}
+// remove-cmux: stays on fakecmux — the sidebar-state cache a fast pass reads
+// instead of asking is cmux's alone (tmux has no sidebar to ask).
 {
   const fs = await import("node:fs");
   const os = await import("node:os");
@@ -2258,7 +2427,7 @@ if (live && Array.isArray(live.rows)) {
     { id: "W-B", ref: "workspace:2", title: "merged", current_directory: wt, git_branch: "dev/b dirty", description: "gone:merged" },
     { id: "W-C", ref: "workspace:3", title: "idle", current_directory: wt, git_branch: "main clean" },
   ]));
-  const env = { ...process.env, HOME: home, CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: fake,
+  const env = { ...process.env, HOME: home, SEAMUX_BACKEND: "cmux", CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: fake,
     PATH: "/usr/bin:/bin:" + dirname(process.execPath) };
   const build = (...a) => JSON.parse(runTool("crew-board", ["state", "--json", ...a], { env }));
   const full = build();
@@ -2267,9 +2436,9 @@ if (live && Array.isArray(live.rows)) {
   const calls = fs.readFileSync(join(fake, "cmux.log"), "utf8");
   const key = (d) => JSON.stringify((d.rows || []).map((r) =>
     [r.id, r.kind, r.branch, r.pr, r.pr_url, r.dirty, r.meta, r.chips]));
-  checks.push(["a fast build agrees with a full build", key(fast) === key(full) && full.rows.length === 3 &&
+  checks.push(["a fast build agrees with a full build (cmux, from its sidebar cache)", key(fast) === key(full) && full.rows.length === 3 &&
     full.rows.find(r => r.id === "W-A").pr_url === "https://github.com/o/r/pull/41", key(full) + "\n" + key(fast)]);
-  checks.push(["a fast build carries the same notifications as a full build", JSON.stringify(fast.notes) === JSON.stringify(full.notes)]);
+  checks.push(["a fast build carries the same notifications as a full build (cmux)", JSON.stringify(fast.notes) === JSON.stringify(full.notes)]);
   checks.push(["...and asks cmux only for the list, not sidebar-state", !/sidebar-state/.test(calls) && /workspace list/.test(calls), calls]);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
@@ -2324,9 +2493,22 @@ if (live && Array.isArray(live.rows)) {
     const f = join(tmp, "fx.json");
     fs.writeFileSync(f, JSON.stringify(fx));
     const args = ["state", ...(json ? ["--json"] : []), "--fixture", f];
-    return runTool("crew-board", args)
+    // remove-cmux: stays on fakecmux — the plans-only goldens hold cmux's
+    // "cmux unreachable" line, which only the cmux backend says (on tmux it
+    // is the app's own line, checked below). A fixture reads no backend
+    // otherwise, so CREW_CMUX is a cmux that never answers.
+    const env = fx === FX ? process.env : { ...process.env, SEAMUX_BACKEND: "cmux", CREW_CMUX: "/usr/bin/false" };
+    return runTool("crew-board", args, { env })
       .replace(/"stamp": "[0-9:]+"/, '"stamp": "T"').replace(/^\d\d:\d\d:\d\d · /, "T · ");
   };
+  {
+    const f = join(tmp, "fx-tmux.json");
+    fs.writeFileSync(f, JSON.stringify(noPlans));
+    const d = JSON.parse(runTool("crew-board", ["state", "--json", "--fixture", f]));
+    checks.push(["the plans-only path on tmux says the app's tmux has no workspaces yet, and ranks the same rows",
+      d.stale === true && d.quiet === "no workspaces on the app's tmux yet — plan state only" &&
+      JSON.stringify(d.rows) === JSON.stringify(JSON.parse(out(noPlans, true)).rows), d.quiet]);
+  }
   const golden = await import("../tools/golden.mjs");
   const golds = [];
   const same = (fx, json) => {
@@ -3027,10 +3209,25 @@ if (live && Array.isArray(live.rows)) {
     /<details id="news"[^>]*>[\s\S]*id="news-ttl"[\s\S]*id="news-lede"[\s\S]*id="news-body"[\s\S]*<\/details>/.test(pageHtml)]);
 }
 
+// A stand-in for lookout's engine at `dir`: each run appends {argv, ws, host}
+// to `log` (ws from whichever workspace variable the backend sets), and while
+// `slow` exists it takes a second over it.
+const fakeLookout = (dir, log, slow) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "lookout.mjs"), `import fs from "node:fs";
+if (fs.existsSync(${JSON.stringify(slow)})) await new Promise(r => setTimeout(r, 1000));
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2),
+  ws: process.env.SEAMUX_WORKSPACE_ID || process.env.CMUX_WORKSPACE_ID || "", host: process.env.SEAMUX_HOST || "" }) + "\\n");\n`);
+};
+const jsonlOf = (f) => {
+  try { return readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+};
+
 // ---------------------------------------------------------------------------
 // The intent server's review routes, against the real server booted under a
 // temp HOME (its PLANS and token files resolve from HOME at import), on a
-// port of its own so a running board is never touched.
+// port of its own so a running board is never touched, and on the tmux
+// backend with a machine of its own (IM below).
 {
   const fs = await import("node:fs");
   const os = await import("node:os");
@@ -3073,12 +3270,17 @@ if (live && Array.isArray(live.rows)) {
   // A stand-in for VS Code's `code`: it records what it was asked to open.
   const fakeCode = join(HOME, "fake-code");
   fs.writeFileSync(fakeCode, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${join(HOME, "fake-code.log")}"\n`, { mode: 0o755 });
-  // cmux is fakecmux, which logs each call's argv to cmux.jsonl: the row
-  // buttons below are judged by what the server sent, not by stubbing it.
-  const FAKE_DIR = join(HOME, "fakecmux");
-  fs.mkdirSync(FAKE_DIR);
-  const ienv = { ...process.env, HOME, CREW_INTENT_PORT: String(pinned), PYTHONFAULTHANDLER: "1", CREW_CODE_BIN: fakeCode,
-    CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: FAKE_DIR, CREW_BOARD_HEARTBEAT: "1" };
+  // The server runs on the tmux backend, on a machine of its own: the board
+  // feed below ranks that machine's registry. A stand-in `open` first on
+  // PATH records every page, URL or file the server would hand macOS, so a
+  // click never reaches the person's browser.
+  const IM = new TmuxMachine("intent");
+  const stubBin = join(HOME, "stub-bin"), openLog = join(HOME, "open.log");
+  fs.mkdirSync(stubBin);
+  fs.writeFileSync(join(stubBin, "open"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${openLog}"\n`, { mode: 0o755 });
+  const opened = () => fs.existsSync(openLog) ? fs.readFileSync(openLog, "utf8") : "";
+  const ienv = { ...process.env, HOME, XDG_CACHE_HOME: join(HOME, ".cache"), ...IM.env(), PATH: `${stubBin}:${process.env.PATH}`,
+    CREW_INTENT_PORT: String(pinned), PYTHONFAULTHANDLER: "1", CREW_CODE_BIN: fakeCode, CREW_BOARD_HEARTBEAT: "1" };
   const [icmd, ...ipre] = tool("crew-board-intent");
   const srv = spawn(icmd, ipre, { env: toolEnv(ienv), stdio: ["ignore", "pipe", "pipe"] });
   // Kept, not discarded: when the server does not come up on a runner, its
@@ -3362,87 +3564,77 @@ if (live && Array.isArray(live.rows)) {
     try { process.kill(JSON.parse(fs.readFileSync(join(HOME, ".claude", "lookout", "serve.json"), "utf8")).pid); } catch { /* none */ }
     await new Promise(r => setTimeout(r, 1500));
 
-    // ---- row buttons, through /do ------------------------------------------
-    // What the server actually sends for a row's buttons. cmux refuses
-    // notification.create outright over an unknown key, and a camelCase
-    // workspaceId beside workspace_id was that key: every row-scoped RPC button
-    // (reclaim, archive, code, go, sandbox, feed) failed before triage.py ran.
-    // The collector writes the click table; lookout is a stand-in that logs
-    // each run and, while `slow` exists, takes a second over it.
+    // ---- row buttons, through /do (tmux) -----------------------------------
+    // What the server does for a row's buttons on the app's tmux: lookout's
+    // diff, its one-build-at-a-time guard, and the refusals every backend
+    // shares. The verbs cmux carries as notifications (and cmux's select
+    // and focus) are held in their own fakecmux case below. The collector
+    // writes the click table; lookout is a stand-in that logs each run and,
+    // while `slow` exists, takes a second over it.
     const U = "8B5F643D-E94F-41B8-945C-EBCB4DF64FB1";
     runTool("crew-board", ["write-targets"], { env: ienv, input: JSON.stringify({ rows: [
-      { id: U, ref: "workspace:9", cwd: HERE, name: "n", slug: "s",
+      { id: U, ref: U, cwd: HERE, name: "n", slug: "s",
         panes: [{ surface: "S-PANE-A", kind: "claude" }, { surface: "S-PANE-T", kind: "term" }],
-        agents: [{ surface: "S-PANE-A", session: "sess-1", id: "a1", kind: "agent" }, { surface: "S-PANE-A", session: "sess-1", id: "wf_1", kind: "workflow" }] },
-      { id: "not-a-uuid", ref: "workspace:9", cwd: HERE, name: "n", slug: "s" }] }) });
+        agents: [{ surface: "S-PANE-A", session: "sess-1", id: "a1", kind: "agent" }, { surface: "S-PANE-A", session: "sess-1", id: "wf_1", kind: "workflow" }] }] }) });
     const LK = join(HOME, "fake-lookout"), lkLog = join(HOME, "lookout.jsonl"), slow = join(HOME, "slow");
-    fs.mkdirSync(LK);
-    fs.writeFileSync(join(LK, "lookout.mjs"), `import fs from "node:fs";
-if (fs.existsSync(${JSON.stringify(slow)})) await new Promise(r => setTimeout(r, 1000));
-fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.slice(2), ws: process.env.CMUX_WORKSPACE_ID || "" }) + "\\n");\n`);
+    fakeLookout(LK, lkLog, slow);
     fs.mkdirSync(join(HOME, ".claude", "lookout"), { recursive: true });
     fs.writeFileSync(join(HOME, ".claude", "lookout", "engine.json"), JSON.stringify({ root: LK }));
-    const jsonl = f => fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
     const press = async (a, r = U, x = "") => {
-      for (const f of [join(FAKE_DIR, "cmux.jsonl"), lkLog]) fs.rmSync(f, { force: true });
+      for (const f of [openLog, lkLog]) fs.rmSync(f, { force: true });
       const res = await req("GET", `/do?a=${encodeURIComponent(a)}&r=${encodeURIComponent(r)}&x=${x}&t=${encodeURIComponent(token)}`);
-      return { res: JSON.parse(res.body || "{}"), cmux: jsonl(join(FAKE_DIR, "cmux.jsonl")), lookout: jsonl(lkLog) };
+      return { status: res.status, res: JSON.parse(res.body || "{}"), opened: opened(), lookout: jsonlOf(lkLog) };
     };
-    const rpcOf = p => p.cmux.filter(c => c[0] === "rpc" && c[1] === "notification.create").map(c => JSON.parse(c[2]));
-    const sent = {};
-    for (const a of ["reclaim", "archive", "code", "sandbox-up", "feed-deny"]) sent[a] = await press(a);
-    sent.go = await press("go", U, "3");
-    checks.push(["buttons: every row-scoped RPC names its workspace once, as workspace_id",
-      ["reclaim", "archive", "code", "sandbox-up", "feed-deny", "go"].every((a) => {
-        const p = rpcOf(sent[a]);
-        return sent[a].res.ok === true && p.length === 1 && p[0].workspace_id === U &&
-          !("workspaceId" in p[0]) && p[0].subtitle === "crew:" + (a === "go" ? "plan-go" : a);
-      }), JSON.stringify(Object.fromEntries(Object.entries(sent).map(([k, v]) => [k, v.cmux])))]);
-    const jump = await press("jump");
-    checks.push(["buttons: jump selects by the workspace uuid, which a cmux restart does not renumber",
-      JSON.stringify(jump.cmux) === JSON.stringify([["workspace", "select", U]]), JSON.stringify(jump.cmux)]);
     const diff = await press("diff");
-    checks.push(["buttons: diff opens the branch in lookout, in the row's workspace, and brings it forward",
-      diff.res.ok === true && diff.lookout.length === 1 && diff.lookout[0].ws === U &&
+    checks.push(["buttons (tmux): diff makes the branch's review in lookout, for the row's workspace, and says the app's Dock lists it",
+      diff.res.ok === true && diff.lookout.length === 1 && diff.lookout[0].ws === U && diff.lookout[0].host === "seamux" &&
       JSON.stringify(diff.lookout[0].argv) === JSON.stringify(["open", "--view-only", "--at", HERE]) &&
-      JSON.stringify(diff.cmux) === JSON.stringify([["workspace", "select", U]]), JSON.stringify(diff)]);
-    const dref = await press("diff", "not-a-uuid");
-    checks.push(["buttons: a row without a uuid hands lookout its ref, and selects it",
-      dref.lookout.length === 1 && dref.lookout[0].ws === "workspace:9" &&
-      JSON.stringify(dref.cmux) === JSON.stringify([["workspace", "select", "workspace:9"]]), JSON.stringify(dref)]);
-    // Two presses while the first build runs: one build, and the second says so.
+      /Dock/.test(diff.res.detail || "") && diff.opened === "", JSON.stringify(diff)]);
+    // Two presses while the first build runs: one build. (That the second
+    // says so is checked on cmux below: on tmux both answers read "review
+    // made", the busy one too.)
     fs.writeFileSync(slow, "");
     fs.rmSync(lkLog, { force: true });
     const both = await Promise.all([1, 2].map(() =>
-      req("GET", `/do?a=diff&r=${U}&t=${encodeURIComponent(token)}`).then(r => JSON.parse(r.body).detail)));
+      req("GET", `/do?a=diff&r=${U}&t=${encodeURIComponent(token)}`).then(r => JSON.parse(r.body))));
     fs.rmSync(slow);
-    const builds = jsonl(lkLog).length;
+    const builds = jsonlOf(lkLog).length;
     const third = await press("diff");
-    checks.push(["buttons: a diff pressed while its lookout build runs does not start another",
-      builds === 1 && both.filter(d => d.startsWith("lookout already opening")).length === 1 &&
-      third.lookout.length === 1, JSON.stringify({ both, builds, third: third.lookout.length })]);
-    // A pane row focuses its pane, a terminal's as much as a Claude's, and
-    // only a pane the row lists.
+    checks.push(["buttons (tmux): a diff pressed while its lookout build runs does not start another",
+      builds === 1 && both.every((b) => b.ok === true) && third.lookout.length === 1,
+      JSON.stringify({ both, builds, third: third.lookout.length })]);
+    // Only a pane the row lists is focused, and only one the app can show
+    // (a seamux:// link names UUIDs): neither press opens anything.
     {
-      const term = await press("pane", U, "S-PANE-T"), stray = await press("pane", U, "S-ELSEWHERE");
-      checks.push(["panes: a pane row selects its workspace, then focuses that pane; one the row does not list is refused, cmux untouched",
-        term.res.ok === true && JSON.stringify(term.cmux[0]) === JSON.stringify(["workspace", "select", U]) &&
-        JSON.stringify(term.cmux.slice(1)).includes("S-PANE-T") &&
-        stray.res.ok === false && stray.cmux.length === 0, JSON.stringify({ term, stray })]);
+      const stray = await press("pane", U, "S-ELSEWHERE"), odd = await press("pane", U, "S-PANE-T");
+      checks.push(["panes (tmux): one the row does not list is refused, and a listed one that is no pane id makes no link; nothing opens",
+        stray.res.ok === false && /not this row's/.test(stray.res.detail) && odd.res.ok === false &&
+        /not a pane the app can show/.test(odd.res.detail) && stray.opened === "" && odd.opened === "", JSON.stringify({ stray, odd })]);
     }
     // A sub-agent or run row opens only an id the row lists, as the kind it is.
     {
       const notice = await press("adapter", U, "workflow");
-      checks.push(["agents: Create adapter for a notice the row does not carry is refused, cmux untouched",
-        notice.res.ok === false && notice.cmux.length === 0, JSON.stringify(notice)]);
+      checks.push(["agents (tmux): Create adapter for a notice the row does not carry is refused, nothing opened",
+        notice.res.ok === false && notice.opened === "", JSON.stringify(notice)]);
       const stray = await press("agent", U, "a-elsewhere"), wrong = await press("run", U, "a1");
-      checks.push(["agents: an agent the row does not list, or a lone agent asked for as a run, is refused, cmux untouched",
-        stray.res.ok === false && wrong.res.ok === false && stray.cmux.length === 0 && wrong.cmux.length === 0,
+      checks.push(["agents (tmux): an agent the row does not list, or a lone agent asked for as a run, is refused, nothing opened",
+        stray.res.ok === false && wrong.res.ok === false && stray.opened === "" && wrong.opened === "",
         JSON.stringify({ stray, wrong })]);
     }
+    // The verbs only cmux's triage ran say where they live instead.
+    {
+      const rc = await press("reclaim"), fd = await press("feed-deny");
+      checks.push(["buttons (tmux): reclaim points at the app's wizard and the Feed says it is cmux's, neither acting",
+        rc.res.ok === false && /wizard/.test(rc.res.detail) && fd.res.ok === false && /needs cmux/.test(fd.res.detail) &&
+        rc.opened === "" && fd.opened === "", JSON.stringify({ rc, fd })]);
+    }
     const unk = await req("GET", `/do?a=rm&r=${U}&t=${encodeURIComponent(token)}`);
-    checks.push(["buttons: an action outside the allowlist is refused, and archive is in it",
-      unk.status === 400 && sent.archive.res.ok === true]);
+    // archive is in the allowlist: on tmux it reaches the guarded archive,
+    // which finds no such workspace on this machine's registry.
+    const arch = await press("archive");
+    checks.push(["buttons (tmux): an action outside the allowlist is refused, and archive is in it",
+      unk.status === 400 && arch.status !== 400 && arch.res.ok === false && /no longer open/.test(arch.res.detail || ""),
+      JSON.stringify({ unk: unk.status, arch })]);
     fs.rmSync(join(HOME, ".claude", "lookout"), { recursive: true, force: true });
 
     // ---- a sub-agent's transcript page: /agent/<session>/<id> --------------
@@ -3560,10 +3752,13 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
 
     // ---- the served board: /board and its /board/events feed ---------------
     // Last in this server's life: once a page subscribes, the feed rebuilds on
-    // every heartbeat (1s here) and its cmux reads would land in the log the
-    // button checks above read.
-    const WS = (id, n, title) => ({ id, ref: "workspace:" + n, title, current_directory: HOME });
-    fs.writeFileSync(join(FAKE_DIR, "workspaces.json"), JSON.stringify([WS("W-FEED-1", 5, "feed one")]));
+    // every heartbeat (1s here). It ranks the server's own tmux machine: a
+    // workspace whose one pane (a live tmux session running Claude) asked.
+    const [WF1, WF2] = ["FEEDFEED-1111-4111-8111-000000000001", "FEEDFEED-2222-4222-8222-000000000002"];
+    const PF1 = "FEEDFEED-AAAA-4AAA-8AAA-0000000000A1";
+    IM.workspace(WF1, "feed one", HOME, { pr: { n: 7, state: "OPEN", url: "https://github.com/o/r/pull/7" } });
+    IM.pane(PF1, WF1, HOME, { jobs: ["zsh", "claude"] });
+    paneFile(HOME, PF1, WF1, "needs_input", "sess-feed");
     const bp = await req("GET", "/board");
     {
       // The served board page.
@@ -3611,13 +3806,15 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
     const notesDir = join(HOME, ".claude", "crew", "notifications");
     fs.mkdirSync(notesDir, { recursive: true });
     const noteDay = join(notesDir, new Date().toISOString().slice(0, 10) + ".jsonl");
-    const noteLine = (title) => JSON.stringify({ at: Date.now(), ws: "W-FEED-1", pane: "P-FEED", kind: "waiting",
+    const noteLine = (title) => JSON.stringify({ at: Date.now(), ws: WF1, pane: "P-FEED", kind: "waiting",
       title, body: "b", shown: true, why: "", source: "app" }) + "\n";
     fs.appendFileSync(noteDay, noteLine("feed · waiting on you"));
     const first = await states(() => true, 30000);
-    checks.push(["board feed: the first state arrives on connect, ranked from cmux",
-      !!first && ids(first).includes("W-FEED-1") && typeof first.stamp === "string" && Array.isArray(first.notes) && first.stale === false,
-      JSON.stringify(first).slice(0, 300)]);
+    const fed = (first && first.rows || []).find((r) => r.id === WF1) || {};
+    checks.push(["board feed: the first state arrives on connect, ranked from the tmux registry, its pane asking",
+      !!first && ids(first).includes(WF1) && typeof first.stamp === "string" && Array.isArray(first.notes) && first.stale === false &&
+      (fed.panes || []).map((p) => `${p.surface}:${p.state}`).join() === `${PF1}:needs_input` && fed.kind === "attend",
+      JSON.stringify(first).slice(0, 600)]);
     checks.push(["board feed: its notes are the log's last hours, from ~/.claude/crew/notifications",
       !!first && first.notes.length === 1 && first.notes[0].title === "feed · waiting on you" && first.notes[0].pane === "P-FEED",
       JSON.stringify(first && first.notes)]);
@@ -3628,20 +3825,130 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
       !!noted && noted.notes[0].title === "feed · done", JSON.stringify(noted && noted.notes)]);
     const tgt = JSON.parse(fs.readFileSync(join(HOME, ".cache", "cmux-crew", "board-targets.json"), "utf8"));
     checks.push(["board feed: each build writes the click table, so /do knows the rows shown",
-      tgt["W-FEED-1"]?.ref === "workspace:5"]);
-    const clk = await req("GET", `/do?a=jump&r=W-FEED-1&t=${encodeURIComponent(token)}`);
-    checks.push(["board feed: a click on a fed row acts", clk.status === 200 && JSON.parse(clk.body).ok === true]);
-    fs.writeFileSync(join(FAKE_DIR, "workspaces.json"),
-      JSON.stringify([WS("W-FEED-1", 5, "feed one"), WS("W-FEED-2", 6, "feed two")]));
-    const second = await states(d => ids(d).includes("W-FEED-2"), 30000);
-    checks.push(["board feed: a change reaches an open page as a new state event", !!second && ids(second).includes("W-FEED-1")]);
+      tgt[WF1]?.ref === WF1 && tgt[WF1]?.cwd === HOME && tgt[WF1]?.pr_url === "https://github.com/o/r/pull/7", JSON.stringify(tgt)]);
+    // A click the click table resolves: the PR chip, which hands the row's
+    // PR to macOS (the stand-in open, here).
+    fs.rmSync(openLog, { force: true });
+    const clk = await req("GET", `/do?a=pr&r=${WF1}&t=${encodeURIComponent(token)}`);
+    checks.push(["board feed: a click on a fed row acts", clk.status === 200 && JSON.parse(clk.body).ok === true &&
+      opened().trim() === "https://github.com/o/r/pull/7", clk.body + " :: " + opened()]);
+    IM.workspace(WF2, "feed two", HOME);
+    const second = await states(d => ids(d).includes(WF2), 30000);
+    checks.push(["board feed: a workspace added to the registry reaches an open page as a new state event", !!second && ids(second).includes(WF1)]);
   } catch (e) {
     checks.push(["review routes ran to the end: " + e.message, false]);
   } finally {
     srv.kill();
+    IM.close();
     // The lookout server the proxy started under this HOME, if any.
     for (const plug of ["lookout", "deep-plan"])
       try { process.kill(JSON.parse(fs.readFileSync(join(HOME, ".claude", plug, "serve.json"), "utf8")).pid); } catch { /* none */ }
+    fs.rmSync(HOME, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// remove-cmux: stays on fakecmux — the row buttons cmux carries: the verbs
+// sent as notification.create RPCs for cmux's triage hook, and cmux's own
+// workspace select and surface focus. What the server actually sends, read
+// from fakecmux's log (cmux.jsonl). cmux refuses notification.create outright
+// over an unknown key, and a camelCase workspaceId beside workspace_id was
+// that key: every row-scoped RPC button (reclaim, archive, code, go, sandbox,
+// feed) failed before triage.py ran. A server of its own, pinned to cmux.
+{
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const net = await import("node:net");
+  const http = await import("node:http");
+  const { spawn } = await import("node:child_process");
+  const HOME = fs.mkdtempSync(join(os.tmpdir(), "board-probe-cmux-buttons-"));
+  const FAKE_DIR = join(HOME, "fakecmux");
+  fs.mkdirSync(FAKE_DIR);
+  fs.mkdirSync(join(HOME, ".cache", "cmux-crew"), { recursive: true });
+  const pinned = await new Promise(res => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+  const ienv = { ...process.env, HOME, XDG_CACHE_HOME: join(HOME, ".cache"), SEAMUX_BACKEND: "cmux", CREW_INTENT_PORT: String(pinned),
+    CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: FAKE_DIR };
+  const [icmd, ...ipre] = tool("crew-board-intent");
+  const srv = spawn(icmd, ipre, { env: toolEnv(ienv), stdio: ["ignore", "ignore", "ignore"] });
+  let srvExit = null;
+  srv.on("exit", (code, sig) => { srvExit = sig || code; });
+  const portFile = join(HOME, ".cache", "cmux-crew", "board-intent.port"), tokenFile = join(HOME, ".cache", "cmux-crew", "board-intent.token");
+  const ping = p => new Promise(res => {
+    const r = http.request({ host: "127.0.0.1", port: p, method: "GET", path: "/health" }, resp => { resp.resume(); res(true); });
+    r.on("error", () => res(false));
+    r.setTimeout(1000, () => { r.destroy(); res(false); });
+    r.end();
+  });
+  let port = 0;
+  for (const deadline = Date.now() + 20000; Date.now() < deadline && srvExit === null; await new Promise(r => setTimeout(r, 100))) {
+    const p = fs.existsSync(portFile) ? parseInt(fs.readFileSync(portFile, "utf8"), 10) : 0;
+    if (p && fs.existsSync(tokenFile) && await ping(p)) { port = p; break; }
+  }
+  const token = port ? fs.readFileSync(tokenFile, "utf8").trim() : "";
+  const get = (path) => new Promise(res => {
+    const r = http.request({ host: "127.0.0.1", port, method: "GET", path }, resp => {
+      let d = ""; resp.on("data", c => (d += c)); resp.on("end", () => res({ status: resp.statusCode, body: d }));
+    });
+    r.on("error", e => res({ status: 0, body: String(e) }));
+    r.end();
+  });
+  try {
+    if (!token) throw new Error(`the cmux intent server never answered (exit ${srvExit})`);
+    const U = "8B5F643D-E94F-41B8-945C-EBCB4DF64FB1";
+    runTool("crew-board", ["write-targets"], { env: ienv, input: JSON.stringify({ rows: [
+      { id: U, ref: "workspace:9", cwd: HERE, name: "n", slug: "s",
+        panes: [{ surface: "S-PANE-A", kind: "claude" }, { surface: "S-PANE-T", kind: "term" }] },
+      { id: "not-a-uuid", ref: "workspace:9", cwd: HERE, name: "n", slug: "s" }] }) });
+    const LK = join(HOME, "fake-lookout"), lkLog = join(HOME, "lookout.jsonl"), slow = join(HOME, "slow");
+    fakeLookout(LK, lkLog, slow);
+    fs.mkdirSync(join(HOME, ".claude", "lookout"), { recursive: true });
+    fs.writeFileSync(join(HOME, ".claude", "lookout", "engine.json"), JSON.stringify({ root: LK }));
+    const press = async (a, r = U, x = "") => {
+      for (const f of [join(FAKE_DIR, "cmux.jsonl"), lkLog]) fs.rmSync(f, { force: true });
+      const res = await get(`/do?a=${encodeURIComponent(a)}&r=${encodeURIComponent(r)}&x=${x}&t=${encodeURIComponent(token)}`);
+      return { res: JSON.parse(res.body || "{}"), cmux: jsonlOf(join(FAKE_DIR, "cmux.jsonl")), lookout: jsonlOf(lkLog) };
+    };
+    const rpcOf = p => p.cmux.filter(c => c[0] === "rpc" && c[1] === "notification.create").map(c => JSON.parse(c[2]));
+    const sent = {};
+    for (const a of ["reclaim", "archive", "code", "sandbox-up", "feed-deny"]) sent[a] = await press(a);
+    sent.go = await press("go", U, "3");
+    checks.push(["buttons (cmux): every row-scoped RPC names its workspace once, as workspace_id",
+      ["reclaim", "archive", "code", "sandbox-up", "feed-deny", "go"].every((a) => {
+        const p = rpcOf(sent[a]);
+        return sent[a].res.ok === true && p.length === 1 && p[0].workspace_id === U &&
+          !("workspaceId" in p[0]) && p[0].subtitle === "crew:" + (a === "go" ? "plan-go" : a);
+      }), JSON.stringify(Object.fromEntries(Object.entries(sent).map(([k, v]) => [k, v.cmux])))]);
+    const jump = await press("jump");
+    checks.push(["buttons (cmux): jump selects by the workspace uuid, which a cmux restart does not renumber",
+      JSON.stringify(jump.cmux) === JSON.stringify([["workspace", "select", U]]), JSON.stringify(jump.cmux)]);
+    const diff = await press("diff");
+    checks.push(["buttons (cmux): diff opens the branch in lookout, in the row's workspace, and brings it forward",
+      diff.res.ok === true && diff.lookout.length === 1 && diff.lookout[0].ws === U &&
+      JSON.stringify(diff.lookout[0].argv) === JSON.stringify(["open", "--view-only", "--at", HERE]) &&
+      JSON.stringify(diff.cmux) === JSON.stringify([["workspace", "select", U]]), JSON.stringify(diff)]);
+    const dref = await press("diff", "not-a-uuid");
+    checks.push(["buttons (cmux): a row without a uuid hands lookout its ref, and selects it",
+      dref.lookout.length === 1 && dref.lookout[0].ws === "workspace:9" &&
+      JSON.stringify(dref.cmux) === JSON.stringify([["workspace", "select", "workspace:9"]]), JSON.stringify(dref)]);
+    // remove-cmux: the "second says so" half stays on fakecmux — on tmux the
+    // busy press is answered "review made" like the one that ran (a product
+    // gap, not a probe one).
+    fs.writeFileSync(slow, "");
+    fs.rmSync(lkLog, { force: true });
+    const both = await Promise.all([1, 2].map(() =>
+      get(`/do?a=diff&r=${U}&t=${encodeURIComponent(token)}`).then(r => JSON.parse(r.body).detail)));
+    fs.rmSync(slow);
+    checks.push(["buttons (cmux): a diff pressed while its lookout build runs does not start another, and says so",
+      jsonlOf(lkLog).length === 1 && both.filter(d => d.startsWith("lookout already opening")).length === 1, JSON.stringify(both)]);
+    const term = await press("pane", U, "S-PANE-T"), stray = await press("pane", U, "S-ELSEWHERE");
+    checks.push(["panes (cmux): a pane row selects its workspace, then focuses that pane; one the row does not list is refused, cmux untouched",
+      term.res.ok === true && JSON.stringify(term.cmux[0]) === JSON.stringify(["workspace", "select", U]) &&
+      JSON.stringify(term.cmux.slice(1)).includes("S-PANE-T") &&
+      stray.res.ok === false && stray.cmux.length === 0, JSON.stringify({ term, stray })]);
+  } catch (e) {
+    checks.push(["cmux button checks ran to the end: " + e.message, false]);
+  } finally {
+    srv.kill();
     fs.rmSync(HOME, { recursive: true, force: true });
   }
 }
@@ -3665,8 +3972,8 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
   fs.writeFileSync(join(SD, "board-intent.port"), String(squat));
   fs.writeFileSync(join(SD, "board-intent.token"), "tok", { mode: 0o600 });
   const free = await new Promise(res => { const v = net.createServer(); v.listen(0, "127.0.0.1", () => { const p = v.address().port; v.close(() => res(p)); }); });
-  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free),
-    CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: H });
+  // On the probe-wide tmux machine (process.env): no backend is read here.
+  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free) });
   const [cmd, ...pre] = tool("crew-board-intent");
   let srv = null;
   try {
@@ -3711,8 +4018,8 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
   fs.copyFileSync(crewImpl.seamuxBin(), BIN);
   fs.chmodSync(BIN, 0o755);
   const free = await new Promise(res => { const v = net.createServer(); v.listen(0, "127.0.0.1", () => { const p = v.address().port; v.close(() => res(p)); }); });
-  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free), CREW_INTENT_UPGRADE_CHECK: "0.3",
-    CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: H });
+  // On the probe-wide tmux machine (process.env): no backend is read here.
+  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free), CREW_INTENT_UPGRADE_CHECK: "0.3" });
   const health = () => new Promise(res => {
     const r = http.request({ host: "127.0.0.1", port: free, path: "/health" }, resp => {
       let d = ""; resp.on("data", c => (d += c)); resp.on("end", () => { try { res(JSON.parse(d)); } catch { res(null); } });

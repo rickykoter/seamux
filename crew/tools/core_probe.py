@@ -4,12 +4,13 @@
 cachefacts (a transcript with every break cause, the Stop-hook message, the
 corpus sweep, TTL derivation), families (grouping), pricing (--doctor,
 --args, --merge, --compare) and costs (--attribute, Python float printing),
-plus workspaces' list-json and dormant-days against fakecmux.
+plus workspaces' list-json and dormant-days on the seamux app's tmux backend
+(tmux_fixture's registry).
 
 Each case runs this branch's `seamux <tool>` and checks what it printed.
 Cases where spacing or float format is the point are held to golden files
 recorded from crew's retired Python (crew/tools/golden/), so a change that
-moves one byte fails here. No cmux, no network, throwaway HOME.
+moves one byte fails here. No cmux, no network, throwaway HOME and state.
 
     python3 crew/tools/core_probe.py
 """
@@ -27,7 +28,6 @@ sys.path.insert(0, HERE)
 import crew_impl  # noqa: E402
 import golden  # noqa: E402  (beside this probe)
 
-FAKE = os.path.join(HERE, "fakecmux.py")
 results = []
 
 
@@ -39,7 +39,9 @@ def check(name, cond, extra=""):
 T = os.path.realpath(tempfile.mkdtemp(prefix="core-probe-"))
 SCRUB = ("FORCE_PROMPT_CACHING_5M", "ENABLE_PROMPT_CACHING_1H", "CLAUDE_CODE_PROMPT_CACHE_TTL",
          "CREW_BILLING", "CREW_LOCAL", "XDG_CACHE_HOME", "CLAUDE_CONFIG_DIR", "CREW_INTEGRATIONS",
-         "CREW_CMUX", "CREW_CMUX_TRANSPORT", "CREW_HOME", "FAKE_CMUX_DIR")
+         "CREW_CMUX", "CREW_CMUX_TRANSPORT", "CREW_HOME", "FAKE_CMUX_DIR",
+         # Run from one of the app's panes these name the live backend (lesson L5).
+         "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE")
 
 
 def home(tag):
@@ -273,23 +275,31 @@ r, eq = both("families", [], lambda t: env_for(home(t)), stdin=json.dumps(echo))
 same("families echoing 400 17-digit floats", eq, r, gold="families-echo-17.txt")
 
 # ---------------------------------------------------------------- workspaces CLI
-print("workspaces CLI")
-fake = os.path.join(T, "cmux")
-os.makedirs(fake)
-json.dump([{"id": "W-1", "ref": "workspace:1", "title": "one·", "current_directory": "/a", "description": "d"}],
-          open(os.path.join(fake, "workspaces.json"), "w"))
+# On the app's tmux (tmux_fixture): the registry is the list. A registry the
+# backend cannot read is the tmux side of "cmux is silent".
+print("workspaces CLI (on tmux)")
+import tmux_fixture  # noqa: E402  (beside this probe)
+TX = tmux_fixture.Machine(os.path.join(T, "tmux"))
+TX.workspace("W-1", "one·", "/a", description="d")
 integ = os.path.join(T, "integ.json")
 json.dump({"sweep": {"dormant_days": "7"}}, open(integ, "w"))
-mk = lambda t: env_for(home(t), CREW_CMUX=FAKE, FAKE_CMUX_DIR=fake, CREW_INTEGRATIONS=integ)  # noqa: E731
+mk = lambda t: env_for(home(t), CREW_INTEGRATIONS=integ, **TX.env())  # noqa: E731
 r, eq = both("workspaces", ["list-json"], mk)
-check("list-json in workspace list --json's field names",
-      json.loads(r.stdout or "{}").get("workspaces", [{}])[0].get("current_directory") == "/a", r.stdout + r.stderr)
+row = (json.loads(r.stdout or "{}").get("workspaces") or [{}])[0]
+check("list-json gives the registry's workspaces in workspace list --json's field names",
+      r.returncode == 0 and row.get("id") == "W-1" and row.get("title") == "one·"
+      and row.get("current_directory") == "/a" and row.get("description") == "d", r.stdout + r.stderr)
 same("list-json", eq, r)
 r, eq = both("workspaces", ["dormant-days"], mk)
 check("dormant-days reads integrations.json", r.stdout.strip() == "7")
 same("dormant-days", eq, r)
-r = run("workspaces", ["list-json"], env_for(home("dead"), CREW_CMUX="/usr/bin/false"))
-check("list-json exits 1 when cmux is silent", r.returncode == 1 and r.stdout == "")
+DEAD = os.path.join(T, "dead-state")
+os.makedirs(os.path.join(DEAD, "seamux"))
+open(os.path.join(DEAD, "seamux", "workspaces.json"), "w").write("{ not a registry")
+r = run("workspaces", ["list-json"], env_for(home("dead"), **dict(TX.env(), XDG_STATE_HOME=DEAD)))
+check("list-json exits 1 when the registry cannot be read", r.returncode == 1 and r.stdout == "",
+      repr((r.returncode, r.stdout, r.stderr)))
+TX.close()
 
 print(f"\ncore probe: {sum(results)} passed, {len(results) - sum(results)} failed")
 sys.exit(0 if all(results) else 1)

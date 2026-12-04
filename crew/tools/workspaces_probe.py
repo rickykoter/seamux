@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
-"""workspaces_probe — `seamux workspaces` and its callers, against
-fakecmux, a throwaway git origin and throwaway transcripts. No app, no network,
-no real cache: XDG_CACHE_HOME and every other path point into a temp dir.
+"""workspaces_probe — `seamux workspaces` and its callers, on the seamux
+app's tmux backend (tmux_fixture: a throwaway registry, tmux server, pane
+files and stub ps), with a throwaway git origin and throwaway transcripts. No
+app, no network, no real cache or state: XDG_CACHE_HOME, XDG_STATE_HOME and
+every other path point into a temp dir. What only cmux does (its sessions
+list's spellings, sidebar-state, agent names and colors, restore, the board's
+triage hook, how crew-reclaim finds cmux) runs against fakecmux, in sections
+marked "cmux only", until that code goes (plan remove-cmux).
 
 What is asserted:
 
   - the transcript index reads title, last prompt and Claude's last words,
     and an unchanged transcript is not re-read;
-  - the live list joins every window, and a cmux that does not answer is
-    None, never an empty machine;
-  - lifecycle is running, idle, none or unknown; an agent waiting on a prompt
-    is mid-turn, and a "running" record whose pid is gone is not;
-  - archive refuses a mid-turn or unknown agent, force-closes an idle one and
-    remembers it, and puts the old record back when the close fails;
-  - restore reopens the cwd with its title, color and `claude --resume`, and
-    forget drops a record; two writers at once keep both records;
+  - the live list is the registry's workspaces with crew-sync's description,
+    and a registry that cannot be read is None, never an empty machine;
+  - lifecycle is running, idle, none or unknown: a pane is mid-turn while its
+    pane file says working or needs_input and Claude runs on its terminal,
+    has no agent once Claude has gone, is unknown when ps does not answer,
+    and a pane whose session ended is dropped from the registry;
+  - archive refuses a mid-turn or busy agent, closes an idle workspace (its
+    sessions and record go) and remembers every pane's session, and puts the
+    old record back when the close fails;
+  - restore (on cmux) reopens the cwd with its title, color and `claude
+    --resume`, and forget drops a record; two writers at once keep both;
   - merged() is true for a landed branch, false for an unlanded one and for
     main; dormant_days() reads integrations.json and defaults to 5;
   - the board's archive chip (triage.py's crew:archive) archives in the hook,
@@ -35,8 +43,9 @@ What is asserted:
     refuses a mid-turn agent, stops before deleting when the close fails, and
     refuses to close its own terminal's workspace, blocks on an ignored file
     it would delete (not on node_modules, nor on a copy of the primary
-    checkout's) and on a cmux it cannot find, and otherwise force-closes and
-    removes the worktree.
+    checkout's), on another registry workspace in the worktree (which
+    --fix close-others closes) and on a backend that cannot list, and
+    otherwise closes the workspace and removes the worktree;
   - crew-worktree opens its worktree through seamux workspace-open --command
     on the app's tmux, says why and prints the command when that fails, and
     keeps crew-native on cmux;
@@ -127,6 +136,36 @@ with open(ENV["GIT_CONFIG_GLOBAL"], "w") as fh:
     fh.write("[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n")
 
 import crew_impl  # noqa: E402  (beside this probe)
+import tmux_fixture  # noqa: E402  (beside this probe)
+
+# The seamux app's tmux backend (plan remove-cmux): what both backends share
+# runs here. Its own short temp dir, since a unix socket's path is limited to
+# ~104 bytes; crew's pane files share the probe's cache.
+MROOT = os.path.realpath(tempfile.mkdtemp(prefix="wsp-"))
+M = tmux_fixture.Machine(MROOT)
+M.cache = ENV["XDG_CACHE_HOME"]
+# For what only cmux does: a state dir with no registry, so the tmux backend
+# never stands in for a fakecmux that is meant to answer (or not).
+CMUX_STATE = os.path.join(T, "cmux-state")
+os.makedirs(CMUX_STATE)
+
+
+def on_tmux():
+    """Every tool from here on runs on the machine's tmux."""
+    os.environ.update(M.env())
+
+
+def on_cmux():
+    """Every tool from here on runs on fakecmux (cmux-only behaviour)."""
+    os.environ.pop("SEAMUX_BACKEND", None)
+    os.environ.update(XDG_STATE_HOME=CMUX_STATE, CREW_PS=FAKE_PS)
+
+
+def uid(n):
+    return "5EED0000-0000-4000-8000-%012d" % n
+
+
+on_cmux()
 
 
 class RustW:
@@ -339,63 +378,97 @@ check("a transcript between the head and head+tail sizes yields its real last wo
       (W.scan(mid) or {}).get("said") == "the real last words", json.dumps(W.scan(mid)))
 
 # --- live list and lifecycle ------------------------------------------------------
-print("live list and lifecycle")
+print("live list and lifecycle (tmux)")
+on_tmux()
 A, B = os.path.join(T, "a"), os.path.join(T, "b")
 os.makedirs(A)
 os.makedirs(B)
-put_rows([ws("ws-1", A), ws("ws-2", B)])
-put_sessions([])
+WA, WB, WC = uid(1), uid(2), uid(3)
+M.clear()
+M.workspace(WA, "ws-1", A, description="plan:mode")
+M.workspace(WB, "ws-2", B)
+PA = M.pane(None, WA, A)
+PB = M.pane(None, WB, B)
 live = W.live_workspaces()
-check("the live list reads every window", [w["cwd"] for w in live or []] == [A, B], json.dumps(live))
-os.environ["CREW_CMUX"] = W.CMUX = "/usr/bin/false"
-check("a cmux that does not answer is None, not an empty list", W.live_workspaces() is None)
-check("…and lifecycle is unknown", W.lifecycle("ws-1") == "unknown")
-put_sessions([])
+check("the live list reads every registry workspace", [w["cwd"] for w in live or []] == [A, B], json.dumps(live))
+check("…with crew-sync's description from the registry",
+      [w["description"] for w in live or []] == ["plan:mode", ""], json.dumps(live))
+_reg_text = open(M.reg_path).read()
+open(M.reg_path, "w").write("not json")
+check("a registry that cannot be read is None, not an empty list", W.live_workspaces() is None)
+check("…and lifecycle is unknown", W.lifecycle(A) == "unknown")
 check("…even for a ref that no session record could match", W.lifecycle("workspace:9") == "unknown")
-os.environ["CREW_CMUX"] = W.CMUX = FAKE
-put_sessions([sess("ws-1", "s-run", "running")])
-check("a running record is mid-turn", W.lifecycle("ws-1") == "running")
-check("…found by ref too", W.lifecycle("workspace:1") == "running")
-put_sessions([sess("ws-1", "s-dead", "running", pid=False)])
-check("a running record whose pid is gone is not mid-turn", W.lifecycle("ws-1") == "idle")
-check("a workspace with no record has no agent", W.lifecycle("ws-2") == "none")
+check("…and for a workspace id", W.lifecycle(WA) == "unknown")
+open(M.reg_path, "w").write(_reg_text)
+M.pane_file(PA, WA, "working", session="s-run")
+M.set_jobs(PA, ["zsh", "claude"])
+check("a working pane with Claude on its terminal is mid-turn", W.lifecycle(WA) == "running")
+check("…found by its folder too", W.lifecycle(A) == "running")
+M.set_jobs(PA, ["zsh"])
+check("a pane file that says working, with no Claude on the terminal, is not mid-turn",
+      W.lifecycle(WA) == "none")
+check("a workspace with no record has no agent", W.lifecycle(WB) == "none")
+M.set_jobs(PA, ["zsh", "claude"])
+M.pane_file(PA, WA, "needs_input", session="s-ask")
+check("an agent waiting on a permission prompt is mid-turn", W.lifecycle(WA) == "running")
+M.pane_file(PA, WA, "idle", session="s-ask")
+check("an agent at its prompt is idle", W.lifecycle(WA) == "idle")
+os.environ["CREW_PS"] = "/usr/bin/false"
+check("a ps that does not answer is unknown, never idle", W.lifecycle(WA) == "unknown")
+on_tmux()
+M.kill_pane(PA)
+check("a pane whose tmux session ended is dropped from the registry when it is read",
+      W.lifecycle(WA) == "none" and PA not in [p["id"] for p in M.panes()], json.dumps(M.panes()))
+
+# cmux only: how its sessions list is asked and spelled, and its sidebar.
+# remove-cmux: stays on fakecmux — cmux-only, goes with the cmux backend.
+print("live list and lifecycle (cmux only)")
+on_cmux()
+put_rows([ws("ws-1", A), ws("ws-2", B)])
 put_sessions([sess("ws-1", "s-ask", "needsInput")])
-check("an agent waiting on a permission prompt is mid-turn", W.lifecycle("ws-1") == "running")
-check("sessions list is read with --all", "sessions list --json --all" in log())
+check("cmux: a session record waiting on a prompt is mid-turn", W.lifecycle("ws-1") == "running")
+check("cmux: sessions list is read with --all", "sessions list --json --all" in log())
+put_sessions([sess("ws-1", "s-dead", "running", pid=False)])
+check("cmux: a running record whose pid is gone is not mid-turn", W.lifecycle("ws-1") == "idle")
 put_sessions([{"workspaceId": "ws-1", "sessionId": "s-moved", "lifecycle": "running"}])
-check("camelCase field names still read", W.lifecycle("ws-1") == "running")
+check("cmux: camelCase field names still read", W.lifecycle("ws-1") == "running")
 os.remove(os.path.join(FAKE_DIR, "sessions.json"))
 with open(os.path.join(FAKE_DIR, "sessions.json"), "w") as fh:
     fh.write("not json")
 put_rows([ws("ws-1", A, claude="Idle"), ws("ws-2", B)])
-check("an unreadable sessions list falls back to sidebar-state", W.lifecycle("ws-1") == "idle")
+check("cmux: an unreadable sessions list falls back to sidebar-state", W.lifecycle("ws-1") == "idle")
 
 # --- archive, restore, forget -----------------------------------------------------
-print("archive store")
-put_rows([ws("ws-1", A, process=True, title="alpha"), ws("ws-2", B, process=True)])
-put_sessions([sess("ws-1", "s-old", active=False, at=1), sess("ws-1", "s-new", at=2),
-              dict(sess("ws-1", "s-codex", active=False, at=3), agent="codex"),
-              sess("ws-2", "s-b", "running")])
-ok, msg = W.archive("ws-2")
-check("archive refuses a mid-turn agent", not ok and "mid-turn" in msg and len(rows()) == 2, msg)
+print("archive store (tmux)")
+on_tmux()
+M.clear()
+M.workspace(WA, "alpha", A)
+M.workspace(WB, "ws-2", B)
+PA1 = M.pane(None, WA, A, jobs=["zsh", "claude"], state="idle", session="s-new")
+# Its Claude has gone; the pane file keeps the session for the archive.
+PA2 = M.pane(None, WA, A, jobs=["zsh"], state="idle", session="s-old")
+PB = M.pane(None, WB, B, jobs=["zsh", "claude"], state="working", session="s-b")
+ok, msg = W.archive(WB)
+check("archive refuses a mid-turn agent", not ok and "mid-turn" in msg and len(M.workspaces()) == 2
+      and M.alive(PB), msg)
 check("…and writes no record", B not in W.load_archive())
-ok, msg = W.archive("ws-1")
+ok, msg = W.archive(WA)
 rec = W.load_archive().get(A) or {}
-check("archive closes an idle workspace with --force", ok and [w["id"] for w in rows()] == ["ws-2"]
-      and "workspace close ws-1 --force" in log(), msg)
-check("…and remembers title, color and the active session first",
-      rec.get("title") == "alpha" and rec.get("color") == "#123456"
-      and rec.get("session_id") == "s-new" and rec.get("sessions") == ["s-new", "s-old"]
-      and rec.get("workspace_id") == "ws-1", json.dumps(rec))
-check("…and only Claude's sessions, since restore runs `claude --resume`", "s-codex" not in rec.get("sessions", []))
+check("archive closes an idle workspace: its record and its panes' sessions go",
+      ok and [w["id"] for w in M.workspaces()] == [WB] and not M.alive(PA1) and not M.alive(PA2)
+      and not os.path.exists(os.path.join(M.pane_dir(), f"pane-{PA1}.json")), msg)
+check("…and remembers the title, and every pane's session, the live one first",
+      rec.get("title") == "alpha" and rec.get("session_id") == "s-new"
+      and rec.get("sessions") == ["s-new", "s-old"] and rec.get("workspace_id") == WA, json.dumps(rec))
 check("the file carries its version", json.load(open(W.ARCHIVE)).get("version") == 1)
-put_rows([ws("ws-3", A, title="alpha-2")])
-put_sessions([sess("ws-3", "s-3")])
-W.archive("ws-3")
+M.workspace(WC, "alpha-2", A)
+M.pane(None, WC, A, jobs=["zsh", "claude"], state="idle", session="s-3")
+W.archive(WC)
 rec = W.load_archive().get(A) or {}
 check("a second archive on the same cwd takes the label and keeps the first one's sessions",
       rec.get("title") == "alpha-2" and rec.get("sessions") == ["s-3", "s-new", "s-old"], json.dumps(rec))
-W._update(lambda r: r.__setitem__(A, dict(r[A], title="alpha", session_id="s-new",
+# What cmux would have remembered: restore below runs on fakecmux.
+W._update(lambda r: r.__setitem__(A, dict(r[A], title="alpha", session_id="s-new", color="#123456",
                                             sessions=["s-new", "s-old"])))
 json.dump({"version": 1, "records": ["not", "a", "dict"]}, open(W.ARCHIVE + ".bad", "w"))
 _saved, W.ARCHIVE = W.ARCHIVE, W.ARCHIVE + ".bad"
@@ -405,17 +478,46 @@ except Exception as e:
     check("an archive file whose records are not a map reads as empty", False, repr(e))
 W.ARCHIVE = _saved
 
-put_rows([ws("ws-2", B, close_fails=True)])
-put_sessions([])
+
+
+def close_fails(fn):
+    """fn() while the registry's folder is read-only: tmux's close cannot
+    write the registry without the workspace, so it fails."""
+    os.chmod(M.dir, 0o555)
+    try:
+        return fn()
+    finally:
+        os.chmod(M.dir, 0o755)
+
+
+M.clear()
+M.workspace(WB, "ws-2", B)
+M.pane(None, WB, B)
 W._update(lambda r: r.__setitem__(B, {"cwd": B, "title": "older"}))
-ok, msg = W.archive("ws-2")
+ok, msg = close_fails(lambda: W.archive(WB))
 check("a close that fails is reported", not ok and "did not close" in msg, msg)
 check("…and the record from before is put back", W.load_archive().get(B, {}).get("title") == "older")
 W.forget(B)
-put_rows([ws("ws-2", B, close_fails=True)])
-W.archive("ws-2")
+M.clear()
+M.workspace(WB, "ws-2", B)
+M.pane(None, WB, B)
+close_fails(lambda: W.archive(WB))
 check("…or none, when there was none", B not in W.load_archive())
 
+# cmux only: its sessions carry an agent name and a workspace a color;
+# restore reopens through cmux. remove-cmux: stays on fakecmux — restore on
+# tmux shows the workspace with /usr/bin/open seamux://focus, which would
+# bring the person's own seamux app forward, and nothing stubs it.
+print("archive store (cmux only)")
+on_cmux()
+put_rows([ws("ws-9", B, process=True, title="beta")])
+put_sessions([sess("ws-9", "s-b9"), dict(sess("ws-9", "s-codex", active=False, at=3), agent="codex")])
+W.forget(B)
+ok, msg = W.archive("ws-9")
+rec = W.load_archive().get(B) or {}
+check("cmux: archive remembers the color, and only Claude's sessions, since restore runs `claude --resume`",
+      ok and rec.get("color") == "#123456" and rec.get("sessions") == ["s-b9"], msg + json.dumps(rec))
+W.forget(B)
 put_rows([])
 open(os.path.join(FAKE_DIR, "cmux.log"), "w").close()
 ok, msg = W.restore(A)
@@ -485,28 +587,43 @@ check("dormant days is at least 1", W.dormant_days() == 1)
 # (rows_one_per_directory_with_their_states, the_fuzzy_scorer,
 # scoring_and_order). crew-resume itself runs black-box in cli_probe.
 
-put_rows([ws("ws-s", A, tty="ttys-shell"), ws("ws-a", B, tty="ttys-agent"),
-          ws("ws-b", os.path.join(T, "gone"), tty="ttys-busy", title="busy")])
-check("a terminal at its prompt, or an idle agent, is not busy",
-      W.busy("ws-s") == [] and W.busy("ws-a") == [])
-check("a foreground job that is neither is", W.busy("ws-b") == ["npm"])
-ok, msg = W.archive("ws-b")
+on_tmux()
+M.clear()
+WS_S, WS_A, WS_B = uid(11), uid(12), uid(13)
+B2 = os.path.join(T, "b2")
+M.workspace(WS_S, "shell", A)
+M.pane(None, WS_S, A, jobs=["-zsh"])
+M.workspace(WS_A, "agent", B)
+M.pane(None, WS_A, B, jobs=["-zsh", "/opt/bin/claude"], state="idle", session="s-a")
+M.workspace(WS_B, "busy", B2)
+M.pane(None, WS_B, B2, jobs=["-zsh", "npm"])
+check("a terminal at its prompt, or an idle agent, is not busy (tmux)",
+      W.busy(WS_S) == [] and W.busy(WS_A) == [], "%s %s" % (W.busy(WS_S), W.busy(WS_A)))
+check("a foreground job that is neither is", W.busy(WS_B) == ["npm"], str(W.busy(WS_B)))
+ok, msg = W.archive(WS_B)
 check("archive refuses a workspace with a job running, naming it",
-      not ok and "npm is running" in msg and len(rows()) == 3, msg)
+      not ok and "npm is running" in msg and len(M.workspaces()) == 3, msg)
 
 # --- the plan guard: deep-plan protects --------------------------------------------
-print("plan guard")
+print("plan guard (tmux)")
 F = os.path.join(T, "f")
 os.makedirs(os.path.join(F, "deep"))
 WS_CLI = crew_impl.argv("workspaces")
 WENV = crew_impl.env(os.environ)
+WS_F = uid(21)
+PF = None
 
 
 def guarded():
-    put_rows([ws("ws-f", F, process=True, title="kid")])
-    put_sessions([sess("ws-f", "s-f", "idle")])
+    global PF
+    M.clear()
+    M.workspace(WS_F, "kid", F)
+    PF = M.pane(None, WS_F, F, jobs=["zsh", "claude"], state="idle", session="s-f")
     W.forget(F)
-    open(os.path.join(FAKE_DIR, "cmux.log"), "w").close()
+
+
+def still_open():
+    return [w["id"] for w in M.workspaces()] == [WS_F] and M.alive(PF)
 
 
 guarded()
@@ -516,51 +633,53 @@ protect({F: verdict(F)})
 p_ = W.protects(os.path.join(F, "deep"))
 check("…and its yes is, inside the root too, with the plan and the family",
       p_["protected"] and p_["plan"] == "kid" and p_["family"] == "fam", json.dumps(p_))
-ok, msg = W.archive("ws-f")
+ok, msg = W.archive(WS_F)
 check("archive refuses a workspace deep-plan protects, naming the plan and the family",
       not ok and "kid holds live work" in msg and "plan kid is implementing" in msg
       and "the fam family" in msg, msg)
-check("…and closes nothing and remembers nothing",
-      len(rows()) == 1 and "workspace close" not in log() and F not in W.load_archive(), log())
-ok, msg = W.close("ws-f")
-check("close refuses it too", not ok and "the fam family" in msg and len(rows()) == 1
-      and "workspace close" not in log(), msg)
-r = subprocess.run(WS_CLI + ["archive", "ws-f", "--family-ok"], env=WENV, capture_output=True,
+check("…and closes nothing and remembers nothing", still_open() and F not in W.load_archive(),
+      json.dumps(M.registry()))
+ok, msg = W.close(WS_F)
+check("close refuses it too", not ok and "the fam family" in msg and still_open(), msg)
+r = subprocess.run(WS_CLI + ["archive", WS_F, "--family-ok"], env=WENV, capture_output=True,
                    text=True, stdin=subprocess.DEVNULL, timeout=60)
 check("--family-ok without a terminal is refused", r.returncode == 1
-      and "--family-ok needs a person at a terminal" in r.stderr and len(rows()) == 1, r.stderr)
-rc, out = on_tty(WS_CLI + ["archive", "ws-f", "--family-ok"], ["n"], env=WENV)
+      and "--family-ok needs a person at a terminal" in r.stderr and still_open(), r.stderr)
+rc, out = on_tty(WS_CLI + ["archive", WS_F, "--family-ok"], ["n"], env=WENV)
 check("--family-ok at a terminal asks a y/N that names the family",
       "Close kid anyway? The fam family is not done. [y/N]" in out, out)
-check("…and a no keeps it open", rc == 1 and "kept — nothing was closed" in out and len(rows()) == 1
+check("…and a no keeps it open", rc == 1 and "kept — nothing was closed" in out and still_open()
       and not family_log(), out)
-rc, out = on_tty(WS_CLI + ["archive", "ws-f", "--family-ok"], ["y"], env=WENV)
+rc, out = on_tty(WS_CLI + ["archive", WS_F, "--family-ok"], ["y"], env=WENV)
 lg = (family_log() or [{}])[-1]
 check("…and a yes archives it, and logs who said so about what",
-      rc == 0 and not rows() and F in W.load_archive() and lg.get("cwd") == F
+      rc == 0 and not M.workspaces() and not M.alive(PF) and F in W.load_archive() and lg.get("cwd") == F
       and lg.get("family") == "fam" and lg.get("plan") == "kid" and "fam family" in lg.get("why", ""),
       out + json.dumps(lg))
 guarded()
 protect({F: verdict(F, plan="solo", family=None)})
-rc, out = on_tty(WS_CLI + ["close", "ws-f", "--family-ok"], ["n"], env=WENV)
+rc, out = on_tty(WS_CLI + ["close", WS_F, "--family-ok"], ["n"], env=WENV)
 check("a plan with no family is named instead", "Plan solo is live there. [y/N]" in out
-      and len(rows()) == 1, out)
+      and still_open(), out)
 protect({F: "error"})
-ok, msg = W.archive("ws-f")
+ok, msg = W.archive(WS_F)
 check("a deep-plan that fails is a refusal, with its error",
-      not ok and "could not ask deep-plan" in msg and "unreadable" in msg and len(rows()) == 1, msg)
+      not ok and "could not ask deep-plan" in msg and "unreadable" in msg and still_open(), msg)
 protect({F: "garbage"})
-ok, msg = W.archive("ws-f")
-check("…and so is one that answers nonsense", not ok and "could not read" in msg and len(rows()) == 1, msg)
+ok, msg = W.archive(WS_F)
+check("…and so is one that answers nonsense", not ok and "could not read" in msg and still_open(), msg)
 protect({})
 _dp = os.environ["CREW_DEEP_PLAN"]
 os.environ["CREW_DEEP_PLAN"] = os.path.join(T, "no-deep-plan")
-ok, msg = W.archive("ws-f")
-check("…so archive goes ahead without it", ok and not rows(), msg)
+ok, msg = W.archive(WS_F)
+check("…so archive goes ahead without it", ok and not M.workspaces(), msg)
 os.environ["CREW_DEEP_PLAN"] = _dp
 
 # --- the board's archive chip: triage.py's crew:archive ---------------------------
+# remove-cmux: stays on fakecmux — triage.py's hook and its notifications are
+# cmux-only, and go with it.
 print("board archive chip (triage.py)")
+on_cmux()
 import time  # noqa: E402
 
 
@@ -690,7 +809,7 @@ check("an archive tap reaches triage.py naming the row's workspace",
       (tapped or {}).get("ok") and posted == [("crew:archive", "UUID-1")], "%s %s" % (tapped, posted))
 
 # --- crew-sweep ---------------------------------------------------------------------
-print("crew-sweep")
+print("crew-sweep (tmux)")
 import threading  # noqa: E402
 from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: E402
 OLD = time.time() - 30 * 86400
@@ -739,10 +858,15 @@ W._update(lambda r: r.__setitem__(gone_rec, {"cwd": gone_rec, "title": "removed"
 os.makedirs(os.path.join(stale, "sub"))
 plain_dir = os.path.join(T, "not-a-repo")
 os.makedirs(plain_dir)
-put_rows([ws("ws-m", main, title="main"), ws("ws-st", os.path.join(stale, "sub"), title="stale"),
-          ws("ws-bz", busy_, title="busy"), ws("ws-op", open_, title="open"),
-          ws("ws-pl", plain_dir, title="plain"), ws("ws-k", kid, title="kid")])
-put_sessions([sess("ws-bz", "s-bz", "running"), sess("ws-st", "s-stale", "idle")])
+on_tmux()
+M.clear()
+WS_ST = uid(31)
+for wid, title, cwd in ((uid(30), "main", main), (WS_ST, "stale", os.path.join(stale, "sub")),
+                        (uid(32), "busy", busy_), (uid(33), "open", open_),
+                        (uid(34), "plain", plain_dir), (uid(35), "kid", kid)):
+    M.workspace(wid, title, cwd)
+M.pane(None, uid(32), busy_, jobs=["zsh", "claude"], state="working", session="s-bz")
+M.pane(None, WS_ST, os.path.join(stale, "sub"), jobs=["zsh", "claude"], state="idle", session="s-stale")
 SENV = dict(os.environ, XDG_CONFIG_HOME=os.path.join(T, "config"))
 SENV.pop("TYPESAFE_API_KEY", None)
 
@@ -764,7 +888,7 @@ check("…and leaves out a mid-turn workspace, an open plan, fresh work and the 
       not {"busy", "planned", "fresh", "open", "repo"} & set(names))
 check("a workspace in a worktree's subdirectory is that worktree's one card, and it is open",
       names.count("stale") == 1 and "sub" not in names
-      and next((c for c in q.get("queue", []) if c["cwd"] == stale), {}).get("ws") == "ws-st")
+      and next((c for c in q.get("queue", []) if c["cwd"] == stale), {}).get("ws") == WS_ST)
 check("a directory with no activity on record is not called dormant", "not-a-repo" not in names)
 check("with TypeSafe off: orphaned and merged first, then the longest idle",
       q.get("typesafe") is False and names == ["removed", "landed", "stale", "spike"], str(names))
@@ -868,7 +992,7 @@ check("r down a pipe does not reach crew-reclaim, which would not ask",
 # card_lines_fit_and_end_their_colour.
 r = sweep(stdin="saq")                          # skip landed, archive stale, quit
 check("a archives a live card's workspace, and remembers it",
-      "ws-st" not in [w["id"] for w in rows()] and os.path.join(stale, "sub") in W.load_archive()
+      WS_ST not in [w["id"] for w in M.workspaces()] and os.path.join(stale, "sub") in W.load_archive()
       and "swept: 1 skipped, 1 archived" in r.stdout, r.stdout[-400:])
 
 OPTS = crew_impl.argv("options")
@@ -886,17 +1010,18 @@ r = subprocess.run(OPTS + ["--out", out_], capture_output=True,
 check("…and one too large to be a number is ignored, not a crash", r.returncode == 0 and not r.stderr, r.stderr)
 
 # --- crew-reclaim's close guard ---------------------------------------------------
-print("crew-reclaim")
+print("crew-reclaim (tmux)")
 RECLAIM = os.path.join(CREW, "bin", "crew-reclaim")
+on_tmux()
+# Its own terminal's workspace comes from SEAMUX_WORKSPACE_ID (or cmux's):
+# the caller's must not answer for it.
+os.environ.pop("CMUX_WORKSPACE_ID", None)
 
 
 def renv():
     # workspaces through this branch's seamux, never whatever seamux this
-    # machine has installed.
-    # Its own state folder: the seamux app's tmux registry on this machine
-    # must never answer for the fake cmux's workspaces.
-    return dict(os.environ, XDG_STATE_HOME=os.path.join(T, "state"),
-                SEAMUX_BIN=crew_impl.seamux_bin())
+    # machine has installed; the backend is the machine's tmux (on_tmux).
+    return dict(os.environ, SEAMUX_BIN=crew_impl.seamux_bin())
 
 
 def reclaim(*argv, **extra):
@@ -905,12 +1030,27 @@ def reclaim(*argv, **extra):
     return r.returncode, r.stdout + r.stderr
 
 
-put_rows([ws("ws-l", landed, process=True, title="landed")])
-put_sessions([sess("ws-l", "s-l", "idle")])
-rc, out = reclaim("--dry-run", "ws-l")
+WS_L, WS_K = uid(41), uid(42)
+PL = None
+
+
+def put_landed(state="idle"):
+    """landed's workspace, alone on the machine, its Claude in `state`."""
+    global PL
+    M.clear()
+    M.workspace(WS_L, "landed", landed)
+    PL = M.pane(None, WS_L, landed, jobs=["zsh", "claude"], state=state, session="s-l")
+
+
+def landed_open():
+    return os.path.isdir(landed) and [w["id"] for w in M.workspaces()] == [WS_L]
+
+
+put_landed()
+rc, out = reclaim("--dry-run", WS_L)
 check("a dry run reports the idle agent as closed with the workspace",
       rc == 0 and "idle — it is closed with the workspace" in out, out)
-check("…and changes nothing", os.path.isdir(landed) and len(rows()) == 1)
+check("…and changes nothing", landed_open() and M.alive(PL))
 
 
 def reclaim_json(*argv):
@@ -921,13 +1061,13 @@ def reclaim_json(*argv):
         return rc, None, out
 
 
-rc, rep_, out = reclaim_json("ws-l")
+rc, rep_, out = reclaim_json(WS_L)
 check("--json reports a clear worktree as one object: checks, no blockers, what it would remove",
       rc == 0 and rep_ is not None and rep_["blockers"] == 0 and rep_["worktree"] == os.path.realpath(landed)
-      and rep_["workspace"]["id"] == "ws-l" and rep_["workspace"]["name"].startswith("landed")
+      and rep_["workspace"]["id"] == WS_L and rep_["workspace"]["name"].startswith("landed")
       and any(c["kind"] == "pass" and "closed with the workspace" in c["text"] for c in rep_["checks"])
       and [r["what"] for r in rep_["remove"]] == ["worktree", "branch", "workspace"], out)
-check("…and changes nothing either", os.path.isdir(landed) and len(rows()) == 1)
+check("…and changes nothing either", landed_open())
 # A squash merge: the work reached main as one new commit, so HEAD is not an
 # ancestor of it, but merging HEAD into main would change nothing.
 squashed = os.path.join(T, "repo.worktrees", "squashed")
@@ -950,100 +1090,96 @@ check("a squash-merged branch passes the merged check, though HEAD is not an anc
 rc, rep_, out = reclaim_json(open_)
 check("…while a branch with work main lacks is still not merged",
       rep_ is not None and any(c["kind"] == "fail" and "not merged" in c["text"] for c in rep_["checks"]), out)
-put_sessions([sess("ws-l", "s-l", "running")])
-rc, rep_, out = reclaim_json("ws-l")
+M.pane_file(PL, WS_L, "working", session="s-l")
+rc, rep_, out = reclaim_json(WS_L)
 check("--json with a blocker: exit 1, the failed check named, nothing to remove",
       rc == 1 and rep_ is not None and rep_["blockers"] >= 1 and rep_["remove"] == []
       and any(c["kind"] == "fail" and "mid-turn" in c["text"] for c in rep_["checks"]), out)
-rc, out = reclaim("--yes", "ws-l")
-check("a mid-turn agent is a blocker", rc == 1 and "mid-turn" in out and os.path.isdir(landed), out)
-put_rows([ws("ws-l", landed, process=True, close_fails=True, title="landed")])
-put_sessions([sess("ws-l", "s-l", "idle")])
-rc, out = reclaim("--yes", "ws-l")
+rc, out = reclaim("--yes", WS_L)
+check("a mid-turn agent is a blocker", rc == 1 and "mid-turn" in out and landed_open() and M.alive(PL), out)
+put_landed()
+rc, out = close_fails(lambda: reclaim("--yes", WS_L))
 check("a close that fails stops it before anything is removed",
       rc == 1 and "nothing was removed" in out and os.path.isdir(landed), out)
-put_rows([ws("ws-l", landed, process=True, title="landed")])
-os.environ["CMUX_WORKSPACE_ID"] = "ws-l"
-rc, out = reclaim("--yes", "ws-l")
+put_landed()
+rc, out = reclaim("--yes", WS_L, SEAMUX_WORKSPACE_ID=WS_L)
 check("it refuses to close the workspace its own terminal is in",
-      rc == 1 and "the workspace it would close" in out and os.path.isdir(landed), out)
-os.environ["CMUX_WORKSPACE_ID"] = "ws-elsewhere"
+      rc == 1 and "the workspace it would close" in out and landed_open() and M.alive(PL), out)
 protect({landed: verdict(landed)})
-rc, out = reclaim("--yes", "ws-l")
+rc, out = reclaim("--yes", WS_L)
 check("a worktree deep-plan protects is a blocker, even with --yes, naming the plan and the family",
       rc == 1 and "plan kid is implementing" in out and "the fam family" in out
-      and "crew-reclaim --family-ok" in out and os.path.isdir(landed) and len(rows()) == 1, out)
-rc, rep_, out = reclaim_json("ws-l")
+      and "crew-reclaim --family-ok" in out and landed_open(), out)
+rc, rep_, out = reclaim_json(WS_L)
 check("--json carries a check's hint: the plan blocker says how to get past it",
       rc == 1 and rep_ is not None and rep_["plan"] and "the fam family" in rep_["plan"]
       and any(c["kind"] == "fail" and c["hint"] and "--family-ok" in c["hint"] for c in rep_["checks"]), out)
-rc, out = reclaim("--yes", "--family-ok", "ws-l")
+rc, out = reclaim("--yes", "--family-ok", WS_L)
 check("…and --family-ok without a terminal is still one", rc == 1
-      and "--family-ok needs a person at a terminal" in out and os.path.isdir(landed), out)
-rc, out = on_tty(["bash", RECLAIM, "--yes", "--family-ok", "ws-l"], ["n"], env=renv(), cwd=T)
+      and "--family-ok needs a person at a terminal" in out and landed_open(), out)
+rc, out = on_tty(["bash", RECLAIM, "--yes", "--family-ok", WS_L], ["n"], env=renv(), cwd=T)
 check("…at a terminal, --yes does not answer the family's y/N, and a no removes nothing",
       rc != 0 and "The fam family is not done. [y/N]" in out and "nothing was removed" in out
-      and os.path.isdir(landed) and len(rows()) == 1, out)
-put_rows([])
+      and landed_open() and M.alive(PL), out)
+M.clear()
 rc, out = on_tty(["bash", RECLAIM, "--family-ok", landed], ["y", "n"], env=renv(), cwd=T)
 check("…and with no workspace to close, reclaim asks it itself",
       rc == 130 and "Reclaim %s anyway? The fam family is not done. [y/N]" % landed in out
       and "kept — nothing was changed" in out and os.path.isdir(landed), out)
-put_rows([ws("ws-k", kid, process=True, title="kid")])
-put_sessions([sess("ws-k", "s-k", "idle")])
+M.workspace(WS_K, "kid", kid)
+PK = M.pane(None, WS_K, kid, jobs=["zsh", "claude"], state="idle", session="s-k")
 protect({kid: verdict(kid)})
-rc, out = on_tty(["bash", RECLAIM, "--yes", "--family-ok", "ws-k"], ["y"], env=renv(), cwd=T)
+rc, out = on_tty(["bash", RECLAIM, "--yes", "--family-ok", WS_K], ["y"], env=renv(), cwd=T)
 lg = (family_log() or [{}])[-1]
 check("…and a yes there closes and reclaims it, logged",
-      rc == 0 and not os.path.isdir(kid) and not rows() and lg.get("cwd") == kid
+      rc == 0 and not os.path.isdir(kid) and not M.workspaces() and not M.alive(PK) and lg.get("cwd") == kid
       and lg.get("family") == "fam", out + json.dumps(lg))
 protect({})
-put_rows([ws("ws-l", landed, process=True, title="landed")])
-put_sessions([sess("ws-l", "s-l", "idle")])
+put_landed()
 # Ignored files: git status does not list them, git worktree remove deletes them.
 with open(os.path.join(git(main, "rev-parse", "--path-format=absolute", "--git-common-dir"),
                        "info", "exclude"), "a") as fh:
     fh.write(".env\nnode_modules/\n")
 open(os.path.join(landed, ".env"), "w").write("SECRET=1\n")
-rc, out = reclaim("--yes", "ws-l")
+rc, out = reclaim("--yes", WS_L)
 check("an ignored .env is a blocker that names it, and it is kept",
       rc == 1 and "1 ignored file(s) would be deleted with it: .env" in out
-      and os.path.isfile(os.path.join(landed, ".env")) and len(rows()) == 1, out)
-rc, rep_, out = reclaim_json("ws-l")
+      and os.path.isfile(os.path.join(landed, ".env")) and landed_open(), out)
+rc, rep_, out = reclaim_json(WS_L)
 ign = next((c for c in (rep_ or {}).get("checks", []) if c.get("id") == "ignored"), {})
 check("--json names the ignored check, lists its files and offers its fixes",
       rc == 1 and ign.get("kind") == "fail" and ign.get("items") == [".env"]
       and ign.get("fixes") == ["aside", "delete-ignored"], out)
 fix_cache = os.path.join(T, "fix-cache")
-rc, out = reclaim("--fix", "aside", "ws-l", XDG_CACHE_HOME=fix_cache)
+rc, out = reclaim("--fix", "aside", WS_L, XDG_CACHE_HOME=fix_cache)
 aside = glob.glob(os.path.join(fix_cache, "cmux-crew", "reclaimed", "*", ".env"))
 check("--fix aside moves the ignored file to the cache, and closes and removes nothing",
       rc == 0 and not os.path.exists(os.path.join(landed, ".env")) and len(aside) == 1
-      and open(aside[0]).read() == "SECRET=1\n" and os.path.isdir(landed) and len(rows()) == 1, out)
+      and open(aside[0]).read() == "SECRET=1\n" and landed_open() and M.alive(PL), out)
 open(os.path.join(landed, "scratch.txt"), "w").write("draft\n")
-rc, rep_, out = reclaim_json("ws-l")
+rc, rep_, out = reclaim_json(WS_L)
 dirty = next((c for c in (rep_ or {}).get("checks", []) if c.get("id") == "dirty"), {})
 check("--json lists the uncommitted changes and offers stash or discard",
       rc == 1 and dirty.get("items") == ["?? scratch.txt"] and dirty.get("fixes") == ["stash", "discard"], out)
-rc, out = reclaim("--fix", "stash", "ws-l")
+rc, out = reclaim("--fix", "stash", WS_L)
 check("--fix stash stashes them, untracked too, where the stash outlives the worktree",
       rc == 0 and not os.path.exists(os.path.join(landed, "scratch.txt"))
       and "crew-reclaim: " in git(main, "stash", "list") and os.path.isdir(landed), out)
 git(main, "stash", "drop", "-q")
-rc, out = reclaim("--fix", "nonsense", "ws-l")
+rc, out = reclaim("--fix", "nonsense", WS_L)
 check("an unknown fix is refused", rc == 1 and "unknown fix" in out, out)
 rc, out = reclaim("--fix", "stash", main)
 check("…and no fix touches the primary checkout", rc == 1 and "primary checkout" in out, out)
 open(os.path.join(landed, ".env"), "w").write("SECRET=1\n")
 open(os.path.join(main, ".env"), "w").write("SECRET=1\n")
-rc, out = reclaim("--dry-run", "ws-l")
+rc, out = reclaim("--dry-run", WS_L)
 check("…but not one byte-identical to the primary checkout's copy",
       rc == 0 and "no ignored files that would be lost" in out, out)
 os.remove(os.path.join(main, ".env"))
 os.remove(os.path.join(landed, ".env"))
 os.makedirs(os.path.join(landed, "node_modules", "pkg"))
 open(os.path.join(landed, "node_modules", "pkg", "index.js"), "w").write("x\n")
-rc, out = reclaim("--dry-run", "ws-l")
+rc, out = reclaim("--dry-run", WS_L)
 check("an ignored node_modules alone is not a blocker",
       rc == 0 and "no ignored files that would be lost" in out, out)
 # A folder named build is build output only when it is ignored itself. Holding
@@ -1053,50 +1189,61 @@ with open(os.path.join(git(main, "rev-parse", "--path-format=absolute", "--git-c
                        "info", "exclude"), "a") as fh:
     fh.write("*.md\ndist/\n")
 open(os.path.join(landed, "docs", "build", "notes.md"), "w").write("mine\n")
-rc, out = reclaim("--dry-run", "ws-l")
+rc, out = reclaim("--dry-run", WS_L)
 check("an ignored file in a build folder that is not itself ignored is a blocker",
       rc == 1 and "1 ignored file(s) would be deleted with it: docs/build/notes.md" in out, out)
 os.remove(os.path.join(landed, "docs", "build", "notes.md"))
 os.makedirs(os.path.join(landed, "dist"))
 open(os.path.join(landed, "dist", "app.js"), "w").write("x\n")
-rc, out = reclaim("--dry-run", "ws-l")
+rc, out = reclaim("--dry-run", WS_L)
 check("…and a wholly ignored dist/ is not", rc == 0 and "no ignored files that would be lost" in out, out)
+# A registry that cannot be read: "could not tell", never "no other workspace".
+_reg_text = open(M.reg_path).read()
+open(M.reg_path, "w").write("not json")
+rc, out = reclaim("--dry-run", landed)
+open(M.reg_path, "w").write(_reg_text)
+check("a backend that cannot list its workspaces is a blocker, not 'no other workspace'",
+      rc == 1 and "could not tell whether another workspace is open here" in out
+      and "no other workspace is open" not in out and os.path.isdir(landed), out)
+# Who else stands in the worktree, from the app's registry.
+W1, W2 = "1A000000-0000-4000-8000-000000000001", "1A000000-0000-4000-8000-000000000002"
+M.clear()
+M.workspace(W1, "landed", landed)
+M.workspace(W2, "landed too", landed)
+rc, out = reclaim("--dry-run", W1)
+check("another registry workspace in the worktree is a blocker",
+      rc == 1 and "1 other workspace(s) still open here" in out and W2 in out and os.path.isdir(landed), out)
+rc, out = reclaim("--fix", "close-others", W1)
+check("--fix close-others closes the other workspace, and keeps the one being reclaimed",
+      rc == 0 and [w["id"] for w in M.workspaces()] == [W1] and os.path.isdir(landed), out)
+rc, out = reclaim("--dry-run", W1)
+check("…and alone in it, the folder comes from the registry and nothing else is open",
+      "no other workspace is open here" in out and "no directory for" not in out and os.path.isdir(landed), out)
+
+# remove-cmux: stays on fakecmux — how crew-reclaim finds cmux (CREW_CMUX)
+# is cmux-only, and goes with it.
+print("crew-reclaim (cmux only)")
+on_cmux()
+put_rows([ws("ws-l", landed, process=True, title="landed")])
+put_sessions([sess("ws-l", "s-l", "idle")])
 bare_dir = os.path.join(T, "bare-bin")
 os.makedirs(bare_dir)
 os.symlink(FAKE, os.path.join(bare_dir, "fakecmux-bare"))
 rc, out = reclaim("--dry-run", "ws-l", CREW_CMUX="fakecmux-bare",
                   PATH=bare_dir + os.pathsep + os.environ["PATH"])
-check("CREW_CMUX as a bare name on PATH is found, not 'cmux not found'",
+check("cmux: CREW_CMUX as a bare name on PATH is found, not 'cmux not found'",
       rc == 0 and "no other workspace is open here" in out and "could not tell whether another" not in out, out)
 rc, out = reclaim("--dry-run", landed, CREW_CMUX=os.path.join(T, "no-such-cmux"))
-check("a cmux that cannot be found is a blocker, not 'no other workspace'",
+check("cmux: a cmux that cannot be found is a blocker, not 'no other workspace'",
       rc == 1 and "could not tell whether another workspace is open here" in out and "no other workspace is open" not in out
       and os.path.isdir(landed), out)
-# The seamux app's own tmux as the backend (no cmux): reclaim finds the
-# folder, and who else stands in the worktree, in the app's registry.
-reg_dir = os.path.join(T, "state", "seamux")
-os.makedirs(reg_dir, exist_ok=True)
-W1, W2 = "1A000000-0000-4000-8000-000000000001", "1A000000-0000-4000-8000-000000000002"
-def put_registry(wss):
-    with open(os.path.join(reg_dir, "workspaces.json"), "w") as f:
-        json.dump({"version": 1, "workspaces": [{"id": i, "title": t, "cwd": c} for i, t, c in wss], "panes": []}, f)
-tmux_env = dict(CREW_CMUX=os.path.join(T, "no-such-cmux"), SEAMUX_BACKEND="tmux")
-put_registry([(W1, "landed", landed), (W2, "landed too", landed)])
-rc, out = reclaim("--dry-run", W1, **tmux_env)
-check("on the tmux backend, another registry workspace in the worktree is a blocker",
-      rc == 1 and "1 other workspace(s) still open here" in out and W2 in out and os.path.isdir(landed), out)
-rc, out = reclaim("--fix", "close-others", W1, **tmux_env)
-reg = json.load(open(os.path.join(reg_dir, "workspaces.json")))
-check("--fix close-others closes the other workspace, and keeps the one being reclaimed",
-      rc == 0 and [w["id"] for w in reg["workspaces"]] == [W1] and os.path.isdir(landed), out)
-put_registry([(W1, "landed", landed)])
-rc, out = reclaim("--dry-run", W1, **tmux_env)
-check("…and alone in it, the folder comes from the registry and nothing else is open",
-      "no other workspace is open here" in out and "no directory for" not in out and os.path.isdir(landed), out)
-os.remove(os.path.join(reg_dir, "workspaces.json"))
-rc, out = reclaim("--yes", "ws-l")
+
+print("crew-reclaim (tmux)")
+on_tmux()
+put_landed()
+rc, out = reclaim("--yes", WS_L)
 check("an idle agent is force-closed and the worktree removed",
-      rc == 0 and "workspace close ws-l --force" in log() and not rows() and not os.path.isdir(landed), out)
+      rc == 0 and not M.workspaces() and not M.alive(PL) and not os.path.isdir(landed), out)
 
 # --- crew-worktree, on each backend (plan cmux-shell-tools) -----------------
 # A temp repo with a local bare origin, a stub seamux that logs its calls and
@@ -1262,5 +1409,6 @@ check("…and with no session known, crew-diff says so and opens nothing",
 
 bad = results.count(False)
 print(f"\nworkspaces probe: {len(results) - bad} passed, {bad} failed")
-subprocess.run(["rm", "-rf", T])
+M.close()
+subprocess.run(["rm", "-rf", T, MROOT])
 sys.exit(1 if bad else 0)

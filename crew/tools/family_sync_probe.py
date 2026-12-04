@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """family_sync_probe — a deep-plan family through seamux crew-sync (which colours
-through crew-color), against a fake cmux. No app, no network, no real plans or colors.
+through crew-color), on the seamux app's tmux backend (tmux_fixture). No app,
+no network, no real plans, colors or registry.
 
 The family comes from deep-plan/tools/family-fixture.sh: a parent checkout and
-two worktrees (api, ui), each with a plan. Four fake workspaces sit on them
-plus a bystander repo. What is asserted:
+two worktrees (api, ui), each with a plan. Four workspaces in the backend's
+registry sit on them plus a bystander repo. crew-sync writes each one's
+description there; a colour lives in crew-color's registry (cmux's sidebar
+colour has no tmux side), so the colours from before are seeded in it and
+read back with crew-color peek. What is asserted:
 
   - the first sync tags each member family:/famrole:, keeps the parent's
     color, gives each child a shade of it, and leaves the bystander alone;
@@ -14,11 +18,13 @@ plus a bystander repo. What is asserted:
   - a second sync sets no color (it is idempotent);
   - after the parent closes, the next sync gives each child its color from
     before (api its teal, ui none) and drops the tokens;
-  - two overlapping syncs send one banner for one PR transition (the run lock);
+  - two overlapping syncs send one banner (a note file) for one PR transition
+    (the run lock);
   - the machine's deep-plan engine pointer is not moved to this checkout.
 
     python3 crew/tools/family_sync_probe.py      exit 0 when all hold
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -27,10 +33,12 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crew_impl  # noqa: E402  (beside this probe)
+import tmux_fixture  # noqa: E402  (beside this probe)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SYNC = crew_impl.argv("crew-sync")
+PEEK = crew_impl.argv("crew-color") + ["peek"]
 results = []
 
 
@@ -84,19 +92,56 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
             ["bash", "-c", 'printf "ROOT=%q\\n" "$0"', X], capture_output=True, text=True).stdout)
     os.makedirs(os.path.join(A, ".vscode"))
     json.dump({"peacock.color": "#006B6B"}, open(os.path.join(A, ".vscode", "settings.json"), "w"))
-    env.update(FAKE_CMUX_DIR=t, CREW_CMUX=os.path.join(HERE, "fakecmux.py"),
-               CREW_SBX=os.path.join(t, "no-sbx"),
-               XDG_CACHE_HOME=os.path.join(t, "cache"))
-    mk = lambda i, cwd, color: {"id": i, "title": i, "current_directory": cwd, "custom_color": color,
-                                "description": "", "has_custom_title": True}
+
+    # The app's tmux backend: its registry holds the four workspaces (what
+    # crew-sync reads, and writes descriptions to), and a colour lives only in
+    # crew-color's registry, so the colours from before are seeded there.
+    # A throwaway HOME too: on tmux a banner is a note file under it.
+    m = tmux_fixture.Machine(os.path.join(t, "tmux"))
+    HOME = os.path.join(t, "home")
+    os.makedirs(HOME)
+    for k in ("SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE", "CREW_CMUX",
+              "CREW_CMUX_TRANSPORT", "FAKE_CMUX_DIR"):
+        env.pop(k, None)
+    env = {k: v for k, v in env.items() if not k.startswith("CMUX_")}
+    env.update(m.env(cache=os.path.join(t, "cache")), CREW_SBX=os.path.join(t, "no-sbx"), HOME=HOME)
+    REG = os.path.join(t, "cache", "cmux-crew", "colors")
+    os.makedirs(REG)
+    for i, (root, hexv, name) in enumerate(((P, "#1565C0", "Blue"), (A, "#006B6B", "Teal"),
+                                            (X, "#7D6608", "Amber")), 1):
+        with open(os.path.join(REG, hashlib.md5(root.encode()).hexdigest()), "w") as fh:
+            fh.write(f"ROOT={root}\nCOLOR={hexv}\nNAME={name}\nCREATED={i}\n")
+    for i, cwd in (("ws-parent", P), ("ws-api", A), ("ws-ui", U)):
+        m.workspace(i, i, cwd, description="")
     # The bystander carries a pending crew-feed ask: sync must leave it alone.
-    json.dump([mk("ws-parent", P, "#1565C0"), mk("ws-api", A, "#006B6B"), mk("ws-ui", U, ""),
-               dict(mk("ws-x", X, "#7D6608"), description="feed:perm feedby:9999999999 feedgate:allow")],
-              open(os.path.join(t, "workspaces.json"), "w"))
+    m.workspace("ws-x", "ws-x", X, description="feed:perm feedby:9999999999 feedgate:allow")
 
     def sync():
         subprocess.run(SYNC, env=crew_impl.env(env), capture_output=True, text=True, timeout=180)
-        return {w["id"]: w for w in json.load(open(os.path.join(t, "workspaces.json")))}
+        return {w["id"]: w for w in m.workspaces()}
+
+    def colors():
+        """crew-color's colour for each root: what the tmux side wears."""
+        return {r: subprocess.run(PEEK + [r], env=crew_impl.env(env), capture_output=True,
+                                  text=True, timeout=60).stdout.strip() for r in (P, A, U, X)}
+
+    def palette():
+        """The colour registry as on disk: file -> (text, mtime)."""
+        return {n: (open(os.path.join(REG, n)).read(), os.stat(os.path.join(REG, n)).st_mtime_ns)
+                for n in sorted(os.listdir(REG))}
+
+    def notes(kind):
+        """The note files of `kind` the app's notifier would post."""
+        d = os.path.join(HOME, ".cache", "cmux-crew")
+        out = []
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if n.startswith("note-"):
+                try:
+                    if json.load(open(os.path.join(d, n))).get("kind") == kind:
+                        out.append(n)
+                except (OSError, ValueError):
+                    pass
+        return out
 
     def peacock():
         return json.load(open(os.path.join(A, ".vscode", "settings.json"))).get("peacock.color", "")
@@ -105,40 +150,41 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
         return {x for x in (w.get("description") or "").split() if x.startswith(("family:", "famrole:"))}
 
     w = sync()
-    check("members are tagged with their family and role",
+    check("members are tagged with their family and role (in the registry)",
           toks(w["ws-parent"]) == {"family:example-auth-revamp", "famrole:parent"} and
           toks(w["ws-api"]) == {"family:example-auth-revamp", "famrole:child"} and
           toks(w["ws-ui"]) == {"family:example-auth-revamp", "famrole:child"}, json.dumps(w))
-    check("the parent keeps its color", w["ws-parent"]["custom_color"] == "#1565C0")
-    kids = {w["ws-api"]["custom_color"], w["ws-ui"]["custom_color"]}
+    c = colors()
+    check("the parent keeps its color", c[P] == "#1565C0", str(c))
+    kids = {c[A], c[U]}
     check("each child wears its own shade, not its old color",
           len(kids) == 2 and "#006B6B" not in kids and "" not in kids and "#1565C0" not in kids, str(kids))
-    check("the bystander is untouched", w["ws-x"]["custom_color"] == "#7D6608" and not toks(w["ws-x"]))
+    check("the bystander is untouched", c[X] == "#7D6608" and not toks(w["ws-x"]), str(c))
     check("crew-feed's ask survives the sync",
           {"feed:perm", "feedby:9999999999", "feedgate:allow"} <= set(w["ws-x"]["description"].split()),
           w["ws-x"]["description"])
     check("a sandbox registered under a path with a space is found",
           "sandbox:stopped" in w["ws-x"]["description"].split(), w["ws-x"]["description"])
-    check("Peacock follows the shade where it already colored the worktree",
-          peacock() == w["ws-api"]["custom_color"], peacock())
+    check("Peacock follows the shade where it already colored the worktree", peacock() == c[A], peacock())
     check("Peacock is not created where it was not", not os.path.exists(os.path.join(U, ".vscode")))
-    sets = open(os.path.join(t, "cmux.log")).read().count("set-color")
+    before = (palette(), peacock())
     sync()
-    check("a second sync sets no color", open(os.path.join(t, "cmux.log")).read().count("set-color") == sets)
+    check("a second sync sets no color (the colour registry and Peacock are as they were)",
+          (palette(), peacock()) == before)
 
     subprocess.run(["node", os.path.join(REPO, "deep-plan", "deep_plan.mjs"), "close", "example-auth-revamp"],
                    env=env, capture_output=True)
     w = sync()
+    c = colors()
     check("a closed family gives each child its color from before",
-          w["ws-api"]["custom_color"] == "#006B6B" and w["ws-ui"]["custom_color"] == "", json.dumps(w))
+          c[A] == "#006B6B" and c[U] == "", str(c))
     check("…and Peacock its color from before", peacock() == "#006B6B", peacock())
-    check("…and drops the family tokens", not any(toks(x) for x in w.values()))
+    check("…and drops the family tokens", not any(toks(x) for x in w.values()), json.dumps(w))
 
     # Two overlapping syncs (the Stop hook and the listener's tick, say) see one
     # PR transition: one banner, not two. A slow fake gh holds both runs between
     # reading the last-notified signature and writing the new one, which is
     # exactly where they used to race. The cache is seeded stale, so gh is asked.
-    import hashlib
     gh_bin = os.path.join(t, "bin")
     os.makedirs(gh_bin)
     with open(os.path.join(gh_bin, "gh"), "w") as fh:
@@ -155,14 +201,19 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
                            "gh-" + hashlib.md5(X.encode()).hexdigest() + ".json"), "w") as fh:
         json.dump({"at": 0, "pr": 7, "notified": {"ci": "pass"}}, fh)
     genv = dict(env, PATH=gh_bin + os.pathsep + env.get("PATH", ""), FAKE_GH_CWD=X)
+    seen = set(notes("pr"))
     runs = [subprocess.Popen(SYNC, env=crew_impl.env(genv), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for _ in range(2)]
     for r in runs:
         r.wait(timeout=180)
-    banners = [l for l in open(os.path.join(t, "cmux.log")).read().splitlines()
-               if l.startswith("notify") and "crew:pr" in l]
-    check("two overlapping syncs send one banner for one PR transition, not two",
+    # On tmux a banner is a note file the app's notifier posts (ADR 0087).
+    banners = [n for n in notes("pr") if n not in seen]
+    check("two overlapping syncs send one banner (one note file) for one PR transition, not two",
           len(banners) == 1, "\n       ".join(banners) or "no banner")
+    pr = next((x.get("pr") for x in m.workspaces() if x["id"] == "ws-x"), None)
+    check("…and the PR is written to the bystander's registry record for the board",
+          isinstance(pr, dict) and pr.get("n") == 7 and pr.get("url") == "https://example.com/pr/7", str(pr))
+    m.close()
 
 root_after = pointer_root()
 check("the machine's engine pointer is not moved to this checkout",

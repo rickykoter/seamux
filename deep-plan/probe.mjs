@@ -1986,7 +1986,7 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
   fs.rmSync(path.join(REPO, "serve-open.txt"), { force: true });
   g = await get(`${B}/check/run?t=${T}&slug=${spec.slug}&n=1&id=Not%20An%20Id`);
   ok("serve: /check/* refuses a malformed check id", g.status === 400 && g.json.detail === "bad check id");
-  // Asks: typed only where a cmux surface was recorded, and then verified.
+  // Asks: typed only where a cmux surface or tmux pane was recorded, and then verified.
   const askFile = path.join(HERE, "examples", "example.ask.json");
   const mk = env => {
     const a = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "ask", askFile], { encoding: "utf8", env, cwd: TMP });
@@ -2030,6 +2030,57 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
     g.json.ok && g.json.delivered === true && g.json.detail === "delivered 2 — selected, then Enter");
   ok("serve: the recorded answer says it was typed",
     JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "asks", typed3.id + ".json"), "utf8")).answer.delivered === true);
+  // The same delivery through tmux, as a session in a pane of the seamux app
+  // would get it: the ask records the pane from $TMUX and $TMUX_PANE, and the
+  // server types into that pane on a real tmux server (a private socket here).
+  {
+    const TMUXB = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].find(f => fs.existsSync(f));
+    if (!TMUXB) ok("serve (tmux): tmux is installed for the tmux delivery cases", false);
+    else {
+      const sock = path.join(SV, "t.sock");
+      const tenv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*)$/.test(k)));
+      tenv.LANG = tenv.LC_ALL = "en_US.UTF-8";
+      const tm = (...a) => spawnSync(TMUXB, ["-u", "-f", "/dev/null", "-S", sock, ...a], { encoding: "utf8", env: tenv });
+      // The pane shows something else until `go` exists, then a question with
+      // the pointer on 1. A typed 2 moves the pointer; Enter resolves it.
+      const go = path.join(SV, "tmux-go"), script = path.join(SV, "tmux-ask.sh");
+      fs.writeFileSync(script, [
+        "printf 'something else entirely\\n'",
+        `while [ ! -e '${go}' ]; do sleep 0.05; done`,
+        "clear",
+        "printf '? For temporary share links\\n❯ 1. Whole site, read-only\\n  2. Day-of planner only\\n'",
+        "IFS= read -rsn1 k",
+        "printf 'typed %s\\n' \"$k\"",
+        "[ \"$k\" = 2 ] && printf '  1. Whole site, read-only\\n❯ 2. Day-of planner only\\n'",
+        "IFS= read -rs line",
+        "printf '→ Day-of planner only\\n'",
+        "sleep 600", ""].join("\n"));
+      tm("new-session", "-d", "-s", "ask", "-x", "120", "-y", "30", "bash", script);
+      const pane = tm("display-message", "-p", "-t", "ask", "#{pane_id}").stdout.trim();
+      const cap = () => tm("capture-pane", "-p", "-t", pane).stdout;
+      const until = async (f, ms = 5000) => { for (let i = 0; i < ms / 50 && !f(); i++) await new Promise(res => setTimeout(res, 50)); return f(); };
+      await until(() => cap().includes("something else"));
+      const aenv = Object.fromEntries(Object.entries(SENV).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*|CMUX_.*)$/.test(k)));
+      const tk = mk({ ...aenv, SEAMUX_BACKEND: "tmux", SEAMUX_PANE_ID: "pane-tm", SEAMUX_WORKSPACE_ID: "ws-tm",
+        TMUX: `${sock},1,0`, TMUX_PANE: pane });
+      ok("serve (tmux): an ask from a seamux tmux pane records that pane's socket and id",
+        tk.id && askJson(tk.id).tmux && askJson(tk.id).tmux.socket === sock && askJson(tk.id).tmux.pane === pane &&
+        askJson(tk.id).surface === "pane-tm", JSON.stringify([pane, tk.id && askJson(tk.id)]));
+      g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${tk.id}&n=2`);
+      ok("serve (tmux): a pane not showing the question gets nothing typed, and the pick stays open",
+        g.json.ok === false && g.json.delivered === false && /not showing this question/.test(g.json.detail) &&
+        askJson(tk.id).answer === null && !cap().includes("typed"), JSON.stringify(g.json));
+      fs.writeFileSync(go, "");
+      await until(() => cap().includes("2. Day-of planner only"));
+      g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${tk.id}&n=2`);
+      ok("serve (tmux): once the question is on screen the number is typed, the pointer seen on it, then Enter",
+        g.json.ok && g.json.delivered === true && g.json.detail === "delivered 2 — selected, then Enter" &&
+        askJson(tk.id).answer && askJson(tk.id).answer.n === 2 && askJson(tk.id).answer.delivered === true, JSON.stringify(g.json));
+      ok("serve (tmux): the pane got exactly the digit and Enter",
+        await until(() => /→ Day-of planner only/.test(cap())) && /^typed 2$/m.test(cap()), cap());
+      tm("kill-server");
+    }
+  }
   g = await get(`http://127.0.0.1:${R2.port}/review/x-inc1`);
   ok("serve: /review/ without lookout says so", g.status === 404 && /lookout is not installed/.test(g.json.error));
   // A stale record (a dead pid) is replaced, not trusted.
