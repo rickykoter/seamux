@@ -265,6 +265,40 @@ lists the same checks with `run checks` and `variant ready` buttons.
 
 ![the same increment on the working page: one check passed, one failed with the step that failed, one running in the background, one waiting on a preview, one still to observe](../docs/img/checks-working.png)
 
+### Scenarios: a judge that uses the change
+
+Tests check what the building agent thought to test. A `scenarios` check
+adds what it didn't: once the plan is graded, a separate writer model turns
+it into walk-throughs a person would take ("on a phone, add a bag to the
+cart and pick an address"). They are sealed from the building session,
+which only ever sees their titles and scores. You read and edit them on
+their own page, which only you open (`deep-plan scenarios show <slug>`, in
+your shell).
+
+The check judges them by using the change. A judge model gets a throwaway
+worktree at HEAD and the harness `.seamux/scenarios.json` describes: how
+to build the change, start it, and know it's ready. It then drives the
+app the way a person would and scores each scenario from 0 to 1. A
+harness step can name a recipe from `.seamux/verify.json`, so the judge
+builds the way your checks do. A repo with more than one build, such as a
+shop and a feature-flagged variant, names a harness for each.
+
+![a scenario on the scenarios page: its title, a passing score of 1.00 with the two earlier scores, the judge's reason, and four numbered screenshots of the walk at 320 px from a shop's home page to a filled-in address (the shop's details blurred and replaced)](../docs/img/scenarios-evidence.png)
+
+The judge keeps what it judged with: a screenshot or log for each step,
+and every script it ran. They sit beside the verdict on the page, so a low
+score shows you what the judge saw, not only a number. Each failing
+scenario also gets a cause: `product` (the change misbehaves), `scenario`
+(it asks for more than the plan promises: edit it), or `harness` (the
+build didn't come up). When a walk-through is worth keeping,
+`deep-plan scenarios promote <slug> <id> --to <dir>` copies its scripts
+into the repo and prints a recipe to run them as a test.
+
+![the same scenario's kept files: the node script the judge wrote, which imports the repo's shared helpers, and the log it printed, each with a link to the whole file](../docs/img/scenarios-scripts.png)
+
+The details, from writing scenarios to the cost of a run, are in
+[references/scenarios.md](references/scenarios.md).
+
 ```text
 $ deep-plan done outbox-retry 1
 deep-plan: increment 1 has 4 check(s) outstanding:
