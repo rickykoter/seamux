@@ -36,6 +36,15 @@ one (`scenarios.require` in `.seamux/policy.json`, limited to some files by
 `scenarios.paths`), and render refuses a plan that ship would act on alone
 without it.
 
+`"engine": "root"` judges with the deep-plan in the plan's own checkout
+(`<root>/deep-plan/lib/judge.mjs`) instead of the one running the check. Use
+it on a plan that changes deep-plan's writer or judge, so the branch is
+judged by its own code. `deep-plan scenarios write <slug> --engine root` and
+`scenarios judge <slug> --engine root` do the same by hand. Neither ever
+moves the shared engine pointer, and a root with no deep-plan of its own is
+refused with why. The verdict records which deep-plan judged and at what
+commit; `scenarios list` and the page say when it was the branch's own.
+
 ## Writing them
 
 Once the grade passes, run:

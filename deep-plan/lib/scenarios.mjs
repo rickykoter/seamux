@@ -1242,6 +1242,8 @@ export function scenariosPage(slug, key) {
   };
 
   // The status line: what the person most needs first.
+  const ownJudge = v && v.engine && v.engine.own
+    ? `, by the branch's own deep-plan${v.engine.commit ? ` at <code>${esc(String(v.engine.commit).slice(0, 8))}</code>` : ""}` : "";
   const rerun = `<span class="dim">Judge every scenario${v ? " again" : ""}: <code>deep-plan scenarios judge ${esc(slug)}</code></span>`;
   const others = judged ? list.filter(s => stand(s) !== "passes" && stand(s) !== "fails").length : 0;
   const status = !doc ? `<div class="status">No scenarios yet: run <code>deep-plan scenarios write ${esc(slug)}</code>.</div>`
@@ -1253,7 +1255,7 @@ export function scenariosPage(slug, key) {
     : `<div class="status ${stale ? "attend" : failing.length ? (failing.some(x => (score(x.id) || {}).cause === "product" || !(score(x.id) || {}).cause) ? "bad" : "attend") : "good"}"><strong>${failing.length ? `${failing.length} of ${list.length} failing` : `${list.length - others} of ${list.length} passing`}</strong>
   at threshold ${esc(th)} <span class="aside">(a score below it fails)</span>${failing.length ? `: ${failing.map(s => `<a href="#sc-${esc(s.id)}">${esc(s.id)}</a>`).join(", ")}` : ""}${others ? `; ${others} not judged on ${others === 1 ? "its" : "their"} current text` : ""}.
   ${stale ? `<span class="dim">This verdict is from before the amend below.</span>` : ""}
-  <span class="dim">Last judged ${when(v.at)} on <code>${esc(String(v.head || "").slice(0, 8))}</code>${v.took ? `, in ${esc(took(v.took.total))}` : ""}${v.carried ? `, ${v.carried} carried from an earlier run` : ""}.</span>${rerun}</div>`;
+  <span class="dim">Last judged ${when(v.at)} on <code>${esc(String(v.head || "").slice(0, 8))}</code>${v.took ? `, in ${esc(took(v.took.total))}` : ""}${v.carried ? `, ${v.carried} carried from an earlier run` : ""}${ownJudge}.</span>${rerun}</div>`;
 
   const revHtml = !rev.stale ? "" : `<section class="rev" aria-label="Revisions after an amend">
 <h2>The plan changed after these were written</h2>

@@ -335,6 +335,8 @@ function validate(spec, force) {
           errs.push(`${label}: threshold is the score every scenario must meet, a number from 0 to 1`);
         if (c.timeout !== undefined && !(Number.isInteger(c.timeout) && c.timeout > 0))
           errs.push(`${label}: timeout is the seconds the judge may take, a whole number`);
+        if (c.engine !== undefined && c.engine !== "root")
+          errs.push(`${label}: engine is "root" (judge with the deep-plan in the plan's own checkout), or left out for the engine running the check`);
       } else if (!(c.name || c.recipe)) errs.push(`${label}: needs a name, or the recipe it runs`);
       if (c.id !== undefined && !/^[a-z0-9][a-z0-9._-]*$/i.test(String(c.id)))
         errs.push(`${label}: id must be letters, digits, dot, dash or underscore`);
@@ -508,14 +510,30 @@ function ciCheck(c) {
 const SCENARIOS_RECIPE = "deep-plan:scenarios";
 function scenariosCheck(c, slug) {
   const t = c.timeout || JUDGE_TIMEOUT_S;
-  const shown = `deep-plan scenarios judge ${slug}${c.threshold !== undefined ? ` --threshold ${c.threshold}` : ""}`;
+  const shown = `deep-plan scenarios judge ${slug}${c.threshold !== undefined ? ` --threshold ${c.threshold}` : ""}${c.engine === "root" ? " --engine root" : ""}`;
   return { ...c, recipe: SCENARIOS_RECIPE, synth: "scenarios", source: "deep-plan (scenarios check)",
     hash: crypto.createHash("sha256").update("scenarios\0" + shown).digest("hex").slice(0, 12),
     exec: { tier: "expensive", cwd: ".", timeout: t + 600, steps: [{ kind: "run", command: shown }] } };
 }
-function scenariosExec(cur, slug) {
+// engine: "root" judges with the plan root's own deep-plan (a branch that
+// changes the judge is judged by its own); it never runs that checkout's
+// deep_plan.mjs, so the shared engine pointer is left alone.
+function ownEngine(root) {
+  const dir = root ? path.join(root, "deep-plan") : "";
+  const judge = path.join(dir, "lib", "judge.mjs"), cli = path.join(dir, "deep_plan.mjs");
+  if (!root || !fs.existsSync(judge) || !fs.existsSync(cli))
+    return { error: `engine root: ${root || "the plan"} has no deep-plan/lib/judge.mjs and deep-plan/deep_plan.mjs, so it has no deep-plan of its own to judge with; leave engine out to judge with this one (${HERE})` };
+  return { dir, judge, cli };
+}
+function scenariosExec(cur, slug, root) {
   const t = cur.timeout || JUDGE_TIMEOUT_S;
-  const command = `${shq(process.execPath)} ${shq(path.join(HERE, "lib", "judge.mjs"))} run ${shq(slug)} --timeout ${Number(t)}` +
+  let judge = path.join(HERE, "lib", "judge.mjs");
+  if (cur.engine === "root") {
+    const own = ownEngine(root);
+    if (own.error) return { ...cur.exec, steps: [{ kind: "run", command: `printf '%s\\n' ${shq(own.error)} >&2; exit 3` }] };
+    judge = own.judge;
+  }
+  const command = `${shq(process.execPath)} ${shq(judge)} run ${shq(slug)} --timeout ${Number(t)}` +
     (typeof cur.threshold === "number" ? ` --threshold ${Number(cur.threshold)}` : "");
   return { ...cur.exec, steps: [{ kind: "run", command }] };
 }
@@ -6404,7 +6422,7 @@ function policyCmd(args, flags) {
 // them from a session, and so does this); judge runs the judge as a
 // scenarios check would.
 function scenariosCmd(args, flags) {
-  const usage = "scenarios write|list|access|judge|revise|show|edit <slug> [--model M] [--threshold T] [--json]";
+  const usage = "scenarios write|list|access|judge|revise|show|edit <slug> [--model M] [--threshold T] [--engine root] [--json]";
   const [sub, slug, ...more] = args;
   if (!sub || !slug) die(usage);
   if (!/^[a-z0-9][a-z0-9._-]{0,120}$/.test(slug)) die(`not a plan slug: ${slug}`);
@@ -6413,6 +6431,25 @@ function scenariosCmd(args, flags) {
   const inSession = !!process.env.CLAUDECODE && !process.env.DEEP_PLAN_FROM_SERVE;
   const theirs = what => die(`scenarios ${what} opens the sealed scenarios, which the building session does not read: ` +
     `the person runs it in their own shell`);
+  // --engine root: the plan root's own deep-plan writes or judges, so a
+  // branch that changes the writer or the judge is tried with its own.
+  const engine = opt("--engine");
+  if (engine !== undefined && engine !== "root") die(`--engine is root (the plan root's own deep-plan), or left out for this one (got ${engine})`);
+  if (engine && !["write", "judge"].includes(sub)) die(`--engine root is for scenarios write and judge`);
+  const own = engine ? (st ? ownEngine(st.root) : die(`no plan ${slug}`)) : null;
+  if (own && own.error) die(own.error);
+  if (sub === "write" && own && canon(own.dir) !== canon(HERE)) {
+    // That checkout's CLI, with the engine pointer and shim sent to a temp
+    // folder: a direct run of another copy never takes the shared pointer.
+    const iso = fs.mkdtempSync(path.join(os.tmpdir(), "dp-own-engine-"));
+    try {
+      const r = spawnSync(process.execPath, [own.cli, "scenarios", "write", slug, ...(flags.force ? ["--force"] : []),
+        ...(opt("--model") ? ["--model", opt("--model")] : [])],
+        { cwd: st.root, stdio: "inherit", env: { ...process.env, DEEP_PLAN_ENGINE_FILE: path.join(iso, "engine.json"), DEEP_PLAN_BIN_DIR: path.join(iso, "bin") } });
+      process.exitCode = r.status === null ? 1 : r.status;
+    } finally { fs.rmSync(iso, { recursive: true, force: true }); }
+    return;
+  }
   if (sub === "write") {
     if (!st) die(`no plan ${slug}`);
     const had = SCN.readScenarios(slug);
@@ -6443,7 +6480,8 @@ function scenariosCmd(args, flags) {
       evidence: (s.evidence || []).length, before: prior[s.id] || [] })) : [];
     if (flags.json) {
       process.stdout.write(JSON.stringify({ slug, count: t ? t.count : 0, titles: t ? t.titles : [], writtenAt: t ? t.writtenAt : "",
-        edited: t ? t.edited : 0, last: v ? { at: v.at, head: v.head, threshold: v.threshold, pass: v.pass, scores, took: v.took || null } : null, access }) + "\n");
+        edited: t ? t.edited : 0, last: v ? { at: v.at, head: v.head, threshold: v.threshold, pass: v.pass, scores, took: v.took || null,
+          engine: v.engine ? { own: !!v.engine.own, commit: v.engine.commit || "" } : null } : null, access }) + "\n");
       return;
     }
     if (!t) { say(`no scenarios for ${slug} yet: deep-plan scenarios write ${slug} (after the grade)`); return; }
@@ -6456,7 +6494,8 @@ function scenariosCmd(args, flags) {
         (s && s.evidence ? `  (${s.evidence} evidence file${s.evidence === 1 ? "" : "s"})` : ""));
     }
     if (v) say(`last judged ${String(v.at).slice(0, 16).replace("T", " ")} on ${String(v.head || "").slice(0, 8)}: ${v.pass ? "passed" : "not passed"} at ${v.threshold}` +
-      (v.took ? `, in ${SCN.took(v.took.total)}` : ""));
+      (v.took ? `, in ${SCN.took(v.took.total)}` : "") +
+      (v.engine && v.engine.own ? `, by the plan root's own deep-plan${v.engine.commit ? ` at ${v.engine.commit.slice(0, 8)}` : ""}` : ""));
     if (access) say(`the access log holds ${access} refused attempt(s) to read them`);
     const rs = SCN.revisionState(slug);
     if (rs.stale) say(rs.written ? (rs.waiting ? `stale: ${rs.waiting} proposed revision(s) after an amend wait for the person (deep-plan scenarios show ${slug}, in their own shell)`
@@ -6495,7 +6534,7 @@ function scenariosCmd(args, flags) {
     if (!st) die(`no plan ${slug}`);
     const t = opt("--threshold");
     if (t !== undefined && !(Number(t) >= 0 && Number(t) <= 1)) die(`--threshold is a number from 0 to 1 (got ${t})`);
-    const r = spawnSync(process.execPath, [path.join(HERE, "lib", "judge.mjs"), "run", slug, "--full",
+    const r = spawnSync(process.execPath, [own ? own.judge : path.join(HERE, "lib", "judge.mjs"), "run", slug, "--full",
       ...(t !== undefined ? ["--threshold", t] : []), ...(opt("--model") ? ["--model", opt("--model")] : [])],
       { cwd: st.root, stdio: "inherit", env: { ...process.env, DEEP_PLAN_ROOT: st.root } });
     process.exitCode = r.status === null ? 1 : r.status;
@@ -6810,6 +6849,7 @@ function checkList(slug, n) {
     say(`    ${v.name}`);
     if (v.recipe) say(`    recipe: ${v.recipe}  (its verdict comes from running it; a hand pass needs --force)`);
     if (v.synth === "scenarios") say(`    judges: the plan's sealed scenarios in a throwaway worktree at HEAD (commit first), every one to ${v.threshold ?? SCN.DEFAULT_THRESHOLD}; it prints titles and scores (deep-plan scenarios list ${slug} names them)`);
+    if (v.synth === "scenarios" && v.engine === "root") say(`    engine: the plan root's own deep-plan judges (${st.root ? path.join(st.root, "deep-plan") : "the plan root"}), not this one`);
     if (v.synth === "ci") say(`    waits:  on the branch's PR checks through gh, up to ${v.timeout || CI_TIMEOUT_S}s; push first, then check run (it runs detached; check wait follows it)`);
     const browserStep = ((v.exec && v.exec.steps) || []).find(x => x.kind === "browser");
     if (browserStep) say(`    script: ${browserStep.command}`);
@@ -7181,7 +7221,7 @@ function checkRun(slug, n, ids, opts) {
     // what passed) from an edit to a file the check covers made while it ran.
     const before = treeOf(st.root, scopeOf(cur));
     const exec = cur.synth === "review" ? reviewExec(cur, slug, n) : cur.synth === "ci" ? ciExec(cur)
-      : cur.synth === "scenarios" ? scenariosExec(cur, slug) : cur.exec;
+      : cur.synth === "scenarios" ? scenariosExec(cur, slug, st.root) : cur.exec;
     const res = runExec(exec, { root: st.root, from: opts.from || "", log,
       env: { DEEP_PLAN_SLUG: slug, DEEP_PLAN_INCREMENT: String(n), DEEP_PLAN_CHECK: id,
              DEEP_PLAN_ROOT: st.root || "", DEEP_PLAN_START_SHA: findInc(st, n).startSha || "" },
@@ -8066,6 +8106,8 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               attempts to read them
   scenarios judge <slug> [--threshold T]      judge every scenario at HEAD (a check run may
                                               judge only the failing ones)
+  scenarios write|judge <slug> --engine root  with the plan root's own deep-plan, never
+                                              moving the shared engine pointer
   scenarios revise <slug>                     after an amend, the writer proposes revisions
                                               for the person to answer on the page
   scenarios show|edit <slug>                  the person's: open the keyed page, or an editor

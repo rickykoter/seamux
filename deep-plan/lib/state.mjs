@@ -328,6 +328,7 @@ export function specChecks(d) {
     const o = { id, kind: c.kind, name };
     for (const f of ["recipe", "run", "system", "query", "expect", "timeout"]) if (c[f]) o[f] = c[f];
     if (typeof c.threshold === "number") o.threshold = c.threshold;
+    if (c.engine === "root") o.engine = "root";
     // The spec's `note` describes the check; the verdict's `note` is what was
     // seen. Kept apart so recording a verdict never overwrites the brief.
     if (c.note) o.hint = c.note;

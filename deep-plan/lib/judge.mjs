@@ -107,6 +107,17 @@ function tookLine(t, cost) {
 }
 
 const git = (cwd, ...a) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8" });
+
+// Which deep-plan judged: this file's own, its commit, and whether it is the
+// plan root's own (a check with engine: "root", or scenarios judge --engine
+// root). The verdict keeps it, so the page and scenarios list can say when a
+// branch's own judge scored it.
+export function engineOf(root, here = path.dirname(path.dirname(fileURLToPath(import.meta.url)))) {
+  const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const dir = real(here), r = root ? real(root) : "";
+  const c = git(dir, "rev-parse", "HEAD");
+  return { dir, commit: c.status === 0 ? c.stdout.trim() : "", own: !!r && dir.startsWith(r + path.sep) };
+}
 const freePort = () => new Promise(res => {
   const s = net.createServer();
   s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); });
@@ -224,6 +235,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   const th = typeof threshold === "number" ? threshold : typeof cfg.threshold === "number" ? cfg.threshold : DEFAULT_THRESHOLD;
   const m = model || cfg.judge || JUDGE_MODEL;
   const head = (git(root, "rev-parse", "HEAD").stdout || "").trim();
+  const eng = engineOf(root);
   if (!head) return { code: NO_VERDICT, lines: [`${root} has no commit to judge`] };
   const dirty = (git(root, "status", "--porcelain", "--untracked-files=no").stdout || "").trim();
   if (dirty) lines.push(`judging HEAD ${head.slice(0, 8)}: uncommitted changes are not in it, so commit first`);
@@ -373,7 +385,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     if (silent.size && !answered) {
       const judgeError = [...silent.values()].join("; ");
       const tk = total();
-      saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores: [], error: judgeError, took: tk }, transcript);
+      saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores: [], error: judgeError, took: tk, engine: eng }, transcript);
       return { code: NO_VERDICT, lines: [...lines, `scenarios: the judge did not answer (${judgeError})`, tookLine(tk)] };
     }
     const startScore = s => { const b = broken.get(s.harness || "default"); return b && { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: b.what, cause: "start" }; };
@@ -384,7 +396,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       const first = broken.get(groups[0].name);
       const scores = doc.scenarios.map(s => startScore(s) || { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: first.what, cause: "start" });
       const v = { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores, harness: first,
-        ...(multi ? { harnesses: Object.fromEntries(broken) } : {}), took: total() };
+        ...(multi ? { harnesses: Object.fromEntries(broken) } : {}), took: total(), engine: eng };
       saveVerdict(slug, v);
       return { code: 1, lines: [...lines, ...[...broken.values()].flatMap(b => [`scenarios: not judged, ${b.what}`, ...(b.tail ? b.tail.split("\n").map(l => `  | ${l}`) : [])]),
         tookLine(v.took), `  ${CAUSE_SAYS.start}`] };
@@ -419,8 +431,9 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     // A harness that did not come up leaves its scenarios unjudged, so the
     // run is not full; the others' scores stand.
     saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
-      scores, cost, access, took: tk, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript);
+      scores, cost, access, took: tk, engine: eng, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript);
     lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
+      `${eng.own ? `, with the plan root's own deep-plan${eng.commit ? ` at ${eng.commit.slice(0, 8)}` : ""}` : ""}` +
       `${carry.size ? `; ${toJudge.length} judged, ${carry.size} carried from earlier runs` : ""})`);
     const seen = new Set();
     for (const s of scores) {
