@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="icon" href="data:,">
+<style>
+/* everforest:start */
+:root {
+  --ef-bg-dim: #232a2e; --ef-bg: #2d353b; --ef-bg1: #343f44; --ef-bg2: #3d484d; --ef-bg3: #475258;
+  --ef-fg: #d3c6aa; --ef-dim: #859289; --ef-faint: #5c6a72; --ef-grey0: #7a8478; --ef-grey2: #9da9a0;
+  --ef-line: #3d484d; --ef-line2: #4f5b58; --ef-card: #3a464c; --ef-card2: #343f44; --ef-card3: #424e54;
+  --ef-red: #e67e80; --ef-orange: #e69875; --ef-yellow: #dbbc7f; --ef-green: #a7c080;
+  --ef-aqua: #83c092; --ef-blue: #7fbbb3; --ef-purple: #d699b6;
+  --ef-accent: #7fbbb3; --ef-good: #a7c080; --ef-warn: #dbbc7f; --ef-bad: #e67e80; --ef-mark: #dbbc7f;
+  --ef-bg-red: #514045; --ef-bg-green: #425047; --ef-bg-yellow: #4d4c43; --ef-bg-blue: #3a515d; --ef-bg-visual: #543a48;
+  --ef-ink: #1e2326;
+  /* text: words only, each 4.5:1 or better on the grounds it sits on (theme_sync.py --check) */
+  --ef-text: #d3c6aa; --ef-text-dim: #bac2bc; --ef-text-faint: #a0a9ad;
+  --ef-text-red: #f0b0b1; --ef-text-orange: #ecb398; --ef-text-yellow: #dbbc7f; --ef-text-green: #b1c88e;
+  --ef-text-aqua: #98cca5; --ef-text-blue: #97c9c2; --ef-text-purple: #e1b3c8;
+  --ef-text-accent: #97c9c2; --ef-text-good: #b1c88e; --ef-text-warn: #dbbc7f; --ef-text-bad: #f0b0b1; --ef-text-mark: #dbbc7f;
+  /* roles: what a colour means, the same on every surface. A page maps its
+     own names onto these and never picks a hue for a state itself. Each state
+     has a fill (rings, dots, borders: 3:1) and a word colour (-t: 4.5:1).
+     A role names a palette token where one passes; a raw hex is a palette
+     hue made darker or lighter to pass. Amber is needs-you and nothing else;
+     working, links and focus share the teal accent in both modes (in light,
+     a teal of their own: --ef-accent stays Everforest's blue, a palette
+     colour that means nothing). Lines and edges are separators, held to no floor. */
+  --role-attend: #dfa000; --role-attend-t: var(--ef-text-mark);
+  --role-working: var(--ef-blue); --role-working-t: var(--ef-text-accent);
+  --role-done: var(--ef-green); --role-done-t: var(--ef-text-green);
+  --role-broken: var(--ef-red); --role-broken-t: var(--ef-text-red);
+  --role-text: var(--ef-text); --role-text-quiet: var(--ef-text-dim);
+  --role-line: var(--ef-line); --role-edge: var(--ef-line2);
+  --role-primary: var(--ef-fg); --role-on-primary: var(--ef-ink);
+  --role-link: var(--ef-text-accent); --role-focus: var(--ef-accent);
+  /* terminal: the app's terminals draw with these in every mode, whatever a
+     cmux or Ghostty config names (that config sets only the font). Ground,
+     words, cursor and selection, then the 16 ANSI slots (0-7 black, red,
+     green, yellow, blue, magenta, cyan, white; 8-15 their brights). Dark is
+     Ghostty's Everforest Dark Hard. Each slot a program prints words in is
+     4.5:1 or better on --term-bg (theme_sync.py --check); the slots it paints
+     as grounds are held to nothing (TERM_GROUND_SLOTS). Six 256-colour
+     slots keep their usual sense but take seamux's tints per mode, so a
+     Claude theme on slots (seamux foam) gets tints that follow the flip:
+     22 and 52 diff lines, 28 and 88 changed words (dark green and red),
+     236 and 237 raised bands (a grey a step off the ground). */
+  --term-bg: #1e2326; --term-text: #d3c6aa; --term-cursor: #e69875; --term-cursor-text: #4c3743;
+  --term-selection: #4c3743; --term-selection-text: #d3c6aa;
+  --term-0: #7a8478; --term-1: #e67e80; --term-2: #a7c080; --term-3: #dbbc7f; --term-4: #7fbbb3; --term-5: #d699b6; --term-6: #83c092; --term-7: #f2efdf;
+  --term-8: #a6b0a0; --term-9: #f85552; --term-10: #8da101; --term-11: #dfa000; --term-12: #3a94c5; --term-13: #df69ba; --term-14: #35a77c; --term-15: #fffbef;
+  --term-22: #384532; --term-52: #5f3538; --term-28: #425237; --term-88: #753c3f; --term-236: #343f44; --term-237: #2d353b;
+  --ef-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* type scale: every page sizes words with these, never a px value of its own.
+     1 meta, badges, labels (the floor: nothing smaller) · 2 secondary text, small UI
+     3 body and UI default · 4 emphasis, card titles · 5 section and page titles
+     6 the plan page's h1 alone */
+  --fs-1: 11px; --fs-2: 12px; --fs-3: 13px; --fs-4: 15px; --fs-5: 18px; --fs-6: 22px;
+}
+/* light */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --ef-bg-dim: #efebd4; --ef-bg: #fdf6e3; --ef-bg1: #f4f0d9; --ef-bg2: #efebd4; --ef-bg3: #e6e2cc;
+    --ef-fg: #5c6a72; --ef-dim: #829181; --ef-faint: #a6b0a0; --ef-grey0: #a6b0a0; --ef-grey2: #829181;
+    --ef-line: #e6e2cc; --ef-line2: #c9cdb6; --ef-card: #efebd4; --ef-card2: #f4f0d9; --ef-card3: #e6e2cc;
+    --ef-red: #f85552; --ef-orange: #f57d26; --ef-yellow: #dfa000; --ef-green: #8da101;
+    --ef-aqua: #35a77c; --ef-blue: #3a94c5; --ef-purple: #df69ba;
+    --ef-accent: #3a94c5; --ef-good: #8da101; --ef-warn: #c08000; --ef-bad: #f85552; --ef-mark: #a77c00;
+    --ef-bg-red: #fde3da; --ef-bg-green: #f0f1d2; --ef-bg-yellow: #faedcd; --ef-bg-blue: #e9f0e9; --ef-bg-visual: #eaedc8;
+    --ef-ink: #fffbef;
+    --ef-text: #3e4a51; --ef-text-dim: #4f5b51; --ef-text-faint: #5c6a72;
+    --ef-text-red: #ae3b39; --ef-text-orange: #9a4e18; --ef-text-yellow: #815d00; --ef-text-green: #5d6a01;
+    --ef-text-aqua: #247053; --ef-text-blue: #296a8d; --ef-text-purple: #98477e;
+    --ef-text-accent: #296a8d; --ef-text-good: #5d6a01; --ef-text-warn: #875a00; --ef-text-bad: #ae3b39; --ef-text-mark: #805e00;
+    --role-attend: #946c00; --role-attend-t: var(--ef-text-mark);
+    --role-working: #2a8079; --role-working-t: #22675f;
+    --role-done: #6f7f00; --role-done-t: var(--ef-text-green);
+    --role-broken: #d94a47; --role-broken-t: var(--ef-text-red);
+    --role-text: var(--ef-text); --role-text-quiet: var(--ef-text-dim);
+    --role-line: #ddd8bf; --role-edge: #b9bea6;
+    --role-primary: var(--ef-fg); --role-on-primary: var(--ef-ink);
+    --role-link: #22675f; --role-focus: #2a8079;
+    /* terminal, light: Light Med's hues are 2:1 as words on its cream, so
+       each slot is the palette's light word colour, the brights a shade
+       deeper. The words are the palette's text, darker than Light Med's, so a
+       tint can sit a step off the ground and still hold them at 4.5:1; black
+       is darker still, white is the words' colour, bright black the quiet
+       grey, and bright white stays light, since programs print it as a
+       ground. */
+    --term-bg: #efebd4; --term-text: #3e4a51; --term-cursor: #9a4e18; --term-cursor-text: #efebd4;
+    --term-selection: #c9d8c6; --term-selection-text: #3e4a51;
+    --term-0: #2f3a40; --term-1: #ae3b39; --term-2: #5d6a01; --term-3: #815d00; --term-4: #296a8d; --term-5: #98477e; --term-6: #247053; --term-7: #3e4a51;
+    --term-8: #545f58; --term-9: #9c2f2d; --term-10: #4f5a00; --term-11: #6f5000; --term-12: #215b79; --term-13: #843a6c; --term-14: #1d5f46; --term-15: #fffbef;
+    --term-22: #d7d9a1; --term-52: #f1cebb; --term-28: #c4ca77; --term-88: #f2b6a6; --term-236: #e6e2cc; --term-237: #e0dcc3;
+  }
+}
+:root[data-theme="light"] {
+  --ef-bg-dim: #efebd4; --ef-bg: #fdf6e3; --ef-bg1: #f4f0d9; --ef-bg2: #efebd4; --ef-bg3: #e6e2cc;
+  --ef-fg: #5c6a72; --ef-dim: #829181; --ef-faint: #a6b0a0; --ef-grey0: #a6b0a0; --ef-grey2: #829181;
+  --ef-line: #e6e2cc; --ef-line2: #c9cdb6; --ef-card: #efebd4; --ef-card2: #f4f0d9; --ef-card3: #e6e2cc;
+  --ef-red: #f85552; --ef-orange: #f57d26; --ef-yellow: #dfa000; --ef-green: #8da101;
+  --ef-aqua: #35a77c; --ef-blue: #3a94c5; --ef-purple: #df69ba;
+  --ef-accent: #3a94c5; --ef-good: #8da101; --ef-warn: #c08000; --ef-bad: #f85552; --ef-mark: #a77c00;
+  --ef-bg-red: #fde3da; --ef-bg-green: #f0f1d2; --ef-bg-yellow: #faedcd; --ef-bg-blue: #e9f0e9; --ef-bg-visual: #eaedc8;
+  --ef-ink: #fffbef;
+  --ef-text: #3e4a51; --ef-text-dim: #4f5b51; --ef-text-faint: #5c6a72;
+  --ef-text-red: #ae3b39; --ef-text-orange: #9a4e18; --ef-text-yellow: #815d00; --ef-text-green: #5d6a01;
+  --ef-text-aqua: #247053; --ef-text-blue: #296a8d; --ef-text-purple: #98477e;
+  --ef-text-accent: #296a8d; --ef-text-good: #5d6a01; --ef-text-warn: #875a00; --ef-text-bad: #ae3b39; --ef-text-mark: #805e00;
+  --role-attend: #946c00; --role-attend-t: var(--ef-text-mark);
+  --role-working: #2a8079; --role-working-t: #22675f;
+  --role-done: #6f7f00; --role-done-t: var(--ef-text-green);
+  --role-broken: #d94a47; --role-broken-t: var(--ef-text-red);
+  --role-text: var(--ef-text); --role-text-quiet: var(--ef-text-dim);
+  --role-line: #ddd8bf; --role-edge: #b9bea6;
+  --role-primary: var(--ef-fg); --role-on-primary: var(--ef-ink);
+  --role-link: #22675f; --role-focus: #2a8079;
+  --term-bg: #efebd4; --term-text: #3e4a51; --term-cursor: #9a4e18; --term-cursor-text: #efebd4;
+  --term-selection: #c9d8c6; --term-selection-text: #3e4a51;
+  --term-0: #2f3a40; --term-1: #ae3b39; --term-2: #5d6a01; --term-3: #815d00; --term-4: #296a8d; --term-5: #98477e; --term-6: #247053; --term-7: #3e4a51;
+  --term-8: #545f58; --term-9: #9c2f2d; --term-10: #4f5a00; --term-11: #6f5000; --term-12: #215b79; --term-13: #843a6c; --term-14: #1d5f46; --term-15: #fffbef;
+  --term-22: #d7d9a1; --term-52: #f1cebb; --term-28: #c4ca77; --term-88: #f2b6a6; --term-236: #e6e2cc; --term-237: #e0dcc3;
+}
+/* everforest:end */
+/* A browser check's run, watched (plan remove-cmux, ADR on browser checks):
+   the frame Playwright wrote last fills the stage, the script's steps run
+   down a rail beside it, and a slider steps back through the run. Following
+   the run is the rest state; stepping back pauses it and a pill brings it
+   back. Colours are the palette's roles: working is the live run, done a
+   passed step, broken a failed one. */
+:root{color-scheme:dark light;--bg:var(--ef-bg);--card:var(--ef-bg1);--line:var(--role-line);--edge:var(--role-edge);
+  --fg:var(--role-text);--dim:var(--role-text-quiet);--live:var(--role-working);--live-t:var(--role-working-t);
+  --ok:var(--role-done);--ok-t:var(--role-done-t);--bad:var(--role-broken);--bad-t:var(--role-broken-t);--focus:var(--role-focus)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:var(--fs-3)/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+  display:grid;grid-template-columns:minmax(150px,220px) 1fr;grid-template-rows:auto 1fr;min-height:0}
+header{grid-column:1/-1;display:flex;align-items:baseline;gap:10px;padding:10px 14px 8px;border-bottom:1px solid var(--line);min-width:0}
+header h1{margin:0;font-size:var(--fs-4);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .sub{color:var(--dim);font-size:var(--fs-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rail{border-right:1px solid var(--line);overflow:auto;padding:8px 0;min-height:0}
+#rail h2{margin:0 14px 6px;font-size:var(--fs-1);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--dim)}
+#steps{list-style:none;margin:0;padding:0}
+#steps button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:5px 14px;cursor:pointer;
+  color:var(--fg);min-height:28px}
+#steps button:hover{background:var(--card)}
+#steps button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+#steps li.on button{background:var(--card);box-shadow:inset 2px 0 0 var(--live)}
+#steps .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#steps .at{color:var(--dim);font:var(--fs-1) ui-monospace,SFMono-Regular,Menlo,monospace}
+.mark{flex:none;width:12px;height:12px}
+.mark.run{border-radius:50%;background:var(--live)}
+#steps li.fail .lbl{color:var(--bad-t)}
+#main{display:grid;grid-template-rows:1fr auto auto;min-width:0;min-height:0}
+#stage{position:relative;display:flex;align-items:center;justify-content:center;padding:12px;min-height:0;overflow:hidden}
+#stage img{max-width:100%;max-height:100%;object-fit:contain;border:1px solid var(--edge);border-radius:6px;background:#fff}
+#stage img.fail{border-color:var(--bad);box-shadow:0 0 0 2px var(--bad)}
+#empty{color:var(--dim);text-align:center;max-width:36ch}
+#live{all:unset;position:absolute;top:18px;right:18px;cursor:pointer;
+  padding:4px 10px;border-radius:12px;background:var(--live);color:var(--role-on-primary);font-size:var(--fs-2);font-weight:600}
+#live:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#live[hidden]{display:none}
+#scrub{display:flex;align-items:center;gap:8px;padding:6px 14px}
+#scrub button{all:unset;cursor:pointer;width:28px;height:28px;display:grid;place-items:center;border-radius:6px;color:var(--fg)}
+#scrub button:hover{background:var(--card)}
+#scrub button:focus-visible{outline:2px solid var(--focus)}
+#scrub button:disabled{opacity:.35;cursor:default}
+#slider{flex:1;min-width:60px;accent-color:var(--live)}
+#count{color:var(--dim);font:var(--fs-2) ui-monospace,SFMono-Regular,Menlo,monospace;min-width:6ch;text-align:right}
+#said{display:flex;align-items:center;gap:8px;padding:0 14px 12px;color:var(--dim);min-width:0}
+#said .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--edge)}
+#said.live .dot{background:var(--live);animation:pulse 1.6s ease-in-out infinite}
+#said.live{color:var(--live-t)}
+#said.pass .dot{background:var(--ok)} #said.pass{color:var(--ok-t)}
+#said.fail .dot{background:var(--bad)} #said.fail{color:var(--bad-t)}
+#said .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){#said.live .dot{animation:none}}
+/* A narrow Dock pane: the rail goes above the stage, its steps in a row. */
+@media (max-width:540px){
+  body{grid-template-columns:1fr;grid-template-rows:auto auto 1fr}
+  #rail{border-right:0;border-bottom:1px solid var(--line);padding:4px 0;max-height:96px}
+  #rail h2{display:none}
+}
+</style>
+</head>
+<body>
+<header><h1 id="title">__TITLE__</h1><span class="sub" id="sub"></span></header>
+<nav id="rail" aria-label="Steps"><h2>Steps</h2><ol id="steps"></ol></nav>
+<main id="main">
+  <div id="stage"><p id="empty">Waiting for the run's first frame.</p><img id="frame" alt="" hidden><button type="button" id="live" hidden>back to live</button></div>
+  <div id="scrub">
+    <button type="button" id="prev" aria-label="Previous frame"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M8 2 3.5 6 8 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <input type="range" id="slider" min="0" max="0" value="0" aria-label="Frame">
+    <button type="button" id="next" aria-label="Next frame"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2 8.5 6 4 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span id="count">0/0</span>
+  </div>
+  <div id="said" role="status" aria-live="polite"><span class="dot"></span><span class="txt" id="saidtxt">no run yet</span></div>
+</main>
+</body>
+</html>

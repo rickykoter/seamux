@@ -20,7 +20,6 @@ import { fileURLToPath } from "node:url";
 import { STATE_DIR, PLANS_DIR, SEALED_DIR } from "./state.mjs";
 import * as SCN from "./scenarios.mjs";
 import { mermaidPath } from "./validate.mjs";
-import { cmuxBin } from "./browser.mjs";
 import { alive, sleep } from "./runner.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -38,9 +37,9 @@ const LOOKOUT_ENGINE_FILE = process.env.LOOKOUT_ENGINE_FILE ||
 export const SLUG_OK = /^[a-z0-9][a-z0-9._-]{0,120}$/;
 const CHECK_ID_OK = /^[a-z0-9-]{1,120}$/;
 const ENV_NAME_OK = /^[A-Z_][A-Z0-9_]{0,63}$/;
-const EVIDENCE_OK = /^inc\d+-[A-Za-z0-9._-]+-\d+\/(frame-\d{1,6}\.png|run\.png|trace\.jsonl)$/;
+const EVIDENCE_OK = /^inc\d+-[A-Za-z0-9._-]+-\d+\/(frame-\d{1,6}\.png|trace\.jsonl)$/;
 export const INC_ACTIONS = ["go", "start", "done", "block", "reset"];
-export const CHECK_VERBS = ["run", "answer", "tab", "evidence", "proof", "attach"];
+export const CHECK_VERBS = ["run", "answer", "evidence", "proof", "attach"];
 const ASKS_DIR = () => path.join(PLANS_DIR, "asks");
 
 // The log is readable to the building session, so no key or token reaches
@@ -72,6 +71,10 @@ export function realpath(p) {
 const within = (t, base) => t === base || t.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
 
 function unquote(s) { try { return decodeURIComponent(s); } catch { return s; } }
+
+// /plan/<slug>/check/<n>/<id>: a browser check's frames page.
+export const WATCH_PATH = /^\/plan\/([^/]+)\/check\/(\d{1,4})\/([^/]+)$/;
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 export function planPage(slug) {
   if (!SLUG_OK.test(slug)) return null;
@@ -189,7 +192,6 @@ export function checkActionArgs(verb, slug, n, id, name, value) {
   if (!CHECK_ID_OK.test(id)) throw new Error("bad check id");
   switch (verb) {
     case "run": return ["check", "run", slug, n, id, "--detach"];
-    case "tab": return ["check", "tab", slug, n, id];
     case "evidence": return ["check", "evidence", slug, n, id, "--json"];
     case "proof": return ["proof", slug, n, id, "--json"];
     case "attach": return ["proof", slug, n, id, "--attach", "--yes"];
@@ -235,6 +237,26 @@ export function openFile(slug, rel) {
 
 const CONFIRM_TRIES = 5;
 const CONFIRM_GAP = Number(process.env.DEEP_PLAN_CONFIRM_GAP_MS) || 300;
+
+// The cmux CLI, for cmuxRun's typed delivery on the cmux host, in crew's
+// order: CREW_CMUX, CMUX_CLAUDE_HOOK_CMUX_BIN, CMUX_BIN, PATH, then the newest
+// app bundle. (It lived in browser.mjs beside cmux's repl driver.)
+export function cmuxBin(env = process.env) {
+  for (const k of ["CREW_CMUX", "CMUX_CLAUDE_HOOK_CMUX_BIN", "CMUX_BIN"])
+    if (env[k] && fs.existsSync(env[k])) return env[k];
+  for (const d of String(env.PATH || "").split(path.delimiter)) {
+    const p = d && path.join(d, "cmux");
+    if (p && fs.existsSync(p)) return p;
+  }
+  try {
+    const apps = fs.readdirSync("/Applications").filter(a => /^cmux.*\.app$/.test(a))
+      .map(a => path.join("/Applications", a, "Contents/Resources/bin/cmux"))
+      .filter(p => fs.existsSync(p))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    if (apps.length) return apps[0];
+  } catch { /* no /Applications to look in */ }
+  return "";
+}
 
 function cmuxRun(argv) {
   const bin = cmuxBin();
@@ -448,7 +470,7 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
       }
       if (p.startsWith("/check/")) {
         let verb = p.slice("/check/".length);
-        if (!["run", "answer", "tab", "evidence", "proof"].includes(verb)) return reply(res, 404, '{"error":"no such path"}');
+        if (!["run", "answer", "evidence", "proof"].includes(verb)) return reply(res, 404, '{"error":"no such path"}');
         if (verb === "proof" && one("attach") === "1") verb = "attach";
         if (!tokenOk()) return deny(`/check/${verb}`);
         let args;
@@ -497,6 +519,17 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
           log(`OK   scenarios ${op} ${slug} ${id}`);
           return reply(res, 200, { ok: true });
         } catch (e) { return reply(res, 400, { ok: false, detail: e.message }); }
+      }
+      // A browser check's frames page (serve/check.js): the plan's own
+      // token, so it reads /check/evidence as the plan page does.
+      const watch = p.match(WATCH_PATH);
+      if (watch) {
+        const [slug, n, id] = [unquote(watch[1]), watch[2], unquote(watch[3])];
+        if (!SLUG_OK.test(slug) || !CHECK_ID_OK.test(id) || !planPage(slug)) return reply(res, 404, '{"error":"no such check"}');
+        const html = asset("check.html").replaceAll("__TITLE__", () => escHtml(`${id} · ${slug} increment ${n}`));
+        const boot = asset("check.js").replace("__TOKEN__", () => token).replace("__SLUG__", () => slug)
+          .replace("__N__", () => n).replace("__ID__", () => id);
+        return send(res, 200, "text/html; charset=utf-8", injectFirst(html, boot));
       }
       if (p.startsWith("/plan/")) {
         const seg = unquote(p.slice("/plan/".length)).trim();

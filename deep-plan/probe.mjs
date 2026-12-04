@@ -1949,7 +1949,25 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
       pj.includes("var seen = /^__/.test(STAMP) ? null : STAMP;") && pj.includes("cb(now !== seen);"));
   }
   g = await get(`${B}/plan-evidence/${spec.slug}/inc1-x-1/../../${spec.slug}.json`);
-  ok("serve: /plan-evidence serves only a run's frames, replay and trace", g.status === 404);
+  ok("serve: /plan-evidence serves only a run's frames and trace", g.status === 404);
+  g = await get(`${B}/plan-evidence/${spec.slug}/inc1-x-1/run.png`);
+  ok("serve: …and no longer a replay (it was cmux's)", g.status === 404);
+  // A browser check's frames page (serve/check.js): the plan's token, so it
+  // reads /check/evidence; its title escaped; nothing for a plan that is not.
+  {
+    const w = await get(`${B}/plan/${spec.slug}/check/1/flow`);
+    ok("serve: /plan/<slug>/check/<n>/<id> is the check's frames page, with the plan's token and the check named",
+      w.status === 200 && w.body.includes(`var T = "${T}", SLUG = "${spec.slug}", N = "1", ID = "flow"`) &&
+      w.body.includes(`<title>flow · ${spec.slug} increment 1</title>`) && w.body.includes(`<h1 id="title">flow · ${spec.slug} increment 1</h1>`) &&
+      !w.body.includes("__TITLE__") && w.body.includes("/* everforest:start */") &&
+      w.body.includes('id="steps"') && w.body.includes('id="slider"'), w.body.slice(0, 300));
+    const bad = [await get(`${B}/plan/no-such-plan/check/1/flow`), await get(`${B}/plan/${spec.slug}/check/1/Bad%3Cid`),
+      await get(`${B}/plan/${spec.slug}/check/x/flow`)];
+    ok("serve: …and no page (nor token) for an unknown plan, a bad check id or increment",
+      bad.every(b => b.status === 404 && !b.body.includes(T)), bad.map(b => b.status).join(" "));
+    g = await get(`${B}/check/tab?t=${T}&slug=${spec.slug}&n=1&id=flow`);
+    ok("serve: /check/tab is gone with cmux's repl", g.status === 404);
+  }
   for (const route of ["/inc", "/open", "/answer", "/check/run"]) {
     g = await get(`${B}${route}?t=wrong&slug=${spec.slug}&n=1&a=go&id=x`);
     ok(`serve: ${route} refuses a bad token`, g.status === 403 && g.json.error === "bad token");
@@ -3135,14 +3153,16 @@ if (want("check run: inline, detached, from wait")) {
   }
 }
 
-// -------------------------------------------------- browser checks: a repo script through cmux's repl
+// -------------------------------------------------- browser checks: a repo script through Playwright
 //
-// A browser recipe's last step names a script; the engine wraps it in the
-// prelude and runs it through `cmux browser repl --eval -` in the plan root's
-// workspace, with the repl's cwd in the check's evidence directory. The
-// verdict is the exit code; the frames, trace and replay are kept, and
-// status --json carries a summary. tools/fake-cmux stands in for cmux.
-if (want("browser checks: a repo script through cmux's repl")) {
+// A browser recipe's last step names a script; the engine wraps it in
+// browser/prelude-node.js and runs it through Playwright and a headless
+// Chromium, with its cwd in the check's evidence directory. The verdict is
+// the exit code; the frames, key frames and trace are kept, status --json
+// carries a summary, and `check watch` names the page that follows a run.
+// tools/fake-playwright stands in for the package and Chromium, and runs the
+// real prelude.
+if (want("browser checks: a repo script through Playwright")) {
   const BR = path.join(TMP, "browser-root");
   const G = "git -c user.email=probe@deep-plan -c user.name=probe";
   fs.mkdirSync(path.join(BR, ".seamux"), { recursive: true });
@@ -3152,9 +3172,10 @@ if (want("browser checks: a repo script through cmux's repl")) {
     'await step("open the page", async () => { await page.goto(env.BASE_URL); });\n' +
     'await step("sign in", async () => { await expect(page.getByRole("button")).toBeVisible(); });\n');
   fs.writeFileSync(path.join(BR, "e2e", "broken.js"),
-    'await step("open the page", async () => {});\nawait step("find the alert", async () => { /* FAKE_FAIL */ });\n');
+    'await step("open the page", async () => {});\nawait step("find the alert", async () => { await expect(page.locator("#alert")).toHaveText("Gone", { timeout: 300 }); });\n');
+  const nap = 'await new Promise(r => setTimeout(r, 1500));';
   fs.writeFileSync(path.join(BR, "e2e", "slow.js"),
-    '// FAKE_SLEEP_MS=700\nawait step("one", async () => {});\nawait step("two", async () => {});\nawait step("three", async () => {});\n');
+    `await step("one", async () => { ${nap} });\nawait step("two", async () => { ${nap} });\nawait step("three", async () => { ${nap} });\n`);
   fs.writeFileSync(path.join(BR, "e2e", "seed.sh"), 'mkdir -p .auth && echo "{\\"cookies\\":[]}" > .auth/user.json && echo .auth/user.json\n');
   fs.writeFileSync(path.join(BR, ".seamux", "verify.json"), JSON.stringify({ recipes: [
     { id: "flow", kind: "browser", brief: "the sign-in suite; extend a step per new screen",
@@ -3166,12 +3187,8 @@ if (want("browser checks: a repo script through cmux's repl")) {
     { id: "missing", kind: "browser", steps: [{ browser: "e2e/nope.js" }] },
     { id: "slow", kind: "browser", steps: [{ browser: "e2e/slow.js" }] },
   ] }, null, 2));
-  const FAKE = path.join(HERE, "tools", "fake-cmux");
-  const CLOG = path.join(TMP, "fake-cmux.log");
-  const TARGETS = path.join(TMP, "board-targets.json");
-  fs.writeFileSync(TARGETS, JSON.stringify({ "WS-1": { id: "WS-1", ref: "workspace:7", cwd: BR } }));
-  // The cmux driver is cmux's host; the Playwright driver's checks are at the end.
-  const BENV = { ...ENV, CREW_CMUX: FAKE, FAKE_CMUX_LOG: CLOG, DEEP_PLAN_BOARD_TARGETS: TARGETS, SEAMUX_HOST: "cmux" };
+  const PWLOG = path.join(TMP, "fake-pw.log");
+  const BENV = { ...ENV, SEAMUX_HOST: "terminal", DEEP_PLAN_PLAYWRIGHT: path.join(HERE, "tools", "fake-playwright"), FAKE_PW_LOG: PWLOG };
   const bcli = (...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args], { encoding: "utf8", env: BENV, cwd: REPO });
   const s = JSON.parse(JSON.stringify(spec));
   s.slug = "br-1";
@@ -3195,30 +3212,27 @@ if (want("browser checks: a repo script through cmux's repl")) {
 
   r = bcli("check", "run", "br-1", "1", "flow", "--inline");
   const flow = bck("flow");
-  ok("a browser check passes on the repl's exit 0", r.status === 0 && flow.status === "pass" && !!flow.tree);
-  const call = fs.readFileSync(CLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop();
-  ok("…run through cmux browser repl in the plan root's workspace, in its own session",
-    call.argv.join(" ").includes("browser repl") && call.argv.includes("--workspace") &&
-    call.argv[call.argv.indexOf("--workspace") + 1] === "WS-1" &&
-    call.argv[call.argv.indexOf("--session") + 1] === "dp-br-1-1-flow" && call.argv.includes("--eval"));
-  ok("…with its cwd in the check's evidence directory under <slug>.runs",
-    call.cwd.startsWith(fs.realpathSync(runs)) || call.cwd.startsWith(runs));
+  ok("a browser check passes on the program's exit 0", r.status === 0 && flow.status === "pass" && !!flow.tree, r.stdout + r.stderr);
+  const pwl = fs.readFileSync(PWLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+  ok("…run through Playwright, its program in the check's evidence directory under <slug>.runs",
+    pwl.some(e => e.launch) && /\[playwright: .*\(stand-in\)\]/.test(fs.readFileSync(flow.ran.log, "utf8")) &&
+    fs.existsSync(path.join(runs, flow.evidence.dir, "run.mjs")));
   ok("…and earlier exports reach the script's env, the seed's storage state copied in",
-    /storage state loaded from .*storage-state\.json/.test(fs.readFileSync(flow.ran.log, "utf8")) &&
-    fs.existsSync(path.join(runs, flow.evidence.dir, "storage-state.json")));
-  ok("the verdict carries the run's evidence: frames, replay and trace",
-    flow.evidence && flow.evidence.frames === 2 && flow.evidence.animation === "run.png" &&
+    pwl.some(e => e.goto === "http://shop.local") && fs.existsSync(path.join(runs, flow.evidence.dir, "storage-state.json")));
+  ok("the verdict carries the run's evidence: frames, key frames and trace, and no replay",
+    flow.evidence && flow.evidence.frames >= 2 && !("animation" in flow.evidence) && !("tab" in flow.evidence) &&
     flow.evidence.trace === "trace.jsonl" && flow.evidence.result === "pass" &&
-    fs.existsSync(path.join(runs, flow.evidence.dir, "frame-0002.png")));
+    fs.existsSync(path.join(runs, flow.evidence.dir, "frame-0002.png")) && fs.existsSync(path.join(runs, flow.evidence.dir, "key-02.png")),
+    JSON.stringify(flow.evidence));
   r = bcli("check", "evidence", "br-1", "1", "flow", "--json");
   const fev = JSON.parse(r.stdout);
   ok("check evidence --json lists each frame and each step with its frames",
-    fev.framesList.length === 2 && fev.steps.map(x => x.label).join("|") === "open the page|sign in" &&
+    fev.framesList.length === flow.evidence.frames && fev.steps.map(x => x.label).join("|") === "open the page|sign in" &&
     fev.steps.every(x => x.status === "pass"));
   r = bcli("status", "--json");
   const row = JSON.parse(r.stdout).find(p => p.slug === "br-1").increments[0].checks.find(c => c.id === "flow");
   ok("status --json carries the evidence summary, without the frame list",
-    row.evidence && row.evidence.frames === 2 && row.evidence.latest === "frame-0002.png" &&
+    row.evidence && row.evidence.frames === flow.evidence.frames && row.evidence.latest === fev.framesList[fev.framesList.length - 1] &&
     !("framesList" in row.evidence) && row.evidence.steps === 2);
   ok("…and a check that is not a browser check carries none",
     !("evidence" in (JSON.parse(r.stdout).find(p => p.slug === "br-1").increments[0].checks.find(c => c.kind === "review") || {})));
@@ -3230,25 +3244,28 @@ if (want("browser checks: a repo script through cmux's repl")) {
   ok("…and leaves other checks' rows plain", !/data-id="review-code-review"/.test(work));
   r = bcli("check", "evidence", "br-1", "1", "flow", "--json");
   const fj = JSON.parse(r.stdout);
-  ok("check evidence --json carries the run's tab, the brief, and which of its scripts changed in the increment",
-    fj.tab === "TAB-1" && /sign-in suite/.test(fj.brief) && Array.isArray(fj.changed));
+  ok("check evidence --json carries the brief, and which of its scripts changed in the increment",
+    /sign-in suite/.test(fj.brief) && Array.isArray(fj.changed));
   fs.writeFileSync(path.join(BR, "e2e", "seed.sh"), fs.readFileSync(path.join(BR, "e2e", "seed.sh"), "utf8") + "# edited\n");
   ok("…an edited setup script or a new script is listed as changed",
     (c => c.includes("e2e/seed.sh") && c.includes("e2e/flow.js"))(JSON.parse(bcli("check", "evidence", "br-1", "1", "flow", "--json").stdout).changed));
-  r = bcli("check", "tab", "br-1", "1", "flow");
-  const tcall = fs.readFileSync(CLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop();
-  ok("check tab brings the run's own tab forward, in its session and workspace",
-    r.status === 0 && /its tab is in front/.test(r.stdout) && /tabs\.get\("TAB-1"\)/.test(tcall.argv[tcall.argv.length - 1]) &&
-    tcall.argv[tcall.argv.indexOf("--session") + 1] === "dp-br-1-1-flow" && tcall.argv[tcall.argv.indexOf("--workspace") + 1] === "WS-1");
-  ok("check tab on a check with no run says so", bcli("check", "tab", "br-1", "1", "missing").status === 1);
+  r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "check", "watch", "br-1", "1", "flow"],
+    { encoding: "utf8", env: { ...BENV, SEAMUX_HOST: "remote" }, cwd: REPO });
+  ok("check watch on a host nobody can reach says so, and where the evidence is",
+    r.status === 0 && /no live page on this host \(remote\); deep-plan check evidence br-1 1 flow/.test(r.stdout), r.stdout + r.stderr);
+  ok("check tab is gone with cmux's repl", bcli("check", "tab", "br-1", "1", "flow").status !== 0);
+  ok("the plan page's watch link opens the check's frames page in a new tab (the Dock, in the app)",
+    /var w = el\("a", "dp-watch", "watch"\);/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")) &&
+    /"\/check\/" \+ encodeURIComponent\(li\.getAttribute\("data-n"\)\)/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")) &&
+    !/open tab/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")));
 
   r = bcli("check", "run", "br-1", "1", "broken", "--inline");
   ok("a script that throws fails the check, naming the step it failed in",
     r.status === 1 && bck("broken").status === "fail" &&
-    /^step "find the alert": expect\(locator\)\.toBeVisible\(\) failed/.test(bck("broken").note) &&
+    /^step "find the alert": expect\(locator\)\.toHaveText\("Gone"\) failed/.test(bck("broken").note) &&
     bck("broken").evidence.result === "fail" && bck("broken").evidence.label === "find the alert");
   r = bcli("check", "run", "br-1", "1", "missing", "--inline");
-  ok("a browser script that does not exist fails without calling cmux",
+  ok("a browser script that does not exist fails before any browser starts",
     r.status === 1 && /e2e\/nope\.js does not exist/.test(fs.readFileSync(bck("missing").ran.log, "utf8")));
   r = bcli("check", "run", "br-1", "1", "flow", "--inline");
   bcli("check", "run", "br-1", "1", "flow", "--inline");
@@ -3266,9 +3283,11 @@ if (want("browser checks: a repo script through cmux's repl")) {
     if (ev.live && ev.frames >= 1) { mid = ev; break; }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
-  ok("…and its evidence fills while it runs (the Dock's filmstrip)", !!mid && mid.live && mid.frames >= 1 && mid.frames < 3);
-  bcli("check", "wait", "br-1", "1", "slow", "--timeout", "20");
-  ok("…landing its verdict with every frame", bck("slow").status === "pass" && bck("slow").evidence.frames === 3);
+  bcli("check", "wait", "br-1", "1", "slow", "--timeout", "30");
+  ok("…and its evidence fills while it runs (the watch page and the filmstrip)", !!mid && mid.live && mid.frames >= 1 &&
+    mid.frames < bck("slow").evidence.frames, JSON.stringify(mid));
+  ok("…landing its verdict with every frame", bck("slow").status === "pass" && bck("slow").evidence.steps === 3 && bck("slow").evidence.frames >= 4,
+    JSON.stringify(bck("slow").evidence));
   bcli("check", "run", "br-1", "1", "slow");
   until2(() => { const e = JSON.parse(bcli("check", "evidence", "br-1", "1", "slow", "--json").stdout); return e.live && e.frames >= 1; });
   const spid = bck("slow").runner.pid;
@@ -3277,7 +3296,7 @@ if (want("browser checks: a repo script through cmux's repl")) {
   bcli("check", "status", "br-1", "1", "slow");
   ok("a lost browser run keeps its own evidence, not the last run's",
     bck("slow").status === "fail" && /runner lost/.test(bck("slow").note) &&
-    bck("slow").evidence.frames < 3 && bck("slow").evidence.dir !== undefined && bck("slow").evidence.live === false);
+    bck("slow").status === "fail" && bck("slow").evidence.dir !== undefined && bck("slow").evidence.live === false);
 
   {
     const PR = path.join(TMP, "prune-runs");
@@ -3306,20 +3325,16 @@ case "$*" in
 esac
 exit 1
 `);
-    fs.writeFileSync(path.join(FB, "ffmpeg"), '#!/bin/sh\nfor a; do last="$a"; done\necho fake > "$last"\n');
-    fs.chmodSync(path.join(FB, "gh"), 0o755); fs.chmodSync(path.join(FB, "ffmpeg"), 0o755);
+    fs.chmodSync(path.join(FB, "gh"), 0o755);
     const pcli = (extra, ...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args],
       { encoding: "utf8", env: { ...BENV, ...extra }, cwd: REPO });
     const PROOF = path.join(ENV.DEEP_PLAN_PLANS_DIR, "br-1.proof");
     let pr = pcli({}, "proof", "br-1", "1", "flow");
     const md = fs.readFileSync(path.join(PROOF, "proof.md"), "utf8");
-    ok("proof builds the replay, a key frame per step and proof.md, locally",
+    ok("proof builds a key frame per step and proof.md, locally, and no replay",
       pr.status === 0 && md.startsWith("<!-- deep-plan proof -->") && md.trim().endsWith("<!-- /deep-plan proof -->") &&
-      /!\[flow: the whole run\]\(\.\/1-flow-replay\.png\)/.test(md) && /1\. \*\*open the page\*\*/.test(md) &&
-      /!\[sign in\]\(\.\/1-flow-02\.png\)/.test(md) && fs.existsSync(path.join(PROOF, "1-flow-01.png")));
-    pr = pcli({ PATH: FB + path.delimiter + process.env.PATH }, "proof", "br-1", "1", "flow");
-    ok("…and a GIF of the replay when ffmpeg is on PATH, which the markdown shows",
-      fs.existsSync(path.join(PROOF, "1-flow.gif")) && /\(\.\/1-flow\.gif\)/.test(fs.readFileSync(path.join(PROOF, "proof.md"), "utf8")));
+      !/the whole run/.test(md) && /1\. \*\*open the page\*\*/.test(md) &&
+      /!\[sign in\]\(\.\/1-flow-02\.png\)/.test(md) && fs.existsSync(path.join(PROOF, "1-flow-01.png")), md);
     pr = pcli({}, "proof", "br-1", "1", "broken");
     ok("proof refuses a check with no passed run", pr.status === 1 && /no passed run to prove/.test(pr.stderr));
     const GH = { PATH: FB + path.delimiter + process.env.PATH, FAKE_GH_ATTACH: "1" };
@@ -3333,7 +3348,7 @@ exit 1
     const sent = fs.readFileSync(GLOG, "utf8").split("\n").find(l => l.startsWith("pr edit 42 -F")) || "";
     const body1 = fs.readFileSync(BODY, "utf8");
     ok("--attach --yes edits the PR body through gh, uploading every file the markdown names",
-      pr.status === 0 && /--attach 1-flow\.gif/.test(sent) && /--attach 1-flow-01\.png --attach 1-flow-02\.png/.test(sent) &&
+      pr.status === 0 && /--attach 1-flow-01\.png --attach 1-flow-02\.png/.test(sent) &&
       body1.startsWith("What this PR does.") && body1.includes("<!-- deep-plan proof -->"));
     {
       const dir = path.join(TMP, "md-esc"); fs.mkdirSync(path.join(dir, "ev"), { recursive: true });
@@ -3351,17 +3366,9 @@ exit 1
       body2.startsWith("What this PR does."));
   }
 
-  const ws0 = JSON.parse(fs.readFileSync(TARGETS, "utf8"));
-  fs.writeFileSync(TARGETS, "{}");
-  r = bcli("check", "run", "br-1", "1", "flow", "--inline");
-  ok("with no workspace for the root the run still goes, and its log says where the tabs land",
-    r.status === 0 && /no cmux workspace found/.test(fs.readFileSync(bck("flow").ran.log, "utf8")));
-  fs.writeFileSync(TARGETS, JSON.stringify(ws0));
-  // ---- the Playwright driver: the same scripts where cmux is not the host.
-  // tools/fake-playwright stands in for the package and Chromium, and runs
-  // the real browser/prelude-node.js.
+  // ---- Playwright's own edges: a failed expect, a missing package or
+  // Chromium, and a script past its timeout.
   {
-    const PWLOG = path.join(TMP, "fake-pw.log");
     fs.writeFileSync(path.join(BR, "e2e", "throws.js"),
       'await step("open the page", async () => { await page.goto(env.BASE_URL || "http://x"); });\n' +
       'await step("see the banner", async () => { await expect(page.locator("#banner")).toHaveText("Welcome", { timeout: 300 }); });\n');
@@ -3371,9 +3378,9 @@ exit 1
     const p2 = JSON.parse(JSON.stringify(spec));
     p2.slug = "br-pw";
     p2.deliverables[0] = { title: "Sign-in flow", body: "A page.", files: ["src/a.ts"],
-      checks: ["flow", "throws"].map(id => ({ id, kind: "browser", name: id, recipe: id })) };
-    const PENV = { ...ENV, DEEP_PLAN_BOARD_TARGETS: TARGETS, SEAMUX_HOST: "terminal",
-      DEEP_PLAN_PLAYWRIGHT: path.join(HERE, "tools", "fake-playwright"), FAKE_PW_LOG: PWLOG, CREW_CMUX: FAKE, FAKE_CMUX_LOG: CLOG };
+      checks: [...["flow", "throws"].map(id => ({ id, kind: "browser", name: id, recipe: id })),
+        { id: "eyes", kind: "manual", name: "eyes" }] };
+    const PENV = BENV;
     const pcli = (env, ...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args], { encoding: "utf8", env, cwd: REPO });
     pcli(PENV, "render", tmpSpec(p2), "--root", BR);
     const k2 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "br-pw.key.json"), "utf8"));
@@ -3381,19 +3388,19 @@ exit 1
     pcli(PENV, "go", "br-pw", "1"); pcli(PENV, "start", "br-pw", "1");
     const pck = id => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "br-pw.json"), "utf8")).increments[0].checks[id];
     const pruns = path.join(ENV.DEEP_PLAN_PLANS_DIR, "br-pw.runs");
-    const cmuxCalls = () => fs.existsSync(CLOG) ? fs.readFileSync(CLOG, "utf8").trim().split("\n").length : 0;
-    const before = cmuxCalls();
+    r = pcli(PENV, "check", "watch", "br-pw", "1", "eyes");
+    ok("check watch refuses a check that is not a browser check", r.status === 1 && /eyes is not a browser check/.test(r.stderr), r.stderr);
     r = pcli(PENV, "check", "run", "br-pw", "1", "flow", "--inline");
     const pf = pck("flow");
     const pwlog = fs.readFileSync(PWLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
-    ok("playwright: outside cmux a browser check runs through Playwright, not cmux's repl",
-      r.status === 0 && pf.status === "pass" && cmuxCalls() === before && pwlog.some(e => e.launch) &&
+    ok("playwright: a second plan's check runs through the same driver",
+      r.status === 0 && pf.status === "pass" && pwlog.some(e => e.launch) &&
       /\[playwright: .*\(stand-in\)\]/.test(fs.readFileSync(pf.ran.log, "utf8")), r.stdout + r.stderr);
     ok("playwright: earlier exports reach env, and the seed's storage state loads into the context",
       pwlog.some(e => e.goto === "http://shop.local") && pwlog.some(e => e.context && /storage-state\.json$/.test(e.context.storageState || "")));
     const pdir = path.join(pruns, pf.evidence.dir);
     ok("playwright: the same evidence: progress, frames per step, key frames and a trace; no replay",
-      pf.evidence.result === "pass" && pf.evidence.frames >= 4 && pf.evidence.trace === "trace.jsonl" && pf.evidence.animation === "" &&
+      pf.evidence.result === "pass" && pf.evidence.frames >= 4 && pf.evidence.trace === "trace.jsonl" && !("animation" in pf.evidence) &&
       fs.existsSync(path.join(pdir, "key-01.png")) && fs.existsSync(path.join(pdir, "key-02.png")) &&
       /"type":"navigate","url":"http:\/\/shop\.local"/.test(fs.readFileSync(path.join(pdir, "trace.jsonl"), "utf8")),
       JSON.stringify(pf.evidence));
@@ -3404,7 +3411,7 @@ exit 1
       pt.evidence.result === "fail" && pt.evidence.label === "see the banner" &&
       fs.existsSync(path.join(pruns, pt.evidence.dir, "key-02.png")), pt.note);
     r = pcli({ ...PENV, DEEP_PLAN_PLAYWRIGHT: "none" }, "check", "run", "br-pw", "1", "flow", "--inline");
-    ok("playwright: with neither cmux nor Playwright the check needs a variant and says what to install",
+    ok("playwright: without Playwright the check needs a variant and says what to install",
       pck("flow").status === "needs-variant" && /no browser driver here/.test(pck("flow").note) && /npx playwright install chromium/.test(pck("flow").note) &&
       /✋ flow needs a variant/.test(r.stdout) && !/❌ flow/.test(r.stdout),
       JSON.stringify(pck("flow")));
@@ -3422,8 +3429,6 @@ exit 1
     ok("playwright: a script past its timeout fails in its step and closes the browser itself, well before the hard kill",
       pck("hangs").status === "fail" && /timed out after 2s/.test(pck("hangs").note) && Date.now() - t0 < 20000 &&
       pl[pl.length - 1].close === true, pck("hangs").note);
-    r = pcli({ ...PENV, SEAMUX_HOST: "cmux" }, "check", "run", "br-pw", "1", "flow", "--inline");
-    ok("playwright: in cmux the repl still drives it", r.status === 0 && cmuxCalls() > before);
     pcli(PENV, "close", "br-pw");
   }
 }

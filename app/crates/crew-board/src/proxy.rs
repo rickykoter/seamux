@@ -60,8 +60,8 @@ impl Plugin {
 
 /// Which plugin serves a GET path, if any.
 pub fn owner_get(path: &str) -> Option<Plugin> {
-    const DEEP_PLAN: [&str; 9] = ["/mermaid.min.js", "/plan-stamp", "/open", "/answer", "/inc",
-        "/check/run", "/check/answer", "/check/tab", "/check/evidence"];
+    const DEEP_PLAN: [&str; 8] = ["/mermaid.min.js", "/plan-stamp", "/open", "/answer", "/inc",
+        "/check/run", "/check/answer", "/check/evidence"];
     if DEEP_PLAN.contains(&path) || path == "/check/proof"
         // /scenarios/ and /scenarios-edit/ carry the page's key, which deep-plan
         // checks; the app adds it (crew_board::scenarios), never this server.
@@ -290,7 +290,7 @@ mod tests {
     fn each_forwarded_route_has_one_owner() {
         for p in ["/plan/x", "/plan/x.review.html", "/plan-stamp", "/plan-evidence/x/inc1-a-1/frame-0001.png",
                   "/inc", "/open", "/answer", "/ask/20260101-000000-abcd", "/mermaid.min.js",
-                  "/check/run", "/check/answer", "/check/tab", "/check/evidence", "/check/proof",
+                  "/check/run", "/check/answer", "/check/evidence", "/check/proof",
                   "/scenarios/x", "/scenarios-edit/x"] {
             assert_eq!(owner_get(p), Some(Plugin::DeepPlan), "{p}");
         }

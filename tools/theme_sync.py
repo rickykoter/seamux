@@ -64,6 +64,7 @@ START, END = "/* everforest:start */", "/* everforest:end */"
 TARGETS = [
     ("deep-plan/deep_plan.mjs", "both"),
     ("deep-plan/lib/scenarios.mjs", "both"),
+    ("deep-plan/serve/check.html", "both"),
     ("lookout/page/review.css", "both"),
     ("chartroom/page/studio.css", "both"),
     ("app/ui/everforest.css", "both"),

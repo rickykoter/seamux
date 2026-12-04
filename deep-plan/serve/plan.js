@@ -193,8 +193,8 @@
 
   // ---------------------------------------------- browser and claiming checks
   // Rows the engine marked (.dp-check: a browser run, or a claim that asks)
-  // get their controls here: run, open tab, a filmstrip that fills while the
-  // run goes on, the replay and trace after it, which of its scripts changed
+  // get their controls here: run, watch (the run's frames page), a filmstrip
+  // that fills while the run goes on, the trace after it, which of its scripts changed
   // in this increment, and a picker when its claim is asking. Everything acts
   // through the token-checked /check/* routes; nothing here records a verdict.
   // Colours are the plan page's names (the colour roles): a border takes a
@@ -263,21 +263,20 @@
       run.addEventListener("click", function(){ act(run, "/check/run", li, "", function(){ setTimeout(function(){ poll(li, box); }, 600); }); });
       row.appendChild(run);
     }
-    if (li.hasAttribute("data-browser") && ev.tab) {
-      var tab = el("button", "", "open tab");
-      tab.title = "bring the run's tab to the front of its cmux workspace";
-      tab.addEventListener("click", function(){ act(tab, "/check/tab", li); });
-      row.appendChild(tab);
+    // Watch the run: its frames page, following it while it goes. A new-tab
+    // link, so framed in the seamux app it opens beside the terminal (the
+    // click handler below hands it to the app); in a browser, a tab of its own.
+    if (li.hasAttribute("data-browser") && (running || ev.frames)) {
+      var w = el("a", "dp-watch", "watch");
+      w.href = "/plan/" + encodeURIComponent(SLUG) + "/check/" + encodeURIComponent(li.getAttribute("data-n")) + "/" + encodeURIComponent(li.getAttribute("data-id"));
+      w.target = "_blank"; w.rel = "noopener";
+      w.title = running ? "watch the run as it goes, beside the terminal" : "step through the run's frames, beside the terminal";
+      row.appendChild(w);
     }
     if (ev.frames) {
       var said = running ? "● " + (ev.label ? "step: " + ev.label : "starting") + " · " + ev.frames + " frame" + (ev.frames === 1 ? "" : "s")
         : (ev.result === "fail" ? "✗ failed in “" + (ev.label || "?") + "”" : "✓ " + ev.frames + " frames");
       row.appendChild(el("span", "dp-step", said));
-    }
-    if (!running && ev.animation) {
-      var rp = el("button", "", "replay");
-      rp.addEventListener("click", function(){ lightbox(evUrl(ev, ev.animation), "the whole run"); });
-      row.appendChild(rp);
     }
     if (!running && ev.trace) {
       var tr = el("a", "", "trace"); tr.href = evUrl(ev, ev.trace); tr.target = "_blank";

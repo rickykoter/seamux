@@ -30,7 +30,7 @@ import { resolveFiles, resolver, matchesGlob } from "./lib/verify.mjs";
 import { runExec, acquireSteps, alive, sleep, tail } from "./lib/runner.mjs";
 import { releaseClaims } from "./lib/claims.mjs";
 import { buildProof, withProof, ghCanAttach, gh } from "./lib/proof.mjs";
-import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, showTab, browserDriver } from "./lib/browser.mjs";
+import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, browserDriver } from "./lib/browser.mjs";
 import { detect, draftFile } from "./lib/detect.mjs";
 import { detectHost, hostLine, sessionIds, resolveSeamux } from "./lib/host.mjs";
 import { survey, writeOnlyHere, exportBundle, importBundle, diffText } from "./lib/consolidate.mjs";
@@ -6956,7 +6956,6 @@ function claimHooks(slug, n, id, token) {
 }
 // One repl session per check, so its tabs outlive a run (for `open tab`) and
 // a re-run lands in the same tab group rather than a new one each time.
-const replSession = (slug, n, id) => fileSafe(`dp-${slug}-${n}-${id}`).slice(0, 80);
 const pidFile = (slug, n, id) => path.join(runsDir(slug), `inc${n}-${fileSafe(id)}.pid`);
 const secs = ms => ms >= 60000 ? `${Math.floor(ms / 60000)}m${Math.round(ms % 60000 / 1000)}s` : `${(ms / 1000).toFixed(1)}s`;
 
@@ -7196,7 +7195,7 @@ function checkRun(slug, n, ids, opts) {
     const res = runExec(exec, { root: st.root, from: opts.from || "", log,
       env: { DEEP_PLAN_SLUG: slug, DEEP_PLAN_INCREMENT: String(n), DEEP_PLAN_CHECK: id,
              DEEP_PLAN_ROOT: st.root || "", DEEP_PLAN_START_SHA: findInc(st, n).startSha || "" },
-      browser: { runsDir: runsDir(slug), evidence, session: replSession(slug, n, id) },
+      browser: { runsDir: runsDir(slug), evidence },
       claim: { preset: opts.set || {}, locksDir: locksDir(), owner: { slug, n: String(n), id },
         hooks: claimHooks(slug, n, id, token) } });
     if (cur.synth === "review" && res.status === "fail") {
@@ -7405,7 +7404,6 @@ function checkEvidenceCmd(slug, n, id, json) {
   say(`${id}  ${v.status}${ev.live ? " (live)" : ""} — ${ev.frames} frame(s) in ${path.join(ev.root, ev.dir)}`);
   for (const s of ev.steps) say(`  ${s.status === "pass" ? "✓" : s.status === "fail" ? "✗" : "●"} ${s.label}  frames ${s.from}–${s.to ?? "…"}`);
   if (ev.error) say(`  failed in "${ev.label}": ${ev.error.split("\n")[0]}`);
-  if (ev.animation) say(`  replay: ${path.join(ev.root, ev.dir, ev.animation)}`);
   if (ev.trace) say(`  trace:  ${path.join(ev.root, ev.dir, ev.trace)}`);
 }
 
@@ -7472,17 +7470,20 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   return 0;
 }
 
-// Bring the tab a check's last browser run drove to the front of its
-// workspace (the Dock's `open tab`). The repl session keeps it for 30 idle
-// minutes, and a failed run keeps its tab regardless.
-function checkTab(slug, n, id) {
+// Where to watch a check's browser run: the frames page (serve/check.js),
+// following the run while it goes, stepping back through it after. On the
+// seamux app it is crew's URL, which the Dock opens beside the terminal from
+// the plan page's watch link; elsewhere deep-plan's own server.
+function checkWatch(slug, n, id) {
   const st = readState(slug) || die("no plan " + slug);
   const v = checksOf(findInc(st, n))[id] || die(`increment ${n} has no check "${id}"`);
-  const ev = evidenceOf(slug, v, { full: true });
-  if (!ev) die(`${id} has no browser run to show`);
-  const r = showTab(ev.tab, { session: replSession(slug, n, id), root: st.root });
-  if (!r.ok) die(`${id}: the tab could not be shown — ${r.out.split("\n")[0]}`);
-  say(`${id}: its tab is in front`);
+  if (v.kind !== "browser") die(`${id} is not a browser check: it has no run to watch`);
+  const rel = `/plan/${encodeURIComponent(slug)}/check/${n}/${encodeURIComponent(id)}`;
+  const { host } = detectHost();
+  if (host === "remote") { say(`no live page on this host (remote); deep-plan check evidence ${slug} ${n} ${id} says what the run left`); return; }
+  const url = host === "seamux" ? crewUrl(rel) : servedUrl(rel);
+  if (!url) die(`not served: ${host === "seamux" ? "crew's intent server is down (the seamux app starts it)" : "deep-plan serve did not start"}`);
+  say(`served at ${url} (host: ${host})`);
 }
 
 function checkStatus(slug, n, ids, json) {
@@ -8028,6 +8029,8 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               backed by a recipe needs --force)
   check reset <slug> <n> [id]                 verdict(s) back to pending, keeping
                                               what they were in the note
+  check watch <slug> <n> <id>                 the link to a browser check's frames page:
+                                              it follows a run, then steps back through it
   obs check|pass|fail|reset <slug> <n> ...    the same, on the observability
                                               checks only (the older verb)
   open-gate|shut-gate <slug>                  the human lever, logged
@@ -8391,8 +8394,7 @@ switch (cmd) {
     say(`engine: ${HERE} (${engineVersion()})`);
     say(`end state map: ${planMapJs() ? "renderer present (lib/plan-map.js)" : "renderer MISSING (lib/plan-map.js): plan pages draw no map; reinstall the plugin"}`);
     const drv = browserDriver(process.cwd());
-    say(`browser checks: ${drv.kind === "cmux" ? "cmux browser repl (" + drv.bin + ")"
-      : drv.kind === "playwright" ? "Playwright, headless Chromium" + (drv.fake ? " (stand-in " + drv.fake + ")" : " (from " + path.dirname(drv.from) + ")")
+    say(`browser checks: ${drv.kind === "playwright" ? "Playwright, headless Chromium" + (drv.fake ? " (stand-in " + drv.fake + ")" : " (from " + path.dirname(drv.from) + ")")
       : drv.why}`);
     break;
   }
@@ -8466,10 +8468,10 @@ switch (cmd) {
       process.exitCode = checkRun(slug, n, args.slice(3),
         { from: flags.from || "", inline: flags.inline, log: flags.log, token: flags.token, set: flags.set, detach: flags.detach });
     } else if (sub === "status") { need("check status <slug> <n> [id...] [--json]"); checkStatus(slug, n, args.slice(3), flags.json); }
-    else if (sub === "tab") {
-      const use = "check tab <slug> <n> <id>";
+    else if (sub === "watch") {
+      const use = "check watch <slug> <n> <id>";
       need(use);
-      checkTab(slug, n, args[3] || die(use));
+      checkWatch(slug, n, args[3] || die(use));
     }
     else if (sub === "release") {
       const use = "check release <slug> <n> <id>";
