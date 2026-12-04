@@ -168,6 +168,11 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
             let app = app.clone();
             opts.assets = Some(Arc::new(move |path: &str| {
                 let a = app.asset_resolver().get(path.to_string())?;
+                // For a missing file the resolver answers with the app's own
+                // index.html: only guest.html may be HTML, so that is a 404.
+                if path != "guest.html" && a.mime_type.starts_with("text/html") {
+                    return None;
+                }
                 Some((a.bytes, a.mime_type))
             }));
         }
