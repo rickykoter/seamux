@@ -348,7 +348,10 @@ fn main() {
             bosun_app::bosun_ensure,
             bosun_app::bosun_log,
             bosun_app::bosun_send,
-            bosun_app::bosun_report_run
+            bosun_app::bosun_report_run,
+            bosun_app::bosun_outbox,
+            bosun_app::bosun_outbox_send,
+            bosun_app::bosun_outbox_drop
         ])
         .build(tauri::generate_context!())
         .expect("seamux app failed to start")

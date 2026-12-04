@@ -12,6 +12,7 @@ Morning report. The supervisor checked its sources at 09:00.
 
 1. Pull requests (cmd:gh)
    Ask: List the open pull requests waiting on my review, oldest first, with each one's repo, age and check status.
+   Last read: 2026-11-20 09:00, when its line was "No PRs wait on your review". Look at what changed since then, and set the section's change to "new" or "still".
 2. Monitors (mcp:datadog)
    Not checked: datadog needs authentication. Don't try its sources; keep this line word for word as the section's line, status "unchecked".
 

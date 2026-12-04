@@ -288,6 +288,10 @@ pub type Opener<'a> = dyn Fn(&Path, &str) -> Result<(String, Option<String>), St
 
 /// Make it: fetch, add the worktree, make it able to commit, sandbox it when
 /// asked, then open the workspace. `tell` hears every step's start and end.
+/// In `create`'s error when it failed after the worktree was made: the
+/// worktree is left in place, and the error says where.
+pub const KEPT_AT: &str = "the worktree is kept at";
+
 pub fn create(s: &Settings, r: &Request, open: &Opener, tell: &mut dyn FnMut(Step, Phase, &str)) -> Result<Made, String> {
     let p = plan(s, r)?;
     let mut step = |st: Step, f: &mut dyn FnMut() -> Result<String, String>| -> Result<String, String> {
@@ -322,7 +326,7 @@ pub fn create(s: &Settings, r: &Request, open: &Opener, tell: &mut dyn FnMut(Ste
     })?;
 
     // From here a failure leaves the worktree; the error says where it is.
-    let kept = |e: String| format!("{e} (the worktree is kept at {})", p.path.display());
+    let kept = |e: String| format!("{e} ({KEPT_AT} {})", p.path.display());
 
     step(Step::Fixups, &mut || fixups(&p.repo, &p.path)).map_err(kept)?;
 
