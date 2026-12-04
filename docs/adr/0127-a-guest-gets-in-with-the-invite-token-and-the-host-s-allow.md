@@ -1,4 +1,4 @@
-# 0125. A guest gets in with the invite token and the host's Allow
+# 0127. A guest gets in with the invite token and the host's Allow
 
 Date: 2026-12-04
 

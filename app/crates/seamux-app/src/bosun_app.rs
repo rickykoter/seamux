@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crew_core::backend::tmux::TmuxBackend;
 use crew_core::backend::Kind;
-use crew_core::bosun::{self, launch, log, queue};
+use crew_core::bosun::{self, launch, log, outbox, queue};
 use serde_json::{json, Value};
 
 /// What ensure and send say on cmux.
@@ -68,6 +68,22 @@ fn report_run_in(kind: Kind, dir: &Path, id: &str) -> Result<String, String> {
     bosun::reports::run_now(dir, id, launch::now_secs())
 }
 
+/// The outbox as the rail shows it: each waiting dispatch with its sha, and
+/// the files that can't be read.
+fn outbox_in(dir: &Path) -> Value {
+    let (items, bad) = outbox::list(dir);
+    json!({"items": items.iter().map(outbox::Item::json).collect::<Vec<_>>(), "bad": bad.iter().map(outbox::Bad::json).collect::<Vec<_>>()})
+}
+
+/// Send outbox item `id` as the card showed it (`sha`): what dispatch made.
+/// Dispatch opens the workspace on tmux, so cmux refuses first.
+fn outbox_send_in(kind: Kind, dir: &Path, id: &str, sha: &str, run: impl FnOnce(&outbox::Item) -> Result<Value, String>) -> Result<Value, String> {
+    if kind != Kind::Tmux {
+        return Err(NEEDS_TMUX.into());
+    }
+    outbox::send_with(dir, id, sha, run)
+}
+
 fn today() -> String {
     launch::local_day_hour(launch::now_secs()).0
 }
@@ -116,6 +132,28 @@ pub async fn bosun_send(text: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn bosun_report_run(id: String) -> Result<String, String> {
     blocking(move || report_run_in(seamux_app::backend::kind(), &bosun::config::dir(), &id)).await
+}
+
+/// The Bosun's waiting dispatches, for the rail's pinned group.
+#[tauri::command]
+pub async fn bosun_outbox() -> Result<Value, String> {
+    blocking(|| Ok(outbox_in(&bosun::config::dir()))).await
+}
+
+/// Send a waiting dispatch from its card: refused when the file changed
+/// after the card read it (`sha`).
+#[tauri::command]
+pub async fn bosun_outbox_send(id: String, sha: String) -> Result<Value, String> {
+    blocking(move || {
+        outbox_send_in(seamux_app::backend::kind(), &bosun::config::dir(), &id, &sha, outbox::dispatch)
+    })
+    .await
+}
+
+/// Drop a waiting dispatch from its card, as the card showed it (`sha`).
+#[tauri::command]
+pub async fn bosun_outbox_drop(id: String, sha: String) -> Result<(), String> {
+    blocking(move || outbox::drop(&bosun::config::dir(), &id, &sha)).await
 }
 
 /// At launch, on its own thread: bring back a Bosun that was started once
@@ -193,6 +231,18 @@ mod tests {
         let run = report_run_in(Kind::Tmux, &d, "morning").unwrap();
         let w = queue::waiting(&d);
         assert_eq!((w.len(), w[0].id.as_str(), w[0].source.as_str()), (1, run.as_str(), "report:morning"));
+    }
+
+    #[test]
+    fn the_outbox_lists_its_items_and_send_refuses_on_cmux() {
+        let d = temp("outbox");
+        let i = outbox::add(&d, "3fa9c1", "shop", "retry-cap-3fa9c1", "From the Bosun, log 3fa9c1.\n\nRaise the cap.", 100).unwrap();
+        let v = outbox_in(&d);
+        assert_eq!((v["items"][0]["id"].as_str(), v["items"][0]["sha"].as_str()), (Some("3fa9c1"), Some(i.sha.as_str())));
+        assert_eq!(outbox_send_in(Kind::Cmux, &d, "3fa9c1", &i.sha, |_| panic!("not on cmux")).unwrap_err(), NEEDS_TMUX);
+        let made = outbox_send_in(Kind::Tmux, &d, "3fa9c1", &i.sha, |_| Ok(json!({"workspace": "w1"}))).unwrap();
+        assert_eq!(made["workspace"], "w1");
+        assert_eq!(outbox_in(&d)["items"], json!([]));
     }
 
     #[test]

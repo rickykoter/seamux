@@ -14,6 +14,10 @@
 //! seamux bosun answer <id>       an ask's answer, on stdin
 //! seamux bosun log add           one entry on stdin | log list [--day D] [--json]
 //! seamux bosun dispatch <repo> <branch> --brief-text TEXT [--json]
+//!                                make the worktree now (a person's shell; the Bosun is denied it)
+//! seamux bosun outbox add <repo> <branch> --log <id> --brief <file> | outbox [list] | show <id>
+//!                     | send <id> --sha <sha> | drop <id> --sha <sha>
+//!                                the Bosun's dispatches, waiting for a person (outbox.rs)
 //! seamux bosun loops [list] [--json] | loops run <id>
 //!                                bosun.json's timed prompts (loops.rs)
 //! seamux bosun report [list] [--json] | report run <id> | report check [<id>]
@@ -34,6 +38,7 @@ pub mod dispatch;
 pub mod launch;
 pub mod log;
 pub mod loops;
+pub mod outbox;
 pub mod queue;
 pub mod reports;
 pub mod sources;
@@ -222,7 +227,7 @@ fn fail(what: &str, e: impl std::fmt::Display) -> i32 {
 }
 
 fn usage() -> i32 {
-    eprintln!("usage: seamux bosun ensure|status [--json] | stop | run | prime | send | ask | answer <id> | log add|list | dispatch | loops [list|run <id>] | report [list|run <id>|check [<id>]] | precompact | recall | context radar|lookout");
+    eprintln!("usage: seamux bosun ensure|status [--json] | stop | run | prime | send | ask | answer <id> | log add|list | dispatch | outbox [list|add|show|send|drop] | loops [list|run <id>] | report [list|run <id>|check [<id>]] | precompact | recall | context radar|lookout");
     2
 }
 
@@ -422,6 +427,7 @@ pub fn main(args: &[String]) -> i32 {
                 2
             }
         },
+        "outbox" => outbox::main(&args[1..], &dir),
         "loops" => loops::main(&args[1..], &dir),
         "report" | "reports" => reports::main(&args[1..], &dir),
         "context" => context::main(&args[1..]),

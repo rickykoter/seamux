@@ -535,7 +535,7 @@ claude.ai only when you say yes. [chartroom's README](chartroom/README.md).
 The Bosun is one Claude session the seamux app keeps running over your code
 root, off the board and read-only on files. The bosun skill tells it how to
 give a sitrep, cite every fact, log each answer, and hand real work to a new
-workspace through `seamux bosun dispatch`, which you approve each time. In
+workspace through its outbox, which you send from the app or a shell. In
 any other session the same skill asks it a question with `seamux bosun ask`.
 It installs with crew. [bosun's README](bosun/README.md).
 
@@ -618,7 +618,7 @@ shared pane wears an amber ring and a LIVE count, the popover lists who is
 in with Kick, and New links retires the old ones. A share ends on Stop, when
 the app quits, after 12 hours, or if the tunnel drops. It needs `cloudflared`
 (`brew install cloudflared`), and Cloudflare carries the traffic. ADRs
-0124 to 0127 say why it works this way.
+0126 to 0129 say why it works this way.
 
 | The host | A guest |
 |---|---|

@@ -1,4 +1,4 @@
-# 0126. The share server lives in the app, hand-rolled on std::net with a hand-written WebSocket
+# 0128. The share server lives in the app, hand-rolled on std::net with a hand-written WebSocket
 
 Date: 2026-12-04
 

@@ -5,7 +5,7 @@ Part of [seamux](../README.md). Install and setup are in the [main README](../RE
 > **In short**
 > - **What:** one Claude session over your whole code root. It answers questions that need no code change, with a source on every fact: is a claim true, where does a project stand, what do Snowflake, Datadog, Splunk or Jira say.
 > - **Use it:** "sitrep" in the Bosun, or from any other session, `seamux bosun ask "<question>"`. Scheduled reports run on their own.
-> - **The rule that matters:** the Bosun never writes under the code root. Real work goes to a new workspace through `seamux bosun dispatch`, and you approve each one.
+> - **The rule that matters:** the Bosun never writes under the code root. Real work goes to its outbox, and a new workspace opens only when you send it.
 > - **Needs:** the seamux app on its tmux backend. Anywhere else there is no Bosun (cmux, a plain terminal, Claude desktop, a cloud session). There, `ask` exits 1 or 127 and the asking session answers the question itself.
 
 ![The Bosun tab in the seamux app: the answer log on the left, the morning report open on the right with one section that needs you, one fine and one not checked](../docs/demo/media/app-bosun.png)
@@ -22,14 +22,15 @@ flowchart LR
   ANS --> OK["asker's wait exits 0"]
   ASK -- "exit 3" --> RE["ask --id, at most twice"]
   ASK -- "exit 1 or 127" --> SELF["asker answers itself"]
-  R -- "real work" --> D["bosun dispatch (permission prompt)"]
-  D --> NEW["new worktree and workspace"]
+  R -- "real work" --> D["bosun outbox add"]
+  D --> SEND["you send it from the rail or a shell"]
+  SEND --> NEW["new worktree and workspace"]
 ```
 
 A session asks in the background and keeps working. The Bosun reads what it
 needs, sends the answer back to that one ask, and logs it, which is what the
 app's answer log shows. When the answer turns into work, the Bosun writes a
-brief and dispatches it to a new workspace after you approve the prompt. When
+brief to its outbox, where it waits until you send it to a new workspace. When
 no Bosun runs, nothing waits on one: the asking session says so and answers
 with its own tools.
 
@@ -47,14 +48,16 @@ The skill ([SKILL.md](SKILL.md)) covers four jobs:
   ticket or a link. A queued ask is answered with `seamux bosun answer <id>`,
   and every answer is logged with `seamux bosun log add`
   ([references/answers.md](references/answers.md)).
-- **Dispatch**: `seamux bosun dispatch <repo> <slug>-<id> --json --brief-text '<brief>'`,
-  typed bare so the permission prompt shows the whole brief. The brief may
-  not contain a backtick or `$(`, because Claude Code treats either as a
-  command substitution and keeps the call in the sandbox; dispatch refuses
-  such a brief. A call that ran in the sandbox anyway fails with
-  "Operation not permitted", and dispatch says that is the cause. The new
-  worktree's folder, and so its card on the board, ends in the log entry's
-  id ([references/dispatch.md](references/dispatch.md)).
+- **Dispatch**: when an answer turns into real work, the Bosun writes a
+  brief to its outbox with `seamux bosun outbox add`. It never dispatches
+  itself, so a dispatch written while you are away just waits. The rail
+  pins each waiting one above the feed with its whole brief, and Send
+  makes the worktree and opens the workspace. From a shell,
+  `seamux bosun outbox list`, `show <id>`, `send <id> --sha <sha>` and
+  `drop <id> --sha <sha>` do the same. Send takes the sha of what you read
+  and refuses if the Bosun changed the brief after. The new worktree's
+  folder, and so its card on the board, ends in the log entry's id
+  ([references/dispatch.md](references/dispatch.md)).
 - **Reports**: timed runs of the sections in `bosun.json`'s `reports`
   ([references/report.md](references/report.md), below).
 
@@ -125,11 +128,40 @@ off:
  "ask": "failed Cloud Run deploys today"}
 ```
 
+Each section keeps a bookmark in `reports-state.json`: the time its source
+was last read, and the line it reported then. The next run's prompt gives
+both, so the Bosun reads from then on and marks the section `new` or
+`still`. A bookmark moves only when the run read that section's source, so
+a day when Datadog needed a login is read the next day, not skipped. A
+section with no bookmark yet looks at the last 24 hours. Write asks
+relative to the run ("since this section's last read"), not with a date.
+
+A report can carry a `rubric` of up to six pass/fail criteria, and the
+starter reports get three: every checked section names its source, a
+section marked needs says what waits on you, and no line repeats another.
+The Bosun grades each run against them, with evidence. When a run reads
+well, keep it with `seamux bosun report keep <run>`. A later run that fails
+a criterion the kept run passed gets a Rubric section that needs you, so a
+report that got worse shows on its card and in a banner. The Bosun can't
+keep a run itself.
+
+```json
+"rubric": ["Every checked section names the source behind its line",
+           "A section marked needs says what waits on the person"]
+```
+
 | Command | What it does |
 |---|---|
 | `seamux bosun report list` | each report and its next run |
 | `seamux bosun report run <id>` | runs one now |
+| `seamux bosun report run <id> --dry-run` | runs one end to end but leaves the doc, the bookmarks and the banner alone, and titles its card "<title> (dry run)" |
+| `seamux bosun report keep <run>` | keeps a finished run as the report's known-good one |
 | `seamux bosun report check [<id>]` | which sources work right now |
+
+Fire a new report by hand once before you trust its schedule. `report check`
+and `crew doctor` also flag an ask that names a date, and a fixed window
+shorter than the longest gap between runs: a weekday report that asks for
+"the last 24 hours" never reads the weekend.
 
 ## The sandbox
 
@@ -171,10 +203,10 @@ restart the app and the Bosun.
 | `SKILL.md` | which session this is, the rules, and which reference to read |
 | `references/sitrep.md` | what a sitrep reads and how it reports |
 | `references/answers.md` | citing, answering a queued ask, and the log entry |
-| `references/dispatch.md` | naming, the brief, the bare dispatch command, logging it |
+| `references/dispatch.md` | naming, the brief, the outbox, logging it |
 | `references/report.md` | running a report: the checked sections, the doc and `report done` |
 | `references/ask.md` | asking from a workspace without blocking, and answering without a Bosun |
-| `evals/` | ten cases, held to the baselines in `evals/baseline` |
+| `evals/` | eleven cases, held to the baselines in `evals/baseline` |
 
 The eval suite covers when the skill fires (sitrep, dispatch, a workspace
 ask, and staying quiet on a unit-test request), citing every fact, asking

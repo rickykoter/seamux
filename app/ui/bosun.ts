@@ -5,8 +5,8 @@ import { TermSlot } from "./native";
 import { follow, openFile } from "./panelinks";
 import {
   ago, askAgain, card as toCard, chipTitle, daysToLoad, dayLabel, dropAct, filterRail, freshIds, hits, kindLabel, landed, matchedWhere, mdBlocks, mdInline, detailRepeatsLine, mood, newerAnswers, olderDays,
-  needsCount, pendingNote, rail, reportExtra, sourceRow, sourceTarget, statusLabel, tilde,
-  type Card, type Chip, type Entry, type LogPage, type Mood, type ReportRun, type SectionStatus, type Span, type Status,
+  clock, needsCount, outboxBad, outboxError, outboxItems, pendingNote, rail, reportExtra, sourceRow, sourceTarget, statusLabel, tilde,
+  type Card, type Chip, type Entry, type LogPage, type Mood, type OutboxBad, type OutboxItem, type ReportRun, type SectionStatus, type Span, type Status,
 } from "./bosun_model";
 
 // The Bosun (crates/crew-core/src/bosun): one long-running, read-only
@@ -54,7 +54,7 @@ function button(cls: string, text = "", title = ""): HTMLButtonElement {
 
 /** Small line icons, drawn in currentColor: a chevron, a cross, an arrow
  *  leaving a box (a web page), a page (a file), a magnifier, two sheets (copy). */
-type Icon = "left" | "right" | "x" | "web" | "file" | "find" | "copy" | "up" | "check" | "report";
+type Icon = "left" | "right" | "x" | "web" | "file" | "find" | "copy" | "up" | "check" | "report" | "send";
 function icon(name: Icon, size = 12): SVGSVGElement {
   const s = svg("svg", { viewBox: "0 0 12 12", width: size, height: size, class: `bosun-ico i-${name}`, "aria-hidden": "true" });
   const line = { fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" };
@@ -69,6 +69,7 @@ function icon(name: Icon, size = 12): SVGSVGElement {
     copy: ["M4 4h6v6.5H4z", "M2 8V1.5h6"],
     check: ["M2.5 6.3 5 8.8l4.5-5.3"],
     report: ["M2 1.5h8v9H2z", "M4 4h4M4 6h4M4 8h2.5"],
+    send: ["M1.5 6h7.5", "M6.2 3.2 9 6 6.2 8.8", "M10.5 2.5v7"],
   };
   for (const p of d[name]) svg("path", { d: p, ...line }, s);
   return s;
@@ -153,6 +154,15 @@ export class BosunView {
   /** The answer in the reading pane, by id (kept, so a filter that hides its card does not close it). */
   private reading: Entry | null = null;
   private pending = new Map<string, Pending>();
+  /** Dispatches waiting in the outbox, as last read, oldest first. */
+  private outbox: OutboxItem[] = [];
+  /** Outbox files that can't be sent: shown so they can be dropped. */
+  private obBad: OutboxBad[] = [];
+  /** An outbox card's Send or Drop on its way, or what stopped it. */
+  private obBusy = new Map<string, { state: "sending" | "dropping" | "failed"; err?: string }>();
+  /** Each outbox item's sha when its card was drawn, to say when the Bosun rewrote one under the person. */
+  private obSeen = new Map<string, string>();
+  private obChanged = new Set<string>();
   /** A re-checked answer's id, to the answer it came back as (however the Bosun worded it). */
   private answered = new Map<string, string>();
   private settleUntil = 0;
@@ -453,8 +463,22 @@ export class BosunView {
       }
     }
     this.status = s;
-    await this.readLog();
+    await Promise.all([this.readLog(), this.readOutbox()]);
     this.draw(s);
+  }
+
+  /** The outbox: the dispatches the Bosun wrote for the person to send. */
+  private async readOutbox(): Promise<void> {
+    const v = await invoke<unknown>("bosun_outbox").catch(() => null);
+    if (!v) return;
+    this.outbox = outboxItems(v);
+    this.obBad = outboxBad(v);
+    for (const i of this.outbox) {
+      const was = this.obSeen.get(i.id);
+      if (was && was !== i.sha) this.obChanged.add(i.id);
+      this.obSeen.set(i.id, i.sha);
+    }
+    for (const id of [...this.obSeen.keys()]) if (!this.outbox.some((i) => i.id === id)) this.obSeen.delete(id);
   }
 
   /** Today's page, and each older day the rail needs that has not been read:
@@ -610,6 +634,7 @@ export class BosunView {
     const key = JSON.stringify([
       days.map((d) => [d.day, d.label, d.cards.map((c) => c.id)]), this.query, this.reading?.id ?? "", [...this.fresh], [...this.pending],
       [...newer], this.status?.tmux ?? null, this.status?.live ?? null, this.status?.state ?? "", this.span, this.days.length, total, this.ensureErr,
+      this.outbox.map((i) => [i.id, i.sha]), this.obBad.map((b) => [b.id, b.sha]), [...this.obBusy], [...this.obChanged],
     ]);
     this.foldDot.hidden = !this.fresh.size;
     // A card asked to come into view is taken up by this draw, drawn or not
@@ -624,6 +649,9 @@ export class BosunView {
     const keep = a && this.railList.contains(a) ? { id: a.closest<HTMLElement>("[data-id]")?.dataset.id, act: a.dataset.act } : null;
 
     this.railList.replaceChildren();
+    // Waiting dispatches sit above the feed until sent or dropped (the person's pick, 2026-11-29).
+    const ob = this.outboxGroup();
+    if (ob) this.railList.append(ob);
     const q = this.query.trim();
     this.found.textContent = q ? (shown ? `${shown} of ${total} answers` : "") : "";
     this.found.hidden = !q || !shown;
@@ -678,6 +706,113 @@ export class BosunView {
       this.railList.querySelector<HTMLElement>(sel)?.focus({ preventScroll: true });
     } else if (keep?.act === "older") this.railList.querySelector<HTMLElement>('[data-act="older"]')?.focus({ preventScroll: true });
     if (target) this.railList.querySelector(`[data-id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  /** The pinned group of waiting dispatches, or null when there are none. */
+  private outboxGroup(): HTMLElement | null {
+    if (!this.outbox.length && !this.obBad.length) return null;
+    const g = el("section", "bosun-day bosun-outbox");
+    const n = this.outbox.length + this.obBad.length;
+    g.setAttribute("aria-label", `${n} dispatch${n === 1 ? "" : "es"} waiting to be sent`);
+    g.append(el("h3", "bosun-day-t", `Waiting to dispatch (${n})`));
+    for (const i of this.outbox) g.append(this.outboxCard(i));
+    for (const b of this.obBad) g.append(this.outboxBadCard(b));
+    return g;
+  }
+
+  /** An outbox file that can't be sent: why, and Drop. */
+  private outboxBadCard(b: OutboxBad): HTMLElement {
+    const busy = this.obBusy.get(b.id);
+    const a = el("article", "bosun-card outbox bad");
+    a.dataset.id = `outbox:${b.id}`;
+    const head = el("div", "bosun-rep-head bosun-ob-head");
+    head.append(icon("send", 12), el("span", "bosun-rep-title", `outbox ${b.id} can't be sent`));
+    a.append(head, el("p", "bosun-err", busy?.state === "failed" && busy.err ? busy.err : b.why));
+    const foot = el("div", "bosun-card-foot bosun-ob-foot");
+    const drop = button("bosun-act", busy?.state === "dropping" ? "Dropping" : "Drop");
+    drop.dataset.act = "drop";
+    drop.title = "Drop this file from the outbox";
+    drop.setAttribute("aria-disabled", String(busy?.state === "dropping"));
+    drop.addEventListener("click", () => {
+      if (busy?.state !== "dropping") void this.outboxAct({ id: b.id, sha: b.sha, branch: `outbox ${b.id}` }, "drop");
+    });
+    foot.append(el("span", "bosun-ob-id"), drop);
+    a.append(foot);
+    return a;
+  }
+
+  /** One waiting dispatch: where it goes, the whole brief as it will be
+   *  sent, then Drop and Send. Send carries the sha of what this card shows. */
+  private outboxCard(i: OutboxItem): HTMLElement {
+    const busy = this.obBusy.get(i.id);
+    const a = el("article", "bosun-card outbox");
+    a.dataset.id = `outbox:${i.id}`;
+    const head = el("div", "bosun-rep-head bosun-ob-head");
+    head.append(icon("send", 12));
+    const where = el("span", "bosun-rep-title", `${i.repo} · ${i.branch}`);
+    where.title = `A new workspace in ${i.repo}, on branch ${i.branch}`;
+    head.append(where, el("span", "bosun-time", clock(i.at * 1000)));
+    a.append(head);
+    // A refused send says it already; the note is for a rewrite seen between polls.
+    if (this.obChanged.has(i.id) && busy?.state !== "failed") a.append(el("p", "bosun-ob-note", "The Bosun rewrote this brief after it first showed here. What you see is what Send sends."));
+    const brief = el("div", "bosun-ob-brief", i.brief);
+    // Focusable, so a long brief scrolls by keys too.
+    brief.tabIndex = 0;
+    brief.setAttribute("role", "region");
+    brief.setAttribute("aria-label", `The brief for ${i.branch}, the new session's first message`);
+    a.append(brief);
+    if (busy?.state === "failed" && busy.err) {
+      const err = el("p", "bosun-err", busy.err);
+      err.setAttribute("role", "alert");
+      a.append(err);
+    }
+    const foot = el("div", "bosun-card-foot bosun-ob-foot");
+    const working = busy?.state === "sending" || busy?.state === "dropping";
+    const drop = button("bosun-act", busy?.state === "dropping" ? "Dropping" : "Drop");
+    drop.dataset.act = "drop";
+    drop.title = "Drop this dispatch: no workspace is made";
+    drop.setAttribute("aria-disabled", String(working));
+    const tmux = this.status?.tmux !== false;
+    const send = button("bosun-act bosun-ob-send", busy?.state === "sending" ? "Sending" : "Send");
+    send.dataset.act = "send";
+    send.append(icon("right", 10));
+    send.title = tmux ? `Make the worktree and open its workspace, with this brief as its first message` : "Send needs the tmux backend, where dispatch opens the workspace";
+    send.setAttribute("aria-disabled", String(working || !tmux));
+    foot.append(el("span", "bosun-ob-id", `outbox ${i.id}`), drop, send);
+    a.append(foot);
+    drop.addEventListener("click", () => {
+      if (!working) void this.outboxAct(i, "drop");
+    });
+    send.addEventListener("click", () => {
+      if (!working && tmux) void this.outboxAct(i, "send");
+    });
+    return a;
+  }
+
+  /** Send or Drop an outbox item as its card showed it. A refusal (the
+   *  file changed, or it is gone) reads the outbox again, so the card shows
+   *  what is there now. */
+  private async outboxAct(i: Pick<OutboxItem, "id" | "sha" | "branch">, act: "send" | "drop"): Promise<void> {
+    this.obBusy.set(i.id, { state: act === "send" ? "sending" : "dropping" });
+    this.drawRail();
+    try {
+      if (act === "send") {
+        await invoke("bosun_outbox_send", { id: i.id, sha: i.sha });
+        this.live.textContent = `Dispatched ${i.branch}: its workspace is opening.`;
+      } else {
+        await invoke("bosun_outbox_drop", { id: i.id, sha: i.sha });
+        this.live.textContent = `Dropped the dispatch for ${i.branch}.`;
+      }
+      this.obBusy.delete(i.id);
+      this.obChanged.delete(i.id);
+    } catch (e) {
+      this.obBusy.set(i.id, { state: "failed", err: outboxError(String(e)) });
+    }
+    await this.readOutbox();
+    this.drawRail();
+    // Keys stay in the rail: on the next card's Send, or the filter when none is left.
+    const next = this.railList.querySelector<HTMLElement>('.bosun-outbox [data-act="send"]');
+    if (!this.railList.contains(document.activeElement)) (next ?? this.find).focus({ preventScroll: true });
   }
 
   private empty(): HTMLElement {
@@ -1267,6 +1402,14 @@ export class BosunView {
    *  in the reading pane. Today's log is read again first, since the run
    *  may have landed after the last poll. */
   async openEntry(id: string): Promise<void> {
+    // An outbox banner names its waiting dispatch: its card comes into view, Send in focus.
+    await this.readOutbox();
+    if (this.outbox.some((i) => i.id === id)) {
+      this.scrollTo = `outbox:${id}`;
+      this.drawRail();
+      this.railList.querySelector<HTMLElement>(`[data-id="outbox:${CSS.escape(id)}"] [data-act="send"]`)?.focus({ preventScroll: true });
+      return;
+    }
     if (!this.entries().some((e) => e.id === id)) await this.readLog();
     // A run from a day the rail has not read (its banner sat a while):
     // read the logged days, newest first, until it turns up.

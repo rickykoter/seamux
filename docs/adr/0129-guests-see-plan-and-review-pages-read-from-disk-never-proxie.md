@@ -1,4 +1,4 @@
-# 0127. Guests see plan and review pages read from disk, never proxied from the plugin servers
+# 0129. Guests see plan and review pages read from disk, never proxied from the plugin servers
 
 Date: 2026-12-04
 
