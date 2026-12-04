@@ -206,7 +206,9 @@ function tookHistory(msg: { id?: unknown; busy?: unknown; data?: unknown }): voi
   }
   const fresh = historyRows(typeof msg.data === "string" ? msg.data : "");
   if (asked.kind === "first") {
-    hist.filled = true;
+    // An empty fill isn't a fill: the next ask is a whole first fill again,
+    // so rows that arrive many at once all come, not only the newest.
+    hist.filled = fresh.length > 0;
     hist.rows = fresh;
     histTerm.reset();
     if (!fresh.length) {
@@ -221,9 +223,12 @@ function tookHistory(msg: { id?: unknown; busy?: unknown; data?: unknown }): voi
   }
   const add = joinHistory(hist.rows, fresh);
   if (!add.length) return;
+  // The first rows after an empty fill replace its "no history yet" line.
+  const first = !hist.rows.length;
+  if (first) histTerm.reset();
   hist.rows.push(...add);
   // Written below what the guest reads; xterm keeps a scrolled-up view where it is.
-  histTerm.write((hist.rows.length > add.length ? "\r\n" : "") + add.join("\r\n"));
+  histTerm.write((first ? "" : "\r\n") + add.join("\r\n"));
 }
 
 // The wheel: never to tmux. Up on the live terminal opens the view; on the
