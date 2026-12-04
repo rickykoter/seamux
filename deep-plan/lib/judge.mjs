@@ -34,7 +34,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readScenarios, saveVerdict, scenariosConfig, harnessOf, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
+import { readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
   saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
@@ -323,28 +323,32 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       const env = sandboxEnv(tmp, { ...named, PORT: String(port), DEEP_PLAN_JUDGE: "1", HARNESS_CACHE: cache, HARNESS_NAME: g.name });
       const limit = (h.timeout || HARNESS_TIMEOUT_S) * 1000;
       let broke = null;
+      // Each step: a shell command, or a recipe's run (in its cwd, with its
+      // env on top of the sandbox's).
+      const setup = harnessStep(h.setup, wt), start = harnessStep(h.start, wt), ready = harnessStep(h.ready, wt), teardown = harnessStep(h.teardown, wt);
+      const envOf = st => ({ ...env, ...st.env });
       try {
-        if (h.setup) {
-          fs.appendFileSync(hlog, `$ ${h.setup}\n`);
-          const r = spawnSync("sh", ["-c", `(\n${h.setup}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env, timeout: limit, killSignal: "SIGKILL" });
+        if (setup) {
+          fs.appendFileSync(hlog, `$ ${setup.label}\n`);
+          const r = spawnSync("sh", ["-c", `(\n${setup.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(setup), timeout: limit, killSignal: "SIGKILL" });
           if (r.status !== 0) broke = harnessFail(`the harness setup exited ${r.status === null ? "on its timeout" : r.status}`);
           lap("setup");
         }
-        if (!broke && h.start) {
-          fs.appendFileSync(hlog, `$ ${h.start} &\n`);
+        if (!broke && start) {
+          fs.appendFileSync(hlog, `$ ${start.label} &\n`);
           const fd = fs.openSync(hlog, "a");
-          server = spawn("sh", ["-c", h.start], { cwd: wt, env, detached: true, stdio: ["ignore", fd, fd] });
+          server = spawn("sh", ["-c", start.command], { cwd: wt, env: envOf(start), detached: true, stdio: ["ignore", fd, fd] });
           fs.closeSync(fd);
         }
-        if (!broke && h.ready) {
+        if (!broke && ready) {
           const until = Date.now() + limit;
           let up = false;
           while (Date.now() < until) {
             if (server && server.exitCode !== null) break;
-            if (spawnSync("sh", ["-c", h.ready], { cwd: wt, env, timeout: 30000, stdio: "ignore" }).status === 0) { up = true; break; }
+            if (spawnSync("sh", ["-c", ready.command], { cwd: wt, env: envOf(ready), timeout: 30000, stdio: "ignore" }).status === 0) { up = true; break; }
             sleepMs(1000);
           }
-          if (!up) broke = harnessFail(`the harness was not ready within ${limit / 1000}s (${h.ready})`);
+          if (!up) broke = harnessFail(`the harness was not ready within ${limit / 1000}s (${ready.label})`);
           lap("ready");
         }
         if (broke) { broken.set(g.name, broke); continue; }
@@ -381,9 +385,9 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         stop();
         // Teardown runs whatever happened: after a setup that failed, a
         // start that never got ready, or a judging (a QA undeploy).
-        if (h.teardown) {
-          fs.appendFileSync(hlog, `$ ${h.teardown}\n`);
-          const r = spawnSync("sh", ["-c", `(\n${h.teardown}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env, timeout: limit, killSignal: "SIGKILL" });
+        if (teardown) {
+          fs.appendFileSync(hlog, `$ ${teardown.label}\n`);
+          const r = spawnSync("sh", ["-c", `(\n${teardown.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(teardown), timeout: limit, killSignal: "SIGKILL" });
           if (r.status !== 0) fs.appendFileSync(hlog, `teardown exited ${r.status === null ? "on its timeout" : r.status}\n`);
           lap("teardown");
         }

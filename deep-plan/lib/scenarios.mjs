@@ -25,6 +25,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { SEALED_DIR, PLANS_DIR, canon } from "./state.mjs";
+import { load as loadRecipes } from "./verify.mjs";
 
 export const SCENARIOS_REL = path.join(".seamux", "scenarios.json");
 export const DEFAULT_THRESHOLD = 0.8;
@@ -444,7 +445,12 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 function harnessErrors(h, at) {
   const errs = [];
   if (!h || typeof h !== "object" || Array.isArray(h)) return [`${at} must be an object`];
-  for (const k of ["setup", "start", "ready", "teardown"]) if (h[k] !== undefined && (typeof h[k] !== "string" || !h[k].trim())) errs.push(`${at}.${k} is a shell command`);
+  for (const k of HARNESS_STEPS) {
+    const v = h[k];
+    if (v === undefined || (typeof v === "string" && v.trim())) continue;
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.recipe === "string" && v.recipe.trim()) continue;
+    errs.push(`${at}.${k} is a shell command, or {"recipe": "<id>"} naming one in .seamux/verify.json`);
+  }
   if (h.description !== undefined && typeof h.description !== "string") errs.push(`${at}.description is text`);
   if (h.export !== undefined && (!h.export || typeof h.export !== "object" || Object.entries(h.export).some(([k, v]) => !ENV_NAME.test(k) || typeof v !== "string")))
     errs.push(`${at}.export maps env var names to text`);
@@ -452,6 +458,43 @@ function harnessErrors(h, at) {
     errs.push(`${at}.${k} is a list of env var names`);
   if (h.timeout !== undefined && !(Number.isInteger(h.timeout) && h.timeout > 0)) errs.push(`${at}.timeout is whole seconds`);
   return errs;
+}
+// A harness step that names a recipe runs that recipe's run command (from
+// the repo's .seamux/verify.json, in its cwd, with its env on top of the
+// sandbox's). Resolved when the config is read: a missing recipe, or one
+// with steps of its own instead of a run command, is a config error.
+export const HARNESS_STEPS = ["setup", "start", "ready", "teardown"];
+function resolveRecipeSteps(root, h, at, errs, book) {
+  if (!h || typeof h !== "object" || Array.isArray(h)) return h;
+  const out = { ...h };
+  for (const k of HARNESS_STEPS) {
+    const v = h[k];
+    if (!v || typeof v !== "object" || typeof v.recipe !== "string") continue;
+    if (!book.loaded) { const b = loadRecipes(root || "."); Object.assign(book, { loaded: true, ...b }); }
+    const r = (book.recipes || []).find(x => x.id === v.recipe);
+    if (!r) { errs.push(`${at}.${k} names recipe ${v.recipe}, which .seamux/verify.json does not have${book.errors && book.errors.length ? ` (it has errors: ${book.errors[0]})` : ""}`); continue; }
+    const bad = (book.errors || []).find(e => e.includes(`recipe "${r.id}"`));
+    if (bad) { errs.push(`${at}.${k} names recipe ${v.recipe}, which .seamux/verify.json gets wrong: ${bad}`); continue; }
+    if (typeof r._raw.run !== "string" || r._raw.steps !== undefined || r.steps.length !== 1 || r.steps[0].kind !== "run") {
+      errs.push(`${at}.${k} names recipe ${v.recipe}, which has steps of its own; a harness step runs a recipe with one run command`); continue;
+    }
+    if (Object.values(r.env || {}).some(x => String(x).includes("${slot}"))) {
+      errs.push(`${at}.${k} names recipe ${v.recipe}, whose env takes a \${slot}, which the judge does not hand out`); continue;
+    }
+    out[k] = { recipe: r.id, run: r.steps[0].command, cwd: r.cwd || ".", env: r.env || {} };
+  }
+  return out;
+}
+// The shell command and extra env a resolved step runs with, in a
+// checkout at wt: a string as it is; a recipe's run in its cwd, its env's
+// ${worktree} as wt.
+export function harnessStep(v, wt) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v === "string") return { command: v, env: {}, label: v };
+  const q = x => `'${String(x).replace(/'/g, `'\\''`)}'`;
+  const command = v.cwd && v.cwd !== "." ? `cd ${q(v.cwd)} && ${v.run}` : v.run;
+  const env = Object.fromEntries(Object.entries(v.env || {}).map(([k, x]) => [k, String(x).replaceAll("${worktree}", wt)]));
+  return { command, env, label: `recipe ${v.recipe}: ${v.run}` };
 }
 export const HARNESS_FIELDS = ["description", "setup", "start", "ready", "teardown", "export", "env", "judgeEnv", "timeout"];
 export function scenariosConfig(root) {
@@ -461,14 +504,20 @@ export function scenariosConfig(root) {
   catch (e) { if (e.code === "ENOENT") return { file: "", harnesses: {}, errors: [] }; return { file: f, harnesses: {}, errors: [`${SCENARIOS_REL}: ${e.message}`] }; }
   const errs = [];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { file: f, harnesses: {}, errors: [`${SCENARIOS_REL}: must be an object`] };
-  const h = raw.harness;
-  if (h !== undefined) errs.push(...harnessErrors(h, "harness"));
-  const hs = raw.harnesses;
+  const book = {};
+  let h = raw.harness;
+  if (h !== undefined) { const e = harnessErrors(h, "harness"); errs.push(...e); if (!e.length) h = resolveRecipeSteps(root, h, "harness", errs, book); }
+  let hs = raw.harnesses;
   if (hs !== undefined) {
     if (!hs || typeof hs !== "object" || Array.isArray(hs)) errs.push("harnesses maps names to harnesses");
-    else for (const [n, x] of Object.entries(hs)) {
-      if (!HARNESS_NAME.test(n) || n === "default") errs.push(`harnesses.${n}: a name is lowercase letters, digits and dashes, and not "default"`);
-      else errs.push(...harnessErrors(x, `harnesses.${n}`));
+    else {
+      hs = { ...hs };
+      for (const [n, x] of Object.entries(hs)) {
+        if (!HARNESS_NAME.test(n) || n === "default") { errs.push(`harnesses.${n}: a name is lowercase letters, digits and dashes, and not "default"`); continue; }
+        const e = harnessErrors(x, `harnesses.${n}`);
+        errs.push(...e);
+        if (!e.length) hs[n] = resolveRecipeSteps(root, x, `harnesses.${n}`, errs, book);
+      }
     }
   }
   for (const k of ["style", "writer", "judge"]) if (raw[k] !== undefined && typeof raw[k] !== "string") errs.push(`${k} is text`);

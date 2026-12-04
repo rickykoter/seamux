@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..", "..");
 const { sandboxEnv, harnessCache } = await import(path.join(REPO, "deep-plan", "lib", "judge.mjs"));
-const { scenariosConfig, harnessOf } = await import(path.join(REPO, "deep-plan", "lib", "scenarios.mjs"));
+const { scenariosConfig, harnessOf, harnessStep } = await import(path.join(REPO, "deep-plan", "lib", "scenarios.mjs"));
 const SHOT = path.resolve(process.argv[2] || path.join(os.tmpdir(), "app-real-smoke.png"));
 
 const cfg = scenariosConfig(REPO);
@@ -50,7 +50,9 @@ const cache = harnessCache(REPO);
 fs.mkdirSync(cache, { recursive: true });
 const env = sandboxEnv(tmp, { PORT: String(port), DEEP_PLAN_JUDGE: "1", HARNESS_CACHE: cache, HARNESS_NAME: "app-real" });
 const limit = (h.timeout || 180) * 1000;
-const sh = (cmd, timeout = limit) => spawnSync("sh", ["-c", `(\n${cmd}\n) >> '${log}' 2>&1`], { cwd: REPO, env, timeout, killSignal: "SIGKILL" });
+// Each step as the judge runs it: a shell command, or a recipe's run.
+const [setup, start, ready, teardown] = ["setup", "start", "ready", "teardown"].map(k => harnessStep(h[k], REPO));
+const sh = (st, timeout = limit) => spawnSync("sh", ["-c", `(\n${st.command}\n) >> '${log}' 2>&1`], { cwd: REPO, env: { ...env, ...st.env }, timeout, killSignal: "SIGKILL" });
 const exp = Object.fromEntries(Object.entries(h.export || {}).map(([k, v]) => [k, expand(v, env)]));
 const t0 = Date.now();
 const steps = [];
@@ -59,15 +61,15 @@ let server = null, browser = null, code = 1;
 
 try {
   console.log(`app-real smoke: setup (log ${log})`);
-  const s = sh(h.setup);
+  const s = sh(setup);
   if (!step(s.status === 0, `setup exited ${s.status} in ${Math.round((Date.now() - t0) / 1000)}s`)) throw new Error("setup");
   const fd = fs.openSync(log, "a");
-  server = spawn("sh", ["-c", h.start], { cwd: REPO, env, detached: true, stdio: ["ignore", fd, fd] });
+  server = spawn("sh", ["-c", start.command], { cwd: REPO, env: { ...env, ...start.env }, detached: true, stdio: ["ignore", fd, fd] });
   fs.closeSync(fd);
   const until = Date.now() + limit;
   let up = false;
   while (!up && Date.now() < until && server.exitCode === null) {
-    up = spawnSync("sh", ["-c", h.ready], { cwd: REPO, env, timeout: 30000, stdio: "ignore" }).status === 0;
+    up = spawnSync("sh", ["-c", ready.command], { cwd: REPO, env: { ...env, ...ready.env }, timeout: 30000, stdio: "ignore" }).status === 0;
     if (!up) await sleep(500);
   }
   const started = Date.now();
@@ -130,7 +132,7 @@ try {
     await sleep(300);
     try { process.kill(-server.pid, "SIGKILL"); } catch { /* gone */ }
   }
-  if (h.teardown) sh(h.teardown, 60000);
+  if (teardown) sh(teardown, 60000);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 console.log(`app-real smoke: ${code === 0 ? "passed" : "failed"} in ${Math.round((Date.now() - t0) / 1000)}s`);

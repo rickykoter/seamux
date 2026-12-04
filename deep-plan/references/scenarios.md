@@ -209,6 +209,14 @@ shell. A harness that never gets ready fails every scenario on it, which
 is a verdict: the change does not start. A pack can write this file
 (`deep-plan pack add`).
 
+Any of the four steps may name a recipe instead of a command:
+`"setup": { "recipe": "app-ui" }` runs that recipe's `run` from
+`.seamux/verify.json`, in its `cwd`, with its `env` on top of the sandbox's
+(`${worktree}` is the judge's checkout). The harness then builds the way
+the checks do, from one copy. A recipe the file lacks, one with `steps`
+instead of a single `run`, or one whose env takes a `${slot}` is a config
+error naming it, and the judge gives no verdict.
+
 The person's environment reaches a harness only by name. `env` lists
 variables its commands get (a deploy token); `judgeEnv` lists ones the
 judge's shell gets as well (a login it needs to act as a user). A name in

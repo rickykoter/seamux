@@ -10232,6 +10232,75 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
     /; the 1 judged in that run, by the branch's own deep-plan at <code>01234567<\/code> with uncommitted edits/.test(pc), lc);
 }
 
+// A harness step that names a recipe runs that recipe's run command, in the
+// judge's sandbox, in the recipe's cwd, with its env on top.
+if (want("scenarios: harness steps that name recipes")) {
+  const R = path.join(TMP, "rs-root"), SEALED = path.join(TMP, "rs-sealed"), OUT = path.join(TMP, "rs-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(path.join(R, "sub"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const srv = "require('http').createServer((q,r)=>r.end('ok')).listen(process.env.PORT,'127.0.0.1')";
+  const rdy = "require('http').get('http://127.0.0.1:'+process.env.PORT,r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))";
+  const recipes = [
+    { id: "prep", kind: "test", run: `printf '%s|%s|%s|%s' "$HOME" "$RS_VAR" "$(pwd -P)" "$HARNESS_CACHE" > '${OUT}/prep.txt'`, cwd: "sub", env: { RS_VAR: "${worktree}/x" } },
+    { id: "serve", kind: "test", run: `node -e "${srv}"` },
+    { id: "down", kind: "test", run: `echo down > '${OUT}/down.txt'` },
+    { id: "multi", kind: "test", steps: [{ run: "true" }, { run: "true" }] },
+    { id: "slotty", kind: "test", run: "true", env: { P: "${slot}" } },
+  ];
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes }));
+  const cfgOk = { harness: { setup: { recipe: "prep" }, start: { recipe: "serve" }, ready: `node -e "${rdy}"`, teardown: { recipe: "down" },
+    export: { BASE_URL: "http://127.0.0.1:$PORT" }, timeout: 20 } };
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify(cfgOk));
+  fs.writeFileSync(path.join(R, "sub", "keep"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FAKE = path.join(TMP, "rs-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const ids = [...new Set([...(input.split("The scenarios:")[1] || "").matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+const scores = ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "$ curl\\nok\\n");
+  return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const RENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "rs-cache") };
+  delete RENV.CLAUDECODE;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const inNode = code => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`],
+    { encoding: "utf8", env: RENV }).stdout || "null");
+  inNode(`S.saveScenarios("rs", { slug: "rs", version: 1, scenarios: [{ id: "s1", title: "One", body: "b" }] }, { by: "writer" }); console.log("1")`);
+  const r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs", "--threshold", "0.8"], { encoding: "utf8", env: RENV, cwd: R });
+  const seen = (() => { try { return fs.readFileSync(path.join(OUT, "prep.txt"), "utf8").split("|"); } catch { return []; } })();
+  ok("recipe steps: setup, start and teardown named as recipes run, and the scenario is judged",
+    r.status === 0 && seen.length === 4 && fs.existsSync(path.join(OUT, "down.txt")) && /1 of 1 met the threshold/.test(r.stdout), r.stdout + r.stderr);
+  ok("recipe steps: a recipe's run gets the judge's sandbox (temp HOME, HARNESS_CACHE) and runs in the recipe's cwd in the judge's worktree",
+    /\/dp-judge-[^/]+\/home$/.test(seen[0]) && /\/dp-judge-[^/]+\/wt\/sub$/.test(seen[2]) && seen[3].startsWith(path.join(TMP, "rs-cache")), seen.join("|"));
+  ok("recipe steps: the recipe's env is on top, its ${worktree} the judge's worktree",
+    /\/dp-judge-[^/]+\/wt\/x$/.test(seen[1]), seen[1]);
+  // The config: what it refuses, naming the recipe.
+  const errsFor = harness => {
+    fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness }));
+    return inNode(`console.log(JSON.stringify(S.scenariosConfig(${JSON.stringify(R)}).errors))`) || [];
+  };
+  const e1 = errsFor({ setup: { recipe: "nope" } }), e2 = errsFor({ setup: { recipe: "multi" } }), e3 = errsFor({ start: { recipe: "slotty" } }),
+    e4 = errsFor({ setup: { recipe: "prep", run: "x" } }), e5 = errsFor({ setup: {} }), e6 = errsFor({ setup: { recipe: "prep" } });
+  ok("recipe steps: an unknown recipe is a config error that names it",
+    e1.length === 1 && /harness\.setup names recipe nope, which \.seamux\/verify\.json does not have/.test(e1[0]), JSON.stringify(e1));
+  ok("recipe steps: a recipe with steps of its own instead of one run is a config error that names it",
+    e2.length === 1 && /recipe multi, which has steps of its own/.test(e2[0]), JSON.stringify(e2));
+  ok("recipe steps: a recipe whose env takes a ${slot} is a config error",
+    e3.length === 1 && /recipe slotty, whose env takes a \$\{slot\}/.test(e3[0]), JSON.stringify(e3));
+  ok("recipe steps: a step object other than {recipe} is refused; a good one resolves with no error",
+    e4.length === 1 && e5.length === 1 && /is a shell command, or \{"recipe": "<id>"\}/.test(e4[0]) && e6.length === 0, JSON.stringify([e4, e5, e6]));
+  // A config error stops the judge before anything runs, as a bad harness file does.
+  errsFor({ setup: { recipe: "nope" } });
+  const r2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs"], { encoding: "utf8", env: RENV, cwd: R });
+  ok("recipe steps: the judge gives no verdict on a config naming a missing recipe, and says which",
+    r2.status === 3 && /names recipe nope/.test(r2.stdout + r2.stderr), r2.stdout + r2.stderr);
+}
+
 // The repo policy (ADR 0108): read from the base branch, levels per path,
 // render's ceiling, and ship. origin is a bare repo under TMP and gh is the
 // fake, so nothing reaches GitHub.
