@@ -9389,7 +9389,11 @@ if (want("scenarios: sealed, judged, refused to the builder")) {
   const fetch = async (url, opts) => {
     let res, body;
     try { res = await globalThis.fetch(url, opts); body = await res.text(); }
-    catch (e) { throw new Error(`fetch ${String(url).replace(/([?&][kt]=)[^&]+/g, "$1…")}: ${e.message} (${e.cause && e.cause.code || "?"})`); }
+    catch (e) {
+      let tail = "";
+      try { tail = fs.readFileSync(path.join(SV, "serve.log"), "utf8").trim().split("\n").slice(-12).join("\n"); } catch { /* no log */ }
+      throw new Error(`fetch ${String(url).replace(/([?&][kt]=)[^&]+/g, "$1…")}: ${e.message} (${e.cause && e.cause.code || "?"})${tail ? `\nthe page server's log:\n${tail}` : ""}`);
+    }
     return { status: res.status, ok: res.ok, headers: res.headers, text: async () => body, json: async () => JSON.parse(body) };
   };
   const SR = path.join(TMP, "scn-root");
