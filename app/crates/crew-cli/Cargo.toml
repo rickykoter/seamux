@@ -7,7 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cmux.workspace = true
 crew-core.workspace = true
 # made_prs: the PRs a worktree's sessions created, for its PR list.
 crew-store = { path = "../crew-store" }

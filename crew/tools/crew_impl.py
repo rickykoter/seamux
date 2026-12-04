@@ -10,11 +10,10 @@ In a probe:
 
 argv() raises NotPorted when seamux does not register the tool, so a probe
 never passes against something it did not mean to test. env() adds what the tools need to stand in a probe's world:
-CREW_HOME to this checkout's crew/ unless the probe set one, and
-CREW_CMUX_TRANSPORT=cli, so crates/cmux sends every call through the probe's
-CREW_CMUX (fakecmux). A case on the app's tmux (SEAMUX_BACKEND=tmux, no
-CREW_CMUX: tmux_fixture's machine) gets no CLI transport and a cmux socket
-path nothing listens on instead, so no real cmux can answer it.
+CREW_HOME to this checkout's crew/ unless the probe set one. A case on the
+app's tmux (SEAMUX_BACKEND=tmux, no CREW_CMUX: tmux_fixture's machine) also
+gets a cmux socket path nothing listens on, so crew's bash, which can still
+call a cmux CLI, never reaches a real cmux.
 
 seamux is SEAMUX_BIN, else app/target/debug/seamux in this checkout, built
 by the first seamux_bin() call in each process:
@@ -145,14 +144,10 @@ def env(base=None):
     e = dict(os.environ if base is None else base)
     e.setdefault("CREW_HOME", CREW)
     if e.get("SEAMUX_BACKEND") == "tmux" and not e.get("CREW_CMUX"):
-        # A case on the app's tmux (tmux_fixture) has no cmux at all: no CLI
-        # transport (it would find a real cmux on PATH or in /Applications),
-        # and a socket path nothing listens on, so a tool that still asks
-        # cmux hears nothing instead of the person's own.
-        e.pop("CREW_CMUX_TRANSPORT", None)
+        # A case on the app's tmux (tmux_fixture) has no cmux at all: a
+        # socket path nothing listens on, so crew's bash that still asks cmux
+        # hears nothing instead of the person's own.
         e["CMUX_SOCKET_PATH"] = NO_CMUX
-        return e
-    e["CREW_CMUX_TRANSPORT"] = "cli"
     return e
 
 

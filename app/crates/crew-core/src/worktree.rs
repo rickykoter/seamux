@@ -1,4 +1,4 @@
-//! A new worktree opened as a cmux workspace with Claude running, made with
+//! A new worktree opened as a workspace with Claude running, made with
 //! no terminal: crew-worktree's steps (crew/bin/crew-worktree), for the app.
 //!
 //! Every input is given up front, so nothing here ever reads stdin. Each step
@@ -277,13 +277,13 @@ pub enum Phase {
 pub struct Made {
     pub path: PathBuf,
     pub branch: String,
-    /// cmux's `workspace:N`.
+    /// The workspace's ref.
     pub workspace_ref: String,
-    /// The workspace's UUID, when cmux's list had it.
+    /// The workspace's UUID, when the opener knew it.
     pub workspace_id: Option<String>,
 }
 
-/// Opens the workspace: (cwd, command) -> (ref, id). cmux in the app; a fake in tests.
+/// Opens the workspace: (cwd, command) -> (ref, id). The backend in the app; a fake in tests.
 pub type Opener<'a> = dyn Fn(&Path, &str) -> Result<(String, Option<String>), String> + 'a;
 
 /// Make it: fetch, add the worktree, make it able to commit, sandbox it when
@@ -384,45 +384,10 @@ fn fixups(main: &Path, path: &Path) -> Result<String, String> {
     Ok(if did.is_empty() { "nothing to do".into() } else { did.join(", ") })
 }
 
-/// Open `cwd` as a new cmux workspace with cmux's own shell in it, left in
-/// the background (the Dock shows it): its `workspace:N` and, from cmux's
-/// lists, its UUID. The caller starts Claude there.
-pub fn create_workspace(cwd: &Path) -> Result<(String, Option<String>), String> {
-    let c = cmux::Cmux::connect().map_err(|e| format!("cmux: {e}"))?;
-    let argv = create_argv(cwd);
-    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = c.cli(&argv).map_err(|e| format!("cmux: {e}"))?;
-    if !out.ok() {
-        let err = if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() };
-        return Err(format!("cmux did not open the workspace: {}", err.lines().last().unwrap_or("?")));
-    }
-    let wref = out.stdout.split_whitespace().find(|t| t.starts_with("workspace:")).unwrap_or("").to_string();
-    // The workspace's window is not named, so every window's list is looked in.
-    let mut id = c.workspace_list(None).ok().and_then(|l| workspace_id(&l, &wref, cwd));
-    if id.is_none() {
-        for w in c.window_list().unwrap_or_default() {
-            let Some(wid) = w.get("id").or_else(|| w.get("ref")).and_then(|v| v.as_str()) else { continue };
-            id = c.workspace_list(Some(wid)).ok().and_then(|l| workspace_id(&l, &wref, cwd));
-            if id.is_some() {
-                break;
-            }
-        }
-    }
-    Ok((wref, id))
-}
-
-/// `cmux workspace create` for a worktree: in the background, and pinned to
-/// it by a root: token in its description.
-pub fn create_argv(cwd: &Path) -> Vec<String> {
-    let cwd_s = cwd.to_string_lossy().into_owned();
-    ["workspace", "create", "--cwd", &cwd_s, "--focus", "false", "--description", &root_tok(&cwd_s)].iter().map(|s| s.to_string()).collect()
-}
-
 // ---- the workspace's pinned worktree ------------------------------------------
 //
-// A workspace is pinned to one worktree by a `root:<path>` token in its cmux
-// description, written when the workspace is made (create_argv) or, for one
-// made elsewhere, by its first SessionStart; nothing overwrites it. Readers
+// A workspace is pinned to one worktree by a `root:<path>` token in its
+// description, written by its first SessionStart; nothing overwrites it. Readers
 // take a workspace's worktree from it, and fall back to current_directory
 // (which follows the focused pane) only when it is missing. Description
 // tokens split on whitespace, so the path's spaces and percent signs are
@@ -439,23 +404,10 @@ pub fn root_of(desc: &str) -> Option<String> {
     Some(t.replace("%20", " ").replace("%09", "\t").replace("%0A", "\n").replace("%25", "%"))
 }
 
-/// A workspace's worktree: its pin, else the directory cmux reports. A pin
+/// A workspace's worktree: its pin, else the directory its list reports. A pin
 /// whose directory is gone (an archived worktree) is not followed.
 pub fn root_or(desc: &str, current_directory: &str) -> String {
     root_of(desc).filter(|r| Path::new(r).is_dir()).unwrap_or_else(|| current_directory.to_string())
-}
-
-/// The UUID of the workspace `wref` (cmux's `workspace list --json`), else
-/// of the one whose directory is `cwd`.
-pub fn workspace_id(list: &serde_json::Value, wref: &str, cwd: &Path) -> Option<String> {
-    let ws = list.get("workspaces")?.as_array()?;
-    let str_of = |w: &serde_json::Value, k: &str| w.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let cwd = cwd.to_string_lossy();
-    ws.iter()
-        .find(|w| !wref.is_empty() && str_of(w, "ref") == wref)
-        .or_else(|| ws.iter().find(|w| str_of(w, "current_directory") == cwd))
-        .map(|w| str_of(w, "id"))
-        .filter(|id| crate::ident::is_uuid(id))
 }
 
 #[cfg(test)]
@@ -473,8 +425,6 @@ mod tests {
         assert_eq!(root_or("root:/no/such/pin", "/cwd"), "/cwd");
         let real = std::env::temp_dir().to_string_lossy().into_owned();
         assert_eq!(root_or(&root_tok(&real), "/cwd"), real);
-        let argv = create_argv(Path::new("/w/t"));
-        assert_eq!(argv, ["workspace", "create", "--cwd", "/w/t", "--focus", "false", "--description", "root:/w/t"]);
     }
 
     use super::*;
@@ -579,7 +529,7 @@ mod tests {
     #[test]
     fn a_failed_open_keeps_the_worktree_and_says_where() {
         let (root, s) = fixture("fail");
-        let open = |_: &Path, _: &str| Err::<(String, Option<String>), String>("cmux is not running".into());
+        let open = |_: &Path, _: &str| Err::<(String, Option<String>), String>("tmux would not start".into());
         let mut failed = vec![];
         let r = Request { repo: "app".into(), branch: "dev/keep".into(), ..Default::default() };
         let e = create(&s, &r, &open, &mut |st, ph, _| {
@@ -588,21 +538,10 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert!(e.contains("cmux is not running") && e.contains("worktree is kept at"), "{e}");
+        assert!(e.contains("tmux would not start") && e.contains("worktree is kept at"), "{e}");
         assert_eq!(failed, [Step::Workspace]);
         assert!(root.join("code/app.worktrees/keep/.git").is_file());
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn workspace_id_by_ref_then_by_directory() {
-        let list = serde_json::json!({"workspaces": [
-            {"ref": "workspace:1", "id": "0E560759-0416-40C7-BC72-5AC8F6BE7C07", "current_directory": "/a"},
-            {"ref": "workspace:2", "id": "1E560759-0416-40C7-BC72-5AC8F6BE7C07", "current_directory": "/b"},
-        ]});
-        assert_eq!(workspace_id(&list, "workspace:2", Path::new("/x")).unwrap(), "1E560759-0416-40C7-BC72-5AC8F6BE7C07");
-        assert_eq!(workspace_id(&list, "", Path::new("/a")).unwrap(), "0E560759-0416-40C7-BC72-5AC8F6BE7C07");
-        assert!(workspace_id(&list, "workspace:9", Path::new("/z")).is_none());
     }
 
     #[test]

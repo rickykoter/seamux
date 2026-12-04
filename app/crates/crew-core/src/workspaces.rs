@@ -11,14 +11,14 @@
 //!   seamux workspaces restore <cwd>           reopen an archived cwd, resuming its Claude
 //!   seamux workspaces forget <cwd>            drop an archive record
 //!   seamux workspaces dormant-days            the sweep's threshold, default 5
-//!   seamux workspaces list-json               every window's workspaces; exit 1 if cmux is silent
+//!   seamux workspaces list-json               every workspace; exit 1 if the registry cannot be read
 //!
 //! Rust-only, for the probe shim that drives this module where the probe
 //! called the Python in-process (each prints JSON):
 //!
 //!   scan <transcript>      one session summary, or null
 //!   index [--force]        {"rows": [...], "seen": n}
-//!   live                   the live list, or null when cmux did not answer
+//!   live                   the live list, or null when the registry could not be read
 //!   busy <workspace>       foreground jobs that are not a shell or the agent, or null
 //!   merged <cwd>           exit 0 when its branch shipped, 1 when not
 //!   load-archive           {cwd: record}
@@ -32,13 +32,12 @@
 //! y/N naming the family, the yes logged to family-ok.log). No deep-plan is no
 //! guard, said once; a deep-plan that does not answer is a refusal.
 //!
-//! cmux is reached through crates/cmux: the socket in live use, the CLI (with
-//! CMUX_QUIET=1, as the Python passes) when CREW_CMUX is set.
+//! Workspaces live in the seamux app's tmux (backend::tmux): its registry,
+//! and the tmux server behind it.
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -71,18 +70,9 @@ fn integrations() -> PathBuf {
     env_or("CREW_INTEGRATIONS").map(PathBuf::from).unwrap_or_else(|| crew_home().join("integrations.json"))
 }
 
-// --- cmux ------------------------------------------------------------------------
-
-/// cmux, unless SEAMUX_BACKEND=tmux chose the app's tmux over it.
-fn cmux() -> Option<&'static cmux::Cmux> {
-    static C: OnceLock<Option<cmux::Cmux>> = OnceLock::new();
-    C.get_or_init(|| {
-        if crate::backend::tmux::chosen() {
-            return None;
-        }
-        cmux::Cmux::connect().ok().map(|c| c.with_cli_env("CMUX_QUIET", "1"))
-    })
-    .as_ref()
+/// The app's tmux backend: where every workspace lives.
+fn tmux() -> crate::backend::tmux::TmuxBackend {
+    crate::backend::tmux::TmuxBackend::default()
 }
 
 /// A live workspace, in the retired workspaces.py's field names.
@@ -116,66 +106,40 @@ fn sval(v: Option<&Value>) -> String {
     }
 }
 
-/// Every open workspace in every window, or None when cmux did not answer.
-/// None and [] are different sentences: "could not tell" is never "nothing open".
+/// Every open workspace, or None when the app's tmux registry could not be
+/// read. None and [] are different sentences: "could not tell" is never
+/// "nothing open". Each carries crew-sync's description from the registry.
 pub fn live_workspaces() -> Option<Vec<Ws>> {
-    let Some(c) = cmux() else { return tmux_workspaces() };
-    let ids: Vec<String> = c
-        .window_list()
-        .map(|wins| wins.iter().filter_map(|w| w.get("id").filter(|i| !is_falsy(i)).map(|i| sval(Some(i)))).collect())
-        .unwrap_or_default();
-    let lists: Vec<Option<Value>> = if ids.is_empty() {
-        vec![c.workspace_list(None).ok()]
-    } else {
-        ids.iter().map(|i| c.workspace_list(Some(i)).ok()).collect()
-    };
-    if lists.iter().any(|d| !matches!(d, Some(Value::Object(_)))) {
-        return None;
-    }
-    let (mut out, mut seen) = (Vec::new(), Vec::<String>::new());
-    for d in lists.into_iter().flatten() {
-        for w in d.get("workspaces").and_then(Value::as_array).into_iter().flatten() {
-            let wid = {
-                let id = sval(w.get("id"));
-                if id.is_empty() { sval(w.get("ref")) } else { id }
-            };
-            if wid.is_empty() || seen.contains(&wid) {
-                continue;
-            }
-            seen.push(wid.clone());
-            let r = sval(w.get("ref"));
-            out.push(Ws {
-                r#ref: if r.is_empty() { wid.clone() } else { r },
-                id: wid,
-                title: sval(w.get("title")).trim().to_string(),
-                cwd: sval(w.get("current_directory")),
-                color: sval(w.get("custom_color")),
-                description: sval(w.get("description")),
-                selected: !is_falsy(w.get("selected").unwrap_or(&Value::Null)),
-                window: sval(d.get("window_ref")),
-                last_message: sval(w.get("latest_conversation_message")),
-            });
-        }
-    }
-    Some(out)
-}
-
-/// The saved agent session records, or None when sessions list did not answer.
-/// Without cmux, the tmux backend's panes stand in (tmux_sessions).
-pub fn agent_sessions() -> Option<Vec<Value>> {
-    let Some(c) = cmux() else { return tmux_sessions() };
-    let d = c.sessions_list().ok()?;
-    let rows = if d.is_object() { d.get("sessions").cloned().unwrap_or(Value::Null) } else { d };
-    rows.as_array().map(|a| a.iter().filter(|r| r.is_object()).cloned().collect())
-}
-
-/// The tmux backend's panes as session records (ADR 0085): each pane's
-/// session from its pane file, mid-turn while that file says working or
-/// needs_input, and live only while a claude process runs on the pane's
-/// terminal. None when the registry cannot be read.
-fn tmux_sessions() -> Option<Vec<Value>> {
     use crate::backend::Backend;
-    let t = crate::backend::tmux::in_play()?;
+    let t = tmux();
+    let desc: std::collections::HashMap<String, String> = t.facts().ok()?.into_iter().map(|(id, d, _)| (id, d)).collect();
+    Some(
+        t.workspaces()
+            .ok()?
+            .into_iter()
+            .map(|w| Ws {
+                description: desc.get(&w.id).cloned().unwrap_or_default(),
+                r#ref: w.id.clone(),
+                id: w.id,
+                title: w.title,
+                cwd: w.cwd,
+                color: String::new(),
+                selected: false,
+                window: String::new(),
+                last_message: String::new(),
+            })
+            .collect(),
+    )
+}
+
+/// The app's tmux panes as session records (ADR 0085): each pane's session
+/// from its pane file, mid-turn while that file says working or
+/// needs_input, and live only while a claude process runs on the pane's
+/// terminal. None when the registry cannot be read, or tmux or ps would not
+/// say.
+pub fn agent_sessions() -> Option<Vec<Value>> {
+    use crate::backend::Backend;
+    let t = tmux();
     let dir = crate::status::pane_dir();
     let mut out = Vec::new();
     let mut asked = false;
@@ -298,25 +262,15 @@ pub fn lifecycle_of(id: &str, r#ref: &str, records: Option<&[Value]>) -> &'stati
             owned.as_deref()
         }
     };
-    if let Some(records) = records {
-        let mut mine = sessions_for(id, r#ref, records);
-        // A tmux pane whose Claude has gone keeps its record for the
-        // archive's session ids, but runs nothing (ADR 0085).
-        mine.retain(|r| !(r.get("source").and_then(Value::as_str) == Some("tmux") && r.get("stored_pid_exists") == Some(&Value::Bool(false))));
-        if mine.is_empty() {
-            return "none";
-        }
-        return if mine.iter().any(mid_turn) { "running" } else { "idle" };
+    let Some(records) = records else { return "unknown" };
+    let mut mine = sessions_for(id, r#ref, records);
+    // A tmux pane whose Claude has gone keeps its record for the archive's
+    // session ids, but runs nothing (ADR 0085).
+    mine.retain(|r| !(r.get("source").and_then(Value::as_str) == Some("tmux") && r.get("stored_pid_exists") == Some(&Value::Bool(false))));
+    if mine.is_empty() {
+        return "none";
     }
-    let handle = if r#ref.is_empty() { id } else { r#ref };
-    let Some(Ok(out)) = cmux().map(|c| c.sidebar_state(handle)) else { return "unknown" };
-    if out.contains("claude_code=Running") {
-        "running"
-    } else if out.contains("claude_code=") {
-        "idle"
-    } else {
-        "none"
-    }
+    if mine.iter().any(mid_turn) { "running" } else { "idle" }
 }
 
 fn ps_bin() -> String {
@@ -324,37 +278,10 @@ fn ps_bin() -> String {
 }
 
 /// What a force-close would kill besides an idle agent: each terminal's
-/// foreground job that is not a shell or the agent. None when cmux would not say.
+/// foreground job that is not a shell or the agent. None when tmux would not say.
 pub fn busy(ws: &str) -> Option<Vec<String>> {
-    let Some(c) = cmux() else { return jobs_on(tmux_ttys(ws)?) };
-    let tree = c.tree().ok()?;
-    if !tree.is_object() {
-        return None;
-    }
-    let mut ttys = Vec::new();
-    for win in tree.get("windows").and_then(Value::as_array).into_iter().flatten() {
-        for w in win.get("workspaces").and_then(Value::as_array).into_iter().flatten() {
-            if w.get("id").and_then(Value::as_str) != Some(ws) && w.get("ref").and_then(Value::as_str) != Some(ws) {
-                continue;
-            }
-            for p in w.get("panes").and_then(Value::as_array).into_iter().flatten() {
-                for s in p.get("surfaces").and_then(Value::as_array).into_iter().flatten() {
-                    if s.get("type").and_then(Value::as_str) == Some("terminal") {
-                        if let Some(t) = s.get("tty").and_then(Value::as_str).filter(|t| !t.is_empty()) {
-                            ttys.push(t.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    jobs_on(ttys)
-}
-
-/// The terminals of `ws`'s live tmux panes, or None when tmux would not say.
-fn tmux_ttys(ws: &str) -> Option<Vec<String>> {
     use crate::backend::Backend;
-    let t = crate::backend::tmux::in_play()?;
+    let t = tmux();
     let mut ttys = Vec::new();
     for p in t.panes(Some(ws)).ok()? {
         match t.target(&p.id).ok()? {
@@ -362,7 +289,7 @@ fn tmux_ttys(ws: &str) -> Option<Vec<String>> {
             None => continue,
         }
     }
-    Some(ttys)
+    jobs_on(ttys)
 }
 
 /// Each terminal's foreground job that is not a shell or an agent.
@@ -413,40 +340,11 @@ pub fn find_live(handle: &str, live: Option<&[Ws]>) -> Option<Ws> {
         .cloned()
 }
 
-fn last_line(s: &str) -> Option<String> {
-    splitlines(s).last().map(|l| l.to_string())
-}
-
-/// With no cmux, the app's tmux backend's workspaces when it is in play
-/// (tmux::in_play), with crew-sync's description; None otherwise.
-fn tmux_workspaces() -> Option<Vec<Ws>> {
-    use crate::backend::Backend;
-    let t = crate::backend::tmux::in_play()?;
-    let desc: std::collections::HashMap<String, String> = t.facts().ok()?.into_iter().map(|(id, d, _)| (id, d)).collect();
-    Some(
-        t.workspaces()
-            .ok()?
-            .into_iter()
-            .map(|w| Ws {
-                description: desc.get(&w.id).cloned().unwrap_or_default(),
-                r#ref: w.id.clone(),
-                id: w.id,
-                title: w.title,
-                cwd: w.cwd,
-                color: String::new(),
-                selected: false,
-                window: String::new(),
-                last_message: String::new(),
-            })
-            .collect(),
-    )
-}
-
 /// Force-close a workspace and check it went, refusing one whose directory
 /// holds live plan or family work unless a person overrides (guard()).
 pub fn close(handle: &str, family_ok: bool) -> (bool, String) {
     let Some(live) = live_workspaces() else {
-        return (false, "cmux did not list its workspaces — could not tell what is in it".into());
+        return (false, "the seamux app's tmux did not list its workspaces — could not tell what is in it".into());
     };
     if let Some(ws) = find_live(handle, Some(&live)).filter(|w| !w.cwd.is_empty()) {
         let name = if ws.title.is_empty() { ws.r#ref.clone() } else { ws.title.clone() };
@@ -459,43 +357,18 @@ pub fn close(handle: &str, family_ok: bool) -> (bool, String) {
 }
 
 /// close() without the plan guard, for archive, which has asked already:
-/// believed only once it is gone from the list (or the list does not answer),
-/// within ~1.5 s.
+/// the registry drops the workspace and its sessions end.
 fn close_unguarded(handle: &str) -> (bool, String) {
-    let Some(c) = cmux() else {
-        return match crate::backend::tmux::in_play() {
-            Some(t) => match t.close_workspace(handle) {
-                Ok(()) => (true, String::new()),
-                Err(e) => (false, e),
-            },
-            None => (false, "cmux unavailable".into()),
-        };
-    };
-    match c.workspace_close(handle, true) {
-        Err(e) => return (false, e.to_string()),
-        Ok(out) if !out.ok() => {
-            let err = if out.stderr.is_empty() { out.stdout.trim() } else { out.stderr.trim() };
-            return (false, last_line(err).filter(|_| !err.is_empty()).unwrap_or_else(|| "close failed".into()));
-        }
-        Ok(_) => {}
+    match tmux().close_workspace(handle) {
+        Ok(()) => (true, String::new()),
+        Err(e) => (false, e),
     }
-    for _ in 0..6 {
-        match live_workspaces() {
-            None => return (true, String::new()),
-            Some(after) if !after.iter().any(|w| w.id == handle || w.r#ref == handle) => return (true, String::new()),
-            _ => std::thread::sleep(Duration::from_millis(250)),
-        }
-    }
-    (false, "it is still open".into())
 }
 
-/// Bring a live workspace forward.
-/// Without cmux, the app shows it (a seamux://focus link, ADR 0086).
+/// Bring a live workspace forward: the app shows it (a seamux://focus link,
+/// ADR 0086).
 pub fn select(ws: &str) -> bool {
-    match cmux() {
-        Some(c) => c.workspace_select(ws).is_ok(),
-        None => crate::focus::open(ws, None),
-    }
+    crate::focus::open(ws, None)
 }
 
 // --- git -------------------------------------------------------------------------
@@ -732,7 +605,7 @@ pub fn label(s: &Value) -> String {
 
 // --- the plan guard: deep-plan protects ------------------------------------------
 
-/// Short: the board chip asks from inside a hook cmux kills at 10 s.
+/// Short: the board chip asks from inside a hook.
 const PROTECTS_TIMEOUT: Duration = Duration::from_secs(4);
 static MISSING_SAID: AtomicBool = AtomicBool::new(false);
 
@@ -974,7 +847,7 @@ pub fn archive_with(handle: &str, live: Option<&[Ws]>, records: Option<&[Value]>
                 fetched = l;
                 &fetched[..]
             }
-            None => return (false, "cmux did not list its workspaces".into()),
+            None => return (false, "the seamux app's tmux did not list its workspaces".into()),
         },
     };
     let Some(ws) = find_live(handle, Some(live)) else { return (false, format!("no open workspace {handle}")) };
@@ -1060,7 +933,7 @@ pub fn archive_with(handle: &str, live: Option<&[Ws]>, records: Option<&[Value]>
                 recs.insert(cwd.clone(), b.clone());
             }
         });
-        return (false, format!("{name}: cmux did not close it ({why})"));
+        return (false, format!("{name}: the seamux app's tmux did not close it ({why})"));
     }
     (true, format!("archived {name}"))
 }
@@ -1076,39 +949,19 @@ pub fn restore(cwd: &str) -> (bool, String) {
     let sid = sval(rec.get("session_id"));
     let cmd = if sid.is_empty() { "claude".to_string() } else { format!("claude --resume {sid}") };
     let title = sval(rec.get("title"));
-    let (ok, msg) = open_at(cwd, &title, &sval(rec.get("color")), &cmd, &sval(rec.get("workspace_id")));
+    let (ok, msg) = open_at(cwd, &title, &cmd, &sval(rec.get("workspace_id")));
     if ok {
         let _ = update(|recs| recs.remove(cwd));
     }
     (ok, msg)
 }
 
-/// Open a workspace at `cwd` running `cmd`, titled `title` (and coloured
-/// `color` on cmux), and show it. On tmux it comes back under `old_id` when
-/// that id is free, so what is keyed by it carries on. -> (ok, message)
-pub fn open_at(cwd: &str, title: &str, color: &str, cmd: &str, old_id: &str) -> (bool, String) {
-    let Some(c) = cmux() else { return open_on_tmux(cwd, title, cmd, old_id) };
-    let out = match c.workspace_create(if title.is_empty() { None } else { Some(title) }, cwd, cmd, true) {
-        Ok(o) => o,
-        Err(e) => return (false, format!("cmux did not open {cwd} ({e})")),
-    };
-    if !out.ok() {
-        let err = if out.stderr.is_empty() { out.stdout.trim() } else { out.stderr.trim() };
-        let why = if err.is_empty() { "?".to_string() } else { last_line(err).unwrap_or_default() };
-        return (false, format!("cmux did not open {cwd} ({why})"));
-    }
-    let r = out.stdout.split_whitespace().find(|t| t.starts_with("workspace:")).unwrap_or("").to_string();
-    if !r.is_empty() && !color.is_empty() {
-        let _ = c.workspace_action(&r, &cmux::WorkspaceAction::SetColor(color.to_string()));
-    }
-    let shown = if title.is_empty() { cwd } else { title };
-    (true, format!("restored {shown}{}", if r.is_empty() { String::new() } else { format!(" in {r}") }))
-}
-
-/// `open_at` on the tmux backend: under `old_id` when it is free, else a new one.
-fn open_on_tmux(cwd: &str, title: &str, cmd: &str, old_id: &str) -> (bool, String) {
+/// Open a workspace at `cwd` running `cmd`, titled `title`, and show it. It
+/// comes back under `old_id` when that id is free, so what is keyed by it
+/// carries on, else under a new one. -> (ok, message)
+pub fn open_at(cwd: &str, title: &str, cmd: &str, old_id: &str) -> (bool, String) {
     use crate::backend::Backend;
-    let t = crate::backend::tmux::TmuxBackend::default();
+    let t = tmux();
     let opened = if crate::ident::is_uuid(old_id) {
         t.revive(old_id, title, cwd, cmd).map(|_| old_id.to_string()).or_else(|_| t.open_workspace(Path::new(cwd), cmd).map(|(r, _)| r))
     } else {
@@ -1140,11 +993,10 @@ const DOC: &str = "crew — where workspaces are: live, archived, past or gone. 
     workspaces.py restore <cwd>           reopen an archived cwd, resuming its Claude
     workspaces.py forget <cwd>            drop an archive record
     workspaces.py dormant-days            the sweep's threshold, default 5
-    workspaces.py list-json               every window's workspaces, in `workspace list
-                                          --json`'s field names; exit 1 if cmux is silent
-                                          (the app's tmux backend answers when it is in use)
+    workspaces.py list-json               every workspace, in `workspace list --json`'s
+                                          field names; exit 1 if the registry cannot be read
     workspaces.py dir <ws>                a live workspace's folder; exit 1 if it is not open
-    workspaces.py backend                 cmux, tmux (the app's own) or none; exit 1 for none
+    workspaces.py backend                 tmux, the app's own (the only backend)
 ";
 
 pub fn main(args: &[String]) -> i32 {
@@ -1169,12 +1021,11 @@ pub fn main(args: &[String]) -> i32 {
             }
             if ok { 0 } else { 1 }
         }
-        // Which backend answers for workspaces here: cmux, else the app's
-        // tmux when it is in play, else none (exit 1). crew doctor names it.
+        // Which backend answers for workspaces here: the app's tmux, the
+        // only one. crew doctor names it.
         ("backend", _) => {
-            let b = if cmux().is_some() { "cmux" } else if crate::backend::tmux::in_play().is_some() { "tmux" } else { "none" };
-            println!("{b}");
-            if b == "none" { 1 } else { 0 }
+            println!("tmux");
+            0
         }
         // A live workspace's folder, by id or ref: reclaim's way to it on
         // either backend. Exit 1 when it is not open.

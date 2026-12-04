@@ -1,6 +1,6 @@
 //! The workspace doctor: what is broken about the app's tmux workspaces, and
 //! what would fix each thing (docs/adr: the engine lives in crew-core, behind
-//! `seamux workspace-doctor`; the doctor covers the tmux backend only).
+//! `seamux workspace-doctor`).
 //!
 //! ```text
 //! seamux workspace-doctor           a summary, worst first
@@ -517,7 +517,7 @@ impl Doctor {
         // Leftover files: pane and held files with no pane behind them.
         for (key, p) in &files {
             if known_ids.contains(key) || !by_ws.contains_key(&up(&p.ws)) {
-                // A pane we know, or a workspace that is not ours (cmux's).
+                // A pane we know, or a workspace the registry does not have.
                 continue;
             }
             let mut f = base("orphan-pane-file", p.key(), Class::Safe, &p.ws);
@@ -730,7 +730,7 @@ impl Doctor {
             }
             ("orphan-session", "adopt") => {
                 let session = format!("seamux-{}", f.pane);
-                t.adopt(&f.ws, &f.title, &f.cwd, &f.pane, &t.socket(), &session)?;
+                t.adopt(&f.ws, &f.title, &f.cwd, &f.pane, &session)?;
                 Ok(format!("adopted {session} into {name}"))
             }
             ("orphan-session", "kill") => {
@@ -1133,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn orphans_and_leftovers_are_found_and_cmux_files_are_left_alone() {
+    fn orphans_and_leftovers_are_found_and_other_workspaces_files_are_left_alone() {
         if !have_tmux() {
             return;
         }
@@ -1145,8 +1145,8 @@ mod tests {
         let stray = tmux::new_id();
         let env = format!("SEAMUX_WORKSPACE_ID={ws}");
         tmux::tmux(&t.socket(), &["new-session", "-d", "-s", &format!("seamux-{stray}"), "-e", &env, "sleep 600"]).unwrap();
-        // A pane file of this workspace with no pane, one of a cmux
-        // workspace, a held record with nothing behind it, a dead temp file.
+        // A pane file of this workspace with no pane, one of a workspace
+        // the registry does not have, a held record with nothing behind it, a dead temp file.
         f.pane_file("CCCCCCCC-2222-4333-8444-555555555555", &ws, "", "working");
         f.pane_file("DDDDDDDD-2222-4333-8444-555555555555", "NOT-OURS", "", "working");
         fs::write(t.pane_files().join("held-EEEEEEEE-2222-4333-8444-555555555555.json"), "{}").unwrap();
@@ -1155,7 +1155,7 @@ mod tests {
         let o = scan.find(&format!("orphan-session:{}", stray.to_uppercase())).expect("orphan session");
         assert_eq!(o.fixes.iter().map(|x| x.verb).collect::<Vec<_>>(), vec!["adopt", "kill"]);
         assert!(scan.find("orphan-pane-file:CCCCCCCC-2222-4333-8444-555555555555").is_some());
-        assert!(scan.find("orphan-pane-file:DDDDDDDD-2222-4333-8444-555555555555").is_none(), "a cmux workspace's file is not ours");
+        assert!(scan.find("orphan-pane-file:DDDDDDDD-2222-4333-8444-555555555555").is_none(), "a file of a workspace the registry lacks is not ours");
         assert!(scan.find("orphan-held:EEEEEEEE-2222-4333-8444-555555555555").is_some());
         assert!(scan.find("registry-tmp:WORKSPACES.JSON.999999.TMP").is_some());
     }

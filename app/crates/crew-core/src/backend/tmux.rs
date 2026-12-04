@@ -1,20 +1,19 @@
-//! The tmux backend: the app's own sessions, with no cmux.
+//! The tmux backend: the app's own sessions.
 //!
 //! ```text
 //! $XDG_STATE_HOME/seamux/        (~/.local/state/seamux)
 //!   tmux.sock         the app's tmux server
 //!   workspaces.json   {"version": 1,
 //!                      "workspaces": [{"id", "title", "cwd", "created"}],
-//!                      "panes": [{"id", "ws", "session", "cwd", "created", "socket"?}]}
+//!                      "panes": [{"id", "ws", "session", "cwd", "created"}]}
 //!   workspaces.lock   held while the registry is read, changed and written
 //! ```
 //!
 //! A workspace is a record; each pane is its own tmux session, named
 //! `seamux-<pane id>` and started with SEAMUX_WORKSPACE_ID, SEAMUX_PANE_ID and
 //! SEAMUX_BACKEND=tmux, and with no CMUX_* variable at all. Ids are UUIDs. A
-//! pane whose session has gone is dropped when the registry is read. A pane
-//! may carry its own `socket` (a session adopted from elsewhere); the rest
-//! use tmux.sock.
+//! pane whose session has gone is dropped when the registry is read. Every
+//! pane's session runs on tmux.sock.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -40,16 +39,6 @@ pub fn state_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::py::home().join(".local/state"))
         .join("seamux")
-}
-
-/// The tmux backend, when it stands in for a cmux that is not there: the
-/// caller found no cmux, and either SEAMUX_BACKEND=tmux or the registry has
-/// live panes. A registry left from an earlier run does not count, so a
-/// cmux that is only restarting is never mistaken for none.
-pub fn in_play() -> Option<TmuxBackend> {
-    // (SEAMUX_BACKEND=tmux also keeps callers off cmux: see chosen().)
-    let said = crate::py::env_or("SEAMUX_BACKEND").as_deref() == Some("tmux");
-    Some(TmuxBackend::default()).filter(|b| said || b.in_use())
 }
 
 /// Whether a Claude runs in the tmux session `t`: a `claude` process on its
@@ -162,12 +151,6 @@ pub fn send_text(t: &Target, text: &str) -> Result<(), String> {
     } else {
         Err(format!("tmux send-keys: {}", String::from_utf8_lossy(&o.stderr).trim()))
     }
-}
-
-/// Whether SEAMUX_BACKEND names tmux: it wins over a cmux that answers, as
-/// it does at the app's launch (docs/adr/0047), so a caller does not ask cmux.
-pub fn chosen() -> bool {
-    crate::py::env_or("SEAMUX_BACKEND").as_deref() == Some("tmux")
 }
 
 impl Default for TmuxBackend {
@@ -383,8 +366,7 @@ impl TmuxBackend {
     }
 
     fn pane_target(&self, p: &Value) -> Target {
-        let socket = Some(s(p, "socket")).filter(|x| !x.is_empty()).unwrap_or_else(|| self.socket());
-        Target { socket, session: s(p, "session") }
+        Target { socket: self.socket(), session: s(p, "session") }
     }
 
     /// Whether this backend's tmux server can be asked: it answers, or it
@@ -409,14 +391,17 @@ impl TmuxBackend {
     /// proof it is gone, and a read must not move every pane to `gone`.
     fn prune(&self, reg: &mut Value) {
         let panes = list(reg, "panes");
-        // Each socket is asked once for all its sessions, not once per pane.
-        let mut asked: HashMap<String, Sessions> = HashMap::new();
+        if panes.is_empty() {
+            return;
+        }
+        // The server is asked once for all its sessions, not once per pane.
+        let listed = sessions_on(&self.socket());
         let mut gone = list(reg, "gone");
         // In the registry's order: a kept pane stays where it was.
         let mut kept = Vec::new();
         for p in &panes {
             let t = self.pane_target(p);
-            let says = match asked.entry(t.socket.clone()).or_insert_with_key(|k| sessions_on(k)) {
+            let says = match &listed {
                 // Not listed: asked by name before it is dropped, since tmux
                 // can print a name otherwise than it is stored (non-ASCII,
                 // with no UTF-8 locale), and the server may have gone since.
@@ -488,8 +473,8 @@ impl TmuxBackend {
         .map_err(|e| self.unmake(made.take(), e))
     }
 
-    /// A workspace with the id `ws` (another backend's, kept so what is
-    /// keyed by it carries on) at `cwd`, with one pane running `claude`.
+    /// A workspace with the id `ws` (an archived workspace's, kept so what
+    /// is keyed by it carries on) at `cwd`, with one pane running `claude`.
     /// Refuses an id the registry already has.
     pub fn revive(&self, ws: &str, title: &str, cwd: &str, claude: &str) -> Result<String, String> {
         if !crate::ident::is_uuid(ws) {
@@ -526,16 +511,6 @@ impl TmuxBackend {
             reg["panes"] = Value::Array(rest);
             reg["gone"] = Value::Array(list(reg, "gone").into_iter().filter(|p| !s(p, "ws").eq_ignore_ascii_case(ws)).collect());
             reg["workspaces"] = Value::Array(list(reg, "workspaces").into_iter().filter(|w| !s(w, "id").eq_ignore_ascii_case(ws)).collect());
-            Ok(())
-        })
-    }
-
-    /// Drop pane `pane`'s record and leave its session running: an adopted
-    /// cmux session handed back to cmux.
-    pub fn release(&self, pane: &str) -> Result<(), String> {
-        self.update(|reg| {
-            let panes = list(reg, "panes");
-            reg["panes"] = Value::Array(panes.into_iter().filter(|p| !s(p, "id").eq_ignore_ascii_case(pane)).collect());
             Ok(())
         })
     }
@@ -667,7 +642,7 @@ impl TmuxBackend {
 
     /// What crew-sync last published for each workspace, by id: its
     /// description tokens and its pull request ({n, state, url}, or null).
-    /// They live in the registry because there is no cmux sidebar to hold them.
+    /// They live in the registry, which every reader can open.
     pub fn facts(&self) -> Result<Vec<(String, String, Value)>, String> {
         let reg = self.read()?;
         Ok(list(&reg, "workspaces")
@@ -805,13 +780,6 @@ impl TmuxBackend {
         .map_err(|e| self.unmake(made.take(), e))
     }
 
-    /// Whether the registry holds a live pane: someone uses this backend now.
-    pub fn in_use(&self) -> bool {
-        // Every live pane counts, the Bosun's too: the lists leave it out,
-        // but a machine running only the Bosun still runs on tmux.
-        self.snapshot().map(|r| !list(&r, "panes").is_empty()).unwrap_or(false)
-    }
-
     /// A workspace record at `cwd`, titled by its folder: its id.
     fn add_workspace(&self, reg: &mut Value, cwd: &str) -> Result<String, String> {
         let id = new_id();
@@ -821,9 +789,10 @@ impl TmuxBackend {
         Ok(id)
     }
 
-    /// Record `session` on `socket` (started elsewhere) as a pane of `ws`
-    /// with id `id`: the migrator adopts a session where it runs.
-    pub fn adopt(&self, ws: &str, title: &str, cwd: &str, id: &str, socket: &str, session: &str) -> Result<(), String> {
+    /// Record `session` (running on this backend's server, but not in the
+    /// registry) as a pane of `ws` with id `id`: the doctor adopts an
+    /// orphan session where it runs.
+    pub fn adopt(&self, ws: &str, title: &str, cwd: &str, id: &str, session: &str) -> Result<(), String> {
         self.update(|reg| {
             if !list(reg, "workspaces").iter().any(|w| s(w, "id").eq_ignore_ascii_case(ws)) {
                 reg["workspaces"].as_array_mut().ok_or("no workspaces list")?.push(json!({"id": ws, "title": title, "cwd": cwd, "created": now_secs()}));
@@ -831,7 +800,7 @@ impl TmuxBackend {
             if list(reg, "panes").iter().any(|p| s(p, "id").eq_ignore_ascii_case(id)) {
                 return Ok(());
             }
-            reg["panes"].as_array_mut().ok_or("no panes list")?.push(json!({"id": id, "ws": ws, "session": session, "cwd": cwd, "created": now_secs(), "socket": socket}));
+            reg["panes"].as_array_mut().ok_or("no panes list")?.push(json!({"id": id, "ws": ws, "session": session, "cwd": cwd, "created": now_secs()}));
             Ok(())
         })
     }
@@ -1169,13 +1138,13 @@ mod tests {
         let (ws, _) = f.0.open_workspace(&f.1, "sleep 600").unwrap();
         let cwd = f.1.to_string_lossy().into_owned();
         tmux_ok(&f.0.socket(), &["new-session", "-d", "-s", "dog-2", "sleep 600"]).unwrap();
-        f.0.adopt(&ws, "t", &cwd, &new_id(), &f.0.socket(), "dog").unwrap();
+        f.0.adopt(&ws, "t", &cwd, &new_id(), "dog").unwrap();
         assert_eq!(f.0.panes(None).unwrap().len(), 1, "dropped: only dog-2 runs");
-        f.0.adopt(&ws, "t", &cwd, &new_id(), &f.0.socket(), "dog-2").unwrap();
+        f.0.adopt(&ws, "t", &cwd, &new_id(), "dog-2").unwrap();
         assert_eq!(f.0.panes(None).unwrap().len(), 2);
         // A non-ASCII name lists differently with no UTF-8 locale; it stays.
         tmux_ok(&f.0.socket(), &["new-session", "-d", "-s", "caf\u{e9}", "sleep 600"]).unwrap();
-        f.0.adopt(&ws, "t", &cwd, &new_id(), &f.0.socket(), "caf\u{e9}").unwrap();
+        f.0.adopt(&ws, "t", &cwd, &new_id(), "caf\u{e9}").unwrap();
         assert_eq!(f.0.panes(None).unwrap().len(), 3);
     }
 
@@ -1476,7 +1445,7 @@ mod tests {
         let f = Fixture::new("adopt");
         let cwd = f.1.to_string_lossy().into_owned();
         for _ in 0..2 {
-            f.0.adopt("W1", "t", &cwd, "P1", "/tmp/nowhere.sock", "s1").unwrap();
+            f.0.adopt("W1", "t", &cwd, "P1", "s1").unwrap();
         }
         let reg = f.0.read().unwrap();
         assert_eq!(list(&reg, "panes").len(), 1);
@@ -1514,19 +1483,19 @@ mod tests {
         }
         let f = Fixture::new("noask");
         let b = &f.0;
-        let (ws, _) = b.open_workspace(&f.1, "sleep 600").unwrap();
-        let cwd = f.1.to_string_lossy().into_owned();
-        // A socket under a plain file: tmux fails with "Not a directory",
-        // which says nothing about whether the pane's server is there.
-        fs::write(f.1.join("plain"), "").unwrap();
-        let odd = f.1.join("plain/sock").to_string_lossy().into_owned();
-        assert_eq!(server_says(&odd), Server::Unknown);
-        b.adopt(&ws, "t", &cwd, &new_id(), &odd, "seamux-elsewhere").unwrap();
-        assert_eq!(b.panes(None).unwrap().len(), 2, "kept: could not tell it is gone");
-        assert!(b.gone().unwrap().is_empty(), "and not moved to gone");
+        b.open_workspace(&f.1, "sleep 600").unwrap();
         assert_eq!(server_says(&b.socket()), Server::Up);
         tmux(&b.socket(), &["kill-server"]).unwrap();
         assert_eq!(server_says(&b.socket()), Server::Gone);
+        // A plain file where the socket was: tmux fails with "Socket
+        // operation on non-socket", which says nothing about whether the
+        // pane's server is there.
+        let _ = fs::remove_file(b.socket());
+        fs::write(b.socket(), "").unwrap();
+        assert_eq!(server_says(&b.socket()), Server::Unknown);
+        assert_eq!(b.panes(None).unwrap().len(), 1, "kept: could not tell it is gone");
+        assert!(b.gone().unwrap().is_empty(), "and not moved to gone");
+        fs::remove_file(b.socket()).unwrap();
     }
 
     #[test]

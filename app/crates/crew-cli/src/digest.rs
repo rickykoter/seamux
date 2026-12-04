@@ -524,10 +524,10 @@ fn print_waiting(mut stuck: Vec<(f64, String, String)>) {
 }
 
 /// On the app's tmux, the panes whose pane file says needs_input, named by
-/// their workspace's folder. None when the tmux backend is not in play.
+/// their workspace's folder. None when the registry cannot be read.
 fn tmux_waiting() -> Option<Vec<(f64, String, String)>> {
     use crew_core::backend::Backend;
-    let t = crew_core::backend::tmux::in_play()?;
+    let t = crew_core::backend::tmux::TmuxBackend::default();
     let dirs: std::collections::HashMap<String, String> = t.workspaces().ok()?.into_iter().map(|w| (w.id.to_ascii_uppercase(), w.cwd)).collect();
     let state = crew_core::status::pane_dir();
     let now = crew_core::py::now();

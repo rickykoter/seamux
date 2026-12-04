@@ -43,7 +43,7 @@ pub fn dir() -> PathBuf {
 pub struct Entry {
     /// Milliseconds since the epoch.
     pub at: u64,
-    /// The cmux workspace UUID.
+    /// The workspace UUID.
     pub ws: String,
     /// The pane's surface UUID, when the writer knew it.
     pub surface: String,

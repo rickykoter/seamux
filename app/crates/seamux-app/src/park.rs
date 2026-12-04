@@ -203,7 +203,7 @@ pub fn bring_back(store: &Store, root: &str) -> Result<String, String> {
     if !Path::new(root).is_dir() {
         return Err(format!("{root} no longer exists"));
     }
-    let (ok, why) = w::open_at(root, &name, "", &resume_cmd(root), ids.first().map(String::as_str).unwrap_or(""));
+    let (ok, why) = w::open_at(root, &name, &resume_cmd(root), ids.first().map(String::as_str).unwrap_or(""));
     if !ok {
         return Err(why);
     }

@@ -361,31 +361,6 @@ fn live_panes() -> Vec<LivePane> {
     live_panes_of(&crew_core::backend::current_list_of(&panes, &|p| crew_core::backend::pane_state(&dir, p)))
 }
 
-/// A pane file left by a Claude that is gone (it crashed, or was killed,
-/// before its hooks wrote "ended") becomes "ended", so its pane reads as the
-/// shell it is. Only a pane with no agent seen in it is a suspect. `alive` is
-/// crew_core::status::liveness: by the file's own session, found in the
-/// session store by id, whether that process still runs. A suspect is ended
-/// only when its record is there and its process is not; a native pane's
-/// live Claude stays, and a session the store does not know proves nothing.
-/// It is a file read and a process check per pane, never a terminal read, and
-/// None (no readable store) leaves every file as it is.
-pub fn drop_gone(files: &mut [crew_core::status::Pane], live: &[LivePane], alive: impl FnOnce() -> Option<std::collections::HashMap<String, (bool, String)>>) {
-    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    let suspect = |f: &crew_core::status::Pane| {
-        f.state != "ended" && !f.session.is_empty() && live.iter().any(|p| same(&p.surface, &f.surface) && p.agent.is_none())
-    };
-    if !files.iter().any(suspect) {
-        return;
-    }
-    let Some(alive) = alive() else { return };
-    for f in files.iter_mut().filter(|f| suspect(f)) {
-        if alive.get(&f.surface.to_uppercase()).is_some_and(|(a, _)| !a) {
-            f.state = "ended".into();
-        }
-    }
-}
-
 /// Each workspace's panes, as its card lists them. A row gets `panes`, one
 /// entry per running terminal in its workspace:
 ///
@@ -702,8 +677,7 @@ pub fn build(o: &Opts) -> Value {
     let panes: Option<(Vec<LivePane>, Vec<crew_core::status::Pane>)> = if o.fixture.is_none() {
         let live = live_panes();
         settle_interrupts(&live);
-        let mut files = crew_core::status::all(&state_dir());
-        drop_gone(&mut files, &live, || crew_core::status::liveness_now(&state_dir()));
+        let files = crew_core::status::all(&state_dir());
         Some((live, files))
     } else {
         o.fixture_panes.clone()
@@ -1195,38 +1169,6 @@ mod tests {
         let got: Vec<bool> = wss.iter().map(|w| w["running"].as_bool().unwrap()).collect();
         assert_eq!(got, [false, true, true, false]);
     }
-
-    #[test]
-    fn a_crashed_claudes_pane_file_reads_as_a_shell() {
-        let live = vec![
-            live("W", "S-DEAD", "", "zsh", None),
-            live("W", "S-NAT", "", "zsh", None),
-            live("W", "S-NOREC", "", "zsh", None),
-            live("W", "S-CMUX", "", "", Some(("claude", "idle"))),
-        ];
-        let f = |s: &str, sess: &str| crew_core::status::Pane { session: sess.into(), ..file("W", s, "working", 1) };
-        let mut files = vec![f("S-DEAD", "old"), f("S-NAT", "new"), f("S-NOREC", "x"), f("S-CMUX", "y")];
-        // By each file's own session: S-DEAD's process is gone; S-NAT is a native
-        // pane whose live session is newer than the one the store has active on
-        // that surface; the store has no record of S-NOREC's session.
-        let alive = || {
-            Some(std::collections::HashMap::from([
-                ("S-DEAD".to_string(), (false, "working".to_string())),
-                ("S-NAT".to_string(), (true, "working".to_string())),
-            ]))
-        };
-        drop_gone(&mut files, &live, alive);
-        let st: Vec<&str> = files.iter().map(|f| f.state.as_str()).collect();
-        assert_eq!(st, ["ended", "working", "working", "working"]);
-        // With no suspect, the store is not read.
-        let mut files = vec![f("S-CMUX", "y")];
-        drop_gone(&mut files, &live, || panic!("no suspect, no store read"));
-        // No readable store proves nothing: the file stands.
-        let mut files = vec![f("S-DEAD", "old")];
-        drop_gone(&mut files, &live, || None);
-        assert_eq!(files[0].state, "working");
-    }
-
 
     #[test]
     fn without_a_pane_list_a_row_lists_its_plan_owners() {

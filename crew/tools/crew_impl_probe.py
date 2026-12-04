@@ -135,9 +135,8 @@ same("a seamux that is not there registers nothing, so it is refused", {"argv": 
 
 print("crew_impl: env")
 e = base_env()
-same("CLI transport and CREW_HOME at this checkout", {"base": {"CREW_CMUX": "/f/fakecmux.py"}}, e,
-     lambda a: a["env"] == {"CREW_CMUX": "/f/fakecmux.py", "CREW_CMUX_TRANSPORT": "cli",
-                            "CREW_HOME": os.path.join(REPO, "crew")})
+same("CREW_HOME at this checkout, the rest as given", {"base": {"CREW_CMUX": "/f/fakecmux.py"}}, e,
+     lambda a: a["env"] == {"CREW_CMUX": "/f/fakecmux.py", "CREW_HOME": os.path.join(REPO, "crew")})
 same("a probe's own CREW_HOME is kept", {"base": {"CREW_HOME": "/elsewhere"}}, e,
      lambda a: a["env"]["CREW_HOME"] == "/elsewhere")
 

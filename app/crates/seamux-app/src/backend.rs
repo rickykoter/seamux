@@ -24,14 +24,9 @@ pub fn get() -> Result<&'static dyn Backend, String> {
 
 /// Say once that SEAMUX_BACKEND=cmux no longer does anything.
 fn note_stale_env(v: Option<&str>) {
-    if let Some(msg) = stale_env_note(v) {
+    if let Some(msg) = crew_core::backend::stale_env_note(v) {
         eprintln!("{msg}");
     }
-}
-
-fn stale_env_note(v: Option<&str>) -> Option<String> {
-    v.filter(|v| v.trim().eq_ignore_ascii_case("cmux"))
-        .map(|_| "seamux: SEAMUX_BACKEND=cmux is ignored; the app runs on its own tmux".to_string())
 }
 
 #[cfg(test)]
@@ -39,11 +34,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_cmux_setting_gets_a_note() {
-        assert!(stale_env_note(Some("cmux")).is_some());
-        assert!(stale_env_note(Some(" CMUX ")).is_some());
-        assert!(stale_env_note(Some("tmux")).is_none());
-        assert!(stale_env_note(None).is_none());
+    fn the_app_runs_on_tmux() {
         assert_eq!(kind(), Kind::Tmux);
     }
 }

@@ -18,9 +18,6 @@ pub fn tmux_wall() -> Result<Arc<Wall>, String> {
     let src: Arc<dyn Source> = Arc::new(seamux_app::tmux_feed::TmuxSource::new(b, state.clone()));
     // The interval is unused: the hub says when to tick.
     let wall = Arc::new(Wall::new(vec![src], Duration::from_secs(3600)));
-    // Each pane's own status (crew's pane files and the session store), over
-    // the registry's.
-    wall.set_truth_probe(Box::new(move || crew_core::status::live_states_now(&state).unwrap_or_default()));
     wall.set_crew_dirs(crew_board::state::state_dir(), crew_core::history::dir());
     let _ = WALL.set(wall.clone());
     Ok(wall)

@@ -3,10 +3,9 @@
 app's tmux backend (tmux_fixture: a throwaway registry, tmux server, pane
 files and stub ps), with a throwaway git origin and throwaway transcripts. No
 app, no network, no real cache or state: XDG_CACHE_HOME, XDG_STATE_HOME and
-every other path point into a temp dir. What only cmux does (its sessions
-list's spellings, sidebar-state, agent names and colors, restore, how
-crew-reclaim finds cmux) runs against fakecmux, in sections marked "cmux
-only", until that code goes (plan remove-cmux).
+every other path point into a temp dir. What only crew's bash still does
+with cmux (how crew-reclaim finds it) runs against fakecmux, in a section
+marked "cmux only", until that bash goes (plan remove-cmux).
 
 What is asserted:
 
@@ -21,8 +20,8 @@ What is asserted:
   - archive refuses a mid-turn or busy agent, closes an idle workspace (its
     sessions and record go) and remembers every pane's session, and puts the
     old record back when the close fails;
-  - restore (on cmux) reopens the cwd with its title, color and `claude
-    --resume`, and forget drops a record; two writers at once keep both;
+  - restore refuses a cwd with no record or one that is gone, and forget
+    drops a record; two writers at once keep both;
   - merged() is true for a landed branch, false for an unlanded one and for
     main; dormant_days() reads integrations.json and defaults to 5;
   - crew-sweep finds orphaned, merged and dormant workspaces machine-wide,
@@ -417,24 +416,6 @@ M.kill_pane(PA)
 check("a pane whose tmux session ended is dropped from the registry when it is read",
       W.lifecycle(WA) == "none" and PA not in [p["id"] for p in M.panes()], json.dumps(M.panes()))
 
-# cmux only: how its sessions list is asked and spelled, and its sidebar.
-# remove-cmux: stays on fakecmux — cmux-only, goes with the cmux backend.
-print("live list and lifecycle (cmux only)")
-on_cmux()
-put_rows([ws("ws-1", A), ws("ws-2", B)])
-put_sessions([sess("ws-1", "s-ask", "needsInput")])
-check("cmux: a session record waiting on a prompt is mid-turn", W.lifecycle("ws-1") == "running")
-check("cmux: sessions list is read with --all", "sessions list --json --all" in log())
-put_sessions([sess("ws-1", "s-dead", "running", pid=False)])
-check("cmux: a running record whose pid is gone is not mid-turn", W.lifecycle("ws-1") == "idle")
-put_sessions([{"workspaceId": "ws-1", "sessionId": "s-moved", "lifecycle": "running"}])
-check("cmux: camelCase field names still read", W.lifecycle("ws-1") == "running")
-os.remove(os.path.join(FAKE_DIR, "sessions.json"))
-with open(os.path.join(FAKE_DIR, "sessions.json"), "w") as fh:
-    fh.write("not json")
-put_rows([ws("ws-1", A, claude="Idle"), ws("ws-2", B)])
-check("cmux: an unreadable sessions list falls back to sidebar-state", W.lifecycle("ws-1") == "idle")
-
 # --- archive, restore, forget -----------------------------------------------------
 print("archive store (tmux)")
 on_tmux()
@@ -464,9 +445,6 @@ W.archive(WC)
 rec = W.load_archive().get(A) or {}
 check("a second archive on the same cwd takes the label and keeps the first one's sessions",
       rec.get("title") == "alpha-2" and rec.get("sessions") == ["s-3", "s-new", "s-old"], json.dumps(rec))
-# What cmux would have remembered: restore below runs on fakecmux.
-W._update(lambda r: r.__setitem__(A, dict(r[A], title="alpha", session_id="s-new", color="#123456",
-                                            sessions=["s-new", "s-old"])))
 json.dump({"version": 1, "records": ["not", "a", "dict"]}, open(W.ARCHIVE + ".bad", "w"))
 _saved, W.ARCHIVE = W.ARCHIVE, W.ARCHIVE + ".bad"
 try:
@@ -501,30 +479,12 @@ M.pane(None, WB, B)
 close_fails(lambda: W.archive(WB))
 check("…or none, when there was none", B not in W.load_archive())
 
-# cmux only: its sessions carry an agent name and a workspace a color;
-# restore reopens through cmux. remove-cmux: stays on fakecmux — restore on
-# tmux shows the workspace with /usr/bin/open seamux://focus, which would
-# bring the person's own seamux app forward, and nothing stubs it.
-print("archive store (cmux only)")
-on_cmux()
-put_rows([ws("ws-9", B, process=True, title="beta")])
-put_sessions([sess("ws-9", "s-b9"), dict(sess("ws-9", "s-codex", active=False, at=3), agent="codex")])
-W.forget(B)
-ok, msg = W.archive("ws-9")
-rec = W.load_archive().get(B) or {}
-check("cmux: archive remembers the color, and only Claude's sessions, since restore runs `claude --resume`",
-      ok and rec.get("color") == "#123456" and rec.get("sessions") == ["s-b9"], msg + json.dumps(rec))
-W.forget(B)
-put_rows([])
-open(os.path.join(FAKE_DIR, "cmux.log"), "w").close()
-ok, msg = W.restore(A)
-new = rows()[0] if rows() else {}
-check("restore opens the cwd with the title and `claude --resume`",
-      ok and new.get("current_directory") == A and new.get("title") == "alpha"
-      and new.get("command") == "claude --resume s-new", json.dumps(new))
-check("…sets the color back", new.get("custom_color") == "#123456")
-check("…and drops the record", A not in W.load_archive())
-check("restore of a cwd with no record refuses", not W.restore(A)[0])
+# A successful restore opens a workspace and shows it with /usr/bin/open
+# seamux://focus, which would bring the person's own seamux app forward and
+# nothing stubs it: only the refusals run here.
+print("restore and forget")
+on_tmux()
+check("restore of a cwd with no record refuses", not W.restore(os.path.join(T, "never"))[0])
 W._update(lambda r: r.__setitem__(os.path.join(T, "gone"), {"cwd": os.path.join(T, "gone")}))
 ok, msg = W.restore(os.path.join(T, "gone"))
 check("restore of a cwd that is gone refuses", not ok and "no longer exists" in msg, msg)
@@ -1084,8 +1044,8 @@ rc, out = reclaim("--dry-run", W1)
 check("…and alone in it, the folder comes from the registry and nothing else is open",
       "no other workspace is open here" in out and "no directory for" not in out and os.path.isdir(landed), out)
 
-# remove-cmux: stays on fakecmux — how crew-reclaim finds cmux (CREW_CMUX)
-# is cmux-only, and goes with it.
+# remove-cmux: stays on fakecmux — how crew-reclaim's bash finds cmux
+# (CREW_CMUX) is cmux-only, and goes with that bash (increment 8).
 print("crew-reclaim (cmux only)")
 on_cmux()
 put_rows([ws("ws-l", landed, process=True, title="landed")])
@@ -1097,10 +1057,8 @@ rc, out = reclaim("--dry-run", "ws-l", CREW_CMUX="fakecmux-bare",
                   PATH=bare_dir + os.pathsep + os.environ["PATH"])
 check("cmux: CREW_CMUX as a bare name on PATH is found, not 'cmux not found'",
       rc == 0 and "no other workspace is open here" in out and "could not tell whether another" not in out, out)
-rc, out = reclaim("--dry-run", landed, CREW_CMUX=os.path.join(T, "no-such-cmux"))
-check("cmux: a cmux that cannot be found is a blocker, not 'no other workspace'",
-      rc == 1 and "could not tell whether another workspace is open here" in out and "no other workspace is open" not in out
-      and os.path.isdir(landed), out)
+# (A cmux that cannot be found no longer blocks: seamux workspaces lists the
+# app's tmux registry whatever CREW_CMUX says.)
 
 print("crew-reclaim (tmux)")
 on_tmux()

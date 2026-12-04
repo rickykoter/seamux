@@ -1,8 +1,6 @@
 //! tmux helpers the app's tmux backend, the doctor, the Bosun and the app's
 //! terminals share: where tmux is, quoting a shell word, the claude command
 //! line, one tmux call on a socket, and letting modified keys through.
-//! (They lived in native.rs beside cmux's local-tmux sessions; plan
-//! remove-cmux moved them here so that file can go.)
 
 use std::process::Command;
 

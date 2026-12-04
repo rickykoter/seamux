@@ -12,15 +12,14 @@ use crate::pyval::truthy;
 
 pub struct Writer {
     pub dry: bool,
-    /// The app's tmux backend, when it is in use and has workspaces.
+    /// The app's tmux backend, when its registry has workspaces.
     pub tmux: Option<TmuxBackend>,
 }
 
 impl Writer {
     pub fn connect(dry: bool) -> Writer {
-        // Only a tmux backend in use (tmux::in_play): a registry left from an
-        // earlier run is not synced.
-        let tmux = crew_core::backend::tmux::in_play().filter(|b| b.facts().is_ok_and(|f| !f.is_empty()));
+        // Only a registry with workspaces in it is synced.
+        let tmux = Some(crew_core::backend::tmux::TmuxBackend::default()).filter(|b| b.facts().is_ok_and(|f| !f.is_empty()));
         Writer { dry, tmux }
     }
 
