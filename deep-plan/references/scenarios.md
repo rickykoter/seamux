@@ -213,9 +213,12 @@ Any of the four steps may name a recipe instead of a command:
 `"setup": { "recipe": "app-ui" }` runs that recipe's `run` from
 `.seamux/verify.json`, in its `cwd`, with its `env` on top of the sandbox's
 (`${worktree}` is the judge's checkout). The harness then builds the way
-the checks do, from one copy. A recipe the file lacks, one with `steps`
-instead of a single `run`, or one whose env takes a `${slot}` is a config
-error naming it, and the judge gives no verdict.
+the checks do, from one copy. The recipe's own `timeout` holds for its
+step. A recipe the file lacks, one with `steps` instead of a single `run`,
+one with `prereqs` or `uses` (which the judge would not probe or take), or
+one whose env takes a `${slot}` is a config error naming it, and the judge
+gives no verdict. A pack's scenarios block is checked for the step's shape
+only, since its recipes land with it.
 
 The person's environment reaches a harness only by name. `env` lists
 variables its commands get (a deploy token); `judgeEnv` lists ones the

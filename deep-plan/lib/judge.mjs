@@ -327,10 +327,12 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       // env on top of the sandbox's).
       const setup = harnessStep(h.setup, wt), start = harnessStep(h.start, wt), ready = harnessStep(h.ready, wt), teardown = harnessStep(h.teardown, wt);
       const envOf = st => ({ ...env, ...st.env });
+      // A recipe's own timeout (seconds) holds for its step; else the harness's.
+      const limitOf = st => st.timeout ? st.timeout * 1000 : limit;
       try {
         if (setup) {
           fs.appendFileSync(hlog, `$ ${setup.label}\n`);
-          const r = spawnSync("sh", ["-c", `(\n${setup.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(setup), timeout: limit, killSignal: "SIGKILL" });
+          const r = spawnSync("sh", ["-c", `(\n${setup.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(setup), timeout: limitOf(setup), killSignal: "SIGKILL" });
           if (r.status !== 0) broke = harnessFail(`the harness setup exited ${r.status === null ? "on its timeout" : r.status}`);
           lap("setup");
         }
@@ -387,7 +389,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         // start that never got ready, or a judging (a QA undeploy).
         if (teardown) {
           fs.appendFileSync(hlog, `$ ${teardown.label}\n`);
-          const r = spawnSync("sh", ["-c", `(\n${teardown.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(teardown), timeout: limit, killSignal: "SIGKILL" });
+          const r = spawnSync("sh", ["-c", `(\n${teardown.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(teardown), timeout: limitOf(teardown), killSignal: "SIGKILL" });
           if (r.status !== 0) fs.appendFileSync(hlog, `teardown exited ${r.status === null ? "on its timeout" : r.status}\n`);
           lap("teardown");
         }

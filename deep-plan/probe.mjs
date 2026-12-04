@@ -10246,6 +10246,8 @@ if (want("scenarios: harness steps that name recipes")) {
     { id: "down", kind: "test", run: `echo down > '${OUT}/down.txt'` },
     { id: "multi", kind: "test", steps: [{ run: "true" }, { run: "true" }] },
     { id: "slotty", kind: "test", run: "true", env: { P: "${slot}" } },
+    { id: "needy", kind: "test", run: "true", prereqs: [{ name: "db", probe: "true" }] },
+    { id: "slow", kind: "test", run: `sleep 3; echo slow > '${OUT}/slow.txt'`, timeout: 10 },
   ];
   fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes }));
   const cfgOk = { harness: { setup: { recipe: "prep" }, start: { recipe: "serve" }, ready: `node -e "${rdy}"`, teardown: { recipe: "down" },
@@ -10294,6 +10296,21 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     e3.length === 1 && /recipe slotty, whose env takes a \$\{slot\}/.test(e3[0]), JSON.stringify(e3));
   ok("recipe steps: a step object other than {recipe} is refused; a good one resolves with no error",
     e4.length === 1 && e5.length === 1 && /is a shell command, or \{"recipe": "<id>"\}/.test(e4[0]) && e6.length === 0, JSON.stringify([e4, e5, e6]));
+  const e7 = errsFor({ setup: { recipe: "needy" } });
+  ok("recipe steps: a recipe with prereqs is refused, since the judge would not probe them",
+    e7.length === 1 && /recipe needy, which has prereqs/.test(e7[0]), JSON.stringify(e7));
+  // The recipe's own timeout outlasts the harness's 2s for its step.
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness: { setup: { recipe: "slow" }, timeout: 2 } }));
+  const r3 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs"], { encoding: "utf8", env: RENV, cwd: R });
+  ok("recipe steps: a recipe's own timeout holds for its step, over the harness's",
+    r3.status === 0 && fs.existsSync(path.join(OUT, "slow.txt")), r3.stdout + r3.stderr);
+  // A pack's scenarios block names recipes it cannot see yet: shape only.
+  const pk = inNode(`console.log(JSON.stringify(S.scenariosConfig(${JSON.stringify(path.join(TMP, "rs-none"))}, { recipes: false }).errors))`);
+  fs.mkdirSync(path.join(TMP, "rs-none", ".seamux"), { recursive: true });
+  fs.writeFileSync(path.join(TMP, "rs-none", ".seamux", "scenarios.json"), JSON.stringify({ harness: { setup: { recipe: "app-ui" } } }));
+  const pk2 = inNode(`console.log(JSON.stringify([S.scenariosConfig(${JSON.stringify(path.join(TMP, "rs-none"))}, { recipes: false }).errors, S.scenariosConfig(${JSON.stringify(path.join(TMP, "rs-none"))}).errors.length]))`);
+  ok("recipe steps: with recipes: false (a pack's block) a recipe step is checked for shape only",
+    Array.isArray(pk) && pk2 && pk2[0].length === 0 && pk2[1] === 1, JSON.stringify([pk, pk2]));
   // A config error stops the judge before anything runs, as a bad harness file does.
   errsFor({ setup: { recipe: "nope" } });
   const r2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs"], { encoding: "utf8", env: RENV, cwd: R });

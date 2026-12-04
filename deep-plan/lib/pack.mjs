@@ -262,7 +262,9 @@ export function validatePack(p, dir) {
       try {
         fs.mkdirSync(path.join(tmp, ".seamux"));
         fs.writeFileSync(path.join(tmp, SCENARIOS_REL), JSON.stringify(p.scenarios));
-        errs.push(...scenariosConfig(tmp).errors.map(e => `scenarios: ${e}`));
+        // A recipe step is checked for its shape only: the recipe it names
+        // may come from the repo the pack lands in, or from the pack itself.
+        errs.push(...scenariosConfig(tmp, { recipes: false }).errors.map(e => `scenarios: ${e}`));
       } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     }
   }

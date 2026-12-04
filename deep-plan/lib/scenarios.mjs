@@ -478,10 +478,17 @@ function resolveRecipeSteps(root, h, at, errs, book) {
     if (typeof r._raw.run !== "string" || r._raw.steps !== undefined || r.steps.length !== 1 || r.steps[0].kind !== "run") {
       errs.push(`${at}.${k} names recipe ${v.recipe}, which has steps of its own; a harness step runs a recipe with one run command`); continue;
     }
+    // What check run does around a recipe (probing prereqs, taking locks)
+    // the judge does not, so a recipe that needs it is refused, not run bare.
+    const extra = ["prereqs", "uses"].filter(f => Array.isArray(r[f]) && r[f].length);
+    if (extra.length) {
+      errs.push(`${at}.${k} names recipe ${v.recipe}, which has ${extra.join(" and ")}; a harness step runs a recipe's run command alone, so name one without them`); continue;
+    }
     if (Object.values(r.env || {}).some(x => String(x).includes("${slot}"))) {
       errs.push(`${at}.${k} names recipe ${v.recipe}, whose env takes a \${slot}, which the judge does not hand out`); continue;
     }
-    out[k] = { recipe: r.id, run: r.steps[0].command, cwd: r.cwd || ".", env: r.env || {} };
+    out[k] = { recipe: r.id, run: r.steps[0].command, cwd: r.cwd || ".", env: r.env || {},
+      ...(r._raw.timeout !== undefined ? { timeout: r.timeout } : {}) };
   }
   return out;
 }
@@ -494,10 +501,12 @@ export function harnessStep(v, wt) {
   const q = x => `'${String(x).replace(/'/g, `'\\''`)}'`;
   const command = v.cwd && v.cwd !== "." ? `cd ${q(v.cwd)} && ${v.run}` : v.run;
   const env = Object.fromEntries(Object.entries(v.env || {}).map(([k, x]) => [k, String(x).replaceAll("${worktree}", wt)]));
-  return { command, env, label: `recipe ${v.recipe}: ${v.run}` };
+  return { command, env, label: `recipe ${v.recipe}: ${v.run}`, ...(v.timeout ? { timeout: v.timeout } : {}) };
 }
 export const HARNESS_FIELDS = ["description", "setup", "start", "ready", "teardown", "export", "env", "judgeEnv", "timeout"];
-export function scenariosConfig(root) {
+// recipes: false checks a recipe step's shape only, leaving it unresolved
+// (a pack's scenarios block, read before it lands in a repo).
+export function scenariosConfig(root, { recipes = true } = {}) {
   const f = path.join(root || ".", SCENARIOS_REL);
   let raw = null;
   try { raw = JSON.parse(fs.readFileSync(f, "utf8")); }
@@ -506,7 +515,7 @@ export function scenariosConfig(root) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { file: f, harnesses: {}, errors: [`${SCENARIOS_REL}: must be an object`] };
   const book = {};
   let h = raw.harness;
-  if (h !== undefined) { const e = harnessErrors(h, "harness"); errs.push(...e); if (!e.length) h = resolveRecipeSteps(root, h, "harness", errs, book); }
+  if (h !== undefined) { const e = harnessErrors(h, "harness"); errs.push(...e); if (!e.length && recipes) h = resolveRecipeSteps(root, h, "harness", errs, book); }
   let hs = raw.harnesses;
   if (hs !== undefined) {
     if (!hs || typeof hs !== "object" || Array.isArray(hs)) errs.push("harnesses maps names to harnesses");
@@ -516,7 +525,7 @@ export function scenariosConfig(root) {
         if (!HARNESS_NAME.test(n) || n === "default") { errs.push(`harnesses.${n}: a name is lowercase letters, digits and dashes, and not "default"`); continue; }
         const e = harnessErrors(x, `harnesses.${n}`);
         errs.push(...e);
-        if (!e.length) hs[n] = resolveRecipeSteps(root, x, `harnesses.${n}`, errs, book);
+        if (!e.length && recipes) hs[n] = resolveRecipeSteps(root, x, `harnesses.${n}`, errs, book);
       }
     }
   }
