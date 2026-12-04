@@ -40,11 +40,5 @@
     es = null;
   }
   document.addEventListener("visibilitychange", function(){ seen(!document.hidden); });
-  // Framed by the app, a hidden window's page hears no visibilitychange: the
-  // app says so itself.
-  window.addEventListener("message", function(ev){
-    if (ev.source !== window.parent || ev.source === window || PARENTS.indexOf(ev.origin) < 0) return;
-    if (ev.data && ev.data.crew === "seen") seen(!!ev.data.on);
-  });
 })();
 </script>

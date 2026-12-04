@@ -2,6 +2,8 @@
 // while any runs or lately ended ("2 running · npm run dev · pytest"), and
 // a list above it on click, with each one's last output and Stop.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { onShown } from "./seen";
 
 type Shell = {
   id: string;
@@ -79,6 +81,10 @@ export class BgStrip {
   private gen = 0;
 
   constructor(private say: (text: string) => void) {
+    onShown(() => this.look());
+    // A pane's record, or a tool use there, which can start a shell.
+    void listen("hub:panes", () => this.look());
+    void listen("hub:acts", () => this.look());
     this.el.hidden = true;
     this.list.hidden = true;
     this.list.setAttribute("role", "dialog");
@@ -108,6 +114,12 @@ export class BgStrip {
     if (surface) void this.poll();
   }
 
+  /** Its pane came on screen: read the shells now. */
+  look(): void {
+    clearTimeout(this.timer);
+    if (this.surface) void this.poll();
+  }
+
   private async poll(): Promise<void> {
     const gen = this.gen;
     const surface = this.surface;
@@ -120,7 +132,11 @@ export class BgStrip {
       this.draw();
     }
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => void this.poll(), POLL_MS);
+    // Told, not polled: a tool use in the pane (hub:acts) can start a shell.
+    // Only a shell still running, or the list open on its tails, is read
+    // again on a timer, and only while the window shows.
+    const live = this.open || this.shells.some((s) => s.state === "running");
+    this.timer = live && seen && !document.hidden ? window.setTimeout(() => void this.poll(), POLL_MS) : 0;
   }
 
   private toggle(to = !this.open): void {

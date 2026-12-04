@@ -452,7 +452,10 @@ function cmdOpen() {
   // --view-only: someone only wants to look (deep-plan diff); no reviewer hint.
   if (!flag("view-only") && !review.reviewedAt)
     say(review.policy.reviewer === "panel"
-      ? `  next:  run the review panel: the /lookout:review workflow with args {"reviews": ["${id}"], "ingest": "agent"}`
+      ? `  next:  run the review panel: the /lookout:review workflow with args {"reviews": ["${id}"], "ingest": "agent"}` +
+        // A cloud session loads the repo's copy as skills, not as a plugin,
+        // so the workflow's name may not resolve there: name its script too.
+        (detectHost().host === "remote" ? `\n         (in a cloud session, by scriptPath: ${path.join(HERE, "workflows", "review.js")})` : "")
       : `  next:  brief ONE reviewer subagent with \`lookout prompt ${id}\``);
 }
 
@@ -842,12 +845,13 @@ function usage() {
                             compare exits 1 when a case does worse). Real model spend.
   lookout gh listen <pr-url> [--timeout S] [--cwd DIR] [--json]
                             wait for the PR's next state change (gh event listen, gh 2.105+):
-                            exit 0 changed, 2 no change by the timeout (600s), 3 gh cannot listen here
+                            exit 0 changed, 2 no change by the timeout (600s), 3 gh cannot listen here,
+                            4 it cannot listen to this PR (HTTP 403 or 404: deleted, or a repo the token can't see)
   lookout gh prs <owner/repo> <n>… [--cwd DIR] [--force] [--json]
                             those PRs' state and checks (fail, running, pass, gate) in one read;
                             a gate is a check waiting on people (.seamux/prs.json gates)
   lookout render <id>       redraw the page from the store
-  lookout sync <id>         re-rank and redraw (crew's intent server runs it after a page edit)
+  lookout sync <id>         re-rank and redraw (the page's server runs it after a page edit)
   lookout show <id> [--json]
   lookout list [--json] [--root DIR]
   lookout setup             engine pointer, ~/.local/bin shim, pinned highlight.js
@@ -986,7 +990,9 @@ function cmdGh() {
 // `lookout gh listen <pr-url>`: wait for the PR's next state change (lib/
 // github.mjs listen). Exit 0 on an event (with --json, the event as one
 // line), 2 when none came before --timeout (600s), 3 when gh cannot listen
-// here for good, 1 on any other failure. The reason goes to stderr.
+// here for good, 4 when it cannot listen to this PR (a bare HTTP 403 or 404:
+// a deleted PR, or a repo the token can't see), 1 on any other failure. The
+// reason goes to stderr.
 async function cmdGhListen(url) {
   if (!url || !GH.PR_URL.test(url)) die("gh listen <https://github.com/owner/repo/pull/N> [--timeout S] [--cwd DIR] [--json]");
   const r = await GH.listen(url, { timeoutS: Number(opt("timeout")) || 600, cwd: opt("cwd") || undefined });

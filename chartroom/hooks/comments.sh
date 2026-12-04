@@ -5,5 +5,14 @@
 ROOMS="${CHARTROOM_HOME:-$HOME/.claude/chartroom}/rooms.json"
 [ -f "$ROOMS" ] || exit 0
 case $0 in */*) HOOKS=${0%/*} ;; *) HOOKS=. ;; esac
-command -v node >/dev/null 2>&1 || exit 0
-exec node "$HOOKS/comments.mjs"
+# Node the way bin/chartroom finds it: a session started from an app (not a
+# login shell) may have no version manager on PATH.
+if command -v node >/dev/null 2>&1; then
+  NODE=node
+else
+  for c in "$HOME/.asdf/shims/node" /opt/homebrew/bin/node /usr/local/bin/node; do
+    [ -x "$c" ] && NODE="$c" && break
+  done
+fi
+[ -n "${NODE:-}" ] || exit 0
+exec "$NODE" "$HOOKS/comments.mjs"

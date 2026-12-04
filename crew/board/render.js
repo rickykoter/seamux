@@ -11,11 +11,15 @@
 // The DOM, however, IS shared across worlds. So this function touches only `document`,
 // carries no cross-push state in `window`, and stashes what it must remember on an
 // element attribute instead. That makes a push self-contained and the page inert HTML.
-function __boardRender(d) {
+function __boardRender(d, env) {
+  // Drawn in a page of its own, or (env) inside the seamux app's page: env.root
+  // is where its elements are (a shadow root), env.host carries the marks a
+  // page's <html> would, and env.app is set there. Left out, it is the page.
+  var R = (env && env.root) || document;
   // The tiers' colours are board.html's tokens, so they follow its light and
   // dark palettes; no hex here assumes a ground.
   var COL = { attend: "var(--attend)", running: "var(--running)", wilt: "var(--wilt)", done: "var(--done)", quiet: "var(--quiet)" };
-  var $ = function (id) { return document.getElementById(id); };
+  var $ = function (id) { return R.getElementById(id); };
   // Tooltips for the small targets. The row itself deliberately has none: a
   // tooltip on the whole row fires whenever the pointer rests anywhere on the
   // board, which is most of the time you are reading it.
@@ -191,8 +195,8 @@ function __boardRender(d) {
     // board -- it BLANKS it, because the push is one script and the rows are set
     // further down. Motion is the least important thing on this page and must
     // never be the reason it goes dark.
-    if (!document.querySelectorAll) return was;
-    var els = document.querySelectorAll("#rows .row[data-id]");
+    if (!R.querySelectorAll) return was;
+    var els = R.querySelectorAll("#rows .row[data-id]");
     for (var i = 0; i < els.length; i++) {
       var id = els[i].getAttribute("data-id");
       was.at[id] = at(els[i]);
@@ -227,8 +231,8 @@ function __boardRender(d) {
   // Nothing is left on the style attribute afterwards, which matters because the
   // next push replaces this node anyway.
   function slide(was) {
-    if (reduced || !document.querySelectorAll) return;
-    var els = document.querySelectorAll("#rows .row[data-id]");
+    if (reduced || !R.querySelectorAll) return;
+    var els = R.querySelectorAll("#rows .row[data-id]");
     if (!els.length || !els[0].animate) return;      // no WAAPI: leave it static
 
     // The accent means "this OVERTOOK something", so it is measured against the
@@ -240,7 +244,7 @@ function __boardRender(d) {
     for (var k in was.at) { if (Object.prototype.hasOwnProperty.call(was.at, k)) { first = false; break; } }
     // Every card this page has drawn, kept on #rows across pushes: a card
     // that drops out for a push and comes back is not news.
-    var host = document.getElementById("rows"), seen = {};
+    var host = R.getElementById("rows"), seen = {};
     try { seen = JSON.parse((host && host.getAttribute("data-seen")) || "{}"); } catch (e) { seen = {}; }
     for (var s = 0; s < els.length; s++) {
       var sid = els[s].getAttribute("data-id");
@@ -1009,7 +1013,7 @@ function __boardRender(d) {
   // Mute / tuck, as the app's views offer it: only framed by the app, which
   // keeps tucked.json (intent.js hands the choice to it), and only for a row
   // that is a workspace.
-  var inApp = (function () { try { return !!window.parent && window.parent !== window; } catch (e) { return false; } })();
+  var inApp = !!(env && env.app) || (function () { try { return !!window.parent && window.parent !== window; } catch (e) { return false; } })();
   // One verb for putting a row away: Hide, with when it comes back. The
   // snooze presets (intent.js turns each into an end time at the click) sit
   // between the other two, set apart by dividers. Whatever hides a row now, its item
@@ -1317,11 +1321,11 @@ function __boardRender(d) {
   host.setAttribute("data-ag-seen", JSON.stringify(nextAg));
   // A running row's elapsed time is drawn here, not pushed: one ticker for
   // the page, installed once (its mark is on the DOM, which outlives pushes).
-  var docEl = document.documentElement;
+  var docEl = (env && env.host) || document.documentElement;
   if (docEl && docEl.getAttribute("data-ag-tick") !== "1" && typeof setInterval === "function") {
     docEl.setAttribute("data-ag-tick", "1");
     setInterval(function () {
-      var els = document.querySelectorAll(".ag .at[data-t0]:not([data-t1])");
+      var els = R.querySelectorAll(".ag .at[data-t0]:not([data-t1])");
       for (var i = 0; i < els.length; i++) els[i].textContent = took(Date.now() - Number(els[i].getAttribute("data-t0")));
     }, 15000);
   }
@@ -1420,3 +1424,7 @@ function __boardRender(d) {
   st.className = d.stale ? "stale" : "";
   return rows.length;
 }
+
+// The seamux app imports this file into its own page (app/ui/board.ts), where a
+// declaration is the module's alone: it is put where the app finds it.
+if (typeof globalThis !== "undefined") globalThis.__boardRender = __boardRender;

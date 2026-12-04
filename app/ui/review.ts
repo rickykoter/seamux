@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
+import { onShown } from "./seen";
 
 // A job as review_app.rs serves it.
 /** What review_app's orphan() refusal says: an agent from the last session still runs there. */
@@ -263,6 +264,7 @@ function stepOf(status: string): number {
 
 /** The Lookout tab: reviews on the left, the one picked filling the right. */
 export class ReviewView {
+  private clockTimer = 0;
   private jobs: Job[] = [];
   private others: Other[] = [];
   private picks: Picks | null = null;
@@ -482,24 +484,50 @@ export class ReviewView {
       void invoke("open_url", { url: a.href }).catch((err) => (this.err.textContent = String(err)));
     });
 
-    window.setInterval(() => {
+    // The ages tick only while someone can read them (clockRuns).
+    document.addEventListener("visibilitychange", () => this.clockRuns());
+  }
+
+  /** The "since" ages count up each second while the tab and the window
+   *  show; hidden, nothing ticks, and showing again puts them right at once. */
+  private clockRuns(): void {
+    const on = this.shown && !document.hidden;
+    if (on === !!this.clockTimer) return;
+    if (!on) {
+      clearInterval(this.clockTimer);
+      this.clockTimer = 0;
+      return;
+    }
+    const tick = () => {
       const now = Date.now() / 1000;
       for (const s of this.root.querySelectorAll<HTMLElement>("[data-since]")) s.textContent = clock(now - Number(s.dataset.since));
-    }, 1000);
+    };
+    tick();
+    this.clockTimer = window.setInterval(tick, 1000);
   }
 
   async begin(): Promise<void> {
     await listen<Job[]>("review:frame", (e) => this.take(e.payload));
     this.take(await invoke<Job[]>("review_jobs"));
     void this.loadOthers();
-    window.setInterval(() => void this.loadOthers(), 30_000);
     void this.loadPrs();
-    window.setInterval(() => void this.loadPrs(), 30_000);
-    // A landing moves on its own: the one on show is read every few seconds.
-    window.setInterval(() => {
+    // Told, not polled: the hub says when a review or a landing changes, and
+    // the window coming back reads both again.
+    const lists = () => {
+      void this.loadOthers();
+      void this.loadPrs();
+    };
+    // A landing moves on its own: the one on show is read again as it does.
+    const landing = () => {
       const pr = this.prFor(this.selected);
-      if (!document.hidden && this.root.isConnected && pr?.merge) void this.loadLanding(pr, true);
-    }, 4000);
+      if (this.root.isConnected && pr?.merge) void this.loadLanding(pr, true);
+    };
+    void listen("hub:reviews", lists);
+    void listen("hub:landings", landing);
+    onShown(() => {
+      lists();
+      landing();
+    });
   }
 
   private async loadPrs(): Promise<void> {
@@ -575,14 +603,29 @@ export class ReviewView {
   /** A change's landing, from a Dock card's land log or the Wake's chip:
    *  its review (or its PR row) picked, at the Land stage. */
   async focusLanding(cwd: string, merge: string): Promise<void> {
-    if (!this.prs.some((p) => p.merge?.sha === merge)) await this.loadPrs();
-    const pr = this.prs.find((p) => p.merge?.sha === merge && (!cwd || p.cwd === cwd)) ?? this.prs.find((p) => p.merge?.sha === merge);
+    await this.focusPrBy((p) => p.merge?.sha === merge, cwd, "land");
+  }
+
+  /** A pull request, from the Wake's Lookout button on its card: its review
+   *  (or its PR row) picked, at the stage it has reached. */
+  async focusPr(cwd: string, url: string): Promise<void> {
+    const u = url.toLowerCase();
+    await this.focusPrBy((p) => p.url.toLowerCase() === u, cwd);
+  }
+
+  /** The PR row that matches, in cwd's workspace when there are two. A stage
+   *  picked by hand earlier gives way to the one asked for, or to the one
+   *  the PR has reached. */
+  private async focusPrBy(match: (p: PrRow) => boolean, cwd: string, stage?: Stage): Promise<void> {
+    if (!this.prs.some(match)) await this.loadPrs();
+    const pr = this.prs.find((p) => match(p) && (!cwd || p.cwd === cwd)) ?? this.prs.find(match);
     if (!pr) return;
     const same = (u: string) => u.toLowerCase() === pr.url.toLowerCase();
     const job = this.jobs.find((j) => j.repo && j.pr && same(`https://github.com/${j.repo}/pull/${j.pr}`));
     const other = this.others.find((o) => o.gh?.url && same(o.gh.url));
     const sel = job ? `job:${job.id}` : other ? `other:${other.id}` : `pr:${pr.url}`;
-    this.stageSel.set(sel, "land");
+    if (stage) this.stageSel.set(sel, stage);
+    else this.stageSel.delete(sel);
     await this.loadLanding(pr, false);
     this.pick(sel);
   }
@@ -627,6 +670,7 @@ export class ReviewView {
   setShown(on: boolean): void {
     this.shown = on;
     this.tellLooking();
+    this.clockRuns();
   }
 
   /**

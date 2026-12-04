@@ -84,6 +84,27 @@ pub fn server_gone(err: &str) -> bool {
         || (err.contains("error connecting") && (err.contains("(No such file or directory)") || err.contains("(Connection refused)")))
 }
 
+/// The hook that says a session closed: a slot of its own in the hook's
+/// list, so a tmux.conf's own keep running, and setting it again changes
+/// nothing.
+const CLOSE_HOOK: &str = "session-closed[87]";
+/// The file it writes, beside the registry.
+pub const TOUCHED: &str = "sessions.touch";
+
+/// `s` inside a tmux command's double quotes, its formats not expanded.
+fn tmux_quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' | '"' | '$' => out.extend(['\\', c]),
+            '#' => out.push_str("##"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// What a tmux server says when asked for its sessions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Server {
@@ -532,6 +553,36 @@ impl TmuxBackend {
         })
     }
 
+    /// Have the server write TOUCHED whenever a session closes, however it
+    /// does. A byte each time: an empty write leaves the file's time alone.
+    /// (Nothing runs when the server itself is killed: `follow` hears that.)
+    pub fn tell_closed(&self) -> Result<(), String> {
+        let run = format!("echo > {}", sh_quote(&self.dir.join(TOUCHED).to_string_lossy()));
+        tmux_ok(&self.socket(), &["set-hook", "-g", CLOSE_HOOK, &format!("run-shell -b {}", tmux_quote(&run))]).map(|_| ())
+    }
+
+    /// The server's process; None when none answers.
+    pub fn server_pid(&self) -> Option<i32> {
+        tmux_ok(&self.socket(), &["display-message", "-p", "#{pid}"]).ok()?.trim().parse().ok().filter(|p| *p > 1)
+    }
+
+    /// Wake `key` of `w` when a workspace or pane is recorded or closed here,
+    /// a session ends, or the server does. The server's end is told once:
+    /// follow again on it, and again when there is a server to follow. False
+    /// when there is none now.
+    pub fn follow(&self, w: &crate::watch::Watch, key: &str) -> bool {
+        w.folders(key, vec![crate::watch::Folder::new(&self.dir, |n| n == TOUCHED || n == "workspaces.json")]);
+        // A server from before this hook, or one whose hooks were cleared.
+        let _ = self.tell_closed();
+        match self.server_pid() {
+            Some(pid) => {
+                w.exit(key, pid);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The server's own settings, once a session exists: no bar or prefix
     /// (Claude Code uses Ctrl-B), focus events, modified keys through, and
     /// no exit when the last session ends.
@@ -550,6 +601,11 @@ impl TmuxBackend {
         let features = tmux_ok(&sock, &["show-options", "-s", "terminal-features"]).unwrap_or_default();
         if !has_extkeys(&features) {
             tmux_ok(&sock, &["set-option", "-as", "terminal-features", EXTKEYS_FEATURE])?;
+        }
+        // Without it the sweep still finds a session gone: never a reason not
+        // to start one.
+        if let Err(e) = self.tell_closed() {
+            eprintln!("seamux: tmux: {e}");
         }
         Ok(())
     }
@@ -915,6 +971,117 @@ mod tests {
         assert_eq!(panes(hour), 2, "one that died outside the app waits for the kept read to age");
         assert_eq!(panes(std::time::Duration::ZERO), 1, "a fresh read never reuses one");
         assert_eq!(panes(hour), 1);
+    }
+
+    /// A backend followed under "reg", past its first wakes.
+    fn followed(b: &TmuxBackend) -> (crate::watch::Watch, std::sync::mpsc::Receiver<crate::watch::Wake>) {
+        let (w, rx) = crate::watch::Watch::start().unwrap();
+        assert!(b.follow(&w, "reg"), "there is a server");
+        wake(&rx, 20_000);
+        while wake(&rx, 700) {}
+        (w, rx)
+    }
+
+    /// Whether "reg" woke within `ms`.
+    fn wake(rx: &std::sync::mpsc::Receiver<crate::watch::Wake>, ms: u64) -> bool {
+        rx.recv_timeout(std::time::Duration::from_millis(ms)).is_ok_and(|w| w.keys.contains("reg"))
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tmux_server_killed_outright_is_heard() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("sigkill");
+        f.0.open_workspace(&f.1, "sleep 600").unwrap();
+        let (_w, rx) = followed(&f.0);
+        let pid = f.0.server_pid().unwrap();
+        // SAFETY: kill(2) on this test's own tmux server.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+        assert!(wake(&rx, 20_000), "no hook ran: its process ended");
+        assert!(!f.1.join(TOUCHED).exists(), "and it was not the hook that told");
+        assert_eq!(f.0.server_pid(), None);
+    }
+
+    #[test]
+    fn each_session_that_ends_is_heard_killed_or_run_out() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("closed");
+        let b = &f.0;
+        let (ws, _) = b.open_workspace(&f.1, "sleep 600").unwrap();
+        let cwd = f.1.to_string_lossy().into_owned();
+        let panes: Vec<String> = (0..2).map(|_| b.start_session(&ws, &cwd, "sleep 600").unwrap()).collect();
+        let (_w, rx) = followed(b);
+        for p in &panes {
+            let t = b.target(p).unwrap().unwrap();
+            tmux(&t.socket, &["kill-session", "-t", &format!("={}", t.session)]).unwrap();
+            assert!(wake(&rx, 20_000), "each one: the same file written again must tell again");
+            while wake(&rx, 700) {}
+        }
+        // One whose program ends by itself.
+        tmux(&b.socket(), &["new-session", "-d", "-s", "brief", "sleep 2"]).unwrap();
+        while wake(&rx, 700) {}
+        assert!(wake(&rx, 20_000), "run out");
+    }
+
+    #[test]
+    fn a_server_from_before_the_hook_gets_it_and_a_persons_own_hooks_stay() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("oldserver");
+        let b = &f.0;
+        b.open_workspace(&f.1, "sleep 600").unwrap();
+        let hooks = || String::from_utf8_lossy(&tmux(&b.socket(), &["show-hooks", "-g", "session-closed"]).unwrap().stdout).into_owned();
+        tmux(&b.socket(), &["set-hook", "-gu", CLOSE_HOOK]).unwrap();
+        tmux(&b.socket(), &["set-hook", "-g", "session-closed[3]", "set-option -g @theirs 1"]).unwrap();
+        assert!(!hooks().contains(TOUCHED), "{}", hooks());
+        for _ in 0..2 {
+            b.tell_closed().unwrap();
+        }
+        let h = hooks();
+        assert_eq!(h.matches(TOUCHED).count(), 1, "set again, it is the same one: {h}");
+        assert!(h.contains("@theirs"), "{h}");
+    }
+
+    #[test]
+    fn a_folder_of_any_name_reaches_the_shell_as_it_is() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("quote");
+        // The socket stays short; only the folder written to is odd.
+        let odd = f.1.join("a 'b\" #{pid} #(id) $HOME \\ ;x");
+        fs::create_dir_all(&odd).unwrap();
+        tmux(&f.0.socket(), &["new-session", "-d", "-s", "keep", "sleep 600"]).unwrap();
+        let run = format!("echo > {}", sh_quote(&odd.join(TOUCHED).to_string_lossy()));
+        tmux_ok(&f.0.socket(), &["set-hook", "-g", CLOSE_HOOK, &format!("run-shell -b {}", tmux_quote(&run))]).unwrap();
+        tmux(&f.0.socket(), &["new-session", "-d", "-s", "brief", "sleep 600"]).unwrap();
+        tmux(&f.0.socket(), &["kill-session", "-t", "=brief"]).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !odd.join(TOUCHED).exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(odd.join(TOUCHED).exists());
+        assert_eq!(fs::read_dir(&odd).unwrap().count(), 1, "and nothing else was written");
+    }
+
+    #[test]
+    fn with_no_server_there_is_nothing_to_follow_yet() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("noserver");
+        let (w, rx) = crate::watch::Watch::start().unwrap();
+        assert!(!f.0.follow(&w, "reg"));
+        wake(&rx, 20_000);
+        while wake(&rx, 700) {}
+        f.0.open_workspace(&f.1, "sleep 600").unwrap();
+        assert!(wake(&rx, 20_000), "the registry says a first pane was made");
+        assert!(f.0.follow(&w, "reg"), "and now there is a server");
     }
 
     #[test]

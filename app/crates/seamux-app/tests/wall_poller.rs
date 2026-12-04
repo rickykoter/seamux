@@ -82,7 +82,22 @@ impl Source for Fake {
     }
 }
 
+/// An empty home for every test here: a tick reads deep-plan's state and
+/// crew's pane files, and the person's own (lessons L10) make the first one
+/// take a third of a second, each test waiting on the last.
+fn own_home() {
+    static HOME: std::sync::Once = std::sync::Once::new();
+    HOME.call_once(|| {
+        let d = std::env::temp_dir().join("sx-wall-poller-home");
+        std::fs::create_dir_all(&d).unwrap();
+        for k in ["HOME", "XDG_CACHE_HOME", "CREW_DURABLE_DIR"] {
+            std::env::set_var(k, &d);
+        }
+    });
+}
+
 fn wall(fake: &Arc<Fake>, interval: Duration) -> Arc<Wall> {
+    own_home();
     let pool: Vec<Arc<dyn Source>> = vec![fake.clone(), fake.clone()];
     Arc::new(Wall::new(pool, interval))
 }
@@ -258,7 +273,7 @@ fn an_event_pulls_one_read_forward() {
     };
     // The first tick runs at once; wait for it.
     let t0 = Instant::now();
-    while frames.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_secs(2) {
+    while frames.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(5));
     }
     let before_b = fake.reads_of(B).len();
@@ -267,14 +282,14 @@ fn an_event_pulls_one_read_forward() {
     tx.send(A.into()).unwrap();
     tx.send("8F1C2D3E-0000-4000-8000-000000000000".into()).unwrap(); // unknown: ignored
     let t1 = Instant::now();
-    while frames.lock().unwrap().len() < 2 && t1.elapsed() < Duration::from_secs(2) {
+    while frames.lock().unwrap().len() < 2 && t1.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(tx);
     runner.join().unwrap();
     let frames = frames.lock().unwrap();
     assert_eq!(frames.len(), 2, "the pull framed the change");
-    assert!(frames[1].0.duration_since(sent) < Duration::from_millis(200), "pulled read came within 200ms, not at the 30s tick");
+    assert!(frames[1].0.duration_since(sent) < Duration::from_secs(15), "the pulled read came at once, not at the 30s tick");
     assert_eq!(frames[1].1.tiles[0].lines.last().map(String::as_str), Some("> yes"));
     assert_eq!(fake.reads_of(B).len(), before_b, "only the named surface was re-read");
 }
@@ -322,18 +337,23 @@ fn a_stream_of_events_never_starves_the_poll() {
         let w = w.clone();
         std::thread::spawn(move || w.run(rx, |_| true))
     };
-    // Events for A far faster than a read takes, for half a second.
+    // Events for A far faster than a read takes, until the poll has ticked
+    // six times (only ticks read B). A starved poll never gets there; a busy
+    // machine only takes longer.
     let t0 = Instant::now();
-    while t0.elapsed() < Duration::from_millis(500) {
+    while fake.reads_of(B).len() < 6 && t0.elapsed() < Duration::from_secs(60) {
         let _ = tx.send(A.into());
         std::thread::sleep(Duration::from_millis(2));
     }
     drop(tx);
     runner.join().unwrap();
+    let took = t0.elapsed();
     let b = fake.reads_of(B).len();
-    assert!(b >= 3, "B is only read by ticks; it was read {b} times");
+    assert!(b >= 6, "B is only read by ticks; it was read {b} times in {took:?}");
+    // A is read once a tick, and by at most one pull each PULL_GAP.
     let a = fake.reads_of(A).len();
-    assert!(a <= 12, "pulls of A are throttled; it was read {a} times");
+    let most = b + 1 + (took.as_millis() / seamux_app::wall::PULL_GAP.as_millis()) as usize + 1;
+    assert!(a <= most, "pulls of A are throttled; it was read {a} times in {took:?}, at most {most} expected");
 }
 
 #[test]

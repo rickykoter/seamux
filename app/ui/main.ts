@@ -20,6 +20,7 @@ import { BosunView } from "./bosun";
 import "./bosun.css";
 import { Palette } from "./palette";
 import { appearanceButton } from "./appearance";
+import { onShown } from "./seen";
 
 // Light, dark or the system's, before anything draws; its button sits just
 // before the connection line.
@@ -200,6 +201,15 @@ window.addEventListener("seamux:land-open", (e) => {
   void reviewView.focusLanding(d?.cwd ?? "", d?.merge ?? "");
 });
 
+// A pull request (the Wake's Lookout button on its card): the change in the
+// Lookout tab, at the stage it has reached.
+window.addEventListener("seamux:pr-open", (e) => {
+  const d = (e as CustomEvent<{ cwd: string; url: string }>).detail;
+  if (!d?.url) return;
+  tabs.select("review");
+  void reviewView.focusPr(d.cwd ?? "", d.url);
+});
+
 // ⌘. (a shell.rs shortcut, so it works in a framed page too): on to the next
 // workspace that needs you.
 void listen<string>("sheet:key", (e) => {
@@ -257,7 +267,10 @@ document.addEventListener("keydown", (e) => {
 const refreshStatus = () =>
   invoke<Status>("backend_status").then(show, (e) => show({ state: "failed", kind: "app", message: String(e) }));
 void refreshStatus();
-setInterval(() => void refreshStatus(), 10_000);
+// Told, not polled: the hub says when workspaces come or go (hub:reg), and
+// the window coming back asks again.
+void listen("hub:reg", () => void refreshStatus());
+onShown(() => void refreshStatus());
 void listen("app:summoned", () => void refreshStatus());
 dockView.start().catch((e) => console.error("dock", e));
 reviewView.begin().catch((e) => console.error("review", e));

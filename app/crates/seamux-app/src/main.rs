@@ -97,7 +97,8 @@ macro_rules! handlers {
             crate::pty_app::pty_reset,
             crate::pty_app::native_session,
             crate::views_app::views_frame,
-            crate::shell::window_seen,
+            crate::board_app::board_state,
+            crate::board_app::board_act,
             crate::radar_app::radar_frame,
             crate::shell::open_in_cmux,
             crate::wake_app::wake_data,
@@ -122,18 +123,23 @@ macro_rules! handlers {
             crate::bosun_app::bosun_ensure,
             crate::bosun_app::bosun_log,
             crate::bosun_app::bosun_send,
-            crate::bosun_app::bosun_report_run
+            crate::bosun_app::bosun_report_run,
+            crate::bosun_app::bosun_outbox,
+            crate::bosun_app::bosun_outbox_send,
+            crate::bosun_app::bosun_outbox_drop
         ]
     };
 }
 
 mod bg_app;
+mod board_app;
 #[cfg(feature = "bridge")]
 mod bridge;
 mod rt;
 mod bosun_app;
 mod clip_app;
 mod held_app;
+mod hub_app;
 mod land_watch;
 mod links_app;
 mod newws_app;
@@ -145,6 +151,7 @@ mod pty_app;
 mod radar_app;
 mod doctor_app;
 mod diff_app;
+mod dialogs_app;
 mod focus_log;
 mod reclaim_app;
 mod resume;
@@ -326,9 +333,9 @@ fn start_watches(app: &rt::AppHandle) {
         shell::ensure_intent();
     });
     // Notifications on the tmux backend; cmux posts its own.
-    notify_app::start(app.clone());
-    wall_app::start(app.clone());
-    views_app::start(app.clone());
+    // The wall, the views and banners, rebuilt when something they
+    // read changed (tmux only).
+    hub_app::start(app.clone());
     review_app::start(app.clone());
     pr_watch::start(app.clone());
     // Merged PRs landed by their land recipes (plan landing).

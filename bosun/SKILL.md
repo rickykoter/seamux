@@ -1,6 +1,6 @@
 ---
 name: "bosun"
-description: "Runs the Bosun, the long-running read-only Claude session over the code root, and hands it questions from any other session. In the Bosun (its system prompt contains 'You are the Bosun'), use it for a sitrep across the repos (branches, open PRs, live workspaces, recent deploys), for every answer, including a queued '[Ask ID from WHO]', which gets a source on every fact and a log entry, and to dispatch real work to a new workspace. In any other session, use it when a question cuts across repos or needs a Snowflake, Datadog, Splunk or Jira lookup and no code change here: ask the Bosun with seamux bosun ask instead of digging through other repos yourself."
+description: "Runs the Bosun, the long-running read-only Claude session over the code root, and hands it questions from any other session. In the Bosun (its system prompt contains 'You are the Bosun'), use it for a sitrep across the repos (branches, open PRs, live workspaces, recent deploys), for every answer, including a queued '[Ask ID from WHO]', which gets a source on every fact and a log entry, and to dispatch real work to a new workspace. In any other session, use it when a question cuts across repos or needs a Snowflake, Datadog, Splunk or Jira lookup and no code change here: ask the Bosun with seamux bosun ask instead of digging through other repos yourself, and answer it yourself when no Bosun runs."
 ---
 
 # Bosun
@@ -18,7 +18,8 @@ dashboards, tickets and data say. Real work goes out to a workspace. The
   skill's references (`~/.claude/crew/bosun` unless `CREW_DURABLE_DIR`
   moves it). That folder is the one place you may write.
 - **Any other session** (a workspace, a plain terminal) is an asker. Read
-  [references/ask.md](references/ask.md) and stop here.
+  [references/ask.md](references/ask.md) and stop here. Without the seamux
+  app there is no Bosun, and ask.md says how to answer without one.
 
 ## Rules that always apply in the Bosun
 
@@ -34,8 +35,10 @@ dashboards, tickets and data say. Real work goes out to a workspace. The
    sandbox refuses shell writes there. Don't look for a way around it. Read
    git without taking locks: `git --no-optional-locks -C <repo> ...`.
 4. **Real work is dispatched, never done here.** A fix, a refactor or a new
-   file goes to a workspace through `seamux bosun dispatch`, which the person
-   approves each time ([references/dispatch.md](references/dispatch.md)).
+   file goes to the outbox with `seamux bosun outbox add`, and the person
+   sends it to a new workspace from the app or a shell
+   ([references/dispatch.md](references/dispatch.md)). You never run
+   `dispatch` or `outbox send` yourself; both are denied.
 5. **Write for a person.** Answers and briefs follow the humanize skill's
    rules: plain verbs, no puffery, the finding first. Never reword an id, a
    path, a command or a citation.
@@ -53,10 +56,9 @@ seamux bosun answer <id> < <dir>/drafts/<id>.md
 #    "sources": [{"kind": "file", "ref": "shop/.ruby-version:1", "label": "..."}]}
 seamux bosun log add < <dir>/drafts/<id>.json
 # real work: a branch ending in a 6-hex id, a brief opening "From the Bosun, log <id>.",
-#   shown to the person first and passed inline so the approval prompt shows it,
-#   with no backtick or $( in it (either keeps the call in the sandbox);
-#   then log it with that id and a {"kind": "workspace", "ref": <path>, "label": <branch>} source
-seamux bosun dispatch <repo> <slug>-<id> --json --brief-text '<the brief>'
+#   written to <dir>/drafts/<id>.md and shown to the person; it waits in the outbox
+#   until they send it. Then log it with that id and an {"kind": "outbox", "ref": <id>, "label": <branch>} source
+seamux bosun outbox add <repo> <slug>-<id> --log <id> --brief <dir>/drafts/<id>.md --json
 # a report run ("[Report <id> run <run>]"): its results, as the report reference says;
 #   it logs the run, so no log add for it
 seamux bosun report done <run> < <dir>/drafts/<run>.json

@@ -794,13 +794,15 @@ struct SlowState<T> {
 /// thread of its own. A hung source then holds back only itself.
 struct Slow<T> {
     fetch: Fetch<T>,
+    /// Told when a refresh lands: what was built from the last answer is old.
+    landed: Arc<dyn Fn() + Send + Sync>,
     ttl: Duration,
     state: Arc<Mutex<SlowState<T>>>,
 }
 
 impl<T: Clone + Send + 'static> Slow<T> {
-    fn new(fetch: Fetch<T>, ttl: Duration) -> Slow<T> {
-        Slow { fetch, ttl, state: Arc::new(Mutex::new(SlowState { last: None, busy: false })) }
+    fn new(fetch: Fetch<T>, ttl: Duration, landed: Arc<dyn Fn() + Send + Sync>) -> Slow<T> {
+        Slow { fetch, landed, ttl, state: Arc::new(Mutex::new(SlowState { last: None, busy: false })) }
     }
 
     /// The last result, or None before the first one lands.
@@ -809,7 +811,7 @@ impl<T: Clone + Send + 'static> Slow<T> {
         let stale = st.last.as_ref().is_none_or(|(at, _)| at.elapsed() >= self.ttl);
         if stale && !st.busy {
             st.busy = true;
-            let (fetch, state) = (self.fetch.clone(), self.state.clone());
+            let (fetch, state, landed) = (self.fetch.clone(), self.state.clone(), self.landed.clone());
             std::thread::spawn(move || {
                 // A fetch that panics must not leave the source busy for good.
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch()))
@@ -817,6 +819,8 @@ impl<T: Clone + Send + 'static> Slow<T> {
                 let mut st = state.lock().unwrap();
                 st.last = Some((Instant::now(), r));
                 st.busy = false;
+                drop(st);
+                landed();
             });
         }
         st.last.as_ref().map(|(_, r)| r.clone())
@@ -851,6 +855,12 @@ pub struct Feed {
 
 impl Feed {
     pub fn new(inputs: Inputs) -> Feed {
+        Feed::new_telling(inputs, Arc::new(|| {}))
+    }
+
+    /// `new`, calling `landed` each time a slow source (deep-plan status, the
+    /// Wake log) has answered afresh: a build made just before used the old.
+    pub fn new_telling(inputs: Inputs, landed: Arc<dyn Fn() + Send + Sync>) -> Feed {
         let wake = inputs.wake;
         Feed {
             state_dir: inputs.state_dir,
@@ -863,8 +873,8 @@ impl Feed {
             published: Mutex::default(),
             tuck: crate::tuck::Store { file: inputs.tuck_file },
             reviews: Mutex::default(),
-            plans: Slow::new(Arc::from(inputs.plans), PLANS_TTL),
-            wake: Slow::new(Arc::new(move || wake(WAKE_ROWS)), WAKE_TTL),
+            plans: Slow::new(Arc::from(inputs.plans), PLANS_TTL, landed.clone()),
+            wake: Slow::new(Arc::new(move || wake(WAKE_ROWS)), WAKE_TTL, landed),
         }
     }
 
@@ -1304,6 +1314,11 @@ impl GapFill {
         }
         let live: Vec<&str> = tiles.iter().map(|t| t.surface.as_str()).collect();
         seen.retain(|s, _| live.contains(&s.as_str()));
+    }
+
+    /// When the oldest pending change is due to be written (ms).
+    pub fn due(&self) -> Option<u64> {
+        self.pending.lock().unwrap().iter().map(|p| p.3 + GAP_GRACE.as_millis() as u64).min()
     }
 
     /// Record each pending change older than GAP_GRACE unless a hook line

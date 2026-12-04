@@ -410,18 +410,18 @@ async function run({ dark = true, width = 1440, tag = "" } = {}) {
   }
 }
 
-// The Dock's PR pill (crew/board/intent.js sends it from the board frame): the
+// The Dock's PR pill (crew/board/intent.js sends it through the board's app bridge): the
 // Wake opens beside the terminal, even with its column folded, on the lane of
 // the group asked for, picked and in view. The demo's worktrees have one PR
-// each, so the board draws no pill: the frame sends its message itself.
+// each, so the board draws no pill: the script sends its message itself.
 async function runPill() {
   const { browser, page, errors } = await launch({ dark: true, width: 1440 });
   try {
     await openApp(page, "dock", { url: srv.url });
-    await page.frameLocator(".dock-board iframe").locator("#rows .row").first().waitFor();
-    const frame = page.frames().find((f) => f.url().includes("/board"));
+    await page.locator(".dock-board").locator("#rows .row").first().waitFor();
+    const rows = page.locator(".dock-board").locator("#rows").first();
     for (const [k, group, want] of [["checkout", "open", "pr:43"], ["search", "done", "pr:41"]]) {
-      await frame.evaluate(([ws, g]) => window.parent.postMessage({ crew: "prs", ws, group: g }, "*"), [byKey[k].id, group]);
+      await rows.evaluate((el, [ws, g]) => el.__app.tell({ crew: "prs", ws, group: g }), [byKey[k].id, group]);
       await page.waitForTimeout(1500);
       const st = await page.evaluate(() => {
         const w = document.querySelector(".dockview .sheet .sheet-wake");

@@ -15,3 +15,5 @@ libc = "0.2"
 sha2 = "0.10"
 # proxy-from-env: honor ALL_PROXY / HTTPS_PROXY / HTTP_PROXY, as urllib does.
 ureq = { version = "2", default-features = false, features = ["tls", "proxy-from-env"] }
+# watch.rs: file events (FSEvents on macOS).
+notify = "9.0.0"

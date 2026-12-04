@@ -5,13 +5,14 @@
 # runs twice: once with python3 reading the payload, once with python3 off
 # PATH so the plain-shell fallback reads it. Then a few checks on the guard
 # itself: the fallback says so, an unreadable payload is waved through loudly,
-# and a long heredoc stays well inside the hook's 5s timeout.
+# and a long heredoc, in a watch and outside one, stays well inside the hook's
+# 15 s timeout, which refuses the command when it runs out (onFailure block).
 #
 #   bash bash-guard/hooks/guard_bash_probe.sh
 set -u
 # A probe run inside a watch session must not test the watch's holds by
 # accident: the cases set SEAMUX_WATCH themselves (`watch` lines).
-unset SEAMUX_WATCH
+unset SEAMUX_WATCH SEAMUX_WATCH_PR GH_REPO GH_HOST
 
 here="$(cd "$(dirname "$0")" && pwd)"
 hook="$here/guard_bash.sh"
@@ -48,13 +49,16 @@ err=""
 outf="$nopy/out-main"
 # SEAMUX_WATCH for the cases: a `watch <slug>:<branch>` line in the cases file
 # sets it for the lines after it, `watch -` clears it, and every other run of
-# the guard has it empty, whatever the probe's own shell has.
+# the guard has it empty, whatever the probe's own shell has. A `watchpr
+# <owner>/<repo>#<n>` line sets SEAMUX_WATCH_PR the same way, and a `watch`
+# line clears it.
 wenv=""
+wpr=""
 hook() {
   if [ "$1" = python3 ]; then
-    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" CMUX_WORKSPACE_ID='' "$bash_bin" "$hook" 2>&1 >"$outf")"
+    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" SEAMUX_WATCH_PR="$wpr" CMUX_WORKSPACE_ID='' "$bash_bin" "$hook" 2>&1 >"$outf")"
   else
-    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" CMUX_WORKSPACE_ID='' PATH="$nopy" "$bash_bin" "$hook" 2>&1 >"$outf")"
+    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" SEAMUX_WATCH_PR="$wpr" CMUX_WORKSPACE_ID='' PATH="$nopy" "$bash_bin" "$hook" 2>&1 >"$outf")"
   fi
   rc=$?
   out="$(cat "$outf")"
@@ -73,10 +77,12 @@ case_shard() {
   local n=-1 line expect body want payload mode
   outf="$nopy/out-$1"
   wenv=""
+  wpr=""
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in '' | '#'*) continue ;; esac
     # Every shard reads the watch lines, so each case sees the setting above it.
-    case "$line" in 'watch '*) wenv="${line#watch }"; [ "$wenv" != - ] || wenv=""; continue ;; esac
+    case "$line" in 'watch '*) wenv="${line#watch }"; [ "$wenv" != - ] || wenv=""; wpr=""; continue ;; esac
+    case "$line" in 'watchpr '*) wpr="${line#watchpr }"; continue ;; esac
     n=$((n + 1))
     [ $((n % shards)) = "$1" ] || continue
     expect="${line%% *}"
@@ -178,6 +184,68 @@ for big in "$quoted\\nEOF\\nrm -rf ~" "$stray\\nEOF\\nrm -rf ~" "echo $oneline; 
   done
 done
 
+# With HOME and XDG_CACHE_HOME unset the guard still answers with 0 or 2: any
+# other exit refuses the command (onFailure block).
+for mode in $modes; do
+  for c in 'git status|0' 'git reset --hard|2'; do
+    (unset HOME XDG_CACHE_HOME; export SEAMUX_BACKEND=tmux SEAMUX_PANE_ID=P-1; hook "$mode" "{\"tool_input\":{\"command\":\"${c%|*}\"}}"; exit "$rc")
+    got=$?
+    [ "$got" = "${c##*|}" ] || fail "[$mode] no HOME, ${c%|*}: want exit ${c##*|}, got $got"
+    runs=$((runs + 1))
+  done
+done
+
+# A long heredoc into a shell, every line a command the guard looks at, with
+# a dangerous line at its end: in a watch too, where each line also meets the
+# watch's holds (n0e6f2117). Held by CPU time, since load and a sleeping
+# machine stretch the clock: 12 s of the hook's 15 on any machine, and in a
+# watch at most 1.7 times what it takes outside one, which no machine's speed
+# changes (it was 2.2 times before the watch's holds skipped a line that
+# names none of their words).
+# child_cpu: sets cpu to the CPU milliseconds of this shell's children so far.
+child_cpu() {
+  local line m s f
+  times >"$nopy/times"
+  { read -r line; read -r line; } <"$nopy/times"
+  cpu=0
+  for m in $line; do
+    m="${m%s}"
+    s="${m##*m}"
+    f="${s#*[.,]}000"
+    cpu=$((cpu + (${m%%m*} * 60 + ${s%%[.,]*}) * 1000 + 10#${f:0:3}))
+  done
+}
+for kind in "git add a b" "gh pr view 5 -q 'x y'"; do
+  long="bash <<'EOF'"
+  i=0
+  while [ $i -lt 3000 ]; do
+    long="$long\\n$kind $i"
+    i=$((i + 1))
+  done
+  for wenv in "" "demo:dev/x"; do
+    last="rm -rf ~"
+    [ -z "$wenv" ] || last="git push origin main"
+    for mode in $modes; do
+      child_cpu
+      start=$cpu
+      hook "$mode" "{\"tool_input\":{\"command\":\"$long\\n$last\\nEOF\"}}"
+      child_cpu
+      took=$((cpu - start))
+      [ "$rc" = 2 ] || fail "[$mode] a 3000-line heredoc of '$kind' ending in '$last', SEAMUX_WATCH '$wenv': want block, exit $rc"
+      [ "$took" -le 12000 ] || fail "[$mode] a 3000-line heredoc of '$kind', SEAMUX_WATCH '$wenv', took $took ms of CPU"
+      if [ -z "$wenv" ]; then
+        case "$mode" in python3) out_py=$took ;; *) out_sh=$took ;; esac
+      else
+        case "$mode" in python3) base=$out_py ;; *) base=$out_sh ;; esac
+        [ $((took * 10)) -le $((base * 17)) ] ||
+          fail "[$mode] a 3000-line heredoc of '$kind' took $took ms of CPU in a watch, $base ms outside one"
+      fi
+      runs=$((runs + 1))
+    done
+  done
+done
+wenv=""
+
 # How a block is told. In a pane of the seamux app's tmux (SEAMUX_BACKEND=tmux)
 # it writes blocked-<pane>.json into crew's state folder, a JSON object with
 # the reason and the command; anywhere else (cmux, a plain terminal) no file.
@@ -237,6 +305,100 @@ no_held() {
   [ ! -e "$1/.cache/cmux-crew/held-P-1.json" ] || fail "$2: wrote a held record: $(head -c 300 "$1/.cache/cmux-crew/held-P-1.json")"
 }
 fresh() { rm -rf "$bh"; bh="$(mktemp -d "${TMPDIR:-/tmp}/guard-home.XXXXXX")"; }
+
+# What a watch was refused (n4f09888c): a line per refusal in
+# watch-held-<slug>.jsonl, in any terminal, the last 50 kept; and the banner's
+# file names the watch. Nothing of it outside a watch.
+# wheld HOME: the file.
+wheld() { printf '%s' "$1/.cache/cmux-crew/watch-held-demo.jsonl"; }
+for mode in $modes; do
+  bh="$(mktemp -d "${TMPDIR:-/tmp}/guard-home.XXXXXX")"
+  wenv="demo:dev/x"
+  tmux_hook "$mode" "$bh" 'git push origin main'
+  [ "$rc" = 2 ] || fail "[$mode] a push in a watch: want block, exit $rc"
+  (export HOME="$bh"; unset SEAMUX_BACKEND SEAMUX_PANE_ID XDG_CACHE_HOME; hook "$mode" '{"tool_input":{"command":"gh pr close 5; echo \"q\\\\\"\tx"}}')
+  tmux_hook "$mode" "$bh" 'git status'
+  # 22 bytes, 176 a's, then an é that ends at byte 200, a € cut at it, and an
+  # é cut at it. A cut character goes whole; one that fits stays.
+  long="git push origin main #$(printf 'a%.0s' $(echo {1..176}))"
+  for end in "éé" "€€" "aéé"; do tmux_hook "$mode" "$bh" "$long$end"; done
+  runs=$((runs + 6))
+  if [ ! -f "$(wheld "$bh")" ]; then
+    fail "[$mode] a refusal in a watch wrote no watch-held-demo.jsonl"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$(wheld "$bh")" "$bh/.cache/cmux-crew/blocked-P-1.json" <<'PY' || fail "[$mode] watch-held-demo.jsonl: $(head -c 600 "$(wheld "$bh")")"
+import json, sys, time
+L = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8", errors="strict")]
+assert len(L) == 5 and all(set(d) == {"at", "reason", "command", "pane"} for d in L), L
+assert L[0]["command"] == "git push origin main" and L[0]["pane"] == "P-1" and L[0]["reason"].startswith("a push in a watch"), L[0]
+assert L[1]["command"] == 'gh pr close 5; echo "q\\\\"\tx' and L[1]["pane"] == "" and L[1]["reason"].startswith("gh pr close"), L[1]
+assert abs(L[0]["at"] / 1000 - time.time()) < 900, L[0]
+assert [len(l["command"].encode()) for l in L[2:]] == [200, 198, 199] and L[2]["command"].endswith("aé"), L[2:]
+b = json.load(open(sys.argv[2], encoding="utf-8", errors="strict"))
+assert b["watch"] == "demo" and b["command"] == L[4]["command"], b
+PY
+  fi
+  # Only the person reads it, and a token in a command is masked.
+  ls -l "$(wheld "$bh")" | { read -r m _; case "$m" in -rw-------*) ;; *) fail "[$mode] watch-held-demo.jsonl is $m"; exit 1 ;; esac; } || fails=$((fails + 1))
+  for c in 'gh pr close 5 # ghp_AbC123def456|gh pr close 5 # ghp_***' 'gh pr close 5 # github_pat_11AA_bb x|gh pr close 5 # github_pat_*** x' \
+    "gh pr close 5 # Authorization: Bearer abcdef123456.x-y'|gh pr close 5 # Authorization: Bearer ***'" 'gh pr close 5 # the token is short|gh pr close 5 # the token is short'; do
+    tmux_hook "$mode" "$bh" "${c%%|*}"
+    last="$(while IFS= read -r line; do last="$line"; done <"$(wheld "$bh")"; printf '%s' "$last")"
+    runs=$((runs + 1))
+    case "$last" in *"\"command\": \"${c#*|}\","*) ;; *) fail "[$mode] masking ${c%%|*}: $last" ;; esac
+  done
+  # The last 50 stay.
+  i=0
+  while [ $i -lt 60 ]; do printf '{"at": %s, "reason": "r", "command": "c", "pane": ""}\n' "$i"; i=$((i + 1)); done >"$(wheld "$bh")"
+  tmux_hook "$mode" "$bh" 'gh pr ready 5'
+  n=0
+  first=""
+  while IFS= read -r line; do n=$((n + 1)); [ -n "$first" ] || first="$line"; last="$line"; done <"$(wheld "$bh")"
+  runs=$((runs + 1))
+  [ "$n" = 50 ] || fail "[$mode] watch-held-demo.jsonl keeps $n lines, want 50"
+  case "$first" in '{"at": 11,'*) ;; *) fail "[$mode] watch-held-demo.jsonl starts at: $first" ;; esac
+  case "$last" in *'gh pr ready 5'*) ;; *) fail "[$mode] watch-held-demo.jsonl ends with: $last" ;; esac
+  # A refusal a watch does not add (a force push) is recorded too, and a slug
+  # that is no plain name, or none, writes no file. Neither does a command
+  # outside a watch, whose banner's file has no watch.
+  tmux_hook "$mode" "$bh" 'git push --force origin dev/x'
+  last="$(while IFS= read -r line; do last="$line"; done <"$(wheld "$bh")"; printf '%s' "$last")"
+  case "$last" in *'"reason": "git push --force'*) ;; *) fail "[$mode] a force push in a watch is not recorded: $last" ;; esac
+  for wenv in "../x:dev/x" ":dev/x" "a/b:dev/x" ".:dev/x" ""; do
+    rm -rf "$bh/.cache"
+    tmux_hook "$mode" "$bh" 'git reset --hard'
+    runs=$((runs + 1))
+    [ "$rc" = 2 ] || fail "[$mode] SEAMUX_WATCH '$wenv': want block, exit $rc"
+    for f in "$bh/.cache/cmux-crew/"watch-held-* "$bh/.cache/"*.jsonl; do
+      [ ! -e "$f" ] || fail "[$mode] SEAMUX_WATCH '$wenv' wrote $f"
+    done
+    case "$(cat "$bh/.cache/cmux-crew/blocked-P-1.json")" in *'"watch"'*) fail "[$mode] SEAMUX_WATCH '$wenv': the banner's file names a watch" ;; esac
+  done
+  wenv=""
+  # A long slug is recorded; a record it cannot open stops nothing and says
+  # nothing but the block.
+  slug="$(printf 'a%.0s' $(echo {1..121}))"
+  wenv="$slug:dev/x"
+  tmux_hook "$mode" "$bh" 'git push origin main'
+  runs=$((runs + 2))
+  [ -f "$bh/.cache/cmux-crew/watch-held-$slug.jsonl" ] || fail "[$mode] a slug of 121 characters is not recorded"
+  wenv="demo:dev/x"
+  rm -rf "$(wheld "$bh")"
+  mkdir -p "$(wheld "$bh")"
+  (export HOME="$bh"; unset SEAMUX_BACKEND XDG_CACHE_HOME; hook "$mode" '{"tool_input":{"command":"git push origin main"}}'
+   case "$err" in *directory*) exit 9 ;; esac; exit "$rc")
+  got=$?
+  [ "$got" = 2 ] || fail "[$mode] a record that is a folder: want block and no more said, got $got"
+  # A folder it cannot write stops nothing.
+  rm -rf "$bh/.cache"
+  : >"$bh/.cache"
+  wenv="demo:dev/x"
+  tmux_hook "$mode" "$bh" 'git push origin main'
+  runs=$((runs + 1))
+  [ "$rc" = 2 ] || fail "[$mode] an unwritable state folder in a watch: want block, exit $rc"
+  wenv=""
+  rm -rf "$bh"
+done
 
 bh="$(mktemp -d "${TMPDIR:-/tmp}/guard-home.XXXXXX")"
 repo="$(mktemp -d "${TMPDIR:-/tmp}/guard-repo.XXXXXX")"

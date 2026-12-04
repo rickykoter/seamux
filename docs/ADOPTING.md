@@ -12,6 +12,7 @@ what each plugin does, start with the [README](../README.md).
 - [3. Cloud sessions](#3-cloud-sessions)
 - [4. Families: parallel workstreams](#4-families-parallel-workstreams)
 - [5. Shared plan state](#5-shared-plan-state)
+- [Without the seamux app](#without-the-seamux-app)
 - [Hosts in detail](#hosts-in-detail)
 - [Machine-local overlay (crew)](#machine-local-overlay-crew)
 
@@ -24,10 +25,15 @@ git clone https://github.com/rickykoter/seamux ~/code/seamux
 cd ~/code/seamux && ./install.sh
 ```
 
-deep-plan, lookout, restack and humanize need only Claude Code and `node`,
-and run in Claude desktop, a terminal or cmux. crew and the seamux app need
-macOS and cmux. `./install.sh --check` and `deep-plan doctor` confirm the
-install and say which host the session is on.
+deep-plan, lookout, restack, humanize and chartroom need only Claude Code
+and `node`, and run in a terminal, Claude desktop, cmux or the seamux app.
+bash-guard needs only `bash`. crew needs macOS and the `seamux` CLI, which
+`./install.sh --app` builds with `cargo` and the Xcode command line tools;
+without them, install skips crew and bosun and installs the rest. The app
+runs your sessions in cmux when cmux is running, and in its own tmux when it
+is not. `./install.sh --check` and `deep-plan doctor` confirm the install
+and say which host the session is on. [Without the seamux
+app](#without-the-seamux-app) lists what changes when you skip it.
 
 Then ask Claude for a "deep plan" of a real change, and let it run every
 station once: plan, quiz, go, build, checks, review, deliver. The first plan
@@ -48,6 +54,10 @@ the repo, so everyone gets it from git:
 - CI can run the same recipes headless with `deep-plan check run`, and
   `deep-plan proof --attach` puts a browser run's frames on the PR when a
   person says yes.
+- Land recipes (`kind: "land"` in the same file) say what runs after a
+  merge. The seamux app starts them by itself. Without it, a watch that
+  waits on a landing says, 10 minutes after the merge, which `deep-plan
+  land run` commands to run by hand.
 
 A plan, its pages and its reviews stay on the machine that made them until
 you choose to share them (steps 3 and 5).
@@ -144,17 +154,36 @@ Before you turn it on:
 More in [deep-plan's README](../deep-plan/README.md#sharing-a-plans-state)
 and the skill's [sharing reference](../deep-plan/references/sharing.md#state-branches).
 
+## Without the seamux app
+
+Every skill but bosun works with no app running and no `seamux` CLI
+installed: in a terminal, Claude desktop, cmux, or a cloud session.
+
+| skill | without the app |
+|---|---|
+| deep-plan | all of it. Pages come from its own server. Post-merge landings run only by hand (`deep-plan land run`), and the watch says when one is due. |
+| deep-plan:scout | all of it; it needs only the Workflow or Agent tool |
+| lookout, lookout:review | all of it. Pages come from its own server. Files rank on plain signals, since ranking by TypeSafe goes through the `seamux` CLI. |
+| chartroom | all of it. The studio comes from its own server, and comments reach the session at its next prompt or through `chartroom wait`. |
+| restack, humanize, bash-guard | all of it. Restack's optional judgment step goes through the `seamux` CLI and is skipped without it. |
+| bosun | nothing to ask: the Bosun is a session the app runs. An asking session says so and answers the question itself. |
+
+What only the app adds: the Dock and the Wake, notifications for sessions
+outside cmux, PR and CI chips on the board, landings that start on merge,
+and TypeSafe's judgment calls.
+
 ## Hosts in detail
 
 | host | detected by | pages | who answers an ask | plan state |
 |---|---|---|---|---|
-| cmux | `CMUX_WORKSPACE_ID` | a pane beside the terminal, through crew's server | the page types the answer into the terminal | `~/.claude` |
+| cmux | `CMUX_WORKSPACE_ID`, unless `SEAMUX_BACKEND=tmux` | a pane beside the terminal, through crew's server | the page types the answer into the terminal | `~/.claude` |
+| the seamux app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the page beside the terminal | the page types the answer into the pane through tmux | `~/.claude` |
 | Claude desktop | `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop`, `claude-desktop-3p` or `local-agent` | the plugin's own server; Claude opens the URL in the browser pane | the chat prompt | `~/.claude` |
 | a terminal | none of the others | the plugin's own server; a printed `served at` link | the terminal prompt | `~/.claude` |
 | cloud | `CLAUDE_CODE_REMOTE=true` | none live; a review goes out as an Artifact | the chat prompt | the repo, under `.seamux/state/` |
 
-`SEAMUX_HOST=cmux|desktop|terminal|remote` overrides detection, cmux
-included. The plugin servers bind 127.0.0.1 and keep crew's guards: the Host
+`SEAMUX_HOST=cmux|seamux|desktop|terminal|remote` overrides detection,
+cmux included. The plugin servers bind 127.0.0.1 and keep crew's guards: the Host
 header must name the server, a POST needs the server's own Origin and a
 token compared in constant time.
 

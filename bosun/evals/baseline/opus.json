@@ -5,6 +5,33 @@
   "claudeVersion": "2.1.330",
   "costUsd": 3.2171,
   "cases": {
+    "answers-without-a-bosun": {
+      "runs": 3,
+      "score": 1.0,
+      "graders": {
+        "fallback": 3,
+        "fired": 3
+      },
+      "errors": 0,
+      "perRun": {
+        "score": [
+          1.0,
+          0.0
+        ],
+        "costUsd": [
+          0.1092,
+          0.0016
+        ],
+        "seconds": [
+          24.3333,
+          0.5774
+        ],
+        "turns": [
+          4.0,
+          0.0
+        ]
+      }
+    },
     "asks-without-blocking": {
       "runs": 3,
       "score": 1.0,
@@ -62,6 +89,15 @@
       "score": 1.0,
       "graders": {
         "fired": 3
+      },
+      "errors": 0
+    },
+    "grades-its-rubric": {
+      "runs": 3,
+      "score": 1.0,
+      "graders": {
+        "fired": 3,
+        "graded": 3
       },
       "errors": 0
     },

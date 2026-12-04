@@ -7,6 +7,13 @@ that need judgment. `deep-plan watch next` does everything a rule decides:
 reruns, labels, the PR comments, the stop comment, the bounds. Never redo
 or second-guess those steps.
 
+## Contents
+
+- [The loop](#the-loop)
+- [What each item asks](#what-each-item-asks)
+- [A round](#a-round)
+- [Never](#never)
+
 ## The loop
 
 1. Run `deep-plan watch next <slug> --json`. It returns within 9 minutes
@@ -17,7 +24,10 @@ or second-guess those steps.
 3. `idle` is true, or `todo` is empty: run it again. Do not poll anything
    yourself in between. A `wait` saying the branch here has another PR
    means someone switched the worktree's branch: say so on the watched PR
-   and keep looping; never start fixing the other PR.
+   and keep looping; never start fixing the other PR. A record with
+   `unstarted` set means the PR merged but no landing started, as happens
+   without the seamux app: tell the person its `wait` once, in this
+   session, and keep looping. Never run `land approve` yourself.
 4. `held` is set: the worktree has uncommitted changes. If they are yours
    from a round that did not finish, finish or undo them. If they are not
    yours, the plan's own session is working here: leave them, and run

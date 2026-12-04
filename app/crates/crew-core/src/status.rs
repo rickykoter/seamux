@@ -819,6 +819,26 @@ pub fn interrupt_suspects(dir: &Path, now_ms: u64) -> Vec<Pane> {
     }).collect()
 }
 
+/// After a screen showed a quiet pane still busy (a long tool), how long
+/// until it is looked at again.
+pub const INTERRUPT_RECHECK_MS: u64 = 60_000;
+
+/// When a working pane next goes quiet enough that its screen should be read
+/// for a turn ended with Esc (interrupt_suspects): the soonest, as ms since
+/// the epoch. One already quiet is looked at again INTERRUPT_RECHECK_MS from
+/// `now`. None while no pane works.
+pub fn quiet_due(panes: &[Pane], activity: impl Fn(&str) -> (u64, u64), now_ms: u64) -> Option<u64> {
+    panes
+        .iter()
+        .filter(|p| p.state == "working" && p.at > 0 && !p.bg_only)
+        .map(|p| {
+            let a = activity(p.key());
+            let due = p.at.max(a.0).max(a.1) + INTERRUPT_QUIET_MS;
+            if due <= now_ms { now_ms + INTERRUPT_RECHECK_MS } else { due }
+        })
+        .min()
+}
+
 /// Set `seen` to idle if it was interrupted (see `interrupted`) and nothing
 /// wrote its file since it was read: a hook that moved it first wins. Under
 /// the status lock; the workspace's markers follow, and the history says
@@ -1036,6 +1056,21 @@ mod tests {
     const BUSY: &str = "  ⎿  ran a thing\n\n✽ Bloviating… (34s · ↓ 1.9k tokens)\n\n────\n❯ \n────\n  ⏵⏵ auto mode on";
     const DONE: &str = "  ⎿  ran a thing\n\n✻ Worked for 34s\n\n────\n❯ \n────\n  ⏵⏵ auto mode on";
     const ASKS: &str = " Bash command\n   cargo build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel";
+
+    #[test]
+    fn a_working_pane_is_due_a_look_once_quiet_and_again_while_it_stays_so() {
+        let mut p = Pane::from_json(&serde_json::json!({"ws": "W", "surface": "S", "state": "working", "at": 1_000})).unwrap();
+        let none = |_: &str| (0, 0);
+        assert_eq!(quiet_due(std::slice::from_ref(&p), none, 2_000), Some(1_000 + INTERRUPT_QUIET_MS));
+        assert_eq!(quiet_due(std::slice::from_ref(&p), |_| (5_000, 0), 2_000), Some(5_000 + INTERRUPT_QUIET_MS), "a tool started since");
+        let late = 1_000 + INTERRUPT_QUIET_MS + 1;
+        assert_eq!(quiet_due(std::slice::from_ref(&p), none, late), Some(late + INTERRUPT_RECHECK_MS), "quiet already: again later");
+        p.bg_only = true;
+        assert_eq!(quiet_due(std::slice::from_ref(&p), none, 2_000), None, "its main turn ended");
+        p.bg_only = false;
+        p.state = "idle".into();
+        assert_eq!(quiet_due(&[p], none, 2_000), None);
+    }
 
     #[test]
     fn a_screen_says_whether_a_turn_runs_or_asks() {

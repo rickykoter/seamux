@@ -175,11 +175,21 @@ const shotOrThrow = async (page, file, loc) => {
       return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height,
         W: document.documentElement.scrollWidth, H: document.documentElement.scrollHeight }
     }, undefined, { timeout: 4000 })
+    // A sticky bar (the plan's quiz footer) would sit across the middle of a
+    // full-page clip; hide what is pinned outside the element while it shoots.
+    const pinned = await el.evaluateHandle((e) => [...document.querySelectorAll('body *')].filter((n) =>
+      !n.contains(e) && !e.contains(n) && /^(fixed|sticky)$/.test(getComputedStyle(n).position) &&
+      getComputedStyle(n).visibility !== 'hidden' && (n.style.visibility = 'hidden')))
     const m = 20
     const x = Math.max(0, b.x - m)
     const y = Math.max(0, b.y - m)
-    await page.screenshot({ path, fullPage: true,
-      clip: { x, y, width: Math.min(b.W - x, b.width + 2 * m), height: Math.min(b.H - y, b.height + 2 * m) } })
+    try {
+      await page.screenshot({ path, fullPage: true,
+        clip: { x, y, width: Math.min(b.W - x, b.width + 2 * m), height: Math.min(b.H - y, b.height + 2 * m) } })
+    } finally {
+      // A failed shot is reported and the take goes on: the bars come back either way.
+      await pinned.evaluate((ns) => ns.forEach((n) => { n.style.visibility = '' }))
+    }
   } else await page.screenshot({ path })
   console.log(`  shot ${file}.png`)
 }
@@ -188,6 +198,14 @@ const shotOrThrow = async (page, file, loc) => {
 async function scrollTo(rec, page, sel, top = 110) {
   const y = await page.locator(sel).first().evaluate((e) => e.getBoundingClientRect().top)
   await rec.scroll({ y: Math.round(y - top) })
+}
+// A plan page folds some sections; open one by its chevron, as a reader would.
+async function unfold(rec, page, title) {
+  const sec = page.locator(`section.dp-sec:has(h2:text("${title}"))`).first()
+  if (await sec.evaluate((s) => s.classList.contains('dp-folded') || s.classList.contains('dp-fold-wait'))) {
+    await rec.click(sec.locator('.dp-fold'))
+    await rec.wait(400)
+  }
 }
 const big = (page, k = 1.25) => page.addStyleTag({ content: `body { zoom: ${k} }` })
 
@@ -242,7 +260,7 @@ async function v1() {
 
   await film('v1-review', { label: reviewUrl.replace(/^http:\/\//, '') }, async ({ rec, page, say }) => {
     await page.goto(reviewUrl)
-    await page.waitForSelector('svg[id^="mermaid"]', { timeout: 8000 }).catch(() => {})
+    await page.waitForSelector('svg[id^="mermaid"]', { state: 'attached', timeout: 8000 }).catch(() => {})
     say('Context, decisions, cited facts, risks.')
     await rec.wait(2600)
     await shot(page, 'dp-review')
@@ -279,23 +297,29 @@ async function v1() {
     await page.keyboard.press('Escape')
     // contracts, risks, ADRs
     await scrollTo(rec, page, 'h2:text("Contracts")')
+    await unfold(rec, page, 'Contracts')
     say('Changes to an API or a table are named.')
     await rec.wait(2600)
     await shot(page, 'dp-contracts', 'section:has(h2:text("Contracts"))')
     await scrollTo(rec, page, 'h2:text("Verified facts")')
+    await unfold(rec, page, 'Verified facts')
     await shot(page, 'dp-evidence', 'section:has(h2:text("Verified facts"))')
     await scrollTo(rec, page, 'h2:text("Risks")')
     say('Decide each risk.')
+    await rec.hover('.dp-risk >> nth=0')
+    await rec.click('.dp-risk-change >> nth=0')
     await rec.hover('.dp-risk-opt:text("spike") >> nth=0')
     await rec.wait(2600)
     await shot(page, 'dp-risks', 'section:has(h2:text("Risks"))')
     await scrollTo(rec, page, 'h2:text("ADRs")')
+    await unfold(rec, page, 'ADRs')
     say('Big decisions become ADRs.')
     await rec.click('.dp-adr-edit >> nth=0')
     await rec.wait(2600)
     await shot(page, 'dp-adr', 'section:has(h2:text("ADRs"))')
     // diagrams
     await scrollTo(rec, page, 'h2:text("Diagrams")')
+    await unfold(rec, page, 'Diagrams')
     say('Each diagram starts in plain words.')
     await rec.wait(2200)
     await shot(page, 'dp-diagram', 'figure.dp-dg')
@@ -303,6 +327,7 @@ async function v1() {
     await rec.wait(2200)
     // increments and checks
     await scrollTo(rec, page, 'h2:text("Increments")')
+    await unfold(rec, page, 'Increments')
     say('Every step lists the checks it must pass.')
     await rec.wait(2800)
     await shot(page, 'dp-checks-review', 'section:has(h2:text("Increments"))')
@@ -316,9 +341,9 @@ async function v1() {
       await rec.wait(500)
     }
     await shot(page, 'dp-quiz', '#dp-p-q1 >> xpath=..')
-    await scrollTo(rec, page, '#dp-copyback', 380)
+    await scrollTo(rec, page, '#dp-foot-copy', 380)
     say('Copy your answers back to the agent.')
-    await rec.click('#dp-copyback', { zoom: 1.4 })
+    await rec.click('#dp-foot-copy', { zoom: 1.4 })
     await rec.wait(2600)
   })
 
@@ -327,14 +352,16 @@ async function v1() {
     const browser = await chromium.launch()
     const p = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' })
     await p.goto(reviewUrl)
-    await p.waitForSelector('svg[id^="mermaid"]', { timeout: 8000 }).catch(() => {})
+    await p.waitForSelector('svg[id^="mermaid"]', { state: 'attached', timeout: 8000 }).catch(() => {})
+    await p.click('#s-diagrams .dp-fold')
     const d = p.locator('figure.dp-dg').nth(1)
     await d.locator('button:text("Detailed")').click()
-    await d.locator('svg').first().dblclick()
+    await d.locator('button[aria-label^="enlarge"]').click()
     await p.waitForTimeout(800)
     await shot(p, 'dp-diagram-full')
     await p.keyboard.press('Escape')
     await p.setViewportSize({ width: 560, height: 900 })
+    await p.evaluate(() => scrollTo(0, 0))
     await p.waitForTimeout(500)
     await shot(p, 'dp-narrow')
     await browser.close()
@@ -383,6 +410,7 @@ async function v1() {
     await page.waitForSelector('svg[id^="mermaid"]', { timeout: 8000 }).catch(() => {})
     say('After the quiz, the page tracks the work.')
     await scrollTo(rec, page, 'h2:text("Increments")')
+    await unfold(rec, page, 'Increments')
     await rec.wait(3200)
     await shot(page, 'dp-working', 'section:has(h2:text("Increments"))')
   })
@@ -410,14 +438,25 @@ async function v1() {
       'you filed, by severity, in one line.',
     { shown: 'Review increment 2 (a fresh reviewer, briefed by lookout).', timeout: 600, tools: 'Read,Glob,Grep,Bash,Write',
       expect: () => /"severity"/.test(sh(`node $SEAMUX/lookout/lookout.mjs findings list ${reviewId} --json`, { ok: false })) }),
+    // The gate holds a review whose notes assume things about code outside the
+    // diff until a second fresh agent has tried to break each claim.
+    agent(`Run \`lookout prompt ${reviewId} --claims\`. If it says no assumptions are waiting, stop and say so. ` +
+      'Otherwise follow its brief exactly: check each claim, write the JSON it asks for, and add it with the ' +
+      'command it names. Report the verdicts in one line.',
+    { shown: "Check the reviewer's assumptions (a second fresh agent).", timeout: 600, tools: 'Read,Glob,Grep,Bash,Write',
+      expect: () => !/claims check/.test(sh(`node $SEAMUX/lookout/lookout.mjs gate ${reviewId}`, { ok: false })) }),
     run(`lookout gate ${reviewId}; echo "exit $?"`, { ok: false }),
   ])
-  const reviewUrl2 = sh(`node $SEAMUX/lookout/lookout.mjs serve --url /review/${reviewId}`).trim().split('\n').pop()
+  // Its stdout is the URL; a warning on stderr may come after it.
+  const reviewUrl2 = sh(`node $SEAMUX/lookout/lookout.mjs serve --url /review/${reviewId}`).split('\n').find((l) => /^https?:\/\//.test(l))
   await film('v1-lookout', { label: reviewUrl2.replace(/^http:\/\//, '') }, async ({ rec, page, say }) => {
     await page.goto(reviewUrl2)
     await page.waitForSelector('.row.file', { timeout: 10000 })
-    // The overview: each risky group, with a question before its note.
-    await rec.click('#ov-btn')
+    // The overview: each risky group, with a question before its note. The
+    // page may open on it already; a group opens to show its question.
+    if (await page.locator('#ov-btn').getAttribute('aria-pressed') !== 'true') await rec.click('#ov-btn')
+    const group = page.locator('.ov-group .ov-sum[aria-expanded="false"]').first()
+    if (await group.count()) await rec.click(group)
     say('Answer first, then read the reviewer.')
     await rec.wait(2600)
     await shot(page, 'lo-quiz')
@@ -444,10 +483,16 @@ async function v1() {
     await rec.click('button:text("Split")')
     await shot(page, 'lo-diff', '#main')
     say('You close blockers, not the agent.')
-    const n = await page.locator('.threads button:text("Resolve")').count()
-    for (let i = 0; i < n; i++) {
-      await rec.type(page.locator('.threads textarea').first(), 'Fixed in the next commit, checked by hand.').catch(() => {})
-      await rec.click(page.locator('.threads button:text("Resolve")').first())
+    // The gate pill jumps to the first open blocker or major, on any file;
+    // its card is the current one, with Reply and Resolve showing.
+    for (let i = 0; await page.locator('#gate.blocked').count(); i++) {
+      if (i >= 10) throw new Error('lookout page: blockers still open after 10 resolves')
+      await rec.click('#gate')
+      await rec.wait(600)
+      const card = page.locator('.threads .card.cur')
+      await rec.click(card.locator('button:text-is("Reply")'))
+      await rec.type(card.locator('textarea'), 'Fixed in the next commit, checked by hand.')
+      await rec.click(card.locator('button:text-is("Resolve")'))
       await rec.wait(900)
     }
     await rec.wait(1800)
@@ -499,7 +544,8 @@ async function v2() {
     say('Each one has its own plan, agent and files.')
     await rec.wait(3000)
     await shot(page, 'dp-family', 'section:has(h2:text("Workstreams"))')
-    await scrollTo(rec, page, 'h2:text("What waits on what?")').catch(() => {})
+    await unfold(rec, page, 'Diagrams')
+    await scrollTo(rec, page, 'h3:text("What waits on what?")').catch(() => {})
     await rec.wait(2600)
   })
   const grade = (slug) => `node ${DP} grade ${slug} ${answers(slug)} >/dev/null`

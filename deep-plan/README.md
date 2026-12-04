@@ -2,24 +2,54 @@
 
 Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
 
-You ask for a plan. deep-plan makes the agent work through it in this order:
+> **In short**
+> - **What:** the agent plans a change with you before it writes any code,
+>   then works through it one increment at a time. Each increment needs your
+>   go and must pass its checks before it counts as done.
+> - **Use it:** ask for a "deep plan" of a change, or hand it a bug with
+>   `deep-plan intake <issue, failed run or Jira key>`.
+> - **The rule that matters:** the agent cannot edit the worktree until you
+>   have passed the plan's quiz and said `go`, and `done` is refused until
+>   every check passes against the code being closed.
+> - **Needs:** Claude Code and `node`. Pages work in a terminal, Claude
+>   desktop, cmux, the seamux app or a cloud session; no app needed.
 
-1. **Question the goal.** The agent restates the goal, lists its
-   assumptions, and gives you the strongest argument against it: a simpler
-   fix, a different cause, or not doing it at all. This step is mandatory
-   unless you tell the agent to skip the challenge.
-2. **Ask about the forks.** Every decision that is hard to undo comes to you
-   as a question before anything is written down.
-3. **Check what it doesn't know.** Cheap sub-agents look into each claim the
-   agent isn't sure of and each contract the plan touches. What they confirm
+![a plan's review page: the section rail, the bottom-line card, and a comment pinned to a highlighted phrase](../docs/demo/media/dp-review.png)
+
+## How it works
+
+```mermaid
+flowchart TD
+  A["you ask for a plan"] --> B["agent challenges the goal and asks about each fork"]
+  B --> C["scouts check what it is unsure of"]
+  C --> D["review page and quiz"]
+  D -->|"quiz passes, you say go"| E["one increment opens"]
+  E --> F["agent works; the gate holds other files"]
+  F --> G{"checks pass?"}
+  G -->|"no, 3 times"| H["blocked: stop and re-plan"]
+  G -->|yes| I["done"]
+  I -->|"next go"| E
+  I --> J["deliver: a review of the whole change"]
+  J --> K["ship, watch the PR, land"]
+```
+
+1. **Question the goal.** The agent restates it, lists its assumptions,
+   and gives you the strongest argument against it: a simpler fix, a
+   different cause, or not doing it. On a thin brief it asks one open
+   question first.
+2. **Ask about the forks.** Every decision that is hard to undo comes to
+   you as a question before anything is written down.
+3. **Check what it doesn't know.** Scout agents look into each claim the
+   agent is unsure of and each contract the plan touches. What they confirm
    becomes a cited fact; the rest stays listed as a risk.
 4. **Render the plan as a page** with a short quiz (below).
-5. **Gate the work.** The agent can't edit the worktree until the quiz
-   passes and you say `go`. Each `go` opens one increment, and each
-   increment must pass its checks before it can be marked done. In a
-   family of plans, the parent agent gives its children their gos once
-   their checks pass, so you don't have to approve every increment.
-   A plan of its own can do the same with auto-go (below).
+5. **Gate the work.** Each `go` opens one increment, and the increment must
+   pass its checks before it can be marked done. A plan can let increments
+   follow on by themselves (auto-go, below), and in a family a workstream
+   marked `go: "parent"` takes its go from the parent agent.
+6. **Deliver and ship.** After the last increment, `deep-plan deliver` can
+   review the whole change, and on a repo with a policy `deep-plan ship`
+   opens the PR and watches it through merge and landing (below).
 
 ### Auto-go
 
@@ -56,12 +86,14 @@ test that fails today, fixes the root cause, and can run with auto-go and a
 draft PR between increments. [references/loops.md](references/loops.md)
 has the whole lane.
 
-Where the pages go depends on where Claude runs. In Claude desktop and a
-terminal, deep-plan starts its own small server and prints `served at
-<url>`; in a cloud session there is no live page, and the plan's state
-lives in the repo. Browser checks run through Playwright and headless
-Chromium wherever cmux isn't the host. `deep-plan doctor` says what it
-detected.
+### Where the pages show
+
+In the seamux app and cmux, crew serves the pages and they open beside the
+terminal. In Claude desktop and a terminal, deep-plan starts its own small
+server and prints `served at <url>`. In a cloud session there is no live
+page, and the plan's state lives in the repo. Browser checks run through
+Playwright and headless Chromium wherever cmux isn't the host. `deep-plan
+doctor` says which host it detected.
 
 ## The review page
 
@@ -95,27 +127,27 @@ The page remembers what you opened or folded. The working page puts the
 gate and the increments first, with the button for the next step, and
 folds the plan you already approved below them.
 
-![the top of a plan's review page: the section rail with a comment count on Context, the context paragraphs with one phrase highlighted, and its comment card in the margin](../docs/img/plan-page.png)
+![the top of a plan's review page: the section rail with a comment count on Context, the context paragraphs with one phrase highlighted, and its comment card in the margin](../docs/demo/media/dp-comment.png)
 
 In a narrow pane the rail becomes a bar across the top, and a comment opens
 over its marked text instead. Comments, answers and edits are kept as drafts
 in the browser, so a reload loses nothing.
 
-![the same page in a narrow pane: sections as a bar across the top, and the comment open beneath its highlighted phrase](../docs/img/plan-narrow.png)
+![the same page in a narrow pane: sections as a bar across the top, and the comment open beneath its highlighted phrase](../docs/demo/media/dp-narrow.png)
 
 Press `/` to search the plan by plain text, whole word, regex, or a fuzzy
 match ranked by how close it is. Every hit is listed with its section, and
 the search reaches folded sections and diagram labels too.
 
-![find open on a plan with fuzzy matching: the query "keep temp", eight ranked hits listed by section, and the hits highlighted on the page](../docs/img/plan-find.png)
+![find open on a plan with fuzzy matching: the query "keep temp", eight ranked hits listed by section, and the hits highlighted on the page](../docs/demo/media/dp-find.png)
 
 Each diagram opens on a plain-words overview, with the detailed drawing one
 tab away. Zoom with ⌘-scroll or a pinch, or double-click a diagram to open
 it full screen.
 
-![a diagram card on its Overview tab: four plain boxes from "Your sessions make files" to "Open, keep or share it"](../docs/img/plan-diagram.png)
+![a diagram card on its Overview tab: four plain boxes from "Your sessions make files" to "Open, keep or share it"](../docs/demo/media/dp-diagram.png)
 
-![a state diagram open full screen on its Detailed tab, with zoom controls](../docs/img/plan-diagram-full.png)
+![a state diagram open full screen on its Detailed tab, with zoom controls](../docs/demo/media/dp-diagram-full.png)
 
 At the bottom is a short quiz that checks that you and the plan agree.
 Answer on the page, highlight text anywhere to pin comments, then click
@@ -123,7 +155,7 @@ Answer on the page, highlight text anywhere to pin comments, then click
 carries your answers, every comment with the passage it was left on, and
 any risk or ADR edits.
 
-![the quiz at the bottom of the review page: two questions answered](../docs/img/plan-review.png)
+![the quiz at the bottom of the review page: two questions answered](../docs/demo/media/dp-quiz.png)
 
 ## The working page
 
@@ -133,6 +165,8 @@ It refreshes itself as the session works, but not while you are partway
 through a comment. It has the same rail, search and comments. Comments here
 are amendments: **Copy amendments** hands them to the session, which edits
 the spec and re-renders, and increment progress carries over.
+
+![the working page: the gate and each increment's checks, with the button for the next step](../docs/demo/media/dp-working.png)
 
 Plans made before an engine update get the current pages with
 `deep-plan redraw --all`; their specs and progress are left as they are.
@@ -153,7 +187,7 @@ the intent server types your choice into that terminal and reads the screen
 back to confirm it landed; if it can't confirm, it tells you which key to
 press. Asks work without a plan in progress.
 
-![an ask page: the question, a flow diagram, and three options each with a sample response](../docs/img/ask.png)
+![an ask page: the question, a flow diagram, and three options each with a sample response](../docs/demo/media/dp-ask.png)
 
 ## Contracts
 
@@ -168,7 +202,7 @@ an ADR, or the entry must carry a written waiver. `deep-plan grade` also
 fails, before reading any answers, if a contract's decision has no quiz
 question.
 
-![the review page's Contracts section: a new db-schema contract and a config contract, each with its scouted reach and the decision that owns it](../docs/img/contracts.png)
+![the review page's Contracts section: a new db-schema contract and a config contract, each with its scouted reach and the decision that owns it](../docs/demo/media/dp-contracts.png)
 
 ## Risks
 
@@ -186,7 +220,7 @@ Your choices go back with the same **Copy for session** paste as your quiz
 answers. `deep-plan grade` refuses while any risk is undecided, just as it
 refuses a contract change with no quiz question.
 
-![risk cards on the review page: a disposition per risk, with a deliverable picker and a ticket box for mitigations, and a note for a spike](../docs/img/risks.png)
+![risk cards on the review page: a disposition per risk, with a deliverable picker and a ticket box for mitigations, and a note for a spike](../docs/demo/media/dp-risks.png)
 
 ## ADRs
 
@@ -209,12 +243,13 @@ The repo isn't touched until the quiz passes and you run `deep-plan adr apply
 template. If your ADRs are named like `adr_013_snake_case.md`, its
 `filePattern` and `numberScan` keep new records in your numbering.
 
-![an ADR card with the in-page editor open: its destination, then the decision, context and consequences fields](../docs/img/adr-editing.png)
+![an ADR card with the in-page editor open: its destination, then the decision, context and consequences fields](../docs/demo/media/dp-adr.png)
 
 ## Checks before done
 
-Every increment has checks: a test suite, an e2e run, an observability
-signal, or a step a person performs. `done` is refused until each check has
+Every increment has checks: a test suite, an e2e run, a browser check, an
+observability signal, the PR's CI, a lookout review, the plan's sealed
+scenarios, or a step a person performs. `done` is refused until each check has
 passed against the code being closed.
 
 You rarely write checks by hand. Each project keeps recipes in
@@ -224,7 +259,7 @@ increment's files becomes one of its checks. The review page shows exactly
 what will run, and an increment with no checks is refused unless the plan
 says in writing why nothing can prove it.
 
-![an increment on the review page: an e2e check whose acquire step is marked as a person's, a Datadog check with its query, and three checks inferred from the repo's recipes](../docs/img/checks-review.png)
+![an increment on the review page: an e2e check whose acquire step is marked as a person's, a Datadog check with its query, and three checks inferred from the repo's recipes](../docs/demo/media/dp-checks-review.png)
 
 `deep-plan check run` runs them and takes each verdict from the exit code.
 Quick checks run in the foreground; slow ones run in a background runner that
@@ -233,8 +268,9 @@ test it. Getting the preview (a push, a channel deploy) is always your step:
 the engine prints what to run and picks up from the wait once you have.
 
 While planning, the agent asks you which increments deserve a
-[lookout](../lookout/README.md) review and whether the full
-delivery does, and the spec records the answer. Each increment you pick gets
+[lookout](../lookout/README.md) review, whether the full delivery does, and
+whether reviews use one reviewer or lookout's review panel (several times
+the tokens); the spec records the answers. Each increment you pick gets
 a **review** check: the first `check run` opens its review beside the
 terminal and tells the agent to brief a reviewer subagent, and the check
 passes once no blocker or major finding is open (only you close those, on
@@ -245,8 +281,10 @@ the plan isn't complete until it passes.
 
 A `ci` check proves the branch passes everywhere else, not only on your
 machine. Push the branch, and `check run` waits on the PR's checks through
-gh and records their verdict; a red run prints each failing job's log tail.
-It fails at once when the branch isn't pushed.
+gh, listening for changes where gh can (2.105 and later) and polling every
+30 seconds otherwise, then records their verdict; a red run prints each
+failing job's log tail. It fails at once when there is no PR, or when the
+PR's head is not your local HEAD.
 
 A failing check is the agent's to fix without asking you how, and weakening
 the check doesn't count as a fix. Each failed run of a recipe-backed check
@@ -257,13 +295,14 @@ mean the plan's model of the problem is wrong. The agent finds out why,
 amends the spec and re-renders, and tells you what changed. Only your
 `deep-plan go <slug> <n>` moves the increment again, and it restarts the
 count; an auto-go chain stops there too. A manual `check fail` is your
-verdict and never counts.
+verdict and never counts, and neither does a review still waiting on its
+reviewer.
 
 A pass belongs to the code it ran against. Edit a file afterwards and it goes
 stale; commit what passed and it stays valid. With seamux-mods, the plan pane
 lists the same checks with `run checks` and `variant ready` buttons.
 
-![the same increment on the working page: one check passed, one failed with the step that failed, one running in the background, one waiting on a preview, one still to observe](../docs/img/checks-working.png)
+![the same increment on the working page: one check passed, one failed with the step that failed, one running in the background, one waiting on a preview, one still to observe](../docs/demo/media/dp-checks-working.png)
 
 ### Scenarios: a judge that uses the change
 
@@ -314,6 +353,19 @@ deep-plan: increment 1 has 4 check(s) outstanding:
 done refused: preview-retry needs-variant (a person runs: git push -u origin HEAD); obs-retry-counter-climbs pending; lint fail (exit 1 at step 1: bin/rubocop app); integration running (running since 02:50:45Z)
 ```
 
+## Sealed scenarios
+
+A plan can ask for acceptance checks its building agent never reads. With
+a `scenarios` check on a deliverable, `deep-plan scenarios write` has a
+separate writer draft user stories from the approved plan: steps taken from
+the outside and what a person would accept as working. They are kept in a
+sealed folder outside the repo, and the gate refuses the building session
+any read of them. `check run` scores them with a judge, a different model
+that runs the change in a throwaway worktree, against a threshold (0.8 by
+default). So they test what the plan promised, not what the agent chose to
+build. An amend marks them stale, and `scenarios revise` proposes changes.
+More in [references/scenarios.md](references/scenarios.md).
+
 ## Setting up checks
 
 With no recipes yet, `deep-plan verify init` reads what the repo already
@@ -343,6 +395,42 @@ project . (package.json) — runners: playwright, vitest
     host: vercel → remote QA template: deep-plan verify init --template vercel-preview
 ```
 
+**Packs** set a repo up for a stack in one step: `deep-plan pack add
+node-web` merges its recipes, land recipes, scenarios harness and policy
+into the repo, and `pack check` reports drift later. deep-plan ships
+`node-web`, `github-actions` and `seamux`. More in
+[references/packs.md](references/packs.md).
+
+## After delivery: ship, watch and land
+
+```mermaid
+flowchart LR
+  A["deliver"] --> B["ship: open the PR"]
+  B --> C["watch: reruns, labels, fix rounds"]
+  C --> D{"merge"}
+  D -->|"auto-merge policy, or your word"| E["land recipes run"]
+  E --> F["observability checks"]
+  F -->|green| G["done"]
+  F -->|red| H["draft revert PR for you"]
+```
+
+A repo's `.seamux/policy.json` sets how far work on each path goes without
+a person: `supervised`, `auto-go`, `auto-pr` (ship opens the PR) or
+`auto-merge` (ship also merges once every gate passes). Below auto-merge
+the merge is yours: the agent runs `deep-plan ship <slug> --merge` only on
+your word, and bash-guard holds an agent's own `gh pr merge`. More in
+[references/policy.md](references/policy.md).
+
+Ship opens a watch on the PR, a session in a pane beside you. It reruns and
+labels red checks, fixes what is the PR's own in at most three rounds, and
+stops at 24 hours or $5 of its own spend. After the merge, the repo's land
+recipes (`kind: "land"` in `.seamux/verify.json`) deploy and verify the
+change; the seamux app starts them as soon as it sees the merge, and
+without the app the watch says which `deep-plan land run` commands to run.
+A red signal after the landing opens a draft revert PR, which you decide
+on. More in [references/watch.md](references/watch.md) and
+[references/checks.md](references/checks.md#land-recipes).
+
 ## Families: parallel workstreams with one goal
 
 Some goals split into workstreams that run at the same time, each its own
@@ -363,9 +451,15 @@ Once the family exists:
 - **Each session hears what changed** at its next prompt: sibling increments
   finished, commits on the base branch touching its files, a shared contract
   that moved.
-- **The family reads as one** on the board and in the sidebar: grouped under
-  the parent, in shades of the parent's color, placed at the tier of its most
-  urgent member.
+- **The go can be the parent's.** A workstream marked `go: "parent"` takes
+  its go from the parent agent once its last increment is done, checks and
+  review included. The parent can `family hold` a child, and you can
+  `family take-back` a go to give it yourself.
+- **The family reads as one** on the seamux app's Dock and the crew board,
+  grouped under the parent, and `deep-plan family status <parent>` prints
+  it. The skill's [families reference](references/families.md) has the rest.
+
+![a parent plan's Workstreams section: each child plan with its files, its after and its go](../docs/demo/media/dp-family.png)
 
 ## Sharing a plan's state
 
@@ -393,7 +487,7 @@ push at the same moment, the later one merges and pushes again: each
 increment keeps its latest transition, each check its newest verdict, and the
 log keeps both sides. A family child shares when its parent does.
 `deliver` and `close` archive the branch as a tag,
-`seamux-state-archive/<slug>`.
+`seamux-state-archive/<slug>`, and delete the branch.
 
 A push that fails never fails the transition. It is said once, and
 `deep-plan status` shows the plan as unsynced until a push lands. By hand:

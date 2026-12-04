@@ -86,7 +86,7 @@ const wakeUp = async (p) => {
 /** Pick a workspace on the Dock's board, as a click on its row does. */
 const pickRow = async (p, key) => {
   await tab(p, "Dock");
-  await p.frameLocator(".dock-board iframe").locator(`.row[data-id="${byKey[key].id}"]`).first().click({ position: { x: 40, y: 12 } });
+  await p.locator(`.dock-board .row[data-id="${byKey[key].id}"]`).first().click({ position: { x: 40, y: 12 } });
 };
 
 /** Each view: how to reach it from the Dock, and what it shows once it works. */

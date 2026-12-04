@@ -3,12 +3,12 @@
 //! (worktree::create) on the app's tmux backend, with the brief as Claude's
 //! first message.
 //!
-//! It is the one command the Bosun's settings let out of the sandbox, and an
-//! ask rule makes the person approve every run (the bosun plan's decision).
-//! The brief is given inline, never as a file, so the permission prompt
-//! shows the person the whole first message they are approving: the Bosun
-//! writes it after reading untrusted text, and the new session runs with the
-//! person's own permissions.
+//! It is the person's: the Bosun's settings deny it (the bosun-unattended
+//! plan's outbox ADR). The Bosun writes each dispatch to its outbox
+//! (outbox.rs), and a person sends it from the app's rail or with
+//! `seamux bosun outbox send`, which calls `run` here with the brief they
+//! read. The brief is given inline, never as a file, so what runs is what
+//! was typed or shown.
 
 use std::path::Path;
 
@@ -33,7 +33,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--brief-text" => a.brief = it.next().ok_or("--brief-text wants the brief")?.clone(),
-            "--brief" => return Err("--brief <file> is gone: pass the brief inline with --brief-text, so the person sees it in the prompt".into()),
+            "--brief" => return Err("--brief <file> is gone here: pass the brief inline with --brief-text. The Bosun's dispatches take a file through seamux bosun outbox add --brief <file>".into()),
             "--json" => a.json = true,
             f if f.starts_with("--") => return Err(format!("unknown flag {f}")),
             w => words.push(w.to_string()),
@@ -49,32 +49,13 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     if a.brief.trim().is_empty() {
         return Err("--brief-text TEXT: the new session's first message".into());
     }
-    if let Some(what) = sandbox_keeper(&a.brief) {
-        return Err(format!(
-            "the brief holds {what}, and Claude Code keeps any call with one inside the sandbox even when the person approves it, so dispatch can't make the worktree. Write code names and commands without backticks or $( and run it again"
-        ));
-    }
     Ok(a)
 }
 
-/// What in the brief keeps the call sandboxed: Claude Code's sandbox treats a
-/// backtick or `$(` anywhere in a command, even inside single quotes, as a
-/// command substitution and leaves the call out of excludedCommands. The ask
-/// rule still prompts, so the person approves a run that then fails.
-pub fn sandbox_keeper(brief: &str) -> Option<&'static str> {
-    if brief.contains('`') {
-        Some("a backtick")
-    } else if brief.contains("$(") {
-        Some("$(")
-    } else {
-        None
-    }
-}
-
-/// A step's error, with the cause named when the sandbox refused it.
+/// A step's error, with the cause named when a sandbox refused it.
 fn explain(e: String) -> String {
     if e.contains("Operation not permitted") {
-        format!("{e}\nThis ran inside the Bosun's sandbox, so the call didn't match excludedCommands. Type it as the bosun skill's dispatch reference says: the bare command, nothing chained, no backtick or $( in the brief.")
+        format!("{e}\nThis ran inside the Bosun's sandbox, which can't make a worktree. The Bosun writes a dispatch to its outbox (seamux bosun outbox add), and a person sends it.")
     } else {
         e
     }
@@ -113,12 +94,9 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_the_sandbox_would_keep_is_refused_before_any_step() {
-        let e = parse(&v(&["shop", "x", "--brief-text", "From the Bosun, log a1.\nRun `make test`."])).unwrap_err();
-        assert!(e.contains("backtick"), "{e}");
-        assert!(parse(&v(&["shop", "x", "--brief-text", "Check $(date)."])).unwrap_err().contains("$("));
-        assert!(parse(&v(&["shop", "x", "--brief-text", "Costs $5 (about)."])).is_ok(), "a dollar sign alone is fine");
-        assert!(explain("fetch failed: cannot open '.git/FETCH_HEAD': Operation not permitted".into()).contains("sandbox"));
+    fn a_brief_is_text_and_a_sandboxed_run_says_where_dispatch_belongs() {
+        assert!(parse(&v(&["shop", "x", "--brief-text", "From the Bosun, log a1.\nRun `make test`, then $(date)."])).is_ok(), "the person's shell runs no sandbox to keep it in");
+        assert!(explain("fetch failed: cannot open '.git/FETCH_HEAD': Operation not permitted".into()).contains("outbox add"));
         assert_eq!(explain("no repo shop".into()), "no repo shop");
     }
 }

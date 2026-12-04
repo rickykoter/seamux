@@ -111,10 +111,42 @@ export function newWatch({ pr, branch, level, ask, cap, capBy, startHead = "", a
     rounds: [], foreign: [], heads: {}, commented: [], seenComments: [], ignoredStops: [], handed: {}, held: "", stoppedBy: "" };
 }
 
+// What bash-guard refused this watch: the lines it wrote to
+// watch-held-<slug>.jsonl in crew's state folder (it keeps the last 50) since
+// the watch began. { count, last }: last is the newest three, newest first,
+// each { at (ms), reason, command }. A count of 50 is 50 or more. A line that
+// cannot be read is passed over, and so is a file that is not there; of one
+// grown past what the guard keeps, only the end is read.
+const HELD_MAX = 128 * 1024;
+function refusedOf(slug, startedAt) {
+  const none = { count: 0, last: [] };
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}$/.test(slug || "")) return none;
+  const file = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "cmux-crew", `watch-held-${slug}.jsonl`);
+  let text = "";
+  let fd = -1;
+  try {
+    fd = fs.openSync(file, "r");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return none;
+    const buf = Buffer.alloc(Math.min(st.size, HELD_MAX));
+    const n = fs.readSync(fd, buf, 0, buf.length, Math.max(0, st.size - buf.length));
+    text = buf.toString("utf8", 0, n);
+  } catch { return none; } finally { if (fd >= 0) fs.closeSync(fd); }
+  const since = Date.parse(startedAt || "") || 0;
+  const rows = [];
+  for (const l of text.split("\n")) {
+    let d = null;
+    try { d = JSON.parse(l); } catch { continue; }
+    if (!d || typeof d.at !== "number" || d.at < since) continue;
+    rows.push({ at: d.at, reason: String(d.reason || ""), command: String(d.command || "") });
+  }
+  return { count: rows.length, last: rows.slice(-3).reverse() };
+}
+
 // What the app's Merge stage shows of a watch: its state, level, rounds, its
-// spend at the last look, and its last act in words. Pure: it reads the
-// record and nothing else. null when there is no watch.
-export function watchView(w) {
+// spend at the last look, its last act in words, and what bash-guard refused
+// it (slug's record). It reads nothing else. null when there is no watch.
+export function watchView(w, slug = "") {
   if (!w) return null;
   const at = x => Date.parse(x || "") || 0;
   const rounds = w.rounds || [];
@@ -128,7 +160,8 @@ export function watchView(w) {
   if (w.status !== "running") acts.push({ at: Infinity, says: w.why || w.status });
   acts.sort((a, b) => a.at - b.at);
   return { status: w.status, why: w.why || "", pr: w.pr, level: w.level, rounds: rounds.length, maxRounds: BOUNDS.rounds,
-    spend: w.spend || "", startedAt: w.startedAt, last: acts.length ? acts[acts.length - 1].says : "" };
+    spend: w.spend || "", startedAt: w.startedAt, last: acts.length ? acts[acts.length - 1].says : "",
+    refused: refusedOf(slug, w.startedAt) };
 }
 
 // ---------------------------------------------------------------- coverage
@@ -597,13 +630,21 @@ function landFailure(e) {
   if (why.length > REASON_MAX) why = why.slice(0, REASON_MAX - 1) + "…";
   return { red: `the landing failed at ${where}: ${why || "no reason recorded"}` };
 }
-function landed(root, d) {
+// Only the seamux app starts a landing by itself. When none has started
+// this long after the merge, no app is watching: the wait says how to run
+// it by hand, so a watch outside the app does not wait on nothing forever.
+export const LAND_UNSTARTED_S = 10 * 60;
+function landed(root, d, at = Date.now()) {
   const plan = landPlan(root, d.merge);
   if (plan.error || !plan.recipes.length) return { live: d.mergedAt };
   const s = landStatus(root, d.merge);
   const rs = Object.values((s && s.recipes) || {});
   const failed = rs.find(r => r.status === "failed");
   if (failed) return landFailure(failed);
+  if (!rs.length && at - d.mergedAt > LAND_UNSTARTED_S * 1000) {
+    const keys = plan.recipes.map(r => r.key).join(", ");
+    return { wait: `no landing of ${d.merge.slice(0, 8)} has started, so the seamux app is not watching this repo: for each recipe (${keys}) the person runs \`deep-plan land run --repo ${root} --merge ${d.merge} --recipe <key>\`, or \`deep-plan land skip\` with the same flags`, unstarted: true };
+  }
   if (rs.length < plan.recipes.length || rs.some(r => r.status !== "done" && r.status !== "skipped"))
     return { wait: `the landing of ${d.merge.slice(0, 8)} is not done yet` };
   return { live: Math.max(...rs.map(r => r.ended || 0), d.mergedAt) };
@@ -663,10 +704,10 @@ export function deployLook({ slug, root, w, pr, at }) {
   }
   const d = w.deploy;
   if (!d.live) {
-    const l = landed(root, d);
+    const l = landed(root, d, at);
     if (l.unlanded) return end(`${l.unlanded}; no revert, since a landing that never went live says nothing against the code`, "unlanded");
     if (l.red) { const rv = openRevert(slug, root, w, l.red); d.revert = rv; return end(`${l.red}; ${rv.url ? `draft revert PR ${rv.url}` : `no revert opened (${rv.error})`}`, "red"); }
-    if (l.wait) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: l.wait, pr: pr.number, merge: d.merge }; }
+    if (l.wait) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: l.wait, ...(l.unstarted ? { unstarted: true } : {}), pr: pr.number, merge: d.merge }; }
     d.live = l.live;
   }
   // The recipes as the checkout holds them now, by the keys the merge chose.

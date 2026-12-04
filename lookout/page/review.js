@@ -993,7 +993,7 @@
     const focusKey = a && a.classList && a.classList.contains("ov-sum") ? a.dataset.key : null;
     const box = el("div", { class: "ov" });
     if (quizOn() && !served())
-      box.append(el("div", { class: "ov-line" }, "This review has the quiz on, which needs crew's intent server to record answers. Opened as a file, the notes are shown in full."));
+      box.append(el("div", { class: "ov-line" }, "This review has the quiz on, which needs the served page to record answers (lookout serve --url /review/<id> prints its link). Opened as a file, the notes are shown in full."));
     if (!R.reviewedAt) box.append(el("div", { class: "ov-line" }, "No reviewer has reported yet: groups are lookout's, and there are no notes."));
     else if (!ns.length) box.append(el("div", { class: "ov-line" }, "The reviewer wrote no notes for this review."));
     const list = el("div", { class: "ov-list" });
@@ -1617,7 +1617,7 @@
     $("mode").className = "mode " + (down ? "down" : live ? "live" : "file");
     $("mode").title = down ? "The review server stopped answering. Your drafts are kept in this browser; `lookout open` starts a server and opens a fresh page."
       : live ? "Comments and closes go to the agent at its next prompt."
-      : "Opened as a file: comments need crew's intent server (lookout open shows the served page when it is up).";
+      : "Opened as a file: comments need the served page (lookout serve --url /review/<id> prints its link).";
     const gt = gateTitle(g);
     $("gate").className = "gate " + g.cls;
     // A pill that goes somewhere says so with an arrow.

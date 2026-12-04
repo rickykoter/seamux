@@ -1108,8 +1108,8 @@ if (want("notes, edges, quiz")) {
        /asking\(n\) \? quizBlock\(n\) :/.test(js));
     ok("page: a file shows its group's note as a strip above the diff, and watch items go to their lines",
        js.includes("strip(f.path),") && /function goToLine\(/.test(js) && js.includes("tr.line[data-${side"));
-    ok("page: opened as a file with the quiz on, it says the quiz needs crew's server",
-       js.includes("which needs crew's intent server to record answers"));
+    ok("page: opened as a file with the quiz on, it says the quiz needs the served page and how to get it",
+       js.includes("which needs the served page to record answers (lookout serve --url /review/<id> prints its link)"));
   }
   ok("edges: a review opened before the reviewer provider still draws reviewer edges", Math.max(...S.read(cid).groups.map(g => g.files.length)) === 6);
   S.update(cid, cur => { cur.scoring.providersFromConfig = true; return cur; });
@@ -1565,6 +1565,18 @@ if (want("remote host: reviews in the repo")) {
     { encoding: "utf8", env: REnv, cwd: R8, input: JSON.stringify({ cwd: R8, hook_event_name: "UserPromptSubmit" }) });
   ok("remote: the comments hook reads reviews from the repo and passes the human's comment on",
     /from the remote page/.test(h.stdout), h.stdout + h.stderr);
+  // A cloud session loads the repo's copy as skills, so the panel's
+  // workflow name may not resolve: the hint names the script as well.
+  const R8p = repo("r8p");
+  write(R8p, "a.js", "1\n"); sh(R8p, `git add -A && ${G} commit -q -m base`);
+  write(R8p, "a.js", "2\n");
+  const script = path.join(HERE, "workflows", "review.js");
+  const panel = env => spawnSync("node", [path.join(HERE, "lookout.mjs"), "open", "--worktree", "--reviewer", "panel"], { encoding: "utf8", env, cwd: R8p });
+  let pn = panel({ ...REnv, CLAUDE_PROJECT_DIR: R8p });
+  ok("remote: the panel hint names the workflow's scriptPath, which exists",
+    pn.status === 0 && pn.stdout.includes(`by scriptPath: ${script}`) && fs.existsSync(script), pn.stdout + pn.stderr);
+  pn = panel({ ...ENV, SEAMUX_HOST: "terminal" });
+  ok("terminal: the panel hint names the workflow alone", pn.status === 0 && /run the review panel/.test(pn.stdout) && !/scriptPath/.test(pn.stdout), pn.stdout + pn.stderr);
 }
 
 // ---------------------------------------------------------------- Artifact export and pull
@@ -2871,6 +2883,18 @@ if (want("github: listen for a PR's state change")) {
   ok("listen: an older gh exits 3 and says why in its own words", r.status === 3 && /unknown command "event"/.test(r.stderr) && !/accessibility/.test(r.stderr), r.stderr);
   r = listen({ [key]: { status: 1, stderr: "event subscriptions are in preview and not enabled for this account: HTTP 403\n" } }, url, "--timeout", "5");
   ok("listen: an account outside the preview exits 3", r.status === 3, r.stderr);
+  r = listen({ [key]: { status: 1, stderr: "subscribe: Bad credentials (HTTP 401)\n" } }, url, "--timeout", "5");
+  ok("listen: a refused token exits 3: gh can't listen anywhere", r.status === 3 && /HTTP 401/.test(r.stderr), r.stderr);
+  for (const s of ["GraphQL: Could not resolve to a PullRequest (HTTP 404)", "Resource not accessible by personal access token (HTTP 403)"]) {
+    r = listen({ [key]: { status: 1, stderr: `subscribe failed\n${s}\n` } }, url, "--timeout", "5");
+    ok(`listen: a bare ${s.slice(-9, -1)} exits 4: this PR can't be heard, and says why`, r.status === 4 && r.stderr.includes(s), r.status + r.stderr);
+  }
+  for (const s of ["HTTP 403: API rate limit exceeded for user ID 1.", "You have exceeded a secondary rate limit (HTTP 403)", "HTTP 429: Too Many Requests"]) {
+    r = listen({ [key]: { status: 1, stderr: `${s}\n` } }, url, "--timeout", "5");
+    ok(`listen: a rate limit (${s.slice(0, 24)}…) exits 1, a failure that passes`, r.status === 1, r.status + r.stderr);
+  }
+  r = listen({ [key]: { status: 1, stderr: "this host is GitHub Enterprise Server: HTTP 404\n" } }, url, "--timeout", "5");
+  ok("listen: a 404 that names Enterprise still exits 3", r.status === 3, r.stderr);
   r = listen({ [key]: { status: 1, stderr: "stream closed: HTTP 502\n" } }, url, "--timeout", "5");
   ok("listen: a failure that may pass exits 1, for the caller to count", r.status === 1 && /HTTP 502/.test(r.stderr), r.stderr);
   r = spawnSync("node", [path.join(HERE, "lookout.mjs"), "gh", "listen", url], { encoding: "utf8", env: { ...ENV, FAKE_GH_MAP: map, LOOKOUT_GH_EVENTS: "0" } });

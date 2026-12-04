@@ -42,6 +42,16 @@ use crate::rt::AppHandle;
 use crate::notify_app;
 
 pub const EVERY: Duration = Duration::from_secs(30);
+/// The nap while a landing runs: a tick reads local state files and starts
+/// no gh, and a wait reached and approved within a 30 s tick would go untold
+/// (n33814ca4). A wait whose process has ended needs no short nap: it was
+/// told, and the person's approve or retry starts a process again.
+pub const EVERY_LANDING: Duration = Duration::from_secs(5);
+
+/// The nap after a tick: short while a landing runs.
+pub fn nap_for(landing: bool) -> Duration {
+    if landing { EVERY_LANDING } else { EVERY }
+}
 /// Merges older than this when first seen are left alone (a day's catch-up).
 pub const CATCH_UP_SECS: i64 = 24 * 3600;
 /// A start that failed (offline, a fetch or plan timeout) is tried again,
@@ -96,6 +106,10 @@ pub struct Entry {
     pub recipes: Vec<String>,
     /// The overall status last told in a banner (or "none", "error").
     pub told: String,
+    /// When the person last approved or retried it (epoch ms), 0 once its
+    /// run has written its state since: until then the state file still
+    /// says what was told before, and is not news.
+    pub acted_ms: i64,
     /// For a told wait, its recipe and stage ("<recipe>@<stage>"), so a
     /// later wait at another recipe or stage is told too (plan
     /// landing-latency). Empty for any other status.
@@ -257,6 +271,13 @@ pub fn is_news(e: &Entry, o: &landing::Overall) -> bool {
     }
 }
 
+/// Whether `e`'s state file, written at `written_ms`, is from before the
+/// person's last approve or retry while the run it started is alive: that
+/// state was told already. Pure, for the tests.
+pub fn before_act(e: &Entry, written_ms: i64, alive: bool) -> bool {
+    e.acted_ms > 0 && alive && written_ms <= e.acted_ms
+}
+
 /// Record that `o` was told.
 pub fn mark_told(e: &mut Entry, o: &landing::Overall) {
     e.told = o.status.to_string();
@@ -360,7 +381,11 @@ fn plan(e: &Entry) -> Result<Vec<String>, String> {
         .filter_map(|r| r.get("key").and_then(Value::as_str).map(String::from)).collect())
 }
 
-fn tick(app: &AppHandle, keys: &mut HashMap<String, (String, String)>) {
+/// One look at every workspace's merges and landings. True while a landing
+/// it tells about runs: one starting, or one whose process is alive, which
+/// is also one an approve or retry has just started before its state file
+/// says so. For the next nap.
+fn tick(app: &AppHandle, keys: &mut HashMap<String, (String, String)>) -> bool {
     let home = landing::home();
     let now = crew_core::history::now_ms() as i64 / 1000;
     let rows = crew_core::backend::open(seamux_app::backend::kind()).and_then(|b| b.workspaces()).unwrap_or_default();
@@ -387,6 +412,7 @@ fn tick(app: &AppHandle, keys: &mut HashMap<String, (String, String)>) {
     }
     // New merges join; one per idle repo is marked started and saved before
     // anything runs, so a restart mid-tick never starts it twice.
+    let mut busy = false;
     let starting: Vec<Entry> = with_index(&home, |idx| {
         for (id, e) in seen {
             idx.entry(id).or_insert(e);
@@ -404,6 +430,7 @@ fn tick(app: &AppHandle, keys: &mut HashMap<String, (String, String)>) {
         }
         out
     });
+    busy |= !starting.is_empty();
     for e in starting {
         let id = format!("{}/{}", e.key, e.merge);
         let planned = plan(&e);
@@ -435,8 +462,19 @@ fn tick(app: &AppHandle, keys: &mut HashMap<String, (String, String)>) {
     let notes: Vec<notify_app::Note> = with_index(&home, |idx| {
         let mut out = Vec::new();
         for e in idx.values_mut().filter(|e| e.started > 0 && e.pid > 0 && e.told != "none") {
+            let alive = ours(e.pid);
+            if e.acted_ms > 0 {
+                let written = std::fs::metadata(landing::state_path(&home2, &e.key, &e.merge)).and_then(|m| m.modified()).ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+                if before_act(e, written, alive) {
+                    busy = true;
+                    continue;
+                }
+                e.acted_ms = 0;
+            }
             let state = landing::read(&home2, &e.key, &e.merge);
-            let o = status_of(e, state.as_ref(), ours(e.pid));
+            let o = status_of(e, state.as_ref(), alive);
+            busy |= o.status == "landing" || alive;
             if !is_news(e, &o) {
                 continue;
             }
@@ -450,6 +488,7 @@ fn tick(app: &AppHandle, keys: &mut HashMap<String, (String, String)>) {
     for n in notes {
         notify_app::post_note(app, &n);
     }
+    busy
 }
 
 /// A list that holds a PR still able to merge is re-read this often, so a
@@ -508,13 +547,16 @@ fn fast_refresh(due: Vec<String>, hot: Vec<String>) {
 pub const LISTEN_MAX: usize = 12;
 /// How long one listen runs before the next tick starts it afresh.
 const LISTEN_SECS: u64 = 600;
-/// Failures in a row that may pass before listening goes off for this run.
+/// Failures in a row on one PR that may pass before that PR is not heard.
 pub const LISTEN_TRANSIENT_MAX: u32 = 3;
+/// How long a PR that can't be heard is left out before it is tried again:
+/// a 404 may be GitHub's blip, a token may be fixed.
+pub const DEAF_SECS: i64 = 30 * 60;
 
 /// The watcher's listeners on open PRs (plan landing-latency): `lookout gh
 /// listen`, which waits on gh event listen (gh 2.105+). Where gh cannot
-/// listen, listening goes off for this app run and the minute re-read
-/// carries on alone.
+/// listen at all, listening goes off for this app run; a PR it cannot hear
+/// is left out alone (n2b02496e). Either way the minute re-read carries on.
 #[derive(Debug, Default)]
 pub struct Ears {
     /// PR URLs with a listener running.
@@ -523,13 +565,31 @@ pub struct Ears {
     pub hot: BTreeSet<String>,
     /// Why listening is off for this app run; empty while it is on.
     pub off: String,
-    /// Failures in a row that may pass.
-    pub transient: u32,
+    /// Failures in a row that may pass, per PR.
+    pub fails: BTreeMap<String, u32>,
+    /// PRs not heard until a time (unix seconds): lookout's 4, or
+    /// LISTEN_TRANSIENT_MAX failures in a row, leave one out for DEAF_SECS.
+    pub deaf: BTreeMap<String, i64>,
 }
 
-static EARS: Mutex<Ears> = Mutex::new(Ears { live: BTreeSet::new(), hot: BTreeSet::new(), off: String::new(), transient: 0 });
+static EARS: Mutex<Ears> = Mutex::new(Ears { live: BTreeSet::new(), hot: BTreeSet::new(), off: String::new(), fails: BTreeMap::new(), deaf: BTreeMap::new() });
 
 impl Ears {
+    /// Forgets the left-out PRs whose time out is over at `now`, and, when
+    /// every list could be read, the counts and left-out PRs that are not
+    /// open in `lists` any more: a list that failed to read says nothing.
+    pub fn forget(&mut self, lists: &[(String, Option<Value>)], now: i64) {
+        self.deaf.retain(|_, until| *until > now);
+        if lists.iter().any(|(_, l)| l.is_none()) {
+            return;
+        }
+        let open: BTreeSet<String> = lists.iter()
+            .flat_map(|(_, l)| crew_cli::sync::prs::open_urls(l.as_ref().and_then(|l| l.get("prs")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])))
+            .collect();
+        self.fails.retain(|u, _| open.contains(u));
+        self.deaf.retain(|u, _| open.contains(u));
+    }
+
     /// The open PRs to start listening on now, as (url, worktree): each
     /// open or draft PR in the lists not heard yet, up to LISTEN_MAX in all.
     pub fn wanted(&self, lists: &[(String, Option<Value>)]) -> Vec<(String, String)> {
@@ -543,7 +603,7 @@ impl Ears {
                 if self.live.len() + out.len() >= LISTEN_MAX {
                     return out;
                 }
-                if !self.live.contains(&url) && !out.iter().any(|(u, _)| *u == url) {
+                if !self.live.contains(&url) && !self.deaf.contains_key(&url) && !out.iter().any(|(u, _)| *u == url) {
                     out.push((url, cwd.clone()));
                 }
             }
@@ -553,26 +613,37 @@ impl Ears {
 
     /// One listener on `url` (in worktree `cwd`) ended with lookout's exit
     /// `code`: 0 heard a change, 2 heard none in time, 3 gh cannot listen
-    /// here, anything else a failure that may pass. A line to log once when
-    /// this turns listening off.
-    pub fn ended(&mut self, url: &str, cwd: &str, code: Option<i32>, why: &str) -> Option<String> {
+    /// here, 4 it cannot listen to this PR, anything else a failure that may
+    /// pass. A line to log once when this stops listening, to all or to one.
+    pub fn ended(&mut self, url: &str, cwd: &str, code: Option<i32>, why: &str, now: i64) -> Option<String> {
         self.live.remove(url);
         match code {
             Some(0) => {
-                self.transient = 0;
+                self.fails.remove(url);
                 self.hot.insert(cwd.to_string());
                 None
             }
             Some(2) => {
-                self.transient = 0;
+                self.fails.remove(url);
                 None
             }
             Some(3) => self.turn_off(why),
+            Some(4) => self.stop_hearing(url, why, now),
             _ => {
-                self.transient += 1;
-                if self.transient >= LISTEN_TRANSIENT_MAX { self.turn_off(why) } else { None }
+                let n = self.fails.entry(url.to_string()).or_insert(0);
+                *n += 1;
+                if *n >= LISTEN_TRANSIENT_MAX { self.stop_hearing(url, why, now) } else { None }
             }
         }
+    }
+
+    fn stop_hearing(&mut self, url: &str, why: &str, now: i64) -> Option<String> {
+        self.fails.remove(url);
+        if self.deaf.insert(url.to_string(), now + DEAF_SECS).is_some() {
+            return None;
+        }
+        let why = if why.is_empty() { "lookout gh listen failed" } else { why };
+        Some(format!("land_watch: not listening to {url} for {} minutes ({why}); the minute re-read goes on", DEAF_SECS / 60))
     }
 
     fn turn_off(&mut self, why: &str) -> Option<String> {
@@ -587,7 +658,11 @@ impl Ears {
 /// Start a listener for each open PR not heard yet, each on a thread that
 /// waits on its `lookout gh listen` and records how it ended.
 fn listen(lists: &[(String, Option<Value>)]) {
-    let wanted = EARS.lock().unwrap_or_else(|p| p.into_inner()).wanted(lists);
+    let wanted = {
+        let mut ears = EARS.lock().unwrap_or_else(|p| p.into_inner());
+        ears.forget(lists, crew_core::history::now_ms() as i64 / 1000);
+        ears.wanted(lists)
+    };
     if wanted.is_empty() {
         return;
     }
@@ -610,7 +685,7 @@ fn listen(lists: &[(String, Option<Value>)]) {
             };
             let (log, heard) = {
                 let mut ears = EARS.lock().unwrap_or_else(|p| p.into_inner());
-                (ears.ended(&url, &cwd, code, &why), code == Some(0))
+                (ears.ended(&url, &cwd, code, &why, crew_core::history::now_ms() as i64 / 1000), code == Some(0))
             };
             if let Some(line) = log {
                 eprintln!("{line}");
@@ -657,8 +732,8 @@ pub fn start_watch(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(25));
         let mut keys = HashMap::new();
         loop {
-            tick(&app, &mut keys);
-            nap(EVERY);
+            let landing = tick(&app, &mut keys);
+            nap(nap_for(landing));
         }
     });
 }
@@ -739,6 +814,7 @@ pub fn act(cwd: &str, merge: &str, recipe: &str, what: &str) -> Result<String, S
                 x.told.clear();
                 x.told_wait.clear();
                 x.dismissed = false;
+                x.acted_ms = crew_core::history::now_ms() as i64;
             }
             Ok(label.to_string())
         })
@@ -981,22 +1057,66 @@ mod tests {
     }
 
     #[test]
-    fn a_heard_change_is_hot_and_a_refusal_or_three_failures_turn_listening_off() {
+    fn a_heard_change_is_hot_a_pr_that_fails_is_left_out_and_only_a_refusal_turns_listening_off() {
+        let lists = vec![("/w/b".to_string(), listed(&[(3, "open"), (5, "open")]))];
+        let (u3, u5) = ("https://github.com/o/r/pull/3", "https://github.com/o/r/pull/5");
         let mut ears = Ears::default();
         ears.live.insert("u1".into());
-        assert_eq!(ears.ended("u1", "/w/a", Some(0), ""), None);
+        assert_eq!(ears.ended("u1", "/w/a", Some(0), "", 0), None);
         assert!(ears.hot.contains("/w/a") && ears.live.is_empty(), "heard: re-read /w/a at once");
-        assert_eq!(ears.ended("u2", "/w/b", Some(2), ""), None);
+        assert_eq!(ears.ended("u2", "/w/b", Some(2), "", 0), None);
         assert!(!ears.hot.contains("/w/b"), "no change in time: nothing to re-read");
-        assert_eq!(ears.ended("u3", "/w/b", Some(1), "HTTP 502"), None);
-        assert_eq!(ears.ended("u3", "/w/b", Some(2), ""), None, "a quiet end clears the count");
-        assert_eq!(ears.ended("u3", "/w/b", Some(1), "HTTP 502"), None);
-        assert_eq!(ears.ended("u3", "/w/b", Some(1), "HTTP 502"), None);
-        assert!(ears.ended("u3", "/w/b", None, "HTTP 502").unwrap().contains("HTTP 502"), "the third failure in a row turns it off, said once");
+        assert_eq!(ears.ended(u3, "/w/b", Some(1), "HTTP 502", 0), None);
+        assert_eq!(ears.ended(u3, "/w/b", Some(2), "", 0), None, "a quiet end clears the count");
+        assert_eq!(ears.ended(u3, "/w/b", Some(1), "HTTP 502", 0), None);
+        assert_eq!(ears.ended(u5, "/w/b", Some(1), "HTTP 502", 0), None, "each PR counts its own failures");
+        assert_eq!(ears.ended(u3, "/w/b", Some(1), "HTTP 502", 0), None);
+        let said = ears.ended(u3, "/w/b", None, "HTTP 502", 0).unwrap();
+        assert!(said.contains(u3) && said.contains("HTTP 502"), "the third failure in a row on #3 stops hearing #3: {said}");
+        assert!(ears.off.is_empty(), "the others are still heard");
+        assert_eq!(ears.wanted(&lists), vec![(u5.to_string(), "/w/b".to_string())], "#3 is not heard again, #5 is");
+        assert_eq!(ears.ended(u5, "/w/b", Some(1), "HTTP 502", 0), None, "#5 is one failure short");
+        assert_eq!(ears.ended(u3, "/w/b", Some(1), "x", 0), None, "said once");
+        let mut gone = Ears::default();
+        let said = gone.ended(u5, "/w/b", Some(4), "GraphQL: Could not resolve to a PullRequest (HTTP 404)", 0).unwrap();
+        assert!(said.contains(u5) && said.contains("HTTP 404") && gone.off.is_empty(), "a 4 stops hearing that PR at once: {said}");
+        assert_eq!(gone.wanted(&lists), vec![(u3.to_string(), "/w/b".to_string())]);
+        assert_eq!(gone.ended(u5, "/w/b", Some(4), "again", 0), None, "said once");
+        gone.forget(&lists, DEAF_SECS - 1);
+        assert!(gone.wanted(&lists).iter().all(|(u, _)| u != u5), "still left out just before its time is over");
+        gone.forget(&lists, DEAF_SECS);
+        assert!(gone.wanted(&lists).iter().any(|(u, _)| u == u5), "heard again once it is over");
+        let mut closed = Ears::default();
+        closed.ended(u3, "/w/b", Some(1), "HTTP 502", 0);
+        closed.ended(u5, "/w/b", Some(4), "HTTP 404", 0);
+        closed.forget(&[("/w/b".to_string(), listed(&[(3, "merged"), (5, "closed")]))], 1);
+        assert!(closed.fails.is_empty() && closed.deaf.is_empty(), "a PR no longer open is forgotten");
+        let mut unread = Ears::default();
+        unread.ended(u3, "/w/b", Some(1), "HTTP 502", 0);
+        unread.ended(u5, "/w/b", Some(4), "HTTP 404", 0);
+        unread.forget(&[("/w/b".to_string(), None)], 1);
+        assert!(unread.fails.contains_key(u3) && unread.deaf.contains_key(u5), "a list that failed to read forgets nothing");
         let mut old = Ears::default();
-        assert!(old.ended("u", "/w", Some(3), "unknown command \"event\" for \"gh\"").unwrap().contains("unknown command"));
-        assert_eq!(old.ended("u", "/w", Some(3), "again"), None, "off is said once");
+        assert!(old.ended("u", "/w", Some(3), "unknown command \"event\" for \"gh\"", 0).unwrap().contains("unknown command"));
+        assert_eq!(old.ended("u", "/w", Some(3), "again", 0), None, "off is said once");
         assert_eq!(old.off, "unknown command \"event\" for \"gh\"");
+    }
+
+    #[test]
+    fn a_state_from_before_the_persons_answer_is_not_told_again() {
+        let mut e = Entry { acted_ms: 1_000, ..Default::default() };
+        assert!(before_act(&e, 900, true) && before_act(&e, 1_000, true), "the run it started has not written yet");
+        assert!(!before_act(&e, 1_001, true), "written since: news as usual");
+        assert!(!before_act(&e, 900, false), "the run died before writing: what it left is told");
+        e.acted_ms = 0;
+        assert!(!before_act(&e, 0, true), "no answer pending");
+    }
+
+    #[test]
+    fn the_watcher_naps_5_s_while_a_landing_runs_and_30_s_else() {
+        assert_eq!(nap_for(true), Duration::from_secs(5));
+        assert_eq!(nap_for(false), Duration::from_secs(30));
+        assert!(EVERY_LANDING < EVERY);
     }
 
     #[test]

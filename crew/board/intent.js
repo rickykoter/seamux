@@ -60,18 +60,22 @@ function __boardIntent(cfg) {
   // which is why removeEventListener is not needed (and not possible: the old
   // function is not reachable from here).
   var V = "25";
-  var host = document.getElementById("rows");
+  // In a page of its own, or (cfg.root) inside the seamux app's page: cfg.root
+  // holds its elements, cfg.mount takes its toast and styles, and cfg.app
+  // carries what a frame sends by postMessage and fetch (tell, act, listen).
+  var R = cfg.root || document;
+  var host = R.getElementById("rows");
   if (!host) return "no #rows";
 
   // ---- affordance ------------------------------------------------------
   // Injected here rather than into board.html so that the page stays inert and
   // its probe contract is untouched. Versioned like the listener: a page wired
   // by an older handler keeps its <style> element, and its rules are replaced.
-  var st = document.getElementById("intent-css");
+  var st = R.getElementById("intent-css");
   if (!st) {
     st = document.createElement("style");
     st.id = "intent-css";
-    document.head.appendChild(st);
+    (cfg.mount || document.head).appendChild(st);
   }
   if (st.getAttribute("data-v") !== V) {
     st.setAttribute("data-v", V);
@@ -204,7 +208,7 @@ function __boardIntent(cfg) {
 
   function fire(t, rid) {
     var c = live();
-    if (!c.port) return;
+    if (!c.port && !host.__app) return;
     if (AWAY[t.a]) tell({ crew: "away" });
     var url = "http://127.0.0.1:" + c.port + "/do?t=" + encodeURIComponent(c.token) +
       "&a=" + encodeURIComponent(t.a) + "&r=" + encodeURIComponent(rid) +
@@ -219,11 +223,12 @@ function __boardIntent(cfg) {
       setTimeout(function () { el.classList.remove(cls); }, 1200);
       if (why) say(el, why);
     }
-    fetch(url).then(function (r) {
+    // In the app, the click goes to it, as /do's answer would come back.
+    (host.__app ? host.__app.act(t.a, rid, t.x || "") : fetch(url).then(function (r) {
       // A refusal is JSON too ({error}); anything else is said by its status.
       return Promise.resolve().then(function () { return r.json(); }).then(function (j) { return j || {}; },
         function () { return { ok: false, detail: "the server answered " + r.status }; });
-    }, function () { return null; })
+    }, function () { return null; }))
       .then(function (j) {
         // No answer at all: the server is not up. Say so on the element the
         // human just pressed; a silent no-op is the regression we are fixing.
@@ -251,13 +256,14 @@ function __boardIntent(cfg) {
     toast(why);
   }
   function toast(why) {
-    if (!document.body || !document.createElement) return;
-    var box = document.getElementById("intent-toast");
+    var mount = cfg.mount || document.body;
+    if (!mount || !document.createElement) return;
+    var box = R.getElementById("intent-toast");
     if (!box) {
       box = document.createElement("div");
       box.id = "intent-toast";
       box.setAttribute("role", "status");
-      document.body.appendChild(box);
+      mount.appendChild(box);
     }
     box.textContent = why;
     box.hidden = false;
@@ -298,7 +304,7 @@ function __boardIntent(cfg) {
   // The fold-all button: there while any card folds; it collapses while one
   // is open, else it expands.
   function showFoldAll() {
-    var fa = document.getElementById("foldall");
+    var fa = R.getElementById("foldall");
     if (!fa) return;
     fa.hidden = !host.querySelector(".row.fd");
     fa.setAttribute("data-mode", host.querySelector(".row.fd.open") ? "collapse" : "expand");
@@ -338,6 +344,7 @@ function __boardIntent(cfg) {
   // In a frame, the app asks for the workspace it shows to be marked, and a
   // row click goes to it (above). Top-level, as cmux's Dock, none of this runs.
   function framed() {
+    if (host.__app) return true;
     try {
       return typeof window !== "undefined" && !!window.parent && window.parent !== window &&
         typeof window.parent.postMessage === "function";
@@ -376,6 +383,7 @@ function __boardIntent(cfg) {
   }
 
   function tell(msg) {
+    if (host.__app) return host.__app.tell(msg);
     var o = appOrigin();
     if (o) return window.parent.postMessage(msg, o);
     var q = [];
@@ -401,6 +409,7 @@ function __boardIntent(cfg) {
     else host.setAttribute("data-app-pending", "");
   }
   function flush() {
+    if (host.__app) return;
     var o = appOrigin(), q = [];
     if (!o) return;
     try { q = JSON.parse(host.getAttribute("data-app-pending") || "[]"); } catch (e) { q = []; }
@@ -421,25 +430,37 @@ function __boardIntent(cfg) {
   host.setAttribute("data-intent-cfg", JSON.stringify({ port: cfg.port, token: cfg.token,
     parents: Object.prototype.toString.call(cfg.parents) === "[object Array]" ? cfg.parents : [] }));
 
+  // In the app's page: what a frame hears by postMessage comes through
+  // cfg.app, kept on #rows so handlers installed by an earlier push reach it.
+  if (cfg.app) host.__app = cfg.app;
+  function selected(d) {
+    flush();
+    mark(String(d.ws || ""));
+    peekTo(d.peek === true ? String(d.ws || "") : "");
+    // What the app does itself instead of cmux (its reclaim wizard). An
+    // app that never says keeps every chip going to cmux.
+    if (Object.prototype.toString.call(d.can) === "[object Array]") host.setAttribute("data-app-can", d.can.join(" "));
+    // The shelf's sprite, as chosen in the app (its Tray). A board no app
+    // has told shows the default, the tuxedo.
+    var cat = R.getElementById("cat");
+    if (cat && typeof d.sprite === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(d.sprite)) cat.setAttribute("data-sprite", d.sprite);
+    shelfPick();
+  }
   // Every push redraws the rows: mark the app's workspace again.
   if (framed()) mark(host.getAttribute("data-app-sel") || "");
-  if (framed() && host.getAttribute("data-app-msg") !== V) {
+  if (host.__app && host.getAttribute("data-app-msg") !== V) {
+    host.__app.listen(function (d) {
+      if (host.getAttribute("data-app-msg") === V && d && d.crew === "selected") selected(d);
+    });
+    host.setAttribute("data-app-msg", V);
+    host.__app.tell({ crew: "ready" });
+  } else if (framed() && host.getAttribute("data-app-msg") !== V) {
     window.addEventListener("message", function (ev) {
       if (host.getAttribute("data-app-msg") !== V) return;
       var d = ev.data;
       if (ev.source === window.parent && allowed(ev.origin) && d && d.crew === "selected") {
         host.setAttribute("data-app-origin", ev.origin);
-        flush();
-        mark(String(d.ws || ""));
-        peekTo(d.peek === true ? String(d.ws || "") : "");
-        // What the app does itself instead of cmux (its reclaim wizard). An
-        // app that never says keeps every chip going to cmux.
-        if (Object.prototype.toString.call(d.can) === "[object Array]") host.setAttribute("data-app-can", d.can.join(" "));
-        // The shelf's sprite, as chosen in the app (its Tray). A board no app
-        // has told shows the default, the tuxedo.
-        var cat = document.getElementById("cat");
-        if (cat && typeof d.sprite === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(d.sprite)) cat.setAttribute("data-sprite", d.sprite);
-        shelfPick();
+        selected(d);
       }
     });
     host.setAttribute("data-app-msg", V);
@@ -458,7 +479,7 @@ function __boardIntent(cfg) {
     return (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" sprites ") >= 0;
   }
   function shelfPick() {
-    var shelf = document.getElementById("shelf");
+    var shelf = R.getElementById("shelf");
     if (!shelf || !canPick()) return;
     shelf.setAttribute("data-pick", "1");
     shelf.setAttribute("role", "button");
@@ -642,7 +663,7 @@ function __boardIntent(cfg) {
   // The fold-all button: with any card open, fold every open card; with
   // none open, open every top-level card (a family's children keep their
   // own state). Each is remembered as a choice, as a click on its caret is.
-  var foldAll = document.getElementById("foldall");
+  var foldAll = R.getElementById("foldall");
   if (foldAll && foldAll.getAttribute("data-intent") !== V) {
     foldAll.addEventListener("click", function () {
       if (foldAll.getAttribute("data-intent") !== V) return;
@@ -660,7 +681,7 @@ function __boardIntent(cfg) {
   // A notification in the footer: show its workspace with its pane, as a
   // card's pane row does. Framed, the app does it; in cmux's Dock, the pane
   // verb (which needs the workspace to be a row on the board).
-  var newsEl = document.getElementById("news");
+  var newsEl = R.getElementById("news");
   if (newsEl && newsEl.getAttribute("data-intent") !== V) {
     newsEl.addEventListener("click", function (ev) {
       if (newsEl.getAttribute("data-intent") !== V) return;
@@ -681,7 +702,7 @@ function __boardIntent(cfg) {
   // check (v3's did not, and it cannot be retired from here). So it is
   // installed once per page, whatever version got there first: re-installing
   // it on an upgrade sent every sync click twice.
-  var stamp = document.getElementById("stamp");
+  var stamp = R.getElementById("stamp");
   if (stamp && !stamp.getAttribute("data-intent")) {
     stamp.title = "Force a full reconcile";
     stamp.addEventListener("click", function () {
@@ -691,3 +712,7 @@ function __boardIntent(cfg) {
   }
   return "wired";
 }
+
+// The seamux app imports this file into its own page (app/ui/board.ts), where a
+// declaration is the module's alone: it is put where the app finds it.
+if (typeof globalThis !== "undefined") globalThis.__boardIntent = __boardIntent;

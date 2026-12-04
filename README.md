@@ -406,7 +406,7 @@ next plan.
 [deep-plan's README](deep-plan/README.md) has the pages, checks, contracts,
 risks, ADRs, families, loops and lessons.
 
-![a deep-plan review page: context, decisions, diagrams and the quiz](docs/img/plan-review.png)
+![a deep-plan review page: context, decisions, diagrams and the quiz](docs/demo/media/dp-review.png)
 
 ### lookout: review a diff with the agent
 
@@ -454,8 +454,8 @@ checks CI would, and stops before the push.
 
 ### bash-guard: refuse what destroys work, then hand it to you
 
-A PreToolUse hook on every Bash call. It refuses commands that destroy work,
-leak secrets or rewrite shared history, and tells Claude to ask you instead:
+A PreToolUse hook on every Bash call. It refuses commands that destroy work
+or rewrite shared history, and tells Claude to ask you instead:
 `rm -rf` on a home or root folder, a force push, `git reset --hard`, `curl |
 sh`, `--no-verify`, destructive SQL and more. `find -delete` from a home,
 root or parent folder is refused like `rm -rf` there. An `rm -r` whose
@@ -511,6 +511,7 @@ git command of more than one line, is copy only, and a hook or signing
 bypass gets no banner at all. To always allow a force push
 to some branches, set `BASH_GUARD_FORCE_PUSH_BRANCHES` to a pattern in your
 settings' `env` block. ADRs 0094 to 0097 have the details.
+[bash-guard's README](bash-guard/README.md).
 
 ### humanize: prose that reads like a person wrote it
 
@@ -534,7 +535,7 @@ claude.ai only when you say yes. [chartroom's README](chartroom/README.md).
 The Bosun is one Claude session the seamux app keeps running over your code
 root, off the board and read-only on files. The bosun skill tells it how to
 give a sitrep, cite every fact, log each answer, and hand real work to a new
-workspace through `seamux bosun dispatch`, which you approve each time. In
+workspace through its outbox, which you send from the app or a shell. In
 any other session the same skill asks it a question with `seamux bosun ask`.
 It installs with crew. [bosun's README](bosun/README.md).
 
@@ -770,7 +771,7 @@ All of these are optional.
 | Jira | A ticket key in your branch name becomes a chip on the row, colored by the ticket's state. Click it to open the ticket. `crew doctor` checks `acli` only if this is on. | crew plugin option |
 | GitHub Issues | The issue a PR closes (or a `123-…` branch names) gets its own chip, using the `gh` poll crew already makes. | crew plugin option |
 | Datadog, Splunk or Grafana | deep-plan reads your monitors, dashboards and runbooks before drafting a plan. What exists gets cited; what's missing becomes plan work, like new instrumentation, a monitor definition you import, or a runbook section. It only reads: changes come as files you review and apply, never as API writes. | crew plugin option `observability_stack`, or a per-repo `.seamux/observability.json` |
-| TypeSafe | Three judgment calls plain code can't make (below). | a key in `$TYPESAFE_API_KEY` or the first line of `~/.config/typesafe/api-key` |
+| TypeSafe | Three judgment calls plain code can't make (below), and lookout's file ranking. | a key in `$TYPESAFE_API_KEY` or the first line of `~/.config/typesafe/api-key`, plus the `seamux` CLI that `./install.sh --app` builds, which makes every call |
 
 Set the crew plugin's options with `/plugin` inside Claude Code, or `claude
 plugin configure crew@seamux`. If you skip them, nothing nags you and no

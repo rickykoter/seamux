@@ -624,6 +624,11 @@ type Tab = {
   want?: { path: string; y?: number };
 };
 
+/** How long a seamux page stays loaded unseen in the side column: each keeps
+ *  its own scripts, streams and memory, so one left behind is let go and
+ *  loaded again, at the same place, when it is picked. */
+const UNLOAD_AFTER = 10 * 60_000;
+
 /** A place Back returns to: a tab of a workspace, kept whole so a closed one reopens. */
 type Place = Stop & { ws: string; place: { workspace?: string; dir?: string }; tab: Tab };
 
@@ -671,6 +676,9 @@ export class Sheet {
   private stack = document.createElement("div");
   private tabs: Tab[] = [];
   private active = "";
+  /** When each page was last hidden, and how far down it was scrolled (letGoLater). */
+  private hidAt = new WeakMap<HTMLElement, number>();
+  private ys = new WeakMap<HTMLElement, number>();
   /** The directory the Wake tab was last pointed at. */
   private wakeDir = "";
   /** The page roots the Wake was last shown with (pageRoots). */
@@ -1200,6 +1208,24 @@ export class Sheet {
     this.select((t ?? this.tabs.find((x) => x.key === WAKE))?.key ?? WAKE);
   }
 
+  /** A page hidden now is unloaded in UNLOAD_AFTER if it is still hidden
+   *  then: a seamux page only (a web tab or a shown file has no place to come
+   *  back to). Its tab stays, and remembers where the page was. */
+  private letGoLater(key: string, el: HTMLElement): void {
+    const at = Date.now();
+    this.hidAt.set(el, at);
+    window.setTimeout(() => {
+      const t = this.tabs.find((x) => x.key === key);
+      if (!t || t.el !== el || !el.hidden || this.hidAt.get(el) !== at || t.key === this.active) return;
+      if (t.key === WAKE || t.web || t.shown || !t.page || !el.querySelector("iframe")) return;
+      const path = t.at ?? t.page.path;
+      t.want = { path, y: this.ys.get(el) };
+      t.at = undefined;
+      el.remove();
+      t.el = null;
+    }, UNLOAD_AFTER);
+  }
+
   /** A tab opened here joins its kind's place in the strip, so ⌃Tab and ⌃⇧Tab
    *  step through the tabs in the order the strip draws them. */
   private addTab(t: Tab): void {
@@ -1665,6 +1691,11 @@ export class Sheet {
   /** A framed page's word: where it is, or a mouse's back button in it. */
   private framed(e: MessageEvent): void {
     const d = e.data as { seamux?: unknown; path?: unknown; load?: unknown; y?: unknown } | null;
+    if (d && typeof d === "object" && d.seamux === "y" && typeof d.y === "number") {
+      const el = this.tabs.find((x) => x.el?.querySelector("iframe")?.contentWindow === e.source)?.el;
+      if (el) this.ys.set(el, d.y);
+      return;
+    }
     if (!d || typeof d !== "object" || d.seamux !== "at") return;
     const t = this.tabs.find((x) => x.el?.querySelector("iframe")?.contentWindow === e.source);
     const f = t?.el?.querySelector("iframe");
@@ -1731,7 +1762,12 @@ export class Sheet {
       t.el = null;
     }
     if (!t.el) this.build(t);
-    for (const x of this.tabs) if (x.el) x.el.hidden = x.key !== key;
+    for (const x of this.tabs) {
+      if (!x.el) continue;
+      const hide = x.key !== key;
+      if (hide && !x.el.hidden) this.letGoLater(x.key, x.el);
+      x.el.hidden = hide;
+    }
     if (key === WAKE) {
       this.wakeDir = this.dir();
       this.wakeRoots = this.pageRoots();

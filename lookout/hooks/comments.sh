@@ -30,4 +30,10 @@ REVIEWS="${LOOKOUT_REVIEWS_DIR:-$DATA/plans/reviews}"
 set -- "$REVIEWS"/*.json
 [ -e "$1" ] || exit 0
 case $0 in */*) HOOKS=${0%/*} ;; *) HOOKS=. ;; esac
-exec node "$HOOKS/comments.mjs"
+# Node the way bin/ finds it: a session started from an app (Claude desktop,
+# not a login shell) may have no version manager on PATH.
+NODE=node
+command -v node >/dev/null 2>&1 || for c in "$HOME/.asdf/shims/node" /opt/homebrew/bin/node /usr/local/bin/node; do
+  [ -x "$c" ] && NODE="$c" && break
+done
+exec "$NODE" "$HOOKS/comments.mjs"

@@ -2,229 +2,39 @@
 //! commands. The wall's logic is in the library (`seamux_app::wall`) so its
 //! integration tests can drive it with a fake cmux.
 
-use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use seamux_app::wall::{Frame, Source, Wall};
 use tauri::{AppHandle, Emitter, Runtime};
 
-/// Parallel readers. Eight terminals read in ~50ms over four connections.
-const READERS: usize = 4;
-
 static WALL: OnceLock<Arc<Wall>> = OnceLock::new();
 
-/// One look at the native panes, kept at most 5 seconds (a tmux call per
-/// session and a process table); `fresh` looks now, for the moment before
-/// something is typed into a pane.
-type NativeLook = (std::collections::HashSet<String>, std::collections::HashMap<String, seamux_app::pty::PaneSignals>);
-fn native_look(fresh: bool) -> NativeLook {
-    static CACHE: std::sync::Mutex<Option<(std::time::Instant, NativeLook)>> = std::sync::Mutex::new(None);
-    let mut c = CACHE.lock().unwrap();
-    if !fresh {
-        if let Some((at, look)) = c.as_ref() {
-            if at.elapsed() < Duration::from_secs(5) {
-                return look.clone();
-            }
-        }
-    }
-    let look = seamux_app::pty::native_now();
-    *c = Some((std::time::Instant::now(), look.clone()));
-    look
-}
-
-/// The surfaces holding a native Claude.
-fn native_surfaces(fresh: bool) -> std::collections::HashSet<String> {
-    native_look(fresh).0
-}
-
-/// Connect the pool and start polling. Until the backend answers, the wall
-/// stays empty and the page shows backend_status's named error.
-pub fn start<R: Runtime>(app: AppHandle<R>) {
-    std::thread::spawn(move || {
-        // The tmux backend: the registry and pane files feed the same poller.
-        if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {
-            let mut pause = Duration::from_secs(1);
-            let b = loop {
-                match seamux_app::backend::get() {
-                    Ok(b) => break b,
-                    Err(e) => eprintln!("seamux: wall: no backend yet, retrying in {pause:?}: {e}"),
-                }
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_secs(30));
-            };
-            let src: Arc<dyn Source> = Arc::new(seamux_app::tmux_feed::TmuxSource::polling(b, crew_board::state::state_dir()));
-            return run_wall(app, vec![src], false);
-        }
-        // cmux may start after the app (a login item, or a cmux restart): keep
-        // trying, with a growing pause, until the readers connect.
-        let mut pause = Duration::from_secs(1);
-        let pool = loop {
-            let pool: Vec<Arc<dyn Source>> = (0..READERS)
-                .map_while(|_| cmux::Cmux::connect().ok().map(|c| Arc::new(c) as Arc<dyn Source>))
-                .collect();
-            if !pool.is_empty() {
-                break pool;
-            }
-            std::thread::sleep(pause);
-            pause = (pause * 2).min(Duration::from_secs(30));
-        };
-        run_wall(app, pool, true);
-    });
-}
-
-/// The poller over `pool`. `on_cmux` adds what only cmux has: its session
-/// store's hints, native-pane probes, its event stream and tab names.
-fn run_wall<R: Runtime>(app: AppHandle<R>, pool: Vec<Arc<dyn Source>>, on_cmux: bool) {
-    // Reply and jump get a connection of their own, so a click never waits
-    // behind a tick's reads.
-    let actions: Arc<dyn Source> = match on_cmux.then(cmux::Cmux::connect) {
-        Some(Ok(c)) => Arc::new(c),
-        // On tmux a fresh read each time: the poller's own shares a recent
-        // one, and what is typed into a pane is checked against now.
-        _ => match seamux_app::backend::get() {
-            Ok(b) if !on_cmux => Arc::new(seamux_app::tmux_feed::TmuxSource::new(b, crew_board::state::state_dir())),
-            _ => pool[0].clone(),
-        },
-    };
-    let wall = Arc::new(Wall::with_actions(pool, actions, Duration::from_secs(1)));
-    // cmux reports a session's state as `unknown` when it gets no lifecycle
-    // hooks from it: a session whose process is gone (cmux restarted under
-    // it) is a terminal now; one that runs takes the last hook state crew
-    // recorded for its pane.
-    let cache: std::sync::Mutex<Option<(std::time::Instant, std::collections::HashMap<String, String>)>> = Default::default();
-    if on_cmux { wall.set_state_hint(Box::new(move || {
-        let mut c = cache.lock().unwrap();
-        if let Some((at, m)) = c.as_ref() {
-            if at.elapsed() < Duration::from_secs(5) {
-                return m.clone();
-            }
-        }
-        let since = crew_core::history::now_ms().saturating_sub(6 * 3600 * 1000);
-        let mut m: std::collections::HashMap<String, String> =
-            crew_core::history::read_since(&crew_core::history::dir(), since)
-                .into_iter()
-                .filter(|e| !e.surface.is_empty())
-                .map(|e| (e.surface.to_uppercase(), e.state))
-                .collect();
-        if let Some(records) = crew_core::workspaces::agent_sessions() {
-            // A native pane's recorded process is the old one; its Claude is
-            // in tmux, so it is not gone.
-            let native = native_surfaces(false);
-            for s in seamux_app::sessions::gone_surfaces(&records).into_iter().filter(|s| !native.contains(s)) {
-                m.insert(s, "shell".into());
-            }
-        }
-        *c = Some((std::time::Instant::now(), m.clone()));
-        m
-    })); }
+/// The wall on the app's tmux: the registry and crew's pane files, read when
+/// the hub (hub_app.rs) hears they changed. cmux is not read any more.
+pub fn tmux_wall() -> Result<Arc<Wall>, String> {
+    let b = seamux_app::backend::get()?;
+    let state = crew_board::state::state_dir();
+    let src: Arc<dyn Source> = Arc::new(seamux_app::tmux_feed::TmuxSource::new(b, state.clone()));
+    // The interval is unused: the hub says when to tick.
+    let wall = Arc::new(Wall::new(vec![src], Duration::from_secs(3600)));
     // Each pane's own status (crew's pane files and the session store), over
-    // cmux's: read at most every 3 seconds, one store read each time.
-    let truth: std::sync::Mutex<Option<(std::time::Instant, std::collections::HashMap<String, String>)>> = Default::default();
-    wall.set_truth_probe(Box::new(move || {
-        let mut c = truth.lock().unwrap();
-        if let Some((at, m)) = c.as_ref() {
-            if at.elapsed() < Duration::from_secs(3) {
-                return m.clone();
-            }
-        }
-        let m = crew_core::status::live_states_now(&crew_board::state::state_dir()).unwrap_or_default();
-        *c = Some((std::time::Instant::now(), m.clone()));
-        m
-    }));
-    // A turn interrupted with Esc fires no Stop: each poll checks quiet
-    // working panes against the screens it read (either backend).
+    // the registry's.
+    wall.set_truth_probe(Box::new(move || crew_core::status::live_states_now(&state).unwrap_or_default()));
     wall.set_crew_dirs(crew_board::state::state_dir(), crew_core::history::dir());
-    if on_cmux {
-        wall.set_native_probe(Box::new(|| native_surfaces(false)));
-        wall.set_signals_probe(Box::new(|| native_look(false).1));
-    }
     let _ = WALL.set(wall.clone());
-    let (tx, rx) = mpsc::channel::<String>();
-    let pace = seamux_app::pace::window();
-    let usual = wall.interval;
-    wall.set_pace(Box::new(move || pace.every(usual, seamux_app::pace::WALL_HIDDEN)));
-    let back = tx.clone();
-    pace.on_return(Box::new(move || { let _ = back.send(String::new()); }));
+    Ok(wall)
+}
 
-    // Events that name a terminal on the wall pull its read forward. The
-    // stream reconnects by itself; when it cannot start or ends, try again
-    // with a growing pause, so pull-forward comes back after cmux restarts.
-    // Without cmux, the tick alone reads (the tx end simply stays unused).
-    if on_cmux {
-        let wall = wall.clone();
-        std::thread::spawn(move || {
-            let mut pause = Duration::from_secs(1);
-            loop {
-                match cmux::Cmux::connect().and_then(|c| {
-                    let opts = cmux::EventOptions { names: Vec::new(), cursor_file: None, reconnect: true };
-                    c.events(opts)
-                }) {
-                    Ok(stream) => {
-                        let mut errors = 0u32;
-                        for ev in stream {
-                            match ev {
-                                Ok(ev) => {
-                                    errors = 0;
-                                    pause = Duration::from_secs(1);
-                                    if let Some(s) = ev.get("surface_id").and_then(|v| v.as_str()) {
-                                        if wall.knows(s) && tx.send(s.to_string()).is_err() {
-                                            return; // the poller is gone
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    errors += 1;
-                                    if errors == 1 {
-                                        eprintln!("seamux: wall event stream: {e}");
-                                    }
-                                    if errors >= 20 {
-                                        break; // a stream that only fails: start over
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => eprintln!("seamux: wall events unavailable, retrying in {pause:?}: {e}"),
-                }
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_secs(60));
-            }
-        });
+/// One look at the panes: a changed frame goes to the page, and to the gap
+/// filler. A frame the page did not get goes again next time.
+pub fn tick<R: Runtime>(app: &AppHandle<R>, wall: &Wall) {
+    let Some(f) = wall.tick() else { return };
+    crate::views_app::observe(&f);
+    if let Err(e) = app.emit("wall:frame", f) {
+        eprintln!("seamux: wall frame not sent: {e}");
+        wall.resend();
     }
-
-    // run_wall is already on its own thread; poll here.
-    // A native Claude's cmux tab takes its name (worktree · topic) once
-    // Claude has given the conversation a topic: the Dock and the Wall
-    // read the tab's title.
-    let named: std::sync::Mutex<std::collections::HashMap<String, seamux_app::wall::Asked>> = Default::default();
-    wall.run(rx, move |f: Frame| {
-        crate::views_app::observe(&f);
-        let renames = if on_cmux { seamux_app::wall::tab_renames(&f.tiles, &mut named.lock().unwrap(), crew_core::history::now_ms()) } else { Vec::new() };
-        if !renames.is_empty() {
-            std::thread::spawn(move || {
-                // A failed rename is asked again after RENAME_RETRY_MS; say why here.
-                let c = match cmux::Cmux::connect() {
-                    Ok(c) => c,
-                    Err(e) => return eprintln!("seamux: tab names not set: {e}"),
-                };
-                for (surface, ws, name) in renames {
-                    match c.cli(&["rename-tab", "--surface", &surface, "--workspace", &ws, &name]) {
-                        Ok(out) if out.ok() => {}
-                        Ok(out) => eprintln!("seamux: rename-tab {surface}: {}", out.stderr.trim()),
-                        Err(e) => eprintln!("seamux: rename-tab {surface}: {e}"),
-                    }
-                }
-            });
-        }
-        match app.emit("wall:frame", f) {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!("seamux: wall frame not sent: {e}");
-                false
-            }
-        }
-    });
 }
 
 /// The wall's last frame, for the views feed.
@@ -311,13 +121,11 @@ pub async fn desk_cleanup_plan() -> Result<Vec<seamux_app::sessions::Revival>, S
     let w = wall()?.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
-        let native = native_surfaces(true);
         let panes: Vec<(String, String)> = w
             .last()
             .map(|f| f.tiles)
             .unwrap_or_default()
             .into_iter()
-            .filter(|t| !native.contains(&t.surface.to_uppercase()))
             .map(|t| (t.surface, t.workspace))
             .collect();
         Ok(seamux_app::sessions::revivals(&records, &panes))
@@ -337,7 +145,7 @@ pub async fn desk_cleanup_run(picks: Vec<(String, String, String)>) -> Result<Ve
         let mut out = Vec::new();
         for (surface, session, cwd) in picks {
             let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
-            out.push(if seamux_app::sessions::claude_alive(&records, &surface) || native_surfaces(true).contains(&surface.to_uppercase()) {
+            out.push(if seamux_app::sessions::claude_alive(&records, &surface) {
                 Err("Claude is running there now".to_string())
             } else {
                 w.resume(&surface, &session, &cwd, false)
@@ -357,13 +165,8 @@ pub async fn session_resume(surface_id: String, session_id: String, cwd: String)
     tauri::async_runtime::spawn_blocking(move || {
         // Asked fresh: the answer decides whether `/resume` or a shell command
         // is typed. On tmux, the pane's terminal says whether Claude runs.
-        let alive = if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {
-            let t = seamux_app::backend::get()?.target(&surface_id)?.ok_or("that pane's tmux session is gone")?;
-            crew_core::backend::tmux::runs_claude(&t)
-        } else {
-            let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
-            seamux_app::sessions::claude_alive(&records, &surface_id) || native_surfaces(true).contains(&surface_id.to_uppercase())
-        };
+        let t = seamux_app::backend::get()?.target(&surface_id)?.ok_or("that pane's tmux session is gone")?;
+        let alive = crew_core::backend::tmux::runs_claude(&t);
         w.resume(&surface_id, &session_id, &cwd, alive)
     })
     .await

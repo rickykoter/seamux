@@ -90,7 +90,10 @@ fn git_state_now(dir: &str) -> (String, bool) {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
-    let branch = run(&["branch", "--show-current"]).filter(|b| !b.is_empty()).unwrap_or_else(|| "none".into());
+    // The branch from git's own files (crew_core::githead); only the dirty
+    // mark needs git, and only inside a checkout.
+    let Some(top) = crew_core::githead::toplevel(std::path::Path::new(dir)) else { return ("none".into(), false) };
+    let branch = Some(crew_core::githead::branch(&top)).filter(|b| !b.is_empty()).unwrap_or_else(|| "none".into());
     let dirty = run(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     (branch, dirty)
 }
@@ -638,25 +641,12 @@ pub fn armed_roots(text: &str) -> std::collections::HashSet<String> {
         .filter_map(|e| e.get("path")?.as_str().map(String::from)).collect()
 }
 
-static LIMIT_ROOTS: Mutex<Option<HashMap<String, (String, std::time::Instant)>>> = Mutex::new(None);
 
 /// The worktree a cwd is in, keyed as seamux-app's tuck::root_of keys it:
-/// git's top level (else the cwd), through crew_store::wskey. Cached 300 s.
+/// git's top level (else the cwd), through crew_store::wskey. Read from
+/// git's own files each call (crew_core::githead), nothing kept.
 fn worktree_root(cwd: &str) -> String {
-    if let Some((r, at)) = LIMIT_ROOTS.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|m| m.get(cwd)) {
-        if at.elapsed() < Duration::from_secs(300) {
-            return r.clone();
-        }
-    }
-    let run = py::run("git", &["-C", cwd, "rev-parse", "--show-toplevel"], Duration::from_secs(3));
-    let top = run.as_ref().filter(|(code, _, _)| *code == 0).map(|(_, out, _)| out.trim().to_string())
-        .filter(|t| !t.is_empty() && std::path::Path::new(t).is_dir());
-    let root = crew_store::wskey(top.as_deref().unwrap_or(cwd));
-    if run.is_some() {
-        LIMIT_ROOTS.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new)
-            .insert(cwd.to_string(), (root.clone(), std::time::Instant::now()));
-    }
-    root
+    crew_store::wskey(&crew_core::githead::toplevel(std::path::Path::new(cwd)).map(|t| t.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string()))
 }
 
 /// Whether the app tries a stop again by itself, armed or not: an API

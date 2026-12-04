@@ -35,7 +35,7 @@
 // window.__seamuxDemo.opened lists what the app asked to open elsewhere
 // (open_url, open_in_editor, open_in_cmux).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI } from "./world.mjs";
+import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
 
 const T0 = Date.now();
@@ -628,13 +628,19 @@ const SHIP = {
     observe: { level: "auto-merge", by: "docs/help/coupons.md: docs/**", action: "merge", would: "would merge", waits: [] },
     status: { state: "success", description: "ship's gates passed at auto-pr; a person merges; observe auto-merge: would merge" },
     // Ship's watch on #45 (deep-plan watch, watchView): the Merge stage shows
-    // its line and a Stop watch, which ship_watch_stop answers.
+    // its card with a Stop watch, which ship_watch_stop answers, and what
+    // bash-guard refused it.
     watch: { level: "diagnose", ask: "diagnose", cap: "fix", capBy: "docs/help/coupons.md: no fix set",
       record: { status: "running", why: "", pr: 45, level: "diagnose", rounds: 0, maxRounds: 3, spend: "$0.42 of $5", startedAt: iso(ago(20)),
-        last: "labelled link-check main fails too" } },
+        last: "labelled link-check main fails too",
+        refused: { count: 2, last: [
+          { at: ago(6), reason: "a curl, wget, httpie or xh write to GitHub's API in a watch other than a rerun or a comment on its PR",
+            command: `curl -X PATCH https://api.github.com/repos/${GH}/pulls/45 -d '{"state":"closed"}'` },
+          { at: ago(10), reason: "a push in a watch to anything but origin's dev/docs-copy", command: "git push origin HEAD:main" },
+        ] } } },
   },
   // #41 is merged and landing. Its watch goes on past the merge, to watch the
-  // landing, so the Merge stage of a merged PR shows the watch's line and
+  // landing, so the Merge stage of a merged PR shows the watch's card and
   // Stop watch too (asksShip in release.ts).
   [treeOf(W.search)]: {
     plan: "search-reindex", level: "auto-merge", levelBy: "src/** (auto-merge)",
@@ -643,7 +649,7 @@ const SHIP = {
     pr: { number: 41, url: prUrl(41), state: "MERGED", draft: false },
     watch: { level: "fix", ask: "fix", cap: "fix", capBy: "src/search/reindex.ts: src/** (fix)",
       record: { status: "running", why: "", pr: 41, level: "fix", rounds: 1, maxRounds: 3, spend: "$1.10 of $5", startedAt: iso(ago(95)),
-        last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products" } },
+        last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products", refused: { count: 0, last: [] } } },
   },
 };
 // The held commands in the demo (held_app.rs). Claude's gh pr merge in the
@@ -1234,6 +1240,19 @@ const BOSUN_LOG = (() => {
   return { [bosunDay(0)]: today, [bosunDay(86400e3)]: yesterday };
 })();
 const bosunQueue = [];
+// The outbox (crew_core::bosun::outbox): two dispatches the Bosun wrote.
+// The second is rewritten the first time it is sent, as if the Bosun
+// changed it after the card read it, so its card shows the refusal.
+const obSha = (n) => n.repeat(64).slice(0, 64);
+const bosunOutbox = [
+  { id: "3fa9c1", repo: "shop", branch: "retry-cap-3fa9c1", at: Math.floor(Date.now() / 1000) - 600, sha: obSha("a"),
+    brief: "From the Bosun, log 3fa9c1.\n\nRaise RETRY_CAP in shop/app/retry.rb from 5 to 8, so a 503 from payments is retried past its 4-second blip.\n\nWhat is known: payments returned 503 for 4s at 09:02 (orders dashboard), and checkout gave up after 5 tries (PROJ-311).\nStart here: shop/app/retry.rb:3 and its spec.\nDone when: the retry spec passes with a cap of 8.\nOut of scope: the backoff curve." },
+  { id: "7b20de", repo: "payments", branch: "contract-test-7b20de", at: Math.floor(Date.now() / 1000) - 120, sha: obSha("b"), rewrite: true,
+    brief: "From the Bosun, log 7b20de.\n\nFix the payments contract test that keeps #815 red.\n\nStart here: payments/spec/contract/orders_spec.rb.\nDone when: #815's CI is green." },
+];
+// A file the Bosun left broken: it can't be sent, only dropped.
+const bosunOutboxBad = [{ id: "beef01", sha: obSha("d"), why: "beef01: not JSON (expected value at line 1 column 3)" }];
+const obView = (i) => ({ id: i.id, repo: i.repo, branch: i.branch, brief: i.brief, logId: i.id, at: i.at, sha: i.sha });
 const bosunStatus = () =>
   backend === "tmux"
     ? { backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: [...panes.keys()][0], state: "idle", session: "bosun", day: bosunDay(0), root: `${HOME}/code` }
@@ -1260,6 +1279,31 @@ const handlers = {
     bosunQueue.push(`[Report ${id}]`);
     return `run${bosunQueue.length}`;
   },
+  bosun_outbox: () => ({ items: bosunOutbox.map(obView), bad: bosunOutboxBad.map((b) => ({ ...b })) }),
+  bosun_outbox_send: async ({ id, sha }) => {
+    if (backend !== "tmux") throw "The Bosun runs on the app's tmux backend; this app runs on cmux.";
+    await new Promise((r) => setTimeout(r, 300));
+    const at = bosunOutbox.findIndex((i) => i.id === id);
+    if (at < 0) throw `no outbox item ${id} (seamux bosun outbox list names the waiting ones)`;
+    const i = bosunOutbox[at];
+    if (i.rewrite) {
+      i.rewrite = false;
+      i.brief += "\nAlso bump the payments client to 4.2.";
+      i.sha = obSha("c");
+    }
+    if (i.sha !== sha) throw `outbox item ${id} changed after it was shown (sha ${i.sha.slice(0, 12)} now, not ${sha.slice(0, 12)}): read it again before sending`;
+    bosunOutbox.splice(at, 1);
+    return { path: `${HOME}/code/${i.repo}.worktrees/${i.branch}`, branch: `dev/${i.branch}`, workspace: "W9" };
+  },
+  bosun_outbox_drop: ({ id, sha }) => {
+    const bad = bosunOutboxBad.findIndex((b) => b.id === id && b.sha === sha);
+    if (bad >= 0) return void bosunOutboxBad.splice(bad, 1);
+    const at = bosunOutbox.findIndex((i) => i.id === id);
+    if (at < 0) throw `no outbox item ${id} (seamux bosun outbox list names the waiting ones)`;
+    if (bosunOutbox[at].sha !== sha) throw `outbox item ${id} changed after it was shown: read it again before dropping`;
+    bosunOutbox.splice(at, 1);
+    return null;
+  },
   migrate_offers: () => migrateOffers,
   migrate_apply: async ({ pane }) => {
     await new Promise((r) => setTimeout(r, 150));
@@ -1276,7 +1320,10 @@ const handlers = {
   backend_status: () => ({ state: "connected", backend, transport: backend === "cmux" ? "socket" : "tmux", access_mode: null, workspaces: ws.map((w) => ({ id: w.id, ref: w.ref, title: w.title })) }),
   wall_frame: wallFrame,
   views_frame: viewsFrame,
-  window_seen: () => true,
+  // The board, drawn in the app's page (board.ts): the shop cast, as the
+  // hub would build it; a click is taken and does nothing.
+  board_state: () => boardCast(Math.floor(Date.now() / 1000)),
+  board_act: () => ({ ok: true, detail: "demo" }),
   wall_reply: ({ surfaceId, text }) => reply(surfaceId, text),
   wall_jump: () => null,
   desk_cleanup_plan: () => [],
