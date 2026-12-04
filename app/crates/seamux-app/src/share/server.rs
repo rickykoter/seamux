@@ -69,9 +69,9 @@ pub const HISTORY_MAX_LINES: u64 = 10_000;
 /// The least time between one guest's history requests: one sooner is dropped.
 pub const HISTORY_GAP: Duration = Duration::from_millis(250);
 /// The most bytes of history in one reply, as sent (JSON-escaped): past it,
-/// the oldest rows go. Small beside a frame's 4 MiB cap, so one reply never
-/// holds the writer long enough to end the guest as slow.
-pub const HISTORY_MAX_BYTES: usize = 1 << 20;
+/// the oldest rows go. Small beside a frame's 4 MiB cap, so one reply holds
+/// the writer only briefly while the pane's redraws queue behind it.
+pub const HISTORY_MAX_BYTES: usize = 512 << 10;
 
 /// Knock and guest ids, unique across every share this process runs: a
 /// banner left from an earlier share names an id no later knock can have.
@@ -914,11 +914,15 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                     let _ = pty.resize(d("cols"), d("rows"));
                 } else if v["t"] == "history" {
                     // One request at a time per guest, at least HISTORY_GAP
-                    // apart; anything else is dropped. Read on a thread of
+                    // apart. Every request is answered, echoing its id: one
+                    // that comes too soon gets {busy: true} and no rows, so
+                    // the page can tell and ask again. Read on a thread of
                     // its own, so a slow tmux never holds up this guest's
                     // keys, and answered with a blocking send, so a queue
                     // full of redraws delays the reply instead of losing it.
+                    let rid = v["id"].as_u64().unwrap_or(0);
                     if history_busy.load(Ordering::SeqCst) || last_history.is_some_and(|t| t.elapsed() < HISTORY_GAP) {
+                        let _ = tx.try_send(Out::Text(json!({"t": "history", "id": rid, "busy": true}).to_string()));
                         continue;
                     }
                     let lines = v["lines"].as_u64().unwrap_or(0).clamp(1, HISTORY_MAX_LINES);
@@ -926,9 +930,16 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                     history_busy.store(true, Ordering::SeqCst);
                     let (target, htx, busy) = (sh.opts.target.clone(), tx.clone(), history_busy.clone());
                     std::thread::spawn(move || {
+                        // Cleared however the read ends, a panic included.
+                        struct Done(Arc<std::sync::atomic::AtomicBool>);
+                        impl Drop for Done {
+                            fn drop(&mut self) {
+                                self.0.store(false, Ordering::SeqCst);
+                            }
+                        }
+                        let _done = Done(busy);
                         let (data, rows) = history(&target, lines);
-                        let _ = htx.send(Out::Text(json!({"t": "history", "data": data, "rows": rows}).to_string()));
-                        busy.store(false, Ordering::SeqCst);
+                        let _ = htx.send(Out::Text(json!({"t": "history", "id": rid, "data": data, "rows": rows}).to_string()));
                     });
                 }
             }

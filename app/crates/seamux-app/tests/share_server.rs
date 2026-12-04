@@ -693,19 +693,18 @@ fn history_requests_are_clamped_paced_and_never_break_the_session() {
     std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
     a.text(json!({"t": "history", "lines": 999_999_999u64}));
     assert!(a.until("history", &mut Vec::new()).unwrap()["rows"].as_u64().unwrap() > 1);
-    // Two at once: the second, too soon, is dropped.
+    // Two at once: the second, too soon, is answered busy, with no rows;
+    // each reply echoes its request's id.
     std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
-    a.text(json!({"t": "history", "lines": 3}));
-    a.text(json!({"t": "history", "lines": 4}));
-    assert_eq!(a.until("history", &mut Vec::new()).unwrap()["rows"], 3);
-    a.c.set_read_timeout(Some(Duration::from_millis(600))).unwrap();
-    let mut extra = false;
-    while let Some(m) = a.next() {
-        if let Message::Text(t) = m {
-            extra |= t.contains("\"history\"");
-        }
+    a.text(json!({"t": "history", "lines": 3, "id": 7}));
+    a.text(json!({"t": "history", "lines": 4, "id": 8}));
+    let mut replies = Vec::new();
+    while replies.len() < 2 {
+        replies.push(a.until("history", &mut Vec::new()).expect("a reply to each request"));
     }
-    assert!(!extra, "the too-soon request got no reply");
+    let by = |id: u64| replies.iter().find(|r| r["id"] == id).cloned().unwrap();
+    assert_eq!((by(7)["rows"].clone(), by(7)["busy"].clone()), (json!(3), Value::Null));
+    assert_eq!((by(8)["busy"].clone(), by(8)["rows"].clone()), (json!(true), Value::Null), "the too-soon one is busy");
     // A malformed request is ignored and the guest still types.
     a.c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     a.text(json!({"t": "history", "lines": "lots"}));

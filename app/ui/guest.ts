@@ -138,58 +138,85 @@ for (const el of [histEl, backBtn]) el.addEventListener("mousedown", (e) => e.pr
 histEl.querySelector("textarea")?.setAttribute("tabindex", "-1");
 backBtn.addEventListener("click", () => closeHistory());
 
-/** The view: whether it is open, its rows, the append timer, the request
- *  waiting on a reply, and whether the guest has scrolled up in it. */
-const hist = { open: false, rows: [] as string[], timer: 0, asked: "" as "" | "first" | "tail", wentUp: false };
+/** The view: whether it is open, its rows, whether the first fill came,
+ *  the append timer, the request waiting on a reply (its id and kind), and
+ *  whether the guest has scrolled up in it. */
+const hist = {
+  open: false,
+  rows: [] as string[],
+  filled: false,
+  timer: 0,
+  asked: null as { id: number; kind: "first" | "tail" } | null,
+  nextId: 1,
+  wentUp: false,
+};
 
-function askHistory(kind: "first" | "tail"): void {
-  if (hist.asked || ws?.readyState !== WebSocket.OPEN) return;
-  hist.asked = kind;
-  ws.send(JSON.stringify({ t: "history", lines: kind === "first" ? HISTORY_FIRST : HISTORY_TAIL }));
+/** Ask for the first fill until it comes, then for the newest rows. Each
+ *  request carries an id the server echoes, so a reply from before a close
+ *  and reopen is told apart from the one this view waits on. */
+function askHistory(): void {
+  if (!hist.open || hist.asked || ws?.readyState !== WebSocket.OPEN) return;
+  const asked = { id: hist.nextId++, kind: hist.filled ? ("tail" as const) : ("first" as const) };
+  hist.asked = asked;
+  ws.send(JSON.stringify({ t: "history", id: asked.id, lines: asked.kind === "first" ? HISTORY_FIRST : HISTORY_TAIL }));
   // A reply that never comes (the share ended, a drop) frees the next ask.
   window.setTimeout(() => {
-    if (hist.asked === kind) hist.asked = "";
+    if (hist.asked === asked) hist.asked = null;
   }, 5000);
 }
 
 function openHistory(): void {
   if (hist.open || screen.s !== "in") return;
   hist.open = true;
+  hist.filled = false;
   hist.wentUp = false;
   hist.rows = [];
+  // Shown before it is sized and cleared: a hidden xterm measures nothing
+  // and keeps drawing the rows it showed last time.
+  histEl.hidden = backBtn.hidden = false;
   histTerm.resize(term.cols, term.rows);
   histTerm.reset();
   histTerm.write("\x1b[2mreading history…\x1b[0m");
-  histEl.hidden = backBtn.hidden = false;
   termEl.classList.add("scrolled");
-  askHistory("first");
-  hist.timer = window.setInterval(() => askHistory("tail"), 1000);
+  askHistory();
+  hist.timer = window.setInterval(askHistory, 1000);
 }
 
 function closeHistory(): void {
   if (!hist.open) return;
   hist.open = false;
   clearInterval(hist.timer);
-  hist.asked = "";
+  hist.asked = null;
   hist.rows = [];
   histEl.hidden = backBtn.hidden = true;
   termEl.classList.remove("scrolled");
 }
 
-/** A history reply: the first fill, or rows to join on. */
-function tookHistory(data: string): void {
-  const kind = hist.asked;
-  hist.asked = "";
+/** A history reply: the first fill, or rows to join on. One that isn't the
+ *  reply this view waits on is dropped; a busy one (asked too soon) is asked
+ *  again shortly. */
+function tookHistory(msg: { id?: unknown; busy?: unknown; data?: unknown }): void {
+  const asked = hist.asked;
+  if (!asked || msg.id !== asked.id) return;
+  hist.asked = null;
   if (!hist.open) return;
-  const fresh = historyRows(data);
-  if (kind === "first") {
+  if (msg.busy === true) {
+    window.setTimeout(askHistory, 300);
+    return;
+  }
+  const fresh = historyRows(typeof msg.data === "string" ? msg.data : "");
+  if (asked.kind === "first") {
+    hist.filled = true;
     hist.rows = fresh;
     histTerm.reset();
     if (!fresh.length) {
       histTerm.write("\x1b[2mno history yet: everything is on screen\x1b[0m");
       return;
     }
-    histTerm.write(fresh.join("\r\n"), () => histTerm.scrollToBottom());
+    histTerm.write(fresh.join("\r\n"), () => {
+      histTerm.scrollToBottom();
+      histTerm.refresh(0, histTerm.rows - 1);
+    });
     return;
   }
   const add = joinHistory(hist.rows, fresh);
@@ -225,6 +252,8 @@ histTerm.attachCustomWheelEventHandler((e) => {
   return true;
 });
 term.onResize(({ cols, rows }) => {
+  // The history view keeps the live terminal's size, so its rows line up.
+  if (hist.open) histTerm.resize(cols, rows);
   if (screen.s === "in" && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "resize", cols, rows }));
 });
 let fitTimer = 0;
@@ -263,7 +292,7 @@ function connect(name: string): void {
       return;
     }
     if (msg.t === "history") {
-      tookHistory(typeof msg.data === "string" ? msg.data : "");
+      tookHistory({ id: msg.id, busy: msg.busy, data: msg.data });
       return;
     }
     if (msg.t === "admitted" && typeof msg.pageKey === "string") pageKey = msg.pageKey;
