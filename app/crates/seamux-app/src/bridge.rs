@@ -194,18 +194,32 @@ fn reply(s: &mut TcpStream, code: u16, ty: &str, body: &[u8]) -> std::io::Result
     s.write_all(body)
 }
 
+/// One request or header line, refused past 8 KiB so a client that never
+/// sends a newline can't grow it without bound.
+fn read_head_line(r: &mut BufReader<TcpStream>, buf: &mut String) -> std::io::Result<usize> {
+    const MAX: u64 = 8 * 1024;
+    let n = r.by_ref().take(MAX).read_line(buf)?;
+    if n as u64 == MAX && !buf.ends_with('\n') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "header line over 8 KiB"));
+    }
+    Ok(n)
+}
+
 fn handle(mut s: TcpStream, w: &WebviewWindow<MockRuntime>, subs: &Subscribers) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(30)))?;
     let mut r = BufReader::new(s.try_clone()?);
     let mut first = String::new();
-    r.read_line(&mut first)?;
+    read_head_line(&mut r, &mut first)?;
     let mut parts = first.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let path = target.split('?').next().unwrap_or("");
     let (mut len, mut json_body, mut host) = (0usize, false, String::new());
-    loop {
+    for count in 0.. {
+        if count == 100 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "over 100 header lines"));
+        }
         let mut h = String::new();
-        if r.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
+        if read_head_line(&mut r, &mut h)? == 0 || h == "\r\n" || h == "\n" {
             break;
         }
         let Some((k, v)) = h.split_once(':') else { continue };

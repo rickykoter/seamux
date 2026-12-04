@@ -400,7 +400,9 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     const transcript = multi ? raws : raws[groups[0] && groups[0].name];
     const answered = groups.filter(g => !broken.has(g.name) && !silent.has(g.name)).length;
     if (silent.size && !answered) {
-      const judgeError = [...silent.values()].join("; ");
+      // A harness that did not start is named too, or a silent judge on
+      // another one would hide it.
+      const judgeError = [...silent.values(), ...[...broken.values()].map(b => b.what)].join("; ");
       const tk = total();
       saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores: [], error: judgeError, took: tk, engine: eng }, transcript);
       return { code: NO_VERDICT, lines: [...lines, `scenarios: the judge did not answer (${judgeError})`, tookLine(tk)] };

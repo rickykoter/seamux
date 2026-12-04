@@ -312,7 +312,8 @@ export function evidenceRel(root, p) {
 // The listed files go first, so the cap drops what no score names.
 export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP, first = []) {
   const all = walk(src);
-  const files = [...first.filter(r => all.includes(r)), ...all.filter(r => !first.includes(r))];
+  const have = new Set(all), listed = new Set(first);
+  const files = [...first.filter(r => have.has(r)), ...all.filter(r => !listed.has(r))];
   const out = { files: 0, bytes: 0, dropped: [], kept: [] };
   if (!files.length) return out;
   const dest = path.join(ensureDir(slug), `evidence-${stamp}`);
