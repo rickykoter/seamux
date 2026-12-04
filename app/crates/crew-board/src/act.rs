@@ -109,6 +109,11 @@ pub fn spawn_wait(mut cmd: Command, timeout: Duration) -> Option<(i32, String, S
 
 /// The Python's `run(argv, cwd)`: fire a command, no shell, 20s, a failure logged.
 pub fn run_ok(program: &str, args: &[&str], cwd: Option<&str>) -> bool {
+    // Under seamux-bridge nothing opens on the person's desktop.
+    if crew_core::focus::desktop_off() && matches!(program, "open" | "/usr/bin/open" | "code" | "pbcopy" | "osascript") {
+        log(&format!("refused {program}: the desktop is off (SEAMUX_NO_DESKTOP)"));
+        return false;
+    }
     let mut cmd = Command::new(program);
     cmd.args(args);
     if let Some(c) = cwd.filter(|c| !c.is_empty()) {
@@ -540,7 +545,14 @@ fn spawn_seamux(args: &[&str]) -> bool {
     }
 }
 
+/// Board actions that open something on the person's desktop (a link, a
+/// pane through a focus link, VS Code): refused while the desktop is off.
+pub const DESKTOP_ACTIONS: [&str; 7] = ["jump", "pane", "pr", "issue", "jira", "checks", "code"];
+
 pub fn act(action: &str, row: &Map<String, Value>, extra: &str) -> (bool, String) {
+    if crew_core::focus::desktop_off() && DESKTOP_ACTIONS.contains(&action) {
+        return (false, format!("{action} opens something on the desktop, which is off here"));
+    }
     let r = s(row, "ref");
     let wsid = s(row, "id");
     let cwd = s(row, "cwd");
@@ -823,6 +835,24 @@ pub fn q(x: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Under seamux-bridge (SEAMUX_NO_DESKTOP) a board action that would
+    // open a link, a pane or VS Code is refused before it runs anything,
+    // and run_ok will not start `open`. Nothing here opens: every path is
+    // refused first.
+    #[test]
+    fn the_desktop_off_refuses_openers() {
+        std::env::set_var("SEAMUX_NO_DESKTOP", "1");
+        let mut row = Map::new();
+        row.insert("pr".into(), Value::String("https://github.com/o/r/pull/1".into()));
+        for a in DESKTOP_ACTIONS {
+            let (ok, why) = act(a, &row, "");
+            assert!(!ok && why.contains("desktop"), "{a}: {why}");
+        }
+        assert!(!run_ok("open", &["https://example.com/"], None));
+        assert!(!crew_core::focus::open("00000000-0000-4000-8000-000000000000", None));
+        std::env::remove_var("SEAMUX_NO_DESKTOP");
+    }
 
     #[test]
     fn a_review_id_comes_from_lookout_open_json() {

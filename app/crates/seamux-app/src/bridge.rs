@@ -295,6 +295,9 @@ fn stream(mut s: TcpStream, subs: &Subscribers) -> std::io::Result<()> {
 
 /// The bridge's main: the mock app with its watches, served until killed.
 pub fn run() -> ! {
+    // Before any thread: no command, watch or board action opens anything
+    // on the person's desktop (crew_core::focus::desktop_off).
+    std::env::set_var("SEAMUX_NO_DESKTOP", "1");
     let port: u16 = std::env::var("SEAMUX_BRIDGE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
     let (app, webview, subs) = build(true);
     let port = match serve(webview, subs, port) {
