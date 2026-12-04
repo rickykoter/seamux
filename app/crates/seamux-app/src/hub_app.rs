@@ -4,8 +4,6 @@
 //! banner going out, a reminder, a snooze ending, a pane gone quiet that may
 //! have been ended with Esc) is a moment the watcher wakes it at. The views are
 //! built only while the window can be seen, or when one of those is due.
-//!
-//! Only the app's tmux: cmux is not read any more (plan app-idle-cost).
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -126,17 +124,9 @@ fn quiet_due(dir: &Path, now: u64) -> Option<u64> {
     crew_core::status::quiet_due(&crew_core::status::all(dir), |k| crew_core::status::activity(dir, k), now)
 }
 
-/// Start the hub, on the app's tmux only.
+/// Start the hub, on the app's tmux.
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
-        if seamux_app::backend::kind() != crew_core::backend::Kind::Tmux {
-            eprintln!("seamux: the hub runs on the app's own tmux only; cmux is not read");
-            return;
-        }
-        // The board in this process reads the backend the app picked.
-        if !crew_board::backend::adopt(crew_core::backend::Kind::Tmux) {
-            eprintln!("seamux: the board picked another backend before the hub started; its rows may be cmux's");
-        }
         crate::notify_app::setup(&app);
         crate::board_app::start(app.clone());
         let (w, rx) = match Watch::start() {

@@ -1,5 +1,5 @@
-// The demo world the app runs against: repo "shop", five cmux workspaces,
-// Sam Rivera at the keyboard. Nothing here reads a real cmux, plan or path.
+// The demo world the app runs against: repo "shop", five workspaces,
+// Sam Rivera at the keyboard. Nothing here reads a real session, plan or path.
 //
 // Shared by mock.js (in the page: every Tauri command's answer) and board.mjs
 // (in Node: the Dock's board, built from crew/board with this cast).
@@ -10,7 +10,7 @@ export const TREES = `${HOME}/code/shop.worktrees`;
 export const GH = "demo-shop/shop";
 export const USER = "Sam Rivera";
 
-/** The five workspaces, in cmux's sidebar order. */
+/** The five workspaces, in the Dock's order. */
 export const WORKSPACES = [
   {
     key: "checkout",

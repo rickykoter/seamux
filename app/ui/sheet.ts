@@ -20,7 +20,7 @@ export type Page = {
   /** /plan/<slug>, /review/<id>, /ask/<id>, /agent/<session>/<id> or /run/<session>/<id>. */
   path: string;
   title: string;
-  /** The cmux workspace it belongs to: its agent's chat shows beside the page, and open elsewhere goes there. */
+  /** The workspace it belongs to: its agent's chat shows beside the page. */
   workspace?: string;
   /** A worktree directory, when the workspace is not known (a Wake row): the pane working in it. */
   dir?: string;
@@ -82,7 +82,7 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
     const tasks = p.progress ? " · " + p.progress : "";
     return { cls: `agent ${p.state}`, name: who, state: st, tip: `${who} · ${said}${wait ? " for " + wait : ""}${tasks}${p.topic ? " · " + p.topic : ""}` };
   }
-  // cmux's stock title says nothing; the folder it is in does.
+  // A terminal's stock title says nothing; the folder it is in does.
   const dir = p.cwd.replace(/\/+$/, "").split("/").pop() || "";
   const runs = p.running || (p.label && p.label !== "Terminal" ? p.label : "") || dir || "terminal";
   // A watcher or server that died: what ran, how it ended, and when.
@@ -97,7 +97,7 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
  *  box when the live pane fails). */
 class Chat {
   el = document.createElement("section");
-  /** Its worktree in VS Code and its pane in cmux: the end of the tab row. */
+  /** Its worktree in VS Code: the end of the tab row. */
   private icons: HTMLElement[] = [];
   /** The Dock's sheet header, moved into this row (sheet.ts Sheet): one row of tools. */
   private extra: HTMLElement[] = [];
@@ -107,47 +107,30 @@ class Chat {
    *  costs the crowded row no width. Its tooltip names it too. */
   private wsEl = document.createElement("span");
 
-  /** Take the sheet's own tools into the tab row. Its cmux button replaces
-   *  this row's jump, so there is one way to cmux, not two. */
+  /** Take the sheet's own tools into the tab row. */
   adopt(tools: HTMLElement[]): void {
     this.extra = tools;
-    // VS Code stays; the pane's cmux jump gives way to the sheet's one cmux icon.
-    this.icons = this.icons.filter((x) => !x.classList.contains("sheet-chat-jump"));
     if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
   }
 
-  /** Keys to the pane: its live terminal, or the reply box when the pane
-   *  shows as plain text. False while neither is up yet. */
+  /** Keys to the pane: its live terminal. False while it is not up yet. */
   focusTerm(): boolean {
     if (this.term.isNative()) {
       this.term.focus();
       return this.term.el.contains(document.activeElement);
     }
-    if (!this.input.isConnected || this.input.offsetParent === null) return false;
-    this.input.focus();
-    return document.activeElement === this.input;
+    return false;
   }
 
   /** Its worktree in VS Code (the Dock's "Open in" menu). */
   openCode(): void {
     void openInVSCode(this.shown?.cwd ?? "", (m) => (this.note.textContent = m));
   }
-
-  /** This pane in cmux: the Dock's one cmux button, when no page is up. */
-  async jumpToPane(): Promise<void> {
-    try {
-      await invoke("wall_jump", { surfaceId: this.surface });
-      await invoke("hide_overlay");
-    } catch (e) {
-      this.note.textContent = String(e);
-    }
-  }
   private body = document.createElement("div");
   /** The pane, live where it is tmux-backed: click into it and keys go to the agent. */
   private term = new TermSlot();
-  /** For a pane the app cannot draw (not tmux-backed): why, Move to native, Open in cmux. */
+  /** For a pane the app cannot draw (not tmux-backed): why. */
   private plain = document.createElement("div");
-  private input = document.createElement("input");
   private note = document.createElement("span");
   surface = "";
   private last = "";
@@ -192,41 +175,8 @@ class Chat {
       e.preventDefault();
     });
     this.body.className = "sheet-chat-body";
-    const form = document.createElement("form");
-    // Replies and jumps go through cmux: hidden on the tmux backend (index.html).
-    form.className = "sheet-chat-reply cmux-only";
-    this.input.type = "text";
-    this.input.placeholder = "Reply…";
-    this.input.spellcheck = false;
-    this.input.addEventListener("keydown", (e) => e.stopPropagation());
-    const jump = document.createElement("button");
-    jump.type = "button";
-    jump.className = "sheet-btn icon sheet-chat-jump cmux-only";
-    jump.title = "Jump to this pane in cmux";
-    jump.setAttribute("aria-label", jump.title);
-    jump.append(mark("M3 7 7 3M4 3h3v3"));
-    jump.addEventListener("click", async () => {
-      try {
-        await invoke("wall_jump", { surfaceId: this.surface });
-        await invoke("hide_overlay");
-      } catch (e) {
-        this.note.textContent = String(e);
-      }
-    });
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const text = this.input.value;
-      if (!text.trim()) return;
-      try {
-        await invoke("wall_reply", { surfaceId: this.surface, text });
-        this.input.value = "";
-        this.note.textContent = "Sent";
-      } catch (err) {
-        this.note.textContent = String(err);
-      }
-    });
     this.note.className = "sheet-chat-note";
-    // Its worktree in VS Code, beside Jump.
+    // Its worktree in VS Code.
     const code = document.createElement("button");
     code.type = "button";
     code.className = "sheet-btn icon sheet-chat-code";
@@ -235,13 +185,11 @@ class Chat {
     code.append(mark("M3.5 2.5 1 5l2.5 2.5M6.5 2.5 9 5 6.5 7.5"));
     code.addEventListener("click", () => void openInVSCode(this.shown?.cwd ?? "", (m) => (this.note.textContent = m)));
     // No header of its own: the pane tab says the state, the sheet the workspace.
-    this.icons = [code, jump];
-    form.append(this.input);
-    // Live by default; the plain text and its reply box only when frames fail.
+    this.icons = [code];
+    // Live by default; the plain text only when frames fail.
     const live = (on: boolean) => {
       this.term.el.hidden = !on;
       this.body.hidden = on;
-      form.hidden = on;
       if (!on) this.last = "";
     };
     live(true);
@@ -253,46 +201,17 @@ class Chat {
     };
     this.plain.className = "sheet-chat-plain";
     this.plain.hidden = true;
-    this.el.append(this.bar, this.term.el, this.plain, this.body, form, this.note);
+    this.el.append(this.bar, this.term.el, this.plain, this.body, this.note);
   }
 
-  /** A pane that is not tmux-backed has no live terminal here: say so, and
-   *  offer to move its Claude to a native session or to open it in cmux. */
-  private drawPlain(t: Tile): void {
+  /** A pane that is not tmux-backed has no live terminal here: say so. */
+  private drawPlain(_t: Tile): void {
     const on = this.term.ready() && !this.term.isNative();
     this.plain.hidden = !on;
     if (!on) return;
     const say = document.createElement("p");
     say.textContent = "This pane isn't a native session, so it can't be drawn here.";
-    const parts: HTMLElement[] = [say];
-    if (t.agent === "claude" && t.state !== "ended") {
-      const busy = t.state === "working";
-      const move = document.createElement("button");
-      move.type = "button";
-      // Moves a Claude out of a cmux pane: cmux only.
-      move.className = "sheet-btn primary cmux-only";
-      move.textContent = "Move to native";
-      move.title = busy ? "Claude is mid-turn: move it when it is idle"
-        : "Stop Claude here and resume this conversation in a native session; this pane closes";
-      move.disabled = busy || this.starting;
-      move.addEventListener("click", () => void this.moveNative(t));
-      parts.push(move);
-    }
-    const cmux = document.createElement("button");
-    cmux.type = "button";
-    cmux.className = "sheet-btn";
-    cmux.textContent = "Open in cmux";
-    cmux.classList.add("cmux-only");
-    cmux.addEventListener("click", async () => {
-      try {
-        await invoke("wall_jump", { surfaceId: t.surface });
-        await invoke("hide_overlay");
-      } catch (e) {
-        this.note.textContent = String(e);
-      }
-    });
-    parts.push(cmux);
-    this.plain.replaceChildren(...parts);
+    this.plain.replaceChildren(say);
   }
 
   stopTerm(): void {
@@ -331,7 +250,7 @@ class Chat {
     this.drawSessions(t);
   }
 
-  /** Start Claude as a native session (local-tmux, drawn by xterm.js here)
+  /** Start Claude as a native session (tmux, drawn by xterm.js here)
    *  in this workspace, resuming `r` when given. */
   private async native(t: Tile, r?: SessionRow): Promise<void> {
     if (this.starting) return;
@@ -348,26 +267,6 @@ class Chat {
     }
     this.starting = false;
     this.drawSessions(t);
-  }
-
-  /** Move the pane's running Claude to a native session: it stops here and
-   *  resumes in a new native pane, and this pane closes. */
-  private async moveNative(t: Tile): Promise<void> {
-    if (this.starting) return;
-    this.starting = true;
-    this.drawSessions(t);
-    this.note.textContent = "Moving Claude to a native session…";
-    try {
-      await invoke<string>("move_native", { surfaceId: t.surface });
-      this.note.textContent = "Moved to a native session";
-      this.sessAt = 0;
-      this.term.recheck();
-    } catch (e) {
-      this.note.textContent = String(e);
-    }
-    this.starting = false;
-    this.drawSessions(t);
-    this.drawPlain(t);
   }
 
   /** The pane tabs: each Claude with its state dot (and how long it has
@@ -465,7 +364,7 @@ class Chat {
     const fresh = document.createElement("button");
     fresh.type = "button";
     fresh.className = "sheet-btn icon sheet-chat-new";
-    fresh.title = "New native session: Claude in local tmux, a real terminal here and a pane in cmux";
+    fresh.title = "New native session: Claude in tmux, a real terminal here";
     fresh.setAttribute("aria-label", fresh.title);
     fresh.append(mark("M5 2v6M2 5h6"));
     fresh.addEventListener("click", () => void this.native(t));
@@ -485,13 +384,7 @@ class Chat {
       b.addEventListener("click", run);
       items.push(b);
     };
-    // A running Claude in a pane the app cannot draw can move to a native session.
-    if (t.agent === "claude" && t.state !== "ended" && !this.term.isNative() && this.term.ready()) {
-      const busy = t.state === "working";
-      item("Move to native", busy ? "Claude is mid-turn: move it when it is idle"
-        : "Stop Claude here and resume this conversation in a native session (a real terminal here); this pane closes",
-        () => void this.moveNative(t), this.starting || busy);
-    }
+
     if (inShell && rows.length) {
       const go = document.createElement("button");
       go.type = "button";
@@ -500,7 +393,7 @@ class Chat {
       go.title = `claude --resume ${rows[0].id} (${name(rows[0])})`;
       go.addEventListener("click", () => void this.resume(t, rows[0]));
       tools.push(go);
-      item(`Resume natively · ${name(rows[0])}`, `claude --resume ${rows[0].id}, in a local-tmux session: a real terminal here`,
+      item(`Resume natively · ${name(rows[0])}`, `claude --resume ${rows[0].id}, in a tmux session: a real terminal here`,
         () => void this.native(t, rows[0]), this.starting);
     }
     const hist = document.createElement("button");
@@ -754,16 +647,13 @@ export class Sheet {
     this.wakeBtn.addEventListener("click", () => this.toggleSide());
     // No header row of its own: its tools join the terminal's tab row, as
     // icons so the row stays short: VS Code (the chat's own), the side
-    // column, and one way to cmux (the page beside its terminal, or
-    // this pane; hidden on the tmux backend).
-    // Open elsewhere: its tooltip names where (drawAway), on either backend.
+    // column, and open elsewhere (the page beside its terminal).
+    // Open elsewhere: its tooltip names where (drawAway).
     const toAway = this.awayBtn;
     toAway.type = "button";
     toAway.className = "sheet-btn icon sheet-away";
     toAway.append(mark("M3 7 7 3M4 3h3v3"));
     toAway.addEventListener("click", () => void this.elsewhere());
-    // main.ts learns the backend after the first draw: say it right then.
-    window.addEventListener("seamux:backend", () => this.drawAway());
     // A review beside the work moves to its other home, the Lookout tab.
     const inLookout = this.lookoutBtn;
     inLookout.type = "button";
@@ -989,8 +879,8 @@ export class Sheet {
   /** The agent pane for the page's workspace (or the one working in its directory). */
   private tile(): Tile | undefined {
     const { workspace, dir } = this.place;
-    // An agent's pane first; else the workspace's terminal (an agent cmux has
-    // not recognised yet, at a trust prompt say, is still worth showing live).
+    // An agent's pane first; else the workspace's terminal (an agent not
+    // recognised yet, at a trust prompt say, is still worth showing live).
     const agents = this.tiles.filter((t) => t.agent && t.state !== "ended");
     const d = (dir ?? "").replace(/\/+$/, "");
     const here = (t: Tile) => (workspace ? t.workspace === workspace : !!d && (t.cwd === d || t.cwd.startsWith(d + "/")));
@@ -1004,7 +894,7 @@ export class Sheet {
     return t ? this.tiles.filter((x) => x.workspace === t.workspace) : [];
   }
 
-  /** The cmux workspace the sheet is for: named, or the agent's in its directory. */
+  /** The workspace the sheet is for: named, or the agent's in its directory. */
   private workspace(): string {
     return this.place.workspace ?? this.tile()?.workspace ?? "";
   }
@@ -1048,7 +938,7 @@ export class Sheet {
     this.kin.replaceChildren(label, ...chips);
   }
 
-  /** The workspace's own colour (its cmux custom_color) on the sheet as
+  /** The workspace's own colour (the one crew registered) on the sheet as
    *  --ws-raw: the band across its top and the swatch before its name wear
    *  it (index.html lifts it per theme as --ws). Only a plain hex gets
    *  through, as on the board; none leaves the band clear. */
@@ -1921,7 +1811,7 @@ export class Sheet {
     const down = (why: string, text?: string) => {
       const n = document.createElement("p");
       n.className = "note";
-      n.textContent = text ?? `The intent server is down (${why}), so this page can't be shown here. Open in cmux may still work once it is back. `;
+      n.textContent = text ?? `The intent server is down (${why}), so this page can't be shown here. `;
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "sheet-btn";
@@ -1955,12 +1845,9 @@ export class Sheet {
   }
 
   /** The icon says where the shown tab goes elsewhere. With the page side
-   *  folded it is the pane, which only cmux can take; on tmux there is then
-   *  nowhere else, and the icon hides. */
+   *  folded it is the pane, which has nowhere else to go, and the icon hides. */
   private drawAway(folded = this.body.classList.contains("page-folded")): void {
-    // The pane goes to cmux only on cmux (not on tmux, nor before the backend is known).
-    const cmux = document.body.dataset.backend === "cmux";
-    const label = folded ? (cmux ? "Open this pane in cmux" : "") : awayLabel(this.away ?? pageAway(this.page));
+    const label = folded ? "" : awayLabel(this.away ?? pageAway(this.page));
     this.awayBtn.hidden = !label;
     this.lookoutBtn.hidden = folded || !this.page?.path.startsWith("/review/");
     this.awayBtn.title = label;
@@ -1968,11 +1855,8 @@ export class Sheet {
   }
 
   private async elsewhere(): Promise<void> {
-    // The Dock with no page up: the pane itself, in cmux.
-    if (this.body.classList.contains("page-folded")) {
-      if (document.body.dataset.backend === "cmux") return this.chat.jumpToPane();
-      return;
-    }
+    // The Dock with no page up: the pane has nowhere else to go.
+    if (this.body.classList.contains("page-folded")) return;
     const a = this.away ?? pageAway(this.page);
     if (!a) return;
     try {

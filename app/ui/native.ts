@@ -1,9 +1,9 @@
-// The native terminal: a pane that is a cmux local-tmux client, drawn by
-// xterm.js from its own tmux client in a PTY (pty_app.rs). tmux owns the
-// session and its history; cmux and the app are both clients of it.
+// The native terminal: a pane with a tmux session, drawn by xterm.js from
+// its own tmux client in a PTY (pty_app.rs). tmux owns the session and its
+// history; the app is a client of it.
 //
 // TermSlot puts it where a pane is tmux-backed. Any other pane is "plain":
-// the slot draws nothing, and the sheet offers Move to native instead.
+// the slot draws nothing, and the sheet says why.
 import { nearAttend } from "./tiles";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -31,7 +31,7 @@ import { onShown } from "./seen";
 // left attached would keep its tmux client, and its size, for nothing.
 void invoke("pty_reset").catch(() => {});
 
-/** The terminal font when cmux names none (Ghostty's own default is
+/** The terminal font when no config names one (Ghostty's own default is
  *  bundled, so the system's monospace stands in for it). */
 const FONT = "ui-monospace, Menlo, monospace";
 
@@ -68,7 +68,7 @@ function std256(n: number): string {
  *  --term-* tokens in theme/everforest.css (synced into everforest.css, so
  *  the page's computed style holds the right mode's). Dark is Ghostty's
  *  Everforest Dark Hard, light seamux's own; theme_sync.py --check holds the
- *  word slots to 4.5:1 on the ground. A cmux or Ghostty config's colours are
+ *  word slots to 4.5:1 on the ground. A Ghostty config's colours are
  *  never used: they named a theme drawn for another ground. Null when the
  *  stylesheet has not loaded.
  *  Any 256-colour slot the palette tints for the mode (--term-16 to
@@ -111,7 +111,7 @@ function lifted(raw: string): string {
   return "#" + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, "0")).join("");
 }
 
-/** The font a Ghostty or cmux config names, if any: the one thing seamux
+/** The font a Ghostty config names, if any: the one thing seamux
  *  takes from it. Asked once: a font does not change with the appearance. */
 type Font = { fontFamily?: string; fontSize?: number };
 let font: Promise<Font | null> | null = null;
@@ -271,7 +271,7 @@ export class NativeTerm {
   /** A short note over the pane ("Copied 3 lines"). */
   private note = document.createElement("div");
   private noteTimer = 0;
-  /** The font size a Ghostty or cmux config gives; a pane's own size overrides it. */
+  /** The font size a Ghostty config gives; a pane's own size overrides it. */
   private baseFont = 12;
   /** The wheel went to tmux since the last key: it may be in copy mode. */
   private scrolled = false;
@@ -1044,7 +1044,7 @@ export class NativeTerm {
   }
 
   /** seamux's terminal colours for the mode in force, at once; then the
-   *  font a Ghostty or cmux config names, if any, when it comes. A plain grey
+   *  font a Ghostty config names, if any, when it comes. A plain grey
    *  stands in only if the stylesheet has no --term-* tokens. */
   private theme(): void {
     const theme = colours();
@@ -1201,7 +1201,7 @@ async function isNative(surface: string): Promise<boolean> {
 }
 
 /** One pane's terminal: native where it is tmux-backed, "plain" otherwise
- *  (nothing drawn; the caller says why and offers Move to native). */
+ *  (nothing drawn; the caller says why). */
 export class TermSlot {
   /** The live terminal failed (true) or came back (false). */
   onTrouble: (bad: boolean) => void = () => {};
@@ -1242,7 +1242,9 @@ export class TermSlot {
     void isNative(surface).then((v) => g === this.gen && this.use(v ? "native" : "plain"));
   }
 
-  /** Look again now whether the pane is tmux-backed (after Move to native, say). */
+
+
+  /** Look again now whether the pane is tmux-backed. */
   recheck(): void {
     if (!this.surface) return;
     nativeCache.delete(this.surface);

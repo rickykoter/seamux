@@ -89,7 +89,7 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
             };
             let _ = on_step.send(StepMsg { step: st.key(), phase, detail: detail.to_string() });
         };
-        // The app's backend opens the workspace: cmux's, or the app's own tmux.
+        // The app's own tmux opens the workspace.
         let b = seamux_app::backend::get()?;
         let open = |cwd: &std::path::Path, cmd: &str| b.open_workspace(cwd, cmd);
         worktree::create(&s, &req, &open, &mut tell).map(|m| Made {

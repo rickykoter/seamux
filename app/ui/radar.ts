@@ -41,7 +41,7 @@ const BUSY = 60;
 const TALK_SHOWN = 5, PEOPLE_SHOWN = 6;
 /** A folder with more collisions than this bundles them into one numbered marker until opened. */
 const CLUSTER = 3;
-/** Contact hues (oklch) when cmux gives none, spread apart and clear of the collision red (~25). */
+/** Contact hues (oklch) when the workspace has none, spread apart and clear of the collision red (~25). */
 const HUES = [240, 150, 300, 85, 200, 270, 120, 180, 330, 60, 135, 255];
 
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, parent?: Element): SVGElementTagNameMap[K] {

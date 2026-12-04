@@ -134,7 +134,7 @@ export class DoctorView {
       this.line.textContent = "";
       this.safe.hidden = true;
       this.body.replaceChildren(
-        el("p", "doc-note", "The doctor looks after the app's own tmux workspaces, and this app runs on cmux."),
+        el("p", "doc-note", "The doctor has no scan of the app's tmux workspaces yet."),
       );
       return;
     }

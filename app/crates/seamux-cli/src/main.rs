@@ -7,7 +7,6 @@
 //! caller can tell "not ported" from "the tool failed". Linked under a tool's
 //! name, the binary runs that tool: `crew-sync args` is `seamux crew-sync args`.
 
-mod cmux_tool;
 mod registry;
 
 const USAGE: &str = "usage: seamux <tool> [args...]   (seamux --tools lists them)\n";
@@ -79,8 +78,8 @@ mod tests {
 
     #[test]
     fn linked_as_a_tool_runs_it() {
-        // `cmux transport` needs no cmux; linked as "cmux" the binary runs it.
-        assert_eq!(run_as("/some/bin/cmux", &["transport".to_string()]), run(&["cmux".to_string(), "transport".to_string()]));
+        // crew-listen only prints a line now; linked as it, the binary runs it.
+        assert_eq!(run_as("/some/bin/crew-listen", &[]), run(&["crew-listen".to_string()]));
         // An unknown link name falls back to the argument form.
         assert_eq!(run_as("/x/not-a-tool", &[]), 2);
     }

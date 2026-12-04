@@ -1,45 +1,49 @@
-//! The app's backend, picked when the app starts (crew_core::backend):
-//! SEAMUX_BACKEND, else cmux when its socket answers, else tmux.
+//! The app's backend: its own tmux, the only one there is.
 //!
-//! A pick that opened a backend is kept for the life of the process. A pick
-//! that could not open one is not: the next call picks again, so a backend
-//! that comes up later is still found.
+//! SEAMUX_BACKEND=cmux, left over from when the app could run on cmux, is
+//! ignored with one note on stderr.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
-use crew_core::backend::{Backend, Kind};
+use crew_core::backend::{tmux::TmuxBackend, Backend, Kind};
 
-static PICKED: OnceLock<(Kind, &'static dyn Backend)> = OnceLock::new();
+static TMUX: OnceLock<TmuxBackend> = OnceLock::new();
 
-/// One pick at a time: a pick can wait for cmux, and callers that come
-/// meanwhile share its result instead of each waiting.
-static PICKING: Mutex<()> = Mutex::new(());
-
-fn picked() -> Result<&'static (Kind, &'static dyn Backend), (Kind, String)> {
-    if let Some(p) = PICKED.get() {
-        return Ok(p);
-    }
-    let _one = PICKING.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(p) = PICKED.get() {
-        return Ok(p);
-    }
-    let (kind, b) = crew_core::backend::pick();
-    match b {
-        // Leaked once: the backend lives as long as the app.
-        Ok(b) => Ok(PICKED.get_or_init(|| (kind, Box::leak(b)))),
-        Err(e) => Err((kind, e)),
-    }
-}
-
-/// Which backend the app runs on (or would, when it could not open one).
+/// Which backend the app runs on: always tmux.
 pub fn kind() -> Kind {
-    match picked() {
-        Ok((k, _)) => *k,
-        Err((k, _)) => k,
+    Kind::Tmux
+}
+
+/// The app's backend.
+pub fn get() -> Result<&'static dyn Backend, String> {
+    Ok(TMUX.get_or_init(|| {
+        note_stale_env(std::env::var("SEAMUX_BACKEND").ok().as_deref());
+        TmuxBackend::default()
+    }))
+}
+
+/// Say once that SEAMUX_BACKEND=cmux no longer does anything.
+fn note_stale_env(v: Option<&str>) {
+    if let Some(msg) = stale_env_note(v) {
+        eprintln!("{msg}");
     }
 }
 
-/// The app's backend, or why there is none yet.
-pub fn get() -> Result<&'static dyn Backend, String> {
-    picked().map(|(_, b)| *b).map_err(|(_, e)| e)
+fn stale_env_note(v: Option<&str>) -> Option<String> {
+    v.filter(|v| v.trim().eq_ignore_ascii_case("cmux"))
+        .map(|_| "seamux: SEAMUX_BACKEND=cmux is ignored; the app runs on its own tmux".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_cmux_setting_gets_a_note() {
+        assert!(stale_env_note(Some("cmux")).is_some());
+        assert!(stale_env_note(Some(" CMUX ")).is_some());
+        assert!(stale_env_note(Some("tmux")).is_none());
+        assert!(stale_env_note(None).is_none());
+        assert_eq!(kind(), Kind::Tmux);
+    }
 }

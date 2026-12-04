@@ -343,20 +343,11 @@ pub fn hide_overlay<R: Runtime>(window: WebviewWindow<R>) {
     hide(&window, "page");
 }
 
-/// A page's companion tab key: plan-<slug>, review-<id> or ask-<id>.
-pub fn companion_key(path: &str) -> String {
-    // One tab per page: the query (a lookout token) is not part of it.
-    let path = path.split(['?', '#']).next().unwrap_or(path);
-    let rest = path.trim_start_matches('/');
-    let (kind, id) = rest.split_once('/').unwrap_or(("page", rest));
-    format!("{kind}-{id}").to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(96).collect()
-}
-
-/// The intent-server pages the app may hand to cmux: a plan, a review, an
-/// ask, a sub-agent's transcript, a run or the runs list, by a plain path
+/// The intent-server pages the app may open in the browser: a plan, a
+/// review, an ask, a sub-agent's transcript, a run or the runs list, by a plain path
 /// (no `..`, no `//`, no scheme, nothing to escape) and an optional query of
 /// plain `key=value` pairs (lookout's `?t=`, the runs page's `?back=`).
-pub fn cmux_path_ok(path: &str) -> bool {
+pub fn away_path_ok(path: &str) -> bool {
     let (p, q) = path.split_once('?').unwrap_or((path, ""));
     ["/plan/", "/review/", "/ask/", "/agent/", "/run/", "/runs/"].iter().any(|k| p.starts_with(k) && p.len() > k.len())
         && !p.contains("..")
@@ -389,51 +380,28 @@ fn percent_decoded(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Open an intent-server page in cmux, in `workspace`'s tab group when one
-/// is given (the workspace is brought to the front), then hide the app.
+/// Open an intent-server page in the browser, then hide the app.
 #[tauri::command]
-pub async fn open_in_cmux<R: Runtime>(window: WebviewWindow<R>, path: String, workspace: Option<String>) -> Result<(), String> {
-    if !cmux_path_ok(&path) {
-        return Err(format!("not a page cmux opens from here: {path:?}"));
-    }
-    let ws = workspace.filter(|w| !w.is_empty());
-    if let Some(w) = &ws {
-        if !crew_core::ident::is_uuid(w) {
-            return Err(format!("not a workspace UUID: {w:?}"));
-        }
+pub async fn open_away<R: Runtime>(window: WebviewWindow<R>, path: String) -> Result<(), String> {
+    if !away_path_ok(&path) {
+        return Err(format!("not a page the app opens from here: {path:?}"));
     }
     tauri::async_runtime::spawn_blocking(move || {
         let text = port_file().and_then(|p| std::fs::read_to_string(p).ok()).ok_or("no port file: the intent server has not started")?;
         let port = parse_port(&text).ok_or("bad port file")?;
         let url = format!("http://127.0.0.1:{port}{path}");
-        // On the app's tmux there is no cmux: a ⌘-click opens the page in
-        // the browser instead.
-        if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {
-            return crew_board::companion::open_in_browser(&url).map(|_| ());
-        }
-        let c = cmux::Cmux::connect().map_err(|e| e.to_string())?;
-        // The workspace comes forward first, so its companion is on screen
-        // and sized; then the page opens there, focused: the person asked.
-        // The person asked for cmux here: it may come forward.
-        allow_focus_away();
-        if let Some(w) = &ws {
-            c.workspace_select(w).map_err(|e| e.to_string())?;
-        }
-        crew_board::companion::open(&url, &companion_key(&path), ws.as_deref().unwrap_or(""), "", true)?;
-        // Counted from when cmux has been asked, however long that took.
-        allow_focus_away();
-        Ok::<(), String>(())
+        crew_board::companion::open_in_browser(&url).map(|_| ())
     })
     .await
     .map_err(|e| e.to_string())??;
-    hide(&window, "open_in_cmux");
+    hide(&window, "open_away");
     Ok(())
 }
 
 /// Make the window a non-activating panel that joins every Space, including
 /// another app's full-screen one. An ordinary NSWindow from an accessory app
 /// stays off a full-screen Space even with FullScreenAuxiliary set (seen with
-/// cmux full screen: isOnActiveSpace stayed false after orderFrontRegardless);
+/// another app full screen: isOnActiveSpace stayed false after orderFrontRegardless);
 /// Spotlight-style overlays are NSPanels with the non-activating style.
 #[cfg(target_os = "macos")]
 fn join_full_screen_spaces<R: Runtime>(w: &WebviewWindow<R>) {
@@ -625,23 +593,21 @@ fn fill_screen<R: Runtime>(w: &WebviewWindow<R>) {
     let _ = w.set_size(tauri::Size::Physical(area.size));
 }
 
-// ---- cmux stays the backend ---------------------------------------------
-// cmux runs the terminals; the app is where the person works. cmux brings
-// itself to the front for some of what it is asked (selecting a workspace,
-// a browser surface, a notification), from the app or from crew's own
-// processes. While the window is up, a cmux that comes forward without the
-// person going there is sent back: the window takes the front again.
+// ---- the window keeps the front --------------------------------------------
+// The app is where the person works. Another app can bring itself to the
+// front without the person going there (a dialog, an updater, Finder when
+// nothing else is open). While the window is up, such an app is sent back:
+// the window takes the front again.
 
 /// Until when (ms since the epoch) another app may keep the focus: the app's
-/// own handoffs (Open in cmux, the Wall's jump, a link opened in the browser
-/// or VS Code, the board's PR and checks links) open this for a moment.
+/// own handoffs (a page or link opened in the browser, VS Code, the board's PR and checks links) open this for a moment.
 static AWAY_ALLOWED_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// The person asked to go elsewhere (cmux, the browser, VS Code): let the app
+/// The person asked to go elsewhere (the browser, VS Code): let the app
 /// that comes forward keep the focus for the next 3 s.
 pub fn allow_focus_away() {
     AWAY_ALLOWED_UNTIL.store(now_ms() + 3000, std::sync::atomic::Ordering::Relaxed);
@@ -652,11 +618,6 @@ pub fn allow_focus_away() {
 #[tauri::command]
 pub fn focus_away() {
     allow_focus_away();
-}
-
-/// cmux's bundle ids: the release and the nightly.
-pub fn is_cmux_bundle(id: &str) -> bool {
-    id == "com.cmuxterm.app" || id.starts_with("com.cmuxterm.app.")
 }
 
 #[cfg(target_os = "macos")]
@@ -690,7 +651,7 @@ mod front {
     }
 
     /// The last click anywhere was this recent, and it was not this app's:
-    /// the person clicked another app (cmux, its notification, the Dock).
+    /// the person clicked another app (its notification, the Dock).
     pub fn clicked_elsewhere_within(secs: f64) -> bool {
         // SAFETY: CoreGraphics queries with constant arguments.
         let ago = unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED, LEFT_DOWN).min(CGEventSourceSecondsSinceLastEventType(COMBINED, RIGHT_DOWN)) };
@@ -729,7 +690,7 @@ mod front {
     }
 
     /// Whether the pointer is over `win`. The window fills its screen's work
-    /// area, so with the pointer on it the person cannot have clicked cmux.
+    /// area, so with the pointer on it the person cannot have clicked another app.
     pub fn pointer_over(win: &objc2_app_kit::NSWindow) -> bool {
         let p = objc2_app_kit::NSEvent::mouseLocation();
         let f = win.frame();
@@ -798,7 +759,7 @@ pub enum Verdict {
 /// Whether to take the focus back. Any app that came forward while the
 /// pointer stayed on the window, with no click elsewhere and no modifier
 /// key, came forward without the person: Finder when nothing else is open,
-/// cmux, anything.
+/// anything.
 pub fn take_back(s: &Seen) -> Verdict {
     if !s.visible {
         return Verdict::Hidden;
@@ -1007,7 +968,7 @@ pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
         join_full_screen_spaces(&w);
         // A framed page's confirm() and alert() show (wry answers neither).
         crate::dialogs_app::install(&w);
-        // Clicks this app gets, to tell them from a click on cmux.
+        // Clicks this app gets, to tell them from a click on another app.
         #[cfg(target_os = "macos")]
         front::watch_own_clicks();
         #[cfg(target_os = "macos")]
@@ -1133,17 +1094,11 @@ mod tests {
     }
 
     #[test]
-    fn takes_focus_back_from_cmux_as_before() {
-        assert_eq!(take_back(&unasked("com.cmuxterm.app")), Verdict::TakeBack);
-    }
-
-    #[test]
     fn leaves_it_where_the_person_went() {
         let s = unasked("com.apple.Safari");
         assert_eq!(take_back(&Seen { pointer_over: false, ..s.clone() }), Verdict::PointerAway);
         assert_eq!(take_back(&Seen { clicked_elsewhere: true, ..s.clone() }), Verdict::ClickedElsewhere);
         assert_eq!(take_back(&Seen { modifier: true, ..s.clone() }), Verdict::Modifier);
-        assert_eq!(take_back(&Seen { allowed: true, ..unasked("com.cmuxterm.app") }), Verdict::Allowed);
         // A link the app opened in the browser or VS Code: that app keeps it.
         assert_eq!(take_back(&Seen { allowed: true, ..unasked("com.apple.Safari") }), Verdict::Allowed);
         assert_eq!(take_back(&Seen { allowed: true, ..unasked("com.microsoft.VSCode") }), Verdict::Allowed);
@@ -1214,14 +1169,6 @@ mod tests {
         assert_eq!(fallback_path("/usr/bin:/bin:/usr/local/bin", home, have), "/usr/bin:/bin:/usr/local/bin:/h/.cargo/bin:/opt/homebrew/bin");
         assert_eq!(fallback_path("", home, |_| false), "", "nothing anywhere: empty");
         assert_eq!(fallback_path("/usr/bin", home, |_| true), "/usr/bin:/h/.cargo/bin:/h/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/h/.local/bin");
-    }
-
-    #[test]
-    fn cmux_is_known_by_its_bundle_ids() {
-        assert!(super::is_cmux_bundle("com.cmuxterm.app"));
-        assert!(super::is_cmux_bundle("com.cmuxterm.app.nightly"));
-        assert!(!super::is_cmux_bundle("com.cmuxterm.apple"));
-        assert!(!super::is_cmux_bundle("com.mitchellh.ghostty"));
     }
 
     use super::*;
@@ -1345,43 +1292,29 @@ mod tests {
     }
 
     #[test]
-    fn a_page_names_its_companion_tab() {
-        assert_eq!(companion_key("/plan/seamux-views"), "plan-seamux-views");
-        assert_eq!(companion_key("/review/seamux-views-inc1"), "review-seamux-views-inc1");
-        assert_eq!(companion_key("/ask/20261022-031500-AB12"), "ask-20261022-031500-ab12");
-        // Every page open elsewhere can send makes a key cmux takes.
-        for p in ["/agent/3f6c1e2a-8b4d/a91c", "/runs/3f6c", "/review/rv-1?t=ab12CD", "/agent/s/a?back=%2Fruns%2Fs"] {
-            assert!(crew_board::companion::key_ok(&companion_key(p)), "{p} -> {}", companion_key(p));
-        }
-        // One tab per page, and no token in the key.
-        assert_eq!(companion_key("/review/rv-1?t=AAA"), companion_key("/review/rv-1?t=BBB"));
-        assert_eq!(companion_key("/review/rv-1?t=AAA"), "review-rv-1");
-    }
-
-    #[test]
-    fn every_seamux_page_goes_to_cmux_and_nothing_else() {
-        assert!(cmux_path_ok("/plan/seamux-views"));
-        assert!(cmux_path_ok("/review/seamux-views-inc1"));
-        assert!(cmux_path_ok("/ask/a1b2"));
-        assert!(cmux_path_ok("/agent/3f6c1e2a-8b4d/a91c"));
-        assert!(cmux_path_ok("/run/3f6c1e2a-8b4d/b2"));
-        assert!(cmux_path_ok("/runs/3f6c1e2a-8b4d"));
+    fn every_seamux_page_opens_away_and_nothing_else() {
+        assert!(away_path_ok("/plan/seamux-views"));
+        assert!(away_path_ok("/review/seamux-views-inc1"));
+        assert!(away_path_ok("/ask/a1b2"));
+        assert!(away_path_ok("/agent/3f6c1e2a-8b4d/a91c"));
+        assert!(away_path_ok("/run/3f6c1e2a-8b4d/b2"));
+        assert!(away_path_ok("/runs/3f6c1e2a-8b4d"));
         // lookout serve's token, and the runs page's way back.
-        assert!(cmux_path_ok("/review/rv-1?t=ab12CD"));
-        assert!(cmux_path_ok("/agent/s/a?back=%2Fruns%2Fs"));
-        assert!(!cmux_path_ok("/plan/"));
-        assert!(!cmux_path_ok("/usage"));
-        assert!(!cmux_path_ok("/plan/../../etc"));
-        assert!(!cmux_path_ok("/plan/x?back=../../etc"));
-        assert!(!cmux_path_ok("/plan//evil.example"));
-        assert!(!cmux_path_ok("/plan/x?u=//evil.example"));
-        assert!(!cmux_path_ok("/runs/s?back=%2F%2Fevil.example"));
-        assert!(!cmux_path_ok("/plan/x?back=%2e%2e%2Fetc"));
-        assert!(!cmux_path_ok("/plan/x?u=https%3A%2F%2Fevil.example"));
-        assert!(!cmux_path_ok("/plan/x y"));
-        assert!(!cmux_path_ok("/plan/x?t=a b"));
-        assert!(!cmux_path_ok("/plan/x#frag"));
-        assert!(!cmux_path_ok("http://evil/plan/x"));
+        assert!(away_path_ok("/review/rv-1?t=ab12CD"));
+        assert!(away_path_ok("/agent/s/a?back=%2Fruns%2Fs"));
+        assert!(!away_path_ok("/plan/"));
+        assert!(!away_path_ok("/usage"));
+        assert!(!away_path_ok("/plan/../../etc"));
+        assert!(!away_path_ok("/plan/x?back=../../etc"));
+        assert!(!away_path_ok("/plan//evil.example"));
+        assert!(!away_path_ok("/plan/x?u=//evil.example"));
+        assert!(!away_path_ok("/runs/s?back=%2F%2Fevil.example"));
+        assert!(!away_path_ok("/plan/x?back=%2e%2e%2Fetc"));
+        assert!(!away_path_ok("/plan/x?u=https%3A%2F%2Fevil.example"));
+        assert!(!away_path_ok("/plan/x y"));
+        assert!(!away_path_ok("/plan/x?t=a b"));
+        assert!(!away_path_ok("/plan/x#frag"));
+        assert!(!away_path_ok("http://evil/plan/x"));
     }
 
     #[test]

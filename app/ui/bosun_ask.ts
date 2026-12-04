@@ -5,7 +5,7 @@ import { askText, type AskContext } from "./bosun_model";
 // the button with the row's context as a chip and a question to start
 // from. Enter queues it (bosun_send) with the context written into the
 // text, and the ⌘B drop-down comes down so the person can watch it answer
-// (main.ts hears seamux:bosun-asked). Hidden on cmux (bosun.css).
+// (main.ts hears seamux:bosun-asked).
 
 let box: HTMLElement | null = null;
 let closeBox: (() => void) | null = null;

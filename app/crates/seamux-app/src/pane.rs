@@ -41,14 +41,6 @@ pub fn vscode_url(path: &Path, line: Option<u32>, col: Option<u32>) -> String {
     u
 }
 
-/// The workspace (cmux's UUID) a local-tmux session belongs to, from cmux's
-/// registry (`sessions.json`).
-pub fn workspace_of(reg: &Value, session: &str) -> Option<String> {
-    reg.get("sessions")?.as_array()?.iter().find_map(|s| {
-        (s.get("name")?.as_str()? == session).then(|| s.get("workspaceID")?.as_str().map(str::to_string)).flatten()
-    })
-}
-
 /// A GitHub pull request or issue link: ("pr" | "issue", its canonical URL).
 pub fn gh_ref(url: &str) -> Option<(&'static str, String)> {
     let rest = url.strip_prefix("https://github.com/")?;
@@ -157,14 +149,6 @@ mod tests {
     fn vscode_urls_escape_and_place() {
         assert_eq!(vscode_url(Path::new("/a b/c.rs"), Some(4), Some(2)), "vscode://file/a%20b/c.rs:4:2");
         assert_eq!(vscode_url(Path::new("/x.rs"), None, Some(2)), "vscode://file/x.rs");
-    }
-
-    #[test]
-    fn finds_a_sessions_workspace() {
-        let reg = json!({"sessions": [{"name": "claude-1", "workspaceID": "W1"}, {"name": "claude-2"}]});
-        assert_eq!(workspace_of(&reg, "claude-1").as_deref(), Some("W1"));
-        assert_eq!(workspace_of(&reg, "claude-2"), None);
-        assert_eq!(workspace_of(&reg, "x"), None);
     }
 
     #[test]

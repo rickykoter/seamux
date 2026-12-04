@@ -10,16 +10,10 @@ fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 's
     async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? }
 }
 
-/// What is broken: the scan, {tmux, registry, findings}. On cmux, null:
-/// the doctor covers the app's tmux only.
+/// What is broken: the scan, {tmux, registry, findings}.
 #[tauri::command]
 pub async fn doctor_scan() -> Result<Value, String> {
-    blocking(|| {
-        if seamux_app::backend::kind() != crew_core::backend::Kind::Tmux {
-            return Ok(Value::Null);
-        }
-        Ok(Doctor::default().scan().to_json())
-    })
+    blocking(|| Ok(Doctor::default().scan().to_json()))
     .await
 }
 

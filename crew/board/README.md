@@ -262,10 +262,8 @@ inventing one.
 ```bash
 node board/board_probe.mjs   # the render path, contrast and target sizes, no cmux needed
 crew-board state             # the ranking, as text
-python3 docs/demo/board-preview.py --open      # this checkout's board, fixed cast, in the Dock
-python3 docs/demo/board-preview.py --audit S   # measure it there: contrast, target heights, one-line rows
-python3 docs/demo/board-preview.py --open --listen 8791   # ...wired to a stand-in server that prints each click
-python3 docs/demo/board-preview.py --push S --port 8791   # push again, as the collector does
+python3 docs/demo/board-preview.py              # this checkout's board, fixed cast: prints the page's path
+python3 docs/demo/board-preview.py --listen 8791   # ...wired to a stand-in server that prints each click
 ```
 
 The render path is the riskiest piece: a JS error there yields a *blank surface* rather

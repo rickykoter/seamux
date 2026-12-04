@@ -1,9 +1,9 @@
-// The Dock view, the app's default: cmux's Dock (crew-board's page, served
+// The Dock view, the app's default: the board (crew-board's page, served
 // at /board) on the left, the chosen workspace's Claude terminal in the
 // middle, and its Wake and open pages on the right.
 //
 // A row clicked in the board selects its workspace here (intent.js posts
-// {crew: "select", ws} when framed) and cmux stays where it is; the board
+// {crew: "select", ws} when framed); the board
 // marks the workspace shown here ({crew: "selected", ws} back to it).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -46,13 +46,13 @@ export class DockView {
   private empty = document.createElement("p");
   /** The New workspace form, opened from the bar above the board (or ⌘N). */
   private newws = new NewWorkspace();
-  /** The board's reclaim chip, asked here rather than in a cmux terminal. */
+  /** The board's reclaim chip, asked here rather than in a terminal. */
   private reclaim = new ReclaimWizard();
-  /** Sessions on the other backend that can move here, asked at launch. */
+  /** tmux sessions that stopped with their server, asked at launch. */
   private migrate = new MigrateBanner();
   /** The shelf's sprites, opened by a click on the board's shelf. */
   private tray = new Tray();
-  /** A workspace just made here, and until when it is kept while cmux's
+  /** A workspace just made here, and until when it is kept while the
    *  frames catch up (it is not in them for a second or two). */
   private fresh: { ws: string; until: number } | null = null;
 
@@ -300,7 +300,7 @@ export class DockView {
   }
 
   /** The board marks the workspace shown here, learns what the app does
-   *  itself (its reclaim chip then asks here, not in a cmux terminal, and its
+   *  itself (its reclaim chip then asks here, not in a terminal, and its
    *  shelf opens the Tray), and shows the sprite chosen here.
    *  `peek`: ⌘. brought it here, so its card opens for the visit only. */
   private tell(): void {
@@ -308,8 +308,7 @@ export class DockView {
     this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", "diff"], peek, sprite: sprite.get() });
   }
 
-  /** The board's diff chip, on the tmux backend only (its can list says
-   *  diff there; on cmux the chip stays lookout's cmux host's): a lookout
+  /** The board's diff chip (its can list says diff): a lookout
    *  review of the workspace's own folder, made through crew-board
    *  (diff_app.rs), opened in the side column with the workspace in front.
    *  Says why when there is no review. */

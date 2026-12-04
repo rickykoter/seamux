@@ -8,7 +8,7 @@
 # DIR/remote.git. Every deep-plan, lookout and restack path (state, keys, plans,
 # reviews, the engine pointers, the page servers) lives under DIR, and
 # SEAMUX_HOST=terminal makes each plugin serve its own page on 127.0.0.1, so
-# nothing reads or writes your real plans, reviews or cmux.
+# nothing reads or writes your real plans, reviews or sessions.
 set -eu
 DIR=${1:?usage: stage.sh DIR}
 SEAMUX=$(cd "$(dirname "$0")/../.." && pwd)

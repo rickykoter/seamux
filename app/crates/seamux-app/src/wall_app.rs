@@ -1,6 +1,6 @@
 //! The wall inside the app: the poller and event threads, and the page's
 //! commands. The wall's logic is in the library (`seamux_app::wall`) so its
-//! integration tests can drive it with a fake cmux.
+//! integration tests can drive it with a fake source.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 static WALL: OnceLock<Arc<Wall>> = OnceLock::new();
 
 /// The wall on the app's tmux: the registry and crew's pane files, read when
-/// the hub (hub_app.rs) hears they changed. cmux is not read any more.
+/// the hub (hub_app.rs) hears they changed.
 pub fn tmux_wall() -> Result<Arc<Wall>, String> {
     let b = seamux_app::backend::get()?;
     let state = crew_board::state::state_dir();
@@ -43,7 +43,7 @@ pub fn last_frame() -> Option<Frame> {
 }
 
 fn wall() -> Result<&'static Arc<Wall>, String> {
-    WALL.get().ok_or_else(|| "the wall is not connected to cmux yet".to_string())
+    WALL.get().ok_or_else(|| "the wall has not started yet".to_string())
 }
 
 /// The last frame, for a page that loads after it was sent.
@@ -52,22 +52,10 @@ pub fn wall_frame() -> Option<Frame> {
     WALL.get().and_then(|w| w.last())
 }
 
-#[tauri::command]
-pub async fn wall_reply(surface_id: String, text: String) -> Result<(), String> {
-    let w = wall()?.clone();
-    tauri::async_runtime::spawn_blocking(move || w.reply(&surface_id, &text)).await.map_err(|e| e.to_string())?
-}
-
 /// The Claude sessions of a workspace, for the picker.
 #[tauri::command]
 pub async fn workspace_sessions(workspace: String) -> Result<Vec<seamux_app::sessions::SessionRow>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {
-            return tmux_sessions(&workspace);
-        }
-        let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
-        Ok(seamux_app::sessions::rows(&records, &workspace))
-    })
+    tauri::async_runtime::spawn_blocking(move || tmux_sessions(&workspace))
     .await
     .map_err(|e| e.to_string())?
 }
@@ -77,21 +65,11 @@ pub async fn workspace_sessions(workspace: String) -> Result<Vec<seamux_app::ses
 #[tauri::command]
 pub async fn session_last_exchange(workspace: String) -> Result<Option<seamux_app::sessions::LastExchange>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (records, id) = session_records(&workspace)?;
+        let (records, id) = tmux_records(&workspace)?;
         Ok(seamux_app::sessions::last_exchange(&records, &id))
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-/// A workspace's session records and its id as they key them: cmux's own,
-/// else the tmux backend's from its folder's transcripts.
-fn session_records(workspace: &str) -> Result<(Vec<serde_json::Value>, String), String> {
-    if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {
-        return tmux_records(workspace);
-    }
-    let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
-    Ok((records, workspace.to_string()))
 }
 
 /// A tmux-backend workspace's conversations: its folder's transcripts, the
@@ -120,7 +98,7 @@ fn tmux_records(workspace: &str) -> Result<(Vec<serde_json::Value>, String), Str
 pub async fn desk_cleanup_plan() -> Result<Vec<seamux_app::sessions::Revival>, String> {
     let w = wall()?.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
+        let records = crew_core::workspaces::agent_sessions().ok_or("the sessions could not be listed")?;
         let panes: Vec<(String, String)> = w
             .last()
             .map(|f| f.tiles)
@@ -136,15 +114,15 @@ pub async fn desk_cleanup_plan() -> Result<Vec<seamux_app::sessions::Revival>, S
 
 /// Resume each chosen session in its pane, one after another: starting a
 /// dozen Claudes at once would stall the machine. One line per session: Ok
-/// when it was typed, else why not. Each is checked fresh against cmux's
-/// records, so a pane whose Claude came back meanwhile is left alone.
+/// when it was typed, else why not. Each is checked fresh against the
+/// session records, so a pane whose Claude came back meanwhile is left alone.
 #[tauri::command]
 pub async fn desk_cleanup_run(picks: Vec<(String, String, String)>) -> Result<Vec<Result<(), String>>, String> {
     let w = wall()?.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = Vec::new();
         for (surface, session, cwd) in picks {
-            let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
+            let records = crew_core::workspaces::agent_sessions().ok_or("the sessions could not be listed")?;
             out.push(if seamux_app::sessions::claude_alive(&records, &surface) {
                 Err("Claude is running there now".to_string())
             } else {
@@ -173,46 +151,18 @@ pub async fn session_resume(surface_id: String, session_id: String, cwd: String)
     .map_err(|e| e.to_string())?
 }
 
-/// Move the pane's running Claude to a native session (see pty::move_native).
-/// Returns the new pane's surface id.
+/// Show the pane in the Dock, as a banner's click does.
 #[tauri::command]
-pub async fn move_native(surface_id: String) -> Result<String, String> {
-    let w = wall()?.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let (state, ws) = w.state_of(&surface_id)?;
-        if state == "working" {
-            return Err("Claude is mid-turn here; move it when it is idle".into());
-        }
-        let records = crew_core::workspaces::agent_sessions().ok_or("cmux did not list its sessions")?;
-        let run = seamux_app::pty::running_on(&records, &surface_id).ok_or("no running Claude in this pane")?;
-        seamux_app::pty::move_native(&ws, &surface_id, &run)
+pub async fn wall_jump(app: AppHandle, surface_id: String) -> Result<(), String> {
+    use crew_core::backend::Backend;
+    let pane = tauri::async_runtime::spawn_blocking(move || {
+        crew_core::backend::tmux::TmuxBackend::default().panes(None).ok()?
+            .into_iter().find(|p| p.id.eq_ignore_ascii_case(&surface_id))
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn wall_jump(app: AppHandle, surface_id: String) -> Result<(), String> {
-    // On the app's tmux there is no cmux to jump to: the Dock shows the pane,
-    // as a banner's click does.
-    if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {
-        use crew_core::backend::Backend;
-        let pane = tauri::async_runtime::spawn_blocking(move || {
-            crew_core::backend::tmux::TmuxBackend::default().panes(None).ok()?
-                .into_iter().find(|p| p.id.eq_ignore_ascii_case(&surface_id))
-        })
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or("that pane is no longer open")?;
-        crate::shell::summon(&app);
-        let _ = app.emit("notify:jump", serde_json::json!({"ws": pane.workspace, "pane": pane.id}));
-        return Ok(());
-    }
-    let w = wall()?.clone();
-    // A jump goes to the pane in cmux: it may come forward.
-    crate::shell::allow_focus_away();
-    let r = tauri::async_runtime::spawn_blocking(move || w.jump(&surface_id)).await.map_err(|e| e.to_string())?;
-    // Counted from when cmux has been asked, however long that took.
-    crate::shell::allow_focus_away();
-    r
+    .ok_or("that pane is no longer open")?;
+    crate::shell::summon(&app);
+    let _ = app.emit("notify:jump", serde_json::json!({"ws": pane.workspace, "pane": pane.id}));
+    Ok(())
 }

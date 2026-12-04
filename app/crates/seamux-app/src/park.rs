@@ -87,8 +87,7 @@ fn resume_cmd(root: &str) -> String {
 /// plan protects it. Otherwise it is hidden at once and each workspace whose
 /// turn is over is closed now; the rest close when their turns end.
 /// `on_wall` says whether the app's wall still shows a workspace's panes:
-/// one the wall shows that the backend's list leaves out (cmux answering
-/// for one window only) refuses the park, rather than leave it running
+/// one the wall shows that the backend's list leaves out refuses the park, rather than leave it running
 /// behind a "parked" row. -> the note to show.
 pub fn request(store: &Store, root: &str, name: &str, now: u64, asked: &str, on_wall: &dyn Fn(&str) -> bool) -> Result<String, String> {
     let live = w::live_workspaces().ok_or("the backend did not list its workspaces")?;

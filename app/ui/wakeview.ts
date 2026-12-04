@@ -117,7 +117,7 @@ function tile(b: HTMLElement, kind: Media | null, file: string): void {
 export type ViewerHost = {
   /** The pane moved to `r` (a flip or a strip click): pick it in the list. */
   pick: (r: Row) => void;
-  /** Open `r` as before the pane: a tab of the sheet, or cmux with ⌘. */
+  /** Open `r` as before the pane: a tab of the sheet, or elsewhere with ⌘. */
   openElsewhere: (r: Row, e?: MouseEvent) => void;
   closed: () => void;
   /** A line under the time: the row's prompt. */
@@ -153,7 +153,7 @@ export class Viewer {
     const next = tool("next (→)", ICON.next, () => this.step(1));
     this.layoutBtn = tool("", ICON.side, () => this.flipLayout());
     this.fullBtn = tool("", ICON.full, () => this.toggleFull());
-    const tab = tool("open in a tab (⌘-click: cmux)", ICON.tab, () => {});
+    const tab = tool("open in a tab (⌘-click: outside the app)", ICON.tab, () => {});
     tab.addEventListener("click", (e) => this.cur && this.host.openElsewhere(this.cur, e));
     const close = tool("close the preview (Esc)", ICON.close, () => this.close());
     const bar = el("header", "wv-bar");

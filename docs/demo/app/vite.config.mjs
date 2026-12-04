@@ -1,4 +1,4 @@
-// The seamux app's pages (app/ui) in a plain browser, against a fake cmux.
+// The seamux app's pages (app/ui) in a plain browser, against a fake backend.
 //
 //   app/node_modules/.bin/vite --config docs/demo/app/vite.config.mjs
 //   (or node docs/demo/app/shoot.mjs, which starts this itself)

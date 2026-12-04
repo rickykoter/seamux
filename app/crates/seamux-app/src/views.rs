@@ -465,8 +465,7 @@ pub struct Inputs {
     pub tuck_file: PathBuf,
     /// crew-board's ask pages and their records.
     pub asks_dir: PathBuf,
-    /// The tmux backend's state dir, whose registry holds crew-sync's facts
-    /// there; None on cmux, where the sidebar cache holds them.
+    /// The tmux backend's state dir, whose registry holds crew-sync's facts.
     pub tmux_dir: Option<PathBuf>,
     /// `deep-plan status --json`'s rows.
     pub plans: Box<dyn Fn() -> Result<Vec<Value>, String> + Send + Sync>,
@@ -548,7 +547,7 @@ impl<'a> Panes<'a> {
         Panes { tiles, cwds: tiles.iter().map(|t| canon(&t.cwd)).collect() }
     }
 
-    /// The workspace as cmux spells it now, when a pane lives in it. UUIDs
+    /// The workspace as the wall spells it now, when a pane lives in it. UUIDs
     /// compare without case: a hook may have seen another spelling.
     fn live_ws(&self, ws: &str) -> Option<String> {
         if ws.is_empty() {
@@ -1290,7 +1289,7 @@ fn review_briefs(live: Vec<(String, ReviewSummary)>) -> Vec<ReviewBrief> {
 }
 
 /// Records the state changes the wall's poll sees that no hook reported
-/// (a reply typed into a pane fires no hook, and cmux may notice a state
+/// (a reply typed into a pane fires no hook, and the wall may notice a state
 /// before the hook that causes it runs).
 #[derive(Default)]
 pub struct GapFill {

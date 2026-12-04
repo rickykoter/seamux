@@ -1215,7 +1215,7 @@ export class Wake {
       acts.append(b);
       return b;
     };
-    chip("Plan", "", "the plan's working page, in the sheet; ⌘-click in cmux", "working");
+    chip("Plan", "", "the plan's working page, in the sheet; ⌘-click in the browser", "working");
     const sc = p?.scenarios;
     if (sc) {
       const last = sc.last;
@@ -1837,13 +1837,13 @@ ${p.url}`;
     else if (primary === publish) shown(pubLabel, pubTitle, (b) => void this.publish(r, b)).classList.add("pub");
     if (r.kind === "plan") {
       items.push(
-        { label: "working", title: "in the sheet; ⌘-click in cmux", run: (e) => void this.open(r, "working", e) },
+        { label: "working", title: "in the sheet; ⌘-click in the browser", run: (e) => void this.open(r, "working", e) },
         { label: "review", run: (e) => void this.open(r, "review", e) },
         { label: "markdown", run: (e) => void this.open(r, "md", e) },
         { label: "scenarios", title: "its sealed scenarios, in the sheet (the app adds the page's key)", run: (e) => void this.open(r, "scenarios", e) },
       );
     } else if (this.openable(r)) {
-      items.push({ label: "open", hint: "↵", title: "pages in the sheet; ⌘-click opens in cmux", run: (e) => void this.open(r, "", e) });
+      items.push({ label: "open", hint: "↵", title: "pages in the sheet; ⌘-click opens in the browser", run: (e) => void this.open(r, "", e) });
     }
     if (r.publishable && primary !== publish) items.push(publish);
     if (r.path) items.push({ label: "copy path", hint: "c", run: () => void this.copy(r.path, "the path") });
@@ -1874,7 +1874,7 @@ ${p.url}`;
   private async open(r: Row, sub: string, e?: MouseEvent | KeyboardEvent, elsewhere = false): Promise<void> {
     const file = !!r.path && r.state !== "gone" && !["plan", "review", "ask", "commit", "artifact", "chart"].includes(r.kind);
     // ⌘ and "open elsewhere", as a pane's link does: a file in VS Code; a page
-    // beside the Dock's workspace (cmux, or the browser on tmux); anything
+    // in the browser; anything
     // else (a commit, an artifact) the Wake's own way.
     const away = async () => {
       if (file) return await openElsewhere({ kind: "file", path: r.path });

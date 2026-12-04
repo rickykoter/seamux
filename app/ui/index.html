@@ -34,7 +34,7 @@
         :root { --shade: rgba(0, 0, 0, 0.4); }
       }
       /* A workspace's own colour, where you are (Sheet.paintWs sets --ws-raw).
-         cmux's sixteen are dark (Charcoal, Navy) and Everforest's light, so
+         Workspace colours run dark (Charcoal, Navy) and Everforest light, so
          --ws holds its lightness to a band that clears 3:1 on each theme's
          ground and keeps its chroma, so Charcoal stays a grey beside Navy. It is
          never a word colour: text stays on the text roles (ADR 0044). */
@@ -346,8 +346,6 @@
       .sheet-chat-sess:hover:not(:disabled) { background: var(--card); border-color: var(--line); }
       .sheet-chat-sess:disabled { opacity: 0.45; cursor: default; }
       .sheet-chat-sess.active { font-weight: 600; }
-      .sheet-chat-reply { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
-      .sheet-chat-reply input { flex: 1; min-width: 0; font: inherit; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
       /* The terminal's place (native.ts): the native terminal, or nothing for a plain pane. */
       .term-slot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
       .term-slot[hidden] { display: none; }
@@ -362,14 +360,11 @@
       .sheet-chat-sessions .sheet-btn:not(.primary) { background: none; border-color: transparent; }
       .sheet-chat-sessions .sheet-btn:not(.primary):hover, .sheet-chat-sessions .sheet-btn:not(.primary):focus-visible { border-color: var(--line); background: var(--on); }
       .sheet-chat-sessions .sheet-wake-btn.on { color: var(--fg); }
-      .sheet-chat-jump { align-self: center; padding: 3px 6px; min-height: 24px; }
-      .sheet-chat-reply[hidden], .sheet-chat-note:empty { display: none; }
+      .sheet-chat-note:empty { display: none; }
       .sheet-chat-note { padding: 0 12px 6px; font-size: var(--fs-2); color: var(--muted); }
-      /* On the tmux backend nothing goes through cmux: its controls hide, and
-         a pane chip is a label rather than a jump. */
-      body[data-backend="tmux"] .cmux-only { display: none !important; }
-      body[data-backend="tmux"] .pane-chip { pointer-events: none; }
-      /* A pane the app cannot draw: why, and the way to a native one. */
+      /* A pane chip is a label rather than a jump. */
+      .pane-chip { pointer-events: none; }
+      /* A pane the app cannot draw: why. */
       .sheet-chat-plain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
       .sheet-chat-plain[hidden] { display: none; }
       .sheet-chat-plain p { margin: 0; flex: 1 1 16em; color: var(--muted); font-size: var(--fs-2); }
@@ -427,7 +422,7 @@
       <nav id="strip"></nav>
       <span id="here" hidden><i aria-hidden="true"></i><span></span></span>
       <div class="grow" data-tauri-drag-region></div>
-      <span id="conn">cmux</span>
+      <span id="conn">tmux</span>
     </header>
     <main id="stage">
       <section id="dock" aria-label="Dock"></section>

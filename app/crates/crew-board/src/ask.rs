@@ -40,25 +40,6 @@ pub trait Runner {
     fn run(&self, argv: &[&str]) -> (i32, String);
 }
 
-// remove-cmux: inc 6/7 removes its last caller (seamux-app resume_watch::runner_for).
-/// A cmux pane, through crates/cmux's typed ops where there are some.
-pub struct Cmux;
-
-impl Runner for Cmux {
-    fn run(&self, argv: &[&str]) -> (i32, String) {
-        let Ok(c) = cmux::Cmux::connect() else { return (1, "cmux is not reachable".into()) };
-        let res = match argv {
-            ["read-screen", "--surface", s, "--lines", n] => c.read_text(s, n.parse().ok()),
-            ["send", "--surface", s, text] => c.send_text(s, text).map(|_| "OK".into()),
-            _ => c.cli(argv).map(|o| format!("{}{}", o.stdout, o.stderr)),
-        };
-        match res {
-            Ok(t) => (0, t),
-            Err(e) => (1, e.to_string()),
-        }
-    }
-}
-
 /// A pane of the app's own tmux: the same verbs, answered by tmux on the
 /// pane's session. Only the session the backend records for the ask's own
 /// pane is ever read or typed into.

@@ -1,5 +1,7 @@
-//! The wall's poller against a fake cmux: its cadence, an event pulling a
-//! read forward, and reply reaching a pane only by a live surface UUID.
+//! The wall's poller against a fake source shaped like the tmux feed
+//! (tmux_feed::TmuxSource): its cadence, an event pulling a read forward,
+//! the pane files' state over the source's, and reply reaching a pane only
+//! by a live surface UUID.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -19,12 +21,11 @@ struct Fake {
     text: Mutex<HashMap<String, String>>,
     reads: Mutex<Vec<(String, Instant)>>,
     sent: Mutex<Vec<(String, String)>>,
-    focused: Mutex<Vec<(String, String)>>,
     /// Surfaces current.list reports; closing one drops it.
     live: Mutex<Vec<&'static str>>,
-    /// cmux has no lifecycle hooks from these sessions: every agent is `unknown`.
+    /// The source knows nothing of these sessions: every agent is `unknown`.
     unknown: Mutex<bool>,
-    /// cmux calls every agent `ended` (another copy of its session ended).
+    /// The source calls every agent `ended`.
     ended: Mutex<bool>,
 }
 
@@ -71,13 +72,6 @@ impl Source for Fake {
     }
     fn send_raw(&self, surface: &str, text: &str) -> Result<(), SourceError> {
         self.sent.lock().unwrap().push((surface.to_string(), text.to_string()));
-        Ok(())
-    }
-    fn select_workspace(&self, _ws: &str) -> Result<(), SourceError> {
-        Ok(())
-    }
-    fn focus(&self, surface: &str, ws: &str) -> Result<(), SourceError> {
-        self.focused.lock().unwrap().push((surface.to_string(), ws.to_string()));
         Ok(())
     }
 }
@@ -132,29 +126,15 @@ fn an_unknown_state_comes_from_the_hint_when_it_has_one() {
     assert!(f.tiles[0].agent.is_some() && f.tiles[1].agent.is_none(), "a gone agent leaves a terminal");
 }
 
-#[test]
-fn a_terminal_holding_a_native_claude_is_an_agent() {
-    let fake = Fake::new();
-    fake.live.lock().unwrap().push(C);
-    let w = wall(&fake, Duration::from_secs(1));
-    let f = w.tick().unwrap();
-    let c = f.tiles.iter().find(|t| t.surface == C).unwrap();
-    assert!(c.agent.is_none(), "cmux sees a terminal there");
-    w.set_native_probe(Box::new(|| std::collections::HashSet::from([C.to_uppercase()])));
-    let f = w.tick().expect("the probe changes the frame");
-    let c = f.tiles.iter().find(|t| t.surface == C).unwrap();
-    assert_eq!((c.agent.as_deref(), c.state.as_str()), (Some("claude"), "idle"));
-}
-
 /// The truth probe stands in for crew_core::status::live_states: the panes
 /// whose pane file names a session with a live pid. A dead pid is not in it.
 #[test]
-fn a_live_pane_file_beats_cmux_ended() {
+fn a_live_pane_file_beats_the_sources_ended() {
     let fake = Fake::new();
     *fake.ended.lock().unwrap() = true;
     let w = wall(&fake, Duration::from_secs(1));
     let f = w.tick().unwrap();
-    assert_eq!(f.tiles[1].state, "ended", "cmux keys lifecycle by session: a resumed copy ended");
+    assert_eq!(f.tiles[1].state, "ended", "the source's own word");
     // B's pane file says working and its pid is alive; A's pid is dead, so A is not listed.
     w.set_truth_probe(Box::new(|| HashMap::from([(B.to_uppercase(), "working".to_string())])));
     let f = w.tick().expect("the pane file changes the frame");
@@ -164,22 +144,22 @@ fn a_live_pane_file_beats_cmux_ended() {
 }
 
 #[test]
-fn a_live_cmux_state_is_kept_over_the_pane_file() {
+fn the_sources_needs_input_is_kept_over_the_pane_file() {
     let fake = Fake::new();
     let w = wall(&fake, Duration::from_secs(1));
-    // A's file is older: cmux says it waits on you now, and that stands.
+    // A's file is older: the source says it waits on you now, and that stands.
     w.set_truth_probe(Box::new(|| HashMap::from([(A.to_uppercase(), "working".to_string())])));
     let f = w.tick().unwrap();
     assert_eq!(f.tiles[0].state, "needs_input");
 }
 
-/// crew's pane files decide working (ADR): cmux's "working" outlives a turn
-/// that crew's Stop already closed, and the file's idle stands over it.
+/// crew's pane files decide working (ADR): a source's "working" can outlive
+/// a turn that crew's Stop already closed, and the file's idle stands over it.
 #[test]
-fn a_pane_file_saying_idle_beats_cmux_working() {
+fn a_pane_file_saying_idle_beats_the_sources_working() {
     let fake = Fake::new();
     let w = wall(&fake, Duration::from_secs(1));
-    assert_eq!(w.tick().unwrap().tiles[1].state, "working", "cmux's own word with no file");
+    assert_eq!(w.tick().unwrap().tiles[1].state, "working", "the source's own word with no file");
     w.set_truth_probe(Box::new(|| HashMap::from([(B.to_uppercase(), "idle".to_string())])));
     assert_eq!(w.tick().expect("the file changes the frame").tiles[1].state, "idle");
 }
@@ -218,7 +198,7 @@ fn the_pane_file_comes_before_the_history_hint() {
 }
 
 #[test]
-fn a_native_pane_cmux_sees_no_agent_in_is_claude_when_its_file_is_live() {
+fn a_pane_the_source_sees_no_agent_in_is_claude_when_its_file_is_live() {
     let fake = Fake::new();
     fake.live.lock().unwrap().push(C);
     let w = wall(&fake, Duration::from_secs(1));
@@ -299,7 +279,7 @@ fn reply_goes_only_to_a_live_surface_uuid() {
     let fake = Fake::new();
     let w = wall(&fake, Duration::from_secs(1));
     w.tick();
-    // A positional ref is refused before anything reaches cmux.
+    // A positional ref is refused before anything reaches the pane.
     let e = w.reply("surface:3", "yes").unwrap_err();
     assert!(e.contains("UUID"), "{e}");
     // A UUID that is no longer a live terminal is refused too.
@@ -317,15 +297,6 @@ fn reply_goes_only_to_a_live_surface_uuid() {
     // line breaks flattened, then Enter.
     w.reply(A, "use \\n literally\nplease\x03").unwrap();
     assert_eq!(*fake.sent.lock().unwrap(), vec![(A.to_string(), "use \\n literally please\r".to_string())]);
-}
-
-#[test]
-fn jump_focuses_the_pane_in_its_workspace() {
-    let fake = Fake::new();
-    let w = wall(&fake, Duration::from_secs(1));
-    w.jump(A).unwrap();
-    assert_eq!(*fake.focused.lock().unwrap(), vec![(A.to_string(), WS.to_string())]);
-    assert!(w.jump("workspace:1").is_err());
 }
 
 #[test]

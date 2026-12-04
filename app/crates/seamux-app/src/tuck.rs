@@ -7,11 +7,11 @@
 //! ```
 //!
 //! One entry per worktree root: every workspace whose pane works in that
-//! worktree is muted, snoozed or tucked with it, across cmux restarts. Mute
+//! worktree is muted, snoozed or tucked with it, across restarts. Mute
 //! dims a workspace until it asks (an ask newer than the mute clears it);
 //! snooze hides it until `until` passes or it asks; tuck hides it from the
 //! Dock until it is restored. Nothing here
-//! touches cmux: the workspace and its agent keep running.
+//! touches tmux: the workspace and its agent keep running.
 //!
 //! A park is a tuck that also closes the worktree's workspaces (park.rs):
 //! `"park": "pending"` until each one's turn ends and it is archived, then

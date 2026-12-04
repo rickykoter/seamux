@@ -1,5 +1,5 @@
 //! A workspace's Claude sessions, for the picker that resumes or swaps one.
-//! The records are cmux's own (`sessions list`); the label is the first thing
+//! The records are crew_core::workspaces' session records; the label is the first thing
 //! the person asked, read from the session's transcript.
 
 use std::io::{BufRead, BufReader};
@@ -17,7 +17,7 @@ pub struct SessionRow {
     pub cwd: String,
     /// Seconds since the epoch.
     pub updated: f64,
-    /// The session cmux says is this workspace's current one.
+    /// The session the records say is this workspace's current one.
     pub active: bool,
     pub label: String,
 }
@@ -109,7 +109,7 @@ fn exchange_of(path: &str) -> Option<(String, String)> {
     x
 }
 
-/// Whether a Claude process runs on `surface` by cmux's records: one whose
+/// Whether a Claude process runs on `surface` by the records: one whose
 /// stored process still exists. (Unknown counts as alive: type nothing risky.)
 pub fn claude_alive(records: &[Value], surface: &str) -> bool {
     records.iter().any(|r| {
@@ -146,7 +146,7 @@ pub struct Revival {
     pub label: String,
 }
 
-/// The sessions to resume after cmux restarted under them: for each live
+/// The sessions to resume after their Claudes stopped: for each live
 /// terminal (`panes`: surface, workspace UUID) whose Claude process is gone,
 /// the newest session record that ran in it. Newest first.
 pub fn revivals(records: &[Value], panes: &[(String, String)]) -> Vec<Revival> {

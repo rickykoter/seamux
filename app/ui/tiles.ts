@@ -10,7 +10,7 @@ export type Tile = {
   state: string;
   lines: string[];
   error: string | null;
-  /** The workspace's cmux colour, when it has one. */
+  /** The workspace's colour, when it has one. */
   color: string | null;
   /** When the pane entered its current state (ms since the epoch). */
   since: number;
@@ -34,7 +34,7 @@ export type Tile = {
 export type Frame = { tiles: Tile[]; error: string | null };
 
 /** Whether a workspace colour sits near "needs you" amber (--role-attend,
- *  #dfa000, hue 43°): cmux's Amber, Orange and Brown, Everforest's yellow.
+ *  #dfa000, hue 43°): Amber, Orange and Brown, Everforest's yellow.
  *  Its marks then wear the colour as an outline, never a solid square, so a
  *  solid amber mark keeps one meaning. A grey (low saturation) never is.
  *  `hue` asks about another hue than that amber's. */

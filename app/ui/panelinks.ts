@@ -16,8 +16,8 @@ import { linkSheet, noticeInDock, peekPlace, type Shown } from "./sheet";
 /** A failed open, said in the Dock's side column rather than dropped. */
 const said = (what: string, say: (m: string) => void = noticeInDock) => (err: unknown) => say(`${what}: ${String(err)}`);
 
-/** Where a side-column tab goes when it is opened elsewhere: a seamux page
- *  (in its workspace), a file (at its line), or a web page. */
+/** Where a side-column tab goes when it is opened elsewhere: a seamux page,
+ *  a file (at its line), or a web page. */
 export type Away =
   | { kind: "page"; path: string; workspace?: string }
   | { kind: "file"; path: string; line?: number }
@@ -27,21 +27,18 @@ export type Away =
 export function awayLabel(a: Away | null): string {
   if (!a) return "";
   if (a.kind === "file") return "Open in VS Code";
-  if (a.kind === "web") return "Open in the browser";
-  const b = document.body.dataset.backend;
-  if (b === "tmux") return "Open in the browser";
-  if (b === "cmux") return "Open in cmux, beside its workspace";
-  return "Open in cmux, or the browser on tmux";
+  return "Open in the browser";
 }
 
-/** Open `a` elsewhere: a page in cmux beside its workspace (open_in_cmux,
- *  which hides the window once cmux has it, and on tmux opens the browser
- *  and leaves the window up), a file in VS Code, a web page in the browser. */
+/** Open `a` elsewhere: a page in the browser (open_away), a file in VS
+ *  Code, a web page in the browser. */
 export async function openElsewhere(a: Away): Promise<void> {
   if (a.kind === "file") await invoke("open_in_editor", { path: a.path, line: a.line ?? null, col: null });
   else if (a.kind === "web") await invoke("open_url", { url: a.url });
-  else await invoke("open_in_cmux", { path: a.path, workspace: a.workspace ?? null });
+  else await invoke("open_away", { path: a.path });
 }
+
+
 
 /** A link under the pointer: the text it shows on its row, and how to
  *  follow it (`e` is the click, for its modifier keys). */
@@ -280,8 +277,8 @@ export async function follow(uri: string, id: number | null, e?: MouseEvent, say
     }
     return;
   }
-  // ⌘: open elsewhere, as the side column's icon does (a page to cmux in its
-  // workspace, or the browser on tmux); Shift: the browser, always.
+  // ⌘: open elsewhere, as the side column's icon does (a page to the
+  // browser); Shift: the browser, always.
   if (how === "page" && e?.metaKey && !e?.shiftKey) {
     const u = new URL(uri);
     const path = u.pathname + u.search;
