@@ -9985,9 +9985,13 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       import fs from "node:fs"; import path from "node:path"; import { holdToEvidence } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
       const d = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "hold-")); fs.mkdirSync(path.join(d, "s1")); fs.writeFileSync(path.join(d, "s1", "a.log"), "x");
       const g = { score: 1, kind: "cli", evidence: [{ path: "s1/a.log" }] };
-      console.log(JSON.stringify({ inCopy: holdToEvidence(g, d, 0.8, new Set(["s1/a.log"])), notInCopy: holdToEvidence(g, d, 0.8, new Set()) }));`], { encoding: "utf8" }).stdout || "{}");
+      const other = { id: "s2", score: 1, kind: "cli", evidence: [{ path: "s1/a.log" }] };
+      console.log(JSON.stringify({ inCopy: holdToEvidence(g, d, 0.8, new Set(["s1/a.log"])), notInCopy: holdToEvidence(g, d, 0.8, new Set()),
+        own: holdToEvidence({ ...g, id: "s1" }, d, 0.8), other: holdToEvidence(other, d, 0.8) }));`], { encoding: "utf8" }).stdout || "{}");
     ok("scenarios evidence: a score is held to the sealed copy, so a file the copy dropped (past its cap) or lost does not back it",
       held.inCopy && held.inCopy.n === 1 && held.notInCopy && held.notInCopy.n === 0 && /kept no evidence/.test(held.notInCopy.why), JSON.stringify(held));
+    ok("scenarios evidence: a score is backed only by files in its own scenario's folder, never another's (delivery f5)",
+      held.own && held.own.n === 1 && held.other && held.other.n === 0 && held.other.evidence.length === 0 && /kept no evidence/.test(held.other.why), JSON.stringify(held));
     const pr = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
       import fs from "node:fs"; import path from "node:path";
       import { saveVerdict, saveEvidence, sealedDir } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};

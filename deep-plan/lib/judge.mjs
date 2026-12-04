@@ -76,7 +76,8 @@ export const JUDGE_SCHEMA = {
 };
 
 // A judged score, held to its evidence. Each listed path must name a file
-// the judge saved in the evidence folder; the rest are dropped. A score at
+// the judge saved in its own scenario's folder (<id>/, as the prompt asks);
+// the rest are dropped, so one scenario never passes on another's files. A score at
 // or above the threshold with none left, or a ui score with no picture,
 // counts as unscored: a pass nobody can check is a claim.
 // `kept`, when given, is the set of paths the sealed copy holds: a file
@@ -85,6 +86,7 @@ export function listedEvidence(g, evRoot) {
   const out = [];
   for (const e of Array.isArray(g && g.evidence) ? g.evidence : []) {
     const rel = evidenceRel(evRoot, e && e.path);
+    if (rel && g.id != null && !rel.startsWith(`${g.id}/`)) continue;
     if (rel && !out.some(x => x.path === rel)) out.push({ path: rel, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) });
   }
   return out;

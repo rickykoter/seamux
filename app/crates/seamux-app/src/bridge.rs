@@ -144,8 +144,17 @@ fn wants_channel(args: &Value) -> bool {
     }
 }
 
+/// Commands that act on the person's own desktop, outside the bridge's temp
+/// HOME and fake tools: they run /usr/bin/open or pbcopy by absolute path,
+/// so a judge driving the page would open apps, links and folders on the
+/// real Mac or overwrite its clipboard. The bridge refuses them.
+pub const DESKTOP: &[&str] = &["open_url", "copy_text", "open_in_editor", "open_in_vscode", "open_in_cmux", "wake_open"];
+
 /// One command through the webview's IPC, as the page's invoke would send it.
 pub fn invoke(webview: &WebviewWindow<MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
+    if DESKTOP.contains(&cmd) {
+        return Err(json!(format!("{cmd} acts on the person's desktop, which the bridge does not reach")));
+    }
     let req = tauri::webview::InvokeRequest {
         cmd: cmd.into(),
         callback: tauri::ipc::CallbackFn(0),
@@ -365,6 +374,10 @@ mod tests {
         assert_eq!(code, 200, "a plain command: {body}");
         assert!(body.starts_with('"') && body.ends_with('"'), "home_dir is a string: {body}");
         // An unknown command is an error, not a hang; a text POST is refused.
+        // A command that would act on the real desktop is refused, never run.
+        let (code, body) = post(port, r#"{"cmd":"open_url","args":{"url":"https://example.com/"}}"#, "application/json");
+        assert_eq!(code, 400, "{body}");
+        assert!(body.contains("does not reach"), "{body}");
         let (code, _) = post(port, r#"{"cmd":"no_such_command"}"#, "application/json");
         assert_eq!(code, 400);
         let (code, _) = post(port, r#"{"cmd":"home_dir"}"#, "text/plain");
