@@ -1,7 +1,6 @@
 """tmux_fixture — the seamux app's tmux backend as a probe's throwaway machine.
 
-A probe that tests logic both backends share runs it here, on the backend
-that stays (plan remove-cmux, d4): a registry in a temp state dir, a real tmux
+A probe runs crew here, on the app's backend (plan remove-cmux, d4): a registry in a temp state dir, a real tmux
 server on that dir's own socket for each pane that must be live, crew's pane
 files beside them, and a stub `ps` that says what runs on each pane's
 terminal. Nothing touches the person's real registry, server or caches.
@@ -214,7 +213,7 @@ class Machine:
     def _env(self):
         e = dict(os.environ)
         for k in list(e):
-            if k.startswith("CMUX_") or k in ("TMUX", "TMUX_PANE"):
+            if k in ("TMUX", "TMUX_PANE"):
                 e.pop(k)
         return e
 

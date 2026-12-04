@@ -2,17 +2,15 @@
 # crew-worktree [--repo <name|path>] [--sandbox [--claude=link|isolated]]
 #               [--dry-run] [branch] [base]
 #   new worktree for any repo under ~/code, ready to commit, opened as a
-#   workspace (cmux's, or the seamux app's own tmux) with Claude already running.
+#   workspace on the seamux app's own tmux with Claude already running.
 #
 # Which repo, in order:
 #   --repo <name|path>   explicit; a bare name resolves under $CREW_CODE_ROOT
 #   the current directory if it is a primary checkout
 #   otherwise a picker of every repo under $CREW_CODE_ROOT
 #
-# The cwd rule is what makes the per-repo context menus work: cmux opens the
-# action in a tab inheriting the workspace's directory, so right-clicking a repo
-# and asking for a worktree gets you one for THAT repo without a prompt. A
-# worktree is never offered as a base for another worktree -- its .git is a file,
+# The cwd rule: run from a repo's primary checkout, it makes a worktree for
+# THAT repo without a prompt. A worktree is never offered as a base for another worktree -- its .git is a file,
 # not a directory, which is exactly how they are told apart here.
 #
 # Worktrees land in <repo>.worktrees, the convention already in use.
@@ -225,19 +223,9 @@ if [ ! -e "$path/node_modules" ] && [ -d "$MAIN/node_modules" ]; then
 fi
 
 # --- open it -----------------------------------------------------------------
-# CREW_CMUX first, the same override every other crew script honours. It is also
-# what makes this script testable end to end: point it at a no-op and the whole
-# path runs without opening a workspace.
-CMUX="${CREW_CMUX:-$(command -v cmux || true)}"
-# One definition of "which cmux": bin/crew-cmux-bin. A hardcoded bundle path kept
-# driving the OLD cli against the NEW app after the switch to the nightly build --
-# version skew that fails silently, because the old bundle is still on disk.
-[ -n "$CMUX" ] || CMUX="$("$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/crew-cmux-bin" 2>/dev/null || true)"
-[ -n "$CMUX" ] || CMUX=cmux
-
 # The workspace command differs between host and sandbox, but --cwd does not:
-# it stays the *host* path either way, so cmux's watchGitStatus, PR bindings and
-# the byCwd group glob keep working and the workspace keeps its worktree identity.
+# it stays the *host* path either way, so git status, PR bindings and the board
+# keep working and the workspace keeps its worktree identity.
 #
 # Remote Control (CREW_REMOTE, default on): the session attaches to claude.ai so
 # the phone / another machine can steer it -- send prompts, approve permissions,
@@ -262,33 +250,18 @@ if [ -n "$sandbox" ]; then
   command="$(printf '%q attach %q' "$SANDBOX_BIN" "$path")"
 fi
 
-# On the seamux app's own tmux, the app's backend opens it: seamux
-# workspace-open runs this script's command as given (Claude, or the sandbox
-# attach), so both look the same as on cmux. If it fails, say so and leave
-# the command to run by hand.
-#
-# On cmux, a native session (cmux local-tmux, which the seamux app draws too),
-# as every new session starts, through the seamux CLI. A plain cmux terminal
-# only when seamux is missing or opened no workspace; when its native start
-# fails it runs Claude in the workspace's own terminal and says so.
+# The seamux app opens it on its own tmux: seamux workspace-open runs this
+# script's command as given (Claude, or the sandbox attach). If it fails, or
+# there is no app on this machine, say so and leave the command to run by hand.
 SEAMUX_BIN="${SEAMUX_BIN:-$(command -v seamux 2>/dev/null || true)}"
-backend=""
-[ -n "$SEAMUX_BIN" ] && backend="$("$SEAMUX_BIN" workspaces backend 2>/dev/null || true)"
-if [ "$backend" = tmux ]; then
-  if opened="$("$SEAMUX_BIN" workspace-open "$path" --command "$command" 2>&1)"; then
-    say "$opened"
-    printf '\033[32m✓\033[0m %s\n' "$full ready at $path${sandbox:+ (sandboxed)}"
-  else
-    printf '\033[33m!\033[0m %s\n' "the app's tmux did not open it: $opened"
-    printf '\033[32m✓\033[0m %s\n' "$full ready at $path — start it with: cd $(printf '%q' "$path") && $command"
-  fi
-elif [ -x "$CMUX" ] && [ -n "$SEAMUX_BIN" ] && CMUX_BIN="$CMUX" "$SEAMUX_BIN" crew-native workspace --cwd "$path" --command "$command" --focus >/dev/null; then
-  say "opened cmux workspace (native tmux)"
-  printf '\033[32m✓\033[0m %s\n' "$full ready at $path${sandbox:+ (sandboxed)}"
-elif [ -x "$CMUX" ]; then
-  say "opening cmux workspace"
-  "$CMUX" new-workspace --cwd "$path" --command "$command" --focus true
+start_by_hand="start it with: cd $(printf '%q' "$path") && $command"
+if [ -z "$SEAMUX_BIN" ] || [ ! -x "$SEAMUX_BIN" ]; then
+  printf '\033[33m!\033[0m %s\n' "no seamux app here to open it (./install.sh --app installs one)"
+  printf '\033[32m✓\033[0m %s\n' "$full ready at $path — $start_by_hand"
+elif opened="$("$SEAMUX_BIN" workspace-open "$path" --command "$command" 2>&1)"; then
+  say "$opened"
   printf '\033[32m✓\033[0m %s\n' "$full ready at $path${sandbox:+ (sandboxed)}"
 else
-  printf '\033[32m✓\033[0m %s\n' "$full ready at $path (cmux not found; open it yourself)"
+  printf '\033[33m!\033[0m %s\n' "the app's tmux did not open it: $opened"
+  printf '\033[32m✓\033[0m %s\n' "$full ready at $path — $start_by_hand"
 fi

@@ -78,8 +78,11 @@ mod tests {
 
     #[test]
     fn linked_as_a_tool_runs_it() {
-        // crew-listen only prints a line now; linked as it, the binary runs it.
-        assert_eq!(run_as("/some/bin/crew-listen", &[]), run(&["crew-listen".to_string()]));
+        // Linked as a tool's name, the binary runs that tool: crew-plugin-root
+        // refuses two arguments (2), where `seamux --version x` prints the version (0).
+        let two = ["--version".to_string(), "x".to_string()];
+        assert_eq!(run_as("/some/bin/crew-plugin-root", &two), 2);
+        assert_eq!(run(&two), 0);
         // An unknown link name falls back to the argument form.
         assert_eq!(run_as("/x/not-a-tool", &[]), 2);
     }

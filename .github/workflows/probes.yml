@@ -154,8 +154,8 @@ jobs:
         run: cargo test --manifest-path app/Cargo.toml --workspace
 
       # crew's probes, written in Python and node, drive this build's seamux
-      # (app/target/debug/seamux) from outside, each in a throwaway HOME
-      # against fakecmux, with no app and no network. macOS only, as the app.
+      # (app/target/debug/seamux) from outside, each in a throwaway HOME,
+      # with no app and no network. macOS only, as the app.
       - name: build seamux for the crew probes
         run: cargo build --manifest-path app/Cargo.toml -p seamux-cli
 
@@ -183,9 +183,6 @@ jobs:
 
       - name: artifacts probe
         run: python3 crew/tools/artifacts_probe.py
-
-      - name: wake split probe
-        run: python3 crew/tools/wake_split_probe.py
 
       - name: core probe
         run: python3 crew/tools/core_probe.py

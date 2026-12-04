@@ -33,7 +33,7 @@
   the mood class crosses the wire. The sprites themselves are GENERATED: edit
   board/sprites/*.json and run `seamux sprites` to rewrite the SPRITES block.
 
-  Moods render.js sets on #cat (crew.swift's catMood() named them):
+  Moods render.js sets on #cat (the retired sidebar's catMood() named them):
     swat  a human is being waited on      nap  nothing is happening
     pace  anything working or broken
 
@@ -238,7 +238,7 @@
   /* The confetti's pale bit. */
   --spark:#F5F5F7;
   /* How light a worktree's own colour is held when it washes a card's
-     corner (.row.owned): cmux's are dark, Everforest's light. */
+     corner (.row.owned): some are dark, Everforest's light. */
   --own-lo:.62; --own-hi:.8;
   /* ...and when it rings the card the app shows (intent.js .appsel): 3:1
      on the ground in both themes. */
@@ -583,7 +583,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    behind the dial that fades out before the words, so it reads as whose
    card, not how it is doing (a dot or a stripe read as one more state).
    The colour's lightness is held per theme (--own-lo/--own-hi) so a dark
-   cmux colour still shows and the ground under the name keeps 4.5:1. */
+   worktree colour still shows and the ground under the name keeps 4.5:1. */
 .row.owned,.kids>.row.kid.owned{--own-w:oklch(from var(--own) clamp(var(--own-lo),l,var(--own-hi)) c h);
   --own-r:oklch(from var(--own) clamp(var(--ring-lo),l,var(--ring-hi)) c h);
   background-image:radial-gradient(150px 64px at 0 0,color-mix(in oklch,var(--own-w) 30%,transparent),color-mix(in oklch,var(--own-w) 0%,transparent) 85%)}
@@ -1050,7 +1050,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 <body>
 <header>
   <!-- The shelf is the full width of the board and the cat walks the length of it.
-       fa-cat / md-cat exist in cmux's icon set as font glyphs, but a glyph cannot
+       fa-cat / md-cat exist as font glyphs, but a glyph cannot
        flick its tail, so the cat is drawn here instead. -->
   <div id="shelf">
     <!-- The sky behind the shelf: render.js sets data-sky from the local hour
@@ -1072,7 +1072,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 <div id="rows" data-prev="{}" data-open="[]">
   <!-- Overwritten by the first push. Present so a restored-but-unpushed surface
        explains itself instead of looking broken. -->
-  <div class="empty">Waiting for the first push.<br>The listener pushes on startup, on workspace events and every 120s — <code>crew listen status</code></div>
+  <div class="empty">Waiting for the first push.<br>The seamux app pushes on startup, on workspace changes and every 120s.</div>
 </div>
 <div id="quiet"></div>
 <details id="news" hidden>

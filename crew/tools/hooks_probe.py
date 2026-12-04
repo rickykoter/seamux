@@ -14,8 +14,6 @@ Every hook runs on the app's tmux backend: tmux_fixture's machine, with a
 registry, a real tmux server on its own socket and crew's pane files, and
 each hook run as in an app pane (SEAMUX_WORKSPACE_ID, SEAMUX_PANE_ID,
 SEAMUX_BACKEND=tmux). A hook writes pane files, markers and the registry.
-A `cmux` on PATH (and $CREW_CMUX) only logs its argv, so a check can say
-that nothing called cmux.
 
 What is asserted, per event and tool:
 
@@ -136,13 +134,6 @@ for rel in ("bin/crew-sync", "bin/crew-color",
             "bin/crew-artifacts", "hooks/cachefacts", "hooks/asked", "board/judgments"):
     put_exe(os.path.join(CREW, rel), STUB)
 
-# No hook calls cmux: one that did would land in this log.
-CLOG = os.path.join(T, "cmux.log")
-put_exe(os.path.join(BIN, "cmux"), f'''#!{sys.executable}
-import sys
-with open({CLOG!r}, "a") as fh:
-    fh.write(" ".join(sys.argv[1:]) + "\\n")
-''')
 put_exe(os.path.join(BIN, "ccusage"), f'''#!{sys.executable}
 import os, sys
 with open(os.environ["PROBE_SPAWN_LOG"], "a") as fh:
@@ -196,8 +187,7 @@ SIZE = str(os.path.getsize(TRANSCRIPT))
 
 
 def reset(state=True):
-    """A fresh cmux log, spawn log and (by default) crew state."""
-    open(CLOG, "w").close()
+    """A fresh spawn log and (by default) crew state."""
     open(SPAWN, "w").close()
     if state:
         shutil.rmtree(STATE, ignore_errors=True)
@@ -209,9 +199,9 @@ def reset(state=True):
 def env_for(path=BIN, **extra):
     """A tool's env with no workspace: the throwaway HOME, the crew copy."""
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("CMUX_", "CLAUDE_PLUGIN_", "CREW_", "TYPESAFE", "PROBE_",
+           if not k.startswith(("CLAUDE_PLUGIN_", "CREW_", "TYPESAFE", "PROBE_",
                                 "XDG_", "SEAMUX_")) and k not in ("TMUX", "TMUX_PANE")}
-    env.update(HOME=HOME, XDG_CACHE_HOME=CACHE, CREW_CMUX=os.path.join(BIN, "cmux"),
+    env.update(HOME=HOME, XDG_CACHE_HOME=CACHE,
                PROBE_SPAWN_LOG=SPAWN, CREW_LIVE=LIVE, PATH=path + os.pathsep + SYS_PATH)
     # What crew_impl.env adds, with CREW_HOME on the copy under test.
     # SEAMUX_TOOLS_BY_PATH: seamux spawns crew tools from the copy, by path,
@@ -259,7 +249,7 @@ def quiet():
     """Wait until the detached spawns stop writing, so an absence means absence."""
     last, steady = None, 0
     for _ in range(60):
-        now = (os.path.getsize(SPAWN), os.path.getsize(CLOG))
+        now = os.path.getsize(SPAWN)
         steady = steady + 1 if now == last else 0
         if steady >= 4:
             return
@@ -274,10 +264,6 @@ def wait_for(pred, timeout=8.0):
             return True
         time.sleep(0.05)
     return pred()
-
-
-def log():
-    return open(CLOG).read().splitlines()
 
 
 def spawns():
@@ -306,7 +292,7 @@ M.pane(P, "ws-1", WT)
 
 
 def tenv(pane=P, ws="ws-1", **extra):
-    """A hook's env in a tmux pane of the app: SEAMUX_* ids, no CMUX_*."""
+    """A hook's env in a tmux pane of the app: SEAMUX_* ids."""
     env = env_for()
     env.update(M.env(cache=CACHE))
     if ws:
@@ -354,8 +340,8 @@ print("guard")
 treset()
 r = run(hook_argv("session"), payload(), tenv(ws=None))
 check("with no workspace (no SEAMUX_WORKSPACE_ID) a hook does nothing",
-      r.returncode == 0 and not r.stdout and not log() and not marker("session-s-1")
-      and not tpane() and rws().get("title") == "thing", f"{log()} {rws()}")
+      r.returncode == 0 and not r.stdout and not marker("session-s-1")
+      and not tpane() and rws().get("title") == "thing", rws())
 r = thook("session", CREW_DISABLED="1")
 check("CREW_DISABLED makes it a no-op", r.returncode == 0 and not tpane() and not marker("session-s-1")
       and rws().get("title") == "thing", rws())
@@ -395,8 +381,8 @@ check("…and its idle start is a history line", any(
     for f in os.listdir(HISTORY) for l in open(os.path.join(HISTORY, f))), os.listdir(HISTORY))
 check("…crew-color assigns the worktree its colour (the app reads it there)",
       f"crew-color assign {WT}" in spawns(), spawns())
-check("…and nothing of it goes to cmux, nor starts crew-listen",
-      not log() and not any(s.startswith("crew-listen") for s in spawns()), f"{log()} {spawns()}")
+check("…and starts no crew-listen",
+      not any(s.startswith("crew-listen") for s in spawns()), spawns())
 
 treset()
 thook("session", CREW_ADOPT="1")
@@ -421,11 +407,11 @@ print("pretool")
 treset()
 r = thook("pretool", stdin=payload(tool_name="Bash"))
 check("no lane marker and no pane file: bash exits, the binary never runs",
-      r.returncode == 0 and not tpane() and not log(), log())
+      r.returncode == 0 and not tpane(), tpane())
 touch("lane-ws-1")
 thook("pretool", stdin=payload(tool_name="Bash"))
-check("a lane marker is released, the pane at work", not marker("lane-ws-1") and tstate() == "working"
-      and not log(), f"{tpane()} {log()}")
+check("a lane marker is released, the pane at work", not marker("lane-ws-1") and tstate() == "working",
+      tpane())
 treset()
 touch("lane-ws-1")
 thook("pretool", stdin=payload(tool_name="AskUserQuestion"))
@@ -466,8 +452,8 @@ check("ask marks the question and the lane, the pane needs input and holds",
       and pane.get("state") == "needs_input", pane)
 check("…with the question recorded for the app",
       (pane.get("question") or {}).get("questions", [{}])[0].get("question") == "Which of the two?", pane)
-check("…and no cmux call, nor a description write",
-      not log() and rws().get("description") == "ci:green", f"{log()} {rws()}")
+check("…and no description write",
+      rws().get("description") == "ci:green", rws())
 thook("answered", stdin=payload(tool_name="AskUserQuestion"))
 check("answered clears the question, releases the lane and the pane works",
       not marker("question-ws-1") and not marker("lane-ws-1") and tstate() == "working"
@@ -476,7 +462,7 @@ check("answered clears the question, releases the lane and the pane works",
 treset()
 thook("notification", stdin=payload(message="Claude needs your permission to use Bash"))
 check("notification marks the pane needs_input and pins the lane",
-      tstate() == "needs_input" and marker("lane-ws-1") and not log(), f"{tpane()} {log()}")
+      tstate() == "needs_input" and marker("lane-ws-1"), tpane())
 treset()
 thook("notification", stdin=payload(notification_type="idle_prompt", message="Claude is waiting for your input"))
 check("Claude Code's idle reminder marks nothing", not tpane() and not marker("lane-ws-1"), tpane())
@@ -493,7 +479,7 @@ open(os.path.join(TASKS, "junk.json"), "w").write("{not json")
 treset()
 thook("task", stdin=payload(tool_name="TaskUpdate"))
 check("the pane's progress is done/total with the task in flight, in numeric file order, and it works",
-      tpane().get("progress") == "1/3 · Doing B" and tstate() == "working" and not log(), f"{tpane()} {log()}")
+      tpane().get("progress") == "1/3 · Doing B" and tstate() == "working", tpane())
 treset()
 thook("task", stdin=payload(session_id="s-none", tool_name="TodoWrite"))
 check("no tasks directory: working, with no progress", tstate() == "working" and not tpane().get("progress"),
@@ -510,7 +496,7 @@ r = thook("stop")
 check("a clean tree releases rather than pinning review",
       not marker("lane-ws-1") and tstate() == "idle" and not tpane().get("review"), tpane())
 check("…the registry's description is crew-sync's: the hook leaves it",
-      rws().get("description") == FEED and not log(), f"{rws()} {log()}")
+      rws().get("description") == FEED, rws())
 treset()
 thook("stop")
 check("cachefacts --stop runs with transcript, session and label",
@@ -591,7 +577,6 @@ check("…with this session's payload handed over in a file",
 check("…which is removed once it was read",
       wait_for(lambda: not [f for f in os.listdir(STATE) if f.startswith("asked-payload-")]),
       os.listdir(STATE))
-check("…and no cmux call through it all", not log(), log())
 
 # --- background work (Stop's background_tasks, SubagentStart, SubagentStop) ------------
 # Payloads shaped as Claude Code 2.1.319 sends them: a background agent and a
@@ -718,7 +703,6 @@ thook("stop", stdin=payload(background_tasks=[AGENT]))
 thook("end")
 PF = tpane()
 check("the session's end drops its background list", PF["state"] == "ended" and "background" not in PF, PF)
-check("…and no background step called cmux", not log(), log())
 
 # --- asked-hook ----------------------------------------------------------------------
 print("asked-hook")
@@ -733,7 +717,7 @@ treset()
 asked(0, '0.910\nWhich of the two?\n{"stuck": 0.1, "urgency": 2.0}')
 check("asked: the pane needs input with the question, the asked marker and the lane",
       tstate() == "needs_input" and tpane().get("asked") == "Which of the two?"
-      and marker("asked-ws-1") and marker("lane-ws-1") and not log(), f"{tpane()} {log()}")
+      and marker("asked-ws-1") and marker("lane-ws-1"), tpane())
 def recorded_values():
     """The values judgments --record was given on stdin, as JSON, or None."""
     for s in spawns():
@@ -776,7 +760,7 @@ thook("prompt")
 touch("lane-ws-1")
 thook("end")
 check("end releases the lane and the pane ends",
-      not marker("lane-ws-1") and tstate() == "ended" and not log(), f"{tpane()} {log()}")
+      not marker("lane-ws-1") and tstate() == "ended", tpane())
 
 # --- two panes in one workspace --------------------------------------------------------
 # Each pane writes its own pane-<pane>.json and the workspace's markers are
@@ -854,38 +838,34 @@ thook("prompt", pane=SA)
 thook("session", stdin=payload(source="compact"), pane=SA)
 check("a compaction's SessionStart leaves the pane working, and pins the worktree",
       tstate(SA) == "working" and rws().get("description") == f"root:{WT}", f"{tpane(SA)} {rws()}")
-check("…and no two-pane step called cmux", not log(), log())
 
 # A pane with only SEAMUX_* ids, in its own workspace on the machine: its
-# hooks write the pane file and never call cmux or start crew-listen.
-print("a pane with no cmux (SEAMUX_* only)")
+# hooks write the pane file and never start crew-listen.
+print("a pane with SEAMUX_* only")
 M.workspace("ws-t", "t", WT)
 M.pane("PT", "ws-t", WT)
 treset()
 tmux = dict(pane="PT", ws="ws-t")
 r = run(hook_argv("session"), payload(), tenv(**tmux))
-check("SessionStart with only SEAMUX_* runs, calls no cmux and starts no crew-listen",
-      r.returncode == 0 and not log() and not any("crew-listen" in s for s in spawns())
-      and marker("session-s-1"), f"{log()} {spawns()}")
+check("SessionStart with only SEAMUX_* runs and starts no crew-listen",
+      r.returncode == 0 and not any("crew-listen" in s for s in spawns())
+      and marker("session-s-1"), spawns())
 run(hook_argv("prompt"), payload(), tenv(**tmux))
 check("…its prompt marks pane-PT.json working", tstate("PT") == "working", tpane("PT"))
 run(hook_argv("ask"), ASK, tenv(**tmux))
 check("…its ask marks it needs_input and records the question for ws-t",
       tstate("PT") == "needs_input" and marker("question-ws-t") and marker("hold-PT"), tpane("PT"))
 r = run(hook_argv("pretool"), payload(tool_name="Bash"), tenv(**tmux))
-check("…the pretool fast path finds pane-PT's hold and releases it, with no cmux",
-      r.returncode == 0 and tstate("PT") == "working" and not marker("hold-PT") and not log(),
-      f"{tpane('PT')} {log()}")
+check("…the pretool fast path finds pane-PT's hold and releases it",
+      r.returncode == 0 and tstate("PT") == "working" and not marker("hold-PT"),
+      tpane('PT'))
 check("…and marks the tool's start as act-PT, from bash", marker("act-PT"))
 r = run(hook_argv("posttool"), payload(tool_name="Bash"), tenv(**tmux))
-check("…posttool marks its end as done-PT, with no cmux", r.returncode == 0 and marker("done-PT") and not log(), log())
+check("…posttool marks its end as done-PT", r.returncode == 0 and marker("done-PT"))
 before_notes = len(notes())
 run(hook_argv("stop"), payload(), tenv(**tmux))
-check("…and its stop marks it idle, still without cmux", tstate("PT") == "idle" and not log(), log())
+check("…and its stop marks it idle", tstate("PT") == "idle", tpane("PT"))
 check("…and writes no notification line: on tmux the app logs what it posts", len(notes()) == before_notes, notes()[before_notes:])
-run(hook_argv("prompt"), payload(), tenv(**tmux, CMUX_WORKSPACE_ID="ws-1", CMUX_SURFACE_ID="S9"))
-check("a CMUX_WORKSPACE_ID the app inherited is no cmux pane: SEAMUX_* win, still no cmux call",
-      tstate("PT") == "working" and not tpane("S9") and not log(), f"{tpane('PT')} {log()}")
 
 # A usage limit ends the turn: Claude Code fires StopFailure, not Stop.
 # The payload follows Claude Code 2.1.318's schema (read from its binary:
@@ -925,7 +905,7 @@ check("a rate_limit stop sets the pane idle with limited: error, session, window
       and lim.get("session") == "s-1" and lim.get("window") == "five_hour"
       and lim.get("resets_at") == reset_at * 1000 and lim.get("tries") == 0 and lim.get("next_try") is None,
       tpane())
-check("…it holds the pane, with no cmux call", marker(f"hold-{P}") and not log(), log())
+check("…it holds the pane", marker(f"hold-{P}"))
 check("…and it is a history line", any(
     json.loads(l).get("detail") == "stopfail" and json.loads(l).get("state") == "idle"
     for f in os.listdir(HISTORY) for l in open(os.path.join(HISTORY, f))))
@@ -961,7 +941,6 @@ check("a seven-day limit names its window", (tpane().get("limited") or {}).get("
 run([BASH, os.path.join(CREW, "hooks", "seamux-hook.sh"), "pretool"], payload(tool_name="Bash"), tenv())
 check("…and pretool's fast path finds its hold and clears it",
       "limited" not in tpane() and tstate() == "working" and not marker(f"hold-{P}"), tpane())
-check("…and no StopFailure step called cmux", not log(), log())
 
 # --- options ---------------------------------------------------------------------------
 print("options")
@@ -1188,11 +1167,10 @@ def tstatusline(stdin="{}", **env):
                tenv(PROBE_CCUSAGE_BLOCKS=BLOCKS, PROBE_CCUSAGE_MONTHLY=MONTHLY, **env), settle=False)
 
 
-open(CLOG, "w").close()
 r = tstatusline()
-check("crew-color's colour and the registry's title lead, with no cmux call",
-      r.stdout == tint("#196F3D", "▊") + " " + tint("#196F3D", "thing") + "  " + WINDOW + "\n"
-      and not log(), repr(r.stdout) + f" {log()}")
+check("crew-color's colour and the registry's title lead",
+      r.stdout == tint("#196F3D", "▊") + " " + tint("#196F3D", "thing") + "  " + WINDOW + "\n",
+      repr(r.stdout))
 cache = json.load(open(COLORS))
 check("…cached per workspace", cache.get("ws-1", {}).get("color") == "#196F3D"
       and cache["ws-1"].get("title") == "thing", json.dumps(cache))

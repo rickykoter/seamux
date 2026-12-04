@@ -10,10 +10,7 @@ In a probe:
 
 argv() raises NotPorted when seamux does not register the tool, so a probe
 never passes against something it did not mean to test. env() adds what the tools need to stand in a probe's world:
-CREW_HOME to this checkout's crew/ unless the probe set one. A case on the
-app's tmux (SEAMUX_BACKEND=tmux, no CREW_CMUX: tmux_fixture's machine) also
-gets a cmux socket path nothing listens on, so crew's bash, which can still
-call a cmux CLI, never reaches a real cmux.
+CREW_HOME to this checkout's crew/ unless the probe set one.
 
 seamux is SEAMUX_BIN, else app/target/debug/seamux in this checkout, built
 by the first seamux_bin() call in each process:
@@ -135,19 +132,10 @@ def has(tool):
     return tool in registered()
 
 
-# Where a tmux case's cmux socket "is": nowhere, so no real cmux answers it.
-NO_CMUX = "/nonexistent/seamux-probe-no-cmux.sock"
-
-
 def env(base=None):
     """A copy of base (default os.environ) with what the tools need in a probe."""
     e = dict(os.environ if base is None else base)
     e.setdefault("CREW_HOME", CREW)
-    if e.get("SEAMUX_BACKEND") == "tmux" and not e.get("CREW_CMUX"):
-        # A case on the app's tmux (tmux_fixture) has no cmux at all: a
-        # socket path nothing listens on, so crew's bash that still asks cmux
-        # hears nothing instead of the person's own.
-        e["CMUX_SOCKET_PATH"] = NO_CMUX
     return e
 
 

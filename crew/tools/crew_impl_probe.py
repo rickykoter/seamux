@@ -8,7 +8,7 @@ tools need. Against a copy of crew_impl in a throwaway repo with a stub cargo
 on PATH: with SEAMUX_BIN unset it builds seamux once per process, whether or
 not a binary is already there; a failed build and a missing cargo are
 refused with what went wrong; a probe that swaps HOME still builds with the
-real one; and a seamux on PATH is never picked. No cmux and no real cargo:
+real one; and a seamux on PATH is never picked. No real cargo:
 the probes job runs this without a Rust toolchain.
 
     python3 crew/tools/crew_impl_probe.py
@@ -39,12 +39,12 @@ def check(name, cond, extra=""):
 T = os.path.realpath(tempfile.mkdtemp(prefix="crew-impl-probe-"))
 STUB = os.path.join(T, "seamux")
 with open(STUB, "w") as fh:
-    fh.write('#!/bin/sh\n[ "$1" = --tools ] && printf "crew-color\\ntriage\\n"\n')
+    fh.write('#!/bin/sh\n[ "$1" = --tools ] && printf "crew-color\\ncrew-digest\\n"\n')
 os.chmod(STUB, 0o755)
 
 
 def base_env(**kw):
-    e = {k: v for k, v in os.environ.items() if k not in ("SEAMUX_BIN", "CREW_HOME", "CREW_CMUX_TRANSPORT")}
+    e = {k: v for k, v in os.environ.items() if k not in ("SEAMUX_BIN", "CREW_HOME")}
     e["SEAMUX_BIN"] = STUB
     e.update({k: v for k, v in kw.items() if v is not None})
     for k, v in kw.items():
@@ -135,8 +135,8 @@ same("a seamux that is not there registers nothing, so it is refused", {"argv": 
 
 print("crew_impl: env")
 e = base_env()
-same("CREW_HOME at this checkout, the rest as given", {"base": {"CREW_CMUX": "/f/fakecmux.py"}}, e,
-     lambda a: a["env"] == {"CREW_CMUX": "/f/fakecmux.py", "CREW_HOME": os.path.join(REPO, "crew")})
+same("CREW_HOME at this checkout, the rest as given", {"base": {"XDG_CACHE_HOME": "/c"}}, e,
+     lambda a: a["env"] == {"XDG_CACHE_HOME": "/c", "CREW_HOME": os.path.join(REPO, "crew")})
 same("a probe's own CREW_HOME is kept", {"base": {"CREW_HOME": "/elsewhere"}}, e,
      lambda a: a["env"]["CREW_HOME"] == "/elsewhere")
 

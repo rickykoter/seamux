@@ -5,11 +5,10 @@
 //!
 //! Each pass looks at the registry (workspaces.json). Only a change in its
 //! set of workspace ids counts: crew-sync writes each workspace's facts into
-//! the same file, and following those writes would follow crew's own, which
-//! crew-listen avoids for the same reason. A change seen while the shared
-//! sync-stamp is not due waits for it rather than being dropped. Every try
-//! goes through crew-listen's own claim, so the watcher, crew-listen and the
-//! Stop hook throttle by one stamp.
+//! the same file, and following those writes would follow crew's own. A
+//! change seen while the shared sync-stamp is not due waits for it rather
+//! than being dropped. Every try goes through crew-cli's listen::claim, so
+//! the watcher and the Stop hook throttle by one stamp.
 
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -1,9 +1,9 @@
-// The board's renderer. PUSHED with every update via `cmux browser addscript`, together
+// The board's renderer. Injected by the intent server when it serves /board, together
 // with the data — never relied upon to be resident in the page.
 //
 // Why: an inline <script> in board.html defined window.render, and a push failed with
 //   "TypeError: window.render is not a function ... 'window.render' is undefined"
-// even though the page had clearly rendered its static markup. Either addscript evaluates
+// even though the page had clearly rendered its static markup. Either the injected script ran
 // in an isolated world that does not share `window` with the document, or inline script
 // does not run in that surface. Both are invisible from the outside and both are fatal to
 // a page that must define its own entry point.
@@ -302,7 +302,7 @@ function __boardRender(d, env) {
     if (host) host.setAttribute("data-seen", JSON.stringify(seen));
   }
 
-  // catMood() from crew.swift, on this board's tiers. Three moods, not four: the
+  // catMood() from the retired sidebar, on this board's tiers. Three moods, not four: the
   // sidebar's cat lumps broken in with working (`bucket == 1 || bucket == 5`),
   // and the row badges already say which of the two a row is -- the cat is there
   // to answer "is anyone waiting on me", and it only has one voice for "no".
@@ -649,7 +649,7 @@ function __boardRender(d, env) {
       var st = term ? ["sh", ""] : p.asked ? ["wait", "asked you"] : (PST[p.state] || ["unk", ""]);
       var who = term ? "term" : p.kind === "claude" || !p.kind ? "Claude" : String(p.kind);
       var when = !term && st[0] !== "work" && typeof p.since === "number" && p.since > 0 ? " · " + ago(p.since) : "";
-      // cmux's stock title says nothing a terminal's chevron does not.
+      // A terminal's stock title says nothing its chevron does not.
       var what = term ? (p.what === "Terminal" ? "" : String(p.what || "")) : st[1] + when;
       var tip = (term ? "Terminal" + (p.what ? " running " + p.what : "") : who + (st[1] ? ", " + st[1] + when : "")) +
         ": focus this pane";
@@ -728,7 +728,7 @@ function __boardRender(d, env) {
   }
 
   // The speaking Claude session's own task list (crew-sync writes it to the
-  // app's tmux registry; cmux kept it in its sidebar): on an open card, under
+  // app's tmux registry): on an open card, under
   // the footer's facts, one line a task. Done ones are struck, the one in
   // flight leads with a filled marker. At most TODO_MAX, then a count.
   var TODO_MAX = 6;
@@ -1306,8 +1306,8 @@ function __boardRender(d, env) {
   }
   var foldOut = JSON.stringify(keptFold);
   host.setAttribute("data-fold", foldOut);
-  // Another board page on this origin (cmux's Dock and the app's both frame
-  // it) writes the same key: what goes back is the newer choice per card,
+  // Another board page on this origin (two app windows can both frame it)
+  // writes the same key: what goes back is the newer choice per card,
   // by when each was chosen, so one page cannot undo the other's fold.
   try {
     if (foldLS) {

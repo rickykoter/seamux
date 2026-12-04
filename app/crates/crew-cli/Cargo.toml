@@ -1,6 +1,6 @@
 [package]
 name = "crew-cli"
-description = "crew's command-line tools in Rust: crew-plugin-root, crew-overlay, crew-frame and, increment by increment, the rest of crew/bin"
+description = "crew's command-line tools in Rust: crew-sync, crew-color, crew-resume, crew-sweep, crew-digest and the rest of crew/bin's ports"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

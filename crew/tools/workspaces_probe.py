@@ -3,9 +3,7 @@
 app's tmux backend (tmux_fixture: a throwaway registry, tmux server, pane
 files and stub ps), with a throwaway git origin and throwaway transcripts. No
 app, no network, no real cache or state: XDG_CACHE_HOME, XDG_STATE_HOME and
-every other path point into a temp dir. What only crew's bash still does
-with cmux (how crew-reclaim finds it) runs against fakecmux, in a section
-marked "cmux only", until that bash goes (plan remove-cmux).
+every other path point into a temp dir.
 
 What is asserted:
 
@@ -43,9 +41,9 @@ What is asserted:
     --fix close-others closes) and on a backend that cannot list, and
     otherwise closes the workspace and removes the worktree;
   - crew-worktree opens its worktree through seamux workspace-open --command
-    on the app's tmux, says why and prints the command when that fails, and
-    keeps crew-native on cmux;
-  - crew-diff opens every source in lookout without cmux: the branch as the
+    on the app's tmux, and says why and prints the command when that fails
+    or there is no seamux app;
+  - crew-diff opens every source in lookout: the branch as the
     merge base to HEAD, commits and ranges as ranges, staged and unstaged as
     patch files kept under one name, a turn through the pane file's session.
 
@@ -62,7 +60,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CREW = os.path.join(REPO, "crew")
-FAKE = os.path.join(HERE, "fakecmux.py")
 results = []
 
 
@@ -77,9 +74,7 @@ def git(cwd, *argv):
 
 
 T = os.path.realpath(tempfile.mkdtemp(prefix="workspaces-probe-"))
-FAKE_DIR = os.path.join(T, "cmux")
-os.makedirs(FAKE_DIR)
-ENV = dict(os.environ, CREW_CMUX=FAKE, FAKE_CMUX_DIR=FAKE_DIR,
+ENV = dict(os.environ,
            XDG_CACHE_HOME=os.path.join(T, "cache"),
            CREW_CLAUDE_PROJECTS=os.path.join(T, "projects"),
            CREW_INTEGRATIONS=os.path.join(T, "integrations.json"),
@@ -134,16 +129,14 @@ with open(ENV["GIT_CONFIG_GLOBAL"], "w") as fh:
 import crew_impl  # noqa: E402  (beside this probe)
 import tmux_fixture  # noqa: E402  (beside this probe)
 
-# The seamux app's tmux backend (plan remove-cmux): what both backends share
-# runs here. Its own short temp dir, since a unix socket's path is limited to
+# The seamux app's tmux backend (plan remove-cmux). Its own short temp dir, since a unix socket's path is limited to
 # ~104 bytes; crew's pane files share the probe's cache.
 MROOT = os.path.realpath(tempfile.mkdtemp(prefix="wsp-"))
 M = tmux_fixture.Machine(MROOT)
 M.cache = ENV["XDG_CACHE_HOME"]
-# For what only cmux does: a state dir with no registry, so the tmux backend
-# never stands in for a fakecmux that is meant to answer (or not).
-CMUX_STATE = os.path.join(T, "cmux-state")
-os.makedirs(CMUX_STATE)
+# Before the first on_tmux(): a state dir with no registry.
+EMPTY_STATE = os.path.join(T, "empty-state")
+os.makedirs(EMPTY_STATE)
 
 
 def on_tmux():
@@ -151,24 +144,23 @@ def on_tmux():
     os.environ.update(M.env())
 
 
-def on_cmux():
-    """Every tool from here on runs on fakecmux (cmux-only behaviour)."""
+def no_registry():
+    """Every tool from here on sees no registry at all."""
     os.environ.pop("SEAMUX_BACKEND", None)
-    os.environ.update(XDG_STATE_HOME=CMUX_STATE, CREW_PS=FAKE_PS)
+    os.environ.update(XDG_STATE_HOME=EMPTY_STATE, CREW_PS=FAKE_PS)
 
 
 def uid(n):
     return "5EED0000-0000-4000-8000-%012d" % n
 
 
-on_cmux()
+no_registry()
 
 
 class RustW:
     """`seamux workspaces`, wrapped as the in-process API the sections below
-    call: one subprocess a call, through its JSON subcommands. INDEX, ARCHIVE
-    and CMUX are where the tool reads them (XDG_CACHE_HOME and CREW_CMUX are
-    this probe's) and can be reassigned as the probe does; ARCHIVE reaches the
+    call: one subprocess a call, through its JSON subcommands. INDEX and
+    ARCHIVE are where the tool reads them (XDG_CACHE_HOME is this probe's) and can be reassigned as the probe does; ARCHIVE reaches the
     tool through CREW_WORKSPACES_ARCHIVE. _update(fn) runs fn on a copy here
     and sends the resulting sets and pops, which the tool applies under its
     lock."""
@@ -177,7 +169,6 @@ class RustW:
         cache = os.path.join(os.environ["XDG_CACHE_HOME"], "cmux-crew")
         self.INDEX = os.path.join(cache, "resume-index.json")
         self.ARCHIVE = os.path.join(cache, "archive.json")
-        self.CMUX = os.environ.get("CREW_CMUX", "")
 
     def _run(self, *args, stdin=None):
         env = crew_impl.env(os.environ)
@@ -243,34 +234,6 @@ class RustW:
 
 
 W = RustW()
-
-
-def put_rows(rows):
-    json.dump(rows, open(os.path.join(FAKE_DIR, "workspaces.json"), "w"))
-
-
-def rows():
-    return json.load(open(os.path.join(FAKE_DIR, "workspaces.json")))
-
-
-def put_sessions(recs):
-    json.dump({"sessions": recs}, open(os.path.join(FAKE_DIR, "sessions.json"), "w"))
-
-
-def log():
-    p = os.path.join(FAKE_DIR, "cmux.log")
-    return open(p).read() if os.path.exists(p) else ""
-
-
-def ws(i, cwd, **kw):
-    return dict({"id": i, "ref": "workspace:%s" % i[-1], "title": i, "current_directory": cwd,
-                 "custom_color": "#123456", "description": ""}, **kw)
-
-
-def sess(i, sid, life="idle", pid=True, active=True, at=1.0):
-    return {"workspace_id": i, "session_id": sid, "agent_lifecycle": life,
-            "stored_pid_exists": pid, "active_for_workspace": active, "updated_at_unix": at,
-            "agent": "claude"}
 
 
 def verdict(root, plan="kid", family="fam", phase="implementing"):
@@ -661,7 +624,7 @@ def transcript(cwd, sid, said, mtime):
     return p
 
 
-stale = old_tree("stale", "dev/stale")            # dormant, quiet in cmux
+stale = old_tree("stale", "dev/stale")            # dormant, quiet in its workspace
 spike = old_tree("spike", "dev/spike")            # dormant, not open anywhere
 planned = old_tree("planned", "dev/planned")      # dormant but a plan is open
 busy_ = old_tree("busy", "dev/busy")              # dormant but mid-turn
@@ -837,9 +800,8 @@ check("…and one too large to be a number is ignored, not a crash", r.returncod
 print("crew-reclaim (tmux)")
 RECLAIM = os.path.join(CREW, "bin", "crew-reclaim")
 on_tmux()
-# Its own terminal's workspace comes from SEAMUX_WORKSPACE_ID (or cmux's):
-# the caller's must not answer for it.
-os.environ.pop("CMUX_WORKSPACE_ID", None)
+# Its own terminal's workspace comes from SEAMUX_WORKSPACE_ID: the caller's
+# must not answer for it.
 
 
 def renv():
@@ -1044,33 +1006,14 @@ rc, out = reclaim("--dry-run", W1)
 check("…and alone in it, the folder comes from the registry and nothing else is open",
       "no other workspace is open here" in out and "no directory for" not in out and os.path.isdir(landed), out)
 
-# remove-cmux: stays on fakecmux — how crew-reclaim's bash finds cmux
-# (CREW_CMUX) is cmux-only, and goes with that bash (increment 8).
-print("crew-reclaim (cmux only)")
-on_cmux()
-put_rows([ws("ws-l", landed, process=True, title="landed")])
-put_sessions([sess("ws-l", "s-l", "idle")])
-bare_dir = os.path.join(T, "bare-bin")
-os.makedirs(bare_dir)
-os.symlink(FAKE, os.path.join(bare_dir, "fakecmux-bare"))
-rc, out = reclaim("--dry-run", "ws-l", CREW_CMUX="fakecmux-bare",
-                  PATH=bare_dir + os.pathsep + os.environ["PATH"])
-check("cmux: CREW_CMUX as a bare name on PATH is found, not 'cmux not found'",
-      rc == 0 and "no other workspace is open here" in out and "could not tell whether another" not in out, out)
-# (A cmux that cannot be found no longer blocks: seamux workspaces lists the
-# app's tmux registry whatever CREW_CMUX says.)
-
-print("crew-reclaim (tmux)")
-on_tmux()
 put_landed()
 rc, out = reclaim("--yes", WS_L)
 check("an idle agent is force-closed and the worktree removed",
       rc == 0 and not M.workspaces() and not M.alive(PL) and not os.path.isdir(landed), out)
 
-# --- crew-worktree, on each backend (plan cmux-shell-tools) -----------------
-# A temp repo with a local bare origin, a stub seamux that logs its calls and
-# answers `workspaces backend` from STUB_BACKEND, and a stub cmux. HOME is a
-# temp dir: nothing here reaches the real stores (L8).
+# --- crew-worktree (plan cmux-shell-tools) -----------------------------------
+# A temp repo with a local bare origin and a stub seamux that logs its calls.
+# HOME is a temp dir: nothing here reaches the real stores (L8).
 print("crew-worktree")
 WTOOL = os.path.join(CREW, "bin", "crew-worktree")
 wt_root = os.path.join(T, "wt")
@@ -1090,27 +1033,20 @@ with open(STUB_SEAMUX, "w") as fh:
     fh.write("#!%s\n" % sys.executable + r"""import json, os, sys
 a = sys.argv[1:]
 open(os.environ["WT_LOG"], "a").write(json.dumps(["seamux"] + a) + "\n")
-if a[:2] == ["workspaces", "backend"]:
-    print(os.environ.get("STUB_BACKEND", "")); sys.exit(0 if os.environ.get("STUB_BACKEND") else 1)
 if a[:1] == ["workspace-open"]:
     if os.environ.get("STUB_OPEN_RC", "0") != "0":
         print("workspace-open: tmux refused", file=sys.stderr); sys.exit(1)
     print("opened W9 for %s (tmux)" % a[1]); sys.exit(0)
 sys.exit(0)
 """)
-STUB_CMUX = os.path.join(wt_root, "cmux")
-with open(STUB_CMUX, "w") as fh:
-    fh.write("#!%s\n" % sys.executable + r"""import json, os, sys
-open(os.environ["WT_LOG"], "a").write(json.dumps(["cmux"] + sys.argv[1:]) + "\n")
-""")
 os.chmod(STUB_SEAMUX, 0o755)
-os.chmod(STUB_CMUX, 0o755)
 
 
 def worktree(branch, *argv, **extra):
     open(WT_LOG, "w").close()
     env = dict(ENV, HOME=os.path.join(wt_root, "home"), CREW_CODE_ROOT=wt_code, SEAMUX_BIN=STUB_SEAMUX,
-               CREW_CMUX=STUB_CMUX, CREW_REMOTE="1", WT_LOG=WT_LOG, **extra)
+               CREW_REMOTE="1", WT_LOG=WT_LOG)
+    env.update(extra)
     r = subprocess.run(["bash", WTOOL, "--repo", "shop"] + list(argv) + [branch], cwd=wt_root, env=env,
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     calls = [json.loads(l) for l in open(WT_LOG) if l.strip()]
@@ -1118,24 +1054,23 @@ def worktree(branch, *argv, **extra):
 
 
 wt_path = os.path.join(wt_code, "shop.worktrees", "on-tmux")
-rc, out, calls = worktree("on-tmux", STUB_BACKEND="tmux")
+rc, out, calls = worktree("on-tmux")
 opens = [c for c in calls if c[1:2] == ["workspace-open"]]
 check("on tmux, crew-worktree opens the worktree through seamux workspace-open --command",
       rc == 0 and opens == [["seamux", "workspace-open", wt_path, "--command", 'claude --remote-control "shop/dev/on-tmux"']]
       and os.path.isdir(wt_path) and "dev/on-tmux ready at" in out and "open it yourself" not in out, f"{out}\n{calls}")
-check("…and never calls cmux or crew-native there",
-      not [c for c in calls if c[0] == "cmux" or c[1:2] == ["crew-native"]], str(calls))
-rc, out, calls = worktree("refused", STUB_BACKEND="tmux", STUB_OPEN_RC="1")
+rc, out, calls = worktree("refused", STUB_OPEN_RC="1")
 check("when workspace-open fails, crew-worktree says why and prints the command to start it with",
       rc == 0 and "did not open it: workspace-open: tmux refused" in out
       and "start it with: cd " in out and 'claude --remote-control "shop/dev/refused"' in out, out)
-rc, out, calls = worktree("on-cmux", STUB_BACKEND="cmux")
-check("on cmux, crew-worktree still opens a native session through crew-native",
-      rc == 0 and any(c[1:3] == ["crew-native", "workspace"] for c in calls)
-      and not [c for c in calls if c[1:2] == ["workspace-open"]], f"{out}\n{calls}")
+rc, out, calls = worktree("no-app", SEAMUX_BIN=os.path.join(wt_root, "no-such-seamux"))
+check("with no seamux app, crew-worktree says so and prints the command to start it with",
+      rc == 0 and "no seamux app here" in out and not calls
+      and "start it with: cd " in out and 'claude --remote-control "shop/dev/no-app"' in out
+      and os.path.isdir(os.path.join(wt_code, "shop.worktrees", "no-app")), f"{out}\n{calls}")
 
 # --- crew-diff, every source as a lookout review (plan cmux-shell-tools) ----
-# A stub lookout logs its argv, and for --patch the file's text. No cmux.
+# A stub lookout logs its argv, and for --patch the file's text.
 print("crew-diff")
 DTOOL = os.path.join(CREW, "bin", "crew-diff")
 df = os.path.join(T, "df")
@@ -1174,8 +1109,7 @@ os.chmod(STUB_LOOKOUT, 0o755)
 
 def crew_diff(*argv, **extra):
     open(DF_LOG, "w").close()
-    env = dict(ENV, HOME=os.path.join(df, "home"), LOOKOUT_BIN=STUB_LOOKOUT, DF_LOG=DF_LOG,
-               CREW_CMUX=os.path.join(df, "no-such-cmux"), **extra)
+    env = dict(ENV, HOME=os.path.join(df, "home"), LOOKOUT_BIN=STUB_LOOKOUT, DF_LOG=DF_LOG, **extra)
     env.pop("CLAUDE_CODE_SESSION_ID", None)
     env.update({k: v for k, v in extra.items()})
     r = subprocess.run(["bash", DTOOL] + list(argv), cwd=df_repo, env=env, capture_output=True, text=True,
@@ -1184,7 +1118,7 @@ def crew_diff(*argv, **extra):
 
 
 rc, out, calls = crew_diff("branch")
-check("without cmux, crew-diff branch opens lookout on the merge base to HEAD, committed only",
+check("crew-diff branch opens lookout on the merge base to HEAD, committed only",
       rc == 0 and [c["argv"] for c in calls] == [["open", "--range", "origin/main...HEAD", "--title", "dev/x vs origin/main"]], f"{out}\n{calls}")
 rc, out, calls = crew_diff("commit", C2)
 check("a commit opens as its parent to it",

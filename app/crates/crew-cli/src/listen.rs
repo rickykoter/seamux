@@ -1,9 +1,6 @@
-//! `crew-listen`: retired. It followed cmux's workspace events to start
-//! crew-sync; the seamux app's sync watcher runs crew-sync now. crew's bash
-//! still calls it, so it prints one line saying so and exits 0.
-//!
-//! What stays is the shared throttle, `claim`, which the app's sync watcher
-//! asks before it starts crew-sync.
+//! The shared throttle for crew-sync, `claim`, which the app's sync watcher
+//! asks before it starts crew-sync. It was crew-listen's, which followed
+//! cmux's workspace events and is gone with cmux.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -38,14 +35,6 @@ pub fn claim(state: &Path, interval: i64) -> bool {
     let _ = std::fs::create_dir_all(state);
     let _ = std::fs::write(state.join("sync-stamp"), (crew_core::py::now() as i64).to_string());
     true
-}
-
-/// The one line `crew-listen` prints now that it is retired.
-pub const RETIRED: &str = "crew-listen followed cmux's events; the seamux app's sync runs instead";
-
-pub fn main(_args: &[String]) -> i32 {
-    println!("{RETIRED}");
-    0
 }
 
 #[cfg(test)]

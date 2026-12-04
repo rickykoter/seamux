@@ -10,7 +10,7 @@ plus workspaces' list-json and dormant-days on the seamux app's tmux backend
 Each case runs this branch's `seamux <tool>` and checks what it printed.
 Cases where spacing or float format is the point are held to golden files
 recorded from crew's retired Python (crew/tools/golden/), so a change that
-moves one byte fails here. No cmux, no network, throwaway HOME and state.
+moves one byte fails here. No network, throwaway HOME and state.
 
     python3 crew/tools/core_probe.py
 """
@@ -39,7 +39,7 @@ def check(name, cond, extra=""):
 T = os.path.realpath(tempfile.mkdtemp(prefix="core-probe-"))
 SCRUB = ("FORCE_PROMPT_CACHING_5M", "ENABLE_PROMPT_CACHING_1H", "CLAUDE_CODE_PROMPT_CACHE_TTL",
          "CREW_BILLING", "CREW_LOCAL", "XDG_CACHE_HOME", "CLAUDE_CONFIG_DIR", "CREW_INTEGRATIONS",
-         "CREW_CMUX", "CREW_CMUX_TRANSPORT", "CREW_HOME",
+         "CREW_HOME",
          # Run from one of the app's panes these name the live backend (lesson L5).
          "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE")
 

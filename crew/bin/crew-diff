@@ -11,8 +11,8 @@
 #   crew-diff range <a> <b>    a..b inclusive of b, exclusive of a
 #   crew-diff <n>              the nth commit in the picker list
 #
-# Every source opens as a lookout review (plan cmux-shell-tools), on cmux and
-# on the seamux app's own tmux alike: beside the pane it is run from, with
+# Every source opens as a lookout review (plan cmux-shell-tools) beside the
+# pane it is run from, on the seamux app's own tmux, with
 # files ranked by risk and threads on their lines. lookout's own sources cover
 # most of them (--turn, --range); unstaged, staged and the PR go in as a patch
 # file kept in crew's cache, so a second run refreshes the same review.
@@ -22,9 +22,6 @@ set -uo pipefail
 LOOKOUT="${LOOKOUT_BIN:-$(command -v lookout 2>/dev/null || true)}"
 [ -n "$LOOKOUT" ] || LOOKOUT="$HOME/.local/bin/lookout"
 [ -x "$LOOKOUT" ] || { echo "crew-diff: lookout not found (./install.sh installs it)" >&2; exit 1; }
-# cmux only closes the tab one of its actions opened (ephemeral_close below).
-CMUX="${CREW_CMUX:-$(command -v cmux || true)}"
-[ -n "$CMUX" ] || CMUX="$("$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/crew-cmux-bin" 2>/dev/null || true)"
 
 REPO="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 [ -n "$REPO" ] || { echo "crew-diff: not inside a git repository" >&2; exit 1; }
@@ -44,14 +41,13 @@ base_ref() {
 
 # The Claude session whose last turn to show. lookout --turn reads only
 # CLAUDE_CODE_SESSION_ID, which a shell beside Claude does not have: on the
-# app's tmux the pane file names the pane's session, and on cmux its hook
-# store names the workspace's.
+# app's tmux the pane file names the pane's session.
 turn_session() {
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then printf '%s' "$CLAUDE_CODE_SESSION_ID"; return; fi
   python3 - "${XDG_CACHE_HOME:-$HOME/.cache}/cmux-crew/pane-${SEAMUX_PANE_ID:-}.json" \
-    "$HOME/.cmuxterm/claude-hook-sessions.json" "${CMUX_WORKSPACE_ID:-}" "${SEAMUX_PANE_ID:-}" <<'PY' 2>/dev/null
+    "${SEAMUX_PANE_ID:-}" <<'PY' 2>/dev/null
 import json, sys
-pane_file, store, ws, pane = sys.argv[1:5]
+pane_file, pane = sys.argv[1:3]
 def load(p):
     try:
         with open(p) as fh:
@@ -59,9 +55,6 @@ def load(p):
     except Exception:
         return {}
 sid = (load(pane_file) or {}).get("session") if pane else ""
-if not sid and ws:
-    e = (load(store).get("activeSessionsByWorkspace") or {}).get(ws) or {}
-    sid = e.get("sessionId")
 print(sid or "", end="")
 PY
 }
@@ -69,7 +62,7 @@ PY
 show_turn() {
   local sid; sid="$(turn_session)"
   if [ -z "$sid" ]; then
-    echo "crew-diff: no Claude session here (no CLAUDE_CODE_SESSION_ID, no pane file for SEAMUX_PANE_ID, no cmux session for this workspace); run it from the workspace's own pane" >&2
+    echo "crew-diff: no Claude session here (no CLAUDE_CODE_SESSION_ID, no pane file for SEAMUX_PANE_ID); run it from the workspace's own pane" >&2
     return 1
   fi
   "$LOOKOUT" open --turn "$sid/last" --title "last turn · $BRANCH"
@@ -191,8 +184,8 @@ dispatch() {
     branch|b)
       local b; b="$(base_ref "${2:-}")"
       guard_nonempty "on $BRANCH that $b does not have" "$b...HEAD"
-      # The merge base to HEAD: committed work only, as cmux diff --branch
-      # showed. Uncommitted work is unstaged and staged.
+      # The merge base to HEAD: committed work only. Uncommitted work is
+      # unstaged and staged.
       show_range "$b...HEAD" "$BRANCH vs $b" ;;
     unstaged|u)
       guard_nonempty "unstaged"
@@ -227,21 +220,4 @@ dispatch() {
   esac
 }
 
-# cmux actions can only run a command in `currentTerminal` (which would type it
-# into whatever is running there — Claude's prompt) or `newTabInCurrentPane`.
-# There is no headless target, so an action always spawns a host tab. For
-# fire-and-forget commands that tab is litter, so the action sets
-# CREW_EPHEMERAL=1 and we close it once the work is done.
-#
-# Gated on the env var, never unconditional: run by hand from your own terminal,
-# CREW_EPHEMERAL is unset and this does nothing. Reached only when dispatch
-# succeeded — some failures return rather than exit, so the status is checked —
-# and a failure leaves the tab up with the error in it.
-ephemeral_close() {
-  [ "${CREW_EPHEMERAL:-}" = "1" ] || return 0
-  [ -n "${CMUX_SURFACE_ID:-}" ] && [ -n "$CMUX" ] || return 0
-  "$CMUX" close-surface --surface "$CMUX_SURFACE_ID" >/dev/null 2>&1 || true
-}
-
-dispatch "$@" || exit $?
-ephemeral_close
+dispatch "$@"

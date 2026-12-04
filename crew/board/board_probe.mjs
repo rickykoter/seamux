@@ -118,7 +118,7 @@ class TmuxMachine {
   }
   _t(...args) {
     const env = { ...process.env };
-    for (const k of Object.keys(env)) if (k.startsWith("CMUX_") || k === "TMUX" || k === "TMUX_PANE") delete env[k];
+    for (const k of Object.keys(env)) if (k === "TMUX" || k === "TMUX_PANE") delete env[k];
     return execFileSync(TMUX_BIN, ["-S", this.sock, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
   }
   /** A workspace record; extra fields (description, pr, ...) go in as given. */
@@ -1441,7 +1441,7 @@ checks.push(["an empty board does not say the same thing twice",
   const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, HOME: home, CREW_LOCAL: local,
     CREW_COSTS_TTL: "0", CLAUDE_CONFIG_DIR: claudeDir, CREW_BILLING: "usage" };
   // pricing, costs and the status line, as seamux tools named by their old file.
-  // The status line runs with no workspace id, so it never asks cmux for a colour.
+  // The status line runs with no workspace id, so it never looks up a colour.
   const STATUSLINE = join(HERE, "..", "claude", "statusline.py");
   const PORTED = { [PRICING]: "pricing", [join(HERE, "costs.py")]: "costs", [STATUSLINE]: "statusline" };
   const py = (args, opts = {}) => crewTool(PORTED[args[0]], args.slice(1), { env, ...opts });
@@ -1482,7 +1482,7 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["pricing: provenance keys never reach ccusage", !("source" in ent)]);
   py([join(HERE, "costs.py"), CWD]);
   checks.push(["pricing: costs.py passes the same --config", lastArgv().includes(`--config ${a2[1]}`)]);
-  py([STATUSLINE], { input: "{}", env: { ...env, CMUX_WORKSPACE_ID: "" } });
+  py([STATUSLINE], { input: "{}", env: { ...env, SEAMUX_WORKSPACE_ID: "" } });
   checks.push(["pricing: the status line passes it too", lastArgv().includes("--config")]);
 
   // A broken local file degrades to what there was without it, never an error.
@@ -1565,7 +1565,7 @@ checks.push(["an empty board does not say the same thing twice",
 
   // The status line, on usage billing, where it shows dollars.
   // The whole line: on usage billing it is the month line, then any cache segment.
-  const sl = py([STATUSLINE], { input: "{}", env: { ...env, CMUX_WORKSPACE_ID: "" } });
+  const sl = py([STATUSLINE], { input: "{}", env: { ...env, SEAMUX_WORKSPACE_ID: "" } });
   checks.push(["unpriced: the status line's month figure carries a +", /\$0\.11\+ this month/.test(sl)]);
 
   // /usage: every dollar figure in usage_data carries its own list, and all
@@ -1783,14 +1783,6 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["overlay: invalid JSON refuses and writes nothing", refused && wrote === ""]);
   checks.push(["overlay: the error names the real overlay path, not /dev/fd/N", named]);
 
-  // The three real templates must still parse after stripping, or `crew apply`
-  // would fail on a machine that has an overlay.
-  for (const f of ["cmux.jsonc", "dock.json", "dock.global.json"]) {
-    const text = fs.readFileSync(join(HERE, "..", "config", f), "utf8")
-      .replaceAll("__HOME__", "/h").replaceAll("__INTENT_PORT__", "7345");
-    checks.push([`overlay: config/${f} survives the merge path`,
-      runJson(text, "{}") !== null]);
-  }
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
@@ -2363,7 +2355,7 @@ checks.push(["an empty board does not say the same thing twice",
   const fs = await import("node:fs");
   const os = await import("node:os");
   const tmp = fs.mkdtempSync(join(os.tmpdir(), "crew-color-fam-"));
-  const env = { ...process.env, XDG_CACHE_HOME: join(tmp, "cache"), CREW_CMUX: "/usr/bin/false" };
+  const env = { ...process.env, XDG_CACHE_HOME: join(tmp, "cache") };
   const [P, A, B] = ["p", "a", "b"].map(n => { const d = join(tmp, n); fs.mkdirSync(d); return d; });
   const cc = (...a) => crewTool("crew-color", a, { env });
   // Not trim(): a member restored to no color ends its line in a bare tab.

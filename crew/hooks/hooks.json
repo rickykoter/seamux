@@ -1,5 +1,5 @@
 {
-  "description": "crew: publish each session's state to seamux: its pane files, the app's Dock and the board, and cmux's sidebar in a cmux pane (a no-op when seamux is not installed). Each event runs seamux-hook.sh, which hands the work to `seamux crew-hook <event>`.",
+  "description": "crew: publish each session's state to seamux: its pane files, the app's Dock and the board (a no-op when seamux is not installed). Each event runs seamux-hook.sh, which hands the work to `seamux crew-hook <event>`.",
   "hooks": {
     "SessionStart": [
       {

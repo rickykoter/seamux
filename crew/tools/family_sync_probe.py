@@ -99,10 +99,8 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
     m = tmux_fixture.Machine(os.path.join(t, "tmux"))
     HOME = os.path.join(t, "home")
     os.makedirs(HOME)
-    for k in ("SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE", "CREW_CMUX",
-              "CREW_CMUX_TRANSPORT"):
+    for k in ("SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"):
         env.pop(k, None)
-    env = {k: v for k, v in env.items() if not k.startswith("CMUX_")}
     env.update(m.env(cache=os.path.join(t, "cache")), CREW_SBX=os.path.join(t, "no-sbx"), HOME=HOME)
     REG = os.path.join(t, "cache", "cmux-crew", "colors")
     os.makedirs(REG)

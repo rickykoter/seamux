@@ -25,7 +25,6 @@ mod term;
 pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("crew-color", color::main),
     ("crew-digest", digest::main),
-    ("crew-listen", listen::main),
     ("crew-overlay", overlay::main),
     ("crew-plugin-root", plugin_root::main),
     ("crew-resume", resume::main),

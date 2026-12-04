@@ -9,7 +9,6 @@ Deep cases for the ones no other probe runs black-box:
 
   - crew-plugin-root: a directory marketplace's folder, an installPath, the
     fallback when the folder is gone, an unknown name, no argument;
-  - crew-listen: retired; it prints one line saying so and exits 0;
   - crew-digest: commits by branch, merged / red / approved PRs from gh,
     sessions waiting (pane files saying needs_input), reclaimable worktrees,
     --notify (a note file), what pinged you, and every section going quiet
@@ -91,17 +90,17 @@ PATHBIN = os.path.join(T, "pathbin")
 for d in (HOME, CACHE, PATHBIN):
     os.makedirs(d)
 
-# Nothing on PATH answers for gh, acli, sbx or cmux unless a case puts a stub
+# Nothing on PATH answers for gh, acli or sbx unless a case puts a stub
 # there: a real one would reach the network or a live app.
 # Nor does the live seamux app's tmux: run from one of its panes, SEAMUX_* and
 # TMUX would point every case at it instead of the fixture.
 ENV = {k: v for k, v in os.environ.items()
-       if not k.startswith(("CMUX_", "CREW_", "CLAUDE_", "SEAMUX_")) and k not in ("TMUX", "TMUX_PANE")}
+       if not k.startswith(("CREW_", "CLAUDE_", "SEAMUX_")) and k not in ("TMUX", "TMUX_PANE")}
 ENV.update(HOME=HOME, XDG_CACHE_HOME=CACHE,
            CREW_SBX=os.path.join(T, "no-sbx"), CLAUDE_CONFIG_DIR=os.path.join(HOME, ".claude"),
            PATH=PATHBIN + os.pathsep + "/usr/bin:/bin:/usr/sbin:/sbin",
            GIT_CONFIG_GLOBAL=os.path.join(T, "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
-for tool in ("gh", "acli", "sbx", "cmux"):
+for tool in ("gh", "acli", "sbx"):
     with open(os.path.join(PATHBIN, tool), "w") as fh:
         fh.write("#!/bin/sh\nexit 1\n")
     os.chmod(os.path.join(PATHBIN, tool), 0o755)
@@ -204,16 +203,6 @@ check("an unknown plugin prints nothing and exits 1", r.returncode == 1 and r.st
 r = run("crew-plugin-root", env=TENV)
 check("no argument is a usage error (exit 2, on stderr)",
       r.returncode == 2 and r.stdout == "" and "crew-plugin-root <plugin-name>" in r.stderr, r.stderr)
-
-
-# --- crew-listen ----------------------------------------------------------------------
-# Retired: it followed cmux's events, and the seamux app's sync runs instead.
-# crew's bash still calls it, so it says so and succeeds.
-print("crew-listen (retired)")
-r = run("crew-listen", env=TENV)
-check("crew-listen prints its one retirement line and exits 0",
-      r.returncode == 0 and r.stdout == "crew-listen followed cmux's events; the seamux app's sync runs instead\n"
-      and r.stderr == "", repr((r.returncode, r.stdout, r.stderr)))
 
 
 # --- crew-digest ----------------------------------------------------------------------
