@@ -284,10 +284,14 @@ fn missing() -> String {
 pub const RATE_LIMITED: &str = "Cloudflare is limiting new quick tunnels from your network right now (too many in a short time). Wait a few minutes, then share again: each try counts against the limit. Nothing was shared.";
 
 /// Whether a line of cloudflared's output is Cloudflare refusing a quick
-/// tunnel for too many requests: HTTP 429, or Cloudflare's error 1015.
+/// tunnel for too many requests: a line about requesting the quick tunnel
+/// (its provisioning, its response, the Tunnelstore) that carries HTTP 429
+/// or Cloudflare's error 1015. A 429 on any other line is not this.
 pub fn rate_limited(line: &str) -> bool {
     let l = line.to_ascii_lowercase();
-    l.contains("too many requests") || l.contains("status 429") || l.contains("status_code=\"429") || l.contains("error code: 1015")
+    let about_request = l.contains("quick tunnel") || l.contains("quicktunnel") || l.contains("tunnelstore");
+    let refused = l.contains("too many requests") || l.contains("status 429") || l.contains("status_code=\"429") || l.contains("error code: 1015");
+    about_request && refused
 }
 
 /// ": <what cloudflared said last>", or nothing.

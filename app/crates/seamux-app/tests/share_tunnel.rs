@@ -22,7 +22,9 @@ const SAMPLE_OK: &str = r#"2026-12-04T10:00:00Z INF Thank you for trying Cloudfl
 2026-12-04T10:00:01Z INF Cannot determine default configuration path. No file [config.yml config.yaml] in [~/.cloudflared ~/.cloudflare-warp ~/cloudflare-warp /etc/cloudflared /usr/local/etc/cloudflared]
 2026-12-04T10:00:02Z INF Registered tunnel connection connIndex=0 connection=0a1b ip=198.41.200.13 location=sjc07 protocol=quic"#;
 
-/// What it prints when Cloudflare refuses the request (rate limit, no network).
+/// An older cloudflared rate-limited (429 and error 1015 on the response
+/// line), then failing to reach the API: a rate limit, whatever comes after.
+/// SAMPLE_OFFLINE is the no-network case alone.
 const SAMPLE_FAIL: &str = r#"2026-12-04T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...
 2026-12-04T10:00:01Z ERR Error unmarshaling QuickTunnel response: error code: 1015 error="invalid character 'e' looking for beginning of value" status_code="429 Too Many Requests"
 failed to unmarshal quick Tunnel: invalid character 'e' looking for beginning of value
@@ -163,6 +165,7 @@ fn a_rate_limited_tunnel_says_to_wait_whichever_line_said_it() {
     assert!(SAMPLE_429.lines().any(rate_limited));
     assert!(SAMPLE_FAIL.lines().any(rate_limited), "429 Too Many Requests and error 1015");
     assert!(!SAMPLE_OFFLINE.lines().any(rate_limited) && !SAMPLE_OK.lines().any(rate_limited));
+    assert!(!rate_limited("2026-12-04T10:00:03Z ERR origin answered 429 Too Many Requests"), "a 429 not about the quick tunnel request");
     let d = Dir::new("limited");
     for (name, sample) in [("a", SAMPLE_429), ("b", SAMPLE_FAIL)] {
         let out = d.0.join(name);
