@@ -206,7 +206,7 @@ restart the app and the Bosun.
 | `references/dispatch.md` | naming, the brief, the outbox, logging it |
 | `references/report.md` | running a report: the checked sections, the doc and `report done` |
 | `references/ask.md` | asking from a workspace without blocking, and answering without a Bosun |
-| `evals/` | ten cases, held to the baselines in `evals/baseline` |
+| `evals/` | eleven cases, held to the baselines in `evals/baseline` |
 
 The eval suite covers when the skill fires (sitrep, dispatch, a workspace
 ask, and staying quiet on a unit-test request), citing every fact, asking
