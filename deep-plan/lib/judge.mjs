@@ -108,15 +108,24 @@ function tookLine(t, cost) {
 
 const git = (cwd, ...a) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8" });
 
-// Which deep-plan judged: this file's own, its commit, and whether it is the
-// plan root's own (a check with engine: "root", or scenarios judge --engine
-// root). The verdict keeps it, so the page and scenarios list can say when a
-// branch's own judge scored it.
-export function engineOf(root, here = path.dirname(path.dirname(fileURLToPath(import.meta.url)))) {
+// Which deep-plan judged: this file's own, its commit (dirty when its files
+// had uncommitted edits, which ran but are in no commit), and whether it ran
+// as the plan root's own: asked for (a check with engine: "root", or
+// scenarios judge --engine root) and sitting in the root. The verdict keeps
+// it, so the page and scenarios list can say when a branch's own judge
+// scored it.
+export function engineOf(root, { asked = false, here = path.dirname(path.dirname(fileURLToPath(import.meta.url))) } = {}) {
   const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   const dir = real(here), r = root ? real(root) : "";
   const c = git(dir, "rev-parse", "HEAD");
-  return { dir, commit: c.status === 0 ? c.stdout.trim() : "", own: !!r && dir.startsWith(r + path.sep) };
+  const d = git(dir, "status", "--porcelain", "--", ".");
+  return { dir, commit: c.status === 0 ? c.stdout.trim() : "", dirty: d.status === 0 && !!d.stdout.trim(),
+    own: asked && !!r && dir.startsWith(r + path.sep) };
+}
+// How a line names the engine that judged: empty unless it was the root's own.
+export function engineSays(e, who = "the plan root's own deep-plan") {
+  if (!e || !e.own) return "";
+  return `${who}${e.commit ? ` at ${String(e.commit).slice(0, 8)}` : ""}${e.dirty ? " with uncommitted edits" : ""}`;
 }
 const freePort = () => new Promise(res => {
   const s = net.createServer();
@@ -213,7 +222,7 @@ export function staleLines(slug, rs) {
 // after a pass, after a harness break or with full: true judges them all. A
 // carried pass is not trusted to merge: deliver, the last done and ship
 // want the newest full run to have passed at HEAD (fullPassAt).
-export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIMEOUT_S, now = new Date(), full = false }) {
+export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIMEOUT_S, now = new Date(), full = false, ownEngine = false }) {
   const lines = [];
   const doc = readScenarios(slug);
   if (!doc || !(doc.scenarios || []).length)
@@ -235,7 +244,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   const th = typeof threshold === "number" ? threshold : typeof cfg.threshold === "number" ? cfg.threshold : DEFAULT_THRESHOLD;
   const m = model || cfg.judge || JUDGE_MODEL;
   const head = (git(root, "rev-parse", "HEAD").stdout || "").trim();
-  const eng = engineOf(root);
+  const eng = engineOf(root, { asked: ownEngine });
   if (!head) return { code: NO_VERDICT, lines: [`${root} has no commit to judge`] };
   const dirty = (git(root, "status", "--porcelain", "--untracked-files=no").stdout || "").trim();
   if (dirty) lines.push(`judging HEAD ${head.slice(0, 8)}: uncommitted changes are not in it, so commit first`);
@@ -433,7 +442,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
       scores, cost, access, took: tk, engine: eng, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript);
     lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
-      `${eng.own ? `, with the plan root's own deep-plan${eng.commit ? ` at ${eng.commit.slice(0, 8)}` : ""}` : ""}` +
+      `${eng.own ? `, with ${engineSays(eng)}` : ""}` +
       `${carry.size ? `; ${toJudge.length} judged, ${carry.size} carried from earlier runs` : ""})`);
     const seen = new Set();
     for (const s of scores) {
@@ -464,12 +473,12 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [verb, slug, ...rest] = process.argv.slice(2);
   const flag = k => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
-  if (verb !== "run" || !slug) { console.error("usage: judge.mjs run <slug> [--full] [--threshold 0..1] [--model M] [--timeout S]"); process.exit(2); }
+  if (verb !== "run" || !slug) { console.error("usage: judge.mjs run <slug> [--full] [--threshold 0..1] [--model M] [--timeout S] [--engine root]"); process.exit(2); }
   const t = flag("--threshold");
   if (t !== undefined && !(/^(0(\.\d+)?|1(\.0+)?)$/.test(t))) { console.error(`--threshold is a number from 0 to 1 (got ${t})`); process.exit(2); }
   const res = await judge({ slug, root: process.env.DEEP_PLAN_ROOT || process.cwd(),
     threshold: t === undefined ? undefined : Number(t), model: flag("--model"),
-    timeoutS: Number(flag("--timeout")) || JUDGE_TIMEOUT_S, full: rest.includes("--full") });
+    timeoutS: Number(flag("--timeout")) || JUDGE_TIMEOUT_S, full: rest.includes("--full"), ownEngine: flag("--engine") === "root" });
   for (const l of res.lines) console.log(l);
   process.exit(res.code);
 }

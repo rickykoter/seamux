@@ -48,7 +48,7 @@ import * as CI from "./lib/ci.mjs";
 import * as STACK from "./lib/stack.mjs";
 import * as WATCH from "./lib/watch.mjs";
 import * as SCN from "./lib/scenarios.mjs";
-import { JUDGE_TIMEOUT_S, staleLines } from "./lib/judge.mjs";
+import { JUDGE_TIMEOUT_S, staleLines, engineSays } from "./lib/judge.mjs";
 import { loopProblems, expandLoops, isLoopTarget, uncitedLoops, movedProgress } from "./lib/loop.mjs";
 import { NOTES_SUFFIX, readNoteLines, foldNotes, notedSlugs, fileNote, closeNote, openNotes } from "./lib/notes.mjs";
 import {
@@ -533,7 +533,7 @@ function scenariosExec(cur, slug, root) {
     if (own.error) return { ...cur.exec, steps: [{ kind: "run", command: `printf '%s\\n' ${shq(own.error)} >&2; exit 3` }] };
     judge = own.judge;
   }
-  const command = `${shq(process.execPath)} ${shq(judge)} run ${shq(slug)} --timeout ${Number(t)}` +
+  const command = `${shq(process.execPath)} ${shq(judge)} run ${shq(slug)} --timeout ${Number(t)}${cur.engine === "root" ? " --engine root" : ""}` +
     (typeof cur.threshold === "number" ? ` --threshold ${Number(cur.threshold)}` : "");
   return { ...cur.exec, steps: [{ kind: "run", command }] };
 }
@@ -6481,7 +6481,7 @@ function scenariosCmd(args, flags) {
     if (flags.json) {
       process.stdout.write(JSON.stringify({ slug, count: t ? t.count : 0, titles: t ? t.titles : [], writtenAt: t ? t.writtenAt : "",
         edited: t ? t.edited : 0, last: v ? { at: v.at, head: v.head, threshold: v.threshold, pass: v.pass, scores, took: v.took || null,
-          engine: v.engine ? { own: !!v.engine.own, commit: v.engine.commit || "" } : null } : null, access }) + "\n");
+          engine: v.engine ? { own: !!v.engine.own, commit: v.engine.commit || "", dirty: !!v.engine.dirty } : null } : null, access }) + "\n");
       return;
     }
     if (!t) { say(`no scenarios for ${slug} yet: deep-plan scenarios write ${slug} (after the grade)`); return; }
@@ -6495,7 +6495,7 @@ function scenariosCmd(args, flags) {
     }
     if (v) say(`last judged ${String(v.at).slice(0, 16).replace("T", " ")} on ${String(v.head || "").slice(0, 8)}: ${v.pass ? "passed" : "not passed"} at ${v.threshold}` +
       (v.took ? `, in ${SCN.took(v.took.total)}` : "") +
-      (v.engine && v.engine.own ? `, by the plan root's own deep-plan${v.engine.commit ? ` at ${v.engine.commit.slice(0, 8)}` : ""}` : ""));
+      (v.engine && v.engine.own ? (v.carried ? `; the ${v.judged} judged in that run by ${engineSays(v.engine)}` : `, by ${engineSays(v.engine)}`) : ""));
     if (access) say(`the access log holds ${access} refused attempt(s) to read them`);
     const rs = SCN.revisionState(slug);
     if (rs.stale) say(rs.written ? (rs.waiting ? `stale: ${rs.waiting} proposed revision(s) after an amend wait for the person (deep-plan scenarios show ${slug}, in their own shell)`
@@ -6534,7 +6534,7 @@ function scenariosCmd(args, flags) {
     if (!st) die(`no plan ${slug}`);
     const t = opt("--threshold");
     if (t !== undefined && !(Number(t) >= 0 && Number(t) <= 1)) die(`--threshold is a number from 0 to 1 (got ${t})`);
-    const r = spawnSync(process.execPath, [own ? own.judge : path.join(HERE, "lib", "judge.mjs"), "run", slug, "--full",
+    const r = spawnSync(process.execPath, [own ? own.judge : path.join(HERE, "lib", "judge.mjs"), "run", slug, "--full", ...(own ? ["--engine", "root"] : []),
       ...(t !== undefined ? ["--threshold", t] : []), ...(opt("--model") ? ["--model", opt("--model")] : [])],
       { cwd: st.root, stdio: "inherit", env: { ...process.env, DEEP_PLAN_ROOT: st.root } });
     process.exitCode = r.status === null ? 1 : r.status;

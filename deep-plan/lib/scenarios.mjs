@@ -1242,8 +1242,10 @@ export function scenariosPage(slug, key) {
   };
 
   // The status line: what the person most needs first.
-  const ownJudge = v && v.engine && v.engine.own
-    ? `, by the branch's own deep-plan${v.engine.commit ? ` at <code>${esc(String(v.engine.commit).slice(0, 8))}</code>` : ""}` : "";
+  // Who judged, when it was the branch's own deep-plan; with carried
+  // scores, only this run's were its (the carried ones keep their run).
+  const ownJudge = !(v && v.engine && v.engine.own) ? ""
+    : `${v.carried ? `; the ${esc(v.judged)} judged in that run` : ""}, by the branch's own deep-plan${v.engine.commit ? ` at <code>${esc(String(v.engine.commit).slice(0, 8))}</code>` : ""}${v.engine.dirty ? " with uncommitted edits" : ""}`;
   const rerun = `<span class="dim">Judge every scenario${v ? " again" : ""}: <code>deep-plan scenarios judge ${esc(slug)}</code></span>`;
   const others = judged ? list.filter(s => stand(s) !== "passes" && stand(s) !== "fails").length : 0;
   const status = !doc ? `<div class="status">No scenarios yet: run <code>deep-plan scenarios write ${esc(slug)}</code>.</div>`

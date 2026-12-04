@@ -10160,12 +10160,13 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
   const m1 = marks();
   ok("own engine: a check run with engine root runs the root's deep-plan/lib/judge.mjs, not this engine's",
     r.status === 0 && chk("oe-a").status === "pass" && m1.length === 1 && m1[0].what === "judge" && m1[0].argv[0] === "run" && m1[0].argv[1] === "oe-a" &&
+    m1[0].argv.join(" ").includes("--engine root") &&
     /OWN-JUDGE ran/.test(runLog(r)), r.stdout + r.stderr + JSON.stringify(m1));
   ok("own engine: the shared engine pointer is untouched by the run", ptr() === before && before !== "");
   r = oc(R, "scenarios", "judge", "oe-a", "--engine", "root");
   const m2 = marks().slice(1);
   ok("own engine: scenarios judge --engine root runs the root's judge, as a full run",
-    r.status === 0 && m2.length === 1 && m2[0].what === "judge" && m2[0].argv.includes("--full"), r.stdout + r.stderr + JSON.stringify(m2));
+    r.status === 0 && m2.length === 1 && m2[0].what === "judge" && m2[0].argv.includes("--full") && m2[0].argv.join(" ").includes("--engine root"), r.stdout + r.stderr + JSON.stringify(m2));
   r = oc(R, "scenarios", "write", "oe-a", "--engine", "root", "--model", "haiku");
   const m3 = marks().slice(2);
   ok("own engine: scenarios write --engine root runs the root's deep-plan CLI, with the engine pointer and shim sent to a temp folder",
@@ -10190,10 +10191,23 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
     marks().length === 3 && /scenarios write oe-c/.test(r.stdout + runLog(r)), r.stdout + runLog(r));
   // The verdict says which deep-plan judged; list and the page say when it was the root's.
   const JM = path.join(HERE, "lib", "judge.mjs");
-  const eo = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `import { engineOf } from ${JSON.stringify(JM)};
-    console.log(JSON.stringify([engineOf(${JSON.stringify(path.dirname(HERE))}), engineOf(${JSON.stringify(TMP)})]))`], { encoding: "utf8", env: OENV }).stdout || "null");
-  ok("own engine: engineOf names this deep-plan, its commit, and whether it sits in the plan root",
-    eo && eo[0].own === true && eo[1].own === false && /^[0-9a-f]{40}$/.test(eo[0].commit) && eo[0].dir === fs.realpathSync(HERE), JSON.stringify(eo));
+  // A checkout of its own with a deep-plan in it, to see dirty move.
+  const DR = path.join(TMP, "oe-dirty");
+  fs.mkdirSync(path.join(DR, "deep-plan", "lib"), { recursive: true });
+  fs.writeFileSync(path.join(DR, "deep-plan", "lib", "judge.mjs"), "// v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: DR });
+  const eoOf = () => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `import { engineOf, engineSays } from ${JSON.stringify(JM)};
+    const here = ${JSON.stringify(path.join(DR, "deep-plan"))}, root = ${JSON.stringify(DR)};
+    const a = engineOf(root, { asked: true, here }), b = engineOf(root, { here }), c = engineOf(${JSON.stringify(TMP + "/elsewhere")}, { asked: true, here });
+    console.log(JSON.stringify([a, b, c, engineSays(a)]))`], { encoding: "utf8", env: OENV }).stdout || "null");
+  const eo = eoOf();
+  fs.writeFileSync(path.join(DR, "deep-plan", "lib", "judge.mjs"), "// v2, not committed\n");
+  const eo2 = eoOf();
+  ok("own engine: engineOf calls it the root's own only when asked for and inside the root, with its commit",
+    eo && eo[0].own === true && eo[1].own === false && eo[2].own === false && /^[0-9a-f]{40}$/.test(eo[0].commit) && eo[0].dirty === false &&
+    eo[0].dir === fs.realpathSync(path.join(DR, "deep-plan")) && eo[3] === `the plan root's own deep-plan at ${eo[0].commit.slice(0, 8)}`, JSON.stringify(eo));
+  ok("own engine: uncommitted edits to the judging deep-plan are recorded as dirty and said",
+    eo2 && eo2[0].dirty === true && /at [0-9a-f]{8} with uncommitted edits$/.test(eo2[3]), JSON.stringify(eo2));
   const SC = path.join(HERE, "lib", "scenarios.mjs");
   spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
     S.saveScenarios("oe-a", { slug: "oe-a", version: 1, scenarios: [{ id: "s1", title: "Own one", body: "b" }] }, { by: "writer" });
@@ -10206,6 +10220,16 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
     const p = S.scenariosPage("oe-a", S.pageKey("oe-a")); console.log(typeof p === "string" ? p : JSON.stringify(p));`], { encoding: "utf8", env: OENV }).stdout || "";
   ok("own engine: the scenarios page says the branch's own deep-plan judged",
     /by the branch's own deep-plan at <code>01234567<\/code>/.test(page), page.slice(0, 300));
+  // Carried scores came from earlier runs: only this run's are the branch's.
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    S.saveVerdict("oe-a", { at: new Date(Date.now() + 1000).toISOString(), head: "abcdef1234", threshold: 0.7, model: "m", pass: true, full: false, judged: 1, carried: 1,
+      scores: [{ id: "s1", title: "Own one", score: 1 }], engine: { dir: "/x/deep-plan", commit: "0123456789abcdef", own: true, dirty: true } });`], { encoding: "utf8", env: OENV });
+  const lc = oc(R, "scenarios", "list", "oe-a").stdout;
+  const pc = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    console.log(S.scenariosPage("oe-a", S.pageKey("oe-a")))`], { encoding: "utf8", env: OENV }).stdout || "";
+  ok("own engine: with carried scores, list and the page credit the branch's deep-plan only with the run's own, and say it had uncommitted edits",
+    /; the 1 judged in that run by the plan root's own deep-plan at 01234567 with uncommitted edits/.test(lc) &&
+    /; the 1 judged in that run, by the branch's own deep-plan at <code>01234567<\/code> with uncommitted edits/.test(pc), lc);
 }
 
 // The repo policy (ADR 0108): read from the base branch, levels per path,
