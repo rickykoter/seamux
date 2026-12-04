@@ -1,0 +1,130 @@
+// The guest page's model (plan share-session): which screen shows, from
+// the invite link through the knock to being in and out again; each
+// guest's initials and colour; the level badge. Pure, so guest_probe.ts
+// runs it under Node.
+
+export type Level = "read-write" | "read-only";
+export type Person = { id: number; name: string; level: Level; typing: boolean };
+
+/** Every screen the page can show. "in" is the terminal; the rest are a
+ *  card over it. */
+export type Screen =
+  | { s: "nolink" }
+  | { s: "name" }
+  | { s: "knocking" }
+  | { s: "waiting" }
+  | { s: "in"; id: number; level: Level; name: string; title: string }
+  | { s: "out"; why: string };
+
+/** What moves the page from one screen to the next: a message from the
+ *  server, the person pressing Join, or the socket closing. */
+export type Event =
+  | { t: "join" }
+  | { t: "waiting" }
+  | { t: "admitted"; id: number; level: Level; name: string; title?: string }
+  | { t: "denied"; why: string }
+  | { t: "ended"; why: string }
+  | { t: "closed" };
+
+/** The first screen: a name to give, or a page opened without a link. */
+export function first(token: string): Screen {
+  return token ? { s: "name" } : { s: "nolink" };
+}
+
+/** The screen after `e`. A screen that is out stays out: a late close or
+ *  message can't take the page back in. */
+export function next(cur: Screen, e: Event): Screen {
+  if (cur.s === "out" || cur.s === "nolink") return cur;
+  switch (e.t) {
+    case "join":
+      return cur.s === "name" ? { s: "knocking" } : cur;
+    case "waiting":
+      return cur.s === "knocking" ? { s: "waiting" } : cur;
+    case "admitted":
+      return cur.s === "knocking" || cur.s === "waiting"
+        ? { s: "in", id: e.id, level: e.level === "read-write" ? "read-write" : "read-only", name: e.name, title: e.title ?? "" }
+        : cur;
+    case "denied":
+      return { s: "out", why: `denied:${e.why}` };
+    case "ended":
+      return { s: "out", why: e.why };
+    case "closed":
+      // A socket that closes with nothing said: the connection was lost.
+      return { s: "out", why: cur.s === "in" ? "lost" : "unreachable" };
+  }
+}
+
+/** What an "out" screen says: a title and a line. */
+export function outText(why: string): { title: string; line: string } {
+  switch (why) {
+    case "denied:invite":
+      return { title: "This link doesn't work", line: "It may be old: the host can make new links. Ask them for a fresh one." };
+    case "denied:host":
+      return { title: "The host said no", line: "You weren't let in this time." };
+    case "denied:timeout":
+      return { title: "No answer", line: "The host didn't answer in time. Try again when they're at their keyboard." };
+    case "denied:busy":
+      return { title: "Too many people waiting", line: "Try again in a minute." };
+    case "denied:ended":
+    case "stopped":
+      return { title: "Sharing has stopped", line: "The host stopped sharing this pane." };
+    case "kicked":
+      return { title: "You were removed", line: "The host ended your session." };
+    case "expired":
+      return { title: "This share has ended", line: "Shares end after 12 hours." };
+    case "exited":
+      return { title: "The session ended", line: "The program you were watching exited." };
+    case "slow":
+      return { title: "Your connection couldn't keep up", line: "The screen changed faster than it could reach you. Rejoin to catch up." };
+    case "lost":
+      return { title: "Connection lost", line: "The link to the host dropped. Rejoin to carry on." };
+    case "unreachable":
+      return { title: "Couldn't reach the host", line: "The share may have stopped, or the link is out of date." };
+    default:
+      return { title: "You're out", line: why.startsWith("denied:") ? "You weren't let in." : "The session ended." };
+  }
+}
+
+/** Whether rejoining makes sense from an "out" screen: not after a no. */
+export function canRejoin(why: string): boolean {
+  return ["lost", "slow", "unreachable", "denied:timeout", "denied:busy"].includes(why);
+}
+
+/** The invite token in a link's fragment ("#join=<token>"), or "". */
+export function tokenOf(hash: string): string {
+  const m = /(?:^#|&)join=([A-Za-z0-9_-]{16,128})(?:&|$)/.exec(hash);
+  return m ? m[1] : "";
+}
+
+/** Up to two initials for a name: "Sam Lee" → "SL", "ana" → "A". */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const pick = (w: string) => [...w][0]?.toUpperCase() ?? "";
+  if (!words.length) return "?";
+  return words.length === 1 ? pick(words[0]) : pick(words[0]) + pick(words[words.length - 1]);
+}
+
+/** The palette's hues for people, in order. */
+export const HUES = ["var(--term-4)", "var(--term-5)", "var(--term-6)", "var(--term-3)", "var(--term-2)", "var(--term-1)"];
+
+/** A person's colour: by id, so it holds for the session. */
+export function hue(id: number): string {
+  return HUES[Math.abs(id) % HUES.length];
+}
+
+/** The level badge. */
+export function badge(level: Level): { text: string; title: string } {
+  return level === "read-write"
+    ? { text: "read-write", title: "You can type into this terminal. What you type runs on the host's machine." }
+    : { text: "read-only", title: "You're watching. Your keyboard sends nothing." };
+}
+
+/** Whether keys go to the host. */
+export function canType(sc: Screen): boolean {
+  return sc.s === "in" && sc.level === "read-write";
+}
+
+/** People as the top bar shows them: you first, then by when they joined. */
+export function people(all: Person[], me: number): Person[] {
+  return [...all].sort((a, b) => (a.id === me ? -1 : b.id === me ? 1 : a.id - b.id));
+}

@@ -1,0 +1,248 @@
+// The page a guest opens from an invite link (plan share-session): give a
+// name, wait for the host's Allow, then see the shared terminal live on the
+// left, with the workspace's pages on the right (filled by the read-only
+// pages increment). The link's token lives in the URL fragment, which the
+// browser never sends to a server; it goes in the first WebSocket message.
+//
+// The terminal is set up as the app's NativeTerm is (font, everforest
+// colours, Unicode 11 widths), without the app's chrome. A read-only
+// guest's keyboard sends nothing; the server drops their keys as well.
+import { Terminal, type ITheme } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebglAddon } from "@xterm/addon-webgl";
+import "@xterm/xterm/css/xterm.css";
+import "./everforest.css";
+import "./guest.css";
+import { badge, canRejoin, canType, first, hue, initials, next, outText, people, tokenOf, type Event, type Person, type Screen } from "./guest_model";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const bar = { title: $("title"), people: $("people"), badge: $("badge") };
+const card = $<HTMLFormElement>("card");
+const cardWrap = $("card-wrap");
+const termEl = $("term");
+
+// The token: from the link, then kept for this tab only and taken off the
+// address bar, so it is not on screen or in a screenshot.
+const KEY = "seamux.share.token";
+const fromLink = tokenOf(location.hash);
+if (fromLink) {
+  sessionStorage.setItem(KEY, fromLink);
+  history.replaceState(null, "", location.pathname + location.search);
+}
+const token = fromLink || sessionStorage.getItem(KEY) || "";
+
+let screen: Screen = first(token);
+let ws: WebSocket | null = null;
+let everyone: Person[] = [];
+
+// ------------------------------------------------------------ the terminal
+
+/** The terminal's colours from everforest.css, in the mode in force. */
+function colours(): ITheme {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (k: string) => cs.getPropertyValue(`--term-${k}`).trim();
+  const names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
+  const t: Record<string, string> = {
+    background: v("bg"), foreground: v("text"), cursor: v("cursor"), cursorAccent: v("cursor-text"),
+    selectionBackground: v("selection"), selectionForeground: v("selection-text"),
+  };
+  for (let i = 0; i < 16; i++) t[i < 8 ? names[i] : "bright" + names[i - 8][0].toUpperCase() + names[i - 8].slice(1)] = v(String(i));
+  return t as ITheme;
+}
+
+const term = new Terminal({
+  fontFamily: "ui-monospace, Menlo, monospace",
+  fontSize: 12,
+  lineHeight: 1.25,
+  cursorBlink: false,
+  scrollback: 1000,
+  macOptionIsMeta: true,
+  allowProposedApi: true,
+  theme: colours(),
+});
+const fit = new FitAddon();
+term.loadAddon(fit);
+term.loadAddon(new Unicode11Addon());
+term.unicode.activeVersion = "11";
+term.open(termEl);
+try {
+  const gl = new WebglAddon();
+  gl.onContextLoss(() => gl.dispose());
+  term.loadAddon(gl);
+} catch {
+  // DOM rows, then.
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (term.options.theme = colours()));
+
+const enc = new TextEncoder();
+const sendKeys = (b: Uint8Array) => {
+  if (canType(screen) && ws?.readyState === WebSocket.OPEN) ws.send(b);
+};
+term.onData((d) => sendKeys(enc.encode(d)));
+term.onBinary((d) => sendKeys(Uint8Array.from(d, (c) => c.charCodeAt(0))));
+term.onResize(({ cols, rows }) => {
+  if (screen.s === "in" && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "resize", cols, rows }));
+});
+let fitTimer = 0;
+new ResizeObserver(() => {
+  clearTimeout(fitTimer);
+  fitTimer = window.setTimeout(() => fit.fit(), 40);
+}).observe(termEl);
+fit.fit();
+
+// ------------------------------------------------------------ the socket
+
+function connect(name: string): void {
+  ws?.close();
+  const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  sock.binaryType = "arraybuffer";
+  ws = sock;
+  sock.onopen = () => {
+    fit.fit();
+    sock.send(JSON.stringify({ t: "knock", name, token, cols: term.cols, rows: term.rows }));
+  };
+  sock.onmessage = (m) => {
+    if (sock !== ws) return;
+    if (m.data instanceof ArrayBuffer) {
+      term.write(new Uint8Array(m.data));
+      return;
+    }
+    let msg: { t?: string; guests?: Person[] } & Record<string, unknown>;
+    try {
+      msg = JSON.parse(String(m.data));
+    } catch {
+      return;
+    }
+    if (msg.t === "presence") {
+      everyone = msg.guests ?? [];
+      drawBar();
+      return;
+    }
+    if (msg.t === "admitted" || msg.t === "waiting" || msg.t === "denied" || msg.t === "ended") go(msg as unknown as Event);
+  };
+  sock.onclose = () => {
+    if (sock === ws) go({ t: "closed" });
+  };
+}
+
+function go(e: Event): void {
+  const was = screen.s;
+  screen = next(screen, e);
+  if (screen.s === "out") {
+    // Who is here is no longer known once out.
+    everyone = [];
+    if (ws) {
+      const s = ws;
+      ws = null;
+      s.close();
+    }
+  }
+  if (screen.s === "in" && was !== "in") {
+    term.reset();
+    term.focus();
+  }
+  draw();
+}
+
+// ------------------------------------------------------------ drawing
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function drawBar(): void {
+  const me = screen.s === "in" ? screen.id : -1;
+  bar.title.textContent = screen.s === "in" && screen.title ? screen.title : "seamux";
+  document.title = screen.s === "in" && screen.title ? `${screen.title} · seamux` : "seamux · shared pane";
+  bar.people.replaceChildren(
+    ...people(everyone, me).map((p) => {
+      const d = el("span", `who${p.typing ? " typing" : ""}${p.id === me ? " me" : ""}`, initials(p.name));
+      d.style.setProperty("--who", hue(p.id));
+      d.title = `${p.name}${p.id === me ? " (you)" : ""} · ${p.level === "read-write" ? "can type" : "watching"}${p.typing ? " · typing" : ""}`;
+      return d;
+    }),
+  );
+  if (screen.s === "in") {
+    const b = badge(screen.level);
+    bar.badge.hidden = false;
+    bar.badge.textContent = b.text;
+    bar.badge.title = b.title;
+    bar.badge.dataset.level = screen.level;
+  } else bar.badge.hidden = true;
+}
+
+/** The card over the terminal, for every screen but "in". */
+function drawCard(): void {
+  document.body.dataset.screen = screen.s;
+  cardWrap.hidden = screen.s === "in";
+  card.replaceChildren();
+  card.onsubmit = (e) => e.preventDefault();
+  const h = (t: string) => card.append(el("h1", "", t));
+  const p = (t: string, cls = "") => card.append(el("p", cls, t));
+  switch (screen.s) {
+    case "nolink":
+      h("Open your invite link");
+      p("This page needs the link the host sent you. Open that link instead.");
+      break;
+    case "name": {
+      h("Join a shared pane");
+      p("The host will see your name and decide whether to let you in.");
+      const input = el("input");
+      input.name = "name";
+      input.autocomplete = "name";
+      input.placeholder = "Your name";
+      input.maxLength = 40;
+      input.required = true;
+      input.value = localStorage.getItem("seamux.share.name") ?? "";
+      const join = el("button", "primary", "Ask to join");
+      join.type = "submit";
+      card.append(input, join);
+      card.onsubmit = (e) => {
+        e.preventDefault();
+        const name = input.value.trim();
+        if (!name) return input.focus();
+        localStorage.setItem("seamux.share.name", name);
+        go({ t: "join" });
+        connect(name);
+      };
+      queueMicrotask(() => input.focus());
+      break;
+    }
+    case "knocking":
+      h("Connecting…");
+      break;
+    case "waiting":
+      h("Waiting for the host");
+      p("They've been asked to let you in. Keep this page open.");
+      card.append(el("div", "dots"));
+      break;
+    case "out": {
+      const t = outText(screen.why);
+      h(t.title);
+      p(t.line);
+      if (canRejoin(screen.why) && token) {
+        const again = el("button", "primary", "Rejoin");
+        again.type = "button";
+        again.onclick = () => {
+          screen = first(token);
+          draw();
+        };
+        card.append(again);
+      }
+      break;
+    }
+    case "in":
+      break;
+  }
+}
+
+function draw(): void {
+  drawBar();
+  drawCard();
+}
+
+draw();

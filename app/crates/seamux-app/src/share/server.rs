@@ -55,6 +55,36 @@ const TYPING_FOR: Duration = Duration::from_secs(2);
 
 pub type OnChange = Arc<dyn Fn() + Send + Sync>;
 
+/// The guest page's files, by path under the built UI ("guest.html",
+/// "assets/guest-1a2b.js"): bytes and MIME type. The app reads them from
+/// its bundle; a test reads app/dist.
+pub type Assets = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
+
+/// Assets read from a built UI folder on disk (app/dist), for tests and
+/// for a dev build whose bundle has no copy.
+pub fn assets_from_dir(dir: std::path::PathBuf) -> Assets {
+    Arc::new(move |path: &str| {
+        let bytes = std::fs::read(dir.join(path)).ok()?;
+        Some((bytes, mime_of(path).to_string()))
+    })
+}
+
+/// The MIME type for a built asset's name.
+pub fn mime_of(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
 pub struct Options {
     pub target: Target,
     /// How long the invites (and so the share) last.
@@ -68,11 +98,17 @@ pub struct Options {
     /// Attach read-only guests with tmux's read-only flag. Always true in
     /// the app; a test turns it off to prove the server's own drop alone.
     pub tmux_read_only: bool,
+    /// The guest page's files. None serves a placeholder at /.
+    pub assets: Option<Assets>,
+    /// What guests see the share called (the workspace's title).
+    pub title: String,
 }
 
 impl Options {
     pub fn new(target: Target) -> Options {
         Options {
+            assets: None,
+            title: target.session.clone(),
             target,
             ttl: Duration::from_secs(12 * 3600),
             knock_wait: Duration::from_secs(120),
@@ -450,8 +486,13 @@ fn reason(code: u16) -> &'static str {
 }
 
 fn respond(conn: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::io::Result<()> {
+    respond_with(conn, code, ctype, body, "")
+}
+
+/// respond, with `extra` header lines (each ending in \r\n).
+fn respond_with(conn: &mut TcpStream, code: u16, ctype: &str, body: &[u8], extra: &str) -> std::io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {code} {}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {code} {}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{extra}Connection: close\r\n\r\n",
         reason(code),
         body.len()
     );
@@ -474,13 +515,37 @@ fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
     let path = req.path.split('?').next().unwrap_or("");
     match path {
         "/health" => respond(&mut conn, 200, "text/plain", b"ok"),
-        "/" => respond(&mut conn, 200, "text/html; charset=utf-8", PLACEHOLDER.as_bytes()),
+        "/" => match sh.opts.assets.as_ref().and_then(|a| a("guest.html")) {
+            Some((body, _)) => respond_with(&mut conn, 200, "text/html; charset=utf-8", &body, &page_headers(&host)),
+            None => respond(&mut conn, 200, "text/html; charset=utf-8", PLACEHOLDER.as_bytes()),
+        },
         "/ws" => upgrade(sh, conn, &req, &host),
-        _ => respond(&mut conn, 404, "text/plain", b"not found"),
+        p => match asset_name(p).and_then(|name| sh.opts.assets.as_ref().and_then(|a| a(&format!("assets/{name}")))) {
+            Some((body, mime)) => respond(&mut conn, 200, &mime, &body),
+            None => respond(&mut conn, 404, "text/plain", b"not found"),
+        },
     }
 }
 
-/// Until the guest page lands (it is a later increment), / says what this is.
+/// The file name in an /assets/<name> path, if it is a plain one: letters,
+/// digits, '-', '_' and '.', no leading dot, no folders. Nothing else of
+/// the app's bundle is served.
+pub fn asset_name(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("/assets/")?;
+    let plain = !name.is_empty() && name.len() <= 128 && !name.starts_with('.') && !name.contains("..")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    plain.then_some(name)
+}
+
+/// The guest page's own headers: scripts and styles only from here, the
+/// socket only to this host, and no other site may frame it.
+fn page_headers(host: &str) -> String {
+    format!(
+        "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' wss://{host} ws://{host}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\nX-Frame-Options: DENY\r\n"
+    )
+}
+
+/// Without the built guest page, / says what this is.
 const PLACEHOLDER: &str = "<!doctype html><meta charset=utf-8><title>seamux share</title><p>A seamux share. Open the invite link you were sent.</p>";
 
 fn has_token(v: Option<&String>, want: &str) -> bool {
@@ -612,7 +677,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let psock = conn.try_clone()?;
     let (tx, rx) = sync_channel::<Out>(QUEUE);
     std::thread::Builder::new().name("share-out".into()).spawn(move || drain(writer, rx))?;
-    let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name}).to_string()));
+    let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name, "title": sh.opts.title}).to_string()));
     {
         let mut st = sh.st.lock().unwrap();
         if st.ended.is_some() {

@@ -486,3 +486,114 @@ fn a_knock_trickled_byte_by_byte_is_cut_off_at_the_deadline() {
     }
     assert!(cut, "a trickled knock was still being read after {:?}", start.elapsed());
 }
+
+/// The whole raw response to a GET of `path` on 127.0.0.1.
+fn get_all(port: u16, path: &str) -> String {
+    let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[test]
+fn the_guest_page_and_its_assets_are_served_and_nothing_else_of_the_bundle() {
+    use seamux_app::share::server::{asset_name, assets_from_dir};
+    if !have_tmux() {
+        return;
+    }
+    // A built UI of its own: the real dist may be absent or stale.
+    let dir = std::env::temp_dir().join(format!("seamux-share-dist-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("guest.html"), "<!doctype html><title>guest</title><script type=module src=/assets/guest-abc.js></script>").unwrap();
+    std::fs::write(dir.join("index.html"), "the host's own page").unwrap();
+    std::fs::write(dir.join("assets/guest-abc.js"), "console.log(1)").unwrap();
+    std::fs::write(dir.join("assets/guest-abc.css"), "body{}").unwrap();
+    std::fs::write(dir.join("secret.txt"), "nope").unwrap();
+    let t = Tmux::new("assets");
+    let mut o = opts(&t);
+    o.assets = Some(assets_from_dir(dir.clone()));
+    o.title = "seamux · dev".into();
+    let s = Share::start(o).unwrap();
+    let port = s.port();
+
+    let page = get_all(port, "/");
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("<title>guest</title>"));
+    let csp = page.lines().find(|l| l.starts_with("Content-Security-Policy:")).expect("a CSP on the page");
+    assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"), "{csp}");
+    assert!(csp.contains(&format!("wss://127.0.0.1:{port}")), "the socket only to this host: {csp}");
+    let js = get_all(port, "/assets/guest-abc.js");
+    assert!(js.starts_with("HTTP/1.1 200") && js.contains("text/javascript") && js.ends_with("console.log(1)"), "{js}");
+    assert!(get_all(port, "/assets/guest-abc.css").contains("text/css"));
+    for bad in ["/index.html", "/guest.html", "/secret.txt", "/assets/../secret.txt", "/assets/..%2fsecret.txt", "/assets/", "/assets/.hidden", "/assets/a/b.js", "/assets/missing.js"] {
+        assert!(get_all(port, bad).starts_with("HTTP/1.1 404"), "{bad} is not served");
+    }
+    assert_eq!(asset_name("/assets/guest-abc.js"), Some("guest-abc.js"));
+    assert_eq!(asset_name("/assets/a%2fb"), None);
+
+    // The admitted message names the share.
+    let (_c, v) = admit(&s, port, &s.tokens().0, "Sam");
+    assert_eq!(v["title"], "seamux · dev");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn without_a_built_page_the_root_is_a_placeholder() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("noassets");
+    let s = Share::start(opts(&t)).unwrap();
+    let page = get_all(s.port(), "/");
+    assert!(page.starts_with("HTTP/1.1 200") && page.contains("Open the invite link"), "{page}");
+    assert!(get_all(s.port(), "/assets/guest-abc.js").starts_with("HTTP/1.1 404"));
+}
+
+/// The manual check's host, never run by the suite: a loopback share of a
+/// temp tmux session serving the built guest page (app/dist), which allows
+/// every knock and kicks a guest named "Kick Me" a moment after it joins.
+/// It writes {port, rw, ro} to $SEAMUX_GUEST_HOST/host.json and the pane's
+/// text to $SEAMUX_GUEST_HOST/pane.txt as it goes, and stops when
+/// $SEAMUX_GUEST_HOST/stop appears (or after 3 minutes). Run it with:
+///   SEAMUX_GUEST_HOST=<dir> cargo test -p seamux-app --test share_server guest_page_host -- --ignored
+#[test]
+#[ignore]
+fn guest_page_host() {
+    use seamux_app::share::server::assets_from_dir;
+    let out = std::path::PathBuf::from(std::env::var("SEAMUX_GUEST_HOST").expect("SEAMUX_GUEST_HOST"));
+    std::fs::create_dir_all(&out).unwrap();
+    let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
+    assert!(dist.join("guest.html").is_file(), "build the UI first (cd app && npm run build)");
+    let t = Tmux::new("guest-page");
+    let mut o = opts(&t);
+    o.knock_wait = Duration::from_secs(60);
+    o.assets = Some(assets_from_dir(dist));
+    o.title = "seamux · guest-page check".into();
+    let s = Share::start(o).unwrap();
+    let (rw, ro) = s.tokens();
+    std::fs::write(out.join("host.json"), json!({"port": s.port(), "rw": rw, "ro": ro}).to_string()).unwrap();
+    let mut seen_kick: Option<(u64, Instant)> = None;
+    let end = Instant::now() + Duration::from_secs(180);
+    while Instant::now() < end && !out.join("stop").exists() {
+        let st = s.state();
+        for k in &st.knocks {
+            let _ = s.answer(k.id, true);
+        }
+        if let Some(g) = st.guests.iter().find(|g| g.name == "Kick Me") {
+            match seen_kick {
+                Some((id, at)) if id == g.id && at.elapsed() > Duration::from_millis(1500) => {
+                    let _ = s.kick(g.id);
+                }
+                Some((id, _)) if id == g.id => {}
+                _ => seen_kick = Some((g.id, Instant::now())),
+            }
+        }
+        let _ = std::fs::write(out.join("pane.txt"), t.pane());
+        std::fs::write(out.join("guests.json"), serde_json::to_string(&st.guests.iter().map(|g| &g.name).collect::<Vec<_>>()).unwrap()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

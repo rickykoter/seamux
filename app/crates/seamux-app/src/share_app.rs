@@ -157,6 +157,17 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         let target = seamux_app::pty::target_for(&surface_id)?.ok_or("This pane is not a local tmux session, so it can't be shared.")?;
         let mut opts = Options::new(target);
         opts.on_change = Arc::new(changed);
+        if let Some(t) = title_of(&surface_id) {
+            opts.title = t;
+        }
+        // The guest page, from the app's own bundle (vite's guest.html entry).
+        if let Some(app) = app().get() {
+            let app = app.clone();
+            opts.assets = Some(Arc::new(move |path: &str| {
+                let a = app.asset_resolver().get(path.to_string())?;
+                Some((a.bytes, a.mime_type))
+            }));
+        }
         let share = Arc::new(Share::start(opts)?);
         let port = share.port();
         {
@@ -176,6 +187,14 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The workspace title guests see for `surface`, from the wall's last frame.
+fn title_of(surface: &str) -> Option<String> {
+    let frame = crate::wall_app::last_frame()?;
+    let t = frame.tiles.iter().find(|t| t.surface == surface)?;
+    let name = if t.workspace_title.is_empty() { &t.label } else { &t.workspace_title };
+    (!name.is_empty()).then(|| name.clone())
 }
 
 /// Start the tunnel for `share`, then watch it: the share ending stops the
