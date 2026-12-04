@@ -126,7 +126,13 @@ macro_rules! handlers {
             crate::bosun_app::bosun_report_run,
             crate::bosun_app::bosun_outbox,
             crate::bosun_app::bosun_outbox_send,
-            crate::bosun_app::bosun_outbox_drop
+            crate::bosun_app::bosun_outbox_drop,
+            crate::share_app::share_start,
+            crate::share_app::share_stop,
+            crate::share_app::share_state,
+            crate::share_app::share_answer,
+            crate::share_app::share_kick,
+            crate::share_app::share_new_links
         ]
     };
 }
@@ -160,6 +166,7 @@ mod park_watch;
 mod resume_watch;
 mod review_app;
 mod shell;
+mod share_app;
 mod stop_app;
 mod sync_watch;
 mod tuck_app;
@@ -332,11 +339,14 @@ fn start_watches(app: &rt::AppHandle) {
     std::thread::spawn(|| {
         shell::ensure_intent();
     });
+    // A tunnel a crash left running (plan share-session): stop it.
+    std::thread::spawn(seamux_app::share::tunnel::stop_left_over);
     // Notifications on the tmux backend; cmux posts its own.
     // The wall, the views and banners, rebuilt when something they
     // read changed (tmux only).
     hub_app::start(app.clone());
     review_app::start(app.clone());
+    share_app::start(app.clone());
     pr_watch::start(app.clone());
     // Merged PRs landed by their land recipes (plan landing).
     land_watch::start_watch(app.clone());
@@ -383,7 +393,11 @@ fn main() {
         .run(|app, e| match e {
             // A clean quit stops a review's agents. A crash or SIGKILL skips
             // this; the saved pgid and its start time catch that next launch.
-            tauri::RunEvent::Exit => review_app::stop_all(),
+            // A share's tunnel goes too: nothing stays exposed after quit.
+            tauri::RunEvent::Exit => {
+                review_app::stop_all();
+                seamux_app::share::tunnel::stop_all();
+            }
             // seamux://focus links (crew-resume, the sweep, a board in a browser).
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => {
