@@ -10388,7 +10388,7 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     p1.status === 0 && fs.readFileSync(path.join(R, "e2e", "promoted", "walk.mjs"), "utf8").includes("WALK-S1") &&
     fs.existsSync(path.join(R, "e2e", "promoted", "lib", "util.mjs")), p1.stdout + p1.stderr);
   ok("promote: prints a recipe that runs the script, matched to its folder, off by default",
-    rec && rec.id === "scenario-pm-s1" && rec.kind === "e2e" && rec.run === "node e2e/promoted/walk.mjs" && JSON.stringify(rec.match) === '["e2e/promoted/**"]' &&
+    rec && rec.id === "scenario-pm-s1" && rec.kind === "e2e" && rec.run === "node 'e2e/promoted/walk.mjs'" && JSON.stringify(rec.match) === '["e2e/promoted/**"]' &&
     rec.default === false && /Walk it: promoted from pm's scenario s1/.test(rec.note), p1.stdout);
   const p2 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted");
   const p3 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted", "--force");
@@ -10396,6 +10396,11 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const p4 = pc(PENV, "scenarios", "promote", "pm", "s2", "--to", "e2e/s2");
   ok("promote: a scenario with no passing run that kept scripts is refused",
     p4.status !== 0 && /no kept run of s2 passed with scripts/.test(p4.stderr) && !fs.existsSync(path.join(R, "e2e", "s2")), p4.stderr);
+  const p7 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/my walks");
+  const rec7 = (() => { const m = /\{[\s\S]*\}/.exec(p7.stdout); try { return m ? JSON.parse(m[0]) : null; } catch { return null; } })();
+  ok("promote: the recipe's run quotes the path, so a folder with a space or a shell character stays one argument",
+    p7.status === 0 && rec7 && rec7.run === "node 'e2e/my walks/walk.mjs'" &&
+    spawnSync("sh", ["-c", rec7.run.replace(/^node /, "cat ")], { cwd: R, encoding: "utf8" }).stdout.includes("WALK-S1"), p7.stdout + p7.stderr);
   const p5 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "../outside");
   const p6 = pc(PENV, "scenarios", "promote", "pm", "s9", "--to", "e2e/x");
   ok("promote: a folder outside the root, or an unknown scenario, is refused",

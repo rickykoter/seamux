@@ -6584,14 +6584,17 @@ function scenariosCmd(args, flags) {
       fs.copyFileSync(path.join(p.dir, ...`${id}/scripts/${n}`.split("/")), to2);
     }
     const relPosix = rel.split(path.sep).join("/");
-    const runner = n => /\.(m?js|cjs|ts)$/i.test(n) ? "node" : /\.py$/i.test(n) ? "python3" : "sh";
+    // TypeScript through node's type stripping (default from node 23.6, the
+    // flag for 22.6 on), so the recipe needs nothing installed.
+    const runner = n => /\.ts$/i.test(n) ? "node --experimental-strip-types" : /\.(m?js|cjs)$/i.test(n) ? "node" : /\.py$/i.test(n) ? "python3" : "sh";
     // What the recipe runs: a script the score listed, else one at the top
     // of the folder, else the first; a node script before a shell one.
     const listed = (p.listed || []).map(f => f.slice(`${id}/scripts/`.length));
     const pick = list => list.find(n => /\.(m?js|cjs|ts)$/i.test(n)) || list[0];
     const main = pick(listed) || pick(names.filter(n => !n.includes("/"))) || pick(names);
     const recipe = { id: `scenario-${slug}-${id}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 60), kind: "e2e",
-      run: `${runner(main)} ${relPosix}/${main}`, match: [`${relPosix}/**`], default: false,
+      // The path is quoted: the folder is the person's and the name the judge's.
+      run: `${runner(main)} ${shq(`${relPosix}/${main}`)}`, match: [`${relPosix}/**`], default: false,
       note: `${sc.title}: promoted from ${slug}'s scenario ${id}, scored ${p.score.toFixed(2)} on ${String(p.head).slice(0, 8)} (${String(p.at).slice(0, 10)})` };
     say(`copied ${names.length} script(s) from ${slug}'s scenario ${id} (the run of ${String(p.at).slice(0, 16).replace("T", " ")}, scored ${p.score.toFixed(2)}) to ${relPosix}/:`);
     for (const n of names) say(`  ${relPosix}/${n}`);
