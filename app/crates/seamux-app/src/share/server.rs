@@ -63,6 +63,14 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 /// How often the shared session is looked for: when it is gone, the share ends.
 const SESSION_LOOK: Duration = Duration::from_secs(3);
 
+/// The most history rows one request may ask for: the history-limit the app
+/// sets on its sessions (pty.rs).
+pub const HISTORY_MAX_LINES: u64 = 10_000;
+/// The least time between one guest's history requests: one sooner is dropped.
+pub const HISTORY_GAP: Duration = Duration::from_millis(250);
+/// The most bytes of history in one reply: past it, the oldest rows go.
+pub const HISTORY_MAX_BYTES: usize = 2 << 20;
+
 /// Knock and guest ids, unique across every share this process runs: a
 /// banner left from an earlier share names an id no later knock can have.
 static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -445,6 +453,32 @@ fn tick_loop(sh: Arc<Shared>) {
     }
 }
 
+/// The last `lines` rows of the shared pane's history (the rows above its
+/// screen), with their colour escapes, joined by CRLF, and how many there
+/// are. Read with capture-pane, which never puts the pane in copy mode, so
+/// no other client's screen moves. At most HISTORY_MAX_BYTES: past it, the
+/// oldest rows are left out. Nothing (and 0) when tmux can't be read.
+/// The target is "=<session>:": the session's active pane (a bare "=s"
+/// names no pane for capture-pane).
+pub fn history(t: &Target, lines: u64) -> (String, usize) {
+    let out = std::process::Command::new(crate::pty::tmux_bin())
+        .args(["-S", &t.socket, "capture-pane", "-p", "-e", "-S", &format!("-{lines}"), "-E", "-1", "-t", &format!("={}:", t.session)])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let Some(out) = out.ok().filter(|o| o.status.success()) else { return (String::new(), 0) };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut rows: Vec<&str> = text.lines().collect();
+    let mut size: usize = rows.iter().map(|r| r.len() + 2).sum();
+    let mut drop = 0;
+    while size > HISTORY_MAX_BYTES && drop < rows.len() {
+        size -= rows[drop].len() + 2;
+        drop += 1;
+    }
+    rows.drain(..drop);
+    (rows.join("\r\n"), rows.len())
+}
+
 /// Whether the shared tmux session still exists. A tmux that can't be run
 /// at all says nothing either way, and the share goes on.
 fn session_alive(t: &Target) -> bool {
@@ -800,6 +834,8 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
 
     // Keys and sizes up, until the socket ends (or the pump never started).
     let mut partial = None;
+    // When this guest's last history request was answered (plan share-guest-scroll).
+    let mut last_history: Option<Instant> = None;
     while pumped.is_ok() {
         match ws::read_message(&mut rd, true, &mut partial) {
             Ok(Message::Binary(b)) => {
@@ -826,6 +862,16 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                 if v["t"] == "resize" {
                     let d = |k: &str| v[k].as_u64().unwrap_or(0).clamp(10, 500) as u16;
                     let _ = pty.resize(d("cols"), d("rows"));
+                } else if v["t"] == "history" {
+                    // Read here, on this guest's own thread: one request at a
+                    // time, and one too soon after the last is dropped.
+                    if last_history.is_some_and(|t| t.elapsed() < HISTORY_GAP) {
+                        continue;
+                    }
+                    let lines = v["lines"].as_u64().unwrap_or(0).clamp(1, HISTORY_MAX_LINES);
+                    let (data, rows) = history(&sh.opts.target, lines);
+                    last_history = Some(Instant::now());
+                    let _ = tx.try_send(Out::Text(json!({"t": "history", "data": data, "rows": rows}).to_string()));
                 }
             }
             Ok(Message::Ping(p)) => {
