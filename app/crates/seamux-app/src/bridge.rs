@@ -361,18 +361,18 @@ mod tests {
         // for a folder that is no worktree is none.
         let (code, body) = post(port, r#"{"cmd":"landing_get","args":{"cwd":"/nonexistent/seamux-bridge","merge":"abc"}}"#, "application/json");
         assert_eq!((code, body.as_str()), (200, "null"), "landing_get over the bridge");
-        let (code, body) = post(port, r#"{"cmd":"window_seen"}"#, "application/json");
+        let (code, body) = post(port, r#"{"cmd":"home_dir"}"#, "application/json");
         assert_eq!(code, 200, "a plain command: {body}");
-        assert!(body == "true" || body == "false", "window_seen is a bool: {body}");
+        assert!(body.starts_with('"') && body.ends_with('"'), "home_dir is a string: {body}");
         // An unknown command is an error, not a hang; a text POST is refused.
         let (code, _) = post(port, r#"{"cmd":"no_such_command"}"#, "application/json");
         assert_eq!(code, 400);
-        let (code, _) = post(port, r#"{"cmd":"window_seen"}"#, "text/plain");
+        let (code, _) = post(port, r#"{"cmd":"home_dir"}"#, "text/plain");
         assert_eq!(code, 415);
         // A rebound name is refused; the page's own localhost port is not.
-        let (code, _) = post_as(port, r#"{"cmd":"window_seen"}"#, "application/json", "evil.example:80");
+        let (code, _) = post_as(port, r#"{"cmd":"home_dir"}"#, "application/json", "evil.example:80");
         assert_eq!(code, 403);
-        let (code, _) = post_as(port, r#"{"cmd":"window_seen"}"#, "application/json", "localhost:5173");
+        let (code, _) = post_as(port, r#"{"cmd":"home_dir"}"#, "application/json", "localhost:5173");
         assert_eq!(code, 200);
         // A command handed a channel is refused at once, not left waiting.
         let (code, body) = post(port, r#"{"cmd":"new_ws_create","args":{"form":{},"onStep":"__CHANNEL__:9"}}"#, "application/json");
