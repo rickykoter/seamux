@@ -160,6 +160,9 @@ def scan(text):
 
 
 def main(argv):
+    if "--help" in argv or "-h" in argv:
+        print(__doc__.strip())
+        return
     as_json = "--json" in argv
     files = [a for a in argv if a != "--json"]
     sources = [(f, open(f, encoding="utf-8").read()) for f in files] or [("stdin", sys.stdin.read())]

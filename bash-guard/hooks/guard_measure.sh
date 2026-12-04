@@ -19,7 +19,7 @@
 # everything there.
 #
 # It is bounded: one watchdog stops the whole measurement after
-# M_SECONDS, well inside the hook's 5 s timeout, and the refusal then says
+# M_SECONDS, well inside the hook's 15 s timeout, and the refusal then says
 # it was not measured. Runs under macOS's /bin/bash 3.2.
 
 M_SECONDS=1.5
