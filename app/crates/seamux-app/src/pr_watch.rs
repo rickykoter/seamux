@@ -17,7 +17,7 @@ use std::time::Duration;
 use crew_core::backend::Kind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::AppHandle;
+use crate::rt::AppHandle;
 
 use crate::notify_app::{self, NoteKind};
 

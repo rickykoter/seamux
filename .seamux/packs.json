@@ -51,7 +51,7 @@
         "recipe:crew-store-rust": "a2385658f9d2",
         "recipe:app-ui-release": "d7ad6b6501fe",
         "recipe:seamux-app": "02b0748ffb54",
-        "scenarios:style": "b31f2713bab5",
+        "scenarios:style": "6dbf3a19f8bf",
         "policy": "c7dddf17671b",
         "scenarios:harness": "1c8467f3359b",
         "recipe:plugin-validate": "3c757db74f79",

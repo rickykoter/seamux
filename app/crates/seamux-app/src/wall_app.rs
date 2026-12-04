@@ -192,7 +192,7 @@ pub async fn move_native(surface_id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn wall_jump(app: AppHandle, surface_id: String) -> Result<(), String> {
+pub async fn wall_jump(app: crate::rt::AppHandle, surface_id: String) -> Result<(), String> {
     // On the app's tmux there is no cmux to jump to: the Dock shows the pane,
     // as a banner's click does.
     if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {

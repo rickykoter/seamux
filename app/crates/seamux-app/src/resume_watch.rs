@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use crew_board::ask::Runner;
 use crew_core::status::{self, Limited, Pane};
-use tauri::AppHandle;
+use crate::rt::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
 /// How often the pane files are read.
@@ -194,6 +194,9 @@ fn runner_for(surface: &str) -> Option<Box<dyn Runner>> {
 }
 
 fn notify(app: &AppHandle, title: &str, body: &str) {
+    if crate::rt::bridged_banner("resume", title, body, serde_json::Value::Null) {
+        return;
+    }
     let _ = app.notification().builder().title(title).body(body).sound("Basso").show();
 }
 

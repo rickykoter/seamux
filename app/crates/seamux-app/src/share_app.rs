@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use seamux_app::share::server::{GuestView, KnockView};
 use seamux_app::share::{tunnel, Options, Share, Tunnel};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::rt::AppHandle;
+use tauri::Emitter;
 
 /// What the page draws: the share's status and everything the popover shows.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]

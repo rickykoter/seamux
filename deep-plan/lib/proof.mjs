@@ -36,7 +36,7 @@ const mdText = s => String(s || "").replace(/[\r\n]+/g, " ").replace(/([\\`*_[\]
 // Build the proof directory from runs: [{ n, id, name, dir (abs evidence
 // dir), ev (readEvidence) }]. Returns { dir, md, files } — files are the
 // names inside dir that proof.md references (what --attach uploads).
-export function buildProof(slug, out, runs, { title = "" } = {}) {
+export function buildProof(slug, out, runs, { title = "", scenarios = null } = {}) {
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
   const files = [];
@@ -64,10 +64,41 @@ export function buildProof(slug, out, runs, { title = "" } = {}) {
         `   ![${mdText(s.label)}](./${name})`, "");
     }
   }
+  if (scenarios && scenarios.items && scenarios.items.length) parts.push(...scenariosPart(out, scenarios, files));
   parts.push(CLOSE);
   const md = parts.join("\n") + "\n";
   fs.writeFileSync(path.join(out, "proof.md"), md);
   return { dir: out, md, files };
+}
+
+// The scenarios' part of the proof (scenarios.mjs proofScenarios): the
+// run, a table of every scenario, then each one's reason and screenshots.
+// Their steps, acceptance and hint are never in it. Copies the screenshots
+// into out and adds their names to files.
+const score = n => (typeof n === "number" ? n.toFixed(2) : "–");
+function scenariosPart(out, { v, threshold, items }, files) {
+  const at = String(v.head || "").slice(0, 8);
+  const th = typeof threshold === "number" ? threshold : v.threshold;
+  const passed = items.filter(x => x.passed !== false).length;
+  const parts = ["#### Scenarios", "",
+    `Judged by ${mdText(v.model || "the judge")} on ${at}: ${passed} of ${items.length} at or above ${score(th)}.`, "",
+    "| | Scenario | Score | Harness |", "|---|---|---|---|",
+    ...items.map(x => `| ${mdText(x.id)} | ${mdText(x.title)} | ${score(x.score)} | ${mdText(x.harness || "default")} |`), ""];
+  for (const x of items) {
+    parts.push(`##### ${mdText(x.id)}: ${mdText(x.title)} (${score(x.score)})`, "");
+    if (x.reason) parts.push(mdText(x.reason.length > 1200 ? x.reason.slice(0, 1200) + "…" : x.reason), "");
+    let k = 0;
+    for (const s of x.shots || []) {
+      if (!fs.existsSync(s.abs)) continue;
+      k++;
+      const name = `scenario-${String(x.id).replace(/[^a-z0-9._-]+/gi, "_")}-${String(k).padStart(2, "0")}${path.extname(s.abs).toLowerCase()}`;
+      fs.copyFileSync(s.abs, path.join(out, name));
+      files.push(name);
+      const cap = s.note || path.basename(s.path);
+      parts.push(`${k}. ${mdText(cap)}`, "", `   ![${mdText(cap)}](./${name})`, "");
+    }
+  }
+  return parts;
 }
 
 // The PR body with its proof section replaced, or the section appended.

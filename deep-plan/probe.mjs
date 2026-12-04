@@ -49,6 +49,9 @@ const ENV = {
   DEEP_PLAN_VENDOR_DIR: path.join(TMP, "vendor"),
   DEEP_PLAN_ENGINE_FILE: path.join(TMP, "engine.json"),
   DEEP_PLAN_BIN_DIR: path.join(TMP, "shim-bin"),
+  // A judge run makes its harness cache folder (judge.mjs harnessCache):
+  // under TMP, never in the person's ~/.cache/deep-plan/harness.
+  DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "harness-cache"),
   DEEP_PLAN_MERMAID_SRC: path.join(TMP, "no-download-in-the-probe"),
   DEEP_PLAN_MERMAID: "",
   // Authoritative and empty: no lookout, so `diff` falls back to cmux diff and
@@ -2053,6 +2056,18 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
     both.every(b => b.code === 0 && b.url === both[0].url && b.url.endsWith("/health")) && alivePids.includes(String(rec().pid)),
     JSON.stringify(both));
   sv("serve", "--stop");
+  // A server another engine copy started: reused as it is, and said so.
+  const OTHER = path.join(TMP, "other-engine");
+  const fake = spawn("node", ["-e", `const h=require("http");const s=h.createServer((q,r)=>{r.setHeader("content-type","application/json");r.end(JSON.stringify({server:"deep-plan",pid:process.pid,root:${JSON.stringify(OTHER)}}))});s.listen(0,"127.0.0.1",()=>console.log(s.address().port))`], { stdio: ["ignore", "pipe", "ignore"] });
+  const fport = await new Promise(res => fake.stdout.once("data", d => res(Number(String(d).trim()))));
+  fs.writeFileSync(SENV.DEEP_PLAN_SERVE_FILE, JSON.stringify({ port: fport, token: "t", pid: fake.pid, version: "0", started: "" }));
+  r = sv("serve", "--url", "/health");
+  ok("serve: another engine copy's server is reused, and the run says whose it is and how to get its own",
+    r.status === 0 && r.stdout.trim() === `http://127.0.0.1:${fport}/health` &&
+    r.stderr.includes(`is another engine copy's (${OTHER})`) && /DEEP_PLAN_SERVE_FILE=/.test(r.stderr) &&
+    (r.stderr.match(/another engine copy/g) || []).length === 1, r.stdout + r.stderr);
+  fake.kill();
+  fs.rmSync(SENV.DEEP_PLAN_SERVE_FILE, { force: true });
 }
 
 // -------------------------------------------------- a parked plan must not deadlock a live one
@@ -9369,6 +9384,18 @@ if (want("refactor loops expand at render")) {
 // (DEEP_PLAN_CLAUDE), the sealed folder lives under TMP, and nothing here
 // spends a token or reaches a real store.
 if (want("scenarios: sealed, judged, refused to the builder")) {
+  // Each response's body is read, and a failed request names its URL (keys
+  // and tokens elided), so a crash here says which page it was.
+  const fetch = async (url, opts) => {
+    let res, body;
+    try { res = await globalThis.fetch(url, opts); body = await res.text(); }
+    catch (e) {
+      let tail = "";
+      try { tail = fs.readFileSync(path.join(SV, "serve.log"), "utf8").trim().split("\n").slice(-12).join("\n"); } catch { /* no log */ }
+      throw new Error(`fetch ${String(url).replace(/([?&][kt]=)[^&]+/g, "$1…")}: ${e.message} (${e.cause && e.cause.code || "?"})${tail ? `\nthe page server's log:\n${tail}` : ""}`);
+    }
+    return { status: res.status, ok: res.ok, headers: res.headers, text: async () => body, json: async () => JSON.parse(body) };
+  };
   const SR = path.join(TMP, "scn-root");
   fs.mkdirSync(path.join(SR, ".seamux"), { recursive: true });
   const G = "git -c user.email=probe@deep-plan -c user.name=probe";
@@ -9401,6 +9428,23 @@ else if (tools === "") out = { scenarios: [
 else {
   const s = JSON.parse(fs.readFileSync(${JSON.stringify(FSCORES)}, "utf8"));
   if (s === "garbage") { console.log("not json"); process.exit(1); }
+  // Evidence, as a judge keeps it: a score with no evidence field saves a
+  // log in its scenario's folder and lists it; files: {rel: text} writes
+  // those (a list names them); evidence given as is is passed through.
+  const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+  for (const x of Array.isArray(s) ? s : []) {
+    if (!ev) break;
+    if (x.files) for (const [rel, text] of Object.entries(x.files)) {
+      require("path").dirname(rel) && fs.mkdirSync(require("path").join(ev, require("path").dirname(rel)), { recursive: true });
+      fs.writeFileSync(require("path").join(ev, rel), text);
+    }
+    if (x.evidence === undefined) {
+      if (!x.files) { fs.mkdirSync(ev + "/" + x.id, { recursive: true }); fs.writeFileSync(ev + "/" + x.id + "/run.log", "$ deep-plan status\\nok\\nexit 0\\n"); }
+      x.evidence = x.files ? Object.keys(x.files).map(path => ({ path, note: "saved" })) : [{ path: x.id + "/run.log", note: "the command and its output" }];
+    }
+    if (x.kind === undefined) x.kind = "cli";
+    delete x.files;
+  }
   out = { scores: s };
 }
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
@@ -9725,7 +9769,10 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   // The page: behind the plan's own key, not serve's token.
   const SV = path.join(TMP, "scn-serve");
   fs.mkdirSync(SV, { recursive: true });
-  const VENV = { ...SENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "4000",
+  // Two minutes idle, not seconds: under load the commands between fetches
+  // outlast a short timer, and the server would exit before the next fetch
+  // (ECONNRESET). The section stops it at its end.
+  const VENV = { ...SENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "120000",
     LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk.json"), DEEP_PLAN_OPENER: "true" };
   r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "scn-a"], { encoding: "utf8", env: VENV, cwd: SR });
   ok("scenarios show: opens the keyed page and, off a terminal, never prints the key",
@@ -9858,7 +9905,613 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     { encoding: "utf8", env: VENV }).stdout.trim();
   ok("scenarios page: serve's log never holds the page key: it is redacted from every line (delivery f13)",
     !fs.readFileSync(SVLOG, "utf8").includes(KEY) && red === "FAIL GET /scenarios/x?k=<redacted>&op=save: boom", red);
+
+  // Evidence: what the judge kept, held to the rules, sealed beside the
+  // verdict, counted for the builder and shown to the person.
+  {
+    const [a, b] = sealedDoc().scenarios.map(x => x.id);
+    const vlast = () => JSON.parse(fs.readFileSync(path.join(SEALED, "scn-a", "verdicts.json"), "utf8")).last;
+    const evDirs = () => fs.readdirSync(path.join(SEALED, "scn-a")).filter(f => /^evidence-\d+$/.test(f)).sort();
+    const PNG = "PNG-BYTES";
+    scores([{ id: a, score: 0.95, reason: "R-UI", kind: "ui", files: { [`${a}/01-after.png`]: PNG, [`${a}/02.log`]: "$ ls\nok\n" } },
+      { id: b, score: 0.9, reason: "R-CLI" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    const jv = calls().pop() || {};
+    let v = vlast();
+    const dir = evDirs().pop() || "";
+    ok("scenarios evidence: the judge's shell and prompt name an evidence folder, and the schema asks each score for a kind and its evidence",
+      /export EVIDENCE_DIR='[^']*dp-judge-[^']*\/evidence'/.test(jv.envFile) && /Keep the evidence you judge by/.test(jv.prompt) &&
+      /a screenshot/.test(jv.prompt) && /a Playwright trace/.test(jv.prompt) && /the command and its output/.test(jv.prompt) &&
+      jv.args.some(x => /"kind":\{"type":"string","enum":\["ui","cli"\]\}/.test(x) && /"evidence":\{"type":"array"/.test(x)), jv.envFile);
+    ok("scenarios evidence: a ui pass with a screenshot and a cli pass with a log pass, and the folder is copied beside the verdict under its stamp",
+      r.status === 0 && v.pass && dir === `evidence-${v.at.replace(/[^0-9]/g, "").slice(0, 17)}` &&
+      fs.readFileSync(path.join(SEALED, "scn-a", dir, a, "01-after.png"), "utf8") === PNG && fs.existsSync(path.join(SEALED, "scn-a", dir, b, "run.log")) &&
+      v.scores[0].kind === "ui" && v.scores[0].evidence.map(e => e.path).join(",") === `${a}/01-after.png,${a}/02.log` &&
+      v.scores[0].evidenceRun === dir.slice("evidence-".length) && v.evidence.files === 3 && !/R-UI|01-after/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+    scores([{ id: a, score: 0.9, reason: "R-NOPIC", kind: "ui", files: { [`${a}/only.log`]: "x" } },
+      { id: b, score: 0.9, reason: "R-GONE", evidence: [{ path: `${b}/never-saved.log` }, { path: "../../../../etc/hosts" }, { path: "/etc/hosts" }] }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    ok("scenarios evidence: a ui pass with no screenshot, and a pass whose files are missing or outside the folder, count as unscored",
+      r.status !== 0 && new RegExp(`0\\.00 {2}${a} [^\\n]*\\[unscored\\]`).test(r.stdout) && new RegExp(`0\\.00 {2}${b} [^\\n]*\\[unscored\\]`).test(r.stdout) &&
+      /kept no screenshot for this ui score[^]*R-NOPIC/.test(v.scores[0].reason) && /kept no evidence for this score/.test(v.scores[1].reason) &&
+      !v.scores[1].evidence && /without the evidence it saved/.test(r.stdout), r.stdout + JSON.stringify(v.scores));
+    scores([{ id: a, score: 1, reason: "R-OK", kind: "ui", files: { [`${a}/shot.png`]: PNG, [`${a}/page.html`]: "<script>alert(1)</script>" } },
+      { id: b, score: 0.3, reason: "R-LOW", cause: "product", evidence: [] }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    ok("scenarios evidence: a score below the threshold needs no evidence and keeps its own cause",
+      v.scores[1].score === 0.3 && v.scores[1].cause === "product" && v.scores[0].score === 1, JSON.stringify(v.scores));
+    const lt = sc("scenarios", "list", "scn-a").stdout, lj3 = JSON.parse(sc("scenarios", "list", "scn-a", "--json").stdout);
+    ok("scenarios evidence: list gives the builder a count per score, never a path",
+      lj3.last.scores[0].evidence === 2 && lj3.last.scores[1].evidence === 0 && /\(2 evidence files\)/.test(lt) &&
+      !/shot\.png|page\.html|evidence-\d/.test(lt + JSON.stringify(lj3)), lt);
+    // The page, through a fresh serve: the last one may be exiting on its idle
+    // timer while the judge ran, and a fetch then would be reset.
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "scn-a"], { encoding: "utf8", env: VENV, cwd: SR });
+    const EB = `http://127.0.0.1:${JSON.parse(fs.readFileSync(VENV.DEEP_PLAN_SERVE_FILE, "utf8")).port}`;
+    const st = v.scores[0].evidenceRun;
+    const pg = await (await fetch(`${EB}/scenarios/scn-a?k=${KEY}`)).text();
+    ok("scenarios page: each score shows what the judge kept: its pictures through the keyed file route, and its text in part",
+      pg.includes(`<img src="?k=${KEY}&amp;file=${encodeURIComponent(`${st}/${a}/shot.png`)}"`) && /What the judge kept \(2 files, ui\)/.test(pg) &&
+      pg.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), pg.slice(pg.indexOf("evidence"), pg.indexOf("evidence") + 600));
+    let fg = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${st}/${a}/shot.png`)}`);
+    ok("scenarios page: an evidence file is served with the key, as its type",
+      fg.status === 200 && fg.headers.get("content-type") === "image/png" && (await fg.text()) === PNG);
+    fg = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${st}/${a}/page.html`)}`);
+    ok("scenarios page: html the judge saved is served as sandboxed text, never as a page on this origin",
+      fg.status === 200 && /^text\/plain/.test(fg.headers.get("content-type")) && /sandbox/.test(fg.headers.get("content-security-policy") || "") &&
+      fg.headers.get("x-content-type-options") === "nosniff");
+    const nokey = await fetch(`${EB}/scenarios/scn-a?file=${encodeURIComponent(`${st}/${a}/shot.png`)}`);
+    const esc1 = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${st}/../verdicts.json`)}`);
+    const esc2 = await fetch(`${EB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent("../scn-a/verdicts.json")}`);
+    ok("scenarios page: an evidence file needs the key, and no path reaches outside a run's evidence folder",
+      nokey.status === 403 && esc1.status === 404 && esc2.status === 404, [nokey.status, esc1.status, esc2.status].join(" "));
+    // A carried pass whose evidence folder is gone is judged again (review f2).
+    fs.rmSync(path.join(SEALED, "scn-a", `evidence-${st}`), { recursive: true, force: true });
+    scores([{ id: a, score: 1, reason: "R-AGAIN", kind: "ui", files: { [`${a}/again.png`]: PNG } }, { id: b, score: 0.3, reason: "R-LOW2", cause: "product" }]);
+    spawnSync("node", ["--input-type=module", "-e", `import { judge } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
+      await judge({ slug: "scn-a", root: ${JSON.stringify(SR)}, threshold: 0.7 });`], { encoding: "utf8", env: SENV });
+    const jr2 = calls().pop() || {};
+    ok("scenarios evidence: a pass is carried only while its evidence is kept; once pruned, it is judged again",
+      jr2.prompt && jr2.prompt.includes(`"id": "${a}"`) && !vlast().scores[0].carried && vlast().scores[0].evidence[0].path === `${a}/again.png`, (jr2.prompt || "").slice(0, 300));
+    // No kind at all, and a listed file the sealed copy does not hold (review f1, f3).
+    scores([{ id: a, score: 0.9, reason: "R-NOKIND", kind: null }, { id: b, score: 0.9, reason: "R-CLI3" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    ok("scenarios evidence: a pass with no kind counts as unscored, since the screenshot rule cannot be applied to it",
+      /did not say whether this score is about a page/.test(vlast().scores[0].reason) && vlast().scores[0].score === 0 && vlast().scores[1].score === 0.9, JSON.stringify(vlast().scores));
+    const held = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import fs from "node:fs"; import path from "node:path"; import { holdToEvidence } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
+      const d = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "hold-")); fs.mkdirSync(path.join(d, "s1")); fs.writeFileSync(path.join(d, "s1", "a.log"), "x");
+      const g = { score: 1, kind: "cli", evidence: [{ path: "s1/a.log" }] };
+      const other = { id: "s2", score: 1, kind: "cli", evidence: [{ path: "s1/a.log" }] };
+      console.log(JSON.stringify({ inCopy: holdToEvidence(g, d, 0.8, new Set(["s1/a.log"])), notInCopy: holdToEvidence(g, d, 0.8, new Set()),
+        own: holdToEvidence({ ...g, id: "s1" }, d, 0.8), other: holdToEvidence(other, d, 0.8) }));`], { encoding: "utf8" }).stdout || "{}");
+    ok("scenarios evidence: a score is held to the sealed copy, so a file the copy dropped (past its cap) or lost does not back it",
+      held.inCopy && held.inCopy.n === 1 && held.notInCopy && held.notInCopy.n === 0 && /kept no evidence/.test(held.notInCopy.why), JSON.stringify(held));
+    ok("scenarios evidence: a score is backed only by files in its own scenario's folder, never another's (delivery f5)",
+      held.own && held.own.n === 1 && held.other && held.other.n === 0 && held.other.evidence.length === 0 && /kept no evidence/.test(held.other.why), JSON.stringify(held));
+    const pr = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import fs from "node:fs"; import path from "node:path";
+      import { saveVerdict, saveEvidence, sealedDir } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      const src = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "ev-src-")); fs.mkdirSync(path.join(src, "s1"));
+      fs.writeFileSync(path.join(src, "s1", "a.log"), "123456"); fs.writeFileSync(path.join(src, "s1", "b.log"), "123456");
+      fs.symlinkSync("/etc/hosts", path.join(src, "s1", "link.log"));
+      const stamps = []; let stamps0 = "";
+      for (let i = 0; i < 7; i++) { const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(); const st = at.replace(/[^0-9]/g, "").slice(0, 17);
+        stamps.push(st); saveEvidence("scn-ev", st, src); saveVerdict("scn-ev", { at, head: "a".repeat(40), pass: true, scores: [] }, "{}"); }
+      const left = fs.readdirSync(sealedDir("scn-ev")).filter(f => /^evidence-/.test(f)).sort();
+      for (let i = 0; i < 7; i++) { const at = new Date(Date.UTC(2026, 1, 1, 0, 0, i)).toISOString(); saveEvidence("scn-ev3", at.replace(/[^0-9]/g, "").slice(0, 17), src);
+        saveVerdict("scn-ev3", { at, head: "a".repeat(40), pass: true, scores: [{ id: "s1", score: 1, evidenceRun: stamps0 || (stamps0 = at.replace(/[^0-9]/g, "").slice(0, 17)), evidence: [{ path: "s1/a.log" }] }] }, "{}"); }
+      const held = fs.existsSync(path.join(sealedDir("scn-ev3"), "evidence-" + stamps0));
+      const capped = saveEvidence("scn-ev2", "20260101000000000", src, 10);
+      console.log(JSON.stringify({ left, first: stamps.slice(2).map(s => "evidence-" + s), capped, held,
+        link: fs.existsSync(path.join(sealedDir("scn-ev"), left[0], "s1", "link.log")) }));`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    ok("scenarios evidence: only the last five runs' evidence is kept, as with transcripts",
+      JSON.stringify(pr.left) === JSON.stringify(pr.first), JSON.stringify(pr));
+    ok("scenarios evidence: pruning never removes a folder the saved verdict still points to (a carried pass, review f4)", pr.held === true, JSON.stringify(pr));
+    ok("scenarios evidence: a run's copy stops at its cap and lists what it dropped, and links are never followed",
+      pr.capped && pr.capped.files === 1 && pr.capped.dropped.length === 1 && pr.link === false, JSON.stringify(pr));
+  }
   spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
+}
+
+// Named harnesses (judge-evidence increment 2): a scenario picks where it
+// runs, each harness's scenarios are judged in a run of their own, teardown
+// always runs, and env names reach the harness only while judgeEnv names
+// reach the judge's shell too. The judge is a fake; nothing leaves TMP.
+if (want("scenarios: named harnesses")) {
+  const R = path.join(TMP, "hn-root"), SEALED = path.join(TMP, "hn-sealed"), OUT = path.join(TMP, "hn-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const srv = "require('http').createServer((q,r)=>r.end('ok')).listen(process.env.PORT,'127.0.0.1')";
+  const rdy = "require('http').get('http://127.0.0.1:'+process.env.PORT,r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))";
+  const cfg = {
+    harness: { description: "the plain one", start: `node -e "${srv}"`, ready: `node -e "${rdy}"`, export: { BASE_URL: "http://127.0.0.1:$PORT/def" }, timeout: 20 },
+    harnesses: {
+      web: { description: "a deploy that needs a token", setup: `printf '%s|%s|%s' "\${HN_DEPLOY:-none}" "\${HN_LOGIN:-none}" "$HARNESS_CACHE" > '${OUT}/web-setup.txt'`,
+        start: `node -e "${srv}"`, ready: `node -e "${rdy}"`, teardown: `echo down > '${OUT}/web-teardown.txt'`,
+        export: { BASE_URL: "http://127.0.0.1:$PORT/web" }, env: ["HN_DEPLOY"], judgeEnv: ["HN_LOGIN"], timeout: 20 },
+      broken: { description: "never comes up", ready: "exit 1", teardown: `echo down > '${OUT}/broken-teardown.txt'`, timeout: 2 },
+      mute: { description: "its judge never answers", export: { BASE_URL: "http://127.0.0.1:$PORT/mute" } },
+    },
+  };
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify(cfg));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FLOG = path.join(TMP, "hn-claude.jsonl"), FAKE = path.join(TMP, "hn-claude");
+  // The fake judge: scores every scenario its prompt names 0.9, with a log
+  // saved as cli evidence, and records its prompt and env file.
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const fenced = input.split("The scenarios:")[1] || "";
+const ids = [...new Set([...fenced.matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, envFile, ids }) + "\\n");
+if (/BASE_URL='[^']*\\/mute'/.test(envFile)) { console.log("not json"); process.exit(1); }
+const scores = ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "$ curl\\nok\\n");
+  return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const HENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R,
+    DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "hn-cache"), HN_DEPLOY: "deploy-secret-1", HN_LOGIN: "login-2" };
+  delete HENV.CLAUDECODE; delete HENV.CARGO_HOME; delete HENV.RUSTUP_HOME;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const inNode = code => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`],
+    { encoding: "utf8", env: HENV }).stdout || "null");
+  inNode(`S.saveScenarios("hn", { slug: "hn", version: 1, scenarios: [
+    { id: "s1", title: "Plain one", body: "b" }, { id: "s2", title: "On web", body: "b", harness: "web" },
+    { id: "s3", title: "Also on web", body: "b", harness: "web" }, { id: "s4", title: "On broken", body: "b", harness: "broken" },
+    { id: "s5", title: "On a missing one", body: "b", harness: "nope" }] }, { by: "writer" }); S.pageKey("hn"); console.log("1")`);
+  const r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "hn", "--threshold", "0.8"], { encoding: "utf8", env: HENV, cwd: R });
+  const calls = fs.existsSync(FLOG) ? fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
+  const v = JSON.parse(fs.readFileSync(path.join(SEALED, "hn", "verdicts.json"), "utf8")).last;
+  const sc = id => v.scores.find(x => x.id === id) || {};
+  const base = c => (c.envFile.match(/export BASE_URL='([^']*)'/) || [])[1] || "";
+  ok("named harnesses: two judge calls, the default's first, each with its own scenarios and its own exports",
+    calls.length === 2 && JSON.stringify(calls[0].ids) === '["s1"]' && JSON.stringify(calls[1].ids) === '["s2","s3"]' &&
+    /\/def$/.test(base(calls[0])) && /\/web$/.test(base(calls[1])) && base(calls[0]).split("/")[2] !== base(calls[1]).split("/")[2] &&
+    calls[1].prompt.includes(base(calls[1])), JSON.stringify(calls.map(c => [c.ids, base(c)])) + r.stdout + r.stderr);
+  ok("named harnesses: a scenario on each harness that came up is scored; one whose harness did not come up scores start",
+    sc("s1").score === 0.9 && sc("s2").score === 0.9 && sc("s3").score === 0.9 && sc("s4").cause === "start" && /broken: the harness was not ready/.test(sc("s4").reason) &&
+    r.status === 1 && /not judged, broken: the harness was not ready within 2s/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+  ok("named harnesses: a scenario naming a harness the config lacks scores start, saying so",
+    sc("s5").cause === "start" && /no harness named nope/.test(sc("s5").reason), JSON.stringify(sc("s5")));
+  ok("named harnesses: the run is not full while a harness's scenarios went unjudged, and the verdict names what broke",
+    v.full === false && v.harnesses && v.harnesses.broken && v.harnesses.nope && !v.harness &&
+    JSON.stringify(v.harnessRuns) === '["default","web","broken","nope"]', JSON.stringify({ full: v.full, h: v.harnesses, runs: v.harnessRuns }));
+  ok("named harnesses: teardown runs after a ready that failed, and after a judging",
+    fs.existsSync(path.join(OUT, "broken-teardown.txt")) && fs.existsSync(path.join(OUT, "web-teardown.txt")) && /teardown \d+s/.test(r.stdout), r.stdout);
+  const seen = (() => { try { return fs.readFileSync(path.join(OUT, "web-setup.txt"), "utf8").split("|"); } catch { return []; } })();
+  ok("named harnesses: an env name and a judgeEnv name both reach the harness's commands",
+    seen[0] === "deploy-secret-1" && seen[1] === "login-2", seen.join("|"));
+  ok("named harnesses: a judgeEnv name reaches the judge's env file; an env name does not, and is unset there",
+    /export HN_LOGIN='login-2'/.test(calls[1].envFile) && !calls[1].envFile.includes("deploy-secret-1") && /^unset [^\n]*\bHN_DEPLOY\b/m.test(calls[1].envFile) &&
+    !/HN_LOGIN/.test(calls[0].envFile), calls[1] && calls[1].envFile);
+  ok("named harnesses: cargo and rustup find the person's homes, and HARNESS_CACHE is a folder per repo that outlives the run",
+    /export CARGO_HOME='[^']*\/\.cargo'/.test(calls[0].envFile) && /export RUSTUP_HOME='[^']*\/\.rustup'/.test(calls[0].envFile) &&
+    seen[2] && seen[2].startsWith(path.join(TMP, "hn-cache")) && fs.existsSync(seen[2]) && calls[0].envFile.includes(`export HARNESS_CACHE='${seen[2]}'`), seen[2] + "\n" + (calls[0] && calls[0].envFile));
+  // The field: in the sha, through the page's edit route, from the writer's prompt, in a pack.
+  const shas = inNode(`const a = { title: "t", body: "b" }; console.log(JSON.stringify([S.scenarioSha(a), S.scenarioSha({ ...a, harness: "web" }),
+    S.validateScenarios({ scenarios: [{ id: "s1", title: "t", body: "b", harness: "Bad Name" }] }).length,
+    S.scenariosConfig(${JSON.stringify(R)}).errors, S.harnessesText(S.scenariosConfig(${JSON.stringify(R)}))]))`);
+  ok("named harnesses: a scenario's harness is part of its sha, so changing it judges it again; one without keeps its old sha",
+    shas[0] !== shas[1] && shas[0] === crypto.createHash("sha256").update(["t", "b", ""].join("\0")).digest("hex").slice(0, 12) && shas[2] === 1, JSON.stringify(shas));
+  ok("named harnesses: the writer and reviser are shown each harness's name and description",
+    /^default \(a scenario with no harness field\):/.test(shas[4]) && /web:[\s\S]*a deploy that needs a token/.test(shas[4]) && /broken:/.test(shas[4]) && shas[3].length === 0, shas[4]);
+  const bad = path.join(TMP, "hn-bad"); fs.mkdirSync(path.join(bad, ".seamux"), { recursive: true });
+  fs.writeFileSync(path.join(bad, ".seamux", "scenarios.json"), JSON.stringify({ harnesses: { default: {}, "Web": {}, ok: { env: ["lower"], teardown: "" } } }));
+  const be = inNode(`console.log(JSON.stringify(S.scenariosConfig(${JSON.stringify(bad)}).errors))`);
+  ok("named harnesses: the config refuses a harness called default, a name with capitals, env names that are not names, and an empty teardown",
+    be.some(e => /harnesses\.default/.test(e)) && be.some(e => /harnesses\.Web/.test(e)) && be.some(e => /harnesses\.ok\.env is a list of env var names/.test(e)) &&
+    be.some(e => /harnesses\.ok\.teardown is a shell command/.test(e)), JSON.stringify(be));
+  // A judge that does not answer on one harness: the others' scores stand.
+  inNode(`S.saveScenarios("hn2", { slug: "hn2", version: 1, scenarios: [
+    { id: "s1", title: "Plain one", body: "b" }, { id: "s2", title: "On mute", body: "b", harness: "mute" }] }, { by: "writer" }); console.log("1")`);
+  const r2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "hn2", "--threshold", "0.8"], { encoding: "utf8", env: HENV, cwd: R });
+  const v2 = JSON.parse(fs.readFileSync(path.join(SEALED, "hn2", "verdicts.json"), "utf8")).last;
+  ok("named harnesses: when one harness's judge does not answer, its scenarios are unscored and the others' scores are kept (review f1)",
+    r2.status === 1 && v2.full === false && !v2.error && (v2.scores.find(x => x.id === "s1") || {}).score === 0.9 &&
+    (v2.scores.find(x => x.id === "s2") || {}).cause === "unscored" && /not judged, the judge did not answer \(mute: /.test(r2.stdout), JSON.stringify(v2.scores) + r2.stdout);
+  const pk = await import(path.join(HERE, "lib", "pack.mjs"));
+  ok("named harnesses: a pack may carry harnesses, and a bad one is refused",
+    pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { start: "x" } } } }, TMP).length === 0 &&
+    pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { timeout: -1 } } } }, TMP).some(e => /harnesses\.web\.timeout/.test(e)),
+    JSON.stringify(pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { start: "x" } } } }, TMP)));
+  const SV = path.join(TMP, "hn-serve"); fs.mkdirSync(SV, { recursive: true });
+  const VENV = { ...HENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "8000",
+    LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk.json"), DEEP_PLAN_OPENER: "true" };
+  spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "hn"], { encoding: "utf8", env: VENV, cwd: R });
+  try {
+    const SREC = JSON.parse(fs.readFileSync(VENV.DEEP_PLAN_SERVE_FILE, "utf8"));
+    const KEY = fs.readFileSync(path.join(SEALED, "hn", "page.key"), "utf8").trim();
+    const B = `http://127.0.0.1:${SREC.port}`;
+    const html = await (await fetch(`${B}/scenarios/hn?k=${KEY}`)).text();
+    const g1 = await fetch(`${B}/scenarios-edit/hn?k=${KEY}&op=save&id=s1&harness=web`);
+    const after1 = inNode(`console.log(JSON.stringify(S.readScenarios("hn").scenarios.find(s => s.id === "s1")))`);
+    const g2 = await fetch(`${B}/scenarios-edit/hn?k=${KEY}&op=save&id=s2&harness=`);
+    const after2 = inNode(`console.log(JSON.stringify(S.readScenarios("hn").scenarios.find(s => s.id === "s2")))`);
+    const g3 = await fetch(`${B}/scenarios-edit/hn?k=${KEY}&op=save&id=s3&harness=${encodeURIComponent("Not A Name")}`);
+    ok("named harnesses: the page shows a scenario's harness and edits it; empty goes back to the default, and a bad name is refused",
+      /<dt>Harness<\/dt><dd><code>web<\/code>/.test(html) && /name="harness" value="web"/.test(html) &&
+      g1.status === 200 && after1.harness === "web" && g2.status === 200 && after2.harness === undefined && g3.status === 400,
+      JSON.stringify([g1.status, after1, g2.status, after2, g3.status]));
+  } finally { spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV }); }
+}
+
+// engine: "root" (scenarios check) and --engine root: the plan root's own
+// deep-plan judges and writes, and the shared engine pointer stays put.
+if (want("scenarios: the plan's own engine")) {
+  const R = path.join(TMP, "oe-root"), BARE = path.join(TMP, "oe-bare"), SEALED = path.join(TMP, "oe-sealed"), MARK = path.join(TMP, "oe-mark.jsonl");
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  for (const r of [R, BARE]) {
+    fs.mkdirSync(path.join(r, ".seamux"), { recursive: true });
+    fs.writeFileSync(path.join(r, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+    fs.writeFileSync(path.join(r, "app.txt"), "v1\n");
+  }
+  // The root's own deep-plan: stubs that log who ran them, with what.
+  const stub = what => `const fs = require("fs");
+fs.appendFileSync(${JSON.stringify(MARK)}, JSON.stringify({ what: ${JSON.stringify(what)}, argv: process.argv.slice(2), engineFile: process.env.DEEP_PLAN_ENGINE_FILE || "", binDir: process.env.DEEP_PLAN_BIN_DIR || "" }) + "\\n");
+console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
+`;
+  fs.mkdirSync(path.join(R, "deep-plan", "lib"), { recursive: true });
+  fs.writeFileSync(path.join(R, "deep-plan", "lib", "judge.mjs"), stub("judge").replace('const fs = require("fs");', 'import fs from "node:fs";'));
+  fs.writeFileSync(path.join(R, "deep-plan", "deep_plan.mjs"), stub("cli").replace('const fs = require("fs");', 'import fs from "node:fs";'));
+  for (const r of [R, BARE]) execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: r });
+  const OENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED };
+  delete OENV.CLAUDECODE;
+  const oc = (cwd, ...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: OENV, cwd });
+  const marks = () => fs.existsSync(MARK) ? fs.readFileSync(MARK, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
+  const ptr = () => { try { return fs.readFileSync(ENV.DEEP_PLAN_ENGINE_FILE, "utf8"); } catch { return ""; } };
+  const mk = (slug, check) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    Object.assign(s, { slug, review: { increments: "none", delivery: false } });
+    for (const d of s.deliverables) { d.checks = [check]; d.files = []; }
+    return s;
+  };
+  const arm = (slug, root, check = { kind: "scenarios", threshold: 0.7, engine: "root" }) => {
+    const r = oc(root, "render", tmpSpec(mk(slug, check)), "--root", root);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    oc(root, "grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    oc(root, "go", slug, "1");
+    return r;
+  };
+  const chk = slug => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, slug + ".json"), "utf8")).increments[0].checks["scenarios-scenarios"];
+  const runLog = r => { const m = /\(log: ([^)]+)\)/.exec(r.stdout || ""); try { return m ? fs.readFileSync(m[1], "utf8") : ""; } catch { return ""; } };
+
+  ok("own engine: a scenarios check's engine is root or left out; anything else is refused",
+    /engine is "root"/.test(oc(R, "render", tmpSpec(mk("oe-bad", { kind: "scenarios", engine: "main" })), "--root", R).stderr));
+  arm("oe-a", R);
+  const before = ptr();
+  ok("own engine: render keeps engine root on the check, and check list says the plan root's deep-plan judges",
+    chk("oe-a").engine === "root" && /--engine root/.test(JSON.stringify(chk("oe-a").exec)) &&
+    /engine: the plan root's own deep-plan judges/.test(oc(R, "check", "list", "oe-a", "1").stdout), JSON.stringify(chk("oe-a")));
+  let r = oc(R, "check", "run", "oe-a", "1", "--inline");
+  const m1 = marks();
+  ok("own engine: a check run with engine root runs the root's deep-plan/lib/judge.mjs, not this engine's",
+    r.status === 0 && chk("oe-a").status === "pass" && m1.length === 1 && m1[0].what === "judge" && m1[0].argv[0] === "run" && m1[0].argv[1] === "oe-a" &&
+    m1[0].argv.join(" ").includes("--engine root") &&
+    /OWN-JUDGE ran/.test(runLog(r)), r.stdout + r.stderr + JSON.stringify(m1));
+  ok("own engine: the shared engine pointer is untouched by the run", ptr() === before && before !== "");
+  r = oc(R, "scenarios", "judge", "oe-a", "--engine", "root");
+  const m2 = marks().slice(1);
+  ok("own engine: scenarios judge --engine root runs the root's judge, as a full run",
+    r.status === 0 && m2.length === 1 && m2[0].what === "judge" && m2[0].argv.includes("--full") && m2[0].argv.join(" ").includes("--engine root"), r.stdout + r.stderr + JSON.stringify(m2));
+  r = oc(R, "scenarios", "write", "oe-a", "--engine", "root", "--model", "haiku");
+  const m3 = marks().slice(2);
+  ok("own engine: scenarios write --engine root runs the root's deep-plan CLI, with the engine pointer and shim sent to a temp folder",
+    r.status === 0 && m3.length === 1 && m3[0].what === "cli" && m3[0].argv.join(" ") === "scenarios write oe-a --model haiku" &&
+    m3[0].engineFile && m3[0].engineFile !== ENV.DEEP_PLAN_ENGINE_FILE && !fs.existsSync(m3[0].engineFile) && m3[0].binDir && ptr() === before,
+    r.stdout + r.stderr + JSON.stringify(m3));
+  ok("own engine: --engine takes only root, and only for write and judge",
+    /--engine is root/.test(oc(R, "scenarios", "judge", "oe-a", "--engine", "main").stderr) &&
+    /for scenarios write and judge/.test(oc(R, "scenarios", "list", "oe-a", "--engine", "root").stderr));
+  // A root with no deep-plan of its own: refused, saying why, and nothing run.
+  arm("oe-b", BARE);
+  r = oc(BARE, "check", "run", "oe-b", "1", "--inline");
+  ok("own engine: a root with no deep-plan fails the check, saying so, and runs no judge",
+    r.status !== 0 && chk("oe-b").status === "fail" && /has no deep-plan\/lib\/judge\.mjs/.test(r.stdout + runLog(r)) && marks().length === 3,
+    r.stdout + runLog(r));
+  ok("own engine: scenarios judge --engine root on such a root is refused with why",
+    /has no deep-plan of its own to judge with/.test(oc(BARE, "scenarios", "judge", "oe-b", "--engine", "root").stderr));
+  // Without engine, this engine's judge runs (the root's stub stays quiet).
+  arm("oe-c", R, { kind: "scenarios", threshold: 0.7 });
+  r = oc(R, "check", "run", "oe-c", "1", "--inline");
+  ok("own engine: without engine, the engine running the check judges",
+    marks().length === 3 && /scenarios write oe-c/.test(r.stdout + runLog(r)), r.stdout + runLog(r));
+  // The verdict says which deep-plan judged; list and the page say when it was the root's.
+  const JM = path.join(HERE, "lib", "judge.mjs");
+  // A checkout of its own with a deep-plan in it, to see dirty move.
+  const DR = path.join(TMP, "oe-dirty");
+  fs.mkdirSync(path.join(DR, "deep-plan", "lib"), { recursive: true });
+  fs.writeFileSync(path.join(DR, "deep-plan", "lib", "judge.mjs"), "// v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: DR });
+  const eoOf = () => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `import { engineOf, engineSays } from ${JSON.stringify(JM)};
+    const here = ${JSON.stringify(path.join(DR, "deep-plan"))}, root = ${JSON.stringify(DR)};
+    const a = engineOf(root, { asked: true, here }), b = engineOf(root, { here }), c = engineOf(${JSON.stringify(TMP + "/elsewhere")}, { asked: true, here });
+    console.log(JSON.stringify([a, b, c, engineSays(a)]))`], { encoding: "utf8", env: OENV }).stdout || "null");
+  const eo = eoOf();
+  fs.writeFileSync(path.join(DR, "deep-plan", "lib", "judge.mjs"), "// v2, not committed\n");
+  const eo2 = eoOf();
+  ok("own engine: engineOf calls it the root's own only when asked for and inside the root, with its commit",
+    eo && eo[0].own === true && eo[1].own === false && eo[2].own === false && /^[0-9a-f]{40}$/.test(eo[0].commit) && eo[0].dirty === false &&
+    eo[0].dir === fs.realpathSync(path.join(DR, "deep-plan")) && eo[3] === `the plan root's own deep-plan at ${eo[0].commit.slice(0, 8)}`, JSON.stringify(eo));
+  ok("own engine: uncommitted edits to the judging deep-plan are recorded as dirty and said",
+    eo2 && eo2[0].dirty === true && /at [0-9a-f]{8} with uncommitted edits$/.test(eo2[3]), JSON.stringify(eo2));
+  const SC = path.join(HERE, "lib", "scenarios.mjs");
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    S.saveScenarios("oe-a", { slug: "oe-a", version: 1, scenarios: [{ id: "s1", title: "Own one", body: "b" }] }, { by: "writer" });
+    S.saveVerdict("oe-a", { at: new Date().toISOString(), head: "abcdef1234", threshold: 0.7, model: "m", pass: true, full: true,
+      scores: [{ id: "s1", title: "Own one", score: 1 }], engine: { dir: "/x/deep-plan", commit: "0123456789abcdef", own: true } });`], { encoding: "utf8", env: OENV });
+  const lt = oc(R, "scenarios", "list", "oe-a"), lj = JSON.parse(oc(R, "scenarios", "list", "oe-a", "--json").stdout || "{}");
+  ok("own engine: scenarios list says the plan root's own deep-plan judged, with its commit",
+    /by the plan root's own deep-plan at 01234567/.test(lt.stdout) && lj.last && lj.last.engine && lj.last.engine.own === true, lt.stdout);
+  const page = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    const p = S.scenariosPage("oe-a", S.pageKey("oe-a")); console.log(typeof p === "string" ? p : JSON.stringify(p));`], { encoding: "utf8", env: OENV }).stdout || "";
+  ok("own engine: the scenarios page says the branch's own deep-plan judged",
+    /by the branch's own deep-plan at <code>01234567<\/code>/.test(page), page.slice(0, 300));
+  // Carried scores came from earlier runs: only this run's are the branch's.
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    S.saveVerdict("oe-a", { at: new Date(Date.now() + 1000).toISOString(), head: "abcdef1234", threshold: 0.7, model: "m", pass: true, full: false, judged: 1, carried: 1,
+      scores: [{ id: "s1", title: "Own one", score: 1 }], engine: { dir: "/x/deep-plan", commit: "0123456789abcdef", own: true, dirty: true } });`], { encoding: "utf8", env: OENV });
+  const lc = oc(R, "scenarios", "list", "oe-a").stdout;
+  const pc = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    console.log(S.scenariosPage("oe-a", S.pageKey("oe-a")))`], { encoding: "utf8", env: OENV }).stdout || "";
+  ok("own engine: with carried scores, list and the page credit the branch's deep-plan only with the run's own, and say it had uncommitted edits",
+    /; the 1 judged in that run by the plan root's own deep-plan at 01234567 with uncommitted edits/.test(lc) &&
+    /; the 1 judged in that run, by the branch's own deep-plan at <code>01234567<\/code> with uncommitted edits/.test(pc), lc);
+}
+
+// A harness step that names a recipe runs that recipe's run command, in the
+// judge's sandbox, in the recipe's cwd, with its env on top.
+if (want("scenarios: harness steps that name recipes")) {
+  const R = path.join(TMP, "rs-root"), SEALED = path.join(TMP, "rs-sealed"), OUT = path.join(TMP, "rs-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(path.join(R, "sub"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const srv = "require('http').createServer((q,r)=>r.end('ok')).listen(process.env.PORT,'127.0.0.1')";
+  const rdy = "require('http').get('http://127.0.0.1:'+process.env.PORT,r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))";
+  const recipes = [
+    { id: "prep", kind: "test", run: `printf '%s|%s|%s|%s' "$HOME" "$RS_VAR" "$(pwd -P)" "$HARNESS_CACHE" > '${OUT}/prep.txt'`, cwd: "sub", env: { RS_VAR: "${worktree}/x" } },
+    { id: "serve", kind: "test", run: `node -e "${srv}"` },
+    { id: "down", kind: "test", run: `echo down > '${OUT}/down.txt'` },
+    { id: "multi", kind: "test", steps: [{ run: "true" }, { run: "true" }] },
+    { id: "slotty", kind: "test", run: "true", env: { P: "${slot}" } },
+    { id: "needy", kind: "test", run: "true", prereqs: [{ name: "db", probe: "true" }] },
+    { id: "slow", kind: "test", run: `sleep 3; echo slow > '${OUT}/slow.txt'`, timeout: 10 },
+  ];
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes }));
+  const cfgOk = { harness: { setup: { recipe: "prep" }, start: { recipe: "serve" }, ready: `node -e "${rdy}"`, teardown: { recipe: "down" },
+    export: { BASE_URL: "http://127.0.0.1:$PORT" }, timeout: 20 } };
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify(cfgOk));
+  fs.writeFileSync(path.join(R, "sub", "keep"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FAKE = path.join(TMP, "rs-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const ids = [...new Set([...(input.split("The scenarios:")[1] || "").matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+const scores = ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "$ curl\\nok\\n");
+  return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const RENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "rs-cache") };
+  delete RENV.CLAUDECODE;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const inNode = code => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`],
+    { encoding: "utf8", env: RENV }).stdout || "null");
+  inNode(`S.saveScenarios("rs", { slug: "rs", version: 1, scenarios: [{ id: "s1", title: "One", body: "b" }] }, { by: "writer" }); console.log("1")`);
+  const r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs", "--threshold", "0.8"], { encoding: "utf8", env: RENV, cwd: R });
+  const seen = (() => { try { return fs.readFileSync(path.join(OUT, "prep.txt"), "utf8").split("|"); } catch { return []; } })();
+  ok("recipe steps: setup, start and teardown named as recipes run, and the scenario is judged",
+    r.status === 0 && seen.length === 4 && fs.existsSync(path.join(OUT, "down.txt")) && /1 of 1 met the threshold/.test(r.stdout), r.stdout + r.stderr);
+  ok("recipe steps: a recipe's run gets the judge's sandbox (temp HOME, HARNESS_CACHE) and runs in the recipe's cwd in the judge's worktree",
+    /\/dp-judge-[^/]+\/home$/.test(seen[0]) && /\/dp-judge-[^/]+\/wt\/sub$/.test(seen[2]) && seen[3].startsWith(path.join(TMP, "rs-cache")), seen.join("|"));
+  ok("recipe steps: the recipe's env is on top, its ${worktree} the judge's worktree",
+    /\/dp-judge-[^/]+\/wt\/x$/.test(seen[1]), seen[1]);
+  // The config: what it refuses, naming the recipe.
+  const errsFor = harness => {
+    fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness }));
+    return inNode(`console.log(JSON.stringify(S.scenariosConfig(${JSON.stringify(R)}).errors))`) || [];
+  };
+  const e1 = errsFor({ setup: { recipe: "nope" } }), e2 = errsFor({ setup: { recipe: "multi" } }), e3 = errsFor({ start: { recipe: "slotty" } }),
+    e4 = errsFor({ setup: { recipe: "prep", run: "x" } }), e5 = errsFor({ setup: {} }), e6 = errsFor({ setup: { recipe: "prep" } });
+  ok("recipe steps: an unknown recipe is a config error that names it",
+    e1.length === 1 && /harness\.setup names recipe nope, which \.seamux\/verify\.json does not have/.test(e1[0]), JSON.stringify(e1));
+  ok("recipe steps: a recipe with steps of its own instead of one run is a config error that names it",
+    e2.length === 1 && /recipe multi, which has steps of its own/.test(e2[0]), JSON.stringify(e2));
+  ok("recipe steps: a recipe whose env takes a ${slot} is a config error",
+    e3.length === 1 && /recipe slotty, whose env takes a \$\{slot\}/.test(e3[0]), JSON.stringify(e3));
+  ok("recipe steps: a step object other than {recipe} is refused; a good one resolves with no error",
+    e4.length === 1 && e5.length === 1 && /is a shell command, or \{"recipe": "<id>"\}/.test(e4[0]) && e6.length === 0, JSON.stringify([e4, e5, e6]));
+  const e7 = errsFor({ setup: { recipe: "needy" } });
+  ok("recipe steps: a recipe with prereqs is refused, since the judge would not probe them",
+    e7.length === 1 && /recipe needy, which has prereqs/.test(e7[0]), JSON.stringify(e7));
+  // The recipe's own timeout outlasts the harness's 2s for its step.
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness: { setup: { recipe: "slow" }, timeout: 2 } }));
+  const r3 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs"], { encoding: "utf8", env: RENV, cwd: R });
+  ok("recipe steps: a recipe's own timeout holds for its step, over the harness's",
+    r3.status === 0 && fs.existsSync(path.join(OUT, "slow.txt")), r3.stdout + r3.stderr);
+  // A pack's scenarios block names recipes it cannot see yet: shape only.
+  const pk = inNode(`console.log(JSON.stringify(S.scenariosConfig(${JSON.stringify(path.join(TMP, "rs-none"))}, { recipes: false }).errors))`);
+  fs.mkdirSync(path.join(TMP, "rs-none", ".seamux"), { recursive: true });
+  fs.writeFileSync(path.join(TMP, "rs-none", ".seamux", "scenarios.json"), JSON.stringify({ harness: { setup: { recipe: "app-ui" } } }));
+  const pk2 = inNode(`console.log(JSON.stringify([S.scenariosConfig(${JSON.stringify(path.join(TMP, "rs-none"))}, { recipes: false }).errors, S.scenariosConfig(${JSON.stringify(path.join(TMP, "rs-none"))}).errors.length]))`);
+  ok("recipe steps: with recipes: false (a pack's block) a recipe step is checked for shape only",
+    Array.isArray(pk) && pk2 && pk2[0].length === 0 && pk2[1] === 1, JSON.stringify([pk, pk2]));
+  // A config error stops the judge before anything runs, as a bad harness file does.
+  errsFor({ setup: { recipe: "nope" } });
+  const r2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs"], { encoding: "utf8", env: RENV, cwd: R });
+  ok("recipe steps: the judge gives no verdict on a config naming a missing recipe, and says which",
+    r2.status === 3 && /names recipe nope/.test(r2.stdout + r2.stderr), r2.stdout + r2.stderr);
+}
+
+// The judge keeps the scripts it drove with; the person promotes a passing
+// run's scripts into the repo as a test.
+if (want("scenarios: kept scripts and promote")) {
+  const R = path.join(TMP, "pm-root"), SEALED = path.join(TMP, "pm-sealed");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness: {} }));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FAKE = path.join(TMP, "pm-claude"), FLOG = path.join(TMP, "pm-claude.jsonl");
+  // s1 passes, keeping a script it ran (and listing it); s2 fails with one.
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input }) + "\\n");
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { recursive: true }); fs.writeFileSync(path.join(ev, rel), text); };
+save("s1/scripts/walk.mjs", "// WALK-S1 opens the page\\nconsole.log('walked <s1>');\\n");
+save("s1/scripts/lib/util.mjs", "export const u = 1;\\n");
+save("s1/01-walk.log", "$ node s1/scripts/walk.mjs\\nwalked\\n");
+save("s2/scripts/try.sh", "echo TRY-S2\\n");
+save("s2/01-try.log", "$ sh s2/scripts/try.sh\\n");
+const out = { scores: [
+  { id: "s1", score: 1, reason: "fine", kind: "cli", evidence: [{ path: "s1/01-walk.log" }, { path: "s1/scripts/walk.mjs", note: "the walk" }] },
+  { id: "s2", score: 0.2, reason: "broken", cause: "product", kind: "cli", evidence: [{ path: "s2/01-try.log" }] }] };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const PENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "pm-cache") };
+  delete PENV.CLAUDECODE;
+  const pc = (env, ...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env, cwd: R });
+  // A plan to promote from.
+  const s0 = JSON.parse(JSON.stringify(spec));
+  Object.assign(s0, { slug: "pm", review: { increments: "none", delivery: false } });
+  for (const d of s0.deliverables) { d.checks = [{ kind: "scenarios" }]; d.files = []; }
+  pc(PENV, "render", tmpSpec(s0), "--root", R);
+  const SC = path.join(HERE, "lib", "scenarios.mjs");
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    S.saveScenarios("pm", { slug: "pm", version: 1, scenarios: [{ id: "s1", title: "Walk it", body: "SECRET-WALK" }, { id: "s2", title: "Try it", body: "b" }] }, { by: "writer" });`],
+    { encoding: "utf8", env: PENV });
+  const r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pm"], { encoding: "utf8", env: PENV, cwd: R });
+  const prompt = (fs.existsSync(FLOG) ? JSON.parse(fs.readFileSync(FLOG, "utf8").trim().split("\n").pop()) : {}).prompt || "";
+  ok("kept scripts: the judge's prompt asks it to save every script it writes in <id>/scripts/ and run it from there",
+    /every script you write to drive it[^\n]*<scenario id>\/scripts\//.test(prompt) && /run from there/.test(prompt), prompt.slice(0, 200));
+  const page = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)}; console.log(S.scenariosPage("pm", S.pageKey("pm")))`],
+    { encoding: "utf8", env: PENV }).stdout || "";
+  ok("kept scripts: the page shows a kept script as text, listed or not, and counts it",
+    r.status === 1 && /<code>s1\/scripts\/walk\.mjs<\/code>/.test(page) && /\/\/ WALK-S1 opens the page/.test(page) && /walked &lt;s1&gt;/.test(page) &&
+    /<code>s1\/scripts\/lib\/util\.mjs<\/code> a script the judge ran/.test(page) && /What the judge kept \(3 files/.test(page), r.stdout + page.slice(0, 200));
+  const ev = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    const v = S.lastVerdict("pm"); const f = S.evidenceFile("pm", v.scores[0].evidenceRun + "/s1/scripts/walk.mjs"); console.log(f ? f.type : "none")`], { encoding: "utf8", env: PENV }).stdout.trim();
+  ok("kept scripts: a script is served as plain text, never as a page or a script", ev === "text/plain; charset=utf-8", ev);
+  const lj = JSON.parse(pc(PENV, "scenarios", "list", "pm", "--json").stdout || "{}");
+  const lt = pc(PENV, "scenarios", "list", "pm").stdout;
+  ok("kept scripts: scenarios list counts a listed script as evidence and never shows it",
+    lj.last && lj.last.scores.find(x => x.id === "s1").evidence === 2 && !/WALK-S1|walk\.mjs|SECRET-WALK/.test(lt + JSON.stringify(lj)), lt);
+  // promote: the person's.
+  const inS = pc({ ...PENV, CLAUDECODE: "1" }, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted");
+  ok("promote: refused from a session, copying nothing",
+    inS.status !== 0 && /the person runs it in their own shell/.test(inS.stderr) && !fs.existsSync(path.join(R, "e2e")), inS.stderr);
+  const gate = spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: PENV,
+    input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "deep-plan scenarios promote pm s1 --to e2e/x" }, cwd: R, session_id: "pm-sess" }) });
+  ok("promote: the gate refuses it from a session too", gate.status === 2 && /scenarios promote[^\n]*the person's to do/.test(gate.stderr), gate.stderr);
+  const p1 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted");
+  const rec = (() => { const m = /\{[\s\S]*\}/.exec(p1.stdout); try { return m ? JSON.parse(m[0]) : null; } catch { return null; } })();
+  ok("promote: copies the passing run's scripts into the folder, keeping their layout",
+    p1.status === 0 && fs.readFileSync(path.join(R, "e2e", "promoted", "walk.mjs"), "utf8").includes("WALK-S1") &&
+    fs.existsSync(path.join(R, "e2e", "promoted", "lib", "util.mjs")), p1.stdout + p1.stderr);
+  ok("promote: prints a recipe that runs the script, matched to its folder, off by default",
+    rec && rec.id === "scenario-pm-s1" && rec.kind === "e2e" && rec.run === "node 'e2e/promoted/walk.mjs'" && JSON.stringify(rec.match) === '["e2e/promoted/**"]' &&
+    rec.default === false && /Walk it: promoted from pm's scenario s1/.test(rec.note), p1.stdout);
+  const p2 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted");
+  const p3 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/promoted", "--force");
+  ok("promote: an existing file is kept unless --force", p2.status !== 0 && /already has [^\n]*walk\.mjs[^\n]*--force overwrites/.test(p2.stderr) && p3.status === 0, p2.stderr + p3.stderr);
+  const p4 = pc(PENV, "scenarios", "promote", "pm", "s2", "--to", "e2e/s2");
+  ok("promote: a scenario with no passing run that kept scripts is refused",
+    p4.status !== 0 && /no kept run of s2 passed with scripts/.test(p4.stderr) && !fs.existsSync(path.join(R, "e2e", "s2")), p4.stderr);
+  const p7 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "e2e/my walks");
+  const rec7 = (() => { const m = /\{[\s\S]*\}/.exec(p7.stdout); try { return m ? JSON.parse(m[0]) : null; } catch { return null; } })();
+  ok("promote: the recipe's run quotes the path, so a folder with a space or a shell character stays one argument",
+    p7.status === 0 && rec7 && rec7.run === "node 'e2e/my walks/walk.mjs'" &&
+    spawnSync("sh", ["-c", rec7.run.replace(/^node /, "cat ")], { cwd: R, encoding: "utf8" }).stdout.includes("WALK-S1"), p7.stdout + p7.stderr);
+  const p5 = pc(PENV, "scenarios", "promote", "pm", "s1", "--to", "../outside");
+  const p6 = pc(PENV, "scenarios", "promote", "pm", "s9", "--to", "e2e/x");
+  ok("promote: a folder outside the root, or an unknown scenario, is refused",
+    p5.status !== 0 && /a folder inside the plan's root/.test(p5.stderr) && p6.status !== 0 && /has no scenario s9/.test(p6.stderr), p5.stderr + p6.stderr);
+}
+
+if (want("scenarios: the PR proof")) {
+  const R = path.join(TMP, "pf-root"), SEALED = path.join(TMP, "pf-sealed");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness: {} }));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  // Both pass: s1 keeps eight screenshots (two past the cap), s2 one.
+  const FAKE = path.join(TMP, "pf-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { recursive: true }); fs.writeFileSync(path.join(ev, rel), text); };
+const s1 = [1, 2, 3, 4, 5, 6, 7, 8].map(i => "s1/0" + i + "-step.png");
+for (const f of s1) save(f, "PNG " + f);
+save("s2/01-home.png", "PNG s2");
+const out = { scores: [
+  { id: "s1", score: 1, reason: "The cart showed one bag; REASON-S1.", kind: "ui", evidence: s1.map((p, i) => ({ path: p, note: "step " + (i + 1) })) },
+  { id: "s2", score: 0.9, reason: "Home loaded; REASON-S2.", kind: "ui", evidence: [{ path: "s2/01-home.png", note: "home" }] }] };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const PENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R };
+  delete PENV.CLAUDECODE;
+  const pc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: PENV, cwd: R });
+  const s0 = JSON.parse(JSON.stringify(spec));
+  Object.assign(s0, { slug: "pf", review: { increments: "none", delivery: false } });
+  for (const d of s0.deliverables) { d.checks = [{ kind: "scenarios" }]; d.files = []; }
+  pc("render", tmpSpec(s0), "--root", R);
+  const SC = path.join(HERE, "lib", "scenarios.mjs");
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    S.saveScenarios("pf", { slug: "pf", version: 1, scenarios: [
+      { id: "s1", title: "Add a bag to the cart", body: "SECRET-STEPS", expect: "SECRET-ACCEPT", hint: "SECRET-HINT" },
+      { id: "s2", title: "Open the home page", body: "SECRET-STEPS-2" }] }, { by: "writer" });`],
+    { encoding: "utf8", env: PENV });
+  const before = pc("proof", "pf");
+  ok("proof: before any judge run, a plan with only scenarios is refused and says why",
+    before.status !== 0 && /no passed browser check and no scenarios run to show \(no full judge run yet\)/.test(before.stderr), before.stderr);
+  const j = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
+  const r = pc("proof", "pf");
+  const dir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof");
+  const md = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  ok("proof: a full passing run at HEAD gives a Scenarios part, with no browser check needed",
+    j.status === 0 && r.status === 0 && /2 scenario\(s\) from the full run on [0-9a-f]{8}/.test(r.stdout) && /#### Scenarios/.test(md) &&
+    /\| s1 \| Add a bag to the cart \| 1\.00 \| default \|/.test(md) && /\| s2 \| Open the home page \| 0\.90 \| default \|/.test(md), j.stdout + r.stdout + r.stderr + md.slice(0, 300));
+  ok("proof: each scenario carries the judge's reason and its screenshots in step order: past six, the first five and the last",
+    md.includes("REASON-S1") && md.includes("REASON-S2") &&
+    [1, 2, 3, 4, 5, 6].every(i => fs.existsSync(path.join(dir, `scenario-s1-0${i}.png`)) && md.includes(`](./scenario-s1-0${i}.png)`)) &&
+    !fs.existsSync(path.join(dir, "scenario-s1-07.png")) && fs.readFileSync(path.join(dir, "scenario-s1-01.png"), "utf8") === "PNG s1/01-step.png" &&
+    fs.readFileSync(path.join(dir, "scenario-s1-05.png"), "utf8") === "PNG s1/05-step.png" &&
+    fs.readFileSync(path.join(dir, "scenario-s1-06.png"), "utf8") === "PNG s1/08-step.png" && /6\. step 8/.test(md) &&
+    fs.existsSync(path.join(dir, "scenario-s2-01.png")) && /1\. step 1/.test(md), md);
+  ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
+    !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
+  const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
+  ok("proof --json: counts the scenarios and lists their files for --attach", pj.ok && pj.scenarios === 2 && pj.files.filter(f => /^scenario-/.test(f)).length === 7, JSON.stringify(pj));
+  // A scenario removed since the run is not shown or counted.
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    const d = S.readScenarios("pf"); d.scenarios = d.scenarios.filter(x => x.id !== "s2"); S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });
+  const rm = pc("proof", "pf");
+  const md2 = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  ok("proof: a scenario removed since the run is left out of the table and the count",
+    rm.status === 0 && /: 1 of 1 at or above 0\.80\./.test(md2) && !/\| s2 \|/.test(md2) && !md2.includes("REASON-S2"), rm.stdout + rm.stderr + md2.slice(0, 400));
+  // A commit since: the run no longer proves HEAD, and the proof says so.
+  fs.writeFileSync(path.join(R, "app.txt"), "v2\n");
+  execSync(`git add -A && ${G} commit -q -m v2`, { cwd: R });
+  const later = pc("proof", "pf");
+  ok("proof: a full run on another commit is left out, with the reason",
+    later.status !== 0 && /no scenarios run to show \(the last full judge run passed on [0-9a-f]{8}, not HEAD [0-9a-f]{8}\)/.test(later.stderr), later.stderr);
 }
 
 // The repo policy (ADR 0108): read from the base branch, levels per path,

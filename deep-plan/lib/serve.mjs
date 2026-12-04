@@ -479,6 +479,16 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
           log(`DENY scenarios ${slug}: no key`);
           return reply(res, 403, '{"error":"the scenarios page needs its key: deep-plan scenarios show <slug>, in your own shell"}');
         }
+        // One file of a run's evidence (?file=STAMP/<path>), behind the same
+        // key and on the same path, so crew's proxy forwards it as it does
+        // the page. Text the judge saved is served as text, never as a page.
+        if (!edit && u.searchParams.has("file")) {
+          const f = SCN.evidenceFile(slug, one("file"));
+          if (!f) return reply(res, 404, '{"error":"no such evidence file"}');
+          res.writeHead(200, { "Content-Type": f.type, "Cache-Control": "no-store", "Content-Length": f.body.length,
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Server": SERVER_NAME });
+          return res.end(f.body);
+        }
         if (!edit) return send(res, 200, "text/html; charset=utf-8", SCN.scenariosPage(slug, one("k")));
         const op = one("op"), id = one("id");
         // A proposed revision (an amend made them stale): the person's answer.
@@ -491,7 +501,7 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
         }
         try {
           const fields = op === "delete" ? { delete: true }
-            : Object.fromEntries(["title", "body", "expect", "hint", "hintApproved"].filter(k => u.searchParams.has(k)).map(k => [k, one(k)]));
+            : Object.fromEntries(["title", "body", "expect", "hint", "hintApproved", "harness"].filter(k => u.searchParams.has(k)).map(k => [k, one(k)]));
           if (!["save", "delete", "add"].includes(op)) return reply(res, 400, { ok: false, detail: "op is save, delete, add, accept, reject or current" });
           SCN.editScenario(slug, op === "add" ? "new" : id, fields, "person");
           log(`OK   scenarios ${op} ${slug} ${id}`);
@@ -607,11 +617,16 @@ export function serveForeground({ script, version, root, port = 0 }) {
 
 // GET /health on a recorded port, synchronously (verbs are synchronous).
 // /health's reply, or { busy: true } when the port took the connection but
-// did not answer in time (a server held up under a review's lock), or null.
+// did not answer in time (a server held up under a review's lock) or the
+// check itself ran out of time, or null.
 function health(port) {
   const js = `fetch("http://127.0.0.1:${port}/health",{signal:AbortSignal.timeout(5000)}).then(r=>r.text()).then(t=>process.stdout.write(t)).catch(e=>process.exit(e&&e.name==="TimeoutError"?3:1))`;
   const r = spawnSync(process.execPath, ["-e", js], { encoding: "utf8", timeout: 8000 });
-  if (r.status === 3) return { busy: true };
+  // A check that ran out of time says nothing about the server: on a loaded
+  // machine node itself can take that long to start. Counted as gone, the
+  // caller would start a second server and the first, no longer recorded,
+  // would exit under its open pages. Busy keeps it while its pid lives.
+  if (r.status === 3 || (r.status === null && r.signal)) return { busy: true };
   if (r.status !== 0) return null;
   try { return JSON.parse(r.stdout); } catch { return null; }
 }
@@ -628,7 +643,7 @@ export function liveServer(root) {
   // open pages' token.
   if (h && h.busy) return root && rec.root && rec.root !== root ? { ...rec, foreign: true } : rec;
   if (!h || h.server !== "deep-plan" || h.pid !== rec.pid) return null;
-  return root && h.root !== root ? { ...rec, foreign: true } : rec;
+  return root && h.root !== root ? { ...rec, root: h.root || rec.root, foreign: true } : rec;
 }
 
 // Start a server unless one of ours answers; returns its record or null.

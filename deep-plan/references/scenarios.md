@@ -6,7 +6,11 @@
 - [Writing them](#writing-them)
 - [What the building session sees](#what-the-building-session-sees)
 - [The judge](#the-judge)
+- [Evidence](#evidence)
+  - [Promoting a walk-through to a test](#promoting-a-walk-through-to-a-test)
 - [The harness](#the-harness)
+  - [Named harnesses](#named-harnesses)
+  - [A worked example: a Next.js shop](#a-worked-example-a-nextjs-shop)
 - [The person's page](#the-persons-page)
 - [When the plan is amended](#when-the-plan-is-amended)
 - [When a scenarios check fails](#when-a-scenarios-check-fails)
@@ -34,6 +38,15 @@ one (`scenarios.require` in `.seamux/policy.json`, limited to some files by
 `scenarios.paths`), and render refuses a plan that ship would act on alone
 without it.
 
+`"engine": "root"` judges with the deep-plan in the plan's own checkout
+(`<root>/deep-plan/lib/judge.mjs`) instead of the one running the check. Use
+it on a plan that changes deep-plan's writer or judge, so the branch is
+judged by its own code. `deep-plan scenarios write <slug> --engine root` and
+`scenarios judge <slug> --engine root` do the same by hand. Neither ever
+moves the shared engine pointer, and a root with no deep-plan of its own is
+refused with why. The verdict records which deep-plan judged and at what
+commit; `scenarios list` and the page say when it was the branch's own.
+
 ## Writing them
 
 Once the grade passes, run:
@@ -53,8 +66,8 @@ edited them, writing them again is theirs.
 
 `deep-plan scenarios list <slug>` gives the count, the titles, the last
 scores with each failing one's cause, each scenario's two scores before
-those (of its current wording only), and how long the last run took. That
-is all. A score that moved on runs where nothing the scenario tests
+those (of its current wording only), how many evidence files back each
+score, and how long the last run took. That is all. A score that moved on runs where nothing the scenario tests
 changed may be the judge's noise; a drop right after your change is yours
 to explain before you call it noise.
 
@@ -86,19 +99,23 @@ is expensive, so it runs detached; `check wait` follows it. It:
    everything the change runs, and drops deep-plan's store overrides. The
    bin folder of the node running deep-plan goes first on PATH, so a
    version manager's shims (asdf, nodenv), which find their version through
-   the home folder, do not break `node`, `npm` and `npx` there;
-3. starts the repo's harness, if it has one;
+   the home folder, do not break `node`, `npm` and `npx` there. CARGO_HOME
+   and RUSTUP_HOME name the person's when unset, for the same reason;
+3. starts the repo's harness, if it has one. Scenarios on a named harness
+   are judged in a run of their own, one harness after another
+   ([Named harnesses](#named-harnesses));
 4. runs a different model (default sonnet, or the repo's `judge`) headless
    on the scenarios this run judges (all of them, or on a retry only the
    failing ones; see below), with Bash, Read, Grep and Glob only, from an
    empty folder beside the checkout, with no settings loaded; its shell
    cannot push, run gh or change remotes;
-5. scores each scenario from 0 to 1, and passes when every one meets the
-   threshold.
+5. scores each scenario from 0 to 1, tags it `ui` or `cli`, and lists the
+   evidence it kept for it ([Evidence](#evidence)); the check passes when
+   every one meets the threshold.
 
 What the check prints is all the building session gets: each scenario's
 title and score, a failing one's cause, how long each phase took (setup,
-ready, judge) and what the judge cost, and a hint under a failing one only
+ready, judge, teardown, summed over the harnesses) and what the judge cost, and a hint under a failing one only
 when the person allowed that hint. The judge's reasons and transcript stay
 sealed.
 
@@ -113,7 +130,8 @@ The cause is the judge's word for why a scenario fell short:
 Two are deep-plan's own: `start`, when the harness's setup or server did
 not come up so no judge ran (the check prints the log's tail; the change
 may be what broke it), and `unscored`, when the judge returned no score
-for a scenario.
+for a scenario, or scored it at or above the threshold without the
+evidence the next section asks for.
 
 Every failed run counts toward the retry cap, whatever its cause: the
 checkout is the builder's, so a judge it could talk into saying `harness`
@@ -136,7 +154,72 @@ passed at HEAD. Without that run, `deliver` refuses, and so does the last
 same run. A full run saved before verdicts recorded this counts as one.
 
 Exit 3 is no verdict: no scenarios yet, a bad harness file, or a judge that
-did not answer. It fails the check without counting toward the retry cap.
+did not answer. With several harnesses, a judge that did not answer on
+one leaves only that harness's scenarios `unscored`; the run is no verdict
+only when no harness's judge answered. It fails the check without counting toward the retry cap.
+
+## Evidence
+
+The judge keeps what it judged by. Its shell gets `EVIDENCE_DIR`, a
+folder in the judge's temp folder with one subfolder per scenario, and its
+prompt asks for:
+
+- a screenshot after every step on a page, and a Playwright trace (`.zip`)
+  or video (`.webm`) when the scenario is about motion or timing;
+- every command it ran, with its output and exit code, in a text file;
+- every script it wrote to drive the change (a Playwright `.mjs`, a shell
+  script), saved in `<id>/scripts/` before it runs it from there.
+
+Each score names its kind (`ui` for a page someone looks at, `cli` for
+commands and their output) and lists its files with a note on each.
+deep-plan keeps only listed paths that are regular files inside the
+folder and that the sealed copy below holds. A score at or above the
+threshold with none left, with no kind, or a `ui` score with no picture
+among them, counts as `unscored` (0). A score below the threshold needs no
+evidence. A retry carries a pass only while its evidence is still kept;
+one whose folder was pruned is judged again.
+
+Before the scores are held to it, the whole folder is copied into the
+sealed folder as `evidence-STAMP/`, beside that run's `judge-STAMP.json`.
+Each run's copy is capped at 100 MB, the files the scores name first
+(files past the cap are listed as dropped), links are not followed, and only the last five runs are kept, as
+with transcripts. A carried score keeps its own run's stamp. The scenarios
+page shows each score's pictures as a strip in step order (open when the
+scenario fails; a click opens a lightbox that steps through them with the
+arrow keys, a modified click a new tab), its videos, a trace to download,
+and the start of each text file, fetched from the page's own path with its key
+(`?file=STAMP/<path>`); text the judge saved, html and scripts included,
+is served as sandboxed plain text. A scenario's kept scripts show with its
+text files whether its score listed them or not. The building session sees
+only how many files back each score.
+
+The evidence can go on the PR too. `deep-plan proof <slug>` adds a
+Scenarios part from the newest full run that passed at HEAD: each
+scenario's title, score, harness and reason, and up to six screenshots.
+Its steps, acceptance and hint fields stay out, but a reason is written
+from them and may say what they asked. `--attach --yes` uploads it on the
+person's ok (PR proof in checks.md). Once on the PR, the reasons are
+readable by anyone who can read the PR, the building agent included.
+
+### Promoting a walk-through to a test
+
+For a flow that exists only after the plan, the judge writes the Playwright
+on the spot. Once the scenarios have done their job, the person can keep
+it as a regression test:
+
+```
+deep-plan scenarios promote <slug> <scenario id> --to e2e/promoted [--force]
+```
+
+It copies the scripts of the newest kept run that scored that scenario at
+or over its threshold into the folder (inside the plan's root, layout kept,
+an existing file only with `--force`), and prints a recipe for
+`.seamux/verify.json` that runs the script the score listed (`default:
+false`, matched to the folder). The recipe and the files are the person's
+to review and commit; the script expects what its harness exported
+(`BASE_URL` and the like). Promote is the person's, like `show`: the gate
+and the CLI refuse it from a session, since the script walks the sealed
+steps.
 
 ## The harness
 
@@ -152,10 +235,99 @@ the writer should write. Every field is optional:
 ```
 
 `setup` runs to completion, `start` runs for the whole judging and is
-stopped after, `ready` is polled until it exits 0. `$PORT` is a free port.
-Each export reaches the judge's prompt and its shell. A harness that never
-gets ready fails every scenario, which is a verdict: the change does not
-start. A pack can write this file (`deep-plan pack add`).
+stopped after, `ready` is polled until it exits 0, and `teardown`, when
+given, runs last whatever happened, after a failed setup or ready too.
+`$PORT` is a free port. Each export reaches the judge's prompt and its
+shell. A harness that never gets ready fails every scenario on it, which
+is a verdict: the change does not start. A pack can write this file
+(`deep-plan pack add`).
+
+Any of the four steps may name a recipe instead of a command:
+`"setup": { "recipe": "app-ui" }` runs that recipe's `run` from
+`.seamux/verify.json`, in its `cwd`, with its `env` on top of the sandbox's
+(`${worktree}` is the judge's checkout). The harness then builds the way
+the checks do, from one copy. The recipe's own `timeout` holds for its
+step. A recipe the file lacks, one with `steps` instead of a single `run`,
+one with `prereqs` or `uses` (which the judge would not probe or take), or
+one whose env takes a `${slot}` is a config error naming it, and the judge
+gives no verdict. A pack's scenarios block is checked for the step's shape
+only, since its recipes land with it.
+
+The person's environment reaches a harness only by name. `env` lists
+variables its commands get (a deploy token); `judgeEnv` lists ones the
+judge's shell gets as well (a login it needs to act as a user). A name in
+`env` alone is unset in the judge's shell. Every harness command also gets
+`HARNESS_CACHE`, a folder per repo under the person's cache that outlives
+the run (an incremental build goes there), and `HARNESS_NAME`.
+
+### Named harnesses
+
+A repo with more than one way to run the change names them beside the
+default:
+
+```json
+{ "harness": { "start": "…", "ready": "…", "export": { "BASE_URL": "…" } },
+  "harnesses": {
+    "qa": { "description": "the change deployed to a QA stack",
+      "setup": "./deploy-qa.sh", "ready": "curl -fsS \"$QA_URL/health\"",
+      "teardown": "./undeploy-qa.sh", "export": { "BASE_URL": "$QA_URL" },
+      "env": ["QA_DEPLOY_TOKEN"], "judgeEnv": ["QA_URL", "QA_LOGIN"], "timeout": 900 } } }
+```
+
+A name is lowercase letters, digits and dashes, and not `default`. A
+scenario's `harness` field names one; without it the scenario runs under
+the default. The writer and reviser see each harness with its
+description and set the field where a scenario needs one. The person
+edits it on the page (empty is the default). It is part of the
+scenario's text, so changing it judges the scenario again.
+
+The judge runs each harness's scenarios in turn: the default's first, then
+the named ones in the file's order. Each run starts its harness, judges,
+stops it, and runs its teardown. A harness that does not come up, or a
+name the file lacks, scores `start` for its own scenarios only; the
+others are still judged, and the run is not full. Each run's judge
+prompt names only its own scenarios.
+
+### A worked example: a Next.js shop
+
+The first repo set up this way was a Next.js shop whose Playwright suite
+builds two variants with mocked services (MSW). What it needed, and what
+went wrong first:
+
+- **One build script, two harnesses.** `e2e/lib/serve.sh <variant>
+  build|start` sets the suite's mock env. The `e2e-build-<variant>`
+  recipes run it, and each harness names its recipe as `setup`. It
+  installs dependencies only when the lockfile is newer, and keeps npm's
+  cache and the browser in `HARNESS_CACHE`. After the first run, setup
+  took 40 s.
+- **A build folder of its own.** The first try reused the suite's build
+  folder, and a scenario on the suite's servers failed. Next also adds
+  each build folder's types to `tsconfig.json`, so a build left the tree
+  dirty until those lines were committed.
+- **Commit `.seamux/verify.json`.** It was untracked in the kept
+  checkout, so a fresh worktree had no recipes.
+
+The judge drives the pages most reliably through the suite's own helpers.
+They moved to `e2e/lib/site.ts`, plain functions over a Playwright page
+that import only types, so node runs the file as it is. Each helper waits
+for its target and throws an Error naming the step that did not happen.
+The style names every helper and how to import it, and the kept scripts
+used them. `e2e/fixtures.ts` wraps each one in `expect` for the suite. A
+bare re-export cost a run, because a scenario held the plan to its word.
+
+The writer also wrote scenarios about the app beyond the change. Two
+found real bugs as `product`: the image optimizer fetching mock URLs from
+a real host, and focus dropping to the body after a wizard step. One had
+a premise that no longer held, as `scenario`. The person removed all
+three and filed the bugs as notes. The cap counts every failed run, so
+when a scenario fails for something outside the plan, ask the person
+first.
+
+One scenario scored 0.75, 0.90 and 0.75 on two commits; the
+reason on the page, not the score, said what to fix. A full run of
+eight to eleven scenarios took 4 to 9 minutes and cost $0.42 to $0.83.
+A run after a small amend that carried seven passes cost $0.12. `done`
+still wants a full run at HEAD.
 
 ## The person's page
 

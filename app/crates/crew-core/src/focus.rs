@@ -42,9 +42,21 @@ pub fn parse(link: &str) -> Option<(String, Option<String>)> {
     Some((ws?.to_string(), pane.map(String::from)))
 }
 
+/// True when nothing may act on the person's desktop: no `open`, no editor,
+/// no focus link. seamux-bridge sets SEAMUX_NO_DESKTOP, so a judge driving
+/// the app's pages in a sandbox cannot open apps, links or folders on the
+/// real Mac through any command the page reaches.
+pub fn desktop_off() -> bool {
+    std::env::var_os("SEAMUX_NO_DESKTOP").is_some_and(|v| !v.is_empty())
+}
+
 /// Ask the app to show `ws` (and `pane`) through macOS `open`. False when the
-/// ids are not UUIDs or `open` failed (no app has registered the scheme).
+/// ids are not UUIDs or `open` failed (no app has registered the scheme), or
+/// the desktop is off (desktop_off).
 pub fn open(ws: &str, pane: Option<&str>) -> bool {
+    if desktop_off() {
+        return false;
+    }
     let Some(link) = url(ws, pane) else { return false };
     std::process::Command::new("/usr/bin/open")
         .arg(&link)
