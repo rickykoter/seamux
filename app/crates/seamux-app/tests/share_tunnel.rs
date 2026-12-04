@@ -233,9 +233,13 @@ fn the_watch_stops_the_tunnel_when_the_share_ends_and_reports_a_drop() {
 #[test]
 #[ignore]
 fn real_tunnel_reaches_health() {
-    use seamux_app::pty::Target;
+    use seamux_app::pty::{tmux_bin, Target};
     use seamux_app::share::{Options, Share};
-    let share = Share::start(Options::new(Target { socket: "/nonexistent".into(), session: "none".into() })).unwrap();
+    // A real session to share: a share ends when its session is gone.
+    let d = Dir::new("real");
+    let sock = d.0.join("s.sock").to_string_lossy().into_owned();
+    std::process::Command::new(tmux_bin()).args(["-S", &sock, "-f", "/dev/null", "new-session", "-d", "-s", "s", "sh"]).status().unwrap();
+    let share = Share::start(Options::new(Target { socket: sock.clone(), session: "s".into() })).unwrap();
     let t = Tunnel::start(share.port()).unwrap();
     share.allow_host(t.host());
     let hold: u64 = std::env::var("SEAMUX_TUNNEL_HOLD_S").ok().and_then(|v| v.parse().ok()).unwrap_or(300);

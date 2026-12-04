@@ -53,6 +53,19 @@ const KNOCK_LOOK: Duration = Duration::from_millis(500);
 const QUEUE: usize = 256;
 /// A guest counts as typing for this long after a key.
 const TYPING_FOR: Duration = Duration::from_secs(2);
+/// How long one write to a peer may block: a peer that stops reading loses
+/// its connection, and its slot, after this.
+const WRITE_WAIT: Duration = Duration::from_secs(15);
+/// How often each guest is pinged: an idle terminal sends nothing, and a
+/// tunnel or proxy drops a socket that stays silent (Cloudflare's idle limit
+/// is about 100 seconds). A guest gone without a word fails the write.
+const PING_EVERY: Duration = Duration::from_secs(30);
+/// How often the shared session is looked for: when it is gone, the share ends.
+const SESSION_LOOK: Duration = Duration::from_secs(3);
+
+/// Knock and guest ids, unique across every share this process runs: a
+/// banner left from an earlier share names an id no later knock can have.
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub type OnChange = Arc<dyn Fn() + Send + Sync>;
 
@@ -135,6 +148,7 @@ pub mod why {
 enum Out {
     Text(String),
     Binary(Vec<u8>),
+    Ping,
     Pong(Vec<u8>),
     Close(u16),
 }
@@ -165,7 +179,6 @@ struct State {
     knocks: Vec<Knock>,
     answers: HashMap<u64, bool>,
     guests: Vec<Guest>,
-    next: u64,
     ended: Option<&'static str>,
 }
 
@@ -221,7 +234,6 @@ impl Share {
             knocks: Vec::new(),
             answers: HashMap::new(),
             guests: Vec::new(),
-            next: 1,
             ended: None,
         };
         let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0) });
@@ -383,9 +395,20 @@ fn accept_loop(sh: Arc<Shared>, listener: TcpListener) {
 }
 
 fn tick_loop(sh: Arc<Shared>) {
+    let mut pinged = Instant::now();
+    let mut looked = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(250));
         let now = Instant::now();
+        // The shared session gone (its last pane exited, or it was killed):
+        // the share ends with it, tunnel and links too. Looked for off the lock.
+        if now.duration_since(looked) >= SESSION_LOOK {
+            looked = now;
+            if !session_alive(&sh.opts.target) {
+                stop(&sh, why::EXITED);
+                return;
+            }
+        }
         let mut st = sh.st.lock().unwrap();
         if st.ended.is_some() {
             return;
@@ -394,6 +417,12 @@ fn tick_loop(sh: Arc<Shared>) {
             drop(st);
             stop(&sh, why::EXPIRED);
             return;
+        }
+        if now.duration_since(pinged) >= PING_EVERY {
+            pinged = now;
+            for g in &st.guests {
+                let _ = g.out.try_send(Out::Ping);
+            }
         }
         let mut flipped = false;
         for g in st.guests.iter_mut() {
@@ -413,6 +442,21 @@ fn tick_loop(sh: Arc<Shared>) {
         if flipped {
             changed(&sh);
         }
+    }
+}
+
+/// Whether the shared tmux session still exists. A tmux that can't be run
+/// at all says nothing either way, and the share goes on.
+fn session_alive(t: &Target) -> bool {
+    match std::process::Command::new(crate::pty::tmux_bin())
+        .args(["-S", &t.socket, "has-session", "-t", &format!("={}", t.session)])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        Ok(s) => s.success(),
+        Err(_) => true,
     }
 }
 
@@ -509,6 +553,8 @@ fn respond_with(conn: &mut TcpStream, code: u16, ctype: &str, body: &[u8], extra
 }
 
 fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
+    // A peer that stops reading cannot hold a slot: a blocked write gives up.
+    conn.set_write_timeout(Some(WRITE_WAIT))?;
     let Some(req) = read_head(&mut conn, Instant::now() + sh.opts.hello_wait) else {
         return respond(&mut conn, 400, "text/plain", b"bad request");
     };
@@ -657,8 +703,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
         return Ok(());
     }
     let level = level.unwrap();
-    let id = st.next;
-    st.next += 1;
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let at = Instant::now();
     st.knocks.push(Knock { id, name: name.clone(), level, at });
     drop(st);
@@ -826,6 +871,7 @@ fn drain(mut sock: TcpStream, rx: Receiver<Out>) {
         let r = match &m {
             Out::Text(t) => ws::write_frame(&mut sock, ws::OP_TEXT, t.as_bytes(), None),
             Out::Binary(b) => ws::write_frame(&mut sock, ws::OP_BINARY, b, None),
+            Out::Ping => ws::write_frame(&mut sock, ws::OP_PING, b"", None),
             Out::Pong(p) => ws::write_frame(&mut sock, ws::OP_PONG, p, None),
             Out::Close(code) => {
                 let _ = ws::write_frame(&mut sock, ws::OP_CLOSE, &ws::close_payload(*code), None);

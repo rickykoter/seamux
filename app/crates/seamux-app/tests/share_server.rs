@@ -597,3 +597,44 @@ fn guest_page_host() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[test]
+fn the_share_ends_when_its_session_does() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("gone");
+    let s = Share::start(opts(&t)).unwrap();
+    let port = s.port();
+    let (mut c, _) = admit(&s, port, &s.tokens().0, "Sam");
+    tmux(&t.sock, &["kill-session", "-t", "s"]);
+    let end = Instant::now() + Duration::from_secs(8);
+    while s.ended().is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(s.ended(), Some(why::EXITED), "the share ended with its session");
+    assert_eq!(c.until("ended", &mut Vec::new()).map(|v| v["why"].clone()), Some(json!("exited")));
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err() || http(port, &format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")).is_empty(), "the port closed");
+}
+
+#[test]
+fn knock_ids_never_repeat_across_shares() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("ids");
+    let first = {
+        let s = Share::start(opts(&t)).unwrap();
+        let mut c = Client::local(s.port());
+        c.knock("A", &s.tokens().0, 40, 10);
+        let id = wait_knock(&s);
+        s.stop();
+        id
+    };
+    let s = Share::start(opts(&t)).unwrap();
+    let mut c = Client::local(s.port());
+    c.knock("B", &s.tokens().0, 40, 10);
+    let second = wait_knock(&s);
+    assert_ne!(first, second, "a banner from the first share can't answer the second's knock");
+    assert!(s.answer(first, true).is_err());
+}
