@@ -247,7 +247,10 @@ person's ok. The plan page's "attach to PR" button asks first.
 A plan with a scenarios check adds a Scenarios part from its newest full
 judge run, when that run passed at HEAD: a table of every scenario's title,
 score and harness, then each one's reason from the judge and up to six of
-its screenshots in step order. The steps, acceptance and hint stay sealed.
+its screenshots in step order (past six, the first five and the last). The
+steps, acceptance and hint fields stay out, but the judge's reason is
+written from them and may say what they asked: the person chose that
+trade, so read the reasons before you attach.
 A run on another commit, or one that failed, is left out, and `proof` says
 why. A plan with scenarios and no browser check still gets a proof. You
 run `proof`, but don't open the Scenarios part of `proof.md` yourself:

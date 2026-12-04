@@ -421,24 +421,29 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
 // The most screenshots a scenario puts in the PR proof.
 export const PROOF_SHOTS = 6;
 // What the PR proof says of the scenarios (deep-plan proof): the newest full
-// run when it passed at HEAD, as each scenario's title, score, harness, the
-// judge's reason and its first screenshots in step order. Never the steps,
-// acceptance or hint: those stay sealed. { why } when there is no such run.
+// run when it passed at HEAD, as each current scenario's title, score,
+// harness, the judge's reason and its screenshots in step order. Never the
+// steps, acceptance or hint fields, though the judge's reason, written from
+// them, may describe what they asked. { why } when there is no such run.
 export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
   const f = fullPassAt(slug, head, threshold);
   if (!f.ok) return { why: f.why };
   const doc = readScenarios(slug);
   const byId = new Map(((doc && doc.scenarios) || []).map(s => [s.id, s]));
-  const items = (f.v.scores || []).map(sc => {
-    const s = byId.get(sc.id) || {};
-    const shots = (sc.evidence || [])
+  // Only the scenarios as they stand: one removed since the run is not shown.
+  const items = (f.v.scores || []).filter(sc => byId.has(sc.id)).map(sc => {
+    const s = byId.get(sc.id);
+    const all = (sc.evidence || [])
       .filter(e => IMAGE_RE.test(e.path) && sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path))
-      .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }))
-      .slice(0, PROOF_SHOTS)
+      .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
+    // Past the cap, the first steps and the last: the last shows the end
+    // state the judge scored.
+    const shots = (all.length > PROOF_SHOTS ? [...all.slice(0, PROOF_SHOTS - 1), all[all.length - 1]] : all)
       .map(e => ({ path: e.path, note: e.note || "", abs: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...e.path.split("/")) }));
-    return { id: sc.id, title: sc.title || s.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots };
+    return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots,
+      passed: typeof sc.score === "number" && sc.score >= threshold };
   });
-  return { v: f.v, items };
+  return { v: f.v, threshold, items };
 }
 // Each scenario's scores from the newest verdicts that scored its current
 // text, newest first: { id: [0.8, 0.6, 0.95] }. A run with no verdict (no

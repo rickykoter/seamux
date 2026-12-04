@@ -76,10 +76,12 @@ export function buildProof(slug, out, runs, { title = "", scenarios = null } = {
 // Their steps, acceptance and hint are never in it. Copies the screenshots
 // into out and adds their names to files.
 const score = n => (typeof n === "number" ? n.toFixed(2) : "–");
-function scenariosPart(out, { v, items }, files) {
+function scenariosPart(out, { v, threshold, items }, files) {
   const at = String(v.head || "").slice(0, 8);
+  const th = typeof threshold === "number" ? threshold : v.threshold;
+  const passed = items.filter(x => x.passed !== false).length;
   const parts = ["#### Scenarios", "",
-    `Judged by ${mdText(v.model || "the judge")} on ${at}: ${items.length} of ${items.length} at or above ${score(v.threshold)}.`, "",
+    `Judged by ${mdText(v.model || "the judge")} on ${at}: ${passed} of ${items.length} at or above ${score(th)}.`, "",
     "| | Scenario | Score | Harness |", "|---|---|---|---|",
     ...items.map(x => `| ${mdText(x.id)} | ${mdText(x.title)} | ${score(x.score)} | ${mdText(x.harness || "default")} |`), ""];
   for (const x of items) {

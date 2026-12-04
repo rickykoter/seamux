@@ -10469,15 +10469,24 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   ok("proof: a full passing run at HEAD gives a Scenarios part, with no browser check needed",
     j.status === 0 && r.status === 0 && /2 scenario\(s\) from the full run on [0-9a-f]{8}/.test(r.stdout) && /#### Scenarios/.test(md) &&
     /\| s1 \| Add a bag to the cart \| 1\.00 \| default \|/.test(md) && /\| s2 \| Open the home page \| 0\.90 \| default \|/.test(md), j.stdout + r.stdout + r.stderr + md.slice(0, 300));
-  ok("proof: each scenario carries the judge's reason and its screenshots in step order, at most six",
+  ok("proof: each scenario carries the judge's reason and its screenshots in step order: past six, the first five and the last",
     md.includes("REASON-S1") && md.includes("REASON-S2") &&
     [1, 2, 3, 4, 5, 6].every(i => fs.existsSync(path.join(dir, `scenario-s1-0${i}.png`)) && md.includes(`](./scenario-s1-0${i}.png)`)) &&
     !fs.existsSync(path.join(dir, "scenario-s1-07.png")) && fs.readFileSync(path.join(dir, "scenario-s1-01.png"), "utf8") === "PNG s1/01-step.png" &&
+    fs.readFileSync(path.join(dir, "scenario-s1-05.png"), "utf8") === "PNG s1/05-step.png" &&
+    fs.readFileSync(path.join(dir, "scenario-s1-06.png"), "utf8") === "PNG s1/08-step.png" && /6\. step 8/.test(md) &&
     fs.existsSync(path.join(dir, "scenario-s2-01.png")) && /1\. step 1/.test(md), md);
   ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
     !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and lists their files for --attach", pj.ok && pj.scenarios === 2 && pj.files.filter(f => /^scenario-/.test(f)).length === 7, JSON.stringify(pj));
+  // A scenario removed since the run is not shown or counted.
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    const d = S.readScenarios("pf"); d.scenarios = d.scenarios.filter(x => x.id !== "s2"); S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });
+  const rm = pc("proof", "pf");
+  const md2 = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  ok("proof: a scenario removed since the run is left out of the table and the count",
+    rm.status === 0 && /: 1 of 1 at or above 0\.80\./.test(md2) && !/\| s2 \|/.test(md2) && !md2.includes("REASON-S2"), rm.stdout + rm.stderr + md2.slice(0, 400));
   // A commit since: the run no longer proves HEAD, and the proof says so.
   fs.writeFileSync(path.join(R, "app.txt"), "v2\n");
   execSync(`git add -A && ${G} commit -q -m v2`, { cwd: R });

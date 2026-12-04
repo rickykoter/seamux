@@ -196,9 +196,10 @@ only how many files back each score.
 The evidence can go on the PR too. `deep-plan proof <slug>` adds a
 Scenarios part from the newest full run that passed at HEAD: each
 scenario's title, score, harness and reason, and up to six screenshots.
-Never its steps, acceptance or hint. `--attach --yes` uploads it on the
-person's ok (PR proof in checks.md). Once on the PR, the reasons
-are readable by anyone who can read the PR, the building agent included.
+Its steps, acceptance and hint fields stay out, but a reason is written
+from them and may say what they asked. `--attach --yes` uploads it on the
+person's ok (PR proof in checks.md). Once on the PR, the reasons are
+readable by anyone who can read the PR, the building agent included.
 
 ### Promoting a walk-through to a test
 
