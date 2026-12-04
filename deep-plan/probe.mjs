@@ -9384,6 +9384,14 @@ if (want("refactor loops expand at render")) {
 // (DEEP_PLAN_CLAUDE), the sealed folder lives under TMP, and nothing here
 // spends a token or reaches a real store.
 if (want("scenarios: sealed, judged, refused to the builder")) {
+  // Each response's body is read, and a failed request names its URL (keys
+  // and tokens elided), so a crash here says which page it was.
+  const fetch = async (url, opts) => {
+    let res, body;
+    try { res = await globalThis.fetch(url, opts); body = await res.text(); }
+    catch (e) { throw new Error(`fetch ${String(url).replace(/([?&][kt]=)[^&]+/g, "$1…")}: ${e.message} (${e.cause && e.cause.code || "?"})`); }
+    return { status: res.status, ok: res.ok, headers: res.headers, text: async () => body, json: async () => JSON.parse(body) };
+  };
   const SR = path.join(TMP, "scn-root");
   fs.mkdirSync(path.join(SR, ".seamux"), { recursive: true });
   const G = "git -c user.email=probe@deep-plan -c user.name=probe";
@@ -9757,7 +9765,10 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   // The page: behind the plan's own key, not serve's token.
   const SV = path.join(TMP, "scn-serve");
   fs.mkdirSync(SV, { recursive: true });
-  const VENV = { ...SENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "4000",
+  // Two minutes idle, not seconds: under load the commands between fetches
+  // outlast a short timer, and the server would exit before the next fetch
+  // (ECONNRESET). The section stops it at its end.
+  const VENV = { ...SENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "120000",
     LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk.json"), DEEP_PLAN_OPENER: "true" };
   r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "scn-a"], { encoding: "utf8", env: VENV, cwd: SR });
   ok("scenarios show: opens the keyed page and, off a terminal, never prints the key",

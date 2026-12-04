@@ -335,6 +335,13 @@ into the repo and prints a recipe to run them as a test.
 
 ![the same scenario's kept files: the node script the judge wrote, which imports the repo's shared helpers, and the log it printed, each with a link to the whole file](../docs/img/scenarios-scripts.png)
 
+The verdict can go on the PR too. `deep-plan proof <slug>` adds a
+Scenarios part to the PR proof, from the last full run on the current
+commit: each scenario's title, score and the judge's reason, with up to six
+screenshots. The steps and acceptance stay out, though a reason is written
+from them and may say what they asked, so you read it first. `--attach
+--yes` uploads it only on your ok.
+
 The details, from writing scenarios to the cost of a run, are in
 [references/scenarios.md](references/scenarios.md).
 
