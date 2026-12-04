@@ -737,10 +737,12 @@ fn a_history_reply_stays_under_its_cap_once_escaped() {
     // Rows thick with colour escapes, which JSON escapes six bytes each.
     tmux(&t.sock, &["set-option", "-g", "history-limit", "10000"]);
     tmux(&t.sock, &["send-keys", "-t", "s", "e=''; j=0; while [ $j -lt 24 ]; do e=\"$e\\033[3$((j%8))m#\"; j=$((j+1)); done; i=0; while [ $i -lt 6000 ]; do printf \"$e\\033[0m row%06d\\n\" $i; i=$((i+1)); done; echo done-filling", "Enter"]);
-    let end = Instant::now() + Duration::from_secs(30);
+    // 6000 rows from sh take a while on a loaded machine (lesson L8).
+    let end = Instant::now() + Duration::from_secs(120);
     while !t.pane().contains("done-filling") && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(200));
     }
+    assert!(t.pane().contains("done-filling"), "the pane finished filling");
     let (data, rows) = history(&t.target(), 10_000);
     assert!(rows > 100, "{rows}");
     let sent = json!({"t": "history", "data": data, "rows": rows}).to_string();
