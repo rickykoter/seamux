@@ -402,6 +402,24 @@ checks.push(["a footer with uncommitted work wraps rather than clip its branch",
     !/increments/.test(dwFoot) && /<title>1 of 4 increments<\/title>/.test(dw) &&
     /class="top[^"]*"[^>]*title="[^"]*1\/4 increments/.test(dw), dwFoot]);
 }
+// The session's task list (crew-sync's todo fact on the app's tmux): under the
+// footer's facts on an open card, one line a task, capped with a count.
+{
+  const todo = [{ text: "Read the spec", state: "completed" }, { text: "Port <the> writer", state: "in-progress" },
+    { text: "c", state: "pending" }, { text: "d", state: "pending" }, { text: "e", state: "pending" },
+    { text: "f", state: "pending" }, { text: "g", state: "pending" }, { text: "", state: "pending" }];
+  render({ rows: [{ id: "td", name: "td", kind: "running", badge: "b", said: "", chips: [], branch: "sam/x",
+    ref: "workspace:3", todo }], quiet: "" });
+  const td = els.rows.innerHTML;
+  checks.push(["an open card lists its session's tasks under the facts: done struck, the one in flight marked, text escaped",
+    /<div class="foot"><span class="branch"[^]*<ol class="todo" title="1 of 7 tasks done"><li class="done">Read the spec<\/li><li class="now">Port &lt;the&gt; writer<\/li><li class="wait">c<\/li>/.test(td), td]);
+  checks.push(["...six at most, then a count of the rest; an empty task is skipped",
+    (td.match(/<li class="(done|now|wait)">/g) || []).length === 6 && /<li class="more">1 more<\/li><\/ol>/.test(td)]);
+  render({ rows: [{ id: "tn", name: "tn", kind: "running", badge: "b", said: "", chips: [], branch: "sam/x", ref: "workspace:3", todo: [] }], quiet: "" });
+  checks.push(["...and a card with no tasks draws no list", !/class="todo"/.test(els.rows.innerHTML)]);
+  checks.push(["the task list's styles are in the page",
+    /\.todo>li\.now::before\{/.test(readFileSync(join(HERE, "board.html"), "utf8"))]);
+}
 render({ rows: [{ id: "hb", name: "hb", kind: "running", badge: "b", said: "", chips: [], frac: 0.5,
   meta: "2/4 increments \u00b7 held 3: waits on api", branch: "sam/x", ref: "workspace:3" }], quiet: "" });
 checks.push(["...and keeps the rest of its meta (a parent's hold)",

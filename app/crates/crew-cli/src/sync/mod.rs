@@ -299,7 +299,15 @@ pub fn main(args: &[String]) -> i32 {
         // --- plan / progress / pill -----------------------------------------------
         let plan = if sid.is_empty() { None } else { facts::plan(&p, &sid) };
         let has_progress = st.vals.get("progress").map(String::as_str).unwrap_or("none") != "none";
-        if let Some(pl) = &plan {
+        if out.on_tmux() {
+            // The app's tmux: the task list goes in the registry, compared
+            // there. No progress bar or pill: the tab shows the count.
+            match out.todo(&ws, plan.as_ref().map(|pl| Value::Array(pl.items.clone())).as_ref()) {
+                Some("set") => note(&mut changes, &ws, format!("todo -> {}", crate::pyval::head(&plan.as_ref().map(|pl| pl.label.clone()).unwrap_or_default(), 48))),
+                Some(_) => note(&mut changes, &ws, "cleared stale todo (no task list)".into()),
+                None => {}
+            }
+        } else if let Some(pl) = &plan {
             if st.vals.get("progress").map(String::as_str).unwrap_or("") != format!("{:.2} {}", pl.frac, pl.label) {
                 out.set_progress(&ws, pl.frac, &pl.label);
                 let items = pyjson::dumps_with(&Value::Array(pl.items.clone()), Opts { compact: true, ..Opts::default() });

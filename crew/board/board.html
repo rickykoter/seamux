@@ -739,6 +739,19 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .foot>.prp.done{border:0;padding:0;color:var(--grey)}
 .prp>.x{color:var(--wilt-tx)} .prp>.r{color:var(--running-t)} .prp>.ok{color:var(--pr-open)}
 .foot>.prp:hover{filter:brightness(1.25)}
+/* The session's task list (render.js todoList): its own full-width line
+   under the facts, a marker a task drawn in CSS, no glyph font. Done tasks
+   are struck and dimmed; the one in flight is a filled dot in the running
+   colour; a waiting one is a hollow ring. Sans, like the progress words. */
+.foot>.todo{flex:1 0 100%;list-style:none;margin:2px 0 0;padding:0;
+  font:var(--fs-1)/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:var(--fg2)}
+.todo>li{display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.todo>li::before{content:"";flex:none;width:6px;height:6px;box-sizing:border-box;border-radius:50%;
+  border:1.5px solid var(--edge);transform:translateY(-1px)}
+.todo>li.now::before{border-color:var(--running-t);background:var(--running-t)}
+.todo>li.done{color:var(--grey);text-decoration:line-through;text-decoration-color:var(--edge)}
+.todo>li.done::before{border-color:var(--grey);background:var(--grey)}
+.todo>li.more{color:var(--grey)} .todo>li.more::before{border:0}
 /* Uncommitted work: a small hollow ring in the neutral text tier, then the
    word, small. Not a dot and not amber, so it is not read as a status or as
    "needs you"; the ring alone was a glyph you had to hover to read. A footer

@@ -713,6 +713,34 @@ impl TmuxBackend {
         })
     }
 
+    /// Each workspace's task list as crew-sync last wrote it: the speaking
+    /// Claude session's checklist, [{text, state}], keyed by workspace id
+    /// (upper case). A workspace with none is absent.
+    pub fn todos(&self) -> Result<HashMap<String, Value>, String> {
+        let reg = self.read()?;
+        Ok(list(&reg, "workspaces")
+            .iter()
+            .filter_map(|w| w.get("todo").filter(|t| t.as_array().is_some_and(|a| !a.is_empty())).map(|t| (s(w, "id").to_ascii_uppercase(), t.clone())))
+            .collect())
+    }
+
+    /// Set workspace `ws`'s task list (`items`, an array), or drop it with
+    /// None. Unknown workspaces are an error.
+    pub fn set_todo(&self, ws: &str, items: Option<&Value>) -> Result<(), String> {
+        self.update(|reg| {
+            let all = reg["workspaces"].as_array_mut().ok_or("the registry has no workspaces list")?;
+            let w = all.iter_mut().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).ok_or_else(|| format!("no workspace {ws:?}"))?;
+            match (items, w.as_object_mut()) {
+                (Some(t), _) => w["todo"] = t.clone(),
+                (None, Some(o)) => {
+                    o.remove("todo");
+                }
+                (None, None) => {}
+            }
+            Ok(())
+        })
+    }
+
     /// Every workspace and every pane from one read of the registry: what a
     /// loop that wants both asks, instead of two reads.
     pub fn rows(&self) -> Result<(Vec<WorkspaceRow>, Vec<PaneRow>), String> {
@@ -1228,6 +1256,26 @@ mod tests {
         fs::write(dir.join("workspaces.json"), r#"{"version":1,"workspaces":[{"id":"w1"},{"id":"b1","kind":"bosun"}],"panes":[]}"#).unwrap();
         let ids = TmuxBackend::at(dir.clone()).kinded_ids();
         assert_eq!(ids.into_iter().collect::<Vec<_>>(), vec!["B1".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_task_list_is_set_read_and_dropped_without_tmux() {
+        let dir = PathBuf::from(format!("/tmp/sx-todo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let b = TmuxBackend::at(dir.clone());
+        fs::write(dir.join("workspaces.json"), r#"{"version":1,"workspaces":[{"id":"W1","title":"shop","cwd":"/w","description":"d"}],"panes":[]}"#).unwrap();
+        assert!(b.todos().unwrap().is_empty());
+        let items = json!([{"text": "Read it", "state": "completed"}, {"text": "Fix it", "state": "in-progress"}]);
+        b.set_todo("w1", Some(&items)).unwrap();
+        assert_eq!(b.todos().unwrap().get("W1"), Some(&items));
+        assert_eq!(b.facts().unwrap()[0].1, "d", "the other facts stay");
+        b.set_todo("W1", Some(&json!([]))).unwrap();
+        assert!(b.todos().unwrap().is_empty(), "an empty list reads as none");
+        b.set_todo("W1", None).unwrap();
+        assert!(!fs::read_to_string(dir.join("workspaces.json")).unwrap().contains("todo"), "None drops the field");
+        assert!(b.set_todo("W9", None).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

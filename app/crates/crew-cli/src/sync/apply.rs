@@ -3,9 +3,10 @@
 //! ignored it: the next sync sees the same wrong value and tries again.
 //!
 //! With no cmux, the app's tmux backend stands in when its registry has
-//! workspaces: they are the rows, and the description and pull request are
-//! written to their registry records, where the board reads them. Every
-//! other write is cmux's sidebar and has nowhere to go there.
+//! workspaces: they are the rows, and the description, pull request, title
+//! and the speaking session's task list are written to their registry
+//! records, where the board reads them. Every other write is cmux's sidebar
+//! and has nowhere to go there.
 
 use cmux::{Cmux, Notify, Transport, WorkspaceAction};
 use crew_core::backend::tmux::TmuxBackend;
@@ -106,7 +107,34 @@ impl Writer {
     // --- writes -------------------------------------------------------------------
 
     pub fn rename(&self, ws: &str, title: &str) {
+        if let (None, Some(t), false) = (&self.c, &self.tmux, self.dry) {
+            let _ = t.set_title(ws, title);
+            return;
+        }
         self.write(|c| c.rename_workspace(ws, title));
+    }
+
+    /// On the tmux backend, set `ws`'s task list to `items` (None or [] drops
+    /// it), writing only when it differs from the registry's, so the file's
+    /// mtime (which wakes the board) moves only on a change. Returns what
+    /// changed: "set", "cleared" or None. Not on cmux, whose sidebar takes
+    /// set_progress and todo_set instead.
+    pub fn todo(&self, ws: &str, items: Option<&Value>) -> Option<&'static str> {
+        let (None, Some(t)) = (&self.c, &self.tmux) else { return None };
+        let want = items.filter(|v| v.as_array().is_some_and(|a| !a.is_empty()));
+        let have = t.todos().ok()?.remove(&ws.to_ascii_uppercase());
+        if have.as_ref() == want {
+            return None;
+        }
+        if !self.dry {
+            t.set_todo(ws, want).ok()?;
+        }
+        Some(if want.is_some() { "set" } else { "cleared" })
+    }
+
+    /// Whether writes go to the app's tmux registry rather than to cmux.
+    pub fn on_tmux(&self) -> bool {
+        self.c.is_none() && self.tmux.is_some()
     }
 
     pub fn set_progress(&self, ws: &str, frac: f64, label: &str) {
@@ -195,8 +223,13 @@ fn tmux_rows(t: &TmuxBackend) -> Vec<Value> {
     t.workspaces()
         .unwrap_or_default()
         .into_iter()
-        .map(|w| json!({"id": w.id, "title": w.title, "current_directory": w.cwd,
-                        "description": desc.get(&w.id).cloned().unwrap_or_default(), "has_custom_title": true}))
+        .map(|w| {
+            // A title is the person's unless it is the default the registry
+            // gave (the folder's name) or empty: those crew-sync may rename.
+            let default = w.title.is_empty() || w.title == crate::pypath::basename(w.cwd.trim_end_matches('/'));
+            json!({"id": w.id, "title": w.title, "current_directory": w.cwd,
+                   "description": desc.get(&w.id).cloned().unwrap_or_default(), "has_custom_title": !default})
+        })
         .collect()
 }
 
@@ -224,12 +257,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("workspaces.json"),
-            r#"{"version":1,"workspaces":[{"id":"W1","title":"shop","cwd":"/w","description":"ci:run"}],"panes":[]}"#).unwrap();
+            r#"{"version":1,"workspaces":[{"id":"W1","title":"shop","cwd":"/w","description":"ci:run"},{"id":"W2","title":"w2","cwd":"/x/w2/"}],"panes":[]}"#).unwrap();
         let w = Writer { c: None, quiet: None, dry: false, tmux: Some(TmuxBackend::at(dir.clone())) };
         let rows = w.workspaces();
-        assert_eq!(rows, vec![json!({"id": "W1", "title": "shop", "current_directory": "/w", "description": "ci:run", "has_custom_title": true})]);
+        assert_eq!(rows[0], json!({"id": "W1", "title": "shop", "current_directory": "/w", "description": "ci:run", "has_custom_title": true}));
+        assert_eq!(rows[1]["has_custom_title"], false, "the folder's own name is the registry's default title");
         assert_eq!(w.live_description("W1").as_deref(), Some("ci:run"));
-        // Sidebar writes have nowhere to go; the description and the PR do.
+        // The colour has nowhere to go; the description, the PR and the title do.
         w.rename("W1", "other");
         w.action("W1", WorkspaceAction::SetColor("#FF0000".into()));
         w.action("W1", WorkspaceAction::SetDescription("ci:fail pr:draft".into()));
@@ -242,11 +276,22 @@ mod tests {
         let f = t.facts().unwrap();
         assert_eq!(f[0].1, "ci:fail pr:draft");
         assert_eq!(f[0].2, json!({"n": 9, "state": "OPEN", "url": "https://x/9"}));
-        assert_eq!(t.workspaces().unwrap()[0].title, "shop", "no rename on tmux");
+        assert_eq!(t.workspaces().unwrap()[0].title, "other", "a rename is the registry's title");
+        // The task list: written once, unchanged is no write, none clears it.
+        let items = json!([{"text": "a", "state": "pending"}]);
+        assert_eq!(w.todo("W1", Some(&items)), Some("set"));
+        assert_eq!(w.todo("w1", Some(&items)), None, "unchanged");
+        assert_eq!(t.todos().unwrap().get("W1"), Some(&items));
+        assert_eq!(w.todo("W1", Some(&json!([]))), Some("cleared"), "an empty list is none");
+        assert_eq!(w.todo("W1", None), None);
         // A dry run writes nothing.
         let dry = Writer { dry: true, ..w };
         dry.action("W1", WorkspaceAction::ClearDescription);
+        dry.rename("W1", "dry");
+        assert_eq!(dry.todo("W1", Some(&items)), Some("set"), "a dry run says what it would do");
         assert_eq!(t.facts().unwrap()[0].1, "ci:fail pr:draft");
+        assert_eq!(t.workspaces().unwrap()[0].title, "other");
+        assert!(t.todos().unwrap().is_empty(), "...and writes none of it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

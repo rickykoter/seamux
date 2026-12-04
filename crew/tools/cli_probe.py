@@ -728,8 +728,13 @@ check("crew-sync publishes a worktree's phase and stamp to its registry record, 
       and desc.startswith("phase:working synced:") and "gone:" not in desc
       and len(hue) == 7 and hue[0] == "#",
       f"rc={r.returncode} desc={desc!r} color={hue!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
-check("…the app's own title stays (no rename on tmux)", reg_ws("ws-y").get("title") == "syncwt",
+check("…the folder-named title is renamed for the branch's ticket", reg_ws("ws-y").get("title") == "PROJ-3 · tidy",
       str(reg_ws("ws-y")))
+check("…and the session's task list lands in the registry as its todo, in file order",
+      reg_ws("ws-y").get("todo") == [{"text": "a", "state": "completed"}, {"text": "b", "state": "in-progress"}],
+      str(reg_ws("ws-y")))
+check("…each said once", "  ws-y  name -> PROJ-3 · tidy\n" in r.stdout and "  ws-y  todo -> 1/2 · Doing b\n" in r.stdout,
+      r.stdout)
 
 # crew's pane files decide working: Claude still runs on the terminal, but the
 # pane's own file says the turn ended, so no phase:working is published.
@@ -739,7 +744,19 @@ desc = reg_ws("ws-y").get("description") or ""
 check("crew-sync takes working from the pane's file, not from Claude running on the terminal",
       r.returncode == 0 and "synced:" in desc and "phase:working" not in desc,
       f"rc={r.returncode} desc={desc!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
-check("…and reports each change", "  ws-y  progress -> 1/2 · Doing b\n" in r.stdout, r.stdout)
+check("…and an unchanged task list is not written again", "todo ->" not in r.stdout and "name ->" not in r.stdout,
+      r.stdout)
+
+# A title the person gave stays; a session whose tasks are gone clears its todo.
+M.workspace("ws-y", "my own name", SYNCWT, todo=reg_ws("ws-y").get("todo"))
+for f in os.listdir(TASKS):
+    os.remove(os.path.join(TASKS, f))
+r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
+check("a title that is not the folder's name is the person's: crew-sync keeps it",
+      reg_ws("ws-y").get("title") == "my own name", str(reg_ws("ws-y")))
+check("…and with no task list left, the todo is dropped and said",
+      "todo" not in reg_ws("ws-y") and "  ws-y  cleared stale todo (no task list)\n" in r.stdout,
+      f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 M.drop("ws-y")
 
 COLOR_ENV = TENV

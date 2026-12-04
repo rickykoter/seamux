@@ -63,7 +63,8 @@ fn state_through_the_tmux_registry() {
         json!({"version": 1,
             "workspaces": [
                 {"id": "W-1", "title": "busy", "cwd": w, "created": 1, "description": "ci:pass",
-                 "pr": {"n": 41, "state": "OPEN", "url": "https://github.com/o/r/pull/41"}},
+                 "pr": {"n": 41, "state": "OPEN", "url": "https://github.com/o/r/pull/41"},
+                 "todo": [{"text": "Port the writer", "state": "in-progress"}]},
                 {"id": "W-2", "title": "", "cwd": "/nowhere", "created": 1, "description": "gone:merged"},
                 {"id": "W-3", "title": "still", "cwd": w, "created": 1},
             ],
@@ -89,6 +90,8 @@ fn state_through_the_tmux_registry() {
     assert_eq!(rows[0]["kind"], "running");
     assert_eq!(rows[0]["badge"], "working");
     assert_eq!(rows[0]["pr_url"], "https://github.com/o/r/pull/41", "the PR crew-sync left in the registry");
+    assert_eq!(rows[0]["todo"], json!([{"text": "Port the writer", "state": "in-progress"}]), "the task list crew-sync left");
+    assert!(rows[2].get("todo").is_none(), "a workspace with none carries none");
     assert_eq!(rows[1]["kind"], "done");
     assert_eq!(rows[1]["name"], "W-2", "an untitled workspace is named after its id");
     assert_eq!(rows[2]["kind"], "quiet");

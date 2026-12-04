@@ -727,12 +727,33 @@ function __boardRender(d, env) {
     return out;
   }
 
+  // The speaking Claude session's own task list (crew-sync writes it to the
+  // app's tmux registry; cmux kept it in its sidebar): on an open card, under
+  // the footer's facts, one line a task. Done ones are struck, the one in
+  // flight leads with a filled marker. At most TODO_MAX, then a count.
+  var TODO_MAX = 6;
+  function todoOf(a) {
+    return Array.isArray(a.todo) ? a.todo.filter(function (t) { return t && t.text; }) : [];
+  }
+  function todoList(a) {
+    var t = todoOf(a);
+    if (!t.length) return "";
+    var done = t.filter(function (x) { return x.state === "completed"; }).length;
+    var out = '<ol class="todo" title="' + esc(done + " of " + t.length + " tasks done") + '">';
+    t.slice(0, TODO_MAX).forEach(function (x) {
+      var st = x.state === "completed" ? "done" : x.state === "in-progress" ? "now" : "wait";
+      out += '<li class="' + st + '">' + esc(x.text) + "</li>";
+    });
+    if (t.length > TODO_MAX) out += '<li class="more">' + (t.length - TODO_MAX) + " more</li>";
+    return out + "</ol>";
+  }
+
   function foot(a, ringed) {
     var out = "";
     // A footer of only the plain facts (no PR, issue or signal) keeps to one
     // line. Uncommitted work is a word now, and at rail width it would clip
     // the branch, so a footer carrying it wraps instead.
-    var one = !a.pr && !a.prs && !a.issue && !a.dirty && !(a.signals || []).some(function (e) { return !e.a; });
+    var one = !a.pr && !a.prs && !a.issue && !a.dirty && !todoOf(a).length && !(a.signals || []).some(function (e) { return !e.a; });
     // No colour dot before the branch: beside the facts it read as one more
     // state. The worktree's colour stays on the "you are here" ring.
     if (a.branch) {
@@ -770,6 +791,7 @@ function __boardRender(d, env) {
     var meta = String(a.meta || "");
     if (ringed && typeof a.frac === "number") meta = meta.replace(/^\d+\/\d+ increments(\s*\u00b7\s*)?/, "");
     if (meta) out += '<span class="meta">' + esc(meta) + "</span>";
+    out += todoList(a);
     // Spend is in the header's tooltip (factsOf), not here: at rail width it
     // wrapped onto a line of its own.
     // The footer shows only on an open card, at rest, in the card's own

@@ -820,6 +820,10 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
             r.insert("ref".into(), w.get("ref").cloned().unwrap_or(json!("")));
             r.insert("cwd".into(), get(w, "cwd").clone());
             r.insert("pr_url".into(), w.get("pr_url").cloned().unwrap_or(json!("")));
+            // The speaking session's task list (the app's tmux), for an open card.
+            if let Some(t) = w.get("todo").filter(|t| t.as_array().is_some_and(|a| !a.is_empty())) {
+                r.insert("todo".into(), t.clone());
+            }
             if pills {
                 r.insert("prs".into(), prs.to_json());
             }

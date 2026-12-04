@@ -245,7 +245,16 @@ pub fn workspaces(fast: bool, forced: Option<&str>) -> Vec<Value> {
             .into_iter()
             .map(|(id, d, pr)| (id.to_ascii_uppercase(), (d, pr)))
             .collect();
-        return tmux_rows(&rows, &live, forced, &|p| crew_core::status::read(&dir, p), &facts, &crew_core::colors::peek_within);
+        let mut out = tmux_rows(&rows, &live, forced, &|p| crew_core::status::read(&dir, p), &facts, &crew_core::colors::peek_within);
+        // The speaking session's task list, as crew-sync last wrote it.
+        let todos = crew_core::backend::tmux::TmuxBackend::default().todos().unwrap_or_default();
+        for r in out.iter_mut() {
+            let id = r.get("id").and_then(Value::as_str).unwrap_or("").to_ascii_uppercase();
+            if let (Some(t), Some(o)) = (todos.get(&id), r.as_object_mut()) {
+                o.insert("todo".into(), t.clone());
+            }
+        }
+        return out;
     }
     let Some(c) = cmux_cli::client() else { return Vec::new() };
     let listed = match c.workspace_list(None) {
