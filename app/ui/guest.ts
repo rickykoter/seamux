@@ -14,7 +14,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
-import { badge, canRejoin, canType, first, hue, initials, next, outText, people, tokenOf, type Event, type Person, type Screen } from "./guest_model";
+import { badge, canRejoin, canType, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, joinHistory, keyGoesOn, next, outText, people, tokenOf, type Event, type Person, type Screen } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const bar = { title: $("title"), people: $("people"), badge: $("badge") };
@@ -79,8 +79,137 @@ const enc = new TextEncoder();
 const sendKeys = (b: Uint8Array) => {
   if (canType(screen) && ws?.readyState === WebSocket.OPEN) ws.send(b);
 };
-term.onData((d) => sendKeys(enc.encode(d)));
-term.onBinary((d) => sendKeys(Uint8Array.from(d, (c) => c.charCodeAt(0))));
+// A key with the history view open closes it first (a read-only guest's
+// key only does that); mouse reports never go: the wheel is the page's.
+term.onData((d) => {
+  if (isMouseReport(d)) return;
+  if (hist.open) {
+    closeHistory();
+    if (screen.s !== "in" || !keyGoesOn(screen.level)) return;
+  }
+  sendKeys(enc.encode(d));
+});
+term.onBinary((d) => {
+  if (!hist.open && !isMouseReport(d)) sendKeys(Uint8Array.from(d, (c) => c.charCodeAt(0)));
+});
+
+/** An xterm mouse report (SGR or X10): tmux's mouse mode would turn the
+ *  wheel into copy mode for the whole pane, every client's screen with it. */
+function isMouseReport(d: string): boolean {
+  return /^\x1b\[(<\d+;\d+;\d+[mM]|M[\s\S]{3})$/.test(d);
+}
+
+// ------------------------------------------------------------ history
+// The guest's own scrollback (plan share-guest-scroll). tmux keeps copy
+// mode per pane, so a wheel sent to it would move every screen. Instead the
+// wheel opens a read-only view over the live terminal, filled with the
+// pane's history from the share server, which this guest alone scrolls.
+// While it is open the newest rows are fetched every second and joined on
+// by their overlap. A key, Back to live, or scrolling down past its bottom
+// closes it. Nothing here takes the keyboard from the live terminal.
+
+const histEl = document.createElement("div");
+histEl.className = "hist";
+histEl.hidden = true;
+const backBtn = document.createElement("button");
+backBtn.className = "hist-back";
+backBtn.type = "button";
+backBtn.tabIndex = -1;
+backBtn.textContent = "Back to live";
+backBtn.title = "Back to the live terminal (or press any key)";
+termEl.append(histEl, backBtn);
+backBtn.hidden = true;
+const histTerm = new Terminal({
+  fontFamily: "ui-monospace, Menlo, monospace",
+  fontSize: 12,
+  lineHeight: 1.25,
+  cursorBlink: false,
+  cursorInactiveStyle: "none",
+  disableStdin: true,
+  scrollback: 12000,
+  allowProposedApi: true,
+  theme: colours(),
+});
+histTerm.loadAddon(new Unicode11Addon());
+histTerm.unicode.activeVersion = "11";
+histTerm.open(histEl);
+// Clicks and wheels on the view are the page's: focus stays on the live terminal.
+for (const el of [histEl, backBtn]) el.addEventListener("mousedown", (e) => e.preventDefault(), true);
+histEl.querySelector("textarea")?.setAttribute("tabindex", "-1");
+backBtn.addEventListener("click", () => closeHistory());
+
+const hist = { open: false, rows: [] as string[], timer: 0, asked: "" as "" | "first" | "tail" };
+
+function askHistory(kind: "first" | "tail"): void {
+  if (hist.asked || ws?.readyState !== WebSocket.OPEN) return;
+  hist.asked = kind;
+  ws.send(JSON.stringify({ t: "history", lines: kind === "first" ? HISTORY_FIRST : HISTORY_TAIL }));
+  // A reply that never comes (the share ended, a drop) frees the next ask.
+  window.setTimeout(() => {
+    if (hist.asked === kind) hist.asked = "";
+  }, 5000);
+}
+
+function openHistory(): void {
+  if (hist.open || screen.s !== "in") return;
+  hist.open = true;
+  hist.rows = [];
+  histTerm.resize(term.cols, term.rows);
+  histTerm.reset();
+  histTerm.write("\x1b[2mreading history…\x1b[0m");
+  histEl.hidden = backBtn.hidden = false;
+  termEl.classList.add("scrolled");
+  askHistory("first");
+  hist.timer = window.setInterval(() => askHistory("tail"), 1000);
+}
+
+function closeHistory(): void {
+  if (!hist.open) return;
+  hist.open = false;
+  clearInterval(hist.timer);
+  hist.asked = "";
+  hist.rows = [];
+  histEl.hidden = backBtn.hidden = true;
+  termEl.classList.remove("scrolled");
+}
+
+/** A history reply: the first fill, or rows to join on. */
+function tookHistory(data: string): void {
+  const kind = hist.asked;
+  hist.asked = "";
+  if (!hist.open) return;
+  const fresh = historyRows(data);
+  if (kind === "first") {
+    hist.rows = fresh;
+    histTerm.reset();
+    if (!fresh.length) {
+      histTerm.write("\x1b[2mno history yet: everything is on screen\x1b[0m");
+      return;
+    }
+    histTerm.write(fresh.join("\r\n"), () => histTerm.scrollToBottom());
+    return;
+  }
+  const add = joinHistory(hist.rows, fresh);
+  if (!add.length) return;
+  hist.rows.push(...add);
+  // Written below what the guest reads; xterm keeps a scrolled-up view where it is.
+  histTerm.write((hist.rows.length > add.length ? "\r\n" : "") + add.join("\r\n"));
+}
+
+// The wheel: never to tmux. Up on the live terminal opens the view; on the
+// view it scrolls the view, and down past its bottom closes it.
+term.attachCustomWheelEventHandler((e) => {
+  if (e.deltaY < 0) openHistory();
+  return false;
+});
+histTerm.attachCustomWheelEventHandler((e) => {
+  const b = histTerm.buffer.active;
+  if (e.deltaY > 0 && b.viewportY >= b.baseY) {
+    closeHistory();
+    return false;
+  }
+  return true;
+});
 term.onResize(({ cols, rows }) => {
   if (screen.s === "in" && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "resize", cols, rows }));
 });
@@ -119,6 +248,10 @@ function connect(name: string): void {
       drawBar();
       return;
     }
+    if (msg.t === "history") {
+      tookHistory(typeof msg.data === "string" ? msg.data : "");
+      return;
+    }
     if (msg.t === "admitted" && typeof msg.pageKey === "string") pageKey = msg.pageKey;
     if (msg.t === "admitted" || msg.t === "waiting" || msg.t === "denied" || msg.t === "ended") go(msg as unknown as Event);
   };
@@ -134,6 +267,7 @@ function go(e: Event): void {
   if (screen.s === "out") {
     // Who is here is no longer known once out, and the pages' key is gone.
     everyone = [];
+    closeHistory();
     stopPages();
     if (ws) {
       const s = ws;
