@@ -10,7 +10,7 @@ if [ -z "$ROOT" ] && [ -f "$HOME/.claude/deep-plan/engine.json" ]; then
 fi
 [ -n "$ROOT" ] && [ -f "$ROOT/deep_plan.mjs" ] || ROOT="$HOME/.claude/skills/deep-plan"
 # Resolve node without trusting PATH: callers include detached processes fired
-# from the cmux app (the board's go chip), whose environment has no version
+# from the seamux app (the board's go chip), whose environment has no version
 # manager loaded. A bare `exec node` there fails silently, the worst possible
 # failure for a go-ahead.
 if command -v node >/dev/null 2>&1; then

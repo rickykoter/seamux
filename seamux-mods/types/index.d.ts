@@ -93,7 +93,7 @@ export type SeamuxFamilyMember = {
 /** A member increment's verdicts: `checks` folds every check to one word, `review` is the lookout review check's status ("" when it has none), `by` who gave its go. */
 export type SeamuxFamilyIncrement = { n: number; title: string; status: string; checks: string; review: string; by: string }
 
-/** The session and cmux workspace that last wrote a plan, and when (ms). */
+/** The session and seamux workspace that last wrote a plan, and when (ms). */
 export type SeamuxOwner = { session: string; workspace: string; at: number }
 
 /** What the last refresh found for this session. */

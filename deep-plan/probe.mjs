@@ -28,11 +28,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V = process.argv.includes("-v");
 const { want } = await sections(import.meta.url, { label: "deep-plan probe" });
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "dp-probe-"));
-// A run from a cmux pane must not hand the probe that pane: tests that want
-// a surface or workspace set their own, as CI (which has none) needs.
-const HOST_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CMUX_")));
 const ENV = {
-  ...HOST_ENV,
+  ...process.env,
   DEEP_PLAN_STATE_DIR: path.join(TMP, "state"),
   DEEP_PLAN_KEYS_DIR: path.join(TMP, "keys"),
   DEEP_PLAN_PLANS_DIR: path.join(TMP, "plans"),
@@ -51,7 +48,7 @@ const ENV = {
   DEEP_PLAN_BIN_DIR: path.join(TMP, "shim-bin"),
   DEEP_PLAN_MERMAID_SRC: path.join(TMP, "no-download-in-the-probe"),
   DEEP_PLAN_MERMAID: "",
-  // Authoritative and empty: no lookout, so `diff` falls back to cmux diff and
+  // Authoritative and empty: no lookout, so `diff` falls back to the patch and
   // nothing reaches the machine's real reviews. The review block sets its own.
   LOOKOUT_ENGINE: "",
   // Every review deep-plan opens asks lookout to link it to its PR in the
@@ -70,15 +67,13 @@ const ENV = {
 delete ENV.DEEP_PLAN_SKILL_DIR;
 delete ENV.DEEP_PLAN_ENGINE;
 // A probe run from inside a Claude session must not stamp that session (or its
-// cmux workspace) as the owner of every throwaway plan; the owner block below
+// workspace) as the owner of every throwaway plan; the owner block below
 // sets them explicitly.
 delete ENV.CLAUDE_CODE_SESSION_ID;
 delete ENV.CLAUDE_SESSION_ID;
-delete ENV.CMUX_WORKSPACE_ID;
-// The pane's surface too: with it, an ask made "outside cmux" is typed into this pane.
-delete ENV.CMUX_SURFACE_ID;
 // Host signals come from the session running the probe; each test sets its own.
-// The seamux app's tmux panes set SEAMUX_* and TMUX*, as cmux sets CMUX_*.
+// The seamux app's tmux panes set SEAMUX_* and TMUX*: with them, an ask made
+// outside seamux would be typed into this pane.
 for (const k of ["SEAMUX_HOST", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "DEEP_PLAN_SERVE_FILE", "LOOKOUT_SERVE_FILE",
   "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"]) delete ENV[k];
 const MERMAID_VENDOR = path.join(ENV.DEEP_PLAN_VENDOR_DIR, "mermaid.min.js");
@@ -929,7 +924,7 @@ ok("mermaid theme follows the page theme",
   const asksDir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "asks");
   // Outside any plan root: renders, records no slug, never reaches the board.
   const r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "ask", askFile],
-    { encoding: "utf8", env: { ...ENV, CMUX_SURFACE_ID: "SURF-1", CMUX_WORKSPACE_ID: "WS-1" }, cwd: TMP });
+    { encoding: "utf8", env: { ...ENV, SEAMUX_PANE_ID: "SURF-1", SEAMUX_WORKSPACE_ID: "WS-1" }, cwd: TMP });
   const id = (r.stdout.match(/ask (\d{8}-\d{6}-[0-9a-f]{4}):/) || [])[1];
   ok("ask renders standalone and prints a time-ordered id", r.status === 0 && !!id);
   const ask = id ? JSON.parse(fs.readFileSync(path.join(asksDir, id + ".json"), "utf8")) : {};
@@ -950,11 +945,11 @@ ok("mermaid theme follows the page theme",
     meta.includes(`<time class="dp-ask-when" datetime="${ask.created}"`) && !meta.replace(/<[^>]+>/g, "").includes(ask.created) &&
     /setInterval\(words, 30000\)/.test(html) && /" min ago"/.test(html), meta);
   ok("ask show reports unanswered", /unanswered/.test(cli("ask", "show", id || "x").stdout));
-  // In a pane of the seamux app's tmux: the SEAMUX ids, not an inherited
-  // CMUX one, and the pane's own tmux socket and pane for typing the answer.
+  // In a pane of the seamux app's tmux: the SEAMUX ids, and the pane's own
+  // tmux socket and pane for typing the answer.
   const rs = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "ask", askFile],
     { encoding: "utf8", cwd: TMP, env: { ...ENV, SEAMUX_PANE_ID: "P-1", SEAMUX_WORKSPACE_ID: "W-1", SEAMUX_BACKEND: "tmux",
-      CMUX_WORKSPACE_ID: "WS-STALE", CMUX_SURFACE_ID: "SURF-STALE", TMUX: "/s/tmux.sock,123,0", TMUX_PANE: "%4" } });
+      TMUX: "/s/tmux.sock,123,0", TMUX_PANE: "%4" } });
   const ids = (rs.stdout.match(/ask (\d{8}-\d{6}-[0-9a-f]{4}):/) || [])[1];
   const sk = ids ? JSON.parse(fs.readFileSync(path.join(asksDir, ids + ".json"), "utf8")) : {};
   ok("a seamux ask records the SEAMUX ids and its tmux pane",
@@ -1858,10 +1853,9 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
 {
   const SV = path.join(TMP, "serve");
   fs.mkdirSync(SV, { recursive: true });
-  const screen = path.join(SV, "screen.txt");
   const SENV = { ...ENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "4000",
     LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk-serve.json"),
-    CREW_CMUX: path.join(HERE, "tools", "fake-cmux"), FAKE_CMUX_SCREEN: screen, DEEP_PLAN_CONFIRM_GAP_MS: "20",
+    DEEP_PLAN_CONFIRM_GAP_MS: "20",
     DEEP_PLAN_OPENER: "true" };
   const sv = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: SENV, cwd: REPO });
   const rec = () => { try { return JSON.parse(fs.readFileSync(SENV.DEEP_PLAN_SERVE_FILE, "utf8")); } catch { return null; } };
@@ -2004,50 +1998,32 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
   fs.rmSync(path.join(REPO, "serve-open.txt"), { force: true });
   g = await get(`${B}/check/run?t=${T}&slug=${spec.slug}&n=1&id=Not%20An%20Id`);
   ok("serve: /check/* refuses a malformed check id", g.status === 400 && g.json.detail === "bad check id");
-  // Asks: typed only where a cmux surface or tmux pane was recorded, and then verified.
+  // Asks: typed only into a tmux pane the ask recorded, and then verified.
   const askFile = path.join(HERE, "examples", "example.ask.json");
   const mk = env => {
     const a = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "ask", askFile], { encoding: "utf8", env, cwd: TMP });
     return { id: (a.stdout.match(/ask (\S+):/) || [])[1], out: a.stdout };
   };
   const plain = mk(SENV);
-  ok("serve: an ask outside cmux prints its URL on deep-plan's server",
+  ok("serve: an ask outside seamux prints its URL on deep-plan's server",
     plain.id && plain.out.includes(`served at ${B}/ask/${plain.id}`), plain.out);
   g = await get(`${B}/ask/${plain.id}`);
   ok("serve: the ask page is served with its token and id", g.status === 200 && g.body.includes(`var T = "${T}", ID = "${plain.id}"`));
   g = await get(`${B}/answer?t=${T}&id=${plain.id}&n=2`);
-  ok("serve: with no cmux surface a pick is recorded, not typed, and says to answer in the chat",
+  ok("serve: with no terminal surface a pick is recorded, not typed, and says to answer in the chat",
     g.status === 200 && g.json.ok && g.json.delivered === false && /in the chat prompt/.test(g.json.detail));
   g = await get(`${B}/answer?t=${T}&id=${plain.id}&n=1`);
   ok("serve: an ask is answered once", g.status === 400 && /already answered: 2/.test(g.json.detail));
-  const typed = mk({ ...SENV, CMUX_SURFACE_ID: "SURF-9" });
-  fs.writeFileSync(screen, "something else entirely\n");
-  g = await get(`${B}/answer?t=${T}&id=${typed.id}&n=1`);
-  ok("serve: delivery looks before typing: a screen without the question gets nothing",
-    g.json.ok === false && g.json.delivered === false && /not showing this question/.test(g.json.detail));
   const askJson = id => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "asks", id + ".json"), "utf8"));
-  ok("serve: a pick that reached nothing is not recorded, so it can be made again", askJson(typed.id).answer === null);
-  fs.writeFileSync(screen, "? For temporary share links\n❯ 1. Whole site, read-only\n  2. Day-of planner only\n");
-  g = await get(`${B}/answer?t=${T}&id=${typed.id}&n=1`);
-  ok("serve: once the question is on screen the same pick goes through",
-    g.json.ok && !/already answered/.test(g.json.detail) && askJson(typed.id).answer && askJson(typed.id).answer.n === 1, JSON.stringify(g.json));
-  const typed2 = mk({ ...SENV, CMUX_SURFACE_ID: "SURF-9" });
-  fs.writeFileSync(screen, "? For temporary share links\n❯ 1. Whole site, read-only\n  2. Day-of planner only\n");
-  g = await get(`${B}/answer?t=${T}&id=${typed2.id}&n=2`);
-  ok("serve: when the pointer never moves to the pick, Enter is not sent",
-    g.json.ok && g.json.delivered === false && /could not confirm/.test(g.json.detail));
-  // The server's own env carries no FAKE_CMUX_AFTER_SEND: restart it with one.
-  sv("serve", "--stop");
-  const AENV = { ...SENV, FAKE_CMUX_AFTER_SEND: "  1. Whole site, read-only\n❯ 2. Day-of planner only\n" };
-  spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve"], { encoding: "utf8", env: AENV });
+  // A seamux pane with no tmux pane recorded: nothing to type into, so the
+  // pick is refused, nothing recorded, and the chat prompt takes the answer.
+  const bare = mk({ ...Object.fromEntries(Object.entries(SENV).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*)$/.test(k))),
+    SEAMUX_PANE_ID: "pane-bare", SEAMUX_WORKSPACE_ID: "ws-bare" });
+  g = await get(`${B}/answer?t=${T}&id=${bare.id}&n=1`);
+  ok("serve: a surface with no tmux pane gets nothing typed, says to answer in the chat, and stays open",
+    g.json.ok === false && g.json.delivered === false && /in the chat prompt/.test(g.json.detail) &&
+    askJson(bare.id).surface === "pane-bare" && askJson(bare.id).answer === null, JSON.stringify(g.json));
   const R2 = rec();
-  const typed3 = mk({ ...SENV, CMUX_SURFACE_ID: "SURF-9" });
-  fs.writeFileSync(screen, "? For temporary share links\n❯ 1. Whole site, read-only\n  2. Day-of planner only\n");
-  g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${typed3.id}&n=2`);
-  ok("serve: the pointer moved to the pick, so Enter follows and it is delivered",
-    g.json.ok && g.json.delivered === true && g.json.detail === "delivered 2 — selected, then Enter");
-  ok("serve: the recorded answer says it was typed",
-    JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "asks", typed3.id + ".json"), "utf8")).answer.delivered === true);
   // The same delivery through tmux, as a session in a pane of the seamux app
   // would get it: the ask records the pane from $TMUX and $TMUX_PANE, and the
   // server types into that pane on a real tmux server (a private socket here).
@@ -2078,7 +2054,7 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
       const cap = () => tm("capture-pane", "-p", "-t", pane).stdout;
       const until = async (f, ms = 5000) => { for (let i = 0; i < ms / 50 && !f(); i++) await new Promise(res => setTimeout(res, 50)); return f(); };
       await until(() => cap().includes("something else"));
-      const aenv = Object.fromEntries(Object.entries(SENV).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*|CMUX_.*)$/.test(k)));
+      const aenv = Object.fromEntries(Object.entries(SENV).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*)$/.test(k)));
       const tk = mk({ ...aenv, SEAMUX_BACKEND: "tmux", SEAMUX_PANE_ID: "pane-tm", SEAMUX_WORKSPACE_ID: "ws-tm",
         TMUX: `${sock},1,0`, TMUX_PANE: pane });
       ok("serve (tmux): an ask from a seamux tmux pane records that pane's socket and id",
@@ -3133,7 +3109,7 @@ if (want("check run: inline, detached, from wait")) {
   // Concurrent writers: a stale copy written back does not erase a verdict
   // recorded after it was read, nor the log lines that came with it.
   process.env.DEEP_PLAN_STATE_DIR = ENV.DEEP_PLAN_STATE_DIR;
-  for (const k of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CMUX_WORKSPACE_ID"]) delete process.env[k];
+  for (const k of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "SEAMUX_WORKSPACE_ID"]) delete process.env[k];
   const S = await import("./lib/state.mjs");
   const stale = S.readState("run-2");
   cli("check", "pass", "run-2", "1", "eyes", "looked, fine");
@@ -4709,37 +4685,21 @@ if (want("extension verbs")) {
 
 // -------------------------------------------------- `done` writes the patch, never opens it
 //
-// A state transition must not seize a browser split. `done` used to spawn
-// `cmux diff`, which stole focus on every increment and — because cmux diff
-// targets $CMUX_WORKSPACE_ID by default — landed somewhere unrelated whenever
-// `done` came from the board chip or any detached process.
-//
-// Tested by putting a fake `cmux` first on PATH that records its arguments, so
-// "does not open" is observed rather than assumed.
+// A state transition must not seize a pane. `done` writes the increment's
+// patch and says where it is; `deep-plan diff` opens lookout's page, and with
+// no lookout prints the same path.
 if (want("`done` writes the patch, never opens it")) {
-  const BIN = path.join(TMP, "fakebin");
-  fs.mkdirSync(BIN, { recursive: true });
-  const LOG = path.join(TMP, "cmux-calls.log");
-  fs.writeFileSync(path.join(BIN, "cmux"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(LOG)}\nexit 0\n`);
-  fs.chmodSync(path.join(BIN, "cmux"), 0o755);
-  const spyEnv = { ...ENV, PATH: BIN + path.delimiter + process.env.PATH };
-  const scli = (...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args],
-    { encoding: "utf8", env: spyEnv, cwd: REPO });
-  const calls = () => { try { return fs.readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean); } catch { return []; } };
-
   const s = { ...spec, slug: "diff-plan" };
-  scli("render", tmpSpec(s));
+  cli("render", tmpSpec(s));
   const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "diff-plan.key.json"), "utf8"));
-  scli("grade", "diff-plan", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
-  scli("go", "diff-plan", "1");
-  scli("start", "diff-plan", "1");
+  cli("grade", "diff-plan", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  cli("go", "diff-plan", "1");
+  cli("start", "diff-plan", "1");
   // Real work, so the patch is non-empty — an empty patch returns early.
   fs.writeFileSync(path.join(REPO, "worked.txt"), "a change worth reviewing\n");
 
-  passAll("diff-plan", 1, scli);
-  fs.writeFileSync(LOG, "");
-  const doneOut = scli("done", "diff-plan", "1");
+  passAll("diff-plan", 1);
+  const doneOut = cli("done", "diff-plan", "1");
   const patch = path.join(ENV.DEEP_PLAN_PLANS_DIR, "diff-plan.inc1.patch");
   ok("done still writes the increment patch", doneOut.status === 0 && fs.existsSync(patch) &&
     fs.readFileSync(patch, "utf8").includes("worked.txt"));
@@ -4747,34 +4707,15 @@ if (want("`done` writes the patch, never opens it")) {
   // used to keep it as intent-to-add, for the next `git commit -a` to commit.
   ok("…and leaves the untracked file out of the user's index",
     execSync("git ls-files -- worked.txt", { cwd: REPO, encoding: "utf8" }).trim() === "");
-  ok("done does NOT open cmux diff", calls().length === 0);
   ok("…and says where the patch is instead",
     doneOut.stdout.includes(patch) && /deep-plan diff diff-plan 1/.test(doneOut.stdout));
-
-  // The explicit request is the one thing that should open a split, and
-  // only in a cmux session: elsewhere cmux diff lands in whatever cmux
-  // workspace is in front.
-  const ccli = (...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args],
-    { encoding: "utf8", env: { ...spyEnv, SEAMUX_HOST: "cmux" }, cwd: REPO });
-  fs.writeFileSync(LOG, "");
-  const diffOut = ccli("diff", "diff-plan", "1");
-  ok("in a cmux session, deep-plan diff DOES open cmux diff", diffOut.status === 0 && calls().length === 1 &&
-    /^diff --title .* since /.test(calls()[0]) && calls()[0].includes(patch));
-  fs.writeFileSync(LOG, "");
-  const elsewhere = scli("diff", "diff-plan", "1");
-  ok("outside cmux, deep-plan diff prints the patch and runs no cmux",
-    elsewhere.status === 0 && calls().length === 0 && elsewhere.stdout.includes(patch));
-
-  // A broken or absent cmux must degrade to the path, not fail the command.
-  fs.writeFileSync(path.join(BIN, "cmux"), "#!/bin/sh\nexit 3\n");
-  fs.chmodSync(path.join(BIN, "cmux"), 0o755);
-  const brokeOut = ccli("diff", "diff-plan", "1");
-  ok("a failing cmux degrades to printing the patch path",
-    brokeOut.status === 0 && brokeOut.stdout.includes(patch));
+  const diffOut = cli("diff", "diff-plan", "1");
+  ok("with no lookout, deep-plan diff prints the patch's path",
+    diffOut.status === 0 && diffOut.stdout.includes(patch));
 
   fs.rmSync(path.join(REPO, "worked.txt"), { force: true });
   execSync("git add -A && git -c user.email=p@p -c user.name=p commit -q -m cleanup --allow-empty", { cwd: REPO });
-  scli("close", "diff-plan");
+  cli("close", "diff-plan");
   fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "diff-plan.json"), { force: true });
 }
 
@@ -5066,14 +5007,14 @@ if (want("owner: session and workspace")) {
     { encoding: "utf8", env: { ...ENV, ...env }, cwd: REPO });
   const stOf = n => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), "utf8"));
   const rowOf = n => JSON.parse(cli("status", "--json").stdout).find(r => r.slug === n);
-  const S1 = { CLAUDE_CODE_SESSION_ID: "sess-a", CMUX_WORKSPACE_ID: "ws-1" };
+  const S1 = { CLAUDE_CODE_SESSION_ID: "sess-a", SEAMUX_WORKSPACE_ID: "ws-1" };
 
   const s = JSON.parse(JSON.stringify(spec)); s.slug = "owner-1";
   as(S1, "render", tmpSpec(s));
   const st = stOf("owner-1");
   ok("render stamps the session from CLAUDE_CODE_SESSION_ID",
     st.session === "sess-a" && st.owner && st.owner.session === "sess-a");
-  ok("render stamps the cmux workspace", st.owner && st.owner.workspace === "ws-1");
+  ok("render stamps the seamux workspace", st.owner && st.owner.workspace === "ws-1");
   const row = rowOf("owner-1");
   ok("status --json carries the owner and a touchedAt",
     row && row.session === "sess-a" && row.owner.workspace === "ws-1" &&
@@ -5087,9 +5028,9 @@ if (want("owner: session and workspace")) {
     stOf("owner-1").owner.session === "sess-a" && stOf("owner-1").increments[0].status === "authorized");
 
   // The legacy name is still read, and a later session takes ownership.
-  as({ CLAUDE_SESSION_ID: "sess-old", CMUX_WORKSPACE_ID: "ws-1" }, "start", "owner-1", "1");
+  as({ CLAUDE_SESSION_ID: "sess-old", SEAMUX_WORKSPACE_ID: "ws-1" }, "start", "owner-1", "1");
   ok("the older CLAUDE_SESSION_ID is still read", stOf("owner-1").owner.session === "sess-old");
-  as({ CLAUDE_CODE_SESSION_ID: "sess-b", CMUX_WORKSPACE_ID: "ws-2" }, "block", "owner-1", "1", "probe");
+  as({ CLAUDE_CODE_SESSION_ID: "sess-b", SEAMUX_WORKSPACE_ID: "ws-2" }, "block", "owner-1", "1", "probe");
   ok("the newest session and workspace to write take ownership",
     stOf("owner-1").owner.session === "sess-b" && stOf("owner-1").owner.workspace === "ws-2" &&
     stOf("owner-1").session === "sess-b");
@@ -5110,10 +5051,10 @@ if (want("owner: session and workspace")) {
     encoding: "utf8", env: { ...ENV, ...env },
     input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(ROOT3, file) }, cwd: ROOT3, session_id: session }),
   });
-  const P1 = { CLAUDE_CODE_SESSION_ID: "sess-a", CMUX_WORKSPACE_ID: "ws-1", CMUX_SURFACE_ID: "pane-1111aaaa" };
+  const P1 = { CLAUDE_CODE_SESSION_ID: "sess-a", SEAMUX_WORKSPACE_ID: "ws-1", SEAMUX_PANE_ID: "pane-1111aaaa" };
   const s3 = JSON.parse(JSON.stringify(spec)); s3.slug = "owner-3";
   as(P1, "render", tmpSpec(s3), "--root", ROOT3);
-  ok("render stamps the owner's pane from CMUX_SURFACE_ID", stOf("owner-3").owner.surface === "pane-1111aaaa");
+  ok("render stamps the owner's pane from SEAMUX_PANE_ID", stOf("owner-3").owner.surface === "pane-1111aaaa");
   ok("status --json carries the owner's pane", rowOf("owner-3").owner.surface === "pane-1111aaaa");
   // A write with a session but no pane ids (a hook, a plain shell) has no
   // better pane to name: the owner keeps its workspace and pane.
@@ -5121,7 +5062,7 @@ if (want("owner: session and workspace")) {
   ok("a write with a session but no pane ids keeps the owner's workspace and pane",
     stOf("owner-3").owner.surface === "pane-1111aaaa" && stOf("owner-3").owner.workspace === "ws-1" &&
     stOf("owner-3").owner.session === "sess-a");
-  as({ CLAUDE_CODE_SESSION_ID: "sess-a", CMUX_WORKSPACE_ID: "ws-1" }, "render", tmpSpec(s3), "--root", ROOT3);
+  as({ CLAUDE_CODE_SESSION_ID: "sess-a", SEAMUX_WORKSPACE_ID: "ws-1" }, "render", tmpSpec(s3), "--root", ROOT3);
   ok("a write with the same workspace but no pane id keeps the owner's pane",
     stOf("owner-3").owner.surface === "pane-1111aaaa" && stOf("owner-3").owner.workspace === "ws-1");
   {
@@ -5136,7 +5077,7 @@ if (want("owner: session and workspace")) {
   cli("grade", "owner-3", ...Object.entries(key3.answers).map(([q, v]) => `${q}=${v.letter}`));
   cli("go", "owner-3", "1");
 
-  const guestEnv = { CMUX_WORKSPACE_ID: "ws-1", CMUX_SURFACE_ID: "pane-2222bbbb" };
+  const guestEnv = { SEAMUX_WORKSPACE_ID: "ws-1", SEAMUX_PANE_ID: "pane-2222bbbb" };
   let g = gateWho(guestEnv, "sess-guest", "a.txt");
   let said = {}; try { said = JSON.parse(g.stdout || "{}"); } catch { /* checked below */ }
   ok("a guest's write inside the root is let through", g.status === 0);
@@ -5154,7 +5095,7 @@ if (want("owner: session and workspace")) {
     (stOf("owner-3").log || []).filter(l => /^guest:/.test(l.what)).length === 1);
 
   // A /clear in the owner's pane: a new session id, the same pane.
-  g = gateWho({ CMUX_WORKSPACE_ID: "ws-1", CMUX_SURFACE_ID: "pane-1111aaaa" }, "sess-after-clear", "c.txt");
+  g = gateWho({ SEAMUX_WORKSPACE_ID: "ws-1", SEAMUX_PANE_ID: "pane-1111aaaa" }, "sess-after-clear", "c.txt");
   ok("the owner's pane after a /clear flips the increment to working, unwarned",
     g.status === 0 && !(g.stdout || "").includes("guest") && stOf("owner-3").increments[0].status === "working");
   ok("…and the gate's own write leaves the owner as it was", stOf("owner-3").owner.session === "sess-a");
@@ -5162,25 +5103,25 @@ if (want("owner: session and workspace")) {
   // out-of-scope line of its own, which is not a warning about who wrote it.
   const guestLines = () => (stOf("owner-3").log || []).filter(l => /^guest:/.test(l.what)).length;
   const before3 = guestLines();
-  g = gateWho({ CMUX_WORKSPACE_ID: "ws-9", CMUX_SURFACE_ID: "pane-9999ffff" }, "sess-a", "d.txt");
+  g = gateWho({ SEAMUX_WORKSPACE_ID: "ws-9", SEAMUX_PANE_ID: "pane-9999ffff" }, "sess-a", "d.txt");
   ok("the owner's session resumed in another pane is still the owner, unwarned",
     g.status === 0 && !(g.stdout || "").includes("guest") && guestLines() === before3);
 
-  // Outside cmux the owner is its session.
+  // Outside seamux the owner is its session.
   const ROOT4 = path.join(TMP, "owner-root-4");
   fs.mkdirSync(ROOT4, { recursive: true });
   const s4 = JSON.parse(JSON.stringify(spec)); s4.slug = "owner-4";
-  const NOCMUX = { CMUX_SURFACE_ID: "", CMUX_WORKSPACE_ID: "" };
-  as({ ...NOCMUX, CLAUDE_CODE_SESSION_ID: "sess-solo" }, "render", tmpSpec(s4), "--root", ROOT4);
+  const NOPANE = { SEAMUX_PANE_ID: "", SEAMUX_WORKSPACE_ID: "" };
+  as({ ...NOPANE, CLAUDE_CODE_SESSION_ID: "sess-solo" }, "render", tmpSpec(s4), "--root", ROOT4);
   const key4 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "owner-4.key.json"), "utf8"));
   cli("grade", "owner-4", ...Object.entries(key4.answers).map(([q, v]) => `${q}=${v.letter}`));
   cli("go", "owner-4", "1");
   const gate4 = session => spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], {
-    encoding: "utf8", env: { ...ENV, ...NOCMUX },
+    encoding: "utf8", env: { ...ENV, ...NOPANE },
     input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(ROOT4, "x.txt") }, cwd: ROOT4, session_id: session }),
   });
   g = gate4("sess-other");
-  ok("outside cmux, another session is a guest", g.status === 0 && /guest/.test(g.stdout) &&
+  ok("outside seamux, another session is a guest", g.status === 0 && /guest/.test(g.stdout) &&
     stOf("owner-4").increments[0].status === "authorized");
   g = gate4("sess-solo");
   ok("…and the owner's own session flips the increment", stOf("owner-4").increments[0].status === "working");
@@ -6409,27 +6350,26 @@ if (want("review checks (lookout)")) {
 if (want("host detection")) {
   const HOST_TABLE = [
     [{}, "terminal"],
-    [{ CMUX_WORKSPACE_ID: "W1" }, "cmux"],
     [{ CLAUDE_CODE_REMOTE: "true" }, "remote"],
     [{ CLAUDE_CODE_REMOTE: "1" }, "terminal"],
     [{ CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "claude-desktop-3p" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "local-agent" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "cli" }, "terminal"],
-    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "cmux"],
-    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "cmux"],
     [{ CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "remote"],
-    [{ SEAMUX_HOST: "desktop", CMUX_WORKSPACE_ID: "W1" }, "desktop"],
+    [{ SEAMUX_HOST: "desktop", SEAMUX_PANE_ID: "P1" }, "desktop"],
     [{ SEAMUX_HOST: "Terminal", CLAUDE_CODE_REMOTE: "true" }, "terminal"],
     [{ SEAMUX_HOST: "remote" }, "remote"],
-    [{ SEAMUX_HOST: "cmux" }, "cmux"],
     [{ SEAMUX_HOST: "bogus", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "desktop"],
     [{ SEAMUX_PANE_ID: "P1" }, "seamux"],
-    [{ SEAMUX_PANE_ID: "P1", CMUX_WORKSPACE_ID: "W1" }, "cmux"],
-    [{ SEAMUX_PANE_ID: "P1", CMUX_WORKSPACE_ID: "W1", SEAMUX_BACKEND: "tmux" }, "seamux"],
-    [{ CMUX_WORKSPACE_ID: "W1", SEAMUX_BACKEND: "tmux" }, "terminal"],
+    [{ SEAMUX_PANE_ID: "P1", SEAMUX_BACKEND: "tmux" }, "seamux"],
     [{ SEAMUX_PANE_ID: "P1", CLAUDE_CODE_REMOTE: "true" }, "seamux"],
     [{ SEAMUX_HOST: "seamux" }, "seamux"],
+    // cmux was retired as a host: its value is ignored, its variables unread.
+    [{ SEAMUX_HOST: "cmux" }, "terminal"],
+    [{ SEAMUX_HOST: "cmux", SEAMUX_PANE_ID: "P1" }, "seamux"],
+    [{ CMUX_WORKSPACE_ID: "W1" }, "terminal"],
+    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "remote"],
   ];
   for (const [env, want] of HOST_TABLE) {
     const got = HOST.detectHost(env), twin = HOST_TWIN.detectHost(env);
@@ -6438,9 +6378,8 @@ if (want("host detection")) {
   }
   const IDS = [
     [{}, { workspace: "", pane: "" }],
-    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "W1", pane: "S1" }],
-    [{ SEAMUX_WORKSPACE_ID: "W2", SEAMUX_PANE_ID: "P2", CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "W2", pane: "P2" }],
-    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1", SEAMUX_BACKEND: "tmux" }, { workspace: "", pane: "" }],
+    [{ SEAMUX_WORKSPACE_ID: "W2", SEAMUX_PANE_ID: "P2" }, { workspace: "W2", pane: "P2" }],
+    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "", pane: "" }],
   ];
   for (const [env, want] of IDS) {
     const got = HOST.sessionIds(env), twin = HOST_TWIN.sessionIds(env);
@@ -6448,6 +6387,9 @@ if (want("host detection")) {
     ok(`host: the lookout copy's sessionIds agree on ${JSON.stringify(env)}`, twin.workspace === got.workspace && twin.pane === got.pane);
   }
   ok("host: an ignored SEAMUX_HOST is named in why", /SEAMUX_HOST=bogus ignored/.test(HOST.detectHost({ SEAMUX_HOST: "bogus" }).why));
+  ok("host: SEAMUX_HOST=cmux is ignored with a note that cmux was retired",
+    /SEAMUX_HOST=cmux ignored: cmux was retired as a host/.test(HOST.detectHost({ SEAMUX_HOST: "cmux" }).why) &&
+    !HOST.HOSTS.includes("cmux"));
   ok("host: the twin files match apart from the line naming the other copy",
     fs.readFileSync(path.join(HERE, "lib", "host.mjs"), "utf8").split("\n").slice(3).join("\n") ===
     fs.readFileSync(path.join(HERE, "..", "lookout", "lib", "host.mjs"), "utf8").split("\n").slice(3).join("\n"));
@@ -7195,6 +7137,11 @@ if (want("remote host: state in the repo, export and import")) {
   // The bash fast path reads SEAMUX_HOST as host.mjs does.
   ok("remote: SEAMUX_HOST=' Remote' still finds the repo's state in the gate's fast path",
     spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: { ...REnv(RB), SEAMUX_HOST: " Remote" },
+      input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(RB, "a.txt") }, cwd: RB }) }).status === 2);
+  // SEAMUX_HOST=cmux is ignored there too, as host.mjs ignores it: the remote signal still wins.
+  ok("remote: SEAMUX_HOST=cmux is ignored by the gate's fast path, as by host.mjs",
+    HOST.detectHost({ SEAMUX_HOST: "cmux", CLAUDE_CODE_REMOTE: "true" }).host === "remote" &&
+    spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: { ...REnv(RB), SEAMUX_HOST: "cmux", CLAUDE_CODE_REMOTE: "true" },
       input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(RB, "a.txt") }, cwd: RB }) }).status === 2);
   // A worktree of the same repo, with no CLAUDE_PROJECT_DIR: the same state.
   const WT = path.join(TMP, "remote-b-wt");

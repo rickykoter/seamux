@@ -149,18 +149,6 @@ export function arrange(review) {
 
 // ---------------------------------------------------------------- open
 
-// The workspace to put the page in: the caller's own (SEAMUX_WORKSPACE_ID,
-// else cmux's), else the one the board lists for this directory.
-function workspaceFor(cwd) {
-  const own = sessionIds().workspace;
-  if (own) return own;
-  try {
-    const t = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".cache", "cmux-crew", "board-targets.json"), "utf8"));
-    const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-    return Object.keys(t).find(k => t[k] && t[k].cwd && real(t[k].cwd) === real(cwd)) || "";
-  } catch { return ""; }
-}
-
 // The review's served URL when crew's intent server is up and serves it,
 // else "". Served, the page takes comments and polls for replies; from a file
 // it is read-only.
@@ -169,72 +157,24 @@ function servedUrl(id) {
   return SV.crewReviewUrl(id, process.env.LOOKOUT_INTENT_DIR || path.join(os.homedir(), ".cache", "cmux-crew"));
 }
 
-// The workspace's companion pane (crew-board companion.rs): one tab per
-// review beside the chat. false when seamux is missing or refuses.
-function companionOpen(url, id, ws) {
-  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
-  if (!ws || !fs.existsSync(bin)) return false;
-  const key = ("review-" + id).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(0, 96);
-  const args = ["companion", "open", url, "--key", key, "--workspace", ws];
-  if (process.env.CMUX_SURFACE_ID) args.push("--surface", process.env.CMUX_SURFACE_ID);
-  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 20000, env: { ...process.env, CMUX_QUIET: "1" } });
-  return r.status === 0;
-}
-
-// Best-effort, never a failure: a tab already showing this review is pointed
-// at the page again (a re-open refreshes, it does not stack tabs); otherwise a
-// new browser tab opens beside the terminal without taking focus.
-function showPage(id, file, cwd, { onlyIfOpen = false } = {}) {
+// Best-effort, never a failure. seamux: the Dock lists the workspace's
+// reviews beside its terminal, so nothing opens; crew's served link is all
+// there is to say. Every other host: lookout's own server, and the caller
+// prints the URL. Nobody can reach a remote sandbox's localhost, so remote
+// gets no URL.
+function showPage(id) {
   const host = detectHost().host;
-  // seamux: the Dock lists the workspace's reviews beside its terminal, so
-  // nothing opens; crew's served link is all there is to say.
+  if (flag("no-open")) return "";
   if (host === "seamux") {
-    if (onlyIfOpen || flag("no-open")) return "";
     const served = servedUrl(id);
     return served ? `served at ${served} (host: seamux); the Dock shows it beside this workspace's terminal`
                   : "read-only: crew's intent server is not serving reviews (the seamux app starts it) (host: seamux)";
   }
-  // Every other host but cmux: lookout's own server, and the caller prints
-  // the URL. A served page polls for changes itself, so a refresh has nothing
-  // to do. Nobody can reach a remote sandbox's localhost, so remote gets no URL.
-  if (host !== "cmux") {
-    if (onlyIfOpen || flag("no-open")) return "";
-    if (host === "remote") return "no live page on this host (host: remote)";
-    if (process.env.LOOKOUT_REVIEWS_DIR && !process.env.LOOKOUT_SERVE_FILE) return "";
-    const rec = SV.ensureServer({ cli: path.join(HERE, "lookout.mjs"), root: HERE });
-    return rec ? `served at ${SV.urlFor(rec, "/review/" + id)} (host: ${host})`
-               : `lookout serve did not start (see ${SV.LOG_FILE}) (host: ${host})`;
-  }
-  if (process.env.LOOKOUT_REVIEWS_DIR || flag("no-open")) return "";
-  const ws = workspaceFor(cwd);
-  if (!ws) return "";
-  const served = servedUrl(id);
-  const url = served || "file://" + encodeURI(file);
-  // A fresh open goes beside the chat, in the workspace's companion; a
-  // refresh of a tab already open keeps the path below.
-  if (!onlyIfOpen && companionOpen(url, id, ws)) {
-    return "opened beside the terminal" + (served ? `, served at ${served}` : ", read-only: crew's intent server is not serving reviews") + " (host: cmux)";
-  }
-  const env = { ...process.env, CMUX_QUIET: "1" };
-  try {
-    const r = spawnSync("cmux", ["list-panels", "--workspace", ws, "--json"], { encoding: "utf8", env, timeout: 10000 });
-    const tab = (JSON.parse(r.stdout || "{}").surfaces || [])
-      .find(s => s.type === "browser" && s.title === pageTitle(id));
-    if (tab) {
-      // A served tab polls for changes itself; only a file tab needs a reload.
-      // Asked by URL, not by whether a server answers now: a live tab must
-      // never be navigated back to the read-only file.
-      if (onlyIfOpen) {
-        const u = spawnSync("cmux", ["browser", "--surface", tab.ref, "url"], { encoding: "utf8", env, timeout: 10000 });
-        if (/^https?:/.test((u.stdout || "").trim())) return "live";
-      }
-      const n = spawnSync("cmux", ["browser", "--surface", tab.ref, "navigate", url], { encoding: "utf8", env, timeout: 10000 });
-      if (n.status === 0) return "refreshed the open tab" + (served ? "" : ", read-only: crew's intent server is not serving reviews");
-    }
-  } catch { /* fall through to a new tab */ }
-  if (onlyIfOpen) return "";
-  const o = spawnSync("cmux", ["open", served || file, "--workspace", ws, "--focus", "false"], { encoding: "utf8", env, timeout: 10000 });
-  return o.status === 0 ? "opened beside the terminal" + (served ? "" : ", read-only: crew's intent server is not serving reviews") : "";
+  if (host === "remote") return "no live page on this host (host: remote)";
+  if (process.env.LOOKOUT_REVIEWS_DIR && !process.env.LOOKOUT_SERVE_FILE) return "";
+  const rec = SV.ensureServer({ cli: path.join(HERE, "lookout.mjs"), root: HERE });
+  return rec ? `served at ${SV.urlFor(rec, "/review/" + id)} (host: ${host})`
+             : `lookout serve did not start (see ${SV.LOG_FILE}) (host: ${host})`;
 }
 
 function cmdOpen() {
@@ -413,7 +353,7 @@ function cmdOpen() {
   S.writeAtomic(p.patch, text);
   S.writeAtomic(p.rows, JSON.stringify(rows));
   const page = renderPage(id);
-  const shown = showPage(id, page, src.root || cwd);
+  const shown = showPage(id);
   // --link (deep-plan passes it): a review not yet linked to its PR syncs in
   // the background now, instead of on the first sync from the page or the
   // app. An ordinary sync, so its rate limit and no-PR back-off still hold.
@@ -462,12 +402,11 @@ function cmdOpen() {
 // ---------------------------------------------------------------- findings
 
 // Change a review under its lock, re-rank (findings move risk and groups),
-// redraw the page, and refresh a tab already showing it.
+// and redraw the page (a served page polls for the change itself).
 function mutate(id, fn) {
   let out;
   const r = S.update(id, cur => { out = fn(cur); return arrange(cur); });
-  const page = renderPage(id);
-  showPage(id, page, (r.source && r.source.root) || process.cwd(), { onlyIfOpen: true });
+  renderPage(id);
   return { review: r, out };
 }
 

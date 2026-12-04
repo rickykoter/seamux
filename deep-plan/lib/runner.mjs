@@ -11,7 +11,7 @@
 //   run       one shell command; non-zero, or past the timeout, is a fail.
 //   claim     acquisition the engine runs (claims.mjs): polled, maybe asked,
 //             maybe locked; released when the run ends.
-//   browser   a repo script driven through cmux's browser repl (browser.mjs);
+//   browser   a repo script driven through Playwright (browser.mjs);
 //             last, and judged by its exit code like a run.
 //
 // A step's `export` puts the last line it printed into the environment of

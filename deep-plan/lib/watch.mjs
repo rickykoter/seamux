@@ -325,12 +325,12 @@ export function commentsSince(root, n, since) {
   return { comments: out };
 }
 
-// A banner of kind ship (seamux notify), where seamux can post one: on cmux
-// or in the seamux app, as startWatch opens panes only there. Fixed words,
+// A banner of kind ship (seamux notify), where seamux can post one: in the
+// seamux app, as startWatch opens panes only there. Fixed words,
 // "<slug> · <what>" so the app groups several by plan. Best effort.
 export function notifyWatch(slug, w, what, body) {
   const host = detectHost().host;
-  if (host !== "cmux" && host !== "seamux") return false;
+  if (host !== "seamux") return false;
   const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
   if (!fs.existsSync(bin)) return false;
   const r = spawnSync(bin, ["notify", "--kind", "ship", "--title", `${slug} · ${what}`, "--body", body, ...(w && w.workspace ? ["--ws", w.workspace] : [])],

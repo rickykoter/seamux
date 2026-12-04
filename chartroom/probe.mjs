@@ -28,7 +28,7 @@ const ENV = {
   GIT_COMMITTER_NAME: "probe", GIT_COMMITTER_EMAIL: "probe@example.invalid",
 };
 for (const k of ["SEAMUX_HOST", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "SEAMUX_BACKEND", "SEAMUX_PANE_ID",
-  "SEAMUX_WORKSPACE_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID", "CLAUDE_PROJECT_DIR", "TMUX", "TMUX_PANE"]) delete ENV[k];
+  "SEAMUX_WORKSPACE_ID", "CLAUDE_PROJECT_DIR", "TMUX", "TMUX_PANE"]) delete ENV[k];
 fs.writeFileSync(ENV.GIT_CONFIG_GLOBAL, "[init]\n\tdefaultBranch = main\n");
 Object.assign(process.env, ENV);
 
@@ -225,6 +225,7 @@ if (want("host: the copy agrees with lookout's")) {
   else {
     const L = await import(twin);
     const cases = [{}, { SEAMUX_HOST: "remote" }, { SEAMUX_HOST: " Desktop " }, { SEAMUX_HOST: "bogus" },
+      { SEAMUX_HOST: "cmux" }, { SEAMUX_HOST: "cmux", SEAMUX_PANE_ID: "p" },
       { CMUX_WORKSPACE_ID: "w" }, { CMUX_WORKSPACE_ID: "w", SEAMUX_BACKEND: "tmux" }, { SEAMUX_PANE_ID: "p" },
       { CLAUDE_CODE_REMOTE: "true" }, { CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, { CLAUDE_CODE_ENTRYPOINT: "cli" },
       { SEAMUX_BACKEND: "tmux", SEAMUX_WORKSPACE_ID: "s", CMUX_WORKSPACE_ID: "c", CMUX_SURFACE_ID: "x" },

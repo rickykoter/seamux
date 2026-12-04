@@ -42,12 +42,14 @@ type WorldOpts = {
   otherAskAgeMs?: number
   /** $DEEP_PLAN_PLANS_DIR */
   plansDir?: string
-  /** the session's cmux workspace */
+  /** the session's seamux workspace */
   workspace?: string
+  /** a pane of the seamux app's tmux (SEAMUX_BACKEND=tmux) */
+  tmux?: boolean
   /** rows `status --json` answers after demo's; `demoOff` drops demo itself */
   extra?: object[]; demoOff?: boolean
-  /** no intent-server port file; `cmux` absent from PATH */
-  noPort?: boolean; noCmux?: boolean
+  /** no intent-server port file */
+  noPort?: boolean
   /** an engine older than checks: one obs verdict per increment, no checks */
   legacy?: boolean
   /** increment 2's checks, replacing the default unit + observability pair */
@@ -82,7 +84,8 @@ function world(on: On, opts: WorldOpts = {}) {
   const calls: string[][] = []
   mock.env(on, {
     HOME,
-    ...(opts.workspace ? { CMUX_WORKSPACE_ID: opts.workspace } : {}),
+    ...(opts.workspace ? { SEAMUX_WORKSPACE_ID: opts.workspace } : {}),
+    ...(opts.tmux ? { SEAMUX_BACKEND: 'tmux' } : {}),
     ...(opts.plansDir ? { DEEP_PLAN_PLANS_DIR: opts.plansDir } : {}),
   })
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -123,14 +126,11 @@ function world(on: On, opts: WorldOpts = {}) {
   // What the plugin hands the session as a turn of its own.
   const prompts: string[] = []
   on('prompt.submit', (_$, e) => { prompts.push(e.text); return { text: e.text } })
-  const cmux: string[][] = []
+  // Every process the plugin runs besides the engine: none opens a page.
+  const spawned: string[][] = []
   let held = false
   on('process.run', async (_$, e) => {
-    if (e.argv[0] === 'cmux') {
-      cmux.push(e.argv.slice(1) as string[])
-      if (opts.noCmux) return { deny: 'spawn cmux ENOENT' } as never
-      return { value: { exitCode: 0, stdout: 'OK urls=1', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-    }
+    if (e.argv[0] !== 'node') spawned.push(e.argv as string[])
     const answer = engineRun(e.argv)
     if (opts.holdFirstStatus && !held && e.argv[2] === 'status') {
       held = true
@@ -185,7 +185,7 @@ function world(on: On, opts: WorldOpts = {}) {
     if (verb === 'obs') return okOut('check: dashboards show the new series')
     return { ...okOut(''), exitCode: 1, stderr: `unknown verb ${verb}` }
   }
-  return { incs, calls, opened, statuses, clock, toasts, cmux, prompts }
+  return { incs, calls, opened, statuses, clock, toasts, spawned, prompts }
 }
 
 const DENY = 'deep-plan gate [demo]: No increment is authorized — `deep-plan go` opens the next one.\n' +
@@ -554,30 +554,31 @@ describe('seamux-mods', () => {
     await ui2.unmount()
   })
 
-  test('outside a cmux pane, `open review` toasts the link and never runs cmux', async ($, on) => {
+  test('outside the seamux app, `open review` toasts the link and runs nothing', async ($, on) => {
     const w = world(on, { demoOff: true, cwd: '/elsewhere', extra: [plan('far', '/other/repo', 'review', 5, { session: 'sess-1', workspace: '' })] })
     await $.command.run({ command: 'plan-pane', args: '' } as never)
     const ui = await $.ui.mount({ plugin: 'seamux-mods', surface: 'terminal', component: 'Pane', requestId: 'plan', props: PANE_PROPS as never })
     await ui.press({ key: 'open' })
-    expect(w.cmux).toEqual([])
+    expect(w.spawned).toEqual([])
     expect(w.toasts).toEqual(['Plan page: http://127.0.0.1:7345/plan/far.review.html'])
     await ui.unmount()
   })
 
-  test('the pane links back to the review while in review, and `open review` opens it in cmux', async ($, on) => {
-    const w = world(on, { demoOff: true, cwd: '/elsewhere', workspace: 'WS-1', extra: [plan('far', '/other/repo', 'review', 5, { session: 'sess-1', workspace: '' })] })
+  test('the pane links back to the review while in review, and in the app `open review` says the Dock shows it', async ($, on) => {
+    const w = world(on, { demoOff: true, cwd: '/elsewhere', workspace: 'WS-1', tmux: true, extra: [plan('far', '/other/repo', 'review', 5, { session: 'sess-1', workspace: '' })] })
     await $.command.run({ command: 'plan-pane', args: '' } as never)
     const ui = await $.ui.mount({ plugin: 'seamux-mods', surface: 'terminal', component: 'Pane', requestId: 'plan', props: PANE_PROPS as never })
     expect((await ui.find({ key: 'link' }))?.text).toMatch(/http:\/\/127\.0\.0\.1:7345\/plan\/far\.review\.html/)
     expect((await ui.find({ key: 'open' }))?.text).toMatch(/open review/)
     await ui.press({ key: 'open' })
-    expect(w.cmux).toEqual([['open', 'http://127.0.0.1:7345/plan/far.review.html']])
-    expect((await ui.find({ key: 'note' }))?.text).toMatch(/opened http/)
+    expect(w.spawned).toEqual([])
+    expect(w.toasts).toEqual([])
+    expect((await ui.find({ key: 'note' }))?.text).toMatch(/the Dock shows http:\/\/127\.0\.0\.1:7345\/plan\/far\.review\.html/)
     await ui.unmount()
   })
 
-  test('past review the link is the working tracker; with no server it is the file, and no cmux means a toast', async ($, on) => {
-    const w = world(on, { noPort: true, noCmux: true })
+  test('past review the link is the working tracker; with no server it is the file, and outside the app a toast', async ($, on) => {
+    const w = world(on, { noPort: true })
     await $.command.run({ command: 'plan-pane', args: '' } as never)
     const ui = await $.ui.mount({ plugin: 'seamux-mods', surface: 'terminal', component: 'Pane', requestId: 'plan', props: PANE_PROPS as never })
     expect((await ui.find({ key: 'link' }))?.text).toMatch(/file:\/\/\/home\/t\/\.claude\/plans\/demo\.working\.html/)
@@ -588,7 +589,7 @@ describe('seamux-mods', () => {
   })
 
   test('the file link percent-encodes a plans directory with a space in it', async ($, on) => {
-    const w = world(on, { noPort: true, noCmux: true, plansDir: '/home/John Smith/plans' })
+    const w = world(on, { noPort: true, plansDir: '/home/John Smith/plans' })
     await $.command.run({ command: 'plan-pane', args: '' } as never)
     const ui = await $.ui.mount({ plugin: 'seamux-mods', surface: 'terminal', component: 'Pane', requestId: 'plan', props: PANE_PROPS as never })
     await ui.press({ key: 'open' })

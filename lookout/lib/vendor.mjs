@@ -261,7 +261,7 @@ ROOT=\${LOOKOUT_ENGINE:-}
 if [ -z "$ROOT" ] && [ -f "$HOME/.claude/lookout/engine.json" ]; then
   ROOT=$(sed -n 's/^  "root": "\\(.*\\)",\\{0,1\\}$/\\1/p' "$HOME/.claude/lookout/engine.json")
 fi
-# Node without trusting PATH: callers include processes fired from the cmux
+# Node without trusting PATH: callers include processes fired from the seamux
 # app, whose environment has no version manager loaded.
 if command -v node >/dev/null 2>&1; then
   NODE=node

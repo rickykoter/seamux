@@ -238,33 +238,6 @@ export function openFile(slug, rel) {
 const CONFIRM_TRIES = 5;
 const CONFIRM_GAP = Number(process.env.DEEP_PLAN_CONFIRM_GAP_MS) || 300;
 
-// The cmux CLI, for cmuxRun's typed delivery on the cmux host, in crew's
-// order: CREW_CMUX, CMUX_CLAUDE_HOOK_CMUX_BIN, CMUX_BIN, PATH, then the newest
-// app bundle. (It lived in browser.mjs beside cmux's repl driver.)
-export function cmuxBin(env = process.env) {
-  for (const k of ["CREW_CMUX", "CMUX_CLAUDE_HOOK_CMUX_BIN", "CMUX_BIN"])
-    if (env[k] && fs.existsSync(env[k])) return env[k];
-  for (const d of String(env.PATH || "").split(path.delimiter)) {
-    const p = d && path.join(d, "cmux");
-    if (p && fs.existsSync(p)) return p;
-  }
-  try {
-    const apps = fs.readdirSync("/Applications").filter(a => /^cmux.*\.app$/.test(a))
-      .map(a => path.join("/Applications", a, "Contents/Resources/bin/cmux"))
-      .filter(p => fs.existsSync(p))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-    if (apps.length) return apps[0];
-  } catch { /* no /Applications to look in */ }
-  return "";
-}
-
-function cmuxRun(argv) {
-  const bin = cmuxBin();
-  if (!bin) return [1, "cmux is not reachable"];
-  const r = spawnSync(bin, argv, { encoding: "utf8", timeout: 10000, env: { ...process.env, CMUX_QUIET: "1" } });
-  return [r.status === 0 ? 0 : 1, (r.stdout || "") + (r.stderr || "") + (r.error ? r.error.message : "")];
-}
-
 // A pane of the seamux app's own tmux, as the ask recorded it ({socket, pane}
 // from the asking session's $TMUX and $TMUX_PANE): an absolute socket path and
 // a %N pane id, or null. Only what the ask recorded is ever typed into.
@@ -280,7 +253,7 @@ function tmuxBin() {
   return known || "tmux";
 }
 
-// cmuxRun's verbs, answered by tmux for one recorded pane: read-screen is
+// deliver's verbs, answered by tmux for one recorded pane: read-screen is
 // capture-pane, send types the text literally, send-key enter is Enter.
 export function tmuxRun(target) {
   return argv => {
@@ -318,19 +291,22 @@ function selectedRe(n) {
   return compile("CREW_ASK_SELECTED_RE", pat);
 }
 
-// Type option n into the ask's own cmux surface, and prove it landed. Looks
-// before typing, and sends Enter only when the pointer moved to n without the
+// Type option n into the ask's own terminal, and prove it landed. run
+// answers deliver's verbs (read-screen, send, send-key) for that terminal:
+// tmuxRun for a pane of the seamux app's tmux, a fake in a probe. With none
+// nothing is typed and the chat prompt takes the answer. Looks before typing, and sends Enter only when the pointer moved to n without the
 // prompt resolving. Never blind. (crew-board ask.rs deliver, ADR 0003.)
 // The third value says whether the digit reached the terminal at all: when
 // it did not, nothing changed there and the pick may be tried again.
-export async function deliver(surface, n, label, run = cmuxRun) {
+export async function deliver(surface, n, label, run = null) {
   if (!surface) return [false, `the ask recorded no terminal surface — press ${n} in the terminal`, false];
+  if (!run) return [false, `answer ${n} in the chat prompt — this page shows the options but cannot type there`, false];
   let [rc, screen] = run(["read-screen", "--surface", surface, "--lines", "60"]);
   if (label && (rc !== 0 || !squash(screen).includes(squash(label))))
     return [false, `the terminal is not showing this question — switch to it, then press ${n}`, false];
   let out;
   [rc, out] = run(["send", "--surface", surface, String(n)]);
-  if (rc !== 0) return [false, `cmux send failed (${out.trim().slice(0, 80)}) — press ${n} in the terminal`, false];
+  if (rc !== 0) return [false, `the send failed (${out.trim().slice(0, 80)}) — press ${n} in the terminal`, false];
   for (let attempt = 0; attempt <= CONFIRM_TRIES; attempt++) {
     if (attempt > 0) await new Promise(r => setTimeout(r, CONFIRM_GAP));
     [rc, screen] = run(["read-screen", "--surface", surface, "--lines", "60"]);
@@ -370,13 +346,14 @@ async function answerOne(id, nRaw, run) {
   if (n < 1 || n > options.length) return [false, false, `option ${n} is not one of ${options.length}`];
   if (ask.answer) return [false, false, `already answered: ${ask.answer.n ?? 0}`];
   const label = String(options[n - 1].label || "");
-  // Typing happens only where the ask recorded a cmux surface or tmux pane. Anywhere else
-  // the page records the pick and the chat prompt stays the answer of record.
-  // An ask from a pane of the app's tmux is typed through tmux, into the
-  // pane it recorded; any other through cmux. A probe's fake runner wins.
+  // Typing happens only into the tmux pane the ask recorded (a pane of the
+  // app's tmux); a probe's fake runner wins. A surface with no tmux pane is
+  // refused by deliver, nothing typed, and the chat prompt takes the answer.
+  // With no surface at all the page records the pick and the chat prompt
+  // stays the answer of record.
   const tm = tmuxTarget(ask.tmux);
   const [delivered, detail, typed] = ask.surface
-    ? await deliver(String(ask.surface), n, label, run || (tm ? tmuxRun(tm) : cmuxRun))
+    ? await deliver(String(ask.surface), n, label, run || (tm ? tmuxRun(tm) : null))
     : [false, `answer ${n} in the chat prompt — this page shows the options but cannot type there`, false];
   // Nothing reached the terminal: record nothing, so the pick can be made
   // again once the question is on screen. A digit that was typed (even

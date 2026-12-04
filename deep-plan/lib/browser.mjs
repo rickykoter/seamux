@@ -1,5 +1,5 @@
 // A browser step: a repo script run through Playwright and a headless
-// Chromium (ADR 0042; cmux's browser repl, ADR 0034, is gone with cmux).
+// Chromium (ADR 0042).
 //
 // The run, as runner.mjs calls it: browser/prelude-node.js wraps the script,
 // supplies `env`, `step`, `expect`, loads STORAGE_STATE, and records a frame

@@ -104,7 +104,7 @@ export function checkLinesMd(c) {
       lines.push(`claim — the engine ${s.command ? `polls \`${s.command}\`` : "asks a person"}${s.ask ? ` (asks: ${s.ask})` : ""}` +
         `${s.lock ? `, holds lock \`${s.lock}\`` : ""}${s.release ? `, releases with \`${s.release}\`` : ""}${out}` + (s.note ? ` (${s.note})` : ""));
     else if (s.kind === "browser")
-      lines.push(`browser — drives cmux's browser with \`${s.command}\` (record, step, expect)` + (s.note ? ` (${s.note})` : ""));
+      lines.push(`browser — drives a browser through Playwright with \`${s.command}\` (record, step, expect)` + (s.note ? ` (${s.note})` : ""));
     else lines.push(`run — \`${s.command}\`${out}` + (s.note ? ` (${s.note})` : ""));
   }
   if (c.exec && c.exec.scripts && c.exec.scripts.length)

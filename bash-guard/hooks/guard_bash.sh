@@ -259,8 +259,8 @@ record_watch() {
   fi
 }
 
-# How a block reaches the person. In cmux, cmux notify. In a pane of the
-# seamux app's own tmux (SEAMUX_BACKEND=tmux), files in crew's state folder:
+# How a block reaches the person. In a pane of the seamux app's own tmux
+# (SEAMUX_BACKEND=tmux), files in crew's state folder:
 # blocked-<pane>.json, which the app posts as a banner and deletes (ADR 0053),
 # and held-<pane>.json, the whole command with the session and the folder,
 # which the pane's banner and the Dock card offer to run, copy or dismiss
@@ -299,9 +299,6 @@ tell_block() {
       "$(json_str "${SEAMUX_PANE_ID:-}")" "$(json_str "${SEAMUX_WORKSPACE_ID:-}")" "$(json_str "$sid")" \
       "$(json_str "$pcwd")" "$(json_str "$reason")" "$kind" "$(held_cmd_json)" "$cut" "$branch" "$pr" "$effect_json" "$(held_at)")"
     return 0
-  fi
-  if command -v cmux >/dev/null 2>&1 && [ -n "${CMUX_WORKSPACE_ID:-}" ]; then
-    cmux notify --title "Claude · blocked" --subtitle "$reason" --body "$body" >/dev/null 2>&1 || true
   fi
 }
 
