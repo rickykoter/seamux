@@ -137,10 +137,15 @@ impl Tunnel {
         let mut t = Tunnel { url: String::new(), pgid, start, child: Mutex::new(Some(child)), state };
         let until = Instant::now() + wait;
         let mut last = String::new();
+        // Cloudflare refused the tunnel for too many requests, said on any line.
+        let mut limited = false;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 t.stop();
+                if limited {
+                    return Err(RATE_LIMITED.into());
+                }
                 return Err(format!(
                     "cloudflared gave no tunnel URL within {}s{}. Nothing was shared.",
                     wait.as_secs().max(1),
@@ -153,6 +158,7 @@ impl Tunnel {
                         t.url = url;
                         return Ok(t);
                     }
+                    limited |= rate_limited(&line);
                     if !line.trim().is_empty() {
                         last = line;
                     }
@@ -161,6 +167,9 @@ impl Tunnel {
                 // Both streams closed: it exited (or is about to).
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     t.stop();
+                    if limited {
+                        return Err(RATE_LIMITED.into());
+                    }
                     return Err(format!("cloudflared stopped before giving a tunnel URL{}. Nothing was shared.", said(&last)));
                 }
             }
@@ -267,6 +276,18 @@ pub fn stop_left_over_at(path: &Path) {
 
 fn missing() -> String {
     "cloudflared isn't installed. Install it (brew install cloudflared) and share again. Nothing was shared.".into()
+}
+
+/// What Share says when Cloudflare turns the tunnel away for too many
+/// requests: quick tunnels are rate-limited per network, and each new try
+/// counts, so waiting is the fix.
+pub const RATE_LIMITED: &str = "Cloudflare is limiting new quick tunnels from your network right now (too many in a short time). Wait a few minutes, then share again: each try counts against the limit. Nothing was shared.";
+
+/// Whether a line of cloudflared's output is Cloudflare refusing a quick
+/// tunnel for too many requests: HTTP 429, or Cloudflare's error 1015.
+pub fn rate_limited(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    l.contains("too many requests") || l.contains("status 429") || l.contains("status_code=\"429") || l.contains("error code: 1015")
 }
 
 /// ": <what cloudflared said last>", or nothing.

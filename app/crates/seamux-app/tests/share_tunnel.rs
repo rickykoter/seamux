@@ -28,6 +28,14 @@ const SAMPLE_FAIL: &str = r#"2026-12-04T10:00:00Z INF Requesting new quick Tunne
 failed to unmarshal quick Tunnel: invalid character 'e' looking for beginning of value
 2026-12-04T10:00:01Z ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": dial tcp: lookup api.trycloudflare.com: no such host"#;
 
+/// What it prints with no network: no rate limit in it.
+const SAMPLE_OFFLINE: &str = r#"2026-12-04T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...
+2026-12-04T10:00:01Z ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": dial tcp: lookup api.trycloudflare.com: no such host"#;
+
+/// cloudflared 2026.12.0 turned away by Cloudflare's rate limit, as seen in the app.
+const SAMPLE_429: &str = r#"2026-12-04T12:29:58Z INF Requesting new quick Tunnel on trycloudflare.com...
+quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed"#;
+
 #[test]
 fn the_url_is_found_in_recorded_output_and_api_and_other_hosts_are_not_it() {
     let found: Vec<String> = SAMPLE_OK.lines().filter_map(find_url).collect();
@@ -143,10 +151,27 @@ fn no_url_in_time_is_an_error_and_leaves_nothing_running() {
 fn cloudflared_exiting_without_a_url_says_why() {
     let d = Dir::new("fail");
     let out = d.0.join("sample");
-    std::fs::write(&out, SAMPLE_FAIL).unwrap();
+    std::fs::write(&out, SAMPLE_OFFLINE).unwrap();
     let bin = d.script("cloudflared", &format!("cat '{}' >&2\nexit 1", out.display()));
     let err = Tunnel::start_with(&bin, 1, Duration::from_secs(10), None).err().unwrap();
     assert!(err.contains("stopped before giving a tunnel URL") && err.contains("no such host"), "{err}");
+}
+
+#[test]
+fn a_rate_limited_tunnel_says_to_wait_whichever_line_said_it() {
+    use seamux_app::share::tunnel::{rate_limited, RATE_LIMITED};
+    assert!(SAMPLE_429.lines().any(rate_limited));
+    assert!(SAMPLE_FAIL.lines().any(rate_limited), "429 Too Many Requests and error 1015");
+    assert!(!SAMPLE_OFFLINE.lines().any(rate_limited) && !SAMPLE_OK.lines().any(rate_limited));
+    let d = Dir::new("limited");
+    for (name, sample) in [("a", SAMPLE_429), ("b", SAMPLE_FAIL)] {
+        let out = d.0.join(name);
+        std::fs::write(&out, sample).unwrap();
+        let bin = d.script(&format!("cloudflared-{name}"), &format!("cat '{}' >&2\nexit 1", out.display()));
+        let err = Tunnel::start_with(&bin, 1, Duration::from_secs(10), None).err().unwrap();
+        assert_eq!(err, RATE_LIMITED, "{name}");
+    }
+    assert!(RATE_LIMITED.contains("Wait a few minutes") && RATE_LIMITED.contains("Nothing was shared"));
 }
 
 #[test]
