@@ -193,6 +193,13 @@ is served as sandboxed plain text. A scenario's kept scripts show with its
 text files whether its score listed them or not. The building session sees
 only how many files back each score.
 
+The evidence can go on the PR too. `deep-plan proof <slug>` adds a
+Scenarios part from the newest full run that passed at HEAD: each
+scenario's title, score, harness and reason, and up to six screenshots.
+Never its steps, acceptance or hint. `--attach --yes` uploads it on the
+person's ok ([checks.md](checks.md#pr-proof)). Once on the PR, the reasons
+are readable by anyone who can read the PR, the building agent included.
+
 ### Promoting a walk-through to a test
 
 For a flow that exists only after the plan, the judge writes the Playwright

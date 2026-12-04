@@ -7539,13 +7539,22 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       if (ev) runs.push({ n: inc.n, id: cid, name: v.name || cid, dir: path.join(runsDir(slug), v.evidence.dir), ev });
     }
   }
-  if (!runs.length) die(`${slug} has no passed browser check to prove`);
+  // The scenarios' part: the newest full run, when it passed at HEAD. The
+  // building agent runs this, so it says only how many, never what.
+  const hasScenarios = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
+  const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st)) : null;
+  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s) from the full run on ${String(scen.v.head || "").slice(0, 8)}`
+    : `scenarios left out: ${scen.why}`;
+  if (!runs.length && !(scen && scen.items)) die(`${slug} has no passed browser check${scen ? ` and no scenarios run to show (${scen.why})` : ""} to prove`);
   const out = path.join(PLANS_DIR, slug + ".proof");
-  const built = buildProof(slug, out, runs, { title: st.title || slug });
+  const built = buildProof(slug, out, runs, { title: st.title || slug, scenarios: scen && scen.items ? scen : null });
   if (!attach) {
-    if (json) process.stdout.write(JSON.stringify({ ok: true, dir: built.dir, md: path.join(built.dir, "proof.md"), files: built.files }) + "\n");
+    if (json) process.stdout.write(JSON.stringify({ ok: true, dir: built.dir, md: path.join(built.dir, "proof.md"), files: built.files, ...(scen ? { scenarios: scen.items ? scen.items.length : 0, ...(scen.why ? { scenariosLeftOut: scen.why } : {}) } : {}) }) + "\n");
     else {
-      say(`proof for ${runs.map(r => `${r.n} ${r.id}`).join(", ")}: ${path.join(built.dir, "proof.md")} (${built.files.length} file(s))`);
+      const what = [runs.length ? runs.map(r => `${r.n} ${r.id}`).join(", ") : "", scen && scen.items ? scenSays : ""].filter(Boolean).join("; ");
+      say(`proof for ${what}: ${path.join(built.dir, "proof.md")} (${built.files.length} file(s))`);
+      if (scen && scen.why) say(`   ${scenSays}`);
+      if (scen && scen.items) say("   the scenarios part carries their titles, scores, reasons and screenshots: the person reads it before it goes on the PR");
       say(`   put it on the PR (uploads the files; asks first): deep-plan proof ${slug}${n ? ` ${n} ${id}` : ""} --attach [<pr>]`);
     }
     return 0;

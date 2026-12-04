@@ -415,7 +415,30 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
   const judgedSha = new Map((v.scores || []).map(x => [x.id, x.sha]));
   const stale = ((doc && doc.scenarios) || []).filter(x => !judgedSha.has(x.id) || (judgedSha.get(x.id) && judgedSha.get(x.id) !== scenarioSha(x)));
   if (stale.length) return { ok: false, why: `the last full judge run passed on ${at}, before ${stale.map(x => x.id).join(", ")} took their current text` };
-  return { ok: true, why: `the last full judge run passed on HEAD ${at}` };
+  return { ok: true, why: `the last full judge run passed on HEAD ${at}`, v };
+}
+
+// The most screenshots a scenario puts in the PR proof.
+export const PROOF_SHOTS = 6;
+// What the PR proof says of the scenarios (deep-plan proof): the newest full
+// run when it passed at HEAD, as each scenario's title, score, harness, the
+// judge's reason and its first screenshots in step order. Never the steps,
+// acceptance or hint: those stay sealed. { why } when there is no such run.
+export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
+  const f = fullPassAt(slug, head, threshold);
+  if (!f.ok) return { why: f.why };
+  const doc = readScenarios(slug);
+  const byId = new Map(((doc && doc.scenarios) || []).map(s => [s.id, s]));
+  const items = (f.v.scores || []).map(sc => {
+    const s = byId.get(sc.id) || {};
+    const shots = (sc.evidence || [])
+      .filter(e => IMAGE_RE.test(e.path) && sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path))
+      .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }))
+      .slice(0, PROOF_SHOTS)
+      .map(e => ({ path: e.path, note: e.note || "", abs: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...e.path.split("/")) }));
+    return { id: sc.id, title: sc.title || s.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots };
+  });
+  return { v: f.v, items };
 }
 // Each scenario's scores from the newest verdicts that scored its current
 // text, newest first: { id: [0.8, 0.6, 0.95] }. A run with no verdict (no

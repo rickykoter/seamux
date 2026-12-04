@@ -10422,6 +10422,70 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     p5.status !== 0 && /a folder inside the plan's root/.test(p5.stderr) && p6.status !== 0 && /has no scenario s9/.test(p6.stderr), p5.stderr + p6.stderr);
 }
 
+if (want("scenarios: the PR proof")) {
+  const R = path.join(TMP, "pf-root"), SEALED = path.join(TMP, "pf-sealed");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness: {} }));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  // Both pass: s1 keeps eight screenshots (two past the cap), s2 one.
+  const FAKE = path.join(TMP, "pf-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+fs.readFileSync(0, "utf8");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { recursive: true }); fs.writeFileSync(path.join(ev, rel), text); };
+const s1 = [1, 2, 3, 4, 5, 6, 7, 8].map(i => "s1/0" + i + "-step.png");
+for (const f of s1) save(f, "PNG " + f);
+save("s2/01-home.png", "PNG s2");
+const out = { scores: [
+  { id: "s1", score: 1, reason: "The cart showed one bag; REASON-S1.", kind: "ui", evidence: s1.map((p, i) => ({ path: p, note: "step " + (i + 1) })) },
+  { id: "s2", score: 0.9, reason: "Home loaded; REASON-S2.", kind: "ui", evidence: [{ path: "s2/01-home.png", note: "home" }] }] };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const PENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R };
+  delete PENV.CLAUDECODE;
+  const pc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: PENV, cwd: R });
+  const s0 = JSON.parse(JSON.stringify(spec));
+  Object.assign(s0, { slug: "pf", review: { increments: "none", delivery: false } });
+  for (const d of s0.deliverables) { d.checks = [{ kind: "scenarios" }]; d.files = []; }
+  pc("render", tmpSpec(s0), "--root", R);
+  const SC = path.join(HERE, "lib", "scenarios.mjs");
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    S.saveScenarios("pf", { slug: "pf", version: 1, scenarios: [
+      { id: "s1", title: "Add a bag to the cart", body: "SECRET-STEPS", expect: "SECRET-ACCEPT", hint: "SECRET-HINT" },
+      { id: "s2", title: "Open the home page", body: "SECRET-STEPS-2" }] }, { by: "writer" });`],
+    { encoding: "utf8", env: PENV });
+  const before = pc("proof", "pf");
+  ok("proof: before any judge run, a plan with only scenarios is refused and says why",
+    before.status !== 0 && /no passed browser check and no scenarios run to show \(no full judge run yet\)/.test(before.stderr), before.stderr);
+  const j = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
+  const r = pc("proof", "pf");
+  const dir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof");
+  const md = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  ok("proof: a full passing run at HEAD gives a Scenarios part, with no browser check needed",
+    j.status === 0 && r.status === 0 && /2 scenario\(s\) from the full run on [0-9a-f]{8}/.test(r.stdout) && /#### Scenarios/.test(md) &&
+    /\| s1 \| Add a bag to the cart \| 1\.00 \| default \|/.test(md) && /\| s2 \| Open the home page \| 0\.90 \| default \|/.test(md), j.stdout + r.stdout + r.stderr + md.slice(0, 300));
+  ok("proof: each scenario carries the judge's reason and its screenshots in step order, at most six",
+    md.includes("REASON-S1") && md.includes("REASON-S2") &&
+    [1, 2, 3, 4, 5, 6].every(i => fs.existsSync(path.join(dir, `scenario-s1-0${i}.png`)) && md.includes(`](./scenario-s1-0${i}.png)`)) &&
+    !fs.existsSync(path.join(dir, "scenario-s1-07.png")) && fs.readFileSync(path.join(dir, "scenario-s1-01.png"), "utf8") === "PNG s1/01-step.png" &&
+    fs.existsSync(path.join(dir, "scenario-s2-01.png")) && /1\. step 1/.test(md), md);
+  ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
+    !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
+  const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
+  ok("proof --json: counts the scenarios and lists their files for --attach", pj.ok && pj.scenarios === 2 && pj.files.filter(f => /^scenario-/.test(f)).length === 7, JSON.stringify(pj));
+  // A commit since: the run no longer proves HEAD, and the proof says so.
+  fs.writeFileSync(path.join(R, "app.txt"), "v2\n");
+  execSync(`git add -A && ${G} commit -q -m v2`, { cwd: R });
+  const later = pc("proof", "pf");
+  ok("proof: a full run on another commit is left out, with the reason",
+    later.status !== 0 && /no scenarios run to show \(the last full judge run passed on [0-9a-f]{8}, not HEAD [0-9a-f]{8}\)/.test(later.stderr), later.stderr);
+}
+
 // The repo policy (ADR 0108): read from the base branch, levels per path,
 // render's ceiling, and ship. origin is a bare repo under TMP and gh is the
 // fake, so nothing reaches GitHub.
