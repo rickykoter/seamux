@@ -10,6 +10,7 @@
   - [Promoting a walk-through to a test](#promoting-a-walk-through-to-a-test)
 - [The harness](#the-harness)
   - [Named harnesses](#named-harnesses)
+  - [A worked example: a Next.js shop](#a-worked-example-a-nextjs-shop)
 - [The person's page](#the-persons-page)
 - [When the plan is amended](#when-the-plan-is-amended)
 - [When a scenarios check fails](#when-a-scenarios-check-fails)
@@ -278,6 +279,47 @@ stops it, and runs its teardown. A harness that does not come up, or a
 name the file lacks, scores `start` for its own scenarios only; the
 others are still judged, and the run is not full. Each run's judge
 prompt names only its own scenarios.
+
+### A worked example: a Next.js shop
+
+The first repo set up this way was a Next.js shop whose Playwright suite
+builds two variants with mocked services (MSW). What it needed, and what
+went wrong first:
+
+- **One build script, two harnesses.** `e2e/lib/serve.sh <variant>
+  build|start` sets the suite's mock env. The `e2e-build-<variant>`
+  recipes run it, and each harness names its recipe as `setup`. It
+  installs dependencies only when the lockfile is newer, and keeps npm's
+  cache and the browser in `HARNESS_CACHE`. After the first run, setup
+  took 40 s.
+- **A build folder of its own.** The first try reused the suite's build
+  folder, and a scenario on the suite's servers failed. Next also adds
+  each build folder's types to `tsconfig.json`, so a build left the tree
+  dirty until those lines were committed.
+- **Commit `.seamux/verify.json`.** It was untracked in the kept
+  checkout, so a fresh worktree had no recipes.
+
+The judge drives the pages most reliably through the suite's own helpers.
+They moved to `e2e/lib/site.ts`, plain functions over a Playwright page
+that import only types, so node runs the file as it is. Each helper waits
+for its target and throws an Error naming the step that did not happen.
+The style names every helper and how to import it, and the kept scripts
+used them. `e2e/fixtures.ts` wraps each one in `expect` for the suite. A
+bare re-export cost a run, because a scenario held the plan to its word.
+
+The writer also wrote scenarios about the app beyond the change. Two
+found real bugs as `product`: the image optimizer fetching mock URLs from
+a real host, and focus dropping to the body after a wizard step. One had
+a premise that no longer held, as `scenario`. The person removed all
+three and filed the bugs as notes. The cap counts every failed run, so
+when a scenario fails for something outside the plan, ask the person
+first.
+
+One scenario scored 0.75, 0.90 and 0.75 on two commits; the
+reason on the page, not the score, said what to fix. A full run of
+eight to eleven scenarios took 4 to 9 minutes and cost $0.42 to $0.83.
+A run after a small amend that carried seven passes cost $0.12. `done`
+still wants a full run at HEAD.
 
 ## The person's page
 
