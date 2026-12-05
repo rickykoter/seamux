@@ -115,15 +115,16 @@ impl Writer {
 /// renamed here.
 fn tmux_rows(t: &TmuxBackend) -> Vec<Value> {
     let desc: std::collections::HashMap<String, String> = t.facts().unwrap_or_default().into_iter().map(|(id, d, _)| (id, d)).collect();
+    let crews = t.retitleable().unwrap_or_default();
     t.workspaces()
         .unwrap_or_default()
         .into_iter()
         .map(|w| {
-            // A title is the person's unless it is the default the registry
-            // gave (the folder's name) or empty: those crew-sync may rename.
-            let default = w.title.is_empty() || w.title == crate::pypath::basename(w.cwd.trim_end_matches('/'));
+            // A title is the person's unless crew may retitle it (empty, the
+            // one the registry or crew gave, or a ticket title: crews_title).
+            let mine = crews.get(&w.id.to_ascii_uppercase()).copied().unwrap_or(false);
             json!({"id": w.id, "title": w.title, "current_directory": w.cwd,
-                   "description": desc.get(&w.id).cloned().unwrap_or_default(), "has_custom_title": !default})
+                   "description": desc.get(&w.id).cloned().unwrap_or_default(), "has_custom_title": !mine})
         })
         .collect()
 }

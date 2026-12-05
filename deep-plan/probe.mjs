@@ -1949,17 +1949,21 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
   // A browser check's frames page (serve/check.js): the plan's token, so it
   // reads /check/evidence; its title escaped; nothing for a plan that is not.
   {
-    const w = await get(`${B}/plan/${spec.slug}/check/1/flow`);
+    // One of the plan's own checks (a page for a check it lacks is a 404).
+    const CK = Object.keys(JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, spec.slug + ".json"), "utf8"))
+      .increments.find(i => i.n === 1).checks || {})[0] || "no-check-at-all";
+    const w = await get(`${B}/plan/${spec.slug}/check/1/${CK}`);
     ok("serve: /plan/<slug>/check/<n>/<id> is the check's frames page, with the plan's token and the check named",
-      w.status === 200 && w.body.includes(`var T = "${T}", SLUG = "${spec.slug}", N = "1", ID = "flow"`) &&
-      w.body.includes(`<title>flow · ${spec.slug} increment 1</title>`) && w.body.includes(`<h1 id="title">flow · ${spec.slug} increment 1</h1>`) &&
+      w.status === 200 && w.body.includes(`var T = "${T}", SLUG = "${spec.slug}", N = "1", ID = "${CK}"`) &&
+      w.body.includes(`<title>${CK} · ${spec.slug} increment 1</title>`) && w.body.includes(`<h1 id="title">${CK} · ${spec.slug} increment 1</h1>`) &&
       !w.body.includes("__TITLE__") && w.body.includes("/* everforest:start */") &&
       w.body.includes('id="steps"') && w.body.includes('id="slider"'), w.body.slice(0, 300));
     ok("serve: …and a check the plan does not have shows the engine's refusal and stops asking, where a slow engine is asked again",
       /j\.ok === false && \/no plan \|no increment \|has no check \//.test(w.body) && w.body.includes('sub.textContent = "no such check"'));
     const bad = [await get(`${B}/plan/no-such-plan/check/1/flow`), await get(`${B}/plan/${spec.slug}/check/1/Bad%3Cid`),
-      await get(`${B}/plan/${spec.slug}/check/x/flow`)];
-    ok("serve: …and no page (nor token) for an unknown plan, a bad check id or increment",
+      await get(`${B}/plan/${spec.slug}/check/x/flow`), await get(`${B}/plan/${spec.slug}/check/1/no-such-check`),
+      await get(`${B}/plan/${spec.slug}/check/99/${CK}`)];
+    ok("serve: …and no page (nor token) for an unknown plan, a bad check id or increment, or a check the plan does not have",
       bad.every(b => b.status === 404 && !b.body.includes(T)), bad.map(b => b.status).join(" "));
     g = await get(`${B}/check/tab?t=${T}&slug=${spec.slug}&n=1&id=flow`);
     ok("serve: /check/tab is gone with cmux's repl", g.status === 404);

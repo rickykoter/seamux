@@ -388,9 +388,10 @@ fn session(h: &mut Hook) {
     if label.is_empty() {
         label = dir;
     }
-    // The app's registry holds the title, written only on a change.
+    // The app's registry holds the title, written only on a change and
+    // never over one the person gave (crews_title).
     let t = TmuxBackend::default();
-    if t.title_and_description(&h.ws).is_some_and(|(title, _)| title != label) {
+    if t.title_for_crew(&h.ws).is_some_and(|(title, mine)| mine && title != label) {
         let _ = t.set_title(&h.ws, &label);
     }
     h.color_ensure(&cwd);

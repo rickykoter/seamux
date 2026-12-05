@@ -41,7 +41,9 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(py_space).filter(|t| !t.is_empty())
 }
 
-/// `desc` minus the freshness stamp, for comparing real signal content.
+/// `desc` minus the freshness stamp an older crew-sync wrote (`synced:<t>`,
+/// read by cmux's sidebar). crew-sync no longer writes one, so the registry
+/// moves only on a real change; an old stamp goes in one quiet write.
 fn without_stamp(desc: &str) -> String {
     words(desc).filter(|t| !t.starts_with("synced:")).collect::<Vec<_>>().join(" ")
 }
@@ -201,11 +203,6 @@ pub fn main(args: &[String]) -> i32 {
     let (plan_roots, plan_sids) = facts::deep_plan_states(&p);
     let fam = facts::family_signals(&p, dry);
 
-    // The freshness stamp rides on one workspace, the lowest id, so it costs
-    // one write per sync rather than one per workspace.
-    let stamp_ws = rows.iter().map(|w| field(w, "id")).min().unwrap_or_default();
-    let stamp_now = crew_core::py::now() as i64;
-
     let mut roots: HashMap<String, String> = HashMap::new();
     for w in &rows {
         let cwd = dir_of(w);
@@ -343,9 +340,6 @@ pub fn main(args: &[String]) -> i32 {
         // The pin rides through the rewrite: it is set once and never moved.
         if let Some(pin) = crew_core::worktree::root_of(&have_desc) {
             tok.push(crew_core::worktree::root_tok(&pin));
-        }
-        if !ws.is_empty() && ws == stamp_ws {
-            tok.push(format!("synced:{stamp_now}"));
         }
         // Canonical order for the signal tokens, in their own slots.
         let rank = |t: &str| SIGNAL_PREFIXES.iter().position(|p| t.starts_with(p)).unwrap_or(usize::MAX);

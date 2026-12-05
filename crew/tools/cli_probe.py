@@ -403,7 +403,7 @@ check("crew-sync publishes a worktree's phase and stamp to its registry record, 
       r.returncode == 0
       # no gone:merged: the new branch has no commits of its own and was never pushed, so it
       # is a session just starting (contained in origin's main), not a branch that shipped
-      and desc.startswith("phase:working synced:") and "gone:" not in desc
+      and desc == "phase:working" and "gone:" not in desc
       and len(hue) == 7 and hue[0] == "#",
       f"rc={r.returncode} desc={desc!r} color={hue!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
 check("…the folder-named title is renamed for the branch's ticket", reg_ws("ws-y").get("title") == "PROJ-3 · tidy",
@@ -420,20 +420,36 @@ M.pane_file("P-Y", "ws-y", "idle", session="SY", cache=CACHE, at=int(time.time()
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
 desc = reg_ws("ws-y").get("description") or ""
 check("crew-sync takes working from the pane's file, not from Claude running on the terminal",
-      r.returncode == 0 and "synced:" in desc and "phase:working" not in desc,
+      r.returncode == 0 and "phase:working" not in desc,
       f"rc={r.returncode} desc={desc!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
 check("…and an unchanged task list is not written again", "todo ->" not in r.stdout and "name ->" not in r.stdout,
       r.stdout)
-# Nothing changed since: crew-sync's one write is its freshness stamp
-# (synced:<now> on the lowest-id workspace, which the board's header ages);
-# the task list, title and everything else are not written again.
-import re as _re
-unstamped = lambda: _re.sub(r"synced:\d+", "synced:N", open(M.reg_path).read())
-reg_before = unstamped()
+# Nothing changed since: the registry file is not written at all, so its
+# bytes and its mtime (which wakes the board) stay as they were.
+st0 = os.stat(M.reg_path)
+reg_before = open(M.reg_path, "rb").read()
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0"), timeout=120)
-check("…and a sync with nothing new writes nothing but its freshness stamp",
-      r.returncode == 0 and unstamped() == reg_before and "todo ->" not in r.stdout,
-      f"rc={r.returncode}\n       before {reg_before[-500:]}\n       after  {unstamped()[-500:]}\n       {r.stdout[-400:]}")
+check("…and a sync with nothing new leaves the registry byte for byte, its mtime too",
+      r.returncode == 0 and open(M.reg_path, "rb").read() == reg_before and os.stat(M.reg_path).st_mtime_ns == st0.st_mtime_ns,
+      f"rc={r.returncode}\n       {r.stdout[-400:]}")
+# An older crew-sync's freshness stamp goes in one quiet write, then stays gone.
+M.workspace("ws-y", reg_ws("ws-y")["title"], SYNCWT, description="phase:working synced:1700000000",
+            todo=reg_ws("ws-y").get("todo"), auto_title=reg_ws("ws-y").get("auto_title"))
+run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0"), timeout=120)
+check("…and an old synced: stamp is dropped", "synced:" not in (reg_ws("ws-y").get("description") or ""), str(reg_ws("ws-y")))
+
+# The folder was renamed since the registry titled it: the title is still the
+# registry's own (auto_title), so crew-sync may rename it.
+M.workspace("ws-y", "old-folder", SYNCWT, auto_title="old-folder", todo=reg_ws("ws-y").get("todo"))
+r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
+check("a title the registry gave stays crew's after the folder is renamed: crew-sync renames it",
+      reg_ws("ws-y").get("title") == "PROJ-3 · tidy" and reg_ws("ws-y").get("auto_title") == "PROJ-3 · tidy",
+      f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
+# …but a title edited away from it is the person's, folder name or not.
+M.workspace("ws-y", "syncwt", SYNCWT, auto_title="PROJ-3 · tidy", todo=reg_ws("ws-y").get("todo"))
+r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
+check("…and a title the person set by hand is kept, even one that is the folder's name",
+      reg_ws("ws-y").get("title") == "syncwt" and "name ->" not in r.stdout, f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 
 # A title crew wrote for an earlier ticket is crew's own: the branch's ticket replaces it.
 M.workspace("ws-y", "PROJ-9 · old work", SYNCWT, todo=reg_ws("ws-y").get("todo"))

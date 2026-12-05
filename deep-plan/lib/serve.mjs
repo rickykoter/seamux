@@ -17,7 +17,7 @@ import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { STATE_DIR, PLANS_DIR, SEALED_DIR } from "./state.mjs";
+import { STATE_DIR, PLANS_DIR, SEALED_DIR, readState, checksOf } from "./state.mjs";
 import * as SCN from "./scenarios.mjs";
 import { mermaidPath } from "./validate.mjs";
 import { alive, sleep } from "./runner.mjs";
@@ -503,6 +503,10 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
       if (watch) {
         const [slug, n, id] = [unquote(watch[1]), watch[2], unquote(watch[3])];
         if (!SLUG_OK.test(slug) || !CHECK_ID_OK.test(id) || !planPage(slug)) return reply(res, 404, '{"error":"no such check"}');
+        // A check the plan does not have (or has retired) gets no page either.
+        const inc = ((readState(slug) || {}).increments || []).find(i => i.n === Number(n));
+        const check = inc && checksOf(inc)[id];
+        if (!check || check.retired) return reply(res, 404, JSON.stringify({ error: `no such check: increment ${n} of ${slug} has no check "${id}"` }));
         const html = asset("check.html").replaceAll("__TITLE__", () => escHtml(`${id} · ${slug} increment ${n}`));
         const boot = asset("check.js").replace("__TOKEN__", () => token).replace("__SLUG__", () => slug)
           .replace("__N__", () => n).replace("__ID__", () => id);

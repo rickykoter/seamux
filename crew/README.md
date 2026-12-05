@@ -810,8 +810,8 @@ the board correctly and trusting a badge that has not moved in an hour:
 | `phase:working` / `phase:waiting` | **immediate** | Claude's own hook events, no sync needed |
 | **CI, review, Jira, sandbox, `gone:merged`** | **only when `crew-sync` runs** | crew |
 
-And `crew-sync` runs on turn-end (≥120s apart), when you tap `↻`, and on the
-app's tick while the app runs. So with the app closed, on a quiet afternoon with no agent finishing a turn, the
+And `crew-sync` runs on turn-end (≥120s apart), and on the app's tick while
+the app runs. So with the app closed, on a quiet afternoon with no agent finishing a turn, the
 bottom row of that table simply stops moving.
 
 Even when it does run, two caches sit behind it: GitHub results are cached for
@@ -819,17 +819,18 @@ Even when it does run, two caches sit behind it: GitHub results are cached for
 fresh sync can legitimately serve CI state five minutes old and a Jira status
 fifteen minutes old.
 
-**Which is why the header says so.** Next to `↻` is the age of the last
-reconcile — grey under 4 minutes (the normal turn-end cadence), amber past it,
-red past 15 minutes, and `never` if `crew-sync` has not completed a run since
-these workspaces were opened. It reads the `synced:` stamp crew-sync publishes;
-see FINDINGS for why exactly one workspace carries it.
+The board's header shows when something last changed, not when crew-sync
+last ran. crew-sync writes the registry only when a title, signal, PR or task
+list changes, so a quiet sync leaves the file and its time alone. (The old
+cmux sidebar showed a sync age read from a `synced:` stamp; crew-sync no
+longer writes one, and drops an old one once.)
 
 Two rules keep it from doing harm:
 
-- **It never renames a workspace you named.** Only an empty title, the
-  folder's name (the default) or a ticket title crew-sync wrote itself
-  (`PROJ-12 · …`) is eligible (ADR 0126).
+- **It never renames a workspace you named.** Only an empty title, the title
+  the registry or crew gave it (kept as `auto_title`, so it stays crew's after
+  a folder rename) or a ticket title crew-sync writes (`PROJ-12 · …`) is
+  eligible (ADR 0126). The SessionStart hook follows the same rule.
 - **It never creates duplicate names.** Two workspaces can legitimately sit on
   the same branch; the second keeps its existing title rather than becoming a
   second row with an identical name. A workspace in a subdirectory gets the

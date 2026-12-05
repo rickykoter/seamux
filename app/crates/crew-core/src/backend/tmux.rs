@@ -179,6 +179,42 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// A title crew may replace: empty; the one the registry or crew last gave
+/// (`auto_title`, which a folder rename does not change); a ticket title of
+/// the kind crew writes (crew_named); or, in a record from before auto_title,
+/// its folder's name. Anything else is the person's.
+pub fn crews_title(title: &str, auto_title: Option<&str>, cwd: &str) -> bool {
+    if title.is_empty() || crew_named(title) {
+        return true;
+    }
+    match auto_title {
+        Some(a) => title == a,
+        None => Path::new(cwd.trim_end_matches('/')).file_name().is_some_and(|n| n.to_string_lossy() == title),
+    }
+}
+
+fn crews_title_of(w: &Value) -> bool {
+    crews_title(&s(w, "title"), w.get("auto_title").and_then(Value::as_str), &s(w, "cwd"))
+}
+
+/// `^[A-Z]+-\d+( · | / |$)` on a title (`$` also before a trailing newline):
+/// the names crew-sync gives for a branch's ticket, a subfolder's
+/// ` / <path>` included.
+pub fn crew_named(t: &str) -> bool {
+    let up: String = t.chars().take_while(|c| c.is_ascii_uppercase()).collect();
+    if up.is_empty() {
+        return false;
+    }
+    let r = &t[up.len()..];
+    let Some(r) = r.strip_prefix('-') else { return false };
+    let d: String = r.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if d.is_empty() {
+        return false;
+    }
+    let r = &r[d.len()..];
+    r.is_empty() || r == "\n" || r.starts_with(" · ") || r.starts_with(" / ")
+}
+
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
@@ -658,14 +694,32 @@ impl TmuxBackend {
         list(&reg, "workspaces").iter().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).map(|w| (s(w, "title"), s(w, "description")))
     }
 
-    /// Rename workspace `ws`. Unknown workspaces are an error.
+    /// Give workspace `ws` crew's title (crew-sync's ticket name, the
+    /// SessionStart label), remembered as its `auto_title` so a later pass
+    /// knows the title is still crew's (see crews_title). Unknown workspaces
+    /// are an error.
     pub fn set_title(&self, ws: &str, title: &str) -> Result<(), String> {
         self.update(|reg| {
             let all = reg["workspaces"].as_array_mut().ok_or("the registry has no workspaces list")?;
             let w = all.iter_mut().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).ok_or_else(|| format!("no workspace {ws:?}"))?;
             w["title"] = json!(title);
+            w["auto_title"] = json!(title);
             Ok(())
         })
+    }
+
+    /// Whether crew may retitle each workspace, by upper-case id: see
+    /// crews_title.
+    pub fn retitleable(&self) -> Result<HashMap<String, bool>, String> {
+        let reg = self.read()?;
+        Ok(list(&reg, "workspaces").iter().map(|w| (s(w, "id").to_ascii_uppercase(), crews_title_of(w))).collect())
+    }
+
+    /// Workspace `ws`'s title, and whether crew may retitle it; None when
+    /// the registry has no such workspace. Read without pruning, for a hook.
+    pub fn title_for_crew(&self, ws: &str) -> Option<(String, bool)> {
+        let reg = self.read().ok()?;
+        list(&reg, "workspaces").iter().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).map(|w| (s(w, "title"), crews_title_of(w)))
     }
 
     /// Set workspace `ws`'s description ("" clears it) and/or pull request
@@ -785,7 +839,7 @@ impl TmuxBackend {
         let id = new_id();
         let title = Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string());
         let ws = reg["workspaces"].as_array_mut().ok_or("the registry has no workspaces list")?;
-        ws.push(json!({"id": id, "title": title, "cwd": cwd, "created": now_secs()}));
+        ws.push(json!({"id": id, "title": title, "auto_title": title, "cwd": cwd, "created": now_secs()}));
         Ok(id)
     }
 
@@ -948,6 +1002,19 @@ mod tests {
             let _ = tmux(&self.0.socket(), &["kill-server"]);
             let _ = fs::remove_dir_all(&self.1);
         }
+    }
+
+    #[test]
+    fn crews_title_is_empty_crews_own_or_a_ticket_name() {
+        assert!(crews_title("", Some("shop"), "/w/shop"));
+        assert!(crews_title("shop", Some("shop"), "/w/renamed"), "the registry's own title, the folder renamed since");
+        assert!(!crews_title("shop", None, "/w/renamed"), "an old record: the folder's name is the only sign");
+        assert!(crews_title("shop", None, "/w/shop/"));
+        assert!(!crews_title("my name", Some("shop"), "/w/shop"), "the person's");
+        assert!(!crews_title("shop", Some("PROJ-1 · x"), "/w/shop"), "edited back by hand: the person's");
+        assert!(crews_title("PROJ-3 · old", Some("PROJ-1"), "/w"), "a ticket title crew writes");
+        assert!(crew_named("PROJ-1 / web"));
+        assert!(!crew_named("PROJ-1/web") && !crew_named("proj-1") && !crew_named("PROJ-"));
     }
 
     #[test]
@@ -1277,6 +1344,8 @@ mod tests {
         assert_eq!(b.title_and_description("W1").unwrap().0, "PAY-12");
         assert_eq!(b.facts().unwrap()[0].1, "ci:pass", "the description is kept");
         assert!(b.set_title("W9", "x").is_err());
+        assert_eq!(b.title_for_crew("W1"), Some(("PAY-12".into(), true)), "crew's title stays crew's");
+        assert_eq!(b.retitleable().unwrap().get("W1"), Some(&true));
         assert_eq!(b.title_and_description("W9"), None);
         let _ = fs::remove_dir_all(&dir);
     }

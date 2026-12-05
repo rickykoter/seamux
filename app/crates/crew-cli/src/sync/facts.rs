@@ -346,22 +346,8 @@ pub fn ticket_key(b: &str) -> String {
     ticket_label(b).split(' ').next().unwrap_or("").to_string()
 }
 
-/// `^[A-Z]+-\d+( · | / |$)` on a title (`$` also before a trailing newline):
-/// the names desired_name gives, a subfolder's ` / <path>` included.
-pub fn crew_named(t: &str) -> bool {
-    let up: String = t.chars().take_while(|c| c.is_ascii_uppercase()).collect();
-    if up.is_empty() {
-        return false;
-    }
-    let r = &t[up.len()..];
-    let Some(r) = r.strip_prefix('-') else { return false };
-    let d: String = r.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if d.is_empty() {
-        return false;
-    }
-    let r = &r[d.len()..];
-    r.is_empty() || r == "\n" || r.starts_with(" · ") || r.starts_with(" / ")
-}
+/// A ticket title of the kind crew-sync writes: crew-core's rule.
+pub use crew_core::backend::tmux::crew_named;
 
 pub fn desired_name(cwd: &str) -> String {
     let mut label = ticket_label(&branch(cwd));
