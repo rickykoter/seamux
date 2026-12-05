@@ -228,6 +228,7 @@ mod tests {
         assert_eq!(from_view("scenarios", "/scenarios/share-session"), None);
         assert_eq!(from_view("ask", "/ask/20261205-101010-ab12"), Some(("ask".into(), "20261205-101010-ab12".into())));
         assert_eq!(from_view("ask", "/ask/../x"), None);
+        assert_eq!(from_view("plan", "/plan/../x"), None);
     }
 
     #[test]
@@ -241,6 +242,5 @@ mod tests {
         let none = pr_card(&PrCard::default());
         assert!(none.contains("No pull request yet") && none.contains("no checks reported"));
         assert_ne!(stamp_of(&h), stamp_of(&other));
-        assert_eq!(from_view("plan", "/plan/../x"), None);
     }
 }
