@@ -329,6 +329,76 @@ pub fn from_view(kind: &str, path: &str) -> Option<(String, String)> {
     }
 }
 
+// ------------------------------------------------------------ scrubbing
+// Pages are written for the host: a plan's checks name their commands and
+// logs by absolute path, Claude's scratchpad paths carry the session id,
+// a link may carry a token. Before a guest reads any page or label, those
+// are cut: the home folder reads as ~, Claude's temp folders as <tmp>,
+// session ids as <id>, and a token= or key= value as "…".
+
+/// Where a path ends inside HTML or prose.
+fn path_end(b: &[u8], from: usize) -> usize {
+    b[from..].iter().position(|c| c.is_ascii_whitespace() || b"\"'<>`)]&;,".contains(c)).map_or(b.len(), |n| from + n)
+}
+
+fn is_uuid(b: &[u8]) -> bool {
+    b.len() >= 36
+        && b[..36].iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
+/// The text with the host's paths, session ids and tokens cut (see above).
+pub fn scrub(text: &str) -> String {
+    let home = crew_core::py::home().to_string_lossy().trim_end_matches('/').to_string();
+    let real = std::fs::canonicalize(&home).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    scrub_with(text, &[real.as_str(), home.as_str()])
+}
+
+pub fn scrub_with(text: &str, homes: &[&str]) -> String {
+    let homes: Vec<&str> = homes.iter().copied().filter(|h| h.len() > 1).collect();
+    // The home folder as Claude spells it in a folder name: /Users/a.b -> -Users-a-b.
+    let spelled: Vec<String> = homes.iter().map(|h| h.replace(['/', '.'], "-")).collect();
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < b.len() {
+        let rest = &text[i..];
+        let prev = if i > 0 { b[i - 1] } else { b' ' };
+        if ["/private/tmp/claude-", "/tmp/claude-", "/private/var/folders/"].iter().any(|t| rest.starts_with(t)) {
+            out.push_str("<tmp>");
+            i = path_end(b, i);
+            continue;
+        }
+        if let Some(h) = homes.iter().find(|h| rest.starts_with(**h) && b.get(i + h.len()).is_none_or(|c| *c == b'/' || !(c.is_ascii_alphanumeric() || *c == b'.' || *c == b'_' || *c == b'-'))) {
+            out.push('~');
+            i += h.len();
+            continue;
+        }
+        if let Some(h) = spelled.iter().find(|h| rest.starts_with(h.as_str())) {
+            out.push('~');
+            i += h.len();
+            continue;
+        }
+        if !prev.is_ascii_alphanumeric() && is_uuid(&b[i..]) && b.get(i + 36).is_none_or(|c| !c.is_ascii_alphanumeric()) && !out.ends_with("/artifact/") && !out.ends_with("/artifacts/") {
+            out.push_str("<id>");
+            i += 36;
+            continue;
+        }
+        if let Some(t) = ["session_", "token=", "key="].iter().find(|t| rest.starts_with(**t)) {
+            let n = b[i + t.len()..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'-' || **c == b'_').count();
+            if n >= 6 {
+                out.push_str(t);
+                out.push('…');
+                i += t.len() + n;
+                continue;
+            }
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +420,26 @@ mod tests {
         assert_eq!(from_view("ask", "/ask/20261205-101010-ab12"), Some(("ask".into(), "20261205-101010-ab12".into())));
         assert_eq!(from_view("ask", "/ask/../x"), None);
         assert_eq!(from_view("plan", "/plan/../x"), None);
+    }
+
+    #[test]
+    fn scrub_cuts_the_hosts_paths_session_ids_and_tokens() {
+        let page = "<code>/Users/a.b/.asdf/bin/node /Users/a.b/code/x/judge.mjs</code> \
+            log: /private/tmp/claude-501/-Users-a-b-code-x/246d4ee5-6b1d-419a-929a-d4f2592c678e/scratchpad/run.log \
+            ~/.claude/projects/-Users-a-b-code-x/246d4ee5-6b1d-419a-929a-d4f2592c678e.jsonl \
+            <a href=\"http://127.0.0.1:7345/plan/x?token=abcdef123456\">plan</a> session_0183E982eTghRF8AoaH3gb6a \
+            https://claude.ai/artifact/9b3c2a10-1111-4222-8333-444455556666 /Users/a.bc/other";
+        let s = scrub_with(page, &["/Users/a.b"]);
+        for bad in ["/Users/a.b/", "claude-501", "246d4ee5", "abcdef123456", "0183E982", "-Users-a-b"] {
+            assert!(!s.contains(bad), "{bad} left in: {s}");
+        }
+        assert!(s.contains("~/.asdf/bin/node ~/code/x/judge.mjs"), "{s}");
+        assert!(s.contains("log: <tmp> "), "{s}");
+        assert!(s.contains("~/.claude/projects/~-code-x/<id>.jsonl"), "{s}");
+        assert!(s.contains("token=…\"") && s.contains("session_…"), "{s}");
+        assert!(s.contains("claude.ai/artifact/9b3c2a10-1111-4222-8333-444455556666"), "an artifact link keeps its id: {s}");
+        assert!(s.contains("/Users/a.bc/other"), "another user's folder is not the home: {s}");
+        assert_eq!(scrub_with("café — plain", &["/Users/a.b"]), "café — plain");
     }
 
     #[test]

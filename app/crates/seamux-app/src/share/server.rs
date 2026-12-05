@@ -754,7 +754,7 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                         (None, Some(f)) => pages::stamp(f),
                         (None, None) => pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default(),
                     };
-                    json!({"kind": p.kind, "id": p.id, "label": p.label, "state": p.state, "stamp": stamp})
+                    json!({"kind": p.kind, "id": p.id, "label": pages::scrub(&p.label), "state": pages::scrub(&p.state), "stamp": stamp})
                 })
                 .collect();
             respond(conn, 200, "application/json", Value::Array(out).to_string().as_bytes())
@@ -765,7 +765,7 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                 if parts.len() == 4 {
                     return respond(conn, 200, "text/plain", pages::stamp_of(html).as_bytes());
                 }
-                return respond_with(conn, 200, "text/html; charset=utf-8", html.as_bytes(), pages::card_headers());
+                return respond_with(conn, 200, "text/html; charset=utf-8", pages::scrub(html).as_bytes(), pages::card_headers());
             }
             // A file the app found (a chart pane, a picture, a frame): by
             // its id only, as the type the app gave it.
@@ -780,8 +780,8 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                     return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
                 }
                 if mime.starts_with("text/html") {
-                    let body = std::fs::read(&file)?;
-                    return respond_with(conn, 200, "text/html; charset=utf-8", &body, pages::page_headers());
+                    let body = pages::scrub(&String::from_utf8_lossy(&std::fs::read(&file)?));
+                    return respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers());
                 }
                 return serve_media(conn, &file, &mime, range);
             }
@@ -789,8 +789,10 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
             if parts.len() == 4 {
                 return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
             }
-            let body = std::fs::read(&file)?;
-            respond_with(conn, 200, "text/html; charset=utf-8", &body, pages::page_headers())
+            // Every page a guest reads is scrubbed of the host's paths, session
+            // ids and tokens first.
+            let body = pages::scrub(&String::from_utf8_lossy(&std::fs::read(&file)?));
+            respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers())
         }
         _ => respond(conn, 404, "text/plain", b"not found"),
     }

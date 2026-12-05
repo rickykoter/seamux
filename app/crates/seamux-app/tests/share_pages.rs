@@ -660,3 +660,36 @@ fn tabs_host() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[test]
+fn a_page_a_guest_reads_has_the_hosts_paths_and_session_ids_cut() {
+    if !have_tmux() {
+        return;
+    }
+    let (plans, _) = dirs();
+    let home = std::env::var("HOME").unwrap();
+    std::fs::write(
+        plans.join("scrubbed.working.html"),
+        format!("<!doctype html><p>run: {home}/.asdf/bin/node log {home}/.claude/plans/alpha.runs/x.log</p><p>/private/tmp/claude-501/-x-/246d4ee5-6b1d-419a-929a-d4f2592c678e/scratchpad</p>"),
+    )
+    .unwrap();
+    let t = Tmux::new();
+    let s = start(&t, Arc::new(Mutex::new(vec![PageRef { kind: "plan".into(), id: "scrubbed".into(), label: format!("{home}/scrubbed"), ..Default::default() }])));
+    let (_c, v) = admitted(&s);
+    let key = v["pageKey"].as_str().unwrap();
+    let (st, _, body) = req(s.port(), "GET", &format!("/pages/{key}/plan/scrubbed"));
+    assert!(st.contains("200"), "{st}");
+    let (_, _, list) = req(s.port(), "GET", &format!("/pages/{key}/list"));
+    assert!(list.contains("~/scrubbed") && !list.contains(&home), "a label is scrubbed too: {list}");
+    assert!(!body.contains(&home) && !body.contains("claude-501") && !body.contains("246d4ee5"), "{body}");
+    assert!(body.contains("~/.asdf/bin/node") && body.contains("<tmp>"), "{body}");
+}
+
+/// Prints a real page as a guest would read it (SEAMUX_SCRUB_FILE), for a
+/// look by hand: no HOME override here.
+#[test]
+#[ignore]
+fn scrub_a_real_page() {
+    let f = std::env::var("SEAMUX_SCRUB_FILE").unwrap();
+    print!("{}", seamux_app::share::pages::scrub(&std::fs::read_to_string(f).unwrap()));
+}
