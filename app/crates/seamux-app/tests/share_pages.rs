@@ -615,3 +615,48 @@ fn a_folder_above_a_listed_picture_swapped_for_a_link_is_not_served() {
     let _ = std::fs::remove_dir_all(&ws);
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+/// A share for the headless-browser drive of the guest's tabs (plan
+/// share-guest-pages, increment 3): the ask, PR card, plan and review, and
+/// every switched kind from the extras fixture, with a real picture and
+/// recording put in. Files in SEAMUX_GUEST_HOST steer it: `extras-on`,
+/// `extras-off`, `capture` (the pane into pane.txt) and `stop`.
+#[test]
+#[ignore]
+fn tabs_host() {
+    use seamux_app::share::server::assets_from_dir;
+    let out = PathBuf::from(std::env::var("SEAMUX_GUEST_HOST").expect("SEAMUX_GUEST_HOST"));
+    let x = extras_fixture();
+    std::fs::copy(std::env::var("SEAMUX_REAL_PNG").unwrap(), &x.png).unwrap();
+    let webm = x.root.join("media/proof.webm");
+    std::fs::copy(std::env::var("SEAMUX_REAL_WEBM").unwrap(), &webm).unwrap();
+    let mut wake = x.wake.clone();
+    wake.push(seamux_app::share::extras::WakeItem { kind: "video".into(), title: "proof recording".into(), path: webm.to_string_lossy().into_owned(), at: "7".into(), ..Default::default() });
+    let t = Tmux::new();
+    let mut o = Options::new(Target { socket: t.1.clone(), session: "s".into() });
+    let list = listing_with_ask_and_pr();
+    o.pages = Some(Arc::new(move || list.lock().unwrap().clone()));
+    let (slugs, roots) = (x.slugs.clone(), vec![x.root.join("media")]);
+    o.extra_pages = Some(Arc::new(move || seamux_app::share::extras::extra_pages(&slugs, &wake, &roots)));
+    o.assets = Some(assets_from_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dist")));
+    o.title = "seamux · alpha".into();
+    let s = Share::start(o).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("host.json"), json!({"port": s.port(), "rw": s.tokens().0}).to_string()).unwrap();
+    let end = Instant::now() + Duration::from_secs(240);
+    while Instant::now() < end && !out.join("stop").exists() {
+        for k in s.state().knocks {
+            let _ = s.answer(k.id, true);
+        }
+        for (f, on) in [("extras-on", true), ("extras-off", false)] {
+            if std::fs::remove_file(out.join(f)).is_ok() {
+                s.set_extras(on);
+            }
+        }
+        if std::fs::remove_file(out.join("capture")).is_ok() {
+            let o = Command::new(tmux_bin()).args(["-S", &t.1, "capture-pane", "-p", "-t", "=s:"]).output().unwrap();
+            std::fs::write(out.join("pane.txt"), o.stdout).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

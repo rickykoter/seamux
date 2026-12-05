@@ -107,7 +107,7 @@ body {
 .dots::after { content: "●  ●  ●"; color: var(--role-attend); letter-spacing: 2px; animation: typing 900ms ease-in-out infinite alternate; }
 
 /* The right pane's tabs, one per kind of page (plan share-guest-pages). */
-.page-tabs { flex: none; display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.page-tabs { flex: none; display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }
 .page-tabs[hidden], .page-grid[hidden], .page-big[hidden], .page-pick[hidden] { display: none; }
 .page-tab {
   flex: none; height: 28px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer;
