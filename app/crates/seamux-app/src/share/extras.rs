@@ -153,6 +153,7 @@ fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
     // Newest first, each path once: a file the Wake recorded twice is one page.
     let mut seen = std::collections::HashSet::new();
     rows.retain(|w| seen.insert(w.path.clone()));
+    let mut seen_real = std::collections::HashSet::new();
     rows.into_iter()
         .filter_map(|w| {
             let path = PathBuf::from(&w.path);
@@ -160,6 +161,8 @@ fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
             let label = if w.title.is_empty() { path.file_name()?.to_string_lossy().into_owned() } else { w.title.clone() };
             file_page("media", &label, kind_of(mime), path, mime, &roots)
         })
+        // Once per real file: two links to one picture are one page.
+        .filter(|p| seen_real.insert(p.id.clone()))
         .collect()
 }
 

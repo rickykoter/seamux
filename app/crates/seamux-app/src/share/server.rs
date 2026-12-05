@@ -770,9 +770,10 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
             // A file the app found (a chart pane, a picture, a frame): by
             // its id only, as the type the app gave it.
             if let Some((file, mime)) = list.iter().find(|p| p.kind == *kind && p.id == *id).and_then(|p| p.file.clone().map(|f| (f, p.mime.clone()))) {
-                // The real path was kept when listed: if it has since become a
-                // link (swapped to point elsewhere), it is not served.
-                if std::fs::symlink_metadata(&file).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+                // The real path was kept when listed: if resolving it now
+                // gives anything else (the file or any folder above it has
+                // since become a link), it is not served.
+                if std::fs::canonicalize(&file).ok().as_ref() != Some(&file) {
                     return respond(conn, 404, "text/plain", b"not found");
                 }
                 if parts.len() == 4 {

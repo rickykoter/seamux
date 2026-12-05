@@ -430,6 +430,9 @@ fn extras_fixture() -> &'static Extras {
         std::os::unix::fs::symlink(&secret, run2.join("run.png")).unwrap();
         std::os::unix::fs::symlink(outside.join("personal.png"), media.join("alias.png")).unwrap();
         wake.push(item("image", "alias", &media.join("alias.png"), "8"));
+        // A second name for login.png inside the workspace: one page.
+        std::os::unix::fs::symlink(&png, media.join("latest.png")).unwrap();
+        wake.push(item("image", "latest", &media.join("latest.png"), "1"));
         Extras { slugs: vec!["alpha".into()], wake, png, mp4, root }
     })
 }
@@ -505,7 +508,7 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     // Media: newest first; only pictures, video and PDF.
     let media = of("media");
     let labels: Vec<&str> = media.iter().map(|p| p["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["proof run", "login screen", "a drawing"], "newest first; no text or HEIC; nothing outside the workspace");
+    assert_eq!(labels, ["proof run", "login screen", "a drawing"], "newest first; no text or HEIC; nothing outside the workspace; one page per real file");
     assert_eq!(media[0]["state"], "video");
     let (st, head, body) = req(s.port(), "GET", &format!("/pages/{key}/media/{}", file_id(&std::fs::canonicalize(&x.png).unwrap())));
     assert!(st.contains("200") && head.contains("image/png") && head.contains("sandbox") && body.contains("login"), "{head}");
@@ -572,4 +575,43 @@ fn ranges_are_read_as_one_range_inside_the_file() {
     for bad in ["bytes=100-", "bytes=5-2", "bytes=0-1,5-6", "items=0-1", "bytes=x-y"] {
         assert_eq!(parse_range(bad, 100), None, "{bad}");
     }
+}
+
+
+#[test]
+fn a_folder_above_a_listed_picture_swapped_for_a_link_is_not_served() {
+    use seamux_app::share::extras::{extra_pages, WakeItem};
+    use seamux_app::share::pages::file_id;
+    if !have_tmux() {
+        return;
+    }
+    dirs();
+    let ws = std::env::temp_dir().join(format!("seamux-share-swap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    let outside = ws.with_extension("outside");
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(ws.join("shots")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(ws.join("shots/a.png"), b"\x89PNG inside").unwrap();
+    std::fs::write(outside.join("a.png"), b"\x89PNG OUTSIDE").unwrap();
+    let wake = vec![WakeItem { kind: "image".into(), title: "a".into(), path: ws.join("shots/a.png").to_string_lossy().into_owned(), at: "1".into(), ..Default::default() }];
+    let roots = vec![ws.clone()];
+    let t = Tmux::new();
+    let mut o = Options::new(Target { socket: t.1.clone(), session: "s".into() });
+    o.knock_wait = Duration::from_secs(5);
+    o.extra_pages = Some(Arc::new(move || extra_pages(&[], &wake, &roots)));
+    let s = Share::start(o).unwrap();
+    let (_c, v) = admitted(&s);
+    let key = v["pageKey"].as_str().unwrap().to_string();
+    s.set_extras(true);
+    let id = file_id(&std::fs::canonicalize(ws.join("shots/a.png")).unwrap());
+    let (st, _, body) = req(s.port(), "GET", &format!("/pages/{key}/media/{id}"));
+    assert!(st.contains("200") && body.contains("inside"));
+    // Within the 2 s the list is reused: the folder becomes a link outside.
+    std::fs::rename(ws.join("shots"), ws.join("shots-old")).unwrap();
+    std::os::unix::fs::symlink(&outside, ws.join("shots")).unwrap();
+    let (st, _, body) = req(s.port(), "GET", &format!("/pages/{key}/media/{id}"));
+    assert!(st.contains("404") && !body.contains("OUTSIDE"), "{st}");
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_dir_all(&outside);
 }
