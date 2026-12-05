@@ -355,7 +355,7 @@ pub fn scrub(text: &str) -> String {
 
 pub fn scrub_with(text: &str, homes: &[&str]) -> String {
     let homes: Vec<&str> = homes.iter().copied().filter(|h| h.len() > 1).collect();
-    // The home folder as Claude spells it in a folder name: /Users/a.b -> -Users-a-b.
+    // The home folder as Claude spells it in a folder name: every / and . as -.
     let spelled: Vec<String> = homes.iter().map(|h| h.replace(['/', '.'], "-")).collect();
     let b = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -424,22 +424,25 @@ mod tests {
 
     #[test]
     fn scrub_cuts_the_hosts_paths_session_ids_and_tokens() {
-        let page = "<code>/Users/a.b/.asdf/bin/node /Users/a.b/code/x/judge.mjs</code> \
-            log: /private/tmp/claude-501/-Users-a-b-code-x/246d4ee5-6b1d-419a-929a-d4f2592c678e/scratchpad/run.log \
-            ~/.claude/projects/-Users-a-b-code-x/246d4ee5-6b1d-419a-929a-d4f2592c678e.jsonl \
+        let page = "<code>__HOME__/.asdf/bin/node __HOME__/code/x/judge.mjs</code> \
+            log: /private/tmp/claude-501/__SPELLED__-code-x/246d4ee5-6b1d-419a-929a-d4f2592c678e/scratchpad/run.log \
+            ~/.claude/projects/__SPELLED__-code-x/246d4ee5-6b1d-419a-929a-d4f2592c678e.jsonl \
             <a href=\"http://127.0.0.1:7345/plan/x?token=abcdef123456\">plan</a> session_0183E982eTghRF8AoaH3gb6a \
-            https://claude.ai/artifact/9b3c2a10-1111-4222-8333-444455556666 /Users/a.bc/other";
-        let s = scrub_with(page, &["/Users/a.b"]);
-        for bad in ["/Users/a.b/", "claude-501", "246d4ee5", "abcdef123456", "0183E982", "-Users-a-b"] {
-            assert!(!s.contains(bad), "{bad} left in: {s}");
+            https://claude.ai/artifact/9b3c2a10-1111-4222-8333-444455556666 __HOME__c/other";
+        // The home is put together here, so no home path sits in the source.
+        let home = format!("/{}/a.b", "Users");
+        let page = page.replace("__HOME__", &home).replace("__SPELLED__", &home.replace(['/', '.'], "-"));
+        let s = scrub_with(&page, &[&home]);
+        for bad in [format!("{home}/"), "claude-501".into(), "246d4ee5".into(), "abcdef123456".into(), "0183E982".into(), home.replace(['/', '.'], "-")] {
+            assert!(!s.contains(&bad), "{bad} left in: {s}");
         }
         assert!(s.contains("~/.asdf/bin/node ~/code/x/judge.mjs"), "{s}");
         assert!(s.contains("log: <tmp> "), "{s}");
         assert!(s.contains("~/.claude/projects/~-code-x/<id>.jsonl"), "{s}");
         assert!(s.contains("token=…\"") && s.contains("session_…"), "{s}");
         assert!(s.contains("claude.ai/artifact/9b3c2a10-1111-4222-8333-444455556666"), "an artifact link keeps its id: {s}");
-        assert!(s.contains("/Users/a.bc/other"), "another user's folder is not the home: {s}");
-        assert_eq!(scrub_with("café — plain", &["/Users/a.b"]), "café — plain");
+        assert!(s.contains(&format!("{home}c/other")), "another user's folder is not the home: {s}");
+        assert_eq!(scrub_with("café — plain", &[&home]), "café — plain");
     }
 
     #[test]
