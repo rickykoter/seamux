@@ -1226,7 +1226,7 @@ function cmdInit(ctx) {
   const artifacts = cfgmod.detect(tracked);
   const base = resolveBase(ctx.cwd, ctx.cfg);
   const doc = {
-    $comment: "seamux restack — how this repo's generated files get rebuilt. Fill in every TODO: a regen command nobody has run is worse than none.",
+    $comment: "regatta restack — how this repo's generated files get rebuilt. Fill in every TODO: a regen command nobody has run is worse than none.",
     remote: ctx.cfg.remote,
     base: base.ref || null,
     artifacts,

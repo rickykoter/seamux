@@ -4405,7 +4405,7 @@ ${ask.mermaid ? `<pre class="mermaid">${esc(String(ask.mermaid).trim())}</pre>` 
 ${opts}
 <p id="dp-ask-status" class="dim" role="status" aria-live="polite">${ask.answer
   ? `answered: ${esc(String(ask.answer.n))} — ${esc(ask.options[ask.answer.n - 1]?.label || "")}`
-  : "Answer in the prompt as usual. In the seamux app, a pick here is typed into the terminal for you."}</p>
+  : "Answer in the prompt as usual. In the regatta app, a pick here is typed into the terminal for you."}</p>
 ${MERMAID_BOOT}
 ${ASK_WHEN_JS}
 </body></html>`;
@@ -4468,7 +4468,7 @@ function askCreate(file) {
   const host = detectHost().host;
   if (url) say(`  served at ${url} (host: ${host})`);
   else if (host === "remote") say("  no live page on this host (host: remote): answer in the chat prompt");
-  else if (host === "seamux") say(`  intent server not reachable — open the file, or start the seamux app, which runs it (host: ${host})`);
+  else if (host === "seamux") say(`  intent server not reachable — open the file, or start the regatta app, which runs it (host: ${host})`);
   else say(`  deep-plan serve did not start — open the file read-only (host: ${host})`);
   return ask;
 }
@@ -5396,7 +5396,7 @@ function pageCmd(slug, flags) {
     // The Dock shows the workspace's plan and reviews beside its terminal:
     // nothing to open, only the link to say.
     const url = crewUrl(rel);
-    if (!url) { say(`not served: crew's intent server is down (the seamux app starts it); the read-only file is ${any} (host: seamux)`); return; }
+    if (!url) { say(`not served: crew's intent server is down (the regatta app starts it); the read-only file is ${any} (host: seamux)`); return; }
     say(`served at ${url} (host: seamux)`);
     say("  the Dock shows it beside this workspace's terminal");
     return;
@@ -6421,7 +6421,7 @@ function scenariosCmd(args, flags) {
     if (fresh) { log1(fresh, `scenarios: ${r.doc.scenarios.length} written by ${model}`); writeState(fresh); }
     say(`sealed ${r.doc.scenarios.length} scenario(s) for ${slug}; the building session sees their titles only:`);
     for (const t of r.doc.scenarios) say(`  ${t.id}  ${t.title}`);
-    say(`the person reads and edits them (and allows hints): in the seamux app, the Dock's Scenarios tab beside the plan; elsewhere, deep-plan scenarios show ${slug}, in their own shell`);
+    say(`the person reads and edits them (and allows hints): in the regatta app, the Dock's Scenarios tab beside the plan; elsewhere, deep-plan scenarios show ${slug}, in their own shell`);
     return;
   }
   if (sub === "list") {
@@ -7506,7 +7506,7 @@ function checkWatch(slug, n, id) {
   const { host } = detectHost();
   if (host === "remote") { say(`no live page on this host (remote); deep-plan check evidence ${slug} ${n} ${id} says what the run left`); return; }
   const url = host === "seamux" ? crewUrl(rel) : servedUrl(rel);
-  if (!url) die(`not served: ${host === "seamux" ? "crew's intent server is down (the seamux app starts it)" : "deep-plan serve did not start"}`);
+  if (!url) die(`not served: ${host === "seamux" ? "crew's intent server is down (the regatta app starts it)" : "deep-plan serve did not start"}`);
   say(`served at ${url} (host: ${host})`);
 }
 
