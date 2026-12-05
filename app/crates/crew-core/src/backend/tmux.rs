@@ -401,8 +401,12 @@ impl TmuxBackend {
         self.update(|reg| Ok(reg.clone()))
     }
 
+    /// A pane's session, on its own socket when its record names one (a
+    /// session adopted where it ran, in a registry from before cmux's
+    /// removal), else on the app's.
     fn pane_target(&self, p: &Value) -> Target {
-        Target { socket: self.socket(), session: s(p, "session") }
+        let socket = Some(s(p, "socket")).filter(|x| !x.is_empty()).unwrap_or_else(|| self.socket());
+        Target { socket, session: s(p, "session") }
     }
 
     /// Whether this backend's tmux server can be asked: it answers, or it
@@ -1006,6 +1010,13 @@ mod tests {
             let _ = tmux(&self.0.socket(), &["kill-server"]);
             let _ = fs::remove_dir_all(&self.1);
         }
+    }
+
+    #[test]
+    fn a_pane_record_with_its_own_socket_is_asked_there() {
+        let b = TmuxBackend::at(PathBuf::from("/tmp/sx-sock-test"));
+        assert_eq!(b.pane_target(&json!({"session": "s1", "socket": "/tmp/other.sock"})).socket, "/tmp/other.sock");
+        assert_eq!(b.pane_target(&json!({"session": "s1"})).socket, b.socket());
     }
 
     #[test]

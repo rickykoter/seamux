@@ -391,8 +391,11 @@ pub fn main(args: &[String]) -> i32 {
                 note(&mut changes, &ws, format!("color -> {back} (restored after its family)"));
             }
         } else if !root.is_empty() {
+            // Said only when crew-color hands out a new colour, not for the
+            // one the root already holds.
+            let had = color::resolve_root(Some(&root)).ok().and_then(|r| color::peek(&r)).is_some();
             let hexv = color::color_for(&root, dry);
-            if !hexv.is_empty() {
+            if !had && !hexv.is_empty() {
                 note(&mut changes, &ws, format!("color -> {hexv}"));
             }
         }
