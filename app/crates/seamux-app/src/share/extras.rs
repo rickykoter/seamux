@@ -8,8 +8,9 @@
 //! runs folder (browser-check frames), its sealed folder (scenarios,
 //! verdicts, the judge's evidence) and its state (a plan's artifact).
 //! A file-backed page carries its path and type only inside the app; a
-//! guest names it by `file_id`. Only images, video and PDF are served as
+//! guest names it by `file_id`. Only pictures and recordings are served as
 //! media, and a chart pane (written by an agent) only as a sandboxed page.
+//! A file the Wake records more than once is listed once.
 
 use std::path::{Path, PathBuf};
 
@@ -37,7 +38,7 @@ pub fn state_dir() -> PathBuf {
     std::env::var_os("DEEP_PLAN_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| crew_core::py::home().join(".claude/deep-plan/state"))
 }
 
-/// The MIME type for a picture, a recording or a PDF, by extension; None for
+/// The MIME type for a picture or a recording, by extension; None for
 /// anything else (HEIC and TIFF too, which browsers don't draw).
 pub fn media_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -51,7 +52,6 @@ pub fn media_mime(path: &Path) -> Option<&'static str> {
         "mp4" | "m4v" => "video/mp4",
         "mov" => "video/quicktime",
         "webm" => "video/webm",
-        "pdf" => "application/pdf",
         _ => return None,
     })
 }
@@ -59,8 +59,6 @@ pub fn media_mime(path: &Path) -> Option<&'static str> {
 fn kind_of(mime: &str) -> &'static str {
     if mime.starts_with("video/") {
         "video"
-    } else if mime == "application/pdf" {
-        "pdf"
     } else {
         "image"
     }
@@ -99,8 +97,9 @@ pub fn extra_pages(slugs: &[String], wake: &[WakeItem]) -> Vec<PageRef> {
 
 /// Each chart's latest version: its chosen pane, else its first.
 fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
+    let mut seen = std::collections::HashSet::new();
     wake.iter()
-        .filter(|w| w.kind == "chart")
+        .filter(|w| w.kind == "chart" && seen.insert(w.path.clone()))
         .filter_map(|w| {
             let dir = Path::new(&w.path);
             let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("chart.json")).ok()?).ok()?;
@@ -126,6 +125,9 @@ fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
 fn media(wake: &[WakeItem]) -> Vec<PageRef> {
     let mut rows: Vec<&WakeItem> = wake.iter().filter(|w| w.kind == "image" || w.kind == "video").collect();
     rows.sort_by(|a, b| b.at.cmp(&a.at));
+    // Newest first, each path once: a file the Wake recorded twice is one page.
+    let mut seen = std::collections::HashSet::new();
+    rows.retain(|w| seen.insert(w.path.clone()));
     rows.into_iter()
         .filter_map(|w| {
             let path = PathBuf::from(&w.path);

@@ -219,7 +219,14 @@ struct Shared {
     st: Mutex<State>,
     cv: Condvar,
     conns: AtomicUsize,
+    /// The pages behind the switch, as last gathered and when: gathering
+    /// reads the Wake and several folders, and every list, stamp poll and
+    /// video range would otherwise do it again.
+    extras_cache: Mutex<Option<(Instant, Vec<pages::PageRef>)>>,
 }
+
+/// How long gathered extra pages are reused.
+const EXTRAS_FRESH: Duration = Duration::from_secs(2);
 
 /// A knock as the host sees it.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -267,7 +274,7 @@ impl Share {
             guests: Vec::new(),
             ended: None,
         };
-        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0) });
+        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None) });
         let a = sh.clone();
         std::thread::Builder::new().name("share-accept".into()).spawn(move || accept_loop(a, listener)).map_err(|e| e.to_string())?;
         let t = sh.clone();
@@ -735,8 +742,7 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
     let mut list = sh.opts.pages.as_ref().map(|f| f()).unwrap_or_default();
     if extras {
         // Only kinds behind the switch come from the extras, whatever they say.
-        let more = sh.opts.extra_pages.as_ref().map(|f| f()).unwrap_or_default();
-        list.extend(more.into_iter().filter(|p| pages::EXTRA_KINDS.contains(&p.kind.as_str())));
+        list.extend(extra_pages(sh).into_iter().filter(|p| pages::EXTRA_KINDS.contains(&p.kind.as_str())));
     }
     match parts.as_slice() {
         [_, "list"] => {
@@ -784,6 +790,19 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
     }
 }
 
+/// The pages behind the switch, gathered at most every EXTRAS_FRESH.
+fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
+    let mut c = sh.extras_cache.lock().unwrap();
+    if let Some((at, pages)) = c.as_ref() {
+        if at.elapsed() < EXTRAS_FRESH {
+            return pages.clone();
+        }
+    }
+    let pages = sh.opts.extra_pages.as_ref().map(|f| f()).unwrap_or_default();
+    *c = Some((Instant::now(), pages.clone()));
+    pages
+}
+
 /// The most of a media file one reply carries: a range asks for more, it
 /// gets this much; a whole file past MEDIA_WHOLE is only served in ranges.
 const MEDIA_CHUNK: u64 = 4 << 20;
@@ -797,8 +816,15 @@ fn serve_media(conn: &mut TcpStream, file: &std::path::Path, mime: &str, range: 
     let len = std::fs::metadata(file)?.len();
     let asked = range.and_then(|r| pages::parse_range(r, len));
     if asked.is_none() && len <= MEDIA_WHOLE && range.is_none() {
-        let body = std::fs::read(file)?;
-        return respond_with(conn, 200, mime, &body, pages::media_headers());
+        // Streamed from disk, never held whole in memory.
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{}Connection: close\r\n\r\n",
+            pages::media_headers()
+        );
+        conn.write_all(head.as_bytes())?;
+        let mut f = std::fs::File::open(file)?;
+        std::io::copy(&mut (&mut f).take(len), conn)?;
+        return conn.flush();
     }
     let (start, end) = match asked {
         Some((s, e)) => (s, e.min(s + MEDIA_CHUNK - 1)),

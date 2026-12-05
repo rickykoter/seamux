@@ -46,7 +46,7 @@ pub struct PageRef {
 /// The kinds a guest gets only while the host's switch is on.
 pub const EXTRA_KINDS: [&str; 5] = ["chart", "media", "evidence", "scenarios", "artifacts"];
 
-/// The headers a picture, a recording, a PDF or a frame wears: nothing in
+/// The headers a picture, a recording or a frame wears: nothing in
 /// it can run, even opened on its own (an SVG's script included).
 pub fn media_headers() -> &'static str {
     "Content-Security-Policy: sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'\r\nAccept-Ranges: bytes\r\n"

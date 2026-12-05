@@ -401,6 +401,9 @@ fn extras_fixture() -> &'static Extras {
         let wake = vec![
             item("chart", "latency", &chart, "1"),
             item("image", "login screen", &png, "3"),
+            // The same file recorded twice in the Wake: listed once, the newest.
+            item("image", "login again", &png, "0"),
+            item("chart", "latency again", &chart, "0"),
             item("video", "proof run", &mp4, "4"),
             item("image", "a drawing", &media.join("draw.svg"), "2"),
             item("image", "notes", &media.join("notes.txt"), "5"),
@@ -495,6 +498,17 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     assert!(st.contains("206") && head.contains("Content-Range: bytes 10-19/100000"), "{head}");
     assert_eq!(body, (10..20u32).map(|i| (i % 251) as u8).collect::<Vec<_>>());
     assert!(req_range(s.port(), &format!("/pages/{key}/media/{mp4}"), "bytes=200000-").0.contains("416"));
+    // Without a range, the whole recording, streamed.
+    let mut c = TcpStream::connect(("127.0.0.1", s.port())).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(format!("GET /pages/{key}/media/{mp4} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", s.port()).as_bytes()).unwrap();
+    let mut whole = Vec::new();
+    let _ = c.read_to_end(&mut whole);
+    let at = whole.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&whole[..at]).into_owned();
+    assert!(head.starts_with("HTTP/1.1 200") && head.contains("Content-Length: 100000") && head.contains("video/mp4"), "{head}");
+    assert_eq!(whole.len() - at - 4, 100_000);
+    assert_eq!(of("chart").len(), 1, "a chart the Wake recorded twice is one page");
 
     // A chart: its latest version's chosen pane, sandboxed.
     let chart = &of("chart")[0];
