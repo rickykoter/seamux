@@ -275,17 +275,17 @@ fn a_denied_or_unanswered_knock_never_gets_in() {
     assert!(s.answer(999, true).is_err(), "an answer to a knock that is gone");
 }
 
-/// The server's own layer, with tmux's read-only flag turned off: a
-/// read-only guest's keys still never reach the pane (the tmux layer alone
-/// is proved in pty.rs).
+/// The server's own layer, which is the only one by default (tmux's
+/// read-only flag is off): a read-only guest's keys never reach the pane.
+/// The tmux layer alone is proved in pty.rs.
 #[test]
 fn the_server_drops_a_read_only_guests_keys_on_its_own() {
     if !have_tmux() {
         return;
     }
     let t = Tmux::new("ro");
-    let mut o = opts(&t);
-    o.tmux_read_only = false;
+    let o = opts(&t);
+    assert!(!o.tmux_read_only, "off by default");
     let s = Share::start(o).unwrap();
     let (_, ro) = s.tokens();
     let (mut c, v) = admit(&s, s.port(), &ro, "Ana");
@@ -750,4 +750,33 @@ fn a_history_reply_stays_under_its_cap_once_escaped() {
     assert!(sent.len() <= HISTORY_MAX_BYTES + 64, "{} bytes", sent.len());
     assert!(!data.contains("row000000") && rows < 5900, "the oldest rows were dropped to fit: {rows} rows");
     assert!(data.contains("row0059"), "the newest history rows are kept");
+}
+
+/// Keys sent from outside any client (seamux answering Claude from a
+/// notification, the ! menu) still reach a shared pane while a read-only
+/// guest is attached. With tmux's read-only flag on, tmux could act
+/// through the guest's client and refuse: "client is read-only".
+#[test]
+fn keys_sent_from_outside_reach_the_pane_with_a_read_only_guest_in() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("rooutside");
+    let s = Share::start(opts(&t)).unwrap();
+    let (mut c, _) = admit(&s, s.port(), &s.tokens().1, "Ana");
+    // Several rounds, the guest's client made the most recently active
+    // each time (output reaches it, and it resizes), as when the refusal
+    // was seen: tmux picks a client to act through by its activity.
+    for i in 0..5 {
+        tmux(&t.sock, &["send-keys", "-t", "s", &format!("echo warm-{i}"), "Enter"]);
+        c.text(json!({"t": "resize", "cols": 70 + i, "rows": 20}));
+        std::thread::sleep(Duration::from_millis(300));
+        let sent = Command::new(tmux_bin()).arg("-S").arg(&t.sock).args(["send-keys", "-t", "s", &format!("echo from-{}-outside", 40 + i), "Enter"]).output().unwrap();
+        assert!(sent.status.success(), "round {i}: send-keys: {}", String::from_utf8_lossy(&sent.stderr));
+        assert!(t.wait_pane(&format!("from-{}-outside", 40 + i)), "round {i}: the keys reached the pane: {}", t.pane());
+    }
+    // And the guest still types nothing.
+    c.keys(b"echo ro-typed\r");
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!t.pane().contains("ro-typed"));
 }

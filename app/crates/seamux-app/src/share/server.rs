@@ -119,8 +119,12 @@ pub struct Options {
     pub hello_wait: Duration,
     /// Called (off the lock) whenever what `state()` returns may have changed.
     pub on_change: OnChange,
-    /// Attach read-only guests with tmux's read-only flag. Always true in
-    /// the app; a test turns it off to prove the server's own drop alone.
+    /// Attach read-only guests with tmux's read-only flag. Off by default:
+    /// tmux runs a command from outside any client (seamux's own send-keys,
+    /// answering Claude from a notification, say) through an attached
+    /// client, and with a read-only one attached it can refuse it ("client
+    /// is read-only"). A read-only guest still types nothing: the server
+    /// drops every key they send.
     pub tmux_read_only: bool,
     /// The guest page's files. None serves a placeholder at /.
     pub assets: Option<Assets>,
@@ -141,7 +145,7 @@ impl Options {
             knock_wait: Duration::from_secs(120),
             hello_wait: HELLO_WAIT,
             on_change: Arc::new(|| {}),
-            tmux_read_only: true,
+            tmux_read_only: false,
         }
     }
 }
