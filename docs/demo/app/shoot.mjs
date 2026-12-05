@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// shoot — screenshots of the seamux app against the demo world (no Tauri, no cmux).
+// shoot — screenshots of the seamux app against the demo world (no Tauri, no tmux).
 //
 //   node docs/demo/app/shoot.mjs                      every view, to docs/demo/media
 //   node docs/demo/app/shoot.mjs --out DIR            somewhere else

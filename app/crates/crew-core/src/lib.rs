@@ -26,7 +26,6 @@ pub mod history;
 pub mod home;
 pub mod ident;
 pub mod limits;
-pub mod native;
 pub mod md5;
 pub mod notifications;
 pub mod plan_rows;
@@ -38,6 +37,7 @@ pub mod pyjson;
 pub mod radar;
 pub mod runs;
 pub mod status;
+pub mod tmuxutil;
 pub mod tucked;
 pub mod typesafe;
 pub mod upgrade;
@@ -54,7 +54,6 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("bosun", bosun::main),
     ("cachefacts", cachefacts::main),
     ("costs", costs::main),
-    ("crew-native", native::main),
     ("families", families::main),
     ("notify", notifications::main),
     ("pricing", pricing::main),

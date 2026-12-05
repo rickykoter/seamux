@@ -392,9 +392,6 @@ body[data-bosun="needs"] .tab[data-tab="bosun"]::after {
   box-shadow: 0 0 0 2px var(--strip), 0 0 0 3px var(--ask); animation: bosun-blink 1.6s ease-in-out infinite;
 }
 body[data-bosun="new"] .tab[data-tab="bosun"]::after { width: 7px; height: 7px; top: 4px; right: 3px; box-sizing: border-box; background: none; border: 2px solid var(--good); }
-/* ⌘B and its hint mean nothing where the Bosun can't run. */
-body:not([data-backend="tmux"]) .bosun-hint { display: none; }
-
 /* A filter's words, marked where they matched. */
 mark.bosun-hit { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
 .bosun-railnote { margin: 0 2px; padding: 6px 8px; border-radius: 7px; font-size: var(--fs-1); color: var(--muted); background: var(--on); line-height: 1.4; }
@@ -412,8 +409,6 @@ mark.bosun-hit { background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 /* ---- Ask the Bosun (bosun_ask.ts), on Radar rows and Lookout reviews ---- */
-/* The Bosun runs on tmux only: elsewhere, no Ask. */
-body:not([data-backend="tmux"]) .bosun-ask-btn, body:not([data-backend="tmux"]) .bosun-ask-item { display: none !important; }
 .radar-acts { display: flex; gap: 6px; align-items: center; margin: 4px 0 0 24px; }
 .radar-card > .radar-acts { margin: 8px 0 0; }
 .radar-acts > .radar-jump { margin: 0; }

@@ -100,7 +100,6 @@ export function has(tool) {
 /** A copy of base with what the tools need in a probe. */
 export function env(base = process.env) {
   const e = { ...base };
-  e.CREW_CMUX_TRANSPORT = "cli";
   if (!e.CREW_HOME) e.CREW_HOME = CREW;
   return e;
 }

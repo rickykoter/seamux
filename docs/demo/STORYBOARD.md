@@ -17,7 +17,7 @@ The "how" column says how each scene is captured:
   in an xterm.js page. A `live` beat is a real Claude session (Sonnet, low
   effort) on the same repo, with this checkout's hooks.
 - An `app` scene runs the seamux app's pages from `app/ui` in Vite, with
-  Tauri's `mockIPC` standing in for a cmux of five workspaces
+  Tauri's `mockIPC` standing in for the app's tmux with five workspaces
   (`docs/demo/app/`).
 - Each video is stitched onto one 1920x1080 canvas and lands in
   `~/Movies/seamux-demo/`, outside git. Screenshots land in
@@ -86,7 +86,7 @@ The "how" column says how each scene is captured:
 | 4.2 | Risky commands stop at the guard. | the agent tries a force push; bash-guard blocks it | term, live |
 | 4.3 | Make prose read like a person wrote it. | `scan.py`, then the agent humanizes a PR description | term, live |
 
-## V5. The crew board (cmux)
+## V5. The crew board (the seamux app)
 
 | # | cue card | shows | how |
 |---|---|---|---|

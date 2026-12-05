@@ -121,9 +121,8 @@ export function updateState(slug, fn, { stamp = true } = {}) {
 }
 
 // Who is working on a plan. Claude Code exports CLAUDE_CODE_SESSION_ID (the
-// older CLAUDE_SESSION_ID is still read); the workspace is SEAMUX_WORKSPACE_ID,
-// else cmux's CMUX_WORKSPACE_ID (host.mjs sessionIds). The
-// session id changes on /clear, the workspace does not, so both are kept: a
+// older CLAUDE_SESSION_ID is still read); the workspace is SEAMUX_WORKSPACE_ID
+// (host.mjs sessionIds). The session id changes on /clear, the workspace does not, so both are kept: a
 // pane can then find the plan its session or workspace touched last even when
 // that plan's root is another repo, and back-to-back plans in one workspace
 // resolve to the newest.
@@ -145,8 +144,7 @@ export function keptPane(was, ids) {
 // Stamped on every write made from inside a session. A write with no session
 // in its environment (a board chip, a shell outside Claude) leaves the owner
 // as it was rather than clearing it. The owner is a pane: SEAMUX_PANE_ID,
-// else cmux's CMUX_SURFACE_ID, which a /clear or a resume keeps while the session id
-// changes. A deep-plan write from another pane moves ownership there.
+// which a /clear or a resume keeps while the session id changes. A deep-plan write from another pane moves ownership there.
 export function stampOwner(st, now = Date.now()) {
   const session = sessionId();
   if (!session) return st;
@@ -157,7 +155,7 @@ export function stampOwner(st, now = Date.now()) {
 }
 
 // Whether `who` ({surface, session, workspace}) is the plan's owner: the same
-// pane in cmux (a /clear keeps it), or the same session (a resume in another
+// pane (a /clear keeps it), or the same session (a resume in another
 // pane keeps that). An owner stamped before panes were recorded matches by
 // workspace. A plan with no owner is anyone's.
 export function isOwner(owner, who) {
@@ -273,8 +271,8 @@ export function log1(st, what) {
 // `review` is opt-in: a deliverable that declares one is gated on lookout's
 // verdict (`lookout gate`), which passes when no blocker or major finding is
 // open. deep-plan synthesizes its command; no recipe names it.
-// `browser` is a recipe-backed check whose last step drives cmux's browser
-// (lib/browser.mjs); its verdict is the exit code like any recipe's, and its
+// `browser` is a recipe-backed check whose last step drives a browser through
+// Playwright (lib/browser.mjs); its verdict is the exit code like any recipe's, and its
 // run leaves evidence (frames, trace, replay) the surfaces show.
 // `ci` is synthesized too: the branch's PR checks through gh (lib/ci.mjs).
 // `scenarios` is the judge's verdict on the plan's sealed scenarios

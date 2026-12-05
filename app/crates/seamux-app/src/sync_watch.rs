@@ -1,23 +1,20 @@
 //! crew-sync on the app's tmux: on a tick, and when a workspace opens or
-//! closes. On cmux that is crew-listen's job; it follows cmux's event stream
-//! and does not run without cmux, so on tmux only a turn's Stop hook ran
-//! crew-sync, and the board, the Dock and the land watcher went stale while
-//! every session idled (plan tmux-sync-timer).
+//! closes. Without it only a turn's Stop hook ran crew-sync, and the board,
+//! the Dock and the land watcher went stale while every session idled (plan
+//! tmux-sync-timer).
 //!
 //! Each pass looks at the registry (workspaces.json). Only a change in its
 //! set of workspace ids counts: crew-sync writes each workspace's facts into
-//! the same file, and following those writes would follow crew's own, which
-//! crew-listen avoids for the same reason. A change seen while the shared
-//! sync-stamp is not due waits for it rather than being dropped. Every try
-//! goes through crew-listen's own claim, so the watcher, crew-listen and the
-//! Stop hook throttle by one stamp.
+//! the same file, and following those writes would follow crew's own. A
+//! change seen while the shared sync-stamp is not due waits for it rather
+//! than being dropped. Every try goes through crew-cli's listen::claim, so
+//! the watcher and the Stop hook throttle by one stamp.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-use crew_core::backend::Kind;
 use serde_json::Value;
 
 /// How often a pass looks at the registry and the clock.
@@ -136,12 +133,9 @@ fn spawn_sync(why: &str) {
     }
 }
 
-/// The watcher, on the tmux backend only; on cmux crew-listen does this.
+/// The watcher.
 pub fn start() {
     std::thread::spawn(|| {
-        if seamux_app::backend::kind() != Kind::Tmux {
-            return;
-        }
         let state = crew_core::home::xdg_cache();
         let registry = crew_core::backend::tmux::state_dir().join("workspaces.json");
         let interval = secs("CREW_SYNC_INTERVAL", 120);

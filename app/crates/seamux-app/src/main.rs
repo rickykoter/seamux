@@ -1,7 +1,6 @@
-//! The seamux app. Its sessions live in a backend picked at launch
-//! (seamux_app::backend): cmux behind its socket, or the app's own tmux. At
-//! start it lists the backend's workspaces, or names why it can't, so a
-//! dead backend never means a blank window.
+//! The seamux app. Its sessions live in the app's own tmux
+//! (seamux_app::backend). At start it lists the backend's workspaces, or
+//! names why it can't, so a dead backend never means a blank window.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 // Under the bridge the window, tray and hotkey code is built but never run.
@@ -24,9 +23,7 @@ macro_rules! handlers {
             crate::shell::focus_away,
             crate::focus_log::focus_tab,
             crate::wall_app::wall_frame,
-            crate::wall_app::wall_reply,
             crate::wall_app::wall_jump,
-            crate::wall_app::move_native,
             crate::wall_app::workspace_sessions,
             crate::wall_app::session_last_exchange,
             crate::wall_app::session_resume,
@@ -100,7 +97,7 @@ macro_rules! handlers {
             crate::board_app::board_state,
             crate::board_app::board_act,
             crate::radar_app::radar_frame,
-            crate::shell::open_in_cmux,
+            crate::shell::open_away,
             crate::wake_app::wake_data,
             crate::wake_app::wake_prs,
             crate::wake_app::wake_reviews,
@@ -175,23 +172,20 @@ mod wake_app;
 mod wall_app;
 
 use serde::Serialize;
-use serde_json::Value;
 
 /// What the page shows on load: the connection, or why there is none.
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Status {
     Connected {
-        /// The backend the app picked at launch: "cmux" or "tmux".
+        /// The app's backend: "tmux".
         backend: String,
-        transport: String,
-        access_mode: Option<String>,
         workspaces: Vec<Workspace>,
     },
     Failed {
         /// A short name the page can switch on.
         kind: String,
-        /// cmux's own words, for the person reading.
+        /// The backend's own words, for the person reading.
         message: String,
     },
 }
@@ -203,73 +197,22 @@ struct Workspace {
     title: String,
 }
 
-fn failed(err: &cmux::Error) -> Status {
-    let kind = match err {
-        cmux::Error::Unavailable(_) | cmux::Error::Io(_) | cmux::Error::Closed => "unavailable",
-        cmux::Error::Refused { code, .. } if code == "method_not_found" => "missing_method",
-        cmux::Error::Refused { .. } => "refused",
-        cmux::Error::Cli { .. } => "cli",
-        cmux::Error::BadHandle(_) => "bad_handle",
-        cmux::Error::Protocol(_) => "protocol",
-    };
-    Status::Failed { kind: kind.into(), message: err.to_string() }
-}
-
-/// The workspace rows from `workspace.list`, whichever transport answered:
-/// the socket wraps them in `{"workspaces": [...]}`, the CLI may not.
-fn workspaces_from(v: &Value) -> Vec<Workspace> {
-    let rows = v.get("workspaces").unwrap_or(v);
-    let field = |w: &Value, k: &str| w.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    rows.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|w| Workspace { id: field(w, "id"), r#ref: field(w, "ref"), title: field(w, "title") })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn status_of(conn: Result<cmux::Cmux, cmux::Error>) -> Status {
-    let c = match conn {
-        Ok(c) => c,
-        Err(e) => return failed(&e),
-    };
-    match c.workspace_list(None) {
-        Ok(v) => Status::Connected {
-            backend: "cmux".into(),
-            transport: match c.transport() {
-                cmux::Transport::Socket(_) => "socket".into(),
-                cmux::Transport::Cli(_) => "cli".into(),
-            },
-            access_mode: c.access_mode(),
-            workspaces: workspaces_from(&v),
-        },
-        Err(e) => failed(&e),
-    }
-}
-
-/// The status of a backend other than cmux: its workspaces, or why not.
+/// The backend's status: its workspaces, or why not.
 fn backend_status_of(kind: crew_core::backend::Kind, b: Result<&dyn crew_core::backend::Backend, String>) -> Status {
     match b.and_then(|b| b.workspaces()) {
         Ok(rows) => Status::Connected {
             backend: kind.name().into(),
-            transport: kind.name().into(),
-            access_mode: None,
             workspaces: rows.into_iter().map(|w| Workspace { r#ref: w.id.clone(), id: w.id, title: w.title }).collect(),
         },
         Err(message) => Status::Failed { kind: "backend".into(), message },
     }
 }
 
-/// Async so Tauri runs it off the main thread, and the socket I/O goes to a
+/// Async so Tauri runs it off the main thread, and tmux's I/O goes to a
 /// blocking worker: a hung backend must not freeze the window it would report on.
 #[tauri::command]
 async fn backend_status() -> Status {
-    use crew_core::backend::Kind;
-    tauri::async_runtime::spawn_blocking(|| match seamux_app::backend::kind() {
-        Kind::Cmux => status_of(cmux::Cmux::connect()),
-        k => backend_status_of(k, seamux_app::backend::get()),
-    })
+    tauri::async_runtime::spawn_blocking(|| backend_status_of(seamux_app::backend::kind(), seamux_app::backend::get()))
         .await
         .unwrap_or_else(|e| Status::Failed { kind: "app".into(), message: e.to_string() })
 }
@@ -279,7 +222,7 @@ async fn backend_status() -> Status {
 const NODE_DIRS: [&str; 5] = ["~/.asdf/shims", "~/.volta/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin"];
 
 /// An app opened from Finder gets launchd's PATH (/usr/bin:/bin:...), where
-/// node, git's helpers and the cmux CLI may be missing; the in-process crew
+/// node and git's helpers may be missing; the in-process crew
 /// calls need them. Once, before any thread: the usual places first, and
 /// only if node is in none of them, the login shell's PATH (an interactive
 /// shell, since asdf and nvm hook in from .zshrc), capped at two seconds.
@@ -311,9 +254,8 @@ fn adopt_login_path() {
     }
 }
 
-/// An app opened from Finder gets no locale either. cmux's `local-tmux start`
-/// cannot verify the session it made without a UTF-8 one, and Claude in that
-/// session would draw its UI wrong. Once, before any thread, as above.
+/// An app opened from Finder gets no locale either. Claude in a tmux session
+/// started without a UTF-8 one would draw its UI wrong. Once, before any thread, as above.
 fn adopt_utf8_locale() {
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty());
     if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|k| set(k)) {
@@ -341,17 +283,15 @@ fn start_watches(app: &rt::AppHandle) {
     });
     // A tunnel a crash left running (plan share-session): stop it.
     std::thread::spawn(seamux_app::share::tunnel::stop_left_over);
-    // Notifications on the tmux backend; cmux posts its own.
-    // The wall, the views and banners, rebuilt when something they
-    // read changed (tmux only).
+    // Notifications, the wall, the views and banners, rebuilt when
+    // something they read changed.
     hub_app::start(app.clone());
     review_app::start(app.clone());
     share_app::start(app.clone());
     pr_watch::start(app.clone());
     // Merged PRs landed by their land recipes (plan landing).
     land_watch::start_watch(app.clone());
-    // crew-sync on a tick and when a workspace opens or closes, on
-    // tmux only: on cmux, crew-listen does it.
+    // crew-sync on a tick and when a workspace opens or closes.
     sync_watch::start();
     // Armed sessions a usage limit stopped, continued at the reset.
     resume_watch::start(app.clone());
@@ -383,7 +323,7 @@ fn main() {
             shell::install(app)?;
             start_watches(app.handle());
             // A Bosun started once comes back after a reboot or a tmux
-            // kill-server, so its loops run (tmux only).
+            // kill-server, so its loops run.
             bosun_app::start();
             Ok(())
         })
@@ -412,7 +352,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn a_subcommand_is_refused_and_flags_are_not() {
@@ -424,53 +363,9 @@ mod tests {
     }
 
     #[test]
-    fn rows_from_the_socket_shape() {
-        let v = json!({"workspaces": [{"id": "A-1", "ref": "workspace:1", "title": "one", "extra": 1}]});
-        assert_eq!(
-            workspaces_from(&v),
-            vec![Workspace { id: "A-1".into(), r#ref: "workspace:1".into(), title: "one".into() }]
-        );
-    }
-
-    #[test]
-    fn rows_from_a_bare_array() {
-        let v = json!([{"id": "B", "ref": "workspace:2"}]);
-        assert_eq!(workspaces_from(&v)[0].title, "");
-        assert_eq!(workspaces_from(&json!({})), vec![]);
-    }
-
-    #[test]
-    fn errors_are_named() {
-        let down = failed(&cmux::Error::Unavailable("no socket at /tmp/x".into()));
-        assert!(matches!(down, Status::Failed { ref kind, .. } if kind == "unavailable"));
-        let missing = failed(&cmux::Error::Refused { code: "method_not_found".into(), message: "workspace.list".into() });
-        assert!(matches!(missing, Status::Failed { ref kind, .. } if kind == "missing_method"));
-    }
-
-    #[test]
     fn a_backend_with_no_workspaces_or_none_at_all_says_so() {
         use crew_core::backend::Kind;
         let none = backend_status_of(Kind::Tmux, Err("the tmux backend is not built yet".into()));
         assert!(matches!(none, Status::Failed { ref kind, ref message } if kind == "backend" && message.contains("tmux")));
-    }
-
-    #[test]
-    fn status_through_fakecmux() {
-        // The CLI transport, handed fakecmux directly: the whole
-        // connect-and-list path with no cmux app and no process-wide env.
-        let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crew/tools/fakecmux.py");
-        let dir = std::env::temp_dir().join(format!("seamux-app-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = cmux::Cmux::open(cmux::Transport::Cli(fake))
-            .map(|c| c.with_cli_env("FAKE_CMUX_DIR", dir.to_str().unwrap()));
-        let s = status_of(conn);
-        let _ = std::fs::remove_dir_all(&dir);
-        match s {
-            Status::Connected { backend, transport, .. } => {
-                assert_eq!(backend, "cmux");
-                assert_eq!(transport, "cli");
-            }
-            Status::Failed { kind, message } => panic!("fakecmux status failed: {kind}: {message}"),
-        }
     }
 }

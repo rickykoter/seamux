@@ -1,5 +1,10 @@
 # deep-plan ↔ cmux: the tie-ins
 
+> **History.** This guide describes how deep-plan tied into the cmux Dock.
+> seamux no longer uses cmux: the seamux app's tmux is the only backend (ADR
+> 0124), and the app's Dock lists a plan's pages beside the terminal. It is kept
+> as history.
+
 `deep-plan` is a Claude Code skill that plans a change as a reviewable artifact and
 refuses edits until you authorize the next increment. It works entirely on its own.
 This bundle carries the **integration** between it and the cmux Dock, plus

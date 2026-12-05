@@ -5,7 +5,7 @@
     "url": "https://github.com/rickykoter"
   },
   "metadata": {
-    "description": "Plan-as-artifact with a per-increment edit gate, safe stacked-branch rebases, and the cmux crew layer, one plugin per feature."
+    "description": "Plan-as-artifact with a per-increment edit gate, safe stacked-branch rebases, and the crew board, one plugin per feature."
   },
   "plugins": [
     {
@@ -29,7 +29,7 @@
     {
       "name": "crew",
       "source": "./crew",
-      "description": "The cmux crew layer: every Claude session on a board, ranked by who needs you, with plan rows and go chips. macOS and cmux only; run `crew apply` after installing.",
+      "description": "The crew layer: every Claude session on a board, ranked by who needs you, with plan rows and go chips. macOS and the seamux app only; run `crew apply` after installing.",
       "category": "productivity"
     },
     {

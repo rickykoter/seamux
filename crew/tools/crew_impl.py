@@ -10,9 +10,7 @@ In a probe:
 
 argv() raises NotPorted when seamux does not register the tool, so a probe
 never passes against something it did not mean to test. env() adds what the tools need to stand in a probe's world:
-CREW_CMUX_TRANSPORT=cli, so crates/cmux sends every call through the probe's
-CREW_CMUX (fakecmux), and CREW_HOME to this checkout's crew/ unless the probe
-set one.
+CREW_HOME to this checkout's crew/ unless the probe set one.
 
 seamux is SEAMUX_BIN, else app/target/debug/seamux in this checkout, built
 by the first seamux_bin() call in each process:
@@ -137,7 +135,6 @@ def has(tool):
 def env(base=None):
     """A copy of base (default os.environ) with what the tools need in a probe."""
     e = dict(os.environ if base is None else base)
-    e["CREW_CMUX_TRANSPORT"] = "cli"
     e.setdefault("CREW_HOME", CREW)
     return e
 

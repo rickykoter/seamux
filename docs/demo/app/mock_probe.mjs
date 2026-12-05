@@ -9,7 +9,7 @@
 //
 //   static  each invoke("name") in app/ui/*.ts against the keys of
 //           window.__seamuxDemo.handlers, read from a loaded page
-//   tour    each view, on cmux and on ?backend=tmux, waiting until it shows
+//   tour    each view, waiting until it shows
 //           what it is for; fails on a page error, a console error, or a
 //           "[demo] no mock for" warning (which also catches a command named
 //           through a variable, which the static half cannot see)
@@ -103,7 +103,6 @@ export const VIEWS = {
   lookout: { go: (p) => tab(p, "Lookout"), shows: ".review .r-stage-chip, .r-side .r-stage-chip" },
   // A contact's row in the card: drawn only once a frame has workspaces in it.
   radar: { go: (p) => tab(p, "Radar"), shows: ".radar-card .radar-name" },
-  // The answer log reads on either backend, so the rail's cards show on cmux too.
   bosun: { go: (p) => tab(p, "Bosun"), shows: ".panel.bosun .bosun-card .bosun-q" },
   doctor: { go: (p) => menu(p, "Doctor"), shows: ".doc-ws" },
   usage: { go: (p) => menu(p, "Usage"), shows: null },
@@ -133,11 +132,11 @@ async function browser() {
   }
 }
 
-/** Load the app on one backend and visit every view. */
-async function tour(url, query, seen) {
+/** Load the app and visit every view. */
+async function tour(url, seen) {
   const { browser: b, page } = await browser();
   const got = { handlers: [], views: {} };
-  const note = (kind, text) => seen.push({ kind, text, backend: query || "cmux" });
+  const note = (kind, text) => seen.push({ kind, text });
   page.on("pageerror", (e) => note("error", `pageerror: ${e.message}`));
   page.on("console", (m) => {
     const t = m.text();
@@ -146,7 +145,7 @@ async function tour(url, query, seen) {
     else if (m.type() === "error") note("error", `console: ${t}`);
   });
   try {
-    await page.goto(url + query);
+    await page.goto(url);
     await page.locator("#conn.good").waitFor({ timeout: 20000 });
     got.handlers = await page.evaluate(() => Object.keys(window.__seamuxDemo?.handlers ?? {}));
     for (const [name, v] of Object.entries(VIEWS)) {
@@ -176,7 +175,7 @@ async function main() {
   const seen = [];
   let runs;
   try {
-    runs = [await tour(srv.url, "", seen), await tour(srv.url, "?backend=tmux", seen)];
+    runs = [await tour(srv.url, seen)];
   } finally {
     await srv.close();
   }
@@ -200,8 +199,7 @@ async function main() {
   const knownViews = new Set(KNOWN.views);
   for (const run of runs) {
     for (const [name, ok] of Object.entries(run.views)) {
-      const backend = run === runs[0] ? "cmux" : "tmux";
-      if (!ok && !knownViews.has(name)) fail.push(`${name} (${backend}) never showed ${VIEWS[name].shows}`);
+      if (!ok && !knownViews.has(name)) fail.push(`${name} never showed ${VIEWS[name].shows}`);
     }
   }
   for (const name of KNOWN.views) {
@@ -210,14 +208,14 @@ async function main() {
   }
   const errors = seen.filter((s) => s.kind === "error");
   const firstLine = (t) => t.split("\n")[0];
-  for (const t of new Set(errors.filter((e) => !KNOWN.errors.some((k) => e.text.includes(k.text))).map((e) => `${e.backend}: ${firstLine(e.text)}`))) fail.push(`unexpected error on ${t}`);
+  for (const t of new Set(errors.filter((e) => !KNOWN.errors.some((k) => e.text.includes(k.text))).map((e) => firstLine(e.text)))) fail.push(`unexpected error: ${t}`);
   for (const k of KNOWN.errors) if (!known.has(k.while)) fail.push(`KNOWN.errors' ${k.text} waits on ${k.while}, which is not in KNOWN.commands now: delete it`);
 
   const views = Object.keys(VIEWS);
   console.log(`static: ${names.size} commands invoked in app/ui, ${handlers.size} mock handlers, ${unmocked.length} unanswered (${KNOWN.commands.length} known)` +
     (computed ? `; ${computed} invoke call(s) with a computed name, covered by the tour only` : ""));
-  for (const [i, run] of runs.entries()) {
-    console.log(`tour ${i ? "tmux" : "cmux"}: ${views.map((v) => `${v} ${run.views[v] ? "ok" : knownViews.has(v) ? "known" : "FAIL"}`).join(", ")}`);
+  for (const run of runs) {
+    console.log(`tour: ${views.map((v) => `${v} ${run.views[v] ? "ok" : knownViews.has(v) ? "known" : "FAIL"}`).join(", ")}`);
   }
   console.log(`errors: ${errors.length} (${KNOWN.errors.length} known kinds); unmocked on the tour: ${asked.size}`);
   if (fail.length) {

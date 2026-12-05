@@ -1,67 +1,25 @@
 //! A native terminal's plumbing: a PTY whose session leader is a tmux client
-//! attached to a cmux local-tmux session. tmux owns the session (its process
-//! and scrollback); cmux and the app are both clients of it. The page draws
-//! the bytes with xterm.js and sends keys and sizes back.
+//! attached to one of the app's tmux sessions. tmux owns the session (its
+//! process and scrollback); the app is a client of it. The page draws the
+//! bytes with xterm.js and sends keys and sizes back.
 //!
-//! The app runs `tmux -S <socket> attach -t =<session>` itself rather than
-//! `cmux local-tmux attach --headless`: that wrapper runs tmux outside the
-//! terminal's foreground process group, so a resize never reaches it.
+//! The app runs `tmux -S <socket> attach -t =<session>` in the terminal's
+//! foreground process group, so a resize reaches it.
 
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
 
-use serde_json::Value;
 
-// The native start lives in crew-core, so crew's own tools start sessions
-// the same way the app does.
-use crew_core::native::{cmux_ok, tmux_ok, tmux_out};
-pub use crew_core::native::{claude_line, field, open_native_workspace, sh_quote, start_native, start_native_with, surfaces_in, tmux_bin, PANE_VARS};
+use crew_core::tmuxutil::{tmux_ok, tmux_out};
+pub use crew_core::tmuxutil::{claude_line, sh_quote, tmux_bin};
 
-pub use crew_core::backend::cmux::{client_surface, live, live_sessions, name_ok, registry_target};
 pub use crew_core::backend::Target;
 
-/// The tmux session behind `pane`, if it has one: asked of the app's backend
-/// (cmux's local-tmux registry, or the app's own tmux).
+/// The tmux session behind `pane`, if it has one: asked of the app's tmux.
 pub fn target_for(pane: &str) -> Result<Option<Target>, String> {
     crate::backend::get()?.target(pane)
-}
-
-/// The surfaces (upper case) of native panes with a Claude running inside
-/// their tmux session. `panes` are (client surface, the session's pane pid);
-/// `procs` is `ps -axo pid=,ppid=,command=`. cmux sees only the tmux client
-/// in such a pane, so it reports no agent there.
-pub fn claude_in_panes(panes: &[(String, u32)], procs: &str) -> Vec<String> {
-    let mut kids: std::collections::HashMap<u32, Vec<u32>> = Default::default();
-    let mut cmd: std::collections::HashMap<u32, String> = Default::default();
-    for line in procs.lines() {
-        let mut f = line.split_whitespace();
-        let (Some(pid), Some(ppid)) = (f.next().and_then(|v| v.parse::<u32>().ok()), f.next().and_then(|v| v.parse::<u32>().ok())) else { continue };
-        let first = f.next().unwrap_or("").to_string();
-        kids.entry(ppid).or_default().push(pid);
-        cmd.insert(pid, first);
-    }
-    let is_claude = |c: &str| c.rsplit('/').next() == Some("claude");
-    let mut out: Vec<String> = Vec::new();
-    for (surface, root) in panes {
-        let mut stack = vec![*root];
-        let mut seen = std::collections::HashSet::new();
-        while let Some(pid) = stack.pop() {
-            if !seen.insert(pid) {
-                continue;
-            }
-            if cmd.get(&pid).is_some_and(|c| is_claude(c)) {
-                let s = surface.to_uppercase();
-                if !out.contains(&s) {
-                    out.push(s);
-                }
-                break;
-            }
-            stack.extend(kids.get(&pid).cloned().unwrap_or_default());
-        }
-    }
-    out
 }
 
 /// What a native pane tells the Wall besides its text: the command its
@@ -142,63 +100,6 @@ pub fn running_under(root: u32, procs: &str) -> Option<String> {
         out.push_str(arg);
     }
     Some(out.chars().take(32).collect())
-}
-
-/// Which native panes have a Claude in them now: the registry's sessions, each
-/// session's pane process, and one look at the process table.
-pub fn native_claude_now() -> std::collections::HashSet<String> {
-    native_now().0
-}
-
-/// One look at every native pane: the surfaces with a Claude in them, and
-/// each surface's signals (what runs, a bell).
-pub fn native_now() -> (std::collections::HashSet<String>, std::collections::HashMap<String, PaneSignals>) {
-    let file = crew_core::py::home().join(".cmux/local-tmux/sessions.json");
-    let Some(reg) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Default::default() };
-    let mut panes: Vec<(String, u32)> = Vec::new();
-    let mut bells: std::collections::HashSet<String> = Default::default();
-    let mut titles: std::collections::HashMap<String, String> = Default::default();
-    for s in reg.get("sessions").and_then(Value::as_array).into_iter().flatten() {
-        let (Some(surface), Some(name), Some(sock)) = (
-            s.get("surfaceID").and_then(Value::as_str),
-            s.get("name").and_then(Value::as_str).filter(|n| name_ok(n)),
-            s.get("socketPath").and_then(Value::as_str).filter(|p| !p.is_empty()),
-        ) else {
-            continue;
-        };
-        let Ok(o) = Command::new(tmux_bin()).args(["-S", sock, "list-panes", "-t", &format!("={name}"), "-F", "#{pane_pid}|#{@seamux_bell}|#{@seamux_role}|#{pane_title}"]).stderr(Stdio::null()).output() else { continue };
-        for line in String::from_utf8_lossy(&o.stdout).lines() {
-            let mut w = line.splitn(4, SEP);
-            let Some(pid) = w.next().and_then(|v| v.trim().parse::<u32>().ok()) else { continue };
-            if w.next() == Some("1") {
-                bells.insert(surface.to_uppercase());
-            }
-            // Claude's pane, not the companion shell: its title is the topic.
-            if w.next() != Some("shell") {
-                if let Some(title) = w.next() {
-                    titles.insert(surface.to_uppercase(), title.to_string());
-                }
-            }
-            panes.push((surface.to_string(), pid));
-        }
-    }
-    if panes.is_empty() {
-        return Default::default();
-    }
-    let Ok(ps) = Command::new("ps").args(["-axo", "pid=,ppid=,command="]).output() else { return Default::default() };
-    let procs = String::from_utf8_lossy(&ps.stdout);
-    let claude: std::collections::HashSet<String> = claude_in_panes(&panes, &procs).into_iter().collect();
-    let mut signals: std::collections::HashMap<String, PaneSignals> = Default::default();
-    for (surface, pid) in &panes {
-        let s = signals.entry(surface.to_uppercase()).or_default();
-        s.running = s.running.take().or_else(|| running_under(*pid, &procs));
-        s.bell = bells.contains(&surface.to_uppercase());
-        // A topic only where Claude runs: a shell's title is the host's name.
-        if claude.iter().any(|c| c.eq_ignore_ascii_case(surface)) {
-            s.topic = titles.get(&surface.to_uppercase()).and_then(|t| topic_of(t));
-        }
-    }
-    (claude, signals)
 }
 
 /// The pane was looked at: its bell is heard.
@@ -357,100 +258,6 @@ pub fn toggle_shell(t: &Target) -> Result<bool, String> {
 
 
 
-/// The terminal (`ttys003`, no /dev/) of surface `surface` (its id or ref)
-/// in cmux's `tree --json`.
-pub fn surface_tty(tree: &Value, surface: &str) -> Option<String> {
-    let arr = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
-    arr(tree, "windows")
-        .iter()
-        .flat_map(|w| arr(w, "workspaces"))
-        .flat_map(|w| arr(&w, "panes"))
-        .flat_map(|p| arr(&p, "surfaces"))
-        .find(|s| ["id", "ref"].iter().any(|k| s.get(*k).and_then(Value::as_str).is_some_and(|v| v.eq_ignore_ascii_case(surface))))
-        .and_then(|s| s.get("tty").and_then(Value::as_str).map(|t| t.trim_start_matches("/dev/").to_string()))
-        .filter(|t| !t.is_empty())
-}
-
-/// Whether `ps -o tty=,command=` of one pid shows a Claude on terminal `tty`.
-pub fn is_claude_on(ps: &str, tty: &str) -> bool {
-    let Some(line) = ps.lines().find(|l| !l.trim().is_empty()) else { return false };
-    let line = line.trim_start();
-    let (t, cmd) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    !tty.is_empty() && t.trim_start_matches("/dev/") == tty.trim_start_matches("/dev/") && cmd.contains("claude")
-}
-
-/// The Claude that runs in a pane, by cmux's records: its session, the
-/// directory it runs in, and its process.
-#[derive(Debug, PartialEq)]
-pub struct Running {
-    pub session: String,
-    pub cwd: String,
-    pub pid: i32,
-}
-
-/// The pane's running Claude: a record on `surface` whose process still
-/// exists. None when no Claude runs there, or its record is not whole.
-pub fn running_on(records: &[Value], surface: &str) -> Option<Running> {
-    let str_of = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    records.iter().find_map(|r| {
-        let mine = r.get("agent").and_then(Value::as_str).is_none_or(|a| a == "claude")
-            && r.get("surface_id").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case(surface))
-            && r.get("stored_pid_exists").and_then(Value::as_bool) == Some(true);
-        if !mine {
-            return None;
-        }
-        let session = str_of(r, "session_id");
-        let pid = r.get("pid").and_then(Value::as_i64).filter(|p| *p > 1)? as i32;
-        let cwd = ["cwd", "launch_working_directory"].iter().map(|k| str_of(r, k)).find(|c| !c.is_empty())?;
-        cmux::is_uuid(&session).then_some(Running { session, cwd, pid })
-    })
-}
-
-fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only asks whether the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
-/// Move the Claude running in `surface` to a native session in workspace
-/// `ws`: stop it, resume its conversation natively, then close the old pane.
-/// Two Claudes never write the conversation at once: the resume starts only
-/// once the old process is gone. Returns the new pane's surface id.
-pub fn move_native(ws: &str, surface: &str, run: &Running) -> Result<String, String> {
-    if crew_core::backend::cmux::target_for(surface)?.is_some() {
-        return Err("this pane is already a native session".into());
-    }
-    // The pid is cmux's record, and pids are reused: make sure it is still a
-    // Claude, and one on this pane's terminal.
-    let c = cmux::Cmux::connect().map_err(|e| format!("cmux: {e}"))?;
-    let tree = c.tree().map_err(|e| format!("cmux tree: {e}"))?;
-    // Surfaces carry `tty` in `cmux tree --json` (measured: docs/FINDINGS.md,
-    // "cmux tree lists each terminal surface's tty"). Without it, refuse.
-    let tty = surface_tty(&tree, surface).ok_or("cmux did not say which terminal this pane is, so its Claude was left running")?;
-    let out = Command::new("ps").args(["-o", "tty=,command=", "-p", &run.pid.to_string()]).output().map_err(|e| e.to_string())?;
-    if !is_claude_on(&String::from_utf8_lossy(&out.stdout), &tty) {
-        return Err(format!("process {} is no longer this pane's Claude", run.pid));
-    }
-    // SAFETY: kill(2) on the pane's Claude, checked just above.
-    unsafe {
-        libc::kill(run.pid, libc::SIGTERM);
-    }
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    while alive(run.pid) {
-        if std::time::Instant::now() > until {
-            return Err("Claude did not exit; it is still in its pane".into());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    let new = start_native(ws, &run.cwd, Some(&run.session))
-        .map_err(|e| format!("Claude stopped, but the native session did not start ({e}); resume it in its pane"))?;
-    // The old pane is a shell now, or gone with its Claude. (A surface is
-    // looked up in the workspace given, which defaults to the caller's.)
-    let _ = cmux_ok(&["close-surface", "--surface", surface, "--workspace", ws, "--force"]);
-    Ok(new)
-}
-
-
-
 /// A tmux client in a PTY.
 pub struct Pty {
     master: File,
@@ -480,13 +287,13 @@ impl Pty {
         // to set the clipboard; "external", tmux's default, refuses programs.
         let _ = tmux_ok(&t.socket, &["set-option", "-s", "set-clipboard", "on"]);
         // Shift+Enter a newline in Claude, for sessions made before it was set.
-        let _ = crew_core::native::keys_through(&t.socket);
+        let _ = crew_core::tmuxutil::keys_through(&t.socket);
         // A bell marks its session (even in the window a client shows, where
         // tmux sets no flag of its own) until the pane is looked at.
         // A slot of its own in the hook's list, so a tmux.conf's own bell
         // hooks keep running, and setting it again changes nothing.
         let _ = tmux_ok(&t.socket, &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"]);
-        // A session's end is told (the app's own server only: cmux's is cmux's),
+        // A session's end is told (the app's own server only),
         // for a server started before that was set with its first session.
         let own = crew_core::backend::tmux::TmuxBackend::default();
         if t.socket == own.socket() {
@@ -529,7 +336,7 @@ impl Pty {
         let io = |fd: &OwnedFd| fd.try_clone().map(Stdio::from).map_err(|e| e.to_string());
         let mut cmd = Command::new(program);
         cmd.args(args).stdin(io(&slave)?).stdout(io(&slave)?).stderr(io(&slave)?).env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
-        // Inside a cmux pane or tmux the app's own variables would mislead tmux.
+        // Inside tmux the app's own variables would mislead tmux.
         cmd.env_remove("TMUX").env_remove("TMUX_PANE");
         // SAFETY: only async-signal-safe calls between fork and exec.
         unsafe {
@@ -601,63 +408,8 @@ impl Drop for Pty {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn surfaces_of_one_workspace_from_the_tree() {
-        let tree = serde_json::json!({"windows": [{"workspaces": [
-            {"id": "AB79E681-B8EF-45FA-90AD-1AE7CC0E2456", "panes": [{"surfaces": [{"ref": "surface:1"}, {"ref": "surface:2"}]}]},
-            {"id": "0E560759-0416-40C7-BC72-5AC8F6BE7C07", "panes": [{"surfaces": [{"ref": "surface:3"}]}]},
-        ]}]});
-        assert_eq!(super::surfaces_in(&tree, "ab79e681-b8ef-45fa-90ad-1ae7cc0e2456"), ["surface:1", "surface:2"]);
-        assert!(super::surfaces_in(&tree, "1E560759-0416-40C7-BC72-5AC8F6BE7C07").is_empty());
-    }
-
-    /// Live: moves the Claude in MOVE_SURFACE (workspace MOVE_WS, both UUIDs)
-    /// to a native session. It stops that Claude: point it at a throwaway.
-    #[test]
-    #[ignore]
-    fn pty_moves_a_running_claude() {
-        let (surface, ws) = (std::env::var("MOVE_SURFACE").unwrap(), std::env::var("MOVE_WS").unwrap());
-        let recs = crew_core::workspaces::agent_sessions().unwrap();
-        let run = running_on(&recs, &surface).expect("a running Claude there");
-        let new = move_native(&ws, &surface, &run).unwrap();
-        assert!(!alive(run.pid));
-        assert!(crew_core::backend::cmux::target_for(&new).unwrap().is_some());
-        println!("moved {} to {new}", run.session);
-    }
-
-    #[test]
-    fn a_reused_pid_is_not_the_panes_claude() {
-        let tree = serde_json::json!({"windows": [{"workspaces": [{"panes": [{"surfaces": [
-            {"id": "AB-1", "ref": "surface:1", "tty": "/dev/ttys003"},
-            {"id": "AB-2", "ref": "surface:2"}]}]}]}]});
-        assert_eq!(super::surface_tty(&tree, "ab-1").as_deref(), Some("ttys003"));
-        assert_eq!(super::surface_tty(&tree, "surface:1").as_deref(), Some("ttys003"));
-        assert_eq!(super::surface_tty(&tree, "AB-2"), None);
-        assert!(super::is_claude_on("ttys003  claude --resume x\n", "ttys003"));
-        assert!(super::is_claude_on("ttys003 node /opt/lib/claude-code/cli.js\n", "/dev/ttys003"));
-        // Same name, another terminal (or none): a different process now.
-        assert!(!super::is_claude_on("ttys007 claude\n", "ttys003"));
-        assert!(!super::is_claude_on("??       /usr/local/bin/claude-helper\n", "ttys003"));
-        assert!(!super::is_claude_on("ttys003 -zsh\n", "ttys003"));
-        assert!(!super::is_claude_on("", "ttys003"));
-    }
-
-    #[test]
-    fn running_on_finds_the_panes_live_claude() {
-        let a = "f845cb03-378e-4332-8f2f-cef27e50e0c4";
-        let recs = vec![
-            serde_json::json!({"agent": "claude", "surface_id": "S1", "stored_pid_exists": false, "pid": 10, "session_id": a, "cwd": "/x"}),
-            serde_json::json!({"agent": "codex", "surface_id": "s1", "stored_pid_exists": true, "pid": 11, "session_id": a, "cwd": "/x"}),
-            serde_json::json!({"agent": "claude", "surface_id": "s1", "stored_pid_exists": true, "pid": 12, "session_id": a, "launch_working_directory": "/w"}),
-            serde_json::json!({"agent": "claude", "surface_id": "S2", "stored_pid_exists": true, "pid": 13, "session_id": "nope", "cwd": "/x"}),
-        ];
-        assert_eq!(running_on(&recs, "S1"), Some(Running { session: a.into(), cwd: "/w".into(), pid: 12 }));
-        assert_eq!(running_on(&recs, "S2"), None);
-        assert_eq!(running_on(&recs, "S3"), None);
-    }
     use super::*;
 
-    use serde_json::json;
     use std::io::Read;
     use std::time::{Duration, Instant};
 
@@ -670,35 +422,13 @@ mod tests {
         assert_eq!(running_under(10, "10 1 -zsh\n11 10 claude\n12 11 node /mcp/s.js\n"), None);
         // A plain shell's foreground job; a path argument is left off.
         assert_eq!(running_under(20, "20 1 -zsh\n21 20 /usr/bin/vim /tmp/x.rs\n").as_deref(), Some("vim"));
-        // cmux's own hooks are not news.
-        assert_eq!(running_under(20, "20 1 zsh\n21 20 cmux claude-hook stop\n"), None);
     }
 
     #[test]
-    fn pty_reads_live_sessions_and_their_client() {
-        let list = json!({"socket_path": "/s/server.sock", "sessions": [
-            {"session_name": "a", "live": true, "socket_path": "/s/server.sock"},
-            {"session_name": "gone", "live": false},
-            {"session_name": "b", "live": true}
-        ]});
-        assert_eq!(live_sessions(&list), vec![("a".into(), "/s/server.sock".into()), ("b".into(), "/s/server.sock".into())]);
-        assert_eq!(client_surface(&json!({"surface_id": "76B6D503-5A78"})), "76B6D503-5A78");
-        assert_eq!(client_surface(&json!({})), "");
-        assert!(name_ok("seamux-spike_1.2") && !name_ok("a b") && !name_ok("") && !name_ok("x;rm"));
-        let reg = json!({"version": 1, "sessions": [
-            {"name": "nt", "socketPath": "/s/server.sock", "surfaceID": "76B6D503-5A78"},
-            {"name": "bad name", "socketPath": "/s/server.sock", "surfaceID": "AAAA"}
-        ]});
-        assert_eq!(registry_target(&reg, "76b6d503-5a78"), Some(Target { socket: "/s/server.sock".into(), session: "nt".into() }));
-        assert_eq!(registry_target(&reg, "AAAA"), None, "a name tmux would misread is refused");
-        assert_eq!(registry_target(&reg, "BBBB"), None);
-        let ok = "OK session=claude-1a2b surface=A7954A0D-17EC-45D2-95EC-FE3B946EC787 mode=local-tmux";
-        assert_eq!(field(ok, "surface").as_deref(), Some("A7954A0D-17EC-45D2-95EC-FE3B946EC787"));
-        assert_eq!(field(ok, "socket"), None);
+    fn pty_reads_claude_lines_and_topics() {
         assert_eq!(claude_line(None).unwrap(), "claude");
         assert_eq!(claude_line(Some("21b4ad73-7b2a-4926-a7dc-33f10ebfac32")).unwrap(), "claude --resume 21b4ad73-7b2a-4926-a7dc-33f10ebfac32");
         assert!(claude_line(Some("x; rm -rf /")).is_err());
-        assert!(PANE_VARS.contains(&"CMUX_SURFACE_ID") && PANE_VARS.contains(&"PATH"));
         assert_eq!(topic_of("✳ Fix Dock button sizes").as_deref(), Some("Fix Dock button sizes"));
         assert_eq!(topic_of("_ Workspace status reporting bugs").as_deref(), Some("Workspace status reporting bugs"));
         assert_eq!(topic_of("⠂ Claude Code"), None);
@@ -746,29 +476,6 @@ mod tests {
     fn tmux(sock: &str, args: &[&str]) -> String {
         let o = Command::new(tmux_bin()).arg("-S").arg(sock).args(args).output().unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
-    }
-
-    /// Live against cmux: PTY_SURFACE=<a local-tmux client's surface id>
-    /// cargo test -p seamux-app --lib -- --ignored pty_finds_a_cmux_session
-    #[test]
-    #[ignore]
-    fn pty_finds_a_cmux_session() {
-        let s = std::env::var("PTY_SURFACE").expect("PTY_SURFACE");
-        let t = target_for(&s).unwrap().expect("a local-tmux session for that surface");
-        println!("{s} -> {t:?}");
-        assert!(target_for("00000000-0000-0000-0000-000000000000").unwrap().is_none());
-    }
-
-    /// Live against cmux: NATIVE_WS=<workspace uuid> NATIVE_CWD=<dir>
-    /// cargo test -p seamux-app --lib -- --ignored pty_starts_a_native_session
-    #[test]
-    #[ignore]
-    fn pty_starts_a_native_session() {
-        let ws = std::env::var("NATIVE_WS").expect("NATIVE_WS");
-        let cwd = std::env::var("NATIVE_CWD").expect("NATIVE_CWD");
-        let surface = start_native(&ws, &cwd, None).unwrap();
-        println!("surface={surface}");
-        assert_eq!(target_for(&surface).unwrap().map(|t| t.session.starts_with("claude-")), Some(true));
     }
 
     /// Two clients attached at once: closing one ends its output (no
@@ -1017,19 +724,5 @@ mod tests {
         host.close();
         tmux(&sock, &["kill-server"]);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_claude_under_a_native_panes_shell_is_found_and_a_shell_alone_is_not() {
-        let procs = "100 1 -zsh\n101 100 claude --resume x\n102 101 node /x/gitnexus mcp\n200 1 -zsh\n201 200 vim a\n300 1 /usr/local/bin/claude\n";
-        let panes = vec![("aa".to_string(), 100), ("bb".to_string(), 200), ("cc".to_string(), 300), ("dd".to_string(), 999)];
-        assert_eq!(claude_in_panes(&panes, procs), vec!["AA".to_string(), "CC".to_string()]);
-    }
-
-    /// Against this machine's tmux and process table: `cargo test -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn live_native_claude_surfaces() {
-        println!("{:?}", native_claude_now());
     }
 }

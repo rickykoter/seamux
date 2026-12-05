@@ -148,7 +148,7 @@ fn wants_channel(args: &Value) -> bool {
 /// HOME and fake tools: they run /usr/bin/open or pbcopy by absolute path,
 /// so a judge driving the page would open apps, links and folders on the
 /// real Mac or overwrite its clipboard. The bridge refuses them.
-pub const DESKTOP: &[&str] = &["open_url", "copy_text", "open_in_editor", "open_in_vscode", "open_in_cmux", "wake_open"];
+pub const DESKTOP: &[&str] = &["open_url", "copy_text", "open_in_editor", "open_in_vscode", "open_away", "wake_open"];
 
 /// One command through the webview's IPC, as the page's invoke would send it.
 pub fn invoke(webview: &WebviewWindow<MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {

@@ -496,14 +496,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde_json",
-]
-
-[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -603,7 +595,6 @@ dependencies = [
 name = "crew-board"
 version = "0.1.0"
 dependencies = [
- "cmux",
  "crew-core",
  "crew-store",
  "libc",
@@ -615,7 +606,6 @@ dependencies = [
 name = "crew-cli"
 version = "0.1.0"
 dependencies = [
- "cmux",
  "crew-core",
  "crew-store",
  "crossterm",
@@ -627,7 +617,6 @@ dependencies = [
 name = "crew-core"
 version = "0.1.0"
 dependencies = [
- "cmux",
  "libc",
  "notify",
  "serde",
@@ -640,7 +629,6 @@ dependencies = [
 name = "crew-hooks"
 version = "0.1.0"
 dependencies = [
- "cmux",
  "crew-cli",
  "crew-core",
  "libc",
@@ -3336,7 +3324,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
- "cmux",
  "crew-board",
  "crew-cli",
  "crew-core",
@@ -3361,7 +3348,6 @@ dependencies = [
 name = "seamux-cli"
 version = "0.1.0"
 dependencies = [
- "cmux",
  "crew-board",
  "crew-cli",
  "crew-core",

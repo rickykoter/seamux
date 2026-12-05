@@ -19,7 +19,7 @@ use serde_json::Value;
 /// One workspace on a repo's scope.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Contact {
-    /// The cmux workspace id (the Dock jumps by it).
+    /// The workspace id (the Dock jumps by it).
     pub ws: String,
     /// A pane in it, the agent's when it has one.
     pub pane: String,

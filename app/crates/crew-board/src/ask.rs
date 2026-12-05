@@ -12,7 +12,6 @@ use serde_json::{json, Value};
 
 use crew_core::pyjson;
 
-use crate::cmux_cli::client;
 use crate::plans::{realpath, slug_ok};
 use crate::server::{local_time, log, plans_dir};
 
@@ -34,31 +33,11 @@ pub fn ask_path(ask_id: &str, ext: &str) -> Option<PathBuf> {
     target.is_file().then_some(target)
 }
 
-/// The one seam through which delivery touches cmux; the selftest swaps it.
+/// The one seam through which delivery touches the terminal; the selftest
+/// swaps it.
 pub trait Runner {
-    /// (returncode, output) of a cmux verb: read-screen, send, send-key.
+    /// (returncode, output) of a verb: read-screen, send, send-key.
     fn run(&self, argv: &[&str]) -> (i32, String);
-}
-
-/// The real terminal, through crates/cmux's typed ops where there are some.
-pub struct Cmux;
-
-impl Runner for Cmux {
-    fn run(&self, argv: &[&str]) -> (i32, String) {
-        let Some(c) = client() else { return (1, "cmux is not reachable".into()) };
-        let res = match argv {
-            ["read-screen", "--surface", s, "--lines", n] => c.read_text(s, n.parse().ok()),
-            ["send", "--surface", s, text] => c.send_text(s, text).map(|_| "OK".into()),
-            _ => c.cli(argv).map(|o| format!("{}{}", o.stdout, o.stderr)),
-        };
-        match res {
-            Ok(t) => (0, t),
-            Err(e) => {
-                crate::cmux_cli::failed();
-                (1, e.to_string())
-            }
-        }
-    }
 }
 
 /// A pane of the app's own tmux: the same verbs, answered by tmux on the
@@ -71,12 +50,11 @@ pub struct Tmux {
 impl Tmux {
     /// The pane `surface` on this server's tmux backend, when it has one.
     pub fn for_pane(surface: &str) -> Option<Tmux> {
-        let b = crate::backend::tmux()?;
-        b.target(surface).ok().flatten().map(|target| Tmux { target })
+        crate::backend::tmux().target(surface).ok().flatten().map(|target| Tmux { target })
     }
 
-    /// The tmux arguments for one of cmux's verbs, or None for one tmux
-    /// does not do.
+    /// The tmux arguments for one of the Runner's verbs, or None for one
+    /// tmux does not do.
     pub fn args(&self, argv: &[&str]) -> Option<Vec<String>> {
         let t = crew_core::backend::tmux::pane_of(&self.target);
         let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -154,7 +132,7 @@ pub fn deliver(surface: &str, n: u32, label: &str, runner: &dyn Runner) -> (bool
     }
     let (rc, out) = runner.run(&["send", "--surface", surface, &n.to_string()]);
     if rc != 0 {
-        return (false, format!("cmux send failed ({}) — press {n} in the terminal", out.trim().chars().take(80).collect::<String>()));
+        return (false, format!("the terminal send failed ({}) — press {n} in the terminal", out.trim().chars().take(80).collect::<String>()));
     }
     // The prompt redraws a moment after the digit: look again a few times
     // before saying it could not be confirmed.
@@ -231,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn tmux_answers_cmuxs_verbs_on_the_recorded_session() {
+    fn tmux_answers_the_runners_verbs_on_the_recorded_session() {
         let t = pane();
         assert_eq!(t.args(&["read-screen", "--surface", "P1", "--lines", "60"]).unwrap(),
                    ["capture-pane", "-p", "-t", "=seamux-P1:", "-S", "-60"]);

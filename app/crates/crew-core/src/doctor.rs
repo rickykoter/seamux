@@ -1,6 +1,6 @@
 //! The workspace doctor: what is broken about the app's tmux workspaces, and
 //! what would fix each thing (docs/adr: the engine lives in crew-core, behind
-//! `seamux workspace-doctor`; the doctor covers the tmux backend only).
+//! `seamux workspace-doctor`).
 //!
 //! ```text
 //! seamux workspace-doctor           a summary, worst first
@@ -193,7 +193,7 @@ impl Doctor {
             .filter_map(|e| {
                 let p = e.path();
                 let id = p.file_stem()?.to_str()?.to_string();
-                if p.extension()? != "jsonl" || !cmux::is_uuid(&id) {
+                if p.extension()? != "jsonl" || !crate::ident::is_uuid(&id) {
                     return None;
                 }
                 Some((e.metadata().ok()?.modified().ok()?, id))
@@ -269,7 +269,7 @@ impl Doctor {
         let files: HashMap<String, status::Pane> = status::all(&files_dir).into_iter().map(|p| (up(p.key()), p)).collect();
         let workspaces = list(reg, "workspaces");
         let by_ws: HashMap<String, &Value> = workspaces.iter().map(|w| (up(&s(w, "id")), w)).collect();
-        let title_of = |ws: &str| by_ws.get(&up(ws)).map(|w| s(w, "title")).unwrap_or_default();
+        let title_of = |ws: &str| by_ws.get(&up(ws)).map(|w| crate::backend::tmux::shown_title(w)).unwrap_or_default();
         let cwd_of = |ws: &str| by_ws.get(&up(ws)).map(|w| s(w, "cwd")).unwrap_or_default();
         let base = |kind: &'static str, subject: &str, class: Class, ws: &str| Finding {
             id: format!("{kind}:{}", up(subject)),
@@ -499,7 +499,7 @@ impl Doctor {
         // Sessions on tmux.sock the registry does not know.
         if let Some(names) = self.sessions() {
             for name in names {
-                let Some(id) = name.strip_prefix("seamux-").filter(|i| cmux::is_uuid(i)) else { continue };
+                let Some(id) = name.strip_prefix("seamux-").filter(|i| crate::ident::is_uuid(i)) else { continue };
                 if known_ids.contains(&up(id)) {
                     continue;
                 }
@@ -517,7 +517,7 @@ impl Doctor {
         // Leftover files: pane and held files with no pane behind them.
         for (key, p) in &files {
             if known_ids.contains(key) || !by_ws.contains_key(&up(&p.ws)) {
-                // A pane we know, or a workspace that is not ours (cmux's).
+                // A pane we know, or a workspace the registry does not have.
                 continue;
             }
             let mut f = base("orphan-pane-file", p.key(), Class::Safe, &p.ws);
@@ -680,7 +680,7 @@ impl Doctor {
                 Ok(format!("forgot {name}"))
             }
             ("empty-workspace", "reopen") => {
-                let line = crate::native::claude_line(Some(&f.session).filter(|x| !x.is_empty()).map(String::as_str))?;
+                let line = crate::tmuxutil::claude_line(Some(&f.session).filter(|x| !x.is_empty()).map(String::as_str))?;
                 use crate::backend::Backend;
                 let pane = t.start_session(&f.ws, &f.cwd, &line)?;
                 Ok(format!("reopened {name} in pane {}", short(&pane)))
@@ -697,7 +697,7 @@ impl Doctor {
                 if !others.is_empty() {
                     return Err(format!("pane {} runs {}, not only its shell: nothing was typed", short(&f.pane), others.join(", ")));
                 }
-                let line = crate::native::claude_line(if verb == "resume" { Some(f.session.as_str()) } else { None })?;
+                let line = crate::tmuxutil::claude_line(if verb == "resume" { Some(f.session.as_str()) } else { None })?;
                 // Clear whatever is half-typed at the prompt, then the line.
                 let _ = tmux::tmux(&target.socket, &["send-keys", "-t", &tmux::pane_of(&target), "C-u"]);
                 tmux::send_text(&target, &format!("{line}\r"))?;
@@ -725,12 +725,12 @@ impl Doctor {
                 Ok(format!("forgot pane {}", short(&f.pane)))
             }
             ("lost-pane", "restart") => {
-                t.restart(&f.pane, &crate::native::claude_line(Some(&f.session))?)?;
+                t.restart(&f.pane, &crate::tmuxutil::claude_line(Some(&f.session))?)?;
                 Ok(format!("restarted pane {} in {name}", short(&f.pane)))
             }
             ("orphan-session", "adopt") => {
                 let session = format!("seamux-{}", f.pane);
-                t.adopt(&f.ws, &f.title, &f.cwd, &f.pane, &t.socket(), &session)?;
+                t.adopt(&f.ws, &f.title, &f.cwd, &f.pane, &session)?;
                 Ok(format!("adopted {session} into {name}"))
             }
             ("orphan-session", "kill") => {
@@ -948,7 +948,7 @@ mod tests {
     use std::process::Command;
 
     fn have_tmux() -> bool {
-        let ok = Command::new(crate::native::tmux_bin()).arg("-V").output().map(|o| o.status.success()).unwrap_or(false);
+        let ok = Command::new(crate::tmuxutil::tmux_bin()).arg("-V").output().map(|o| o.status.success()).unwrap_or(false);
         if !ok && std::env::var("SEAMUX_REQUIRE_TMUX").is_ok_and(|v| v == "1") {
             panic!("tmux is not installed and SEAMUX_REQUIRE_TMUX=1");
         }
@@ -1133,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn orphans_and_leftovers_are_found_and_cmux_files_are_left_alone() {
+    fn orphans_and_leftovers_are_found_and_other_workspaces_files_are_left_alone() {
         if !have_tmux() {
             return;
         }
@@ -1145,8 +1145,8 @@ mod tests {
         let stray = tmux::new_id();
         let env = format!("SEAMUX_WORKSPACE_ID={ws}");
         tmux::tmux(&t.socket(), &["new-session", "-d", "-s", &format!("seamux-{stray}"), "-e", &env, "sleep 600"]).unwrap();
-        // A pane file of this workspace with no pane, one of a cmux
-        // workspace, a held record with nothing behind it, a dead temp file.
+        // A pane file of this workspace with no pane, one of a workspace
+        // the registry does not have, a held record with nothing behind it, a dead temp file.
         f.pane_file("CCCCCCCC-2222-4333-8444-555555555555", &ws, "", "working");
         f.pane_file("DDDDDDDD-2222-4333-8444-555555555555", "NOT-OURS", "", "working");
         fs::write(t.pane_files().join("held-EEEEEEEE-2222-4333-8444-555555555555.json"), "{}").unwrap();
@@ -1155,7 +1155,7 @@ mod tests {
         let o = scan.find(&format!("orphan-session:{}", stray.to_uppercase())).expect("orphan session");
         assert_eq!(o.fixes.iter().map(|x| x.verb).collect::<Vec<_>>(), vec!["adopt", "kill"]);
         assert!(scan.find("orphan-pane-file:CCCCCCCC-2222-4333-8444-555555555555").is_some());
-        assert!(scan.find("orphan-pane-file:DDDDDDDD-2222-4333-8444-555555555555").is_none(), "a cmux workspace's file is not ours");
+        assert!(scan.find("orphan-pane-file:DDDDDDDD-2222-4333-8444-555555555555").is_none(), "a file of a workspace the registry lacks is not ours");
         assert!(scan.find("orphan-held:EEEEEEEE-2222-4333-8444-555555555555").is_some());
         assert!(scan.find("registry-tmp:WORKSPACES.JSON.999999.TMP").is_some());
     }

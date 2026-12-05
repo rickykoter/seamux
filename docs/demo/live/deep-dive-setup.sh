@@ -8,7 +8,7 @@
 # page, a small static server, a browser-check script, and a verify.json with
 # three recipes (lint, unit tests, a browser check of the checkout page).
 #
-# Browser checks run outside cmux through Playwright and headless Chromium,
+# Browser checks run through Playwright and headless Chromium,
 # when `playwright` resolves from the repo. The shop gets a one-line
 # `playwright` that loads the reel's playwright-core (docs/demo/reel, `npm
 # install` there first), and the demo HOME uses your Playwright browser cache,

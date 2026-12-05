@@ -1,4 +1,4 @@
-//! The terminal font a Ghostty or cmux config names: the one thing the
+//! The terminal font a Ghostty config names: the one thing the
 //! native terminal takes from it. Its colours are seamux's own (the --term-*
 //! tokens in theme/everforest.css), whatever theme the config names.
 
@@ -32,19 +32,14 @@ pub fn apply(look: &mut Look, text: &str) {
     }
 }
 
-/// The configs that can name a font: Ghostty's own, then cmux's (the
-/// running build's, else the other's).
+/// The configs that can name a font: Ghostty's own, then the first
+/// Ghostty config a cmux install left behind (its release's, else its
+/// nightly's), read as a file only.
 fn configs() -> Vec<PathBuf> {
     let home = crew_core::py::home();
-    let nightly = cmux::resolve_cli_bin()
-        .ok()
-        .map(|c| std::fs::canonicalize(&c).unwrap_or(c))
-        .is_some_and(|c| c.to_string_lossy().contains("NIGHTLY"));
     let support = home.join("Library/Application Support");
-    let (mine, other) = ("com.cmuxterm.app.nightly", "com.cmuxterm.app");
-    let (first, second) = if nightly { (mine, other) } else { (other, mine) };
     let mut out = vec![home.join(".config/ghostty/config")];
-    if let Some(c) = [first, second].iter().map(|d| support.join(d).join("config.ghostty")).find(|p| p.is_file()) {
+    if let Some(c) = ["com.cmuxterm.app", "com.cmuxterm.app.nightly"].iter().map(|d| support.join(d).join("config.ghostty")).find(|p| p.is_file()) {
         out.push(c);
     }
     out

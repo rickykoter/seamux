@@ -29,16 +29,10 @@ document.getElementById("conn")!.before(appearanceButton());
 // The shape of `backend_status` in crates/seamux-app/src/main.rs.
 type Workspace = { id: string; ref: string; title: string };
 type Status =
-  | { state: "connected"; backend: string; transport: string; access_mode: string | null; workspaces: Workspace[] }
+  | { state: "connected"; backend: string; workspaces: Workspace[] }
   | { state: "failed"; kind: string; message: string };
 
 const why: Record<string, string> = {
-  unavailable: "cmux isn't running, or its socket refused this app.",
-  missing_method: "This cmux doesn't offer a method the app needs.",
-  refused: "cmux refused the request.",
-  cli: "The cmux CLI ran but failed.",
-  protocol: "cmux answered with something the app couldn't read.",
-  bad_handle: "The app asked cmux about a handle it doesn't recognize.",
   app: "The app couldn't run its backend check.",
   backend: "The app's backend isn't available.",
 };
@@ -47,20 +41,13 @@ function show(s: Status): void {
   const conn = document.getElementById("conn")!;
   if (s.state === "failed") {
     conn.className = "bad";
-    conn.textContent = s.kind === "backend" ? "backend unavailable" : "cmux unreachable";
-    conn.title = `${why[s.kind] ?? "Couldn't reach cmux."} (${s.message})`;
+    conn.textContent = "backend unavailable";
+    conn.title = `${why[s.kind] ?? why.backend} (${s.message})`;
     return;
   }
   const n = s.workspaces.length;
-  // What only cmux can do (reply, jump, Open in cmux) hides on another backend.
-  if (document.body.dataset.backend !== s.backend) {
-    document.body.dataset.backend = s.backend;
-    window.dispatchEvent(new CustomEvent("seamux:backend"));
-  }
   conn.className = "good";
-  conn.title = s.backend === "cmux"
-    ? `cmux, over the ${s.transport}${s.access_mode ? `, ${s.access_mode} mode` : ""}`
-    : `The app's own ${s.backend} sessions`;
+  conn.title = `The app's own ${s.backend} sessions`;
   conn.textContent = `${s.backend} · ${n} workspace${n === 1 ? "" : "s"}`;
 }
 

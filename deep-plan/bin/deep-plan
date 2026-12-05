@@ -9,7 +9,7 @@ while [ -L "$self" ]; do
 done
 ROOT=$(cd "${self%/*}/.." && pwd -P)
 # Node without trusting PATH, as the ~/.local/bin shim does: a caller fired from
-# the cmux app has no version manager loaded.
+# a GUI app has no version manager loaded.
 if command -v node >/dev/null 2>&1; then
   NODE=node
 else

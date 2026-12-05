@@ -1,10 +1,10 @@
-//! `crew-color`: one color per worktree, worn by cmux, the board and VS Code.
+//! `crew-color`: one color per worktree, worn by the seamux app, the board and
+//! VS Code.
 //!
 //! The registry is `$XDG_CACHE_HOME/cmux-crew/colors/<md5 of root>`, one
-//! shell-sourceable KEY=value file per worktree. cmux's `custom_color` is the
-//! source of truth: a color a workspace already wears is adopted, never
-//! overruled, and allocation prefers the root's hashed color, else the
-//! least-used of cmux's sixteen. Peacock's keys go into
+//! shell-sourceable KEY=value file per worktree, and is the source of truth:
+//! an existing entry wins, and allocation prefers the root's hashed color,
+//! else the least-used of the sixteen. Peacock's keys go into
 //! `<root>/.vscode/settings.json`. A deep-plan family is the one recolor:
 //! children take shades of the parent and keep their old color as PREV.
 //!
@@ -13,14 +13,13 @@
 use std::fs;
 use std::path::Path;
 
-use cmux::Cmux;
 use crew_core::pyjson::{self, Opts};
 use serde_json::{Map, Value};
 
-use crate::pyval::{py_int, py_space, py_str, py_strip, truthy, universal};
+use crate::pyval::{py_int, py_space, py_strip, truthy, universal};
 use crate::{md5, pyerr, pypath};
 
-/// cmux's own sixteen workspace colors, in cmux's order.
+/// The sixteen workspace colors (cmux's sixteen, in its order).
 pub const PALETTE: [(&str, &str); 16] = [
     ("Red", "#C0392B"),
     ("Crimson", "#922B21"),
@@ -222,33 +221,6 @@ pub fn hashed(root: &str) -> &'static str {
     PALETTE[hash_index(root)].1
 }
 
-/// `workspace list --json`'s rows, or [] when cmux does not answer.
-fn workspace_rows() -> Vec<Value> {
-    let Ok(c) = Cmux::connect() else { return vec![] };
-    let Ok(list) = c.workspace_list(None) else { return vec![] };
-    match list.get("workspaces") {
-        Some(Value::Array(a)) => a.clone(),
-        _ => vec![],
-    }
-}
-
-fn field<'a>(w: &'a Value, k: &str) -> &'a str {
-    w.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
-/// Colors other cmux workspaces already wear, by any means (a hand-picked
-/// color has no registry entry but is just as taken). Best effort.
-fn cmux_colors(root: &str) -> Vec<String> {
-    workspace_rows()
-        .iter()
-        .filter(|w| w.is_object())
-        .filter_map(|w| {
-            let c = field(w, "custom_color");
-            (!c.is_empty() && field(w, "current_directory") != root).then(|| c.to_uppercase())
-        })
-        .collect()
-}
-
 /// The hash-preferred color when free, else the least-used one.
 fn pick(root: &str) -> R<(&'static str, &'static str)> {
     let mut used: Vec<(String, usize)> = Vec::new();
@@ -260,9 +232,6 @@ fn pick(root: &str) -> R<(&'static str, &'static str)> {
         if e.live && e.root() != root {
             bump(e.color().to_uppercase());
         }
-    }
-    for c in cmux_colors(root) {
-        bump(c);
     }
     let count = |h: &str| used.iter().find(|(k, _)| k == h).map(|(_, n)| *n).unwrap_or(0);
     let pref = PALETTE[hash_index(root)];
@@ -290,30 +259,14 @@ pub fn resolve_root(arg: Option<&str>) -> R<String> {
     Ok(pypath::abspath(&start))
 }
 
-/// The color a cmux workspace on this exact root already wears.
-fn worn_color(root: &str) -> String {
-    for w in workspace_rows().iter().filter(|w| w.is_object()) {
-        if field(w, "current_directory") == root && truthy(w.get("custom_color")) {
-            return py_str(&w["custom_color"]);
-        }
-    }
-    String::new()
-}
-
-/// Idempotent: an existing entry wins, a color cmux already shows is adopted,
-/// and only then is one allocated. Returns (name, hex).
+/// Idempotent: an existing entry wins, and only then is one allocated.
+/// Returns (name, hex).
 pub fn assign(root: &str) -> R<(String, String)> {
     if let Some(e) = read_entry(&entry_path(root)) {
         if let Some(c) = e.val("COLOR") {
             let name = e.val("NAME").map(String::from).unwrap_or_else(|| by_hex(c).unwrap_or("?").to_string());
             return Ok((name, c.to_string()));
         }
-    }
-    let worn = worn_color(root);
-    if !worn.is_empty() {
-        let name = by_hex(&worn).unwrap_or("custom");
-        write_entry(root, name, &worn, &[])?;
-        return Ok((name.to_string(), worn));
     }
     let (name, hexv) = pick(root)?;
     write_entry(root, name, hexv, &[])?;
@@ -769,53 +722,17 @@ fn cmd_list() -> R<()> {
     }
     let rows_of = |h: &str| by.iter().find(|(k, _)| k == h).map(|(_, v)| v.clone()).unwrap_or_default();
 
-    // cmux workspaces wearing a color crew has no entry for: set by hand.
-    let mut manual: Vec<(String, Vec<String>)> = Vec::new();
-    for w in workspace_rows() {
-        let Value::Object(_) = w else { break };
-        let c = match w.get("custom_color") {
-            None | Some(Value::Null) => String::new(),
-            Some(Value::String(s)) => s.to_uppercase(),
-            Some(v) if !truthy(Some(v)) => String::new(),
-            Some(_) => break, // .upper() raises inside the try: the rest is skipped
-        };
-        let cwd = field(&w, "current_directory").to_string();
-        if c.is_empty() {
-            continue;
-        }
-        if rows_of(&c).iter().any(|e| e.root() == cwd) {
-            continue;
-        }
-        let label = ["custom_title", "title"]
-            .iter()
-            .find_map(|k| w.get(*k).filter(|v| truthy(Some(v))).map(py_str))
-            .unwrap_or(cwd);
-        match manual.iter_mut().find(|(h, _)| *h == c) {
-            Some(slot) => slot.1.push(label),
-            None => manual.push((c, vec![label])),
-        }
-    }
-
     let held = entries.iter().filter(|e| e.live).count();
-    println!(
-        "  {held} live of {} entries, {} hand-set, {} colors\n",
-        entries.len(),
-        manual.len(),
-        PALETTE.len()
-    );
+    println!("  {held} live of {} entries, {} colors\n", entries.len(), PALETTE.len());
     for (name, hexv) in PALETTE {
         let rows = rows_of(hexv);
         let live = rows.iter().filter(|r| r.live).count();
-        let hands = manual.iter().find(|(h, _)| h == hexv).map(|(_, v)| v.clone()).unwrap_or_default();
-        let mark = if live > 0 || !hands.is_empty() { "●" } else { "○" };
-        let extra = if live + hands.len() > 1 { "  \x1b[31m(shared)\x1b[0m" } else { "" };
+        let mark = if live > 0 { "●" } else { "○" };
+        let extra = if live > 1 { "  \x1b[31m(shared)\x1b[0m" } else { "" };
         println!("  {mark} {hexv}  {name:<9}{extra}");
         for r in &rows {
             let tag = if r.live { "" } else { "  \x1b[2m(gone)\x1b[0m" };
             println!("        {}{tag}", pypath::basename(r.root()));
-        }
-        for t in &hands {
-            println!("        {t}  \x1b[2m(hand-set)\x1b[0m");
         }
     }
     let dead = entries.iter().filter(|e| !e.live).count();
@@ -876,7 +793,7 @@ pub fn family(parent: &str, kids: &[String]) -> R<Vec<(String, String)>> {
             e.get("PREV").unwrap_or("").to_string()
         } else {
             // Joining: whatever it wore before is what leaving gives back.
-            e.val("COLOR").map(String::from).unwrap_or_else(|| worn_color(root))
+            e.val("COLOR").unwrap_or("").to_string()
         };
         if e.get("COLOR").unwrap_or("").to_uppercase() != shade.to_uppercase() || e.get("FAMILY") != Some(parent) {
             write_entry(root, &shade_name, &shade, &[("FAMILY", parent), ("PREV", &prev)])?;
@@ -983,35 +900,23 @@ fn cmd_prune() -> R<()> {
 }
 
 /// The Python's docstring, verbatim: `crew-color --help` prints it trimmed.
-const HELP: &str = r##"crew-color — one color per worktree, worn by cmux, the board, and VS Code.
+const HELP: &str = r##"crew-color — one color per worktree, worn by the seamux app, the board, and VS Code.
 
 The point is recognition. With twenty worktrees open, "which window is this?" is
 a question you should be able to answer from across the room instead of reading a
 title bar. So every worktree gets a color and then wears it in all three places
 you look at it:
 
-    cmux workspace   custom_color, set by crew-sync via `workspace-action`
-    crew board       a vertical sliver on the row, read from `w.color`
+    seamux app       the workspace's color, read from this registry
+    crew board       a vertical sliver on the row
     VS Code window   Peacock, via <root>/.vscode/settings.json
 
-WHY cmux's custom_color IS THE SOURCE OF TRUTH
-----------------------------------------------
-The board could have carried the color in a `description` token like every other
-crew signal — and that was the plan until `cmux workspace list --json` turned out
-to expose a first-class `custom_color` field, writable through
-`workspace-action set-color`, and the sidebar DSL turned out to bind it as
-`w.color` already. So the board needs no token, no crew-sync round trip, and no
-parsing: it reads the same field cmux itself paints the workspace strip with.
-That also means the color is right in cmux's *native* sidebar for free.
-
-Verified, because none of it is documented together:
-  - `--color '#1565C0'` is stored verbatim. Nothing snaps it to a named color.
-  - `--color Amber` resolves to `#7D6608` — and cmux's sixteen names resolve to
-    exactly the sixteen hexes already hard-coded in `crew_ticket_color`
-    (hooks/lib.sh), which is why PALETTE below is that same list with the names
-    attached rather than a new invention.
-  - it reads back on both `sidebar-state` (`color=`) and `workspace list --json`
-    (`custom_color`), and `clear-color` returns it to none.
+THE REGISTRY IS THE SOURCE OF TRUTH
+-----------------------------------
+Each worktree's color is one file under $XDG_CACHE_HOME/cmux-crew/colors, named
+by the md5 of its root. Everything that shows a color reads it from there. The
+sixteen colors are the ones hard-coded in `crew_ticket_color` (hooks/lib.sh),
+with names attached.
 
 WHY .vscode/settings.json IS SAFE TO WRITE
 ------------------------------------------

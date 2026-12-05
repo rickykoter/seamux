@@ -4,7 +4,7 @@ Date: 2026-10-29
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0130](0130-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): the plugin's server types only into the app's tmux panes; the cmux surface path is gone.
 
 ## Context
 

@@ -56,9 +56,9 @@ wenv=""
 wpr=""
 hook() {
   if [ "$1" = python3 ]; then
-    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" SEAMUX_WATCH_PR="$wpr" CMUX_WORKSPACE_ID='' "$bash_bin" "$hook" 2>&1 >"$outf")"
+    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" SEAMUX_WATCH_PR="$wpr" "$bash_bin" "$hook" 2>&1 >"$outf")"
   else
-    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" SEAMUX_WATCH_PR="$wpr" CMUX_WORKSPACE_ID='' PATH="$nopy" "$bash_bin" "$hook" 2>&1 >"$outf")"
+    err="$(printf '%s' "$2" | SEAMUX_WATCH="$wenv" SEAMUX_WATCH_PR="$wpr" PATH="$nopy" "$bash_bin" "$hook" 2>&1 >"$outf")"
   fi
   rc=$?
   out="$(cat "$outf")"
@@ -133,10 +133,10 @@ for setting in "unset" "empty" "other"; do
       other) payload_env=(env 'BASH_GUARD_FORCE_PUSH_BRANCHES=release-[0-9]+') ;;
     esac
     if [ "$mode" = python3 ]; then
-      "${payload_env[@]}" CMUX_WORKSPACE_ID='' "$bash_bin" "$hook" >/dev/null 2>&1 \
+      "${payload_env[@]}" "$bash_bin" "$hook" >/dev/null 2>&1 \
         <<<"{\"tool_input\":{\"command\":\"$leased\"}}"
     else
-      "${payload_env[@]}" CMUX_WORKSPACE_ID='' PATH="$nopy" "$bash_bin" "$hook" >/dev/null 2>&1 \
+      "${payload_env[@]}" PATH="$nopy" "$bash_bin" "$hook" >/dev/null 2>&1 \
         <<<"{\"tool_input\":{\"command\":\"$leased\"}}"
     fi
     rc=$?
@@ -248,7 +248,7 @@ wenv=""
 
 # How a block is told. In a pane of the seamux app's tmux (SEAMUX_BACKEND=tmux)
 # it writes blocked-<pane>.json into crew's state folder, a JSON object with
-# the reason and the command; anywhere else (cmux, a plain terminal) no file.
+# the reason and the command; anywhere else (a plain terminal) no file.
 for mode in $modes; do
   bh="$(mktemp -d "${TMPDIR:-/tmp}/guard-home.XXXXXX")"
   payload='{"tool_input":{"command":"git push --force origin \"main\"\tx"}}'
@@ -779,10 +779,10 @@ for mode in $modes; do
   start=$SECONDS
   if [ "$mode" = python3 ]; then
     err="$(printf '%s' "{\"cwd\":\"$mrepo\",\"tool_input\":{\"command\":\"git reset --hard\"}}" |
-      CMUX_WORKSPACE_ID='' PATH="$slow:$PATH" "$bash_bin" "$hook" 2>&1 >/dev/null)"
+      PATH="$slow:$PATH" "$bash_bin" "$hook" 2>&1 >/dev/null)"
   else
     err="$(printf '%s' "{\"cwd\":\"$mrepo\",\"tool_input\":{\"command\":\"git reset --hard\"}}" |
-      CMUX_WORKSPACE_ID='' PATH="$slow:$nopy" "$bash_bin" "$hook" 2>&1 >/dev/null)"
+      PATH="$slow:$nopy" "$bash_bin" "$hook" 2>&1 >/dev/null)"
   fi
   rc=$?
   took=$((SECONDS - start))

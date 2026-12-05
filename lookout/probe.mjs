@@ -39,10 +39,8 @@ const ENV = {
 };
 delete ENV.TYPESAFE_BASE_URL;
 delete ENV.LOOKOUT_ENGINE;
-delete ENV.CMUX_WORKSPACE_ID;
-delete ENV.CMUX_SURFACE_ID;
 // Host signals come from the session running the probe; each test sets its own.
-// The seamux app's tmux panes set SEAMUX_* and TMUX*, as cmux sets CMUX_*.
+// The seamux app's tmux panes set SEAMUX_* and TMUX*.
 for (const k of ["SEAMUX_HOST", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "LOOKOUT_SERVE_FILE",
   "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"]) delete ENV[k];
 // The libs read their overrides at import time, so set them before importing.
@@ -1318,27 +1316,26 @@ if (want("host detection")) {
   const HOST = (await import("./lib/host.mjs")), HOST_TWIN = (await import("../deep-plan/lib/host.mjs"));
   const HOST_TABLE = [
     [{}, "terminal"],
-    [{ CMUX_WORKSPACE_ID: "W1" }, "cmux"],
     [{ CLAUDE_CODE_REMOTE: "true" }, "remote"],
     [{ CLAUDE_CODE_REMOTE: "1" }, "terminal"],
     [{ CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "claude-desktop-3p" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "local-agent" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "cli" }, "terminal"],
-    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "cmux"],
-    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "cmux"],
     [{ CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "remote"],
-    [{ SEAMUX_HOST: "desktop", CMUX_WORKSPACE_ID: "W1" }, "desktop"],
+    [{ SEAMUX_HOST: "desktop", SEAMUX_PANE_ID: "P1" }, "desktop"],
     [{ SEAMUX_HOST: "Terminal", CLAUDE_CODE_REMOTE: "true" }, "terminal"],
     [{ SEAMUX_HOST: "remote" }, "remote"],
-    [{ SEAMUX_HOST: "cmux" }, "cmux"],
     [{ SEAMUX_HOST: "bogus", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "desktop"],
     [{ SEAMUX_PANE_ID: "P1" }, "seamux"],
-    [{ SEAMUX_PANE_ID: "P1", CMUX_WORKSPACE_ID: "W1" }, "cmux"],
-    [{ SEAMUX_PANE_ID: "P1", CMUX_WORKSPACE_ID: "W1", SEAMUX_BACKEND: "tmux" }, "seamux"],
-    [{ CMUX_WORKSPACE_ID: "W1", SEAMUX_BACKEND: "tmux" }, "terminal"],
+    [{ SEAMUX_PANE_ID: "P1", SEAMUX_BACKEND: "tmux" }, "seamux"],
     [{ SEAMUX_PANE_ID: "P1", CLAUDE_CODE_REMOTE: "true" }, "seamux"],
     [{ SEAMUX_HOST: "seamux" }, "seamux"],
+    // cmux was retired as a host: its value is ignored, its variables unread.
+    [{ SEAMUX_HOST: "cmux" }, "terminal"],
+    [{ SEAMUX_HOST: "cmux", SEAMUX_PANE_ID: "P1" }, "seamux"],
+    [{ CMUX_WORKSPACE_ID: "W1" }, "terminal"],
+    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "remote"],
   ];
   for (const [env, want] of HOST_TABLE) {
     const got = HOST.detectHost(env), twin = HOST_TWIN.detectHost(env);
@@ -1347,9 +1344,8 @@ if (want("host detection")) {
   }
   const IDS = [
     [{}, { workspace: "", pane: "" }],
-    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "W1", pane: "S1" }],
-    [{ SEAMUX_WORKSPACE_ID: "W2", SEAMUX_PANE_ID: "P2", CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "W2", pane: "P2" }],
-    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1", SEAMUX_BACKEND: "tmux" }, { workspace: "", pane: "" }],
+    [{ SEAMUX_WORKSPACE_ID: "W2", SEAMUX_PANE_ID: "P2" }, { workspace: "W2", pane: "P2" }],
+    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "", pane: "" }],
   ];
   for (const [env, want] of IDS) {
     const got = HOST.sessionIds(env), twin = HOST_TWIN.sessionIds(env);
@@ -1357,6 +1353,9 @@ if (want("host detection")) {
     ok(`host: the deep-plan copy's sessionIds agree on ${JSON.stringify(env)}`, twin.workspace === got.workspace && twin.pane === got.pane);
   }
   ok("host: an ignored SEAMUX_HOST is named in why", /SEAMUX_HOST=bogus ignored/.test(HOST.detectHost({ SEAMUX_HOST: "bogus" }).why));
+  ok("host: SEAMUX_HOST=cmux is ignored with a note that cmux was retired",
+    /SEAMUX_HOST=cmux ignored: cmux was retired as a host/.test(HOST.detectHost({ SEAMUX_HOST: "cmux" }).why) &&
+    !HOST.HOSTS.includes("cmux"));
   ok("host: the twin files match apart from the line naming the other copy",
     fs.readFileSync(path.join(HERE, "lib", "host.mjs"), "utf8").split("\n").slice(3).join("\n") ===
     fs.readFileSync(path.join(HERE, "..", "deep-plan", "lib", "host.mjs"), "utf8").split("\n").slice(3).join("\n"));
@@ -1375,9 +1374,9 @@ if (want("host detection")) {
       JSON.stringify(HOST_TWIN.resolveSeamux(W, ".seamux/lookout.json", { warn: false })));
   }
   const r = spawnSync("node", [path.join(HERE, "lookout.mjs"), "engine"],
-    { encoding: "utf8", env: { ...ENV, CMUX_WORKSPACE_ID: "W9" } });
+    { encoding: "utf8", env: { ...ENV, SEAMUX_PANE_ID: "P9" } });
   let j = {}; try { j = JSON.parse(r.stdout); } catch {}
-  ok("host: engine reports the host beside the pointer", r.status === 0 && j.host === "cmux" && j.why === "CMUX_WORKSPACE_ID is set" && j.root === HERE);
+  ok("host: engine reports the host beside the pointer", r.status === 0 && j.host === "seamux" && j.why === "SEAMUX_PANE_ID is set" && j.root === HERE);
 }
 
 // ---------------------------------------------------------------- the opener's pane
@@ -1399,8 +1398,8 @@ if (want("opener: the review keeps its pane")) {
   r = openAs({ SEAMUX_WORKSPACE_ID: "W-next", SEAMUX_PANE_ID: "P-next" });
   ok("opener: a re-open from another pane records that pane",
     r.status === 0 && S.read("opener-1").source.workspace === "W-next" && S.read("opener-1").source.pane === "P-next", r.stderr);
-  r = openAs({ CMUX_WORKSPACE_ID: "W-cmux", CMUX_SURFACE_ID: "S-cmux", SEAMUX_BACKEND: "tmux" });
-  ok("opener: a tmux pane's inherited cmux ids are not recorded",
+  r = openAs({ CMUX_WORKSPACE_ID: "W-cmux", CMUX_SURFACE_ID: "S-cmux" });
+  ok("opener: cmux's ids, a host no longer, are not recorded",
     r.status === 0 && S.read("opener-1").source.workspace === "W-next" && S.read("opener-1").source.pane === "P-next", r.stderr);
   r = openAs({ SEAMUX_WORKSPACE_ID: "W-next" });
   ok("opener: a re-open from the same workspace with no pane id keeps the pane",

@@ -1,22 +1,21 @@
 //! The Wake: the Artifact Log's page (crew-board-intent's Wake). crew-store
 //! owns the store; this serves /artifacts (the page, token injected),
 //! /artifacts/data (rows as JSON), /artifacts/open (a click), POST
-//! /artifacts/keep and /artifacts/publish, and opens the Wake in its own tab
-//! group at the right of the workspace in front.
+//! /artifacts/keep and /artifacts/publish, and opens the Wake in the default
+//! browser (the seamux app frames it in its Dock itself).
 //!
 //! The page names row ids, never paths: what gets opened is resolved here
 //! from the row the id names, so a page cannot point this server at a file
 //! the indexer never recorded.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use crate::act::{cmux_ok, cmux_out, run_ok, spawn_wait, targets, which};
+use crate::act::{run_ok, spawn_wait, targets, which};
 use crate::plans::{plan_asset, realpath, slug_ok, uuid_ok};
 use crate::server::{crew_file, log, quote};
-use crate::state::state_dir;
 
 pub const WAKE_VIEW: &str = "wake-view"; // the tab files and pages open in, beside the Wake
 pub const WAKE_TAB: &str = "wake"; // the tab the Wake itself lives in
@@ -31,8 +30,8 @@ const VIEW_IN_WAKE: [&str; 13] = [
 ];
 
 /// Whether `path` is a file only the app draws (a BPMN diagram, with its
-/// bundled bpmn-js): cmux and tmux have no viewer for it, so there it opens
-/// in the editor.
+/// bundled bpmn-js): outside the app there is no viewer for it, so there it
+/// opens in the editor.
 pub fn app_draws(path: &str) -> bool {
     crew_store::classify::is_bpmn(path)
 }
@@ -41,148 +40,12 @@ const ARTIFACTS_SLOT: &str = r#"<script id="boot" type="application/json">__BOOT
 const PUBLISHABLE: [&str; 10] = [".html", ".htm", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"];
 const PUBLISH_KINDS: [&str; 4] = ["temp", "image", "doc", "file"];
 
-pub(crate) fn is_uuid_token(t: &str) -> bool {
-    t.chars().count() == 36 && t.matches('-').count() == 4
-}
-
-/// A cmux call's stdout as JSON, with UUIDs for ids, or None.
-pub(crate) fn cmux_json(argv: &[&str]) -> Option<Value> {
-    let c = crate::cmux_cli::client()?;
-    let mut full = vec!["--id-format", "uuids"];
-    full.extend_from_slice(argv);
-    let o = c.cli(&full).ok()?;
-    if !o.ok() {
-        return None;
-    }
-    serde_json::from_str(&o.stdout).ok()
-}
-
-/// (main-area width, panes with a frame) of a workspace. Dock panes carry a
-/// dock_scope and no frame; a workspace not on screen has no frames at all.
-pub(crate) fn main_panes(ws: &str) -> (f64, Vec<Value>) {
-    let d = cmux_json(&["list-panes", "--workspace", ws, "--json"]).unwrap_or(Value::Null);
-    let width = d.get("container_frame").and_then(|f| f.get("width")).and_then(Value::as_f64).unwrap_or(0.0);
-    let panes = d.get("panes").and_then(Value::as_array).cloned().unwrap_or_default()
-        .into_iter()
-        .filter(|p| crate::pyval::truthy(p.get("pixel_frame").unwrap_or(&Value::Null))
-                && !crate::pyval::truthy(p.get("dock_scope").unwrap_or(&Value::Null)))
-        .collect();
-    (width, panes)
-}
-
-pub(crate) fn pane_of<'a>(panes: &'a [Value], sid: &str) -> Option<&'a Value> {
-    if sid.is_empty() {
-        return None;
-    }
-    panes.iter().find(|p| p.get("surface_ids").and_then(Value::as_array)
-        .map(|ids| ids.iter().any(|i| i.as_str() == Some(sid))).unwrap_or(false))
-}
-
-pub(crate) fn frame(p: &Value, k: &str) -> f64 {
-    p.get("pixel_frame").and_then(|f| f.get(k)).and_then(Value::as_f64).unwrap_or(0.0)
-}
-
-/// probe() until it answers, for up to `timeout`: cmux applies a select, a
-/// new pane and a resize after it has answered the call.
-pub(crate) fn settle<T: Default + PartialEq>(mut probe: impl FnMut() -> T, timeout: Duration) -> T {
-    let end = Instant::now() + timeout;
-    loop {
-        let got = probe();
-        if got != T::default() || Instant::now() >= end {
-            return got;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
-pub(crate) fn frame_width(ws: &str, sid: &str) -> f64 {
-    let (_, panes) = main_panes(ws);
-    pane_of(&panes, sid).map(|p| frame(p, "width")).unwrap_or(0.0)
-}
-
-/// Its own namespace, one file per workspace; no ws is the single file an
-/// older crew kept, for one Dock tab.
-pub fn keep_path(name: &str, ws: &str) -> std::path::PathBuf {
-    state_dir().join(format!("wake-surface-{name}{}", if ws.is_empty() { String::new() } else { format!("-{ws}") }))
-}
-
-pub(crate) fn read_keep(name: &str, ws: &str) -> String {
-    std::fs::read_to_string(keep_path(name, ws)).map(|s| s.trim().to_string()).unwrap_or_default()
-}
-
-pub(crate) fn write_keep(name: &str, ws: &str, sid: &str) {
-    let _ = std::fs::create_dir_all(state_dir());
-    let _ = std::fs::write(keep_path(name, ws), format!("{sid}\n"));
-}
-
-/// The one Wake tab an older crew kept, in the Dock: closed, and its file
-/// dropped. One that is already a split in this workspace becomes its own.
-fn adopt_legacy(ws: &str) {
-    for name in [WAKE_TAB, WAKE_VIEW] {
-        let sid = read_keep(name, "");
-        if sid.is_empty() {
-            continue;
-        }
-        if pane_of(&main_panes(ws).1, &sid).is_some() {
-            write_keep(name, ws, &sid);
-        } else if cmux_out(&["browser", "--surface", &sid, "get", "url"]).0 == 0 {
-            let d = cmux_json(&["list-panes", "--workspace", ws, "--json"]).unwrap_or(Value::Null);
-            let in_dock = d.get("panes").and_then(Value::as_array).into_iter().flatten().any(|p| {
-                crate::pyval::truthy(p.get("dock_scope").unwrap_or(&Value::Null))
-                    && p.get("surface_ids").and_then(Value::as_array).map(|ids| ids.iter().any(|i| i.as_str() == Some(sid.as_str()))).unwrap_or(false)
-            });
-            if in_dock {
-                cmux_ok(&["close-surface", "--surface", &sid]);
-            } else {
-                continue; // a split in another workspace adopts it there
-            }
-        }
-        let _ = std::fs::remove_file(keep_path(name, ""));
-    }
-}
-
-/// The workspace in front, from tree's "active".
-pub(crate) fn front() -> String {
-    cmux_json(&["tree", "--json"]).as_ref()
-        .and_then(|t| t.get("active")).and_then(|a| a.get("workspace_id"))
-        .map(crate::pyval::str_or_empty).unwrap_or_default()
-}
-
-/// Show url in the Wake's own tab group in the workspace in front (or in
-/// `select`, switched to first): one split at the right holding the Wake and
-/// a tab for what it opens. Focused and widened; a second click navigates,
-/// never stacks.
-pub fn wake_tab(keep_name: &str, url: &str, select: &str) -> (bool, String) {
-    // No cmux to hold the tab: the default browser.
-    if crate::backend::tmux().is_some() {
-        return match crate::companion::open_in_browser(url) {
-            Ok(_) => (true, format!("opened {url} in the browser")),
-            Err(e) => (false, e),
-        };
-    }
-    let ws = if !select.is_empty() {
-        let (rc, out) = cmux_out(&["--id-format", "uuids", "workspace", "select", select]);
-        let target = out.split_whitespace().find(|t| is_uuid_token(t)).unwrap_or("").to_string();
-        if rc != 0 || target.is_empty() {
-            return (false, format!("could not switch to {select}"));
-        }
-        // "active" follows a select a moment later.
-        if !settle(|| front() == target, Duration::from_millis(1500)) {
-            return (false, format!("cmux did not switch to {select}"));
-        }
-        target
-    } else {
-        front()
-    };
-    if ws.is_empty() {
-        return (false, "cmux did not say which workspace is in front".into());
-    }
-    adopt_legacy(&ws);
-    // The Wake and what it opens are tabs in the workspace's companion
-    // (companion.rs): one pane beside the chat, at its share, not a split of
-    // their own. Opened by a click, so the page takes the keyboard.
-    match crate::companion::open(url, keep_name, &ws, "", true) {
-        Ok(sid) => (true, format!("focused {sid}")),
+/// Show url, the Wake or a page it opens, in the default browser. `keep_name`
+/// and `select` named the tab and workspace it once went to; a browser
+/// needs neither.
+pub fn wake_tab(_keep_name: &str, url: &str, _select: &str) -> (bool, String) {
+    match crate::companion::open_in_browser(url) {
+        Ok(_) => (true, format!("opened {url} in the browser")),
         Err(e) => (false, e),
     }
 }
@@ -501,16 +364,15 @@ pub fn resolve_artifact(rid: &str, sub: &str) -> Result<Target, (bool, String)> 
     resolve_row(&r, sub).map_err(|e| (false, e))
 }
 
-/// Open what a row leads to, in cmux: pages and viewable files in the Wake's
-/// tab, URLs in the browser, other files in the editor.
+/// Open what a row leads to: pages in the browser, local files in their
+/// default app (a browser for HTML), URLs in the browser, other files in the
+/// editor.
 pub fn open_target(t: &Target, port: u16) -> (bool, String) {
     let base = format!("http://127.0.0.1:{port}");
     match t {
         Target::Page(p) => wake_tab(WAKE_VIEW, &format!("{base}{p}"), ""),
         Target::File(f) if app_draws(f) => open_in_editor(f),
-        // No cmux tab to hold a local file: its default app (a browser for HTML).
-        Target::File(f) if crate::backend::tmux().is_some() => open_local(f),
-        Target::File(f) => wake_tab(WAKE_VIEW, &format!("file://{}", quote(f, "/")), ""),
+        Target::File(f) => open_local(f),
         Target::Browser(u) => browser(u),
         Target::Editor(f) => open_in_editor(f),
         Target::Folder(d) => {
@@ -651,7 +513,7 @@ pub fn open_artifact(rid: &str, port: u16, sub: &str) -> (bool, String) {
     }
 }
 
-/// The cmux workspace the board lists for a directory, or "".
+/// The workspace the board lists for a directory, or "".
 fn workspace_for(ws: &str) -> String {
     let want = realpath(Path::new(ws));
     for (wid, row) in targets() {
@@ -693,39 +555,21 @@ first and do not edit or rewrite it. Then reply with only the URL.");
     let cmd = format!("claude --tools Artifact Read --strict-mcp-config {}", shlex_quote(&prompt));
     let wid = workspace_for(&cwd);
     let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // On the app's tmux: a pane in the row's workspace, else a new workspace,
-    // brought forward in the app.
-    if let Some(b) = crate::backend::tmux() {
-        let started = if cmux::is_uuid(&wid) {
-            b.start_session(&wid, &cwd, &cmd).map(|pane| (wid.clone(), Some(pane)))
-        } else {
-            b.open_workspace(Path::new(&cwd), &cmd).map(|(r, id)| (id.unwrap_or(r), None))
-        };
-        return match started {
-            Ok((ws, pane)) => {
-                crew_core::focus::open(&ws, pane.as_deref());
-                (true, format!("publishing {name} in a terminal; the URL lands here when it finishes"))
-            }
-            Err(e) => (false, format!("could not open a terminal: {}", e.chars().take(160).collect::<String>())),
-        };
-    }
-    // A native session in the row's workspace, as every new session starts;
-    // cmux's own terminal when there is none or the native start fails.
-    if cmux::is_uuid(&wid) {
-        if let Ok(surface) = crew_core::native::start_native_with(&wid, &cwd, &cmd) {
-            let _ = cmux_out(&["focus-panel", "--panel", &surface, "--workspace", &wid]);
-            return (true, format!("publishing {name} in a terminal; the URL lands here when it finishes"));
+    // A pane in the row's workspace, else a new workspace, brought forward
+    // in the app.
+    let b = crate::backend::tmux();
+    let started = if crew_core::ident::is_uuid(&wid) {
+        b.start_session(&wid, &cwd, &cmd).map(|pane| (wid.clone(), Some(pane)))
+    } else {
+        b.open_workspace(Path::new(&cwd), &cmd).map(|(r, id)| (id.unwrap_or(r), None))
+    };
+    match started {
+        Ok((ws, pane)) => {
+            crew_core::focus::open(&ws, pane.as_deref());
+            (true, format!("publishing {name} in a terminal; the URL lands here when it finishes"))
         }
+        Err(e) => (false, format!("could not open a terminal: {}", e.chars().take(160).collect::<String>())),
     }
-    let mut argv = vec!["new-surface", "--type", "terminal", "--working-directory", &cwd, "--command", &cmd, "--focus", "true"];
-    if !wid.is_empty() {
-        argv.extend(["--workspace", wid.as_str()]);
-    }
-    let (rc, out) = cmux_out(&argv);
-    if rc != 0 {
-        return (false, format!("could not open a terminal: {}", out.trim().chars().take(160).collect::<String>()));
-    }
-    (true, format!("publishing {name} in a terminal; the URL lands here when it finishes"))
 }
 
 /// POST /artifacts/keep {t, id} | {t, ws, all: true}: (code, reply).

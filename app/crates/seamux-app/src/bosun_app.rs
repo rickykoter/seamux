@@ -1,34 +1,23 @@
 //! The Bosun's commands for the app's pages (bosun.ts: the ⌘4 tab, its rail
 //! and the ⌘B drop-down; bosun_ask.ts: Ask the Bosun on Radar and Lookout).
 //! Each wraps crew_core::bosun, so no page reads the Bosun's files itself.
-//!
-//! The Bosun runs on the tmux backend only. On cmux, status says so and
-//! ensure and send refuse with the reason; the log is only files, so it
-//! reads on either.
 
 use std::path::Path;
 
 use crew_core::backend::tmux::TmuxBackend;
-use crew_core::backend::Kind;
 use crew_core::bosun::{self, launch, log, outbox, queue};
 use serde_json::{json, Value};
-
-/// What ensure and send say on cmux.
-pub const NEEDS_TMUX: &str = "The Bosun runs on the app's tmux backend; this app runs on cmux.";
 
 /// Who an app-queued prompt is from, in its queue item.
 const SOURCE: &str = "app";
 
 /// The Bosun as the page sees it: crew_core::bosun::status_at's {ws, pane,
 /// live, state, session, day, root}, plus the backend and whether the Bosun
-/// has a row at all (`known`). On cmux, only {backend, tmux: false}.
-fn status_in(kind: Kind, t: &TmuxBackend, dir: &Path) -> Result<Value, String> {
-    if kind != Kind::Tmux {
-        return Ok(json!({"backend": kind.name(), "tmux": false, "known": false, "live": false, "why": NEEDS_TMUX}));
-    }
+/// has a row at all (`known`).
+fn status_in(t: &TmuxBackend, dir: &Path) -> Result<Value, String> {
     let mut v = bosun::status_at(t, dir)?;
     let known = v["ws"].as_str().is_some_and(|w| !w.is_empty());
-    v["backend"] = json!(kind.name());
+    v["backend"] = json!("tmux");
     v["tmux"] = json!(true);
     v["known"] = json!(known);
     Ok(v)
@@ -49,10 +38,7 @@ fn log_in(dir: &Path, day: Option<&str>) -> Result<Value, String> {
     Ok(json!({"day": day, "today": today(), "days": log::days(dir), "entries": entries}))
 }
 
-fn send_in(kind: Kind, dir: &Path, text: &str) -> Result<String, String> {
-    if kind != Kind::Tmux {
-        return Err(NEEDS_TMUX.into());
-    }
+fn send_in(dir: &Path, text: &str) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("nothing to ask".into());
     }
@@ -61,10 +47,7 @@ fn send_in(kind: Kind, dir: &Path, text: &str) -> Result<String, String> {
 
 /// Queue a run of report `id` now: the run's id. It goes through the
 /// supervisor's source check like a scheduled run (bosun-reports' ADR).
-fn report_run_in(kind: Kind, dir: &Path, id: &str) -> Result<String, String> {
-    if kind != Kind::Tmux {
-        return Err(NEEDS_TMUX.into());
-    }
+fn report_run_in(dir: &Path, id: &str) -> Result<String, String> {
     bosun::reports::run_now(dir, id, launch::now_secs())
 }
 
@@ -76,11 +59,7 @@ fn outbox_in(dir: &Path) -> Value {
 }
 
 /// Send outbox item `id` as the card showed it (`sha`): what dispatch made.
-/// Dispatch opens the workspace on tmux, so cmux refuses first.
-fn outbox_send_in(kind: Kind, dir: &Path, id: &str, sha: &str, run: impl FnOnce(&outbox::Item) -> Result<Value, String>) -> Result<Value, String> {
-    if kind != Kind::Tmux {
-        return Err(NEEDS_TMUX.into());
-    }
+fn outbox_send_in(dir: &Path, id: &str, sha: &str, run: impl FnOnce(&outbox::Item) -> Result<Value, String>) -> Result<Value, String> {
     outbox::send_with(dir, id, sha, run)
 }
 
@@ -89,7 +68,7 @@ fn today() -> String {
 }
 
 fn status_now() -> Result<Value, String> {
-    status_in(seamux_app::backend::kind(), &TmuxBackend::default(), &bosun::config::dir())
+    status_in(&TmuxBackend::default(), &bosun::config::dir())
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -106,9 +85,6 @@ pub async fn bosun_status() -> Result<Value, String> {
 #[tauri::command]
 pub async fn bosun_ensure() -> Result<Value, String> {
     blocking(|| {
-        if seamux_app::backend::kind() != Kind::Tmux {
-            return Err(NEEDS_TMUX.to_string());
-        }
         bosun::ensure()?;
         status_now()
     })
@@ -125,13 +101,13 @@ pub async fn bosun_log(day: Option<String>) -> Result<Value, String> {
 /// turn. Returns the queue item's id.
 #[tauri::command]
 pub async fn bosun_send(text: String) -> Result<String, String> {
-    blocking(move || send_in(seamux_app::backend::kind(), &bosun::config::dir(), &text)).await
+    blocking(move || send_in(&bosun::config::dir(), &text)).await
 }
 
 /// Run report `id` now (a report card's Run again): the run's id.
 #[tauri::command]
 pub async fn bosun_report_run(id: String) -> Result<String, String> {
-    blocking(move || report_run_in(seamux_app::backend::kind(), &bosun::config::dir(), &id)).await
+    blocking(move || report_run_in(&bosun::config::dir(), &id)).await
 }
 
 /// The Bosun's waiting dispatches, for the rail's pinned group.
@@ -145,7 +121,7 @@ pub async fn bosun_outbox() -> Result<Value, String> {
 #[tauri::command]
 pub async fn bosun_outbox_send(id: String, sha: String) -> Result<Value, String> {
     blocking(move || {
-        outbox_send_in(seamux_app::backend::kind(), &bosun::config::dir(), &id, &sha, outbox::dispatch)
+        outbox_send_in(&bosun::config::dir(), &id, &sha, outbox::dispatch)
     })
     .await
 }
@@ -183,20 +159,9 @@ mod tests {
     }
 
     #[test]
-    fn on_cmux_status_says_tmux_and_send_refuses() {
-        let d = temp("cmux");
-        let s = status_in(Kind::Cmux, &TmuxBackend::at(d.join("tmux")), &d).unwrap();
-        assert_eq!(s["tmux"], false);
-        assert_eq!(s["why"], NEEDS_TMUX);
-        assert!(!wants_revive(&s));
-        assert_eq!(send_in(Kind::Cmux, &d, "anything?").unwrap_err(), NEEDS_TMUX);
-        assert!(queue::waiting(&d).is_empty());
-    }
-
-    #[test]
     fn a_bosun_never_started_is_not_started_at_launch() {
         let d = temp("unknown");
-        let s = status_in(Kind::Tmux, &TmuxBackend::at(d.join("tmux")), &d).unwrap();
+        let s = status_in(&TmuxBackend::at(d.join("tmux")), &d).unwrap();
         assert_eq!(s["known"], false);
         assert!(!wants_revive(&s));
     }
@@ -212,8 +177,8 @@ mod tests {
     #[test]
     fn send_queues_for_the_app_and_skips_blank_text() {
         let d = temp("send");
-        assert!(send_in(Kind::Tmux, &d, "  \n").is_err());
-        let id = send_in(Kind::Tmux, &d, " is PROJ-9 still blocked? ").unwrap();
+        assert!(send_in(&d, "  \n").is_err());
+        let id = send_in(&d, " is PROJ-9 still blocked? ").unwrap();
         let w = queue::waiting(&d);
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].id, id);
@@ -222,25 +187,23 @@ mod tests {
     }
 
     #[test]
-    fn a_report_run_queues_its_placeholder_and_refuses_on_cmux() {
+    fn a_report_run_queues_its_placeholder() {
         let d = temp("report");
         let cfg = json!({"reports": [{"id": "morning", "at": "09:00", "sections": [{"title": "PRs", "via": ["cmd:gh"], "ask": "PRs waiting on me"}]}]});
         std::fs::write(d.join("bosun.json"), cfg.to_string()).unwrap();
-        assert_eq!(report_run_in(Kind::Cmux, &d, "morning").unwrap_err(), NEEDS_TMUX);
-        assert!(report_run_in(Kind::Tmux, &d, "evening").is_err());
-        let run = report_run_in(Kind::Tmux, &d, "morning").unwrap();
+        assert!(report_run_in(&d, "evening").is_err());
+        let run = report_run_in(&d, "morning").unwrap();
         let w = queue::waiting(&d);
         assert_eq!((w.len(), w[0].id.as_str(), w[0].source.as_str()), (1, run.as_str(), "report:morning"));
     }
 
     #[test]
-    fn the_outbox_lists_its_items_and_send_refuses_on_cmux() {
+    fn the_outbox_lists_its_items_and_sends_one() {
         let d = temp("outbox");
         let i = outbox::add(&d, "3fa9c1", "shop", "retry-cap-3fa9c1", "From the Bosun, log 3fa9c1.\n\nRaise the cap.", 100).unwrap();
         let v = outbox_in(&d);
         assert_eq!((v["items"][0]["id"].as_str(), v["items"][0]["sha"].as_str()), (Some("3fa9c1"), Some(i.sha.as_str())));
-        assert_eq!(outbox_send_in(Kind::Cmux, &d, "3fa9c1", &i.sha, |_| panic!("not on cmux")).unwrap_err(), NEEDS_TMUX);
-        let made = outbox_send_in(Kind::Tmux, &d, "3fa9c1", &i.sha, |_| Ok(json!({"workspace": "w1"}))).unwrap();
+        let made = outbox_send_in(&d, "3fa9c1", &i.sha, |_| Ok(json!({"workspace": "w1"}))).unwrap();
         assert_eq!(made["workspace"], "w1");
         assert_eq!(outbox_in(&d)["items"], json!([]));
     }

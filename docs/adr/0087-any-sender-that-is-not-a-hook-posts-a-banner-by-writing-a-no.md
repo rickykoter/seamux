@@ -4,7 +4,7 @@ Date: 2026-11-11
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0130](0130-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): the cmux notify path is gone; a sender always writes a note file.
 
 ## Context
 

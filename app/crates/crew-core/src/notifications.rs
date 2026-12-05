@@ -31,7 +31,6 @@ const DAY_MS: u64 = 86_400_000;
 
 /// Why a banner was not shown.
 pub const ON_SCREEN: &str = "on screen";
-pub const NO_BANNER_ON_CMUX: &str = "no banner on cmux";
 
 /// CREW_NOTIFICATIONS_DIR, else ~/.claude/crew/notifications (ADR 0024).
 pub fn dir() -> PathBuf {
@@ -53,7 +52,7 @@ pub struct Entry {
     pub body: String,
     /// Whether a banner reached the screen.
     pub shown: bool,
-    /// When not shown, why: `ON_SCREEN` or `NO_BANNER_ON_CMUX`.
+    /// When not shown, why: `ON_SCREEN`.
     pub why: String,
     /// `hook` or `app`.
     pub source: String,
@@ -225,7 +224,7 @@ pub fn write_note_with(dir: &Path, kind: &str, title: &str, body: &str, ws: &str
 }
 
 /// Delete note files older than NOTE_MAX_AGE_MS, by their file time. With
-/// the app on cmux nothing takes notes, so a writer keeps the pile bounded.
+/// the app not running nothing takes notes, so a writer keeps the pile bounded.
 fn prune_notes(dir: &Path, now: u64) {
     let max = std::time::Duration::from_millis(NOTE_MAX_AGE_MS);
     let now = std::time::UNIX_EPOCH + std::time::Duration::from_millis(now);
@@ -267,22 +266,9 @@ pub fn take_notes(dir: &Path, now: u64) -> Vec<Value> {
 }
 
 /// Post a banner from a sender that is not a hook (crew-sync, the digest,
-/// cachefacts): through cmux notify on the cmux backend, else as a note
-/// file the seamux app's notifier posts and logs (ADR 0087). `kind` is
-/// pr, digest or stale.
+/// cachefacts): as a note file the seamux app's notifier posts and logs
+/// (ADR 0087). `kind` is pr, digest or stale.
 pub fn post(kind: &str, title: &str, body: &str, ws: &str) -> bool {
-    let on_cmux = crate::backend::pick_kind(&|k| env_or(k), &|| cmux::Cmux::connect().is_ok()) == crate::backend::Kind::Cmux;
-    if on_cmux {
-        let Ok(c) = cmux::Cmux::connect() else { return false };
-        return c
-            .notify(&cmux::Notify {
-                title: title.into(),
-                subtitle: Some(format!("crew:{}", if kind == "stale" { "blocked" } else { kind })),
-                body: Some(body.into()),
-                workspace: Some(ws.to_string()).filter(|w| !w.is_empty()),
-            })
-            .is_ok();
-    }
     write_note(&crate::home::home_cache(), kind, title, body, ws, "")
 }
 
@@ -316,7 +302,7 @@ pub fn parse_notify(args: &[String]) -> Result<(String, String, String, String),
 }
 
 /// `seamux notify`: a banner from a script (deep-plan's watch), through
-/// post: cmux notify on cmux, else a note file the app posts and logs.
+/// post: a note file the app posts and logs.
 /// Exit 0 when it went, 1 when it could not, 2 on bad arguments.
 pub fn main(args: &[String]) -> i32 {
     match parse_notify(args) {

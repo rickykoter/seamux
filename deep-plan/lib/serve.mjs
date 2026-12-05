@@ -17,10 +17,9 @@ import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { STATE_DIR, PLANS_DIR, SEALED_DIR } from "./state.mjs";
+import { STATE_DIR, PLANS_DIR, SEALED_DIR, readState, checksOf } from "./state.mjs";
 import * as SCN from "./scenarios.mjs";
 import { mermaidPath } from "./validate.mjs";
-import { cmuxBin } from "./browser.mjs";
 import { alive, sleep } from "./runner.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -38,9 +37,9 @@ const LOOKOUT_ENGINE_FILE = process.env.LOOKOUT_ENGINE_FILE ||
 export const SLUG_OK = /^[a-z0-9][a-z0-9._-]{0,120}$/;
 const CHECK_ID_OK = /^[a-z0-9-]{1,120}$/;
 const ENV_NAME_OK = /^[A-Z_][A-Z0-9_]{0,63}$/;
-const EVIDENCE_OK = /^inc\d+-[A-Za-z0-9._-]+-\d+\/(frame-\d{1,6}\.png|run\.png|trace\.jsonl)$/;
+const EVIDENCE_OK = /^inc\d+-[A-Za-z0-9._-]+-\d+\/(frame-\d{1,6}\.png|trace\.jsonl)$/;
 export const INC_ACTIONS = ["go", "start", "done", "block", "reset"];
-export const CHECK_VERBS = ["run", "answer", "tab", "evidence", "proof", "attach"];
+export const CHECK_VERBS = ["run", "answer", "evidence", "proof", "attach"];
 const ASKS_DIR = () => path.join(PLANS_DIR, "asks");
 
 // The log is readable to the building session, so no key or token reaches
@@ -72,6 +71,10 @@ export function realpath(p) {
 const within = (t, base) => t === base || t.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
 
 function unquote(s) { try { return decodeURIComponent(s); } catch { return s; } }
+
+// /plan/<slug>/check/<n>/<id>: a browser check's frames page.
+export const WATCH_PATH = /^\/plan\/([^/]+)\/check\/(\d{1,4})\/([^/]+)$/;
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 export function planPage(slug) {
   if (!SLUG_OK.test(slug)) return null;
@@ -189,7 +192,6 @@ export function checkActionArgs(verb, slug, n, id, name, value) {
   if (!CHECK_ID_OK.test(id)) throw new Error("bad check id");
   switch (verb) {
     case "run": return ["check", "run", slug, n, id, "--detach"];
-    case "tab": return ["check", "tab", slug, n, id];
     case "evidence": return ["check", "evidence", slug, n, id, "--json"];
     case "proof": return ["proof", slug, n, id, "--json"];
     case "attach": return ["proof", slug, n, id, "--attach", "--yes"];
@@ -236,13 +238,6 @@ export function openFile(slug, rel) {
 const CONFIRM_TRIES = 5;
 const CONFIRM_GAP = Number(process.env.DEEP_PLAN_CONFIRM_GAP_MS) || 300;
 
-function cmuxRun(argv) {
-  const bin = cmuxBin();
-  if (!bin) return [1, "cmux is not reachable"];
-  const r = spawnSync(bin, argv, { encoding: "utf8", timeout: 10000, env: { ...process.env, CMUX_QUIET: "1" } });
-  return [r.status === 0 ? 0 : 1, (r.stdout || "") + (r.stderr || "") + (r.error ? r.error.message : "")];
-}
-
 // A pane of the seamux app's own tmux, as the ask recorded it ({socket, pane}
 // from the asking session's $TMUX and $TMUX_PANE): an absolute socket path and
 // a %N pane id, or null. Only what the ask recorded is ever typed into.
@@ -258,7 +253,7 @@ function tmuxBin() {
   return known || "tmux";
 }
 
-// cmuxRun's verbs, answered by tmux for one recorded pane: read-screen is
+// deliver's verbs, answered by tmux for one recorded pane: read-screen is
 // capture-pane, send types the text literally, send-key enter is Enter.
 export function tmuxRun(target) {
   return argv => {
@@ -296,19 +291,22 @@ function selectedRe(n) {
   return compile("CREW_ASK_SELECTED_RE", pat);
 }
 
-// Type option n into the ask's own cmux surface, and prove it landed. Looks
-// before typing, and sends Enter only when the pointer moved to n without the
+// Type option n into the ask's own terminal, and prove it landed. run
+// answers deliver's verbs (read-screen, send, send-key) for that terminal:
+// tmuxRun for a pane of the seamux app's tmux, a fake in a probe. With none
+// nothing is typed and the chat prompt takes the answer. Looks before typing, and sends Enter only when the pointer moved to n without the
 // prompt resolving. Never blind. (crew-board ask.rs deliver, ADR 0003.)
 // The third value says whether the digit reached the terminal at all: when
 // it did not, nothing changed there and the pick may be tried again.
-export async function deliver(surface, n, label, run = cmuxRun) {
+export async function deliver(surface, n, label, run = null) {
   if (!surface) return [false, `the ask recorded no terminal surface — press ${n} in the terminal`, false];
+  if (!run) return [false, `answer ${n} in the chat prompt — this page shows the options but cannot type there`, false];
   let [rc, screen] = run(["read-screen", "--surface", surface, "--lines", "60"]);
   if (label && (rc !== 0 || !squash(screen).includes(squash(label))))
     return [false, `the terminal is not showing this question — switch to it, then press ${n}`, false];
   let out;
   [rc, out] = run(["send", "--surface", surface, String(n)]);
-  if (rc !== 0) return [false, `cmux send failed (${out.trim().slice(0, 80)}) — press ${n} in the terminal`, false];
+  if (rc !== 0) return [false, `the send failed (${out.trim().slice(0, 80)}) — press ${n} in the terminal`, false];
   for (let attempt = 0; attempt <= CONFIRM_TRIES; attempt++) {
     if (attempt > 0) await new Promise(r => setTimeout(r, CONFIRM_GAP));
     [rc, screen] = run(["read-screen", "--surface", surface, "--lines", "60"]);
@@ -348,13 +346,14 @@ async function answerOne(id, nRaw, run) {
   if (n < 1 || n > options.length) return [false, false, `option ${n} is not one of ${options.length}`];
   if (ask.answer) return [false, false, `already answered: ${ask.answer.n ?? 0}`];
   const label = String(options[n - 1].label || "");
-  // Typing happens only where the ask recorded a cmux surface or tmux pane. Anywhere else
-  // the page records the pick and the chat prompt stays the answer of record.
-  // An ask from a pane of the app's tmux is typed through tmux, into the
-  // pane it recorded; any other through cmux. A probe's fake runner wins.
+  // Typing happens only into the tmux pane the ask recorded (a pane of the
+  // app's tmux); a probe's fake runner wins. A surface with no tmux pane is
+  // refused by deliver, nothing typed, and the chat prompt takes the answer.
+  // With no surface at all the page records the pick and the chat prompt
+  // stays the answer of record.
   const tm = tmuxTarget(ask.tmux);
   const [delivered, detail, typed] = ask.surface
-    ? await deliver(String(ask.surface), n, label, run || (tm ? tmuxRun(tm) : cmuxRun))
+    ? await deliver(String(ask.surface), n, label, run || (tm ? tmuxRun(tm) : null))
     : [false, `answer ${n} in the chat prompt — this page shows the options but cannot type there`, false];
   // Nothing reached the terminal: record nothing, so the pick can be made
   // again once the question is on screen. A digit that was typed (even
@@ -448,7 +447,7 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
       }
       if (p.startsWith("/check/")) {
         let verb = p.slice("/check/".length);
-        if (!["run", "answer", "tab", "evidence", "proof"].includes(verb)) return reply(res, 404, '{"error":"no such path"}');
+        if (!["run", "answer", "evidence", "proof"].includes(verb)) return reply(res, 404, '{"error":"no such path"}');
         if (verb === "proof" && one("attach") === "1") verb = "attach";
         if (!tokenOk()) return deny(`/check/${verb}`);
         let args;
@@ -507,6 +506,21 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
           log(`OK   scenarios ${op} ${slug} ${id}`);
           return reply(res, 200, { ok: true });
         } catch (e) { return reply(res, 400, { ok: false, detail: e.message }); }
+      }
+      // A browser check's frames page (serve/check.js): the plan's own
+      // token, so it reads /check/evidence as the plan page does.
+      const watch = p.match(WATCH_PATH);
+      if (watch) {
+        const [slug, n, id] = [unquote(watch[1]), watch[2], unquote(watch[3])];
+        if (!SLUG_OK.test(slug) || !CHECK_ID_OK.test(id) || !planPage(slug)) return reply(res, 404, '{"error":"no such check"}');
+        // A check the plan does not have (or has retired) gets no page either.
+        const inc = ((readState(slug) || {}).increments || []).find(i => i.n === Number(n));
+        const check = inc && checksOf(inc)[id];
+        if (!check || check.retired) return reply(res, 404, JSON.stringify({ error: `no such check: increment ${n} of ${slug} has no check "${id}"` }));
+        const html = asset("check.html").replaceAll("__TITLE__", () => escHtml(`${id} · ${slug} increment ${n}`));
+        const boot = asset("check.js").replace("__TOKEN__", () => token).replace("__SLUG__", () => slug)
+          .replace("__N__", () => n).replace("__ID__", () => id);
+        return send(res, 200, "text/html; charset=utf-8", injectFirst(html, boot));
       }
       if (p.startsWith("/plan/")) {
         const seg = unquote(p.slice("/plan/".length)).trim();

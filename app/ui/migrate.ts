@@ -1,23 +1,22 @@
-// The launch banner at the top of the Dock: sessions on the other backend
-// that can move onto this app's, and tmux panes that stopped with their
-// server and can restart (crates/seamux-app/src/migrate_app.rs).
+// The launch banner at the top of the Dock: tmux panes that stopped with
+// their server and can restart (crates/seamux-app/src/migrate_app.rs).
 //
 // It never blocks the app, and it is one line in the rail whatever it says:
 // what waits, the one-click "all" button, Review and Later. Review opens the
 // list in a popover anchored under the banner, floating over the rail and
 // the terminal, so the board under the banner never moves. In the list a
-// row is its own button (click, or Enter): it restarts, moves or brings back
-// that one; a busy one (working, or waiting on you) is asked to move once
-// idle instead, and the banner moves it when it gets there. × forgets a row.
+// row is its own button (click, or Enter): it restarts that one; a busy one
+// (working, or waiting on you) is asked to restart once idle instead, and
+// the banner restarts it when it gets there. × forgets a row.
 // Later hides the banner until the next launch, and it hides itself once
-// nothing is left to move (after a line on how it went). When all that is
+// nothing is left to restart (after a line on how it went). When all that is
 // left failed, the line says so with Try again and Dismiss, and the list
 // names each failure on its own row with its own Try again: a failed
 // restart stays on offer (the registry keeps its gone pane), so trying again
 // is the same apply.
 import { invoke } from "@tauri-apps/api/core";
 
-type Kind = "adopt" | "resume" | "restart" | "revive";
+type Kind = "restart";
 type Offer = { kind: Kind; pane: string; ws: string; title: string; cwd: string; claude: string; state: string; busy: boolean };
 
 /** How often a queued busy session is looked at again. */
@@ -73,22 +72,18 @@ function button(text: string, cls = ""): HTMLButtonElement {
 const key = (o: Offer) => `${o.kind}:${o.pane.toUpperCase()}`;
 const nameOf = (o: Offer) => o.title || o.cwd.split("/").pop() || o.pane.slice(0, 8);
 
-/** What waits, by kind. `short` is the banner's own line, where the rail is
- *  narrow ("8 sessions stopped"); the long form ("... with tmux") is its
- *  tooltip and the popover's heading. */
+/** What waits. `short` is the banner's own line, where the rail is narrow
+ *  ("8 sessions stopped"); the long form ("... with tmux") is its tooltip
+ *  and the popover's heading. */
 export function summary(offers: Offer[], short = false): string {
-  const n = (k: Kind) => offers.filter((o) => o.kind === k).length;
-  const s = (c: number, one: string, many: string) => (c === 1 ? one : many.replace("#", String(c)));
-  const parts: string[] = [];
-  if (n("adopt")) parts.push(s(n("adopt"), "1 cmux session can move here", "# cmux sessions can move here"));
-  if (n("resume")) parts.push(s(n("resume"), "1 session can move to cmux", "# sessions can move to cmux"));
-  if (n("restart")) parts.push(short ? s(n("restart"), "1 session stopped", "# sessions stopped") : s(n("restart"), "1 session stopped with tmux", "# sessions stopped with tmux"));
-  if (n("revive")) parts.push(s(n("revive"), "1 cmux workspace can come back here", "# cmux workspaces can come back here"));
-  return parts.join(" · ");
+  const n = offers.filter((o) => o.kind === "restart").length;
+  const s = (one: string, many: string) => (n === 1 ? one : many.replace("#", String(n)));
+  if (!n) return "";
+  return short ? s("1 session stopped", "# sessions stopped") : s("1 session stopped with tmux", "# sessions stopped with tmux");
 }
 
-function verb(o: Offer): string {
-  return o.kind === "restart" ? "Restart" : o.kind === "revive" ? "Bring back" : "Move";
+function verb(_o: Offer): string {
+  return "Restart";
 }
 
 export class MigrateBanner {
@@ -348,7 +343,7 @@ export class MigrateBanner {
     }
     this.el.hidden = false;
     this.el.classList.remove("done", "failed");
-    this.setLine(summary(offers, true), offers.length === offers.filter((o) => o.kind === "restart").length ? `${offers.length} stopped` : `${offers.length} waiting`);
+    this.setLine(summary(offers, true), `${offers.length} stopped`);
     this.line.title = summary(offers);
     const idle = this.idle();
     this.acts(...(idle.length ? [this.all] : []), this.review, this.later);
@@ -468,15 +463,9 @@ export class MigrateBanner {
       always = true;
     } else {
       if (said) r.append(el("span", `migrate-state${o.busy ? " busy" : ""}`, said));
-      // Where it moves; a restart's heading already says why it stopped.
-      if (o.kind !== "restart") {
-        const where = el("span", "migrate-where", o.kind === "resume" ? "to cmux" : "from cmux");
-        where.title = o.kind === "revive" ? "Resumes its last conversation in this app's own terminal" : "";
-        r.append(where);
-      }
     }
     if (this.running.has(k)) {
-      hint = `${o.kind === "restart" ? "restarting" : o.kind === "revive" ? "bringing back" : "moving"}…`;
+      hint = "restarting…";
       act = null;
       always = true;
     } else if (!bad && o.busy && this.queued.has(k)) {
@@ -498,7 +487,7 @@ export class MigrateBanner {
       r.addEventListener("click", () => go());
     } else r.setAttribute("aria-disabled", "true");
     const no = button("×", "migrate-no");
-    no.title = o.kind === "restart" ? "Don't restart it, and forget it" : o.kind === "revive" ? "Leave it in cmux" : "Leave it where it is";
+    no.title = "Don't restart it, and forget it";
     no.setAttribute("aria-label", no.title);
     no.addEventListener("click", () => void this.decline(o));
     // One Tab stop a row: the row's action. Delete or Backspace on it does
@@ -525,7 +514,7 @@ export class MigrateBanner {
     this.draw();
     try {
       await invoke<string>("migrate_apply", { kind: o.kind, pane: o.pane });
-      const v = o.kind === "restart" ? "restarted" : o.kind === "revive" ? "brought back" : "moved";
+      const v = "restarted";
       this.moved.set(v, (this.moved.get(v) ?? 0) + 1);
       this.failed.delete(k);
       this.failedOffers.delete(k);
@@ -555,13 +544,13 @@ export class MigrateBanner {
     // Given up on: its failure no longer needs saying.
     this.failed.delete(key(o));
     this.failedOffers.delete(key(o));
-    if (o.kind === "restart") {
-      try {
-        await invoke("migrate_forget", { pane: o.pane });
-      } catch (e) {
-        this.tell(String(e));
-      }
+    try {
+      await invoke("migrate_forget", { pane: o.pane });
+    } catch (e) {
+      this.tell(String(e));
     }
+
+
     this.draw();
   }
 

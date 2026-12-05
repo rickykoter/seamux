@@ -3,9 +3,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>crew · who needs you</title>
 <!--
-  Inert by design. There is deliberately no script tag in this file: render.js is pushed
-  with every update via `cmux browser addscript`, because a resident window.render was
-  found to be unreachable from a pushed script (isolated world), while the DOM is shared.
+  Inert by design. There is deliberately no script tag in this file: whoever shows the
+  board adds render.js and intent.js (the intent server's /board page puts them before
+  </body>; the seamux app imports them into its own page), and the two share only the DOM.
   board_probe.mjs asserts both that absence and the five ids below.
 
   The contract with render.js, and nothing more:
@@ -33,7 +33,7 @@
   the mood class crosses the wire. The sprites themselves are GENERATED: edit
   board/sprites/*.json and run `seamux sprites` to rewrite the SPRITES block.
 
-  Moods render.js sets on #cat (crew.swift's catMood() named them):
+  Moods render.js sets on #cat (the retired sidebar's catMood() named them):
     swat  a human is being waited on      nap  nothing is happening
     pace  anything working or broken
 
@@ -43,7 +43,7 @@
   .top > svg.dial + .nm + .badge (framed by the app, .bs holds the badge and
   the ⋯), .said (may contain <b> and <code>, and on an attend card a leading
   .rsn, its reason),
-  .feed > .feedbar, .pns > .pn (a pane, data-a="pane": + .agent or .term and
+  .pns > .pn (a pane, data-a="pane": + .agent or .term and
   its state, .wait/.work/.idle/.end/.unk/.sh, holding .pg, .pk, .pw and
   .ptag.plan/.outside), .pns > .ag (a pane's background sub-agent or run,
   data-a="agent" or "run" with data-path; + .run/.ok/.bad/.unk, + .new on
@@ -107,7 +107,7 @@
   --role-primary: var(--ef-fg); --role-on-primary: var(--ef-ink);
   --role-link: var(--ef-text-accent); --role-focus: var(--ef-accent);
   /* terminal: the app's terminals draw with these in every mode, whatever a
-     cmux or Ghostty config names (that config sets only the font). Ground,
+     Ghostty config names (the app reads only the font from it). Ground,
      words, cursor and selection, then the 16 ANSI slots (0-7 black, red,
      green, yellow, blue, magenta, cyan, white; 8-15 their brights). Dark is
      Ghostty's Everforest Dark Hard. Each slot a program prints words in is
@@ -238,7 +238,7 @@
   /* The confetti's pale bit. */
   --spark:#F5F5F7;
   /* How light a worktree's own colour is held when it washes a card's
-     corner (.row.owned): cmux's are dark, Everforest's light. */
+     corner (.row.owned): some are dark, Everforest's light. */
   --own-lo:.62; --own-hi:.8;
   /* ...and when it rings the card the app shows (intent.js .appsel): 3:1
      on the ground in both themes. */
@@ -583,7 +583,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    behind the dial that fades out before the words, so it reads as whose
    card, not how it is doing (a dot or a stripe read as one more state).
    The colour's lightness is held per theme (--own-lo/--own-hi) so a dark
-   cmux colour still shows and the ground under the name keeps 4.5:1. */
+   worktree colour still shows and the ground under the name keeps 4.5:1. */
 .row.owned,.kids>.row.kid.owned{--own-w:oklch(from var(--own) clamp(var(--own-lo),l,var(--own-hi)) c h);
   --own-r:oklch(from var(--own) clamp(var(--ring-lo),l,var(--ring-hi)) c h);
   background-image:radial-gradient(150px 64px at 0 0,color-mix(in oklch,var(--own-w) 30%,transparent),color-mix(in oklch,var(--own-w) 0%,transparent) 85%)}
@@ -739,6 +739,19 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .foot>.prp.done{border:0;padding:0;color:var(--grey)}
 .prp>.x{color:var(--wilt-tx)} .prp>.r{color:var(--running-t)} .prp>.ok{color:var(--pr-open)}
 .foot>.prp:hover{filter:brightness(1.25)}
+/* The session's task list (render.js todoList): its own full-width line
+   under the facts, a marker a task drawn in CSS, no glyph font. Done tasks
+   are struck and dimmed; the one in flight is a filled dot in the running
+   colour; a waiting one is a hollow ring. Sans, like the progress words. */
+.foot>.todo{flex:1 0 100%;list-style:none;margin:2px 0 0;padding:0;
+  font:var(--fs-1)/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:var(--fg2)}
+.todo>li{display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.todo>li::before{content:"";flex:none;width:6px;height:6px;box-sizing:border-box;border-radius:50%;
+  border:1.5px solid var(--edge);transform:translateY(-1px)}
+.todo>li.now::before{border-color:var(--running-t);background:var(--running-t)}
+.todo>li.done{color:var(--grey);text-decoration:line-through;text-decoration-color:var(--edge)}
+.todo>li.done::before{border-color:var(--grey);background:var(--grey)}
+.todo>li.more{color:var(--grey)} .todo>li.more::before{border:0}
 /* Uncommitted work: a small hollow ring in the neutral text tier, then the
    word, small. Not a dot and not amber, so it is not read as a status or as
    "needs you"; the ring alone was a glyph you had to hover to read. A footer
@@ -766,15 +779,6 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .foot>.end{display:inline-flex;align-items:center;gap:9px;margin-left:auto;
   overflow:visible;max-width:none}
 .foot>.end>.cost{margin-left:0}
-
-/* --- the reply window -------------------------------------------------- */
-/* The animation's DURATION is the time remaining, set inline per row, so the
-   bar drains in real time and empties exactly when the window closes. No
-   resident timer, and nothing to go stale between pushes. */
-@keyframes drain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
-.feed{margin-top:7px;height:3px;border-radius:2px;background:var(--bg2);overflow:hidden}
-.feedbar{display:block;height:100%;border-radius:2px;background:var(--attend);
-  transform-origin:left center;animation:drain linear 1 forwards}
 
 /* --- a quiet row ------------------------------------------------------- */
 /* One line: the dot, the name, then its ghost buttons (diff, pr) or, with none,
@@ -1046,7 +1050,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 <body>
 <header>
   <!-- The shelf is the full width of the board and the cat walks the length of it.
-       fa-cat / md-cat exist in cmux's icon set as font glyphs, but a glyph cannot
+       fa-cat / md-cat exist as font glyphs, but a glyph cannot
        flick its tail, so the cat is drawn here instead. -->
   <div id="shelf">
     <!-- The sky behind the shelf: render.js sets data-sky from the local hour
@@ -1068,7 +1072,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 <div id="rows" data-prev="{}" data-open="[]">
   <!-- Overwritten by the first push. Present so a restored-but-unpushed surface
        explains itself instead of looking broken. -->
-  <div class="empty">Waiting for the first push.<br>The listener pushes on startup, on workspace events and every 120s — <code>crew listen status</code></div>
+  <div class="empty">Waiting for the first push.<br>The seamux app pushes on startup, on workspace changes and every 120s.</div>
 </div>
 <div id="quiet"></div>
 <details id="news" hidden>

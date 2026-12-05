@@ -5,7 +5,8 @@ The repo is the source of truth, and since 0.3.0 most of it is also what runs.
 marketplace, so Claude Code reads deep-plan, restack, bash-guard and
 seamux-mods straight from it: an edit plus `/reload-plugins` is live, with no
 version bump and no copy. crew is the one plugin that is also copied, because
-cmux, launchd and the intent server address it by a path that must not move.
+the seamux app, launchd and the intent server address it by a path that must
+not move. The path keeps its old `cmux` name.
 `crew doctor` compares that copy with the plugin every time, so an edit made
 in the live tree is a red check rather than a thing you have to remember.
 
@@ -18,7 +19,7 @@ in the live tree is a red check rather than a thing you have to remember.
 | `deep-plan/`, `restack/`, `bash-guard/`, `seamux-mods/` | the checkout itself (folder marketplace; `claude plugin list` says "Read from") or, with `install.sh --github`, Claude's cached copy of the published version |
 | `crew/` | the checkout for Claude's hooks; `~/.config/cmux/crew/` for everything else, copied there by `crew apply` (replace-with-backup) |
 | `deep-plan/lib/deep-plan.shim`, `restack/lib/restack.shim` | `~/.local/bin/{deep-plan,restack}`, written by each engine's `setup` |
-| `crew/config/*` | rendered by `crew apply` into `cmux.json` and the Dock files |
+| `crew/config/*` | copied with the rest of `crew/` (only the ccusage pricing table now) |
 
 Never edit the crew tree in place: `crew doctor` (or `crew drift`, or
 `install.sh --check`) finds it, and the fix is to make the change in the
@@ -46,8 +47,8 @@ snapshot `installed_plugins.json` records (`crew/bin/crew-plugin-root`).
   on every update, so the 3.4MB file lives in the data tree.
 - `~/.claude/deep-plan/engine.json` and `~/.claude/restack/engine.json` — the
   engine pointers (`{root, version, mermaid?}`), written by each plugin's
-  SessionStart hook and refreshed by every run. The board's go chip, triage,
-  the intent server and the shims find the engines through them. Regenerable:
+  SessionStart hook and refreshed by every run. The board's go chip, the
+  intent server and the shims find the engines through them. Regenerable:
   losing one costs one run.
 - `~/.claude/deep-plan/ext/` — extension verbs (`$DEEP_PLAN_EXT`).
   `deep-plan <verb>` falls through to `ext/<verb>.mjs` when no built-in matches,
@@ -63,14 +64,10 @@ snapshot `installed_plugins.json` records (`crew/bin/crew-plugin-root`).
   of the repo), and its run state is
   `$(git rev-parse --absolute-git-dir)/seamux-restack.json` — per worktree,
   never in the work tree, gone when the clone is.
-- `~/.config/cmux/cmux.json` — owned by `crew apply`, which renders it whole
-  because cmux has no config include mechanism (`docs/FINDINGS.md`).
-- `activePaneBorderColor` inside it — **runtime state, not a preference.** It is
-  global in cmux, and `crew-frame` rewrites it on every workspace switch to
-  follow the selected workspace's identity colour. Do not put it in an overlay:
-  the merge lands, and the next switch overwrites it. Diffing a rendered
-  `cmux.json` before and after a change will also show this key moving for
-  reasons unrelated to what you changed.
+- `~/.config/cmux/cmux.json`, `~/.config/cmux/dock.json` and a repo's
+  `.cmux/dock.json`: an earlier `crew apply` wrote these for cmux. crew no
+  longer renders or reads them, and a new apply leaves them as they are;
+  delete them by hand if you no longer use cmux.
 - `~/.claude/settings.json` — Claude's. seamux writes two things there, through
   `seamux merge_settings`: `statusLine` (`<seamux> statusline`, only when absent
   or when it is crew's own) and the two push flags (only when absent). No hook entries: each
@@ -80,8 +77,7 @@ snapshot `installed_plugins.json` records (`crew/bin/crew-plugin-root`).
 
 **`--main-repo` must be shell-expanded.** The path is baked into the live tree,
 and if it reaches `crew apply` as the literal `$HOME/...` you get those four
-characters: `[ -d "$MAIN/.git" ]` fails, so the project Dock is skipped, and
-`crew-digest`'s default becomes a path that never expands. Always:
+characters: `[ -d "$MAIN/.git" ]` fails, and `crew-digest`'s default becomes a path that never expands. Always:
 
 ```sh
 ./install.sh --main-repo "$HOME/code/your-repo"
@@ -102,12 +98,6 @@ test "$(grep -rl __MAIN_REPO__ ~/.config/cmux/crew | wc -l)" -eq 0
 rewrites every whole `__MAIN_REPO__` in the live tree, including any the code
 compares against. The comparisons in `crew/bin/crew` are written
 `"__MAIN_""REPO__"` so the baked copy still recognises an unbaked file.
-
-**`crew apply` takes no new `cmux.json` backup when it has already run here.**
-Its guard is `! grep -q crew-triage` on `cmux.json`. Once crew has rendered it,
-the grep hits, so apply deliberately keeps the *pre-crew* backup (so `crew
-uninstall` can still get you home) and takes no new one while rewriting the
-file. Back it up yourself before an apply you are unsure about.
 
 **Hooks bind at session start.** Every Claude session older than an install is
 on the old wiring and fails *silently*. Per session: `crew status` → `crew

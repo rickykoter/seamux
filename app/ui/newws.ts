@@ -451,8 +451,8 @@ export class NewWorkspace {
         this.close();
         this.onMade(made.workspaceId);
       } else {
-        // Made, but cmux's lists did not name it yet: say where it is.
-        this.tell(`${made.branch} is open in cmux as ${made.workspaceRef || "a new workspace"}; pick it in the Dock when it shows.`);
+        // Made, but the lists did not name it yet: say where it is.
+        this.tell(`${made.branch} is open as ${made.workspaceRef || "a new workspace"}; pick it in the Dock when it shows.`);
         this.made = true;
         this.create.textContent = "Done";
         this.create.disabled = true;

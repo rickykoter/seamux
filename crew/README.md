@@ -1,16 +1,16 @@
 # crew
 
-A cmux layer that answers one question at a glance: **which of my agents needs
+A layer over the seamux app that answers one question at a glance: **which of my agents needs
 me, and what was it doing?**
 
 Twelve worktrees of one Ruby monolith, a dozen Claude sessions, and a habit of
-walking away mid-turn. cmux already renders all of that; crew fills in what it
+walking away mid-turn. The app runs all of that; crew fills in what it
 cannot know on its own — which branch's ticket a workspace belongs to, how far
 through its plan Claude is, and whether a finished turn actually left something
 worth looking at.
 
 ```
-  Claude Code hooks ──▶ seamux-hook.sh ──▶ seamux crew-hook ──▶ cmux socket ──▶ cmux's sidebar
+  Claude Code hooks ──▶ seamux-hook.sh ──▶ seamux crew-hook ──▶ pane files + the app's registry
        │                                                  ▲           │
        └── ~/.claude/tasks/<session>/*.json ──────────────┘           ▼
               (authoritative plan state, read not parsed)     seamux app: Board tab,
@@ -23,9 +23,9 @@ worth looking at.
 and `crew apply` links each tool's old name (`crew-sync`, `crew-resume`, …) to
 it. crew's Python implementations are gone (plan sunset-crew-python); the
 probes in `tools/` are still Python and node, and drive this checkout's
-`seamux` from outside. The Swift sidebar board and the Dock board are retired.
-Below, a name such as `triage` or `workspaces` is the `seamux` tool of that
-name. Design notes about the sidebar are kept as history.
+`seamux` from outside. crew used to drive cmux; it no longer touches it, and
+the app's tmux is the only backend (ADR 0130). Below, a name such as
+`workspaces` is the `seamux` tool of that name.
 
 ## Why these things and not others
 
@@ -37,11 +37,11 @@ Built against measured usage, not guesses. From `~/.claude/usage-data`
 | Time to answer Claude | median 203s, **40% >5min**, 76 >20min | Notification triage + the board, so coming back is cheap |
 | Session length | median 238 min | Long-lived workspaces earn real names and progress bars |
 | Worktrees | 12+ on one repo | Ticket naming, stable per-ticket color, group icons |
-| Tool mix | Bash 2382, Edit 1130, Task\* 152 | Dock puts the verification loop on screen; plan goes to the sidebar |
+| Tool mix | Bash 2382, Edit 1130, Task\* 152 | the plan and its checks sit beside the terminal; the session's task list goes on the board card |
 | Subagents | 73 `Agent` calls | `suppressSubagentNotifications` on |
 
 Everything is reversible in one command, and nothing here can fail a Claude
-turn: every hook exits 0 and every cmux call is fire-and-forget.
+turn: every hook exits 0 and every registry write is fire-and-forget.
 
 ## Opening the board
 
@@ -51,22 +51,18 @@ server-sent events, its buttons acting on the same origin.
 | How | What it does |
 |---|---|
 | **Option-Space** (or Control-Option-Space) | summons the seamux app's overlay; its **Dock** tab is the board |
-| **`cmd+k c`** in cmux | opens `http://127.0.0.1:7345/board` in a cmux browser tab |
 | `open http://127.0.0.1:7345/board` | the same page in any browser on this machine |
 
-The port is `CREW_INTENT_PORT` (default 7345). crew-listen keeps the intent
-server up; `crew doctor` reports whether it runs the installed code.
+The port is `CREW_INTENT_PORT` (default 7345). The seamux app keeps the
+intent server up; `crew doctor` reports whether it runs the installed code.
 
 ## Layers
 
 | Layer | What it does |
 |---|---|
 | `hooks/seamux-hook.sh` | One entry point for every Claude hook event; `seamux crew-hook` does the work |
-| `seamux triage` | Decides which notifications earn a banner |
 | `seamux crew-board` + `board/` | The board: ranked state, served at `/board` with `render.js` and `intent.js` |
-| `config/cmux.jsonc` | Settings, workspace groups, actions, plus-button |
-| `config/dock.json` | Checks / Git / Spec / DB, for the monolith |
-| `bin/crew-diff` | Turn / branch / PR / per-commit diffs, one keystroke away |
+| `bin/crew-diff` | Turn / branch / PR / per-commit diffs, each opened in lookout |
 | `bin/crew-code` | The VS Code desktop app, one window per worktree |
 | `bin/crew-worktree` | New worktree in any repo, able to commit, + Claude |
 | `bin/crew-spec` | The repo's test suite (npm, pytest, cargo or go), or your crew-local harness |
@@ -76,12 +72,12 @@ server up; `crew doctor` reports whether it runs the installed code.
 | Event | Effect |
 |---|---|
 | `SessionStart` | Workspace → `PROJ-961 · graphql-db-schema-updates`, tab → `dir · branch`, color hashed from the ticket |
-| `PreToolUse` | Release any lane override so cmux resumes inferring `working`; after a turn-end ask, also `phase:working` |
-| `PreToolUse` on `AskUserQuestion` | `phase:waiting` + `needs-attention` the moment a question goes up, with the question as the banner — no Notification fires for this, so without it the row sat in Idle under an open prompt. A `question-<ws>` marker tells crew-sync to keep the phase while cmux still says `running` |
+| `PreToolUse` | Release any lane override; after a turn-end ask, also `phase:working` |
+| `PreToolUse` on `AskUserQuestion` | `phase:waiting` + `needs-attention` the moment a question goes up, with the question as the banner — no Notification fires for this, so without it the row sat in Idle under an open prompt. A `question-<ws>` marker tells crew-sync to keep the phase while the pane still shows a running Claude |
 | `PostToolUse` on `AskUserQuestion` | Answered or dismissed: drop the marker, release the lane, `phase:working` |
-| `PostToolUse` on `Task*` | `set-progress`, `todo set`, and a pill naming the task in flight |
+| `PostToolUse` on `Task*` | progress, and a pill naming the task in flight; crew-sync carries the session's task list to the registry as a `todo` fact (ADR 0132) |
 | `Notification` | `phase:waiting` — the *only* thing that opens "Needs you" — lane → `needs-attention`, banner |
-| `Stop` | Clear `phase`, so the row leaves "Needs you"; lane → `review` **only if** the tree is dirty or ahead of upstream; clear the pill; sidebar-only turn record. With TypeSafe on, a background check may then promote the turn to waiting (below) |
+| `Stop` | Clear `phase`, so the row leaves "Needs you"; lane → `review` **only if** the tree is dirty or ahead of upstream; clear the pill. With TypeSafe on, a background check may then promote the turn to waiting (below) |
 | `UserPromptSubmit` | You replied: drop a turn-end ask, release the lane, `phase:working` |
 | `SessionEnd` | Release the lane, clear the pill |
 
@@ -93,21 +89,12 @@ read both.
 
 ## Diffs
 
-`cmd+k` is the prefix, free in both cmux's bindings and Ghostty's.
-
-| Chord | Opens |
-|---|---|
-| `cmd+k d` | the picker — turn, branch, PR, and every commit on the branch |
-| `cmd+k t` | changes since Claude's last turn |
-| `cmd+k b` | branch vs merge base |
-| `cmd+k u` | unstaged |
-| `cmd+k p` | the open pull request |
-
-cmux's own `cmux diff` has `--unstaged`, `--staged`, `--branch` and
-`--last-turn` built in, but no per-commit source. Since it renders any unified
-patch handed to it on stdin, `git show <sha> | cmux diff -` fills that in — which
-is all `crew-diff <n>` is. Ranges work the same way: `2-4` in the picker diffs
-the 4th-newest commit through the 2nd.
+`crew-diff` opens every diff as a lookout review beside the pane it runs
+from, with files ranked by risk and threads on their lines (ADR 0112).
+lookout's own sources cover the turn, the branch and a commit range; unstaged,
+staged and the PR go in as a patch file kept in crew's cache, so a second run
+refreshes the same review. Ranges work in the picker too: `2-4` diffs the
+4th-newest commit through the 2nd.
 
 ```
 crew-diff                  the picker
@@ -119,17 +106,14 @@ crew-diff range <a> <b>
 crew-diff <n>              the nth commit in the picker list
 ```
 
-Two things it does that `cmux diff` alone does not: it refuses to open an empty
-viewer on a clean tree, and `turn` still works from a Dock pane or a second
-split. (`--last-turn` is scoped to the *calling* surface's baseline, so
-`crew-diff` resolves the workspace's Claude session from the hook store and
-passes `--session` explicitly.)
+It refuses to open an empty review on a clean tree, and `turn` still works
+from a shell beside Claude: lookout's `--turn` reads the session from
+`CLAUDE_CODE_SESSION_ID`, which that shell lacks, so `crew-diff` reads the
+session from the pane's file.
 
 ## Sessions
 
-`cmd+k r` ("Find a workspace…" in the palette), or `crew-resume`. Also a
-**Sessions** Dock control, in every workspace: the global Dock carries it as
-well as each repo's. The search bar is the picker's second line; start typing.
+`crew-resume`. The search bar is the picker's second line; start typing.
 
 A finder over workspaces, not transcripts. Claude keeps one JSONL transcript
 per session under `~/.claude/projects/`, and there are hundreds of them here;
@@ -138,7 +122,7 @@ what you are usually after is one of a dozen workspaces. So the picker shows
 
 | Mark | State | `⏎` does |
 |---|---|---|
-| `●` | **live**: open in cmux now | jump to it |
+| `●` | **live**: open in the app now | jump to it |
 | `◒` | **archived**: closed by crew's archive, and remembered | restore it with its title and color, resuming its Claude |
 | `○` | **past**: the directory exists, nothing is open | resume its latest session in a new workspace |
 | `✕` | **gone**: the worktree was removed | print the transcript path; nothing can resume there |
@@ -171,8 +155,8 @@ characters finds its row. Rows are ordered by that score,
 then by state (live first), then by recency. Nothing on this path talks to the
 network.
 
-**Archive** is the third way out of the sidebar, between closing a workspace
-for good and reclaiming its worktree (ADR 0022). It closes the cmux workspace,
+**Archive** is the third way off the board, between closing a workspace
+for good and reclaiming its worktree (ADR 0022). It closes the app's workspace,
 and `~/.cache/cmux-crew/archive.json` keeps what a close loses: the title, the
 color, the branch and the Claude session id. The worktree, branch and transcript
 already survive a close. Archive refuses while the agent is mid-turn or waiting
@@ -189,22 +173,12 @@ tens of megabytes, so each is read as a slice from each end — the fields worth
 having sit in the opening records (cwd, branch, first prompt) and near the close
 (`ai-title`, `last-prompt`).
 
-### Why this is not part of the board
-
-The board would be the obvious home, and it cannot work there. The custom
-sidebar interpreter has no `@State`, so `TextField` and every other input
-control is unavailable — there is no way to express a search box. It also binds
-only to cmux's own workspace data; arbitrary files like Claude transcripts are
-not reachable. See FINDINGS.md.
-
 ## Sweep
 
-`cmd+k s` ("Sweep workspaces…"), `crew-sweep`, or the **Sweep** Dock control
-(global and per-repo, like Sessions). A once-a-day pass over everything that
+`crew-sweep`. A once-a-day pass over everything that
 could be put away, one card at a time.
 
-It looks machine-wide, because cmux is: every live workspace in every window,
-every archive record, and every worktree of each repo those point at. A card is
+It looks machine-wide: every live workspace in the app, every archive record, and every worktree of each repo those point at. A card is
 one of:
 
 | | |
@@ -244,21 +218,8 @@ merged first, then the longest idle. The finder never asks Jev anything.
 
 ## The Wake
 
-Tap the aqua wake icon at the right end of any board row, beside its spend. It
-switches to that row's workspace and opens the Wake, its Artifact Log, in the
-workspace's own Wake tab group: a split at the right, focused and widened to at
-least 80% of the window. Whatever you open from the Wake lands in a second tab
-in that group, widened the same way, and nothing else goes there. Each
-workspace has its own group, so tapping wake on a row elsewhere opens or
-reuses that workspace's group and leaves this one where it is. A Wake tab you
-drag out of the group stays where you put it; the next open goes to the group.
-
-The split is not in the Dock because cmux has no command to widen the Dock.
-It reads the Dock's width once, at launch, and `resize-pane` doesn't reach Dock
-panes. A Wake tab left in the Dock by an older crew is closed the first time
-the Wake opens.
-
-Sessions leave things all over the place: scratch scripts and screenshots in
+The Wake is a workspace's Artifact Log: the seamux app shows it beside the
+terminal and as its own tab. Sessions leave things all over the place: scratch scripts and screenshots in
 `/private/tmp` scratchpads, plans and reviews in `~/.claude/plans`, docs in the
 worktree, claude.ai artifacts behind a URL, and commits. The Wake ties each one
 back to when it was made, in which session and on which branch, and the prompt
@@ -308,13 +269,13 @@ crew-artifacts index           what the Stop hook runs, detached, at each turn e
 ```
 
 Each turn's Stop hook indexes every transcript that has grown since the last
-run, so sessions run outside cmux show up at the next cmux turn end. If a
+run, so sessions run outside the app show up at the next turn end in it. If a
 transcript is pruned before any run reads it, its rows are lost for good.
 
 ## VS Code
 
 ```
-crew-code           open or focus the window for this worktree   (cmd+k e)
+crew-code           open or focus the window for this worktree
 crew-code <path>    the same, for a specific worktree
 crew-code status    whether this worktree has a window, and what else is open
 crew-code windows   one open window folder per line (machine readable)
@@ -323,7 +284,7 @@ crew-code windows   one open window folder per line (machine readable)
 The **desktop app**, one window per worktree. There is no server, no port, and
 nothing to stop — closing the window is the whole teardown.
 
-**Why not `serve-web`.** crew used to run `code serve-web` in a cmux browser
+**Why not `serve-web`.** crew used to run `code serve-web` in a browser
 pane, which kept the editor beside the agent terminal. It cost too much:
 serve-web runs out of its own extension directory carrying only VS Code's
 built-in extensions, so every marketplace plugin was missing, and its
@@ -352,21 +313,12 @@ VS Code's Source Control is on `dev/…-proj-961`, with no extra wiring. Routing
 path-exact rather than basename-matched: the primary checkout's `Rakefile` and a
 worktree's `Rakefile` each land in their own window.
 
-**Cmd-click.** `app.preferredEditor` points at `crew-code-open`, so Cmd-clicking
-a path in a terminal — and double-clicking in the file explorer — opens that
-file in its worktree's window. cmux appends only the path (see FINDINGS.md), but
-`crew-code-open` also accepts a `:line` or `:line:col` suffix and carries it
-through to `--goto`, which is what makes it useful by hand.
+**Opening a file.** A file the board or the Wake opens from a worktree goes
+through `crew-code-open`, which opens it in that worktree's window. It also
+accepts a `:line` or `:line:col` suffix and carries it through to `--goto`.
 
-This needs `app.openSupportedFilesInCmux: false`, which crew sets. Otherwise
-cmux previews every file type it can handle and `preferredEditor` only ever
-sees the leftovers, so a `.rb` click would never reach VS Code. The cost is
-that PDFs, images, and video go to VS Code too — it renders images fine and
-PDFs poorly. Flip it back to `true` in `config/cmux.jsonc` if you miss the
-built-in previews more than you want code in VS Code.
-
-Files outside any git repo fall through to the macOS default app, deliberately:
-cmux falls back on a nonzero exit, and `crew-code-open` uses that.
+Files outside any git repo fall through to the macOS default app, on purpose:
+`crew-code-open` exits nonzero for them, and the caller falls back.
 
 ### Trust `~/code` once
 
@@ -395,27 +347,19 @@ color and wears it in all three places you look at it:
 
 | Where | How |
 |---|---|
-| cmux workspace | `custom_color`, set by `crew-sync` via `workspace-action set-color` |
+| seamux app | the workspace's color, read from crew-color's registry |
 | crew board | a 3pt sliver down the row's leading edge |
 | VS Code window | title bar, activity bar and status bar, via Peacock |
 
-**cmux's `custom_color` is the source of truth.** This is the one crew signal that
-needs no `description` token: `custom_color` is a first-class writable workspace
-field, and the sidebar DSL already binds it as `w.color` — the same field cmux
-paints its own workspace strip with. The board reads it directly, so the color is
-also right in cmux's native sidebar for free.
+**crew-color's registry is the source of truth**: one file per worktree under
+`~/.cache/cmux-crew/colors/`. The palette is sixteen named workspace colors
+(`Amber` is `#7D6608`). There are twenty worktrees and sixteen colors, so
+allocation prefers a hash-derived slot when it is free, and otherwise takes the
+least-used one rather than piling onto whichever the hash liked.
 
-The palette is cmux's own sixteen workspace colors — the same set already in
-`crew_ticket_color`, which turns out to be exactly cmux's named colors
-(`Amber` really does resolve to `#7D6608`). There are twenty worktrees and sixteen
-colors, so allocation prefers a hash-derived slot when it is free, and otherwise
-takes the least-used one rather than piling onto whichever the hash liked.
-
-**crew only ever fills a blank.** cmux's own picker offers exactly these sixteen
-colors, so crew cannot tell its own assignment from one you chose by hand — and
-guessing wrong would mean silently overwriting a deliberate choice. So a color
-already set is *adopted*, never overruled, and it propagates out to VS Code like
-any other. To move one deliberately: `crew color free`, clear it in cmux, sync.
+**crew only ever fills a blank.** An entry already in the registry wins and is
+never overruled, and it propagates out to VS Code like any other. To move one
+on purpose: `crew color free`, then sync.
 
 **The exception is a deep-plan family.** A family is a parent plan and the
 child plans it coordinates, each in its own worktree. Its members wear one hue:
@@ -442,18 +386,16 @@ crew color family <parent-root> <child-root>...   shades for a family (crew-sync
 crew color unfamily <root> | --stale [<parent-root>...]   put the color from before back
 ```
 
-On the board and in the sidebar a family sits together: the parent row first,
+On the board a family sits together: the parent row first,
 its children indented beneath it, and the whole family in the section of its most
 urgent member. A child that needs you brings its parent and siblings into Needs
 you with it.
 
 ## Whimsy
 
-There is no `@State` and no animation API, but the sidebar re-evaluates about
-once a second and `clock` is bound — so anything that is a pure function of
-`clock.second` animates. A 1Hz frame clock. That is also why none of this costs
-anything: no timers, no state, just arithmetic, in the spirit of the Ghostty
-engine's zero-idle-cost rule.
+These touches began on the old sidebar board. The page that replaced it keeps
+the breathing dot, the wilt, the color sliver and the merged twinkles;
+[board/README.md](board/README.md) describes what it draws today.
 
 | | |
 |---|---|
@@ -475,9 +417,9 @@ reliably hit-testable, which would punch holes in the click target.
 
 ## Signals on the board
 
-cmux binds no CI, no review state and no agent lifecycle, so crew publishes all
-of it as tokens in `description` — the one bindable, writable field — and the
-board decodes them into badges.
+crew publishes CI, review state and the agent's phase as tokens in each
+workspace's `description` in the app's registry, and the board decodes them
+into badges.
 
 ### Planning rather than doing
 
@@ -496,7 +438,7 @@ because these transcripts reach 8MB and this runs on every turn end. It is gated
 on the session being alive — the transcript keeps its last value forever, so
 without that gate every session that ever planned would still look like it was.
 
-`plan:deep` cannot be read from anything cmux or Claude Code exposes, so
+`plan:deep` cannot be read from anything Claude Code exposes, so
 `render_plan.mjs` leaves a marker in `~/.claude/deep-plan/active/` and
 `grade_quiz.mjs` removes it when the check passes. That makes the badge's lifetime
 exactly *a plan is on the table and nobody has signed off*. The marker records
@@ -591,15 +533,11 @@ they have waited, and nothing else changes.
 
 Two things used to, and both were wrong:
 
-- **cmux's `needsInput` lifecycle.** `crew-sync` reconciled phase from it, but
-  `needsInput` only means "Claude is sitting at its prompt" — equally true of an
-  agent blocked on a question and one that finished an hour ago and was left
-  open. It re-added the very token Stop had just cleared, so every idle Claude
-  session parked itself in "Needs you" until you closed the terminal. It also
-  outranked `gone:merged`, so shipped worktrees showed up as urgent instead of
-  reclaimable. `crew-sync` now **keeps** a hook-published `phase:waiting` when
-  the lifecycle is `needsInput`, but never mints one; `running` still reconciles
-  to `phase:working`, which cmux really can vouch for.
+- **cmux's `needsInput` lifecycle** (when crew ran on cmux). It only meant
+  "Claude is sitting at its prompt", equally true of an agent blocked on a
+  question and one that finished an hour ago. It re-added the very token Stop
+  had just cleared, so every idle Claude session parked itself in "Needs you"
+  until you closed the terminal. Only the hooks mint `phase:waiting` now.
 - **The workspace's unread count.** Any pane can raise it — a shell bell, a
   finished command, output in a background split — none of which is Claude
   asking you anything. It no longer affects bucketing; it still shows as the
@@ -629,34 +567,15 @@ Otherwise a tap on row 3 would act on whichever row you happen to be standing on
 | `#51158` | the PR, in your default browser |
 | `✗ CI` | that PR's checks page, in your default browser |
 | `▣ sandbox` / `▢ sandbox` | stops / starts the sandbox |
-| `allow` / `deny` / `read it →` / `jump →` | answer or escape a live Feed ask |
 | `shipped · reclaim this worktree` | opens a terminal where you are, dry-runs the reclaim in it, and asks. In the seamux app's Dock it opens the reclaim wizard instead: the same report (`crew-reclaim --json`), every guard, what would go, and a Reclaim button that enables only once every guard passes |
 | `archive` on a quiet row | closes the workspace and remembers it, for `crew-resume` to bring back |
 | `↻` in the header | forces a full reconcile |
 | anywhere else on the row | selects the workspace |
 
-Links use `openURL`, which is a first-class action command in the sidebar DSL
-alongside `cmux` and `log`, and which the host runs as `NSWorkspace.shared.open`
-— so a PR or a checks page lands in the default browser that is already signed
-into GitHub. The embedded cmux browser is a separate cookie jar; keeping PRs in
-it meant re-authing against a session that lives somewhere else.
-
-These are also the only taps that do **not** select the row's workspace first.
-They used to have to — `browser.open_split` without a `workspace_id` puts the
-split wherever you happen to be standing — but a system-browser handoff has no
-workspace, so the select would only serve to yank you out of whatever you were
-working in.
-
-`config/cmux.jsonc` finishes the job for links reached some other way — a URL
-clicked in a terminal, `open https://…` from a shell, cmux's own sidebar PR row.
-`browser.hostsToOpenInEmbeddedBrowser` is an **allowlist** of hosts that stay
-inside cmux, and it now holds only Jira and mergefreeze: things you read. GitHub,
-`cloud.rwx.com` and Buildkite are off it, so anything needing that login leaves
-cmux by every route.
-
-Do not "turn it off" by emptying that list. `[]` means *no restriction* — every
-link stays inside, the exact opposite. The off switch is
-`openTerminalLinksInCmuxBrowser` / `interceptTerminalOpenCommandInCmuxBrowser`.
+Links open in your default browser, which is already signed into GitHub.
+These are also the only taps that do **not** select the row's workspace first:
+a browser handoff has no workspace, so the select would only pull you out of
+whatever you were working in.
 
 ### Archive from the board
 
@@ -666,12 +585,7 @@ A quiet row, one that is not mid-turn and has nothing to say, carries an
 leaves the board on the next push. Nothing is deleted, so unlike reclaim it
 does not ask.
 
-It runs inside the notification hook, not in a fired child, because the close
-needs a caller cmux trusts and a detached child is not one. cmux kills that hook
-at 10s, so the hook times its first cmux call: when cmux is slow enough that the
-rest would not fit, it opens a terminal in the workspace you are looking at and
-archives there instead. A refusal comes back as a banner and a success says
-nothing. It refuses when the agent is mid-turn, when a terminal in the workspace
+A refusal comes back as a banner and a success says nothing. It refuses when the agent is mid-turn, when a terminal in the workspace
 is running something other than its shell or the agent (a dev server, a test
 run: the close is forced, and would kill it), and when the close does not take.
 
@@ -740,10 +654,7 @@ have a prompt for whatever the report told you to do next.
 
 ### Telling clickable from decorative
 
-The sidebar **cannot change the mouse cursor** — the interpreter has no hover and
-no `pointerStyle`, and the host attaches nothing but a tap handler to a tappable
-node (FINDINGS: *The sidebar cannot change the mouse cursor*). So the board draws
-the affordance instead, and the rule is uniform:
+The board draws the affordance, and the rule is uniform:
 
 | looks like | means |
 |---|---|
@@ -790,41 +701,6 @@ conflicts appearing, the PR merging. Steady state is silent, which is the point:
 with a dozen worktrees, "notify while bad" would fire constantly and get muted.
 The first observation seeds the baseline without shouting. A failed refresh
 keeps the previous signals rather than reading as "CI went green".
-
-## Answering a blocked agent
-
-A row that is waiting shows the ask. What it offers depends on whether crew can
-*prove* the ask is still answerable:
-
-| State | Board offers |
-|---|---|
-| live — pending, inside 120s, agent `needsInput` with a live pid | countdown, `deny`, and `allow` if it passes the gate |
-| live but gated | countdown, `deny`, `read it →` |
-| anything else | `jump →` |
-
-**Why so conservative.** Feed's window is 120s and the median reply here is
-203s, so the window is usually shut. And `status: pending` cannot be trusted —
-two items in `feed.list` were marked pending at 61 and 33 days old. A button
-that replies into a dead semaphore silently does nothing while looking like it
-worked, which is worse than no button. See FINDINGS.md.
-
-**What gates `allow`**, all four agreed up front:
-
-- the command is run through `~/.claude/hooks/cmux/guard_bash.sh` first — if
-  that guard would block it, the board shows `read it →` instead. Reuses a
-  policy already trusted rather than inventing a second one.
-- if the ask does not fit the row untruncated, no `allow`. A 40-character
-  preview of a shell command looks identical whether or not something hostile
-  is appended after it.
-- `ExitPlanMode` is never one-tap. A plan is prose; approving it from a row is
-  approving something you demonstrably have not read.
-- every board-initiated reply is appended to
-  `~/.cache/cmux-crew/feed-audit.jsonl`, refusals included.
-
-`deny` is offered whenever the row is live, because denying into a closed
-window is harmless — the worst case is a no-op and the agent keeps waiting.
-Questions and plans are jump-only for now: their content cannot be rendered in
-a row without the truncation the gate exists to prevent.
 
 ## The morning digest
 
@@ -874,8 +750,8 @@ never comes:
 | name is a lie | you checked out a different branch |
 
 `crew sync` reconciles every workspace against state that is true regardless of
-hooks: `agentLifecycle` and pid from cmux's own wrapper, the task directory, and
-git. Every write is conditional on the current value being wrong, so a converged
+hooks: each pane's file and the Claude process on its terminal (ADR 0085), the
+task directory, and git. Every write is conditional on the current value being wrong, so a converged
 system produces no output and no calls.
 
 ```sh
@@ -889,43 +765,25 @@ once every 120s. That is hung off turn-end rather than the `PreToolUse` hot
 path — `Stop` fires once per turn instead of thousands of times, and because
 sync reconciles *every* workspace, one active agent unsticks all the others. The
 only gap is "everything idle and something is stuck", where nothing is changing
-anyway; the reconciler's 120s tick (below) closes that.
+anyway; the app's tick (below) closes that.
 
 ### The reconciler
 
-One always-on process does both jobs: it reconciles the instant a workspace is
-created, closed, renamed or selected, and it ticks every 120s for everything crew
-can only learn by asking — CI, review, Jira.
-
-```
-crew listen status | on | off | log
-```
-
-It is started by the **SessionStart hook**, not launchd, and that is not a style
-choice. The cmux socket authorizes a caller by the `CMUX_SOCKET_CAPABILITY` it
-inherits, and a launchd job has none — so `com.crew.sync` sat loaded for days
-reconciling exactly nothing, silently, because crew-sync swallows failed cmux
-calls. A hook runs inside a cmux terminal, so its detached child keeps the token.
-`crew timer` is retired and will offer to remove the dead job.
-
-The ticker runs on its own thread, deliberately independent of the event stream:
-if cmux restarts or the stream dies, the board still reconciles on a clock instead
-of freezing. The stream itself is retried with backoff rather than being allowed to
-end the process.
-
-The tick is aligned to the 120s throttle because a faster tick cannot reconcile
-more often — it would just re-check the stamp. A converged `crew-sync` costs about
-4.5s, nearly all of it subprocess spawns (`sidebar-state` and `workspace status`
-are one call per workspace), so that is the lever if it ever needs to be quicker.
+The seamux app runs crew-sync itself (ADR 0110): at once when a workspace
+opens or closes, and on a tick for everything crew can only learn by asking,
+such as CI, review and Jira. The tick slows to every 10 minutes while the
+app's window is hidden. The watcher and the Stop hook share one sync stamp,
+so they never run crew-sync twice inside the throttle. While the app is
+closed, only a turn's Stop hook runs it.
 
 ### Why badges used to flicker
 
 Signals disappearing and coming back was one bug with three faces, all in how
 crew-sync decided whether to *ask*:
 
-- **It only asked gh when cmux already thought there was a PR.** cmux's `pr` field
-  comes from its own snapshot-then-diff watch; when it blipped to `none`, crew
-  skipped the probe, published a description with every `ci:`/`review:`/`pr:`
+- **It only asked gh when cmux already thought there was a PR** (when crew ran
+  on cmux). cmux's `pr` field came from its own watch; when it blipped to
+  `none`, crew skipped the probe, published a description with every `ci:`/`review:`/`pr:`
   token missing, and — because skipping also stopped the cache refreshing — stayed
   wrong until the field came back. Measured: 11 lost-then-restored cycles over two
   days, one gap of 17 minutes. It now asks whenever the cwd is a git checkout.
@@ -949,14 +807,11 @@ the board correctly and trusting a badge that has not moved in an hour:
 
 | what | cadence | source |
 |---|---|---|
-| Re-render — the clock, `elapsed()`, the cat, the spinner | **~1s** | the sidebar interpreter, off `clock` |
 | `phase:working` / `phase:waiting` | **immediate** | Claude's own hook events, no sync needed |
-| Branch, dirty, PR presence | cmux's git watcher and PR poll | cmux, not crew |
 | **CI, review, Jira, sandbox, `gone:merged`** | **only when `crew-sync` runs** | crew |
 
-And `crew-sync` runs on turn-end (≥120s apart), when you tap `↻`, and on the
-reconciler's 120s tick while `crew listen` is up — nothing else. So with the
-reconciler down, on a quiet afternoon with no agent finishing a turn, the
+And `crew-sync` runs on turn-end (≥120s apart), and on the app's tick while
+the app runs. So with the app closed, on a quiet afternoon with no agent finishing a turn, the
 bottom row of that table simply stops moving.
 
 Even when it does run, two caches sit behind it: GitHub results are cached for
@@ -964,17 +819,19 @@ Even when it does run, two caches sit behind it: GitHub results are cached for
 fresh sync can legitimately serve CI state five minutes old and a Jira status
 fifteen minutes old.
 
-**Which is why the header says so.** Next to `↻` is the age of the last
-reconcile — grey under 4 minutes (the normal turn-end cadence), amber past it,
-red past 15 minutes, and `never` if `crew-sync` has not completed a run since
-these workspaces were opened. It reads the `synced:` stamp crew-sync publishes;
-see FINDINGS for why exactly one workspace carries it.
+The board's header shows when something last changed, not when crew-sync
+last ran. crew-sync writes the registry only when a title, signal, PR or task
+list changes, so a quiet sync leaves the file and its time alone. (The old
+cmux sidebar showed a sync age read from a `synced:` stamp; crew-sync no
+longer writes one, and drops an old one once.)
 
 Two rules keep it from doing harm:
 
-- **It never renames a workspace you named.** Only titles that are clearly
-  cmux's own fallback — a path, or the shell's `user@host` prompt — are
-  eligible.
+- **It never renames a workspace you named.** A title you give is kept in
+  the registry as `custom_title` and shows before crew's `title`. crew-sync
+  renames only a workspace with no `custom_title`, or one that is a ticket
+  title of its own kind (`PROJ-12 · …`), as it did on cmux (ADR 0132). The
+  SessionStart hook follows the same rule.
 - **It never creates duplicate names.** Two workspaces can legitimately sit on
   the same branch; the second keeps its existing title rather than becoming a
   second row with an identical name. A workspace in a subdirectory gets the
@@ -1019,16 +876,15 @@ itself, which is install.sh's.
 ```
 crew status      what is installed and live right now
 crew doctor      check the install; non-zero exit if something is wrong
-crew apply       install the live tree from the plugin, render config + Dock,
-                 status line; --dry-run says what it would do
+crew apply       install the live tree from the plugin, link its commands, and
+                 set the status line; --dry-run says what it would do
 crew on | off    runtime kill switch (hooks stay wired, become no-ops)
-crew uninstall   restore the pre-crew cmux.json, remove the status line and any
-                 legacy hook entries (the plugin itself: claude plugin uninstall crew)
-crew demo        fire each hook synthetically and show what changed
+crew uninstall   unlink crew's commands, remove the status line and any legacy
+                 hook entries (the plugin itself: claude plugin uninstall crew)
 crew color       list | show | assign | apply | free | prune — identity colors
 ```
 
-`crew-watch <seconds> <cmd...>`, `crew-spec [test-runner args]`, and
+`crew-spec [test-runner args]` and
 `crew-worktree [--repo <name|path>] [branch] [base]` are usable on their own.
 
 ### Which repo
@@ -1039,9 +895,8 @@ crew color       list | show | assign | apply | free | prune — identity colors
 2. the current directory, when it is a **primary checkout**
 3. a picker listing every checkout under `$CREW_CODE_ROOT`
 
-Rule 2 is what makes the per-repo context menus work: cmux opens the action in a
-tab that inherits the workspace's directory, so right-clicking a repo and asking
-for a worktree gets you one for *that* repo with no prompt. A worktree is never
+Rule 2 means a shell in a repo's primary checkout gets a worktree for *that*
+repo with no prompt. A worktree is never
 offered as a base for another worktree — its `.git` is a file rather than a
 directory, which is how the two are told apart.
 
@@ -1064,9 +919,8 @@ it was written for.
 The seamux app's Dock has a **New** button above the board (⌘N in the app).
 It asks for a repo, a branch and an optional first prompt for Claude, and
 then does what `crew-worktree` does without a terminal: it fetches, adds the
-worktree, copies the commit-hook fixups, opens a cmux workspace, starts
-Claude there as a native session (the terminal the app draws), and selects it
-in the Dock. Each step shows as it runs. If one fails,
+worktree, copies the commit-hook fixups, opens a workspace, starts
+Claude there in the app's tmux, and selects it in the Dock. Each step shows as it runs. If one fails,
 the form stays open with the reason, and a worktree that was already added is
 kept. A blank branch is named from the prompt. Base branch, Remote Control and
 the sandbox are under **More**. A sandboxed workspace doesn't take a first
@@ -1171,12 +1025,10 @@ Hooks stay wired but become no-ops immediately — no reload, no restart, no
 Claude restart. To go further back:
 
 ```sh
-crew uninstall     # restores the newest ~/.config/cmux/cmux.json.*.bak
+crew uninstall     # unlinks crew's commands and clears its state
 ```
 
-It also puts back the global and the repo's `.cmux/dock.json` from the
-`dock.json.pre-crew.<time>.bak` apply took (or removes a Dock crew wrote when
-there is none), and clears crew's state except `sandbox/`: the registry and
+It clears crew's state except `sandbox/`: the registry and
 the sandboxed agents' transcripts stay until `crew-sandbox rm` or `prune`.
 
 The destructive-command guard is **not** part of crew and neither command
@@ -1209,23 +1061,16 @@ FINDINGS.md.
 
 ## Deliberate choices
 
-**`automation.workspaceAutoNaming` stays off.** cmux can AI-name workspaces from
-conversation content. With a dozen worktrees of one repo, a deterministic
-`PROJ-961 · …` beats a prose summary — you can find a ticket by scanning, and the
-name doesn't drift between turns. Auto-naming would also fight the crew hook
-on every turn end.
+**Workspace names are deterministic.** With a dozen worktrees of one repo, a
+`PROJ-961 · …` name beats a prose summary: you can find a ticket by scanning,
+and the name doesn't drift between turns.
 
 **The `review` lane is conditional.** Pinning `review` on every `Stop` would park
-question-answering turns in review and suppress cmux's own live inference.
-crew checks for a dirty tree or unpushed commits first.
+question-answering turns in review. crew checks for a dirty tree or unpushed
+commits first.
 
-**The board reads a phase crew publishes, not the lane.** The sidebar
-interpreter cannot read the workspace lane, and it cannot see whether an agent
-is running: there is no `agentLifecycle` binding, and `latestAt` is the last
-*message*, which stands still for minutes while Claude thinks. So crew mirrors
-the phase into `description` — the one bindable, writable field — and the board
-buckets on that, falling back to `unread`/`latestAt` only when no phase is
-published. See FINDINGS.md.
+**The board reads a phase crew publishes, not the lane.** crew mirrors the
+phase into the workspace's `description`, and the board buckets on that.
 
 **`flash_on_edit` is gone.** At 1130 Edits per sample it fired constantly, which
 trains you to ignore the flash — the opposite of the point.
@@ -1233,8 +1078,8 @@ trains you to ignore the flash — the opposite of the point.
 ## Where this lives
 
 This layer is tracked: it ships as the `crew` plugin, and `crew apply` copies
-the plugin's root here, to a path that never moves, because cmux, launchd and
-the intent server address it by path. Claude's hooks run from the plugin root
+the plugin's root here, to a path that never moves, because the app, launchd
+and the intent server address it by path. The path keeps its old `cmux` name. Claude's hooks run from the plugin root
 itself (its `hooks/hooks.json`); `settings.json` carries none of crew's. The
 plugin is the source of truth: edit it (with the folder marketplace, that is the
 checkout's `crew/`) and re-apply, never edit this tree in place. `crew doctor`
@@ -1243,7 +1088,7 @@ installed a newer crew that `crew apply` has not landed yet.
 
 Two exceptions that are yours and are never synced: `integrations.json` beside
 this file, and the machine-local overlay at `~/.config/cmux/crew-local`
-(`crew-spec`, `cmux.json`, `dock.json` — see `docs/SYNCING.md`).
+(`crew-spec` and `config.json`; see `docs/SYNCING.md`).
 
 State lives in two places. `~/.cache/cmux-crew` holds what can be rebuilt:
 board targets, judgments, crew-resume's index. Deleting it costs labels and

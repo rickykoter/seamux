@@ -1,7 +1,7 @@
 //! Where the deep-plan engine is, for crew processes that run outside Claude
 //! (the former crew/board/dp_engine.py).
 //!
-//! The board, the intent server and the triage hook run with the cmux app's
+//! The board, the intent server and the triage hook run with the seamux app's
 //! environment and cannot see CLAUDE_PLUGIN_ROOT. The deep-plan plugin keeps
 //! ~/.claude/deep-plan/engine.json pointing at its root. Resolution, first
 //! that exists: $DEEP_PLAN_ENGINE, engine.json's root, ~/.claude/skills/deep-plan.

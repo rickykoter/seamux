@@ -6,19 +6,18 @@
 # interpreter. It also marks a
 # human prompt for the gate's same-turn go rule (below).
 # On the remote host state lives in the repo (<git root>/.seamux/state), the
-# rule lib/host.mjs states: SEAMUX_HOST wins, then cmux, then
-# CLAUDE_CODE_REMOTE=true. Only that host pays for the git call.
+# rule lib/host.mjs states: SEAMUX_HOST wins, then the seamux
+# app's tmux, then CLAUDE_CODE_REMOTE=true. Only that host pays for the git call.
 seamux_data_root() {
   h=""
   # Lowercased and trimmed, as host.mjs reads it; a subprocess only when set.
   [ -n "${SEAMUX_HOST:-}" ] && h=$(printf '%s' "$SEAMUX_HOST" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
   case "$h" in
     remote) ;;
-    cmux|seamux|desktop|terminal) return 1 ;;
+    seamux|desktop|terminal) return 1 ;;
     *)
-      # cmux (a CMUX_WORKSPACE_ID a tmux-backend pane did not inherit), then
-      # the seamux app's tmux, come before remote, as in host.mjs.
-      [ -n "${CMUX_WORKSPACE_ID:-}" ] && [ "${SEAMUX_BACKEND:-}" != tmux ] && return 1
+      # The seamux app's tmux comes before remote, as in host.mjs; cmux, a
+      # host no longer, is an unknown value like any other.
       [ -n "${SEAMUX_PANE_ID:-}" ] && return 1
       [ "${CLAUDE_CODE_REMOTE:-}" = true ] || return 1 ;;
   esac

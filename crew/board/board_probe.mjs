@@ -1,16 +1,18 @@
 #!/usr/bin/env node
-// Probe the board's render path without cmux, a browser, or a Dock.
+// Probe the board's render path without a terminal, a browser, or a Dock.
 //
 //   node board/board_probe.mjs
 //
 // The render path is the riskiest untested piece: a JS error there produces a *blank
 // surface*, not an error message, and the daemon would keep pushing happily into it. So
 // the script is pulled out of board.html, run against a minimal DOM stub, and asserted.
+// The board's own tools and server run too, on the seamux app's tmux backend with
+// a throwaway registry and tmux server (TmuxMachine).
 //
-// The last check is the important one. `said` can carry raw terminal text captured with
-// `cmux read-screen`, which means agent output reaches innerHTML. It must be escaped.
+// The last check is the important one. `said` can carry raw terminal text read
+// from a pane's screen, which means agent output reaches innerHTML. It must be escaped.
 
-import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createContext, runInContext } from "node:vm";
 import { execFileSync } from "node:child_process";
@@ -21,10 +23,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // The seamux app's tmux panes set these for the session running the probe;
 // every case builds its env from process.env, so they go before any does.
 for (const k of ["SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"]) delete process.env[k];
-// Pinned, not cleared: the cases drive a fake cmux, and a tmux backend
-// (inherited, or picked because no real cmux answers) opens Wake clicks in
-// the person's own browser.
-process.env.SEAMUX_BACKEND = "cmux";
+// The cases run on the seamux app's tmux backend, but never the person's own:
+// TmuxMachine below gives each a registry and a tmux server of its own. The
+// probe-wide one, empty unless a case seeds it, stands behind every case that
+// sets nothing else, so no case reads or prunes ~/.local/state/seamux.
+// XDG_CACHE_HOME is cleared so crew's pane files follow each case's HOME,
+// where the board reads them.
+delete process.env.XDG_CACHE_HOME;
 // Every crew tool here runs as this branch's `seamux <name>`; one seamux does
 // not register throws NotPorted.
 const crewImpl = await import("../tools/crew_impl.mjs");
@@ -44,7 +49,7 @@ const runTool = (name, args, opts = {}) => {
   return execFileSync(cmd, [...pre, ...args], { encoding: "utf8", ...opts, env: toolEnv(opts.env || process.env) });
 };
 // crew-board's ranking over a fixture: {plans: {root: plan}, workspaces: [...]}
-// in place of deep-plan and cmux; no workspaces is the cmux-down path. Returns
+// in place of deep-plan and the registry; no workspaces is the plans-only path. Returns
 // the state, whose rows are rank()'s rows followed by its quiet ones.
 const stateFrom = (fx) => {
   const dir = mkdtempSync(join(tmpdir(), "board-probe-fx-"));
@@ -53,6 +58,119 @@ const stateFrom = (fx) => {
     return JSON.parse(runTool("crew-board", ["state", "--json", "--fixture", join(dir, "fx.json")]));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 };
+// ---- TmuxMachine: the seamux app's tmux backend as a throwaway machine -----
+// The node twin of crew/tools/tmux_fixture.py: a registry under
+// <root>/state/seamux/workspaces.json, a real tmux server on that folder's
+// own socket with a session seamux-<pane> (running sleep 600) per live pane,
+// and a stub ps (CREW_PS) that says what runs on each pane's terminal
+// ("claude" in jobs makes it a Claude; the last job is the foreground). The
+// root is under /tmp: a unix socket's path has a length limit that macOS's
+// own temp folder comes close to. Every server is killed at exit.
+const TMUX_BIN = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
+  .concat((process.env.PATH || "").split(":").map((d) => join(d, "tmux")))
+  .find((p) => { try { return statSync(p).isFile(); } catch { return false; } }) || "";
+const PS_STUB = `#!/usr/bin/env python3
+# A stub ps for the board probe's TmuxMachine: answers \`ps -t <tty> -o <fmt>\` from the map.
+import json, os, sys
+a = sys.argv[1:]
+tty = a[a.index("-t") + 1] if "-t" in a else ""
+fmt = a[a.index("-o") + 1] if "-o" in a else "comm="
+try:
+    jobs = json.load(open(os.environ["CREW_PS_MAP"])).get(tty.replace("/dev/", ""), [])
+except (OSError, ValueError, KeyError):
+    jobs = []
+for i, j in enumerate(jobs):
+    pid = 100 + i
+    fg = i == len(jobs) - 1
+    if fmt.replace(" ", "") == "comm=":
+        print(j)
+    else:
+        print(f" {pid} {pid if fg else 1} {pid if fg else 0} {j}")
+`;
+const MACHINES = [];
+class TmuxMachine {
+  constructor(tag = "m") {
+    if (!TMUX_BIN) throw new Error("the board probe needs tmux on PATH");
+    this.root = mkdtempSync(`/tmp/bp-${tag}-`);
+    this.state = join(this.root, "state");
+    this.dir = join(this.state, "seamux");
+    mkdirSync(this.dir, { recursive: true });
+    this.sock = join(this.dir, "tmux.sock");
+    this.regPath = join(this.dir, "workspaces.json");
+    this.ps = join(this.root, "ps-stub");
+    this.psMap = join(this.root, "ps-map.json");
+    writeFileSync(this.ps, PS_STUB, { mode: 0o755 });
+    this._ps = {};
+    writeFileSync(this.psMap, "{}");
+    this._write({ version: 1, workspaces: [], panes: [] });
+    MACHINES.push(this);
+  }
+  /** What a tool needs to find this machine (and nothing of the person's). */
+  env() {
+    return { XDG_STATE_HOME: this.state, SEAMUX_BACKEND: "tmux", CREW_PS: this.ps, CREW_PS_MAP: this.psMap };
+  }
+  registry() {
+    try { return JSON.parse(readFileSync(this.regPath, "utf8")); } catch { return { version: 1, workspaces: [], panes: [] }; }
+  }
+  _write(reg) {
+    writeFileSync(this.regPath + ".tmp", JSON.stringify(reg));
+    renameSync(this.regPath + ".tmp", this.regPath);
+  }
+  _t(...args) {
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (k === "TMUX" || k === "TMUX_PANE") delete env[k];
+    return execFileSync(TMUX_BIN, ["-S", this.sock, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
+  }
+  /** A workspace record; extra fields (description, pr, ...) go in as given. */
+  workspace(id, title = "", cwd = "", extra = {}) {
+    const reg = this.registry();
+    reg.workspaces = (reg.workspaces || []).filter((w) => w.id !== id)
+      .concat([{ id, title, cwd, created: Math.floor(Date.now() / 1000), ...extra }]);
+    this._write(reg);
+    return id;
+  }
+  /** A pane in `ws`: a live tmux session seamux-<id> (unless live is false)
+   *  and its registry record, with `jobs` on its terminal. */
+  pane(id, ws, cwd = "", { jobs = ["zsh"], live = true } = {}) {
+    const name = `seamux-${id}`;
+    if (live) {
+      mkdirSync(cwd || this.root, { recursive: true });
+      this._t("new-session", "-d", "-s", name, "-c", cwd || this.root, "-x", "120", "-y", "40",
+        "-e", `SEAMUX_WORKSPACE_ID=${ws}`, "-e", `SEAMUX_PANE_ID=${id}`, "-e", "SEAMUX_BACKEND=tmux", "sleep 600");
+      this.setJobs(id, jobs);
+    }
+    const reg = this.registry();
+    reg.panes = (reg.panes || []).filter((p) => p.id !== id)
+      .concat([{ id, ws, session: name, cwd, created: Math.floor(Date.now() / 1000) }]);
+    this._write(reg);
+    return id;
+  }
+  setJobs(id, jobs) {
+    const tty = this._t("display-message", "-p", "-t", `=seamux-${id}:`, "#{pane_tty}").trim().replace("/dev/", "");
+    this._ps[tty] = jobs;
+    writeFileSync(this.psMap, JSON.stringify(this._ps));
+  }
+  alive(id) {
+    try { this._t("has-session", "-t", `=seamux-${id}`); return true; } catch { return false; }
+  }
+  close() {
+    try { this._t("kill-server"); } catch { /* none ran */ }
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}
+/** crew's pane file for `pane`, where the board reads it: HOME/.cache/cmux-crew
+ *  (its `at` in ms, as crew's hooks write it). */
+const paneFile = (home, pane, ws, state, session = "") => {
+  const d = join(home, ".cache", "cmux-crew");
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, `pane-${pane}.json`),
+    JSON.stringify({ ws, surface: pane, session, state, at: Date.now() }));
+};
+process.on("exit", () => { for (const m of MACHINES) m.close(); });
+// The probe-wide machine: every case that names no other runs against it.
+const MACHINE = new TmuxMachine("all");
+Object.assign(process.env, MACHINE.env());
+
 // render.js, not an inline script in the page: the renderer is pushed with each update
 // because a page-resident entry point was not reachable, and because a wrong BOARD_HTML
 // path once loaded a nonexistent file and the failure was indistinguishable.
@@ -224,7 +342,6 @@ render({ rows: [{
             { t: "⊙ PROJ-1039", c: "#F5A524", h: "Jira: In Review — open PROJ-1039 in Jira",
               a: "jira", x: "PROJ-1039" },
             { t: "go 5", c: "#F5A524", h: "Authorize increment 5", a: "go", x: "5" }],
-  feedby: 0, feedgate: "",
 }], quiet: "" });
 const f = els.rows.innerHTML;
 checks.push(["the branch is a click target that opens VS Code",
@@ -245,7 +362,7 @@ render({ rows: [{
   prs: { open: { n: 3, nums: [231, 228, 225], fail: 0, worst: "pass" }, draft: { n: 2, nums: [233, 230], fail: 1, worst: "fail" },
          people: { n: 1, nums: [228], fail: 0, worst: "pass" }, merged: { n: 9, nums: [1, 2, 3, 4, 5, 6, 7, 8, 9], fail: 0, worst: "" },
          closed: { n: 2, nums: [10, 11], fail: 0, worst: "" }, failing: [233], pills: true },
-  signals: [], feedby: 0, feedgate: "",
+  signals: [],
 }], quiet: "" });
 const mp = els.rows.innerHTML;
 const mFoot = (mp.match(/<div class="foot( one)?">.*?<\/div>/) || [""])[0];
@@ -280,6 +397,24 @@ checks.push(["a footer with uncommitted work wraps rather than clip its branch",
   checks.push(["a ringed card's footer drops the increments count; the dial and header tooltips keep it",
     !/increments/.test(dwFoot) && /<title>1 of 4 increments<\/title>/.test(dw) &&
     /class="top[^"]*"[^>]*title="[^"]*1\/4 increments/.test(dw), dwFoot]);
+}
+// The session's task list (crew-sync's todo fact on the app's tmux): under the
+// footer's facts on an open card, one line a task, capped with a count.
+{
+  const todo = [{ text: "Read the spec", state: "completed" }, { text: "Port <the> writer", state: "in-progress" },
+    { text: "c", state: "pending" }, { text: "d", state: "pending" }, { text: "e", state: "pending" },
+    { text: "f", state: "pending" }, { text: "g", state: "pending" }, { text: "", state: "pending" }];
+  render({ rows: [{ id: "td", name: "td", kind: "running", badge: "b", said: "", chips: [], branch: "sam/x",
+    ref: "workspace:3", todo }], quiet: "" });
+  const td = els.rows.innerHTML;
+  checks.push(["an open card lists its session's tasks under the facts: done struck, the one in flight marked, text escaped",
+    /<div class="foot"><span class="branch"[^]*<ol class="todo" title="1 of 7 tasks done"><li class="done">Read the spec<\/li><li class="now">Port &lt;the&gt; writer<\/li><li class="wait">c<\/li>/.test(td), td]);
+  checks.push(["...six at most, then a count of the rest; an empty task is skipped",
+    (td.match(/<li class="(done|now|wait)">/g) || []).length === 6 && /<li class="more">1 more<\/li><\/ol>/.test(td)]);
+  render({ rows: [{ id: "tn", name: "tn", kind: "running", badge: "b", said: "", chips: [], branch: "sam/x", ref: "workspace:3", todo: [] }], quiet: "" });
+  checks.push(["...and a card with no tasks draws no list", !/class="todo"/.test(els.rows.innerHTML)]);
+  checks.push(["the task list's styles are in the page",
+    /\.todo>li\.now::before\{/.test(readFileSync(join(HERE, "board.html"), "utf8"))]);
 }
 render({ rows: [{ id: "hb", name: "hb", kind: "running", badge: "b", said: "", chips: [], frac: 0.5,
   meta: "2/4 increments \u00b7 held 3: waits on api", branch: "sam/x", ref: "workspace:3" }], quiet: "" });
@@ -318,14 +453,14 @@ checks.push(["a jira ticket chip is an actionable, state-colored signal",
 render({ rows: [
   { id: "h", name: "here", kind: "running", badge: "b", said: "", chips: [], frac: null,
     meta: "", branch: "", dirty: false, pr: "", pr_state: "", color: "#7D6608",
-    signals: [], feedby: 0, feedgate: "", selected: true, ref: "workspace:1", cwd: "/tmp" },
+    signals: [], selected: true, ref: "workspace:1", cwd: "/tmp" },
   { id: "t", name: "there", kind: "running", badge: "b", said: "", chips: [], frac: null,
     meta: "", branch: "", dirty: false, pr: "", pr_state: "", color: "#1565C0",
-    signals: [], feedby: 0, feedgate: "", selected: false, ref: "workspace:2", cwd: "/tmp" },
+    signals: [], selected: false, ref: "workspace:2", cwd: "/tmp" },
 ], quiet: "" });
 const h = els.rows.innerHTML;
-// h is cmux Amber, so its card is also .near (a double ring, intent.js); t is
-// cmux Blue, which is not.
+// h is Amber, so its card is also .near (a double ring, intent.js); t is
+// Blue, which is not.
 checks.push(["the current workspace's card is marked, and an amber-ish colour is .near",
   /class="row running here owned near" data-id="h"/.test(h) &&
   /class="row running owned" data-id="t"/.test(h)]);
@@ -396,7 +531,7 @@ checks.push(["fold: a card folded by hand stays folded when it starts waiting on
   checks.push(["fold: a card ⌘. is visiting renders open, and its saved choice stays folded",
     /class="row running fd open"/.test(els.rows.innerHTML) && JSON.parse(store["crew.board.fold"]).running[0] === 0]);
   delete els.rows.attrs["data-peek"];
-  // Two board pages on one origin (cmux's Dock and the app's): a choice the
+  // Two board pages on one origin (a browser tab and the app's): a choice the
   // other page made later wins here, and this page's older one does not
   // overwrite it in the shared copy.
   els.rows.attrs["data-fold"] = JSON.stringify({ running: [1, "running", Date.now(), 1000] });
@@ -412,24 +547,10 @@ els.rows.attrs["data-fold"] = "{}";
 checks.push(["the worktree's Peacock colour rides on the row",
   /class="row wilt owned( fd open)?"/.test(f) && f.includes('style="--own:#1565C0"')]);
 
-// The reply window is a CSS animation whose duration IS the time left, so it
-// drains in real time instead of showing a number that goes stale between pushes.
-const soon = Math.floor(Date.now() / 1000) + 42;
-render({ rows: [{ id: "w", name: "w", kind: "attend", badge: "asked you", said: "",
-  chips: [], frac: null, meta: "", branch: "", dirty: false, pr: "", pr_state: "",
-  color: "", signals: [], feedby: soon, feedgate: "allow" }], quiet: "" });
-checks.push(["the reply window drains for exactly the time remaining",
-  /animation-duration:4[12]s/.test(els.rows.innerHTML)]);
-render({ rows: [{ id: "w", name: "w", kind: "attend", badge: "asked you", said: "",
-  chips: [], frac: null, meta: "", branch: "", dirty: false, pr: "", pr_state: "",
-  color: "", signals: [], feedby: Math.floor(Date.now() / 1000) - 5, feedgate: "allow" }],
-  quiet: "" });
-checks.push(["a closed window shows no bar", !els.rows.innerHTML.includes("feedbar")]);
-
 // A row with none of these must not emit empty containers.
 render({ rows: [{ id: "b", name: "bare", kind: "running", badge: "", said: "",
   chips: [], frac: null, meta: "", branch: "", dirty: false, pr: "", pr_state: "",
-  color: "", signals: [], feedby: 0, feedgate: "", ref: "workspace:1" }], quiet: "" });
+  color: "", signals: [], ref: "workspace:1" }], quiet: "" });
 checks.push(["a bare row emits no empty button row, footer or badge",
   !/class="(chips|foot|said|badge)"/.test(els.rows.innerHTML)]);
 
@@ -1195,21 +1316,45 @@ render({ rows: [], quiet: "nothing else in flight" });
 checks.push(["an empty board does not say the same thing twice",
   els.rows.innerHTML.includes("nothing else in flight") && els.quiet.textContent === ""]);
 
-// Live state still gets exercised -- which is what the old code was reaching for -- but
-// only against assertions real data can satisfy: that it renders, and that nothing leaks.
-let live = null;
-try {
-  live = JSON.parse(runTool("crew-board", ["state", "--json"]));
-} catch { /* cmux down, or no crew-board: not a probe failure */ }
-if (live && Array.isArray(live.rows)) {
-  render(live);
+// Live state still gets exercised -- which is what the old code was reaching for --
+// built end to end from a tmux machine of its own (never the person's registry):
+// that it renders, that nothing leaks, and that the rows and panes are the
+// registry's and the pane files'.
+{
+  const m = new TmuxMachine("live");
+  const home = join(m.root, "home");
+  const [WA, WB, WC] = ["7A1E0C3B-1111-4C11-8111-0000000000A1", "7A1E0C3B-2222-4C22-8222-0000000000B2", "7A1E0C3B-3333-4C33-8333-0000000000C3"];
+  const [PA, PB, PC] = ["5E1F0000-AAAA-4AAA-8AAA-0000000000A1", "5E1F0000-BBBB-4BBB-8BBB-0000000000B2", "5E1F0000-CCCC-4CCC-8CCC-0000000000C3"];
+  const wt = join(m.root, "wt");
+  mkdirSync(wt, { recursive: true });
+  m.workspace(WA, "asks", wt);
+  m.workspace(WB, "busy", wt, { description: "ci:pass", pr: { n: 41, state: "OPEN", url: "https://github.com/o/r/pull/41" } });
+  m.workspace(WC, "still", wt);
+  m.pane(PA, WA, wt, { jobs: ["zsh", "claude"] });
+  m.pane(PB, WB, wt, { jobs: ["zsh", "claude"] });
+  // A record whose session ended outside the app: dropped when read.
+  m.pane(PC, WC, wt, { live: false });
+  paneFile(home, PA, WA, "needs_input", "sess-a");
+  paneFile(home, PB, WB, "working", "sess-b");
+  let live = null;
+  try {
+    live = JSON.parse(runTool("crew-board", ["state", "--json"], { env: { ...process.env, HOME: home, ...m.env() } }));
+  } catch (e) { console.log("  --   tmux state build failed: " + String(e.message).split("\n")[0]); }
+  const rows = (live && live.rows) || [];
+  render(live || { rows: [] });
   const lout = els.rows.innerHTML;
-  checks.push([`live state renders (${live.rows.length} row(s))`,
-    live.rows.length ? (lout.match(/class="row /g) || []).length === live.rows.length
-                     : lout.includes("empty")]);
-  checks.push(["live state leaks no undefined", !lout.includes("undefined")]);
-} else {
-  console.log("  --   live state unavailable (cmux down?) — fixture checks only");
+  checks.push([`live state (tmux machine) renders (${rows.length} row(s))`,
+    rows.length === 3 && (lout.match(/class="row /g) || []).length === rows.length, JSON.stringify(live).slice(0, 400)]);
+  checks.push(["live state (tmux machine) leaks no undefined", !lout.includes("undefined")]);
+  const row = (id) => rows.find((r) => r.id === id) || {};
+  const panes = (id) => (row(id).panes || []).map((p) => `${p.surface}:${p.state}`).join(",");
+  checks.push(["live state (tmux machine): each registry workspace is a row, its pane's state from crew's pane file",
+    live?.stale === false && panes(WA) === `${PA}:needs_input` && panes(WB) === `${PB}:working` &&
+    row(WB).kind === "running" && row(WA).name === "asks", JSON.stringify(rows.map((r) => [r.id, r.kind, r.badge, r.panes]))]);
+  checks.push(["live state (tmux machine): a PR crew-sync published to the registry reaches the row",
+    row(WB).pr_url === "https://github.com/o/r/pull/41", JSON.stringify(row(WB))]);
+  checks.push(["live state (tmux machine): a pane whose session ended is dropped from the registry when read, and lists nowhere",
+    !(m.registry().panes || []).some((p) => p.id === PC) && !row(WC).panes && m.alive(PA), JSON.stringify(m.registry())]);
 }
 
 // ---- costs.py attribution: pure, fixture-driven, no ccusage needed --------
@@ -1296,7 +1441,7 @@ if (live && Array.isArray(live.rows)) {
   const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, HOME: home, CREW_LOCAL: local,
     CREW_COSTS_TTL: "0", CLAUDE_CONFIG_DIR: claudeDir, CREW_BILLING: "usage" };
   // pricing, costs and the status line, as seamux tools named by their old file.
-  // The status line runs with no workspace id, so it never asks cmux for a colour.
+  // The status line runs with no workspace id, so it never looks up a colour.
   const STATUSLINE = join(HERE, "..", "claude", "statusline.py");
   const PORTED = { [PRICING]: "pricing", [join(HERE, "costs.py")]: "costs", [STATUSLINE]: "statusline" };
   const py = (args, opts = {}) => crewTool(PORTED[args[0]], args.slice(1), { env, ...opts });
@@ -1337,7 +1482,7 @@ if (live && Array.isArray(live.rows)) {
   checks.push(["pricing: provenance keys never reach ccusage", !("source" in ent)]);
   py([join(HERE, "costs.py"), CWD]);
   checks.push(["pricing: costs.py passes the same --config", lastArgv().includes(`--config ${a2[1]}`)]);
-  py([STATUSLINE], { input: "{}", env: { ...env, CMUX_WORKSPACE_ID: "" } });
+  py([STATUSLINE], { input: "{}", env: { ...env, SEAMUX_WORKSPACE_ID: "" } });
   checks.push(["pricing: the status line passes it too", lastArgv().includes("--config")]);
 
   // A broken local file degrades to what there was without it, never an error.
@@ -1420,7 +1565,7 @@ if (live && Array.isArray(live.rows)) {
 
   // The status line, on usage billing, where it shows dollars.
   // The whole line: on usage billing it is the month line, then any cache segment.
-  const sl = py([STATUSLINE], { input: "{}", env: { ...env, CMUX_WORKSPACE_ID: "" } });
+  const sl = py([STATUSLINE], { input: "{}", env: { ...env, SEAMUX_WORKSPACE_ID: "" } });
   checks.push(["unpriced: the status line's month figure carries a +", /\$0\.11\+ this month/.test(sl)]);
 
   // /usage: every dollar figure in usage_data carries its own list, and all
@@ -1638,14 +1783,6 @@ if (live && Array.isArray(live.rows)) {
   checks.push(["overlay: invalid JSON refuses and writes nothing", refused && wrote === ""]);
   checks.push(["overlay: the error names the real overlay path, not /dev/fd/N", named]);
 
-  // The three real templates must still parse after stripping, or `crew apply`
-  // would fail on a machine that has an overlay.
-  for (const f of ["cmux.jsonc", "dock.json", "dock.global.json"]) {
-    const text = fs.readFileSync(join(HERE, "..", "config", f), "utf8")
-      .replaceAll("__HOME__", "/h").replaceAll("__INTENT_PORT__", "7345");
-    checks.push([`overlay: config/${f} survives the merge path`,
-      runJson(text, "{}") !== null]);
-  }
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
@@ -1825,7 +1962,7 @@ if (live && Array.isArray(live.rows)) {
 
 // ---- intent.js, framed by the app: reclaim goes to the app's wizard -------
 // Only once the app says it can (its "selected" message carries can: [...]);
-// before that, and in cmux's own Dock, the chip still asks cmux.
+// before that, and in a plain browser, the chip goes to the server's /do.
 {
   const mk = (tag, attrs = {}, kids = [], text = "") => {
     const el = {
@@ -1886,13 +2023,13 @@ if (live && Array.isArray(live.rows)) {
     posted.length === 2 && posted.every(([m, o]) => m.crew === "ready" && o !== "*") &&
     posted.map((p) => p[1]).join(" ") === APP + " http://tauri.localhost", JSON.stringify(posted)]);
   click(chip);
-  checks.push(["intent: framed by an app that has not said it can, reclaim still asks cmux",
+  checks.push(["intent: framed by an app that has not said it can, reclaim still goes to the server",
     fetched.length === 1 && /a=reclaim/.test(fetched[0]) && !posted.some(([m]) => m.crew === "reclaim")]);
   // A row click before the app's origin is known waits for it: never to "*",
-  // and not sent to cmux instead.
+  // and not sent to the server instead.
   const nf = fetched.length, np = posted.length;
   click(row.children[0]);
-  checks.push(["intent: framed, a select before the app's origin is known is held, not sent to cmux",
+  checks.push(["intent: framed, a select before the app's origin is known is held, not sent to the server",
     fetched.length === nf && posted.length === np && /"select"/.test(host.getAttribute("data-app-pending") || "")]);
   // A page that is not the app (another origin, even as the parent) is not heard.
   winListeners.forEach((fn) => fn({ source: parent, origin: "https://evil.example", data: { crew: "selected", ws: "", can: ["reclaim"] } }));
@@ -1966,13 +2103,13 @@ if (live && Array.isArray(live.rows)) {
     delete host.querySelectorAll;
   }
   // A pane row, framed: the app shows that workspace with the pane's terminal
-  // up, and cmux is not asked to focus anything.
+  // up, and the server is not asked to focus anything.
   const pn = mk("div", { class: "pn agent work", "data-a": "pane", "data-x": "S-PANE-B" }, [mk("span", { class: "pk" }, [], "Claude")]);
   row.appendChild(pn);
   const nf2 = fetched.length;
   click(pn.children[0]);
   const ps = posted.filter(([x]) => x.crew === "select").pop();
-  checks.push(["intent: framed, a pane row asks the app to show its workspace with that pane up, not cmux",
+  checks.push(["intent: framed, a pane row asks the app to show its workspace with that pane up, not the server",
     fetched.length === nf2 && !!ps && ps[0].ws === "WS-1" && ps[0].pane === "S-PANE-B" && ps[1] === APP, JSON.stringify(ps)]);
   // A notification in the footer, framed: the app shows its workspace with its pane.
   {
@@ -2000,7 +2137,7 @@ if (live && Array.isArray(live.rows)) {
   const off = posted.filter(([x]) => x.crew === "resume").pop();
   click(armItem);
   const on = posted.filter(([x]) => x.crew === "resume").pop();
-  checks.push(["intent: framed, the armed chip disarms and the menu item arms, in the app, never through cmux",
+  checks.push(["intent: framed, the armed chip disarms and the menu item arms, in the app, never through the server",
     fetched.length === nf3 && !!off && off[0].on === false && off[0].ws === "WS-1" && off[0].name === "shipped-one" &&
     off[1] === APP && !!on && on[0].on === true, JSON.stringify([off, on])]);
   // A failed click says why: the detail on the element and in a toast; and a
@@ -2082,7 +2219,7 @@ if (live && Array.isArray(live.rows)) {
     g.quiet.map(r => r.id).join() === "q1,g1,g2" && g.quiet[1].famlabel === "G" && !g.quiet[2].famlabel]);
   checks.push(["families: other rows keep their order", ids.indexOf("a1") < ids.indexOf("r1")]);
 
-  // crew-board itself, on the path that needs no cmux: plan rows carry the
+  // crew-board itself, on the plans-only path: plan rows carry the
   // family and come back grouped.
   const P = (s, ph, allow, fam) => ({ slug: s, root: "/w/" + s, phase: ph, gate: { allow, why: "" },
     progress: { total: 2, done: 0, blocked: [], open: [], next: { n: 1, title: "t" } }, ...(fam ? { family: fam } : {}) });
@@ -2090,7 +2227,7 @@ if (live && Array.isArray(live.rows)) {
     "/w/par": P("par", "implementing", true, { parent: "par", role: "parent" }),
     "/w/kid": P("kid", "review", false, { parent: "par", role: "child" }) } })
     .rows.map(r => [r.id, r.kind, r.famtier ?? ""]);
-  checks.push(["families: crew-board with cmux down groups plan rows at the family's tier",
+  checks.push(["families: crew-board with no workspaces groups plan rows at the family's tier",
     JSON.stringify(po) === JSON.stringify([["par", "running", "attend"], ["kid", "attend", "attend"], ["x", "running", ""]])]);
 
   render({ rows: [...g.rows, ...g.quiet], quietCount: g.quiet.length, quiet: "" });
@@ -2218,7 +2355,7 @@ if (live && Array.isArray(live.rows)) {
   const fs = await import("node:fs");
   const os = await import("node:os");
   const tmp = fs.mkdtempSync(join(os.tmpdir(), "crew-color-fam-"));
-  const env = { ...process.env, XDG_CACHE_HOME: join(tmp, "cache"), CREW_CMUX: "/usr/bin/false" };
+  const env = { ...process.env, XDG_CACHE_HOME: join(tmp, "cache") };
   const [P, A, B] = ["p", "a", "b"].map(n => { const d = join(tmp, n); fs.mkdirSync(d); return d; });
   const cc = (...a) => crewTool("crew-color", a, { env });
   // Not trim(): a member restored to no color ends its line in a bare tab.
@@ -2239,41 +2376,32 @@ if (live && Array.isArray(live.rows)) {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-// ---- the fast pass reads what the full pass cached --------------------------
-// The 15s board tick is affordable only because a fast build skips the
-// per-workspace sidebar-state call and reads branch/PR/live-turn from a cache
-// (2104ms -> 136ms measured). That is a correctness risk, not just a speed
-// trick: if the cache and the full read disagree, the board quietly shows the
-// wrong branch. Compared on a fixed fakecmux, not the live machine: two live
-// builds seconds apart race every agent and plan that moves between them.
+// ---- a fast build agrees with a full one -----------------------------------
+// If they disagree, the board quietly shows the wrong branch. Compared on a
+// fixed machine, not the live one: two live builds seconds apart race every
+// agent and plan that moves between them. A fast build reads the same
+// registry, and must agree.
 {
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const tmp = fs.mkdtempSync(join(os.tmpdir(), "board-fast-"));
-  const fake = join(tmp, "fake"), home = join(tmp, "home"), wt = join(tmp, "wt");
-  [fake, home, wt].forEach(d => fs.mkdirSync(d));
-  fs.writeFileSync(join(fake, "workspaces.json"), JSON.stringify([
-    { id: "W-A", ref: "workspace:1", title: "busy", current_directory: wt, claude: "Running", git_branch: "dev/a clean",
-      pr: "#41 open https://github.com/o/r/pull/41", description: "ci:pass" },
-    { id: "W-B", ref: "workspace:2", title: "merged", current_directory: wt, git_branch: "dev/b dirty", description: "gone:merged" },
-    { id: "W-C", ref: "workspace:3", title: "idle", current_directory: wt, git_branch: "main clean" },
-  ]));
-  const env = { ...process.env, HOME: home, CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: fake,
-    PATH: "/usr/bin:/bin:" + dirname(process.execPath) };
+  const m = new TmuxMachine("fast");
+  const home = join(m.root, "home"), wt = join(m.root, "wt");
+  mkdirSync(wt, { recursive: true });
+  const [WA, WB, WC] = ["FA570000-AAAA-4AAA-8AAA-0000000000A1", "FA570000-BBBB-4BBB-8BBB-0000000000B2", "FA570000-CCCC-4CCC-8CCC-0000000000C3"];
+  const PA = "FA57FA57-AAAA-4AAA-8AAA-0000000000A1";
+  m.workspace(WA, "busy", wt, { description: "ci:pass", pr: { n: 41, state: "OPEN", url: "https://github.com/o/r/pull/41" } });
+  m.workspace(WB, "merged", wt, { description: "gone:merged" });
+  m.workspace(WC, "idle", wt);
+  m.pane(PA, WA, wt, { jobs: ["zsh", "claude"] });
+  paneFile(home, PA, WA, "working", "sess-a");
+  const env = { ...process.env, HOME: home, ...m.env(), PATH: "/usr/bin:/bin:" + dirname(process.execPath) };
   const build = (...a) => JSON.parse(runTool("crew-board", ["state", "--json", ...a], { env }));
-  const full = build();
-  fs.writeFileSync(join(fake, "cmux.log"), "");
-  const fast = build("--fast");
-  const calls = fs.readFileSync(join(fake, "cmux.log"), "utf8");
+  const full = build(), fast = build("--fast");
   const key = (d) => JSON.stringify((d.rows || []).map((r) =>
-    [r.id, r.kind, r.branch, r.pr, r.pr_url, r.dirty, r.meta, r.chips]));
-  checks.push(["a fast build agrees with a full build", key(fast) === key(full) && full.rows.length === 3 &&
-    full.rows.find(r => r.id === "W-A").pr_url === "https://github.com/o/r/pull/41", key(full) + "\n" + key(fast)]);
-  checks.push(["a fast build carries the same notifications as a full build", JSON.stringify(fast.notes) === JSON.stringify(full.notes)]);
-  checks.push(["...and asks cmux only for the list, not sidebar-state", !/sidebar-state/.test(calls) && /workspace list/.test(calls), calls]);
-  fs.rmSync(tmp, { recursive: true, force: true });
+    [r.id, r.kind, r.branch, r.pr, r.pr_url, r.dirty, r.meta, r.chips, (r.panes || []).map((p) => p.state)]));
+  const a = (full.rows || []).find((r) => r.id === WA) || {};
+  checks.push(["a fast build agrees with a full build (tmux)", key(fast) === key(full) && full.rows.length === 3 &&
+    a.kind === "running" && a.pr_url === "https://github.com/o/r/pull/41", key(full) + "\n" + key(fast)]);
+  checks.push(["a fast build carries the same notifications as a full build (tmux)", JSON.stringify(fast.notes) === JSON.stringify(full.notes)]);
 }
-
 // ---- goldens: judgments print the bytes they always have ------------------
 // Fixtures through odd types and non-ASCII, held to golden files recorded from crew's retired Python
 // (crew/tools/golden/README.md).
@@ -2312,13 +2440,15 @@ if (live && Array.isArray(live.rows)) {
 // ---- goldens: the ranking ---------------------------------------------------
 // One fixture through every tier (asked, review, gate shut, ci failed, check
 // failed, blocked, working, merged, plan done, quiet), signals, a family, and
-// the cmux-down path without workspaces, JSON and text, held to goldens
-// recorded from crew's retired Python, with the clock line set aside.
+// the plans-only path without workspaces, JSON and text, held to goldens
+// with the clock line set aside. They were recorded from crew's retired
+// Python; the Feed's fields and the plans-only line were recorded again when
+// the cmux backend went.
 {
   const fs = await import("node:fs");
   const os = await import("node:os");
   const tmp = fs.mkdtempSync(join(os.tmpdir(), "board-rank-parity-"));
-  const FX = {"plans": {"/w/f": {"slug": "f", "root": "/w/f", "phase": "implementing", "gate": {"allow": true, "why": ""}, "progress": {"total": 3, "done": 1, "blocked": [], "open": [{"n": 2, "title": "t"}], "next": null}, "checksOutstanding": [{"n": 2, "id": "test-a", "kind": "test", "status": "fail"}]}, "/w/g": {"slug": "g", "root": "/w/g", "phase": "implementing", "gate": {"allow": false, "why": "Alignment check not taken."}, "progress": {"total": 4, "done": 2, "blocked": [], "open": [], "next": {"n": 3, "title": "Gate me"}}, "family": {"parent": "g", "role": "parent", "go": "human", "holds": {"k": "wait for the schema", "b": "a second"}}}, "/w/k": {"slug": "k", "root": "/w/k", "phase": "implementing", "gate": {"allow": false, "why": "Its go is the parent's to give (g)."}, "progress": {"total": 2, "done": 0, "blocked": [], "open": [], "next": {"n": 1, "title": "Owned"}}, "family": {"parent": "g", "role": "child", "go": "parent", "holds": {}}}, "/w/r": {"slug": "r", "root": "/w/r", "phase": "review", "gate": {"allow": false, "why": ""}, "progress": {"total": 0, "done": 0, "blocked": [], "open": [], "next": null}}, "/w/b": {"slug": "b", "root": "/w/b", "phase": "implementing", "gate": {"allow": true, "why": ""}, "progress": {"total": 2, "done": 0, "blocked": [{"title": "Blk", "note": null}], "open": [], "next": null}, "family": {"parent": "g", "role": "child"}}, "/w/d": {"slug": "d", "root": "/w/d", "phase": "done", "gate": {"allow": true, "why": ""}, "progress": {"total": 2, "done": 2, "blocked": [], "open": [], "next": null}}}, "workspaces": [{"id": "f", "title": "f PROJ-12", "cwd": "/w/f", "desc": "ci:pass review:approved planinc:1/3 plannext:2 planpath:x", "running": true, "branch": "dev/f", "pr": "#5", "dirty": false, "commits": [{"at": 1, "s": "x"}], "pr_url": "https://x/pull/5"}, {"id": "g", "title": "g", "cwd": "/w/g", "desc": "pr:draft jira:in-review", "running": false, "branch": "none", "pr": "none", "dirty": true}, {"id": "r", "title": "r", "cwd": "/w/r", "desc": "phase:waiting feedby:9999999999 feedgate:allow", "running": false, "branch": "", "pr": "none", "dirty": false}, {"id": "b", "title": "b", "cwd": "/w/b", "desc": "", "running": false, "branch": "b", "pr": "none", "dirty": false}, {"id": "c", "title": "c", "cwd": "/w/c", "desc": "ci:fail stack:ready sandbox:running", "running": false, "branch": "none", "pr": "#9", "dirty": false}, {"id": "m", "title": "m", "cwd": "/w/m", "desc": "gone:merged", "running": false, "branch": "m", "pr": "none", "dirty": false}, {"id": "d", "title": "d", "cwd": "/w/d", "desc": "", "running": false, "branch": "d", "pr": "none", "dirty": false}, {"id": "k", "title": "k", "cwd": "/w/k", "desc": "plannext:1", "running": false, "branch": "k", "pr": "none", "dirty": false}, {"id": "q", "title": "quiet one", "cwd": "/w/q", "desc": "", "running": false, "branch": "q", "pr": "#3", "dirty": true, "pr_state": "open", "color": "#123456", "selected": true}]};
+  const FX = {"plans": {"/w/f": {"slug": "f", "root": "/w/f", "phase": "implementing", "gate": {"allow": true, "why": ""}, "progress": {"total": 3, "done": 1, "blocked": [], "open": [{"n": 2, "title": "t"}], "next": null}, "checksOutstanding": [{"n": 2, "id": "test-a", "kind": "test", "status": "fail"}]}, "/w/g": {"slug": "g", "root": "/w/g", "phase": "implementing", "gate": {"allow": false, "why": "Alignment check not taken."}, "progress": {"total": 4, "done": 2, "blocked": [], "open": [], "next": {"n": 3, "title": "Gate me"}}, "family": {"parent": "g", "role": "parent", "go": "human", "holds": {"k": "wait for the schema", "b": "a second"}}}, "/w/k": {"slug": "k", "root": "/w/k", "phase": "implementing", "gate": {"allow": false, "why": "Its go is the parent's to give (g)."}, "progress": {"total": 2, "done": 0, "blocked": [], "open": [], "next": {"n": 1, "title": "Owned"}}, "family": {"parent": "g", "role": "child", "go": "parent", "holds": {}}}, "/w/r": {"slug": "r", "root": "/w/r", "phase": "review", "gate": {"allow": false, "why": ""}, "progress": {"total": 0, "done": 0, "blocked": [], "open": [], "next": null}}, "/w/b": {"slug": "b", "root": "/w/b", "phase": "implementing", "gate": {"allow": true, "why": ""}, "progress": {"total": 2, "done": 0, "blocked": [{"title": "Blk", "note": null}], "open": [], "next": null}, "family": {"parent": "g", "role": "child"}}, "/w/d": {"slug": "d", "root": "/w/d", "phase": "done", "gate": {"allow": true, "why": ""}, "progress": {"total": 2, "done": 2, "blocked": [], "open": [], "next": null}}}, "workspaces": [{"id": "f", "title": "f PROJ-12", "cwd": "/w/f", "desc": "ci:pass review:approved planinc:1/3 plannext:2 planpath:x", "running": true, "branch": "dev/f", "pr": "#5", "dirty": false, "commits": [{"at": 1, "s": "x"}], "pr_url": "https://x/pull/5"}, {"id": "g", "title": "g", "cwd": "/w/g", "desc": "pr:draft jira:in-review", "running": false, "branch": "none", "pr": "none", "dirty": true}, {"id": "r", "title": "r", "cwd": "/w/r", "desc": "phase:waiting", "running": false, "branch": "", "pr": "none", "dirty": false}, {"id": "b", "title": "b", "cwd": "/w/b", "desc": "", "running": false, "branch": "b", "pr": "none", "dirty": false}, {"id": "c", "title": "c", "cwd": "/w/c", "desc": "ci:fail stack:ready sandbox:running", "running": false, "branch": "none", "pr": "#9", "dirty": false}, {"id": "m", "title": "m", "cwd": "/w/m", "desc": "gone:merged", "running": false, "branch": "m", "pr": "none", "dirty": false}, {"id": "d", "title": "d", "cwd": "/w/d", "desc": "", "running": false, "branch": "d", "pr": "none", "dirty": false}, {"id": "k", "title": "k", "cwd": "/w/k", "desc": "plannext:1", "running": false, "branch": "k", "pr": "none", "dirty": false}, {"id": "q", "title": "quiet one", "cwd": "/w/q", "desc": "", "running": false, "branch": "q", "pr": "#3", "dirty": true, "pr_state": "open", "color": "#123456", "selected": true}]};
   const noPlans = { plans: FX.plans };
   const out = (fx, json) => {
     const f = join(tmp, "fx.json");
@@ -2327,6 +2457,14 @@ if (live && Array.isArray(live.rows)) {
     return runTool("crew-board", args)
       .replace(/"stamp": "[0-9:]+"/, '"stamp": "T"').replace(/^\d\d:\d\d:\d\d · /, "T · ");
   };
+  {
+    const f = join(tmp, "fx-tmux.json");
+    fs.writeFileSync(f, JSON.stringify(noPlans));
+    const d = JSON.parse(runTool("crew-board", ["state", "--json", "--fixture", f]));
+    checks.push(["the plans-only path says the app's tmux has no workspaces yet, and ranks the plans' rows",
+      d.stale === true && d.quiet === "no workspaces on the app's tmux yet — plan state only" &&
+      d.rows.length === Object.keys(noPlans.plans).length, d.quiet]);
+  }
   const golden = await import("../tools/golden.mjs");
   const golds = [];
   const same = (fx, json) => {
@@ -2336,7 +2474,7 @@ if (live && Array.isArray(live.rows)) {
     golds.push([name, ok]);
     return ok; };
   checks.push(["golden: state --json ranks every tier", same(FX, true)]);
-  checks.push(["golden: ...and the cmux-down path, from plans alone", same(noPlans, true)]);
+  checks.push(["golden: ...and the plans-only path, from plans alone", same(noPlans, true)]);
   checks.push(["golden: ...and the text listing", same(FX, false) && same(noPlans, false)]);
   // An unknown subcommand prints the docstring and exits 2.
   const ur = (() => { const [cmd, ...pre] = tool("crew-board");
@@ -2344,15 +2482,8 @@ if (live && Array.isArray(live.rows)) {
       return "exit 0"; } catch (e) { return `exit ${e.status}\n${e.stdout}`; } })();
   checks.push(["golden: an unknown subcommand prints the usage and exits 2", ur.startsWith("exit 2\n")]);
   golds.push(["board/usage.txt", golden.expect("board/usage.txt", ur)[0]]);
-  checks.push(["golden: ranking, the cmux-down path, the text listing and usage match their goldens",
+  checks.push(["golden: ranking, the plans-only path, the text listing and usage match their goldens",
     golds.every(([, ok]) => ok), golds.filter(([, ok]) => !ok).map(([n]) => n).join(", ")]);
-  // A retired Dock verb points at the served board, never at the Python,
-  // which the live tree no longer has.
-  const retired = (() => { const r = tool("crew-board");
-    try { execFileSync(r[0], [...r.slice(1), "push"], { encoding: "utf8", stdio: "pipe", env: toolEnv(process.env) }); return "exit 0"; }
-    catch (e) { return `exit ${e.status}\n${e.stderr}`; } })();
-  checks.push(["the Rust's retired push points at /board, not the Python",
-    retired.startsWith("exit 2\n") && /\/board\b/.test(retired) && !retired.includes("crew/board/crew-board"), retired]);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
@@ -2373,7 +2504,7 @@ if (live && Array.isArray(live.rows)) {
   const live = Object.fromEntries(stateFrom({ plans: pb, workspaces: [W("par"), W("kid", "plannext:2"), W("own")] })
     .rows.map(r => [r.id, r]));
   const off = Object.fromEntries(stateFrom({ plans: pb }).rows.map(r => [r.id, r]));
-  for (const [path, rows] of [["", live], [" (cmux down)", off]]) {
+  for (const [path, rows] of [["", live], [" (plans only)", off]]) {
     checks.push(["delegated: a child whose go is the parent's offers 'parent goes · inc 2'" + path,
       rows.kid.chips[0] === "parent goes \u00b7 inc 2" && rows.kid.badge === "gate shut"]);
     checks.push(["delegated: ...and says the parent is expected to give it, and you still can" + path,
@@ -2440,7 +2571,7 @@ if (live && Array.isArray(live.rows)) {
   const W = s => ({ id: s, title: s, cwd: "/w/" + s, desc: "", running: true, branch: "none", pr: "none", dirty: false });
   const live = Object.fromEntries(stateFrom({ plans: pb, workspaces: ["a", "r", "b", "t"].map(W) }).rows.map(r => [r.id, r]));
   const off = Object.fromEntries(stateFrom({ plans: pb }).rows.map(r => [r.id, r]));
-  for (const [path, rows] of [["", live], [" (cmux down)", off]]) {
+  for (const [path, rows] of [["", live], [" (plans only)", off]]) {
     checks.push(["claims: a check parked on a person's answer is an attend card naming its question" + path,
       rows.a.kind === "attend" && rows.a.badge === "needs a value" &&
       rows.a.said.startsWith("{{Increment 2's check `qa` asks: Which QA env?}}") && rows.a.chips[0] === "plan"]);
@@ -2652,7 +2783,7 @@ if (live && Array.isArray(live.rows)) {
   checks.push(["run page: a running run's span ends now, a finished one's at its end",
     sp[1] === 5000 && M.span({ status: "done", start: 1, end: 5000, agents: [] }, 99999)[1] === 5000, JSON.stringify(sp)]);
 }
-// The Rust board lists them from cmux's pane list and crew's pane files.
+// The Rust board lists them from the backend's pane list and crew's pane files.
 {
   const t = (s, label, agents) => ({ kind: "terminal", lifecycle: "running", cwd: "/w/a", label, agents,
     projections: [{ workspace_id: "W-A", panel_id: s }] });
@@ -2692,7 +2823,7 @@ if (live && Array.isArray(live.rows)) {
   checks.push(["tuck: a muted row's tooltip and aria say it is hidden until it needs you; a muted row that needs you does not",
     /data-id="mr"[^>]*title="mr · hidden until it needs you" aria-description="hidden until it needs you"/.test(h) &&
     /data-id="ma"[^>]*title="ma"[^>]*>/.test(h) && !/data-id="ma"[^>]*aria-description/.test(h)]);
-  checks.push(["tuck: top-level (cmux's Dock) there is no ⋯ menu", !/data-a="tk"/.test(h)]);
+  checks.push(["tuck: unframed (a plain browser) there is no ⋯ menu", !/data-a="tk"/.test(h)]);
   els.rows.attrs["data-hidden-open"] = "1";
   sandbox.parent = { postMessage() {} };
   render({ rows: rowsT, quiet: "" });
@@ -2912,7 +3043,7 @@ if (live && Array.isArray(live.rows)) {
     /class="said"><span class="lim"[^>]*>stopped: 5h limit \u00b7 resets 11:04 PM</.test(un) && !/Working on it/.test(un), un]);
   checks.push(["limits: an unarmed row has no armed chip; an armed quiet row has it, drawn clock and all",
     !/chip sig armed/.test(un) && /class="chip sig armed" data-a="resume" data-x="off"[^>]*><svg[^]*?resumes 11:04 PM \u00d7</.test(ar), ar]);
-  checks.push(["limits: unframed (cmux's Dock), no ⋯ menu offers to arm", !/data-a="tk"/.test(h)]);
+  checks.push(["limits: unframed (a plain browser), no ⋯ menu offers to arm", !/data-a="tk"/.test(h)]);
   sandbox.parent = { postMessage() {} };
   render({ rows: rowsL, quiet: "" });
   const hf = els.rows.innerHTML;
@@ -3027,10 +3158,25 @@ if (live && Array.isArray(live.rows)) {
     /<details id="news"[^>]*>[\s\S]*id="news-ttl"[\s\S]*id="news-lede"[\s\S]*id="news-body"[\s\S]*<\/details>/.test(pageHtml)]);
 }
 
+// A stand-in for lookout's engine at `dir`: each run appends {argv, ws, host}
+// to `log` (ws from SEAMUX_WORKSPACE_ID), and while
+// `slow` exists it takes a second over it.
+const fakeLookout = (dir, log, slow) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "lookout.mjs"), `import fs from "node:fs";
+if (fs.existsSync(${JSON.stringify(slow)})) await new Promise(r => setTimeout(r, 1000));
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2),
+  ws: process.env.SEAMUX_WORKSPACE_ID || "", host: process.env.SEAMUX_HOST || "" }) + "\\n");\n`);
+};
+const jsonlOf = (f) => {
+  try { return readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+};
+
 // ---------------------------------------------------------------------------
 // The intent server's review routes, against the real server booted under a
 // temp HOME (its PLANS and token files resolve from HOME at import), on a
-// port of its own so a running board is never touched.
+// port of its own so a running board is never touched, and on the tmux
+// backend with a machine of its own (IM below).
 {
   const fs = await import("node:fs");
   const os = await import("node:os");
@@ -3073,12 +3219,17 @@ if (live && Array.isArray(live.rows)) {
   // A stand-in for VS Code's `code`: it records what it was asked to open.
   const fakeCode = join(HOME, "fake-code");
   fs.writeFileSync(fakeCode, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${join(HOME, "fake-code.log")}"\n`, { mode: 0o755 });
-  // cmux is fakecmux, which logs each call's argv to cmux.jsonl: the row
-  // buttons below are judged by what the server sent, not by stubbing it.
-  const FAKE_DIR = join(HOME, "fakecmux");
-  fs.mkdirSync(FAKE_DIR);
-  const ienv = { ...process.env, HOME, CREW_INTENT_PORT: String(pinned), PYTHONFAULTHANDLER: "1", CREW_CODE_BIN: fakeCode,
-    CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: FAKE_DIR, CREW_BOARD_HEARTBEAT: "1" };
+  // The server runs on the tmux backend, on a machine of its own: the board
+  // feed below ranks that machine's registry. A stand-in `open` first on
+  // PATH records every page, URL or file the server would hand macOS, so a
+  // click never reaches the person's browser.
+  const IM = new TmuxMachine("intent");
+  const stubBin = join(HOME, "stub-bin"), openLog = join(HOME, "open.log");
+  fs.mkdirSync(stubBin);
+  fs.writeFileSync(join(stubBin, "open"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${openLog}"\n`, { mode: 0o755 });
+  const opened = () => fs.existsSync(openLog) ? fs.readFileSync(openLog, "utf8") : "";
+  const ienv = { ...process.env, HOME, XDG_CACHE_HOME: join(HOME, ".cache"), ...IM.env(), PATH: `${stubBin}:${process.env.PATH}`,
+    CREW_INTENT_PORT: String(pinned), PYTHONFAULTHANDLER: "1", CREW_CODE_BIN: fakeCode, CREW_BOARD_HEARTBEAT: "1" };
   const [icmd, ...ipre] = tool("crew-board-intent");
   const srv = spawn(icmd, ipre, { env: toolEnv(ienv), stdio: ["ignore", "pipe", "pipe"] });
   // Kept, not discarded: when the server does not come up on a runner, its
@@ -3362,87 +3513,74 @@ if (live && Array.isArray(live.rows)) {
     try { process.kill(JSON.parse(fs.readFileSync(join(HOME, ".claude", "lookout", "serve.json"), "utf8")).pid); } catch { /* none */ }
     await new Promise(r => setTimeout(r, 1500));
 
-    // ---- row buttons, through /do ------------------------------------------
-    // What the server actually sends for a row's buttons. cmux refuses
-    // notification.create outright over an unknown key, and a camelCase
-    // workspaceId beside workspace_id was that key: every row-scoped RPC button
-    // (reclaim, archive, code, go, sandbox, feed) failed before triage.py ran.
-    // The collector writes the click table; lookout is a stand-in that logs
-    // each run and, while `slow` exists, takes a second over it.
+    // ---- row buttons, through /do (tmux) -----------------------------------
+    // What the server does for a row's buttons on the app's tmux: lookout's
+    // diff, its one-build-at-a-time guard, and its refusals. The collector
+    // writes the click table; lookout is a stand-in that logs each run and,
+    // while `slow` exists, takes a second over it.
     const U = "8B5F643D-E94F-41B8-945C-EBCB4DF64FB1";
     runTool("crew-board", ["write-targets"], { env: ienv, input: JSON.stringify({ rows: [
-      { id: U, ref: "workspace:9", cwd: HERE, name: "n", slug: "s",
+      { id: U, ref: U, cwd: HERE, name: "n", slug: "s",
         panes: [{ surface: "S-PANE-A", kind: "claude" }, { surface: "S-PANE-T", kind: "term" }],
-        agents: [{ surface: "S-PANE-A", session: "sess-1", id: "a1", kind: "agent" }, { surface: "S-PANE-A", session: "sess-1", id: "wf_1", kind: "workflow" }] },
-      { id: "not-a-uuid", ref: "workspace:9", cwd: HERE, name: "n", slug: "s" }] }) });
+        agents: [{ surface: "S-PANE-A", session: "sess-1", id: "a1", kind: "agent" }, { surface: "S-PANE-A", session: "sess-1", id: "wf_1", kind: "workflow" }] }] }) });
     const LK = join(HOME, "fake-lookout"), lkLog = join(HOME, "lookout.jsonl"), slow = join(HOME, "slow");
-    fs.mkdirSync(LK);
-    fs.writeFileSync(join(LK, "lookout.mjs"), `import fs from "node:fs";
-if (fs.existsSync(${JSON.stringify(slow)})) await new Promise(r => setTimeout(r, 1000));
-fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.slice(2), ws: process.env.CMUX_WORKSPACE_ID || "" }) + "\\n");\n`);
+    fakeLookout(LK, lkLog, slow);
     fs.mkdirSync(join(HOME, ".claude", "lookout"), { recursive: true });
     fs.writeFileSync(join(HOME, ".claude", "lookout", "engine.json"), JSON.stringify({ root: LK }));
-    const jsonl = f => fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
     const press = async (a, r = U, x = "") => {
-      for (const f of [join(FAKE_DIR, "cmux.jsonl"), lkLog]) fs.rmSync(f, { force: true });
+      for (const f of [openLog, lkLog]) fs.rmSync(f, { force: true });
       const res = await req("GET", `/do?a=${encodeURIComponent(a)}&r=${encodeURIComponent(r)}&x=${x}&t=${encodeURIComponent(token)}`);
-      return { res: JSON.parse(res.body || "{}"), cmux: jsonl(join(FAKE_DIR, "cmux.jsonl")), lookout: jsonl(lkLog) };
+      return { status: res.status, res: JSON.parse(res.body || "{}"), opened: opened(), lookout: jsonlOf(lkLog) };
     };
-    const rpcOf = p => p.cmux.filter(c => c[0] === "rpc" && c[1] === "notification.create").map(c => JSON.parse(c[2]));
-    const sent = {};
-    for (const a of ["reclaim", "archive", "code", "sandbox-up", "feed-deny"]) sent[a] = await press(a);
-    sent.go = await press("go", U, "3");
-    checks.push(["buttons: every row-scoped RPC names its workspace once, as workspace_id",
-      ["reclaim", "archive", "code", "sandbox-up", "feed-deny", "go"].every((a) => {
-        const p = rpcOf(sent[a]);
-        return sent[a].res.ok === true && p.length === 1 && p[0].workspace_id === U &&
-          !("workspaceId" in p[0]) && p[0].subtitle === "crew:" + (a === "go" ? "plan-go" : a);
-      }), JSON.stringify(Object.fromEntries(Object.entries(sent).map(([k, v]) => [k, v.cmux])))]);
-    const jump = await press("jump");
-    checks.push(["buttons: jump selects by the workspace uuid, which a cmux restart does not renumber",
-      JSON.stringify(jump.cmux) === JSON.stringify([["workspace", "select", U]]), JSON.stringify(jump.cmux)]);
     const diff = await press("diff");
-    checks.push(["buttons: diff opens the branch in lookout, in the row's workspace, and brings it forward",
-      diff.res.ok === true && diff.lookout.length === 1 && diff.lookout[0].ws === U &&
+    checks.push(["buttons (tmux): diff makes the branch's review in lookout, for the row's workspace, and says the app's Dock lists it",
+      diff.res.ok === true && diff.lookout.length === 1 && diff.lookout[0].ws === U && diff.lookout[0].host === "seamux" &&
       JSON.stringify(diff.lookout[0].argv) === JSON.stringify(["open", "--view-only", "--at", HERE]) &&
-      JSON.stringify(diff.cmux) === JSON.stringify([["workspace", "select", U]]), JSON.stringify(diff)]);
-    const dref = await press("diff", "not-a-uuid");
-    checks.push(["buttons: a row without a uuid hands lookout its ref, and selects it",
-      dref.lookout.length === 1 && dref.lookout[0].ws === "workspace:9" &&
-      JSON.stringify(dref.cmux) === JSON.stringify([["workspace", "select", "workspace:9"]]), JSON.stringify(dref)]);
-    // Two presses while the first build runs: one build, and the second says so.
+      /Dock/.test(diff.res.detail || "") && diff.opened === "", JSON.stringify(diff)]);
+    // Two presses while the first build runs: one build. (Both answers read
+    // "review made", the busy one too.)
     fs.writeFileSync(slow, "");
     fs.rmSync(lkLog, { force: true });
     const both = await Promise.all([1, 2].map(() =>
-      req("GET", `/do?a=diff&r=${U}&t=${encodeURIComponent(token)}`).then(r => JSON.parse(r.body).detail)));
+      req("GET", `/do?a=diff&r=${U}&t=${encodeURIComponent(token)}`).then(r => JSON.parse(r.body))));
     fs.rmSync(slow);
-    const builds = jsonl(lkLog).length;
+    const builds = jsonlOf(lkLog).length;
     const third = await press("diff");
-    checks.push(["buttons: a diff pressed while its lookout build runs does not start another",
-      builds === 1 && both.filter(d => d.startsWith("lookout already opening")).length === 1 &&
-      third.lookout.length === 1, JSON.stringify({ both, builds, third: third.lookout.length })]);
-    // A pane row focuses its pane, a terminal's as much as a Claude's, and
-    // only a pane the row lists.
+    checks.push(["buttons (tmux): a diff pressed while its lookout build runs does not start another",
+      builds === 1 && both.every((b) => b.ok === true) && third.lookout.length === 1,
+      JSON.stringify({ both, builds, third: third.lookout.length })]);
+    // Only a pane the row lists is focused, and only one the app can show
+    // (a seamux:// link names UUIDs): neither press opens anything.
     {
-      const term = await press("pane", U, "S-PANE-T"), stray = await press("pane", U, "S-ELSEWHERE");
-      checks.push(["panes: a pane row selects its workspace, then focuses that pane; one the row does not list is refused, cmux untouched",
-        term.res.ok === true && JSON.stringify(term.cmux[0]) === JSON.stringify(["workspace", "select", U]) &&
-        JSON.stringify(term.cmux.slice(1)).includes("S-PANE-T") &&
-        stray.res.ok === false && stray.cmux.length === 0, JSON.stringify({ term, stray })]);
+      const stray = await press("pane", U, "S-ELSEWHERE"), odd = await press("pane", U, "S-PANE-T");
+      checks.push(["panes (tmux): one the row does not list is refused, and a listed one that is no pane id makes no link; nothing opens",
+        stray.res.ok === false && /not this row's/.test(stray.res.detail) && odd.res.ok === false &&
+        /not a pane the app can show/.test(odd.res.detail) && stray.opened === "" && odd.opened === "", JSON.stringify({ stray, odd })]);
     }
     // A sub-agent or run row opens only an id the row lists, as the kind it is.
     {
       const notice = await press("adapter", U, "workflow");
-      checks.push(["agents: Create adapter for a notice the row does not carry is refused, cmux untouched",
-        notice.res.ok === false && notice.cmux.length === 0, JSON.stringify(notice)]);
+      checks.push(["agents (tmux): Create adapter for a notice the row does not carry is refused, nothing opened",
+        notice.res.ok === false && notice.opened === "", JSON.stringify(notice)]);
       const stray = await press("agent", U, "a-elsewhere"), wrong = await press("run", U, "a1");
-      checks.push(["agents: an agent the row does not list, or a lone agent asked for as a run, is refused, cmux untouched",
-        stray.res.ok === false && wrong.res.ok === false && stray.cmux.length === 0 && wrong.cmux.length === 0,
+      checks.push(["agents (tmux): an agent the row does not list, or a lone agent asked for as a run, is refused, nothing opened",
+        stray.res.ok === false && wrong.res.ok === false && stray.opened === "" && wrong.opened === "",
         JSON.stringify({ stray, wrong })]);
     }
+    // Reclaim says where it lives instead; the Feed's chips are gone.
+    {
+      const rc = await press("reclaim"), fd = await press("feed-deny");
+      checks.push(["buttons (tmux): reclaim points at the app's wizard and a Feed verb is refused, neither acting",
+        rc.res.ok === false && /wizard/.test(rc.res.detail) && fd.status === 400 &&
+        rc.opened === "" && fd.opened === "", JSON.stringify({ rc, fd })]);
+    }
     const unk = await req("GET", `/do?a=rm&r=${U}&t=${encodeURIComponent(token)}`);
-    checks.push(["buttons: an action outside the allowlist is refused, and archive is in it",
-      unk.status === 400 && sent.archive.res.ok === true]);
+    // archive is in the allowlist: on tmux it reaches the guarded archive,
+    // which finds no such workspace on this machine's registry.
+    const arch = await press("archive");
+    checks.push(["buttons (tmux): an action outside the allowlist is refused, and archive is in it",
+      unk.status === 400 && arch.status !== 400 && arch.res.ok === false && /no longer open/.test(arch.res.detail || ""),
+      JSON.stringify({ unk: unk.status, arch })]);
     fs.rmSync(join(HOME, ".claude", "lookout"), { recursive: true, force: true });
 
     // ---- a sub-agent's transcript page: /agent/<session>/<id> --------------
@@ -3560,10 +3698,13 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
 
     // ---- the served board: /board and its /board/events feed ---------------
     // Last in this server's life: once a page subscribes, the feed rebuilds on
-    // every heartbeat (1s here) and its cmux reads would land in the log the
-    // button checks above read.
-    const WS = (id, n, title) => ({ id, ref: "workspace:" + n, title, current_directory: HOME });
-    fs.writeFileSync(join(FAKE_DIR, "workspaces.json"), JSON.stringify([WS("W-FEED-1", 5, "feed one")]));
+    // every heartbeat (1s here). It ranks the server's own tmux machine: a
+    // workspace whose one pane (a live tmux session running Claude) asked.
+    const [WF1, WF2] = ["FEEDFEED-1111-4111-8111-000000000001", "FEEDFEED-2222-4222-8222-000000000002"];
+    const PF1 = "FEEDFEED-AAAA-4AAA-8AAA-0000000000A1";
+    IM.workspace(WF1, "feed one", HOME, { pr: { n: 7, state: "OPEN", url: "https://github.com/o/r/pull/7" } });
+    IM.pane(PF1, WF1, HOME, { jobs: ["zsh", "claude"] });
+    paneFile(HOME, PF1, WF1, "needs_input", "sess-feed");
     const bp = await req("GET", "/board");
     {
       // The served board page.
@@ -3611,13 +3752,15 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
     const notesDir = join(HOME, ".claude", "crew", "notifications");
     fs.mkdirSync(notesDir, { recursive: true });
     const noteDay = join(notesDir, new Date().toISOString().slice(0, 10) + ".jsonl");
-    const noteLine = (title) => JSON.stringify({ at: Date.now(), ws: "W-FEED-1", pane: "P-FEED", kind: "waiting",
+    const noteLine = (title) => JSON.stringify({ at: Date.now(), ws: WF1, pane: "P-FEED", kind: "waiting",
       title, body: "b", shown: true, why: "", source: "app" }) + "\n";
     fs.appendFileSync(noteDay, noteLine("feed · waiting on you"));
     const first = await states(() => true, 30000);
-    checks.push(["board feed: the first state arrives on connect, ranked from cmux",
-      !!first && ids(first).includes("W-FEED-1") && typeof first.stamp === "string" && Array.isArray(first.notes) && first.stale === false,
-      JSON.stringify(first).slice(0, 300)]);
+    const fed = (first && first.rows || []).find((r) => r.id === WF1) || {};
+    checks.push(["board feed: the first state arrives on connect, ranked from the tmux registry, its pane asking",
+      !!first && ids(first).includes(WF1) && typeof first.stamp === "string" && Array.isArray(first.notes) && first.stale === false &&
+      (fed.panes || []).map((p) => `${p.surface}:${p.state}`).join() === `${PF1}:needs_input` && fed.kind === "attend",
+      JSON.stringify(first).slice(0, 600)]);
     checks.push(["board feed: its notes are the log's last hours, from ~/.claude/crew/notifications",
       !!first && first.notes.length === 1 && first.notes[0].title === "feed · waiting on you" && first.notes[0].pane === "P-FEED",
       JSON.stringify(first && first.notes)]);
@@ -3628,17 +3771,21 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
       !!noted && noted.notes[0].title === "feed · done", JSON.stringify(noted && noted.notes)]);
     const tgt = JSON.parse(fs.readFileSync(join(HOME, ".cache", "cmux-crew", "board-targets.json"), "utf8"));
     checks.push(["board feed: each build writes the click table, so /do knows the rows shown",
-      tgt["W-FEED-1"]?.ref === "workspace:5"]);
-    const clk = await req("GET", `/do?a=jump&r=W-FEED-1&t=${encodeURIComponent(token)}`);
-    checks.push(["board feed: a click on a fed row acts", clk.status === 200 && JSON.parse(clk.body).ok === true]);
-    fs.writeFileSync(join(FAKE_DIR, "workspaces.json"),
-      JSON.stringify([WS("W-FEED-1", 5, "feed one"), WS("W-FEED-2", 6, "feed two")]));
-    const second = await states(d => ids(d).includes("W-FEED-2"), 30000);
-    checks.push(["board feed: a change reaches an open page as a new state event", !!second && ids(second).includes("W-FEED-1")]);
+      tgt[WF1]?.ref === WF1 && tgt[WF1]?.cwd === HOME && tgt[WF1]?.pr_url === "https://github.com/o/r/pull/7", JSON.stringify(tgt)]);
+    // A click the click table resolves: the PR chip, which hands the row's
+    // PR to macOS (the stand-in open, here).
+    fs.rmSync(openLog, { force: true });
+    const clk = await req("GET", `/do?a=pr&r=${WF1}&t=${encodeURIComponent(token)}`);
+    checks.push(["board feed: a click on a fed row acts", clk.status === 200 && JSON.parse(clk.body).ok === true &&
+      opened().trim() === "https://github.com/o/r/pull/7", clk.body + " :: " + opened()]);
+    IM.workspace(WF2, "feed two", HOME);
+    const second = await states(d => ids(d).includes(WF2), 30000);
+    checks.push(["board feed: a workspace added to the registry reaches an open page as a new state event", !!second && ids(second).includes(WF1)]);
   } catch (e) {
     checks.push(["review routes ran to the end: " + e.message, false]);
   } finally {
     srv.kill();
+    IM.close();
     // The lookout server the proxy started under this HOME, if any.
     for (const plug of ["lookout", "deep-plan"])
       try { process.kill(JSON.parse(fs.readFileSync(join(HOME, ".claude", plug, "serve.json"), "utf8")).pid); } catch { /* none */ }
@@ -3665,8 +3812,8 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
   fs.writeFileSync(join(SD, "board-intent.port"), String(squat));
   fs.writeFileSync(join(SD, "board-intent.token"), "tok", { mode: 0o600 });
   const free = await new Promise(res => { const v = net.createServer(); v.listen(0, "127.0.0.1", () => { const p = v.address().port; v.close(() => res(p)); }); });
-  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free),
-    CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: H });
+  // On the probe-wide tmux machine (process.env): no backend is read here.
+  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free) });
   const [cmd, ...pre] = tool("crew-board-intent");
   let srv = null;
   try {
@@ -3711,8 +3858,8 @@ fs.appendFileSync(${JSON.stringify(lkLog)}, JSON.stringify({ argv: process.argv.
   fs.copyFileSync(crewImpl.seamuxBin(), BIN);
   fs.chmodSync(BIN, 0o755);
   const free = await new Promise(res => { const v = net.createServer(); v.listen(0, "127.0.0.1", () => { const p = v.address().port; v.close(() => res(p)); }); });
-  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free), CREW_INTENT_UPGRADE_CHECK: "0.3",
-    CREW_CMUX: join(HERE, "..", "tools", "fakecmux.py"), FAKE_CMUX_DIR: H });
+  // On the probe-wide tmux machine (process.env): no backend is read here.
+  const env = toolEnv({ ...process.env, HOME: H, CREW_INTENT_PORT: String(free), CREW_INTENT_UPGRADE_CHECK: "0.3" });
   const health = () => new Promise(res => {
     const r = http.request({ host: "127.0.0.1", port: free, path: "/health" }, resp => {
       let d = ""; resp.on("data", c => (d += c)); resp.on("end", () => { try { res(JSON.parse(d)); } catch { res(null); } });

@@ -16,26 +16,22 @@
 //!
 //! crew/hooks/seamux-hook.sh is the hook command: it keeps pretool's
 //! lane-marker test in bash, so the common tool use never starts this
-//! binary, and execs it for everything else. The events do what the bash
-//! did, call for call: the same cmux argv on the CLI transport (the probes
-//! read them from fakecmux's log), the same marker files, the one-write
-//! description merge, the same detached spawns. On the socket, the writes
-//! that name a workspace go there with CMUX_WORKSPACE_ID filled in; the
-//! verbs cmux only has on its CLI run the CLI, as the bash did.
+//! binary, and execs it for everything else. The events write crew's own
+//! files (the pane files, the markers, the history), the app's registry
+//! (the workspace's title and its worktree pin) and the bash's detached
+//! spawns; the app reads the rest from those files.
 
 use std::path::{Path, PathBuf};
 
-use cmux::{Cmux, Transport, WorkspaceAction};
+use crew_core::backend::tmux::TmuxBackend;
 use crew_core::status::{self, Lane, Pane, Rollup};
 use serde_json::Value;
 
 use crate::pyval;
 use crate::spawn;
 
-/// What a hook knows: its cmux (None outside cmux: the pane files are still
-/// written, the sidebar is not), its workspace, its state dir, its payload.
+/// What a hook knows: its workspace, its state dir, its payload.
 pub struct Hook {
-    pub cmux: Option<Cmux>,
     pub ws: String,
     pub state: PathBuf,
     pub payload: String,
@@ -47,13 +43,9 @@ pub fn state_dir() -> PathBuf {
     crew_core::home::xdg_cache()
 }
 
-/// crew_guard: with no workspace (no SEAMUX_WORKSPACE_ID or
-/// CMUX_WORKSPACE_ID) or with crew disabled, a hook does nothing. None means
-/// exit 0 now. The cmux client is there only in a cmux pane: a session on
-/// the tmux backend writes its pane file and leaves cmux alone.
-pub fn guard() -> Option<(Option<Cmux>, String, PathBuf)> {
-    // The cheap tests first, so a hook with crew disabled never opens a
-    // connection.
+/// crew_guard: with no workspace (no SEAMUX_WORKSPACE_ID) or with crew
+/// disabled, a hook does nothing. None means exit 0 now.
+pub fn guard() -> Option<(String, PathBuf)> {
     let ws = crew_core::ident::workspace_id()?;
     if crew_core::py::env_or("CREW_DISABLED").is_some() {
         return None;
@@ -62,9 +54,7 @@ pub fn guard() -> Option<(Option<Cmux>, String, PathBuf)> {
     if state.join("disabled").exists() {
         return None;
     }
-    // In cmux and cmux not answering at all: nothing to do, as before.
-    let cmux = if crew_core::ident::in_cmux() { Some(spawn::connect()?) } else { None };
-    Some((cmux, ws, state))
+    Some((ws, state))
 }
 
 /// `$(cat)`: stdin, trailing newlines dropped as command substitution does.
@@ -180,19 +170,8 @@ fn split_tokens(s: &str) -> Vec<&str> {
 }
 
 impl Hook {
-    pub fn new(cmux: Option<Cmux>, ws: String, state: PathBuf, payload: String) -> Hook {
-        Hook { cmux, ws, state, payload, cwd: None }
-    }
-
-    fn cli_transport(&self) -> bool {
-        self.cmux.as_ref().is_some_and(|c| matches!(c.transport(), Transport::Cli(_)))
-    }
-
-    /// crew_cmux: fire and forget, never failing the turn.
-    fn cli(&self, argv: &[&str]) {
-        if let Some(c) = &self.cmux {
-            let _ = c.cli(argv);
-        }
+    pub fn new(ws: String, state: PathBuf, payload: String) -> Hook {
+        Hook { ws, state, payload, cwd: None }
     }
 
     /// crew_json <key>: a top-level field as Python's print would show it.
@@ -208,8 +187,8 @@ impl Hook {
         if self.cwd.is_none() {
             let mut c = self.json("cwd");
             if c.is_empty() {
-                c = crew_core::py::env_or("CMUX_AGENT_LAUNCH_CWD")
-                    .or_else(|| std::env::var("PWD").ok())
+                c = std::env::var("PWD")
+                    .ok()
                     .or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string()))
                     .unwrap_or_default();
             }
@@ -231,21 +210,12 @@ impl Hook {
 
     // ---- the workspace's lane ------------------------------------------------
 
-    fn status_set(&self, lane: &str) {
-        if self.cli_transport() {
-            self.cli(&["workspace", "status", "set", lane]);
-        } else if let Some(c) = &self.cmux {
-            let _ = c.workspace_status_set(&self.ws, lane);
-        }
-    }
-
     pub fn lane_marker(&self) -> PathBuf {
         self.state.join(format!("lane-{}", self.ws))
     }
 
-    pub fn lane_set(&self, lane: &str) {
+    pub fn lane_set(&self) {
         mkdir(&self.state);
-        self.status_set(lane);
         touch(&self.lane_marker());
     }
 
@@ -255,156 +225,45 @@ impl Hook {
     }
 
     pub fn lane_release(&self) {
-        let m = self.lane_marker();
-        if !m.exists() {
+        let _ = std::fs::remove_file(self.lane_marker());
+    }
+
+    // ---- the registry --------------------------------------------------------
+
+    /// The root: token of `dir`'s git toplevel added to the registry's
+    /// description when it has none (a pin is never moved). The pane files
+    /// carry the phase and crew-sync the other tokens: a hook only pins a
+    /// new workspace (one write ever).
+    pub fn pin(&self, dir: &str) {
+        if dir.is_empty() {
             return;
         }
-        let _ = std::fs::remove_file(&m);
-        self.status_set("auto");
-    }
-
-    // ---- the description's tokens --------------------------------------------
-
-    /// This workspace's row in cmux's list, if cmux lists it.
-    fn row(&self) -> Option<Value> {
-        let c = self.cmux.as_ref()?;
-        let rows: Vec<Value> = if self.cli_transport() {
-            // The bash's own read: one `workspace list --json`.
-            match c.cli(&["workspace", "list", "--json"]) {
-                Ok(o) => match pyval::loads(&o.stdout) {
-                    Ok(Value::Object(d)) => d.get("workspaces").and_then(Value::as_array).cloned().unwrap_or_default(),
-                    _ => Vec::new(),
-                },
-                Err(_) => Vec::new(),
-            }
-        } else {
-            // On the socket, every window: workspace.list answers for one.
-            let wins = c.window_list().unwrap_or_default();
-            let ids: Vec<Option<String>> = if wins.is_empty() {
-                vec![None]
-            } else {
-                wins.iter().map(|w| w.get("id").and_then(Value::as_str).map(String::from)).collect()
-            };
-            ids.iter()
-                .filter_map(|id| c.workspace_list(id.as_deref()).ok())
-                .flat_map(|d| d.get("workspaces").and_then(Value::as_array).cloned().unwrap_or_default())
-                .collect()
-        };
-        rows.into_iter().find(|w| w.get("id").and_then(Value::as_str) == Some(self.ws.as_str()))
-    }
-
-    /// This workspace's description, or "" when cmux does not list it.
-    fn desc_get(&self) -> String {
-        self.row()
-            .map(|w| match w.get("description") {
-                Some(d) if pyval::truthy(d) => strip_newlines(&pyval::str_of(d)).to_string(),
-                _ => String::new(),
-            })
-            .unwrap_or_default()
-    }
-
-    /// The app's tmux registry, for a pane of the tmux backend (no cmux).
-    fn registry(&self) -> Option<crew_core::backend::tmux::TmuxBackend> {
-        (self.cmux.is_none() && crew_core::backend::tmux::chosen()).then(crew_core::backend::tmux::TmuxBackend::default)
-    }
-
-    fn desc_put(&self, new: &str) {
-        if self.cli_transport() {
-            if new.is_empty() {
-                self.cli(&["workspace-action", "--action", "clear-description"]);
-            } else {
-                self.cli(&["workspace-action", "--action", "set-description", "--description", new]);
-            }
-        } else {
-            let a = if new.is_empty() {
-                WorkspaceAction::ClearDescription
-            } else {
-                WorkspaceAction::SetDescription(new.to_string())
-            };
-            if let Some(c) = &self.cmux {
-                let _ = c.workspace_action(&self.ws, &a);
+        let t = TmuxBackend::default();
+        if let Some((_, cur)) = t.title_and_description(&self.ws) {
+            if let Some(new) = pinned(&cur, dir) {
+                let _ = t.set_facts(&self.ws, Some(&new), None);
             }
         }
-    }
-
-    /// The phase: token set to `phase` ("" drops it) and the `clear` keys
-    /// dropped, in one read-modify-write, and no write when nothing changed.
-    /// The board matches phase:working and phase:waiting.
-    pub fn tokens(&self, phase: &str, clear: &[&str]) {
-        self.tokens_with(phase, clear, None);
-    }
-
-    /// `tokens`, and with `pin` (a directory) the root: token of its git
-    /// toplevel added when the description has none (a pin is never moved).
-    pub fn tokens_with(&self, phase: &str, clear: &[&str], pin: Option<&str>) {
-        if let Some(t) = self.registry() {
-            // On the app's tmux the pane files carry the phase and crew-sync
-            // the rest: a hook only pins a new workspace (one write ever).
-            if let (Some(dir), Some((_, cur))) = (pin.filter(|d| !d.is_empty()), t.title_and_description(&self.ws)) {
-                if let Some(new) = pinned(&cur, dir) {
-                    let _ = t.set_facts(&self.ws, Some(&new), None);
-                }
-            }
-            return;
-        }
-        let cur = self.desc_get();
-        let mut toks: Vec<String> = split_tokens(&cur)
-            .into_iter()
-            .filter(|t| !t.starts_with("phase:") && !clear.iter().any(|k| t.starts_with(&format!("{k}:"))))
-            .map(String::from)
-            .collect();
-        if !phase.is_empty() {
-            toks.push(format!("phase:{phase}"));
-        }
-        if let Some(dir) = pin.filter(|d| !d.is_empty()) {
-            if crew_core::worktree::root_of(&cur).is_none() {
-                let root = toplevel(dir);
-                if !root.is_empty() {
-                    toks.push(crew_core::worktree::root_tok(&root));
-                }
-            }
-        }
-        let new = toks.join(" ");
-        if new == cur {
-            return;
-        }
-        self.desc_put(&new);
     }
 
     // ---- this pane, and the workspace's roll-up -------------------------------
 
-    /// Change this pane's state file, roll the workspace up, and tell cmux:
-    /// the lane, then (with `phase`) the phase: token, `clear` dropped in the
-    /// same write. The roll-up is returned for what else the event decides.
-    pub fn settle(&mut self, phase: bool, clear: &[&str], change: impl FnOnce(&mut Pane)) -> Rollup {
+    /// Change this pane's state file, roll the workspace up, and set the
+    /// lane marker to match. The roll-up is returned for what else the event
+    /// decides.
+    pub fn settle(&mut self, change: impl FnOnce(&mut Pane)) -> Rollup {
         let sid = self.json("session_id");
-        let (before, after, _pane) = status::update(&self.state, &self.ws, &surface(), &sid, crew_core::history::now_ms(), change);
-        self.lane_to(&before, &after, true);
-        if phase {
-            self.tokens(after.phase(), clear);
-        }
+        let (_, after, _pane) = status::update(&self.state, &self.ws, &surface(), &sid, crew_core::history::now_ms(), change);
+        self.lane_to(&after);
         after
     }
 
-    /// The lane the roll-up asks for. With `always` false a lane already
-    /// pinned to it is left alone (pretool's case: no cmux call per tool use).
-    fn lane_to(&self, before: &Rollup, after: &Rollup, always: bool) {
-        let want = match after.lane {
-            Lane::Attention => "needs-attention",
-            Lane::Review => "review",
-            Lane::Auto => return self.lane_release(),
-        };
-        if always || before.lane != after.lane || !self.lane_marker().exists() {
-            self.lane_set(want);
-        }
-    }
-
-    pub fn notify(&mut self, subtitle: &str, body: &str) {
-        let title = self.label();
-        self.cli(&["notify", "--title", &title, "--subtitle", subtitle, "--body", body]);
-        // On tmux there is no cmux client and the app posts (and logs) instead.
-        if self.cmux.is_some() {
-            crew_core::notifications::record(note_entry(&title, subtitle, body, &self.ws, &surface()));
+    /// The lane marker the roll-up asks for: there while the workspace
+    /// needs attention or review, gone once it is back to auto.
+    fn lane_to(&self, after: &Rollup) {
+        match after.lane {
+            Lane::Attention | Lane::Review => self.lane_set(),
+            Lane::Auto => self.lane_release(),
         }
     }
 
@@ -443,65 +302,22 @@ impl Hook {
         }
     }
 
-    /// crew_color_ensure: crew-color's colour, only into a blank.
+    /// crew_color_ensure: crew-color assigns the worktree its colour (the
+    /// app reads it from crew-color's registry).
     fn color_ensure(&self, cwd: &str) {
         if cwd.is_empty() {
             return;
         }
         let t = spawn::tool("crew-color", &["assign", cwd]);
-        if !t.runnable() {
-            return;
+        if t.runnable() {
+            let _ = spawn::run(&t.argv, None, None);
         }
-        let cur = if self.cli_transport() {
-            // The bash's read: sidebar-state's color= line.
-            let state = self.cmux.as_ref().and_then(|c| c.sidebar_state(&self.ws).ok()).unwrap_or_default();
-            let cur: Vec<&str> = state.lines().filter_map(|l| l.strip_prefix("color=")).collect();
-            strip_newlines(&cur.join("\n")).to_string()
-        } else {
-            // On the socket the list carries the colour; sidebar-state is
-            // CLI-only, and its CLI costs ~170 ms of a session start.
-            self.row()
-                .and_then(|w| w.get("custom_color").filter(|c| pyval::truthy(c)).map(pyval::str_of))
-                .unwrap_or_default()
-        };
-        if !(cur.is_empty() || cur == "none") {
-            return;
-        }
-        let hex = spawn::run(&t.argv, None, None).map(|(_, out)| strip_newlines(&out).to_string()).unwrap_or_default();
-        if hex.starts_with('#') {
-            if self.cli_transport() {
-                self.cli(&["workspace-action", "--action", "set-color", "--color", &hex]);
-            } else if let Some(c) = &self.cmux {
-                let _ = c.workspace_action(&self.ws, &WorkspaceAction::SetColor(hex));
-            }
-        }
-    }
-
-    /// crew_listen_ensure: the singleton reconciler, started from SessionStart.
-    fn listen_ensure(&self) {
-        // crew-listen follows cmux's events: without cmux it has nothing to follow.
-        if self.cmux.is_none() {
-            return;
-        }
-        let t = spawn::tool("crew-listen", &[]);
-        if !t.runnable() || self.state.join("listen.off").exists() {
-            return;
-        }
-        let pid = std::fs::read_to_string(self.state.join("listen.pid")).unwrap_or_default();
-        if let Ok(pid) = pid.trim().parse::<i32>() {
-            // SAFETY: signal 0 only checks that the pid exists and is ours.
-            if pid > 0 && unsafe { libc::kill(pid, 0) } == 0 {
-                return;
-            }
-        }
-        mkdir(&self.state);
-        let _ = spawn::detach(&t.argv, None, Some(&self.state.join("listen.log")));
     }
 }
 
 // ---- the events ------------------------------------------------------------
 
-/// The pane this hook runs in, as cmux tells Claude Code, or "".
+/// The pane this hook runs in, as the app tells Claude Code, or "".
 pub fn surface() -> String {
     crew_core::ident::pane_id()
 }
@@ -541,24 +357,6 @@ pub fn is_idle_reminder(kind: &str, message: &str) -> bool {
     kind == "idle_prompt" || (kind.is_empty() && message.trim_start().starts_with("Claude is waiting for your input"))
 }
 
-/// The ask's first question, at most 160 characters, as the Python showed it.
-fn question(payload: &str) -> String {
-    let Ok(Value::Object(d)) = pyval::loads(payload) else { return String::new() };
-    let ti = d.get("tool_input").filter(|v| pyval::truthy(v));
-    let Some(Value::Object(ti)) = ti else {
-        return String::new();
-    };
-    let qs = ti.get("questions").filter(|v| pyval::truthy(v));
-    let Some(Value::Array(qs)) = qs else { return String::new() };
-    let Some(Value::Object(q)) = qs.first() else { return String::new() };
-    let text = match q.get("question") {
-        Some(Value::String(s)) => s.chars().take(160).collect(),
-        Some(Value::Array(a)) if !a.is_empty() => pyval::repr(&Value::Array(a.iter().take(160).cloned().collect())),
-        _ => String::new(),
-    };
-    strip_newlines(&text).to_string()
-}
-
 /// `cur` with the root: token of `dir`'s git toplevel added, or None when
 /// it already has one (a pin is never moved) or `dir` is not in git.
 fn pinned(cur: &str, dir: &str) -> Option<String> {
@@ -588,28 +386,22 @@ fn session(h: &mut Hook) {
     let br = branch(&cwd);
     let mut label = if br.is_empty() { String::new() } else { ticket_label(&br) };
     if label.is_empty() {
-        label = dir.clone();
+        label = dir;
     }
-    if h.cli_transport() {
-        h.cli(&["rename-workspace", &label]);
-    } else if let Some(c) = &h.cmux {
-        let _ = c.rename_workspace(&h.ws, &label);
-    } else if let Some(t) = h.registry() {
-        // The app's tmux: its registry holds the title, written only on a change.
-        if t.title_and_description(&h.ws).is_some_and(|(title, _)| title != label) {
-            let _ = t.set_title(&h.ws, &label);
-        }
+    // The app's registry holds the title, written only on a change and
+    // never over one the person gave (crew_may_retitle).
+    let t = TmuxBackend::default();
+    if t.title_for_crew(&h.ws).is_some_and(|(title, mine)| mine && title != label) {
+        let _ = t.set_title(&h.ws, &label);
     }
-    let tab = if br.is_empty() { dir.clone() } else { format!("{dir} · {br}") };
-    h.cli(&["rename-tab", &tab]);
     h.color_ensure(&cwd);
     // A new session is idle until its first prompt: it has not worked yet,
     // and a sibling pane's state stays the workspace's. A compaction also
     // fires SessionStart, often mid-turn: the pane keeps what it was.
-    let after = if h.json("source") == "compact" {
-        h.settle(false, &[], |_| {})
+    if h.json("source") == "compact" {
+        h.settle(|_| {});
     } else {
-        let r = h.settle(false, &[], |p| {
+        h.settle(|p| {
             p.state = "idle".into();
             p.question = None;
             p.asked = None;
@@ -620,12 +412,10 @@ fn session(h: &mut Hook) {
             p.progress = None;
         });
         h.history("idle", "session");
-        r
-    };
+    }
     // A workspace made outside the Dock form has no pin yet: the first
-    // session pins it to its worktree, in the same write as the phase.
-    h.tokens_with(after.phase(), &[], Some(&cwd));
-    h.listen_ensure();
+    // session pins it to its worktree.
+    h.pin(&cwd);
 }
 
 fn stop(h: &mut Hook) -> String {
@@ -646,7 +436,7 @@ fn stop(h: &mut Hook) -> String {
     let payload: Value = serde_json::from_str(&h.payload).unwrap_or(Value::Null);
     let now = crew_core::history::now_ms();
     let mut had_bg = false;
-    let (before, _, pane) = status::update(&h.state, &h.ws, &surface(), &sid, now, |p| {
+    let (_, _, pane) = status::update(&h.state, &h.ws, &surface(), &sid, now, |p| {
         let bg = status::Background::from_payload(&payload, "", &p.background, now);
         had_bg = !p.background.is_empty();
         p.state = if bg.is_empty() { "idle" } else { "working" }.into();
@@ -658,13 +448,9 @@ fn stop(h: &mut Hook) -> String {
     });
     let running = pane.background.len();
     let cwd = h.cwd();
-    let br = branch(&cwd);
     let review = has_unreviewed_work(&cwd);
     let (_, after, _pane) = status::update(&h.state, &h.ws, &surface(), &sid, crew_core::history::now_ms(), |p| p.review = review);
-    h.lane_to(&before, &after, true);
-    if !after.busy() {
-        h.cli(&["clear-status", "claude"]);
-    }
+    h.lane_to(&after);
     if running > 0 {
         h.history("working", "background");
     } else {
@@ -675,14 +461,6 @@ fn stop(h: &mut Hook) -> String {
         }
         h.history("idle", "stop");
     }
-    // The feed's tokens describe the ask a pane waits on: they stay while one does.
-    let feed: &[&str] = if after.state == "needs_input" { &[] } else { &["feed", "feedby", "feedgate", "feedreq", "feedws"] };
-    h.tokens(after.phase(), feed);
-    let mut body = if br.is_empty() { "Turn complete".to_string() } else { format!("Turn complete — {br}") };
-    if running > 0 {
-        body.push_str(&format!(", {running} still running in the background"));
-    }
-    h.notify("crew:turn", &body);
     h.sync_maybe();
 
     // TypeSafe's turn-end judgment, detached so the turn never waits on it.
@@ -734,7 +512,7 @@ fn subagent_start(h: &mut Hook) {
     let k = status::key(&h.ws, &surface()).to_string();
     if status::read(&h.state, &k).is_some_and(|p| p.state == "idle") {
         h.history("working", "subagent");
-        h.settle(true, &[], |p| p.state = "working".into());
+        h.settle(|p| p.state = "working".into());
     }
 }
 
@@ -755,7 +533,7 @@ fn subagent_stop(h: &mut Hook) {
     let agent = h.json("agent_id");
     // A workflow's agent that stops is not waiting on a prompt any more.
     if seen.background.iter().any(|b| b.waiting.contains(&agent)) {
-        h.settle(false, &[], |p| {
+        h.settle(|p| {
             p.mark_waiting(&agent, false);
         });
     }
@@ -773,7 +551,7 @@ fn subagent_stop(h: &mut Hook) {
         return;
     }
     let mut done = false;
-    h.settle(false, &[], |p| {
+    h.settle(|p| {
         p.background = left(&p.background);
         if p.background.is_empty() {
             p.bg_only = false;
@@ -808,15 +586,11 @@ fn permission(h: &mut Hook, on: bool) {
     if !probe.mark_waiting_in(&agent, on, workflow_ok) {
         return;
     }
-    h.settle(true, &[], |p| {
+    h.settle(|p| {
         p.mark_waiting_in(&agent, on, workflow_ok);
     });
     if on {
         h.history("working", "agent-permission");
-        let who = seen.background.iter().find(|b| b.id == agent).map(|b| b.label.clone())
-            .unwrap_or_else(|| "A background agent".into());
-        let what = h.json("tool_name");
-        h.notify("crew:blocked", &format!("{who} is waiting on a permission prompt{}", if what.is_empty() { String::new() } else { format!(" ({what})") }));
     }
 }
 
@@ -833,7 +607,7 @@ pub const LIMIT_ERRORS: [&str; 2] = ["rate_limit", "billing_error"];
 /// now, with `limited` saying why, for which session, and which window and
 /// reset the status line's limits.json gives (none known: no reset time,
 /// and nothing resumes it unattended). No git and no turn-end judgment: the
-/// turn did not finish its work. Its banner names the window and the reset.
+/// turn did not finish its work.
 fn stopfail(h: &mut Hook) {
     let error = h.json("error");
     let api = status::API_ERRORS.contains(&error.as_str());
@@ -857,28 +631,16 @@ fn stopfail(h: &mut Hook) {
         tries: 0,
         next_try: None,
         gave_up: None,
-        detail: detail.clone(),
+        detail,
     };
-    let (before, after, _pane) = status::update(&h.state, &h.ws, &surface(), &sid, now, |p| {
+    let (_, after, _pane) = status::update(&h.state, &h.ws, &surface(), &sid, now, |p| {
         p.state = "idle".into();
         p.question = None;
         p.asked = None;
         p.limited = Some(limited);
     });
-    h.lane_to(&before, &after, true);
-    if !after.busy() {
-        h.cli(&["clear-status", "claude"]);
-    }
+    h.lane_to(&after);
     h.history("idle", "stopfail");
-    h.tokens(after.phase(), &[]);
-    let text = if api {
-        let what = status::error_label(&error);
-        let what = match &detail { Some(d) => format!("{what} ({d})"), None => what.to_string() };
-        if status::RETRY_ERRORS.contains(&error.as_str()) { format!("{what} · seamux will try again") } else { what }
-    } else {
-        crew_core::limits::stop_text(&error, window, resets, now_s)
-    };
-    h.notify("crew:limit", &format!("Stopped: {text}"));
 }
 
 /// pretool, past seamux-hook.sh's hold test: this pane is at work again, so
@@ -905,33 +667,18 @@ fn pretool() -> i32 {
         return 0;
     }
     let state = state_dir();
-    let in_ws = crew_core::ident::workspace_id();
-    let ws = in_ws.clone().unwrap_or_else(|| "none".into());
-    // A marker left from before pane files (or written by the bash) still
-    // means a turn-end ask is taken back.
-    let legacy_ask = state.join(format!("asked-{ws}")).exists();
-    let (before, after, _pane) = status::update(&state, &ws, &surface(), "", crew_core::history::now_ms(), |p| {
+    let ws = crew_core::ident::workspace_id().unwrap_or_else(|| "none".into());
+    let (_, after, _pane) = status::update(&state, &ws, &surface(), "", crew_core::history::now_ms(), |p| {
         p.state = "working".into();
         p.asked = None;
         p.review = false;
         p.limited = None;
         p.bg_only = false;
     });
-    // Back from waiting on you: the phase is the roll-up's again.
-    let resumed = before.state == "needs_input" || before.asked.is_some() || legacy_ask;
-    let cmux = if crew_core::ident::in_cmux() { spawn::connect() } else { None };
-    let Some(cmux) = cmux else {
-        // No cmux to tell: the files are in step, and the lane marker goes
-        // when nothing in the workspace pins it.
-        if after.lane == Lane::Auto {
-            let _ = std::fs::remove_file(state.join(format!("lane-{ws}")));
-        }
-        return 0;
-    };
-    let h = Hook::new(Some(cmux), ws, state, String::new());
-    h.lane_to(&before, &after, false);
-    if resumed && in_ws.is_some() {
-        h.tokens(after.phase(), &[]);
+    // The files are in step; the lane marker goes when nothing in the
+    // workspace pins it.
+    if after.lane == Lane::Auto {
+        let _ = std::fs::remove_file(state.join(format!("lane-{ws}")));
     }
     0
 }
@@ -953,13 +700,13 @@ pub fn main(args: &[String]) -> i32 {
         return pretool();
     }
     // The plugin's options, before the guard: they are this machine's
-    // whether or not this session is in cmux. Never stdin, never stdout.
+    // whether or not this session is in a workspace. Never stdin, never stdout.
     if event == "session" && crew_core::py::env_or("CLAUDE_PLUGIN_ROOT").is_some() {
         let t = spawn::tool("options", &[]);
         let _ = spawn::run(&t.argv, None, None);
     }
-    let Some((cmux, ws, state)) = guard() else { return 0 };
-    let mut h = Hook::new(cmux, ws, state, read_payload());
+    let Some((ws, state)) = guard() else { return 0 };
+    let mut h = Hook::new(ws, state, read_payload());
     let out = match event {
         "session" => {
             session(&mut h);
@@ -967,7 +714,7 @@ pub fn main(args: &[String]) -> i32 {
         }
         "task" => {
             let progress = crate::progress::publish(&h);
-            h.settle(true, &[], |p| {
+            h.settle(|p| {
                 p.state = "working".into();
                 // No task list any more clears the tab's count.
                 p.progress = progress;
@@ -978,20 +725,15 @@ pub fn main(args: &[String]) -> i32 {
             // The app's record of the questions; `{}` still marks an ask.
             let rec = question_record(&h.payload, &surface(), crew_core::history::now_ms()).unwrap_or_else(|| serde_json::json!({}));
             h.history("needs_input", "ask");
-            h.settle(true, &[], |p| {
+            h.settle(|p| {
                 p.state = "needs_input".into();
                 p.question = Some(rec);
             });
-            let mut q = question(&h.payload);
-            if q.is_empty() {
-                q = "Claude asked you a question".into();
-            }
-            h.notify("crew:blocked", &q);
             String::new()
         }
         "answered" => {
             h.history("working", "answered");
-            h.settle(true, &[], |p| {
+            h.settle(|p| {
                 p.state = "working".into();
                 p.question = None;
                 p.bg_only = false;
@@ -1002,7 +744,7 @@ pub fn main(args: &[String]) -> i32 {
         // waited on is answered and the agent is at work again.
         "prompt" => {
             h.history("working", "prompt");
-            h.settle(true, &[], |p| {
+            h.settle(|p| {
                 p.state = "working".into();
                 p.question = None;
                 p.asked = None;
@@ -1015,22 +757,11 @@ pub fn main(args: &[String]) -> i32 {
         "notification" => {
             // Claude Code's idle reminder after a finished turn is no new
             // block: the turn's own stop (and the asked judgment) said what
-            // the agent waits on. It no longer marks the pane as waiting
-            // either, or every finished turn read as needs-you a minute later:
-            // it only nudges the feed. Stop already raised the turn's banner.
-            let reminder = is_idle_reminder(&h.json("notification_type"), &h.json("message"));
-            if !reminder {
+            // the agent waits on. It does not mark the pane as waiting, or
+            // every finished turn would read as needs-you a minute later.
+            if !is_idle_reminder(&h.json("notification_type"), &h.json("message")) {
                 h.history("needs_input", "notification");
-                h.settle(true, &[], |p| p.state = "needs_input".into());
-            }
-            let t = spawn::tool("crew-feed", &["publish", &h.ws]);
-            let _ = spawn::detach(&t.argv, None, None);
-            if !reminder {
-                let mut message = h.json("message");
-                if message.is_empty() {
-                    message = "Claude needs attention".into();
-                }
-                h.notify("crew:blocked", &message);
+                h.settle(|p| p.state = "needs_input".into());
             }
             String::new()
         }
@@ -1059,7 +790,7 @@ pub fn main(args: &[String]) -> i32 {
             // The session is over: nothing it asked waits any more.
             h.history("ended", "end");
             let sid = h.json("session_id");
-            let (before, after, _pane) = status::update(&h.state, &h.ws, &surface(), &sid, crew_core::history::now_ms(), |p| {
+            let (_, after, _pane) = status::update(&h.state, &h.ws, &surface(), &sid, crew_core::history::now_ms(), |p| {
                 p.state = "ended".into();
                 p.question = None;
                 p.asked = None;
@@ -1068,12 +799,8 @@ pub fn main(args: &[String]) -> i32 {
                 p.background.clear();
                 p.bg_only = false;
             });
-            h.lane_to(&before, &after, true);
-            if !after.busy() {
-                h.cli(&["clear-status", "claude"]);
-            }
-            h.tokens(after.phase(), &[]);
-                    String::new()
+            h.lane_to(&after);
+            String::new()
         }
         _ => String::new(),
     };
@@ -1091,43 +818,9 @@ fn payload_name(ws: &str, sid: &str) -> String {
     if who.is_empty() { format!("asked-payload-{ws}-{pid}") } else { format!("asked-payload-{ws}-{who}-{pid}") }
 }
 
-/// The log's line for a hook's banner. Titles read as the app's do
-/// ("api · waiting on you"); crew:turn is logged as not shown, since triage
-/// strips its banner on cmux.
-pub fn note_entry(label: &str, subtitle: &str, body: &str, ws: &str, pane: &str) -> crew_core::notifications::Entry {
-    let (kind, said) = match subtitle {
-        "crew:turn" => ("turn", "done"),
-        "crew:limit" => ("limit", "stopped"),
-        "crew:blocked" => ("blocked", "waiting on you"),
-        other => (other.strip_prefix("crew:").unwrap_or(other), ""),
-    };
-    let title = if said.is_empty() { label.to_string() } else { format!("{label} · {said}") };
-    let shown = subtitle != "crew:turn";
-    crew_core::notifications::Entry {
-        at: 0,
-        ws: ws.into(),
-        pane: pane.into(),
-        kind: kind.into(),
-        title,
-        body: body.into(),
-        shown,
-        why: if shown { String::new() } else { crew_core::notifications::NO_BANNER_ON_CMUX.into() },
-        source: "hook".into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_hook_banner_becomes_a_log_entry_and_a_turn_is_not_shown() {
-        let e = note_entry("api", "crew:blocked", "Merge now?", "W", "P");
-        assert_eq!((e.kind.as_str(), e.title.as_str(), e.shown, e.source.as_str()), ("blocked", "api · waiting on you", true, "hook"));
-        let t = note_entry("api", "crew:turn", "Turn complete", "W", "P");
-        assert_eq!((t.kind.as_str(), t.title.as_str(), t.shown, t.why.as_str()), ("turn", "api · done", false, "no banner on cmux"));
-        assert_eq!(note_entry("api", "crew:limit", "Stopped", "W", "").title, "api · stopped");
-    }
 
     #[test]
     fn only_a_top_level_agent_id_is_a_subagent() {
@@ -1138,18 +831,14 @@ mod tests {
         assert!(!from_subagent(""));
     }
 
-    /// A pane on the tmux backend: no cmux client. Its lane and tokens touch
-    /// no sidebar, and its pane file is written all the same.
+    /// The lane marker and the pane file are crew's own files.
     #[test]
-    fn a_hook_without_cmux_writes_its_pane_file_and_no_sidebar() {
-        let dir = std::env::temp_dir().join(format!("crew-hooks-nocmux-{}", std::process::id()));
+    fn a_hook_writes_its_lane_marker_and_pane_file() {
+        let dir = std::env::temp_dir().join(format!("crew-hooks-lane-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let h = Hook::new(None, "ws-t".into(), dir.clone(), "{}".into());
-        assert!(!h.cli_transport());
-        h.lane_set("waiting");
+        let h = Hook::new("ws-t".into(), dir.clone(), "{}".into());
+        h.lane_set();
         assert!(h.lane_marker().exists(), "the lane marker is crew's own file");
-        h.tokens("waiting", &[]);
-        assert_eq!(h.desc_get(), "", "no cmux, no description to read");
         h.lane_release();
         assert!(!h.lane_marker().exists());
         let (_, after, pane) = status::update(&dir, "ws-t", "PT", "s-1", 1, |p| p.state = "needs_input".into());

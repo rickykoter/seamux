@@ -40,37 +40,25 @@ while [ -L "$_src" ]; do
 done
 CREW_BIN="$(cd -P -- "$(dirname -- "$_src")" && pwd)"
 
-CMUX="$(command -v cmux || true)"
-# One definition of "which cmux": bin/crew-cmux-bin. A hardcoded bundle path kept
-# driving the OLD cli against the NEW app after the switch to the nightly build --
-# version skew that fails silently, because the old bundle is still on disk.
-[ -n "$CMUX" ] || CMUX="$("$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/crew-cmux-bin" 2>/dev/null || true)"
-[ -n "$CMUX" ] || CMUX=cmux
-
 WS_STORE="$HOME/Library/Application Support/Code/User/workspaceStorage"
 
 die() { printf '\033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[2m→\033[0m %s\n' "$*"; }
 
-# `--workspace <id>` lets this run outside a cmux terminal — the board's branch
-# button reaches it through the notification hook, which is a child of the cmux
-# app and therefore has no CMUX_WORKSPACE_ID in its environment.
+# `--workspace <id>` lets this run outside a workspace's pane — the board's
+# branch button reaches it from the app, which has no workspace of its own.
 WS_CWD=""
 ws_given=""
 if [ "${1:-}" = "--workspace" ]; then
   ws_given="${2:-}"
   [ -n "$ws_given" ] || die "--workspace needs a workspace id"
-  # Its folder from the active backend (cmux, or the seamux app's tmux),
-  # else cmux's sidebar.
+  # Its folder from the seamux app's registry.
   _seamux="${SEAMUX_BIN:-$HOME/.local/bin/seamux}"
   [ -x "$_seamux" ] && WS_CWD="$("$_seamux" workspaces dir "$ws_given" 2>/dev/null)"
-  [ -n "$WS_CWD" ] || WS_CWD="$("$CMUX" sidebar-state --workspace "$ws_given" 2>/dev/null | sed -n 's/^cwd=//p')"
   shift 2
-  # Never fall through to $PWD for a named workspace. This runs as a child of the
-  # cmux app, whose cwd is ~/.config/cmux, so the fallback opened crew's own
-  # config directory in VS Code instead of the worktree. A closed or stale row id
-  # is how that happens: sidebar-state answers "ERROR: Tab not found" on stderr
-  # and prints no cwd at all, which the sed silently turns into "".
+  # Never fall through to $PWD for a named workspace: the caller's cwd is not
+  # the worktree, so the fallback would open some other folder in VS Code. A
+  # closed or stale workspace id is how that happens.
   [ -n "$WS_CWD" ] || die "no backend has a folder for workspace $ws_given (closed or stale?)"
 fi
 
@@ -168,7 +156,7 @@ for h in sys.stdin:
 cmd_up() {
   [ -n "$CODE_BIN" ] && [ -x "$CODE_BIN" ] || die "VS Code CLI not found. Set CREW_CODE_BIN to its path."
   [ -d "$ROOT" ] || die "no such directory: $ROOT"
-  # Paint the window the same color the cmux workspace and the board sliver wear,
+  # Paint the window the same color the workspace and the board sliver wear,
   # via Peacock. Done *before* launching so a new window comes up already colored
   # instead of flashing default chrome first; on a window that is already open,
   # VS Code notices the settings write and recolors live.
@@ -209,19 +197,8 @@ cmd_status() {
   return 0
 }
 
-# A cmux action has no headless target — it always spawns a host tab to run the
-# command in. For fire-and-forget commands that tab is litter, so the action
-# sets CREW_EPHEMERAL=1 and we close it once the work is done. Gated on the env
-# var so running this by hand never closes your own terminal, and placed on the
-# success path only so a failure leaves the error on screen.
-ephemeral_close() {
-  [ "${CREW_EPHEMERAL:-}" = "1" ] || return 0
-  [ -n "${CMUX_SURFACE_ID:-}" ] || return 0
-  "$CMUX" close-surface --surface "$CMUX_SURFACE_ID" >/dev/null 2>&1 || true
-}
-
 case "$cmd" in
-  up)      cmd_up && ephemeral_close ;;
+  up)      cmd_up ;;
   status)  cmd_status ;;
   windows) cmd_windows ;;
 esac

@@ -8,7 +8,7 @@
 //!                         ask a y/N naming the family (a person only)
 //! ```
 //!
-//! Machine-wide, as cmux is: every live workspace, every archive record and
+//! Machine-wide: every live workspace, every archive record and
 //! every worktree of each repo those point at, keyed by worktree root. A card
 //! is merged (the branch landed), dormant (idle past sweep.dormant_days, not
 //! mid-turn) or orphaned (an archive record whose worktree is gone). A merged
@@ -174,7 +174,7 @@ fn classify(c: &Card, days: i64) -> String {
     String::new()
 }
 
-/// Every candidate on the machine, unordered; None when cmux did not list
+/// Every candidate on the machine, unordered; None when the app did not list
 /// its workspaces (a sweep that cannot see what is open offers nothing). One
 /// deep-plan protects carries `protected` and, unless family_ok, `held`.
 pub fn gather(family_ok: bool) -> Option<Vec<Card>> {
@@ -680,7 +680,7 @@ fn run(args: &[String]) -> i32 {
         println!("{DIM}→ looking at every workspace and worktree on this machine{RESET}");
     }
     let Some(all) = gather(family_ok) else {
-        eprintln!("crew-sweep: cmux did not list its workspaces — nothing to sweep against");
+        eprintln!("crew-sweep: the seamux app did not list its workspaces — nothing to sweep against");
         return 1;
     };
     let (mut held, mut cands): (Vec<Card>, Vec<Card>) = all.into_iter().partition(|c| c.held);

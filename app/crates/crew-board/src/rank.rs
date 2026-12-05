@@ -90,7 +90,7 @@ fn jira(state: &str) -> Option<(&'static str, &'static str, &'static str)> {
 }
 
 /// [{t,c,h,a?,x?}] for one workspace's description tokens, in reading order.
-pub fn signals(d: &str, has_pr: bool, jira_link: Option<&str>, now: i64) -> Vec<Value> {
+pub fn signals(d: &str, has_pr: bool, jira_link: Option<&str>) -> Vec<Value> {
     let mut out = Vec::new();
     let mut sig = |t: &str, c: &str, h: &str, a: Option<&str>, x: Option<&str>| {
         let mut e = Map::new();
@@ -160,22 +160,6 @@ pub fn signals(d: &str, has_pr: bool, jira_link: Option<&str>, now: i64) -> Vec<
     }
     if !token_value(d, "planpath").is_empty() {
         sig("plan →", "#A78BFA", "Open this plan's live page", Some("plan"), None);
-    }
-    let by = token_value(d, "feedby");
-    let left = if !by.is_empty() && by.chars().all(|c| c.is_ascii_digit()) {
-        by.parse::<i64>().unwrap_or(0) - now
-    } else {
-        0
-    };
-    if left > 0 {
-        let gate = token_value(d, "feedgate");
-        if gate == "allow" {
-            sig("allow", "#4ADE80", "Approve what the agent asked for", Some("feed-allow"), None);
-        }
-        sig("deny", "#F97066", "Refuse it; the agent keeps waiting", Some("feed-deny"), None);
-        if gate == "read" {
-            sig("read it →", "#F5A524", "Too long to answer from here — jump to the workspace", Some("jump"), None);
-        }
     }
     out
 }
@@ -804,7 +788,7 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
         }
 
         let (cost, unpriced) = ctx.cost(get(w, "cwd"));
-        let tail = |r: &mut Map<String, Value>, signals: Vec<Value>, feedby: Value, feedgate: Value| {
+        let tail = |r: &mut Map<String, Value>, signals: Vec<Value>| {
             for (k, v) in ctx.issue_fields(w) {
                 r.insert(k, v);
             }
@@ -815,11 +799,13 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
             r.insert("color".into(), w.get("color").cloned().unwrap_or(json!("")));
             r.insert("selected".into(), json!(truthy(get(w, "selected"))));
             r.insert("signals".into(), Value::Array(signals));
-            r.insert("feedby".into(), feedby);
-            r.insert("feedgate".into(), feedgate);
             r.insert("ref".into(), w.get("ref").cloned().unwrap_or(json!("")));
             r.insert("cwd".into(), get(w, "cwd").clone());
             r.insert("pr_url".into(), w.get("pr_url").cloned().unwrap_or(json!("")));
+            // The speaking session's task list (the app's tmux), for an open card.
+            if let Some(t) = w.get("todo").filter(|t| t.as_array().is_some_and(|a| !a.is_empty())) {
+                r.insert("todo".into(), t.clone());
+            }
             if pills {
                 r.insert("prs".into(), prs.to_json());
             }
@@ -863,7 +849,7 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
             r.insert("meta".into(), json!(qmeta.join(" · ")));
             r.insert("cost".into(), cost);
             r.insert("cost_unpriced".into(), unpriced);
-            tail(&mut r, Vec::new(), json!(0), json!(""));
+            tail(&mut r, Vec::new());
             // Quiet rows sort by when their panes last did anything (newest
             // first); a row whose panes never wrote carries no time.
             let id = py_str(get(w, "id"));
@@ -884,9 +870,7 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
         }
         let jl = ctx.jira_link(w);
         // With pills the CI signal is theirs: the branch's alone would mislead.
-        let sigs = dedupe(&chips, signals(d, !is_none_str(pr) && !pills, jl.as_deref(), ctx.now), plan.is_some());
-        let feedby = token_value(d, "feedby");
-        let feedby = if feedby.is_empty() { 0 } else { crate::pyval::parse_int(&feedby).unwrap_or(0) };
+        let sigs = dedupe(&chips, signals(d, !is_none_str(pr) && !pills, jl.as_deref()), plan.is_some());
         let mut r = Map::new();
         r.insert("id".into(), get(w, "id").clone());
         r.insert("name".into(), get(w, "title").clone());
@@ -914,7 +898,7 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
         }
         r.insert("cost".into(), cost);
         r.insert("cost_unpriced".into(), unpriced);
-        tail(&mut r, sigs, json!(feedby), json!(token_value(d, "feedgate")));
+        tail(&mut r, sigs);
         rows.push(Value::Object(r));
     }
 
@@ -950,7 +934,7 @@ fn sort_tiers(rows: &mut [Value], by_urgency: bool) {
     });
 }
 
-/// The same tiers from plan state alone, for when cmux is down.
+/// The same tiers from plan state alone, for when no workspace is listed.
 pub fn rank_plans_only(plan_by_root: &Map<String, Value>) -> Vec<Value> {
     let mut rows: Vec<Value> = Vec::new();
     for (root, plan) in plan_by_root {
@@ -1010,10 +994,10 @@ pub fn rank_plans_only(plan_by_root: &Map<String, Value>) -> Vec<Value> {
             r.insert(k, v);
         }
         // Python's setdefault chain, in its order: present keys keep their place.
-        let defaults: [(&str, Value); 17] = [
+        let defaults: [(&str, Value); 15] = [
             ("slug", r["id"].clone()), ("ref", json!("")), ("cwd", json!("")), ("pr_url", json!("")),
             ("branch", json!("")), ("dirty", json!(false)), ("pr", json!("")), ("pr_state", json!("")),
-            ("color", json!("")), ("signals", json!([])), ("feedby", json!(0)), ("feedgate", json!("")),
+            ("color", json!("")), ("signals", json!([])),
             ("selected", json!(false)), ("cost", json!(0)), ("cost_unpriced", json!([])),
             ("issue", json!("")), ("issue_url", json!("")),
         ];

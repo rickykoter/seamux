@@ -515,7 +515,7 @@ pub fn fast_due(lists: &[(String, Option<Value>)], now: i64) -> Vec<String> {
 
 /// Re-read the due lists on a thread of its own, one run at a time: a slow
 /// GitHub never piles runs up or holds the tick. The next tick reads what
-/// it wrote. crew-sync (sync_watch on tmux, crew-listen on cmux) still owns
+/// it wrote. crew-sync (sync_watch) still owns
 /// the full refresh; lookout's own floor keeps the two from asking twice.
 /// `hot` lists, whose PR a listener heard change, are read at once and past
 /// that floor, and then the watcher is woken to land what they say.

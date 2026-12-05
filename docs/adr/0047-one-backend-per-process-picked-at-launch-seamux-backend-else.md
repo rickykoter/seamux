@@ -4,7 +4,7 @@ Date: 2026-10-31
 
 ## Status
 
-Accepted
+Superseded by [0130](0130-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): tmux is the only backend, so there is nothing to pick at launch.
 
 ## Context
 

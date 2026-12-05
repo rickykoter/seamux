@@ -1,8 +1,7 @@
 //! `seamux workspace-open`: open a workspace for a worktree that already
-//! exists, with Claude started in it, on whichever backend this machine runs
-//! (cmux, or the seamux app's own tmux). It is the app's "+ New workspace"
-//! form minus the worktree: deep-plan's `family open` calls it for each
-//! workstream, and anyone can from a shell.
+//! exists, with Claude started in it, on the seamux app's own tmux. It is
+//! the app's "+ New workspace" form minus the worktree: deep-plan's `family
+//! open` calls it for each workstream, and anyone can from a shell.
 //!
 //! ```text
 //! seamux workspace-open <worktree> [--prompt TEXT] [--no-remote] [--if-missing] [--json]

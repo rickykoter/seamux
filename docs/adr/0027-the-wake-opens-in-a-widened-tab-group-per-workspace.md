@@ -4,7 +4,7 @@ Date: 2026-10-18
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0130](0130-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): the cmux tab groups and the widening they needed are gone.
 
 ## Context
 

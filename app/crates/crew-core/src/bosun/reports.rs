@@ -475,7 +475,7 @@ pub const FIRST_READ: &str = "the last 24 hours";
 /// `k` is the report's kept state: its note and each section's bookmark.
 #[allow(clippy::too_many_arguments)]
 pub fn prompt_text(r: &Report, run: &str, slot: &str, checked_at: &str, sections: &[Checked], doc: &Doc, k: &Kept, seamux: &str, dir: &Path) -> String {
-    let q = crate::native::sh_quote(seamux);
+    let q = crate::tmuxutil::sh_quote(seamux);
     let when = if slot.is_empty() { String::new() } else { format!(", {slot}") };
     let dry = if *doc == Doc::Dry { ", dry run" } else { "" };
     let mut out = format!("[Report {} run {run}{when}{dry}]\n{}. The supervisor checked its sources at {checked_at}.\n", r.id, r.title);
@@ -523,7 +523,7 @@ pub fn prompt_text(r: &Report, run: &str, slot: &str, checked_at: &str, sections
     let draft = dir.join("drafts").join(format!("{run}.json")).to_string_lossy().into_owned();
     out.push_str(&format!(
         "\nLoad the bosun skill and run it by its report reference (references/report.md), which says what the results need: `report done` refuses a file without them. Then write the results to {draft} and send them with `{q} bosun report done {run} < {}`.",
-        crate::native::sh_quote(&draft)
+        crate::tmuxutil::sh_quote(&draft)
     ));
     out
 }

@@ -4,7 +4,7 @@
 // fake `playwright` package written beside it and runs the real
 // browser/prelude-node.js with node, so the prelude's step, expect, frames,
 // key frames, trace and verdict are all exercised. The fake page answers
-// goto, screenshot (a PNG header), locators that are visible with the text
+// goto, screenshot (a small PNG, coloured by the page's URL), locators that are visible with the text
 // FAKE_PW_TEXT (default "Sign in"), url and title. Every call is appended to
 // $FAKE_PW_LOG when it is set. FAKE_PW_NO_BROWSER makes launch fail the way a
 // missing Chromium does.
@@ -20,7 +20,17 @@ fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "playwri
 fs.writeFileSync(path.join(pkg, "index.js"), `
 const fs = require("node:fs");
 const log = o => { if (process.env.FAKE_PW_LOG) fs.appendFileSync(process.env.FAKE_PW_LOG, JSON.stringify(o) + "\\n"); };
-const PNG = Buffer.from("89504e470d0a1a0a", "hex");
+// A real PNG, 64x40, one colour taken from the page's URL: a browser can show
+// it, and each page in a run looks different (the watch page's frames).
+const zlib = require("node:zlib");
+const chunk = (type, data) => { const t = Buffer.from(type), len = Buffer.alloc(4), crc = Buffer.alloc(4);
+  len.writeUInt32BE(data.length); crc.writeUInt32BE(zlib.crc32(Buffer.concat([t, data])) >>> 0); return Buffer.concat([len, t, data, crc]); };
+const shot = () => { let h = 0; for (const c of url) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const rgb = [60 + h % 160, 60 + (h >> 8) % 160, 60 + (h >> 16) % 160], W = 64, H = 40;
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: W }, () => rgb).flat())]);
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", ihdr),
+    chunk("IDAT", zlib.deflateSync(Buffer.concat(Array.from({ length: H }, () => row)))), chunk("IEND", Buffer.alloc(0))]); };
 const text = process.env.FAKE_PW_TEXT || "Sign in";
 const loc = sel => ({ isVisible: async () => true, innerText: async () => text, count: async () => 1,
   inputValue: async () => "", click: async () => log({ click: sel }), fill: async (v) => log({ fill: sel, v }) });
@@ -29,7 +39,7 @@ const handlers = {};
 const frame = { url: () => url };
 const page = {
   goto: async u => { url = u; log({ goto: u }); (handlers.framenavigated || []).forEach(h => h(frame)); },
-  screenshot: async () => PNG, on: (ev, fn) => { (handlers[ev] = handlers[ev] || []).push(fn); },
+  screenshot: async () => shot(), on: (ev, fn) => { (handlers[ev] = handlers[ev] || []).push(fn); },
   mainFrame: () => frame, url: () => url, title: async () => "fake",
   getByRole: (r, o) => loc("role=" + r), getByText: t => loc("text=" + t), locator: s => loc(s),
   evaluate: async fn => { const m = { type: () => "log", text: () => "from the page" }; (handlers.console || []).forEach(h => h(m)); },

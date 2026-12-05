@@ -30,7 +30,7 @@ import { resolveFiles, resolver, matchesGlob } from "./lib/verify.mjs";
 import { runExec, acquireSteps, alive, sleep, tail } from "./lib/runner.mjs";
 import { releaseClaims } from "./lib/claims.mjs";
 import { buildProof, withProof, ghCanAttach, gh } from "./lib/proof.mjs";
-import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, showTab, browserDriver } from "./lib/browser.mjs";
+import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, browserDriver } from "./lib/browser.mjs";
 import { detect, draftFile } from "./lib/detect.mjs";
 import { detectHost, hostLine, sessionIds, resolveSeamux } from "./lib/host.mjs";
 import { survey, writeOnlyHere, exportBundle, importBundle, diffText } from "./lib/consolidate.mjs";
@@ -1408,7 +1408,7 @@ function writeEnginePointer({ explicit = false } = {}) {
 
 // `deep-plan setup`: everything a plugin install cannot ship. The bundle (into
 // the data tree, pinned), the pointer, and the shim that gives a human shell
-// and the cmux app a `deep-plan` command. Safe to re-run; --force refetches a
+// and the seamux app a `deep-plan` command. Safe to re-run; --force refetches a
 // bundle that does not match the pin.
 function setup(force) {
   let bad = 0;
@@ -1482,7 +1482,7 @@ const EVERFOREST_CSS = `/* everforest:start */
   --role-primary: var(--ef-fg); --role-on-primary: var(--ef-ink);
   --role-link: var(--ef-text-accent); --role-focus: var(--ef-accent);
   /* terminal: the app's terminals draw with these in every mode, whatever a
-     cmux or Ghostty config names (that config sets only the font). Ground,
+     Ghostty config names (the app reads only the font from it). Ground,
      words, cursor and selection, then the 16 ANSI slots (0-7 black, red,
      green, yellow, blue, magenta, cyan, white; 8-15 their brights). Dark is
      Ghostty's Everforest Dark Hard. Each slot a program prints words in is
@@ -4348,7 +4348,7 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
 // steer from appears the moment there is something to steer. Same coupling
 // budget as the board ping on `go`: strictly best-effort against the
 // board's intent server (whose open_plan reuses the existing Dock tab instead
-// of stacking a new one per go) — no server, no row, no cmux means silence,
+// of stacking a new one per go) — no server, no row means silence,
 // never a failed go.
 // ---------------------------------------------------------------- ask
 // A question the human answers from a page. The terminal question tool stays
@@ -4405,7 +4405,7 @@ ${ask.mermaid ? `<pre class="mermaid">${esc(String(ask.mermaid).trim())}</pre>` 
 ${opts}
 <p id="dp-ask-status" class="dim" role="status" aria-live="polite">${ask.answer
   ? `answered: ${esc(String(ask.answer.n))} — ${esc(ask.options[ask.answer.n - 1]?.label || "")}`
-  : "Answer in the prompt as usual. In cmux or the seamux app, a pick here is typed into the terminal for you."}</p>
+  : "Answer in the prompt as usual. In the seamux app, a pick here is typed into the terminal for you."}</p>
 ${MERMAID_BOOT}
 ${ASK_WHEN_JS}
 </body></html>`;
@@ -4463,12 +4463,12 @@ function askCreate(file) {
     ask.tmux = { socket: process.env.TMUX.split(",")[0], pane: process.env.TMUX_PANE };
   askWrite(ask);
   say(`ask ${ask.id}: ${path.join(ASKS_DIR, ask.id + ".html")}`);
-  if (!ask.surface) say("  (not in a cmux or seamux terminal: the page shows the options; the chat prompt takes the answer)");
+  if (!ask.surface) say("  (not in a seamux terminal: the page shows the options; the chat prompt takes the answer)");
   const url = openAskSurface(ask);
   const host = detectHost().host;
   if (url) say(`  served at ${url} (host: ${host})`);
   else if (host === "remote") say("  no live page on this host (host: remote): answer in the chat prompt");
-  else if (host === "cmux" || host === "seamux") say(`  intent server not reachable — open the file, or start the board (crew listen on) (host: ${host})`);
+  else if (host === "seamux") say(`  intent server not reachable — open the file, or start the seamux app, which runs it (host: ${host})`);
   else say(`  deep-plan serve did not start — open the file read-only (host: ${host})`);
   return ask;
 }
@@ -4482,7 +4482,7 @@ function askShow(id) {
   say(`ask ${id}: ${ask.answer.n} — ${o.label || ""}${ask.answer.delivered ? "" : " (shown on the page, not typed)"}`);
 }
 
-// A page's URL on crew's intent server, where cmux and seamux serve pages,
+// A page's URL on crew's intent server, where the seamux app serves pages,
 // or "" when it is not running. A port file outlives the server that wrote
 // it, so the server must answer /health as crew-board-intent first. Nothing
 // is opened.
@@ -4497,7 +4497,7 @@ function crewUrl(rel) {
 }
 
 // A page's URL on deep-plan's own server, started if nothing answers. Used on
-// every host but cmux and seamux, which keep crew's URL. Empty when there is no page a
+// every host but seamux, which keeps crew's URL. Empty when there is no page a
 // person can reach: on the remote host (the sandbox's localhost is out of
 // reach), inside a request the server itself is running, or in a probe that
 // did not ask for a server.
@@ -4543,64 +4543,14 @@ function serveCmd(flags, args) {
   return false;
 }
 
-// The house's one way to show a page beside the chat: the workspace's
-// companion pane (crew-board companion.rs, `seamux companion open`). One tab
-// per key, reused; an agent's open gives the keyboard back to its terminal.
-// false when seamux is not installed or refuses: the caller then opens the
-// page the way it did before.
-function companionKey(prefix, id) {
-  return (prefix + "-" + String(id)).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(0, 96);
-}
-
-function companionOpen(url, key, ws, surface) {
-  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
-  if (!ws || !fs.existsSync(bin)) return false;
-  const args = ["companion", "open", url, "--key", key, "--workspace", ws];
-  if (surface) args.push("--surface", surface);
-  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 20000, env: { ...process.env, CMUX_QUIET: "1" } });
-  return r.status === 0;
-}
-
-// Best-effort, like openWorkingSurface. Returns the served URL when the
-// intent server is up.
-//
-// The page goes into the WORKSPACE the ask came from, as a browser tab beside
-// the terminal (`cmux open --workspace`), not into the Dock: cmux has no verb
-// that brings a Dock tab to the front, so a Dock ask sat behind the board, and
-// the one-tab-per-workspace dedupe there meant a second ask replaced the
-// first's page while its prompt was still up. In the workspace every ask is
-// its own tab and stays visible. The Dock route remains the fallback for a
-// caller with no workspace in its environment (a detached process).
+// Best-effort, like openWorkingSurface. Returns the served URL: crew's
+// intent server in the seamux app, whose Dock lists the workspace's asks
+// beside its terminal; deep-plan's own server on every other host.
 function openAskSurface(ask) {
   try {
     if (process.env.DEEP_PLAN_FROM_SERVE) return "";
-    const host = detectHost().host;
-    // seamux: the Dock lists the workspace's asks beside its terminal.
-    if (host === "seamux") return crewUrl(`/ask/${ask.id}`);
-    if (host !== "cmux") return servedUrl(`/ask/${ask.id}`);
-    if (process.env.DEEP_PLAN_STATE_DIR) return "";
-    const cache = path.join(os.homedir(), ".cache", "cmux-crew");
-    const rd = f => fs.readFileSync(path.join(cache, f), "utf8").trim();
-    const port = parseInt(rd("board-intent.port"), 10);
-    const token = rd("board-intent.token");
-    if (!port || !token) return "";
-    const url = `http://127.0.0.1:${port}/ask/${ask.id}`;
-    // Beside the terminal that asked, in the workspace's companion.
-    if (ask.workspace && companionOpen(url, companionKey("ask", ask.id), ask.workspace, ask.surface)) return url;
-    if (ask.workspace) {
-      // --focus false: the human is mid-prompt in the terminal; do not steal it.
-      const r = spawnSync("cmux", ["open", url, "--workspace", ask.workspace, "--focus", "false"],
-        { encoding: "utf8", env: { ...process.env, CMUX_QUIET: "1" }, timeout: 10000 });
-      if (r.status === 0) return url;
-    }
-    const targets = JSON.parse(fs.readFileSync(path.join(cache, "board-targets.json"), "utf8"));
-    const rid = ask.workspace && targets[ask.workspace] ? ask.workspace :
-      Object.keys(targets).find(k => (targets[k] || {}).cwd && path.resolve(targets[k].cwd) === path.resolve(ask.cwd));
-    if (rid) {
-      spawnSync("curl", ["-fsS", "-m", "5", "-o", "/dev/null",
-        `http://127.0.0.1:${port}/do?a=ask&r=${encodeURIComponent(rid)}&t=${encodeURIComponent(token)}&x=${encodeURIComponent(ask.id)}`]);
-    }
-    return url;
+    if (detectHost().host === "seamux") return crewUrl(`/ask/${ask.id}`);
+    return servedUrl(`/ask/${ask.id}`);
   } catch { return ""; }
 }
 
@@ -4614,10 +4564,9 @@ function openWorkingSurface(st) {
     // A go from outside any Claude session (the seamux app's Desk, a person's
     // shell) still goes to crew's board when there is one, as before; only a
     // session on another host is sent to deep-plan's own server.
-    const board = host === "cmux" || (host === "terminal" && process.env.CLAUDECODE !== "1");
+    const board = host === "terminal" && process.env.CLAUDECODE !== "1";
     if (!board) return servedUrl(`/plan/${st.slug}`);
-    const viaBoard = openOnBoard(st);
-    return viaBoard || (host === "cmux" ? undefined : servedUrl(`/plan/${st.slug}`));
+    return openOnBoard(st) || servedUrl(`/plan/${st.slug}`);
   } catch { return undefined; }
 }
 
@@ -4631,12 +4580,7 @@ function openOnBoard(st) {
     const port = parseInt(rd("board-intent.port"), 10);
     const token = rd("board-intent.token");
     if (!port || !token) return;
-    // Run by an agent in cmux: the plan opens in its workspace's companion,
-    // beside its terminal, which keeps the keyboard.
-    const here = process.env.CMUX_WORKSPACE_ID;
     const page = `http://127.0.0.1:${port}/plan/${st.slug}`;
-    if (here && companionOpen(page, companionKey("plan", st.slug), here,
-                              process.env.CMUX_SURFACE_ID || "")) return page;
     const targets = JSON.parse(fs.readFileSync(path.join(cache, "board-targets.json"), "utf8"));
     const rid = Object.keys(targets).find(k => {
       const t = targets[k] || {};
@@ -5448,21 +5392,6 @@ function pageCmd(slug, flags) {
                      : `  share it: deep-plan export-artifact ${slug} --json, published only with the person's ok`);
     return;
   }
-  if (host === "cmux") {
-    let url = "";
-    try {
-      const cache = path.join(os.homedir(), ".cache", "cmux-crew");
-      const port = parseInt(fs.readFileSync(path.join(cache, "board-intent.port"), "utf8").trim(), 10);
-      if (port) url = `http://127.0.0.1:${port}${rel}`;
-    } catch { /* crew's server is not running */ }
-    if (!url) { say(`not served: crew's intent server is down (crew listen on); the read-only file is ${any} (host: cmux)`); return; }
-    const ws = process.env.CMUX_WORKSPACE_ID || "";
-    if (!ws) { say(`served at ${url} (host: cmux, but no CMUX_WORKSPACE_ID to open it in)`); return; }
-    if (!companionOpen(url, companionKey("plan", slug), ws, process.env.CMUX_SURFACE_ID || ""))
-      spawnSync("cmux", ["open", url, "--workspace", ws, "--focus", "false"], { encoding: "utf8", env: { ...process.env, CMUX_QUIET: "1" }, timeout: 10000 });
-    say(`served at ${url} (host: cmux)`);
-    return;
-  }
   if (host === "seamux") {
     // The Dock shows the workspace's plan and reviews beside its terminal:
     // nothing to open, only the link to say.
@@ -6159,7 +6088,7 @@ function startWatch(st, root, pr, { pane = true } = {}) {
   const args = ["workspace-open", root, "--pane", "--no-remote", ...envs, "--prompt", watchPrompt(slug, pr.number), "--json"];
   const byHand = `start it by hand in ${root}: ${env}${prEnv ? " " + prEnv : ""} claude, and tell it to read ${path.join(HERE, "references", "watch.md")} and loop on deep-plan watch next ${slug}`;
   const host = detectHost().host;
-  if (host !== "cmux" && host !== "seamux") return { w, note: `watch on PR #${pr.number} at ${lvl.level}: host ${host} cannot open a pane; ${byHand}` };
+  if (host !== "seamux") return { w, note: `watch on PR #${pr.number} at ${lvl.level}: host ${host} cannot open a pane; ${byHand}` };
   const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
   if (!fs.existsSync(bin)) return { w, note: `watch on PR #${pr.number} at ${lvl.level}: no seamux at ${bin}; ${byHand}` };
   const r = spawnSync(bin, args, { encoding: "utf8", timeout: 60000 });
@@ -6572,11 +6501,8 @@ function scenariosCmd(args, flags) {
     const key = SCN.pageKey(slug);
     const url = servedUrl(`/scenarios/${slug}?k=${key}`);
     if (!url) die(`deep-plan serve did not start (see ${SERVE.LOG_FILE})`);
-    const { host } = detectHost();
     let opened = false;
     if (process.env.DEEP_PLAN_OPENER) opened = spawnSync(process.env.DEEP_PLAN_OPENER, [url], { stdio: "ignore", timeout: 10000 }).status === 0;
-    else if (host === "cmux" && process.env.CMUX_WORKSPACE_ID)
-      opened = spawnSync("cmux", ["open", url, "--workspace", process.env.CMUX_WORKSPACE_ID], { encoding: "utf8", env: { ...process.env, CMUX_QUIET: "1" }, timeout: 10000 }).status === 0;
     else if (process.platform === "darwin")
       opened = spawnSync("open", [url], { timeout: 10000 }).status === 0;
     // The keyed URL only to a terminal: printed into a session, it is the key.
@@ -6649,16 +6575,10 @@ function scenariosCmd(args, flags) {
 }
 
 // A patch of everything since the increment started — committed, uncommitted
-// and untracked. Always written; only OPENED when the human asked for a diff.
-//
-// `done` used to open it in `cmux diff` automatically. That is removed: a state
-// transition should not seize a browser split. It stole focus on every `done`,
-// and `cmux diff` defaults its target to $CMUX_WORKSPACE_ID — which is unset
-// when `done` arrives from the board's chip or any detached process, so the
-// split landed somewhere unrelated or not at all. The patch file is the durable
-// part and it still gets written; `deep-plan diff <slug> [n]` opens it, which
-// is the point at which someone has actually asked to look.
-function incrementDiff(st, inc, { open = false, base = "" } = {}) {
+// and untracked. Written and its path printed, never opened: `done` must not
+// seize a pane, and `deep-plan diff <slug> [n]` opens lookout's page, which is
+// the point at which someone has actually asked to look.
+function incrementDiff(st, inc, { base = "" } = {}) {
   const sha = inc.startSha || base;
   if (!sha || !st.root) return;
   // `add -AN` (so untracked files show) runs on a scratch copy of the index:
@@ -6681,12 +6601,7 @@ function incrementDiff(st, inc, { open = false, base = "" } = {}) {
     fs.writeFileSync(p, patch);
     const how = `  view: git -C ${st.root} diff ${sha.slice(0, 8)}` +
       `\n  or:   deep-plan diff ${st.slug} ${inc.n}`;
-    if (!open) { say(`patch: ${p}\n${how}`); return; }
-    const title = `${st.slug} · increment ${inc.n} since ${sha.slice(0, 8)}`;
-    // cmux's diff viewer only in a cmux session: elsewhere it would open in
-    // whatever cmux workspace is in front, or not at all.
-    const r = detectHost().host === "cmux" ? spawnSync("cmux", ["diff", "--title", title, p], { stdio: "ignore" }) : { error: true };
-    if (r.error || r.status !== 0) say(`patch: ${p}\n${how}`);
+    say(`patch: ${p}\n${how}`);
   } catch { /* the patch is a courtesy, never a failure */ }
   finally { for (const f of [tmp, tmp + ".lock"]) fs.rmSync(f, { force: true }); }
 }
@@ -7056,7 +6971,6 @@ function claimHooks(slug, n, id, token) {
 }
 // One repl session per check, so its tabs outlive a run (for `open tab`) and
 // a re-run lands in the same tab group rather than a new one each time.
-const replSession = (slug, n, id) => fileSafe(`dp-${slug}-${n}-${id}`).slice(0, 80);
 const pidFile = (slug, n, id) => path.join(runsDir(slug), `inc${n}-${fileSafe(id)}.pid`);
 const secs = ms => ms >= 60000 ? `${Math.floor(ms / 60000)}m${Math.round(ms % 60000 / 1000)}s` : `${(ms / 1000).toFixed(1)}s`;
 
@@ -7296,7 +7210,7 @@ function checkRun(slug, n, ids, opts) {
     const res = runExec(exec, { root: st.root, from: opts.from || "", log,
       env: { DEEP_PLAN_SLUG: slug, DEEP_PLAN_INCREMENT: String(n), DEEP_PLAN_CHECK: id,
              DEEP_PLAN_ROOT: st.root || "", DEEP_PLAN_START_SHA: findInc(st, n).startSha || "" },
-      browser: { runsDir: runsDir(slug), evidence, session: replSession(slug, n, id) },
+      browser: { runsDir: runsDir(slug), evidence },
       claim: { preset: opts.set || {}, locksDir: locksDir(), owner: { slug, n: String(n), id },
         hooks: claimHooks(slug, n, id, token) } });
     if (cur.synth === "review" && res.status === "fail") {
@@ -7505,7 +7419,6 @@ function checkEvidenceCmd(slug, n, id, json) {
   say(`${id}  ${v.status}${ev.live ? " (live)" : ""} — ${ev.frames} frame(s) in ${path.join(ev.root, ev.dir)}`);
   for (const s of ev.steps) say(`  ${s.status === "pass" ? "✓" : s.status === "fail" ? "✗" : "●"} ${s.label}  frames ${s.from}–${s.to ?? "…"}`);
   if (ev.error) say(`  failed in "${ev.label}": ${ev.error.split("\n")[0]}`);
-  if (ev.animation) say(`  replay: ${path.join(ev.root, ev.dir, ev.animation)}`);
   if (ev.trace) say(`  trace:  ${path.join(ev.root, ev.dir, ev.trace)}`);
 }
 
@@ -7581,17 +7494,20 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   return 0;
 }
 
-// Bring the tab a check's last browser run drove to the front of its
-// workspace (the Dock's `open tab`). The repl session keeps it for 30 idle
-// minutes, and a failed run keeps its tab regardless.
-function checkTab(slug, n, id) {
+// Where to watch a check's browser run: the frames page (serve/check.js),
+// following the run while it goes, stepping back through it after. On the
+// seamux app it is crew's URL, which the Dock opens beside the terminal from
+// the plan page's watch link; elsewhere deep-plan's own server.
+function checkWatch(slug, n, id) {
   const st = readState(slug) || die("no plan " + slug);
   const v = checksOf(findInc(st, n))[id] || die(`increment ${n} has no check "${id}"`);
-  const ev = evidenceOf(slug, v, { full: true });
-  if (!ev) die(`${id} has no browser run to show`);
-  const r = showTab(ev.tab, { session: replSession(slug, n, id), root: st.root });
-  if (!r.ok) die(`${id}: the tab could not be shown — ${r.out.split("\n")[0]}`);
-  say(`${id}: its tab is in front`);
+  if (v.kind !== "browser") die(`${id} is not a browser check: it has no run to watch`);
+  const rel = `/plan/${encodeURIComponent(slug)}/check/${n}/${encodeURIComponent(id)}`;
+  const { host } = detectHost();
+  if (host === "remote") { say(`no live page on this host (remote); deep-plan check evidence ${slug} ${n} ${id} says what the run left`); return; }
+  const url = host === "seamux" ? crewUrl(rel) : servedUrl(rel);
+  if (!url) die(`not served: ${host === "seamux" ? "crew's intent server is down (the seamux app starts it)" : "deep-plan serve did not start"}`);
+  say(`served at ${url} (host: ${host})`);
 }
 
 function checkStatus(slug, n, ids, json) {
@@ -7938,14 +7854,14 @@ function childPrompt(parent, slug) {
 }
 
 // A workspace and a Claude session for every child that has none, through
-// `seamux workspace-open --if-missing`. Only where seamux can open one (cmux,
-// or the seamux app's tmux); anywhere else it says where to start each by
+// `seamux workspace-open --if-missing`. Only where seamux can open one (the
+// seamux app's tmux); anywhere else it says where to start each by
 // hand. One line per child; never refuses a grade or a render.
 function familyOpen(idx) {
   const host = detectHost().host;
   const kids = idx.members.filter(m => m.role === "child");
   if (!kids.length) return [];
-  if (host !== "cmux" && host !== "seamux")
+  if (host !== "seamux")
     return kids.map(m => `  ${m.slug}: start a Claude session in ${m.root} (host ${host} cannot open one) and tell it: ${childPrompt(idx.parent, m.slug)}`);
   const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
   if (!fs.existsSync(bin)) return [`  no seamux at ${bin}: start a session in each workstream's worktree by hand (${kids.map(m => m.root).join(", ")})`];
@@ -8084,7 +8000,7 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   setup [--force]                             fetch the pinned mermaid, write the engine
                                               pointer, install the ~/.local/bin shim
   engine                                      print the engine pointer (which copy runs)
-  doctor [--json]                             print the host (cmux, seamux, desktop, terminal, remote) and the engine copy
+  doctor [--json]                             print the host (seamux, desktop, terminal, remote) and the engine copy
   serve [--url PATH] [--status|--stop]        start deep-plan's page server if needed and print a page's URL
   install-repo [--root DIR] [--check]        copy the plugin into a repo's .claude/ for cloud sessions
   export-state <slug> [--out FILE]            one file with the plan's state, spec, key, pages and reviews
@@ -8137,11 +8053,13 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               backed by a recipe needs --force)
   check reset <slug> <n> [id]                 verdict(s) back to pending, keeping
                                               what they were in the note
+  check watch <slug> <n> <id>                 the link to a browser check's frames page:
+                                              it follows a run, then steps back through it
   obs check|pass|fail|reset <slug> <n> ...    the same, on the observability
                                               checks only (the older verb)
   open-gate|shut-gate <slug>                  the human lever, logged
   diff <slug> [n] [--base <sha>]              open the increment's diff: lookout's page when
-                                              installed, else cmux diff on the patch done writes
+                                              installed, else the path of the patch done writes
   review <slug> [n] [--base <sha>]            open the increment's lookout review (the plan's
                                               review.agentMayClose applies); a review check gates on it
   deliver <slug> [--base <sha>]               after the last increment of a plan with review.delivery:
@@ -8211,7 +8129,7 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               workstreams, suggested globs, their
                                               contracts, and the overlap report
   family open [parent]                        a workspace and Claude session for each
-                                              workstream that has none (seamux or cmux;
+                                              workstream that has none (seamux only;
                                               a parent's passing grade runs it too)
   family check <parent> [--json]              what each member's worktree touched that
                                               a sibling claims (exit 1 when any)
@@ -8504,8 +8422,7 @@ switch (cmd) {
     say(`engine: ${HERE} (${engineVersion()})`);
     say(`end state map: ${planMapJs() ? "renderer present (lib/plan-map.js)" : "renderer MISSING (lib/plan-map.js): plan pages draw no map; reinstall the plugin"}`);
     const drv = browserDriver(process.cwd());
-    say(`browser checks: ${drv.kind === "cmux" ? "cmux browser repl (" + drv.bin + ")"
-      : drv.kind === "playwright" ? "Playwright, headless Chromium" + (drv.fake ? " (stand-in " + drv.fake + ")" : " (from " + path.dirname(drv.from) + ")")
+    say(`browser checks: ${drv.kind === "playwright" ? "Playwright, headless Chromium" + (drv.fake ? " (stand-in " + drv.fake + ")" : " (from " + path.dirname(drv.from) + ")")
       : drv.why}`);
     break;
   }
@@ -8579,10 +8496,10 @@ switch (cmd) {
       process.exitCode = checkRun(slug, n, args.slice(3),
         { from: flags.from || "", inline: flags.inline, log: flags.log, token: flags.token, set: flags.set, detach: flags.detach });
     } else if (sub === "status") { need("check status <slug> <n> [id...] [--json]"); checkStatus(slug, n, args.slice(3), flags.json); }
-    else if (sub === "tab") {
-      const use = "check tab <slug> <n> <id>";
+    else if (sub === "watch") {
+      const use = "check watch <slug> <n> <id>";
       need(use);
-      checkTab(slug, n, args[3] || die(use));
+      checkWatch(slug, n, args[3] || die(use));
     }
     else if (sub === "release") {
       const use = "check release <slug> <n> <id>";
@@ -8598,7 +8515,8 @@ switch (cmd) {
       need("check wait <slug> <n> [id...] [--timeout s]");
       process.exitCode = checkWait(slug, n, args.slice(3), flags.timeout > 0 ? flags.timeout : 540);
     }
-    else die('check list|run|status|evidence|tab|release|wait|pass|fail|reset <slug> <n> [<id>] ["<what you saw>"]');
+    else if (sub === "tab") die("check tab was removed: deep-plan check watch <slug> <n> <id> prints the run's frames page");
+    else die('check list|run|status|evidence|watch|release|wait|pass|fail|reset <slug> <n> [<id>] ["<what you saw>"]');
     break;
   }
   case "obs": {
@@ -8764,15 +8682,15 @@ switch (cmd) {
     const base = baseFor(st, inc, flags.base);
     if (!base) die(noBase("diff", st.slug, inc.n));
     // lookout's page when it is installed (risk-sorted, highlighted, the same
-    // review the increment's review check reads); cmux diff otherwise.
+    // review the increment's review check reads); the patch's path otherwise.
     // The same review the check reads, so it is opened with the plan's
     // policy too: lookout fixes it when the review is created, and a diff
     // viewed first must not create it without the quiz or the close rule.
     const r = runLookout(["open", "--plan", st.slug, "--inc", String(inc.n), "--base", base,
       "--at", st.root, "--view-only", ...planMapFlag(st.slug), ...pol.flags], { cwd: st.root });
     if (r.ok) { say(r.out); break; }
-    if (!r.missing) say(`lookout could not open it (${r.out.split("\n").pop()}); ${detectHost().host === "cmux" ? "falling back to cmux diff" : "here is the patch instead"}`);
-    incrementDiff(st, inc, { open: true, base }); break;
+    if (!r.missing) say(`lookout could not open it (${r.out.split("\n").pop()}); here is the patch instead`);
+    incrementDiff(st, inc, { base }); break;
   }
   case "deliver": {
     // The closing step a plan with review.delivery takes after its last

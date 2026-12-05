@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crew — TypeSafe client probe: no network, no key, no cmux, throwaway env.
+"""crew — TypeSafe client probe: no network, no key, throwaway env.
 
 Asserts both directions, like the deep-plan probe: the client answers when a
 mock /v1/systemone answers, and every failure path — no key, disabled,

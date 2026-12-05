@@ -1,5 +1,5 @@
 //! A workspace's Claude sessions, for the picker that resumes or swaps one.
-//! The records are cmux's own (`sessions list`); the label is the first thing
+//! The records are crew_core::workspaces' session records; the label is the first thing
 //! the person asked, read from the session's transcript.
 
 use std::io::{BufRead, BufReader};
@@ -17,7 +17,7 @@ pub struct SessionRow {
     pub cwd: String,
     /// Seconds since the epoch.
     pub updated: f64,
-    /// The session cmux says is this workspace's current one.
+    /// The session the records say is this workspace's current one.
     pub active: bool,
     pub label: String,
 }
@@ -29,7 +29,7 @@ pub fn rows(records: &[Value], workspace: &str) -> Vec<SessionRow> {
     let mine = crew_core::workspaces::sessions_for(workspace, "", records);
     mine.iter()
         .filter(|r| r.get("agent").and_then(Value::as_str).is_none_or(|a| a == "claude"))
-        .filter(|r| cmux::is_uuid(&str_of(r, "session_id")))
+        .filter(|r| crew_core::ident::is_uuid(&str_of(r, "session_id")))
         .map(|r| SessionRow {
             id: str_of(r, "session_id"),
             cwd: ["cwd", "launch_working_directory"].iter().map(|k| str_of(r, k)).find(|c| !c.is_empty()).unwrap_or_default(),
@@ -77,7 +77,7 @@ pub fn last_exchange(records: &[Value], workspace: &str) -> Option<LastExchange>
     // holds a prompt or a reply (one deleted or not yet written is passed over).
     mine.iter()
         .filter(|r| r.get("agent").and_then(Value::as_str).is_none_or(|a| a == "claude"))
-        .filter(|r| cmux::is_uuid(&str_of(r, "session_id")) && !str_of(r, "transcript_path").is_empty())
+        .filter(|r| crew_core::ident::is_uuid(&str_of(r, "session_id")) && !str_of(r, "transcript_path").is_empty())
         .find_map(|r| {
             let (prompt, reply) = exchange_of(&str_of(r, "transcript_path"))?;
             Some(LastExchange { prompt, reply, session: str_of(r, "session_id"), at: r.get("updated_at_unix").and_then(Value::as_f64).unwrap_or(0.0) })
@@ -109,7 +109,7 @@ fn exchange_of(path: &str) -> Option<(String, String)> {
     x
 }
 
-/// Whether a Claude process runs on `surface` by cmux's records: one whose
+/// Whether a Claude process runs on `surface` by the records: one whose
 /// stored process still exists. (Unknown counts as alive: type nothing risky.)
 pub fn claude_alive(records: &[Value], surface: &str) -> bool {
     records.iter().any(|r| {
@@ -146,7 +146,7 @@ pub struct Revival {
     pub label: String,
 }
 
-/// The sessions to resume after cmux restarted under them: for each live
+/// The sessions to resume after their Claudes stopped: for each live
 /// terminal (`panes`: surface, workspace UUID) whose Claude process is gone,
 /// the newest session record that ran in it. Newest first.
 pub fn revivals(records: &[Value], panes: &[(String, String)]) -> Vec<Revival> {
@@ -159,7 +159,7 @@ pub fn revivals(records: &[Value], panes: &[(String, String)]) -> Vec<Revival> {
             let best = records
                 .iter()
                 .filter(|r| r.get("agent").and_then(Value::as_str).is_none_or(|a| a == "claude"))
-                .filter(|r| text(r, "surface_id").eq_ignore_ascii_case(surface) && cmux::is_uuid(&text(r, "session_id")))
+                .filter(|r| text(r, "surface_id").eq_ignore_ascii_case(surface) && crew_core::ident::is_uuid(&text(r, "session_id")))
                 .max_by(|a, b| {
                     let t = |r: &Value| r.get("updated_at_unix").and_then(Value::as_f64).unwrap_or(0.0);
                     t(a).partial_cmp(&t(b)).unwrap_or(std::cmp::Ordering::Equal)

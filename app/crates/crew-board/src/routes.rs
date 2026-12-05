@@ -211,7 +211,7 @@ pub fn post(req: &mut Request) {
 }
 
 /// board.html with render.js, intent.js and the feed's boot script: the board
-/// as a page this server serves, for the app's tab or any cmux browser pane.
+/// as a page this server serves, for the app's tab or a browser.
 fn board_page(req: &mut Request) {
     let read = |rel: &str| {
         let f = crew_file(rel);

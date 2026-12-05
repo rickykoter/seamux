@@ -51,7 +51,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Shared plan state on `seamux-state/<slug>`, push per transition, pull at start, merge on race | Sharing a plan's state | V3.2 |
 | `state push|pull|status|list`, unsynced status, archive tag on deliver | Sharing a plan's state | V3.2 (terminal) |
 | `export-state` / `import-state` by hand | README Shared plan state | V3.2 (card) |
-| Hosts: cmux pane, desktop browser pane, terminal link, cloud (no page), CI | README Where it runs | V3.1 |
+| Hosts: seamux app pane, desktop browser pane, terminal link, cloud (no page), CI | README Where it runs | V3.1 |
 | `served at <url> (host: …)`, `doctor`, `SEAMUX_HOST` | README Where it runs | V3.1 |
 | `install-repo` for cloud sessions, `--check` | README Where it runs | V3.3 |
 | Observability stack read before planning (Datadog/Splunk/Grafana) | README Integrations | S-dp-checks-review (Datadog check) |
@@ -116,7 +116,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Card: tier rail (click jumps), worktree color, last message, chip row, branch/PR/spend footer, folds | "Reading a card" | S-crew-board |
 | Family card: parent with workstreams nested, pips, `all N done` | "Reading a card" | S-crew-family, V5.1 |
 | Signal badges: CI, review state, conflicts, draft, Jira, `⇣ parent open`, `stuck`, unpriced spend | crew/README.md "Signals on the board" | S-crew-board |
-| Chips: `go N`, plan, diff, pr, checks, sandbox, allow/deny with reply window, jump, reclaim, archive | "Parity with the Swift sidebar" | S-crew-board, V5.1 |
+| Chips: `go N`, plan, diff, pr, checks, sandbox, jump, reclaim, archive | "Parity with the Swift sidebar" | S-crew-board, V5.1 |
 | Whimsy: cat and sky by hour | board README "Whimsy" | V5.1 |
 | Notifications footer: what seamux told you, skipped banners greyed | "The notifications footer" | S-crew-notifications, V5.1 |
 | `/plan/<slug>` served into the Dock | "Serving a plan" | V1.2 (cmux route card) |
@@ -131,7 +131,7 @@ code. Each row names the shot that covers it: a screenshot in
 | `crew-sweep`: one card at a time cleanup | "Sweep" | not filmed: reads your real worktrees |
 | Reclaim: dry-run report with its guards | "The one tap that asks first" | S-app-reclaim |
 | The Wake: artifact log, keep / publish | "The Wake" | S-app-wake |
-| Diff chords and `crew-diff` picker | "Diffs" | S-crew-board (the `diff` chip); the picker needs real cmux |
+| `crew-diff` picker | "Diffs" | S-crew-board (the `diff` chip); the picker needs a real terminal |
 | One color per worktree everywhere; `crew-code` | "One color per worktree" | S-crew-board (card) |
 | Sandboxed worktrees (`crew-sandbox`) | "Sandboxed worktrees" | S-crew-board (the sandbox chip on search-index) |
 | Integrations: Jira chip, GitHub Issues chip, observability, main repo | "Options" | S-crew-board |
@@ -143,8 +143,8 @@ code. Each row names the shot that covers it: a screenshot in
 | feature | source | shot |
 |---|---|---|
 | ⌥Space overlay over any app, tray icon, no Dock icon | README, shell.rs | V6 (card) |
-| Header: `cmux · N workspaces` pill, ⋯ menu | app/ui/main.ts | S-app-dock |
-| Dock tab: board, the selected agent's terminal, Wake and open pages, splitters; Move to native for a pane it cannot draw | dock.ts, sheet.ts | S-app-dock, V6.1 |
+| Header: `tmux · N workspaces` pill, ⋯ menu | app/ui/main.ts | S-app-dock |
+| Dock tab: board, the selected agent's terminal, Wake and open pages, splitters | dock.ts, sheet.ts | S-app-dock, V6.1 |
 | Side column strip: ⌘E Wake, then Plan / Review / Ask / Other chips, ⌘⇧P L A O to jump, ⌘⇧E for a full-screen Wake then to hide, ⌘[ ⌘] back and forward, ⌃Tab to step | sheet.ts, sheetgroups.ts | S-app-wake |
 | New workspace form (⌘N): repo, branch, first prompt, live steps | newws.ts | S-app-newws, V6.2 |
 | Reclaim wizard: guard checks, what goes, Reclaim | reclaim.ts | S-app-reclaim |

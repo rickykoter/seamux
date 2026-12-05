@@ -41,18 +41,17 @@ seamux="${SEAMUX_BIN:-$HOME/.local/bin/seamux}"
 # tool in flight and nothing for a while may be hung.
 if [ "$event" = "posttool" ]; then
   _d="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-crew"
-  _w="${SEAMUX_WORKSPACE_ID:-${CMUX_WORKSPACE_ID:-none}}"
-  _k="${SEAMUX_PANE_ID:-${CMUX_SURFACE_ID:-$_w}}"
+  _w="${SEAMUX_WORKSPACE_ID:-none}"
+  _k="${SEAMUX_PANE_ID:-$_w}"
   [ -d "$_d" ] && : > "$_d/done-$_k" 2>/dev/null
   exit 0
 fi
 
 if [ "$event" = "pretool" ]; then
   _d="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-crew"
-  # The pane and workspace as crew_core::ident reads them: a backend's
-  # SEAMUX_* first, then a plain cmux pane's CMUX_*.
-  _w="${SEAMUX_WORKSPACE_ID:-${CMUX_WORKSPACE_ID:-none}}"
-  _k="${SEAMUX_PANE_ID:-${CMUX_SURFACE_ID:-$_w}}"
+  # The pane and workspace as crew_core::ident reads them: SEAMUX_*.
+  _w="${SEAMUX_WORKSPACE_ID:-none}"
+  _k="${SEAMUX_PANE_ID:-$_w}"
   [ -d "$_d" ] && : > "$_d/act-$_k" 2>/dev/null
   # bgonly-<pane>: only background work keeps the pane working, and the
   # main agent's first tool use in a turn a background finish started is

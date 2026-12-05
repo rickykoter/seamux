@@ -150,7 +150,7 @@
 .migrate-go:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
 .migrate-go[aria-disabled="true"] { cursor: default; }
 .migrate-row b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
-.migrate-state, .migrate-where { color: var(--muted); font-size: var(--fs-2); white-space: nowrap; }
+.migrate-state { color: var(--muted); font-size: var(--fs-2); white-space: nowrap; }
 .migrate-state.busy { color: var(--accent-t); }
 /* A failure's reason, on its own row, cut to it (whole in the tooltip). */
 .migrate-why { flex: 1 1 0; min-width: 0; color: var(--bad-t); font-size: var(--fs-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

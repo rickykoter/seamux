@@ -26,15 +26,15 @@ look around after a take. The app screenshots come from
 
 The app's pages run against [app/mock.js](app/mock.js), which must answer
 every command app/ui invokes. `node docs/demo/app/mock_probe.mjs` checks that:
-it compares the commands with the mock's handlers, then opens each view on
-both backends and fails on a page error or a command the mock does not know.
+it compares the commands with the mock's handlers, then opens each view and
+fails on a page error or a command the mock does not know.
 The demo-mock recipe runs it on any change to app/ui or docs/demo/app, so a
 new command needs its mock answer in the same change.
 
 Each video stages its own world with [stage.sh](stage.sh): a small shop repo
 from [world/shop](world/shop), a bare remote beside it, and deep-plan, lookout
 and restack state in the same folder. `SEAMUX_HOST=terminal` makes the plugins
-serve their own pages on 127.0.0.1, so nothing reaches cmux.
+serve their own pages on 127.0.0.1, so nothing reaches a running seamux app.
 
 Terminal scenes run the real commands. The agent's turns are real Claude
 sessions (`claude -p`, Sonnet, low effort), run with this checkout's deep-plan

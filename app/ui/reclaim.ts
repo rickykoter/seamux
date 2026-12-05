@@ -99,10 +99,10 @@ function button(label: string, cls: string, on: () => void): HTMLButtonElement {
   b.addEventListener("click", on);
   return b;
 }
-/** A cmux ref in parentheses, "(workspace:4)": the person reads the name
+/** A ref in parentheses, "(workspace:4)": the person reads the name
  *  beside it, so the ref goes to the tooltip. */
 const REF = /\s*\((?:workspace|pane|surface|tab|window):[\w-]+\)/g;
-/** A span of `text` with any cmux ref left out; the full text, ref and
+/** A span of `text` with any ref left out; the full text, ref and
  *  all, is its tooltip. Text that is only a ref keeps it. */
 function said(cls: string, text: string): HTMLSpanElement {
   const bare = text.replace(REF, "").trim();

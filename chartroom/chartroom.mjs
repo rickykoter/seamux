@@ -9,13 +9,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as S from "./lib/store.mjs";
-import { hostLine, detectHost, sessionIds } from "./lib/host.mjs";
+import { hostLine, detectHost } from "./lib/host.mjs";
 import * as SV from "./lib/serve.mjs";
 import * as N from "./lib/news.mjs";
 import * as A from "./lib/artifact.mjs";
 import { waitsOnPerson } from "./lib/ops.mjs";
-import os from "node:os";
-import { spawnSync } from "node:child_process";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(path.join(HERE, ".claude-plugin", "plugin.json"), "utf8")).version;
@@ -86,18 +84,6 @@ function describe(c) {
     (c.purpose ? `  purpose: ${c.purpose}\n` : "") +
     (c.decision ? `  decision: ${c.decision}\n` : "") +
     `  versions: ${c.versions.length}${last ? ` (latest v${last.n}: ${panes})` : ""}` + pub;
-}
-
-// The workspace's companion pane under cmux (crew-board companion.rs), when
-// seamux is installed; false otherwise. Best-effort, never a failure.
-function companionOpen(url, room) {
-  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
-  const ws = sessionIds().workspace;
-  if (!ws || !fs.existsSync(bin)) return false;
-  const args = ["companion", "open", url, "--key", "chartroom-" + room, "--workspace", ws];
-  if (process.env.CMUX_SURFACE_ID) args.push("--surface", process.env.CMUX_SURFACE_ID);
-  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 20000, env: { ...process.env, CMUX_QUIET: "1" } });
-  return r.status === 0;
 }
 
 // reply, resolve and reopen, as Claude (by "agent").
@@ -288,10 +274,10 @@ const verbs = {
     if (!rec) die(`chartroom serve did not start (see ${SV.logFile()})`);
     const room = SV.addRoom(l);
     const url = SV.urlFor(rec, `/room/${room}/`) + (id ? "#" + id : "");
-    let opened = false, how = "";
+    const opened = false;
+    let how = "";
     if (!flags["no-open"]) {
-      if (h.host === "cmux") { opened = companionOpen(url, room); how = opened ? "opened beside the terminal" : ""; }
-      else if (h.host === "seamux") how = "click it in the terminal to open it in the Dock beside this session";
+      if (h.host === "seamux") how = "click it in the terminal to open it in the Dock beside this session";
       else if (h.host === "desktop") how = "open it in the browser pane (preview_start)";
     }
     out({ url, host: h.host, opened, room },

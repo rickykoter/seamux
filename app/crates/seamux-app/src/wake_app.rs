@@ -130,7 +130,7 @@ fn plans_rooted(rows: Vec<Value>, dir: &str) -> Vec<Value> {
         .collect()
 }
 
-/// What opening a row did: a page for the app's sheet, or what cmux did.
+/// What opening a row did: a page for the app's sheet, or what opened it elsewhere.
 #[derive(Serialize)]
 pub struct Opened {
     /// A path on the intent server to show in the sheet, when `here`.
@@ -142,7 +142,7 @@ pub struct Opened {
 
 /// Open row `id` (`sub` picks a plan's surface). With `here`, a page comes
 /// back for the sheet; anything else, and every row without `here`, opens
-/// in cmux as /artifacts opens it.
+/// outside the app as /artifacts opens it.
 #[tauri::command]
 pub async fn wake_open(id: i64, sub: String, here: bool) -> Result<Opened, String> {
     blocking(move || {
@@ -163,10 +163,10 @@ pub async fn wake_open(id: i64, sub: String, here: bool) -> Result<Opened, Strin
         };
         let port = match port() {
             Some(p) => p,
-            None if needs_server => return Err("the intent server has not started, so cmux has no page to open".into()),
+            None if needs_server => return Err("the intent server has not started, so there is no page to open".into()),
             None => 0,
         };
-        // cmux, the browser or VS Code comes forward and keeps the focus.
+        // The browser or VS Code comes forward and keeps the focus.
         crate::shell::allow_focus_away();
         match wake::open_target(&t, port) {
             (true, detail) => Ok(Opened { sheet: None, web: None, detail }),
@@ -214,7 +214,7 @@ pub async fn wake_keep_all(ws: String) -> Result<Value, String> {
 }
 
 /// Publish row `id`'s file to claude.ai through a tools-limited claude in a
-/// cmux terminal. The page confirms first: this sends a file off the machine.
+/// terminal. The page confirms first: this sends a file off the machine.
 #[tauri::command]
 pub async fn wake_publish(id: i64) -> Result<String, String> {
     blocking(move || match wake::publish_artifact(id) {
@@ -279,7 +279,7 @@ pub async fn wake_file(id: i64) -> Result<Shown, String> {
         }
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
         if meta.len() > SHOW_MAX {
-            return Err(format!("{} MB is too big for the sheet: open it in cmux", meta.len() / (1024 * 1024)));
+            return Err(format!("{} MB is too big for the sheet: open it outside the app", meta.len() / (1024 * 1024)));
         }
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         let title = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

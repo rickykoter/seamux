@@ -4,7 +4,7 @@ Date: 2026-10-29
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0131](0131-browser-checks-run-through-playwright-only-the-plan-page-s-o.md): the repl half is gone, and Playwright runs every browser check.
 
 ## Context
 

@@ -12,7 +12,7 @@ Part of [seamux](../README.md). Install and setup are in the [main README](../RE
 >   have passed the plan's quiz and said `go`, and `done` is refused until
 >   every check passes against the code being closed.
 > - **Needs:** Claude Code and `node`. Pages work in a terminal, Claude
->   desktop, cmux, the seamux app or a cloud session; no app needed.
+>   desktop, the seamux app or a cloud session; no app needed.
 
 ![a plan's review page: the section rail, the bottom-line card, and a comment pinned to a highlighted phrase](../docs/demo/media/dp-review.png)
 
@@ -88,12 +88,12 @@ has the whole lane.
 
 ### Where the pages show
 
-In the seamux app and cmux, crew serves the pages and they open beside the
+In the seamux app, crew serves the pages and they open beside the
 terminal. In Claude desktop and a terminal, deep-plan starts its own small
 server and prints `served at <url>`. In a cloud session there is no live
 page, and the plan's state lives in the repo. Browser checks run through
-Playwright and headless Chromium wherever cmux isn't the host. `deep-plan
-doctor` says which host it detected.
+Playwright and headless Chromium on every host. `deep-plan doctor` says
+which host it detected.
 
 ## The review page
 

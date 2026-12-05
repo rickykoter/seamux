@@ -182,15 +182,11 @@ fn worked_since(dir: &Path, key: &str, since: u64) -> bool {
     status::read(dir, key).is_some_and(|p| p.state == "working" && p.at >= since)
 }
 
-/// The Runner for a pane on the app's backend.
+/// The Runner for a pane on the app's tmux.
 fn runner_for(surface: &str) -> Option<Box<dyn Runner>> {
     use crew_core::backend::Backend;
-    if seamux_app::backend::kind() == crew_core::backend::Kind::Tmux {
-        let target = crew_core::backend::tmux::TmuxBackend::default().target(surface).ok().flatten()?;
-        Some(Box::new(crew_board::ask::Tmux { target }))
-    } else {
-        Some(Box::new(crew_board::ask::Cmux))
-    }
+    let target = crew_core::backend::tmux::TmuxBackend::default().target(surface).ok().flatten()?;
+    Some(Box::new(crew_board::ask::Tmux { target }))
 }
 
 fn notify(app: &AppHandle, title: &str, body: &str) {

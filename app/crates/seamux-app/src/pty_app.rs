@@ -1,4 +1,4 @@
-//! The native terminal's commands: attach a page to a local-tmux session
+//! The native terminal's commands: attach a page to a tmux session
 //! through a PTY (seamux_app::pty), stream its bytes over a Channel, and take
 //! keys, sizes and the detach back.
 
@@ -30,8 +30,8 @@ fn get(id: u32) -> Result<Arc<Live>, String> {
     ptys().lock().unwrap().get(&id).cloned().ok_or_else(|| format!("no terminal {id}"))
 }
 
-/// Whether `surface_id` is a cmux client of a local-tmux session, so the page
-/// can draw it natively.
+/// Whether `surface_id` is a pane with a tmux session, so the page can draw
+/// it natively.
 #[tauri::command]
 pub async fn pty_native(surface_id: String) -> Result<bool, String> {
     // No backend yet is no native pane, not an error.
@@ -152,7 +152,7 @@ pub async fn pty_paths(id: u32, paths: Vec<String>) -> Result<Vec<Option<String>
     tauri::async_runtime::spawn_blocking(move || crate::pane_app::existing(&live.target, &paths)).await.map_err(|e| e.to_string())
 }
 
-/// The cmux workspace the terminal's session belongs to, if cmux says.
+/// The workspace the terminal's session belongs to, if the registry says.
 #[tauri::command]
 pub async fn pty_workspace(id: u32) -> Result<Option<String>, String> {
     let live = get(id)?;

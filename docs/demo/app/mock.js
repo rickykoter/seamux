@@ -1,4 +1,4 @@
-// The fake cmux behind the demo: every Tauri command the app's pages invoke,
+// The fake backend behind the demo: every Tauri command the app's pages invoke,
 // answered from the demo world, and the wall and views frames pushed as
 // events so the panes look live. Loaded by vite.config.mjs before main.ts.
 //
@@ -18,10 +18,8 @@
 //                                  keeps serving the demo board)
 //   &board=intent                  take /board from that server too
 //   ?intent=none                   no intent server at all: the down states
-//   &backend=tmux                  the app's own tmux, not cmux: cmux-only
-//                                  controls hide
 //   &plain=checkout,api            those workspaces' panes are not native: the
-//                                  Dock shows Move to native for them
+//                                  Dock says it cannot draw them
 //
 // Links in a pane, for a tour: type them into a pane (a digit stays in the
 // message once typing has begun), or have a pane print one with
@@ -33,7 +31,7 @@
 // clicking it. A path with a file extension is taken to exist, Markdown and
 // pictures render, a path under a missing/ folder is gone, and
 // window.__seamuxDemo.opened lists what the app asked to open elsewhere
-// (open_url, open_in_editor, open_in_cmux).
+// (open_url, open_in_editor, open_away).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
@@ -49,7 +47,7 @@ const iso = (ms) => new Date(ms).toISOString();
 const params = new URLSearchParams(location.search);
 const intentArg = params.get("intent") ?? "";
 const boardFromIntent = params.get("board") === "intent";
-const backend = params.get("backend") === "tmux" ? "tmux" : "cmux";
+const backend = "tmux";
 /** Surfaces of the panes that are not native (?plain=<workspace keys>). */
 const plainPanes = new Set((params.get("plain") ?? "").split(",").filter(Boolean).map((k) => byKey[k]?.surface).filter(Boolean));
 const demoCfg = window.__SEAMUX_DEMO__ ?? { intentPort: 0 };
@@ -116,7 +114,7 @@ function spinner(word, startedMs, tokens0) {
 }
 const footer = (input, mode) => [RULE, `${C.dim("❯")} ${input}`, RULE, `  ${C.dim(mode)}`];
 
-/** A pane's state, as the fake cmux holds it. */
+/** A pane's state, as the fake backend holds it. */
 const panes = new Map();
 
 function pane(surface, o) {
@@ -356,7 +354,7 @@ function history() {
   return out.sort((a, b) => a.at - b.at);
 }
 
-// What the app asked to open somewhere else (the browser, VS Code, cmux): kept
+// What the app asked to open somewhere else (the browser, VS Code): kept
 // in order, and said on the console, so a tour can tell where a link went.
 const opened = [];
 function opening(cmd, args) {
@@ -750,7 +748,7 @@ function radarFrame() {
 }
 
 // Doctor (crew_core::doctor's scan and crew-resume's rows). The scan is the
-// app's own tmux's: on cmux it answers none, as the app does.
+// app's own tmux's.
 const finding = (w, o) => ({ id: "", kind: "", class: "report", ws: w?.id ?? "", title: w?.title ?? "", cwd: w ? treeOf(w) : "", pane: w?.surface ?? "", summary: "", detail: "", session: "", subject: "", fixes: [], ...o });
 let doctorFindings = [
   finding(W.checkout, {
@@ -767,7 +765,7 @@ let doctorFindings = [
   finding(null, { id: "d4", kind: "orphan-pane-file", class: "safe", subject: "%57", summary: "A pane file for a pane tmux no longer has", fixes: [{ verb: "remove", label: "Remove" }] }),
   finding(null, { id: "d5", kind: "dead-pane", class: "safe", subject: "%12", summary: "A pane whose command ended", fixes: [{ verb: "close", label: "Close" }] }),
 ];
-const doctorScan = () => (backend === "tmux" ? { tmux: "ok", registry: "ok", findings: doctorFindings } : null);
+const doctorScan = () => ({ tmux: "ok", registry: "ok", findings: doctorFindings });
 const doctorRow = (o) => ({ state: "live", latest: "", branch: "", when: 0, exists: true, ws: "", sessions: [], transcript: "", ...o });
 let doctorRows = [
   ...WORKSPACES.map((w) => doctorRow({ cwd: treeOf(w), title: w.title, branch: w.branch, ws: w.id, when: secs(ago(w.sinceMin)), latest: LABELS[w.key] ?? "", sessions: w.agent ? [SESS[w.key]] : [] })),
@@ -1235,9 +1233,9 @@ let migrateOffers = MIGRATE_NAMES.slice(0, Number(migrateQ.get("migrate") || 0))
 }));
 const dropOffer = (pane) => (migrateOffers = migrateOffers.filter((o) => o.pane !== pane));
 
-// The Bosun (app/crates/seamux-app/src/bosun_app.rs): on tmux, a live one
-// drawn in the first demo pane, with two days of answers; on cmux, the note
-// that it needs tmux. Asks and re-checks go into a queue nobody types.
+// The Bosun (app/crates/seamux-app/src/bosun_app.rs): a live one drawn in
+// the first demo pane, with two days of answers. Asks and re-checks go into
+// a queue nobody types.
 const bosunDay = (msAgo) => new Date(Date.now() - msAgo).toISOString().slice(0, 10);
 const BOSUN_LOG = (() => {
   const now = Date.now();
@@ -1291,34 +1289,26 @@ const bosunOutbox = [
 const bosunOutboxBad = [{ id: "beef01", sha: obSha("d"), why: "beef01: not JSON (expected value at line 1 column 3)" }];
 const obView = (i) => ({ id: i.id, repo: i.repo, branch: i.branch, brief: i.brief, logId: i.id, at: i.at, sha: i.sha });
 const bosunStatus = () =>
-  backend === "tmux"
-    ? { backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: [...panes.keys()][0], state: "idle", session: "bosun", day: bosunDay(0), root: `${HOME}/code` }
-    : { backend, tmux: false, known: false, live: false, why: "The Bosun runs on the app's tmux backend; this app runs on cmux." };
+  ({ backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: [...panes.keys()][0], state: "idle", session: "bosun", day: bosunDay(0), root: `${HOME}/code` });
 
 const handlers = {
   bosun_status: bosunStatus,
-  bosun_ensure: () => {
-    if (backend !== "tmux") throw "The Bosun runs on the app's tmux backend; this app runs on cmux.";
-    return bosunStatus();
-  },
+  bosun_ensure: () => bosunStatus(),
   bosun_log: ({ day } = {}) => {
     const today = bosunDay(0);
     const d = day ?? today;
     return { day: d, today, days: Object.keys(BOSUN_LOG).sort().reverse(), entries: BOSUN_LOG[d] ?? [] };
   },
   bosun_send: ({ text }) => {
-    if (backend !== "tmux") throw "The Bosun runs on the app's tmux backend; this app runs on cmux.";
     bosunQueue.push(text);
     return `q${bosunQueue.length}`;
   },
   bosun_report_run: ({ id }) => {
-    if (backend !== "tmux") throw "The Bosun runs on the app's tmux backend; this app runs on cmux.";
     bosunQueue.push(`[Report ${id}]`);
     return `run${bosunQueue.length}`;
   },
   bosun_outbox: () => ({ items: bosunOutbox.map(obView), bad: bosunOutboxBad.map((b) => ({ ...b })) }),
   bosun_outbox_send: async ({ id, sha }) => {
-    if (backend !== "tmux") throw "The Bosun runs on the app's tmux backend; this app runs on cmux.";
     await new Promise((r) => setTimeout(r, 300));
     const at = bosunOutbox.findIndex((i) => i.id === id);
     if (at < 0) throw `no outbox item ${id} (seamux bosun outbox list names the waiting ones)`;
@@ -1354,14 +1344,13 @@ const handlers = {
     return `restarted ${o ? o.title : pane}`;
   },
   migrate_forget: ({ pane }) => (dropOffer(pane), null),
-  backend_status: () => ({ state: "connected", backend, transport: backend === "cmux" ? "socket" : "tmux", access_mode: null, workspaces: ws.map((w) => ({ id: w.id, ref: w.ref, title: w.title })) }),
+  backend_status: () => ({ state: "connected", backend, workspaces: ws.map((w) => ({ id: w.id, ref: w.ref, title: w.title })) }),
   wall_frame: wallFrame,
   views_frame: viewsFrame,
   // The board, drawn in the app's page (board.ts): the shop cast, as the
   // hub would build it; a click is taken and does nothing.
   board_state: () => boardCast(Math.floor(Date.now() / 1000)),
   board_act: () => ({ ok: true, detail: "demo" }),
-  wall_reply: ({ surfaceId, text }) => reply(surfaceId, text),
   wall_jump: () => null,
   desk_cleanup_plan: () => [],
   desk_cleanup_run: () => ({ ok: true, steps: [] }),
@@ -1379,12 +1368,12 @@ const handlers = {
     const r = await fetch(`/__demo/page?path=${encodeURIComponent(path)}`).then((x) => x.json()).catch(() => ({ code: 0 }));
     return r.code;
   },
-  // shell.rs cmux_path_ok: every seamux page and a plain query, nothing else.
-  open_in_cmux: (a) => {
+  // shell.rs away_path_ok: every seamux page and a plain query, nothing else.
+  open_away: (a) => {
     const [path, query = ""] = String(a?.path ?? "").split("?", 2);
     const ok = /^\/(plan|review|ask|agent|run|runs)\/[A-Za-z0-9._\/-]+$/.test(path) && !/\.\.|\/\//.test(path + "?" + query) && /^[A-Za-z0-9._=&%\/-]*$/.test(query);
-    if (!ok) throw `not a page cmux opens from here: ${JSON.stringify(a?.path)}`;
-    return opening("open_in_cmux", a);
+    if (!ok) throw `not a page the app opens from here: ${JSON.stringify(a?.path)}`;
+    return opening("open_away", a);
   },
   open_in_vscode: ({ dir }) => ({ folder: dir, note: null }),
   // A path under a missing/ folder is gone, as a file deleted since it was
@@ -1436,12 +1425,7 @@ const handlers = {
   },
   session_resume: () => null,
   native_session: () => {
-    throw "native sessions need a real cmux";
-  },
-  // The pane becomes native; the real one resumes Claude in a new pane.
-  move_native: ({ surfaceId }) => {
-    if (!plainPanes.delete(surfaceId)) throw "this pane is native already";
-    return surfaceId;
+    throw "native sessions need the real app";
   },
 
   tuck_set: ({ path, level }) => {
@@ -1476,7 +1460,7 @@ const handlers = {
     return { ws: dir ?? "", rows: rows.map(strip), limit: 500, truncated: false, workspaces };
   },
   // A plan, ask or review row opens as a sheet page, as the app's does with
-  // here: the rest says it went to cmux.
+  // here: the rest says it opened elsewhere.
   wake_open: ({ id, sub, here }) => {
     const row = WAKE.find(([i]) => i === id);
     const kind = row?.[2];
@@ -1489,7 +1473,7 @@ const handlers = {
       return { sheet: null, web: `http://127.0.0.1:7360/room/r1/#${row[5].locator.split("/")[1]}`, detail: "" };
     }
     opening("wake_open", { id, here });
-    return { sheet: null, detail: "opened in cmux" };
+    return { sheet: null, detail: "opened in the browser" };
   },
   wake_file: ({ id }) => {
     if (id !== 21) throw "the demo has no files to show";
@@ -1564,8 +1548,6 @@ const handlers = {
     return `${verb === "resume" ? "resumed Claude in" : verb === "remove" ? "removed the pane file for" : `${verb}d`} ${f.title || f.subject}`;
   },
   doctor_fix_safe: () => {
-    // No tmux workspaces on cmux, so nothing for the doctor to fix.
-    if (backend !== "tmux") return [];
     const safe = doctorFindings.filter((f) => f.class === "safe" && f.fixes.length);
     doctorFindings = doctorFindings.filter((f) => !safe.includes(f));
     return safe.map((f) => ({ id: f.id, ok: true, message: "" }));
@@ -1682,7 +1664,7 @@ const handlers = {
     return {
       ok: true,
       steps: [
-        { kind: "done", text: `Closed ${w.title} (${w.ref}) in cmux` },
+        { kind: "done", text: `Closed ${w.title} (${w.ref})` },
         { kind: "done", text: `Removed the worktree ~${treeOf(w).slice(HOME.length)} (184 MB)` },
         { kind: "done", text: `Deleted the branch ${w.branch}` },
         { kind: "note", text: `origin/${w.branch} is left for GitHub to clean up` },

@@ -269,7 +269,7 @@ pub fn longest_gap(l: &Loop) -> Option<i64> {
 /// The text typed into the Bosun for one run of `l`. `ran` is when its last
 /// run was queued, when it has run before.
 pub fn prompt_text(l: &Loop, item: &str, slot: &str, ran: Option<i64>, seamux: &str) -> String {
-    let q = crate::native::sh_quote(seamux);
+    let q = crate::tmuxutil::sh_quote(seamux);
     let when = if slot.is_empty() { String::new() } else { format!(", {slot}") };
     let since = match ran {
         Some(t) => format!("\nThis loop last ran at {}.", super::reports::stamp(t)),

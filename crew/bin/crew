@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
-# crew — install, inspect, and remove the cmux crew layer.
+# crew — install, inspect, and remove the crew layer.
 #
 #   crew status     what is installed and live right now
 #   crew adopt      back-fill a session that started before crew was applied
 #   crew sync       reconcile every workspace against what is actually true
-#   crew timer      status|off — retired; off removes the old launchd job
-#   crew listen     on|off|status|log — reconcile on cmux workspace events (opt-in)
 #   crew color      list|show|assign|apply|free|prune — per-worktree identity color
 #   crew doctor     check the install, exit non-zero if something is wrong
 #   crew drift      list what differs between the crew plugin and the live tree
-#   crew apply      install the live tree from the plugin, render config + Dock
+#   crew apply      install the live tree from the plugin and link its commands
 #                   (--dry-run says what it would do and changes nothing)
 #   crew on|off     enable / disable at runtime (hooks stay wired, become no-ops)
-#   crew uninstall  restore the pre-crew cmux.json, remove legacy Claude hook entries
-#   crew demo       fire each hook with a synthetic payload and show the effect
+#   crew uninstall  unlink crew's commands, remove legacy Claude hook entries
 #
 # Design notes:
-#   - cmux has no config include mechanism, so `apply` renders the whole of
-#     ~/.config/cmux/cmux.json from config/cmux.jsonc. The live file is copied
-#     to a timestamped .bak first; `uninstall` restores the newest one.
+#   - crew no longer renders cmux's config or Docks. A cmux.json or Dock file
+#     an earlier apply wrote is left exactly as it is.
 #   - ~/.claude/hooks/cmux/guard_bash.sh is deliberately NOT part of crew. It
 #     enforces the never-force-push / no---no-verify rules, and disabling crew
 #     must never disable it.
@@ -34,14 +30,12 @@ while [ -L "$_src" ]; do
   case "$_src" in /*) ;; *) _src="$_dir/$_src" ;; esac
 done
 CREW_HOME="$(cd -P -- "$(dirname -- "$_src")/.." && pwd)"
-# The live tree: what cmux, launchd, the board and the intent server run, at a
+# The live tree: what the app, the board and the intent server run, at a
 # path that never moves. When this script runs from anywhere else (the crew
 # plugin's root, which carries its version in the path), `crew apply` copies
 # that root here first. CREW_LIVE is for tests.
 LIVE="${CREW_LIVE:-$HOME/.config/cmux/crew}"
-CMUX_JSON="$HOME/.config/cmux/cmux.json"
 SETTINGS="$HOME/.claude/settings.json"
-SIDEBAR_DIR="$HOME/.config/cmux/sidebars"
 STATE="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-crew"
 LOCALBIN="$HOME/.local/bin"
 MONOLITH="${CREW_MONOLITH:-__MAIN_REPO__}"
@@ -50,18 +44,6 @@ HOOK="$CREW_HOME/hooks/seamux-hook.sh"
 # (--app) builds it and links it here; SEAMUX_BIN overrides, for tests.
 SEAMUX="${SEAMUX_BIN:-$LOCALBIN/seamux}"
 
-CMUX="$(command -v cmux || true)"
-# One definition of "which cmux": bin/crew-cmux-bin. A hardcoded bundle path kept
-# driving the OLD cli against the NEW app after the switch to the nightly build --
-# version skew that fails silently, because the old bundle is still on disk.
-[ -n "$CMUX" ] || CMUX="$("$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/crew-cmux-bin" 2>/dev/null || true)"
-[ -n "$CMUX" ] || CMUX=cmux
-# cmux is optional: on a machine without it the seamux app runs on its own
-# tmux, and the steps that render, validate or reload cmux's config are skipped.
-have_cmux() { command -v "$CMUX" >/dev/null 2>&1; }
-# The backend crew reads workspaces from: cmux, tmux (the seamux app's own)
-# or nothing. On tmux the app reconciles, not crew-listen (plan tmux-sync-timer).
-crew_backend() { [ -x "$SEAMUX" ] && "$SEAMUX" workspaces backend 2>/dev/null; }
 # The seamux app is open: on tmux its sync watcher is the periodic reconcile.
 app_running() { pgrep -f 'seamux.app/Contents/MacOS/seamux-app' >/dev/null 2>&1; }
 
@@ -96,45 +78,10 @@ integ_from_options() {
     "$CREW_HOME/integrations.json" 2>/dev/null
 }
 
-# __INTENT_PORT__ feeds the web Dock's /usage browser control; it must match
-# the intent server's pin (crew-board-intent free_port, same default).
-render() { sed -e "s|__HOME__|$HOME|g" -e "s|__INTENT_PORT__|${CREW_INTENT_PORT:-7345}|g" "$1"; }
-
 # Machine-local overlay, deliberately a SIBLING of this package rather than a
-# child: install.sh moves the whole crew tree aside on upgrade, and drift_check
-# only walks $HERE/crew, $HERE/deep-plan and $DEST -- so a sibling survives the
-# move and stays silent in the check. Nothing here is ever in the repo.
+# child: apply moves the whole crew tree aside on upgrade, so a sibling survives
+# the move and stays out of the drift check. Nothing here is ever in the repo.
 CREW_LOCAL="${CREW_LOCAL:-$HOME/.config/cmux/crew-local}"
-
-# render_local <template> <overlay-name>
-# With no overlay this is render, comments and all -- byte-identical output on a
-# machine that has none. With one, the rendered JSONC is parsed, deep-merged and
-# re-emitted as strict JSON. A broken overlay fails loudly rather than shipping
-# an unmerged config, because "my overlay is being ignored" is the exact bug
-# class this exists to remove.
-# The overlay goes through `render` too, not just the template. Overlay content
-# is usually lifted straight out of a config template, so it arrives carrying
-# __HOME__ and __INTENT_PORT__ -- and a merge that substituted only one side
-# shipped a `db` control whose command began with a literal "__HOME__/".
-render_local() {
-  local ov="$CREW_LOCAL/$2"
-  if [ ! -f "$ov" ]; then render "$1"; return; fi
-  render "$1" | "$SEAMUX" crew-overlay <(render "$ov") "$ov"
-}
-
-# render_to <template> <overlay-name> <dest>
-# render_local into a temp file beside <dest>, moved into place only when it
-# succeeded. A redirect straight onto <dest> truncates the live config before a
-# broken overlay has failed, leaving it empty. A symlinked <dest> is written
-# through, as the redirect did, rather than replaced.
-render_to() {
-  local tmp="$3.crew-tmp.$$"
-  if render_local "$1" "$2" > "$tmp"; then
-    if [ -L "$3" ]; then cat "$tmp" > "$3" && rm -f "$tmp"; else mv -f "$tmp" "$3"; fi
-  else
-    rm -f "$tmp"; return 1
-  fi
-}
 
 # --------------------------------------------------------- plugin plumbing --
 # Whether Claude has a plugin enabled, by name, in any marketplace.
@@ -256,8 +203,8 @@ apply_from_source() {
     if [ -n "$main" ]; then printf '  would bake the main repo: %s\n' "$main"
     else printf '  no main repo found: __MAIN_REPO__ stays (set CREW_MONOLITH)\n'; fi
     printf '  would leave the probes'"'"' Python out of the live tree (seamux runs every tool)\n'
-    printf '  then run the live copy'"'"'s apply: render cmux.json, link commands, Dock,\n'
-    printf '  install the deep-plan and restack shims through their engine pointers\n'
+    printf '  then run the live copy'"'"'s apply: link commands, install the deep-plan\n'
+    printf '  and restack shims through their engine pointers\n'
     printf '  settings.json: no hook entries written (the crew plugin'"'"'s hooks.json wires them);\n'
     printf '  statusLine and the push flags merged (seamux merge_settings)\n'
     if plugin_enabled crew; then
@@ -391,36 +338,6 @@ write_settings(p, s)
 PY
 }
 
-# ------------------------------------------------------------------ Dock ----
-# A Dock file crew rendered carries the board control; anything else is
-# someone's own, and is backed up before crew renders over it.
-dock_is_crews() { grep -q '"id": *"board"' "$1" 2>/dev/null; }
-
-# Back up <dock> as <dock>.pre-crew.<time>.bak unless it is crew's own output.
-# Timestamped, so a later apply never overwrites the original with something
-# newer; uninstall restores the newest.
-backup_dock() {
-  [ -f "$1" ] && ! dock_is_crews "$1" || return 0
-  local bak; bak="$1.pre-crew.$(date +%Y%m%d-%H%M%S).bak"
-  cp "$1" "$bak" && ok "backed up ${1/#$HOME/~} -> $(basename "$bak")"
-}
-
-# Undo backup_dock: put the newest backup back, or remove a dock crew
-# rendered when there is none. A dock that is not crew's is left alone.
-# (dock.json.pre-crew.bak, without a time, is what earlier applies wrote.)
-restore_dock() {
-  local dock="$1" bak
-  if [ -f "$dock" ] && ! dock_is_crews "$dock"; then
-    note "left ${dock/#$HOME/~} alone (not crew's)"; return 0
-  fi
-  bak="$(ls -t "$dock".pre-crew.*bak 2>/dev/null | head -1)"
-  if [ -n "$bak" ]; then
-    cp "$bak" "$dock" && ok "restored ${dock/#$HOME/~} from $(basename "$bak")"
-  elif dock_is_crews "$dock"; then
-    rm -f "$dock" && ok "removed crew's Dock ${dock/#$HOME/~}"
-  fi
-}
-
 # ---------------------------------------------------------------- apply -----
 cmd_apply() {
   local dry=0
@@ -451,7 +368,7 @@ cmd_apply() {
   fi
   if [ "$dry" = 1 ]; then
     head_ "crew apply --dry-run  (live tree)"
-    printf '  would re-render cmux.json, relink commands, reinstall the Dock\n'
+    printf '  would relink commands\n'
     printf '  settings.json: %s\n' "$(plugin_enabled crew && echo "no hook entries written; $(legacy_hook_count) legacy crew-hook.sh entries to remove" || echo "legacy wiring rewritten (the crew plugin is not enabled)")"
     return 0
   fi
@@ -459,43 +376,20 @@ cmd_apply() {
 
   ok "seamux: ${SEAMUX/#$HOME/~} ($("$SEAMUX" --version 2>/dev/null))"
 
-  mkdir -p "$HOME/.config/cmux" "$STATE"
+  mkdir -p "$STATE"
 
-  # 1. back up whatever cmux.json is there now — but only if it is not already
-  #    crew's own output. Re-applying must never overwrite the pre-crew backup
-  #    with a crew-rendered one, or `crew uninstall` can no longer get you home.
-  if [ -f "$CMUX_JSON" ]; then
-    if grep -q "crew-triage" "$CMUX_JSON" 2>/dev/null; then
-      ok "cmux.json is already crew-rendered — keeping the existing backup"
-    else
-      local bak="$CMUX_JSON.$(date +%Y%m%d-%H%M%S).bak"
-      cp "$CMUX_JSON" "$bak"
-      ok "backed up cmux.json -> $(basename "$bak")"
-    fi
-  fi
-
-  # 2. render config
-  if render_to "$CREW_HOME/config/cmux.jsonc" cmux.json "$CMUX_JSON"; then
-    ok "rendered cmux.json from config/cmux.jsonc"
-  else
-    bad "could not render cmux.json (check $CREW_LOCAL/cmux.json) — the live one is unchanged"
-  fi
-
-  # 3. put the commands on PATH. ~/.local/bin is already there, so this needs
-  #    no shell-config edit. crew-code-open is deliberately excluded: cmux
-  #    invokes it by absolute path, nobody types it. crew-cmux-bin is nobody's
-  #    to type either, but every command looks for it beside the path it was
-  #    run by, and run from here that is $LOCALBIN, not bin/.
+  # 1. put the commands on PATH. ~/.local/bin is already there, so this needs
+  #    no shell-config edit. crew-code-open is left off: nobody types it.
   if [ -d "$LOCALBIN" ] || mkdir -p "$LOCALBIN" 2>/dev/null; then
     local linked=0
     # The bash tools, from the live tree.
-    for f in crew crew-diff crew-code crew-reclaim crew-sandbox crew-spec crew-worktree crew-watch crew-cmux-bin; do
+    for f in crew crew-diff crew-code crew-reclaim crew-sandbox crew-spec crew-worktree; do
       ln -sf "$CREW_HOME/bin/$f" "$LOCALBIN/$f" && linked=$((linked + 1))
     done
     # The ported tools: each name links to seamux, which runs the tool it was
     # started as. Only names seamux lists, so a partial build links no dead name.
     local tools; tools="$("$SEAMUX" --tools 2>/dev/null)"
-    for f in crew-color crew-digest crew-feed crew-resume crew-sweep crew-sync crew-listen crew-artifacts crew-board; do
+    for f in crew-color crew-digest crew-resume crew-sweep crew-sync crew-artifacts crew-board; do
       if printf '%s\n' "$tools" | grep -qx "$f"; then
         ln -sf "$SEAMUX" "$LOCALBIN/$f" && linked=$((linked + 1))
       else
@@ -507,44 +401,18 @@ cmd_apply() {
     done
     # Retired with the Dock board.
     rm -f "$LOCALBIN/crew-board-diag"
+    # Retired with cmux: a link an earlier apply made, into the package or to
+    # seamux, goes; anything else of that name is not crew's and stays.
+    for f in crew-watch crew-cmux-bin crew-feed crew-listen crew-frame; do
+      if [ -L "$LOCALBIN/$f" ] && { [ "$(readlink "$LOCALBIN/$f")" = "$CREW_HOME/bin/$f" ] \
+          || [ "$(readlink "$LOCALBIN/$f")" = "$SEAMUX" ]; }; then
+        rm -f "$LOCALBIN/$f"
+      fi
+    done
     ok "linked $linked commands into $LOCALBIN"
   fi
 
-  # 4. the Swift sidebar board is retired (the board is the app's /board tab):
-  #    remove a copy an earlier apply installed.
-  if [ -f "$SIDEBAR_DIR/crew.swift" ]; then
-    rm -f "$SIDEBAR_DIR/crew.swift" && ok "removed the retired sidebar board ($SIDEBAR_DIR/crew.swift)"
-  fi
-
-  # 4. project Dock, untracked
-  if [ -d "$MONOLITH/.git" ]; then
-    mkdir -p "$MONOLITH/.cmux"
-    local ex="$MONOLITH/.git/info/exclude"
-    if ! grep -qx '.cmux/' "$ex" 2>/dev/null; then
-      printf '\n# crew (local cmux Dock config)\n.cmux/\n' >> "$ex"
-    fi
-    backup_dock "$MONOLITH/.cmux/dock.json"
-    if render_to "$CREW_HOME/config/dock.json" dock.json "$MONOLITH/.cmux/dock.json"; then
-      ok "installed Dock -> $MONOLITH/.cmux/dock.json (untracked)"
-    else
-      bad "could not render the project Dock (check $CREW_LOCAL/dock.json) — left unchanged"
-    fi
-  else
-    warn "no monolith checkout at $MONOLITH — skipped Dock"
-  fi
-
-  # 4b. global Dock (web Dock beta). Many hobby repos, one board: the global
-  #     config seeds every workspace's Dock; a repo's own .cmux/dock.json still
-  #     wins wholesale in that repo (precedence, not merge — which is why the
-  #     project copy above carries the same board/usage controls).
-  backup_dock "$HOME/.config/cmux/dock.json"
-  if render_to "$CREW_HOME/config/dock.global.json" dock.global.json "$HOME/.config/cmux/dock.json"; then
-    ok "installed global Dock -> ~/.config/cmux/dock.json (board, usage, sessions, sweep)"
-  else
-    bad "could not render the global Dock (check $CREW_LOCAL/dock.global.json) — left unchanged"
-  fi
-
-  # 5. Claude hooks. The crew plugin wires them from its own hooks.json, so
+  # 2. Claude hooks. The crew plugin wires them from its own hooks.json, so
   #    apply writes none, and removes the settings.json entries the old apply
   #    wrote (they would fire every hook twice). A machine on the old install,
   #    with no crew plugin, keeps the old wiring until the bootstrap migrates it.
@@ -586,41 +454,24 @@ cmd_apply() {
     fi
   fi
 
-  # 5b. The deep-plan and restack commands for a human shell and the go chip.
+  # 2b. The deep-plan and restack commands for a human shell and the go chip.
   install_engine_shims
 
-  # 5c. The crew plugin's options -> integrations.json, for a machine where no
+  # 2c. The crew plugin's options -> integrations.json, for a machine where no
   #     session has run since they were set (the SessionStart hook does the same).
   "$SEAMUX" options --from-settings \
     && ok "integrations.json follows the crew plugin's options$(grep -q managedBy "$CREW_HOME/integrations.json" 2>/dev/null || echo ' (none set; earlier answers kept)')" \
     || warn "could not render the crew plugin's options into integrations.json"
 
-  # 5d. The status line and the phone-push flags: the two things a plugin
+  # 2d. The status line and the phone-push flags: the two things a plugin
   #     cannot set, merged into settings.json (additive, backed up).
   "$SEAMUX" merge_settings | sed 's/^/  /'
 
   chmod +x "$CREW_HOME"/bin/* "$CREW_HOME"/hooks/*.sh 2>/dev/null
   rm -f "$STATE/disabled"
 
-  # 6. validate + reload (cmux's own config: skipped without cmux)
-  if have_cmux; then
-    "$CMUX" config validate >/dev/null 2>&1 && ok "cmux config validates" \
-      || bad "cmux config validate failed — run: cmux config doctor"
-    "$CMUX" reload-config >/dev/null 2>&1 && ok "reloaded cmux + ghostty config" \
-      || warn "reload-config failed (is cmux running?)"
-
-    # The template carries activePaneBorderColor as null, so an apply resets the
-    # pane frame. Repaint it now rather than leaving it blank until the next
-    # workspace switch.
-    "$SEAMUX" crew-frame >/dev/null 2>&1 \
-      && ok "pane frame follows the selected workspace" \
-      || warn "crew-frame did not run"
-  else
-    note "no cmux: its config is rendered but not validated or reloaded (the seamux app runs on its own tmux)"
-  fi
-
   # A running intent server keeps executing whatever code it started with, and
-  # nothing else restarts it: crew-listen only spawns one when it is DOWN, so an
+  # nothing else restarts it: the seamux app only starts one when it is DOWN, so an
   # apply could land new code and change nothing observable. Restarting here is
   # safe because serve() persists BOTH the port (the __INTENT_PORT__ pin) and the
   # token across a restart, precisely so a bounce does not turn every chip on an
@@ -634,8 +485,8 @@ cmd_apply() {
     # One python call does the whole bounce: kill, respawn detached, wait on the
     # socket. Spawned with start_new_session so it outlives this shell -- the
     # same reason crew-board does it that way, and there is no setsid on BSD.
-    # It is started here rather than left to crew-listen, which is not running
-    # when the daemon is off, in which case nothing would restart it at all.
+    # It is started here rather than left to the app, which starts one only
+    # when none answers, so nothing else would restart it at all.
     case "$(cat "$STATE/board-intent.port" 2>/dev/null)" in
       ""|*[!0-9]*) note "no recorded port; starting one, which backs off if a server already holds the lock" ;;
     esac
@@ -711,13 +562,13 @@ PY
     else
       case $? in
         2) warn "lsof could not list listeners, so the intent server was not restarted and still runs the old code"
-           warn "restart it: stop the process on port $(cat "$STATE/board-intent.port" 2>/dev/null), then crew listen on (or a new Claude session) starts it" ;;
-        *) warn "intent server did not come back — crew-listen starts it again" ;;
+           warn "restart it: stop the process on port $(cat "$STATE/board-intent.port" 2>/dev/null); the seamux app starts it again when it next needs it" ;;
+        *) warn "intent server did not come back — the seamux app starts it again when it next needs it" ;;
       esac
     fi
   fi
 
-  printf '\nNew Claude sessions pick up the hooks. The board is the seamux app'"'"'s Board tab,\nor ⌘K c in cmux (http://127.0.0.1:%s/board).\n' "${CREW_INTENT_PORT:-7345}"
+  printf '\nNew Claude sessions pick up the hooks. The board is the seamux app'"'"'s Board tab\n(http://127.0.0.1:%s/board).\n' "${CREW_INTENT_PORT:-7345}"
 }
 
 # Rewrites only crew's own hook entries. Every other hook — whimsy, gitnexus,
@@ -804,7 +655,7 @@ add("PreToolUse", "", entry("pretool", 3))
 add("PreToolUse", "AskUserQuestion", entry("ask", 3))
 add("PostToolUse", "AskUserQuestion", entry("answered", 3))
 add("PostToolUse", "TaskCreate|TaskUpdate|TodoWrite",
-    entry("task", 5, "Publishing plan to cmux..."))
+    entry("task", 5, "Publishing plan..."))
 
 write_settings(settings_path, s)
 PY
@@ -813,15 +664,6 @@ PY
 # ------------------------------------------------------------ uninstall -----
 cmd_uninstall() {
   head_ "crew uninstall"
-
-  local bak
-  bak="$(ls -t "$CMUX_JSON".*.bak 2>/dev/null | head -1)"
-  if [ -n "$bak" ]; then
-    cp "$bak" "$CMUX_JSON"
-    ok "restored cmux.json from $(basename "$bak")"
-  else
-    warn "no backup found — leaving cmux.json as is"
-  fi
 
   # The crew plugin's own hooks leave with the plugin (`claude plugin uninstall
   # crew`); what is left to remove here is the wiring the old apply wrote.
@@ -835,7 +677,8 @@ cmd_uninstall() {
     warn "seamux is not installed: statusLine and the push flags stay in settings.json"
   fi
 
-  # Only remove links that actually point back into the package.
+  # Only remove links that actually point back into the package. The names
+  # retired with cmux stay on this list, for a link an older apply made.
   local unlinked=0
   for f in crew crew-color crew-diff crew-code crew-digest crew-feed crew-reclaim crew-resume crew-sweep crew-sandbox crew-spec crew-sync crew-worktree crew-watch crew-listen crew-artifacts crew-cmux-bin crew-board crew-board-diag; do
     # A link into the package, or (a ported tool) to seamux itself. The seamux
@@ -870,12 +713,6 @@ cmd_uninstall() {
     fi
     rm -f "$STATE/listen.pid"
   fi
-  if [ -f "$SIDEBAR_DIR/crew.swift" ]; then
-    rm -f "$SIDEBAR_DIR/crew.swift" && ok "removed sidebar"
-  fi
-  # The Docks: each back as it was before crew, or gone if crew wrote it.
-  [ -d "$MONOLITH/.git" ] && restore_dock "$MONOLITH/.cmux/dock.json"
-  restore_dock "$HOME/.config/cmux/dock.json"
   # Crew's caches go, but not sandbox/: its registry is how crew-reclaim knows
   # a worktree still has a microVM (without it a running one reads as "never
   # sandboxed"), and its per-sandbox config dirs hold the agents' transcripts.
@@ -895,10 +732,8 @@ cmd_uninstall() {
     fi
   fi
 
-  have_cmux && "$CMUX" reload-config >/dev/null 2>&1 && ok "reloaded cmux config"
-
   printf '\nguard_bash.sh is still wired — crew never owned it.\n'
-  printf 'The v1 cmux bridge hooks crew superseded are NOT re-wired. Their\n'
+  printf 'The v1 bridge hooks crew superseded are NOT re-wired. Their\n'
   printf 'scripts are untouched at ~/.claude/hooks/cmux/ if you want them back:\n'
   printf '  on_session_start.sh  on_stop_notify.sh  on_notification.sh\n'
   printf '  set_status_running.sh  clear_status.sh  flash_on_edit.sh\n'
@@ -939,24 +774,17 @@ cmd_off() { mkdir -p "$STATE"; : > "$STATE/disabled"; echo "crew off (hooks stay
 # It cannot make future turns publish. For that the session has to be restarted,
 # which `--resume` makes cheap (crew-resume does it in one keystroke).
 # A pane on the seamux app's own tmux: SEAMUX_BACKEND=tmux with its
-# workspace id, the rule crew_core::ident uses. A native cmux session carries
-# SEAMUX_WORKSPACE_ID too, but not SEAMUX_BACKEND=tmux, so it stays cmux's.
+# workspace id, the rule crew_core::ident uses.
 in_app_pane() { [ "${SEAMUX_BACKEND:-}" = tmux ] && [ -n "${SEAMUX_WORKSPACE_ID:-}" ]; }
-# A cmux pane, as crew_core::ident::in_cmux says: a CMUX_WORKSPACE_ID that a
-# shell on the app's tmux inherited (the app launched from a cmux terminal)
-# does not make it one.
-in_cmux_pane() { [ -n "${CMUX_WORKSPACE_ID:-}" ] && [ "${SEAMUX_BACKEND:-}" != tmux ]; }
-in_some_pane() { in_app_pane || in_cmux_pane; }
 
 # This session's Claude: CLAUDE_CODE_SESSION_ID when Claude runs the command,
-# else the pane file for SEAMUX_PANE_ID (the app's tmux), else cmux's hook
-# store for CMUX_WORKSPACE_ID. The order crew-diff's turn view uses.
+# else the pane file for SEAMUX_PANE_ID (the app's tmux). The order
+# crew-diff's turn view uses.
 crew_session_id() {
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; return; fi
-  python3 - "$STATE/pane-${SEAMUX_PANE_ID:-}.json" "${SEAMUX_PANE_ID:-}" \
-    "$HOME/.cmuxterm/claude-hook-sessions.json" "${CMUX_WORKSPACE_ID:-}" <<'PY' 2>/dev/null
+  python3 - "$STATE/pane-${SEAMUX_PANE_ID:-}.json" "${SEAMUX_PANE_ID:-}" <<'PY' 2>/dev/null
 import json, sys
-pane_file, pane, store, ws = sys.argv[1:5]
+pane_file, pane = sys.argv[1:3]
 def load(p):
     try:
         with open(p) as fh:
@@ -964,14 +792,11 @@ def load(p):
     except Exception:
         return {}
 sid = load(pane_file).get("session") if pane else ""
-if not sid and ws:
-    sid = ((load(store).get("activeSessionsByWorkspace") or {}).get(ws) or {}).get("sessionId")
 print(sid or "")
 PY
 }
 
-# This workspace on the app's tmux, as cmux's sidebar-state showed it there:
-# the registry row (title, folder, crew-sync's facts) and each pane's state.
+# This workspace on the app's tmux: the registry row (title, folder, crew-sync's facts) and each pane's state.
 app_workspace() {
   local rows err
   err="$(mktemp "${TMPDIR:-/tmp}/crew-status.XXXXXX")"
@@ -1010,7 +835,7 @@ for f in sorted(glob.glob(os.path.join(state, "pane-*.json"))):
 
 cmd_adopt() {
   head_ "crew adopt"
-  in_some_pane || { bad "not in a seamux app pane or a cmux terminal"; return 1; }
+  in_app_pane || { bad "not in a seamux app pane"; return 1; }
 
   local sid; sid="$(crew_session_id)"
   [ -n "$sid" ] || { bad "no Claude session registered for this workspace"; return 1; }
@@ -1039,105 +864,12 @@ cmd_adopt() {
   printf '  crew-resume        (pick this session, ^T to resume in place)\n'
 }
 
-# --------------------------------------------------------------- timer ------
-# The Stop hook already reconciles every workspace after any turn, so the only
-# gap is "everything is idle and something is stuck" — where nothing changes
-# anyway until you touch it. This closes that gap for people who would rather
-# not think about it. Opt-in, because it is a persistent background job.
+# The retired launchd jobs: com.crew.sync (the old timer) and com.crew.listen
+# (the old event listener). Neither runs now; uninstall removes them, and
+# status and doctor say when one is still loaded.
 PLIST="$HOME/Library/LaunchAgents/com.crew.sync.plist"
-
-cmd_timer() {
-  # Retired. `com.crew.sync` could never work: a launchd job holds no
-  # CMUX_SOCKET_CAPABILITY, so every cmux call inside crew-sync was refused and
-  # swallowed. It was loaded and reconciling nothing -- proven with the `synced:`
-  # stamp, which stayed 140s old across a launchd run and moved to 3s when the
-  # same binary ran from a cmux terminal.
-  #
-  # The periodic reconcile now lives in crew-listen's ticker, which the
-  # SessionStart hook starts and which therefore inherits the token.
-  case "${1:-status}" in
-    off)
-      launchctl unload "$PLIST" 2>/dev/null
-      rm -f "$PLIST" && ok "removed the retired com.crew.sync job"
-      ;;
-    *)
-      printf '  timer is retired — a launchd job cannot reach the cmux socket.\n'
-      printf '  the periodic reconcile is crew-listen'"'"'s tick: crew listen status\n'
-      if launchctl list 2>/dev/null | grep -c com.crew.sync >/dev/null; then
-        warn "com.crew.sync is still loaded and doing nothing — remove it: crew timer off"
-      fi
-      ;;
-  esac
-}
-
-# -------------------------------------------------------------- listen ------
-# The third trigger. The Stop hook covers "an agent just finished", the timer
-# covers "nothing is happening but something drifted", and this covers the gap
-# neither can: a worktree opening or closing makes the board wrong *now*, and
-# waiting up to five minutes to notice is the one case you watch happen.
-#
-# It cannot help with CI, review or Jira. There is no git event and no PR event
-# in cmux's catalog, and those services are not on this machine — only the poll
-# learns them. See crew-listen's own header and FINDINGS.md.
-#
-# KeepAlive, not StartInterval: this one is a long-lived subscription rather
-# than a periodic job.
 PLIST_LISTEN="$HOME/Library/LaunchAgents/com.crew.listen.plist"
-
-cmd_listen() {
-  # No launchd. A launchd job cannot open the cmux socket -- it holds no
-  # CMUX_SOCKET_CAPABILITY -- so `com.crew.listen` respawned every 10s doing
-  # nothing, and `com.crew.sync` reconciled nothing at all. The daemon is started
-  # by the SessionStart hook instead, which runs inside a cmux terminal and so
-  # passes the token on to its detached child. See FINDINGS.md.
-  local pidf="$STATE/listen.pid" pid=""
-  [ -f "$pidf" ] && pid="$(cat "$pidf" 2>/dev/null || true)"
-  local live=""
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && live=1
-
-  case "${1:-status}" in
-    on)
-      rm -f "$STATE/listen.off"
-      if [ -n "$live" ]; then
-        ok "listener already running (pid $pid)"
-      else
-        mkdir -p "$STATE"
-        ( nohup "$SEAMUX" crew-listen >>"$STATE/listen.log" 2>&1 & ) >/dev/null 2>&1
-        sleep 1
-        pid="$(cat "$pidf" 2>/dev/null || true)"
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-          ok "listener on (pid $pid) — events + a ${CREW_TICK_SECONDS:-120}s reconcile"
-        else
-          bad "listener failed to start; see: crew listen log"
-        fi
-      fi
-      ;;
-    off)
-      : > "$STATE/listen.off"
-      if [ -n "$live" ]; then
-        kill "$pid" 2>/dev/null && ok "listener off (was pid $pid)"
-      else
-        ok "listener off"
-      fi
-      rm -f "$pidf"
-      ;;
-    log)
-      [ -f "$STATE/listen.log" ] && tail -n "${2:-20}" "$STATE/listen.log" \
-        || printf '  no listener log yet (%s)\n' "$STATE/listen.log"
-      ;;
-    *)
-      if [ -n "$live" ]; then
-        ok "listener running (pid $pid) — events + a ${CREW_TICK_SECONDS:-120}s reconcile, board every ${CREW_BOARD_TICK:-10}s"
-      elif [ "$(crew_backend)" = tmux ]; then
-        printf '  listener not needed on tmux — the seamux app reconciles (a %ss tick + workspace changes); crew-listen is for cmux\n' "${CREW_TICK_SECONDS:-120}"
-      elif [ -f "$STATE/listen.off" ]; then
-        printf '  listener off by choice — turn on with: crew listen on\n'
-      else
-        printf '  listener not running — starts on the next Claude session, or: crew listen on\n'
-      fi
-      ;;
-  esac
-}
+RETIRED_JOBS_HINT="launchctl unload ~/Library/LaunchAgents/com.crew.{sync,listen}.plist, then delete them"
 
 # -------------------------------------------------------------- status ------
 cmd_status() {
@@ -1145,28 +877,19 @@ cmd_status() {
   [ -f "$STATE/disabled" ] && printf '  runtime: \033[33mdisabled\033[0m (crew on)\n' \
                            || printf '  runtime: \033[32menabled\033[0m\n'
   printf '  package: %s\n' "$CREW_HOME"
-  printf '  cmux:    %s\n' "$("$CMUX" version 2>/dev/null || echo 'not found')"
 
-  # All three reconcile triggers in one place, because "why is the board stale"
+  # Both reconcile triggers in one place, because "why is the board stale"
   # is almost always one of them being off. grep -c, not -q — see crew-sandbox.
   local jobs; jobs="$(launchctl list 2>/dev/null || true)"
   printf '  reconcile: Stop hook (<=%ss)' "${CREW_SYNC_INTERVAL:-120}"
-  local lpid=""
-  [ -f "$STATE/listen.pid" ] && lpid="$(cat "$STATE/listen.pid" 2>/dev/null || true)"
-  if [ -n "$lpid" ] && kill -0 "$lpid" 2>/dev/null; then
-    printf ' + daemon (events + %ss tick, pid %s)\n' "${CREW_TICK_SECONDS:-120}" "$lpid"
-  elif [ "$(crew_backend)" = tmux ]; then
-    if app_running; then
-      printf ' + the seamux app (%ss tick + workspace changes)\n' "${CREW_TICK_SECONDS:-120}"
-    else
-      printf ' + \033[33mno app\033[0m (on tmux the seamux app reconciles while it is open)\n'
-    fi
+  if app_running; then
+    printf ' + the seamux app (%ss tick + workspace changes)\n' "${CREW_TICK_SECONDS:-120}"
   else
-    printf ' + \033[33mno daemon\033[0m (starts on the next Claude session)\n'
+    printf ' + \033[33mno app\033[0m (the seamux app reconciles while it is open)\n'
   fi
   case "$jobs" in
     *com.crew.sync*|*com.crew.listen*)
-      printf '  \033[33m!\033[0m a retired launchd job is still loaded — remove it: crew timer off\n' ;;
+      printf '  \033[33m!\033[0m a retired launchd job is still loaded — %s\n' "$RETIRED_JOBS_HINT" ;;
   esac
   if [ -f "$STATE/sync-stamp" ]; then
     local last age; last="$(cat "$STATE/sync-stamp" 2>/dev/null || echo 0)"
@@ -1177,7 +900,7 @@ cmd_status() {
   fi
 
   head_ "this session"
-  if in_some_pane; then
+  if in_app_pane; then
     local sid; sid="$(crew_session_id)"
     if [ -z "$sid" ]; then
       printf '  no Claude session registered for this workspace\n'
@@ -1191,16 +914,14 @@ cmd_status() {
     fi
     [ -n "$sid" ] && printf '  session: %s\n' "$sid"
   else
-    printf '  not in a seamux app pane or a cmux terminal\n'
+    printf '  not in a seamux app pane\n'
   fi
 
   head_ "this workspace"
   if in_app_pane; then
     app_workspace
-  elif in_cmux_pane; then
-    "$CMUX" sidebar-state 2>/dev/null | sed 's/^/  /'
   else
-    printf '  not in a seamux app pane or a cmux terminal\n'
+    printf '  not in a seamux app pane\n'
   fi
 }
 
@@ -1208,29 +929,17 @@ cmd_status() {
 cmd_doctor() {
   FAIL=0
   head_ "binaries"
-  # The backend the app and crew read workspaces from: cmux, or the seamux
-  # app's own tmux, with which cmux is fine to be missing.
-  local _backend=""
-  [ -x "$SEAMUX" ] && _backend="$("$SEAMUX" workspaces backend 2>/dev/null)"
-  if [ -x "$CMUX" ]; then
-    ok "cmux: $CMUX"
-  elif [ "$_backend" = tmux ]; then
-    ok "cmux not installed: fine, the seamux app runs its own tmux"
-  elif [ -x "$SEAMUX" ] && command -v tmux >/dev/null 2>&1; then
-    # The app with tmux, before its first session: nothing is wrong yet.
-    warn "cmux not installed: the seamux app will run its own tmux once you start a session from its Dock"
+  # The seamux app runs every session on its own tmux.
+  if command -v tmux >/dev/null 2>&1; then
+    ok "tmux (the seamux app's sessions run on it)"
   else
-    bad "cmux not found, and no seamux app with tmux to run without it: install cmux, or tmux and the app (./install.sh --app)"
+    warn "tmux not found on PATH — the seamux app runs every session on tmux (brew install tmux)"
   fi
-  case "$_backend" in
-    cmux|tmux) ok "backend: $_backend" ;;
-    *) warn "backend: none answers (cmux is not running and the app's tmux has no sessions)" ;;
-  esac
   if [ -x "$SEAMUX" ]; then
     ok "seamux: ${SEAMUX/#$HOME/~} ($("$SEAMUX" --version 2>/dev/null))"
     # Every tool crew runs live, the hooks included: a missing one would make
     # a caller quietly fall back to nothing.
-    local _tools _need="crew-hook asked-hook triage statusline options merge_settings crew-sync crew-listen crew-color crew-feed crew-digest crew-frame crew-overlay crew-plugin-root crew-resume crew-sweep crew-artifacts crew-board crew-board-intent workspaces typesafe asked cachefacts pricing costs" _gone=""
+    local _tools _need="crew-hook asked-hook statusline options merge_settings crew-sync crew-color crew-digest crew-plugin-root crew-resume crew-sweep crew-artifacts crew-board crew-board-intent workspaces typesafe asked cachefacts pricing costs" _gone=""
     _tools="$("$SEAMUX" --tools 2>/dev/null)"
     for _t in $_need; do printf '%s\n' "$_tools" | grep -qx "$_t" || _gone="$_gone $_t"; done
     [ -z "$_gone" ] && ok "seamux registers every crew tool ($(printf '%s\n' "$_tools" | grep -c .))" \
@@ -1241,8 +950,7 @@ cmd_doctor() {
   command -v python3 >/dev/null && ok "python3 (crew apply and the bash tools' JSON helpers)" \
     || bad "python3 missing (crew apply and the bash tools need it)"
   command -v git >/dev/null && ok "git" || bad "git missing"
-  command -v gh >/dev/null && ok "gh (Dock checks, crew-diff pr)" || warn "gh missing — Dock 'Checks' and 'crew-diff pr' will fail"
-  command -v docker >/dev/null && ok "docker (Dock db)" || warn "docker missing — Dock 'DB' will fail"
+  command -v gh >/dev/null && ok "gh (crew-diff pr)" || warn "gh missing — 'crew-diff pr' will fail"
   # Sandboxing is opt-in, so none of this is fatal — warn only. This is `sbx`,
   # the standalone CLI; the `docker sandbox` Desktop plugin is deprecated and
   # goes away at Docker Desktop 4.80.0.
@@ -1319,7 +1027,7 @@ cmd_doctor() {
       fi
     fi
   else
-    warn "VS Code CLI not found — crew-code and Cmd-click-to-editor will not work"
+    warn "VS Code CLI not found — crew-code will not work"
   fi
 
   head_ "package"
@@ -1327,19 +1035,18 @@ cmd_doctor() {
   # page behind a bare 404, a config read as empty). seamux runs every tool,
   # so only the bash, the configs and the board page are files.
   for f in hooks/seamux-hook.sh hooks/seamux-asked.sh hooks/hooks.json \
-           bin/crew-watch bin/crew-spec bin/crew-worktree bin/crew-diff bin/crew-code \
-           bin/crew-code-open bin/crew-reclaim bin/crew-sandbox bin/crew-cmux-bin \
-           config/cmux.jsonc config/dock.json config/dock.global.json config/ccusage-pricing.json \
+           bin/crew-spec bin/crew-worktree bin/crew-diff bin/crew-code \
+           bin/crew-code-open bin/crew-reclaim bin/crew-sandbox \
+           config/ccusage-pricing.json \
            board/board.html board/render.js board/intent.js board/artifacts.tmpl.html board/usage.tmpl.html \
            .claude-plugin/plugin.json; do
     [ -f "$CREW_HOME/$f" ] && ok "$f" || bad "missing $f"
   done
-  for f in hooks/seamux-hook.sh hooks/seamux-asked.sh bin/crew-watch bin/crew-spec \
-           bin/crew-worktree bin/crew-diff bin/crew-code bin/crew-code-open bin/crew-reclaim bin/crew-sandbox \
-           bin/crew-cmux-bin; do
+  for f in hooks/seamux-hook.sh hooks/seamux-asked.sh bin/crew-spec \
+           bin/crew-worktree bin/crew-diff bin/crew-code bin/crew-code-open bin/crew-reclaim bin/crew-sandbox; do
     [ -x "$CREW_HOME/$f" ] || bad "$f is not executable"
   done
-  for f in bin/crew-diff bin/crew-code bin/crew-code-open bin/crew-sandbox bin/crew-worktree bin/crew-cmux-bin \
+  for f in bin/crew-diff bin/crew-code bin/crew-code-open bin/crew-sandbox bin/crew-worktree \
            bin/crew-reclaim hooks/seamux-hook.sh hooks/seamux-asked.sh; do
     bash -n "$CREW_HOME/$f" 2>/dev/null && ok "$(basename "$f") parses" || bad "$f syntax error"
   done
@@ -1371,31 +1078,10 @@ cmd_doctor() {
       ok "board.html satisfies render.js ($(printf '%s' "$_want" | wc -w | tr -d ' ') targets)"
     fi
   fi
-  # preferredEditor is only consulted when cmux is not previewing the file
-  # itself, so these two settings have to agree or Cmd-click never reaches
-  # VS Code.
-  if grep -q "crew-code-open" "$CMUX_JSON" 2>/dev/null; then
-    ok "Cmd-click wired to VS Code (app.preferredEditor)"
-    grep -q '"openSupportedFilesInCmux" *: *false' "$CMUX_JSON" 2>/dev/null \
-      && ok "openSupportedFilesInCmux false — Cmd-click reaches preferredEditor" \
-      || warn "openSupportedFilesInCmux is true — cmux previews win, VS Code only sees unsupported files"
-  fi
-
   head_ "reconciler"
-  local dpid=""
-  [ -f "$STATE/listen.pid" ] && dpid="$(cat "$STATE/listen.pid" 2>/dev/null || true)"
-  if [ -n "$dpid" ] && kill -0 "$dpid" 2>/dev/null; then
-    ok "daemon running (pid $dpid) — events + ${CREW_TICK_SECONDS:-120}s tick"
-  elif [ "$_backend" = tmux ]; then
-    # On tmux the app's sync watcher is the periodic reconcile; crew-listen
-    # follows cmux's events and does not run there.
-    if app_running; then ok "the seamux app reconciles on tmux — ${CREW_TICK_SECONDS:-120}s tick + workspace changes"
-    else warn "the seamux app is not running — on tmux only the Stop hook reconciles until it opens"; fi
-  elif [ -f "$STATE/listen.off" ]; then
-    warn "daemon off by choice — only the Stop hook reconciles; crew listen on"
-  else
-    warn "daemon not running — starts on the next Claude session, or: crew listen on"
-  fi
+  # The app's sync watcher is the periodic reconcile.
+  if app_running; then ok "the seamux app reconciles — ${CREW_TICK_SECONDS:-120}s tick + workspace changes"
+  else warn "the seamux app is not running — only the Stop hook reconciles until it opens"; fi
   if [ -f "$STATE/sync-stamp" ]; then
     local sage; sage=$(( $(date +%s) - $(cat "$STATE/sync-stamp" 2>/dev/null || echo 0) ))
     if [ "$sage" -lt 900 ]; then ok "last reconcile ${sage}s ago"
@@ -1405,7 +1091,7 @@ cmd_doctor() {
   fi
   case "$(launchctl list 2>/dev/null | grep -c 'com.crew' || true)" in
     0) ok "no retired launchd jobs loaded" ;;
-    *) bad "a retired launchd job is loaded and cannot reach the socket — crew timer off" ;;
+    *) bad "a retired launchd job is still loaded — $RETIRED_JOBS_HINT" ;;
   esac
 
   head_ "installed"
@@ -1440,7 +1126,6 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   else
     bad "the destructive-command guard is off — claude plugin install bash-guard@seamux"
   fi
-  [ -f "$SIDEBAR_DIR/crew.swift" ] && warn "the retired sidebar board is still installed — crew apply removes it"
   if "$SEAMUX" crew-board-intent --selftest >/dev/null 2>&1; then
     ok "intent server routes + mermaid swap"
   else
@@ -1457,8 +1142,8 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   done < <("$SEAMUX" pricing --doctor 2>/dev/null \
              || printf 'bad\tseamux pricing --doctor failed\n')
   # A running server keeps executing whatever code it started with. install.sh
-  # and `crew apply` both report success without touching it, and crew-listen
-  # only respawns it when it is DOWN, never when it is merely behind -- so an
+  # and `crew apply` both report success without touching it, and the seamux
+  # app only starts it when it is DOWN, never when it is merely behind -- so an
   # upgrade can land, say so, and change nothing you can see. It has already
   # happened once: a server old enough to still emit the dollars-era /usage
   # shape was serving the current template, which rendered "no budget on record"
@@ -1467,46 +1152,15 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   # The port file is written once, in serve(), so its mtime is the server's
   # start time without parsing `ps`. Newer code than that means stale.
   if [ ! -f "$STATE/board-intent.port" ]; then
-    note "no intent server has started yet — crew-listen starts one"
+    note "no intent server has started yet — the seamux app starts one"
   elif [ "$SEAMUX" -nt "$STATE/board-intent.port" ]; then
     bad "intent server is running older code than is installed — restart it:"
-    # Only a running listener respawns it; with the listener off (crew listen
-    # off, or never on), stopping it leaves no server at all, so the hint
+    # Stopping it leaves no server until the app next needs one, so the hint
     # starts the new one itself.
-    if [ -n "$dpid" ] && kill -0 "$dpid" 2>/dev/null; then
-      bad "  pkill -f crew-board-intent   (crew-listen respawns it within ~10s)"
-    else
-      bad "  pkill -f crew-board-intent; nohup \"${SEAMUX/#$HOME/\$HOME}\" crew-board-intent >/dev/null 2>&1 &"
-    fi
+    bad "  pkill -f crew-board-intent; nohup \"${SEAMUX/#$HOME/\$HOME}\" crew-board-intent >/dev/null 2>&1 &"
   else
     ok "intent server is running the installed code"
   fi
-  head_ "cmux"
-  if ! have_cmux; then
-    note "cmux is not installed: the seamux app runs on its own tmux, so there is nothing to check here"
-  else
-  grep -q "crew-triage" "$CMUX_JSON" 2>/dev/null && ok "notification triage in cmux.json" \
-    || bad "cmux.json is not crew-rendered — run: crew apply"
-  ls "$CMUX_JSON".*.bak >/dev/null 2>&1 && ok "a cmux.json backup exists (crew uninstall can revert)" \
-    || warn "no cmux.json backup — crew uninstall cannot restore"
-  "$CMUX" config validate >/dev/null 2>&1 && ok "config validates" || bad "cmux config doctor reports a problem"
-  if "$CMUX" ping >/dev/null 2>&1; then
-    ok "socket reachable"
-    # The seamux app and launchd jobs are not cmux descendants; only automation
-    # mode admits them (automation.socketControlMode in cmux.jsonc).
-    local _mode
-    _mode="$("$CMUX" rpc system.capabilities 2>/dev/null \
-      | python3 -c 'import json,sys; print(json.load(sys.stdin).get("access_mode",""))' 2>/dev/null)"
-    if [ "$_mode" = automation ]; then
-      ok "socket mode automation (the app and launchd jobs can connect)"
-    else
-      bad "socket mode is ${_mode:-unknown}, not automation — run: crew apply (restart cmux if it stays)"
-    fi
-  else
-    warn "cmux socket unreachable (app not running?) — skipped live checks"
-  fi
-  fi
-
   head_ "source of truth"
   # The plugin root (or, for the old install, the repo) is the source of truth:
   # apply writes .seamux-source, and drift between it and the live tree is a
@@ -1565,26 +1219,12 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
       note "billing: subscription (default) — set crew-local/config.json for usage-based"
     fi
     local _f
-    for _f in cmux.json dock.json dock.global.json config.json; do
-      if [ -f "$CREW_LOCAL/$_f" ] && ! python3 -c "import json,sys;json.load(open(sys.argv[1]))" "$CREW_LOCAL/$_f" 2>/dev/null; then
-        bad "crew-local/$_f is not valid JSON — crew apply will refuse to render"
-      fi
-    done
+    if [ -f "$CREW_LOCAL/config.json" ] && ! python3 -c "import json,sys;json.load(open(sys.argv[1]))" "$CREW_LOCAL/config.json" 2>/dev/null; then
+      bad "crew-local/config.json is not valid JSON — billing falls back to subscription"
+    fi
   else
     note "no machine-local overlay — the package's own defaults are in use"
   fi
-  # Computer Use is optional (crew works without it) — report, never fail.
-  local _cua="$HOME/Library/Application Support/cmux/cmux-cua"
-  if [ "$_backend" = tmux ]; then
-    # cmux's own helper: nothing on the app's tmux uses it, so its onboarding
-    # is not advice to give there.
-    note "Computer Use is cmux's helper; the seamux app's tmux does not use it"
-  elif [ -d "$_cua" ] && find "$_cua" -name "cmux-cua" -type f 2>/dev/null | grep -c . >/dev/null; then
-    ok "Computer Use helper installed (agents can drive the browser/UI)"
-  else
-    warn "Computer Use not set up — optional; finish the onboarding in cmux (README: Computer Use)"
-  fi
-
   # What the Bosun's reports still need on this machine (an MCP login, the
   # Claude Docs connector, a host for the sandbox), as seamux words it. Only
   # ever a warning: reports are optional, and the person fixes these.
@@ -1615,43 +1255,19 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   fi
 
   head_ "context"
-  # The ids the hooks read (crew_core::ident): SEAMUX_WORKSPACE_ID, which
-  # the app's tmux and cmux's native sessions set, else CMUX_WORKSPACE_ID.
+  # The id the hooks read (crew_core::ident): SEAMUX_WORKSPACE_ID, which
+  # the app's tmux sets.
   if [ -n "${SEAMUX_WORKSPACE_ID:-}" ]; then ok "SEAMUX_WORKSPACE_ID set (hooks will fire)"
-  elif [ -n "${CMUX_WORKSPACE_ID:-}" ]; then ok "CMUX_WORKSPACE_ID set (hooks will fire)"
-  else warn "no SEAMUX_WORKSPACE_ID or CMUX_WORKSPACE_ID — hooks no-op outside the seamux app's panes and cmux terminals"; fi
+  else warn "no SEAMUX_WORKSPACE_ID — hooks no-op outside the seamux app's panes"; fi
 
   printf '\n'
   [ "${FAIL:-0}" -eq 0 ] && { printf '\033[32mall good\033[0m\n'; return 0; }
   printf '\033[31mproblems found\033[0m\n'; return 1
 }
 
-# ---------------------------------------------------------------- demo ------
-# Fires each hook with a synthetic payload against the *current* workspace and
-# shows the resulting sidebar state, so you can see what crew actually changes
-# without waiting for a real turn.
-cmd_demo() {
-  [ -n "${CMUX_WORKSPACE_ID:-}" ] || { echo "crew demo must run inside a cmux terminal" >&2; exit 1; }
-  local sid="${1:-}"
-  local payload
-  payload="$(python3 -c 'import json,os,sys; print(json.dumps({"cwd": os.getcwd(), "session_id": sys.argv[1], "message": "crew demo: Claude would be asking you something here"}))' "$sid")"
-
-  for ev in session task notification stop pretool; do
-    head_ "$ev"
-    printf '%s' "$payload" | bash "$HOOK" "$ev"
-    "$CMUX" sidebar-state 2>/dev/null \
-      | grep -E '^(status_count|progress|color|tab)|^  ' | sed 's/^/  /'
-    "$CMUX" workspace status 2>/dev/null | sed 's/^/  lane: /'
-    sleep 1
-  done
-  printf '\nTodo list now:\n'; "$CMUX" todo list 2>/dev/null | sed 's/^/  /'
-  printf '\nRestore with: cmux workspace status set auto && cmux clear-progress && cmux todo clear\n'
-}
-
 # Run from the plugin root (inside Claude, the plugin's bin/ is first on the
 # Bash tool's PATH), every verb but `apply` belongs to the live tree: doctor
-# inspects it, timer and listen register its paths with launchd, and a plugin
-# root's path changes on every update.
+# inspects it, and a plugin root's path changes on every update.
 if [ "$CREW_HOME" != "$LIVE" ] && [ "${1:-status}" != "apply" ]; then
   if [ -x "$LIVE/bin/crew" ]; then exec "$LIVE/bin/crew" "$@"; fi
   printf 'crew is not applied yet: run `crew apply` to install the live tree at %s\n' "${LIVE/#$HOME/~}" >&2
@@ -1668,9 +1284,6 @@ case "${1:-status}" in
   drift)     cmd_drift ;;
   adopt)     cmd_adopt ;;
   sync)      shift; exec "$SEAMUX" crew-sync "$@" ;;
-  timer)     shift; cmd_timer "${1:-status}" ;;
-  listen)    shift; cmd_listen "${1:-status}" "${2:-}" ;;
   color)     shift; exec "$SEAMUX" crew-color "$@" ;;
-  demo)      shift; cmd_demo "${1:-}" ;;
-  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ; exit 2 ;;
+  *) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ; exit 2 ;;
 esac

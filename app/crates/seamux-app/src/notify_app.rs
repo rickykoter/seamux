@@ -1,6 +1,5 @@
-//! Notifications on the tmux backend (docs/adr/0050, 0054). Under cmux, cmux
-//! posts them from the hooks; here nothing would, since hooks are separate
-//! processes that cannot reach the app. So once a second the app reads the
+//! Notifications (docs/adr/0050, 0054). Nothing else posts them: hooks are
+//! separate processes that cannot reach the app. So once a second the app reads the
 //! pane-status files and posts when a pane starts waiting on you, finishes a
 //! turn (working to idle), or has waited on you for REMIND_MS without an
 //! answer. bash-guard's blocks arrive as blocked-<key>.json files in the same

@@ -1,12 +1,11 @@
-//! The live agent wall: every terminal pane in cmux, its agent's state and
-//! its last lines, refreshed once a second, with reply and jump.
+//! The live agent wall: every terminal pane in the app's tmux, its agent's
+//! state and its last lines, refreshed when the hub ticks it, with reply.
 //!
-//! cmux has no screen-changed event and read_text has no follow mode, so the
-//! wall polls: current.list for the panes and their agents, then every
-//! terminal's text in parallel over a small pool of connections (a `Cmux`
-//! serializes calls on its own connection). An event that names a known
-//! surface pulls that surface's read forward. The page gets a `wall:frame` event
-//! only when something it shows changed.
+//! The wall polls its source (tmux_feed::TmuxSource): the panes and their
+//! agents, then every terminal's text in parallel over a small pool of
+//! sources. An event that names a known surface pulls that surface's read
+//! forward. The page gets a `wall:frame` event only when something it shows
+//! changed.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -14,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Lines of scrollback asked for: enough that, with Claude's prompt box and
 /// footer cut, the preview still has a screenful of the agent's own words.
@@ -26,39 +25,27 @@ pub const REPLY_MAX: usize = 4000;
 /// One surface is re-read on an event at most this often.
 pub const PULL_GAP: Duration = Duration::from_millis(250);
 
-/// What the wall needs from cmux. `cmux::Cmux` is the live one; tests pass a fake.
-pub trait Source: Send + Sync {
-    fn current(&self) -> Result<Value, cmux::Error>;
-    fn workspaces(&self) -> Result<Value, cmux::Error>;
-    fn read(&self, surface: &str, lines: u32) -> Result<String, cmux::Error>;
-    /// Type `text` into `surface` exactly as given: no escapes applied.
-    fn send_raw(&self, surface: &str, text: &str) -> Result<(), cmux::Error>;
-    fn select_workspace(&self, workspace: &str) -> Result<(), cmux::Error>;
-    fn focus(&self, surface: &str, workspace: &str) -> Result<(), cmux::Error>;
+/// What a [`Source`] could not do, said for a person: the Wall only ever
+/// shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceError(pub String);
+
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
-impl Source for cmux::Cmux {
-    fn current(&self) -> Result<Value, cmux::Error> {
-        self.current_list(None)
-    }
-    fn workspaces(&self) -> Result<Value, cmux::Error> {
-        self.workspace_list(None)
-    }
-    fn read(&self, surface: &str, lines: u32) -> Result<String, cmux::Error> {
-        self.read_text(surface, Some(lines))
-    }
-    fn send_raw(&self, surface: &str, text: &str) -> Result<(), cmux::Error> {
-        // Not send_text: it turns a typed backslash-n into Enter, so a reply
-        // could not carry one. The v2 method types the text as given.
-        cmux::check_handle("surface", surface)?;
-        self.rpc("surface.send_text", json!({"surface_id": surface, "text": text})).map(|_| ())
-    }
-    fn select_workspace(&self, workspace: &str) -> Result<(), cmux::Error> {
-        self.workspace_select(workspace)
-    }
-    fn focus(&self, surface: &str, workspace: &str) -> Result<(), cmux::Error> {
-        self.surface_focus(surface, Some(workspace))
-    }
+impl std::error::Error for SourceError {}
+
+/// What the wall needs from a backend: the app's tmux (TmuxSource); tests
+/// pass a fake.
+pub trait Source: Send + Sync {
+    fn current(&self) -> Result<Value, SourceError>;
+    fn workspaces(&self) -> Result<Value, SourceError>;
+    fn read(&self, surface: &str, lines: u32) -> Result<String, SourceError>;
+    /// Type `text` into `surface` exactly as given: no escapes applied.
+    fn send_raw(&self, surface: &str, text: &str) -> Result<(), SourceError>;
 }
 
 /// A terminal pane, as current.list describes it.
@@ -86,7 +73,7 @@ pub fn terminals(current: &Value) -> Vec<Terminal> {
         .filter_map(|i| {
             let p = i.get("projections")?.as_array()?.first()?;
             let surface = s(p, "panel_id");
-            if !cmux::is_uuid(&surface) {
+            if !crew_core::ident::is_uuid(&surface) {
                 return None;
             }
             let agent = i.get("agents").and_then(Value::as_array).and_then(|a| a.first());
@@ -194,14 +181,11 @@ pub fn is_outside(cwd: &str, root: &str) -> bool {
     !(c == r || c.starts_with(&format!("{r}/")))
 }
 
-/// Workspace UUID to its colour, from workspace.list: cmux's own
-/// custom_color, else the colour crew-color registered for its worktree (the
-/// root: pin in its description, else its folder or the worktree that folder
-/// sits in: colors::peek_within), the same lookup the board's cards use
-/// (crew-board state.rs). The tmux backend has no
-/// custom_color, so there the registry is the only source; without it the
-/// Dock showed no colour while the board's cards wore theirs. Only
-/// workspaces that have a colour.
+/// Workspace UUID to its colour, from workspace.list: the colour crew-color
+/// registered for its worktree (the root: pin in its description, else its
+/// folder or the worktree that folder sits in: colors::peek_within), the same
+/// lookup the board's cards use (crew-board state.rs). Only workspaces that
+/// have a colour.
 pub fn colors(workspaces: &Value) -> HashMap<String, String> {
     colors_with(workspaces, &crew_core::colors::peek_within)
 }
@@ -215,10 +199,6 @@ pub fn colors_with(workspaces: &Value, registered: &dyn Fn(&str) -> Option<Strin
             a.iter()
                 .filter_map(|w| {
                     let id = w.get("id")?.as_str()?.to_string();
-                    let own = text(w, "custom_color");
-                    if !own.is_empty() {
-                        return Some((id, own));
-                    }
                     let dir = text(w, "current_directory");
                     if dir.is_empty() {
                         return None;
@@ -334,7 +314,7 @@ pub struct Tile {
     pub lines: Vec<String>,
     /// Why the text could not be read this time.
     pub error: Option<String>,
-    /// The workspace's cmux colour (`#RRGGBB`), when it has one.
+    /// The workspace's colour (`#RRGGBB`), when it has one.
     pub color: Option<String>,
     /// When this pane entered its current state, as the wall first saw it
     /// (ms since the epoch): how long a needs-you agent has waited.
@@ -362,54 +342,6 @@ pub struct Tile {
 /// Each pane file's task progress, by surface (upper case).
 fn progress_of(dir: &std::path::Path) -> HashMap<String, String> {
     crew_core::status::all(dir).into_iter().filter_map(|p| Some((p.surface.to_uppercase(), p.progress?))).collect()
-}
-
-/// A native Claude's name: its worktree's folder, then the topic Claude
-/// gave the conversation ("board-buttons · Fix Dock button sizes"). None
-/// until there is a topic: crew's SessionStart hook named the tab already.
-pub fn pane_name(t: &Tile) -> Option<String> {
-    let topic = t.topic.as_deref().filter(|s| !s.is_empty())?;
-    let from = if t.root.is_empty() { t.cwd.as_str() } else { t.root.as_str() };
-    let dir = std::path::Path::new(from).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|d| !d.is_empty())?;
-    Some(format!("{dir} · {topic}"))
-}
-
-/// A rename the app asked cmux for: the name, the tab's title when it
-/// asked, and when (ms since the epoch).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Asked {
-    pub name: String,
-    pub label: String,
-    pub at: u64,
-}
-
-/// A rename that has not shown up in the tab after this long is asked again:
-/// the call failed, or cmux shows the title differently.
-pub const RENAME_RETRY_MS: u64 = 60_000;
-
-/// The cmux tabs to rename, as (surface, workspace, name): each pane whose
-/// tab does not show its name yet. A name already asked for is asked again
-/// only when the tab was renamed since (crew's SessionStart hook names it
-/// again after a compaction) or RENAME_RETRY_MS has passed, so a tab cmux
-/// shows differently is not asked every tick. Panes no longer on the wall
-/// are forgotten.
-pub fn tab_renames(tiles: &[Tile], applied: &mut HashMap<String, Asked>, now: u64) -> Vec<(String, String, String)> {
-    applied.retain(|surface, _| tiles.iter().any(|t| &t.surface == surface && t.state != "ended"));
-    let mut out = Vec::new();
-    for t in tiles.iter().filter(|t| t.state != "ended") {
-        let Some(name) = pane_name(t) else { continue };
-        if t.label == name {
-            continue;
-        }
-        if let Some(a) = applied.get(&t.surface) {
-            if a.name == name && a.label == t.label && now.saturating_sub(a.at) < RENAME_RETRY_MS {
-                continue;
-            }
-        }
-        applied.insert(t.surface.clone(), Asked { name: name.clone(), label: t.label.clone(), at: now });
-        out.push((t.surface.clone(), t.workspace.clone(), name));
-    }
-    out
 }
 
 /// The `wall:frame` payload: every tile, in current.list's order.
@@ -444,25 +376,22 @@ struct State {
 
 pub struct Wall {
     pool: Vec<Arc<dyn Source>>,
-    /// Reply and jump use their own connection, so a click never queues
-    /// behind a tick's reads (a Cmux serializes calls on its connection).
+    /// Reply and resume use their own source, so a click never queues
+    /// behind a tick's reads.
     actions: Arc<dyn Source>,
     pub interval: Duration,
     /// How long until the next tick; `interval` when none is set.
     pace: Mutex<Option<Box<dyn Fn() -> Duration + Send + Sync>>>,
     state: Mutex<State>,
     pulled: Mutex<HashMap<String, Instant>>,
-    /// Where an agent's state comes from when cmux says `unknown`: surface
+    /// Where an agent's state comes from when the source says `unknown`: surface
     /// UUID (upper case) to the last state recorded for it, or `shell` when
     /// its process is gone.
     hint: Mutex<Option<StateHint>>,
-    /// The surfaces whose native (tmux) session has a Claude in it: cmux
-    /// sees only the tmux client there, so reports a terminal.
-    native: Mutex<Option<NativeProbe>>,
     signals: Mutex<Option<SignalsProbe>>,
     /// The panes whose own Claude is alive, with the state crew's hooks last
-    /// wrote for them (crew_core::status::live_states). This wins over cmux,
-    /// which keys lifecycle by session and so can call a live pane "ended".
+    /// wrote for them (crew_core::status::live_states). This wins over the
+    /// source's own state.
     truth: Mutex<Option<StateHint>>,
     /// crew's state dir and history dir: a working pane quiet for a while is
     /// checked against the screen this poll read (status::settle_interrupted).
@@ -471,9 +400,6 @@ pub struct Wall {
 
 /// See `Wall::hint`.
 pub type StateHint = Box<dyn Fn() -> HashMap<String, String> + Send + Sync>;
-
-/// See `Wall::native`: surface UUIDs, upper case.
-pub type NativeProbe = Box<dyn Fn() -> std::collections::HashSet<String> + Send + Sync>;
 
 /// Each native pane's signals (what runs, a bell), by upper-case surface.
 pub type SignalsProbe = Box<dyn Fn() -> std::collections::HashMap<String, crate::pty::PaneSignals> + Send + Sync>;
@@ -489,7 +415,7 @@ impl Wall {
     /// As `new`, with a separate source for reply and jump.
     pub fn with_actions(pool: Vec<Arc<dyn Source>>, actions: Arc<dyn Source>, interval: Duration) -> Wall {
         assert!(!pool.is_empty(), "the wall needs a source");
-        Wall { pool, actions, interval, pace: Mutex::default(), state: Mutex::new(State::default()), pulled: Mutex::default(), hint: Mutex::default(), native: Mutex::default(), signals: Mutex::default(), truth: Mutex::default(), crew: Mutex::default() }
+        Wall { pool, actions, interval, pace: Mutex::default(), state: Mutex::new(State::default()), pulled: Mutex::default(), hint: Mutex::default(), signals: Mutex::default(), truth: Mutex::default(), crew: Mutex::default() }
     }
 
     /// Ask `pace` for the time between ticks instead of `interval`.
@@ -521,17 +447,13 @@ impl Wall {
         changed
     }
 
-    /// Name the terminals that hold a native Claude, asked once per poll.
+    /// Each pane's signals (what runs, a bell), asked once per poll.
     pub fn set_signals_probe(&self, probe: SignalsProbe) {
         *self.signals.lock().unwrap() = Some(probe);
     }
 
-    pub fn set_native_probe(&self, probe: NativeProbe) {
-        *self.native.lock().unwrap() = Some(probe);
-    }
-
-    /// Fill an agent's `unknown` state (cmux has no lifecycle hooks from that
-    /// session) from `hint`, which is asked once per poll and only then.
+    /// Fill an agent's `unknown` state from `hint`, which is asked once per
+    /// poll and only then.
     pub fn set_state_hint(&self, hint: StateHint) {
         *self.hint.lock().unwrap() = Some(hint);
     }
@@ -543,9 +465,9 @@ impl Wall {
     }
 
     /// A pane whose own Claude is alive takes the state crew recorded for it
-    /// (ADR: crew's pane files decide whether a pane is working): cmux's
+    /// (ADR: crew's pane files decide whether a pane is working): a source's
     /// "working" or "idle" can outlive the turn, and its "ended" or "unknown"
-    /// can miss a resumed one. cmux's needs_input alone stands over the file,
+    /// can miss a resumed one. Its needs_input alone stands over the file,
     /// so a fresh permission prompt is never hidden behind an older file.
     fn apply_truth(&self, terms: &mut [Terminal]) {
         if terms.iter().all(|t| t.state == "needs_input") {
@@ -592,14 +514,9 @@ impl Wall {
             Ok(v) => terminals(v),
             Err(_) => self.state.lock().unwrap().terms.clone(),
         };
-        let native = self.apply_native(&mut terms);
         // The pane's own file before history: the hint fills only what is left unknown.
         self.apply_truth(&mut terms);
         self.apply_hint(&mut terms);
-        // A native Claude nothing has reported on yet is at least up.
-        for t in terms.iter_mut().filter(|t| native.contains(&t.surface.to_uppercase()) && t.state == "unknown") {
-            t.state = "idle".into();
-        }
         let reads = self.read_all(&terms);
         self.settle_interrupts(&reads);
         let signals = self.signals.lock().unwrap().as_ref().map(|p| p()).unwrap_or_default();
@@ -620,23 +537,6 @@ impl Wall {
         st.terms = terms;
         st.text = reads;
         self.frame_if_changed(&mut st)
-    }
-
-    /// A terminal with no agent that holds a native Claude has one: kind claude,
-    /// state to be found by the hint. Returns those surfaces.
-    fn apply_native(&self, terms: &mut [Terminal]) -> std::collections::HashSet<String> {
-        let guard = self.native.lock().unwrap();
-        let Some(probe) = guard.as_ref() else { return Default::default() };
-        let held = probe();
-        let mut found = std::collections::HashSet::new();
-        for t in terms.iter_mut().filter(|t| held.contains(&t.surface.to_uppercase())) {
-            if t.agent.is_none() {
-                t.agent = Some("claude".into());
-                t.state = "unknown".into();
-            }
-            found.insert(t.surface.to_uppercase());
-        }
-        found
     }
 
     fn apply_hint(&self, terms: &mut [Terminal]) {
@@ -780,7 +680,7 @@ impl Wall {
     /// the page's copy may be a second old, and a closed pane's UUID must not
     /// reach send_text.
     fn live(&self, surface: &str) -> Result<Terminal, String> {
-        if !cmux::is_uuid(surface) {
+        if !crew_core::ident::is_uuid(surface) {
             return Err(format!("reply and jump take a surface UUID, not {surface:?}"));
         }
         let now = self.actions.current().map_err(|e| e.to_string())?;
@@ -788,8 +688,8 @@ impl Wall {
             .into_iter()
             .find(|t| t.surface == surface)
             .ok_or_else(|| format!("{surface} is not a live terminal"))?;
-        // Read fresh, judged as the wall judges it: a live Claude cmux calls
-        // ended is still mid-turn when it works.
+        // Read fresh, judged as the wall judges it: a live Claude the source
+        // calls ended is still mid-turn when it works.
         self.apply_truth(std::slice::from_mut(&mut t));
         Ok(t)
     }
@@ -813,9 +713,9 @@ impl Wall {
     /// Put Claude session `session` in the pane: where no Claude process
     /// runs, start it (`claude --resume`, from the session's own directory,
     /// which is where Claude looks for it); in a Claude that is not mid-turn,
-    /// `/resume`. `claude_alive` is whether cmux's record for this pane has a
-    /// live process: its agent list outlives the process (a cmux restart),
-    /// so the list alone cannot say a shell prompt is not a shell.
+    /// `/resume`. `claude_alive` is whether a Claude runs on the pane's
+    /// terminal: the pane's agent can outlive its process, so the list alone
+    /// cannot say a shell prompt is not a shell.
     pub fn resume(&self, surface: &str, session: &str, cwd: &str, claude_alive: bool) -> Result<(), String> {
         let t = self.live(surface)?;
         if !claude_alive && t.agent.as_deref().is_some_and(|a| a != "claude") && t.state != "ended" {
@@ -826,13 +726,6 @@ impl Wall {
         }
         let line = resume_line(session, cwd, claude_alive)?;
         self.actions.send_raw(&t.surface, &format!("{line}\r")).map_err(|e| e.to_string())
-    }
-
-    /// Bring the pane to the front in cmux: its workspace, then the pane.
-    pub fn jump(&self, surface: &str) -> Result<(), String> {
-        let t = self.live(surface)?;
-        self.actions.select_workspace(&t.workspace).map_err(|e| e.to_string())?;
-        self.actions.focus(&t.surface, &t.workspace).map_err(|e| e.to_string())
     }
 
     /// Poll every `interval` (or at set_pace's), and re-read a surface as soon
@@ -902,7 +795,7 @@ pub fn reply_line(text: &str) -> Result<String, String> {
 /// The line that puts `session` in a pane. The id must be a UUID and the
 /// directory free of control characters: both end up on a command line.
 pub fn resume_line(session: &str, cwd: &str, in_agent: bool) -> Result<String, String> {
-    if !cmux::is_uuid(session) {
+    if !crew_core::ident::is_uuid(session) {
         return Err(format!("{session:?} is not a session id"));
     }
     if in_agent {
@@ -940,11 +833,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_workspace_wears_cmux_colour_else_the_one_crew_registered_for_its_root() {
+    fn a_workspace_wears_the_colour_crew_registered_for_its_root() {
         let list = serde_json::json!({ "workspaces": [
-            // cmux's own colour wins over the registry's.
-            { "id": "A", "custom_color": "#C0392B", "current_directory": "/w/a" },
-            // The tmux backend: no custom_color, so the registry's, keyed by its folder.
+            // The registry's, keyed by its folder.
+            { "id": "A", "current_directory": "/w/a" },
             { "id": "B", "current_directory": "/w/b" },
             // A folder the registry has no colour for: none.
             { "id": "C", "current_directory": "/w/c" },
@@ -957,7 +849,7 @@ mod tests {
             _ => None,
         };
         let c = colors_with(&list, &reg);
-        assert_eq!(c.get("A").map(String::as_str), Some("#C0392B"));
+        assert_eq!(c.get("A").map(String::as_str), Some("#000000"));
         assert_eq!(c.get("B").map(String::as_str), Some("#1565C0"));
         assert!(!c.contains_key("C") && !c.contains_key("D"));
     }
@@ -974,7 +866,7 @@ mod tests {
 
     #[test]
     fn terminals_skip_browsers_and_bad_ids() {
-        let v = json!({"items": [
+        let v = serde_json::json!({"items": [
             {"kind": "browser", "lifecycle": "running", "projections": [{"panel_id": "B6C5E9B3-E485-4858-9D7A-1D634B52406B"}]},
             {"kind": "terminal", "lifecycle": "running", "label": "x", "cwd": "/w",
              "agents": [{"kind": "claude", "state": "needs_input"}],

@@ -1,9 +1,9 @@
-// The board's renderer. PUSHED with every update via `cmux browser addscript`, together
+// The board's renderer. Injected by the intent server when it serves /board, together
 // with the data — never relied upon to be resident in the page.
 //
 // Why: an inline <script> in board.html defined window.render, and a push failed with
 //   "TypeError: window.render is not a function ... 'window.render' is undefined"
-// even though the page had clearly rendered its static markup. Either addscript evaluates
+// even though the page had clearly rendered its static markup. Either the injected script ran
 // in an isolated world that does not share `window` with the document, or inline script
 // does not run in that surface. Both are invisible from the outside and both are fatal to
 // a page that must define its own entry point.
@@ -302,7 +302,7 @@ function __boardRender(d, env) {
     if (host) host.setAttribute("data-seen", JSON.stringify(seen));
   }
 
-  // catMood() from crew.swift, on this board's tiers. Three moods, not four: the
+  // catMood() from the retired sidebar, on this board's tiers. Three moods, not four: the
   // sidebar's cat lumps broken in with working (`bucket == 1 || bucket == 5`),
   // and the row badges already say which of the two a row is -- the cat is there
   // to answer "is anyone waiting on me", and it only has one voice for "no".
@@ -649,7 +649,7 @@ function __boardRender(d, env) {
       var st = term ? ["sh", ""] : p.asked ? ["wait", "asked you"] : (PST[p.state] || ["unk", ""]);
       var who = term ? "term" : p.kind === "claude" || !p.kind ? "Claude" : String(p.kind);
       var when = !term && st[0] !== "work" && typeof p.since === "number" && p.since > 0 ? " · " + ago(p.since) : "";
-      // cmux's stock title says nothing a terminal's chevron does not.
+      // A terminal's stock title says nothing its chevron does not.
       var what = term ? (p.what === "Terminal" ? "" : String(p.what || "")) : st[1] + when;
       var tip = (term ? "Terminal" + (p.what ? " running " + p.what : "") : who + (st[1] ? ", " + st[1] + when : "")) +
         ": focus this pane";
@@ -727,12 +727,33 @@ function __boardRender(d, env) {
     return out;
   }
 
+  // The speaking Claude session's own task list (crew-sync writes it to the
+  // app's tmux registry): on an open card, under
+  // the footer's facts, one line a task. Done ones are struck, the one in
+  // flight leads with a filled marker. At most TODO_MAX, then a count.
+  var TODO_MAX = 6;
+  function todoOf(a) {
+    return Array.isArray(a.todo) ? a.todo.filter(function (t) { return t && t.text; }) : [];
+  }
+  function todoList(a) {
+    var t = todoOf(a);
+    if (!t.length) return "";
+    var done = t.filter(function (x) { return x.state === "completed"; }).length;
+    var out = '<ol class="todo" title="' + esc(done + " of " + t.length + " tasks done") + '">';
+    t.slice(0, TODO_MAX).forEach(function (x) {
+      var st = x.state === "completed" ? "done" : x.state === "in-progress" ? "now" : "wait";
+      out += '<li class="' + st + '">' + esc(x.text) + "</li>";
+    });
+    if (t.length > TODO_MAX) out += '<li class="more">' + (t.length - TODO_MAX) + " more</li>";
+    return out + "</ol>";
+  }
+
   function foot(a, ringed) {
     var out = "";
     // A footer of only the plain facts (no PR, issue or signal) keeps to one
     // line. Uncommitted work is a word now, and at rail width it would clip
     // the branch, so a footer carrying it wraps instead.
-    var one = !a.pr && !a.prs && !a.issue && !a.dirty && !(a.signals || []).some(function (e) { return !e.a; });
+    var one = !a.pr && !a.prs && !a.issue && !a.dirty && !todoOf(a).length && !(a.signals || []).some(function (e) { return !e.a; });
     // No colour dot before the branch: beside the facts it read as one more
     // state. The worktree's colour stays on the "you are here" ring.
     if (a.branch) {
@@ -770,24 +791,13 @@ function __boardRender(d, env) {
     var meta = String(a.meta || "");
     if (ringed && typeof a.frac === "number") meta = meta.replace(/^\d+\/\d+ increments(\s*\u00b7\s*)?/, "");
     if (meta) out += '<span class="meta">' + esc(meta) + "</span>";
+    out += todoList(a);
     // Spend is in the header's tooltip (factsOf), not here: at rail width it
     // wrapped onto a line of its own.
     // The footer shows only on an open card, at rest, in the card's own
     // flow. A folded card has none (its .fold is gone); its header's tooltip
     // says the facts instead (factsOf).
     return out ? '<div class="foot' + (one ? " one" : "") + '">' + out + "</div>" : "";
-  }
-
-  // A blocked ask has a deadline. The bar is a CSS animation whose duration IS
-  // the time remaining, so it drains in real time and finishes exactly when the
-  // window closes -- no resident timer, and no number that would be a lie by the
-  // next push. (The board pushes every 120s; the window is about that long.)
-  function feed(a) {
-    if (!a.feedby) return "";
-    var left = a.feedby - Math.floor(Date.now() / 1000);
-    if (left < 1) return "";
-    return '<div class="feed" title="The reply window closes at ' + esc(clockOf(a.feedby * 1000)) + '">' +
-      '<span class="feedbar" style="animation-duration:' + left + 's"></span></div>';
   }
 
   var host = $("rows");
@@ -1075,7 +1085,7 @@ function __boardRender(d, env) {
   // Everything under a card's head: what was said, the reply window, the
   // buttons, the footer.
   function body(a) {
-    return (a.said || a.limited || reasonOf(a) ? '<p class="said">' + saidOf(a) + "</p>" : "") + heldOf(a) + thumb(a) + feed(a) + paneList(a) + buttons(a) + foot(a, true);
+    return (a.said || a.limited || reasonOf(a) ? '<p class="said">' + saidOf(a) + "</p>" : "") + heldOf(a) + thumb(a) + paneList(a) + buttons(a) + foot(a, true);
   }
 
   // A command bash-guard held in one of the card's panes (rank.rs held_row):
@@ -1296,8 +1306,8 @@ function __boardRender(d, env) {
   }
   var foldOut = JSON.stringify(keptFold);
   host.setAttribute("data-fold", foldOut);
-  // Another board page on this origin (cmux's Dock and the app's both frame
-  // it) writes the same key: what goes back is the newer choice per card,
+  // Another board page on this origin (two app windows can both frame it)
+  // writes the same key: what goes back is the newer choice per card,
   // by when each was chosen, so one page cannot undo the other's fold.
   try {
     if (foldLS) {

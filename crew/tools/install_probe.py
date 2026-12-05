@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """install_probe — `crew apply`, `crew uninstall` and crew-sandbox's naming and
-prune, in a throwaway HOME with a fake seamux, cmux and sbx. No app, no
+prune, in a throwaway HOME with a fake seamux and sbx. No app, no
 network, no real config, no Keychain (sandboxes run --claude=isolated).
 
 What is asserted:
@@ -11,21 +11,22 @@ What is asserted:
     neither reused by `up` (it gets its own) nor destroyed by `rm`;
   - prune keeps every config dir when sbx cannot list its sandboxes, and
     drops only the unreferenced one when it can;
-  - apply backs up a project and a global Dock it did not write (once, with a
-    timestamp), keeps the newest five live-tree backups, keeps the legacy
+  - apply leaves a cmux.json and the project and global Docks an earlier
+    apply rendered byte-identical and says nothing of cmux, drops a link to
+    a tool retired with cmux but not a link that is not crew's, keeps the
+    newest five live-tree backups, keeps the legacy
     settings.json hooks while the crew plugin is not enabled and strips them
     once it is (atomically: no temp file left), and bounces only the intent
     server listening on the recorded port, not another process whose command
     line names it;
-  - uninstall puts both Docks back, keeps the sandbox registry and
+  - uninstall leaves cmux.json and the Docks alone, keeps the sandbox registry and
     transcripts while clearing the rest of the state, does not kill a
     listen.pid that is no longer the reconciler, and claims no removal of a
     thing that was never there;
   - crew status and crew adopt in a seamux app pane read the pane file and
-    the app's registry, a native cmux session stays on cmux's path, and a
-    shell in neither says so;
-  - crew doctor's context line passes on either id and warns with neither,
-    and on the app's tmux Computer Use is a note.
+    the app's registry, and a shell outside one says so;
+  - crew doctor's context line passes on SEAMUX_WORKSPACE_ID and warns
+    without it.
 
     python3 crew/tools/install_probe.py      exit 0 when all hold
 """
@@ -70,7 +71,6 @@ os.makedirs(HOME)
 spawned = []          # pids this probe must not leave behind
 
 # --- fakes -------------------------------------------------------------------
-write(os.path.join(BIN, "cmux"), "#!/bin/sh\nexit 0\n", 0o755)
 
 SBX_STATE = os.path.join(FAKE, "sbx.json")
 write(os.path.join(BIN, "sbx"), f"""#!{sys.executable}
@@ -120,13 +120,12 @@ SEAMUX = os.path.join(BIN, "seamux")
 write(SEAMUX, f"""#!/bin/sh
 case "$1" in
   --version) echo "seamux 0.0.0-probe" ;;
-  --tools) printf '%s\\n' crew-color crew-digest crew-feed crew-resume crew-sweep crew-sync crew-listen crew-artifacts crew-board ;;
+  --tools) printf '%s\\n' crew-color crew-digest crew-resume crew-sweep crew-sync crew-artifacts crew-board ;;
   crew-plugin-root) exit 1 ;;
   crew-board-intent) exec {sys.executable} {INTENT} crew-board-intent ;;
   workspaces) case "$2" in
       list-json) [ -n "${{FAKE_LIST_FAIL:-}}" ] && {{ echo "registry locked" >&2; exit 1; }}
         cat {os.path.join(FAKE, "ws.json")!r} 2>/dev/null ;;
-      backend) [ -n "${{FAKE_BACKEND:-}}" ] && echo "$FAKE_BACKEND" ;;
     esac; exit 0 ;;
   crew-hook) {{ printf '%s ' "$2"; cat; echo; }} >> {os.path.join(FAKE, "hooks.log")!r} ;;
   bosun) [ -n "${{FAKE_BOSUN_FAIL:-}}" ] && {{ echo "bosun.json is not JSON" >&2; exit 1; }}
@@ -296,11 +295,40 @@ PDOCK = os.path.join(MONO, ".cmux", "dock.json")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 os.makedirs(MONO)
 subprocess.run(["git", "init", "-q", MONO], check=True, env=ENV)
-MINE_G = '{ "controls": [ { "id": "mine-global" } ] }\n'
-MINE_P = '{ "controls": [ { "id": "mine-project" } ] }\n'
-write(GDOCK, MINE_G)
-write(PDOCK, MINE_P)
-write(os.path.join(CMUXD, "cmux.json"), "{}\n")
+# What an earlier apply rendered: a cmux.json carrying crew-triage and both
+# Docks carrying the board control. Apply now leaves each byte for byte.
+CMUX_JSON = os.path.join(CMUXD, "cmux.json")
+OLD = {CMUX_JSON: '{ "notifications": { "command": "crew-triage" } }\n',
+       GDOCK: '{ "controls": [ { "id": "board" }, { "id": "usage" } ] }\n',
+       PDOCK: '{ "controls": [ { "id": "board" } ] }\n',
+       # and the sidebar board an apply before the app installed for cmux
+       os.path.join(CMUXD, "sidebars", "crew.swift"): "// crew sidebar\n"}
+for f, text in OLD.items():
+    write(f, text)
+
+
+def untouched():
+    """Each of the old cmux files, byte for byte as written, and no backup of any."""
+    same = all(open(f, "rb").read() == text.encode() for f, text in OLD.items())
+    baks = [b for f in OLD for b in glob.glob(f + "*.bak")]
+    return same and not baks
+
+
+def says_cmux(out, dock=True):
+    """Whether crew's words name cmux (or a Dock), beyond the cmux-named paths
+    that stay and this checkout's own path, which may hold the word."""
+    rest = out.replace(REPO, "").replace(".config/cmux/", "").replace("cmux-crew", "").replace("hooks/cmux/", "")
+    return "cmux" in rest.lower() or (dock and "dock" in rest.lower())
+
+
+# Links into ~/.local/bin that an older apply made for tools retired with cmux,
+# and one of the same kind that is not crew's.
+LOCALBIN = os.path.join(HOME, ".local", "bin")
+os.makedirs(LOCALBIN)
+os.symlink(SEAMUX, os.path.join(LOCALBIN, "crew-listen"))
+os.symlink(os.path.join(CMUXD, "crew", "bin", "crew-watch"), os.path.join(LOCALBIN, "crew-watch"))
+write(os.path.join(T, "mine-feed"), "#!/bin/sh\n", 0o755)
+os.symlink(os.path.join(T, "mine-feed"), os.path.join(LOCALBIN, "crew-feed"))
 LEGACY = {"hooks": {"Stop": [{"matcher": "", "hooks": [
     {"type": "command", "command": 'bash "/x/crew-hook.sh" stop'},
     {"type": "command", "command": "other.sh"}]}]}}
@@ -341,17 +369,19 @@ check("dry run with the crew plugin not enabled: says the legacy hook would be k
       "would keep the 1 legacy" in r.stdout and "to remove" not in r.stdout, r.stdout + r.stderr)
 r = run(["bash", os.path.join(CREW, "bin", "crew"), "apply"], env=APPLY_ENV)
 out = r.stdout + r.stderr
-check("apply runs", "rendered cmux.json" in out and os.path.isfile(os.path.join(CMUXD, "crew", "bin", "crew")), out)
+check("apply runs", "commands into" in out and os.path.isfile(os.path.join(CMUXD, "crew", "bin", "crew")), out)
+check("…leaves the cmux.json and both Docks an earlier apply rendered byte-identical, backing up none",
+      untouched(), out)
+check("…and says nothing of cmux", not says_cmux(out), out)
+check("…drops the links an older apply made for tools retired with cmux, keeps one that is not crew's",
+      not os.path.lexists(os.path.join(LOCALBIN, "crew-listen"))
+      and not os.path.lexists(os.path.join(LOCALBIN, "crew-watch"))
+      and os.path.islink(os.path.join(LOCALBIN, "crew-feed")), repr(sorted(os.listdir(LOCALBIN))))
 LIVE_T = os.path.join(CMUXD, "crew")
 check("the probes' Python stays out of the live tree, the adapters' programs do not",
       not os.path.exists(os.path.join(LIVE_T, "tools", "install_probe.py"))
       and all(os.path.isfile(os.path.join(LIVE_T, "adapters", a, "adapter.py")) for a in ("lookout", "template")),
       repr(sorted(os.listdir(os.path.join(LIVE_T, "adapters"))) if os.path.isdir(os.path.join(LIVE_T, "adapters")) else "no adapters"))
-gb, pb = glob.glob(GDOCK + ".pre-crew.*.bak"), glob.glob(PDOCK + ".pre-crew.*.bak")
-check("the global and project Docks crew did not write are backed up, timestamped",
-      len(gb) == 1 and open(gb[0]).read() == MINE_G and len(pb) == 1 and open(pb[0]).read() == MINE_P,
-      f"{gb} {pb}")
-check("…and rendered over with crew's", '"board"' in open(GDOCK).read() and '"board"' in open(PDOCK).read())
 check("five live-tree backups kept, the oldest pruned",
       len(os.listdir(BACKUPS)) == 5 and "crew.20200100-000000" not in os.listdir(BACKUPS)
       and "crew.20200101-000000" not in os.listdir(BACKUPS), repr(sorted(os.listdir(BACKUPS))))
@@ -365,9 +395,8 @@ time.sleep(0.2)
 check("…and a new server listens there", listening(PORT), out)
 
 r = run(["bash", os.path.join(HOME, ".config", "cmux", "crew", "bin", "crew"), "apply"], env=APPLY_ENV)
-check("a second apply takes no new Dock backup",
-      len(glob.glob(GDOCK + ".pre-crew.*bak")) == 1 and len(glob.glob(PDOCK + ".pre-crew.*bak")) == 1,
-      r.stdout + r.stderr)
+check("a second apply, from the live tree, leaves them byte-identical too",
+      r.returncode == 0 and untouched() and not says_cmux(r.stdout + r.stderr), r.stdout + r.stderr)
 
 
 def newest_backup_kept(out):
@@ -382,7 +411,7 @@ for bad_keep in ("0", "abc"):
     out = r.stdout + r.stderr
     check(f"CREW_KEEP_BACKUPS={bad_keep}: a warning, five kept, the backup just taken among them, apply finishes",
           "not a positive whole number" in out and len(os.listdir(BACKUPS)) == 5 and newest_backup_kept(out)
-          and "rendered cmux.json" in out, out)
+          and "commands into" in out, out)
 time.sleep(1.05)
 r = run(["bash", os.path.join(CREW, "bin", "crew"), "apply"], env=dict(APPLY_ENV, CREW_KEEP_BACKUPS="1"))
 check("CREW_KEEP_BACKUPS=1 keeps exactly the backup just taken",
@@ -437,7 +466,7 @@ for label, path in (("failing", BADLSOF + ":" + PATH), ("missing", NOLSOF)):
     time.sleep(0.3)
     check(f"lsof {label}: the intent server is not killed, apply says how to restart it, and finishes",
           running and all(alive(p) for p in running) and len(intent_pids()) == started
-          and "was not restarted" in out and "rendered cmux.json" in out and listening(PORT), out)
+          and "was not restarted" in out and "commands into" in out and listening(PORT), out)
 
 # lsof answers the first time, then fails while apply waits for the port: the
 # wait reads that as "can't tell" and moves on, rather than crashing.
@@ -485,7 +514,8 @@ write(os.path.join(STATE, "sandbox", "claude", "crew-k", "projects", "t.jsonl"),
 write(os.path.join(STATE, "listen.pid"), str(decoy.pid))
 r = run(["bash", os.path.join(CMUXD, "crew", "bin", "crew"), "uninstall"], env=APPLY_ENV)
 out = r.stdout + r.stderr
-check("uninstall restores both Docks", open(GDOCK).read() == MINE_G and open(PDOCK).read() == MINE_P, out)
+check("uninstall leaves cmux.json and both Docks byte-identical, and says nothing of them",
+      untouched() and not says_cmux(out), out)
 check("…keeps the sandbox registry and transcripts, clears the rest",
       os.path.isfile(os.path.join(STATE, "sandbox", "roots", "keepme"))
       and os.path.isfile(os.path.join(STATE, "sandbox", "claude", "crew-k", "projects", "t.jsonl"))
@@ -493,13 +523,6 @@ check("…keeps the sandbox registry and transcripts, clears the rest",
 check("…leaves a listen.pid that is not the reconciler alive", decoy.poll() is None, out)
 check("…and claims no removal it did not make",
       "removed sync timer" not in out and "removed event listener" not in out and "removed sidebar" not in out, out)
-
-GDOCK2 = GDOCK
-for f in glob.glob(GDOCK + ".pre-crew.*bak"):
-    os.remove(f)
-write(GDOCK2, '{ "controls": [ { "id": "board" } ] }\n')
-r = run(["bash", os.path.join(CREW, "bin", "crew"), "uninstall"], env=APPLY_ENV)
-check("with no backup, a crew-rendered global Dock is removed", not os.path.exists(GDOCK2), r.stdout)
 
 # --- crew-code: a file at a line, in the worktree's window ---------------------
 WT = os.path.join(T, "wt")
@@ -542,18 +565,10 @@ check("in an app pane, crew status finds the session in the pane file and calls 
 check("…and shows the workspace from the registry: title, folder, facts without the root pin, each pane's state",
       "title:  shop" in out and "folder: /w/shop" in out and "facts:  ci:pass pr:open" in out
       and "root:" not in out.split("this workspace")[-1] and f"pane {P1[:8]}: working (session sess-app)" in out, out)
-r = crew("status", SEAMUX_WORKSPACE_ID=W1, CMUX_WORKSPACE_ID=W1)
-out = r.stdout + r.stderr
-check("a native cmux session (both ids, no SEAMUX_BACKEND) takes the cmux path, not the registry",
-      "title:  shop" not in out and "not in a seamux app pane" not in out, out)
 r = crew("status")
 out = r.stdout + r.stderr
-check("with neither id, crew status says it is in no pane, for the session and the workspace",
-      out.count("not in a seamux app pane or a cmux terminal") == 2, out)
-r = crew("status", SEAMUX_BACKEND="tmux", CMUX_WORKSPACE_ID=W1)
-out = r.stdout + r.stderr
-check("a tmux shell with only an inherited CMUX_WORKSPACE_ID is in no pane, as crew-core's in_cmux says",
-      out.count("not in a seamux app pane or a cmux terminal") == 2, out)
+check("outside an app pane, crew status says so, for the session and the workspace, and names no cmux",
+      out.count("not in a seamux app pane") == 2 and not says_cmux(out), out)
 r = crew("status", FAKE_LIST_FAIL="1", **APP)
 out = r.stdout + r.stderr
 check("when list-json fails, this workspace says seamux failed and why, not that the workspace closed",
@@ -569,29 +584,24 @@ check("crew adopt runs in an app pane and replays the session and task hooks wit
       and "session {" in hooks and "task {" in hooks and '"session_id": "sess-app"' in hooks
       and os.path.exists(os.path.join(STATE, "session-sess-app.adopted")), r.stdout + r.stderr + "\n" + hooks)
 r = crew("adopt")
-check("…and with neither id it refuses, naming both kinds of pane",
-      r.returncode == 1 and "not in a seamux app pane or a cmux terminal" in r.stdout + r.stderr, r.stdout + r.stderr)
+check("…and outside one it refuses, saying so",
+      r.returncode == 1 and "not in a seamux app pane" in r.stdout + r.stderr, r.stdout + r.stderr)
 
-# --- crew doctor's context and Computer Use lines (plan crew-status-tmux) ----
+# --- crew doctor's context line (plan crew-status-tmux) ----------------------
 def doctor_lines(**env):
     r = crew("doctor", **env)
     out = r.stdout + r.stderr
-    return out, [l for l in out.splitlines() if "Computer Use" in l or "hooks will fire" in l or "hooks no-op" in l]
+    return out, [l for l in out.splitlines() if "hooks will fire" in l or "hooks no-op" in l]
 
 
-out, lines = doctor_lines(FAKE_BACKEND="tmux", **APP)
-check("on the app's tmux, doctor's context line passes on SEAMUX_WORKSPACE_ID",
+out, lines = doctor_lines(**APP)
+check("in an app pane, doctor's context line passes on SEAMUX_WORKSPACE_ID",
       any("✓" in l and "SEAMUX_WORKSPACE_ID set (hooks will fire)" in l for l in lines), "\n".join(lines) or out[-600:])
-check("…and Computer Use is a note there, not a warning",
-      any("Computer Use is cmux's helper" in l and "!" not in l for l in lines)
-      and not any("Computer Use not set up" in l for l in lines), "\n".join(lines))
-out, lines = doctor_lines(FAKE_BACKEND="cmux", CMUX_WORKSPACE_ID=W1)
-check("in a cmux terminal it passes on CMUX_WORKSPACE_ID, and Computer Use reads as before",
-      any("CMUX_WORKSPACE_ID set (hooks will fire)" in l for l in lines)
-      and any("Computer Use not set up" in l for l in lines), "\n".join(lines))
+check("…and doctor names no cmux: no cmux section, binary, backend, Computer Use or CMUX_WORKSPACE_ID line",
+      not says_cmux(out, dock=False), out)
 out, lines = doctor_lines()
-check("with neither id it warns that hooks no-op outside the app's panes and cmux terminals",
-      any("no SEAMUX_WORKSPACE_ID or CMUX_WORKSPACE_ID" in l for l in lines), "\n".join(lines))
+check("without it, it warns that hooks no-op outside the app's panes",
+      any("no SEAMUX_WORKSPACE_ID — hooks no-op outside the seamux app's panes" in l for l in lines), "\n".join(lines))
 
 # --- crew doctor's Bosun lines (plan bosun-gh-tls) ---------------------------
 r = crew("doctor", FAKE_BOSUN="ok\\tBosun reports: every section's sources work (1 report)\\n"

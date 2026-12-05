@@ -14,10 +14,10 @@ For whoever changes this next. Built 2026-09-12 on this machine, from
 | `hooks/decide.mjs` | 43 | slow half: parse payload, decide, exit 2; flips authorized→working on first edit (status only: `go` records the start sha); the family guard's note on an allowed edit |
 | `lib/family.mjs` | — | families: repo identity from `.git`, the index, claims, the guard (`trespass`), sequencing (`waitingOn`), news (`gatherNews`), the status field (`familyRow`) |
 | `hooks/news.sh`, `hooks/news.mjs` | — | UserPromptSubmit + SessionStart: family news as `additionalContext`; a bash glob keeps sessions outside a family off node |
-| `lib/host.mjs` | — | the host rule (cmux, desktop, terminal, remote; `SEAMUX_HOST` wins) and `remoteStateDir`. Twin of `lookout/lib/host.mjs`: change both, the probes compare them |
+| `lib/host.mjs` | — | the host rule (seamux, desktop, terminal, remote; `SEAMUX_HOST` wins) and `remoteStateDir`. Twin of `lookout/lib/host.mjs`: change both, the probes compare them |
 | `lib/serve.mjs` | — | `deep-plan serve`: the plan and ask routes crew-board used to serve, with its guards; started on demand, `serve.json` at 0600, exits when idle or no longer recorded. crew-board's `proxy.rs` forwards to it |
 | `serve/plan.js`, `serve/ask.js` | — | the scripts injected into served plan and ask pages (were crew-board's `inject/`) |
-| `lib/browser.mjs` + `browser/prelude-node.js` | — | the browser driver: cmux's repl in cmux, else Playwright and headless Chromium, else needs-variant. `tools/fake-playwright` stands in for the probe |
+| `lib/browser.mjs` + `browser/prelude-node.js` | — | the browser driver: Playwright and headless Chromium, else needs-variant. `tools/fake-playwright` stands in for the probe |
 | `lib/install.mjs` | — | `install-repo`: the plugin into a repo's `.claude/skills/deep-plan` with guarded hooks, for cloud sessions. Twin of `lookout/lib/install.mjs` |
 | `probe.mjs` | 563 | throwaway everything, `-v` walks it; prints its own count |
 | `examples/example.spec.json` | — | reference spec; the probe's fixture, so a broken example breaks the build |
@@ -96,12 +96,12 @@ place mermaid is looked for when set), `DEEP_PLAN_ENGINE_FILE`, `DEEP_PLAN_BIN_D
   by `deep-plan ask`; the page's `.dp-ask-pick[data-n]` buttons render disabled
   and `crew-board-intent` serves `/ask/<id>` with ASK_JS injected, `/answer`
   records into the json and types into `surface` only, and only after
-  read-screen shows that ask's option label on the prompt. A pick that typed
+  a read of the tmux pane shows that ask's option label on the prompt. A pick that typed
   nothing (question not on screen, send failed) is not recorded, so it can
-  be made again. `deep-plan ask`
-  opens the page with `cmux open <url> --workspace $CMUX_WORKSPACE_ID
-  --focus false` (one tab per ask, beside the terminal) and falls back to
-  `/do?a=ask&r=<workspace>&x=<id>`, the Dock tab, when no workspace is known.
+  be made again. `deep-plan ask` opens nothing: on seamux it prints the
+  intent server's `/ask/<id>` URL, and the Dock lists the workspace's asks
+  beside its terminal; on every other host it prints deep-plan's own
+  server's URL.
 - Risk cards on editing surfaces: `li.dp-risk[data-n][data-disposition][data-payload]`
   with radios `dp-risk-N`, `.dp-risk-deliv`, `.dp-risk-ticket`, `.dp-risk-note`;
   `window.dpRiskLines()` stages `- [risk N] <disposition>: <payload>` lines into
@@ -548,7 +548,7 @@ node deep-plan/probe.mjs                         # from the repo; must print 0 f
 node deep-plan/probe.mjs --only families         # one section, for a test-fix-test loop
 python3 tools/probes.py --changed                # every probe your branch's files touch
 node crew/board/board_probe.mjs                  # the board still renders plan rows
-python3 crew/tools/family_sync_probe.py          # families through crew-sync, fake cmux
+python3 crew/tools/family_sync_probe.py          # families through crew-sync, on tmux
 crew doctor                                      # intent routes + mermaid swap
 bash deep-plan/tools/live-family.sh              # costs two haiku calls; see below
 ```
@@ -566,7 +566,7 @@ A no-hook control run showed exactly that before the isolation went in.
 `tools/family-fixture.sh DIR` stages the family both use (a repo, two
 worktrees, three rendered plans, private state) and prints the shell to drive
 it. A demo take can source the same fixture and start a visible session in a
-cmux pane, with the e2e's checks as proof the scene really happened.
+seamux app pane, with the e2e's checks as proof the scene really happened.
 
 The probes need the pinned mermaid bundle. They copy it from
 `$DEEP_PLAN_VENDOR_DIR`, `~/.claude/deep-plan/vendor`, the checkout's gitignored

@@ -1,13 +1,12 @@
 [package]
 name = "crew-hooks"
-description = "crew's Claude hooks, triage, status line and settings tools as `seamux <tool>`"
+description = "crew's Claude hooks, status line and settings tools as `seamux <tool>`"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cmux.workspace = true
 crew-core.workspace = true
 # crew-color's registry, for the status line's colour on the app's tmux.
 crew-cli = { path = "../crew-cli" }

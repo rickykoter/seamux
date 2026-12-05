@@ -6,6 +6,22 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **cmux support is removed.** The seamux app's tmux is the only backend
+  (ADR 0130). `SEAMUX_BACKEND=cmux` and `SEAMUX_HOST=cmux` are ignored with
+  a one-line note, and the hosts are seamux, desktop, terminal and remote.
+  Browser checks run only on Playwright, and a run is watched on its frames
+  page (`/plan/<slug>/check/<n>/<id>`, `deep-plan check watch`, or the plan
+  page's "watch" link); `check tab` and the run.png replay are gone (ADR
+  0125). On tmux, crew-sync renames a workspace for its ticket and keeps the
+  session's task list, shown on an open board card (ADR 0132). Gone with
+  cmux: crew's `listen`, `timer` and `demo` verbs, crew-frame, crew-feed,
+  triage, crew-native, crew-cmux-bin, crew-watch, `config/cmux.jsonc`, the
+  Dock configs, the Swift sidebar, the board's Feed chips, and the app's
+  "Open in cmux" and "Move to native". `crew apply` no longer writes cmux's
+  config, and leaves a `cmux.json` or Dock file an earlier apply wrote as it
+  is; delete those by hand. crew's folders keep their names under
+  `~/.config/cmux` and `~/.cache`. Claude desktop, a terminal and a cloud
+  session keep their own paths, and no skill needs the app.
 - **Every skill checked without the app.** deep-plan, lookout, chartroom,
   restack, humanize and bash-guard were run with no seamux app, cmux, crew
   or `seamux` on PATH. A watch on a merge whose landing never starts, as

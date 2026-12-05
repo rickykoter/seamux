@@ -1,17 +1,16 @@
-//! The Dock's pane feed on the tmux backend: the wall's poller, fed from the
-//! app's own registry and crew's pane files instead of cmux.
+//! The Dock's pane feed: the wall's poller, fed from the app's own registry
+//! and crew's pane files.
 //!
-//! `TmuxSource` answers the wall's `Source` in cmux's shapes (current.list,
-//! workspace.list), so the poller, its state overlay and the frame it emits
-//! stay one code path. Tiles carry status only: no screen text is read, and
-//! replies and jumps are refused (the Dock's terminal is the pane itself).
+//! `TmuxSource` answers the wall's `Source` in the shapes the wall parses
+//! (current.list, workspace.list). Tiles carry status only: no screen text is
+//! read (the Dock's terminal is the pane itself).
 
 use std::path::{Path, PathBuf};
 
 use crew_core::backend::{Backend, WorkspaceRow};
 use serde_json::{json, Value};
 
-use crate::wall::Source;
+use crate::wall::{Source, SourceError};
 
 pub use crew_core::backend::current_list_of as current_of;
 use crew_core::backend::pane_state as agent_state;
@@ -45,34 +44,24 @@ impl TmuxSource {
     }
 }
 
-fn no_cmux(what: &str) -> cmux::Error {
-    cmux::Error::Unavailable(format!("{what} needs cmux; this app runs on its own tmux"))
-}
-
 impl Source for TmuxSource {
-    fn current(&self) -> Result<Value, cmux::Error> {
-        let (_, panes) = self.backend.rows_within(self.max_age).map_err(cmux::Error::Unavailable)?;
+    fn current(&self) -> Result<Value, SourceError> {
+        let (_, panes) = self.backend.rows_within(self.max_age).map_err(SourceError)?;
         Ok(current_of(&panes, &|p| agent_state(&self.state_dir, p)))
     }
-    fn workspaces(&self) -> Result<Value, cmux::Error> {
-        self.backend.rows_within(self.max_age).map(|(w, _)| workspaces_of(&w)).map_err(cmux::Error::Unavailable)
+    fn workspaces(&self) -> Result<Value, SourceError> {
+        self.backend.rows_within(self.max_age).map(|(w, _)| workspaces_of(&w)).map_err(SourceError)
     }
     /// Status only: the Dock's terminal shows the pane itself.
-    fn read(&self, _surface: &str, _lines: u32) -> Result<String, cmux::Error> {
+    fn read(&self, _surface: &str, _lines: u32) -> Result<String, SourceError> {
         Ok(String::new())
     }
     /// Typed into the pane's own tmux session (Resume Claude's line). The
     /// Dock hides its reply box here; its terminal is the pane itself.
-    fn send_raw(&self, surface: &str, text: &str) -> Result<(), cmux::Error> {
-        let t = self.backend.target(surface).map_err(cmux::Error::Unavailable)?
-            .ok_or_else(|| cmux::Error::Unavailable(format!("no tmux session for {surface}")))?;
-        crew_core::backend::tmux::send_text(&t, text).map_err(cmux::Error::Unavailable)
-    }
-    fn select_workspace(&self, _workspace: &str) -> Result<(), cmux::Error> {
-        Err(no_cmux("jumping to a workspace"))
-    }
-    fn focus(&self, _surface: &str, _workspace: &str) -> Result<(), cmux::Error> {
-        Err(no_cmux("jumping to a pane"))
+    fn send_raw(&self, surface: &str, text: &str) -> Result<(), SourceError> {
+        let t = self.backend.target(surface).map_err(SourceError)?
+            .ok_or_else(|| SourceError(format!("no tmux session for {surface}")))?;
+        crew_core::backend::tmux::send_text(&t, text).map_err(SourceError)
     }
 }
 
@@ -81,8 +70,8 @@ impl Source for TmuxSource {
 pub use crew_core::home::project_dir;
 
 /// The session picker's records for a workspace on the tmux backend: every
-/// conversation Claude stored for its folder, in the shape of cmux's session
-/// records, the ones a live pane runs marked active.
+/// conversation Claude stored for its folder, in the shape sessions::rows
+/// reads, the ones a live pane runs marked active.
 pub fn session_records(home: &Path, ws: &str, cwd: &str, live: &[String]) -> Vec<Value> {
     let dir = project_dir(home, cwd);
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
@@ -91,7 +80,7 @@ pub fn session_records(home: &Path, ws: &str, cwd: &str, live: &[String]) -> Vec
         .filter_map(|e| {
             let path = e.path();
             let id = path.file_stem()?.to_str()?.to_string();
-            if path.extension()?.to_str()? != "jsonl" || !cmux::is_uuid(&id) {
+            if path.extension()?.to_str()? != "jsonl" || !crew_core::ident::is_uuid(&id) {
                 return None;
             }
             let updated = e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
@@ -114,7 +103,7 @@ mod tests {
     use crew_core::backend::PaneRow;
 
     #[test]
-    fn the_registry_reads_as_cmux_shapes_the_wall_parses() {
+    fn the_registry_reads_as_shapes_the_wall_parses() {
         let id = "0B7C1F00-0000-4000-8000-000000000001";
         let panes = vec![PaneRow { id: id.into(), workspace: "W1".into(), cwd: "/w".into(), label: "Claude".into() }];
         let cur = current_of(&panes, &|p| if p == id { "needs_input".into() } else { "idle".into() });
@@ -168,7 +157,7 @@ mod tests {
         assert_eq!(by("0B7C1F00-0000-4000-8000-0000000000A1").state, "needs_input");
         assert_eq!(by("0B7C1F00-0000-4000-8000-0000000000A2").state, "idle", "no pane file yet: idle");
         assert!(f.tiles.iter().all(|t| t.lines.is_empty() && t.workspace_title == "shop"), "status only, titled");
-        assert!(wall.reply("0B7C1F00-0000-4000-8000-0000000000A1", "hi").is_err(), "no reply without cmux");
+        assert!(wall.reply("0B7C1F00-0000-4000-8000-0000000000A1", "hi").is_err(), "no reply without a tmux session");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

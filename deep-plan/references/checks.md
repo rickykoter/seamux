@@ -154,14 +154,13 @@ picks one, and a check cannot name one.
 
 A recipe of kind `browser` ends with a `browser` step naming a script in the
 repo. The exit code is the verdict: the script passes by finishing and fails
-by throwing. The engine picks a driver for the host (`deep-plan doctor`
-names it):
-
-| Where | Driver | Evidence |
-|---|---|---|
-| cmux | `cmux browser repl` (Playwright's API) in the workspace the plan root lives in | frames, key frames, trace, `run.png` replay, a tab to bring forward |
-| seamux, desktop, terminal, remote, CI | Playwright and headless Chromium, when `playwright` resolves from the repo, the global npm root or npx's cache | frames, key frames, trace (console, page errors, navigations); no replay, no tab |
-| neither | none: the check needs a variant, and says to `npm i -D playwright && npx playwright install chromium` or record it as a manual check | |
+by throwing. The engine runs it through Playwright and headless Chromium on
+every host (seamux, desktop, terminal, remote, CI), when `playwright`
+resolves from the repo, the global npm root or npx's cache. `deep-plan
+doctor` says whether it does. A run keeps frames, key frames and a trace
+(console, page errors, navigations). When Playwright does not resolve, the
+check needs a variant and says to `npm i -D playwright && npx playwright
+install chromium`, or to record it as a manual check.
 
 ```json
 { "id": "sign-in", "kind": "browser",
@@ -182,16 +181,14 @@ names it):
   step through the page: it is faster and more deterministic. The plan page
   flags edits to them, and to the browser script, made in the increment.
 - **The script** runs inside a prelude that gives it `env` (earlier exports
-  and `DEEP_PLAN_*`; the repl has no `process.env`), `step(label, fn)` (labels
+  and `DEEP_PLAN_*`), `step(label, fn)` (labels
   the frames, names the step a failure happened in, and saves an annotated key
   frame), and a small `expect` for locators and the page (`toBeVisible`,
   `toBeHidden`, `toHaveText`, `toContainText`, `toHaveCount`, `toHaveValue`,
   `toHaveURL`, `toHaveTitle`, each with `.not`). When an earlier step exported
-  `STORAGE_STATE`, that session is loaded first. Under cmux the repl reads
-  files only in the run's own evidence directory, so a script cannot read
-  other repo files; under Playwright it runs as node with that directory as
-  its cwd. Keep scripts to `page`, `env`, `step`, `expect`, `sleep` and `fs`,
-  so they run under either driver.
+  `STORAGE_STATE`, that session is loaded first. The script runs as node
+  with the run's evidence directory as its cwd. Keep scripts to `page`,
+  `env`, `step`, `expect`, `sleep` and `fs`.
 
 ```js
 await step("open the shop", async () => { await page.goto(env.BASE_URL); });
@@ -201,11 +198,15 @@ await step("sign in", async () => {
 });
 ```
 
-Each run keeps its frames, `trace.jsonl` and an animated `run.png` under
+Each run keeps its frames and `trace.jsonl` under
 `~/.claude/plans/<slug>.runs/`, for the last three runs of each check.
-`deep-plan check evidence <slug> <n> <id>` lists them, and `check tab` brings
-the run's tab to the front. On the served plan page a browser check gets run
-and open-tab buttons and a filmstrip that fills while the run goes on.
+`deep-plan check evidence <slug> <n> <id>` lists them. Each run also has a
+frames page at `/plan/<slug>/check/<n>/<id>`: it follows a live run, with
+the script's steps down the side, and once the run ends a slider or the
+arrow keys step back through its frames. `deep-plan check watch <slug> <n>
+<id>` prints its link. On the served plan page a browser check gets a run
+button, a "watch" link to that page, and a filmstrip that fills while the
+run goes on.
 
 ## Claim steps
 
@@ -237,8 +238,8 @@ or ask a person which variant to use.
 ## PR proof
 
 `deep-plan proof <slug>` builds `~/.claude/plans/<slug>.proof/` from every
-passed browser check in the plan: each run's replay, one captioned key frame
-per step, and `proof.md`. Nothing is committed. `--attach [<pr>]` puts it in
+passed browser check in the plan: one captioned key frame per step of each
+run, and `proof.md`. Nothing is committed. `--attach [<pr>]` puts it in
 the PR description through `gh pr edit --attach` (gh 2.99 or newer), which
 uploads the files; running it again replaces its own section. It sends files
 off the machine, so it runs only with `--yes`, which you pass only on a

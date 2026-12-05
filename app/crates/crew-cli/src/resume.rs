@@ -11,8 +11,8 @@
 //!                          show them for the query and scope, then exit
 //! ```
 //!
-//! One row per workspace directory, in one of four states: live (open in
-//! cmux; ⏎ jumps), archived (⏎ restores), past (⏎ resumes its latest
+//! One row per workspace directory, in one of four states: live (open in the
+//! seamux app; ⏎ jumps), archived (⏎ restores), past (⏎ resumes its latest
 //! session), gone (⏎ prints the transcript path). → opens a row's sessions.
 //! Search is a fuzzy score per term (subsequence, with bonuses for
 //! consecutive and word-start letters), then state, then recency. Nothing
@@ -318,8 +318,8 @@ pub fn resume_latest(cwd: &str, kind: crew_core::backend::Kind) -> Result<String
         return Err(format!("{cwd} no longer exists"));
     }
     let id = s.get("id").map(py_str).unwrap_or_default();
-    let line = crew_core::native::claude_line(Some(&id))?;
-    match open_resumed_on(kind, crew_core::backend::open(kind), cwd, &line) {
+    let line = crew_core::tmuxutil::claude_line(Some(&id))?;
+    match open_resumed_on(crew_core::backend::open(kind), cwd, &line) {
         0 => Ok(format!("resumed {} in a new workspace", head(&id, 8))),
         _ => Err(format!("could not open a workspace at {cwd}")),
     }
@@ -518,22 +518,6 @@ fn picker(scr: &mut Screen, rows: &[Row], ui: &mut Ui, scope_root: &str) -> Opti
 
 // --- what a pick does ----------------------------------------------------------------------
 
-fn cmux() -> Option<cmux::Cmux> {
-    cmux::Cmux::connect().ok()
-}
-
-/// The tab a cmux action spawned to host this picker is litter once the pick
-/// lives in its own workspace; only when the action set the flag.
-fn close_ephemeral() {
-    if std::env::var("CREW_EPHEMERAL").as_deref() == Ok("1") {
-        if let Some(surface) = py::env_or("CMUX_SURFACE_ID") {
-            if let Some(c) = cmux() {
-                let _ = c.close_surface(&surface);
-            }
-        }
-    }
-}
-
 fn resume(mode: &str, s: &Value) -> i32 {
     let cwd = s.get("cwd").filter(|v| truthy(Some(v))).map(py_str).unwrap_or_default();
     let id = s.get("id").map(py_str).unwrap_or_default();
@@ -556,36 +540,19 @@ fn resume(mode: &str, s: &Value) -> i32 {
     let rc = open_resumed(&cwd, &cmd);
     if rc == 0 {
         println!("✓ resumed {} in a new workspace — {}", head(&id, 8), head(&w::label(s), 60));
-        close_ephemeral(); // "here" never closes: Claude has taken this very tab
     }
     rc
 }
 
-/// `cmd` (claude --resume) in a new workspace at `cwd`, on this process's
-/// backend: a native session on cmux, as every new session starts there;
-/// a pane in the seamux app's tmux otherwise, which the app then shows.
+/// `cmd` (claude --resume) in a new workspace at `cwd`: a pane in the seamux
+/// app's tmux, which the app then shows.
 pub fn open_resumed(cwd: &str, cmd: &str) -> i32 {
-    let (kind, b) = crew_core::backend::pick();
-    open_resumed_on(kind, b, cwd, cmd)
+    let (_, b) = crew_core::backend::pick();
+    open_resumed_on(b, cwd, cmd)
 }
 
 /// `open_resumed` on a backend already picked.
-pub fn open_resumed_on(kind: crew_core::backend::Kind, b: Result<Box<dyn crew_core::backend::Backend>, String>, cwd: &str, cmd: &str) -> i32 {
-    if kind == crew_core::backend::Kind::Cmux {
-        return match crew_core::native::open_workspace(Path::new(cwd), cmd) {
-            Ok((wref, id, how)) => {
-                let _ = crew_core::native::cmux_ok(&["select-workspace", "--workspace", id.as_deref().unwrap_or(&wref)]);
-                if let crew_core::native::Started::Plain(why) = how {
-                    eprintln!("crew-resume: not started natively ({why}); it runs in the workspace's cmux terminal");
-                }
-                0
-            }
-            Err(e) => {
-                eprintln!("crew-resume: cmux opened no workspace ({e})");
-                1
-            }
-        };
-    }
+pub fn open_resumed_on(b: Result<Box<dyn crew_core::backend::Backend>, String>, cwd: &str, cmd: &str) -> i32 {
     let opened = b.and_then(|b| crew_core::workspace_open::open_for(b.as_ref(), Path::new(cwd), cmd, false));
     match opened {
         Ok(crew_core::workspace_open::Outcome::Opened { workspace, id }) => {
@@ -609,18 +576,16 @@ fn open_row(r: &Row) -> i32 {
         "live" => {
             let id = r.ws.as_ref().map(|w| w.id.clone()).unwrap_or_default();
             if !w::select(&id) {
-                eprintln!("crew-resume: could not switch to {} (is cmux or the seamux app running?)", r.title);
+                eprintln!("crew-resume: could not switch to {} (is the seamux app running?)", r.title);
                 return 1;
             }
             println!("✓ {}", r.title);
-            close_ephemeral();
             0
         }
         "archived" => {
             let (ok, msg) = w::restore(&r.cwd);
             if ok {
                 println!("✓ {msg}");
-                close_ephemeral();
                 0
             } else {
                 eprintln!("crew-resume: {msg}");
@@ -668,7 +633,7 @@ fn run(args: &[String]) -> i32 {
         let live = w::live_workspaces();
         if live.is_none() && ui.flash.is_empty() {
             // "Could not tell" is not "nothing is open".
-            ui.flash = "✗ cmux did not list its workspaces — open ones show as past or archived".into();
+            ui.flash = "✗ the seamux app did not list its workspaces — open ones show as past or archived".into();
         }
         let rows = build_rows(&sessions, live.as_deref().unwrap_or(&[]), &w::load_archive(), &|p| Path::new(p).is_dir());
         if rows_only {

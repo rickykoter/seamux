@@ -100,7 +100,7 @@ function headline(out: string): string {
   return lines.find(l => l.startsWith('deep-plan')) ?? lines.find(l => /^\w*Error\b/.test(l)) ?? lines[0] ?? ''
 }
 
-// Which session is asking: its id, its cmux workspace, and where it stands.
+// Which session is asking: its id, its seamux workspace, and where it stands.
 type Me = { cwd: string; session: string; workspace: string }
 
 const holds = (root: string, cwd: string) =>
@@ -171,14 +171,10 @@ async function tick($: EngineInterface): Promise<void> {
 // state from before a button press, nor clear a pin set since it started.
 let refreshes = 0
 
-// This session's workspace: SEAMUX_WORKSPACE_ID (every backend sets it), else
-// cmux's own. A pane of the app's tmux (SEAMUX_BACKEND=tmux) may have
-// inherited a CMUX_WORKSPACE_ID that is not its own, so it never reads that.
+// This session's workspace: SEAMUX_WORKSPACE_ID, as the seamux app's tmux
+// sets it. "" outside the app.
 async function workspaceId($: EngineInterface): Promise<string> {
-  const seamux = await $.env.get('SEAMUX_WORKSPACE_ID')
-  if (seamux) return seamux
-  if ((await $.env.get('SEAMUX_BACKEND')) === 'tmux') return ''
-  return (await $.env.get('CMUX_WORKSPACE_ID')) ?? ''
+  return (await $.env.get('SEAMUX_WORKSPACE_ID')) ?? ''
 }
 
 // Runs `deep-plan status --json`, keeps what it found, and redraws the status
@@ -381,29 +377,13 @@ async function planPage($: EngineInterface, p: SeamuxPlan): Promise<string> {
     : pageUrl($, h, `plan/${p.slug}`, `${p.slug}.working.html`)
 }
 
-// Opens the page as a tab in this cmux workspace (cmux targets the caller's
-// $CMUX_WORKSPACE_ID). In a pane of the seamux app's tmux the Dock already
-// shows the plan beside the terminal, so nothing opens; without cmux the URL
-// goes to a toast, and the pane's link stays clickable either way.
+// Nothing opens a page. In a pane of the seamux app's tmux the Dock already
+// shows the plan beside the terminal, so the pane says so; anywhere else the
+// URL goes to a toast. The pane's link stays clickable either way.
 async function openPage($: EngineInterface, url: string): Promise<void> {
   if ((await $.env.get('SEAMUX_BACKEND')) === 'tmux') {
     await update($, note, () => `the Dock shows ${url}`)
     return
-  }
-  // Only in a cmux pane: elsewhere `cmux open` would land in whatever cmux
-  // workspace is in front.
-  if (!(await $.env.get('CMUX_WORKSPACE_ID'))) {
-    $.ui.toast(`Plan page: ${url}`, { timeoutMs: 15000 })
-    return
-  }
-  try {
-    const r = await $.process.run(['cmux', 'open', url], { timeoutMs: 10000 })
-    if (r.exitCode === 0) {
-      await update($, note, () => `opened ${url}`)
-      return
-    }
-  } catch {
-    // no cmux on PATH
   }
   $.ui.toast(`Plan page: ${url}`, { timeoutMs: 15000 })
 }
@@ -455,7 +435,8 @@ export const register: Register = on => {
     return ran
   })
 
-  // The ask page opens beside the terminal (or nowhere, without cmux); the
+  // The ask page shows in the Dock beside the terminal (or nowhere, outside
+  // the seamux app); the
   // dialog is in the terminal. Say where the page is before the dialog waits.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const url = await askPage($)

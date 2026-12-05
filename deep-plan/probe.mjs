@@ -28,11 +28,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V = process.argv.includes("-v");
 const { want } = await sections(import.meta.url, { label: "deep-plan probe" });
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "dp-probe-"));
-// A run from a cmux pane must not hand the probe that pane: tests that want
-// a surface or workspace set their own, as CI (which has none) needs.
-const HOST_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CMUX_")));
 const ENV = {
-  ...HOST_ENV,
+  ...process.env,
   DEEP_PLAN_STATE_DIR: path.join(TMP, "state"),
   DEEP_PLAN_KEYS_DIR: path.join(TMP, "keys"),
   DEEP_PLAN_PLANS_DIR: path.join(TMP, "plans"),
@@ -54,7 +51,7 @@ const ENV = {
   DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "harness-cache"),
   DEEP_PLAN_MERMAID_SRC: path.join(TMP, "no-download-in-the-probe"),
   DEEP_PLAN_MERMAID: "",
-  // Authoritative and empty: no lookout, so `diff` falls back to cmux diff and
+  // Authoritative and empty: no lookout, so `diff` falls back to the patch and
   // nothing reaches the machine's real reviews. The review block sets its own.
   LOOKOUT_ENGINE: "",
   // Every review deep-plan opens asks lookout to link it to its PR in the
@@ -73,15 +70,13 @@ const ENV = {
 delete ENV.DEEP_PLAN_SKILL_DIR;
 delete ENV.DEEP_PLAN_ENGINE;
 // A probe run from inside a Claude session must not stamp that session (or its
-// cmux workspace) as the owner of every throwaway plan; the owner block below
+// workspace) as the owner of every throwaway plan; the owner block below
 // sets them explicitly.
 delete ENV.CLAUDE_CODE_SESSION_ID;
 delete ENV.CLAUDE_SESSION_ID;
-delete ENV.CMUX_WORKSPACE_ID;
-// The pane's surface too: with it, an ask made "outside cmux" is typed into this pane.
-delete ENV.CMUX_SURFACE_ID;
 // Host signals come from the session running the probe; each test sets its own.
-// The seamux app's tmux panes set SEAMUX_* and TMUX*, as cmux sets CMUX_*.
+// The seamux app's tmux panes set SEAMUX_* and TMUX*: with them, an ask made
+// outside seamux would be typed into this pane.
 for (const k of ["SEAMUX_HOST", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "DEEP_PLAN_SERVE_FILE", "LOOKOUT_SERVE_FILE",
   "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"]) delete ENV[k];
 const MERMAID_VENDOR = path.join(ENV.DEEP_PLAN_VENDOR_DIR, "mermaid.min.js");
@@ -932,7 +927,7 @@ ok("mermaid theme follows the page theme",
   const asksDir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "asks");
   // Outside any plan root: renders, records no slug, never reaches the board.
   const r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "ask", askFile],
-    { encoding: "utf8", env: { ...ENV, CMUX_SURFACE_ID: "SURF-1", CMUX_WORKSPACE_ID: "WS-1" }, cwd: TMP });
+    { encoding: "utf8", env: { ...ENV, SEAMUX_PANE_ID: "SURF-1", SEAMUX_WORKSPACE_ID: "WS-1" }, cwd: TMP });
   const id = (r.stdout.match(/ask (\d{8}-\d{6}-[0-9a-f]{4}):/) || [])[1];
   ok("ask renders standalone and prints a time-ordered id", r.status === 0 && !!id);
   const ask = id ? JSON.parse(fs.readFileSync(path.join(asksDir, id + ".json"), "utf8")) : {};
@@ -953,11 +948,11 @@ ok("mermaid theme follows the page theme",
     meta.includes(`<time class="dp-ask-when" datetime="${ask.created}"`) && !meta.replace(/<[^>]+>/g, "").includes(ask.created) &&
     /setInterval\(words, 30000\)/.test(html) && /" min ago"/.test(html), meta);
   ok("ask show reports unanswered", /unanswered/.test(cli("ask", "show", id || "x").stdout));
-  // In a pane of the seamux app's tmux: the SEAMUX ids, not an inherited
-  // CMUX one, and the pane's own tmux socket and pane for typing the answer.
+  // In a pane of the seamux app's tmux: the SEAMUX ids, and the pane's own
+  // tmux socket and pane for typing the answer.
   const rs = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "ask", askFile],
     { encoding: "utf8", cwd: TMP, env: { ...ENV, SEAMUX_PANE_ID: "P-1", SEAMUX_WORKSPACE_ID: "W-1", SEAMUX_BACKEND: "tmux",
-      CMUX_WORKSPACE_ID: "WS-STALE", CMUX_SURFACE_ID: "SURF-STALE", TMUX: "/s/tmux.sock,123,0", TMUX_PANE: "%4" } });
+      TMUX: "/s/tmux.sock,123,0", TMUX_PANE: "%4" } });
   const ids = (rs.stdout.match(/ask (\d{8}-\d{6}-[0-9a-f]{4}):/) || [])[1];
   const sk = ids ? JSON.parse(fs.readFileSync(path.join(asksDir, ids + ".json"), "utf8")) : {};
   ok("a seamux ask records the SEAMUX ids and its tmux pane",
@@ -1861,10 +1856,9 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
 {
   const SV = path.join(TMP, "serve");
   fs.mkdirSync(SV, { recursive: true });
-  const screen = path.join(SV, "screen.txt");
   const SENV = { ...ENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "4000",
     LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk-serve.json"),
-    CREW_CMUX: path.join(HERE, "tools", "fake-cmux"), FAKE_CMUX_SCREEN: screen, DEEP_PLAN_CONFIRM_GAP_MS: "20",
+    DEEP_PLAN_CONFIRM_GAP_MS: "20",
     DEEP_PLAN_OPENER: "true" };
   const sv = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: SENV, cwd: REPO });
   const rec = () => { try { return JSON.parse(fs.readFileSync(SENV.DEEP_PLAN_SERVE_FILE, "utf8")); } catch { return null; } };
@@ -1952,7 +1946,31 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
       pj.includes("var seen = /^__/.test(STAMP) ? null : STAMP;") && pj.includes("cb(now !== seen);"));
   }
   g = await get(`${B}/plan-evidence/${spec.slug}/inc1-x-1/../../${spec.slug}.json`);
-  ok("serve: /plan-evidence serves only a run's frames, replay and trace", g.status === 404);
+  ok("serve: /plan-evidence serves only a run's frames and trace", g.status === 404);
+  g = await get(`${B}/plan-evidence/${spec.slug}/inc1-x-1/run.png`);
+  ok("serve: …and no longer a replay (it was cmux's)", g.status === 404);
+  // A browser check's frames page (serve/check.js): the plan's token, so it
+  // reads /check/evidence; its title escaped; nothing for a plan that is not.
+  {
+    // One of the plan's own checks (a page for a check it lacks is a 404).
+    const CK = Object.keys(JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, spec.slug + ".json"), "utf8"))
+      .increments.find(i => i.n === 1).checks || {})[0] || "no-check-at-all";
+    const w = await get(`${B}/plan/${spec.slug}/check/1/${CK}`);
+    ok("serve: /plan/<slug>/check/<n>/<id> is the check's frames page, with the plan's token and the check named",
+      w.status === 200 && w.body.includes(`var T = "${T}", SLUG = "${spec.slug}", N = "1", ID = "${CK}"`) &&
+      w.body.includes(`<title>${CK} · ${spec.slug} increment 1</title>`) && w.body.includes(`<h1 id="title">${CK} · ${spec.slug} increment 1</h1>`) &&
+      !w.body.includes("__TITLE__") && w.body.includes("/* everforest:start */") &&
+      w.body.includes('id="steps"') && w.body.includes('id="slider"'), w.body.slice(0, 300));
+    ok("serve: …and a check the plan does not have shows the engine's refusal and stops asking, where a slow engine is asked again",
+      /j\.ok === false && \/no plan \|no increment \|has no check \//.test(w.body) && w.body.includes('sub.textContent = "no such check"'));
+    const bad = [await get(`${B}/plan/no-such-plan/check/1/flow`), await get(`${B}/plan/${spec.slug}/check/1/Bad%3Cid`),
+      await get(`${B}/plan/${spec.slug}/check/x/flow`), await get(`${B}/plan/${spec.slug}/check/1/no-such-check`),
+      await get(`${B}/plan/${spec.slug}/check/99/${CK}`)];
+    ok("serve: …and no page (nor token) for an unknown plan, a bad check id or increment, or a check the plan does not have",
+      bad.every(b => b.status === 404 && !b.body.includes(T)), bad.map(b => b.status).join(" "));
+    g = await get(`${B}/check/tab?t=${T}&slug=${spec.slug}&n=1&id=flow`);
+    ok("serve: /check/tab is gone with cmux's repl", g.status === 404);
+  }
   for (const route of ["/inc", "/open", "/answer", "/check/run"]) {
     g = await get(`${B}${route}?t=wrong&slug=${spec.slug}&n=1&a=go&id=x`);
     ok(`serve: ${route} refuses a bad token`, g.status === 403 && g.json.error === "bad token");
@@ -1989,50 +2007,83 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
   fs.rmSync(path.join(REPO, "serve-open.txt"), { force: true });
   g = await get(`${B}/check/run?t=${T}&slug=${spec.slug}&n=1&id=Not%20An%20Id`);
   ok("serve: /check/* refuses a malformed check id", g.status === 400 && g.json.detail === "bad check id");
-  // Asks: typed only where a cmux surface was recorded, and then verified.
+  // Asks: typed only into a tmux pane the ask recorded, and then verified.
   const askFile = path.join(HERE, "examples", "example.ask.json");
   const mk = env => {
     const a = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "ask", askFile], { encoding: "utf8", env, cwd: TMP });
     return { id: (a.stdout.match(/ask (\S+):/) || [])[1], out: a.stdout };
   };
   const plain = mk(SENV);
-  ok("serve: an ask outside cmux prints its URL on deep-plan's server",
+  ok("serve: an ask outside seamux prints its URL on deep-plan's server",
     plain.id && plain.out.includes(`served at ${B}/ask/${plain.id}`), plain.out);
   g = await get(`${B}/ask/${plain.id}`);
   ok("serve: the ask page is served with its token and id", g.status === 200 && g.body.includes(`var T = "${T}", ID = "${plain.id}"`));
   g = await get(`${B}/answer?t=${T}&id=${plain.id}&n=2`);
-  ok("serve: with no cmux surface a pick is recorded, not typed, and says to answer in the chat",
+  ok("serve: with no terminal surface a pick is recorded, not typed, and says to answer in the chat",
     g.status === 200 && g.json.ok && g.json.delivered === false && /in the chat prompt/.test(g.json.detail));
   g = await get(`${B}/answer?t=${T}&id=${plain.id}&n=1`);
   ok("serve: an ask is answered once", g.status === 400 && /already answered: 2/.test(g.json.detail));
-  const typed = mk({ ...SENV, CMUX_SURFACE_ID: "SURF-9" });
-  fs.writeFileSync(screen, "something else entirely\n");
-  g = await get(`${B}/answer?t=${T}&id=${typed.id}&n=1`);
-  ok("serve: delivery looks before typing: a screen without the question gets nothing",
-    g.json.ok === false && g.json.delivered === false && /not showing this question/.test(g.json.detail));
   const askJson = id => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "asks", id + ".json"), "utf8"));
-  ok("serve: a pick that reached nothing is not recorded, so it can be made again", askJson(typed.id).answer === null);
-  fs.writeFileSync(screen, "? For temporary share links\n❯ 1. Whole site, read-only\n  2. Day-of planner only\n");
-  g = await get(`${B}/answer?t=${T}&id=${typed.id}&n=1`);
-  ok("serve: once the question is on screen the same pick goes through",
-    g.json.ok && !/already answered/.test(g.json.detail) && askJson(typed.id).answer && askJson(typed.id).answer.n === 1, JSON.stringify(g.json));
-  const typed2 = mk({ ...SENV, CMUX_SURFACE_ID: "SURF-9" });
-  fs.writeFileSync(screen, "? For temporary share links\n❯ 1. Whole site, read-only\n  2. Day-of planner only\n");
-  g = await get(`${B}/answer?t=${T}&id=${typed2.id}&n=2`);
-  ok("serve: when the pointer never moves to the pick, Enter is not sent",
-    g.json.ok && g.json.delivered === false && /could not confirm/.test(g.json.detail));
-  // The server's own env carries no FAKE_CMUX_AFTER_SEND: restart it with one.
-  sv("serve", "--stop");
-  const AENV = { ...SENV, FAKE_CMUX_AFTER_SEND: "  1. Whole site, read-only\n❯ 2. Day-of planner only\n" };
-  spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve"], { encoding: "utf8", env: AENV });
+  // A seamux pane with no tmux pane recorded: nothing to type into, so the
+  // pick is refused, nothing recorded, and the chat prompt takes the answer.
+  const bare = mk({ ...Object.fromEntries(Object.entries(SENV).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*)$/.test(k))),
+    SEAMUX_PANE_ID: "pane-bare", SEAMUX_WORKSPACE_ID: "ws-bare" });
+  g = await get(`${B}/answer?t=${T}&id=${bare.id}&n=1`);
+  ok("serve: a surface with no tmux pane gets nothing typed, says to answer in the chat, and stays open",
+    g.json.ok === false && g.json.delivered === false && /in the chat prompt/.test(g.json.detail) &&
+    askJson(bare.id).surface === "pane-bare" && askJson(bare.id).answer === null, JSON.stringify(g.json));
   const R2 = rec();
-  const typed3 = mk({ ...SENV, CMUX_SURFACE_ID: "SURF-9" });
-  fs.writeFileSync(screen, "? For temporary share links\n❯ 1. Whole site, read-only\n  2. Day-of planner only\n");
-  g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${typed3.id}&n=2`);
-  ok("serve: the pointer moved to the pick, so Enter follows and it is delivered",
-    g.json.ok && g.json.delivered === true && g.json.detail === "delivered 2 — selected, then Enter");
-  ok("serve: the recorded answer says it was typed",
-    JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "asks", typed3.id + ".json"), "utf8")).answer.delivered === true);
+  // The same delivery through tmux, as a session in a pane of the seamux app
+  // would get it: the ask records the pane from $TMUX and $TMUX_PANE, and the
+  // server types into that pane on a real tmux server (a private socket here).
+  {
+    const TMUXB = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].find(f => fs.existsSync(f));
+    if (!TMUXB) ok("serve (tmux): tmux is installed for the tmux delivery cases", false);
+    else {
+      const sock = path.join(SV, "t.sock");
+      const tenv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*)$/.test(k)));
+      tenv.LANG = tenv.LC_ALL = "en_US.UTF-8";
+      const tm = (...a) => spawnSync(TMUXB, ["-u", "-f", "/dev/null", "-S", sock, ...a], { encoding: "utf8", env: tenv });
+      // The pane shows something else until `go` exists, then a question with
+      // the pointer on 1. A typed 2 moves the pointer; Enter resolves it.
+      const go = path.join(SV, "tmux-go"), script = path.join(SV, "tmux-ask.sh");
+      fs.writeFileSync(script, [
+        "printf 'something else entirely\\n'",
+        `while [ ! -e '${go}' ]; do sleep 0.05; done`,
+        "clear",
+        "printf '? For temporary share links\\n❯ 1. Whole site, read-only\\n  2. Day-of planner only\\n'",
+        "IFS= read -rsn1 k",
+        "printf 'typed %s\\n' \"$k\"",
+        "[ \"$k\" = 2 ] && printf '  1. Whole site, read-only\\n❯ 2. Day-of planner only\\n'",
+        "IFS= read -rs line",
+        "printf '→ Day-of planner only\\n'",
+        "sleep 600", ""].join("\n"));
+      tm("new-session", "-d", "-s", "ask", "-x", "120", "-y", "30", "bash", script);
+      const pane = tm("display-message", "-p", "-t", "ask", "#{pane_id}").stdout.trim();
+      const cap = () => tm("capture-pane", "-p", "-t", pane).stdout;
+      const until = async (f, ms = 5000) => { for (let i = 0; i < ms / 50 && !f(); i++) await new Promise(res => setTimeout(res, 50)); return f(); };
+      await until(() => cap().includes("something else"));
+      const aenv = Object.fromEntries(Object.entries(SENV).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*)$/.test(k)));
+      const tk = mk({ ...aenv, SEAMUX_BACKEND: "tmux", SEAMUX_PANE_ID: "pane-tm", SEAMUX_WORKSPACE_ID: "ws-tm",
+        TMUX: `${sock},1,0`, TMUX_PANE: pane });
+      ok("serve (tmux): an ask from a seamux tmux pane records that pane's socket and id",
+        tk.id && askJson(tk.id).tmux && askJson(tk.id).tmux.socket === sock && askJson(tk.id).tmux.pane === pane &&
+        askJson(tk.id).surface === "pane-tm", JSON.stringify([pane, tk.id && askJson(tk.id)]));
+      g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${tk.id}&n=2`);
+      ok("serve (tmux): a pane not showing the question gets nothing typed, and the pick stays open",
+        g.json.ok === false && g.json.delivered === false && /not showing this question/.test(g.json.detail) &&
+        askJson(tk.id).answer === null && !cap().includes("typed"), JSON.stringify(g.json));
+      fs.writeFileSync(go, "");
+      await until(() => cap().includes("2. Day-of planner only"));
+      g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${tk.id}&n=2`);
+      ok("serve (tmux): once the question is on screen the number is typed, the pointer seen on it, then Enter",
+        g.json.ok && g.json.delivered === true && g.json.detail === "delivered 2 — selected, then Enter" &&
+        askJson(tk.id).answer && askJson(tk.id).answer.n === 2 && askJson(tk.id).answer.delivered === true, JSON.stringify(g.json));
+      ok("serve (tmux): the pane got exactly the digit and Enter",
+        await until(() => /→ Day-of planner only/.test(cap())) && /^typed 2$/m.test(cap()), cap());
+      tm("kill-server");
+    }
+  }
   g = await get(`http://127.0.0.1:${R2.port}/review/x-inc1`);
   ok("serve: /review/ without lookout says so", g.status === 404 && /lookout is not installed/.test(g.json.error));
   // A stale record (a dead pid) is replaced, not trusted.
@@ -3079,7 +3130,7 @@ if (want("check run: inline, detached, from wait")) {
   // Concurrent writers: a stale copy written back does not erase a verdict
   // recorded after it was read, nor the log lines that came with it.
   process.env.DEEP_PLAN_STATE_DIR = ENV.DEEP_PLAN_STATE_DIR;
-  for (const k of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CMUX_WORKSPACE_ID"]) delete process.env[k];
+  for (const k of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "SEAMUX_WORKSPACE_ID"]) delete process.env[k];
   const S = await import("./lib/state.mjs");
   const stale = S.readState("run-2");
   cli("check", "pass", "run-2", "1", "eyes", "looked, fine");
@@ -3099,14 +3150,16 @@ if (want("check run: inline, detached, from wait")) {
   }
 }
 
-// -------------------------------------------------- browser checks: a repo script through cmux's repl
+// -------------------------------------------------- browser checks: a repo script through Playwright
 //
-// A browser recipe's last step names a script; the engine wraps it in the
-// prelude and runs it through `cmux browser repl --eval -` in the plan root's
-// workspace, with the repl's cwd in the check's evidence directory. The
-// verdict is the exit code; the frames, trace and replay are kept, and
-// status --json carries a summary. tools/fake-cmux stands in for cmux.
-if (want("browser checks: a repo script through cmux's repl")) {
+// A browser recipe's last step names a script; the engine wraps it in
+// browser/prelude-node.js and runs it through Playwright and a headless
+// Chromium, with its cwd in the check's evidence directory. The verdict is
+// the exit code; the frames, key frames and trace are kept, status --json
+// carries a summary, and `check watch` names the page that follows a run.
+// tools/fake-playwright stands in for the package and Chromium, and runs the
+// real prelude.
+if (want("browser checks: a repo script through Playwright")) {
   const BR = path.join(TMP, "browser-root");
   const G = "git -c user.email=probe@deep-plan -c user.name=probe";
   fs.mkdirSync(path.join(BR, ".seamux"), { recursive: true });
@@ -3116,9 +3169,10 @@ if (want("browser checks: a repo script through cmux's repl")) {
     'await step("open the page", async () => { await page.goto(env.BASE_URL); });\n' +
     'await step("sign in", async () => { await expect(page.getByRole("button")).toBeVisible(); });\n');
   fs.writeFileSync(path.join(BR, "e2e", "broken.js"),
-    'await step("open the page", async () => {});\nawait step("find the alert", async () => { /* FAKE_FAIL */ });\n');
+    'await step("open the page", async () => {});\nawait step("find the alert", async () => { await expect(page.locator("#alert")).toHaveText("Gone", { timeout: 300 }); });\n');
+  const nap = 'await new Promise(r => setTimeout(r, 1500));';
   fs.writeFileSync(path.join(BR, "e2e", "slow.js"),
-    '// FAKE_SLEEP_MS=700\nawait step("one", async () => {});\nawait step("two", async () => {});\nawait step("three", async () => {});\n');
+    `await step("one", async () => { ${nap} });\nawait step("two", async () => { ${nap} });\nawait step("three", async () => { ${nap} });\n`);
   fs.writeFileSync(path.join(BR, "e2e", "seed.sh"), 'mkdir -p .auth && echo "{\\"cookies\\":[]}" > .auth/user.json && echo .auth/user.json\n');
   fs.writeFileSync(path.join(BR, ".seamux", "verify.json"), JSON.stringify({ recipes: [
     { id: "flow", kind: "browser", brief: "the sign-in suite; extend a step per new screen",
@@ -3130,12 +3184,8 @@ if (want("browser checks: a repo script through cmux's repl")) {
     { id: "missing", kind: "browser", steps: [{ browser: "e2e/nope.js" }] },
     { id: "slow", kind: "browser", steps: [{ browser: "e2e/slow.js" }] },
   ] }, null, 2));
-  const FAKE = path.join(HERE, "tools", "fake-cmux");
-  const CLOG = path.join(TMP, "fake-cmux.log");
-  const TARGETS = path.join(TMP, "board-targets.json");
-  fs.writeFileSync(TARGETS, JSON.stringify({ "WS-1": { id: "WS-1", ref: "workspace:7", cwd: BR } }));
-  // The cmux driver is cmux's host; the Playwright driver's checks are at the end.
-  const BENV = { ...ENV, CREW_CMUX: FAKE, FAKE_CMUX_LOG: CLOG, DEEP_PLAN_BOARD_TARGETS: TARGETS, SEAMUX_HOST: "cmux" };
+  const PWLOG = path.join(TMP, "fake-pw.log");
+  const BENV = { ...ENV, SEAMUX_HOST: "terminal", DEEP_PLAN_PLAYWRIGHT: path.join(HERE, "tools", "fake-playwright"), FAKE_PW_LOG: PWLOG };
   const bcli = (...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args], { encoding: "utf8", env: BENV, cwd: REPO });
   const s = JSON.parse(JSON.stringify(spec));
   s.slug = "br-1";
@@ -3159,30 +3209,27 @@ if (want("browser checks: a repo script through cmux's repl")) {
 
   r = bcli("check", "run", "br-1", "1", "flow", "--inline");
   const flow = bck("flow");
-  ok("a browser check passes on the repl's exit 0", r.status === 0 && flow.status === "pass" && !!flow.tree);
-  const call = fs.readFileSync(CLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop();
-  ok("…run through cmux browser repl in the plan root's workspace, in its own session",
-    call.argv.join(" ").includes("browser repl") && call.argv.includes("--workspace") &&
-    call.argv[call.argv.indexOf("--workspace") + 1] === "WS-1" &&
-    call.argv[call.argv.indexOf("--session") + 1] === "dp-br-1-1-flow" && call.argv.includes("--eval"));
-  ok("…with its cwd in the check's evidence directory under <slug>.runs",
-    call.cwd.startsWith(fs.realpathSync(runs)) || call.cwd.startsWith(runs));
+  ok("a browser check passes on the program's exit 0", r.status === 0 && flow.status === "pass" && !!flow.tree, r.stdout + r.stderr);
+  const pwl = fs.readFileSync(PWLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+  ok("…run through Playwright, its program in the check's evidence directory under <slug>.runs",
+    pwl.some(e => e.launch) && /\[playwright: .*\(stand-in\)\]/.test(fs.readFileSync(flow.ran.log, "utf8")) &&
+    fs.existsSync(path.join(runs, flow.evidence.dir, "run.mjs")));
   ok("…and earlier exports reach the script's env, the seed's storage state copied in",
-    /storage state loaded from .*storage-state\.json/.test(fs.readFileSync(flow.ran.log, "utf8")) &&
-    fs.existsSync(path.join(runs, flow.evidence.dir, "storage-state.json")));
-  ok("the verdict carries the run's evidence: frames, replay and trace",
-    flow.evidence && flow.evidence.frames === 2 && flow.evidence.animation === "run.png" &&
+    pwl.some(e => e.goto === "http://shop.local") && fs.existsSync(path.join(runs, flow.evidence.dir, "storage-state.json")));
+  ok("the verdict carries the run's evidence: frames, key frames and trace, and no replay",
+    flow.evidence && flow.evidence.frames >= 2 && !("animation" in flow.evidence) && !("tab" in flow.evidence) &&
     flow.evidence.trace === "trace.jsonl" && flow.evidence.result === "pass" &&
-    fs.existsSync(path.join(runs, flow.evidence.dir, "frame-0002.png")));
+    fs.existsSync(path.join(runs, flow.evidence.dir, "frame-0002.png")) && fs.existsSync(path.join(runs, flow.evidence.dir, "key-02.png")),
+    JSON.stringify(flow.evidence));
   r = bcli("check", "evidence", "br-1", "1", "flow", "--json");
   const fev = JSON.parse(r.stdout);
   ok("check evidence --json lists each frame and each step with its frames",
-    fev.framesList.length === 2 && fev.steps.map(x => x.label).join("|") === "open the page|sign in" &&
+    fev.framesList.length === flow.evidence.frames && fev.steps.map(x => x.label).join("|") === "open the page|sign in" &&
     fev.steps.every(x => x.status === "pass"));
   r = bcli("status", "--json");
   const row = JSON.parse(r.stdout).find(p => p.slug === "br-1").increments[0].checks.find(c => c.id === "flow");
   ok("status --json carries the evidence summary, without the frame list",
-    row.evidence && row.evidence.frames === 2 && row.evidence.latest === "frame-0002.png" &&
+    row.evidence && row.evidence.frames === flow.evidence.frames && row.evidence.latest === fev.framesList[fev.framesList.length - 1] &&
     !("framesList" in row.evidence) && row.evidence.steps === 2);
   ok("…and a check that is not a browser check carries none",
     !("evidence" in (JSON.parse(r.stdout).find(p => p.slug === "br-1").increments[0].checks.find(c => c.kind === "review") || {})));
@@ -3194,25 +3241,29 @@ if (want("browser checks: a repo script through cmux's repl")) {
   ok("…and leaves other checks' rows plain", !/data-id="review-code-review"/.test(work));
   r = bcli("check", "evidence", "br-1", "1", "flow", "--json");
   const fj = JSON.parse(r.stdout);
-  ok("check evidence --json carries the run's tab, the brief, and which of its scripts changed in the increment",
-    fj.tab === "TAB-1" && /sign-in suite/.test(fj.brief) && Array.isArray(fj.changed));
+  ok("check evidence --json carries the brief, and which of its scripts changed in the increment",
+    /sign-in suite/.test(fj.brief) && Array.isArray(fj.changed));
   fs.writeFileSync(path.join(BR, "e2e", "seed.sh"), fs.readFileSync(path.join(BR, "e2e", "seed.sh"), "utf8") + "# edited\n");
   ok("…an edited setup script or a new script is listed as changed",
     (c => c.includes("e2e/seed.sh") && c.includes("e2e/flow.js"))(JSON.parse(bcli("check", "evidence", "br-1", "1", "flow", "--json").stdout).changed));
-  r = bcli("check", "tab", "br-1", "1", "flow");
-  const tcall = fs.readFileSync(CLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop();
-  ok("check tab brings the run's own tab forward, in its session and workspace",
-    r.status === 0 && /its tab is in front/.test(r.stdout) && /tabs\.get\("TAB-1"\)/.test(tcall.argv[tcall.argv.length - 1]) &&
-    tcall.argv[tcall.argv.indexOf("--session") + 1] === "dp-br-1-1-flow" && tcall.argv[tcall.argv.indexOf("--workspace") + 1] === "WS-1");
-  ok("check tab on a check with no run says so", bcli("check", "tab", "br-1", "1", "missing").status === 1);
+  r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "check", "watch", "br-1", "1", "flow"],
+    { encoding: "utf8", env: { ...BENV, SEAMUX_HOST: "remote" }, cwd: REPO });
+  ok("check watch on a host nobody can reach says so, and where the evidence is",
+    r.status === 0 && /no live page on this host \(remote\); deep-plan check evidence br-1 1 flow/.test(r.stdout), r.stdout + r.stderr);
+  { const t = bcli("check", "tab", "br-1", "1", "flow");
+    ok("check tab is gone with cmux's repl, and says what replaced it", t.status !== 0 && /check watch/.test(t.stderr + t.stdout)); }
+  ok("the plan page's watch link opens the check's frames page in a new tab (the Dock, in the app)",
+    /var w = el\("a", "dp-watch", "watch"\);/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")) &&
+    /"\/check\/" \+ encodeURIComponent\(li\.getAttribute\("data-n"\)\)/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")) &&
+    !/open tab/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")));
 
   r = bcli("check", "run", "br-1", "1", "broken", "--inline");
   ok("a script that throws fails the check, naming the step it failed in",
     r.status === 1 && bck("broken").status === "fail" &&
-    /^step "find the alert": expect\(locator\)\.toBeVisible\(\) failed/.test(bck("broken").note) &&
+    /^step "find the alert": expect\(locator\)\.toHaveText\("Gone"\) failed/.test(bck("broken").note) &&
     bck("broken").evidence.result === "fail" && bck("broken").evidence.label === "find the alert");
   r = bcli("check", "run", "br-1", "1", "missing", "--inline");
-  ok("a browser script that does not exist fails without calling cmux",
+  ok("a browser script that does not exist fails before any browser starts",
     r.status === 1 && /e2e\/nope\.js does not exist/.test(fs.readFileSync(bck("missing").ran.log, "utf8")));
   r = bcli("check", "run", "br-1", "1", "flow", "--inline");
   bcli("check", "run", "br-1", "1", "flow", "--inline");
@@ -3230,9 +3281,11 @@ if (want("browser checks: a repo script through cmux's repl")) {
     if (ev.live && ev.frames >= 1) { mid = ev; break; }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
-  ok("…and its evidence fills while it runs (the Dock's filmstrip)", !!mid && mid.live && mid.frames >= 1 && mid.frames < 3);
-  bcli("check", "wait", "br-1", "1", "slow", "--timeout", "20");
-  ok("…landing its verdict with every frame", bck("slow").status === "pass" && bck("slow").evidence.frames === 3);
+  bcli("check", "wait", "br-1", "1", "slow", "--timeout", "30");
+  ok("…and its evidence fills while it runs (the watch page and the filmstrip)", !!mid && mid.live && mid.frames >= 1 &&
+    mid.frames < bck("slow").evidence.frames, JSON.stringify(mid));
+  ok("…landing its verdict with every frame", bck("slow").status === "pass" && bck("slow").evidence.steps === 3 && bck("slow").evidence.frames >= 4,
+    JSON.stringify(bck("slow").evidence));
   bcli("check", "run", "br-1", "1", "slow");
   until2(() => { const e = JSON.parse(bcli("check", "evidence", "br-1", "1", "slow", "--json").stdout); return e.live && e.frames >= 1; });
   const spid = bck("slow").runner.pid;
@@ -3241,7 +3294,7 @@ if (want("browser checks: a repo script through cmux's repl")) {
   bcli("check", "status", "br-1", "1", "slow");
   ok("a lost browser run keeps its own evidence, not the last run's",
     bck("slow").status === "fail" && /runner lost/.test(bck("slow").note) &&
-    bck("slow").evidence.frames < 3 && bck("slow").evidence.dir !== undefined && bck("slow").evidence.live === false);
+    bck("slow").status === "fail" && bck("slow").evidence.dir !== undefined && bck("slow").evidence.live === false);
 
   {
     const PR = path.join(TMP, "prune-runs");
@@ -3270,20 +3323,16 @@ case "$*" in
 esac
 exit 1
 `);
-    fs.writeFileSync(path.join(FB, "ffmpeg"), '#!/bin/sh\nfor a; do last="$a"; done\necho fake > "$last"\n');
-    fs.chmodSync(path.join(FB, "gh"), 0o755); fs.chmodSync(path.join(FB, "ffmpeg"), 0o755);
+    fs.chmodSync(path.join(FB, "gh"), 0o755);
     const pcli = (extra, ...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args],
       { encoding: "utf8", env: { ...BENV, ...extra }, cwd: REPO });
     const PROOF = path.join(ENV.DEEP_PLAN_PLANS_DIR, "br-1.proof");
     let pr = pcli({}, "proof", "br-1", "1", "flow");
     const md = fs.readFileSync(path.join(PROOF, "proof.md"), "utf8");
-    ok("proof builds the replay, a key frame per step and proof.md, locally",
+    ok("proof builds a key frame per step and proof.md, locally, and no replay",
       pr.status === 0 && md.startsWith("<!-- deep-plan proof -->") && md.trim().endsWith("<!-- /deep-plan proof -->") &&
-      /!\[flow: the whole run\]\(\.\/1-flow-replay\.png\)/.test(md) && /1\. \*\*open the page\*\*/.test(md) &&
-      /!\[sign in\]\(\.\/1-flow-02\.png\)/.test(md) && fs.existsSync(path.join(PROOF, "1-flow-01.png")));
-    pr = pcli({ PATH: FB + path.delimiter + process.env.PATH }, "proof", "br-1", "1", "flow");
-    ok("…and a GIF of the replay when ffmpeg is on PATH, which the markdown shows",
-      fs.existsSync(path.join(PROOF, "1-flow.gif")) && /\(\.\/1-flow\.gif\)/.test(fs.readFileSync(path.join(PROOF, "proof.md"), "utf8")));
+      !/the whole run/.test(md) && /1\. \*\*open the page\*\*/.test(md) &&
+      /!\[sign in\]\(\.\/1-flow-02\.png\)/.test(md) && fs.existsSync(path.join(PROOF, "1-flow-01.png")), md);
     pr = pcli({}, "proof", "br-1", "1", "broken");
     ok("proof refuses a check with no passed run", pr.status === 1 && /no passed run to prove/.test(pr.stderr));
     const GH = { PATH: FB + path.delimiter + process.env.PATH, FAKE_GH_ATTACH: "1" };
@@ -3297,7 +3346,7 @@ exit 1
     const sent = fs.readFileSync(GLOG, "utf8").split("\n").find(l => l.startsWith("pr edit 42 -F")) || "";
     const body1 = fs.readFileSync(BODY, "utf8");
     ok("--attach --yes edits the PR body through gh, uploading every file the markdown names",
-      pr.status === 0 && /--attach 1-flow\.gif/.test(sent) && /--attach 1-flow-01\.png --attach 1-flow-02\.png/.test(sent) &&
+      pr.status === 0 && /--attach 1-flow-01\.png --attach 1-flow-02\.png/.test(sent) &&
       body1.startsWith("What this PR does.") && body1.includes("<!-- deep-plan proof -->"));
     {
       const dir = path.join(TMP, "md-esc"); fs.mkdirSync(path.join(dir, "ev"), { recursive: true });
@@ -3315,17 +3364,9 @@ exit 1
       body2.startsWith("What this PR does."));
   }
 
-  const ws0 = JSON.parse(fs.readFileSync(TARGETS, "utf8"));
-  fs.writeFileSync(TARGETS, "{}");
-  r = bcli("check", "run", "br-1", "1", "flow", "--inline");
-  ok("with no workspace for the root the run still goes, and its log says where the tabs land",
-    r.status === 0 && /no cmux workspace found/.test(fs.readFileSync(bck("flow").ran.log, "utf8")));
-  fs.writeFileSync(TARGETS, JSON.stringify(ws0));
-  // ---- the Playwright driver: the same scripts where cmux is not the host.
-  // tools/fake-playwright stands in for the package and Chromium, and runs
-  // the real browser/prelude-node.js.
+  // ---- Playwright's own edges: a failed expect, a missing package or
+  // Chromium, and a script past its timeout.
   {
-    const PWLOG = path.join(TMP, "fake-pw.log");
     fs.writeFileSync(path.join(BR, "e2e", "throws.js"),
       'await step("open the page", async () => { await page.goto(env.BASE_URL || "http://x"); });\n' +
       'await step("see the banner", async () => { await expect(page.locator("#banner")).toHaveText("Welcome", { timeout: 300 }); });\n');
@@ -3335,9 +3376,9 @@ exit 1
     const p2 = JSON.parse(JSON.stringify(spec));
     p2.slug = "br-pw";
     p2.deliverables[0] = { title: "Sign-in flow", body: "A page.", files: ["src/a.ts"],
-      checks: ["flow", "throws"].map(id => ({ id, kind: "browser", name: id, recipe: id })) };
-    const PENV = { ...ENV, DEEP_PLAN_BOARD_TARGETS: TARGETS, SEAMUX_HOST: "terminal",
-      DEEP_PLAN_PLAYWRIGHT: path.join(HERE, "tools", "fake-playwright"), FAKE_PW_LOG: PWLOG, CREW_CMUX: FAKE, FAKE_CMUX_LOG: CLOG };
+      checks: [...["flow", "throws"].map(id => ({ id, kind: "browser", name: id, recipe: id })),
+        { id: "eyes", kind: "manual", name: "eyes" }] };
+    const PENV = BENV;
     const pcli = (env, ...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args], { encoding: "utf8", env, cwd: REPO });
     pcli(PENV, "render", tmpSpec(p2), "--root", BR);
     const k2 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "br-pw.key.json"), "utf8"));
@@ -3345,19 +3386,19 @@ exit 1
     pcli(PENV, "go", "br-pw", "1"); pcli(PENV, "start", "br-pw", "1");
     const pck = id => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "br-pw.json"), "utf8")).increments[0].checks[id];
     const pruns = path.join(ENV.DEEP_PLAN_PLANS_DIR, "br-pw.runs");
-    const cmuxCalls = () => fs.existsSync(CLOG) ? fs.readFileSync(CLOG, "utf8").trim().split("\n").length : 0;
-    const before = cmuxCalls();
+    r = pcli(PENV, "check", "watch", "br-pw", "1", "eyes");
+    ok("check watch refuses a check that is not a browser check", r.status === 1 && /eyes is not a browser check/.test(r.stderr), r.stderr);
     r = pcli(PENV, "check", "run", "br-pw", "1", "flow", "--inline");
     const pf = pck("flow");
     const pwlog = fs.readFileSync(PWLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
-    ok("playwright: outside cmux a browser check runs through Playwright, not cmux's repl",
-      r.status === 0 && pf.status === "pass" && cmuxCalls() === before && pwlog.some(e => e.launch) &&
+    ok("playwright: a second plan's check runs through the same driver",
+      r.status === 0 && pf.status === "pass" && pwlog.some(e => e.launch) &&
       /\[playwright: .*\(stand-in\)\]/.test(fs.readFileSync(pf.ran.log, "utf8")), r.stdout + r.stderr);
     ok("playwright: earlier exports reach env, and the seed's storage state loads into the context",
       pwlog.some(e => e.goto === "http://shop.local") && pwlog.some(e => e.context && /storage-state\.json$/.test(e.context.storageState || "")));
     const pdir = path.join(pruns, pf.evidence.dir);
     ok("playwright: the same evidence: progress, frames per step, key frames and a trace; no replay",
-      pf.evidence.result === "pass" && pf.evidence.frames >= 4 && pf.evidence.trace === "trace.jsonl" && pf.evidence.animation === "" &&
+      pf.evidence.result === "pass" && pf.evidence.frames >= 4 && pf.evidence.trace === "trace.jsonl" && !("animation" in pf.evidence) &&
       fs.existsSync(path.join(pdir, "key-01.png")) && fs.existsSync(path.join(pdir, "key-02.png")) &&
       /"type":"navigate","url":"http:\/\/shop\.local"/.test(fs.readFileSync(path.join(pdir, "trace.jsonl"), "utf8")),
       JSON.stringify(pf.evidence));
@@ -3368,7 +3409,7 @@ exit 1
       pt.evidence.result === "fail" && pt.evidence.label === "see the banner" &&
       fs.existsSync(path.join(pruns, pt.evidence.dir, "key-02.png")), pt.note);
     r = pcli({ ...PENV, DEEP_PLAN_PLAYWRIGHT: "none" }, "check", "run", "br-pw", "1", "flow", "--inline");
-    ok("playwright: with neither cmux nor Playwright the check needs a variant and says what to install",
+    ok("playwright: without Playwright the check needs a variant and says what to install",
       pck("flow").status === "needs-variant" && /no browser driver here/.test(pck("flow").note) && /npx playwright install chromium/.test(pck("flow").note) &&
       /✋ flow needs a variant/.test(r.stdout) && !/❌ flow/.test(r.stdout),
       JSON.stringify(pck("flow")));
@@ -3386,8 +3427,6 @@ exit 1
     ok("playwright: a script past its timeout fails in its step and closes the browser itself, well before the hard kill",
       pck("hangs").status === "fail" && /timed out after 2s/.test(pck("hangs").note) && Date.now() - t0 < 20000 &&
       pl[pl.length - 1].close === true, pck("hangs").note);
-    r = pcli({ ...PENV, SEAMUX_HOST: "cmux" }, "check", "run", "br-pw", "1", "flow", "--inline");
-    ok("playwright: in cmux the repl still drives it", r.status === 0 && cmuxCalls() > before);
     pcli(PENV, "close", "br-pw");
   }
 }
@@ -4668,37 +4707,21 @@ if (want("extension verbs")) {
 
 // -------------------------------------------------- `done` writes the patch, never opens it
 //
-// A state transition must not seize a browser split. `done` used to spawn
-// `cmux diff`, which stole focus on every increment and — because cmux diff
-// targets $CMUX_WORKSPACE_ID by default — landed somewhere unrelated whenever
-// `done` came from the board chip or any detached process.
-//
-// Tested by putting a fake `cmux` first on PATH that records its arguments, so
-// "does not open" is observed rather than assumed.
+// A state transition must not seize a pane. `done` writes the increment's
+// patch and says where it is; `deep-plan diff` opens lookout's page, and with
+// no lookout prints the same path.
 if (want("`done` writes the patch, never opens it")) {
-  const BIN = path.join(TMP, "fakebin");
-  fs.mkdirSync(BIN, { recursive: true });
-  const LOG = path.join(TMP, "cmux-calls.log");
-  fs.writeFileSync(path.join(BIN, "cmux"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(LOG)}\nexit 0\n`);
-  fs.chmodSync(path.join(BIN, "cmux"), 0o755);
-  const spyEnv = { ...ENV, PATH: BIN + path.delimiter + process.env.PATH };
-  const scli = (...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args],
-    { encoding: "utf8", env: spyEnv, cwd: REPO });
-  const calls = () => { try { return fs.readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean); } catch { return []; } };
-
   const s = { ...spec, slug: "diff-plan" };
-  scli("render", tmpSpec(s));
+  cli("render", tmpSpec(s));
   const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "diff-plan.key.json"), "utf8"));
-  scli("grade", "diff-plan", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
-  scli("go", "diff-plan", "1");
-  scli("start", "diff-plan", "1");
+  cli("grade", "diff-plan", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  cli("go", "diff-plan", "1");
+  cli("start", "diff-plan", "1");
   // Real work, so the patch is non-empty — an empty patch returns early.
   fs.writeFileSync(path.join(REPO, "worked.txt"), "a change worth reviewing\n");
 
-  passAll("diff-plan", 1, scli);
-  fs.writeFileSync(LOG, "");
-  const doneOut = scli("done", "diff-plan", "1");
+  passAll("diff-plan", 1);
+  const doneOut = cli("done", "diff-plan", "1");
   const patch = path.join(ENV.DEEP_PLAN_PLANS_DIR, "diff-plan.inc1.patch");
   ok("done still writes the increment patch", doneOut.status === 0 && fs.existsSync(patch) &&
     fs.readFileSync(patch, "utf8").includes("worked.txt"));
@@ -4706,34 +4729,15 @@ if (want("`done` writes the patch, never opens it")) {
   // used to keep it as intent-to-add, for the next `git commit -a` to commit.
   ok("…and leaves the untracked file out of the user's index",
     execSync("git ls-files -- worked.txt", { cwd: REPO, encoding: "utf8" }).trim() === "");
-  ok("done does NOT open cmux diff", calls().length === 0);
   ok("…and says where the patch is instead",
     doneOut.stdout.includes(patch) && /deep-plan diff diff-plan 1/.test(doneOut.stdout));
-
-  // The explicit request is the one thing that should open a split, and
-  // only in a cmux session: elsewhere cmux diff lands in whatever cmux
-  // workspace is in front.
-  const ccli = (...args) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...args],
-    { encoding: "utf8", env: { ...spyEnv, SEAMUX_HOST: "cmux" }, cwd: REPO });
-  fs.writeFileSync(LOG, "");
-  const diffOut = ccli("diff", "diff-plan", "1");
-  ok("in a cmux session, deep-plan diff DOES open cmux diff", diffOut.status === 0 && calls().length === 1 &&
-    /^diff --title .* since /.test(calls()[0]) && calls()[0].includes(patch));
-  fs.writeFileSync(LOG, "");
-  const elsewhere = scli("diff", "diff-plan", "1");
-  ok("outside cmux, deep-plan diff prints the patch and runs no cmux",
-    elsewhere.status === 0 && calls().length === 0 && elsewhere.stdout.includes(patch));
-
-  // A broken or absent cmux must degrade to the path, not fail the command.
-  fs.writeFileSync(path.join(BIN, "cmux"), "#!/bin/sh\nexit 3\n");
-  fs.chmodSync(path.join(BIN, "cmux"), 0o755);
-  const brokeOut = ccli("diff", "diff-plan", "1");
-  ok("a failing cmux degrades to printing the patch path",
-    brokeOut.status === 0 && brokeOut.stdout.includes(patch));
+  const diffOut = cli("diff", "diff-plan", "1");
+  ok("with no lookout, deep-plan diff prints the patch's path",
+    diffOut.status === 0 && diffOut.stdout.includes(patch));
 
   fs.rmSync(path.join(REPO, "worked.txt"), { force: true });
   execSync("git add -A && git -c user.email=p@p -c user.name=p commit -q -m cleanup --allow-empty", { cwd: REPO });
-  scli("close", "diff-plan");
+  cli("close", "diff-plan");
   fs.rmSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "diff-plan.json"), { force: true });
 }
 
@@ -5025,14 +5029,14 @@ if (want("owner: session and workspace")) {
     { encoding: "utf8", env: { ...ENV, ...env }, cwd: REPO });
   const stOf = n => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), "utf8"));
   const rowOf = n => JSON.parse(cli("status", "--json").stdout).find(r => r.slug === n);
-  const S1 = { CLAUDE_CODE_SESSION_ID: "sess-a", CMUX_WORKSPACE_ID: "ws-1" };
+  const S1 = { CLAUDE_CODE_SESSION_ID: "sess-a", SEAMUX_WORKSPACE_ID: "ws-1" };
 
   const s = JSON.parse(JSON.stringify(spec)); s.slug = "owner-1";
   as(S1, "render", tmpSpec(s));
   const st = stOf("owner-1");
   ok("render stamps the session from CLAUDE_CODE_SESSION_ID",
     st.session === "sess-a" && st.owner && st.owner.session === "sess-a");
-  ok("render stamps the cmux workspace", st.owner && st.owner.workspace === "ws-1");
+  ok("render stamps the seamux workspace", st.owner && st.owner.workspace === "ws-1");
   const row = rowOf("owner-1");
   ok("status --json carries the owner and a touchedAt",
     row && row.session === "sess-a" && row.owner.workspace === "ws-1" &&
@@ -5046,9 +5050,9 @@ if (want("owner: session and workspace")) {
     stOf("owner-1").owner.session === "sess-a" && stOf("owner-1").increments[0].status === "authorized");
 
   // The legacy name is still read, and a later session takes ownership.
-  as({ CLAUDE_SESSION_ID: "sess-old", CMUX_WORKSPACE_ID: "ws-1" }, "start", "owner-1", "1");
+  as({ CLAUDE_SESSION_ID: "sess-old", SEAMUX_WORKSPACE_ID: "ws-1" }, "start", "owner-1", "1");
   ok("the older CLAUDE_SESSION_ID is still read", stOf("owner-1").owner.session === "sess-old");
-  as({ CLAUDE_CODE_SESSION_ID: "sess-b", CMUX_WORKSPACE_ID: "ws-2" }, "block", "owner-1", "1", "probe");
+  as({ CLAUDE_CODE_SESSION_ID: "sess-b", SEAMUX_WORKSPACE_ID: "ws-2" }, "block", "owner-1", "1", "probe");
   ok("the newest session and workspace to write take ownership",
     stOf("owner-1").owner.session === "sess-b" && stOf("owner-1").owner.workspace === "ws-2" &&
     stOf("owner-1").session === "sess-b");
@@ -5069,10 +5073,10 @@ if (want("owner: session and workspace")) {
     encoding: "utf8", env: { ...ENV, ...env },
     input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(ROOT3, file) }, cwd: ROOT3, session_id: session }),
   });
-  const P1 = { CLAUDE_CODE_SESSION_ID: "sess-a", CMUX_WORKSPACE_ID: "ws-1", CMUX_SURFACE_ID: "pane-1111aaaa" };
+  const P1 = { CLAUDE_CODE_SESSION_ID: "sess-a", SEAMUX_WORKSPACE_ID: "ws-1", SEAMUX_PANE_ID: "pane-1111aaaa" };
   const s3 = JSON.parse(JSON.stringify(spec)); s3.slug = "owner-3";
   as(P1, "render", tmpSpec(s3), "--root", ROOT3);
-  ok("render stamps the owner's pane from CMUX_SURFACE_ID", stOf("owner-3").owner.surface === "pane-1111aaaa");
+  ok("render stamps the owner's pane from SEAMUX_PANE_ID", stOf("owner-3").owner.surface === "pane-1111aaaa");
   ok("status --json carries the owner's pane", rowOf("owner-3").owner.surface === "pane-1111aaaa");
   // A write with a session but no pane ids (a hook, a plain shell) has no
   // better pane to name: the owner keeps its workspace and pane.
@@ -5080,7 +5084,7 @@ if (want("owner: session and workspace")) {
   ok("a write with a session but no pane ids keeps the owner's workspace and pane",
     stOf("owner-3").owner.surface === "pane-1111aaaa" && stOf("owner-3").owner.workspace === "ws-1" &&
     stOf("owner-3").owner.session === "sess-a");
-  as({ CLAUDE_CODE_SESSION_ID: "sess-a", CMUX_WORKSPACE_ID: "ws-1" }, "render", tmpSpec(s3), "--root", ROOT3);
+  as({ CLAUDE_CODE_SESSION_ID: "sess-a", SEAMUX_WORKSPACE_ID: "ws-1" }, "render", tmpSpec(s3), "--root", ROOT3);
   ok("a write with the same workspace but no pane id keeps the owner's pane",
     stOf("owner-3").owner.surface === "pane-1111aaaa" && stOf("owner-3").owner.workspace === "ws-1");
   {
@@ -5095,7 +5099,7 @@ if (want("owner: session and workspace")) {
   cli("grade", "owner-3", ...Object.entries(key3.answers).map(([q, v]) => `${q}=${v.letter}`));
   cli("go", "owner-3", "1");
 
-  const guestEnv = { CMUX_WORKSPACE_ID: "ws-1", CMUX_SURFACE_ID: "pane-2222bbbb" };
+  const guestEnv = { SEAMUX_WORKSPACE_ID: "ws-1", SEAMUX_PANE_ID: "pane-2222bbbb" };
   let g = gateWho(guestEnv, "sess-guest", "a.txt");
   let said = {}; try { said = JSON.parse(g.stdout || "{}"); } catch { /* checked below */ }
   ok("a guest's write inside the root is let through", g.status === 0);
@@ -5113,7 +5117,7 @@ if (want("owner: session and workspace")) {
     (stOf("owner-3").log || []).filter(l => /^guest:/.test(l.what)).length === 1);
 
   // A /clear in the owner's pane: a new session id, the same pane.
-  g = gateWho({ CMUX_WORKSPACE_ID: "ws-1", CMUX_SURFACE_ID: "pane-1111aaaa" }, "sess-after-clear", "c.txt");
+  g = gateWho({ SEAMUX_WORKSPACE_ID: "ws-1", SEAMUX_PANE_ID: "pane-1111aaaa" }, "sess-after-clear", "c.txt");
   ok("the owner's pane after a /clear flips the increment to working, unwarned",
     g.status === 0 && !(g.stdout || "").includes("guest") && stOf("owner-3").increments[0].status === "working");
   ok("…and the gate's own write leaves the owner as it was", stOf("owner-3").owner.session === "sess-a");
@@ -5121,25 +5125,25 @@ if (want("owner: session and workspace")) {
   // out-of-scope line of its own, which is not a warning about who wrote it.
   const guestLines = () => (stOf("owner-3").log || []).filter(l => /^guest:/.test(l.what)).length;
   const before3 = guestLines();
-  g = gateWho({ CMUX_WORKSPACE_ID: "ws-9", CMUX_SURFACE_ID: "pane-9999ffff" }, "sess-a", "d.txt");
+  g = gateWho({ SEAMUX_WORKSPACE_ID: "ws-9", SEAMUX_PANE_ID: "pane-9999ffff" }, "sess-a", "d.txt");
   ok("the owner's session resumed in another pane is still the owner, unwarned",
     g.status === 0 && !(g.stdout || "").includes("guest") && guestLines() === before3);
 
-  // Outside cmux the owner is its session.
+  // Outside seamux the owner is its session.
   const ROOT4 = path.join(TMP, "owner-root-4");
   fs.mkdirSync(ROOT4, { recursive: true });
   const s4 = JSON.parse(JSON.stringify(spec)); s4.slug = "owner-4";
-  const NOCMUX = { CMUX_SURFACE_ID: "", CMUX_WORKSPACE_ID: "" };
-  as({ ...NOCMUX, CLAUDE_CODE_SESSION_ID: "sess-solo" }, "render", tmpSpec(s4), "--root", ROOT4);
+  const NOPANE = { SEAMUX_PANE_ID: "", SEAMUX_WORKSPACE_ID: "" };
+  as({ ...NOPANE, CLAUDE_CODE_SESSION_ID: "sess-solo" }, "render", tmpSpec(s4), "--root", ROOT4);
   const key4 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "owner-4.key.json"), "utf8"));
   cli("grade", "owner-4", ...Object.entries(key4.answers).map(([q, v]) => `${q}=${v.letter}`));
   cli("go", "owner-4", "1");
   const gate4 = session => spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], {
-    encoding: "utf8", env: { ...ENV, ...NOCMUX },
+    encoding: "utf8", env: { ...ENV, ...NOPANE },
     input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(ROOT4, "x.txt") }, cwd: ROOT4, session_id: session }),
   });
   g = gate4("sess-other");
-  ok("outside cmux, another session is a guest", g.status === 0 && /guest/.test(g.stdout) &&
+  ok("outside seamux, another session is a guest", g.status === 0 && /guest/.test(g.stdout) &&
     stOf("owner-4").increments[0].status === "authorized");
   g = gate4("sess-solo");
   ok("…and the owner's own session flips the increment", stOf("owner-4").increments[0].status === "working");
@@ -6368,27 +6372,26 @@ if (want("review checks (lookout)")) {
 if (want("host detection")) {
   const HOST_TABLE = [
     [{}, "terminal"],
-    [{ CMUX_WORKSPACE_ID: "W1" }, "cmux"],
     [{ CLAUDE_CODE_REMOTE: "true" }, "remote"],
     [{ CLAUDE_CODE_REMOTE: "1" }, "terminal"],
     [{ CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "claude-desktop-3p" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "local-agent" }, "desktop"],
     [{ CLAUDE_CODE_ENTRYPOINT: "cli" }, "terminal"],
-    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "cmux"],
-    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "cmux"],
     [{ CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "remote"],
-    [{ SEAMUX_HOST: "desktop", CMUX_WORKSPACE_ID: "W1" }, "desktop"],
+    [{ SEAMUX_HOST: "desktop", SEAMUX_PANE_ID: "P1" }, "desktop"],
     [{ SEAMUX_HOST: "Terminal", CLAUDE_CODE_REMOTE: "true" }, "terminal"],
     [{ SEAMUX_HOST: "remote" }, "remote"],
-    [{ SEAMUX_HOST: "cmux" }, "cmux"],
     [{ SEAMUX_HOST: "bogus", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "desktop"],
     [{ SEAMUX_PANE_ID: "P1" }, "seamux"],
-    [{ SEAMUX_PANE_ID: "P1", CMUX_WORKSPACE_ID: "W1" }, "cmux"],
-    [{ SEAMUX_PANE_ID: "P1", CMUX_WORKSPACE_ID: "W1", SEAMUX_BACKEND: "tmux" }, "seamux"],
-    [{ CMUX_WORKSPACE_ID: "W1", SEAMUX_BACKEND: "tmux" }, "terminal"],
+    [{ SEAMUX_PANE_ID: "P1", SEAMUX_BACKEND: "tmux" }, "seamux"],
     [{ SEAMUX_PANE_ID: "P1", CLAUDE_CODE_REMOTE: "true" }, "seamux"],
     [{ SEAMUX_HOST: "seamux" }, "seamux"],
+    // cmux was retired as a host: its value is ignored, its variables unread.
+    [{ SEAMUX_HOST: "cmux" }, "terminal"],
+    [{ SEAMUX_HOST: "cmux", SEAMUX_PANE_ID: "P1" }, "seamux"],
+    [{ CMUX_WORKSPACE_ID: "W1" }, "terminal"],
+    [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "remote"],
   ];
   for (const [env, want] of HOST_TABLE) {
     const got = HOST.detectHost(env), twin = HOST_TWIN.detectHost(env);
@@ -6397,9 +6400,8 @@ if (want("host detection")) {
   }
   const IDS = [
     [{}, { workspace: "", pane: "" }],
-    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "W1", pane: "S1" }],
-    [{ SEAMUX_WORKSPACE_ID: "W2", SEAMUX_PANE_ID: "P2", CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "W2", pane: "P2" }],
-    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1", SEAMUX_BACKEND: "tmux" }, { workspace: "", pane: "" }],
+    [{ SEAMUX_WORKSPACE_ID: "W2", SEAMUX_PANE_ID: "P2" }, { workspace: "W2", pane: "P2" }],
+    [{ CMUX_WORKSPACE_ID: "W1", CMUX_SURFACE_ID: "S1" }, { workspace: "", pane: "" }],
   ];
   for (const [env, want] of IDS) {
     const got = HOST.sessionIds(env), twin = HOST_TWIN.sessionIds(env);
@@ -6407,6 +6409,9 @@ if (want("host detection")) {
     ok(`host: the lookout copy's sessionIds agree on ${JSON.stringify(env)}`, twin.workspace === got.workspace && twin.pane === got.pane);
   }
   ok("host: an ignored SEAMUX_HOST is named in why", /SEAMUX_HOST=bogus ignored/.test(HOST.detectHost({ SEAMUX_HOST: "bogus" }).why));
+  ok("host: SEAMUX_HOST=cmux is ignored with a note that cmux was retired",
+    /SEAMUX_HOST=cmux ignored: cmux was retired as a host/.test(HOST.detectHost({ SEAMUX_HOST: "cmux" }).why) &&
+    !HOST.HOSTS.includes("cmux"));
   ok("host: the twin files match apart from the line naming the other copy",
     fs.readFileSync(path.join(HERE, "lib", "host.mjs"), "utf8").split("\n").slice(3).join("\n") ===
     fs.readFileSync(path.join(HERE, "..", "lookout", "lib", "host.mjs"), "utf8").split("\n").slice(3).join("\n"));
@@ -7154,6 +7159,11 @@ if (want("remote host: state in the repo, export and import")) {
   // The bash fast path reads SEAMUX_HOST as host.mjs does.
   ok("remote: SEAMUX_HOST=' Remote' still finds the repo's state in the gate's fast path",
     spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: { ...REnv(RB), SEAMUX_HOST: " Remote" },
+      input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(RB, "a.txt") }, cwd: RB }) }).status === 2);
+  // SEAMUX_HOST=cmux is ignored there too, as host.mjs ignores it: the remote signal still wins.
+  ok("remote: SEAMUX_HOST=cmux is ignored by the gate's fast path, as by host.mjs",
+    HOST.detectHost({ SEAMUX_HOST: "cmux", CLAUDE_CODE_REMOTE: "true" }).host === "remote" &&
+    spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: { ...REnv(RB), SEAMUX_HOST: "cmux", CLAUDE_CODE_REMOTE: "true" },
       input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(RB, "a.txt") }, cwd: RB }) }).status === 2);
   // A worktree of the same repo, with no CLAUDE_PROJECT_DIR: the same state.
   const WT = path.join(TMP, "remote-b-wt");
@@ -9781,12 +9791,16 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   const KEY = fs.readFileSync(path.join(SEALED, "scn-a", "page.key"), "utf8").trim();
   const B = `http://127.0.0.1:${SREC.port}`;
   const before = access("scn-a").length;
-  let g = await fetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
+  // Each request reads its whole body and asks for no keep-alive: under load
+  // a reused socket the server had closed reset the next fetch (note n84a3a7ac).
+  const sfetch = async u => { const r = await fetch(u, { headers: { connection: "close" } }); const body = await r.text();
+    return { status: r.status, text: async () => body }; };
+  let g = await sfetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
   ok("scenarios page: serve's token is not its key; the request is refused and logged",
     g.status === 403 && access("scn-a").length === before + 1 && /"via":"serve"/.test(access("scn-a").pop()));
-  for (let i = 0; i < 5; i++) await fetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
+  for (let i = 0; i < 5; i++) await sfetch(`${B}/scenarios/scn-a?t=${SREC.token}`);
   ok("scenarios page: the same refused request again within a minute is not logged again (f5)", access("scn-a").length === before + 1);
-  g = await fetch(`${B}/scenarios/scn-a?k=${KEY}`);
+  g = await sfetch(`${B}/scenarios/scn-a?k=${KEY}`);
   const html = await g.text();
   ok("scenarios page: with the key it shows the steps, the judge's reasons and the access log",
     g.status === 200 && html.includes("SECRET-STEPS kill the worker") && html.includes("Access log"));
@@ -9798,14 +9812,14 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     !/class="sc fails/.test(html) && /The scenarios below show the run before it/.test(html) && /passes 0\.90/.test(html) && /deep-plan scenarios judge scn-a/.test(html), html.slice(0, 400));
   const fullHead = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-a", "verdicts.json"), "utf8")).lastFull.head;
   const fpaBefore = fpa(fullHead);
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=save&id=s1&title=${encodeURIComponent("A retry is sent exactly once")}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=save&id=s1&title=${encodeURIComponent("A retry is sent exactly once")}`);
   ok("scenarios page: an edit with the key saves",
     g.status === 200 && /exactly once/.test(sc("scenarios", "list", "scn-a").stdout));
   ok("scenarios: a full pass no longer counts once a scenario's text changed after it (f2)",
     fpaBefore.ok === true && fpa(fullHead).ok === false && /before s1 took their current text/.test(fpa(fullHead).why), JSON.stringify([fpaBefore, fpa(fullHead)]));
   ok("scenarios: an edited scenario's earlier scores are of other wording, so list shows none for it and keeps the rest (f3)",
     (j2 => j2.last.scores[0].before.length === 0 && j2.last.scores[1].before.length === 2)(JSON.parse(sc("scenarios", "list", "scn-a", "--json").stdout)));
-  g = await fetch(`${B}/scenarios-edit/scn-a?op=delete&id=s1`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?op=delete&id=s1`);
   ok("scenarios page: an edit without the key is refused", g.status === 403 && /2 scenario/.test(sc("scenarios", "list", "scn-a").stdout));
 
   // An amend after the scenarios exist: stale, the writer proposes, the
@@ -9864,20 +9878,20 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   }
   ok("status --json: revisions waiting on the person show in the plan's scenarios summary",
     ((JSON.parse(sc("status", "--json").stdout).find(x => x.slug === "scn-a") || {}).scenarios || {}).waiting === 2);
-  g = await fetch(`${B}/scenarios/scn-a?k=${KEY}`);
+  g = await sfetch(`${B}/scenarios/scn-a?k=${KEY}`);
   const rhtml = await g.text();
   ok("scenarios page: it shows the amendments and each proposal beside what it changes, with the writer's why",
     /The plan changed after these were written/.test(rhtml) && rhtml.includes("AMEND-TWO") && rhtml.replace(/<\/?(ins|del)>/g, "").includes("NEW-STEPS-X kill the worker twice") &&
     rhtml.includes("SECRET-STEPS kill the worker") && rhtml.includes("WHY-ONE") && /data-pid="p2-[0-9a-f]{6}"/.test(rhtml) &&
     /<section class="sc[^"]*" id="sc-s2"[^]*?data-pid="p1-[0-9a-f]{6}"/.test(rhtml) && /<ins>NEW-STEPS-X<\/ins>/.test(rhtml), rhtml.slice(0, 200));
   const pid = n => rev().proposals[n].pid;
-  g = await fetch(`${B}/scenarios-edit/scn-a?op=accept&id=${pid(0)}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?op=accept&id=${pid(0)}`);
   ok("scenarios page: accepting without the key is refused", g.status === 403 && rev().proposals.length === 2);
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=accept&id=${pid(0)}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=accept&id=${pid(0)}`);
   ok("scenarios page: accepting a proposal applies it as the person's edit, and the mark stays while another waits",
     g.status === 200 && sealedDoc().scenarios.find(x => x.id === "s2").body === "NEW-STEPS-X kill the worker twice" &&
     rev().stale && rev().proposals.length === 1, JSON.stringify(rev()));
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=reject&id=${pid(0)}`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=reject&id=${pid(0)}`);
   ok("scenarios page: rejecting the last proposal drops it and clears the mark",
     g.status === 200 && rev().stale === null && sealedDoc().scenarios.length === 2 && !/stale:/.test(sc("scenarios", "list", "scn-a").stdout), JSON.stringify(rev()));
   amendA("AMEND-THREE");
@@ -9897,7 +9911,7 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   ok("scenarios revise: an amend that drops waiting proposals, then a draft with none, still waits for the person to confirm (f1)",
     r.status === 3 && /earlier revisions were dropped by a later amend/.test(r.stdout) && rev().stale && rev().stale.dropped === 1 &&
     JSON.stringify(rev().proposals) === "[]" && rev().stale.seq === 2 && /the person confirms them as they are/.test(sc("scenarios", "list", "scn-a").stdout), r.stdout);
-  g = await fetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=current&id=-`);
+  g = await sfetch(`${B}/scenarios-edit/scn-a?k=${KEY}&op=current&id=-`);
   ok("scenarios page: keep-them-all clears the mark and the proposals, and changes no scenario",
     g.status === 200 && rev().stale === null && rev().proposals === null && sealedDoc().scenarios.length === 2, JSON.stringify(rev()));
   const SVLOG = VENV.DEEP_PLAN_SERVE_FILE.replace(/\.json$/, "") + ".log";

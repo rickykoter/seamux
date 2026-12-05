@@ -33,7 +33,7 @@ are told when it ends.
 
 ## When there is no Bosun
 
-The Bosun runs only in the seamux app, on its tmux backend. In cmux, a plain
+The Bosun runs only in the seamux app, on its tmux backend. In a plain
 terminal, Claude desktop or a cloud session there is usually none. Then say
 so in one line and answer the question now, with this session's own tools:
 the repos you can read, and any MCP servers this session has. Don't make the

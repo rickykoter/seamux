@@ -205,7 +205,7 @@ fn decisions_merge_oldest_first_from_every_source() {
     for d in &frame.decisions {
         match d {
             Decision::Question { ws, surface, questions, .. } => {
-                assert_eq!((ws.as_str(), surface.as_str()), (WS_A, SURF_A), "the live surface, as cmux spells it");
+                assert_eq!((ws.as_str(), surface.as_str()), (WS_A, SURF_A), "the live surface, as the wall spells it");
                 assert_eq!(questions[0].options.len(), 2);
                 assert_eq!(questions[0].options[0].label, "Re-enable");
             }
@@ -329,7 +329,7 @@ fn the_poll_records_only_what_no_hook_reported() {
     assert_eq!(gaps.flush(&h, NOW + 1000 + grace - 1), 0, "still within the grace");
     assert_eq!(gaps.flush(&h, NOW + 1000 + grace), 1);
 
-    // An ask the hook reported a moment after cmux showed it: not doubled.
+    // An ask the hook reported a moment after the wall showed it: not doubled.
     gaps.observe(&[tile(SURF_A, WS_A, &a, "needs_input")], NOW + 60_000);
     let hook = Entry { at: NOW + 60_400, ws: WS_A.into(), surface: SURF_A.into(), state: "needs_input".into(), source: "hook".into(), detail: "ask".into() };
     history::append(&h, &hook).unwrap();
@@ -348,7 +348,7 @@ fn a_hook_files_workspace_matches_in_any_case() {
     f.write(&format!("state/asked-{}", WS_A.to_lowercase()), "Go?");
     let frame = primed(inputs(&f, json!([]), vec![])).build(&[tile(SURF_A, WS_A, &a, "idle")], NOW);
     match frame.decisions.as_slice() {
-        [Decision::Asked { ws, surface, .. }] => assert_eq!((ws.as_str(), surface.as_str()), (WS_A, SURF_A), "cmux's spelling"),
+        [Decision::Asked { ws, surface, .. }] => assert_eq!((ws.as_str(), surface.as_str()), (WS_A, SURF_A), "the wall's spelling"),
         other => panic!("{other:?}"),
     }
 }
@@ -654,7 +654,7 @@ fn an_asked_card_points_at_the_pane_that_was_asked() {
 fn the_frame_carries_each_live_workspaces_pr_and_ci_as_last_published() {
     let f = Fixture::new("pr");
     fs::create_dir_all(f.p("tmux")).unwrap();
-    // The sidebar cache keys cmux's id in whatever case; the tile's is kept.
+    // The sidebar cache keys the id in whatever case; the tile's is kept.
     f.write("state/board-sidebar.json", &json!({
         WS_A.to_ascii_lowercase(): {"at": 1, "row": {"desc": "ci:fail review:changes pr:draft", "pr": "12", "pr_state": "open", "pr_url": "https://x/12"}},
         WS_GONE: {"at": 1, "row": {"desc": "ci:pass", "pr": "3"}},
