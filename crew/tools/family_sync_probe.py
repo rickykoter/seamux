@@ -34,6 +34,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crew_impl  # noqa: E402  (beside this probe)
 import tmux_fixture  # noqa: E402  (beside this probe)
 
+# The real node binary, found with the caller's HOME: a version manager's
+# shim (asdf) cannot pick a node under the probe's temp HOME.
+NODE = subprocess.run(["node", "-p", "process.execPath"], capture_output=True, text=True).stdout.strip() or "node"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SYNC = crew_impl.argv("crew-sync")
@@ -164,8 +168,9 @@ with tempfile.TemporaryDirectory(prefix="family-sync-") as t:
     check("a second sync sets no color (the colour registry and Peacock are as they were)",
           (palette(), peacock()) == before)
 
-    subprocess.run(["node", os.path.join(REPO, "deep-plan", "deep_plan.mjs"), "close", "example-auth-revamp"],
-                   env=env, capture_output=True)
+    r = subprocess.run([NODE, os.path.join(REPO, "deep-plan", "deep_plan.mjs"), "close", "example-auth-revamp"],
+                       env=env, capture_output=True, text=True)
+    check("deep-plan closes the family", r.returncode == 0, r.stdout[-300:] + r.stderr[-300:])
     w = sync()
     c = colors()
     check("a closed family gives each child its color from before",

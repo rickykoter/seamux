@@ -115,6 +115,14 @@
 
   function poll(){
     fetch(q("/check/evidence")).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.ok === false && /no plan |no increment |has no check /.test(j.detail || "")) {
+        // The engine refused: no such plan, increment or check. Say so and
+        // stop; asking again gets the same answer. Other refusals (a slow
+        // engine) poll again below.
+        said.className = "fail"; saidTxt.textContent = j.detail || "deep-plan has no such check"; saidTxt.title = saidTxt.textContent;
+        sub.textContent = "no such check";
+        return;
+      }
       if (j && j.ok !== false) {
         var key = JSON.stringify(j);
         if (key !== seen) {

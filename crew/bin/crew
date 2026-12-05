@@ -36,7 +36,6 @@ CREW_HOME="$(cd -P -- "$(dirname -- "$_src")/.." && pwd)"
 # that root here first. CREW_LIVE is for tests.
 LIVE="${CREW_LIVE:-$HOME/.config/cmux/crew}"
 SETTINGS="$HOME/.claude/settings.json"
-SIDEBAR_DIR="$HOME/.config/cmux/sidebars"
 STATE="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-crew"
 LOCALBIN="$HOME/.local/bin"
 MONOLITH="${CREW_MONOLITH:-__MAIN_REPO__}"
@@ -413,13 +412,7 @@ cmd_apply() {
     ok "linked $linked commands into $LOCALBIN"
   fi
 
-  # 2. the Swift sidebar board is retired (the board is the app's /board tab):
-  #    remove a copy an earlier apply installed.
-  if [ -f "$SIDEBAR_DIR/crew.swift" ]; then
-    rm -f "$SIDEBAR_DIR/crew.swift" && ok "removed the retired sidebar board ($SIDEBAR_DIR/crew.swift)"
-  fi
-
-  # 3. Claude hooks. The crew plugin wires them from its own hooks.json, so
+  # 2. Claude hooks. The crew plugin wires them from its own hooks.json, so
   #    apply writes none, and removes the settings.json entries the old apply
   #    wrote (they would fire every hook twice). A machine on the old install,
   #    with no crew plugin, keeps the old wiring until the bootstrap migrates it.
@@ -461,16 +454,16 @@ cmd_apply() {
     fi
   fi
 
-  # 3b. The deep-plan and restack commands for a human shell and the go chip.
+  # 2b. The deep-plan and restack commands for a human shell and the go chip.
   install_engine_shims
 
-  # 3c. The crew plugin's options -> integrations.json, for a machine where no
+  # 2c. The crew plugin's options -> integrations.json, for a machine where no
   #     session has run since they were set (the SessionStart hook does the same).
   "$SEAMUX" options --from-settings \
     && ok "integrations.json follows the crew plugin's options$(grep -q managedBy "$CREW_HOME/integrations.json" 2>/dev/null || echo ' (none set; earlier answers kept)')" \
     || warn "could not render the crew plugin's options into integrations.json"
 
-  # 3d. The status line and the phone-push flags: the two things a plugin
+  # 2d. The status line and the phone-push flags: the two things a plugin
   #     cannot set, merged into settings.json (additive, backed up).
   "$SEAMUX" merge_settings | sed 's/^/  /'
 
@@ -719,9 +712,6 @@ cmd_uninstall() {
       note "pid $_p in listen.pid is not the reconciler any more — left it alone"
     fi
     rm -f "$STATE/listen.pid"
-  fi
-  if [ -f "$SIDEBAR_DIR/crew.swift" ]; then
-    rm -f "$SIDEBAR_DIR/crew.swift" && ok "removed sidebar"
   fi
   # Crew's caches go, but not sandbox/: its registry is how crew-reclaim knows
   # a worktree still has a microVM (without it a running one reads as "never
@@ -1136,7 +1126,6 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   else
     bad "the destructive-command guard is off — claude plugin install bash-guard@seamux"
   fi
-  [ -f "$SIDEBAR_DIR/crew.swift" ] && warn "the retired sidebar board is still installed — crew apply removes it"
   if "$SEAMUX" crew-board-intent --selftest >/dev/null 2>&1; then
     ok "intent server routes + mermaid swap"
   else

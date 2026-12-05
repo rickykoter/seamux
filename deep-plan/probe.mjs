@@ -1955,6 +1955,8 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
       w.body.includes(`<title>flow · ${spec.slug} increment 1</title>`) && w.body.includes(`<h1 id="title">flow · ${spec.slug} increment 1</h1>`) &&
       !w.body.includes("__TITLE__") && w.body.includes("/* everforest:start */") &&
       w.body.includes('id="steps"') && w.body.includes('id="slider"'), w.body.slice(0, 300));
+    ok("serve: …and a check the plan does not have shows the engine's refusal and stops asking, where a slow engine is asked again",
+      /j\.ok === false && \/no plan \|no increment \|has no check \//.test(w.body) && w.body.includes('sub.textContent = "no such check"'));
     const bad = [await get(`${B}/plan/no-such-plan/check/1/flow`), await get(`${B}/plan/${spec.slug}/check/1/Bad%3Cid`),
       await get(`${B}/plan/${spec.slug}/check/x/flow`)];
     ok("serve: …and no page (nor token) for an unknown plan, a bad check id or increment",
@@ -3229,7 +3231,8 @@ if (want("browser checks: a repo script through Playwright")) {
     { encoding: "utf8", env: { ...BENV, SEAMUX_HOST: "remote" }, cwd: REPO });
   ok("check watch on a host nobody can reach says so, and where the evidence is",
     r.status === 0 && /no live page on this host \(remote\); deep-plan check evidence br-1 1 flow/.test(r.stdout), r.stdout + r.stderr);
-  ok("check tab is gone with cmux's repl", bcli("check", "tab", "br-1", "1", "flow").status !== 0);
+  { const t = bcli("check", "tab", "br-1", "1", "flow");
+    ok("check tab is gone with cmux's repl, and says what replaced it", t.status !== 0 && /check watch/.test(t.stderr + t.stdout)); }
   ok("the plan page's watch link opens the check's frames page in a new tab (the Dock, in the app)",
     /var w = el\("a", "dp-watch", "watch"\);/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")) &&
     /"\/check\/" \+ encodeURIComponent\(li\.getAttribute\("data-n"\)\)/.test(fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8")) &&

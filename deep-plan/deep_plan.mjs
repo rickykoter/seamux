@@ -8402,7 +8402,8 @@ switch (cmd) {
       need("check wait <slug> <n> [id...] [--timeout s]");
       process.exitCode = checkWait(slug, n, args.slice(3), flags.timeout > 0 ? flags.timeout : 540);
     }
-    else die('check list|run|status|evidence|tab|release|wait|pass|fail|reset <slug> <n> [<id>] ["<what you saw>"]');
+    else if (sub === "tab") die("check tab was removed: deep-plan check watch <slug> <n> <id> prints the run's frames page");
+    else die('check list|run|status|evidence|watch|release|wait|pass|fail|reset <slug> <n> [<id>] ["<what you saw>"]');
     break;
   }
   case "obs": {

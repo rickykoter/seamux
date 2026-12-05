@@ -300,7 +300,9 @@ subprocess.run(["git", "init", "-q", MONO], check=True, env=ENV)
 CMUX_JSON = os.path.join(CMUXD, "cmux.json")
 OLD = {CMUX_JSON: '{ "notifications": { "command": "crew-triage" } }\n',
        GDOCK: '{ "controls": [ { "id": "board" }, { "id": "usage" } ] }\n',
-       PDOCK: '{ "controls": [ { "id": "board" } ] }\n'}
+       PDOCK: '{ "controls": [ { "id": "board" } ] }\n',
+       # and the sidebar board an apply before the app installed for cmux
+       os.path.join(CMUXD, "sidebars", "crew.swift"): "// crew sidebar\n"}
 for f, text in OLD.items():
     write(f, text)
 

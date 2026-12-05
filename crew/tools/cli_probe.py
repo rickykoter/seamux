@@ -424,6 +424,23 @@ check("crew-sync takes working from the pane's file, not from Claude running on 
       f"rc={r.returncode} desc={desc!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
 check("…and an unchanged task list is not written again", "todo ->" not in r.stdout and "name ->" not in r.stdout,
       r.stdout)
+# Nothing changed since: crew-sync's one write is its freshness stamp
+# (synced:<now> on the lowest-id workspace, which the board's header ages);
+# the task list, title and everything else are not written again.
+import re as _re
+unstamped = lambda: _re.sub(r"synced:\d+", "synced:N", open(M.reg_path).read())
+reg_before = unstamped()
+r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0"), timeout=120)
+check("…and a sync with nothing new writes nothing but its freshness stamp",
+      r.returncode == 0 and unstamped() == reg_before and "todo ->" not in r.stdout,
+      f"rc={r.returncode}\n       before {reg_before[-500:]}\n       after  {unstamped()[-500:]}\n       {r.stdout[-400:]}")
+
+# A title crew wrote for an earlier ticket is crew's own: the branch's ticket replaces it.
+M.workspace("ws-y", "PROJ-9 · old work", SYNCWT, todo=reg_ws("ws-y").get("todo"))
+r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
+check("a title crew gave for another ticket is renamed for the branch's",
+      reg_ws("ws-y").get("title") == "PROJ-3 · tidy" and "  ws-y  name -> PROJ-3 · tidy\n" in r.stdout,
+      f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 
 # A title the person gave stays; a session whose tasks are gone clears its todo.
 M.workspace("ws-y", "my own name", SYNCWT, todo=reg_ws("ws-y").get("todo"))

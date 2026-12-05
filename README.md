@@ -751,7 +751,8 @@ runs `deep-plan install-repo` and `lookout install-repo` once and commits
 
 seamux no longer works with cmux, and crew no longer touches it. Earlier
 versions of `crew apply` wrote `~/.config/cmux/cmux.json`, `.cmux/dock.json`
-in your repos and `~/.config/cmux/dock.json`. A new apply leaves those files
+in your repos, `~/.config/cmux/dock.json` and
+`~/.config/cmux/sidebars/crew.swift`. A new apply leaves those files
 as they are, so delete them by hand if you don't want them. crew's own
 folders keep their names: `~/.config/cmux/crew`, `~/.config/cmux/crew-local`
 and `~/.cache/cmux-crew`.

@@ -346,7 +346,8 @@ pub fn ticket_key(b: &str) -> String {
     ticket_label(b).split(' ').next().unwrap_or("").to_string()
 }
 
-/// `^[A-Z]+-\d+( · |$)` on a title (`$` also before a trailing newline).
+/// `^[A-Z]+-\d+( · | / |$)` on a title (`$` also before a trailing newline):
+/// the names desired_name gives, a subfolder's ` / <path>` included.
 pub fn crew_named(t: &str) -> bool {
     let up: String = t.chars().take_while(|c| c.is_ascii_uppercase()).collect();
     if up.is_empty() {
@@ -359,7 +360,7 @@ pub fn crew_named(t: &str) -> bool {
         return false;
     }
     let r = &r[d.len()..];
-    r.is_empty() || r == "\n" || r.starts_with(" · ")
+    r.is_empty() || r == "\n" || r.starts_with(" · ") || r.starts_with(" / ")
 }
 
 pub fn desired_name(cwd: &str) -> String {
@@ -1183,6 +1184,8 @@ mod tests {
     fn crew_named_titles() {
         assert!(crew_named("PROJ-1"));
         assert!(crew_named("PROJ-1 · body"));
+        assert!(crew_named("PROJ-1 / web"), "a subfolder's name, as desired_name writes it");
+        assert!(!crew_named("PROJ-1/web"));
         assert!(!crew_named("proj-1"));
         assert!(!crew_named("PROJ-1x"));
         assert!(!crew_named("PROJ-"));

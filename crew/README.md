@@ -827,8 +827,9 @@ see FINDINGS for why exactly one workspace carries it.
 
 Two rules keep it from doing harm:
 
-- **It never renames a workspace you named.** Only a title that is the
-  folder's name (the default) or empty is eligible (ADR 0126).
+- **It never renames a workspace you named.** Only an empty title, the
+  folder's name (the default) or a ticket title crew-sync wrote itself
+  (`PROJ-12 · …`) is eligible (ADR 0126).
 - **It never creates duplicate names.** Two workspaces can legitimately sit on
   the same branch; the second keeps its existing title rather than becoming a
   second row with an identical name. A workspace in a subdirectory gets the
