@@ -173,7 +173,7 @@ fn evidence(slug: &str) -> Vec<PageRef> {
             let sid = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             for f in std::fs::read_dir(&s).into_iter().flatten().flatten().map(|e| e.path()) {
                 // The judge's output: pictures and video only, never its text, HTML or SVG.
-                let Some(mime) = media_mime(&f).filter(|m| *m != "image/svg+xml" && *m != "application/pdf") else { continue };
+                let Some(mime) = media_mime(&f).filter(|m| *m != "image/svg+xml") else { continue };
                 let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 files.push((format!("{slug} · scenario {sid} · {name}"), f, mime));
             }

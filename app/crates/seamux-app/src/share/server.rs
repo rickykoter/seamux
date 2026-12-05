@@ -808,7 +808,7 @@ fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
 const MEDIA_CHUNK: u64 = 4 << 20;
 const MEDIA_WHOLE: u64 = 64 << 20;
 
-/// A picture, a recording or a PDF: whole when small and not asked for in
+/// A picture or a recording: whole when small and not asked for in
 /// part, else the range asked for (at most MEDIA_CHUNK), so a video plays
 /// and seeks through the tunnel.
 fn serve_media(conn: &mut TcpStream, file: &std::path::Path, mime: &str, range: Option<&String>) -> std::io::Result<()> {
