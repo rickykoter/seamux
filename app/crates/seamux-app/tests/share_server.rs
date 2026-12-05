@@ -573,6 +573,11 @@ fn guest_page_host() {
     o.knock_wait = Duration::from_secs(60);
     o.assets = Some(assets_from_dir(dist));
     o.title = "seamux · guest-page check".into();
+    // A transcript for the pane while it is on the alternate screen (plan
+    // share-guest-transcript), from $SEAMUX_TRANSCRIPT when set.
+    if let Ok(p) = std::env::var("SEAMUX_TRANSCRIPT") {
+        o.transcript = Some(Arc::new(move || Some(std::path::PathBuf::from(&p))));
+    }
     let s = Share::start(o).unwrap();
     let (rw, ro) = s.tokens();
     std::fs::write(out.join("host.json"), json!({"port": s.port(), "rw": rw, "ro": ro}).to_string()).unwrap();
@@ -744,10 +749,104 @@ fn a_history_reply_stays_under_its_cap_once_escaped() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert!(done(), "the pane finished filling");
-    let (data, rows) = history(&t.target(), 10_000);
+    let (data, rows) = history(&t.target(), 10_000, None);
     assert!(rows > 100, "{rows}");
     let sent = json!({"t": "history", "data": data, "rows": rows}).to_string();
     assert!(sent.len() <= HISTORY_MAX_BYTES + 64, "{} bytes", sent.len());
     assert!(!data.contains("row000000") && rows < 5900, "the oldest rows were dropped to fit: {rows} rows");
     assert!(data.contains("row0059"), "the newest history rows are kept");
+}
+
+/// A pane whose program is on the alternate screen with the mouse on, as
+/// Claude Code full screen is: the shell switches screens and waits.
+fn go_alt(t: &Tmux) {
+    // The program as a script: one short line to type, nothing for tmux or
+    // the shell to misread. It waits on a line of input, then leaves.
+    let script = t.dir.join("alt.sh");
+    std::fs::write(&script, "printf '\\033[?1049h\\033[?1000h\\033[?1006h'\necho on-the-alt-screen\nread x\nprintf '\\033[?1049l'\n").unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !t.pane().trim_end().ends_with('$') && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new(tmux_bin()).arg("-S").arg(&t.sock).args(["send-keys", "-t", "s", &format!("sh {}", script.display()), "Enter"]).output().unwrap();
+    let said = format!("send-keys: {} {}", sent.status, String::from_utf8_lossy(&sent.stderr));
+    let end = Instant::now() + Duration::from_secs(10);
+    while tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{alternate_on}"]) != "1" && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{alternate_on}"]), "1", "on the alternate screen ({said}): {}", t.pane());
+}
+
+/// A transcript like a Claude session's, in the tmux test's own temp dir.
+fn fixture_transcript(t: &Tmux) -> std::path::PathBuf {
+    let p = t.dir.join("session.jsonl");
+    let lines = [
+        json!({"type": "user", "message": {"content": "hello from the transcript"}}),
+        json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "a reply in the transcript"}, {"type": "tool_use", "name": "Bash", "input": {"command": "ls -la"}}]}}),
+        json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "one\ntwo\nthree\nfour\nfive\nsix"}]}}),
+    ];
+    std::fs::write(&p, lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+    p
+}
+
+#[test]
+fn a_claude_pane_on_the_alternate_screen_gives_its_transcript() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("transcript");
+    let path = fixture_transcript(&t);
+    let mut o = opts(&t);
+    let p = path.clone();
+    o.transcript = Some(Arc::new(move || Some(p.clone())));
+    let s = Share::start(o).unwrap();
+    // Read-write: with a read-only client attached, tmux refuses the test's own send-keys (note filed).
+    let (mut a, _) = admit(&s, s.port(), &s.tokens().0, "Ana");
+    fill_history(&t, 60);
+    go_alt(&t);
+    a.text(json!({"t": "history", "id": 1, "lines": 2000}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    let data = v["data"].as_str().unwrap();
+    assert!(data.contains("hello from the transcript") && data.contains("a reply in the transcript"), "{data}");
+    assert!(data.contains("Bash") && data.contains("ls -la") && data.contains("four") && !data.contains("five\r") && data.contains("2 more lines"), "{data}");
+    assert!(!data.contains("h1\r"), "not tmux's history");
+    assert_eq!(in_mode(&t), "0", "the host's pane never entered copy mode");
+    // A small N gives the transcript's newest rows.
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "id": 2, "lines": 1}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    assert_eq!(v["rows"], 1);
+    assert!(v["data"].as_str().unwrap().contains("2 more lines"));
+
+    // Back on the normal screen, the same pane gives tmux's history again.
+    tmux(&t.sock, &["send-keys", "-t", "s", "Enter"]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{alternate_on}"]) != "0" && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "id": 3, "lines": 2000}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    let data = v["data"].as_str().unwrap();
+    assert!(data.contains("h1") && !data.contains("hello from the transcript"), "tmux's rows off the alternate screen");
+}
+
+#[test]
+fn an_alternate_screen_pane_with_no_transcript_keeps_tmuxs_history() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("notranscript");
+    let mut o = opts(&t);
+    o.transcript = Some(Arc::new(|| None));
+    let s = Share::start(o).unwrap();
+    // Read-write: with a read-only client attached, tmux refuses the test's own send-keys (note filed).
+    let (mut a, _) = admit(&s, s.port(), &s.tokens().0, "Ana");
+    go_alt(&t);
+    a.text(json!({"t": "history", "id": 1, "lines": 100}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    // No transcript: tmux's rows (here the normal screen's few rows of history).
+    let hist: u64 = tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{history_size}"]).parse().unwrap();
+    assert_eq!(v["rows"].as_u64().unwrap(), hist.min(100), "tmux's rows, as without a transcript");
+    assert!(!v["data"].as_str().unwrap().contains("› "), "no transcript rows");
 }
