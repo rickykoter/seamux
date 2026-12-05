@@ -770,6 +770,11 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
             // A file the app found (a chart pane, a picture, a frame): by
             // its id only, as the type the app gave it.
             if let Some((file, mime)) = list.iter().find(|p| p.kind == *kind && p.id == *id).and_then(|p| p.file.clone().map(|f| (f, p.mime.clone()))) {
+                // The real path was kept when listed: if it has since become a
+                // link (swapped to point elsewhere), it is not served.
+                if std::fs::symlink_metadata(&file).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+                    return respond(conn, 404, "text/plain", b"not found");
+                }
                 if parts.len() == 4 {
                     return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
                 }
@@ -806,7 +811,10 @@ fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
 /// The most of a media file one reply carries: a range asks for more, it
 /// gets this much; a whole file past MEDIA_WHOLE is only served in ranges.
 const MEDIA_CHUNK: u64 = 4 << 20;
-const MEDIA_WHOLE: u64 = 64 << 20;
+const MEDIA_WHOLE: u64 = 16 << 20;
+/// The longest one media reply may take: a guest reading slowly can't hold
+/// a connection slot for good.
+const MEDIA_WAIT: Duration = Duration::from_secs(60);
 
 /// A picture or a recording: whole when small and not asked for in
 /// part, else the range asked for (at most MEDIA_CHUNK), so a video plays
@@ -823,7 +831,18 @@ fn serve_media(conn: &mut TcpStream, file: &std::path::Path, mime: &str, range: 
         );
         conn.write_all(head.as_bytes())?;
         let mut f = std::fs::File::open(file)?;
-        std::io::copy(&mut (&mut f).take(len), conn)?;
+        let end = Instant::now() + MEDIA_WAIT;
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if Instant::now() > end {
+                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "media reply too slow"));
+            }
+            conn.write_all(&buf[..n])?;
+        }
         return conn.flush();
     }
     let (start, end) = match asked {

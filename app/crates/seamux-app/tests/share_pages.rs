@@ -417,6 +417,19 @@ fn extras_fixture() -> &'static Extras {
         std::fs::write(outside.join("personal.png"), b"\x89PNG personal").unwrap();
         let mut wake = wake;
         wake.push(item("image", "personal", &outside.join("personal.png"), "9"));
+        // Links planted to point out of their folders: a chart pane, a run's
+        // replay and a picture, each linked to a file outside.
+        let secret = root.join("secret.html");
+        let evil = media.join("chart-evil");
+        std::fs::create_dir_all(evil.join("v1")).unwrap();
+        std::fs::write(evil.join("chart.json"), r#"{"title":"Linked out"}"#).unwrap();
+        std::os::unix::fs::symlink(&secret, evil.join("v1/a.html")).unwrap();
+        wake.push(item("chart", "linked out", &evil, "0"));
+        let run2 = plans.join("alpha.runs/inc1-linked-2");
+        std::fs::create_dir_all(&run2).unwrap();
+        std::os::unix::fs::symlink(&secret, run2.join("run.png")).unwrap();
+        std::os::unix::fs::symlink(outside.join("personal.png"), media.join("alias.png")).unwrap();
+        wake.push(item("image", "alias", &media.join("alias.png"), "8"));
         Extras { slugs: vec!["alpha".into()], wake, png, mp4, root }
     })
 }
@@ -462,7 +475,7 @@ fn the_switch_off_lists_and_serves_none_of_the_extra_kinds() {
     assert!(!s.extras(), "off for each new share");
     let kinds: Vec<String> = list_of(s.port(), &key).iter().map(|p| p["kind"].as_str().unwrap().to_string()).collect();
     assert!(kinds.iter().all(|k| ["plan", "review"].contains(&k.as_str())), "{kinds:?}");
-    let png = file_id(&extras_fixture().png);
+    let png = file_id(&std::fs::canonicalize(&extras_fixture().png).unwrap());
     for path in [format!("/pages/{key}/media/{png}"), format!("/pages/{key}/scenarios/alpha"), format!("/pages/{key}/artifacts/links"), format!("/pages/{key}/chart/x")] {
         assert!(req(s.port(), "GET", &path).0.contains("403"), "{path}");
     }
@@ -494,13 +507,13 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     let labels: Vec<&str> = media.iter().map(|p| p["label"].as_str().unwrap()).collect();
     assert_eq!(labels, ["proof run", "login screen", "a drawing"], "newest first; no text or HEIC; nothing outside the workspace");
     assert_eq!(media[0]["state"], "video");
-    let (st, head, body) = req(s.port(), "GET", &format!("/pages/{key}/media/{}", file_id(&x.png)));
+    let (st, head, body) = req(s.port(), "GET", &format!("/pages/{key}/media/{}", file_id(&std::fs::canonicalize(&x.png).unwrap())));
     assert!(st.contains("200") && head.contains("image/png") && head.contains("sandbox") && body.contains("login"), "{head}");
     let svg = media.iter().find(|p| p["label"] == "a drawing").unwrap()["id"].as_str().unwrap().to_string();
     let (_, head, _) = req(s.port(), "GET", &format!("/pages/{key}/media/{svg}"));
     assert!(head.contains("image/svg+xml") && head.contains("Content-Security-Policy: sandbox;") && head.contains("nosniff"), "an SVG can't run: {head}");
     // A recording plays in ranges.
-    let mp4 = file_id(&x.mp4);
+    let mp4 = file_id(&std::fs::canonicalize(&x.mp4).unwrap());
     let (st, head, body) = req_range(s.port(), &format!("/pages/{key}/media/{mp4}"), "bytes=10-19");
     assert!(st.contains("206") && head.contains("Content-Range: bytes 10-19/100000"), "{head}");
     assert_eq!(body, (10..20u32).map(|i| (i % 251) as u8).collect::<Vec<_>>());
@@ -528,6 +541,8 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     let ev: Vec<&str> = of("evidence").iter().map(|p| p["label"].as_str().unwrap().to_string()).map(|l| Box::leak(l.into_boxed_str()) as &str).collect();
     assert!(ev.iter().any(|l| l.contains("inc1-flow-1")) && ev.iter().any(|l| l.ends_with("shot.png")) && ev.iter().any(|l| l.ends_with("clip.mp4")), "{ev:?}");
     assert!(!ev.iter().any(|l| l.contains("page.html") || l.contains("trace")), "{ev:?}");
+    assert!(!ev.iter().any(|l| l.contains("inc1-linked-2")), "a replay linked out of the runs folder: {ev:?}");
+    assert_eq!(of("chart").len(), 1, "a chart pane linked out of its folder is not listed");
 
     // Scenarios: in full, escaped, never the page key.
     let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/scenarios/alpha"));

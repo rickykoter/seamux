@@ -64,17 +64,36 @@ fn kind_of(mime: &str) -> &'static str {
     }
 }
 
-/// A file page, if the file is there.
-fn file_page(kind: &str, label: &str, state: &str, path: PathBuf, mime: &str) -> Option<PageRef> {
-    path.is_file().then(|| PageRef {
+/// A file page, if the file is there and its real path (every link
+/// followed) is inside one of `within`: a link planted in a chart, a runs
+/// folder or the workspace can't point a guest at anything else. The real
+/// path is what is kept and served.
+fn file_page(kind: &str, label: &str, state: &str, path: PathBuf, mime: &str, within: &[PathBuf]) -> Option<PageRef> {
+    let real = std::fs::canonicalize(&path).ok()?;
+    if !real.is_file() || !within.iter().any(|w| real.starts_with(w)) {
+        return None;
+    }
+    Some(PageRef {
         kind: kind.into(),
-        id: file_id(&path),
+        id: file_id(&real),
         label: label.into(),
         state: state.into(),
         html: None,
         mime: mime.into(),
-        file: Some(path),
+        file: Some(real),
     })
+}
+
+/// Folders as real paths, leaving out any that is the home folder or holds
+/// it: a pane whose folder is ~ or / is no workspace to show files from.
+pub fn real_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let home = std::fs::canonicalize(crew_core::py::home()).ok();
+    roots
+        .iter()
+        .filter(|r| !r.as_os_str().is_empty())
+        .filter_map(|r| std::fs::canonicalize(r).ok())
+        .filter(|r| home.as_ref().is_none_or(|h| !h.starts_with(r)))
+        .collect()
 }
 
 /// Every extra page for a workspace whose plans are `slugs` and whose Wake
@@ -104,6 +123,7 @@ fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
         .filter(|w| w.kind == "chart" && seen.insert(w.path.clone()))
         .filter_map(|w| {
             let dir = Path::new(&w.path);
+            let within = [std::fs::canonicalize(dir).ok()?];
             let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("chart.json")).ok()?).ok()?;
             let latest = std::fs::read_dir(dir)
                 .ok()?
@@ -118,17 +138,17 @@ fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
             let chosen = meta["chosen"].as_str().unwrap_or("");
             let pane = panes.iter().find(|p| p.file_stem().is_some_and(|s| s == chosen)).or(panes.first())?.clone();
             let title = meta["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(&w.title).to_string();
-            file_page("chart", &title, &format!("v{}", latest.0), pane, "text/html; charset=utf-8")
+            file_page("chart", &title, &format!("v{}", latest.0), pane, "text/html; charset=utf-8", &within)
         })
         .collect()
 }
 
 /// The Wake's pictures and recordings, newest first.
 fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
-    // Real paths, so a link out of the workspace doesn't pass for inside it.
-    let roots: Vec<PathBuf> = roots.iter().filter(|r| !r.as_os_str().is_empty()).filter_map(|r| std::fs::canonicalize(r).ok()).collect();
-    let inside = |p: &str| std::fs::canonicalize(p).is_ok_and(|real| roots.iter().any(|r| real.starts_with(r)));
-    let mut rows: Vec<&WakeItem> = wake.iter().filter(|w| (w.kind == "image" || w.kind == "video") && inside(&w.path)).collect();
+    // Real paths, so a link out of the workspace doesn't pass for inside
+    // it (file_page checks each file's real path against these).
+    let roots = real_roots(roots);
+    let mut rows: Vec<&WakeItem> = wake.iter().filter(|w| w.kind == "image" || w.kind == "video").collect();
     rows.sort_by(|a, b| b.at.cmp(&a.at));
     // Newest first, each path once: a file the Wake recorded twice is one page.
     let mut seen = std::collections::HashSet::new();
@@ -138,7 +158,7 @@ fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
             let path = PathBuf::from(&w.path);
             let mime = media_mime(&path)?;
             let label = if w.title.is_empty() { path.file_name()?.to_string_lossy().into_owned() } else { w.title.clone() };
-            file_page("media", &label, kind_of(mime), path, mime)
+            file_page("media", &label, kind_of(mime), path, mime, &roots)
         })
         .collect()
 }
@@ -148,6 +168,7 @@ fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
 fn evidence(slug: &str) -> Vec<PageRef> {
     let mut out = Vec::new();
     let runs = super::pages::plans_dir().join(format!("{slug}.runs"));
+    let in_runs: Vec<PathBuf> = std::fs::canonicalize(&runs).into_iter().collect();
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&runs).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     dirs.sort();
     for d in dirs {
@@ -160,11 +181,12 @@ fn evidence(slug: &str) -> Vec<PageRef> {
             frames.sort();
             frames.pop()
         };
-        if let Some(p) = shot.and_then(|p| file_page("evidence", &format!("{slug} · {name}"), "image", p, "image/png")) {
+        if let Some(p) = shot.and_then(|p| file_page("evidence", &format!("{slug} · {name}"), "image", p, "image/png", &in_runs)) {
             out.push(p);
         }
     }
     let sealed = sealed_dir().join(slug);
+    let in_sealed: Vec<PathBuf> = std::fs::canonicalize(&sealed).into_iter().collect();
     let latest = std::fs::read_dir(&sealed)
         .into_iter()
         .flatten()
@@ -184,7 +206,7 @@ fn evidence(slug: &str) -> Vec<PageRef> {
             }
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        out.extend(files.into_iter().filter_map(|(label, f, mime)| file_page("evidence", &label, kind_of(mime), f, mime)));
+        out.extend(files.into_iter().filter_map(|(label, f, mime)| file_page("evidence", &label, kind_of(mime), f, mime, &in_sealed)));
     }
     out
 }
@@ -240,4 +262,20 @@ fn artifacts(slugs: &[String], wake: &[WakeItem]) -> Option<PageRef> {
         html: Some(artifacts_page(&links)),
         ..Default::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_home_folder_and_above_are_never_a_workspace_folder() {
+        let home = crew_core::py::home();
+        let tmp = std::env::temp_dir();
+        let kept = real_roots(&[PathBuf::from("/"), home.clone(), PathBuf::new(), tmp.clone(), PathBuf::from("/no/such/dir")]);
+        assert_eq!(kept, vec![std::fs::canonicalize(&tmp).unwrap()], "only a real folder that does not hold home");
+        if let Some(parent) = home.parent() {
+            assert!(real_roots(&[parent.to_path_buf()]).is_empty());
+        }
+    }
 }

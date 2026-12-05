@@ -246,6 +246,10 @@ pub fn artifacts_page(links: &[(String, String)]) -> String {
 /// it.
 pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serde_json::Value) -> String {
     let last = if verdicts["lastFull"].is_object() { &verdicts["lastFull"] } else { &verdicts["last"] };
+    // The host's home folder, as ~: a writer or judge may have quoted a path.
+    let home = crew_core::py::home().to_string_lossy().into_owned();
+    let tidy = |t: &str| if home.len() > 1 { t.replace(&home, "~") } else { t.to_string() };
+    let esc = |t: &str| esc(&tidy(t));
     let score_of = |id: &str| last["scores"].as_array().and_then(|a| a.iter().find(|s| s["id"] == id)).cloned();
     let threshold = last["threshold"].as_f64().unwrap_or(0.8);
     let rows: String = scenarios["scenarios"]
