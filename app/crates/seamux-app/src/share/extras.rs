@@ -30,12 +30,12 @@ pub struct WakeItem {
 
 /// deep-plan's sealed folder (lib/state.mjs SEALED_DIR), the env override first.
 pub fn sealed_dir() -> PathBuf {
-    std::env::var_os("DEEP_PLAN_SEALED_DIR").map(PathBuf::from).unwrap_or_else(|| crew_core::py::home().join(".claude/deep-plan/sealed"))
+    super::pages::dir_or(std::env::var_os("DEEP_PLAN_SEALED_DIR"), || crew_core::py::home().join(".claude/deep-plan/sealed"))
 }
 
 /// deep-plan's state folder (lib/state.mjs STATE_DIR), the env override first.
 pub fn state_dir() -> PathBuf {
-    std::env::var_os("DEEP_PLAN_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| crew_core::py::home().join(".claude/deep-plan/state"))
+    super::pages::dir_or(std::env::var_os("DEEP_PLAN_STATE_DIR"), || crew_core::py::home().join(".claude/deep-plan/state"))
 }
 
 /// The MIME type for a picture or a recording, by extension; None for

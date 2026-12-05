@@ -157,12 +157,18 @@ pub type PageList = Arc<dyn Fn() -> Vec<PageRef> + Send + Sync>;
 
 /// deep-plan's PLANS_DIR (deep-plan/lib/state.mjs), the env override first.
 pub fn plans_dir() -> PathBuf {
-    std::env::var_os("DEEP_PLAN_PLANS_DIR").map(PathBuf::from).unwrap_or_else(|| crew_core::py::home().join(".claude/plans"))
+    dir_or(std::env::var_os("DEEP_PLAN_PLANS_DIR"), || crew_core::py::home().join(".claude/plans"))
 }
 
 /// lookout's REVIEWS_DIR (lookout/lib/store.mjs), the env override first.
 pub fn reviews_dir() -> PathBuf {
-    std::env::var_os("LOOKOUT_REVIEWS_DIR").map(PathBuf::from).unwrap_or_else(|| plans_dir().join("reviews"))
+    dir_or(std::env::var_os("LOOKOUT_REVIEWS_DIR"), || plans_dir().join("reviews"))
+}
+
+/// A folder override as the plugins read theirs (`process.env.X || default`):
+/// unset or empty means the default.
+pub fn dir_or(over: Option<std::ffi::OsString>, default: impl FnOnce() -> PathBuf) -> PathBuf {
+    over.filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(default)
 }
 
 /// lookout's ID_OK and deep-plan's slug rule: a name that can only ever be
@@ -344,6 +350,14 @@ mod tests {
         assert_eq!(from_view("ask", "/ask/20261205-101010-ab12"), Some(("ask".into(), "20261205-101010-ab12".into())));
         assert_eq!(from_view("ask", "/ask/../x"), None);
         assert_eq!(from_view("plan", "/plan/../x"), None);
+    }
+
+    #[test]
+    fn an_empty_folder_override_means_the_default_as_in_the_plugins() {
+        let d = || PathBuf::from("/default");
+        assert_eq!(dir_or(None, d), PathBuf::from("/default"));
+        assert_eq!(dir_or(Some("".into()), d), PathBuf::from("/default"));
+        assert_eq!(dir_or(Some("/x".into()), d), PathBuf::from("/x"));
     }
 
     #[test]
