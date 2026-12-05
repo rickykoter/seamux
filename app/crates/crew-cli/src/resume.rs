@@ -12,7 +12,7 @@
 //! ```
 //!
 //! One row per workspace directory, in one of four states: live (open in the
-//! seamux app; ⏎ jumps), archived (⏎ restores), past (⏎ resumes its latest
+//! regatta app; ⏎ jumps), archived (⏎ restores), past (⏎ resumes its latest
 //! session), gone (⏎ prints the transcript path). → opens a row's sessions.
 //! Search is a fuzzy score per term (subsequence, with bonuses for
 //! consecutive and word-start letters), then state, then recency. Nothing
@@ -564,7 +564,7 @@ pub fn open_resumed_on(b: Result<Box<dyn crew_core::backend::Backend>, String>, 
             0
         }
         Err(e) => {
-            eprintln!("crew-resume: the seamux app's tmux opened no workspace ({e})");
+            eprintln!("crew-resume: the regatta app's tmux opened no workspace ({e})");
             1
         }
     }
@@ -576,7 +576,7 @@ fn open_row(r: &Row) -> i32 {
         "live" => {
             let id = r.ws.as_ref().map(|w| w.id.clone()).unwrap_or_default();
             if !w::select(&id) {
-                eprintln!("crew-resume: could not switch to {} (is the seamux app running?)", r.title);
+                eprintln!("crew-resume: could not switch to {} (is the regatta app running?)", r.title);
                 return 1;
             }
             println!("✓ {}", r.title);
@@ -633,7 +633,7 @@ fn run(args: &[String]) -> i32 {
         let live = w::live_workspaces();
         if live.is_none() && ui.flash.is_empty() {
             // "Could not tell" is not "nothing is open".
-            ui.flash = "✗ the seamux app did not list its workspaces — open ones show as past or archived".into();
+            ui.flash = "✗ the regatta app did not list its workspaces — open ones show as past or archived".into();
         }
         let rows = build_rows(&sessions, live.as_deref().unwrap_or(&[]), &w::load_archive(), &|p| Path::new(p).is_dir());
         if rows_only {

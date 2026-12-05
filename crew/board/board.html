@@ -5,7 +5,7 @@
 <!--
   Inert by design. There is deliberately no script tag in this file: whoever shows the
   board adds render.js and intent.js (the intent server's /board page puts them before
-  </body>; the seamux app imports them into its own page), and the two share only the DOM.
+  </body>; the regatta app imports them into its own page), and the two share only the DOM.
   board_probe.mjs asserts both that absence and the five ids below.
 
   The contract with render.js, and nothing more:
@@ -1074,7 +1074,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 <div id="rows" data-prev="{}" data-open="[]">
   <!-- Overwritten by the first push. Present so a restored-but-unpushed surface
        explains itself instead of looking broken. -->
-  <div class="empty">Waiting for the first push.<br>The seamux app pushes on startup, on workspace changes and every 120s.</div>
+  <div class="empty">Waiting for the first push.<br>The regatta app pushes on startup, on workspace changes and every 120s.</div>
 </div>
 <div id="quiet"></div>
 <details id="news" hidden>

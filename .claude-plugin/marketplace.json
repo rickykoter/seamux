@@ -29,7 +29,7 @@
     {
       "name": "crew",
       "source": "./crew",
-      "description": "The crew layer: every Claude session on a board, ranked by who needs you, with plan rows and go chips. macOS and the seamux app only; run `crew apply` after installing.",
+      "description": "The crew layer: every Claude session on a board, ranked by who needs you, with plan rows and go chips. macOS and the regatta app only; run `crew apply` after installing.",
       "category": "productivity"
     },
     {
@@ -59,7 +59,7 @@
     {
       "name": "bosun",
       "source": "./bosun",
-      "description": "The Bosun's skill: sitreps across your repos, answers that cite every fact, dispatch of real work to a new workspace, and asking the Bosun from any other session. Needs the seamux app on its tmux backend.",
+      "description": "The Bosun's skill: sitreps across your repos, answers that cite every fact, dispatch of real work to a new workspace, and asking the Bosun from any other session. Needs the regatta app on its tmux backend.",
       "category": "productivity"
     }
   ]

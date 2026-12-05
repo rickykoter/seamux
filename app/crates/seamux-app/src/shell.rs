@@ -1048,10 +1048,10 @@ pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
         format!("Hotkey: {}", live.join(" or "))
     };
 
-    let show_item = MenuItemBuilder::with_id("show", "Show seamux").build(app)?;
+    let show_item = MenuItemBuilder::with_id("show", "Show Regatta").build(app)?;
     let key_item = MenuItemBuilder::with_id("hotkey", hotkey_label).enabled(false).build(app)?;
     let search_item = MenuItemBuilder::with_id("search-hotkey", search_label).enabled(false).build(app)?;
-    let quit_item = MenuItemBuilder::with_id("quit", "Quit seamux").build(app)?;
+    let quit_item = MenuItemBuilder::with_id("quit", "Quit Regatta").build(app)?;
     let menu = MenuBuilder::new(app).items(&[&show_item, &key_item, &search_item]).separator().item(&quit_item).build()?;
     // Closing the window (Cmd+W, or a close from the system) hides it: the
     // app lives in the tray, and the hotkey needs the window to exist.
@@ -1080,7 +1080,7 @@ pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
             _ => {}
         });
     }
-    let mut tray = TrayIconBuilder::with_id("seamux").tooltip("seamux").menu(&menu).on_menu_event(|app, e| {
+    let mut tray = TrayIconBuilder::with_id("seamux").tooltip("Regatta").menu(&menu).on_menu_event(|app, e| {
         match e.id().as_ref() {
             "show" => {
                 if let Some(w) = app.get_webview_window("main") {

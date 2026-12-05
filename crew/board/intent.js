@@ -58,7 +58,7 @@ function __boardIntent(cfg) {
   // which is why removeEventListener is not needed (and not possible: the old
   // function is not reachable from here).
   var V = "25";
-  // In a page of its own, or (cfg.root) inside the seamux app's page: cfg.root
+  // In a page of its own, or (cfg.root) inside the regatta app's page: cfg.root
   // holds its elements, cfg.mount takes its toast and styles, and cfg.app
   // carries what a frame sends by postMessage and fetch (tell, act, listen).
   var R = cfg.root || document;
@@ -103,7 +103,7 @@ function __boardIntent(cfg) {
       // and no hover. It keeps its card ground -- a family's shell card is
       // inert and is still a card.
       ".row.inert{cursor:default}" +
-      // Framed by the seamux app: the workspace the app shows beside the board.
+      // Framed by the regatta app: the workspace the app shows beside the board.
       // A ring in the worktree's own colour (board.html --own-r, held to 3:1
       // on the ground), the same hex as the band across the app's terminal,
       // and a lifted ground; neutral where the worktree has none. Never one
@@ -338,7 +338,7 @@ function __boardIntent(cfg) {
     for (var j = 0; j < open.length; j++) { open[j].classList.remove("tkopen"); open[j].classList.remove("tkup"); }
   }
 
-  // ---- framed by the seamux app ----------------------------------------
+  // ---- framed by the regatta app ----------------------------------------
   // In a frame, the app asks for the workspace it shows to be marked, and a
   // row click goes to it (above). Top-level, in a plain browser, none of this runs.
   function framed() {
@@ -532,7 +532,7 @@ function __boardIntent(cfg) {
         if (t.el.classList) t.el.classList.toggle("open", was !== hk);
         return;
       }
-      // A landing's Approve, Skip, Retry or Log: the seamux app answers it
+      // A landing's Approve, Skip, Retry or Log: the regatta app answers it
       // (land_watch.rs), for a merge it knows; anywhere else nothing runs.
       if (t.a === "land") {
         var lp = String(t.x).split("|");
@@ -542,11 +542,11 @@ function __boardIntent(cfg) {
           tell({ crew: "land", ws: rid, act: lp[0], merge: lp[1], recipe: lp[2], cwd: lp.slice(3).join("|") });
           mark(rid);
         } else {
-          toast("a landing is answered from the seamux app");
+          toast("a landing is answered from the regatta app");
         }
         return;
       }
-      // A held command's Run, Copy or Dismiss: only the seamux app runs
+      // A held command's Run, Copy or Dismiss: only the regatta app runs
       // one, in that pane, from its own record of the command (ADR 0094).
       // The message names the pane and the record's time, never the text.
       if (t.a === "held") {
@@ -555,7 +555,7 @@ function __boardIntent(cfg) {
           tell({ crew: "held", ws: rid, act: hp[0], pane: hp[1], at: Number(hp[2]) });
           mark(rid);
         } else {
-          toast("a held command runs from the seamux app, in its pane");
+          toast("a held command runs from the regatta app, in its pane");
         }
         return;
       }
@@ -600,7 +600,7 @@ function __boardIntent(cfg) {
         }
         return;
       }
-      // Framed by the seamux app, the clicks that go to a workspace or its
+      // Framed by the regatta app, the clicks that go to a workspace or its
       // plan (a card's body, its header, Plan, the Wake) show it in the app:
       // its terminal and pages beside the board. The server is not asked to
       // jump. Every other chip goes to the server's /do.
@@ -611,7 +611,7 @@ function __boardIntent(cfg) {
         tell({ crew: "reclaim", ws: rid, name: rn ? rn.textContent : rid });
         return;
       }
-      // Diff, framed by an app that makes the review itself (the seamux app
+      // Diff, framed by an app that makes the review itself (the regatta app
       // on its own tmux): it opens the review beside that workspace's
       // terminal in its Dock. Anywhere else the server runs lookout.
       if (framed() && t.a === "diff" && (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" diff ") >= 0) {
@@ -711,6 +711,6 @@ function __boardIntent(cfg) {
   return "wired";
 }
 
-// The seamux app imports this file into its own page (app/ui/board.ts), where a
+// The regatta app imports this file into its own page (app/ui/board.ts), where a
 // declaration is the module's alone: it is put where the app finds it.
 if (typeof globalThis !== "undefined") globalThis.__boardIntent = __boardIntent;

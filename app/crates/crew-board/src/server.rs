@@ -945,7 +945,7 @@ pub(crate) fn selftest_bind_port() -> Option<u16> {
 pub fn serve() -> i32 {
     let _ = std::fs::create_dir_all(state_dir());
     // One server at a time, held for its life. crew-listen, `crew-board open`
-    // and the seamux app can each start one at the same moment;
+    // and the regatta app can each start one at the same moment;
     // without the lock both pass the check below, the loser binds a random
     // port and rewrites the port and token files under the winner's pages.
     // Read once and removed, so nothing this server starts inherits it.
@@ -1119,9 +1119,9 @@ mod tests {
 
     #[test]
     fn the_app_binary_never_serves() {
-        let app = std::path::Path::new("/Applications/seamux.app/Contents/MacOS/seamux-app");
+        let app = std::path::Path::new("/Applications/Regatta.app/Contents/MacOS/seamux-app");
         assert!(!serves(app));
-        assert!(serves(std::path::Path::new("/Applications/seamux.app/Contents/Resources/bin/seamux")));
+        assert!(serves(std::path::Path::new("/Applications/Regatta.app/Contents/Resources/bin/seamux")));
         let err = spawn_server_with(app, None, Some("tmux")).unwrap_err();
         assert!(err.to_string().contains("is the app"), "{err}");
     }

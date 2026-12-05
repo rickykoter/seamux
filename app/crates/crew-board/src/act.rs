@@ -2,7 +2,7 @@
 //!
 //! A click names a row id and a verb; the row comes from the collector's
 //! snapshot (board-targets.json), never from the URL. Nothing here deletes
-//! without asking: reclaim is left to the seamux app's wizard, and archive
+//! without asking: reclaim is left to the regatta app's wizard, and archive
 //! runs the plan guard first.
 
 use std::collections::HashSet;
@@ -209,7 +209,7 @@ pub fn lookout_diff(cwd: &str, wsid: &str) -> (bool, String) {
 }
 
 /// A review of `cwd`'s branch for workspace `wsid`, its id from lookout open
-/// --json. The seamux app calls it for the board's diff chip on tmux, then
+/// --json. The regatta app calls it for the board's diff chip on tmux, then
 /// opens /review/<id> in the Dock's side column (plan board-tmux-chips).
 pub fn lookout_review(cwd: &str, wsid: &str) -> Result<String, String> {
     match lookout_open(cwd, wsid, true) {
@@ -314,7 +314,7 @@ fn on_tmux(action: &str) -> Option<(bool, String)> {
     match action {
         "sync" => Some((spawn_seamux(&["crew-sync"]), "sync".into())),
         // Reclaim asks y/N first: the app's own board does it in its wizard.
-        "reclaim" => Some((false, "reclaim from the seamux app's board: its wizard shows what would go and asks first".into())),
+        "reclaim" => Some((false, "reclaim from the regatta app's board: its wizard shows what would go and asks first".into())),
         _ => None,
     }
 }
@@ -363,7 +363,7 @@ fn spawn_detached(argv: &[String]) -> bool {
 /// guarded archive. Its refusal is the reply.
 fn archive_here(wsid: &str) -> (bool, String) {
     use crew_core::workspaces as w;
-    let Some(live) = w::live_workspaces() else { return (false, "the seamux app's tmux did not list its workspaces".into()) };
+    let Some(live) = w::live_workspaces() else { return (false, "the regatta app's tmux did not list its workspaces".into()) };
     let Some(found) = w::find_live(wsid, Some(&live)) else {
         if w::load_archive().values().any(|r| r.get("workspace_id").and_then(Value::as_str) == Some(wsid)) {
             return (true, "already archived".into());
@@ -455,7 +455,7 @@ pub fn act(action: &str, row: &Map<String, Value>, extra: &str) -> (bool, String
         return match target {
             Ok((ws, pane)) if crew_core::focus::url(&ws, pane.as_deref()).is_none() => (false, format!("not a pane the app can show: {ws} {}", pane.unwrap_or_default())),
             Ok((ws, pane)) if crew_core::focus::open(&ws, pane.as_deref()) => (true, format!("focus {ws}")),
-            Ok(_) => (false, "macOS did not open the seamux:// link: is the seamux app installed (./install.sh --app)?".into()),
+            Ok(_) => (false, "macOS did not open the seamux:// link: is the regatta app installed (./install.sh --app)?".into()),
             Err(why) => (false, why),
         };
     }
@@ -473,7 +473,7 @@ pub fn act(action: &str, row: &Map<String, Value>, extra: &str) -> (bool, String
             // lookout's page is in the app's Dock. Framed by the app, the chip
             // never comes here (the app runs it and opens the review); from a
             // browser, say where it is.
-            (ok, if ok { "review made: the seamux app's Dock lists it beside this workspace's terminal".into() } else { why })
+            (ok, if ok { "review made: the regatta app's Dock lists it beside this workspace's terminal".into() } else { why })
         }
         "pr" => {
             if pr_url.is_empty() {

@@ -11,11 +11,11 @@ on run argv
 	tell application "System Events"
 		tell (first process whose unix id is pid)
 			if verb is "frame" then
-				set position of (first window whose name is "seamux") to {(item 3 of argv) as integer, (item 4 of argv) as integer}
-				set size of (first window whose name is "seamux") to {(item 5 of argv) as integer, (item 6 of argv) as integer}
+				set position of (first window whose name is "Regatta") to {(item 3 of argv) as integer, (item 4 of argv) as integer}
+				set size of (first window whose name is "Regatta") to {(item 5 of argv) as integer, (item 6 of argv) as integer}
 				return "ok"
 			end if
-			set els to entire contents of (first window whose name is "seamux")
+			set els to entire contents of (first window whose name is "Regatta")
 			set out to ""
 			repeat with e in els
 				try

@@ -1,7 +1,7 @@
 {
   "name": "crew",
   "version": "0.3.0",
-  "description": "The crew layer: every Claude session's state on a board, ranked by who needs you, with plan rows and go chips. macOS, with the seamux app. Run `crew apply` once after installing.",
+  "description": "The crew layer: every Claude session's state on a board, ranked by who needs you, with plan rows and go chips. macOS, with the regatta app. Run `crew apply` once after installing.",
   "author": {
     "name": "Richard Kotermanski",
     "url": "https://github.com/rickykoter"

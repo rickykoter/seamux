@@ -44,8 +44,11 @@ HOOK="$CREW_HOME/hooks/seamux-hook.sh"
 # (--app) builds it and links it here; SEAMUX_BIN overrides, for tests.
 SEAMUX="${SEAMUX_BIN:-$LOCALBIN/seamux}"
 
-# The seamux app is open: on tmux its sync watcher is the periodic reconcile.
-app_running() { pgrep -f 'seamux.app/Contents/MacOS/seamux-app' >/dev/null 2>&1; }
+# The regatta app is open: on tmux its sync watcher is the periodic reconcile.
+# Matched on the binary, so the app is found under either bundle name
+# (Regatta.app, or seamux.app from before the rename).
+# Anchored as install.sh's restart_app is: the app's argv is its binary's path.
+app_running() { pgrep -f '^/.*\.app/Contents/MacOS/seamux-app( |$)' >/dev/null 2>&1; }
 
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; FAIL=1; }
@@ -471,7 +474,7 @@ cmd_apply() {
   rm -f "$STATE/disabled"
 
   # A running intent server keeps executing whatever code it started with, and
-  # nothing else restarts it: the seamux app only starts one when it is DOWN, so an
+  # nothing else restarts it: the regatta app only starts one when it is DOWN, so an
   # apply could land new code and change nothing observable. Restarting here is
   # safe because serve() persists BOTH the port (the __INTENT_PORT__ pin) and the
   # token across a restart, precisely so a bounce does not turn every chip on an
@@ -562,13 +565,13 @@ PY
     else
       case $? in
         2) warn "lsof could not list listeners, so the intent server was not restarted and still runs the old code"
-           warn "restart it: stop the process on port $(cat "$STATE/board-intent.port" 2>/dev/null); the seamux app starts it again when it next needs it" ;;
-        *) warn "intent server did not come back — the seamux app starts it again when it next needs it" ;;
+           warn "restart it: stop the process on port $(cat "$STATE/board-intent.port" 2>/dev/null); the regatta app starts it again when it next needs it" ;;
+        *) warn "intent server did not come back — the regatta app starts it again when it next needs it" ;;
       esac
     fi
   fi
 
-  printf '\nNew Claude sessions pick up the hooks. The board is the seamux app'"'"'s Board tab\n(http://127.0.0.1:%s/board).\n' "${CREW_INTENT_PORT:-7345}"
+  printf '\nNew Claude sessions pick up the hooks. The board is the regatta app'"'"'s Board tab\n(http://127.0.0.1:%s/board).\n' "${CREW_INTENT_PORT:-7345}"
 }
 
 # Rewrites only crew's own hook entries. Every other hook — whimsy, gitnexus,
@@ -773,7 +776,7 @@ cmd_off() { mkdir -p "$STATE"; : > "$STATE/disabled"; echo "crew off (hooks stay
 #
 # It cannot make future turns publish. For that the session has to be restarted,
 # which `--resume` makes cheap (crew-resume does it in one keystroke).
-# A pane on the seamux app's own tmux: SEAMUX_BACKEND=tmux with its
+# A pane on the regatta app's own tmux: SEAMUX_BACKEND=tmux with its
 # workspace id, the rule crew_core::ident uses.
 in_app_pane() { [ "${SEAMUX_BACKEND:-}" = tmux ] && [ -n "${SEAMUX_WORKSPACE_ID:-}" ]; }
 
@@ -835,7 +838,7 @@ for f in sorted(glob.glob(os.path.join(state, "pane-*.json"))):
 
 cmd_adopt() {
   head_ "crew adopt"
-  in_app_pane || { bad "not in a seamux app pane"; return 1; }
+  in_app_pane || { bad "not in a regatta app pane"; return 1; }
 
   local sid; sid="$(crew_session_id)"
   [ -n "$sid" ] || { bad "no Claude session registered for this workspace"; return 1; }
@@ -883,9 +886,9 @@ cmd_status() {
   local jobs; jobs="$(launchctl list 2>/dev/null || true)"
   printf '  reconcile: Stop hook (<=%ss)' "${CREW_SYNC_INTERVAL:-120}"
   if app_running; then
-    printf ' + the seamux app (%ss tick + workspace changes)\n' "${CREW_TICK_SECONDS:-120}"
+    printf ' + the regatta app (%ss tick + workspace changes)\n' "${CREW_TICK_SECONDS:-120}"
   else
-    printf ' + \033[33mno app\033[0m (the seamux app reconciles while it is open)\n'
+    printf ' + \033[33mno app\033[0m (the regatta app reconciles while it is open)\n'
   fi
   case "$jobs" in
     *com.crew.sync*|*com.crew.listen*)
@@ -914,14 +917,14 @@ cmd_status() {
     fi
     [ -n "$sid" ] && printf '  session: %s\n' "$sid"
   else
-    printf '  not in a seamux app pane\n'
+    printf '  not in a regatta app pane\n'
   fi
 
   head_ "this workspace"
   if in_app_pane; then
     app_workspace
   else
-    printf '  not in a seamux app pane\n'
+    printf '  not in a regatta app pane\n'
   fi
 }
 
@@ -929,11 +932,11 @@ cmd_status() {
 cmd_doctor() {
   FAIL=0
   head_ "binaries"
-  # The seamux app runs every session on its own tmux.
+  # The regatta app runs every session on its own tmux.
   if command -v tmux >/dev/null 2>&1; then
-    ok "tmux (the seamux app's sessions run on it)"
+    ok "tmux (the regatta app's sessions run on it)"
   else
-    warn "tmux not found on PATH — the seamux app runs every session on tmux (brew install tmux)"
+    warn "tmux not found on PATH — the regatta app runs every session on tmux (brew install tmux)"
   fi
   if [ -x "$SEAMUX" ]; then
     ok "seamux: ${SEAMUX/#$HOME/~} ($("$SEAMUX" --version 2>/dev/null))"
@@ -1080,8 +1083,8 @@ cmd_doctor() {
   fi
   head_ "reconciler"
   # The app's sync watcher is the periodic reconcile.
-  if app_running; then ok "the seamux app reconciles — ${CREW_TICK_SECONDS:-120}s tick + workspace changes"
-  else warn "the seamux app is not running — only the Stop hook reconciles until it opens"; fi
+  if app_running; then ok "the regatta app reconciles — ${CREW_TICK_SECONDS:-120}s tick + workspace changes"
+  else warn "the regatta app is not running — only the Stop hook reconciles until it opens"; fi
   if [ -f "$STATE/sync-stamp" ]; then
     local sage; sage=$(( $(date +%s) - $(cat "$STATE/sync-stamp" 2>/dev/null || echo 0) ))
     if [ "$sage" -lt 900 ]; then ok "last reconcile ${sage}s ago"
@@ -1152,7 +1155,7 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   # The port file is written once, in serve(), so its mtime is the server's
   # start time without parsing `ps`. Newer code than that means stale.
   if [ ! -f "$STATE/board-intent.port" ]; then
-    note "no intent server has started yet — the seamux app starts one"
+    note "no intent server has started yet — the regatta app starts one"
   elif [ "$SEAMUX" -nt "$STATE/board-intent.port" ]; then
     bad "intent server is running older code than is installed — restart it:"
     # Stopping it leaves no server until the app next needs one, so the hint
@@ -1258,7 +1261,7 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   # The id the hooks read (crew_core::ident): SEAMUX_WORKSPACE_ID, which
   # the app's tmux sets.
   if [ -n "${SEAMUX_WORKSPACE_ID:-}" ]; then ok "SEAMUX_WORKSPACE_ID set (hooks will fire)"
-  else warn "no SEAMUX_WORKSPACE_ID — hooks no-op outside the seamux app's panes"; fi
+  else warn "no SEAMUX_WORKSPACE_ID — hooks no-op outside the regatta app's panes"; fi
 
   printf '\n'
   [ "${FAIL:-0}" -eq 0 ] && { printf '\033[32mall good\033[0m\n'; return 0; }

@@ -12,7 +12,7 @@
 // carries no cross-push state in `window`, and stashes what it must remember on an
 // element attribute instead. That makes a push self-contained and the page inert HTML.
 function __boardRender(d, env) {
-  // Drawn in a page of its own, or (env) inside the seamux app's page: env.root
+  // Drawn in a page of its own, or (env) inside the regatta app's page: env.root
   // is where its elements are (a shadow root), env.host carries the marks a
   // page's <html> would, and env.app is set there. Left out, it is the page.
   var R = (env && env.root) || document;
@@ -1435,6 +1435,6 @@ function __boardRender(d, env) {
   return rows.length;
 }
 
-// The seamux app imports this file into its own page (app/ui/board.ts), where a
+// The regatta app imports this file into its own page (app/ui/board.ts), where a
 // declaration is the module's alone: it is put where the app finds it.
 if (typeof globalThis !== "undefined") globalThis.__boardRender = __boardRender;

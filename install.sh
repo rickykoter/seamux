@@ -9,8 +9,8 @@
 #                [--with-observability=STACK]
 #   ./install.sh --check        what is installed, and drift in the crew tree
 #   ./install.sh --uninstall    remove the plugins, the shims and the crew tree
-#   ./install.sh --app [--dry-run]  build the seamux app (app/) into
-#                               ~/Applications/seamux.app and link its seamux CLI
+#   ./install.sh --app [--dry-run]  build the regatta app (app/) into
+#                               ~/Applications/Regatta.app and link its seamux CLI
 #                               into ~/.local/bin; needs cargo, node and Xcode CLT
 #   ./install.sh --app --from WORKTREE|COMMIT
 #                               the same, built from a worktree or any commit
@@ -37,7 +37,9 @@ LOCALBIN="$HOME/.local/bin"
 GITHUB_REPO="rickykoter/seamux"
 MARKET="seamux"
 
-APPDIR="$HOME/Applications/seamux.app"
+APPDIR="$HOME/Applications/Regatta.app"
+# The app's bundle before the rename: replaced like any previous app.
+OLD_APPDIR="$HOME/Applications/seamux.app"
 APP_BUNDLE_ID="dev.seamux.app"
 DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 APPLY=1 MIGRATE=1 MAIN="" FROM=""
 WITH_JIRA="" JIRA_SITE="" WITH_GHI="" OBS_STACK=""
@@ -199,7 +201,7 @@ PY
 }
 
 # ---------------------------------------------------------------- app
-# The seamux app (app/, Tauri) and the `seamux` CLI it carries. A mode of its
+# The regatta app (app/, Tauri) and the `seamux` CLI it carries. A mode of its
 # own: it builds from this checkout and copies the bundle out, so nothing it
 # installs points back here, and it leaves the plugins alone. That is also why
 # --from is safe for the app alone: the bundle keeps nothing of the tree it was
@@ -251,30 +253,36 @@ resolve_from() {
 # app itself runs this script (a landing does), a plain -f never finds it.
 # With -a an ancestor shell whose command line merely names the bundle would
 # match too, so the pattern is anchored: the app's argv is its binary's path.
+# That argv keeps the path the app started from, so an app started as
+# seamux.app is found by its old name even after its bundle was moved aside.
 restart_app() {
-  local me="^$APPDIR/Contents/MacOS/seamux-app( |\$)"
+  local me="^($APPDIR|$OLD_APPDIR)/Contents/MacOS/seamux-app( |\$)"
   pgrep -a -f "$me" >/dev/null || return 0
-  if [ "$DRY" = 1 ]; then say "would restart the running seamux app"; return 0; fi
+  if [ "$DRY" = 1 ]; then say "would restart the running regatta app"; return 0; fi
   osascript -e "tell application id \"$APP_BUNDLE_ID\" to quit" >/dev/null 2>&1
   local i; for i in 1 2 3 4 5 6 7 8 9 10; do
     pgrep -a -f "$me" >/dev/null || break; sleep 0.3
   done
   pkill -a -f "$me" 2>/dev/null; sleep 0.3
   pkill -a -9 -f "$me" 2>/dev/null
-  open "$APPDIR" && ok "restarted the seamux app"
+  open "$APPDIR" && ok "restarted the regatta app"
 }
 
 # The app's lines for --check; non-zero when something is off.
 app_report() {
   local rc=0 v link
   if [ ! -d "$APPDIR" ]; then
-    printf '  \033[2m·    seamux.app: not installed (./install.sh --app)\033[0m\n'
+    if [ -d "$OLD_APPDIR" ]; then
+      warn "seamux.app is the app under its old name; ./install.sh --app replaces it with Regatta.app"
+      return 1
+    fi
+    printf '  \033[2m·    Regatta.app: not installed (./install.sh --app)\033[0m\n'
     return 0
   fi
   local from
   v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APPDIR/Contents/Info.plist" 2>/dev/null)"
   from="$(/usr/libexec/PlistBuddy -c 'Print :SeamuxBuiltFrom' "$APPDIR/Contents/Info.plist" 2>/dev/null)"
-  ok "seamux.app ${v:-?} in $APPDIR${from:+, built from $from}"
+  ok "Regatta.app ${v:-?} in $APPDIR${from:+, built from $from}"
   link="$(readlink "$LOCALBIN/seamux" 2>/dev/null)"
   if [ "$link" = "$APPDIR/Contents/Resources/bin/seamux" ] && [ -x "$link" ]; then
     ok "seamux -> $link ($("$LOCALBIN/seamux" --version 2>/dev/null))"
@@ -286,7 +294,7 @@ app_report() {
 }
 
 install_app() {
-  head_ "seamux app"
+  head_ "regatta app"
   command -v cargo >/dev/null || die "cargo is required for the app (https://rustup.rs)"
   command -v npm >/dev/null || die "node and npm are required for the app's pages"
   xcode-select -p >/dev/null 2>&1 || die "the Xcode command line tools are required (xcode-select --install)"
@@ -309,7 +317,7 @@ install_app() {
   else
     stage="$(mktemp -d "$build/bundle.XXXXXX")" || die "cannot make a staging folder in $build"
   fi
-  bundle="$stage/seamux.app"
+  bundle="$stage/Regatta.app"
   run "mkdir -p $(q "$bundle/Contents/MacOS") $(q "$bundle/Contents/Resources/bin")"
   run "cp $(q "$build/seamux-app") $(q "$bundle/Contents/MacOS/seamux-app")"
   run "cp $(q "$build/seamux") $(q "$bundle/Contents/Resources/bin/seamux")"
@@ -321,8 +329,8 @@ install_app() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>$APP_BUNDLE_ID</string>
-  <key>CFBundleName</key><string>seamux</string>
-  <key>CFBundleDisplayName</key><string>seamux</string>
+  <key>CFBundleName</key><string>Regatta</string>
+  <key>CFBundleDisplayName</key><string>Regatta</string>
   <key>CFBundleExecutable</key><string>seamux-app</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$v</string>
@@ -358,27 +366,43 @@ PLIST
     || die "codesign failed for $bundle; the installed app is unchanged"
   # Swap it in. A previous bundle is moved aside and comes back if the copy
   # fails. Aside is ~/.cache/seamux/replaced-apps, not $TMPDIR, which macOS
-  # purges; the newest three stay there and older ones are pruned.
-  local aside="" keep="$HOME/.cache/seamux/replaced-apps"
+  # purges; the newest three stay there and older ones are pruned. The app
+  # under its old name, seamux.app, is a previous app too: it goes aside the
+  # same way and comes back with the other if the copy fails.
+  local aside="" old_aside="" keep="$HOME/.cache/seamux/replaced-apps" stamp shown
+  stamp="$(date +%Y%m%d%H%M%S)"
+  if [ -d "$OLD_APPDIR" ]; then
+    old_aside="$keep/seamux.app.replaced.$stamp"
+    run "mkdir -p $(q "$keep") && mv $(q "$OLD_APPDIR") $(q "$old_aside")" || die "could not move the old seamux.app aside; nothing changed"
+    shown="$old_aside"; case "$old_aside" in "$HOME"/*) shown="~${old_aside#"$HOME"}" ;; esac
+    did "the app under its old name, seamux.app, moved to $shown"
+  fi
   if [ -d "$APPDIR" ]; then
-    aside="$keep/seamux.app.replaced.$(date +%Y%m%d%H%M%S)"
-    run "mkdir -p $(q "$keep") && mv $(q "$APPDIR") $(q "$aside")" || die "could not move the old seamux.app aside; nothing changed"
-    local shown="$aside"; case "$aside" in "$HOME"/*) shown="~${aside#"$HOME"}" ;; esac
-    did "the previous seamux.app moved to $shown"
+    aside="$keep/Regatta.app.replaced.$stamp"
+    if ! run "mkdir -p $(q "$keep") && mv $(q "$APPDIR") $(q "$aside")"; then
+      [ -n "$old_aside" ] && mv "$old_aside" "$OLD_APPDIR"
+      die "could not move the old Regatta.app aside; nothing changed"
+    fi
+    shown="$aside"; case "$aside" in "$HOME"/*) shown="~${aside#"$HOME"}" ;; esac
+    did "the previous Regatta.app moved to $shown"
   fi
   if ! run "mkdir -p $(q "$HOME/Applications") && cp -R $(q "$bundle") $(q "$APPDIR")"; then
     [ -n "$aside" ] && mv "$APPDIR" "$aside.failed" 2>/dev/null; [ -n "$aside" ] && mv "$aside" "$APPDIR"
+    [ -n "$old_aside" ] && mv "$old_aside" "$OLD_APPDIR"
     die "copying the bundle to $APPDIR failed; the previous app is back in place"
   fi
   did "installed $APPDIR"
   if [ "$DRY" != 1 ] && [ -d "$keep" ]; then
     local old
-    # Names carry a timestamp, so a name sort is oldest first. Good copies and
-    # failed ones (left by a copy that did not finish) are pruned apart, so a
-    # failed copy never pushes out a good one: the newest 3 good, 1 failed.
-    { ls -1d "$keep"/seamux.app.replaced.* 2>/dev/null | grep -v '\.failed$' | sort \
+    # Names carry a timestamp after .replaced., so sorting on it is oldest
+    # first, under either name (seamux.app before the rename, Regatta.app
+    # after). Good copies and failed ones (left by a copy that did not
+    # finish) are pruned apart, so a failed copy never pushes out a good one:
+    # the newest 3 good, 1 failed.
+    by_stamp() { awk '{s=$0; sub(/.*\.replaced\./, "", s); print s "\t" $0}' | sort | cut -f2-; }
+    { ls -1d "$keep"/seamux.app.replaced.* "$keep"/Regatta.app.replaced.* 2>/dev/null | grep -v '\.failed$' | by_stamp \
         | awk '{a[NR]=$0} END {for (i = 1; i <= NR - 3; i++) print a[i]}'
-      ls -1d "$keep"/seamux.app.replaced.*.failed 2>/dev/null | sort \
+      ls -1d "$keep"/seamux.app.replaced.*.failed "$keep"/Regatta.app.replaced.*.failed 2>/dev/null | by_stamp \
         | awk '{a[NR]=$0} END {for (i = 1; i <= NR - 1; i++) print a[i]}'
     } | while IFS= read -r old; do rm -rf -- "$old"; done
   fi
@@ -402,7 +426,7 @@ PLIST
 
 [ -n "$FROM" ] && [ "$APP" != 1 ] && die "--from goes with --app: the plugins run from the folder install.sh is in (docs/SYNCING.md)"
 if [ "$APP" = 1 ]; then
-  printf '\n\033[1mseamux app install\033[0m  %s\n' "$([ "$DRY" = 1 ] && echo '(dry run: nothing changes)')"
+  printf '\n\033[1mregatta app install\033[0m  %s\n' "$([ "$DRY" = 1 ] && echo '(dry run: nothing changes)')"
   install_app
   exit 0
 fi
@@ -537,12 +561,12 @@ fi
 
 # ---------------------------------------------------------------- platform
 if [ "$CREW" = 1 ]; then
-  [ "$(uname -s)" = "Darwin" ] || { warn "not macOS — skipping crew (the seamux app is mac-only); --no-crew silences this"; CREW=0; PLUGINS="${PLUGINS/ crew/}"; PLUGINS="${PLUGINS/ bosun/}"; }
+  [ "$(uname -s)" = "Darwin" ] || { warn "not macOS — skipping crew (the regatta app is mac-only); --no-crew silences this"; CREW=0; PLUGINS="${PLUGINS/ crew/}"; PLUGINS="${PLUGINS/ bosun/}"; }
 fi
 if [ "$CREW" = 1 ]; then
-  # The seamux app runs every session on its own tmux.
-  if [ -x "$LOCALBIN/seamux" ] && command -v tmux >/dev/null; then ok "the seamux app and tmux present"
-  else warn "no seamux app with tmux — crew installs, but nothing drives it until one runs (./install.sh --app, and tmux)"; fi
+  # The regatta app runs every session on its own tmux.
+  if [ -x "$LOCALBIN/seamux" ] && command -v tmux >/dev/null; then ok "the regatta app and tmux present"
+  else warn "no regatta app with tmux — crew installs, but nothing drives it until one runs (./install.sh --app, and tmux)"; fi
   command -v gh      >/dev/null && ok "gh present (PR chips, checks)" || warn "no gh — PR and check chips stay blank"
   command -v ccusage >/dev/null && ok "ccusage present (usage windows)" || warn "no ccusage — the status line says so (npm i -g ccusage)"
 fi

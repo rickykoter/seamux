@@ -708,7 +708,7 @@ pub fn build(o: &Opts) -> Value {
         }
     }
     crate::tucked::break_snoozes(&mut all);
-    // On tmux the diff chip stays: framed by the seamux app, the app runs it
+    // On tmux the diff chip stays: framed by the regatta app, the app runs it
     // and opens the review in the Dock's side column (plan board-tmux-chips).
     // Each workspace's panes: what each is doing, which owns the plan,
     // which has wandered past the pin.

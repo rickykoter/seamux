@@ -82,7 +82,7 @@ export async function drawBpmn(host: HTMLElement, source: string): Promise<void>
     });
     xml = d.xml;
     v = await viewerFor(box, xml);
-    if (d.laidOut) box.append(laidOutNote(layoutNote("seamux", d.processes)));
+    if (d.laidOut) box.append(laidOutNote(layoutNote("regatta", d.processes)));
   } catch (e) {
     box.remove();
     throw e;

@@ -42,7 +42,7 @@ What is asserted:
     otherwise closes the workspace and removes the worktree;
   - crew-worktree opens its worktree through seamux workspace-open --command
     on the app's tmux, and says why and prints the command when that fails
-    or there is no seamux app;
+    or there is no regatta app;
   - crew-diff opens every source in lookout: the branch as the
     merge base to HEAD, commits and ranges as ranges, staged and unstaged as
     patch files kept under one name, a turn through the pane file's session.
@@ -79,7 +79,7 @@ ENV = dict(os.environ,
            CREW_CLAUDE_PROJECTS=os.path.join(T, "projects"),
            CREW_INTEGRATIONS=os.path.join(T, "integrations.json"),
            GIT_CONFIG_GLOBAL=os.path.join(T, "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
-# The seamux app's tmux panes set these for the session running the probe;
+# The regatta app's tmux panes set these for the session running the probe;
 # the tmux case below sets its own.
 for k in ("SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"):
     ENV.pop(k, None)
@@ -129,7 +129,7 @@ with open(ENV["GIT_CONFIG_GLOBAL"], "w") as fh:
 import crew_impl  # noqa: E402  (beside this probe)
 import tmux_fixture  # noqa: E402  (beside this probe)
 
-# The seamux app's tmux backend (plan remove-cmux). Its own short temp dir, since a unix socket's path is limited to
+# The regatta app's tmux backend (plan remove-cmux). Its own short temp dir, since a unix socket's path is limited to
 # ~104 bytes; crew's pane files share the probe's cache.
 MROOT = os.path.realpath(tempfile.mkdtemp(prefix="wsp-"))
 M = tmux_fixture.Machine(MROOT)
@@ -443,7 +443,7 @@ close_fails(lambda: W.archive(WB))
 check("…or none, when there was none", B not in W.load_archive())
 
 # A successful restore opens a workspace and shows it with /usr/bin/open
-# seamux://focus, which would bring the person's own seamux app forward and
+# seamux://focus, which would bring the person's own regatta app forward and
 # nothing stubs it: only the refusals run here.
 print("restore and forget")
 on_tmux()
@@ -1064,8 +1064,8 @@ check("when workspace-open fails, crew-worktree says why and prints the command 
       rc == 0 and "did not open it: workspace-open: tmux refused" in out
       and "start it with: cd " in out and 'claude --remote-control "shop/dev/refused"' in out, out)
 rc, out, calls = worktree("no-app", SEAMUX_BIN=os.path.join(wt_root, "no-such-seamux"))
-check("with no seamux app, crew-worktree says so and prints the command to start it with",
-      rc == 0 and "no seamux app here" in out and not calls
+check("with no regatta app, crew-worktree says so and prints the command to start it with",
+      rc == 0 and "no regatta app here" in out and not calls
       and "start it with: cd " in out and 'claude --remote-control "shop/dev/no-app"' in out
       and os.path.isdir(os.path.join(wt_code, "shop.worktrees", "no-app")), f"{out}\n{calls}")
 

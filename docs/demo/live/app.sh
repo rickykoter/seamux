@@ -1,5 +1,5 @@
 #!/bin/bash
-# app — start the installed seamux app on the demo HOME (see setup.sh).
+# app — start the installed regatta app on the demo HOME (see setup.sh).
 #
 #   bash docs/demo/live/app.sh [ROOT]          start it (logs in ROOT/app.log)
 #   bash docs/demo/live/app.sh [ROOT] --stop   quit it and its tmux server
@@ -9,7 +9,7 @@
 set -eu
 ROOT=${1:-/private/tmp/seamux-demo}
 H=$ROOT/home
-APP=$HOME/Applications/seamux.app/Contents/MacOS/seamux-app
+APP=$HOME/Applications/Regatta.app/Contents/MacOS/seamux-app
 if [ "${2:-}" = "--stop" ]; then
   [ -f "$ROOT/app.pid" ] && kill "$(cat "$ROOT/app.pid")" 2>/dev/null || true
   tmux -S "$H/.local/state/seamux/tmux.sock" kill-server 2>/dev/null || true
