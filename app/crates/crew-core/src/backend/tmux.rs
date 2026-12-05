@@ -179,22 +179,22 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// A title crew may replace: empty; the one the registry or crew last gave
-/// (`auto_title`, which a folder rename does not change); a ticket title of
-/// the kind crew writes (crew_named); or, in a record from before auto_title,
-/// its folder's name. Anything else is the person's.
-pub fn crews_title(title: &str, auto_title: Option<&str>, cwd: &str) -> bool {
-    if title.is_empty() || crew_named(title) {
-        return true;
-    }
-    match auto_title {
-        Some(a) => title == a,
-        None => Path::new(cwd.trim_end_matches('/')).file_name().is_some_and(|n| n.to_string_lossy() == title),
-    }
+/// The title a workspace shows: the person's (`custom_title`), else the
+/// registry's or crew's (`title`), as cmux kept them (decision d9).
+pub fn shown_title(w: &Value) -> String {
+    let c = s(w, "custom_title");
+    if c.is_empty() { s(w, "title") } else { c }
+}
+
+/// Whether crew may retitle a workspace: it has no title of the person's
+/// (`custom_title`), or that one is a ticket title of crew's kind. cmux's
+/// rule: has_custom_title false, or crew_named.
+pub fn crew_may_retitle(custom_title: &str) -> bool {
+    custom_title.is_empty() || crew_named(custom_title)
 }
 
 fn crews_title_of(w: &Value) -> bool {
-    crews_title(&s(w, "title"), w.get("auto_title").and_then(Value::as_str), &s(w, "cwd"))
+    crew_may_retitle(&s(w, "custom_title"))
 }
 
 /// `^[A-Z]+-\d+( · | / |$)` on a title (`$` also before a trailing newline):
@@ -691,25 +691,29 @@ impl TmuxBackend {
     /// enough for a hook), or None when the registry has no such workspace.
     pub fn title_and_description(&self, ws: &str) -> Option<(String, String)> {
         let reg = self.read().ok()?;
-        list(&reg, "workspaces").iter().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).map(|w| (s(w, "title"), s(w, "description")))
+        list(&reg, "workspaces").iter().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).map(|w| (shown_title(w), s(w, "description")))
     }
 
     /// Give workspace `ws` crew's title (crew-sync's ticket name, the
-    /// SessionStart label), remembered as its `auto_title` so a later pass
-    /// knows the title is still crew's (see crews_title). Unknown workspaces
-    /// are an error.
+    /// SessionStart label). A crew-named custom_title it replaces goes, so
+    /// the new title shows; callers rename only where crew_may_retitle.
+    /// Unknown workspaces are an error.
     pub fn set_title(&self, ws: &str, title: &str) -> Result<(), String> {
         self.update(|reg| {
             let all = reg["workspaces"].as_array_mut().ok_or("the registry has no workspaces list")?;
             let w = all.iter_mut().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).ok_or_else(|| format!("no workspace {ws:?}"))?;
             w["title"] = json!(title);
-            w["auto_title"] = json!(title);
+            if let Some(o) = w.as_object_mut() {
+                if o.get("custom_title").and_then(Value::as_str).is_some_and(crew_named) {
+                    o.remove("custom_title");
+                }
+            }
             Ok(())
         })
     }
 
     /// Whether crew may retitle each workspace, by upper-case id: see
-    /// crews_title.
+    /// crew_may_retitle.
     pub fn retitleable(&self) -> Result<HashMap<String, bool>, String> {
         let reg = self.read()?;
         Ok(list(&reg, "workspaces").iter().map(|w| (s(w, "id").to_ascii_uppercase(), crews_title_of(w))).collect())
@@ -719,7 +723,7 @@ impl TmuxBackend {
     /// the registry has no such workspace. Read without pruning, for a hook.
     pub fn title_for_crew(&self, ws: &str) -> Option<(String, bool)> {
         let reg = self.read().ok()?;
-        list(&reg, "workspaces").iter().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).map(|w| (s(w, "title"), crews_title_of(w)))
+        list(&reg, "workspaces").iter().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).map(|w| (shown_title(w), crews_title_of(w)))
     }
 
     /// Set workspace `ws`'s description ("" clears it) and/or pull request
@@ -839,7 +843,7 @@ impl TmuxBackend {
         let id = new_id();
         let title = Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string());
         let ws = reg["workspaces"].as_array_mut().ok_or("the registry has no workspaces list")?;
-        ws.push(json!({"id": id, "title": title, "auto_title": title, "cwd": cwd, "created": now_secs()}));
+        ws.push(json!({"id": id, "title": title, "cwd": cwd, "created": now_secs()}));
         Ok(id)
     }
 
@@ -864,7 +868,7 @@ fn workspace_rows(reg: &Value) -> Vec<WorkspaceRow> {
     list(reg, "workspaces")
         .iter()
         .filter(|w| !has_kind(w))
-        .map(|w| WorkspaceRow { id: s(w, "id"), title: s(w, "title"), cwd: s(w, "cwd") })
+        .map(|w| WorkspaceRow { id: s(w, "id"), title: shown_title(w), cwd: s(w, "cwd") })
         .collect()
 }
 
@@ -1005,14 +1009,12 @@ mod tests {
     }
 
     #[test]
-    fn crews_title_is_empty_crews_own_or_a_ticket_name() {
-        assert!(crews_title("", Some("shop"), "/w/shop"));
-        assert!(crews_title("shop", Some("shop"), "/w/renamed"), "the registry's own title, the folder renamed since");
-        assert!(!crews_title("shop", None, "/w/renamed"), "an old record: the folder's name is the only sign");
-        assert!(crews_title("shop", None, "/w/shop/"));
-        assert!(!crews_title("my name", Some("shop"), "/w/shop"), "the person's");
-        assert!(!crews_title("shop", Some("PROJ-1 · x"), "/w/shop"), "edited back by hand: the person's");
-        assert!(crews_title("PROJ-3 · old", Some("PROJ-1"), "/w"), "a ticket title crew writes");
+    fn a_persons_title_is_custom_title_and_crew_retitles_only_without_one() {
+        assert!(crew_may_retitle(""), "no title of the person's: crew's to give");
+        assert!(!crew_may_retitle("my name"));
+        assert!(crew_may_retitle("PROJ-3 · old"), "a ticket title of crew's kind");
+        assert_eq!(shown_title(&json!({"title": "shop", "custom_title": "mine"})), "mine");
+        assert_eq!(shown_title(&json!({"title": "shop", "custom_title": ""})), "shop");
         assert!(crew_named("PROJ-1 / web"));
         assert!(!crew_named("PROJ-1/web") && !crew_named("proj-1") && !crew_named("PROJ-"));
     }
@@ -1344,8 +1346,15 @@ mod tests {
         assert_eq!(b.title_and_description("W1").unwrap().0, "PAY-12");
         assert_eq!(b.facts().unwrap()[0].1, "ci:pass", "the description is kept");
         assert!(b.set_title("W9", "x").is_err());
-        assert_eq!(b.title_for_crew("W1"), Some(("PAY-12".into(), true)), "crew's title stays crew's");
+        assert_eq!(b.title_for_crew("W1"), Some(("PAY-12".into(), true)), "no custom_title: crew's");
         assert_eq!(b.retitleable().unwrap().get("W1"), Some(&true));
+        // A person's title shows first and holds the workspace; a crew-named one does not, and a rename drops it.
+        fs::write(dir.join("workspaces.json"), r#"{"version":1,"workspaces":[{"id":"W1","title":"shop","custom_title":"mine","cwd":"/w"},{"id":"W2","title":"x","custom_title":"PAY-1 · old","cwd":"/y"}],"panes":[]}"#).unwrap();
+        assert_eq!(b.title_for_crew("W1"), Some(("mine".into(), false)));
+        assert_eq!(b.workspaces().unwrap()[0].title, "mine");
+        assert_eq!(b.title_for_crew("W2"), Some(("PAY-1 · old".into(), true)));
+        b.set_title("W2", "PAY-2").unwrap();
+        assert_eq!(b.title_for_crew("W2"), Some(("PAY-2".into(), true)), "the crew-named custom_title went");
         assert_eq!(b.title_and_description("W9"), None);
         let _ = fs::remove_dir_all(&dir);
     }

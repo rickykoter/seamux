@@ -269,7 +269,7 @@ impl Doctor {
         let files: HashMap<String, status::Pane> = status::all(&files_dir).into_iter().map(|p| (up(p.key()), p)).collect();
         let workspaces = list(reg, "workspaces");
         let by_ws: HashMap<String, &Value> = workspaces.iter().map(|w| (up(&s(w, "id")), w)).collect();
-        let title_of = |ws: &str| by_ws.get(&up(ws)).map(|w| s(w, "title")).unwrap_or_default();
+        let title_of = |ws: &str| by_ws.get(&up(ws)).map(|w| crate::backend::tmux::shown_title(w)).unwrap_or_default();
         let cwd_of = |ws: &str| by_ws.get(&up(ws)).map(|w| s(w, "cwd")).unwrap_or_default();
         let base = |kind: &'static str, subject: &str, class: Class, ws: &str| Finding {
             id: format!("{kind}:{}", up(subject)),

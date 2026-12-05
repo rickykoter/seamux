@@ -16,4 +16,4 @@ The person chose renames and the todo list. The board card already shows the pla
 
 ## Consequences
 
-workspaces.json gains a todo fact that crew-sync owns, and an auto_title field holding the title the registry or crew last gave, so a title stays crew's after its folder is renamed and one edited away from it is the person's; readers that ignore unknown fields are unaffected. crew-sync no longer writes a synced: stamp, so the registry changes only when a fact does. The progress bar, lane status and 'claude' pill have no tmux form.
+workspaces.json gains a todo fact that crew-sync owns, and a custom_title field for a title the person gives, which every reader shows before `title`; crew-sync and the SessionStart hook rename only a workspace with no custom_title or a crew-named one, as on cmux; readers that ignore unknown fields are unaffected. crew-sync no longer writes a synced: stamp, so the registry changes only when a fact does. The progress bar, lane status and 'claude' pill have no tmux form.

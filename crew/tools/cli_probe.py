@@ -434,37 +434,37 @@ check("…and a sync with nothing new leaves the registry byte for byte, its mti
       f"rc={r.returncode}\n       {r.stdout[-400:]}")
 # An older crew-sync's freshness stamp goes in one quiet write, then stays gone.
 M.workspace("ws-y", reg_ws("ws-y")["title"], SYNCWT, description="phase:working synced:1700000000",
-            todo=reg_ws("ws-y").get("todo"), auto_title=reg_ws("ws-y").get("auto_title"))
+            todo=reg_ws("ws-y").get("todo"))
 run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0"), timeout=120)
 check("…and an old synced: stamp is dropped", "synced:" not in (reg_ws("ws-y").get("description") or ""), str(reg_ws("ws-y")))
 
-# The folder was renamed since the registry titled it: the title is still the
-# registry's own (auto_title), so crew-sync may rename it.
-M.workspace("ws-y", "old-folder", SYNCWT, auto_title="old-folder", todo=reg_ws("ws-y").get("todo"))
+# A title with no custom_title beside it is the registry's or crew's (d9, as
+# on cmux), even the old name of a folder renamed since: crew-sync renames it.
+M.workspace("ws-y", "old-folder", SYNCWT, todo=reg_ws("ws-y").get("todo"))
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
 check("a title the registry gave stays crew's after the folder is renamed: crew-sync renames it",
-      reg_ws("ws-y").get("title") == "PROJ-3 · tidy" and reg_ws("ws-y").get("auto_title") == "PROJ-3 · tidy",
-      f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
-# …but a title edited away from it is the person's, folder name or not.
-M.workspace("ws-y", "syncwt", SYNCWT, auto_title="PROJ-3 · tidy", todo=reg_ws("ws-y").get("todo"))
+      reg_ws("ws-y").get("title") == "PROJ-3 · tidy", f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
+# …but the person's title (custom_title) is kept, even the folder's name.
+M.workspace("ws-y", "PROJ-3 · tidy", SYNCWT, custom_title="syncwt", todo=reg_ws("ws-y").get("todo"))
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
-check("…and a title the person set by hand is kept, even one that is the folder's name",
-      reg_ws("ws-y").get("title") == "syncwt" and "name ->" not in r.stdout, f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
+check("…and the person's custom_title is kept, even one that is the folder's name",
+      reg_ws("ws-y").get("custom_title") == "syncwt" and "name ->" not in r.stdout, f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 
 # A title crew wrote for an earlier ticket is crew's own: the branch's ticket replaces it.
-M.workspace("ws-y", "PROJ-9 · old work", SYNCWT, todo=reg_ws("ws-y").get("todo"))
+M.workspace("ws-y", "shop", SYNCWT, custom_title="PROJ-9 · old work", todo=reg_ws("ws-y").get("todo"))
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
 check("a title crew gave for another ticket is renamed for the branch's",
-      reg_ws("ws-y").get("title") == "PROJ-3 · tidy" and "  ws-y  name -> PROJ-3 · tidy\n" in r.stdout,
+      reg_ws("ws-y").get("title") == "PROJ-3 · tidy" and "custom_title" not in reg_ws("ws-y")
+      and "  ws-y  name -> PROJ-3 · tidy\n" in r.stdout,
       f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 
 # A title the person gave stays; a session whose tasks are gone clears its todo.
-M.workspace("ws-y", "my own name", SYNCWT, todo=reg_ws("ws-y").get("todo"))
+M.workspace("ws-y", "syncwt", SYNCWT, custom_title="my own name", todo=reg_ws("ws-y").get("todo"))
 for f in os.listdir(TASKS):
     os.remove(os.path.join(TASKS, f))
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
-check("a title that is not the folder's name is the person's: crew-sync keeps it",
-      reg_ws("ws-y").get("title") == "my own name", str(reg_ws("ws-y")))
+check("a title the person gave (custom_title) is theirs: crew-sync keeps it",
+      reg_ws("ws-y").get("custom_title") == "my own name" and reg_ws("ws-y").get("title") == "syncwt", str(reg_ws("ws-y")))
 check("…and with no task list left, the todo is dropped and said",
       "todo" not in reg_ws("ws-y") and "  ws-y  cleared stale todo (no task list)\n" in r.stdout,
       f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")

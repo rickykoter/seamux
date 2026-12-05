@@ -120,8 +120,8 @@ fn tmux_rows(t: &TmuxBackend) -> Vec<Value> {
         .unwrap_or_default()
         .into_iter()
         .map(|w| {
-            // A title is the person's unless crew may retitle it (empty, the
-            // one the registry or crew gave, or a ticket title: crews_title).
+            // A title is the person's when the registry holds it as
+            // custom_title, unless it is a ticket title (crew_may_retitle).
             let mine = crews.get(&w.id.to_ascii_uppercase()).copied().unwrap_or(false);
             json!({"id": w.id, "title": w.title, "current_directory": w.cwd,
                    "description": desc.get(&w.id).cloned().unwrap_or_default(), "has_custom_title": !mine})
@@ -139,14 +139,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("workspaces.json"),
-            r#"{"version":1,"workspaces":[{"id":"W1","title":"shop","cwd":"/w","description":"ci:run"},{"id":"W2","title":"w2","cwd":"/x/w2/"}],"panes":[]}"#).unwrap();
+            r#"{"version":1,"workspaces":[{"id":"W1","title":"shop","custom_title":"my shop","cwd":"/w","description":"ci:run"},{"id":"W2","title":"w2","cwd":"/x/w2/"}],"panes":[]}"#).unwrap();
         let w = Writer { dry: false, tmux: Some(TmuxBackend::at(dir.clone())) };
         let rows = w.workspaces();
-        assert_eq!(rows[0], json!({"id": "W1", "title": "shop", "current_directory": "/w", "description": "ci:run", "has_custom_title": true}));
-        assert_eq!(rows[1]["has_custom_title"], false, "the folder's own name is the registry's default title");
+        assert_eq!(rows[0], json!({"id": "W1", "title": "my shop", "current_directory": "/w", "description": "ci:run", "has_custom_title": true}));
+        assert_eq!(rows[1]["has_custom_title"], false, "no custom_title: the title is the registry's or crew's");
         assert_eq!(w.live_description("W1").as_deref(), Some("ci:run"));
         // The description, the PR and the title are written.
-        w.rename("W1", "other");
+        w.rename("W2", "other");
         w.description("W1", "ci:fail pr:draft");
         let mut raw = serde_json::Map::new();
         raw.insert("pr".into(), json!(9));
@@ -157,7 +157,8 @@ mod tests {
         let f = t.facts().unwrap();
         assert_eq!(f[0].1, "ci:fail pr:draft");
         assert_eq!(f[0].2, json!({"n": 9, "state": "OPEN", "url": "https://x/9"}));
-        assert_eq!(t.workspaces().unwrap()[0].title, "other", "a rename is the registry's title");
+        assert_eq!(t.workspaces().unwrap()[1].title, "other", "a rename is the registry's title");
+        assert_eq!(t.workspaces().unwrap()[0].title, "my shop", "the person's title still shows");
         // The task list: written once, unchanged is no write, none clears it.
         let items = json!([{"text": "a", "state": "pending"}]);
         assert_eq!(w.todo("W1", Some(&items)), Some("set"));
@@ -168,10 +169,10 @@ mod tests {
         // A dry run writes nothing.
         let dry = Writer { dry: true, ..w };
         dry.description("W1", "");
-        dry.rename("W1", "dry");
+        dry.rename("W2", "dry");
         assert_eq!(dry.todo("W1", Some(&items)), Some("set"), "a dry run says what it would do");
         assert_eq!(t.facts().unwrap()[0].1, "ci:fail pr:draft");
-        assert_eq!(t.workspaces().unwrap()[0].title, "other");
+        assert_eq!(t.workspaces().unwrap()[1].title, "other");
         assert!(t.todos().unwrap().is_empty(), "...and writes none of it");
         // An empty description clears it.
         let w = Writer { dry: false, ..dry };

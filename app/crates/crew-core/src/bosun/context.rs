@@ -64,7 +64,7 @@ pub fn rows_of(reg: &Value) -> (Vec<WorkspaceRow>, Vec<PaneRow>) {
     let ws: Vec<WorkspaceRow> = arr("workspaces")
         .iter()
         .filter(|w| !has_kind(w))
-        .map(|w| WorkspaceRow { id: s(w, "id"), title: s(w, "title"), cwd: s(w, "cwd") })
+        .map(|w| WorkspaceRow { id: s(w, "id"), title: crate::backend::tmux::shown_title(w), cwd: s(w, "cwd") })
         .filter(|w| !w.id.is_empty())
         .collect();
     let panes = arr("panes")

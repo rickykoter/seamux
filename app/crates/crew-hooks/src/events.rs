@@ -389,7 +389,7 @@ fn session(h: &mut Hook) {
         label = dir;
     }
     // The app's registry holds the title, written only on a change and
-    // never over one the person gave (crews_title).
+    // never over one the person gave (crew_may_retitle).
     let t = TmuxBackend::default();
     if t.title_for_crew(&h.ws).is_some_and(|(title, mine)| mine && title != label) {
         let _ = t.set_title(&h.ws, &label);

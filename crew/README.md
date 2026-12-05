@@ -827,10 +827,11 @@ longer writes one, and drops an old one once.)
 
 Two rules keep it from doing harm:
 
-- **It never renames a workspace you named.** Only an empty title, the title
-  the registry or crew gave it (kept as `auto_title`, so it stays crew's after
-  a folder rename) or a ticket title crew-sync writes (`PROJ-12 · …`) is
-  eligible (ADR 0126). The SessionStart hook follows the same rule.
+- **It never renames a workspace you named.** A title you give is kept in
+  the registry as `custom_title` and shows before crew's `title`. crew-sync
+  renames only a workspace with no `custom_title`, or one that is a ticket
+  title of its own kind (`PROJ-12 · …`), as it did on cmux (ADR 0126). The
+  SessionStart hook follows the same rule.
 - **It never creates duplicate names.** Two workspaces can legitimately sit on
   the same branch; the second keeps its existing title rather than becoming a
   second row with an identical name. A workspace in a subdirectory gets the

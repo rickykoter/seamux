@@ -307,11 +307,11 @@ def thook(event, stdin=None, pane=P, **env):
     return run(hook_argv(event), payload() if stdin is None else stdin, tenv(pane, **env))
 
 
-def treset(desc="", title="thing", state=True, auto=True):
-    """reset(), and ws-1's registry record afresh: its title the registry's
-    own (auto_title), so crew may rename it, unless auto=False."""
+def treset(desc="", title="thing", state=True, custom=None):
+    """reset(), and ws-1's registry record afresh; `custom` is a title the
+    person gave (custom_title), which crew never renames."""
     reset(state)
-    M.workspace("ws-1", title, WT, description=desc, **({"auto_title": title} if auto else {}))
+    M.workspace("ws-1", title, WT, description=desc, **({"custom_title": custom} if custom else {}))
 
 
 def tpane(pane=P):
@@ -385,10 +385,10 @@ check("…crew-color assigns the worktree its colour (the app reads it there)",
 check("…and starts no crew-listen",
       not any(s.startswith("crew-listen") for s in spawns()), spawns())
 
-treset(title="my name", auto=False)
+treset(custom="my name")
 thook("session")
 check("…but a title the person gave is kept: the hook renames only crew's own",
-      rws().get("title") == "my name", rws())
+      rws().get("custom_title") == "my name" and rws().get("title") == "thing", rws())
 
 treset()
 thook("session", CREW_ADOPT="1")
