@@ -33,8 +33,10 @@ fn dirs() -> &'static (PathBuf, PathBuf) {
         std::fs::write(reviews.join("alpha-inc1.html"), "<!doctype html><title>alpha inc 1 review</title>").unwrap();
         std::fs::write(root.join("secret.html"), "outside both folders").unwrap();
         // Claude's open question, as deep-plan writes it: the page with its
-        // buttons disabled, and a .json holding paths and a socket.
-        let asks = plans.join("asks");
+        // buttons disabled, and a .json holding paths and a socket. In the
+        // folder the views read asks from, under HOME (a temp one here).
+        let home = root.join("home");
+        let asks = home.join(".claude/plans/asks");
         std::fs::create_dir_all(&asks).unwrap();
         std::fs::write(asks.join("20261205-101010-ab12.html"), "<!doctype html><title>Expired codes</title><h1>Should expired codes return 422?</h1><button disabled title=\"pick 1 - available when served\">422</button>").unwrap();
         std::fs::write(asks.join("20261205-101010-ab12.json"), "{\"cwd\":\"/Users/someone/repo\",\"tmux\":{\"socket\":\"/tmp/s.sock\"}}").unwrap();
@@ -42,6 +44,7 @@ fn dirs() -> &'static (PathBuf, PathBuf) {
         // SAFETY of set_var: once, before any test here reads the env.
         std::env::set_var("DEEP_PLAN_PLANS_DIR", &plans);
         std::env::set_var("LOOKOUT_REVIEWS_DIR", &reviews);
+        std::env::set_var("HOME", &home);
         (plans, reviews)
     })
 }

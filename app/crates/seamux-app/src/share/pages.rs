@@ -140,8 +140,9 @@ pub fn file_for(kind: &str, id: &str) -> Option<PathBuf> {
     let (dir, names) = match kind {
         "plan" => (plans_dir(), vec![format!("{id}.working.html"), format!("{id}.review.html")]),
         "review" => (reviews_dir(), vec![format!("{id}.html")]),
-        // The ask's page only, never its .json (paths, a socket).
-        "ask" => (plans_dir().join("asks"), vec![format!("{id}.html")]),
+        // The ask's page only, never its .json (paths, a socket), from the
+        // folder the views list asks from (crew-board's, under HOME).
+        "ask" => (crew_board::ask::asks_dir(), vec![format!("{id}.html")]),
         _ => return None,
     };
     let base = std::fs::canonicalize(&dir).ok()?;
