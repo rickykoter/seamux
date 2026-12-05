@@ -411,6 +411,12 @@ fn extras_fixture() -> &'static Extras {
             WakeItem { kind: "artifact".into(), title: "Dashboard".into(), url: "https://claude.ai/code/artifact/dash-1".into(), ..Default::default() },
             WakeItem { kind: "artifact".into(), title: "Elsewhere".into(), url: "https://example.com/artifact/x".into(), ..Default::default() },
         ];
+        // A picture saved outside the workspace: never offered.
+        let outside = root.join("desktop");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("personal.png"), b"\x89PNG personal").unwrap();
+        let mut wake = wake;
+        wake.push(item("image", "personal", &outside.join("personal.png"), "9"));
         Extras { slugs: vec!["alpha".into()], wake, png, mp4, root }
     })
 }
@@ -422,7 +428,8 @@ fn start_with_extras(t: &Tmux) -> Share {
     let list = listing();
     o.pages = Some(Arc::new(move || list.lock().unwrap().clone()));
     let (slugs, wake) = (x.slugs.clone(), x.wake.clone());
-    o.extra_pages = Some(Arc::new(move || seamux_app::share::extras::extra_pages(&slugs, &wake)));
+    let roots = vec![x.root.join("media")];
+    o.extra_pages = Some(Arc::new(move || seamux_app::share::extras::extra_pages(&slugs, &wake, &roots)));
     Share::start(o).unwrap()
 }
 
@@ -485,7 +492,7 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     // Media: newest first; only pictures, video and PDF.
     let media = of("media");
     let labels: Vec<&str> = media.iter().map(|p| p["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["proof run", "login screen", "a drawing"], "newest first; no text or HEIC");
+    assert_eq!(labels, ["proof run", "login screen", "a drawing"], "newest first; no text or HEIC; nothing outside the workspace");
     assert_eq!(media[0]["state"], "video");
     let (st, head, body) = req(s.port(), "GET", &format!("/pages/{key}/media/{}", file_id(&x.png)));
     assert!(st.contains("200") && head.contains("image/png") && head.contains("sandbox") && body.contains("login"), "{head}");

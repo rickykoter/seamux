@@ -384,19 +384,36 @@ fn extra_pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
     let Some(tile) = crate::wall_app::last_frame().and_then(|f| f.tiles.into_iter().find(|t| t.surface == surface)) else {
         return Vec::new();
     };
-    let slugs: Vec<String> = crate::views_app::views_frame()
-        .map(|v| v.pages.iter().filter(|p| p.ws.eq_ignore_ascii_case(&tile.workspace) && p.kind == "plan").filter_map(|p| seamux_app::share::pages::from_view("plan", &p.path).map(|(_, s)| s)).collect())
+    // No folder known yet: nothing. An empty folder would ask the Wake for
+    // every workspace's rows.
+    if tile.cwd.trim().is_empty() {
+        return Vec::new();
+    }
+    let views = crate::views_app::views_frame();
+    let mine = |p: &&seamux_app::views::NowPage| p.ws.eq_ignore_ascii_case(&tile.workspace);
+    let slugs: Vec<String> = views
+        .as_ref()
+        .map(|v| v.pages.iter().filter(mine).filter(|p| p.kind == "plan").filter_map(|p| seamux_app::share::pages::from_view("plan", &p.path).map(|(_, s)| s)).collect())
         .unwrap_or_default();
-    let root = seamux_app::tuck::root_of(&tile.cwd);
+    // The folders the app's own Wake reads for this workspace (sheet.ts):
+    // the pane's folder, with its pages' roots.
+    let also: Vec<String> = views
+        .as_ref()
+        .map(|v| v.pages.iter().filter(mine).map(|p| p.root.clone()).filter(|r| !r.is_empty() && *r != tile.cwd).collect::<std::collections::BTreeSet<_>>().into_iter().collect())
+        .unwrap_or_default();
     let mut wake = Vec::new();
     for kind in ["chart", "image", "video", "artifact"] {
-        let Ok(data) = crew_board::wake::wake_data(&root, "", kind) else { continue };
+        let Ok(data) = crew_board::wake::wake_data_in(&tile.cwd, &also, "", kind) else { continue };
         for r in data["rows"].as_array().into_iter().flatten() {
             let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
             wake.push(WakeItem { kind: s("kind"), title: s("title"), path: s("path"), url: s("url"), at: s("created_at") });
         }
     }
-    extra_pages(&slugs, &wake)
+    // Pictures and recordings only from inside the workspace: the pane's
+    // folder, its repo's top level, and its pages' roots.
+    let mut roots: Vec<std::path::PathBuf> = vec![tile.cwd.clone().into(), seamux_app::tuck::root_of(&tile.cwd).into()];
+    roots.extend(also.iter().map(std::path::PathBuf::from));
+    extra_pages(&slugs, &wake, &roots)
 }
 
 /// New invite links: the old ones stop working; guests already in stay.

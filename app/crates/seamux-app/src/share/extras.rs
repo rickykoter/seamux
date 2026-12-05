@@ -78,11 +78,13 @@ fn file_page(kind: &str, label: &str, state: &str, path: PathBuf, mime: &str) ->
 }
 
 /// Every extra page for a workspace whose plans are `slugs` and whose Wake
-/// rows are `wake`, newest pictures first.
-pub fn extra_pages(slugs: &[String], wake: &[WakeItem]) -> Vec<PageRef> {
+/// rows are `wake`, newest pictures first. Pictures and recordings count
+/// only inside `roots`, the workspace's folders: a session can save a file
+/// anywhere, and one outside the workspace is never offered.
+pub fn extra_pages(slugs: &[String], wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
     let mut out = Vec::new();
     out.extend(charts(wake));
-    out.extend(media(wake));
+    out.extend(media(wake, roots));
     for slug in slugs.iter().filter(|s| super::pages::id_ok(s)) {
         out.extend(evidence(slug));
         if let Some(p) = scenarios(slug) {
@@ -122,8 +124,11 @@ fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
 }
 
 /// The Wake's pictures and recordings, newest first.
-fn media(wake: &[WakeItem]) -> Vec<PageRef> {
-    let mut rows: Vec<&WakeItem> = wake.iter().filter(|w| w.kind == "image" || w.kind == "video").collect();
+fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
+    // Real paths, so a link out of the workspace doesn't pass for inside it.
+    let roots: Vec<PathBuf> = roots.iter().filter(|r| !r.as_os_str().is_empty()).filter_map(|r| std::fs::canonicalize(r).ok()).collect();
+    let inside = |p: &str| std::fs::canonicalize(p).is_ok_and(|real| roots.iter().any(|r| real.starts_with(r)));
+    let mut rows: Vec<&WakeItem> = wake.iter().filter(|w| (w.kind == "image" || w.kind == "video") && inside(&w.path)).collect();
     rows.sort_by(|a, b| b.at.cmp(&a.at));
     // Newest first, each path once: a file the Wake recorded twice is one page.
     let mut seen = std::collections::HashSet::new();
