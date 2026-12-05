@@ -4,7 +4,7 @@ Date: 2026-10-04
 
 ## Status
 
-Accepted. Superseded in part by [0124](0124-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): crew apply no longer renders cmux's config or Docks. `~/.config/cmux/crew` stays the live tree.
+Accepted. Superseded in part by [0130](0130-tmux-run-by-the-seamux-app-is-the-only-backend-the-backend-p.md): crew apply no longer renders cmux's config or Docks. `~/.config/cmux/crew` stays the live tree.
 
 ## Context
 

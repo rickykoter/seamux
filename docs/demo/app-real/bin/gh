@@ -1,0 +1,18 @@
+#!/usr/bin/env node
+// gh for the app-real world: lookout calls it through LOOKOUT_GH. Each call
+// is a line in $APP_REAL_WORLD/gh.log, {"at": ms, "argv": [...]}, so a judge
+// can tell when the land watcher asked and how often; then lookout's fake gh
+// answers it from $FAKE_GH_MAP (lookout/tools/fake-gh says how). Nothing
+// reaches GitHub.
+const fs = require("fs");
+const path = require("path");
+const { spawnSync } = require("child_process");
+
+const argv = process.argv.slice(2);
+const world = process.env.APP_REAL_WORLD;
+if (world) {
+  try { fs.appendFileSync(path.join(world, "gh.log"), JSON.stringify({ at: Date.now(), argv }) + "\n"); } catch { /* the world is gone */ }
+}
+const fake = path.join(__dirname, "..", "..", "..", "..", "lookout", "tools", "fake-gh");
+const r = spawnSync(process.execPath, [fake, ...argv], { stdio: "inherit" });
+process.exit(r.status === null ? 1 : r.status);

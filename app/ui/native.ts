@@ -22,6 +22,7 @@ import { BangMenu } from "./bangmenu";
 import { BgStrip } from "./bgstrip";
 import { StopBanner } from "./stopbanner";
 import { HeldBanner, type HeldAct } from "./heldbanner";
+import { ShareChip } from "./sharechip";
 import { bangLinks, follow, HoverCard, pathLinks, screenRows, type Hovered } from "./panelinks";
 import { PaneCat } from "./panecat";
 import { LabPanel, labStore, ScrollStats, type LabStore } from "./scrolllab";
@@ -299,6 +300,8 @@ export class NativeTerm {
   private heldBanner: HeldBanner;
   /** Beside Claude's prompt in bash mode: run it in the ⌘J shell instead. */
   private bashChip = document.createElement("button");
+  /** Share this pane: the chip, its popover, the join banner, the LIVE ring. */
+  private share: ShareChip;
   /** Claude's prompt as last read off the screen (buffer row, 1-based, in
    *  `row`), and when the next read is due. */
   private promptNow: Prompt & { abs?: number } = { kind: "none" };
@@ -364,7 +367,8 @@ export class NativeTerm {
       say: (t) => this.say(t),
     });
     this.heldBanner.onChange = () => this.placeHeld();
-    this.el.append(this.screen, this.bg.el, this.bg.list, this.stopBanner.el, this.heldBanner.el, this.pill, this.note, this.cat.el, this.bashChip, this.labPanel.el);
+    this.share = new ShareChip(this.el);
+    this.el.append(this.screen, this.bg.el, this.bg.list, this.stopBanner.el, this.heldBanner.el, this.pill, this.note, this.cat.el, this.bashChip, ...this.share.parts, this.labPanel.el);
     this.bang = new BangMenu(this.el, {
       chat: (cmd) => this.runInChat(cmd),
       shell: (cmd) => this.runInShell(cmd),
@@ -487,7 +491,7 @@ export class NativeTerm {
         // The pane's overlays take their own clicks (this runs first, on the
         // way down). A click anywhere else closes a `!` command's menu.
         const on = e.target instanceof Node ? e.target : null;
-        if (on && [this.bang.el, this.bg.el, this.bg.list, this.stopBanner.el, this.heldBanner.el, this.bashChip].some((x) => x.contains(on))) return;
+        if (on && [this.bang.el, this.bg.el, this.bg.list, this.stopBanner.el, this.heldBanner.el, this.bashChip, ...this.share.parts].some((x) => x.contains(on))) return;
         if (!this.link) this.bang.hide();
         if (!this.link || e.button !== 0 || e.metaKey || e.altKey) return;
         // The screen may have moved under a still pointer: only a link still
@@ -951,6 +955,7 @@ export class NativeTerm {
     this.bg.watch(surface);
     this.stopBanner.watch(surface);
     this.heldBanner.watch(surface);
+    this.share.watch(surface);
     this.cat.reset();
     delete this.el.dataset.agent;
     if (this.opened) this.term.reset();
@@ -963,6 +968,7 @@ export class NativeTerm {
     this.bg.watch("");
     this.stopBanner.watch("");
     this.heldBanner.watch("");
+    this.share.watch("");
     this.bang.hide();
     this.bashChip.hidden = true;
     this.detach();

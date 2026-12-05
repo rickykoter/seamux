@@ -1,0 +1,879 @@
+//! The share server over loopback, driven the way a guest's browser drives
+//! it, against a real tmux on a temporary socket (skipped without tmux).
+//! Nothing here opens the person's stores: the server reads none, and each
+//! test's tmux lives under its own temp dir (lesson L10).
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use seamux_app::pty::{tmux_bin, Pty, Target};
+use seamux_app::share::server::{why, HISTORY_GAP};
+use seamux_app::share::ws::{self, Message};
+use seamux_app::share::{Level, Options, Share};
+use serde_json::{json, Value};
+
+fn have_tmux() -> bool {
+    Command::new(tmux_bin()).arg("-V").output().is_ok()
+}
+
+fn tmux(sock: &str, args: &[&str]) -> String {
+    let o = Command::new(tmux_bin()).arg("-S").arg(sock).args(args).output().unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// A tmux server on a temp socket with one session `s` running sh, killed
+/// (and its dir removed) when dropped.
+struct Tmux {
+    dir: std::path::PathBuf,
+    sock: String,
+}
+
+impl Tmux {
+    fn new(tag: &str) -> Tmux {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("seamux-share-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::create_dir_all(&dir);
+        let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "s", "-x", "100", "-y", "30", "sh"]);
+        Tmux { dir, sock }
+    }
+    fn target(&self) -> Target {
+        Target { socket: self.sock.clone(), session: "s".into() }
+    }
+    fn pane(&self) -> String {
+        tmux(&self.sock, &["capture-pane", "-p", "-t", "s"])
+    }
+    fn wait_pane(&self, needle: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if self.pane().contains(needle) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+}
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        tmux(&self.sock, &["kill-server"]);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn opts(t: &Tmux) -> Options {
+    let mut o = Options::new(t.target());
+    o.knock_wait = Duration::from_secs(5);
+    o
+}
+
+/// A raw HTTP request; the status line back.
+fn http(port: u16, req: &str) -> String {
+    let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = c.read_to_string(&mut out);
+    out.lines().next().unwrap_or("").to_string()
+}
+
+/// A guest's socket, as a browser holds it.
+struct Client {
+    c: TcpStream,
+    partial: Option<(u8, Vec<u8>)>,
+}
+
+impl Client {
+    /// Open /ws with this Host and Origin; None when the server refused the
+    /// upgrade (its status line is in the Err).
+    fn open(port: u16, host: &str, origin: Option<&str>) -> Result<Client, String> {
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let origin = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
+        let req = format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{origin}\r\n");
+        c.write_all(req.as_bytes()).unwrap();
+        // Read the head byte by byte, so no frame after it is swallowed.
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if c.read(&mut b).unwrap_or(0) == 0 {
+                break;
+            }
+            head.push(b[0]);
+        }
+        let head = String::from_utf8_lossy(&head).to_string();
+        if !head.starts_with("HTTP/1.1 101") {
+            return Err(head.lines().next().unwrap_or("").to_string());
+        }
+        assert!(head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "{head}");
+        Ok(Client { c, partial: None })
+    }
+    fn local(port: u16) -> Client {
+        Client::open(port, &format!("127.0.0.1:{port}"), Some(&format!("http://127.0.0.1:{port}"))).unwrap()
+    }
+    fn text(&mut self, v: Value) {
+        ws::write_frame(&mut self.c, ws::OP_TEXT, v.to_string().as_bytes(), Some([3, 1, 4, 1])).unwrap();
+    }
+    fn keys(&mut self, b: &[u8]) {
+        ws::write_frame(&mut self.c, ws::OP_BINARY, b, Some([2, 7, 1, 8])).unwrap();
+    }
+    fn knock(&mut self, name: &str, token: &str, cols: u16, rows: u16) {
+        self.text(json!({"t": "knock", "name": name, "token": token, "cols": cols, "rows": rows}));
+    }
+    fn next(&mut self) -> Option<Message> {
+        ws::read_message(&mut self.c, false, &mut self.partial).ok()
+    }
+    /// The next JSON message whose t is `t`, collecting terminal bytes seen
+    /// on the way into `bytes`.
+    fn until(&mut self, t: &str, bytes: &mut Vec<u8>) -> Option<Value> {
+        loop {
+            match self.next()? {
+                Message::Text(s) => {
+                    let v: Value = serde_json::from_str(&s).unwrap();
+                    if v["t"] == t {
+                        return Some(v);
+                    }
+                }
+                Message::Binary(b) => bytes.extend(b),
+                Message::Close(_) => return None,
+                _ => {}
+            }
+        }
+    }
+    /// Terminal bytes until `needle` shows up, or 5 seconds.
+    fn screen_until(&mut self, needle: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut seen = Vec::new();
+        self.c.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        while Instant::now() < end {
+            if let Some(Message::Binary(b)) = self.next() {
+                seen.extend(b);
+                if String::from_utf8_lossy(&seen).contains(needle) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+fn wait_knock(s: &Share) -> u64 {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if let Some(k) = s.state().knocks.first() {
+            return k.id;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("no knock reached the host");
+}
+
+/// Knock with `token` and have the host allow it: the admitted message.
+fn admit(s: &Share, port: u16, token: &str, name: &str) -> (Client, Value) {
+    let mut c = Client::local(port);
+    c.knock(name, token, 40, 10);
+    assert_eq!(c.until("waiting", &mut Vec::new()).unwrap()["t"], "waiting");
+    s.answer(wait_knock(s), true).unwrap();
+    let v = c.until("admitted", &mut Vec::new()).expect("admitted");
+    (c, v)
+}
+
+#[test]
+fn refuses_unknown_hosts_foreign_origins_and_anything_but_get() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("refuse");
+    let s = Share::start(opts(&t)).unwrap();
+    let p = s.port();
+    assert!(http(p, &format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n")).contains("200"));
+    assert!(http(p, "GET /health HTTP/1.1\r\nHost: evil.example\r\n\r\n").contains("403"), "a DNS-rebound Host");
+    assert!(http(p, &format!("POST /ws HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nContent-Length: 0\r\n\r\n")).contains("405"));
+    assert!(http(p, &format!("GET /nope HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n")).contains("404"));
+    let foreign = Client::open(p, &format!("127.0.0.1:{p}"), Some("https://evil.example"));
+    assert!(foreign.err().unwrap().contains("403"), "a page on another site opened the socket");
+    // The tunnel's hostname is answered once the share is told it.
+    assert!(http(p, "GET /health HTTP/1.1\r\nHost: abc.trycloudflare.com\r\n\r\n").contains("403"));
+    s.allow_host("abc.trycloudflare.com");
+    assert!(http(p, "GET /health HTTP/1.1\r\nHost: abc.trycloudflare.com\r\n\r\n").contains("200"));
+    assert!(Client::open(p, "abc.trycloudflare.com", Some("https://abc.trycloudflare.com")).is_ok());
+}
+
+#[test]
+fn a_bad_token_is_turned_away_before_the_host_hears_of_it() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("badtoken");
+    let s = Share::start(opts(&t)).unwrap();
+    let mut c = Client::local(s.port());
+    c.knock("Mallory", "not-a-token", 80, 24);
+    let v = c.until("denied", &mut Vec::new()).unwrap();
+    assert_eq!(v["why"], "invite");
+    assert!(s.state().knocks.is_empty() && s.state().guests.is_empty());
+}
+
+#[test]
+fn an_allowed_read_write_guest_types_into_the_pane_and_shows_as_typing() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("rw");
+    let changes = Arc::new(AtomicUsize::new(0));
+    let mut o = opts(&t);
+    let n = changes.clone();
+    o.on_change = Arc::new(move || {
+        n.fetch_add(1, Ordering::SeqCst);
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let mut c = Client::local(s.port());
+    c.knock("  Sam\t", &rw, 40, 10);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    let st = s.state();
+    assert_eq!(st.knocks.len(), 1);
+    assert_eq!((st.knocks[0].name.as_str(), st.knocks[0].level), ("Sam", Level::ReadWrite));
+    s.answer(st.knocks[0].id, true).unwrap();
+    let v = c.until("admitted", &mut Vec::new()).unwrap();
+    assert_eq!(v["level"], "read-write");
+    assert!(s.state().knocks.is_empty());
+    assert_eq!(s.state().guests.len(), 1);
+    c.keys(b"echo share-$((6*7))\r");
+    assert!(t.wait_pane("share-42"), "the guest's keys never reached the pane");
+    assert!(c.screen_until("share-42"), "the guest never saw its own output");
+    assert!(s.state().guests[0].typing, "a guest who just typed shows as typing");
+    std::thread::sleep(Duration::from_millis(2600));
+    assert!(!s.state().guests[0].typing, "typing clears after a quiet spell");
+    assert!(changes.load(Ordering::SeqCst) >= 4, "the host heard knock, answer, join and typing");
+}
+
+#[test]
+fn a_denied_or_unanswered_knock_never_gets_in() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("deny");
+    let mut o = opts(&t);
+    o.knock_wait = Duration::from_millis(600);
+    let s = Share::start(o).unwrap();
+    let (rw, ro) = s.tokens();
+    let mut c = Client::local(s.port());
+    c.knock("Bo", &rw, 80, 24);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    s.answer(wait_knock(&s), false).unwrap();
+    assert_eq!(c.until("denied", &mut Vec::new()).unwrap()["why"], "host");
+    let mut c = Client::local(s.port());
+    c.knock("Al", &ro, 80, 24);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    assert_eq!(c.until("denied", &mut Vec::new()).unwrap()["why"], "timeout");
+    assert!(s.state().guests.is_empty() && s.state().knocks.is_empty());
+    assert!(s.answer(999, true).is_err(), "an answer to a knock that is gone");
+}
+
+/// The server's own layer, which is the only one by default (tmux's
+/// read-only flag is off): a read-only guest's keys never reach the pane.
+/// The tmux layer alone is proved in pty.rs.
+#[test]
+fn the_server_drops_a_read_only_guests_keys_on_its_own() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("ro");
+    let o = opts(&t);
+    assert!(!o.tmux_read_only, "off by default");
+    let s = Share::start(o).unwrap();
+    let (_, ro) = s.tokens();
+    let (mut c, v) = admit(&s, s.port(), &ro, "Ana");
+    assert_eq!(v["level"], "read-only");
+    c.keys(b"echo ro-$((6*7))\r");
+    std::thread::sleep(Duration::from_millis(800));
+    let pane = t.pane();
+    assert!(!pane.contains("ro-42") && !pane.contains("echo ro-"), "a read-only guest typed: {pane}");
+    assert!(!s.state().guests[0].typing);
+}
+
+#[test]
+fn a_small_guest_leaves_the_hosts_window_its_size() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("size");
+    let mut host = Pty::attach(&t.target(), 100, 30, true).unwrap();
+    let mut hr = host.reader().unwrap();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 4096];
+        while matches!(hr.read(&mut b), Ok(n) if n > 0) {}
+    });
+    host.write(b"echo host-up\r").unwrap();
+    assert!(t.wait_pane("host-up"));
+    let size = || tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{window_width}x#{window_height}"]);
+    let before = size();
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Phone");
+    c.text(json!({"t": "resize", "cols": 30, "rows": 12}));
+    c.keys(b"echo small-$((6*7))\r");
+    assert!(t.wait_pane("small-42"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), before, "the guest resized the host's window");
+}
+
+#[test]
+fn a_kicked_guest_is_told_and_its_client_goes() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("kick");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, v) = admit(&s, s.port(), &rw, "Sam");
+    let clients = || tmux(&t.sock, &["list-clients"]).lines().count();
+    // The guest's client registers with tmux a moment after it starts.
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end && clients() == 0 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(clients(), 1);
+    s.kick(v["id"].as_u64().unwrap()).unwrap();
+    assert_eq!(c.until("ended", &mut Vec::new()).unwrap()["why"], why::KICKED);
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end && (clients() > 0 || !s.state().guests.is_empty()) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(clients(), 0, "the kicked guest's tmux client is still attached");
+    assert!(s.state().guests.is_empty());
+    assert!(s.kick(v["id"].as_u64().unwrap()).is_err());
+}
+
+#[test]
+fn new_links_retire_the_old_tokens_and_keep_guests_in() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("renew");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (_c, _) = admit(&s, s.port(), &rw, "Sam");
+    let (l_rw, l_ro) = s.links("https://abc.trycloudflare.com/");
+    assert_eq!(l_rw, format!("https://abc.trycloudflare.com/#join={rw}"));
+    assert!(l_ro.starts_with("https://abc.trycloudflare.com/#join="));
+    s.new_links();
+    assert_ne!(s.tokens().0, rw);
+    let mut late = Client::local(s.port());
+    late.knock("Late", &rw, 80, 24);
+    assert_eq!(late.until("denied", &mut Vec::new()).unwrap()["why"], "invite");
+    assert_eq!(s.state().guests.len(), 1, "a guest already in stays in");
+}
+
+#[test]
+fn stop_and_expiry_end_every_guest_and_close_the_port() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("stop");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    let port = s.port();
+    s.stop();
+    assert_eq!(c.until("ended", &mut Vec::new()).unwrap()["why"], why::STOPPED);
+    assert!(!s.state().live);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "the port is still open after stop");
+
+    let mut o = opts(&t);
+    o.ttl = Duration::from_millis(1500);
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    assert_eq!(c.until("ended", &mut Vec::new()).unwrap()["why"], why::EXPIRED);
+    assert_eq!(s.ended(), Some(why::EXPIRED));
+}
+
+/// A socket that pings but never knocks is closed at the hello deadline,
+/// however often it pings (review f1): no slot is held without a token.
+#[test]
+fn a_socket_that_only_pings_is_closed_at_the_hello_deadline() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("pings");
+    let mut o = opts(&t);
+    o.hello_wait = Duration::from_millis(1200);
+    let s = Share::start(o).unwrap();
+    let mut c = Client::local(s.port());
+    let start = Instant::now();
+    let mut closed = false;
+    while start.elapsed() < Duration::from_secs(5) {
+        if ws::write_frame(&mut c.c, ws::OP_PING, b"x", Some([1, 2, 3, 4])).is_err() {
+            closed = true;
+            break;
+        }
+        c.c.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        match ws::read_message(&mut c.c, false, &mut c.partial) {
+            Ok(Message::Close(_)) => {
+                closed = true;
+                break;
+            }
+            Err(e) if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                closed = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(closed, "a pinging socket outlived the hello deadline");
+    assert!(start.elapsed() < Duration::from_secs(3), "closed only after {:?}", start.elapsed());
+}
+
+/// A guest who closes the tab while waiting leaves the host's list soon,
+/// not when the knock's wait runs out (review f4).
+#[test]
+fn a_knock_whose_guest_left_drops_off_the_hosts_list() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("left");
+    let mut o = opts(&t);
+    o.knock_wait = Duration::from_secs(60);
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let mut c = Client::local(s.port());
+    c.knock("Gone", &rw, 80, 24);
+    c.until("waiting", &mut Vec::new()).unwrap();
+    wait_knock(&s);
+    // A browser closing its tab sends a Close frame first, and may keep the
+    // connection a moment after: the knock must go on the frame alone.
+    ws::write_frame(&mut c.c, ws::OP_CLOSE, &ws::close_payload(1001), Some([5, 6, 7, 8])).unwrap();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end && !s.state().knocks.is_empty() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(s.state().knocks.is_empty(), "the knock of a guest who left is still listed");
+    drop(c);
+}
+
+/// A knock trickled one byte at a time is cut off at the hello deadline,
+/// not given the whole deadline again for every byte (review f8).
+#[test]
+fn a_knock_trickled_byte_by_byte_is_cut_off_at_the_deadline() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("trickle");
+    let mut o = opts(&t);
+    o.hello_wait = Duration::from_millis(1200);
+    let s = Share::start(o).unwrap();
+    let mut c = Client::local(s.port());
+    let mut wire = Vec::new();
+    ws::write_frame(&mut wire, ws::OP_TEXT, &[b' '; 2000], Some([1, 2, 3, 4])).unwrap();
+    let start = Instant::now();
+    let mut cut = false;
+    for b in wire {
+        if c.c.write_all(&[b]).is_err() {
+            cut = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        if start.elapsed() > Duration::from_secs(4) {
+            break;
+        }
+    }
+    assert!(cut, "a trickled knock was still being read after {:?}", start.elapsed());
+}
+
+/// The whole raw response to a GET of `path` on 127.0.0.1.
+fn get_all(port: u16, path: &str) -> String {
+    let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[test]
+fn the_guest_page_and_its_assets_are_served_and_nothing_else_of_the_bundle() {
+    use seamux_app::share::server::{asset_name, assets_from_dir};
+    if !have_tmux() {
+        return;
+    }
+    // A built UI of its own: the real dist may be absent or stale.
+    let dir = std::env::temp_dir().join(format!("seamux-share-dist-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("guest.html"), "<!doctype html><title>guest</title><script type=module src=/assets/guest-abc.js></script>").unwrap();
+    std::fs::write(dir.join("index.html"), "the host's own page").unwrap();
+    std::fs::write(dir.join("assets/guest-abc.js"), "console.log(1)").unwrap();
+    std::fs::write(dir.join("assets/guest-abc.css"), "body{}").unwrap();
+    std::fs::write(dir.join("secret.txt"), "nope").unwrap();
+    let t = Tmux::new("assets");
+    let mut o = opts(&t);
+    o.assets = Some(assets_from_dir(dir.clone()));
+    o.title = "seamux · dev".into();
+    let s = Share::start(o).unwrap();
+    let port = s.port();
+
+    let page = get_all(port, "/");
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("<title>guest</title>"));
+    let csp = page.lines().find(|l| l.starts_with("Content-Security-Policy:")).expect("a CSP on the page");
+    assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"), "{csp}");
+    assert!(csp.contains(&format!("wss://127.0.0.1:{port}")), "the socket only to this host: {csp}");
+    let js = get_all(port, "/assets/guest-abc.js");
+    assert!(js.starts_with("HTTP/1.1 200") && js.contains("text/javascript") && js.ends_with("console.log(1)"), "{js}");
+    assert!(get_all(port, "/assets/guest-abc.css").contains("text/css"));
+    for bad in ["/index.html", "/guest.html", "/secret.txt", "/assets/../secret.txt", "/assets/..%2fsecret.txt", "/assets/", "/assets/.hidden", "/assets/a/b.js", "/assets/missing.js"] {
+        assert!(get_all(port, bad).starts_with("HTTP/1.1 404"), "{bad} is not served");
+    }
+    assert_eq!(asset_name("/assets/guest-abc.js"), Some("guest-abc.js"));
+    assert_eq!(asset_name("/assets/a%2fb"), None);
+
+    // The admitted message names the share.
+    let (_c, v) = admit(&s, port, &s.tokens().0, "Sam");
+    assert_eq!(v["title"], "seamux · dev");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn without_a_built_page_the_root_is_a_placeholder() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("noassets");
+    let s = Share::start(opts(&t)).unwrap();
+    let page = get_all(s.port(), "/");
+    assert!(page.starts_with("HTTP/1.1 200") && page.contains("Open the invite link"), "{page}");
+    assert!(get_all(s.port(), "/assets/guest-abc.js").starts_with("HTTP/1.1 404"));
+}
+
+/// The manual check's host, never run by the suite: a loopback share of a
+/// temp tmux session serving the built guest page (app/dist), which allows
+/// every knock and kicks a guest named "Kick Me" a moment after it joins.
+/// It writes {port, rw, ro} to $SEAMUX_GUEST_HOST/host.json and the pane's
+/// text to $SEAMUX_GUEST_HOST/pane.txt as it goes, and stops when
+/// $SEAMUX_GUEST_HOST/stop appears (or after 3 minutes). Run it with:
+///   SEAMUX_GUEST_HOST=<dir> cargo test -p seamux-app --test share_server guest_page_host -- --ignored
+#[test]
+#[ignore]
+fn guest_page_host() {
+    use seamux_app::share::server::assets_from_dir;
+    let out = std::path::PathBuf::from(std::env::var("SEAMUX_GUEST_HOST").expect("SEAMUX_GUEST_HOST"));
+    std::fs::create_dir_all(&out).unwrap();
+    let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
+    assert!(dist.join("guest.html").is_file(), "build the UI first (cd app && npm run build)");
+    let t = Tmux::new("guest-page");
+    let mut o = opts(&t);
+    o.knock_wait = Duration::from_secs(60);
+    o.assets = Some(assets_from_dir(dist));
+    o.title = "seamux · guest-page check".into();
+    // A transcript for the pane while it is on the alternate screen (plan
+    // share-guest-transcript), from $SEAMUX_TRANSCRIPT when set.
+    if let Ok(p) = std::env::var("SEAMUX_TRANSCRIPT") {
+        o.transcript = Some(Arc::new(move || Some(std::path::PathBuf::from(&p))));
+    }
+    let s = Share::start(o).unwrap();
+    let (rw, ro) = s.tokens();
+    std::fs::write(out.join("host.json"), json!({"port": s.port(), "rw": rw, "ro": ro}).to_string()).unwrap();
+    let mut seen_kick: Option<(u64, Instant)> = None;
+    let end = Instant::now() + Duration::from_secs(180);
+    while Instant::now() < end && !out.join("stop").exists() {
+        let st = s.state();
+        for k in &st.knocks {
+            let _ = s.answer(k.id, true);
+        }
+        if let Some(g) = st.guests.iter().find(|g| g.name == "Kick Me") {
+            match seen_kick {
+                Some((id, at)) if id == g.id && at.elapsed() > Duration::from_millis(1500) => {
+                    let _ = s.kick(g.id);
+                }
+                Some((id, _)) if id == g.id => {}
+                _ => seen_kick = Some((g.id, Instant::now())),
+            }
+        }
+        let _ = std::fs::write(out.join("pane.txt"), t.pane());
+        std::fs::write(out.join("guests.json"), serde_json::to_string(&st.guests.iter().map(|g| &g.name).collect::<Vec<_>>()).unwrap()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn the_share_ends_when_its_session_does() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("gone");
+    let s = Share::start(opts(&t)).unwrap();
+    let port = s.port();
+    let (mut c, _) = admit(&s, port, &s.tokens().0, "Sam");
+    tmux(&t.sock, &["kill-session", "-t", "s"]);
+    let end = Instant::now() + Duration::from_secs(8);
+    while s.ended().is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(s.ended(), Some(why::EXITED), "the share ended with its session");
+    assert_eq!(c.until("ended", &mut Vec::new()).map(|v| v["why"].clone()), Some(json!("exited")));
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err() || http(port, &format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")).is_empty(), "the port closed");
+}
+
+#[test]
+fn knock_ids_never_repeat_across_shares() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("ids");
+    let first = {
+        let s = Share::start(opts(&t)).unwrap();
+        let mut c = Client::local(s.port());
+        c.knock("A", &s.tokens().0, 40, 10);
+        let id = wait_knock(&s);
+        s.stop();
+        id
+    };
+    let s = Share::start(opts(&t)).unwrap();
+    let mut c = Client::local(s.port());
+    c.knock("B", &s.tokens().0, 40, 10);
+    let second = wait_knock(&s);
+    assert_ne!(first, second, "a banner from the first share can't answer the second's knock");
+    assert!(s.answer(first, true).is_err());
+}
+
+/// Print rows h1..h<n> in the pane and wait until the last is on screen, so
+/// the early ones have scrolled into history.
+fn fill_history(t: &Tmux, n: u32) {
+    tmux(&t.sock, &["send-keys", "-t", "s", &format!("i=1; while [ $i -le {n} ]; do echo h$i; i=$((i+1)); done"), "Enter"]);
+    assert!(t.wait_pane(&format!("h{n}")), "rows printed");
+}
+
+fn in_mode(t: &Tmux) -> String {
+    tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{pane_in_mode}"])
+}
+
+#[test]
+fn a_guest_reads_the_panes_history_without_moving_anyone() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("history");
+    let s = Share::start(opts(&t)).unwrap();
+    let port = s.port();
+    let (rw, ro) = s.tokens();
+    let (mut a, _) = admit(&s, port, &rw, "Sam");
+    fill_history(&t, 200);
+    a.text(json!({"t": "history", "lines": 2000}));
+    let v = a.until("history", &mut Vec::new()).expect("a history reply");
+    let data = v["data"].as_str().unwrap();
+    assert!(data.contains("h1\r\n") || data.starts_with("h1") || data.contains("\r\nh1\r"), "the earliest rows are there");
+    assert!(v["rows"].as_u64().unwrap() >= 150, "{}", v["rows"]);
+    assert!(!data.contains("h200"), "the screen's rows are not history");
+    assert_eq!(in_mode(&t), "0", "the host's pane never entered copy mode");
+
+    // A read-only guest may read history too; a small N gives the newest rows.
+    let (mut b, _) = admit(&s, port, &ro, "Ana");
+    b.text(json!({"t": "history", "lines": 5}));
+    let v = b.until("history", &mut Vec::new()).expect("a read-only guest's reply");
+    assert_eq!(v["rows"], 5);
+    assert_eq!(in_mode(&t), "0");
+}
+
+#[test]
+fn history_requests_are_clamped_paced_and_never_break_the_session() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("histpace");
+    let s = Share::start(opts(&t)).unwrap();
+    let port = s.port();
+    let (mut a, _) = admit(&s, port, &s.tokens().0, "Sam");
+    fill_history(&t, 60);
+    // Zero and nonsense ask for at least one row; a huge N is clamped.
+    a.text(json!({"t": "history", "lines": 0}));
+    assert_eq!(a.until("history", &mut Vec::new()).unwrap()["rows"], 1);
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "lines": 999_999_999u64}));
+    assert!(a.until("history", &mut Vec::new()).unwrap()["rows"].as_u64().unwrap() > 1);
+    // Two at once: the second, too soon, is answered busy, with no rows;
+    // each reply echoes its request's id.
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "lines": 3, "id": 7}));
+    a.text(json!({"t": "history", "lines": 4, "id": 8}));
+    let mut replies = Vec::new();
+    while replies.len() < 2 {
+        replies.push(a.until("history", &mut Vec::new()).expect("a reply to each request"));
+    }
+    let by = |id: u64| replies.iter().find(|r| r["id"] == id).cloned().unwrap();
+    assert_eq!((by(7)["rows"].clone(), by(7)["busy"].clone()), (json!(3), Value::Null));
+    assert_eq!((by(8)["busy"].clone(), by(8)["rows"].clone()), (json!(true), Value::Null), "the too-soon one is busy");
+    // A malformed request is ignored and the guest still types.
+    a.c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    a.text(json!({"t": "history", "lines": "lots"}));
+    a.keys(b"echo still-here\r");
+    assert!(t.wait_pane("still-here"));
+    assert!(s.state().guests.iter().any(|g| g.name == "Sam"));
+}
+
+#[test]
+fn a_pane_with_no_history_gives_no_rows() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("nohist");
+    let s = Share::start(opts(&t)).unwrap();
+    let (mut a, _) = admit(&s, s.port(), &s.tokens().1, "Ana");
+    a.text(json!({"t": "history", "lines": 100}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    assert_eq!((v["rows"].clone(), v["data"].clone()), (json!(0), json!("")), "not one phantom blank row");
+}
+
+#[test]
+fn a_history_reply_stays_under_its_cap_once_escaped() {
+    use seamux_app::share::server::{history, HISTORY_MAX_BYTES};
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("histcap");
+    // Rows thick with colour escapes, which JSON escapes six bytes each.
+    tmux(&t.sock, &["set-option", "-g", "history-limit", "10000"]);
+    tmux(&t.sock, &["send-keys", "-t", "s", "e=''; j=0; while [ $j -lt 24 ]; do e=\"$e\\033[3$((j%8))m#\"; j=$((j+1)); done; i=0; while [ $i -lt 6000 ]; do printf \"$e\\033[0m row%06d\\n\" $i; i=$((i+1)); done; echo done-filling", "Enter"]);
+    // 6000 rows from sh take a while on a loaded machine (lesson L8).
+    // A row that is the word alone: the typed command line holds it too.
+    let done = || t.pane().lines().any(|l| l.trim() == "done-filling");
+    let end = Instant::now() + Duration::from_secs(120);
+    while !done() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(done(), "the pane finished filling");
+    let (data, rows) = history(&t.target(), 10_000, None);
+    assert!(rows > 100, "{rows}");
+    let sent = json!({"t": "history", "data": data, "rows": rows}).to_string();
+    assert!(sent.len() <= HISTORY_MAX_BYTES + 64, "{} bytes", sent.len());
+    assert!(!data.contains("row000000") && rows < 5900, "the oldest rows were dropped to fit: {rows} rows");
+    assert!(data.contains("row0059"), "the newest history rows are kept");
+}
+
+/// A pane whose program is on the alternate screen with the mouse on, as
+/// Claude Code full screen is: the shell switches screens and waits.
+fn go_alt(t: &Tmux) {
+    // The program as a script: one short line to type, nothing for tmux or
+    // the shell to misread. It waits on a line of input, then leaves.
+    let script = t.dir.join("alt.sh");
+    std::fs::write(&script, "printf '\\033[?1049h\\033[?1000h\\033[?1006h'\necho on-the-alt-screen\nread x\nprintf '\\033[?1049l'\n").unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !t.pane().trim_end().ends_with('$') && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new(tmux_bin()).arg("-S").arg(&t.sock).args(["send-keys", "-t", "s", &format!("sh {}", script.display()), "Enter"]).output().unwrap();
+    let said = format!("send-keys: {} {}", sent.status, String::from_utf8_lossy(&sent.stderr));
+    let end = Instant::now() + Duration::from_secs(10);
+    while tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{alternate_on}"]) != "1" && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{alternate_on}"]), "1", "on the alternate screen ({said}): {}", t.pane());
+}
+
+/// A transcript like a Claude session's, in the tmux test's own temp dir.
+fn fixture_transcript(t: &Tmux) -> std::path::PathBuf {
+    let p = t.dir.join("session.jsonl");
+    let lines = [
+        json!({"type": "user", "message": {"content": "hello from the transcript"}}),
+        json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "a reply in the transcript"}, {"type": "tool_use", "name": "Bash", "input": {"command": "ls -la"}}]}}),
+        json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "one\ntwo\nthree\nfour\nfive\nsix"}]}}),
+    ];
+    std::fs::write(&p, lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+    p
+}
+
+#[test]
+fn a_claude_pane_on_the_alternate_screen_gives_its_transcript() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("transcript");
+    let path = fixture_transcript(&t);
+    let mut o = opts(&t);
+    let p = path.clone();
+    o.transcript = Some(Arc::new(move || Some(p.clone())));
+    let s = Share::start(o).unwrap();
+    let (mut a, _) = admit(&s, s.port(), &s.tokens().1, "Ana");
+    fill_history(&t, 60);
+    go_alt(&t);
+    a.text(json!({"t": "history", "id": 1, "lines": 2000}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    let data = v["data"].as_str().unwrap();
+    assert!(data.contains("hello from the transcript") && data.contains("a reply in the transcript"), "{data}");
+    assert!(data.contains("Bash") && data.contains("ls -la") && data.contains("four") && !data.contains("five\r") && data.contains("2 more lines"), "{data}");
+    assert!(!data.contains("h1\r"), "not tmux's history");
+    assert_eq!(in_mode(&t), "0", "the host's pane never entered copy mode");
+    // A small N gives the transcript's newest rows.
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "id": 2, "lines": 1}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    assert_eq!(v["rows"], 1);
+    assert!(v["data"].as_str().unwrap().contains("2 more lines"));
+
+    // Back on the normal screen, the same pane gives tmux's history again.
+    tmux(&t.sock, &["send-keys", "-t", "s", "Enter"]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{alternate_on}"]) != "0" && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(HISTORY_GAP + Duration::from_millis(50));
+    a.text(json!({"t": "history", "id": 3, "lines": 2000}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    let data = v["data"].as_str().unwrap();
+    assert!(data.contains("h1") && !data.contains("hello from the transcript"), "tmux's rows off the alternate screen");
+}
+
+#[test]
+fn an_alternate_screen_pane_with_no_transcript_keeps_tmuxs_history() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("notranscript");
+    let mut o = opts(&t);
+    o.transcript = Some(Arc::new(|| None));
+    let s = Share::start(o).unwrap();
+    let (mut a, _) = admit(&s, s.port(), &s.tokens().1, "Ana");
+    go_alt(&t);
+    a.text(json!({"t": "history", "id": 1, "lines": 100}));
+    let v = a.until("history", &mut Vec::new()).unwrap();
+    // No transcript: tmux's rows (here the normal screen's few rows of history).
+    let hist: u64 = tmux(&t.sock, &["display-message", "-p", "-t", "s", "#{history_size}"]).parse().unwrap();
+    assert_eq!(v["rows"].as_u64().unwrap(), hist.min(100), "tmux's rows, as without a transcript");
+    assert!(!v["data"].as_str().unwrap().contains("› "), "no transcript rows");
+}
+
+/// Keys sent from outside any client (seamux answering Claude from a
+/// notification, the ! menu) still reach a shared pane while a read-only
+/// guest is attached. With tmux's read-only flag on, tmux could act
+/// through the guest's client and refuse: "client is read-only".
+#[test]
+fn keys_sent_from_outside_reach_the_pane_with_a_read_only_guest_in() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("rooutside");
+    let s = Share::start(opts(&t)).unwrap();
+    let (mut c, _) = admit(&s, s.port(), &s.tokens().1, "Ana");
+    // Several rounds, the guest's client made the most recently active
+    // each time (output reaches it, and it resizes), as when the refusal
+    // was seen: tmux picks a client to act through by its activity.
+    for i in 0..5 {
+        tmux(&t.sock, &["send-keys", "-t", "s", &format!("echo warm-{i}"), "Enter"]);
+        c.text(json!({"t": "resize", "cols": 70 + i, "rows": 20}));
+        std::thread::sleep(Duration::from_millis(300));
+        let sent = Command::new(tmux_bin()).arg("-S").arg(&t.sock).args(["send-keys", "-t", "s", &format!("echo from-{}-outside", 40 + i), "Enter"]).output().unwrap();
+        assert!(sent.status.success(), "round {i}: send-keys: {}", String::from_utf8_lossy(&sent.stderr));
+        assert!(t.wait_pane(&format!("from-{}-outside", 40 + i)), "round {i}: the keys reached the pane: {}", t.pane());
+    }
+    // And the guest still types nothing.
+    c.keys(b"echo ro-typed\r");
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!t.pane().contains("ro-typed"));
+}

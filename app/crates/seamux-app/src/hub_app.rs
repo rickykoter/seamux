@@ -11,7 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crew_core::backend::tmux::TmuxBackend;
 use crew_core::watch::{Folder, Full, Watch};
-use tauri::{AppHandle, Emitter};
+use crate::rt::AppHandle;
+use tauri::Emitter;
 
 static WATCH: OnceLock<Watch> = OnceLock::new();
 

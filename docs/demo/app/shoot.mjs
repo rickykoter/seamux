@@ -65,7 +65,7 @@ export const VIEWS = {
   async dock(page) {
     await page.locator(".dockview .sheet .native-term .xterm-screen").first().waitFor();
     // The board frame, rendered.
-    await page.frameLocator(".dock-board iframe").locator("#rows .row").first().waitFor();
+    await page.locator(".dock-board").locator("#rows .row").first().waitFor();
     await settle(page, 1500);
   },
   async newws(page) {
@@ -79,7 +79,7 @@ export const VIEWS = {
   async reclaim(page) {
     await VIEWS.dock(page);
     // search-index merged: its card is folded; open it, then its reclaim chip.
-    const row = page.frameLocator(".dock-board iframe").locator(`.row[data-id="${byKey.search.id}"]`);
+    const row = page.locator(".dock-board").locator(`.row[data-id="${byKey.search.id}"]`);
     const chip = row.locator(".chip", { hasText: /^reclaim$/ }).first();
     if (!(await chip.isVisible())) await row.locator('[data-a="fold"]').first().click();
     await chip.click();
@@ -100,7 +100,7 @@ export const VIEWS = {
   async wakeview(page) {
     // The picture is coupons-api's: its board row, then its Wake.
     await VIEWS.dock(page);
-    await page.frameLocator(".dock-board iframe").locator(`.row[data-id="${byKey.api.id}"]`).first().click({ position: { x: 40, y: 12 } });
+    await page.locator(".dock-board").locator(`.row[data-id="${byKey.api.id}"]`).first().click({ position: { x: 40, y: 12 } });
     await settle(page);
     // ⌘E only while the Wake is not up already (a press there goes back).
     if (!(await page.locator(".dockview .sheet .sheet-wake .w-list li").first().isVisible().catch(() => false))) {
@@ -118,6 +118,17 @@ export const VIEWS = {
     await page.locator(".r-btn.pickbtn:not([disabled])").click();
     await page.locator(".r-findings li").first().waitFor();
     await settle(page);
+  },
+  // The Bosun lives on the app's tmux backend: reload there, open its tab
+  // and the morning report's card.
+  async bosun(page) {
+    const u = new URL(page.url());
+    u.searchParams.set("backend", "tmux");
+    await page.goto(u.href);
+    await page.locator("#conn.good").waitFor({ timeout: 15000 });
+    await tab(page, "Bosun");
+    await page.locator(".panel.bosun .bosun-card.report .bosun-card-main").first().click();
+    await settle(page, 1200);
   },
   async palette(page) {
     await VIEWS.dock(page);

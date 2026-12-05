@@ -48,7 +48,7 @@ import * as CI from "./lib/ci.mjs";
 import * as STACK from "./lib/stack.mjs";
 import * as WATCH from "./lib/watch.mjs";
 import * as SCN from "./lib/scenarios.mjs";
-import { JUDGE_TIMEOUT_S, staleLines } from "./lib/judge.mjs";
+import { JUDGE_TIMEOUT_S, staleLines, engineSays } from "./lib/judge.mjs";
 import { loopProblems, expandLoops, isLoopTarget, uncitedLoops, movedProgress } from "./lib/loop.mjs";
 import { NOTES_SUFFIX, readNoteLines, foldNotes, notedSlugs, fileNote, closeNote, openNotes } from "./lib/notes.mjs";
 import {
@@ -335,6 +335,8 @@ function validate(spec, force) {
           errs.push(`${label}: threshold is the score every scenario must meet, a number from 0 to 1`);
         if (c.timeout !== undefined && !(Number.isInteger(c.timeout) && c.timeout > 0))
           errs.push(`${label}: timeout is the seconds the judge may take, a whole number`);
+        if (c.engine !== undefined && c.engine !== "root")
+          errs.push(`${label}: engine is "root" (judge with the deep-plan in the plan's own checkout), or left out for the engine running the check`);
       } else if (!(c.name || c.recipe)) errs.push(`${label}: needs a name, or the recipe it runs`);
       if (c.id !== undefined && !/^[a-z0-9][a-z0-9._-]*$/i.test(String(c.id)))
         errs.push(`${label}: id must be letters, digits, dot, dash or underscore`);
@@ -508,14 +510,30 @@ function ciCheck(c) {
 const SCENARIOS_RECIPE = "deep-plan:scenarios";
 function scenariosCheck(c, slug) {
   const t = c.timeout || JUDGE_TIMEOUT_S;
-  const shown = `deep-plan scenarios judge ${slug}${c.threshold !== undefined ? ` --threshold ${c.threshold}` : ""}`;
+  const shown = `deep-plan scenarios judge ${slug}${c.threshold !== undefined ? ` --threshold ${c.threshold}` : ""}${c.engine === "root" ? " --engine root" : ""}`;
   return { ...c, recipe: SCENARIOS_RECIPE, synth: "scenarios", source: "deep-plan (scenarios check)",
     hash: crypto.createHash("sha256").update("scenarios\0" + shown).digest("hex").slice(0, 12),
     exec: { tier: "expensive", cwd: ".", timeout: t + 600, steps: [{ kind: "run", command: shown }] } };
 }
-function scenariosExec(cur, slug) {
+// engine: "root" judges with the plan root's own deep-plan (a branch that
+// changes the judge is judged by its own); it never runs that checkout's
+// deep_plan.mjs, so the shared engine pointer is left alone.
+function ownEngine(root) {
+  const dir = root ? path.join(root, "deep-plan") : "";
+  const judge = path.join(dir, "lib", "judge.mjs"), cli = path.join(dir, "deep_plan.mjs");
+  if (!root || !fs.existsSync(judge) || !fs.existsSync(cli))
+    return { error: `engine root: ${root || "the plan"} has no deep-plan/lib/judge.mjs and deep-plan/deep_plan.mjs, so it has no deep-plan of its own to judge with; leave engine out to judge with this one (${HERE})` };
+  return { dir, judge, cli };
+}
+function scenariosExec(cur, slug, root) {
   const t = cur.timeout || JUDGE_TIMEOUT_S;
-  const command = `${shq(process.execPath)} ${shq(path.join(HERE, "lib", "judge.mjs"))} run ${shq(slug)} --timeout ${Number(t)}` +
+  let judge = path.join(HERE, "lib", "judge.mjs");
+  if (cur.engine === "root") {
+    const own = ownEngine(root);
+    if (own.error) return { ...cur.exec, steps: [{ kind: "run", command: `printf '%s\\n' ${shq(own.error)} >&2; exit 3` }] };
+    judge = own.judge;
+  }
+  const command = `${shq(process.execPath)} ${shq(judge)} run ${shq(slug)} --timeout ${Number(t)}${cur.engine === "root" ? " --engine root" : ""}` +
     (typeof cur.threshold === "number" ? ` --threshold ${Number(cur.threshold)}` : "");
   return { ...cur.exec, steps: [{ kind: "run", command }] };
 }
@@ -4488,7 +4506,19 @@ function servedUrl(rel) {
   if (detectHost().host === "remote") return "";
   if (process.env.DEEP_PLAN_STATE_DIR && !process.env.DEEP_PLAN_SERVE_FILE) return "";
   const rec = SERVE.ensureServer({ script: path.join(HERE, "deep_plan.mjs"), root: HERE });
+  warnForeign(rec);
   return rec ? SERVE.urlFor(rec, rel) : "";
+}
+
+// A server another engine copy started is reused as it is (its open pages
+// keep their port and token), so its pages show that copy's code. Said once
+// a run, on stderr, with the way to get this copy's own.
+let warnedForeign = false;
+function warnForeign(rec) {
+  if (!rec || !rec.foreign || warnedForeign) return;
+  warnedForeign = true;
+  process.stderr.write(`deep-plan: the page server on 127.0.0.1:${rec.port} is another engine copy's (${rec.root || "another folder"}), so these pages show its code, not ${HERE}'s.\n` +
+    `  to see this copy's pages, give it a server of its own: DEEP_PLAN_SERVE_FILE=<a file of its own> deep-plan …\n`);
 }
 
 // `deep-plan serve`: start the server if needed and print a page's URL, or
@@ -4508,6 +4538,7 @@ function serveCmd(flags, args) {
   const rel = flags.url || args[0] || "/health";
   const rec = SERVE.ensureServer({ script: path.join(HERE, "deep_plan.mjs"), root: HERE });
   if (!rec) die(`deep-plan serve did not start — see ${SERVE.LOG_FILE}`);
+  warnForeign(rec);
   say(SERVE.urlFor(rec, rel));
   return false;
 }
@@ -6346,7 +6377,7 @@ function policyCmd(args, flags) {
 // them from a session, and so does this); judge runs the judge as a
 // scenarios check would.
 function scenariosCmd(args, flags) {
-  const usage = "scenarios write|list|access|judge|revise|show|edit <slug> [--model M] [--threshold T] [--json]";
+  const usage = "scenarios write|list|access|judge|revise|show|edit|promote <slug> [--model M] [--threshold T] [--engine root] [--json]";
   const [sub, slug, ...more] = args;
   if (!sub || !slug) die(usage);
   if (!/^[a-z0-9][a-z0-9._-]{0,120}$/.test(slug)) die(`not a plan slug: ${slug}`);
@@ -6355,6 +6386,25 @@ function scenariosCmd(args, flags) {
   const inSession = !!process.env.CLAUDECODE && !process.env.DEEP_PLAN_FROM_SERVE;
   const theirs = what => die(`scenarios ${what} opens the sealed scenarios, which the building session does not read: ` +
     `the person runs it in their own shell`);
+  // --engine root: the plan root's own deep-plan writes or judges, so a
+  // branch that changes the writer or the judge is tried with its own.
+  const engine = opt("--engine");
+  if (engine !== undefined && engine !== "root") die(`--engine is root (the plan root's own deep-plan), or left out for this one (got ${engine})`);
+  if (engine && !["write", "judge"].includes(sub)) die(`--engine root is for scenarios write and judge`);
+  const own = engine ? (st ? ownEngine(st.root) : die(`no plan ${slug}`)) : null;
+  if (own && own.error) die(own.error);
+  if (sub === "write" && own && canon(own.dir) !== canon(HERE)) {
+    // That checkout's CLI, with the engine pointer and shim sent to a temp
+    // folder: a direct run of another copy never takes the shared pointer.
+    const iso = fs.mkdtempSync(path.join(os.tmpdir(), "dp-own-engine-"));
+    try {
+      const r = spawnSync(process.execPath, [own.cli, "scenarios", "write", slug, ...(flags.force ? ["--force"] : []),
+        ...(opt("--model") ? ["--model", opt("--model")] : [])],
+        { cwd: st.root, stdio: "inherit", env: { ...process.env, DEEP_PLAN_ENGINE_FILE: path.join(iso, "engine.json"), DEEP_PLAN_BIN_DIR: path.join(iso, "bin") } });
+      process.exitCode = r.status === null ? 1 : r.status;
+    } finally { fs.rmSync(iso, { recursive: true, force: true }); }
+    return;
+  }
   if (sub === "write") {
     if (!st) die(`no plan ${slug}`);
     const had = SCN.readScenarios(slug);
@@ -6380,11 +6430,13 @@ function scenariosCmd(args, flags) {
     const access = SCN.readAccess(slug).length;
     // Titles, scores, causes and earlier scores: never a reason or a step.
     const prior = SCN.scoresBefore(slug, v, 2);
+    // How many files back each score, never which: the builder sees the count.
     const scores = v ? (v.scores || []).map(s => ({ id: s.id, title: s.title, score: s.score, ...(s.cause ? { cause: s.cause } : {}),
-      before: prior[s.id] || [] })) : [];
+      evidence: (s.evidence || []).length, before: prior[s.id] || [] })) : [];
     if (flags.json) {
       process.stdout.write(JSON.stringify({ slug, count: t ? t.count : 0, titles: t ? t.titles : [], writtenAt: t ? t.writtenAt : "",
-        edited: t ? t.edited : 0, last: v ? { at: v.at, head: v.head, threshold: v.threshold, pass: v.pass, scores, took: v.took || null } : null, access }) + "\n");
+        edited: t ? t.edited : 0, last: v ? { at: v.at, head: v.head, threshold: v.threshold, pass: v.pass, scores, took: v.took || null,
+          engine: v.engine ? { own: !!v.engine.own, commit: v.engine.commit || "", dirty: !!v.engine.dirty } : null } : null, access }) + "\n");
       return;
     }
     if (!t) { say(`no scenarios for ${slug} yet: deep-plan scenarios write ${slug} (after the grade)`); return; }
@@ -6393,10 +6445,12 @@ function scenariosCmd(args, flags) {
       const s = scores.find(y => y.id === x.id);
       const before = s ? s.before : [];
       say(`  ${s ? s.score.toFixed(2) : "  - "}  ${x.id}  ${x.title}${s && s.cause && s.score < v.threshold ? `  [${s.cause}]` : ""}` +
-        (before.length ? `  (before: ${before.map(n => n.toFixed(2)).join(" ")})` : ""));
+        (before.length ? `  (before: ${before.map(n => n.toFixed(2)).join(" ")})` : "") +
+        (s && s.evidence ? `  (${s.evidence} evidence file${s.evidence === 1 ? "" : "s"})` : ""));
     }
     if (v) say(`last judged ${String(v.at).slice(0, 16).replace("T", " ")} on ${String(v.head || "").slice(0, 8)}: ${v.pass ? "passed" : "not passed"} at ${v.threshold}` +
-      (v.took ? `, in ${SCN.took(v.took.total)}` : ""));
+      (v.took ? `, in ${SCN.took(v.took.total)}` : "") +
+      (v.engine && v.engine.own ? (v.carried ? `; the ${v.judged} judged in that run by ${engineSays(v.engine)}` : `, by ${engineSays(v.engine)}`) : ""));
     if (access) say(`the access log holds ${access} refused attempt(s) to read them`);
     const rs = SCN.revisionState(slug);
     if (rs.stale) say(rs.written ? (rs.waiting ? `stale: ${rs.waiting} proposed revision(s) after an amend wait for the person (deep-plan scenarios show ${slug}, in their own shell)`
@@ -6435,7 +6489,7 @@ function scenariosCmd(args, flags) {
     if (!st) die(`no plan ${slug}`);
     const t = opt("--threshold");
     if (t !== undefined && !(Number(t) >= 0 && Number(t) <= 1)) die(`--threshold is a number from 0 to 1 (got ${t})`);
-    const r = spawnSync(process.execPath, [path.join(HERE, "lib", "judge.mjs"), "run", slug, "--full",
+    const r = spawnSync(process.execPath, [own ? own.judge : path.join(HERE, "lib", "judge.mjs"), "run", slug, "--full", ...(own ? ["--engine", "root"] : []),
       ...(t !== undefined ? ["--threshold", t] : []), ...(opt("--model") ? ["--model", opt("--model")] : [])],
       { cwd: st.root, stdio: "inherit", env: { ...process.env, DEEP_PLAN_ROOT: st.root } });
     process.exitCode = r.status === null ? 1 : r.status;
@@ -6454,6 +6508,51 @@ function scenariosCmd(args, flags) {
     // The keyed URL only to a terminal: printed into a session, it is the key.
     if (process.stdout.isTTY) say(`${opened ? "opened" : "open"} ${url}`);
     else say(opened ? `opened ${slug}'s scenarios page` : `run this from a terminal to see the page's address`);
+    return;
+  }
+  if (sub === "promote") {
+    // The person's: the script walks the sealed steps, so once it is in the
+    // repo the building session can read them.
+    if (inSession) die(`scenarios promote copies a judge's script, which walks the sealed steps, into the repo: the person runs it in their own shell`);
+    if (!st) die(`no plan ${slug}`);
+    const id = more.find(w => !w.startsWith("-") && w !== opt("--to"));
+    const to = opt("--to");
+    if (!id || !to) die(`usage: deep-plan scenarios promote <slug> <scenario id> --to <folder in the repo> [--force]`);
+    const doc = SCN.readScenarios(slug);
+    const sc = doc && doc.scenarios.find(x => x.id === id);
+    if (!sc) die(`${slug} has no scenario ${id} (deep-plan scenarios list ${slug} names them)`);
+    const p = SCN.promotable(slug, id);
+    if (!p) die(`no kept run of ${id} passed with scripts: the last ${SCN.KEEP_RUNS} runs' evidence is kept, and only a passing score's scripts are promoted`);
+    const root = st.root;
+    const dest = path.resolve(root, to);
+    const rel = path.relative(root, dest);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) die(`--to is a folder inside the plan's root (${root})`);
+    const names = p.files.map(f => f.slice(`${id}/scripts/`.length));
+    const clash = names.filter(n => fs.existsSync(path.join(dest, n)));
+    if (clash.length && !flags.force) die(`${rel} already has ${clash.join(", ")}; --force overwrites`);
+    for (const n of names) {
+      const to2 = path.join(dest, n);
+      fs.mkdirSync(path.dirname(to2), { recursive: true });
+      fs.copyFileSync(path.join(p.dir, ...`${id}/scripts/${n}`.split("/")), to2);
+    }
+    const relPosix = rel.split(path.sep).join("/");
+    // TypeScript through node's type stripping (default from node 23.6, the
+    // flag for 22.6 on), so the recipe needs nothing installed.
+    const runner = n => /\.ts$/i.test(n) ? "node --experimental-strip-types" : /\.(m?js|cjs)$/i.test(n) ? "node" : /\.py$/i.test(n) ? "python3" : "sh";
+    // What the recipe runs: a script the score listed, else one at the top
+    // of the folder, else the first; a node script before a shell one.
+    const listed = (p.listed || []).map(f => f.slice(`${id}/scripts/`.length));
+    const pick = list => list.find(n => /\.(m?js|cjs|ts)$/i.test(n)) || list[0];
+    const main = pick(listed) || pick(names.filter(n => !n.includes("/"))) || pick(names);
+    const recipe = { id: `scenario-${slug}-${id}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 60), kind: "e2e",
+      // The path is quoted: the folder is the person's and the name the judge's.
+      run: `${runner(main)} ${shq(`${relPosix}/${main}`)}`, match: [`${relPosix}/**`], default: false,
+      note: `${sc.title}: promoted from ${slug}'s scenario ${id}, scored ${p.score.toFixed(2)} on ${String(p.head).slice(0, 8)} (${String(p.at).slice(0, 10)})` };
+    say(`copied ${names.length} script(s) from ${slug}'s scenario ${id} (the run of ${String(p.at).slice(0, 16).replace("T", " ")}, scored ${p.score.toFixed(2)}) to ${relPosix}/:`);
+    for (const n of names) say(`  ${relPosix}/${n}`);
+    say(`a recipe to add to .seamux/verify.json (yours to review and commit):`);
+    say(JSON.stringify(recipe, null, 2));
+    say(`it ran under the ${sc.harness || "default"} harness: start that (or set what its exports set, such as BASE_URL) before the recipe runs it`);
     return;
   }
   if (sub === "edit") {
@@ -6736,6 +6835,7 @@ function checkList(slug, n) {
     say(`    ${v.name}`);
     if (v.recipe) say(`    recipe: ${v.recipe}  (its verdict comes from running it; a hand pass needs --force)`);
     if (v.synth === "scenarios") say(`    judges: the plan's sealed scenarios in a throwaway worktree at HEAD (commit first), every one to ${v.threshold ?? SCN.DEFAULT_THRESHOLD}; it prints titles and scores (deep-plan scenarios list ${slug} names them)`);
+    if (v.synth === "scenarios" && v.engine === "root") say(`    engine: the plan root's own deep-plan judges (${st.root ? path.join(st.root, "deep-plan") : "the plan root"}), not this one`);
     if (v.synth === "ci") say(`    waits:  on the branch's PR checks through gh, up to ${v.timeout || CI_TIMEOUT_S}s; push first, then check run (it runs detached; check wait follows it)`);
     const browserStep = ((v.exec && v.exec.steps) || []).find(x => x.kind === "browser");
     if (browserStep) say(`    script: ${browserStep.command}`);
@@ -7106,7 +7206,7 @@ function checkRun(slug, n, ids, opts) {
     // what passed) from an edit to a file the check covers made while it ran.
     const before = treeOf(st.root, scopeOf(cur));
     const exec = cur.synth === "review" ? reviewExec(cur, slug, n) : cur.synth === "ci" ? ciExec(cur)
-      : cur.synth === "scenarios" ? scenariosExec(cur, slug) : cur.exec;
+      : cur.synth === "scenarios" ? scenariosExec(cur, slug, st.root) : cur.exec;
     const res = runExec(exec, { root: st.root, from: opts.from || "", log,
       env: { DEEP_PLAN_SLUG: slug, DEEP_PLAN_INCREMENT: String(n), DEEP_PLAN_CHECK: id,
              DEEP_PLAN_ROOT: st.root || "", DEEP_PLAN_START_SHA: findInc(st, n).startSha || "" },
@@ -7352,13 +7452,22 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       if (ev) runs.push({ n: inc.n, id: cid, name: v.name || cid, dir: path.join(runsDir(slug), v.evidence.dir), ev });
     }
   }
-  if (!runs.length) die(`${slug} has no passed browser check to prove`);
+  // The scenarios' part: the newest full run, when it passed at HEAD. The
+  // building agent runs this, so it says only how many, never what.
+  const hasScenarios = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
+  const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st)) : null;
+  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s) from the full run on ${String(scen.v.head || "").slice(0, 8)}`
+    : `scenarios left out: ${scen.why}`;
+  if (!runs.length && !(scen && scen.items)) die(`${slug} has no passed browser check${scen ? ` and no scenarios run to show (${scen.why})` : ""} to prove`);
   const out = path.join(PLANS_DIR, slug + ".proof");
-  const built = buildProof(slug, out, runs, { title: st.title || slug });
+  const built = buildProof(slug, out, runs, { title: st.title || slug, scenarios: scen && scen.items ? scen : null });
   if (!attach) {
-    if (json) process.stdout.write(JSON.stringify({ ok: true, dir: built.dir, md: path.join(built.dir, "proof.md"), files: built.files }) + "\n");
+    if (json) process.stdout.write(JSON.stringify({ ok: true, dir: built.dir, md: path.join(built.dir, "proof.md"), files: built.files, ...(scen ? { scenarios: scen.items ? scen.items.length : 0, ...(scen.why ? { scenariosLeftOut: scen.why } : {}) } : {}) }) + "\n");
     else {
-      say(`proof for ${runs.map(r => `${r.n} ${r.id}`).join(", ")}: ${path.join(built.dir, "proof.md")} (${built.files.length} file(s))`);
+      const what = [runs.length ? runs.map(r => `${r.n} ${r.id}`).join(", ") : "", scen && scen.items ? scenSays : ""].filter(Boolean).join("; ");
+      say(`proof for ${what}: ${path.join(built.dir, "proof.md")} (${built.files.length} file(s))`);
+      if (scen && scen.why) say(`   ${scenSays}`);
+      if (scen && scen.items) say("   the scenarios part carries their titles, scores, reasons and screenshots: the person reads it before it goes on the PR");
       say(`   put it on the PR (uploads the files; asks first): deep-plan proof ${slug}${n ? ` ${n} ${id}` : ""} --attach [<pr>]`);
     }
     return 0;
@@ -7995,9 +8104,13 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               attempts to read them
   scenarios judge <slug> [--threshold T]      judge every scenario at HEAD (a check run may
                                               judge only the failing ones)
+  scenarios write|judge <slug> --engine root  with the plan root's own deep-plan, never
+                                              moving the shared engine pointer
   scenarios revise <slug>                     after an amend, the writer proposes revisions
                                               for the person to answer on the page
   scenarios show|edit <slug>                  the person's: open the keyed page, or an editor
+  scenarios promote <slug> <id> --to <dir>    the person's: copy a passing run's judge scripts
+                                              into the repo and print a recipe for them
   intake <link> [--json]                      gather an issue, PR, failed Actions run or Jira
                                               key into a seed file to plan a bug from
   lesson "<text>" [--plan <slug>] [--inc <n>] file a lesson candidate after a correction

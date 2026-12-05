@@ -3,7 +3,7 @@
 // module, which Node runs as TypeScript.
 import {
   ago, askAgain, askText, card, detailRepeatsLine, needsCount, reportExtra, reportOf, statusLabel, chipTitle, chips, hits, dayBefore, dayLabel, daysToLoad, dropAct, filterRail, firstLine, freshIds, fromLabel, kindLabel, landed, matchedWhere, matches,
-  mdBlocks, mdInline, mood, newerAnswers, olderDays, pendingNote, rail, recheck, reviewAsk, sameQuestion, sourceRow, sourceTarget, tilde, workspaceAsk,
+  mdBlocks, mdInline, mood, newerAnswers, olderDays, outboxBad, outboxError, outboxItems, pendingNote, rail, recheck, reviewAsk, sameQuestion, sourceRow, sourceTarget, tilde, workspaceAsk,
   type Entry, type LogPage,
 } from "./bosun_model.ts";
 
@@ -219,6 +219,22 @@ ok("an answer's recap of each section is left out, whatever it adds, and the res
 ok("a run's answer beyond its lines is kept", reportExtra({ ...run(good), answer: "- Pull requests: #812 waits 2 days on your review\nThe deploy at 08:40 rolled back." }, rr!) === "The deploy at 08:40 rolled back.");
 ok("a queued report run says its sources come first", pendingNote(true, "idle", true).includes("sources are checked first"));
 ok("a Claude Doc source has its own chip", kindLabel("doc").label === "doc" && kindLabel("doc").name === "Claude Doc");
+
+// ---- the outbox ----
+const sha = "a".repeat(64);
+const ob = outboxItems({ items: [
+  { id: "3fa9c1", repo: "shop", branch: "retry-cap-3fa9c1", brief: "From the Bosun, log 3fa9c1.\n\nRaise the cap.", at: 100, sha },
+  { id: "bad1", repo: "shop", branch: "x", brief: "b", at: 1, sha: "short" },
+  { id: "bad2", repo: "", branch: "x", brief: "b", at: 1, sha },
+  { id: "bad3", repo: "shop", branch: "x", brief: "  ", at: 1, sha },
+], bad: ["beef01: not JSON"] });
+ok("an outbox item reads with its whole brief", ob.length === 1 && ob[0].brief.endsWith("Raise the cap.") && ob[0].sha === sha, ob);
+ok("an outbox answer that is not one reads as empty", outboxItems(null).length === 0 && outboxItems({ items: "x" }).length === 0);
+ok("a send refused for a changed brief says to read it again", outboxError("bosun: outbox item 3fa9c1 changed after it was shown (sha 1)").startsWith("Not sent: the Bosun changed this brief"));
+const bad = outboxBad({ items: [], bad: [{ id: "beef01", sha, why: "beef01: not JSON" }, { id: "x", sha: "short", why: "w" }, "beef02: old shape"] });
+ok("a broken outbox file reads with the sha a drop needs", bad.length === 1 && bad[0].id === "beef01" && bad[0].why.includes("not JSON"), bad);
+ok("a send for an item already gone says so", outboxError("no outbox item 3fa9c1 (seamux bosun outbox list)").includes("no longer waiting"));
+ok("any other error is shown as it is", outboxError("no repo shop") === "no repo shop");
 
 console.log(`bosun_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

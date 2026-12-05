@@ -7,13 +7,13 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 ## Unreleased
 
 - **cmux support is removed.** The seamux app's tmux is the only backend
-  (ADR 0124). `SEAMUX_BACKEND=cmux` and `SEAMUX_HOST=cmux` are ignored with
+  (ADR 0130). `SEAMUX_BACKEND=cmux` and `SEAMUX_HOST=cmux` are ignored with
   a one-line note, and the hosts are seamux, desktop, terminal and remote.
   Browser checks run only on Playwright, and a run is watched on its frames
   page (`/plan/<slug>/check/<n>/<id>`, `deep-plan check watch`, or the plan
   page's "watch" link); `check tab` and the run.png replay are gone (ADR
   0125). On tmux, crew-sync renames a workspace for its ticket and keeps the
-  session's task list, shown on an open board card (ADR 0126). Gone with
+  session's task list, shown on an open board card (ADR 0132). Gone with
   cmux: crew's `listen`, `timer` and `demo` verbs, crew-frame, crew-feed,
   triage, crew-native, crew-cmux-bin, crew-watch, `config/cmux.jsonc`, the
   Dock configs, the Swift sidebar, the board's Feed chips, and the app's

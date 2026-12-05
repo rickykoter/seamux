@@ -1,5 +1,5 @@
 {
-  "style": "seamux is plugins (CLIs and hooks) and a desktop app. A scenario is one of two kinds. The app's pages: the harness serves app/ui at $BASE_URL in a plain browser against a mocked backend (docs/demo/app/mock.js, with the fixed demo world in world.mjs: its workspaces, PRs and reviews). Add ?backend=tmux for the tmux backend seamux is moving to, where the cmux-only controls hide. The scenario names the window size, what the person clicks or presses, and what they then see and where focus is. The judge drives it with node and the checkout's playwright-core (createRequire on docs/demo/reel/package.json, chromium.launch, page.goto, then wait for #conn.good); docs/demo/app/shoot.mjs shows how to reach each view. The mock answers only the commands it knows and logs '[demo] no mock for <command>' for the rest, so a scenario about a page the mock cannot fill says so. The CLIs: a scenario drives node deep-plan/deep_plan.mjs, lookout or crew in the checkout with the stores pointed at a temp folder (DEEP_PLAN_STATE_DIR, DEEP_PLAN_KEYS_DIR, DEEP_PLAN_PLANS_DIR, CREW_DURABLE_DIR), the way the probes do, and names the command and the output a person would read. A scenario that needs the real app, cmux or a live tmux session says so in its steps, so the judge scores it 0 rather than guess.",
+  "style": "seamux is plugins (CLIs and hooks) and a desktop app. A scenario is one of three kinds. The app's pages on the mock: the default harness serves app/ui at $BASE_URL in a plain browser against a mocked backend (docs/demo/app/mock.js, with the fixed demo world in world.mjs: its workspaces, PRs and reviews). Add ?backend=tmux for the tmux backend seamux is moving to, where the cmux-only controls hide. The scenario names the window size, what the person clicks or presses, and what they then see and where focus is. The judge drives it with node and the checkout's playwright-core (createRequire on docs/demo/reel/package.json, chromium.launch, page.goto, then wait for #conn.good); docs/demo/app/shoot.mjs shows how to reach each view. The mock answers only the commands it knows and logs '[demo] no mock for <command>' for the rest, so a scenario about a page the mock cannot fill says so. The app's pages on the real backend: a scenario that needs the app's own Rust side to act (a watcher's timing, what it asks gh, a banner it posts, a land or a review it runs) sets harness to app-real (docs/demo/app-real/README.md says what its world holds and how to change it), and its steps name what to change in the world, what to do on the page, and which log shows the result. The CLIs: a scenario drives node deep-plan/deep_plan.mjs, lookout or crew in the checkout with the stores pointed at a temp folder (DEEP_PLAN_STATE_DIR, DEEP_PLAN_KEYS_DIR, DEEP_PLAN_PLANS_DIR, CREW_DURABLE_DIR), the way the probes do, and names the command and the output a person would read. A scenario that needs cmux or a real GitHub says so in its steps, so the judge scores it 0 rather than guess.",
   "harness": {
     "setup": "(cd app && npm ci --silent --no-audit --no-fund) && (cd docs/demo/reel && npm ci --silent --no-audit --no-fund --ignore-scripts) && { [ -n \"${PLAYWRIGHT_BROWSERS_PATH:-}\" ] || (cd docs/demo/reel && npx playwright-core install chromium-headless-shell); }",
     "start": "DEMO_PORT=$PORT app/node_modules/.bin/vite --config docs/demo/app/vite.config.mjs --port $PORT --strictPort",
@@ -8,5 +8,24 @@
       "BASE_URL": "http://127.0.0.1:$PORT/"
     },
     "timeout": 300
+  },
+  "harnesses": {
+    "app-real": {
+      "description": "The app's pages in a plain browser on the app's real Rust commands and watchers (the seamux bridge on tauri's MockRuntime), on a temp HOME: a private tmux backend with one workspace (a repo, shop, on branch feature, with open PR #42) and one plain-shell pane, and a fake gh whose calls land in $APP_REAL_WORLD/gh.log. Banners the app would show land in $APP_REAL_WORLD/bridge/banners.jsonl. Pick it when the scenario is about what the app itself does, not how a page draws the mock's world. The first run builds the app (several minutes).",
+      "setup": "docs/demo/app-real/setup.sh",
+      "start": "docs/demo/app-real/start.sh",
+      "ready": "curl -fsS -o /dev/null http://127.0.0.1:$PORT/ && curl -fsS -o /dev/null http://127.0.0.1:$PORT/__bridge/health",
+      "teardown": "tmux -S \"$HOME/st/seamux/tmux.sock\" kill-server 2>/dev/null; pkill -f \"$HOME/.local/bin/seamux\" 2>/dev/null; true",
+      "export": {
+        "BASE_URL": "http://127.0.0.1:$PORT/",
+        "BRIDGE_URL": "http://127.0.0.1:$PORT/__bridge",
+        "APP_REAL_WORLD": "$HOME/world",
+        "XDG_STATE_HOME": "$HOME/st",
+        "SEAMUX_BACKEND": "tmux",
+        "FAKE_GH_MAP": "$HOME/world/gh-map.json",
+        "PLAYWRIGHT_BROWSERS_PATH": "$HARNESS_CACHE/ms-playwright"
+      },
+      "timeout": 1200
+    }
   }
 }

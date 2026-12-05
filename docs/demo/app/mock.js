@@ -964,6 +964,43 @@ const push = () => {
   void emit("views:frame", viewsFrame());
 };
 
+// Sharing a pane (share_app.rs): one share at a time, live a moment after
+// Start (the tunnel), with guests and join requests the demo adds through
+// window.__seamuxDemo.knock(name, level).
+const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [] };
+let share = { ...SHARE_OFF };
+let shareNext = 1;
+const shareEmit = () => void emit("share:state", share);
+const shareToken = () => Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+function shareLinks() {
+  share.linkRw = `${share.url}/#join=${shareToken()}`;
+  share.linkRo = `${share.url}/#join=${shareToken()}`;
+}
+async function shareStart(surface) {
+  if (share.surface && share.surface !== surface && share.status !== "off" && share.status !== "error") throw "Another pane is already shared: stop that share first.";
+  share = { ...SHARE_OFF, status: "starting", surface, expiresInS: 12 * 3600 };
+  shareEmit();
+  setTimeout(() => {
+    if (share.surface !== surface || share.status !== "starting") return;
+    share.status = "live";
+    share.url = "https://quiet-harbor-lantern-demo.trycloudflare.com";
+    shareLinks();
+    shareEmit();
+  }, 700);
+  return share;
+}
+function knock(name = "Sam", level = "read-write") {
+  share.knocks.push({ id: shareNext++, name, level, waited_s: 0 });
+  shareEmit();
+}
+function shareAnswer(id, allow) {
+  const k = share.knocks.find((x) => x.id === id);
+  if (!k) throw "that join request is gone";
+  share.knocks = share.knocks.filter((x) => x.id !== id);
+  if (allow) share.guests.push({ id: k.id, name: k.name, level: k.level, typing: false });
+  shareEmit();
+}
+
 function setState(w, state) {
   if (w.state === state) return;
   w.state = state;
@@ -1238,6 +1275,19 @@ const BOSUN_LOG = (() => {
   return { [bosunDay(0)]: today, [bosunDay(86400e3)]: yesterday };
 })();
 const bosunQueue = [];
+// The outbox (crew_core::bosun::outbox): two dispatches the Bosun wrote.
+// The second is rewritten the first time it is sent, as if the Bosun
+// changed it after the card read it, so its card shows the refusal.
+const obSha = (n) => n.repeat(64).slice(0, 64);
+const bosunOutbox = [
+  { id: "3fa9c1", repo: "shop", branch: "retry-cap-3fa9c1", at: Math.floor(Date.now() / 1000) - 600, sha: obSha("a"),
+    brief: "From the Bosun, log 3fa9c1.\n\nRaise RETRY_CAP in shop/app/retry.rb from 5 to 8, so a 503 from payments is retried past its 4-second blip.\n\nWhat is known: payments returned 503 for 4s at 09:02 (orders dashboard), and checkout gave up after 5 tries (PROJ-311).\nStart here: shop/app/retry.rb:3 and its spec.\nDone when: the retry spec passes with a cap of 8.\nOut of scope: the backoff curve." },
+  { id: "7b20de", repo: "payments", branch: "contract-test-7b20de", at: Math.floor(Date.now() / 1000) - 120, sha: obSha("b"), rewrite: true,
+    brief: "From the Bosun, log 7b20de.\n\nFix the payments contract test that keeps #815 red.\n\nStart here: payments/spec/contract/orders_spec.rb.\nDone when: #815's CI is green." },
+];
+// A file the Bosun left broken: it can't be sent, only dropped.
+const bosunOutboxBad = [{ id: "beef01", sha: obSha("d"), why: "beef01: not JSON (expected value at line 1 column 3)" }];
+const obView = (i) => ({ id: i.id, repo: i.repo, branch: i.branch, brief: i.brief, logId: i.id, at: i.at, sha: i.sha });
 const bosunStatus = () =>
   ({ backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: [...panes.keys()][0], state: "idle", session: "bosun", day: bosunDay(0), root: `${HOME}/code` });
 
@@ -1256,6 +1306,30 @@ const handlers = {
   bosun_report_run: ({ id }) => {
     bosunQueue.push(`[Report ${id}]`);
     return `run${bosunQueue.length}`;
+  },
+  bosun_outbox: () => ({ items: bosunOutbox.map(obView), bad: bosunOutboxBad.map((b) => ({ ...b })) }),
+  bosun_outbox_send: async ({ id, sha }) => {
+    await new Promise((r) => setTimeout(r, 300));
+    const at = bosunOutbox.findIndex((i) => i.id === id);
+    if (at < 0) throw `no outbox item ${id} (seamux bosun outbox list names the waiting ones)`;
+    const i = bosunOutbox[at];
+    if (i.rewrite) {
+      i.rewrite = false;
+      i.brief += "\nAlso bump the payments client to 4.2.";
+      i.sha = obSha("c");
+    }
+    if (i.sha !== sha) throw `outbox item ${id} changed after it was shown (sha ${i.sha.slice(0, 12)} now, not ${sha.slice(0, 12)}): read it again before sending`;
+    bosunOutbox.splice(at, 1);
+    return { path: `${HOME}/code/${i.repo}.worktrees/${i.branch}`, branch: `dev/${i.branch}`, workspace: "W9" };
+  },
+  bosun_outbox_drop: ({ id, sha }) => {
+    const bad = bosunOutboxBad.findIndex((b) => b.id === id && b.sha === sha);
+    if (bad >= 0) return void bosunOutboxBad.splice(bad, 1);
+    const at = bosunOutbox.findIndex((i) => i.id === id);
+    if (at < 0) throw `no outbox item ${id} (seamux bosun outbox list names the waiting ones)`;
+    if (bosunOutbox[at].sha !== sha) throw `outbox item ${id} changed after it was shown: read it again before dropping`;
+    bosunOutbox.splice(at, 1);
+    return null;
   },
   migrate_offers: () => migrateOffers,
   migrate_apply: async ({ pane }) => {
@@ -1504,6 +1578,23 @@ const handlers = {
   held_act: ({ surface, at, act }) => heldAct(surface, at, act),
   pane_stop: () => null,
   pane_stop_cancel: () => false,
+  share_start: ({ surfaceId }) => shareStart(surfaceId),
+  share_stop: () => {
+    share = { ...SHARE_OFF };
+    shareEmit();
+    return share;
+  },
+  share_state: () => share,
+  share_answer: ({ id, allow }) => shareAnswer(id, allow),
+  share_kick: ({ id }) => {
+    share.guests = share.guests.filter((g) => g.id !== id);
+    shareEmit();
+  },
+  share_new_links: () => {
+    shareLinks();
+    shareEmit();
+    return share;
+  },
   pty_shell_run: () => null,
   clip_read: () => ({ kind: "empty" }),
   // A file a pane links to, as links_app.rs shows it: Markdown rendered, a
@@ -1659,4 +1750,4 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print };
+window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock };

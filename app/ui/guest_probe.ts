@@ -1,0 +1,115 @@
+// node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
+// pure module, which Node runs as TypeScript.
+import { badge, canRejoin, canType, first, GAP_ROW, historyRows, hue, HUES, initials, joinHistory, keyGoesOn, next, outText, people, tokenOf, viewOpen, type Screen } from "./guest_model.ts";
+
+let pass = 0;
+let fail = 0;
+function ok(name: string, cond: boolean, extra?: unknown): void {
+  if (cond) pass++;
+  else {
+    fail++;
+    console.log(`  FAIL ${name}${extra !== undefined ? "  :: " + JSON.stringify(extra) : ""}`);
+  }
+}
+
+const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";
+
+// The invite link.
+ok("a link's token is read from the fragment", tokenOf(`#join=${TOKEN}`) === TOKEN);
+ok("…among other fragment parts", tokenOf(`#x=1&join=${TOKEN}`) === TOKEN);
+ok("no fragment, no token", tokenOf("") === "" && tokenOf("#") === "");
+ok("a short or odd token is not one", tokenOf("#join=abc") === "" && tokenOf(`#join=${TOKEN}<script>`) === "");
+ok("no token: the no-link screen", first("").s === "nolink");
+ok("a token: the name screen", first(TOKEN).s === "name");
+
+// The screens, in order.
+let s: Screen = first(TOKEN);
+s = next(s, { t: "join" });
+ok("join knocks", s.s === "knocking");
+s = next(s, { t: "waiting" });
+ok("waiting waits", s.s === "waiting");
+s = next(s, { t: "admitted", id: 3, level: "read-write", name: "Sam", title: "seamux · dev" });
+ok("admitted is in, with the level and title", s.s === "in" && s.level === "read-write" && s.title === "seamux · dev", s);
+ok("a read-write guest types", canType(s));
+const inside = s;
+s = next(s, { t: "ended", why: "kicked" });
+ok("kicked is out", s.s === "out" && s.why === "kicked");
+ok("a guest who is out types nothing", !canType(s));
+ok("out stays out on a late admit", next(s, { t: "admitted", id: 9, level: "read-write", name: "x" }).s === "out");
+ok("out stays out on a close", next(s, { t: "closed" }) === s);
+ok("admitted straight from knocking (no wait) is in", next({ s: "knocking" }, { t: "admitted", id: 1, level: "read-only", name: "A" }).s === "in");
+ok("an admit before Join changes nothing", next({ s: "name" }, { t: "admitted", id: 1, level: "read-write", name: "A" }).s === "name");
+ok("an unknown level is read-only", (() => {
+  const x = next({ s: "waiting" }, { t: "admitted", id: 1, level: "admin" as never, name: "A" });
+  return x.s === "in" && x.level === "read-only";
+})());
+const ro = next({ s: "waiting" }, { t: "admitted", id: 2, level: "read-only", name: "Ana" });
+ok("a read-only guest's keyboard sends nothing", !canType(ro));
+ok("a denial is out with its reason", (() => {
+  const x = next({ s: "waiting" }, { t: "denied", why: "host" });
+  return x.s === "out" && x.why === "denied:host";
+})());
+ok("a close while in is a lost connection", (() => {
+  const x = next(inside, { t: "closed" });
+  return x.s === "out" && x.why === "lost";
+})());
+ok("a close before admit is unreachable", (() => {
+  const x = next({ s: "knocking" }, { t: "closed" });
+  return x.s === "out" && x.why === "unreachable";
+})());
+ok("no link stays no link", next({ s: "nolink" }, { t: "join" }).s === "nolink");
+
+// What the out screens say.
+for (const why of ["denied:invite", "denied:host", "denied:timeout", "denied:busy", "denied:ended", "stopped", "kicked", "expired", "exited", "slow", "lost", "unreachable"]) {
+  const t = outText(why);
+  ok(`out text for ${why}`, t.title.length > 0 && t.line.length > 0 && t.title !== "You're out", t);
+}
+ok("an unknown reason still reads", outText("weird").title === "You're out");
+ok("no rejoin after a no or a kick", !canRejoin("denied:host") && !canRejoin("kicked") && !canRejoin("denied:invite"));
+ok("rejoin after a dropped connection or a timeout", canRejoin("lost") && canRejoin("denied:timeout") && canRejoin("slow"));
+
+// Initials and colours.
+ok("two words, two initials", initials("Sam Lee") === "SL");
+ok("one word, one initial", initials("ana") === "A");
+ok("first and last of many", initials("Mary Jo Kim") === "MK");
+ok("blank is a question mark", initials("   ") === "?");
+ok("an emoji-led name keeps its first character whole", initials("Émile Zola") === "ÉZ");
+ok("a person keeps their colour", hue(7) === hue(7) && hue(7) === HUES[7 % HUES.length]);
+ok("neighbours differ", hue(1) !== hue(2));
+
+// The badge.
+ok("read-write badge warns it runs on the host", badge("read-write").text === "read-write" && badge("read-write").title.includes("host's machine"));
+ok("read-only badge says keys send nothing", badge("read-only").text === "read-only" && badge("read-only").title.includes("sends nothing"));
+
+// The top bar's order.
+const ps = [
+  { id: 5, name: "Bo", level: "read-only" as const, typing: false },
+  { id: 2, name: "Sam", level: "read-write" as const, typing: true },
+  { id: 9, name: "Me", level: "read-only" as const, typing: false },
+];
+ok("you first, then by join", people(ps, 9).map((p) => p.name).join() === "Me,Sam,Bo", people(ps, 9).map((p) => p.name));
+
+// History: joining the newest rows on by their overlap.
+const rows = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `r${a + i}`);
+ok("history: nothing had, all fresh rows", joinHistory([], rows(1, 5)).join() === rows(1, 5).join());
+ok("history: nothing fresh, nothing added", joinHistory(rows(1, 5), []).length === 0);
+ok("history: no new rows, nothing added", joinHistory(rows(1, 300), rows(101, 300)).length === 0);
+ok("history: new rows past the overlap are added", joinHistory(rows(1, 300), rows(111, 310)).join() === rows(301, 310).join(), joinHistory(rows(1, 300), rows(111, 310)));
+ok("history: more went by than the tail holds: a gap row, then the fresh rows", (() => {
+  const j = joinHistory(rows(1, 300), rows(600, 799));
+  return j[0] === GAP_ROW && j.length === 201 && j[1] === "r600";
+})());
+ok("history: repeated rows don't duplicate", joinHistory([...rows(1, 10), "same", "same", "same"], ["same", "same", "same", "new1"]).join() === "new1");
+ok("history: a one-row match isn't trusted when more rows could match", joinHistory(["a", "b", "x"], ["x", "c", "d"])[0] === GAP_ROW);
+ok("history: a short history matches what it has", joinHistory(["a", "b"], ["a", "b", "c"]).join() === "c");
+ok("history: rows split on CRLF, none for empty", historyRows("a\r\nb").length === 2 && historyRows("").length === 0);
+
+// History: the view's state.
+ok("view: wheel up opens", viewOpen("wheel-up"));
+ok("view: a key closes", !viewOpen("key"));
+ok("view: Back to live closes", !viewOpen("back"));
+ok("view: scrolling down past the bottom closes", !viewOpen("wheel-down-at-bottom"));
+ok("view: a read-write guest's key goes on, a read-only guest's doesn't", keyGoesOn("read-write") && !keyGoesOn("read-only"));
+
+console.log(`guest_probe: ${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);

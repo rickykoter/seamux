@@ -1,4 +1,4 @@
-# 0126. crew-sync's workspace renames and the speaking Claude session's task list (the checklist cmux showed, read from ~/.claude/tasks) move to the tmux registry: renames through TmuxBackend::set_title, the task items as a registry todo fact the board card shows when unfolded. The 'claude' status pill is dropped.
+# 0132. crew-sync's workspace renames and the speaking Claude session's task list (the checklist cmux showed, read from ~/.claude/tasks) move to the tmux registry: renames through TmuxBackend::set_title, the task items as a registry todo fact the board card shows when unfolded. The 'claude' status pill is dropped.
 
 Date: 2026-12-04
 

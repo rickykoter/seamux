@@ -25,6 +25,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { SEALED_DIR, PLANS_DIR, canon } from "./state.mjs";
+import { load as loadRecipes } from "./verify.mjs";
 
 export const SCENARIOS_REL = path.join(".seamux", "scenarios.json");
 export const DEFAULT_THRESHOLD = 0.8;
@@ -35,7 +36,10 @@ const SLUG_OK = /^[a-z0-9][a-z0-9._-]{0,120}$/;
 const ID_OK = /^[a-z0-9][a-z0-9-]{0,40}$/;
 // What a scenario may carry. `hint` is what the builder is told when the
 // scenario fails, and only once a person approved it (`hintApproved`).
-const FIELDS = ["id", "title", "body", "expect", "hint", "hintApproved"];
+// `harness` names one of .seamux/scenarios.json's harnesses; without it the
+// scenario runs under the default one.
+const FIELDS = ["id", "title", "body", "expect", "hint", "hintApproved", "harness"];
+export const HARNESS_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const TEXT_MAX = { title: 120, body: 4000, expect: 2000, hint: 300 };
 
 // ---------------------------------------------------------------- the folder
@@ -81,6 +85,8 @@ export function validateScenarios(doc) {
     for (const k of ["expect", "hint"]) if (s[k] !== undefined && typeof s[k] !== "string") errs.push(`${at}: ${k} is text`);
     for (const [k, n] of Object.entries(TEXT_MAX)) if (typeof s[k] === "string" && s[k].length > n) errs.push(`${at}: ${k} is over ${n} characters`);
     if (s.hintApproved !== undefined && typeof s.hintApproved !== "boolean") errs.push(`${at}: hintApproved is true or false`);
+    if (s.harness !== undefined && !(typeof s.harness === "string" && HARNESS_NAME.test(s.harness) && s.harness !== "default"))
+      errs.push(`${at}: harness names one of .seamux/scenarios.json's harnesses (lowercase letters, digits and dashes)`);
   });
   return errs;
 }
@@ -118,11 +124,15 @@ export function editScenario(slug, id, fields, by = "person") {
     if (fields.delete) list.splice(i, 1);
     else list[i] = { ...list[i], ...pick(fields) };
   }
+  // An empty harness (or "default") is the default one: no field.
+  const at = list.findIndex(s => s.id === id);
+  if (at >= 0 && (list[at].harness === "" || list[at].harness === "default")) { const { harness, ...rest } = list[at]; list[at] = rest; }
   return saveScenarios(slug, { ...doc, scenarios: list }, { by, what: `${fields.delete ? "removed" : "edited"} ${id}` });
 }
 function pick(fields) {
   const out = {};
   for (const k of ["title", "body", "expect", "hint"]) if (typeof fields[k] === "string") out[k] = fields[k];
+  if (typeof fields.harness === "string") out.harness = fields.harness.trim();
   if (fields.hintApproved !== undefined) out.hintApproved = fields.hintApproved === true || fields.hintApproved === "1" || fields.hintApproved === "true";
   return out;
 }
@@ -226,21 +236,138 @@ export function readAccess(slug, tail = LOG_MAX) {
 
 // ---------------------------------------------------------------- verdicts
 
+// A verdict's stamp: its time as digits, naming its transcript and evidence.
+export const verdictStamp = at => String(at || "").replace(/[^0-9]/g, "").slice(0, 17);
+export const KEEP_RUNS = 5;
+
 export function saveVerdict(slug, v, transcript) {
   const prev = readSealedJson(slug, "verdicts.json") || { history: [] };
-  const stamp = v.at.replace(/[^0-9]/g, "").slice(0, 17);
+  const stamp = verdictStamp(v.at);
   if (transcript !== undefined) {
     writeSealed(slug, `judge-${stamp}.json`, typeof transcript === "string" ? transcript : JSON.stringify(transcript, null, 2));
     // The last five transcripts; the verdicts keep their reasons longer.
-    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^judge-\d+\.json$/.test(f)).sort().slice(0, -5);
+    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^judge-\d+\.json$/.test(f)).sort().slice(0, -KEEP_RUNS);
     for (const f of old) fs.rmSync(path.join(sealedDir(slug), f), { force: true });
   }
+  // The evidence folders go with them: the last five runs that kept any,
+  // and never one a score in this verdict still points to (a carried pass).
+  try {
+    const held = new Set((v.scores || []).map(x => x.evidenceRun && `evidence-${x.evidenceRun}`).filter(Boolean));
+    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^evidence-\d+$/.test(f)).sort().slice(0, -KEEP_RUNS).filter(f => !held.has(f));
+    for (const f of old) fs.rmSync(path.join(sealedDir(slug), f), { recursive: true, force: true });
+  } catch { /* no folder yet */ }
   // The newest full run is kept apart too: retries past the history's 20
   // must not push out the run that deliver and ship ask for.
   const lastFull = isFull(v) ? v : prev.lastFull || (prev.history || []).find(isFull) || null;
   writeSealed(slug, "verdicts.json", { last: v, history: [v, ...(prev.history || [])].slice(0, 20), ...(lastFull ? { lastFull } : {}) });
 }
 export function lastVerdict(slug) { const v = readSealedJson(slug, "verdicts.json"); return v && v.last || null; }
+
+// ---------------------------------------------------------------- evidence
+
+// What the judge saved while it judged: screenshots, traces, videos, and the
+// commands it ran with their output. It lives in the judge's temp folder,
+// one subfolder per scenario; judge.mjs copies it here, beside the run's
+// transcript, before the temp folder goes.
+export const EVIDENCE_CAP = 100 * 1024 * 1024;
+export const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
+const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+  webm: "video/webm", mp4: "video/mp4", zip: "application/zip" };
+// Text the judge wrote is shown as text, never as a page: an html or svg it
+// saved could run script on this server's origin, where the page key lives.
+const TEXT_RE = /\.(txt|log|out|err|json|md|html?|svg|csv|ya?ml|sh|m?js|cjs|ts|py)$/i;
+export const evidenceType = name => {
+  const ext = String(name).split(".").pop().toLowerCase();
+  return TYPES[ext] || (TEXT_RE.test(name) ? "text/plain; charset=utf-8" : "application/octet-stream");
+};
+
+// Regular files under dir, as paths relative to it; links are not followed.
+function walk(dir, rel = "", out = []) {
+  let ents = [];
+  try { ents = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return out; }
+  for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) walk(dir, r, out);
+    else if (e.isFile()) out.push(r);
+  }
+  return out;
+}
+
+// A judge's evidence path, as a path relative to the folder it saved into,
+// when it names a regular file inside it; else null.
+export function evidenceRel(root, p) {
+  if (typeof p !== "string" || !p.trim()) return null;
+  let real;
+  try { real = fs.realpathSync(root); } catch { return null; }
+  const abs = path.isAbsolute(p) ? p : path.join(real, p);
+  let f;
+  try { f = fs.realpathSync(abs); } catch { return null; }
+  if (!f.startsWith(real + path.sep)) return null;
+  try { if (!fs.lstatSync(f).isFile()) return null; } catch { return null; }
+  return path.relative(real, f).split(path.sep).join("/");
+}
+
+// Copy a run's evidence into evidence-STAMP/, up to the cap. Files past it
+// are listed as dropped. Returns { files, bytes, dropped }.
+// The listed files go first, so the cap drops what no score names.
+export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP, first = []) {
+  const all = walk(src);
+  const have = new Set(all), listed = new Set(first);
+  const files = [...first.filter(r => have.has(r)), ...all.filter(r => !listed.has(r))];
+  const out = { files: 0, bytes: 0, dropped: [], kept: [] };
+  if (!files.length) return out;
+  const dest = path.join(ensureDir(slug), `evidence-${stamp}`);
+  for (const r of files) {
+    let size = 0;
+    try { size = fs.lstatSync(path.join(src, r)).size; } catch { continue; }
+    if (out.bytes + size > cap) { out.dropped.push(r); continue; }
+    const to = path.join(dest, r);
+    fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+    fs.copyFileSync(path.join(src, r), to);
+    try { fs.chmodSync(to, 0o600); } catch { /* best effort */ }
+    out.files++; out.bytes += size; out.kept.push(r);
+  }
+  return out;
+}
+
+// One evidence file for the page: "STAMP/rel/path". Returns { body, type }
+// or null for anything outside a kept run's folder.
+export function evidenceFile(slug, spec) {
+  const m = /^(\d{8,17})\/(.+)$/.exec(String(spec || ""));
+  if (!m || m[2].split("/").some(s => !s || s === "." || s === "..")) return null;
+  const dir = path.join(sealedDir(slug), `evidence-${m[1]}`);
+  const f = path.join(dir, ...m[2].split("/"));
+  if (!f.startsWith(dir + path.sep)) return null;
+  try {
+    if (!fs.lstatSync(f).isFile() || fs.realpathSync(f) !== path.join(fs.realpathSync(dir), ...m[2].split("/"))) return null;
+    return { body: fs.readFileSync(f), type: evidenceType(f) };
+  } catch { return null; }
+}
+// The scripts the judge kept for a scenario in a run (<id>/scripts/), as
+// paths relative to the run's evidence folder.
+export function scriptsOf(slug, stamp, id) {
+  if (!stamp || !/^[a-z0-9][a-z0-9-]*$/i.test(String(id || ""))) return [];
+  return walk(path.join(sealedDir(slug), `evidence-${stamp}`, id, "scripts")).map(r => `${id}/scripts/${r}`);
+}
+// The newest run that scored a scenario at or over its threshold and still
+// keeps its scripts: what scenarios promote copies. null when none does.
+export function promotable(slug, id) {
+  const all = readSealedJson(slug, "verdicts.json");
+  if (!all) return null;
+  const runs = [all.last, ...(all.history || [])].filter(Boolean);
+  for (const v of runs) {
+    const sc = (v.scores || []).find(x => x.id === id);
+    const th = v.threshold ?? DEFAULT_THRESHOLD;
+    if (!sc || typeof sc.score !== "number" || sc.score < th || !sc.evidenceRun) continue;
+    const files = scriptsOf(slug, sc.evidenceRun, id);
+    // The ones the score listed lead: the judge's own entry point.
+    const listed = (sc.evidence || []).map(e => e.path).filter(p => files.includes(p));
+    if (files.length) return { stamp: sc.evidenceRun, at: v.at, head: v.head || "", score: sc.score, threshold: th, listed,
+      dir: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`), files };
+  }
+  return null;
+}
+export const evidenceKept = (slug, stamp, rel) => { try { return fs.lstatSync(path.join(sealedDir(slug), `evidence-${stamp}`, ...rel.split("/"))).isFile(); } catch { return false; } };
 // 552 seconds as "9m12s".
 export const took = s => {
   const n = Math.max(0, Math.round(Number(s) || 0));
@@ -249,7 +376,9 @@ export const took = s => {
 // A scenario's text as judged: a score is about this wording, and an edit
 // (or a revision) makes it a different scenario under the same id.
 export function scenarioSha(s) {
-  return crypto.createHash("sha256").update([s.title, s.body, s.expect || ""].join("\0")).digest("hex").slice(0, 12);
+  // The harness joins only when set, so a scenario on the default one keeps
+  // the sha it had before harnesses had names.
+  return crypto.createHash("sha256").update([s.title, s.body, s.expect || "", ...(s.harness ? [s.harness] : [])].join("\0")).digest("hex").slice(0, 12);
 }
 // A score the judge gave in that run: not the 0 of a harness that never
 // came up (start) or of a scenario the judge left out (unscored), and not a
@@ -286,7 +415,35 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
   const judgedSha = new Map((v.scores || []).map(x => [x.id, x.sha]));
   const stale = ((doc && doc.scenarios) || []).filter(x => !judgedSha.has(x.id) || (judgedSha.get(x.id) && judgedSha.get(x.id) !== scenarioSha(x)));
   if (stale.length) return { ok: false, why: `the last full judge run passed on ${at}, before ${stale.map(x => x.id).join(", ")} took their current text` };
-  return { ok: true, why: `the last full judge run passed on HEAD ${at}` };
+  return { ok: true, why: `the last full judge run passed on HEAD ${at}`, v };
+}
+
+// The most screenshots a scenario puts in the PR proof.
+export const PROOF_SHOTS = 6;
+// What the PR proof says of the scenarios (deep-plan proof): the newest full
+// run when it passed at HEAD, as each current scenario's title, score,
+// harness, the judge's reason and its screenshots in step order. Never the
+// steps, acceptance or hint fields, though the judge's reason, written from
+// them, may describe what they asked. { why } when there is no such run.
+export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
+  const f = fullPassAt(slug, head, threshold);
+  if (!f.ok) return { why: f.why };
+  const doc = readScenarios(slug);
+  const byId = new Map(((doc && doc.scenarios) || []).map(s => [s.id, s]));
+  // Only the scenarios as they stand: one removed since the run is not shown.
+  const items = (f.v.scores || []).filter(sc => byId.has(sc.id)).map(sc => {
+    const s = byId.get(sc.id);
+    const all = (sc.evidence || [])
+      .filter(e => IMAGE_RE.test(e.path) && sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path))
+      .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
+    // Past the cap, the first steps and the last: the last shows the end
+    // state the judge scored.
+    const shots = (all.length > PROOF_SHOTS ? [...all.slice(0, PROOF_SHOTS - 1), all[all.length - 1]] : all)
+      .map(e => ({ path: e.path, note: e.note || "", abs: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...e.path.split("/")) }));
+    return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots,
+      passed: typeof sc.score === "number" && sc.score >= threshold };
+  });
+  return { v: f.v, threshold, items };
 }
 // Each scenario's scores from the newest verdicts that scored its current
 // text, newest first: { id: [0.8, 0.6, 0.95] }. A run with no verdict (no
@@ -322,33 +479,127 @@ export function scoresBefore(slug, v, n = 2) {
 
 // .seamux/scenarios.json: how the change is run for the judge, and how the
 // writer should write. Every field is optional:
-//   harness: { setup, start, ready, export: {NAME: value}, timeout }
+//   harness: { description, setup, start, ready, teardown, export: {NAME: value},
+//              env: [NAME], judgeEnv: [NAME], timeout }
 //     setup runs to completion; start runs in the background for the whole
-//     judging, and is stopped after; ready is polled until it exits 0; each
-//     export's value has $VARS expanded ($PORT is a free port) and reaches
-//     the judge's prompt and its shell.
+//     judging, and is stopped after; ready is polled until it exits 0;
+//     teardown runs last, whatever happened (a QA undeploy); each export's
+//     value has $VARS expanded ($PORT is a free port) and reaches the judge's
+//     prompt and its shell. env names the person's variables the harness's
+//     commands get (a deploy token); judgeEnv names ones the judge's shell
+//     gets too (a QA login). A name in env alone is unset in the judge's shell.
+//   harnesses: { name: {the same fields} }, the named ones beside the default
+//     harness: a scenario's harness field picks one, and each one's scenarios
+//     are judged in a run of their own. description tells the writer and the
+//     person what it is for.
 //   style: a paragraph for the writer (what a good scenario looks like here)
 //   writer, judge: model names; threshold: 0..1
-export function scenariosConfig(root) {
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+function harnessErrors(h, at) {
+  const errs = [];
+  if (!h || typeof h !== "object" || Array.isArray(h)) return [`${at} must be an object`];
+  for (const k of HARNESS_STEPS) {
+    const v = h[k];
+    if (v === undefined || (typeof v === "string" && v.trim())) continue;
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.recipe === "string" && v.recipe.trim()) continue;
+    errs.push(`${at}.${k} is a shell command, or {"recipe": "<id>"} naming one in .seamux/verify.json`);
+  }
+  if (h.description !== undefined && typeof h.description !== "string") errs.push(`${at}.description is text`);
+  if (h.export !== undefined && (!h.export || typeof h.export !== "object" || Object.entries(h.export).some(([k, v]) => !ENV_NAME.test(k) || typeof v !== "string")))
+    errs.push(`${at}.export maps env var names to text`);
+  for (const k of ["env", "judgeEnv"]) if (h[k] !== undefined && !(Array.isArray(h[k]) && h[k].every(n => typeof n === "string" && ENV_NAME.test(n))))
+    errs.push(`${at}.${k} is a list of env var names`);
+  if (h.timeout !== undefined && !(Number.isInteger(h.timeout) && h.timeout > 0)) errs.push(`${at}.timeout is whole seconds`);
+  return errs;
+}
+// A harness step that names a recipe runs that recipe's run command (from
+// the repo's .seamux/verify.json, in its cwd, with its env on top of the
+// sandbox's). Resolved when the config is read: a missing recipe, or one
+// with steps of its own instead of a run command, is a config error.
+export const HARNESS_STEPS = ["setup", "start", "ready", "teardown"];
+function resolveRecipeSteps(root, h, at, errs, book) {
+  if (!h || typeof h !== "object" || Array.isArray(h)) return h;
+  const out = { ...h };
+  for (const k of HARNESS_STEPS) {
+    const v = h[k];
+    if (!v || typeof v !== "object" || typeof v.recipe !== "string") continue;
+    if (!book.loaded) { const b = loadRecipes(root || "."); Object.assign(book, { loaded: true, ...b }); }
+    const r = (book.recipes || []).find(x => x.id === v.recipe);
+    if (!r) { errs.push(`${at}.${k} names recipe ${v.recipe}, which .seamux/verify.json does not have${book.errors && book.errors.length ? ` (it has errors: ${book.errors[0]})` : ""}`); continue; }
+    const bad = (book.errors || []).find(e => e.includes(`recipe "${r.id}"`));
+    if (bad) { errs.push(`${at}.${k} names recipe ${v.recipe}, which .seamux/verify.json gets wrong: ${bad}`); continue; }
+    if (typeof r._raw.run !== "string" || r._raw.steps !== undefined || r.steps.length !== 1 || r.steps[0].kind !== "run") {
+      errs.push(`${at}.${k} names recipe ${v.recipe}, which has steps of its own; a harness step runs a recipe with one run command`); continue;
+    }
+    // What check run does around a recipe (probing prereqs, taking locks)
+    // the judge does not, so a recipe that needs it is refused, not run bare.
+    const extra = ["prereqs", "uses"].filter(f => Array.isArray(r[f]) && r[f].length);
+    if (extra.length) {
+      errs.push(`${at}.${k} names recipe ${v.recipe}, which has ${extra.join(" and ")}; a harness step runs a recipe's run command alone, so name one without them`); continue;
+    }
+    if (Object.values(r.env || {}).some(x => String(x).includes("${slot}"))) {
+      errs.push(`${at}.${k} names recipe ${v.recipe}, whose env takes a \${slot}, which the judge does not hand out`); continue;
+    }
+    out[k] = { recipe: r.id, run: r.steps[0].command, cwd: r.cwd || ".", env: r.env || {},
+      ...(r._raw.timeout !== undefined ? { timeout: r.timeout } : {}) };
+  }
+  return out;
+}
+// The shell command and extra env a resolved step runs with, in a
+// checkout at wt: a string as it is; a recipe's run in its cwd, its env's
+// ${worktree} as wt.
+export function harnessStep(v, wt) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v === "string") return { command: v, env: {}, label: v };
+  const q = x => `'${String(x).replace(/'/g, `'\\''`)}'`;
+  const command = v.cwd && v.cwd !== "." ? `cd ${q(v.cwd)} && ${v.run}` : v.run;
+  const env = Object.fromEntries(Object.entries(v.env || {}).map(([k, x]) => [k, String(x).replaceAll("${worktree}", wt)]));
+  return { command, env, label: `recipe ${v.recipe}: ${v.run}`, ...(v.timeout ? { timeout: v.timeout } : {}) };
+}
+export const HARNESS_FIELDS = ["description", "setup", "start", "ready", "teardown", "export", "env", "judgeEnv", "timeout"];
+// recipes: false checks a recipe step's shape only, leaving it unresolved
+// (a pack's scenarios block, read before it lands in a repo).
+export function scenariosConfig(root, { recipes = true } = {}) {
   const f = path.join(root || ".", SCENARIOS_REL);
   let raw = null;
   try { raw = JSON.parse(fs.readFileSync(f, "utf8")); }
-  catch (e) { if (e.code === "ENOENT") return { file: "", errors: [] }; return { file: f, errors: [`${SCENARIOS_REL}: ${e.message}`] }; }
+  catch (e) { if (e.code === "ENOENT") return { file: "", harnesses: {}, errors: [] }; return { file: f, harnesses: {}, errors: [`${SCENARIOS_REL}: ${e.message}`] }; }
   const errs = [];
-  const h = raw.harness;
-  if (h !== undefined) {
-    if (!h || typeof h !== "object") errs.push("harness must be an object");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { file: f, harnesses: {}, errors: [`${SCENARIOS_REL}: must be an object`] };
+  const book = {};
+  let h = raw.harness;
+  if (h !== undefined) { const e = harnessErrors(h, "harness"); errs.push(...e); if (!e.length && recipes) h = resolveRecipeSteps(root, h, "harness", errs, book); }
+  let hs = raw.harnesses;
+  if (hs !== undefined) {
+    if (!hs || typeof hs !== "object" || Array.isArray(hs)) errs.push("harnesses maps names to harnesses");
     else {
-      for (const k of ["setup", "start", "ready"]) if (h[k] !== undefined && (typeof h[k] !== "string" || !h[k].trim())) errs.push(`harness.${k} is a shell command`);
-      if (h.export !== undefined && (typeof h.export !== "object" || Object.entries(h.export).some(([k, v]) => !/^[A-Z_][A-Z0-9_]*$/.test(k) || typeof v !== "string")))
-        errs.push("harness.export maps env var names to text");
-      if (h.timeout !== undefined && !(Number.isInteger(h.timeout) && h.timeout > 0)) errs.push("harness.timeout is whole seconds");
+      hs = { ...hs };
+      for (const [n, x] of Object.entries(hs)) {
+        if (!HARNESS_NAME.test(n) || n === "default") { errs.push(`harnesses.${n}: a name is lowercase letters, digits and dashes, and not "default"`); continue; }
+        const e = harnessErrors(x, `harnesses.${n}`);
+        errs.push(...e);
+        if (!e.length && recipes) hs[n] = resolveRecipeSteps(root, x, `harnesses.${n}`, errs, book);
+      }
     }
   }
   for (const k of ["style", "writer", "judge"]) if (raw[k] !== undefined && typeof raw[k] !== "string") errs.push(`${k} is text`);
   if (raw.threshold !== undefined && !(typeof raw.threshold === "number" && raw.threshold >= 0 && raw.threshold <= 1)) errs.push("threshold is a number from 0 to 1");
-  return { file: f, harness: h || null, style: raw.style || "", writer: raw.writer || "", judge: raw.judge || "",
+  return { file: f, harness: h || null, harnesses: (hs && typeof hs === "object" && !Array.isArray(hs)) ? hs : {}, style: raw.style || "", writer: raw.writer || "", judge: raw.judge || "",
     threshold: raw.threshold, errors: errs.map(e => `${SCENARIOS_REL}: ${e}`) };
+}
+// The harness a scenario runs under: its named one, or the default. null for
+// a name the config does not have.
+export function harnessOf(cfg, name) {
+  if (!name || name === "default") return cfg.harness || {};
+  return Object.prototype.hasOwnProperty.call(cfg.harnesses || {}, name) ? cfg.harnesses[name] : null;
+}
+// What the writer and the reviser are told about the harnesses.
+export function harnessesText(cfg) {
+  const names = Object.keys(cfg.harnesses || {});
+  const def = cfg.harness ? JSON.stringify(cfg.harness, null, 2) : "none: the judge runs commands in a checkout of the change";
+  if (!names.length) return def;
+  return [`default (a scenario with no harness field):`, def, "",
+    ...names.flatMap(n => [`${n}:`, JSON.stringify(cfg.harnesses[n], null, 2), ""])].join("\n");
 }
 
 // ---------------------------------------------------------------- the gate's test
@@ -581,10 +832,10 @@ export const WRITER_SCHEMA = {
   properties: { scenarios: { type: "array", minItems: 1, maxItems: MAX_SCENARIOS, items: {
     type: "object", required: ["id", "title", "body", "expect"],
     properties: { id: { type: "string" }, title: { type: "string" }, body: { type: "string" },
-      expect: { type: "string" }, hint: { type: "string" } } } } },
+      expect: { type: "string" }, hint: { type: "string" }, harness: { type: "string" } } } } },
 };
 
-export function writerPrompt({ plan, harness, style }) {
+export function writerPrompt({ plan, harness, harnesses = "", style }) {
   return [
     "You write acceptance scenarios for a change that has been planned and approved but not built yet.",
     "Another model will judge each scenario later by running the built change. The agent that builds the change never sees them,",
@@ -596,6 +847,7 @@ export function writerPrompt({ plan, harness, style }) {
     "- body: the steps to take, from the outside (commands to run, pages to open, requests to send), concrete enough that a judge can follow them",
     "- expect: what a person would accept as working, including the edge the plan cares about",
     "- hint: one line the builder may be shown if the scenario fails. It points at the area without giving away the steps. A person approves it first",
+    "- harness: only when the repo names harnesses below and the scenario needs one other than the default: its name, from the list. Leave it out otherwise",
     "",
     "Cover the plan's promises, its non-goals where breaking one would be easy, and at least one failure path. Prefer behavior that only shows when the thing runs.",
     "Return only the JSON the schema asks for.",
@@ -604,7 +856,7 @@ export function writerPrompt({ plan, harness, style }) {
     fence("approved-plan", plan),
     "",
     "How the judge will run the change (this repo's harness):",
-    fence("harness", harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change"),
+    fence("harness", harnesses || (harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change")),
     ...(style ? ["", "This repo's guidance on writing scenarios:", fence("style", style)] : []),
   ].join("\n");
 }
@@ -625,12 +877,14 @@ export function writeScenarios(slug, { root, model } = {}) {
   // nothing else of the repo's.
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dp-writer-"));
   try {
-    const r = runClaude({ prompt: writerPrompt({ plan, harness: cfg.harness, style: cfg.style }), model: m, tools: [],
+    const r = runClaude({ prompt: writerPrompt({ plan, harness: cfg.harness, harnesses: harnessesText(cfg), style: cfg.style }), model: m, tools: [],
       cwd, schema: WRITER_SCHEMA, timeoutS: 900 });
     if (!r.ok) return { error: `the writer did not finish: ${r.error}` };
     const list = (r.value.scenarios || []).map((s, i) => ({
       id: ID_OK.test(String(s.id || "")) ? s.id : `s${i + 1}`, title: String(s.title || "").trim(), body: String(s.body || "").trim(),
       ...(s.expect ? { expect: String(s.expect).trim() } : {}), ...(s.hint ? { hint: String(s.hint).trim(), hintApproved: false } : {}),
+      // A name the config does not have is dropped: the scenario runs under the default.
+      ...(s.harness && harnessOf(cfg, String(s.harness)) && s.harness !== "default" ? { harness: String(s.harness) } : {}),
     }));
     const doc = { slug, version: 1, writtenAt: new Date().toISOString(), writer: { model: m, cost: r.cost ?? null },
       planSha: crypto.createHash("sha256").update(plan).digest("hex").slice(0, 12), scenarios: list };
@@ -696,10 +950,10 @@ export const REVISE_SCHEMA = {
   properties: { changes: { type: "array", maxItems: MAX_SCENARIOS, items: {
     type: "object", required: ["action", "why"],
     properties: { action: { type: "string", enum: ["edit", "remove", "add"] }, id: { type: "string" },
-      title: { type: "string" }, body: { type: "string" }, expect: { type: "string" }, why: { type: "string" } } } } },
+      title: { type: "string" }, body: { type: "string" }, expect: { type: "string" }, harness: { type: "string" }, why: { type: "string" } } } } },
 };
 
-export function revisePrompt({ approved, live, amendments, scenarios, harness }) {
+export function revisePrompt({ approved, live, amendments, scenarios, harness, harnesses = "" }) {
   return [
     "You revise acceptance scenarios after the plan they test was amended. You wrote scenarios like these from the approved plan;",
     "since then the plan was changed, and a scenario that still tests the old promise would fail a correct change, or pass a wrong one.",
@@ -718,7 +972,7 @@ export function revisePrompt({ approved, live, amendments, scenarios, harness })
     fence("amendments", JSON.stringify(amendments, null, 2)),
     "",
     "The scenarios as they stand:",
-    fence("scenarios", JSON.stringify(scenarios.map(s => ({ id: s.id, title: s.title, body: s.body, expect: s.expect || "" })), null, 2)),
+    fence("scenarios", JSON.stringify(scenarios.map(s => ({ id: s.id, title: s.title, body: s.body, expect: s.expect || "", ...(s.harness ? { harness: s.harness } : {}) })), null, 2)),
     "",
     "The live plan, as amended:",
     fence("live-plan", live || "(the live plan could not be read)"),
@@ -726,8 +980,8 @@ export function revisePrompt({ approved, live, amendments, scenarios, harness })
     "The plan as first approved:",
     fence("approved-plan", approved || "(no approved snapshot)"),
     "",
-    "How the judge will run the change (this repo's harness):",
-    fence("harness", harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change"),
+    "How the judge will run the change (this repo's harness; a scenario's harness field, when set, names one of the named ones):",
+    fence("harness", harnesses || (harness ? JSON.stringify(harness, null, 2) : "none: the judge runs commands in a checkout of the change")),
   ].join("\n");
 }
 
@@ -750,7 +1004,7 @@ export function reviseScenarios(slug, { root, model } = {}) {
   try { live = fs.readFileSync(path.join(PLANS_DIR, `${slug}.md`), "utf8"); } catch { /* said in the prompt */ }
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dp-reviser-"));
   try {
-    const out = runClaude({ prompt: revisePrompt({ approved: approvedPlan(slug), live, amendments: r.stale.amendments || [], scenarios: doc.scenarios, harness: cfg.harness }),
+    const out = runClaude({ prompt: revisePrompt({ approved: approvedPlan(slug), live, amendments: r.stale.amendments || [], scenarios: doc.scenarios, harness: cfg.harness, harnesses: harnessesText(cfg) }),
       model: m, tools: [], cwd, schema: REVISE_SCHEMA, timeoutS: 900 });
     if (!out.ok) return { error: `the writer did not finish: ${out.error}` };
     const ids = new Set(doc.scenarios.map(s => s.id));
@@ -762,6 +1016,7 @@ export function reviseScenarios(slug, { root, model } = {}) {
       if (c.action !== "add" && !ids.has(c.id)) continue;
       const fields = {};
       for (const k of ["title", "body", "expect"]) if (typeof c[k] === "string" && c[k].trim()) fields[k] = c[k].trim().slice(0, TEXT_MAX[k] || 4000);
+      if (typeof c.harness === "string" && c.harness.trim() && (c.harness.trim() === "default" || harnessOf(cfg, c.harness.trim()))) fields.harness = c.harness.trim();
       if (c.action === "add" && !(fields.title && fields.body)) continue;
       if (c.action === "edit" && !Object.keys(fields).length) continue;
       proposals.push({ pid: `p${proposals.length + 1}-${draft}`, action: c.action, ...(c.action !== "add" ? { id: c.id } : {}), ...fields,
@@ -792,7 +1047,7 @@ export function resolveProposal(slug, pid, accept) {
   if (!p) throw new Error(`no proposal ${pid} waits for ${slug}`);
   const gone = p.action !== "add" && !((readScenarios(slug) || {}).scenarios || []).some(x => x.id === p.id);
   if (accept && !gone) {
-    const fields = Object.fromEntries(["title", "body", "expect"].filter(k => p[k] !== undefined).map(k => [k, p[k]]));
+    const fields = Object.fromEntries(["title", "body", "expect", "harness"].filter(k => p[k] !== undefined).map(k => [k, p[k]]));
     if (p.action === "edit") editScenario(slug, p.id, fields, "person");
     else if (p.action === "remove") editScenario(slug, p.id, { delete: true }, "person");
     else editScenario(slug, "new", fields, "person");
@@ -1008,8 +1263,8 @@ export function scenariosPage(slug, key) {
   // A proposal: a word diff of each field it changes, the writer's why, and
   // its answer. A remove shows what it would remove.
   const proposal = (p, s) => {
-    const rows = ["title", "body", "expect"].filter(k => p[k] !== undefined).map(k => {
-      const name = k === "body" ? "Steps" : k === "expect" ? "Accept when" : "Title";
+    const rows = ["title", "body", "expect", "harness"].filter(k => p[k] !== undefined).map(k => {
+      const name = k === "body" ? "Steps" : k === "expect" ? "Accept when" : k === "harness" ? "Harness" : "Title";
       if (p.action !== "edit") return `<tr><th>${name}</th><td class="txt">${prose(p[k])}</td></tr>`;
       const d = wordDiff(s ? s[k] || "" : "", p[k]);
       return `<tr><th>${name}</th><td class="txt was">${d.was}</td><td class="txt now">${d.now}</td></tr>`;
@@ -1033,6 +1288,46 @@ export function scenariosPage(slug, key) {
   };
   const causeRole = c => c === "product" ? "broken" : "attend";
 
+  // What the judge kept for a score: pictures inline, videos playable, a
+  // trace to download, text files shown in part. Each file is fetched from
+  // this page's own path with its key (?file=STAMP/<path>).
+  const fileUrl = (stamp, rel) => `?k=${encodeURIComponent(key)}&file=${encodeURIComponent(`${stamp}/${rel}`)}`;
+  const textOf = (stamp, rel) => {
+    const f = evidenceFile(slug, `${stamp}/${rel}`);
+    if (!f) return "";
+    const t = f.body.subarray(0, 8192).toString("utf8");
+    return t + (f.body.length > 8192 ? "\n…" : "");
+  };
+  // The pictures run as a strip in step order (the judge numbers its
+  // files); a click opens them in the page's lightbox, a modified click in
+  // a new tab. Videos, traces and text follow the strip. Open when the
+  // scenario fails, where the person looks first.
+  const evidenceHtml = (sc, open) => {
+    const ev = (sc && sc.evidence) || [];
+    if (!ev.length) return "";
+    const stamp = sc.evidenceRun;
+    const cap = e => `<figcaption><code>${esc(e.path)}</code>${e.note ? ` ${esc(e.note)}` : ""}</figcaption>`;
+    const kept = ev.filter(e => evidenceKept(slug, stamp, e.path));
+    const shots = kept.filter(e => IMAGE_RE.test(e.path)).sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
+    const strip = shots.length ? `<ol class="strip" aria-label="screenshots, in step order">${shots.map((e, i) => {
+      const url = fileUrl(stamp, e.path);
+      return `<li><a class="ev-shot" href="${esc(url)}" target="_blank" rel="noopener" data-name="${esc(e.path)}" data-note="${esc(e.note || "")}"><img src="${esc(url)}" alt="${esc(e.note || e.path)}" loading="lazy"><span class="step">${i + 1}</span></a>${cap(e)}</li>`;
+    }).join("")}</ol>` : "";
+    // The scripts it kept under <id>/scripts/ show with the text files,
+    // listed or not.
+    const scripts = scriptsOf(slug, stamp, sc.id).filter(r => !ev.some(e => e.path === r)).map(r => ({ path: r, note: "a script the judge ran" }));
+    for (const x of scripts) kept.push(x);
+    const rest = [...ev, ...scripts].filter(e => !shots.includes(e)).map(e => {
+      const url = fileUrl(stamp, e.path);
+      if (!kept.includes(e)) return `<li class="gone">${cap(e)}<span class="dim">no longer kept: only the last ${KEEP_RUNS} runs' evidence stays</span></li>`;
+      if (/\.(webm|mp4)$/i.test(e.path)) return `<li><figure>${cap(e)}<video src="${esc(url)}" controls preload="metadata"></video></figure></li>`;
+      if (/\.zip$/i.test(e.path)) return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download the trace</a> <span class="dim">(open it with <code>npx playwright show-trace</code>)</span></figure></li>`;
+      if (evidenceType(e.path).startsWith("text/")) return `<li><figure>${cap(e)}<pre>${esc(textOf(stamp, e.path))}</pre><a href="${esc(url)}" target="_blank" rel="noopener">the whole file</a></figure></li>`;
+      return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download</a></figure></li>`;
+    }).join("");
+    return `<details class="evidence"${open ? " open" : ""}><summary>What the judge kept (${plural(ev.length + scripts.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary>${strip}${rest ? `<ul class="files">${rest}</ul>` : ""}</details>`;
+  };
+
   const card = s => {
     const sc = score(s.id);
     const st = stand(s);
@@ -1044,14 +1339,17 @@ export function scenariosPage(slug, key) {
   <header><code>${esc(s.id)}</code> <h3>${esc(s.title)}</h3> ${verdictPill(s, sc)}${sc && sc.cause && fails ? ` <span class="cause ${role}">${esc(sc.cause)}</span>` : ""}${before.length ? ` <span class="before" title="this scenario's earlier scores, newest first">earlier: ${before.map(x => Number(x).toFixed(2)).join(", ")}</span>` : ""}</header>
   ${fails && sc.cause && CAUSE_DO[sc.cause] ? `<p class="todo ${role}">${esc(CAUSE_DO[sc.cause])}</p>` : ""}
   ${sc && sc.reason && judged && st !== "new" ? `<details class="reason"${fails ? " open" : ""}><summary>The judge's reason${st === "edited" ? " (on the earlier text)" : ""}</summary><p>${esc(sc.reason)}</p></details>` : ""}
+  ${judged && st !== "new" ? evidenceHtml(sc, fails) : ""}
   ${props.map(p => proposal(p, s)).join("\n")}
   <dl class="read"><dt>Steps</dt><dd class="txt">${prose(s.body)}</dd>${s.expect ? `<dt>Accept when</dt><dd class="txt">${prose(s.expect)}</dd>` : ""}
+  ${s.harness ? `<dt>Harness</dt><dd><code>${esc(s.harness)}</code></dd>` : ""}
   ${s.hint ? `<dt>Hint</dt><dd>${esc(s.hint)} <span class="dim">${s.hintApproved ? "(the builder sees it when this fails)" : "(not shown to the builder)"}</span></dd>` : ""}</dl>
   <details class="edit"><summary>Edit</summary>
   <label>Title <input name="title" value="${esc(s.title)}" maxlength="${TEXT_MAX.title}"></label>
   <label>Steps <textarea name="body" rows="2">${esc(s.body)}</textarea></label>
   <label>Accept when <textarea name="expect" rows="2">${esc(s.expect || "")}</textarea></label>
   <label>Hint for the builder <input name="hint" value="${esc(s.hint || "")}" maxlength="${TEXT_MAX.hint}"></label>
+  <label>Harness <input name="harness" value="${esc(s.harness || "")}" placeholder="default" pattern="[a-z0-9][a-z0-9\\-]{0,40}" spellcheck="false"></label>
   <label class="row"><input type="checkbox" name="hintApproved"${s.hintApproved ? " checked" : ""}> the builder may see this hint when it fails</label>
   <div class="act"><button data-do="save" class="primary">Save</button> <button data-do="delete" class="danger">Remove</button> <span class="msg" role="status"></span></div>
   </details>
@@ -1059,6 +1357,10 @@ export function scenariosPage(slug, key) {
   };
 
   // The status line: what the person most needs first.
+  // Who judged, when it was the branch's own deep-plan; with carried
+  // scores, only this run's were its (the carried ones keep their run).
+  const ownJudge = !(v && v.engine && v.engine.own) ? ""
+    : `${v.carried ? `; the ${esc(v.judged)} judged in that run` : ""}, by the branch's own deep-plan${v.engine.commit ? ` at <code>${esc(String(v.engine.commit).slice(0, 8))}</code>` : ""}${v.engine.dirty ? " with uncommitted edits" : ""}`;
   const rerun = `<span class="dim">Judge every scenario${v ? " again" : ""}: <code>deep-plan scenarios judge ${esc(slug)}</code></span>`;
   const others = judged ? list.filter(s => stand(s) !== "passes" && stand(s) !== "fails").length : 0;
   const status = !doc ? `<div class="status">No scenarios yet: run <code>deep-plan scenarios write ${esc(slug)}</code>.</div>`
@@ -1070,7 +1372,7 @@ export function scenariosPage(slug, key) {
     : `<div class="status ${stale ? "attend" : failing.length ? (failing.some(x => (score(x.id) || {}).cause === "product" || !(score(x.id) || {}).cause) ? "bad" : "attend") : "good"}"><strong>${failing.length ? `${failing.length} of ${list.length} failing` : `${list.length - others} of ${list.length} passing`}</strong>
   at threshold ${esc(th)} <span class="aside">(a score below it fails)</span>${failing.length ? `: ${failing.map(s => `<a href="#sc-${esc(s.id)}">${esc(s.id)}</a>`).join(", ")}` : ""}${others ? `; ${others} not judged on ${others === 1 ? "its" : "their"} current text` : ""}.
   ${stale ? `<span class="dim">This verdict is from before the amend below.</span>` : ""}
-  <span class="dim">Last judged ${when(v.at)} on <code>${esc(String(v.head || "").slice(0, 8))}</code>${v.took ? `, in ${esc(took(v.took.total))}` : ""}${v.carried ? `, ${v.carried} carried from an earlier run` : ""}.</span>${rerun}</div>`;
+  <span class="dim">Last judged ${when(v.at)} on <code>${esc(String(v.head || "").slice(0, 8))}</code>${v.took ? `, in ${esc(took(v.took.total))}` : ""}${v.carried ? `, ${v.carried} carried from an earlier run` : ""}${ownJudge}.</span>${rerun}</div>`;
 
   const revHtml = !rev.stale ? "" : `<section class="rev" aria-label="Revisions after an amend">
 <h2>The plan changed after these were written</h2>
@@ -1152,6 +1454,20 @@ ins{background:color-mix(in srgb,var(--good) 22%,transparent);color:var(--good-t
 .diff td{display:block;border-top:0;padding:2px 0}.diff td.was::before{content:"Now: ";color:var(--dim)}.diff td.now::before{content:"Proposed: ";color:var(--dim)}}
 .log td{border-top:1px solid var(--line);padding:4px 6px;vertical-align:top}.log td:first-child{white-space:nowrap;color:var(--dim)}
 .log code{overflow-wrap:anywhere}
+details.evidence figure{margin:0}details.evidence figcaption{font-size:var(--fs-2);color:var(--dim);margin:3px 0}details.evidence figcaption code{color:var(--fg)}
+.strip{list-style:none;margin:6px 0 0;padding:0 0 6px;display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-x:contain}
+.strip li{flex:0 0 200px;scroll-snap-align:start}.strip a{position:relative;display:block;border-radius:6px}
+.strip img{display:block;width:200px;height:130px;object-fit:cover;object-position:top;background:var(--card);border:1px solid var(--line);border-radius:6px}
+.strip a:hover img{border-color:var(--focus)}.strip a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.strip .step{position:absolute;left:6px;top:6px;font:600 var(--fs-2)/1 system-ui;background:var(--bg);color:var(--fg);border:1px solid var(--line2);border-radius:999px;padding:3px 7px}
+details.evidence ul.files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+details.evidence video{display:block;width:100%;max-height:320px;background:var(--card);border:1px solid var(--line);border-radius:6px}
+details.evidence pre{white-space:pre-wrap;font:var(--fs-2) var(--ef-mono);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:2px 0 4px;max-height:240px;overflow:auto}
+dialog#lb{max-width:min(1100px,94vw);width:94vw;padding:0;border:1px solid var(--line2);border-radius:10px;background:var(--bg);color:var(--fg)}
+dialog#lb::backdrop{background:rgb(0 0 0 / .6)}dialog#lb figure{margin:0;padding:12px 12px 0}
+dialog#lb img{display:block;max-width:100%;max-height:74vh;margin:0 auto;border-radius:6px;background:var(--card)}
+dialog#lb figcaption{font-size:var(--fs-3);color:var(--dim);margin:8px 0 0}dialog#lb figcaption code{color:var(--fg)}
+.lb-bar{display:flex;align-items:center;gap:8px;padding:10px 12px}.lb-bar .pos{flex:1;text-align:center;color:var(--dim);font-size:var(--fs-3)}
 @media (max-width:620px){.log tr{display:grid;grid-template-columns:auto 1fr}.log td:last-child{grid-column:1 / -1;border-top:0;padding-top:0}}
 </style></head><body><main>
 <div class="top"><h1>Scenarios for ${esc(slug)}</h1><button id="mode" type="button" aria-label="switch between light and dark">◐</button></div>
@@ -1164,6 +1480,8 @@ ${doc ? `<h2>Scenarios</h2>${ordered.map(card).join("\n")}<div class="act">${rev
 ${access.length ? `<details class="log"${access.length <= 5 ? " open" : ""}><summary>${plural(access.length, "refused attempt")} to read the sealed folder${access.length > 50 ? ` (the last 50 shown)` : ""}</summary>
 <table>${shownLog.map(a => `<tr><td>${when(a.at)}</td><td>${esc(a.via || a.tool || "")}</td><td><code>${esc(a.what)}</code></td></tr>`).join("")}</table></details>`
     : `<p class="dim">No attempt to read the sealed folder was refused.</p>`}
+<dialog id="lb" aria-label="the judge's screenshots"><figure><img id="lb-img" alt=""><figcaption><code id="lb-name"></code> <span id="lb-note"></span></figcaption></figure>
+<div class="lb-bar"><button type="button" id="lb-prev" aria-label="previous step">‹ Previous</button><span class="pos" id="lb-pos" aria-live="polite"></span><button type="button" id="lb-next" aria-label="next step">Next ›</button><button type="button" id="lb-close">Close</button></div></dialog>
 </main><script>
 const KEY=${JSON.stringify(key)},SLUG=${JSON.stringify(slug)},HERE="scn-place-"+SLUG;
 async function call(op,id,fields){const q=new URLSearchParams({k:KEY,op,id,...fields});const r=await fetch("/scenarios-edit/"+SLUG+"?"+q,{cache:"no-store"});const j=await r.json().catch(()=>({detail:"no reply"}));if(!r.ok)throw new Error(j.detail||j.error||r.status);return j}
@@ -1172,6 +1490,15 @@ async function call(op,id,fields){const q=new URLSearchParams({k:KEY,op,id,...fi
 function reload(open,flash,at){try{sessionStorage.setItem(HERE,JSON.stringify({y:scrollY,open:open||"",flash:flash||"",at:at||""}))}catch(e){}location.reload()}
 try{const p=JSON.parse(sessionStorage.getItem(HERE)||"null");sessionStorage.removeItem(HERE);if(p){if(p.open){const d=document.querySelector('#sc-'+CSS.escape(p.open)+' details.edit');if(d)d.open=true}const anchor=p.at&&document.querySelector('#sc-'+CSS.escape(p.at));if(anchor)anchor.scrollIntoView({block:"start"});else scrollTo(0,p.y||0);
 if(p.flash){const box=p.at&&document.querySelector('#sc-'+CSS.escape(p.at));const m=box&&box.querySelector(".act .msg");if(m&&box.getBoundingClientRect().bottom>0&&box.getBoundingClientRect().top<innerHeight)m.textContent=p.flash;else document.querySelector(".flash").textContent=p.flash}}}catch(e){}
+// The lightbox: a strip's pictures in step order, arrow keys between them,
+// Esc or a click outside to close, focus back on the picture it opened from.
+{const lb=document.getElementById("lb"),im=document.getElementById("lb-img"),nm=document.getElementById("lb-name"),nt=document.getElementById("lb-note"),ps=document.getElementById("lb-pos"),pv=document.getElementById("lb-prev"),nx=document.getElementById("lb-next");let set=[],at=0,from=null;
+const show=()=>{const a=set[at];im.src=a.href;im.alt=a.dataset.note||a.dataset.name;nm.textContent=a.dataset.name;nt.textContent=a.dataset.note||"";ps.textContent="step "+(at+1)+" of "+set.length;pv.disabled=at===0;nx.disabled=at===set.length-1;const f=document.activeElement;if(lb.open&&(!lb.contains(f)||f.disabled))(nx.disabled?(pv.disabled?document.getElementById("lb-close"):pv):nx).focus()};
+const go=d=>{const n=at+d;if(n<0||n>=set.length)return;at=n;show()};
+document.addEventListener("click",e=>{const a=e.target.closest("a.ev-shot");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;e.preventDefault();set=[...a.closest("ol.strip").querySelectorAll("a.ev-shot")];at=set.indexOf(a);from=a;show();lb.showModal();(at<set.length-1?nx:pv).focus()});
+pv.addEventListener("click",()=>go(-1));nx.addEventListener("click",()=>go(1));document.getElementById("lb-close").addEventListener("click",()=>lb.close());
+document.addEventListener("keydown",e=>{if(!lb.open)return;if(e.key==="ArrowLeft"){e.preventDefault();go(-1)}else if(e.key==="ArrowRight"){e.preventDefault();go(1)}});
+lb.addEventListener("click",e=>{if(e.target===lb)lb.close()});lb.addEventListener("close",()=>{im.removeAttribute("src");if(from)from.focus()})}
 document.getElementById("mode").addEventListener("click",()=>{const d=document.documentElement,n=d.getAttribute("data-theme")==="light"?"dark":"light";d.setAttribute("data-theme",n);try{localStorage.setItem("dp-theme",n)}catch(e){}});
 const dirty=()=>[...document.querySelectorAll(".sc[data-dirty]")];
 const others=(sec)=>dirty().filter(s=>s!==sec);

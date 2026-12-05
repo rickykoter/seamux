@@ -1,7 +1,7 @@
 # FINDINGS
 
 > **History.** This file records what cmux did when crew ran on it. seamux no
-> longer uses cmux: the seamux app's tmux is the only backend (ADR 0124). The
+> longer uses cmux: the seamux app's tmux is the only backend (ADR 0130). The
 > notes below are kept as history and describe cmux, not how seamux works today.
 
 What cmux 0.64.22 and Claude Code 2.1.224 actually do on this machine, measured

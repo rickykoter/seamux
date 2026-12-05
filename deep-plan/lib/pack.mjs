@@ -6,7 +6,7 @@
 //     "needs": ["node", "npx"],            tools it expects on PATH
 //     "recipes": [ …verify.json recipes… ],
 //     "land": [ …land recipes… ],
-//     "scenarios": { "harness": {…}, "style": "…" },
+//     "scenarios": { "harness": {…}, "harnesses": { name: {…} }, "style": "…" },
 //     "policy": { "default": "auto-go", "paths": [ … ] },
 //     "mcp": { "<server>": { "command": "…", "args": [ … ] } },
 //     "skills": ["skills/<name>"] }       folders holding a SKILL.md
@@ -50,7 +50,7 @@ const SKILLS_DIR = ".claude/skills";
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,40}$/;
 const FIELDS = ["pack", "version", "describes", "detect", "needs", "recipes", "land", "scenarios", "policy", "mcp", "skills", "$schema", "note"];
-const SCN_FIELDS = ["harness", "style", "writer", "judge", "threshold"];
+const SCN_FIELDS = ["harness", "harnesses", "style", "writer", "judge", "threshold"];
 
 // ---------------------------------------------------------------- hashing
 
@@ -262,7 +262,9 @@ export function validatePack(p, dir) {
       try {
         fs.mkdirSync(path.join(tmp, ".seamux"));
         fs.writeFileSync(path.join(tmp, SCENARIOS_REL), JSON.stringify(p.scenarios));
-        errs.push(...scenariosConfig(tmp).errors.map(e => `scenarios: ${e}`));
+        // A recipe step is checked for its shape only: the recipe it names
+        // may come from the repo the pack lands in, or from the pack itself.
+        errs.push(...scenariosConfig(tmp, { recipes: false }).errors.map(e => `scenarios: ${e}`));
       } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     }
   }

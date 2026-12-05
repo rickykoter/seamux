@@ -1,6 +1,6 @@
 // deep-plan's browser prelude for the Playwright driver. lib/browser.mjs fills
 // the markers, writes the result as run.mjs in the evidence directory and
-// runs it with node on every host (ADR 0125). It gives a script this
+// runs it with node on every host (ADR 0131). It gives a script this
 // contract:
 //   env              the recipe's earlier exports and DEEP_PLAN_*, frozen
 //   step(label, fn)  labels the frames recorded while fn runs

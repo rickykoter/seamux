@@ -243,16 +243,50 @@ pub fn next_run(l: &Loop, last: Option<&Last>, now_secs: i64) -> Option<i64> {
     (0..8 * 24 * 60).map(|i| start + i * 60).find(|t| matches!(step(l, Some(&last), *t, &local(*t)), Step::Run(_)))
 }
 
-/// The text typed into the Bosun for one run of `l`.
-pub fn prompt_text(l: &Loop, item: &str, slot: &str, seamux: &str) -> String {
+/// The longest gap, in seconds, between two runs of `l` on its schedule:
+/// what a fixed lookback in its prompt has to cover. None when it runs at
+/// most once a fortnight. Read on a plain week of minutes, Sunday first, so
+/// it does not depend on the clock.
+pub fn longest_gap(l: &Loop) -> Option<i64> {
+    let on = Loop { enabled: true, ..l.clone() };
+    let mut last: Option<Last> = None;
+    let mut runs: Vec<i64> = Vec::new();
+    for t in 0..21 * 24 * 60_i64 {
+        let day = t / (24 * 60);
+        let now = Local { day: format!("2000-01-{:02}", day + 2), wday: (day % 7) as usize, minute: (t % (24 * 60)) as u32 };
+        // Seen at Sunday 00:00 having run just before, so the first slot runs.
+        let prev = last.clone().unwrap_or(Last { last: -(1 << 40), slot: String::new(), queued: String::new() });
+        if let Step::Run(r) = step(&on, Some(&prev), t * 60, &now) {
+            runs.push(t * 60);
+            last = Some(r);
+        }
+    }
+    // The first week settles in; gaps are read over the two after it.
+    let runs: Vec<i64> = runs.into_iter().filter(|t| *t >= 7 * 86_400).collect();
+    runs.windows(2).map(|w| w[1] - w[0]).max()
+}
+
+/// The text typed into the Bosun for one run of `l`. `ran` is when its last
+/// run was queued, when it has run before.
+pub fn prompt_text(l: &Loop, item: &str, slot: &str, ran: Option<i64>, seamux: &str) -> String {
     let q = crate::tmuxutil::sh_quote(seamux);
     let when = if slot.is_empty() { String::new() } else { format!(", {slot}") };
+    let since = match ran {
+        Some(t) => format!("\nThis loop last ran at {}.", super::reports::stamp(t)),
+        None => String::new(),
+    };
     format!(
-        "[Loop {}{when}]\n{}\n\n\
+        "[Loop {}{when}]\n{}{since}\n\n\
 Answer it, saying where each fact comes from. Then log it with `{q} bosun log add` \
 (one JSON entry on stdin: question, answer, sources [{{kind, ref, label}}], asker \"loop:{}\", id \"{item}\").",
         l.id, l.prompt, l.id
     )
+}
+
+/// When a loop last ran, from its kept state: its last queued time, once
+/// it has queued an item (a loop first seen has only begun counting).
+fn ran(last: Option<&Last>) -> Option<i64> {
+    last.filter(|l| !l.queued.is_empty() && l.last > 0).map(|l| l.last)
 }
 
 /// The starter loops, written into bosun.json when it has no `loops` key.
@@ -418,7 +452,8 @@ pub fn tick_at(dir: &Path, now_secs: i64, now: &Local, seamux: &str) -> Vec<Stri
                     continue;
                 }
                 let item = crate::backend::tmux::new_id().to_ascii_lowercase();
-                match queue::enqueue_as(dir, &item, &prompt_text(l, &item, &r.slot, seamux), &format!("loop:{}", l.id)) {
+                let before = ran(last_of(&state, &l.id).as_ref());
+                match queue::enqueue_as(dir, &item, &prompt_text(l, &item, &r.slot, before, seamux), &format!("loop:{}", l.id)) {
                     Ok(_) => {
                         r.queued = item;
                         put(&mut state, &l.id, &r);
@@ -453,9 +488,9 @@ pub fn tick(dir: &Path, now_secs: i64) {
 pub fn run_now(dir: &Path, id: &str, now_secs: i64) -> Result<String, String> {
     let l = load(dir).into_iter().filter_map(Result::ok).find(|l| l.id == id).ok_or(format!("no loop {id:?} in bosun.json"))?;
     let item = crate::backend::tmux::new_id().to_ascii_lowercase();
-    queue::enqueue_as(dir, &item, &prompt_text(&l, &item, "", &super::launch::seamux_bin()), &format!("loop:{id}"))?;
     let _lock = crate::status::lock_file(dir, "loops.lock");
     let mut state = load_state(dir);
+    queue::enqueue_as(dir, &item, &prompt_text(&l, &item, "", ran(last_of(&state, id).as_ref()), &super::launch::seamux_bin()), &format!("loop:{id}"))?;
     let mut last = last_of(&state, id).unwrap_or_default();
     last.last = now_secs;
     last.queued = item.clone();
@@ -729,6 +764,31 @@ mod tests {
         assert_eq!(rows[0]["schedule"], "09:00 weekdays");
         assert!(rows[0]["next"].is_i64());
         assert!(rows[1]["error"].as_str().unwrap().contains("no prompt"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_longest_gap_follows_the_schedule() {
+        let gap = |v: Value| longest_gap(&parse(&v).unwrap());
+        assert_eq!(gap(json!({"id": "a", "at": ["09:00"], "days": "weekdays", "prompt": "p"})), Some(72 * 3600), "Friday to Monday");
+        assert_eq!(gap(json!({"id": "a", "at": ["09:00"], "prompt": "p"})), Some(24 * 3600));
+        assert_eq!(gap(json!({"id": "a", "at": ["09:30", "14:00"], "days": "weekdays", "prompt": "p"})), Some(67 * 3600 + 1800));
+        assert_eq!(gap(json!({"id": "a", "every": "2h", "prompt": "p"})), Some(7200));
+        assert_eq!(gap(json!({"id": "a", "at": ["09:00"], "days": ["mon"], "prompt": "p", "enabled": false})), Some(7 * 86_400), "read off the schedule even when off");
+    }
+
+    #[test]
+    fn a_loop_prompt_names_its_last_run_once_it_has_one() {
+        let d = tmp("ran");
+        write_json(&d.join("bosun.json"), &json!({"loops": [{"id": "checkin", "at": ["09:00"], "prompt": "sitrep"}]})).unwrap();
+        tick_at(&d, 100, &at("2026-11-23", 1, 8, 59), "/bin/seamux");
+        tick_at(&d, 160, &at("2026-11-23", 1, 9, 0), "/bin/seamux");
+        let first = queue::waiting(&d).remove(0);
+        assert!(!first.text.contains("last ran"), "{}", first.text);
+        queue::done(&first);
+        let item = run_now(&d, "checkin", 500).unwrap();
+        let t = queue::waiting(&d).into_iter().find(|i| i.id == item).unwrap().text;
+        assert!(t.starts_with(&format!("[Loop checkin]\nsitrep\nThis loop last ran at {}.", super::super::reports::stamp(160))), "{t}");
         let _ = fs::remove_dir_all(&d);
     }
 }

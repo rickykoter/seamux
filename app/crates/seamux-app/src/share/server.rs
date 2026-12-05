@@ -1,0 +1,1038 @@
+//! The share server: HTTP and WebSocket on std::net, bound to 127.0.0.1 on
+//! a random port, a thread per connection, as crew's intent server is
+//! (crew-board/src/server.rs). A tunnel carries guests to it; nothing else
+//! can reach it.
+//!
+//! A guest's way in: GET /ws upgrades (the Host must be one this share
+//! answers to, and a browser's Origin must match it), then the first message
+//! is a knock {t:"knock", name, token, cols, rows}. A token that is neither
+//! invite is refused at once. A good one waits, as a knock the host sees,
+//! until the host allows or denies it or `knock_wait` passes. An allowed
+//! guest gets a tmux client of its own (Pty::attach_guest): its redraws go
+//! down as binary messages, its keys come up as binary messages, and a
+//! {t:"resize"} sizes only its own client. A read-only guest's connection
+//! holds no writer to its client at all, so it types nothing: this server
+//! is what enforces read-only, since tmux's own read-only flag is off by
+//! default (Options::tmux_read_only says why).
+//!
+//! Every guest has a queue its own writer thread drains, so a slow guest
+//! stalls nobody else; a full queue ends that guest. Presence (who is in,
+//! who is typing) goes to every guest and, through `on_change`, to the host.
+//! The share ends on stop(), when the invites expire, or when the app quits.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use super::invite::{clean_name, Invites, Level};
+use super::pages::{self, PageList};
+use super::ws::{self, Message};
+use crate::pty::{Pty, Target};
+
+/// At most this many connections at once (guests, knocks, page loads).
+pub const MAX_CONNS: usize = 32;
+/// At most this many knocks waiting on the host at once.
+pub const MAX_KNOCKS: usize = 8;
+/// A request head larger than this is refused.
+const MAX_HEAD: usize = 8 * 1024;
+/// How long a connection has, in all, to send its request head, and then a
+/// socket its knock (Options::hello_wait's default): one deadline each, not
+/// a timeout per read, so a peer that trickles bytes or pings cannot hold a
+/// slot without a token.
+const HELLO_WAIT: Duration = Duration::from_secs(10);
+/// The largest knock: a name, a token, a size.
+const KNOCK_MAX: usize = 4096;
+/// How often a waiting knock looks whether its guest has gone.
+const KNOCK_LOOK: Duration = Duration::from_millis(500);
+/// A guest's outgoing queue: past this many messages behind, it is ended.
+const QUEUE: usize = 256;
+/// A guest counts as typing for this long after a key.
+const TYPING_FOR: Duration = Duration::from_secs(2);
+/// How long one write to a peer may block: a peer that stops reading loses
+/// its connection, and its slot, after this.
+const WRITE_WAIT: Duration = Duration::from_secs(15);
+/// How often each guest is pinged: an idle terminal sends nothing, and a
+/// tunnel or proxy drops a socket that stays silent (Cloudflare's idle limit
+/// is about 100 seconds). A guest gone without a word fails the write.
+const PING_EVERY: Duration = Duration::from_secs(30);
+/// How often the shared session is looked for: when it is gone, the share ends.
+const SESSION_LOOK: Duration = Duration::from_secs(3);
+
+/// The most history rows one request may ask for: the history-limit the app
+/// sets on its sessions (pty.rs).
+pub const HISTORY_MAX_LINES: u64 = 10_000;
+/// The least time between one guest's history requests: one sooner is dropped.
+pub const HISTORY_GAP: Duration = Duration::from_millis(250);
+/// The most bytes of history in one reply, as sent (JSON-escaped): past it,
+/// the oldest rows go. Small beside a frame's 4 MiB cap, so one reply holds
+/// the writer only briefly while the pane's redraws queue behind it.
+pub const HISTORY_MAX_BYTES: usize = 512 << 10;
+
+/// Knock and guest ids, unique across every share this process runs: a
+/// banner left from an earlier share names an id no later knock can have.
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub type OnChange = Arc<dyn Fn() + Send + Sync>;
+
+/// The guest page's files, by path under the built UI ("guest.html",
+/// "assets/guest-1a2b.js"): bytes and MIME type. The app reads them from
+/// its bundle; a test reads app/dist.
+pub type Assets = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
+
+/// Assets read from a built UI folder on disk (app/dist), for tests and
+/// for a dev build whose bundle has no copy.
+pub fn assets_from_dir(dir: std::path::PathBuf) -> Assets {
+    Arc::new(move |path: &str| {
+        let bytes = std::fs::read(dir.join(path)).ok()?;
+        Some((bytes, mime_of(path).to_string()))
+    })
+}
+
+/// The MIME type for a built asset's name.
+pub fn mime_of(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+pub struct Options {
+    pub target: Target,
+    /// How long the invites (and so the share) last.
+    pub ttl: Duration,
+    /// How long a knock waits for the host before it is turned away.
+    pub knock_wait: Duration,
+    /// How long a connection has for its request head, and then its knock.
+    pub hello_wait: Duration,
+    /// Called (off the lock) whenever what `state()` returns may have changed.
+    pub on_change: OnChange,
+    /// Attach read-only guests with tmux's read-only flag. Off by default:
+    /// tmux runs a command from outside any client (seamux's own send-keys,
+    /// answering Claude from a notification, say) through an attached
+    /// client, and with a read-only one attached it can refuse it ("client
+    /// is read-only"). A read-only guest still types nothing: the server
+    /// drops every key they send.
+    pub tmux_read_only: bool,
+    /// The guest page's files. None serves a placeholder at /.
+    pub assets: Option<Assets>,
+    /// What guests see the share called (the workspace's title).
+    pub title: String,
+    /// The workspace's plan and review pages guests may read. None: none.
+    pub pages: Option<PageList>,
+    /// The shared pane's Claude transcript, looked up on each history
+    /// request (a new session or /clear changes it). None: tmux's only.
+    pub transcript: Option<TranscriptOf>,
+}
+
+/// Where the shared pane's Claude session keeps its transcript, if it has one.
+pub type TranscriptOf = Arc<dyn Fn() -> Option<std::path::PathBuf> + Send + Sync>;
+
+impl Options {
+    pub fn new(target: Target) -> Options {
+        Options {
+            assets: None,
+            pages: None,
+            transcript: None,
+            title: target.session.clone(),
+            target,
+            ttl: Duration::from_secs(12 * 3600),
+            knock_wait: Duration::from_secs(120),
+            hello_wait: HELLO_WAIT,
+            on_change: Arc::new(|| {}),
+            tmux_read_only: false,
+        }
+    }
+}
+
+/// Why a share or a guest ended, as the guest page is told.
+pub mod why {
+    pub const STOPPED: &str = "stopped";
+    pub const EXPIRED: &str = "expired";
+    pub const KICKED: &str = "kicked";
+    pub const EXITED: &str = "exited";
+    pub const SLOW: &str = "slow";
+}
+
+enum Out {
+    Text(String),
+    Binary(Vec<u8>),
+    Ping,
+    Pong(Vec<u8>),
+    Close(u16),
+}
+
+struct Knock {
+    id: u64,
+    name: String,
+    level: Level,
+    at: Instant,
+}
+
+struct Guest {
+    id: u64,
+    name: String,
+    level: Level,
+    last_key: Option<Instant>,
+    typing: bool,
+    out: SyncSender<Out>,
+    sock: TcpStream,
+    /// This guest's key to the workspace's pages (pages.rs), good while
+    /// they are in.
+    page_key: String,
+}
+
+struct State {
+    invites: Invites,
+    hosts: Vec<String>,
+    knocks: Vec<Knock>,
+    answers: HashMap<u64, bool>,
+    guests: Vec<Guest>,
+    ended: Option<&'static str>,
+}
+
+struct Shared {
+    opts: Options,
+    port: u16,
+    st: Mutex<State>,
+    cv: Condvar,
+    conns: AtomicUsize,
+}
+
+/// A knock as the host sees it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct KnockView {
+    pub id: u64,
+    pub name: String,
+    pub level: Level,
+    pub waited_s: u64,
+}
+
+/// A guest as the host (and every guest) sees them.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct GuestView {
+    pub id: u64,
+    pub name: String,
+    pub level: Level,
+    pub typing: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ShareState {
+    pub port: u16,
+    pub live: bool,
+    pub ended: Option<String>,
+    pub expires_in_s: u64,
+    pub knocks: Vec<KnockView>,
+    pub guests: Vec<GuestView>,
+}
+
+/// A running share. Dropping it stops it.
+pub struct Share {
+    sh: Arc<Shared>,
+}
+
+impl Share {
+    /// Bind 127.0.0.1 on a free port and start serving `opts.target`.
+    pub fn start(opts: Options) -> Result<Share, String> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("share server: {e}"))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let st = State {
+            invites: Invites::new(opts.ttl),
+            hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
+            knocks: Vec::new(),
+            answers: HashMap::new(),
+            guests: Vec::new(),
+            ended: None,
+        };
+        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0) });
+        let a = sh.clone();
+        std::thread::Builder::new().name("share-accept".into()).spawn(move || accept_loop(a, listener)).map_err(|e| e.to_string())?;
+        let t = sh.clone();
+        std::thread::Builder::new().name("share-tick".into()).spawn(move || tick_loop(t)).map_err(|e| e.to_string())?;
+        Ok(Share { sh })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.sh.port
+    }
+
+    /// The read-write and read-only tokens, for the links.
+    pub fn tokens(&self) -> (String, String) {
+        let st = self.sh.st.lock().unwrap();
+        (st.invites.read_write().to_string(), st.invites.read_only().to_string())
+    }
+
+    /// The two invite links under `base` (the tunnel's URL): the token rides
+    /// in the fragment, which a browser never sends to any server.
+    pub fn links(&self, base: &str) -> (String, String) {
+        let (rw, ro) = self.tokens();
+        let b = base.trim_end_matches('/');
+        (format!("{b}/#join={rw}"), format!("{b}/#join={ro}"))
+    }
+
+    /// New tokens: the old links stop working; guests already in stay.
+    pub fn new_links(&self) {
+        self.sh.st.lock().unwrap().invites.renew();
+        (self.sh.opts.on_change)();
+    }
+
+    /// A Host header this share also answers to (the tunnel's hostname).
+    pub fn allow_host(&self, host: &str) {
+        let h = host.trim().to_ascii_lowercase();
+        let mut st = self.sh.st.lock().unwrap();
+        if !h.is_empty() && !st.hosts.contains(&h) {
+            st.hosts.push(h);
+        }
+    }
+
+    pub fn state(&self) -> ShareState {
+        state_of(&self.sh)
+    }
+
+    /// The host's answer to knock `id`.
+    pub fn answer(&self, id: u64, allow: bool) -> Result<(), String> {
+        let mut st = self.sh.st.lock().unwrap();
+        if !st.knocks.iter().any(|k| k.id == id) {
+            return Err("that join request is gone".into());
+        }
+        st.answers.insert(id, allow);
+        drop(st);
+        self.sh.cv.notify_all();
+        Ok(())
+    }
+
+    /// End guest `id`'s session: they are told, then their socket closes.
+    pub fn kick(&self, id: u64) -> Result<(), String> {
+        let st = self.sh.st.lock().unwrap();
+        let g = st.guests.iter().find(|g| g.id == id).ok_or("no such guest")?;
+        end_guest(g, why::KICKED);
+        Ok(())
+    }
+
+    /// Stop sharing: every guest is told and closed, waiting knocks are
+    /// turned away, and the port closes.
+    pub fn stop(&self) {
+        stop(&self.sh, why::STOPPED);
+    }
+
+    pub fn ended(&self) -> Option<&'static str> {
+        self.sh.st.lock().unwrap().ended
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        stop(&self.sh, why::STOPPED);
+    }
+}
+
+fn state_of(sh: &Shared) -> ShareState {
+    let st = sh.st.lock().unwrap();
+    let now = Instant::now();
+    ShareState {
+        port: sh.port,
+        live: st.ended.is_none(),
+        ended: st.ended.map(str::to_string),
+        expires_in_s: st.invites.until().duration_since(SystemTime::now()).unwrap_or_default().as_secs(),
+        knocks: st.knocks.iter().map(|k| KnockView { id: k.id, name: k.name.clone(), level: k.level, waited_s: now.duration_since(k.at).as_secs() }).collect(),
+        guests: views(&st),
+    }
+}
+
+fn views(st: &State) -> Vec<GuestView> {
+    st.guests.iter().map(|g| GuestView { id: g.id, name: g.name.clone(), level: g.level, typing: g.typing }).collect()
+}
+
+fn end_guest(g: &Guest, why: &str) {
+    let told = g.out.try_send(Out::Text(json!({"t": "ended", "why": why}).to_string())).is_ok();
+    if !told || g.out.try_send(Out::Close(1000)).is_err() {
+        let _ = g.sock.shutdown(Shutdown::Both);
+    }
+}
+
+fn stop(sh: &Arc<Shared>, why: &'static str) {
+    let mut st = sh.st.lock().unwrap();
+    if st.ended.is_some() {
+        return;
+    }
+    st.ended = Some(why);
+    for g in &st.guests {
+        end_guest(g, why);
+    }
+    drop(st);
+    sh.cv.notify_all();
+    // Wake the accept loop so it sees the end and lets the port go.
+    let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], sh.port).into(), Duration::from_millis(200));
+    (sh.opts.on_change)();
+}
+
+/// Tell every guest who is in.
+fn broadcast(sh: &Shared) {
+    let st = sh.st.lock().unwrap();
+    let msg = json!({"t": "presence", "guests": views(&st)}).to_string();
+    for g in &st.guests {
+        let _ = g.out.try_send(Out::Text(msg.clone()));
+    }
+}
+
+fn changed(sh: &Shared) {
+    broadcast(sh);
+    (sh.opts.on_change)();
+}
+
+fn accept_loop(sh: Arc<Shared>, listener: TcpListener) {
+    for conn in listener.incoming() {
+        if sh.st.lock().unwrap().ended.is_some() {
+            break;
+        }
+        let Ok(mut conn) = conn else { continue };
+        if sh.conns.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
+            sh.conns.fetch_sub(1, Ordering::SeqCst);
+            let _ = respond(&mut conn, 503, "text/plain", b"busy");
+            continue;
+        }
+        let s = sh.clone();
+        let spawned = std::thread::Builder::new().name("share-conn".into()).spawn(move || {
+            let _ = handle(&s, conn);
+            s.conns.fetch_sub(1, Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            sh.conns.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+fn tick_loop(sh: Arc<Shared>) {
+    let mut pinged = Instant::now();
+    let mut looked = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let now = Instant::now();
+        // The shared session gone (its last pane exited, or it was killed):
+        // the share ends with it, tunnel and links too. Looked for off the lock.
+        if now.duration_since(looked) >= SESSION_LOOK {
+            looked = now;
+            if !session_alive(&sh.opts.target) {
+                stop(&sh, why::EXITED);
+                return;
+            }
+        }
+        let mut st = sh.st.lock().unwrap();
+        if st.ended.is_some() {
+            return;
+        }
+        if st.invites.expired(SystemTime::now()) {
+            drop(st);
+            stop(&sh, why::EXPIRED);
+            return;
+        }
+        if now.duration_since(pinged) >= PING_EVERY {
+            pinged = now;
+            for g in &st.guests {
+                let _ = g.out.try_send(Out::Ping);
+            }
+        }
+        let mut flipped = false;
+        for g in st.guests.iter_mut() {
+            let typing = g.last_key.is_some_and(|t| now.duration_since(t) < TYPING_FOR);
+            if typing != g.typing {
+                g.typing = typing;
+                flipped = true;
+            }
+        }
+        // Knocks past their wait are answered no by the knock's own thread;
+        // wake them in case nothing else does.
+        let late = st.knocks.iter().any(|k| now.duration_since(k.at) >= sh.opts.knock_wait);
+        drop(st);
+        if late {
+            sh.cv.notify_all();
+        }
+        if flipped {
+            changed(&sh);
+        }
+    }
+}
+
+/// The last `lines` rows of the shared pane's history (the rows above its
+/// screen), with their colour escapes, joined by CRLF, and how many there
+/// are. Read with capture-pane, which never puts the pane in copy mode, so
+/// no other client's screen moves. At most HISTORY_MAX_BYTES once encoded
+/// as a JSON string: past it, the oldest rows are left out. Nothing (and 0)
+/// when the pane has no history or tmux can't be read in TMUX_WAIT.
+/// The target is "=<session>:": the session's active pane (a bare "=s"
+/// names no pane for capture-pane).
+///
+/// A pane on the alternate screen (Claude Code full screen) has no tmux
+/// history: when `transcript` names its Claude session's transcript, the
+/// rows are that transcript's, rendered by transcript.rs (plan
+/// share-guest-transcript), under the same cap.
+pub fn history(t: &Target, lines: u64, transcript: Option<&TranscriptOf>) -> (String, usize) {
+    let pane = format!("={}:", t.session);
+    // The screen first: the transcript is looked for (a scan of the
+    // projects folder) only for a pane on the alternate screen.
+    if let Some(find) = transcript {
+        let alt = tmux_read(t, &["display-message", "-p", "-t", &pane, "#{alternate_on}"]).is_some_and(|s| s.trim() == "1");
+        if let Some(path) = alt.then(|| find()).flatten() {
+            let rows = super::transcript::rows(&path, lines as usize);
+            return capped(rows.iter().map(String::as_str).collect());
+        }
+    }
+    // capture-pane prints one empty row for an empty history, which reads
+    // the same as one blank row: the size says which.
+    let size: u64 = tmux_read(t, &["display-message", "-p", "-t", &pane, "#{history_size}"]).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let lines = lines.min(size);
+    if lines == 0 {
+        return (String::new(), 0);
+    }
+    let Some(text) = tmux_read(t, &["capture-pane", "-p", "-e", "-S", &format!("-{lines}"), "-E", "-1", "-t", &pane]) else {
+        return (String::new(), 0);
+    };
+    capped(text.lines().collect())
+}
+
+/// Rows joined by CRLF, and how many, at most HISTORY_MAX_BYTES once
+/// encoded as a JSON string: past it, the oldest rows are left out.
+fn capped(mut rows: Vec<&str>) -> (String, usize) {
+    // Each row as it will weigh in the reply: JSON escapes a control byte
+    // (ESC above all) as six bytes, and the row ends in an escaped CRLF.
+    let weigh = |r: &str| r.len() + r.bytes().filter(|b| *b < 0x20 || *b == b'"' || *b == b'\\').map(|b| if b < 0x20 { 5 } else { 1 }).sum::<usize>() + 4;
+    let mut total: usize = rows.iter().map(|r| weigh(r)).sum();
+    let mut drop = 0;
+    while total > HISTORY_MAX_BYTES && drop < rows.len() {
+        total -= weigh(rows[drop]);
+        drop += 1;
+    }
+    rows.drain(..drop);
+    (rows.join("\r\n"), rows.len())
+}
+
+/// How long one tmux read for a guest may take before it is killed.
+const TMUX_WAIT: Duration = Duration::from_secs(3);
+
+/// Run tmux on the share's socket and return its stdout, or None when it
+/// fails or outlasts TMUX_WAIT (then it is killed). stdout is read on a
+/// thread of its own, so a large capture never fills the pipe and stalls.
+fn tmux_read(t: &Target, args: &[&str]) -> Option<String> {
+    let mut child = std::process::Command::new(crate::pty::tmux_bin())
+        .arg("-S")
+        .arg(&t.socket)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out.read_to_end(&mut buf);
+        buf
+    });
+    let end = Instant::now() + TMUX_WAIT;
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s.success(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let buf = reader.join().ok()?;
+    ok.then(|| String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Whether the shared tmux session still exists. A tmux that can't be run
+/// at all says nothing either way, and the share goes on.
+fn session_alive(t: &Target) -> bool {
+    match std::process::Command::new(crate::pty::tmux_bin())
+        .args(["-S", &t.socket, "has-session", "-t", &format!("={}", t.session)])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        Ok(s) => s.success(),
+        Err(_) => true,
+    }
+}
+
+// ------------------------------------------------------------------ http
+
+struct Request {
+    method: String,
+    path: String,
+    headers: HashMap<String, String>,
+    /// Bytes read past the head (a client that wrote ahead of the 101).
+    rest: Vec<u8>,
+}
+
+/// Set the socket's read timeout to what is left before `deadline`; false
+/// once it has passed.
+fn until(conn: &TcpStream, deadline: Instant) -> bool {
+    let left = deadline.saturating_duration_since(Instant::now());
+    !left.is_zero() && conn.set_read_timeout(Some(left)).is_ok()
+}
+
+/// A reader that may not run past `deadline`: the socket's timeout is set
+/// to what is left before every read, including each read inside a frame,
+/// so a peer trickling one byte at a time is cut off on time.
+struct ByDeadline<'a, R> {
+    r: &'a mut R,
+    sock: &'a TcpStream,
+    deadline: Instant,
+}
+
+impl<R: Read> Read for ByDeadline<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if !until(self.sock, self.deadline) {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "hello deadline passed"));
+        }
+        self.r.read(buf)
+    }
+}
+
+fn read_head(conn: &mut TcpStream, deadline: Instant) -> Option<Request> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 2048];
+    let end = loop {
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i;
+        }
+        if buf.len() > MAX_HEAD || !until(conn, deadline) {
+            return None;
+        }
+        let n = conn.read(&mut chunk).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = std::str::from_utf8(&buf[..end]).ok()?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let (method, path) = (first.next()?.to_string(), first.next()?.to_string());
+    let mut headers = HashMap::new();
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    Some(Request { method, path, headers, rest: buf[end + 4..].to_vec() })
+}
+
+fn reason(code: u16) -> &'static str {
+    match code {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        503 => "Service Unavailable",
+        _ => "Error",
+    }
+}
+
+fn respond(conn: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::io::Result<()> {
+    respond_with(conn, code, ctype, body, "")
+}
+
+/// respond, with `extra` header lines (each ending in \r\n).
+fn respond_with(conn: &mut TcpStream, code: u16, ctype: &str, body: &[u8], extra: &str) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {code} {}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{extra}Connection: close\r\n\r\n",
+        reason(code),
+        body.len()
+    );
+    conn.write_all(head.as_bytes())?;
+    conn.write_all(body)?;
+    conn.flush()
+}
+
+fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
+    // A peer that stops reading cannot hold a slot: a blocked write gives up.
+    conn.set_write_timeout(Some(WRITE_WAIT))?;
+    let Some(req) = read_head(&mut conn, Instant::now() + sh.opts.hello_wait) else {
+        return respond(&mut conn, 400, "text/plain", b"bad request");
+    };
+    let host = req.headers.get("host").map(|h| h.to_ascii_lowercase()).unwrap_or_default();
+    if !sh.st.lock().unwrap().hosts.contains(&host) {
+        return respond(&mut conn, 403, "text/plain", b"unknown host");
+    }
+    if req.method != "GET" {
+        return respond(&mut conn, 405, "text/plain", b"read only");
+    }
+    let path = req.path.split('?').next().unwrap_or("");
+    match path {
+        "/health" => respond(&mut conn, 200, "text/plain", b"ok"),
+        "/" => match sh.opts.assets.as_ref().and_then(|a| a("guest.html")) {
+            Some((body, _)) => respond_with(&mut conn, 200, "text/html; charset=utf-8", &body, &page_headers(&host)),
+            None => respond(&mut conn, 200, "text/html; charset=utf-8", PLACEHOLDER.as_bytes()),
+        },
+        "/ws" => upgrade(sh, conn, &req, &host),
+        p if p.starts_with("/pages/") => serve_page(sh, &mut conn, p),
+        p => match asset_name(p).and_then(|name| sh.opts.assets.as_ref().and_then(|a| a(&format!("assets/{name}")))) {
+            Some((body, mime)) => respond(&mut conn, 200, &mime, &body),
+            None => respond(&mut conn, 404, "text/plain", b"not found"),
+        },
+    }
+}
+
+/// /pages/<key>/list, /pages/<key>/<kind>/<id> and its /stamp: the
+/// workspace's pages, to an admitted guest (their key), and only those the
+/// app lists for the workspace now.
+fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Result<()> {
+    let parts: Vec<&str> = path.trim_start_matches("/pages/").split('/').collect();
+    let key = parts.first().copied().unwrap_or("");
+    let admitted = !key.is_empty() && sh.st.lock().unwrap().guests.iter().any(|g| crew_board::server::ct_eq(key, &g.page_key));
+    if !admitted {
+        return respond(conn, 403, "text/plain", b"not admitted");
+    }
+    let list = sh.opts.pages.as_ref().map(|f| f()).unwrap_or_default();
+    match parts.as_slice() {
+        [_, "list"] => {
+            let out: Vec<Value> = list
+                .iter()
+                .map(|p| {
+                    let stamp = pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default();
+                    json!({"kind": p.kind, "id": p.id, "label": p.label, "state": p.state, "stamp": stamp})
+                })
+                .collect();
+            respond(conn, 200, "application/json", Value::Array(out).to_string().as_bytes())
+        }
+        [_, kind, id] | [_, kind, id, "stamp"] if pages::listed(&list, kind, id) => {
+            let Some(file) = pages::file_for(kind, id) else { return respond(conn, 404, "text/plain", b"not found") };
+            if parts.len() == 4 {
+                return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
+            }
+            let body = std::fs::read(&file)?;
+            respond_with(conn, 200, "text/html; charset=utf-8", &body, pages::page_headers())
+        }
+        _ => respond(conn, 404, "text/plain", b"not found"),
+    }
+}
+
+/// The file name in an /assets/<name> path, if it is a plain one: letters,
+/// digits, '-', '_' and '.', no leading dot, no folders. Nothing else of
+/// the app's bundle is served.
+pub fn asset_name(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("/assets/")?;
+    let plain = !name.is_empty() && name.len() <= 128 && !name.starts_with('.') && !name.contains("..")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    plain.then_some(name)
+}
+
+/// The guest page's own headers: scripts and styles only from here, the
+/// socket only to this host, and no other site may frame it.
+fn page_headers(host: &str) -> String {
+    format!(
+        "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' wss://{host} ws://{host}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\nX-Frame-Options: DENY\r\n"
+    )
+}
+
+/// Without the built guest page, / says what this is.
+const PLACEHOLDER: &str = "<!doctype html><meta charset=utf-8><title>seamux share</title><p>A seamux share. Open the invite link you were sent.</p>";
+
+fn has_token(v: Option<&String>, want: &str) -> bool {
+    v.is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(want)))
+}
+
+fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> std::io::Result<()> {
+    let h = &req.headers;
+    let key = h.get("sec-websocket-key").cloned().unwrap_or_default();
+    if !has_token(h.get("upgrade"), "websocket") || !has_token(h.get("connection"), "upgrade") || key.is_empty() || h.get("sec-websocket-version").map(String::as_str) != Some("13") {
+        return respond(&mut conn, 400, "text/plain", b"not a websocket handshake");
+    }
+    // A browser always sends Origin; one from another site is refused, so a
+    // page elsewhere cannot open this socket even if it learned the URL.
+    if let Some(origin) = h.get("origin") {
+        let o = origin.to_ascii_lowercase();
+        if o != format!("https://{host}") && o != format!("http://{host}") {
+            return respond(&mut conn, 403, "text/plain", b"foreign origin");
+        }
+    }
+    let accept = ws::accept_key(&key);
+    conn.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").as_bytes())?;
+    let mut rd = std::io::Cursor::new(req.rest.clone()).chain(conn.try_clone()?);
+    let send_now = |c: &mut TcpStream, v: Value| ws::write_frame(c, ws::OP_TEXT, v.to_string().as_bytes(), None);
+    let close = |c: &mut TcpStream| {
+        let _ = ws::write_frame(c, ws::OP_CLOSE, &ws::close_payload(1000), None);
+        let _ = c.shutdown(Shutdown::Both);
+    };
+
+    // The knock: the first message, within hello_wait of the upgrade in all.
+    let deadline = Instant::now() + sh.opts.hello_wait;
+    let mut partial = None;
+    let timed = conn.try_clone()?;
+    let knock = loop {
+        let mut within = ByDeadline { r: &mut rd, sock: &timed, deadline };
+        match ws::read_message_max(&mut within, true, &mut partial, KNOCK_MAX) {
+            Ok(Message::Text(t)) => break serde_json::from_str::<Value>(&t).unwrap_or(Value::Null),
+            Ok(Message::Ping(p)) => ws::write_frame(&mut conn, ws::OP_PONG, &p, None)?,
+            Ok(Message::Pong(_)) => {}
+            _ => {
+                close(&mut conn);
+                return Ok(());
+            }
+        }
+    };
+    let token = knock["token"].as_str().unwrap_or("");
+    let name = clean_name(knock["name"].as_str().unwrap_or(""));
+    let dim = |k: &str, d: u64| knock[k].as_u64().unwrap_or(d).clamp(10, 500) as u16;
+    let (cols, rows) = (dim("cols", 80), dim("rows", 24));
+    if knock["t"] != "knock" {
+        send_now(&mut conn, json!({"t": "denied", "why": "invite"}))?;
+        close(&mut conn);
+        return Ok(());
+    }
+    let mut st = sh.st.lock().unwrap();
+    let level = st.invites.check(token, SystemTime::now());
+    let refusal = match level {
+        _ if st.ended.is_some() => Some("ended"),
+        None => Some("invite"),
+        Some(_) if st.knocks.len() >= MAX_KNOCKS => Some("busy"),
+        Some(_) => None,
+    };
+    if let Some(why) = refusal {
+        drop(st);
+        send_now(&mut conn, json!({"t": "denied", "why": why}))?;
+        close(&mut conn);
+        return Ok(());
+    }
+    let level = level.unwrap();
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let at = Instant::now();
+    st.knocks.push(Knock { id, name: name.clone(), level, at });
+    drop(st);
+    (sh.opts.on_change)();
+    send_now(&mut conn, json!({"t": "waiting"}))?;
+
+    // Wait on the host: an answer, the share's end, the wait running out,
+    // or the guest leaving (a closed tab is not left on the host's list).
+    let verdict: Result<(), &str> = loop {
+        let mut st = sh.st.lock().unwrap();
+        if let Some(allow) = st.answers.remove(&id) {
+            break if allow { Ok(()) } else { Err("host") };
+        }
+        if st.ended.is_some() {
+            break Err("ended");
+        }
+        let waited = at.elapsed();
+        if waited >= sh.opts.knock_wait {
+            break Err("timeout");
+        }
+        let _ = sh.cv.wait_timeout(st, KNOCK_LOOK.min(sh.opts.knock_wait - waited)).unwrap();
+        if gone(&conn) {
+            break Err("left");
+        }
+    };
+    let mut st = sh.st.lock().unwrap();
+    st.knocks.retain(|k| k.id != id);
+    st.answers.remove(&id);
+    drop(st);
+    (sh.opts.on_change)();
+    if let Err(why) = verdict {
+        if why == "left" {
+            let _ = conn.shutdown(Shutdown::Both);
+            return Ok(());
+        }
+        send_now(&mut conn, json!({"t": "denied", "why": why}))?;
+        close(&mut conn);
+        return Ok(());
+    }
+
+    // In: a tmux client of the guest's own.
+    let ro_tmux = !level.writes() && sh.opts.tmux_read_only;
+    let pty = match Pty::attach_guest(&sh.opts.target, cols, rows, ro_tmux) {
+        Ok(p) => p,
+        Err(e) => {
+            send_now(&mut conn, json!({"t": "ended", "why": "attach", "error": e}))?;
+            close(&mut conn);
+            return Ok(());
+        }
+    };
+    // Everything that can fail is done before the guest joins the list, so
+    // a failure leaves nothing behind.
+    conn.set_read_timeout(None)?;
+    let reader = pty.reader().map_err(std::io::Error::other)?;
+    // Only a read-write guest holds a way to write to its client at all: a
+    // read-only guest's connection never has one, so no message, now or
+    // added later, can type for them (tmux's read-only flag is off by default).
+    let mut keys = if level.writes() { Some(pty.writer().map_err(std::io::Error::other)?) } else { None };
+    let writer = conn.try_clone()?;
+    let listed = conn.try_clone()?;
+    let psock = conn.try_clone()?;
+    let (tx, rx) = sync_channel::<Out>(QUEUE);
+    std::thread::Builder::new().name("share-out".into()).spawn(move || drain(writer, rx))?;
+    let page_key = crew_board::server::token_urlsafe(24);
+    let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name, "title": sh.opts.title, "pageKey": page_key}).to_string()));
+    {
+        let mut st = sh.st.lock().unwrap();
+        if st.ended.is_some() {
+            drop(st);
+            let _ = tx.try_send(Out::Close(1000));
+            return Ok(());
+        }
+        st.guests.push(Guest { id, name, level, last_key: None, typing: false, out: tx.clone(), sock: listed, page_key });
+    }
+    changed(sh);
+
+    // Redraws down, from the guest's own client, whole frames at a time. A
+    // full queue (a guest that cannot keep up) ends the pump, then the guest.
+    let ptx = tx.clone();
+    let pumped = std::thread::Builder::new().name("share-pump".into()).spawn(move || {
+        let mut slow = false;
+        crate::frames::pump(reader, true, |b| match ptx.try_send(Out::Binary(b)) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => {
+                slow = true;
+                false
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        });
+        let why = if slow { why::SLOW } else { why::EXITED };
+        let _ = ptx.try_send(Out::Text(json!({"t": "ended", "why": why}).to_string()));
+        let _ = ptx.try_send(Out::Close(1000));
+        if slow {
+            let _ = psock.shutdown(Shutdown::Both);
+        }
+    });
+
+    // Keys and sizes up, until the socket ends (or the pump never started).
+    let mut partial = None;
+    // When this guest's last history request was answered (plan share-guest-scroll).
+    let mut last_history: Option<Instant> = None;
+    // Whether a history read for this guest is still running.
+    let history_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    while pumped.is_ok() {
+        match ws::read_message(&mut rd, true, &mut partial) {
+            Ok(Message::Binary(b)) => {
+                let Some(k) = keys.as_mut().filter(|_| !b.is_empty()) else {
+                    continue;
+                };
+                if k.write_all(&b).is_err() {
+                    break;
+                }
+                let mut st = sh.st.lock().unwrap();
+                let mut flipped = false;
+                if let Some(g) = st.guests.iter_mut().find(|g| g.id == id) {
+                    g.last_key = Some(Instant::now());
+                    flipped = !g.typing;
+                    g.typing = true;
+                }
+                drop(st);
+                if flipped {
+                    changed(sh);
+                }
+            }
+            Ok(Message::Text(t)) => {
+                let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                if v["t"] == "resize" {
+                    let d = |k: &str| v[k].as_u64().unwrap_or(0).clamp(10, 500) as u16;
+                    let _ = pty.resize(d("cols"), d("rows"));
+                } else if v["t"] == "history" {
+                    // One request at a time per guest, at least HISTORY_GAP
+                    // apart. Every request is answered, echoing its id: one
+                    // that comes too soon gets {busy: true} and no rows, so
+                    // the page can tell and ask again. Read on a thread of
+                    // its own, so a slow tmux never holds up this guest's
+                    // keys, and answered with a blocking send, so a queue
+                    // full of redraws delays the reply instead of losing it.
+                    let rid = v["id"].as_u64().unwrap_or(0);
+                    if history_busy.load(Ordering::SeqCst) || last_history.is_some_and(|t| t.elapsed() < HISTORY_GAP) {
+                        let _ = tx.try_send(Out::Text(json!({"t": "history", "id": rid, "busy": true}).to_string()));
+                        continue;
+                    }
+                    let lines = v["lines"].as_u64().unwrap_or(0).clamp(1, HISTORY_MAX_LINES);
+                    last_history = Some(Instant::now());
+                    history_busy.store(true, Ordering::SeqCst);
+                    let (target, htx, busy) = (sh.opts.target.clone(), tx.clone(), history_busy.clone());
+                    let transcript_of = sh.opts.transcript.clone();
+                    std::thread::spawn(move || {
+                        // Cleared however the read ends, a panic included.
+                        struct Done(Arc<std::sync::atomic::AtomicBool>);
+                        impl Drop for Done {
+                            fn drop(&mut self) {
+                                self.0.store(false, Ordering::SeqCst);
+                            }
+                        }
+                        let _done = Done(busy);
+                        let (data, rows) = history(&target, lines, transcript_of.as_ref());
+                        let _ = htx.send(Out::Text(json!({"t": "history", "id": rid, "data": data, "rows": rows}).to_string()));
+                    });
+                }
+            }
+            Ok(Message::Ping(p)) => {
+                let _ = tx.try_send(Out::Pong(p));
+            }
+            Ok(Message::Pong(_)) => {}
+            Ok(Message::Close(_)) | Err(_) => break,
+        }
+    }
+
+    // Out: the client goes, the guest leaves the list. Every path past the
+    // push above comes through here.
+    let _ = tx.try_send(Out::Close(1000));
+    drop(pty);
+    let _ = conn.shutdown(Shutdown::Both);
+    sh.st.lock().unwrap().guests.retain(|g| g.id != id);
+    changed(sh);
+    Ok(())
+}
+
+/// Whether the peer has left, looked at without waiting or reading: its end
+/// is closed (a read of zero), or what it sent next is a Close frame, as a
+/// browser sends when its tab closes. A waiting guest page sends nothing
+/// else, so a Close is what would sit at the front.
+fn gone(conn: &TcpStream) -> bool {
+    if conn.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let mut b = [0u8; 1];
+    let left = match conn.peek(&mut b) {
+        Ok(0) => true,
+        Ok(_) => b[0] & 0x0F == ws::OP_CLOSE,
+        Err(_) => false,
+    };
+    let _ = conn.set_nonblocking(false);
+    left
+}
+
+/// A guest's writer: one message at a time, in order. A write that fails
+/// ends the socket, which ends the guest's reader.
+fn drain(mut sock: TcpStream, rx: Receiver<Out>) {
+    while let Ok(m) = rx.recv() {
+        let r = match &m {
+            Out::Text(t) => ws::write_frame(&mut sock, ws::OP_TEXT, t.as_bytes(), None),
+            Out::Binary(b) => ws::write_frame(&mut sock, ws::OP_BINARY, b, None),
+            Out::Ping => ws::write_frame(&mut sock, ws::OP_PING, b"", None),
+            Out::Pong(p) => ws::write_frame(&mut sock, ws::OP_PONG, p, None),
+            Out::Close(code) => {
+                let _ = ws::write_frame(&mut sock, ws::OP_CLOSE, &ws::close_payload(*code), None);
+                let _ = sock.shutdown(Shutdown::Both);
+                return;
+            }
+        };
+        if r.is_err() {
+            let _ = sock.shutdown(Shutdown::Both);
+            return;
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# 0125. Browser checks run through Playwright only. The plan page's 'open tab' becomes 'watch', which opens a Dock pane on a new deep-plan page that shows the run's latest frame and step while it runs and lets you scrub through the frames after it ends.
+# 0131. Browser checks run through Playwright only. The plan page's 'open tab' becomes 'watch', which opens a Dock pane on a new deep-plan page that shows the run's latest frame and step while it runs and lets you scrub through the frames after it ends.
 
 Date: 2026-12-04
 

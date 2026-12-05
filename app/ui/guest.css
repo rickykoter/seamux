@@ -1,0 +1,107 @@
+/* The guest page (guest.ts): a slim top bar, the terminal on the left and
+   the workspace's pages on the right, as the host's Dock lays them out;
+   narrow screens stack them. Colours are everforest.css's roles, as the
+   app's index.html maps them. */
+:root {
+  color-scheme: light dark;
+  --fg: var(--role-text); --muted: var(--role-text-quiet); --bg: var(--ef-bg); --strip: var(--ef-bg-dim); --line: var(--role-line);
+  --card: var(--ef-bg1); --accent: var(--role-focus); --field: var(--ef-ink);
+  --shade: rgba(0, 0, 0, 0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --shade: rgba(0, 0, 0, 0.45); }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+  font: var(--fs-3, 13px)/1.45 -apple-system, system-ui, sans-serif;
+}
+
+#bar {
+  flex: none; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px;
+  border-bottom: 1px solid var(--line); background: var(--strip);
+}
+#title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#people { display: flex; gap: 4px; margin-left: auto; }
+.who {
+  position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  font: 600 10px/1 -apple-system, system-ui, sans-serif; letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--who) 30%, var(--card)); color: var(--fg); border: 1.5px solid var(--who);
+}
+.who.me { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--who); }
+.who.typing::after {
+  content: ""; position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--role-attend); border: 1.5px solid var(--strip); animation: typing 900ms ease-in-out infinite alternate;
+}
+@keyframes typing { to { opacity: 0.35; } }
+#badge {
+  flex: none; height: 22px; padding: 0 9px; border-radius: 11px; display: inline-flex; align-items: center;
+  font: 600 var(--fs-1, 11px)/1 -apple-system, system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
+  border: 1px solid var(--line); color: var(--muted);
+}
+#badge[data-level="read-write"] { border-color: var(--role-attend); color: var(--role-attend-t); }
+#badge[hidden] { display: none; }
+
+#split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+#term { position: relative; min-width: 0; min-height: 0; padding: 8px; background: var(--term-bg); border-right: 1px solid var(--line); }
+#term .xterm { height: 100%; }
+#term > .xterm .xterm-viewport { overflow: hidden; scrollbar-width: none; }
+
+/* The guest's own history view (guest.ts): over the live terminal, which
+   keeps running under it, with a thin bar to show it scrolls. */
+#term .hist { position: absolute; inset: 8px; z-index: 5; background: var(--term-bg); }
+#term .hist[hidden], #term .hist-back[hidden] { display: none; }
+#term .hist .xterm-viewport { overflow-y: auto; scrollbar-width: thin; }
+#term.scrolled { box-shadow: inset 3px 0 0 var(--role-attend); }
+#term .hist-back {
+  position: absolute; z-index: 6; right: 16px; bottom: 14px; height: 26px; padding: 0 12px; border-radius: 13px; cursor: pointer;
+  font: 600 var(--fs-2, 12px) -apple-system, system-ui, sans-serif;
+  background: var(--role-attend); color: var(--role-on-primary, #1e2326); border: 0; box-shadow: 0 4px 14px var(--shade);
+  animation: card-in 140ms ease-out;
+}
+#pages { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+#pages-empty { margin: auto; max-width: 260px; text-align: center; color: var(--muted); }
+#pages-empty[hidden], .page-head[hidden], .page-frame[hidden] { display: none; }
+.page-head { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+.page-pick {
+  min-width: 0; max-width: 70%; height: 24px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); font: var(--fs-2, 12px) -apple-system, system-ui, sans-serif;
+}
+.page-state { color: var(--muted); font-size: var(--fs-1, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
+#pages-empty svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; opacity: 0.7; }
+
+/* Narrow screens: the terminal on top, the pages under it. */
+@media (max-width: 720px) {
+  #split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+  #term { border-right: 0; border-bottom: 1px solid var(--line); }
+  #title { font-size: var(--fs-2, 12px); }
+}
+
+/* The card over the page: name, waiting, and every way out. */
+#card-wrap {
+  /* Over xterm.js's own stacked layers (its canvases set z-index). */
+  position: fixed; z-index: 20; inset: 40px 0 0 0; display: grid; place-items: center; padding: 16px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: blur(3px);
+}
+#card-wrap[hidden] { display: none; }
+#card {
+  width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 20px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px var(--shade);
+  animation: card-in 160ms ease-out;
+}
+@keyframes card-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { #card, .who.typing::after, .dots::after { animation: none; } }
+#card h1 { margin: 0; font-size: var(--fs-4, 15px); }
+#card p { margin: 0; color: var(--muted); }
+#card input {
+  height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--fg);
+  font: inherit;
+}
+#card input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+#card .primary {
+  height: 34px; border-radius: 8px; border: 0; cursor: pointer; font: 600 var(--fs-3, 13px) -apple-system, system-ui, sans-serif;
+  background: var(--role-primary); color: var(--role-on-primary);
+}
+.dots::after { content: "●  ●  ●"; color: var(--role-attend); letter-spacing: 2px; animation: typing 900ms ease-in-out infinite alternate; }

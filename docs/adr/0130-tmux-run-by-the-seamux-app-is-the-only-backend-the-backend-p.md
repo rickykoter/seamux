@@ -1,4 +1,4 @@
-# 0124. tmux, run by the seamux app, is the only backend. The backend pick, Kind::Cmux, the cmux crate and every cmux branch go, and SEAMUX_BACKEND=cmux or SEAMUX_HOST=cmux is ignored with a one-line note.
+# 0130. tmux, run by the seamux app, is the only backend. The backend pick, Kind::Cmux, the cmux crate and every cmux branch go, and SEAMUX_BACKEND=cmux or SEAMUX_HOST=cmux is ignored with a one-line note.
 
 Date: 2026-12-04
 

@@ -1,0 +1,264 @@
+// The host's share controls on a native pane (plan share-session): a Share
+// chip in the pane's top-right, its popover (tunnel status, both links,
+// guests with Kick, New links, Stop sharing), a banner in the pane for each
+// join request, and, while the pane is shared, an amber ring and a LIVE
+// pill. All of it draws from share_app.rs's ShareView (share_model.ts).
+//
+// None of it takes the keyboard (lesson L12): every control is out of the
+// tab order and keeps its mousedown from moving focus, so keys typed with
+// the popover open still go to the terminal, Escape and ⌘-digits included.
+// Clicks are its own, never tmux's.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import "./share.css";
+import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView } from "./share_model";
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** A control that never takes focus from the terminal. */
+function button(cls: string, text: string, title: string, on: () => void): HTMLButtonElement {
+  const b = el("button", cls, text);
+  b.type = "button";
+  b.tabIndex = -1;
+  b.title = title;
+  b.addEventListener("mousedown", (e) => e.preventDefault());
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    on();
+  });
+  return b;
+}
+
+// One view for every pane: the share is app-wide (one at a time).
+let view: ShareView = OFF;
+const panes = new Set<ShareChip>();
+let listening = false;
+
+function take(v: unknown): void {
+  view = normalize(v as Partial<ShareView>);
+  for (const p of panes) p.draw();
+}
+
+function listenOnce(): void {
+  if (listening) return;
+  listening = true;
+  void listen<ShareView>("share:state", (e) => take(e.payload));
+  void invoke<ShareView>("share_state").then(take, () => {});
+}
+
+const PERSON = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><circle cx="6" cy="4" r="2.2"/><path d="M1.8 11c.4-2.4 2.1-3.6 4.2-3.6s3.8 1.2 4.2 3.6"/></svg>';
+
+export class ShareChip {
+  /** The chip, the LIVE pill, the popover and the join banner: the pane appends these. */
+  readonly chip: HTMLButtonElement;
+  readonly pill = el("span", "share-pill");
+  /** The pill and chip, side by side in the pane's top-right. */
+  readonly bar = el("div", "share-bar");
+  readonly pop = el("div", "share-pop");
+  readonly banner = el("div", "share-knock");
+  private chipText = el("span", "share-chip-text", "Share");
+  private surface = "";
+  private open = false;
+  private busy = false;
+  private note = "";
+  /** The knock the banner was drawn for: an answer goes to it alone. */
+  private knockId = -1;
+  private ticker = 0;
+
+  constructor(private pane: HTMLElement) {
+    this.chip = button("share-chip", "", "", () => this.toggle());
+    this.chip.insertAdjacentHTML("afterbegin", PERSON);
+    this.chip.append(this.chipText);
+    this.bar.append(this.pill, this.chip);
+    this.pill.hidden = true;
+    this.pop.hidden = true;
+    this.banner.hidden = true;
+    this.pop.setAttribute("role", "dialog");
+    this.pop.setAttribute("aria-label", "Share this pane");
+    this.banner.setAttribute("role", "alert");
+    for (const x of [this.bar, this.pop, this.banner]) {
+      // Its clicks are its own, never tmux's, and never move focus.
+      x.addEventListener("mousedown", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+      }, true);
+    }
+    // A click anywhere else closes the popover (keys never do: they are the terminal's).
+    document.addEventListener("mousedown", (e) => {
+      if (this.open && e.target instanceof Node && !this.parts.some((p) => p.contains(e.target as Node))) this.close();
+    }, true);
+    panes.add(this);
+    listenOnce();
+  }
+
+  /** The elements the pane appends, and its overlay hit-test checks. */
+  get parts(): HTMLElement[] {
+    return [this.bar, this.pop, this.banner];
+  }
+
+  /** Watch `surface` ("" for none). */
+  watch(surface: string): void {
+    if (surface === this.surface) return;
+    this.surface = surface;
+    this.note = "";
+    this.close();
+    this.draw();
+  }
+
+  private toggle(): void {
+    if (this.open) return this.close();
+    this.open = true;
+    this.note = "";
+    // The countdown moves while the popover is open.
+    this.ticker = window.setInterval(() => {
+      if (view.status === "live" && view.expiresInS > 0) view = { ...view, expiresInS: view.expiresInS - 1 };
+      this.drawPop();
+    }, 1000);
+    this.draw();
+  }
+
+  private close(): void {
+    this.open = false;
+    clearInterval(this.ticker);
+    this.draw();
+  }
+
+  private async run(what: () => Promise<unknown>, done?: string): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.drawPop();
+    try {
+      const got = await what();
+      if (got && typeof got === "object" && "status" in got) take(got);
+      this.note = done ?? "";
+    } catch (e) {
+      this.note = String(e);
+    } finally {
+      this.busy = false;
+      this.draw();
+    }
+  }
+
+  private start(): void {
+    void this.run(() => invoke<ShareView>("share_start", { surfaceId: this.surface }));
+  }
+
+  private copy(text: string, what: string): void {
+    void this.run(() => invoke("copy_text", { text }), `Copied the ${what} link`);
+  }
+
+  private answer(allow: boolean): void {
+    const id = this.knockId;
+    // Drawn for a request that has since gone (answered from a banner,
+    // timed out, the guest left): the click reaches nobody.
+    if (id < 0 || stale(view, id)) return this.draw();
+    this.knockId = -1;
+    this.banner.hidden = true;
+    void invoke("share_answer", { id, allow }).catch(() => {});
+  }
+
+  draw(): void {
+    const s = this.surface;
+    const here = sharedHere(view, s);
+    this.pane.classList.toggle("share-live", here);
+    const c = chip(view, s);
+    this.bar.hidden = !s;
+    this.chipText.textContent = c.text;
+    this.chip.title = c.title;
+    this.chip.disabled = c.disabled;
+    this.chip.classList.toggle("on", here);
+    this.chip.setAttribute("aria-expanded", String(this.open));
+    const p = pill(view, s);
+    this.pill.hidden = !p;
+    this.pill.textContent = p;
+    this.pill.title = here ? `${view.guests.length} guest${view.guests.length === 1 ? "" : "s"} connected` : "";
+    this.drawBanner();
+    this.drawPop();
+  }
+
+  private drawBanner(): void {
+    const k = bannerKnock(view, this.surface);
+    if (!k) {
+      this.knockId = -1;
+      this.banner.hidden = true;
+      return;
+    }
+    if (k.id === this.knockId && !this.banner.hidden) return;
+    this.knockId = k.id;
+    this.banner.replaceChildren();
+    const text = el("div", "sk-text");
+    text.append(el("strong", "", knockText(k)), el("span", "sk-why", "The name is what they typed. Only allow someone you expect."));
+    const more = view.knocks.length - 1;
+    if (more > 0) text.append(el("span", "sk-more", `${more} more waiting`));
+    const btns = el("div", "sk-btns");
+    btns.append(
+      button("sk-deny", "Deny", "Turn them away", () => this.answer(false)),
+      button("sk-allow", "Allow", k.level === "read-write" ? "Let them in: they can type in this pane" : "Let them in to watch", () => this.answer(true)),
+    );
+    this.banner.dataset.level = k.level;
+    this.banner.append(text, btns);
+    this.banner.hidden = false;
+  }
+
+  private drawPop(): void {
+    this.pop.hidden = !this.open || !this.surface;
+    if (this.pop.hidden) return;
+    const v = view;
+    const s = this.surface;
+    const here = sharedHere(v, s);
+    this.pop.replaceChildren();
+    const head = el("div", "sp-head");
+    head.append(el("span", "sp-title", "Share this pane"), el("span", `sp-status sp-${here ? v.status : v.status === "error" ? "error" : "off"}`, statusLine(v, s)));
+    this.pop.append(head);
+    if (!here) {
+      const what = el("p", "sp-say", "Guests open a link in their browser and see this pane live. Anyone with the read-write link can type here, which means running commands as you, so every join needs your Allow. Cloudflare carries the traffic.");
+      const go = button("sp-primary", this.busy ? "Starting…" : "Start sharing", "Start a share and its Cloudflare tunnel", () => this.start());
+      go.disabled = this.busy || chip(v, s).disabled;
+      this.pop.append(what, go);
+    } else {
+      if (v.status === "live") {
+        const links = el("div", "sp-links");
+        for (const [label, link, hint] of [
+          ["Read-write", v.linkRw, "can type in this pane"],
+          ["Read-only", v.linkRo, "can only watch"],
+        ] as const) {
+          const row = el("div", "sp-link");
+          const name = el("span", "sp-link-name", label);
+          name.title = hint;
+          // Text, not a field: a field would take the keyboard. Copy copies it.
+          const url = el("span", "sp-link-url", link.replace(/^https:\/\//, ""));
+          url.title = link;
+          row.append(name, url, button("sp-copy", "Copy", `Copy the ${label.toLowerCase()} link`, () => this.copy(link, label.toLowerCase())));
+          links.append(row);
+        }
+        this.pop.append(links);
+      }
+      const list = el("div", "sp-guests");
+      const gs = ordered(v.guests);
+      list.append(el("div", "sp-sub", gs.length ? `Guests (${gs.length})` : "No guests yet"));
+      for (const g of gs) {
+        const row = el("div", "sp-guest");
+        const dot = el("span", g.typing ? "sp-typing on" : "sp-typing");
+        dot.title = g.typing ? "Typing" : "";
+        const name = el("span", "sp-guest-name", g.name);
+        name.title = "The name they typed";
+        row.append(dot, name, el("span", `sp-level sp-${g.level}`, levelText(g.level)), button("sp-kick", "Kick", `Disconnect ${g.name}`, () => void this.run(() => invoke("share_kick", { id: g.id }))));
+        list.append(row);
+      }
+      this.pop.append(list);
+      const foot = el("div", "sp-foot");
+      const fresh = button("sp-quiet", "New links", "Make new links: the old ones stop working, and guests already in stay", () => void this.run(() => invoke<ShareView>("share_new_links"), "New links made: the old ones no longer work"));
+      fresh.disabled = this.busy || v.status !== "live";
+      const stop = button("sp-stop", "Stop sharing", "Disconnect every guest and close the tunnel", () => void this.run(() => invoke<ShareView>("share_stop")));
+      stop.disabled = this.busy;
+      foot.append(fresh, stop);
+      this.pop.append(foot);
+    }
+    if (this.note) this.pop.append(el("div", "sp-note", this.note));
+  }
+}

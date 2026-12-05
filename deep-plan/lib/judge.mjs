@@ -31,10 +31,11 @@ import fs from "node:fs";
 import os from "node:os";
 import net from "node:net";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readScenarios, saveVerdict, scenariosConfig, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
-  DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
+import { readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
+  saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
 export const JUDGE_TIMEOUT_S = 1800;
@@ -57,23 +58,77 @@ const CAUSE_SAYS = {
   harness: "harness: the judge could not run what the scenario needs (the harness, a mock, a tool); file a deep-plan note on it, since .seamux/scenarios.json is the developer's",
   scenario: "scenario: it may ask for something the plan no longer promises; name its title to the person, who edits it",
   start: "start: the change did not come up under the harness, so nothing was judged; the log tail above says why. If the change broke its setup or start, fix it; if the harness lacks something, file a deep-plan note on it",
-  unscored: "unscored: the judge returned no score for it, so it counts as 0; a rerun may score it",
+  unscored: "unscored: the judge returned no score for it, or scored it without the evidence it saved, so it counts as 0; a rerun may score it",
 };
+
+// What a score is about: a page someone looks at (ui), or commands and
+// their output (cli). A ui score needs a picture among its evidence.
+export const KINDS = ["ui", "cli"];
 
 export const JUDGE_SCHEMA = {
   type: "object", required: ["scores"],
-  properties: { scores: { type: "array", items: { type: "object", required: ["id", "score", "reason"],
+  properties: { scores: { type: "array", items: { type: "object", required: ["id", "score", "reason", "kind", "evidence"],
     properties: { id: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, reason: { type: "string" },
-      cause: { type: "string", enum: CAUSES } } } } },
+      cause: { type: "string", enum: CAUSES },
+      kind: { type: "string", enum: KINDS },
+      evidence: { type: "array", items: { type: "object", required: ["path"],
+        properties: { path: { type: "string" }, note: { type: "string" } } } } } } } },
 };
+
+// A judged score, held to its evidence. Each listed path must name a file
+// the judge saved in its own scenario's folder (<id>/, as the prompt asks);
+// the rest are dropped, so one scenario never passes on another's files. A score at
+// or above the threshold with none left, or a ui score with no picture,
+// counts as unscored: a pass nobody can check is a claim.
+// `kept`, when given, is the set of paths the sealed copy holds: a file
+// the copy dropped (past its cap) or lost does not back a score.
+export function listedEvidence(g, evRoot) {
+  const out = [];
+  for (const e of Array.isArray(g && g.evidence) ? g.evidence : []) {
+    const rel = evidenceRel(evRoot, e && e.path);
+    if (rel && g.id != null && !rel.startsWith(`${g.id}/`)) continue;
+    if (rel && !out.some(x => x.path === rel)) out.push({ path: rel, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) });
+  }
+  return out;
+}
+export function holdToEvidence(g, evRoot, th, kept) {
+  const n = Number.isFinite(Number(g.score)) ? Math.max(0, Math.min(1, Number(g.score))) : 0;
+  const kind = KINDS.includes(g.kind) ? g.kind : undefined;
+  const evidence = listedEvidence(g, evRoot).filter(x => !kept || kept.has(x.path));
+  let why = "";
+  if (n >= th && !kind) why = "the judge did not say whether this score is about a page (ui) or commands (cli)";
+  else if (n >= th && !evidence.length) why = "the judge kept no evidence for this score";
+  else if (n >= th && kind === "ui" && !evidence.some(x => IMAGE_RE.test(x.path))) why = "the judge kept no screenshot for this ui score";
+  return { n: why ? 0 : n, kind, evidence, why, claimed: why ? n : undefined };
+}
 
 function tookLine(t, cost) {
   if (!t) return "";
-  const parts = [["setup", t.setup], ["ready", t.ready], ["judge", t.judge]].filter(([, v]) => typeof v === "number").map(([k, v]) => `${k} ${took(v)}`);
+  const parts = [["setup", t.setup], ["ready", t.ready], ["judge", t.judge], ["teardown", t.teardown]].filter(([, v]) => typeof v === "number").map(([k, v]) => `${k} ${took(v)}`);
   return `  took ${took(t.total)}${parts.length ? ` (${parts.join(", ")})` : ""}${typeof cost === "number" ? `; the judge cost $${cost.toFixed(2)}` : ""}`;
 }
 
 const git = (cwd, ...a) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8" });
+
+// Which deep-plan judged: this file's own, its commit (dirty when its files
+// had uncommitted edits, which ran but are in no commit), and whether it ran
+// as the plan root's own: asked for (a check with engine: "root", or
+// scenarios judge --engine root) and sitting in the root. The verdict keeps
+// it, so the page and scenarios list can say when a branch's own judge
+// scored it.
+export function engineOf(root, { asked = false, here = path.dirname(path.dirname(fileURLToPath(import.meta.url))) } = {}) {
+  const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const dir = real(here), r = root ? real(root) : "";
+  const c = git(dir, "rev-parse", "HEAD");
+  const d = git(dir, "status", "--porcelain", "--", ".");
+  return { dir, commit: c.status === 0 ? c.stdout.trim() : "", dirty: d.status === 0 && !!d.stdout.trim(),
+    own: asked && !!r && dir.startsWith(r + path.sep) };
+}
+// How a line names the engine that judged: empty unless it was the root's own.
+export function engineSays(e, who = "the plan root's own deep-plan") {
+  if (!e || !e.own) return "";
+  return `${who}${e.commit ? ` at ${String(e.commit).slice(0, 8)}` : ""}${e.dirty ? " with uncommitted edits" : ""}`;
+}
 const freePort = () => new Promise(res => {
   const s = net.createServer();
   s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); });
@@ -89,6 +144,17 @@ const q = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
 // on PATH: a version manager's shims (asdf, nodenv) find their version
 // through the home folder, so under the temp HOME `node` and `npm` would
 // fail (asdf exits 126) while this node, with its npm and npx, still works.
+// rustup's shims and cargo look for ~/.rustup and ~/.cargo the same way, so
+// CARGO_HOME and RUSTUP_HOME name the person's when unset: those are caches
+// of toolchains and crates, not stores the change could migrate (L10).
+// HARNESS_CACHE is a folder per repo under the person's cache that outlives
+// a run, for a harness's build output (an incremental cargo build).
+export function harnessCache(root) {
+  const common = (git(root || ".", "rev-parse", "--path-format=absolute", "--git-common-dir").stdout || "").trim() || path.resolve(root || ".");
+  const id = `${path.basename(path.dirname(common)).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 40)}-${crypto.createHash("sha256").update(common).digest("hex").slice(0, 8)}`;
+  const base = process.env.DEEP_PLAN_HARNESS_CACHE || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "deep-plan", "harness");
+  return path.join(base, id);
+}
 export function sandboxEnv(tmp, extra = {}) {
   const env = headlessEnv();
   for (const k of Object.keys(env)) if (/^DEEP_PLAN_/.test(k) || /^LOOKOUT_/.test(k)) delete env[k];
@@ -96,15 +162,28 @@ export function sandboxEnv(tmp, extra = {}) {
   const home = path.join(tmp, "home");
   for (const d of ["home", "cache", "crew"]) fs.mkdirSync(path.join(tmp, d), { recursive: true });
   const PATH = [path.dirname(process.execPath), env.PATH].filter(Boolean).join(path.delimiter);
-  return { ...env, PATH, HOME: home, XDG_CACHE_HOME: path.join(tmp, "cache"), CREW_DURABLE_DIR: path.join(tmp, "crew"), ...extra };
+  const realHome = os.homedir();
+  return { ...env, PATH, HOME: home, XDG_CACHE_HOME: path.join(tmp, "cache"), CREW_DURABLE_DIR: path.join(tmp, "crew"),
+    CARGO_HOME: env.CARGO_HOME || path.join(realHome, ".cargo"), RUSTUP_HOME: env.RUSTUP_HOME || path.join(realHome, ".rustup"), ...extra };
 }
 
-export function judgePrompt({ scenarios, exports, worktree }) {
+export function judgePrompt({ scenarios, exports, worktree, evidenceDir = "$EVIDENCE_DIR", threshold = DEFAULT_THRESHOLD }) {
   return [
     `You judge acceptance scenarios against a change checked out in ${worktree}. Start each command with cd into it.`,
     "For each scenario, do what its steps say, from the outside: run commands, call the running server, read output.",
     "Score it from 0 to 1: 1 when everything it expects holds, 0 when the behavior is missing or broken, and between for partial.",
     "Give a short reason for each score, naming what you saw.",
+    "",
+    `Keep the evidence you judge by, in ${evidenceDir}/<scenario id>/ (also $EVIDENCE_DIR in your shell; the folder for each scenario exists):`,
+    "- for every step on a page: a screenshot (page.screenshot to a .png) after the step, named for it (s1/02-after-save.png);",
+    "  when the scenario is about motion or timing, also a Playwright trace (context.tracing, saved as a .zip) or a video (recordVideo, .webm);",
+    "- for every command: the command and its output, in a text file (s1/03-list.log: the command line, then what it printed and its exit code).",
+    "- for every script you write to drive it (a Playwright .mjs, a shell script): the script itself, in <scenario id>/scripts/ (s1/scripts/walk.mjs), saved before you run it",
+    "  and run from there, so the person can rerun it as a test; list it in the evidence too.",
+    "Give each score a kind (ui when it is about a page someone looks at, cli when it is about commands and their output) and",
+    "an evidence list naming those files (paths relative to the evidence folder) with a short note on what each shows.",
+    `A score at or above the threshold (${threshold}) whose files are missing, or a ui score with no screenshot, is not counted, so save as you go.`,
+    "",
     "For any score below 1, also give its cause:",
     "- product: the change runs, and does not do what the scenario expects;",
     "- harness: you could not run what the scenario needs (the server, a mock, a tool, the environment), so the change was not really tried;",
@@ -147,7 +226,7 @@ export function staleLines(slug, rs) {
 // after a pass, after a harness break or with full: true judges them all. A
 // carried pass is not trusted to merge: deliver, the last done and ship
 // want the newest full run to have passed at HEAD (fullPassAt).
-export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIMEOUT_S, now = new Date(), full = false }) {
+export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIMEOUT_S, now = new Date(), full = false, ownEngine = false }) {
   const lines = [];
   const doc = readScenarios(slug);
   if (!doc || !(doc.scenarios || []).length)
@@ -169,6 +248,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   const th = typeof threshold === "number" ? threshold : typeof cfg.threshold === "number" ? cfg.threshold : DEFAULT_THRESHOLD;
   const m = model || cfg.judge || JUDGE_MODEL;
   const head = (git(root, "rev-parse", "HEAD").stdout || "").trim();
+  const eng = engineOf(root, { asked: ownEngine });
   if (!head) return { code: NO_VERDICT, lines: [`${root} has no commit to judge`] };
   const dirty = (git(root, "status", "--porcelain", "--untracked-files=no").stdout || "").trim();
   if (dirty) lines.push(`judging HEAD ${head.slice(0, 8)}: uncommitted changes are not in it, so commit first`);
@@ -177,7 +257,10 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   const carry = new Map();
   if (prior && !prior.pass) for (const s of doc.scenarios) {
     const p = (prior.scores || []).find(x => x.id === s.id);
-    if (p && typeof p.score === "number" && p.score >= th && p.sha && p.sha === scenarioSha(s) && p.cause !== "start" && p.cause !== "unscored")
+    // A pass is carried only while its evidence is kept: one whose folder
+    // was pruned (or that predates evidence) is judged again.
+    const backed = p && (p.evidence || []).length && p.evidence.every(e => evidenceKept(slug, p.evidenceRun, e.path));
+    if (p && typeof p.score === "number" && p.score >= th && backed && p.sha && p.sha === scenarioSha(s) && p.cause !== "start" && p.cause !== "unscored")
       carry.set(s.id, { ...p, carried: p.carried || { head: prior.head, at: prior.at } });
   }
   // Nothing left to judge (the failing ones were removed): judge them all.
@@ -185,103 +268,199 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   const toJudge = doc.scenarios.filter(s => !carry.has(s.id));
   const isFullRun = carry.size === 0;
 
+  // Each harness's scenarios are judged in a run of their own, in turn: the
+  // default harness first, then the named ones in the config's order.
+  const groups = [];
+  for (const s of toJudge) {
+    const name = s.harness || "default";
+    let g = groups.find(x => x.name === name);
+    if (!g) groups.push(g = { name, scenarios: [] });
+    g.scenarios.push(s);
+  }
+  const order = ["default", ...Object.keys(cfg.harnesses || {})];
+  groups.sort((a, b) => (order.indexOf(a.name) + 1 || 1e9) - (order.indexOf(b.name) + 1 || 1e9));
+  const multi = groups.length > 1;
+
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dp-judge-"));
   const wt = path.join(tmp, "wt");
   let server = null;
-  // Each phase's time, in seconds, for the verdict and the printed line.
+  // Each phase's time, in seconds, summed over the harnesses.
   const t0 = Date.now();
   let mark = t0;
   const t = {};
-  const lap = k => { const n = Date.now(); t[k] = (n - mark) / 1000; mark = n; };
+  const lap = k => { const n = Date.now(); t[k] = (t[k] || 0) + (n - mark) / 1000; mark = n; };
   const total = () => ({ ...t, total: (Date.now() - t0) / 1000 });
+  const stop = () => {
+    if (server && server.pid) {
+      try { process.kill(-server.pid, "SIGTERM"); } catch { /* gone */ }
+      sleepMs(300);
+      try { process.kill(-server.pid, "SIGKILL"); } catch { /* gone */ }
+    }
+    server = null;
+  };
   try {
     const add = git(root, "worktree", "add", "--detach", "--quiet", wt, head);
     if (add.status !== 0) return { code: NO_VERDICT, lines: [...lines, `could not make the judge's worktree: ${(add.stderr || "").trim().split("\n").pop()}`] };
-    const port = await freePort();
-    const env = sandboxEnv(tmp, { PORT: String(port), DEEP_PLAN_JUDGE: "1" });
-    const h = cfg.harness || {};
-    const limit = (h.timeout || HARNESS_TIMEOUT_S) * 1000;
-    const hlog = path.join(tmp, "harness.log");
-    const harnessFail = what => {
-      let t = ""; try { t = fs.readFileSync(hlog, "utf8").trim().split("\n").slice(-15).join("\n"); } catch { /* none */ }
-      return { what, tail: t };
-    };
-    let broke = null;
-    if (h.setup) {
-      fs.appendFileSync(hlog, `$ ${h.setup}\n`);
-      const r = spawnSync("sh", ["-c", `(\n${h.setup}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env, timeout: limit, killSignal: "SIGKILL" });
-      if (r.status !== 0) broke = harnessFail(`the harness setup exited ${r.status === null ? "on its timeout" : r.status}`);
-      lap("setup");
-    }
-    if (!broke && h.start) {
-      fs.appendFileSync(hlog, `$ ${h.start} &\n`);
-      const fd = fs.openSync(hlog, "a");
-      server = spawn("sh", ["-c", h.start], { cwd: wt, env, detached: true, stdio: ["ignore", fd, fd] });
-      fs.closeSync(fd);
-    }
-    if (!broke && h.ready) {
-      const until = Date.now() + limit;
-      let up = false;
-      while (Date.now() < until) {
-        if (server && server.exitCode !== null) break;
-        if (spawnSync("sh", ["-c", h.ready], { cwd: wt, env, timeout: 30000, stdio: "ignore" }).status === 0) { up = true; break; }
-        sleepMs(1000);
+    const cache = harnessCache(root);
+    try { fs.mkdirSync(cache, { recursive: true }); }
+    catch (e) { return { code: NO_VERDICT, lines: [...lines, `could not make the harness cache ${cache}: ${e.message}`] }; }
+    // Where the judge keeps its evidence: one folder per scenario it judges.
+    const evDir = path.join(tmp, "evidence");
+    for (const s of toJudge) fs.mkdirSync(path.join(evDir, s.id), { recursive: true });
+    const got = new Map();
+    const broken = new Map(); // harness name -> {what, tail}
+    const raws = {};
+    let cost = null;
+    const silent = new Map(); // harness name -> why its judge did not answer
+    for (const g of groups) {
+      const h = harnessOf(cfg, g.name);
+      const tag = multi ? `${g.name}: ` : "";
+      const hlog = path.join(tmp, `harness-${g.name}.log`);
+      const harnessFail = what => {
+        let tl = ""; try { tl = fs.readFileSync(hlog, "utf8").trim().split("\n").slice(-15).join("\n"); } catch { /* none */ }
+        return { what: tag + what, tail: tl };
+      };
+      if (!h) { broken.set(g.name, { what: `${tag}no harness named ${g.name} in ${".seamux/scenarios.json"}`, tail: "" }); continue; }
+      const port = await freePort();
+      // env: the person's variables this harness names, for its commands.
+      const named = Object.fromEntries([...(h.env || []), ...(h.judgeEnv || [])].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
+      const env = sandboxEnv(tmp, { ...named, PORT: String(port), DEEP_PLAN_JUDGE: "1", HARNESS_CACHE: cache, HARNESS_NAME: g.name });
+      const limit = (h.timeout || HARNESS_TIMEOUT_S) * 1000;
+      let broke = null;
+      // Each step: a shell command, or a recipe's run (in its cwd, with its
+      // env on top of the sandbox's).
+      const setup = harnessStep(h.setup, wt), start = harnessStep(h.start, wt), ready = harnessStep(h.ready, wt), teardown = harnessStep(h.teardown, wt);
+      const envOf = st => ({ ...env, ...st.env });
+      // A recipe's own timeout (seconds) holds for its step; else the harness's.
+      const limitOf = st => st.timeout ? st.timeout * 1000 : limit;
+      try {
+        if (setup) {
+          fs.appendFileSync(hlog, `$ ${setup.label}\n`);
+          const r = spawnSync("sh", ["-c", `(\n${setup.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(setup), timeout: limitOf(setup), killSignal: "SIGKILL" });
+          if (r.status !== 0) broke = harnessFail(`the harness setup exited ${r.status === null ? "on its timeout" : r.status}`);
+          lap("setup");
+        }
+        if (!broke && start) {
+          fs.appendFileSync(hlog, `$ ${start.label} &\n`);
+          const fd = fs.openSync(hlog, "a");
+          server = spawn("sh", ["-c", start.command], { cwd: wt, env: envOf(start), detached: true, stdio: ["ignore", fd, fd] });
+          fs.closeSync(fd);
+        }
+        if (!broke && ready) {
+          const until = Date.now() + limit;
+          let up = false;
+          while (Date.now() < until) {
+            if (server && server.exitCode !== null) break;
+            if (spawnSync("sh", ["-c", ready.command], { cwd: wt, env: envOf(ready), timeout: 30000, stdio: "ignore" }).status === 0) { up = true; break; }
+            sleepMs(1000);
+          }
+          if (!up) broke = harnessFail(`the harness was not ready within ${limit / 1000}s (${ready.label})`);
+          lap("ready");
+        }
+        if (broke) { broken.set(g.name, broke); continue; }
+        const exports = Object.fromEntries(Object.entries(h.export || {}).map(([k, v]) => [k, expandVars(v, env)]));
+        // The judge's shell: the temp stores, the sandbox's PATH, the
+        // exports and the judgeEnv names, sourced before each command it
+        // runs. A name in env alone is unset there: it was the harness's.
+        const judgeNamed = Object.fromEntries((h.judgeEnv || []).filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
+        const harnessOnly = (h.env || []).filter(k => !(h.judgeEnv || []).includes(k));
+        const envFile = path.join(tmp, `judge-env-${g.name}.sh`);
+        fs.writeFileSync(envFile, Object.entries({ PATH: env.PATH, HOME: env.HOME, XDG_CACHE_HOME: env.XDG_CACHE_HOME,
+          CREW_DURABLE_DIR: env.CREW_DURABLE_DIR, CARGO_HOME: env.CARGO_HOME, RUSTUP_HOME: env.RUSTUP_HOME, HARNESS_CACHE: cache,
+          PORT: env.PORT, DEEP_PLAN_JUDGE: "1", EVIDENCE_DIR: evDir, ...judgeNamed, ...exports })
+          .map(([k, v]) => `export ${k}=${q(v)}`).join("\n") +
+          "\nunset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN " +
+          [...Object.keys(process.env).filter(k => /^DEEP_PLAN_|^LOOKOUT_/.test(k)), ...harnessOnly].join(" ") + "\n");
+        // The judge starts in an empty folder beside the checkout and reaches it
+        // through --add-dir, so nothing the builder put in the checkout is
+        // loaded as the judge's own project (it loads no settings either).
+        const home = path.join(tmp, "judge");
+        fs.mkdirSync(home, { recursive: true });
+        const r = runClaude({ prompt: judgePrompt({ scenarios: g.scenarios, exports, worktree: wt, evidenceDir: evDir, threshold: th }), model: m, tools: JUDGE_TOOLS,
+          denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: headlessEnv({ CLAUDE_ENV_FILE: envFile }), schema: JUDGE_SCHEMA, timeoutS });
+        lap("judge");
+        raws[g.name] = r.raw;
+        if (typeof r.cost === "number") cost = (cost || 0) + r.cost;
+        // A judge that did not answer leaves its own scenarios unscored; the
+        // other harnesses' scores stand.
+        if (!r.ok) { silent.set(g.name, tag + r.error); continue; }
+        // A score counts only for a scenario this harness ran.
+        const mine = new Set(g.scenarios.map(s => s.id));
+        for (const x of r.value.scores || []) if (x && typeof x.id === "string" && mine.has(x.id)) got.set(x.id, x);
+      } finally {
+        stop();
+        // Teardown runs whatever happened: after a setup that failed, a
+        // start that never got ready, or a judging (a QA undeploy).
+        if (teardown) {
+          fs.appendFileSync(hlog, `$ ${teardown.label}\n`);
+          const r = spawnSync("sh", ["-c", `(\n${teardown.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(teardown), timeout: limitOf(teardown), killSignal: "SIGKILL" });
+          if (r.status !== 0) fs.appendFileSync(hlog, `teardown exited ${r.status === null ? "on its timeout" : r.status}\n`);
+          lap("teardown");
+        }
       }
-      if (!up) broke = harnessFail(`the harness was not ready within ${limit / 1000}s (${h.ready})`);
-      lap("ready");
     }
-    const exports = Object.fromEntries(Object.entries(h.export || {}).map(([k, v]) => [k, expandVars(v, env)]));
-    if (broke) {
-      // The change did not start: every scenario fails on it, and that is a
-      // verdict (the builder can fix what does not start).
-      const scores = doc.scenarios.map(s => ({ id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: broke.what, cause: "start" }));
-      const v = { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores, harness: broke, took: total() };
+    const transcript = multi ? raws : raws[groups[0] && groups[0].name];
+    const answered = groups.filter(g => !broken.has(g.name) && !silent.has(g.name)).length;
+    if (silent.size && !answered) {
+      // A harness that did not start is named too, or a silent judge on
+      // another one would hide it.
+      const judgeError = [...silent.values(), ...[...broken.values()].map(b => b.what)].join("; ");
+      const tk = total();
+      saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores: [], error: judgeError, took: tk, engine: eng }, transcript);
+      return { code: NO_VERDICT, lines: [...lines, `scenarios: the judge did not answer (${judgeError})`, tookLine(tk)] };
+    }
+    const startScore = s => { const b = broken.get(s.harness || "default"); return b && { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: b.what, cause: "start" }; };
+    const silentScore = s => { const e = silent.get(s.harness || "default"); return e && { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: `the judge did not answer (${e})`, cause: "unscored" }; };
+    if (broken.size === groups.length) {
+      // Nothing came up: every scenario fails on it, and that is a verdict
+      // (the builder can fix what does not start).
+      const first = broken.get(groups[0].name);
+      const scores = doc.scenarios.map(s => startScore(s) || { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: first.what, cause: "start" });
+      const v = { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores, harness: first,
+        ...(multi ? { harnesses: Object.fromEntries(broken) } : {}), took: total(), engine: eng };
       saveVerdict(slug, v);
-      return { code: 1, lines: [...lines, `scenarios: not judged, ${broke.what}`, ...(broke.tail ? broke.tail.split("\n").map(l => `  | ${l}`) : []),
+      return { code: 1, lines: [...lines, ...[...broken.values()].flatMap(b => [`scenarios: not judged, ${b.what}`, ...(b.tail ? b.tail.split("\n").map(l => `  | ${l}`) : [])]),
         tookLine(v.took), `  ${CAUSE_SAYS.start}`] };
     }
-    // The judge's shell: the temp stores, the sandbox's PATH and the exports,
-    // sourced before each command it runs.
-    const envFile = path.join(tmp, "judge-env.sh");
-    fs.writeFileSync(envFile, Object.entries({ PATH: env.PATH, HOME: env.HOME, XDG_CACHE_HOME: env.XDG_CACHE_HOME,
-      CREW_DURABLE_DIR: env.CREW_DURABLE_DIR, PORT: env.PORT, DEEP_PLAN_JUDGE: "1", ...exports })
-      .map(([k, v]) => `export ${k}=${q(v)}`).join("\n") +
-      "\nunset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN " +
-      Object.keys(process.env).filter(k => /^DEEP_PLAN_|^LOOKOUT_/.test(k)).join(" ") + "\n");
-    // The judge starts in an empty folder beside the checkout and reaches it
-    // through --add-dir, so nothing the builder put in the checkout is
-    // loaded as the judge's own project (it loads no settings either).
-    const home = path.join(tmp, "judge");
-    fs.mkdirSync(home, { recursive: true });
-    const r = runClaude({ prompt: judgePrompt({ scenarios: toJudge, exports, worktree: wt }), model: m, tools: JUDGE_TOOLS,
-      denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: headlessEnv({ CLAUDE_ENV_FILE: envFile }), schema: JUDGE_SCHEMA, timeoutS });
-    lap("judge");
-    if (!r.ok) {
-      const tk = total();
-      saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores: [], error: r.error, took: tk }, r.raw);
-      return { code: NO_VERDICT, lines: [...lines, `scenarios: the judge did not answer (${r.error})`, tookLine(tk)] };
-    }
-    const got = new Map((r.value.scores || []).filter(s => s && typeof s.id === "string").map(s => [s.id, s]));
+    const at = now.toISOString();
+    const stamp = verdictStamp(at);
+    // Everything the judge saved goes beside the verdict first, the files
+    // the scores name ahead of the rest; the scores are then held to that
+    // copy, the one the page shows after the temp folder is removed. The
+    // builder never sees it.
+    let kept;
+    try { kept = saveEvidence(slug, stamp, evDir, undefined, [...got.values()].flatMap(g => listedEvidence(g, evDir).map(x => x.path))); }
+    catch (e) { kept = { files: 0, bytes: 0, dropped: [], kept: [], error: e.message }; }
+    const keptSet = new Set(kept.kept);
     const scores = doc.scenarios.map(s => {
       if (carry.has(s.id)) return carry.get(s.id);
+      const st = startScore(s) || silentScore(s);
+      if (st) return st;
       const g = got.get(s.id);
-      const n = g && Number.isFinite(Number(g.score)) ? Math.max(0, Math.min(1, Number(g.score))) : 0;
-      const cause = !g ? "unscored" : n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
-      return { id: s.id, title: s.title, sha: scenarioSha(s), score: n, reason: g ? String(g.reason || "") : "the judge gave this scenario no score",
-        ...(cause ? { cause } : {}) };
+      if (!g) return { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: "the judge gave this scenario no score", cause: "unscored" };
+      const h = holdToEvidence(g, evDir, th, keptSet);
+      const cause = h.why ? "unscored" : h.n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
+      return { id: s.id, title: s.title, sha: scenarioSha(s), score: h.n,
+        reason: h.why ? `${h.why}, so it counts as 0 (it scored ${h.claimed.toFixed(2)}): ${String(g.reason || "")}` : String(g.reason || ""),
+        ...(cause ? { cause } : {}), ...(h.kind ? { kind: h.kind } : {}),
+        ...(h.evidence.length ? { evidence: h.evidence, evidenceRun: stamp } : {}) };
     });
     const met = scores.filter(s => s.score >= th).length;
     const pass = met === scores.length;
     const access = readAccess(slug).length;
     const tk = total();
-    saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass, full: isFullRun, judged: toJudge.length, carried: carry.size,
-      scores, cost: r.cost ?? null, access, took: tk }, r.raw);
+    // A harness that did not come up leaves its scenarios unjudged, so the
+    // run is not full; the others' scores stand.
+    saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
+      scores, cost, access, took: tk, engine: eng, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript);
     lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
+      `${eng.own ? `, with ${engineSays(eng)}` : ""}` +
       `${carry.size ? `; ${toJudge.length} judged, ${carry.size} carried from earlier runs` : ""})`);
     const seen = new Set();
     for (const s of scores) {
       const low = s.score < th;
-      lines.push(`  ${s.score.toFixed(2)}  ${s.id}  ${s.title}${low && s.cause ? `  [${s.cause}]` : ""}` +
+      const sc0 = doc.scenarios.find(x => x.id === s.id);
+      lines.push(`  ${s.score.toFixed(2)}  ${s.id}  ${s.title}${low && s.cause ? `  [${s.cause}]` : ""}${multi && sc0 && sc0.harness ? `  (on ${sc0.harness})` : ""}` +
         `${s.carried ? `  (carried from ${String(s.carried.head || "").slice(0, 8)})` : ""}`);
       if (low && s.cause) seen.add(s.cause);
       const sc = doc.scenarios.find(x => x.id === s.id);
@@ -289,16 +468,14 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     }
     for (const c of Object.keys(CAUSE_SAYS)) if (seen.has(c)) lines.push(`  ${CAUSE_SAYS[c]}`);
     if (seen.size) lines.push("  every failed run counts toward the retry cap, whatever its cause");
-    lines.push(tookLine(tk, r.cost));
+    for (const e of silent.values()) lines.push(`  not judged, the judge did not answer (${e})`);
+    for (const b of broken.values()) { lines.push(`  not judged, ${b.what}`); if (b.tail) lines.push(...b.tail.split("\n").map(l => `  | ${l}`)); }
+    lines.push(tookLine(tk, cost));
     if (pass && carry.size) lines.push(`  carried passes are not trusted to merge: deliver and ship want a full run that passes at HEAD (deep-plan scenarios judge ${slug})`);
     if (access) lines.push(`  the access log holds ${access} refused attempt(s) to read the sealed scenarios`);
     return { code: pass ? 0 : 1, lines };
   } finally {
-    if (server && server.pid) {
-      try { process.kill(-server.pid, "SIGTERM"); } catch { /* gone */ }
-      sleepMs(300);
-      try { process.kill(-server.pid, "SIGKILL"); } catch { /* gone */ }
-    }
+    stop();
     git(root, "worktree", "remove", "--force", wt);
     fs.rmSync(tmp, { recursive: true, force: true });
     git(root, "worktree", "prune");
@@ -308,12 +485,12 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [verb, slug, ...rest] = process.argv.slice(2);
   const flag = k => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
-  if (verb !== "run" || !slug) { console.error("usage: judge.mjs run <slug> [--full] [--threshold 0..1] [--model M] [--timeout S]"); process.exit(2); }
+  if (verb !== "run" || !slug) { console.error("usage: judge.mjs run <slug> [--full] [--threshold 0..1] [--model M] [--timeout S] [--engine root]"); process.exit(2); }
   const t = flag("--threshold");
   if (t !== undefined && !(/^(0(\.\d+)?|1(\.0+)?)$/.test(t))) { console.error(`--threshold is a number from 0 to 1 (got ${t})`); process.exit(2); }
   const res = await judge({ slug, root: process.env.DEEP_PLAN_ROOT || process.cwd(),
     threshold: t === undefined ? undefined : Number(t), model: flag("--model"),
-    timeoutS: Number(flag("--timeout")) || JUDGE_TIMEOUT_S, full: rest.includes("--full") });
+    timeoutS: Number(flag("--timeout")) || JUDGE_TIMEOUT_S, full: rest.includes("--full"), ownEngine: flag("--engine") === "root" });
   for (const l of res.lines) console.log(l);
   process.exit(res.code);
 }

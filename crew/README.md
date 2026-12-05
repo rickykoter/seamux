@@ -24,7 +24,7 @@ and `crew apply` links each tool's old name (`crew-sync`, `crew-resume`, …) to
 it. crew's Python implementations are gone (plan sunset-crew-python); the
 probes in `tools/` are still Python and node, and drive this checkout's
 `seamux` from outside. crew used to drive cmux; it no longer touches it, and
-the app's tmux is the only backend (ADR 0124). Below, a name such as
+the app's tmux is the only backend (ADR 0130). Below, a name such as
 `workspaces` is the `seamux` tool of that name.
 
 ## Why these things and not others
@@ -75,7 +75,7 @@ intent server up; `crew doctor` reports whether it runs the installed code.
 | `PreToolUse` | Release any lane override; after a turn-end ask, also `phase:working` |
 | `PreToolUse` on `AskUserQuestion` | `phase:waiting` + `needs-attention` the moment a question goes up, with the question as the banner — no Notification fires for this, so without it the row sat in Idle under an open prompt. A `question-<ws>` marker tells crew-sync to keep the phase while the pane still shows a running Claude |
 | `PostToolUse` on `AskUserQuestion` | Answered or dismissed: drop the marker, release the lane, `phase:working` |
-| `PostToolUse` on `Task*` | progress, and a pill naming the task in flight; crew-sync carries the session's task list to the registry as a `todo` fact (ADR 0126) |
+| `PostToolUse` on `Task*` | progress, and a pill naming the task in flight; crew-sync carries the session's task list to the registry as a `todo` fact (ADR 0132) |
 | `Notification` | `phase:waiting` — the *only* thing that opens "Needs you" — lane → `needs-attention`, banner |
 | `Stop` | Clear `phase`, so the row leaves "Needs you"; lane → `review` **only if** the tree is dirty or ahead of upstream; clear the pill. With TypeSafe on, a background check may then promote the turn to waiting (below) |
 | `UserPromptSubmit` | You replied: drop a turn-end ask, release the lane, `phase:working` |
@@ -830,7 +830,7 @@ Two rules keep it from doing harm:
 - **It never renames a workspace you named.** A title you give is kept in
   the registry as `custom_title` and shows before crew's `title`. crew-sync
   renames only a workspace with no `custom_title`, or one that is a ticket
-  title of its own kind (`PROJ-12 · …`), as it did on cmux (ADR 0126). The
+  title of its own kind (`PROJ-12 · …`), as it did on cmux (ADR 0132). The
   SessionStart hook follows the same rule.
 - **It never creates duplicate names.** Two workspaces can legitimately sit on
   the same branch; the second keeps its existing title rather than becoming a

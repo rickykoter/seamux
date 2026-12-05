@@ -16,6 +16,8 @@ pub use crew_core::radar;
 pub mod reclaim;
 pub mod review;
 pub mod sessions;
+// Sharing a pane with guests on other machines (plan share-session).
+pub mod share;
 pub mod tmux_feed;
 pub mod tuck;
 pub mod views;

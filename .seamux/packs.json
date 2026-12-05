@@ -49,14 +49,14 @@
         "recipe:crew-store-rust": "5050f329d3be",
         "recipe:app-ui-release": "73330ccc39aa",
         "recipe:seamux-app": "7d5239b0616f",
-        "scenarios:style": "b31f2713bab5",
+        "scenarios:style": "6dbf3a19f8bf",
         "policy": "c7dddf17671b",
         "scenarios:harness": "1c8467f3359b",
         "recipe:plugin-validate": "09563ab549d5",
         "recipe:seamux-plugins": "dd092b8c9956",
         "recipe:theme-sync": "7878f79ac658"
       },
-      "updatedAt": "2026-12-04T12:18:10.047Z"
+      "updatedAt": "2026-12-05T19:28:02.104Z"
     }
   }
 }

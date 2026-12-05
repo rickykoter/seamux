@@ -19,7 +19,7 @@ start the intent server with `CREW_INTENT_FRAME_ANCESTORS=http://localhost:5173`
 because the dev port is not trusted by default.
 
 `~/.local/bin/crew-board` is `seamux crew-board`. The board began as a page in cmux's
-Dock, and crew no longer uses cmux (ADR 0124). A file named `x.py` below is the
+Dock, and crew no longer uses cmux (ADR 0130). A file named `x.py` below is the
 `seamux x` tool now. The ranking, the rendering and the click routes apply to the
 served page.
 

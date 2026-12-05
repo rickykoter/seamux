@@ -405,7 +405,7 @@ next plan.
 [deep-plan's README](deep-plan/README.md) has the pages, checks, contracts,
 risks, ADRs, families, loops and lessons.
 
-![a deep-plan review page: context, decisions, diagrams and the quiz](docs/img/plan-review.png)
+![a deep-plan review page: context, decisions, diagrams and the quiz](docs/demo/media/dp-review.png)
 
 ### lookout: review a diff with the agent
 
@@ -453,8 +453,8 @@ checks CI would, and stops before the push.
 
 ### bash-guard: refuse what destroys work, then hand it to you
 
-A PreToolUse hook on every Bash call. It refuses commands that destroy work,
-leak secrets or rewrite shared history, and tells Claude to ask you instead:
+A PreToolUse hook on every Bash call. It refuses commands that destroy work
+or rewrite shared history, and tells Claude to ask you instead:
 `rm -rf` on a home or root folder, a force push, `git reset --hard`, `curl |
 sh`, `--no-verify`, destructive SQL and more. `find -delete` from a home,
 root or parent folder is refused like `rm -rf` there. An `rm -r` whose
@@ -510,6 +510,7 @@ git command of more than one line, is copy only, and a hook or signing
 bypass gets no banner at all. To always allow a force push
 to some branches, set `BASH_GUARD_FORCE_PUSH_BRANCHES` to a pattern in your
 settings' `env` block. ADRs 0094 to 0097 have the details.
+[bash-guard's README](bash-guard/README.md).
 
 ### humanize: prose that reads like a person wrote it
 
@@ -533,7 +534,7 @@ claude.ai only when you say yes. [chartroom's README](chartroom/README.md).
 The Bosun is one Claude session the seamux app keeps running over your code
 root, off the board and read-only on files. The bosun skill tells it how to
 give a sitrep, cite every fact, log each answer, and hand real work to a new
-workspace through `seamux bosun dispatch`, which you approve each time. In
+workspace through its outbox, which you send from the app or a shell. In
 any other session the same skill asks it a question with `seamux bosun ask`.
 It installs with crew. [bosun's README](bosun/README.md).
 
@@ -594,6 +595,24 @@ The app also posts a notification when a Claude waits on you, finishes a
 turn, or is blocked by bash-guard. crew-sync keeps PR, CI and Jira chips on
 the board's rows. After a restart it offers to bring back each session that was running in its tmux, with the
 same conversation.
+
+**Share a pane** with people on other machines, as tmate did. The Share chip
+at a native pane's top right starts a share and a Cloudflare quick tunnel,
+then gives you two links: one that can type and one that can only watch.
+Guests open a link in any browser, give a name, and wait. Each join asks you
+first, as a banner in the pane (or a notification with Allow and Deny when
+the app is in the background), because a guest who can type runs commands as
+you. Once in, they see the terminal live, at your size, beside the
+workspace's plan and review pages, which they can read but not act on. The
+shared pane wears an amber ring and a LIVE count, the popover lists who is
+in with Kick, and New links retires the old ones. A share ends on Stop, when
+the app quits, after 12 hours, or if the tunnel drops. It needs `cloudflared`
+(`brew install cloudflared`), and Cloudflare carries the traffic. ADRs
+0126 to 0129 say why it works this way.
+
+| The host | A guest |
+|---|---|
+| ![a shared pane in the Dock: an amber ring and a LIVE 1 pill, the Share popover with the read-write and read-only links, Sam Lee listed as a guest who can type, and a banner at the foot of the pane asking whether to let Ana Ruiz watch](docs/img/share-host.png) | ![the guest page in a browser: the shared terminal on the left showing git log, and on the right the workspace's share-session plan page; the top bar shows the share's name, two guests' initials and a READ-WRITE badge](docs/img/share-guest.png) |
 
 Install it with `./install.sh --app` (see [Install](#install)). It needs
 `tmux` on your PATH.
@@ -880,6 +899,13 @@ Read these before you rely on seamux.
   of your go-ahead. A determined process, or a determined agent, can get
   around a PreToolUse hook. Use the gate to keep honest work honest, not to
   contain something you don't trust.
+- **A shared pane is a shell on your Mac.** A guest you let in with the
+  read-write link types into the pane as you, so anything you can run, they
+  can: Claude Code, its shell, your credentials. Every join needs your Allow,
+  and the name a guest gives is only what they typed, so allow only people
+  you expect. The links travel in the URL fragment, which browsers don't send
+  to servers, but anyone holding one can knock. Cloudflare terminates TLS
+  for the tunnel and can see the traffic.
 - **bash-guard's session allow is a file Claude could write.** The app
   writes `~/.cache/cmux-crew/allow/<session>.json` when you allow a force
   push for a session, and bash-guard trusts it. bash-guard refuses commands

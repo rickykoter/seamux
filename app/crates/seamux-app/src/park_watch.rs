@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use seamux_app::park::{advance, Advance};
 use seamux_app::tuck::{Park, Store};
-use tauri::AppHandle;
+use crate::rt::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
 /// How often tucked.json is read for a pending park.
@@ -34,7 +34,9 @@ fn tick(app: &AppHandle, store: &Store) {
                     ws: e.workspaces.first().cloned().unwrap_or_default(), kind: "park".into(),
                     title: title.clone(), body: body.clone(), shown: true, source: "app".into(), ..Default::default()
                 });
-                let _ = app.notification().builder().title(&title).body(&body).show();
+                if !crate::rt::bridged_banner("park", &title, &body, serde_json::Value::Null) {
+                    let _ = app.notification().builder().title(&title).body(&body).show();
+                }
             }
         }
     }

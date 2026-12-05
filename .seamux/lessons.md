@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L26 -->
+<!-- next: L27 -->
 
 ## L1
 applies: **
@@ -26,7 +26,7 @@ A bug or idea found mid-plan becomes a deep-plan note first. It joins a plan onl
 
 ## L4
 applies: **
-from: dock-density-and-hopping (grade c03e73c60), 2026-11-06; landing-latency (grade c6243f494), 2026-11-22; window-keeps-focus (grade c768b8e3e), 2026-11-22; scenarios-true (grade cb8a68459), 2026-11-23; gate-leftovers (grade c6bcbfc5a), 2026-11-26; skill-evals-arms (grade c571269a0), 2026-11-29; plan-interview (grade c26589ef8), 2026-11-29; ship-watch (grade c0937e28c), 2026-11-27; remove-cmux (grade cd1d25b23), 2026-12-04
+from: dock-density-and-hopping (grade c03e73c60), 2026-11-06; landing-latency (grade c6243f494), 2026-11-22; window-keeps-focus (grade c768b8e3e), 2026-11-22; scenarios-true (grade cb8a68459), 2026-11-23; gate-leftovers (grade c6bcbfc5a), 2026-11-26; skill-evals-arms (grade c571269a0), 2026-11-29; plan-interview (grade c26589ef8), 2026-11-29; ship-watch (grade c0937e28c), 2026-11-27; judge-evidence (grade c48f785c5), 2026-12-02; judge-evidence (grade c7dec9f3e), 2026-12-02; remove-cmux (grade cd1d25b23), 2026-12-04
 
 A quiz question names the change it asks about, never an increment number, and states every input its answer depends on. After adding an increment or changing a decision, re-read each question whose answer it can move before the quiz is taken. When a grade fails and the person confirms the plan, the question is the broken one: reword it to state the input it left out.
 
@@ -145,6 +145,12 @@ from: guard-dry-run (correction c35524361), 2026-11-29
 When the person asks Claude to answer a plan's alignment quiz, answer it on their word, but say so in the summary, and ask them to read the decisions and non-goals before the first go: a quiz Claude answers checks the plan against its own key, not the person's model.
 
 ## L25
+applies: app/**, crew/**
+from: bosun-unattended inc 4 (retry cfd281ec7), 2026-11-29
+
+When comparing a flaky test on main and the branch, run it the way the check runs it, with the same HOME and stores: a run on an empty home can't show a failure that comes from the person's real stores, and a test that reads them gets its own home.
+
+## L26
 applies: app/crates/**, crew/**
 from: remove-cmux inc 10 (retry cd1a45226), 2026-12-05
 
