@@ -17,14 +17,17 @@ export type ShareView = {
   expiresInS: number;
   knocks: Knock[];
   guests: Guest[];
+  /** The host's switch: charts, pictures and recordings, evidence,
+   *  scenarios and artifact links shown to guests. Off for each share. */
+  extras: boolean;
 };
 
-export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [] };
+export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false };
 
 /** A view from the wire, with anything missing filled in. */
 export function normalize(v: Partial<ShareView> | null | undefined): ShareView {
   const status: Status = v && ["off", "starting", "live", "error"].includes(v.status as string) ? (v.status as Status) : "off";
-  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [] };
+  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [], extras: v?.extras === true };
 }
 
 /** Whether the share is running on `surface` (starting or live). */
@@ -101,4 +104,18 @@ export function levelText(l: Level): string {
 /** The banner's line for a knock. */
 export function knockText(k: Knock): string {
   return k.level === "read-write" ? `${k.name} wants to join and type in this pane` : `${k.name} wants to watch this pane`;
+}
+
+/** The switch for the pages behind it, as the popover draws it: its words,
+ *  what a click does, and whether it shows at all (only on a live share). */
+export function extrasSwitch(v: ShareView, surface: string): { show: boolean; on: boolean; label: string; title: string } {
+  const on = v.extras;
+  return {
+    show: sharedHere(v, surface) && v.status === "live",
+    on,
+    label: "Show charts, pictures, evidence and scenarios",
+    title: on
+      ? "Guests see this workspace's charts, pictures and recordings, check evidence, full scenarios and artifact links. Click to hide them."
+      : "Off: guests see the terminal, plan, reviews, Claude's question and the PR. Click to also show charts, pictures and recordings, evidence, full scenarios and artifact links.",
+  };
 }

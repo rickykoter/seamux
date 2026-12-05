@@ -278,8 +278,8 @@ fn listing_with_ask_and_pr() -> Arc<Mutex<Vec<PageRef>>> {
     use seamux_app::share::pages::{pr_card, PrCard};
     let l = listing();
     let card = PrCard { n: "328".into(), url: "https://github.com/o/r/pull/328".into(), state: "open".into(), ci: "pass".into(), review: "".into(), branch: "dev/<alpha>".into() };
-    l.lock().unwrap().push(PageRef { kind: "ask".into(), id: "20261205-101010-ab12".into(), label: "Expired codes".into(), state: "waiting".into(), html: None });
-    l.lock().unwrap().push(PageRef { kind: "pr".into(), id: "card".into(), label: "#328".into(), state: "pass".into(), html: Some(pr_card(&card)) });
+    l.lock().unwrap().push(PageRef { kind: "ask".into(), id: "20261205-101010-ab12".into(), label: "Expired codes".into(), state: "waiting".into(), ..Default::default() });
+    l.lock().unwrap().push(PageRef { kind: "pr".into(), id: "card".into(), label: "#328".into(), state: "pass".into(), html: Some(pr_card(&card)), ..Default::default() });
     l
 }
 
@@ -336,4 +336,204 @@ fn the_pr_card_is_rendered_listed_and_stamped() {
     }
     assert_ne!(req(s.port(), "GET", &format!("/pages/{key}/pr/card/stamp")).2, stamp);
     assert!(req(s.port(), "GET", &format!("/pages/{key}/pr/card")).2.contains("failing"));
+}
+
+
+/// The temp folders behind the host's switch, and the Wake rows that name
+/// them (plan share-guest-pages). Set once for this test binary, with
+/// DEEP_PLAN_SEALED_DIR and DEEP_PLAN_STATE_DIR pointed at them.
+struct Extras {
+    slugs: Vec<String>,
+    wake: Vec<seamux_app::share::extras::WakeItem>,
+    png: PathBuf,
+    mp4: PathBuf,
+    root: PathBuf,
+}
+
+fn extras_fixture() -> &'static Extras {
+    use seamux_app::share::extras::WakeItem;
+    static E: OnceLock<Extras> = OnceLock::new();
+    E.get_or_init(|| {
+        let (plans, _) = dirs();
+        let root = plans.parent().unwrap().to_path_buf();
+        let sealed = root.join("sealed");
+        let state = root.join("state");
+        let media = root.join("media");
+        for d in [&sealed, &state, &media] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // SAFETY of set_var: once, before any extras test reads them.
+        std::env::set_var("DEEP_PLAN_SEALED_DIR", &sealed);
+        std::env::set_var("DEEP_PLAN_STATE_DIR", &state);
+        // A plan's scenarios, verdicts, page key and the judge's evidence.
+        let sa = sealed.join("alpha");
+        std::fs::create_dir_all(sa.join("evidence-20261205T101010/s1")).unwrap();
+        std::fs::write(sa.join("scenarios.json"), r#"{"scenarios":[{"id":"s1","title":"Guests <b>see</b> it","body":"A guest opens the page <script>alert(1)</script>","expect":"the page renders"}]}"#).unwrap();
+        std::fs::write(sa.join("verdicts.json"), r#"{"lastFull":{"at":"2026-12-05T10:10:10Z","pass":true,"threshold":0.8,"scores":[{"id":"s1","score":0.9,"reason":"it <i>rendered</i>"}]}}"#).unwrap();
+        std::fs::write(sa.join("page.key"), "PAGEKEY-SECRET-0123456789abcdef").unwrap();
+        std::fs::write(sa.join("evidence-20261205T101010/s1/shot.png"), b"\x89PNG judge").unwrap();
+        std::fs::write(sa.join("evidence-20261205T101010/s1/clip.mp4"), b"judge video").unwrap();
+        std::fs::write(sa.join("evidence-20261205T101010/s1/page.html"), "<script>evil</script>").unwrap();
+        // A browser check's replay in the plan's runs folder.
+        let run = plans.join("alpha.runs/inc1-flow-1");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("run.png"), b"\x89PNG replay").unwrap();
+        std::fs::write(run.join("trace.jsonl"), "{\"typed\":\"secret\"}").unwrap();
+        // The plan's attached artifact.
+        std::fs::write(state.join("alpha.json"), r#"{"artifact":{"url":"https://claude.ai/artifact/abc-123"}}"#).unwrap();
+        // A chart: two versions, the latest with a chosen pane.
+        let chart = media.join("chart-a");
+        std::fs::create_dir_all(chart.join("v1")).unwrap();
+        std::fs::create_dir_all(chart.join("v2")).unwrap();
+        std::fs::write(chart.join("chart.json"), r#"{"title":"Latency by route","chosen":"b","published":[{"url":"https://claude.ai/artifact/chart-9"},{"url":"https://evil.example/x"}]}"#).unwrap();
+        std::fs::write(chart.join("v1/a.html"), "<p>old version</p>").unwrap();
+        std::fs::write(chart.join("v2/a.html"), "<p>pane a</p>").unwrap();
+        std::fs::write(chart.join("v2/b.html"), "<p>pane b, chosen</p>").unwrap();
+        // Pictures, a recording, and files that must never be media.
+        let png = media.join("login.png");
+        let mp4 = media.join("proof.mp4");
+        std::fs::write(&png, b"\x89PNG login").unwrap();
+        std::fs::write(&mp4, (0..100_000u32).map(|i| (i % 251) as u8).collect::<Vec<_>>()).unwrap();
+        std::fs::write(media.join("draw.svg"), "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").unwrap();
+        std::fs::write(media.join("notes.txt"), "not a picture").unwrap();
+        std::fs::write(media.join("photo.heic"), "heic").unwrap();
+        let item = |kind: &str, title: &str, path: &PathBuf, at: &str| WakeItem { kind: kind.into(), title: title.into(), path: path.to_string_lossy().into_owned(), url: String::new(), at: at.into() };
+        let wake = vec![
+            item("chart", "latency", &chart, "1"),
+            item("image", "login screen", &png, "3"),
+            item("video", "proof run", &mp4, "4"),
+            item("image", "a drawing", &media.join("draw.svg"), "2"),
+            item("image", "notes", &media.join("notes.txt"), "5"),
+            item("image", "photo", &media.join("photo.heic"), "6"),
+            WakeItem { kind: "artifact".into(), title: "Dashboard".into(), url: "https://claude.ai/code/artifact/dash-1".into(), ..Default::default() },
+            WakeItem { kind: "artifact".into(), title: "Elsewhere".into(), url: "https://example.com/artifact/x".into(), ..Default::default() },
+        ];
+        Extras { slugs: vec!["alpha".into()], wake, png, mp4, root }
+    })
+}
+
+fn start_with_extras(t: &Tmux) -> Share {
+    let x = extras_fixture();
+    let mut o = Options::new(Target { socket: t.1.clone(), session: "s".into() });
+    o.knock_wait = Duration::from_secs(5);
+    let list = listing();
+    o.pages = Some(Arc::new(move || list.lock().unwrap().clone()));
+    let (slugs, wake) = (x.slugs.clone(), x.wake.clone());
+    o.extra_pages = Some(Arc::new(move || seamux_app::share::extras::extra_pages(&slugs, &wake)));
+    Share::start(o).unwrap()
+}
+
+fn list_of(port: u16, key: &str) -> Vec<Value> {
+    serde_json::from_str(&req(port, "GET", &format!("/pages/{key}/list")).2).unwrap()
+}
+
+/// A request with a Range header: (status line, headers, body bytes).
+fn req_range(port: u16, path: &str, range: &str) -> (String, String, Vec<u8>) {
+    let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nRange: {range}\r\n\r\n").as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&out[..at]).into_owned();
+    (head.lines().next().unwrap_or("").to_string(), head, out[at + 4..].to_vec())
+}
+
+#[test]
+fn the_switch_off_lists_and_serves_none_of_the_extra_kinds() {
+    use seamux_app::share::pages::file_id;
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new();
+    let s = start_with_extras(&t);
+    let (_c, v) = admitted(&s);
+    let key = v["pageKey"].as_str().unwrap().to_string();
+    assert!(!s.extras(), "off for each new share");
+    let kinds: Vec<String> = list_of(s.port(), &key).iter().map(|p| p["kind"].as_str().unwrap().to_string()).collect();
+    assert!(kinds.iter().all(|k| ["plan", "review"].contains(&k.as_str())), "{kinds:?}");
+    let png = file_id(&extras_fixture().png);
+    for path in [format!("/pages/{key}/media/{png}"), format!("/pages/{key}/scenarios/alpha"), format!("/pages/{key}/artifacts/links"), format!("/pages/{key}/chart/x")] {
+        assert!(req(s.port(), "GET", &path).0.contains("403"), "{path}");
+    }
+    s.set_extras(true);
+    assert!(req(s.port(), "GET", &format!("/pages/{key}/media/{png}")).0.contains("200"));
+    s.set_extras(false);
+    assert!(req(s.port(), "GET", &format!("/pages/{key}/media/{png}")).0.contains("403"), "off again: refused again");
+}
+
+#[test]
+fn with_the_switch_on_each_extra_kind_is_served_safely() {
+    use seamux_app::share::pages::file_id;
+    if !have_tmux() {
+        return;
+    }
+    let x = extras_fixture();
+    let t = Tmux::new();
+    let s = start_with_extras(&t);
+    let (_c, v) = admitted(&s);
+    let key = v["pageKey"].as_str().unwrap().to_string();
+    s.set_extras(true);
+    let list = list_of(s.port(), &key);
+    let raw = serde_json::to_string(&list).unwrap();
+    assert!(!raw.contains(x.root.to_str().unwrap()) && !raw.contains("/Users/"), "no paths in the list: {raw}");
+    let of = |kind: &str| list.iter().filter(|p| p["kind"] == kind).cloned().collect::<Vec<_>>();
+
+    // Media: newest first; only pictures, video and PDF.
+    let media = of("media");
+    let labels: Vec<&str> = media.iter().map(|p| p["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["proof run", "login screen", "a drawing"], "newest first; no text or HEIC");
+    assert_eq!(media[0]["state"], "video");
+    let (st, head, body) = req(s.port(), "GET", &format!("/pages/{key}/media/{}", file_id(&x.png)));
+    assert!(st.contains("200") && head.contains("image/png") && head.contains("sandbox") && body.contains("login"), "{head}");
+    let svg = media.iter().find(|p| p["label"] == "a drawing").unwrap()["id"].as_str().unwrap().to_string();
+    let (_, head, _) = req(s.port(), "GET", &format!("/pages/{key}/media/{svg}"));
+    assert!(head.contains("image/svg+xml") && head.contains("Content-Security-Policy: sandbox;") && head.contains("nosniff"), "an SVG can't run: {head}");
+    // A recording plays in ranges.
+    let mp4 = file_id(&x.mp4);
+    let (st, head, body) = req_range(s.port(), &format!("/pages/{key}/media/{mp4}"), "bytes=10-19");
+    assert!(st.contains("206") && head.contains("Content-Range: bytes 10-19/100000"), "{head}");
+    assert_eq!(body, (10..20u32).map(|i| (i % 251) as u8).collect::<Vec<_>>());
+    assert!(req_range(s.port(), &format!("/pages/{key}/media/{mp4}"), "bytes=200000-").0.contains("416"));
+
+    // A chart: its latest version's chosen pane, sandboxed.
+    let chart = &of("chart")[0];
+    assert_eq!((chart["label"].as_str(), chart["state"].as_str()), (Some("Latency by route"), Some("v2")));
+    let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/chart/{}", chart["id"].as_str().unwrap()));
+    assert!(body.contains("pane b, chosen") && head.contains("sandbox allow-scripts") && head.contains("connect-src 'none'"));
+
+    // Evidence: the check's replay and the judge's picture and video; never
+    // the judge's HTML or the trace.
+    let ev: Vec<&str> = of("evidence").iter().map(|p| p["label"].as_str().unwrap().to_string()).map(|l| Box::leak(l.into_boxed_str()) as &str).collect();
+    assert!(ev.iter().any(|l| l.contains("inc1-flow-1")) && ev.iter().any(|l| l.ends_with("shot.png")) && ev.iter().any(|l| l.ends_with("clip.mp4")), "{ev:?}");
+    assert!(!ev.iter().any(|l| l.contains("page.html") || l.contains("trace")), "{ev:?}");
+
+    // Scenarios: in full, escaped, never the page key.
+    let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/scenarios/alpha"));
+    assert!(body.contains("Guests &lt;b&gt;see&lt;/b&gt; it") && body.contains("&lt;script&gt;") && !body.contains("<script>"), "escaped");
+    assert!(body.contains("0.90") && body.contains("it &lt;i&gt;rendered&lt;/i&gt;") && body.contains("sealed from the agent"));
+    assert!(!body.contains("PAGEKEY-SECRET") && !head.contains("allow-scripts"), "no key, no scripts");
+
+    // Artifacts: claude.ai artifact links only, each once.
+    let (_, _, body) = req(s.port(), "GET", &format!("/pages/{key}/artifacts/links"));
+    assert!(body.contains("https://claude.ai/artifact/abc-123") && body.contains("https://claude.ai/artifact/chart-9") && body.contains("https://claude.ai/code/artifact/dash-1"), "{body}");
+    assert!(!body.contains("evil.example") && !body.contains("example.com"), "other links dropped");
+
+    // Nothing rendered names a folder.
+    for (kind, id) in [("scenarios", "alpha".to_string()), ("artifacts", "links".to_string())] {
+        let b = req(s.port(), "GET", &format!("/pages/{key}/{kind}/{id}")).2;
+        assert!(!b.contains(x.root.to_str().unwrap()), "{kind}");
+    }
+}
+
+#[test]
+fn ranges_are_read_as_one_range_inside_the_file() {
+    use seamux_app::share::pages::parse_range;
+    assert_eq!(parse_range("bytes=0-9", 100), Some((0, 9)));
+    assert_eq!(parse_range("bytes=90-", 100), Some((90, 99)));
+    assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+    assert_eq!(parse_range("bytes=50-500", 100), Some((50, 99)));
+    for bad in ["bytes=100-", "bytes=5-2", "bytes=0-1,5-6", "items=0-1", "bytes=x-y"] {
+        assert_eq!(parse_range(bad, 100), None, "{bad}");
+    }
 }

@@ -34,6 +34,9 @@ pub struct ShareView {
     pub expires_in_s: u64,
     pub knocks: Vec<KnockView>,
     pub guests: Vec<GuestView>,
+    /// The host's switch: charts, pictures and recordings, evidence,
+    /// scenarios and artifact links shown to guests (plan share-guest-pages).
+    pub extras: bool,
 }
 
 /// The running share.
@@ -103,6 +106,7 @@ fn view_of(s: &Slot) -> ShareView {
         expires_in_s: st.expires_in_s,
         knocks: st.knocks,
         guests: st.guests,
+        extras: l.share.extras(),
     }
 }
 
@@ -164,6 +168,9 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         // The workspace's plan and review pages, as the Dock lists them now.
         let surface = surface_id.clone();
         opts.pages = Some(Arc::new(move || pages_of(&surface)));
+        // The pages behind the host's switch, gathered only while it is on.
+        let surface = surface_id.clone();
+        opts.extra_pages = Some(Arc::new(move || extra_pages_of(&surface)));
         // The pane's Claude transcript, for a guest's history view while
         // Claude Code is on the alternate screen (plan share-guest-transcript).
         // Looked up per request: a new session or /clear changes it.
@@ -234,7 +241,7 @@ fn pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
         .filter(|p| p.ws.eq_ignore_ascii_case(&ws))
         .filter_map(|p| {
             let (kind, id) = seamux_app::share::pages::from_view(&p.kind, &p.path)?;
-            Some(PageRef { kind, id, label: p.label.clone(), state: p.state.clone(), html: None })
+            Some(PageRef { kind, id, label: p.label.clone(), state: p.state.clone(), ..Default::default() })
         })
         .collect();
     // The views key the PR summary and branch by the workspace as the tiles carry it.
@@ -242,7 +249,7 @@ fn pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
         let branch = views.branches.iter().find(|(k, _)| k.eq_ignore_ascii_case(&ws)).map(|(_, v)| v.clone()).unwrap_or_default();
         let card = PrCard { n: pr.n.clone(), url: pr.url.clone(), state: pr.state.clone(), ci: pr.ci.clone(), review: pr.review.clone(), branch };
         let label = if pr.n.is_empty() { "CI".to_string() } else { format!("#{}", pr.n) };
-        out.push(PageRef { kind: "pr".into(), id: "card".into(), label, state: pr.ci.clone(), html: Some(pr_card(&card)) });
+        out.push(PageRef { kind: "pr".into(), id: "card".into(), label, state: pr.ci.clone(), html: Some(pr_card(&card)), ..Default::default() });
     }
     out
 }
@@ -355,6 +362,41 @@ pub fn answer_from_banner(id: u64, allow: bool) {
 #[tauri::command]
 pub fn share_kick(id: u64) -> Result<(), String> {
     with_share(|s| s.kick(id))
+}
+
+/// The host's switch for the pages behind it: charts, pictures and
+/// recordings, evidence, scenarios and artifact links. Off for each share.
+#[tauri::command]
+pub fn share_extras(on: bool) -> Result<ShareView, String> {
+    with_share(|s| {
+        s.set_extras(on);
+        Ok(())
+    })?;
+    changed();
+    Ok(view_of(&lock()))
+}
+
+/// The pages behind the switch for `surface`'s workspace (share::extras):
+/// its plans' slugs from the views, and its Wake rows for the folder it
+/// works in, read only for the kinds that feed these pages.
+fn extra_pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
+    use seamux_app::share::extras::{extra_pages, WakeItem};
+    let Some(tile) = crate::wall_app::last_frame().and_then(|f| f.tiles.into_iter().find(|t| t.surface == surface)) else {
+        return Vec::new();
+    };
+    let slugs: Vec<String> = crate::views_app::views_frame()
+        .map(|v| v.pages.iter().filter(|p| p.ws.eq_ignore_ascii_case(&tile.workspace) && p.kind == "plan").filter_map(|p| seamux_app::share::pages::from_view("plan", &p.path).map(|(_, s)| s)).collect())
+        .unwrap_or_default();
+    let root = seamux_app::tuck::root_of(&tile.cwd);
+    let mut wake = Vec::new();
+    for kind in ["chart", "image", "video", "artifact"] {
+        let Ok(data) = crew_board::wake::wake_data(&root, "", kind) else { continue };
+        for r in data["rows"].as_array().into_iter().flatten() {
+            let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
+            wake.push(WakeItem { kind: s("kind"), title: s("title"), path: s("path"), url: s("url"), at: s("created_at") });
+        }
+    }
+    extra_pages(&slugs, &wake)
 }
 
 /// New invite links: the old ones stop working; guests already in stay.

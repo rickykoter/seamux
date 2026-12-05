@@ -35,6 +35,50 @@ pub struct PageRef {
     /// A page rendered here rather than read from a file (the PR card).
     #[serde(skip)]
     pub html: Option<String>,
+    /// A file the app found for this page (a chart pane, a picture, a
+    /// frame), served as `mime`. Never sent to a guest: they get the id.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
+    #[serde(skip)]
+    pub mime: String,
+}
+
+/// The kinds a guest gets only while the host's switch is on.
+pub const EXTRA_KINDS: [&str; 5] = ["chart", "media", "evidence", "scenarios", "artifacts"];
+
+/// The headers a picture, a recording, a PDF or a frame wears: nothing in
+/// it can run, even opened on its own (an SVG's script included).
+pub fn media_headers() -> &'static str {
+    "Content-Security-Policy: sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'\r\nAccept-Ranges: bytes\r\n"
+}
+
+/// A Range header's one byte range ("bytes=a-b", "bytes=a-", "bytes=-n")
+/// within a file of `len` bytes, as (first, last) inclusive; None when it
+/// asks for none, several, or nothing inside the file.
+pub fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = h.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') || len == 0 {
+        return None;
+    }
+    let (a, b) = spec.split_once('-')?;
+    let (start, end) = match (a.trim(), b.trim()) {
+        ("", n) => {
+            let n: u64 = n.parse().ok()?;
+            (len.saturating_sub(n), len - 1)
+        }
+        (s, "") => (s.parse().ok()?, len - 1),
+        (s, e) => (s.parse().ok()?, e.parse::<u64>().ok()?.min(len - 1)),
+    };
+    (start <= end && start < len).then_some((start, end))
+}
+
+/// A short id for a file the app found, the same each time for the same
+/// path: what a guest names it by, so the path never leaves the host.
+pub fn file_id(path: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    format!("f{:016x}", h.finish())
 }
 
 /// Text made safe inside HTML.
@@ -171,6 +215,72 @@ pub fn listed(list: &[PageRef], kind: &str, id: &str) -> bool {
 /// the guest page.
 pub fn page_headers() -> &'static str {
     "Content-Security-Policy: sandbox allow-scripts allow-popups; default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'\r\n"
+}
+
+/// A claude.ai artifact link as chartroom accepts one (store.mjs
+/// ARTIFACT_URL): https://claude.ai/[code/]artifact/<id>, nothing more.
+pub fn artifact_url_ok(url: &str) -> bool {
+    let rest = url.strip_prefix("https://claude.ai/").map(|r| r.strip_prefix("code/").unwrap_or(r));
+    let Some(id) = rest.and_then(|r| r.strip_prefix("artifact/")) else { return false };
+    let id = id.strip_suffix('/').unwrap_or(id);
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The Artifacts page: each published link, by its title, opening in a
+/// normal window. Only links artifact_url_ok accepts are passed in.
+pub fn artifacts_page(links: &[(String, String)]) -> String {
+    let items: String = links
+        .iter()
+        .map(|(title, url)| format!("<li><a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a><span>{}</span></li>", esc(url), esc(title), esc(url.trim_start_matches("https://"))))
+        .collect();
+    format!(
+        "<!doctype html><meta charset=utf-8><title>Artifacts</title><style>{CARD_CSS}ul{{list-style:none;margin:0;padding:0}}li{{padding:8px 0;border-bottom:1px solid var(--line)}}li span{{display:block;color:var(--muted);font:11px ui-monospace,Menlo,monospace}}a{{color:var(--fg);font-weight:600}}</style>\
+         <main><h1>Published artifacts</h1><p class=br>Pages Claude published to claude.ai. Each opens only if its owner has shared it with you.</p><ul>{items}</ul></main>"
+    )
+}
+
+/// The Scenarios page: the plan's sealed scenarios in full, each with the
+/// judge's latest score and reason, from scenarios.json and verdicts.json
+/// as deep-plan writes them. Never deep-plan's own page, which carries its
+/// key and edit controls. Every text is escaped: a writer and a judge wrote
+/// it.
+pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serde_json::Value) -> String {
+    let last = if verdicts["lastFull"].is_object() { &verdicts["lastFull"] } else { &verdicts["last"] };
+    let score_of = |id: &str| last["scores"].as_array().and_then(|a| a.iter().find(|s| s["id"] == id)).cloned();
+    let threshold = last["threshold"].as_f64().unwrap_or(0.8);
+    let rows: String = scenarios["scenarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let id = s["id"].as_str().unwrap_or("");
+            let text = |k: &str| esc(s[k].as_str().unwrap_or(""));
+            let (score, reason) = match score_of(id) {
+                Some(v) => {
+                    let n = v["score"].as_f64().unwrap_or(0.0);
+                    let tone = if n >= threshold { "good" } else { "bad" };
+                    (format!("<b class=\"st {tone}\">{n:.2}</b>"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
+                }
+                None => ("<b class=\"st\">not judged</b>".to_string(), String::new()),
+            };
+            format!(
+                "<section><h2>{} {} {score}</h2><p>{}</p><p class=ex><span>Expect</span> {}</p>{reason}</section>",
+                esc(id),
+                text("title"),
+                text("body"),
+                text("expect"),
+            )
+        })
+        .collect();
+    let run = match last["at"].as_str() {
+        Some(at) => format!("Last judged {} · {} at {threshold:.1}", esc(at), if last["pass"].as_bool() == Some(true) { "passed" } else { "not passed" }),
+        None => "Not judged yet".to_string(),
+    };
+    format!(
+        "<!doctype html><meta charset=utf-8><title>Scenarios · {s}</title><style>{CARD_CSS}main{{max-width:none}}section{{padding:10px 0;border-bottom:1px solid var(--line)}}h2{{font-size:14px;margin:0 0 4px}}p{{margin:4px 0}}.ex span,.why{{color:var(--muted)}}.why{{font-style:italic}}</style>\
+         <main><h1>Scenarios · {s}</h1><p class=br>{run}. These are sealed from the agent building the plan: they are what it is judged by.</p>{rows}</main>",
+        s = esc(slug),
+    )
 }
 
 /// The headers the PR card wears: the pages' own, except that its GitHub

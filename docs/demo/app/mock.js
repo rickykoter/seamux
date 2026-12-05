@@ -967,7 +967,7 @@ const push = () => {
 // Sharing a pane (share_app.rs): one share at a time, live a moment after
 // Start (the tunnel), with guests and join requests the demo adds through
 // window.__seamuxDemo.knock(name, level).
-const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [] };
+const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false };
 let share = { ...SHARE_OFF };
 let shareNext = 1;
 const shareEmit = () => void emit("share:state", share);
@@ -1589,6 +1589,11 @@ const handlers = {
   share_kick: ({ id }) => {
     share.guests = share.guests.filter((g) => g.id !== id);
     shareEmit();
+  },
+  share_extras: ({ on }) => {
+    share.extras = !!on;
+    shareEmit();
+    return share;
   },
   share_new_links: () => {
     shareLinks();

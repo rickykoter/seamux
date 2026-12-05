@@ -137,6 +137,12 @@ pub struct Options {
     /// The shared pane's Claude transcript, looked up on each history
     /// request (a new session or /clear changes it). None: tmux's only.
     pub transcript: Option<TranscriptOf>,
+    /// The pages only the host's switch lets guests read (extras.rs):
+    /// charts, pictures and recordings, evidence, scenarios, artifact links.
+    /// Built only while `extras` is on.
+    pub extra_pages: Option<PageList>,
+    /// The host's switch, off for each new share (Share::set_extras).
+    pub extras: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Where the shared pane's Claude session keeps its transcript, if it has one.
@@ -148,6 +154,8 @@ impl Options {
             assets: None,
             pages: None,
             transcript: None,
+            extra_pages: None,
+            extras: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             title: target.session.clone(),
             target,
             ttl: Duration::from_secs(12 * 3600),
@@ -283,6 +291,17 @@ impl Share {
         let (rw, ro) = self.tokens();
         let b = base.trim_end_matches('/');
         (format!("{b}/#join={rw}"), format!("{b}/#join={ro}"))
+    }
+
+    /// The host's switch for the pages behind it (extras.rs): on, guests can
+    /// list and read them; off, they are neither listed nor served.
+    pub fn set_extras(&self, on: bool) {
+        self.sh.opts.extras.store(on, Ordering::SeqCst);
+        (self.sh.opts.on_change)();
+    }
+
+    pub fn extras(&self) -> bool {
+        self.sh.opts.extras.load(Ordering::SeqCst)
     }
 
     /// New tokens: the old links stop working; guests already in stay.
@@ -641,6 +660,8 @@ fn read_head(conn: &mut TcpStream, deadline: Instant) -> Option<Request> {
 fn reason(code: u16) -> &'static str {
     match code {
         200 => "OK",
+        206 => "Partial Content",
+        416 => "Range Not Satisfiable",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -687,7 +708,7 @@ fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
             None => respond(&mut conn, 200, "text/html; charset=utf-8", PLACEHOLDER.as_bytes()),
         },
         "/ws" => upgrade(sh, conn, &req, &host),
-        p if p.starts_with("/pages/") => serve_page(sh, &mut conn, p),
+        p if p.starts_with("/pages/") => serve_page(sh, &mut conn, p, req.headers.get("range")),
         p => match asset_name(p).and_then(|name| sh.opts.assets.as_ref().and_then(|a| a(&format!("assets/{name}")))) {
             Some((body, mime)) => respond(&mut conn, 200, &mime, &body),
             None => respond(&mut conn, 404, "text/plain", b"not found"),
@@ -698,22 +719,34 @@ fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
 /// /pages/<key>/list, /pages/<key>/<kind>/<id> and its /stamp: the
 /// workspace's pages, to an admitted guest (their key), and only those the
 /// app lists for the workspace now.
-fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Result<()> {
+fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<&String>) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches("/pages/").split('/').collect();
     let key = parts.first().copied().unwrap_or("");
     let admitted = !key.is_empty() && sh.st.lock().unwrap().guests.iter().any(|g| crew_board::server::ct_eq(key, &g.page_key));
     if !admitted {
         return respond(conn, 403, "text/plain", b"not admitted");
     }
-    let list = sh.opts.pages.as_ref().map(|f| f()).unwrap_or_default();
+    let extras = sh.opts.extras.load(Ordering::SeqCst);
+    // A kind behind the switch, asked for while it is off: refused, and
+    // its pages are not even gathered.
+    if !extras && parts.get(1).is_some_and(|k| pages::EXTRA_KINDS.contains(k)) {
+        return respond(conn, 403, "text/plain", b"the host has not turned this on");
+    }
+    let mut list = sh.opts.pages.as_ref().map(|f| f()).unwrap_or_default();
+    if extras {
+        // Only kinds behind the switch come from the extras, whatever they say.
+        let more = sh.opts.extra_pages.as_ref().map(|f| f()).unwrap_or_default();
+        list.extend(more.into_iter().filter(|p| pages::EXTRA_KINDS.contains(&p.kind.as_str())));
+    }
     match parts.as_slice() {
         [_, "list"] => {
             let out: Vec<Value> = list
                 .iter()
                 .map(|p| {
-                    let stamp = match &p.html {
-                        Some(h) => pages::stamp_of(h),
-                        None => pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default(),
+                    let stamp = match (&p.html, &p.file) {
+                        (Some(h), _) => pages::stamp_of(h),
+                        (None, Some(f)) => pages::stamp(f),
+                        (None, None) => pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default(),
                     };
                     json!({"kind": p.kind, "id": p.id, "label": p.label, "state": p.state, "stamp": stamp})
                 })
@@ -728,6 +761,18 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Re
                 }
                 return respond_with(conn, 200, "text/html; charset=utf-8", html.as_bytes(), pages::card_headers());
             }
+            // A file the app found (a chart pane, a picture, a frame): by
+            // its id only, as the type the app gave it.
+            if let Some((file, mime)) = list.iter().find(|p| p.kind == *kind && p.id == *id).and_then(|p| p.file.clone().map(|f| (f, p.mime.clone()))) {
+                if parts.len() == 4 {
+                    return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
+                }
+                if mime.starts_with("text/html") {
+                    let body = std::fs::read(&file)?;
+                    return respond_with(conn, 200, "text/html; charset=utf-8", &body, pages::page_headers());
+                }
+                return serve_media(conn, &file, &mime, range);
+            }
             let Some(file) = pages::file_for(kind, id) else { return respond(conn, 404, "text/plain", b"not found") };
             if parts.len() == 4 {
                 return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
@@ -737,6 +782,38 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Re
         }
         _ => respond(conn, 404, "text/plain", b"not found"),
     }
+}
+
+/// The most of a media file one reply carries: a range asks for more, it
+/// gets this much; a whole file past MEDIA_WHOLE is only served in ranges.
+const MEDIA_CHUNK: u64 = 4 << 20;
+const MEDIA_WHOLE: u64 = 64 << 20;
+
+/// A picture, a recording or a PDF: whole when small and not asked for in
+/// part, else the range asked for (at most MEDIA_CHUNK), so a video plays
+/// and seeks through the tunnel.
+fn serve_media(conn: &mut TcpStream, file: &std::path::Path, mime: &str, range: Option<&String>) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    let len = std::fs::metadata(file)?.len();
+    let asked = range.and_then(|r| pages::parse_range(r, len));
+    if asked.is_none() && len <= MEDIA_WHOLE && range.is_none() {
+        let body = std::fs::read(file)?;
+        return respond_with(conn, 200, mime, &body, pages::media_headers());
+    }
+    let (start, end) = match asked {
+        Some((s, e)) => (s, e.min(s + MEDIA_CHUNK - 1)),
+        None if range.is_some() => {
+            let extra = format!("{}Content-Range: bytes */{len}\r\n", pages::media_headers());
+            return respond_with(conn, 416, "text/plain", b"range not satisfiable", &extra);
+        }
+        None => (0, (MEDIA_CHUNK - 1).min(len.saturating_sub(1))),
+    };
+    let mut f = std::fs::File::open(file)?;
+    f.seek(SeekFrom::Start(start))?;
+    let mut body = vec![0u8; (end + 1 - start) as usize];
+    f.read_exact(&mut body)?;
+    let extra = format!("{}Content-Range: bytes {start}-{end}/{len}\r\n", pages::media_headers());
+    respond_with(conn, 206, mime, &body, &extra)
 }
 
 /// The file name in an /assets/<name> path, if it is a plain one: letters,
