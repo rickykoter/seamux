@@ -365,14 +365,14 @@ pub fn scrub_with(text: &str, homes: &[&str]) -> String {
         let prev = if i > 0 { b[i - 1] } else { b' ' };
         // A path starts where no name character runs into it.
         let starts = !(prev.is_ascii_alphanumeric() || b"._-".contains(&prev));
-        if starts && ["/private/", "/tmp/", "/var/folders/"].iter().any(|t| rest.starts_with(t)) {
-            out.push_str("<tmp>");
-            i = path_end(b, i);
-            continue;
-        }
         if let Some(h) = homes.iter().find(|h| rest.starts_with(**h) && b.get(i + h.len()).is_none_or(|c| *c == b'/' || !(c.is_ascii_alphanumeric() || *c == b'.' || *c == b'_' || *c == b'-'))) {
             out.push('~');
             i += h.len();
+            continue;
+        }
+        if starts && ["/private/", "/tmp/", "/var/folders/"].iter().any(|t| rest.starts_with(t)) {
+            out.push_str("<tmp>");
+            i = path_end(b, i);
             continue;
         }
         // Anyone's home folder, not only this host's: /Users/<name>, /home/<name>.
