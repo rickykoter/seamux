@@ -22,8 +22,9 @@ const ok = (name: string, cond: boolean, detail = "") => checks.push([name, cond
     }
   }
   ok("sprites: every sprite has all 18 frames, 24x15, every cell in its palette", FRAMES.length === 18 && bad.length === 0, bad.slice(0, 5).join("; "));
-  ok("sprites: five of them, the tuxedo first and the default",
-    SPRITE_IDS.length === 5 && SPRITE_IDS[0] === "tuxedo" && DEFAULT_SPRITE === "tuxedo");
+  ok("sprites: seven of them, the tuxedo first and the default, the rowers and the pirate last",
+    SPRITE_IDS.length === 7 && SPRITE_IDS[0] === "tuxedo" && DEFAULT_SPRITE === "tuxedo" &&
+    SPRITE_IDS[5] === "rowers" && SPRITE_IDS[6] === "pirate");
   // In the pane only the top of a peeking sprite shows: its face has to be there.
   const faceLow = SPRITE_IDS.filter((id) => SPRITES[id].frames.sit.slice(0, 9).every((r) => /^\.+$/.test(r)));
   ok("sprites: each sitting sprite starts in its top 9 rows, where the peek shows it", faceLow.length === 0, faceLow.join(", "));

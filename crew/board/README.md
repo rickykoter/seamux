@@ -291,9 +291,9 @@ says `nothing needs you`, which is the question it can actually answer; the tall
 answers the rest. The probe asserts the headline never claims all-clear over a
 broken board.
 
-**The sprite** (`#cat`) is one of five: the tuxedo cat, a sandy cat, a penguin,
-an owl and a little robot. Each is a JSON file in `sprites/`: a palette and the
-same 18 frames of 24x15 cells, drawn at 2px a cell. `seamux sprites` turns each
+**The sprite** (`#cat`) is one of seven: the tuxedo cat, a sandy cat, a penguin,
+an owl, a little robot, a rowing crew and a pirate. Each is a JSON file in
+`sprites/`: a palette and the same 18 frames of 24x15 cells, drawn at 2px a cell. `seamux sprites` turns each
 into one SVG sheet (its frames side by side, as a `data:` image) in the page's
 generated `SPRITES` block, along with the `sp-*` keyframes that step through
 them, and writes the same grids to the app's `app/ui/sprites.gen.ts`.
