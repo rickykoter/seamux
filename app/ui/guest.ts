@@ -14,7 +14,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
-import { badge, canRejoin, canType, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, joinHistory, keyGoesOn, next, outText, people, tokenOf, type Event, type Person, type Screen } from "./guest_model";
+import { badge, canRejoin, canType, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, joinHistory, keyGoesOn, next, outText, people, tokenOf, type Event, type Person, type Screen, isGrid, pickPage, pickTab, tabsOf, type Page, type PageKind } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const bar = { title: $("title"), people: $("people"), badge: $("badge") };
@@ -331,22 +331,33 @@ function go(e: Event): void {
 }
 
 // ------------------------------------------------------------ the pages
-// The workspace's plan and review pages (pages.rs), read-only: a switcher
-// over what the host's app lists, and the chosen page in a sandboxed frame
-// that reloads when its file changes. The key came with admitted and works
-// only while this guest is in.
+// The workspace's pages (pages.rs, extras.rs), read-only, in tabs by kind:
+// Claude's question, plans, reviews, the PR card, and (while the host's
+// switch is on) charts, pictures and recordings, evidence, scenarios and
+// artifact links. Pictures and evidence show as a grid of thumbnails, a
+// click opens one full width; everything else is a page in a sandboxed
+// frame that reloads when its file changes. The key came with admitted and
+// works only while this guest is in. Nothing here takes the keyboard from
+// the terminal.
 
-type Page = { kind: "plan" | "review"; id: string; label: string; state: string; stamp: string };
 let pageKey = "";
 let pages: Page[] = [];
+let tab: PageKind | "" = "";
 let shown = "";
 let shownStamp = "";
+let enlarged = "";
+let gridSig = "";
 let pageTimer = 0;
 const pagesEl = $("pages");
 const pagesEmpty = $("pages-empty");
+const tabBar = document.createElement("div");
+tabBar.className = "page-tabs";
+tabBar.setAttribute("role", "tablist");
+tabBar.setAttribute("aria-label", "Workspace pages");
 const pick = document.createElement("select");
 pick.className = "page-pick";
 pick.setAttribute("aria-label", "Which page");
+pick.tabIndex = -1;
 const frame = document.createElement("iframe");
 frame.className = "page-frame";
 // An origin of its own, scripts for its own drawing, nothing else.
@@ -358,6 +369,10 @@ pageHead.className = "page-head";
 const pageState = document.createElement("span");
 pageState.className = "page-state";
 pageHead.append(pick, pageState);
+const grid = document.createElement("div");
+grid.className = "page-grid";
+const big = document.createElement("div");
+big.className = "page-big";
 pick.onchange = () => {
   shown = pick.value;
   shownStamp = "";
@@ -365,7 +380,14 @@ pick.onchange = () => {
 };
 
 const pageUrl = (key: string, rest = "") => `/pages/${encodeURIComponent(pageKey)}/${key}${rest}`;
-const keyOf = (p: Page) => `${p.kind}/${p.id}`;
+const urlOf = (p: Page) => pageUrl(`${p.kind}/${p.id}`, `?v=${encodeURIComponent(p.stamp)}`);
+
+/** A control that never takes the keyboard from the terminal. */
+function noFocus<T extends HTMLElement>(e: T): T {
+  e.tabIndex = -1;
+  e.addEventListener("mousedown", (ev) => ev.preventDefault());
+  return e;
+}
 
 async function pollPages(): Promise<void> {
   clearTimeout(pageTimer);
@@ -377,43 +399,133 @@ async function pollPages(): Promise<void> {
     // The socket will say if the share ended.
   }
   if (!pageKey) return;
-  if (!pages.some((p) => keyOf(p) === shown)) {
-    shown = pages[0] ? keyOf(pages[0]) : "";
-    shownStamp = "";
-  }
   drawPages();
   pageTimer = window.setTimeout(() => void pollPages(), document.hidden ? 10000 : 2500);
 }
 
 function drawPages(): void {
-  const cur = pages.find((p) => keyOf(p) === shown);
-  pagesEmpty.hidden = !!cur;
-  pageHead.hidden = frame.hidden = !cur;
-  if (!cur) {
+  const tabs = tabsOf(pages);
+  const was = tab;
+  tab = pickTab(tabs, tab);
+  if (tab !== was) {
+    shown = "";
+    shownStamp = "";
+    enlarged = "";
+    gridSig = "";
+  }
+  const t = tabs.find((x) => x.kind === tab);
+  pagesEmpty.hidden = !!t;
+  tabBar.hidden = !t;
+  if (!tabBar.isConnected) pagesEl.append(tabBar, pageHead, frame, grid, big);
+  tabBar.replaceChildren(
+    ...tabs.map((x) => {
+      const b = noFocus(el("button", `page-tab${x.kind === tab ? " on" : ""}`, x.pages.length > 1 ? `${x.label} ${x.pages.length}` : x.label));
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(x.kind === tab));
+      b.onclick = () => {
+        tab = x.kind;
+        shown = "";
+        shownStamp = "";
+        enlarged = "";
+        gridSig = "";
+        drawPages();
+      };
+      return b;
+    }),
+  );
+  if (!t) {
+    pageHead.hidden = frame.hidden = grid.hidden = big.hidden = true;
     frame.removeAttribute("src");
     return;
   }
-  if (!pageHead.isConnected) pagesEl.append(pageHead, frame);
+  if (isGrid(t.kind)) {
+    pageHead.hidden = frame.hidden = true;
+    frame.removeAttribute("src");
+    drawGrid(t.pages);
+    return;
+  }
+  grid.hidden = big.hidden = true;
+  shown = pickPage(t, shown);
+  const cur = t.pages.find((p) => p.id === shown)!;
+  pageHead.hidden = frame.hidden = false;
+  pick.hidden = t.pages.length < 2;
   pick.replaceChildren(
-    ...pages.map((p) => {
+    ...t.pages.map((p) => {
       const o = document.createElement("option");
-      o.value = keyOf(p);
-      o.textContent = `${p.kind === "plan" ? "Plan" : "Review"}: ${p.label}`;
+      o.value = p.id;
+      o.textContent = p.label;
       return o;
     }),
   );
   pick.value = shown;
-  pageState.textContent = cur.state;
+  pageState.textContent = t.pages.length < 2 ? [cur.label, cur.state].filter(Boolean).join(" · ") : cur.state;
   // Reload only when the file changed: a reload loses the guest's scroll.
   if (cur.stamp !== shownStamp) {
     shownStamp = cur.stamp;
-    frame.src = pageUrl(shown) + `?v=${encodeURIComponent(cur.stamp)}`;
+    frame.src = urlOf(cur);
   }
 }
 
+/** The grid of thumbnails, or one picture or recording full width. */
+function drawGrid(items: Page[]): void {
+  const one = items.find((p) => p.id === enlarged);
+  if (!one) enlarged = "";
+  grid.hidden = !!one;
+  big.hidden = !one;
+  if (one) {
+    if (big.dataset.id === one.id + one.stamp) return;
+    big.dataset.id = one.id + one.stamp;
+    const back = noFocus(el("button", "page-back", "← All"));
+    back.type = "button";
+    back.onclick = () => {
+      enlarged = "";
+      big.dataset.id = "";
+      drawPages();
+    };
+    const media = one.state === "video" ? Object.assign(el("video"), { controls: true, autoplay: true, muted: true, playsInline: true }) : el("img");
+    media.className = "page-big-media";
+    (media as HTMLImageElement | HTMLVideoElement).src = urlOf(one);
+    if (media instanceof HTMLImageElement) media.alt = one.label;
+    noFocus(media);
+    big.replaceChildren(el("div", "page-big-head"), media);
+    big.firstElementChild!.append(back, el("span", "page-big-label", one.label));
+    return;
+  }
+  big.dataset.id = "";
+  // Rebuilt only when the items change, so thumbnails don't flicker.
+  const sig = items.map((p) => p.id + p.stamp).join("|");
+  if (sig === gridSig) return;
+  gridSig = sig;
+  grid.replaceChildren(
+    ...items.map((p) => {
+      const cell = noFocus(el("button", "page-cell"));
+      cell.type = "button";
+      cell.title = p.label;
+      const thumb = p.state === "video" ? Object.assign(el("video"), { muted: true, preload: "metadata", playsInline: true }) : Object.assign(el("img"), { loading: "lazy", alt: p.label });
+      thumb.className = "page-thumb";
+      (thumb as HTMLImageElement | HTMLVideoElement).src = urlOf(p);
+      cell.append(thumb, el("span", "page-cell-label", p.label));
+      if (p.state === "video") {
+        const play = el("span", "page-cell-play");
+        play.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 2l5 3-5 3z" fill="currentColor"/></svg>';
+        cell.append(play);
+      }
+      cell.onclick = () => {
+        enlarged = p.id;
+        drawPages();
+      };
+      return cell;
+    }),
+  );
+}
+
 function watchPages(): void {
+  tab = "";
   shown = "";
   shownStamp = "";
+  enlarged = "";
+  gridSig = "";
   void pollPages();
 }
 
