@@ -711,13 +711,23 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Re
             let out: Vec<Value> = list
                 .iter()
                 .map(|p| {
-                    let stamp = pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default();
+                    let stamp = match &p.html {
+                        Some(h) => pages::stamp_of(h),
+                        None => pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default(),
+                    };
                     json!({"kind": p.kind, "id": p.id, "label": p.label, "state": p.state, "stamp": stamp})
                 })
                 .collect();
             respond(conn, 200, "application/json", Value::Array(out).to_string().as_bytes())
         }
         [_, kind, id] | [_, kind, id, "stamp"] if pages::listed(&list, kind, id) => {
+            // A page rendered here (the PR card) comes with its listing.
+            if let Some(html) = list.iter().find(|p| p.kind == *kind && p.id == *id).and_then(|p| p.html.as_deref()) {
+                if parts.len() == 4 {
+                    return respond(conn, 200, "text/plain", pages::stamp_of(html).as_bytes());
+                }
+                return respond_with(conn, 200, "text/html; charset=utf-8", html.as_bytes(), pages::card_headers());
+            }
             let Some(file) = pages::file_for(kind, id) else { return respond(conn, 404, "text/plain", b"not found") };
             if parts.len() == 4 {
                 return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());

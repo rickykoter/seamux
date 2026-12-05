@@ -32,6 +32,13 @@ fn dirs() -> &'static (PathBuf, PathBuf) {
         std::fs::write(plans.join("gamma.working.html"), "<!doctype html><title>gamma, another workspace's</title>").unwrap();
         std::fs::write(reviews.join("alpha-inc1.html"), "<!doctype html><title>alpha inc 1 review</title>").unwrap();
         std::fs::write(root.join("secret.html"), "outside both folders").unwrap();
+        // Claude's open question, as deep-plan writes it: the page with its
+        // buttons disabled, and a .json holding paths and a socket.
+        let asks = plans.join("asks");
+        std::fs::create_dir_all(&asks).unwrap();
+        std::fs::write(asks.join("20261205-101010-ab12.html"), "<!doctype html><title>Expired codes</title><h1>Should expired codes return 422?</h1><button disabled title=\"pick 1 - available when served\">422</button>").unwrap();
+        std::fs::write(asks.join("20261205-101010-ab12.json"), "{\"cwd\":\"/Users/someone/repo\",\"tmux\":{\"socket\":\"/tmp/s.sock\"}}").unwrap();
+        std::fs::write(asks.join("20261205-111111-cd34.html"), "<!doctype html><title>another workspace's question</title>").unwrap();
         // SAFETY of set_var: once, before any test here reads the env.
         std::env::set_var("DEEP_PLAN_PLANS_DIR", &plans);
         std::env::set_var("LOOKOUT_REVIEWS_DIR", &reviews);
@@ -67,7 +74,7 @@ impl Drop for Tmux {
 /// The pages the "app" lists: alpha's plan and review, and beta's plan.
 /// gamma has a file but is not listed.
 fn listing() -> Arc<Mutex<Vec<PageRef>>> {
-    let p = |kind: &str, id: &str| PageRef { kind: kind.into(), id: id.into(), label: id.into(), state: "working".into() };
+    let p = |kind: &str, id: &str| PageRef { kind: kind.into(), id: id.into(), label: id.into(), state: "working".into(), ..Default::default() };
     Arc::new(Mutex::new(vec![p("plan", "alpha"), p("review", "alpha-inc1"), p("plan", "beta")]))
 }
 
@@ -239,7 +246,7 @@ fn pages_host() {
     std::fs::copy(std::env::var("SEAMUX_PAGES_PLAN").unwrap(), plans.join("real.working.html")).unwrap();
     std::fs::copy(std::env::var("SEAMUX_PAGES_REVIEW").unwrap(), reviews.join("real-inc1.html")).unwrap();
     let t = Tmux::new();
-    let p = |kind: &str, id: &str, label: &str| PageRef { kind: kind.into(), id: id.into(), label: label.into(), state: "working inc 5/5".into() };
+    let p = |kind: &str, id: &str, label: &str| PageRef { kind: kind.into(), id: id.into(), label: label.into(), state: "working inc 5/5".into(), ..Default::default() };
     let mut o = Options::new(Target { socket: t.1.clone(), session: "s".into() });
     o.pages = Some(Arc::new(move || vec![p("plan", "real", "share-session"), p("review", "real-inc1", "share-session inc 1")]));
     o.assets = Some(assets_from_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dist")));
@@ -260,4 +267,70 @@ fn pages_host() {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// The always-on pages: alpha's open question and its PR card, beside the
+/// plan and review (plan share-guest-pages).
+fn listing_with_ask_and_pr() -> Arc<Mutex<Vec<PageRef>>> {
+    use seamux_app::share::pages::{pr_card, PrCard};
+    let l = listing();
+    let card = PrCard { n: "328".into(), url: "https://github.com/o/r/pull/328".into(), state: "open".into(), ci: "pass".into(), review: "".into(), branch: "dev/<alpha>".into() };
+    l.lock().unwrap().push(PageRef { kind: "ask".into(), id: "20261205-101010-ab12".into(), label: "Expired codes".into(), state: "waiting".into(), html: None });
+    l.lock().unwrap().push(PageRef { kind: "pr".into(), id: "card".into(), label: "#328".into(), state: "pass".into(), html: Some(pr_card(&card)) });
+    l
+}
+
+#[test]
+fn claudes_open_question_is_served_read_only_and_its_json_never() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new();
+    let s = start(&t, listing_with_ask_and_pr());
+    let (_c, v) = admitted(&s);
+    let key = v["pageKey"].as_str().unwrap().to_string();
+    let (st, head, body) = req(s.port(), "GET", &format!("/pages/{key}/ask/20261205-101010-ab12"));
+    assert!(st.contains("200") && body.contains("Should expired codes return 422?"), "{st}");
+    assert!(body.contains("disabled") && !body.contains("__TOKEN__") && !body.contains("ask.js"), "read-only: no token, no boot");
+    assert!(head.contains("sandbox allow-scripts"), "sandboxed like the other pages");
+    for bad in [
+        format!("/pages/{key}/ask/20261205-101010-ab12.json"),
+        format!("/pages/{key}/ask/20261205-111111-cd34"),
+        format!("/pages/{key}/ask/../alpha.working"),
+    ] {
+        let (st, _, body) = req(s.port(), "GET", &bad);
+        assert!(st.contains("404"), "{bad}: {st}");
+        assert!(!body.contains("/Users/someone") && !body.contains("s.sock"), "{bad}");
+    }
+}
+
+#[test]
+fn the_pr_card_is_rendered_listed_and_stamped() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new();
+    let list = listing_with_ask_and_pr();
+    let s = start(&t, list.clone());
+    let (_c, v) = admitted(&s);
+    let key = v["pageKey"].as_str().unwrap().to_string();
+    let (_, _, body) = req(s.port(), "GET", &format!("/pages/{key}/list"));
+    let pages: Vec<Value> = serde_json::from_str(&body).unwrap();
+    let pr = pages.iter().find(|p| p["kind"] == "pr").expect("the card is listed");
+    assert_eq!((pr["id"].as_str(), pr["label"].as_str()), (Some("card"), Some("#328")));
+    assert!(!body.contains("html") && !body.contains("/Users/"), "the listing carries no page body and no paths");
+    let (st, head, card) = req(s.port(), "GET", &format!("/pages/{key}/pr/card"));
+    assert!(st.contains("200") && card.contains("#328") && card.contains("passing") && card.contains("dev/&lt;alpha&gt;"), "{card}");
+    assert!(head.contains("allow-popups-to-escape-sandbox") && !head.contains("allow-scripts"), "no scripts in the card: {head}");
+    let stamp = req(s.port(), "GET", &format!("/pages/{key}/pr/card/stamp")).2;
+    assert_eq!(stamp, pr["stamp"].as_str().unwrap());
+    // CI goes red: the card and its stamp change.
+    {
+        use seamux_app::share::pages::{pr_card, PrCard};
+        let mut l = list.lock().unwrap();
+        let p = l.iter_mut().find(|p| p.kind == "pr").unwrap();
+        p.html = Some(pr_card(&PrCard { n: "328".into(), ci: "fail".into(), ..Default::default() }));
+    }
+    assert_ne!(req(s.port(), "GET", &format!("/pages/{key}/pr/card/stamp")).2, stamp);
+    assert!(req(s.port(), "GET", &format!("/pages/{key}/pr/card")).2.contains("failing"));
 }

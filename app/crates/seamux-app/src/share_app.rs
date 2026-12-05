@@ -219,22 +219,32 @@ fn title_of(surface: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.clone())
 }
 
-/// The plan and review pages the views list for `surface`'s workspace:
-/// never its scenarios or asks (pages::from_view).
+/// The pages the views list for `surface`'s workspace that guests always
+/// get: its plan, reviews and Claude's open question (pages::from_view),
+/// and its PR card, rendered from the views' PR summary.
 fn pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
+    use seamux_app::share::pages::{pr_card, PageRef, PrCard};
     let Some(ws) = crate::wall_app::last_frame().and_then(|f| f.tiles.iter().find(|t| t.surface == surface).map(|t| t.workspace.clone())) else {
         return Vec::new();
     };
     let Some(views) = crate::views_app::views_frame() else { return Vec::new() };
-    views
+    let mut out: Vec<PageRef> = views
         .pages
         .iter()
         .filter(|p| p.ws.eq_ignore_ascii_case(&ws))
         .filter_map(|p| {
             let (kind, id) = seamux_app::share::pages::from_view(&p.kind, &p.path)?;
-            Some(seamux_app::share::pages::PageRef { kind, id, label: p.label.clone(), state: p.state.clone() })
+            Some(PageRef { kind, id, label: p.label.clone(), state: p.state.clone(), html: None })
         })
-        .collect()
+        .collect();
+    // The views key the PR summary and branch by the workspace as the tiles carry it.
+    if let Some(pr) = views.pr.iter().find(|(k, _)| k.eq_ignore_ascii_case(&ws)).map(|(_, v)| v) {
+        let branch = views.branches.iter().find(|(k, _)| k.eq_ignore_ascii_case(&ws)).map(|(_, v)| v.clone()).unwrap_or_default();
+        let card = PrCard { n: pr.n.clone(), url: pr.url.clone(), state: pr.state.clone(), ci: pr.ci.clone(), review: pr.review.clone(), branch };
+        let label = if pr.n.is_empty() { "CI".to_string() } else { format!("#{}", pr.n) };
+        out.push(PageRef { kind: "pr".into(), id: "card".into(), label, state: pr.ci.clone(), html: Some(pr_card(&card)) });
+    }
+    out
 }
 
 /// Start the tunnel for `share`, then watch it: the share ending stops the
