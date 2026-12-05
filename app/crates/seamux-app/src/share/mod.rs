@@ -9,6 +9,7 @@
 pub mod invite;
 pub mod pages;
 pub mod server;
+pub mod transcript;
 pub mod tunnel;
 pub mod ws;
 

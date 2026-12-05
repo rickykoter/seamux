@@ -164,6 +164,19 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         // The workspace's plan and review pages, as the Dock lists them now.
         let surface = surface_id.clone();
         opts.pages = Some(Arc::new(move || pages_of(&surface)));
+        // The pane's Claude transcript, for a guest's history view while
+        // Claude Code is on the alternate screen (plan share-guest-transcript).
+        // Looked up per request: a new session or /clear changes it.
+        let surface = surface_id.clone();
+        opts.transcript = Some(Arc::new(move || {
+            let pane = crew_core::status::read(&crew_core::status::pane_dir(), &surface)?;
+            // An ended Claude's record still names its session: another
+            // full-screen program (vim, less) must not show that old talk.
+            if pane.state == "ended" {
+                return None;
+            }
+            crew_core::bgshells::transcript_of(&crew_core::py::home(), &pane.session)
+        }));
         // The guest page, from the app's own bundle (vite's guest.html entry).
         if let Some(app) = app().get() {
             let app = app.clone();

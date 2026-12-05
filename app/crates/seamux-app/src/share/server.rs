@@ -134,13 +134,20 @@ pub struct Options {
     pub title: String,
     /// The workspace's plan and review pages guests may read. None: none.
     pub pages: Option<PageList>,
+    /// The shared pane's Claude transcript, looked up on each history
+    /// request (a new session or /clear changes it). None: tmux's only.
+    pub transcript: Option<TranscriptOf>,
 }
+
+/// Where the shared pane's Claude session keeps its transcript, if it has one.
+pub type TranscriptOf = Arc<dyn Fn() -> Option<std::path::PathBuf> + Send + Sync>;
 
 impl Options {
     pub fn new(target: Target) -> Options {
         Options {
             assets: None,
             pages: None,
+            transcript: None,
             title: target.session.clone(),
             target,
             ttl: Duration::from_secs(12 * 3600),
@@ -469,8 +476,22 @@ fn tick_loop(sh: Arc<Shared>) {
 /// when the pane has no history or tmux can't be read in TMUX_WAIT.
 /// The target is "=<session>:": the session's active pane (a bare "=s"
 /// names no pane for capture-pane).
-pub fn history(t: &Target, lines: u64) -> (String, usize) {
+///
+/// A pane on the alternate screen (Claude Code full screen) has no tmux
+/// history: when `transcript` names its Claude session's transcript, the
+/// rows are that transcript's, rendered by transcript.rs (plan
+/// share-guest-transcript), under the same cap.
+pub fn history(t: &Target, lines: u64, transcript: Option<&TranscriptOf>) -> (String, usize) {
     let pane = format!("={}:", t.session);
+    // The screen first: the transcript is looked for (a scan of the
+    // projects folder) only for a pane on the alternate screen.
+    if let Some(find) = transcript {
+        let alt = tmux_read(t, &["display-message", "-p", "-t", &pane, "#{alternate_on}"]).is_some_and(|s| s.trim() == "1");
+        if let Some(path) = alt.then(|| find()).flatten() {
+            let rows = super::transcript::rows(&path, lines as usize);
+            return capped(rows.iter().map(String::as_str).collect());
+        }
+    }
     // capture-pane prints one empty row for an empty history, which reads
     // the same as one blank row: the size says which.
     let size: u64 = tmux_read(t, &["display-message", "-p", "-t", &pane, "#{history_size}"]).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
@@ -481,7 +502,12 @@ pub fn history(t: &Target, lines: u64) -> (String, usize) {
     let Some(text) = tmux_read(t, &["capture-pane", "-p", "-e", "-S", &format!("-{lines}"), "-E", "-1", "-t", &pane]) else {
         return (String::new(), 0);
     };
-    let mut rows: Vec<&str> = text.lines().collect();
+    capped(text.lines().collect())
+}
+
+/// Rows joined by CRLF, and how many, at most HISTORY_MAX_BYTES once
+/// encoded as a JSON string: past it, the oldest rows are left out.
+fn capped(mut rows: Vec<&str>) -> (String, usize) {
     // Each row as it will weigh in the reply: JSON escapes a control byte
     // (ESC above all) as six bytes, and the row ends in an escaped CRLF.
     let weigh = |r: &str| r.len() + r.bytes().filter(|b| *b < 0x20 || *b == b'"' || *b == b'\\').map(|b| if b < 0x20 { 5 } else { 1 }).sum::<usize>() + 4;
@@ -938,6 +964,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                     last_history = Some(Instant::now());
                     history_busy.store(true, Ordering::SeqCst);
                     let (target, htx, busy) = (sh.opts.target.clone(), tx.clone(), history_busy.clone());
+                    let transcript_of = sh.opts.transcript.clone();
                     std::thread::spawn(move || {
                         // Cleared however the read ends, a panic included.
                         struct Done(Arc<std::sync::atomic::AtomicBool>);
@@ -947,7 +974,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                             }
                         }
                         let _done = Done(busy);
-                        let (data, rows) = history(&target, lines);
+                        let (data, rows) = history(&target, lines, transcript_of.as_ref());
                         let _ = htx.send(Out::Text(json!({"t": "history", "id": rid, "data": data, "rows": rows}).to_string()));
                     });
                 }
