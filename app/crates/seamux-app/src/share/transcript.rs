@@ -30,27 +30,43 @@ const RED: &str = "\x1b[31m";
 const ACCENT: &str = "\x1b[36m";
 const OFF: &str = "\x1b[0m";
 
-/// The rows of the transcript at `path`, read from its last TAIL_BYTES.
-pub fn rows(path: &Path) -> Vec<String> {
-    rows_of(&tail(path, TAIL_BYTES))
+/// The last `n` rows of the transcript at `path`, from its last TAIL_BYTES.
+/// Entries are rendered from the end back, only until there are enough.
+pub fn rows(path: &Path, n: usize) -> Vec<String> {
+    last_rows(&tail(path, TAIL_BYTES), n)
 }
 
-/// The end of a file from a line start, or "" when it can't be read.
+/// The end of a file from a line start, or "" when it can't be read. Like
+/// crew-core's bgshells::tail, but it keeps the bytes as they are (that one
+/// strips terminal escapes for a shell's output) and keeps the first line
+/// when the cut falls right after a newline.
 fn tail(path: &Path, max: u64) -> String {
     let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let from = len.saturating_sub(max);
-    if f.seek(SeekFrom::Start(from)).is_err() {
+    // Read one byte before the cut, to see whether it falls on a line start.
+    let start = from.saturating_sub(1);
+    if f.seek(SeekFrom::Start(start)).is_err() {
         return String::new();
     }
     let mut buf = Vec::new();
     let _ = f.read_to_end(&mut buf);
-    let s = String::from_utf8_lossy(&buf).into_owned();
-    if from > 0 {
-        s.split_once('\n').map(|(_, r)| r.to_string()).unwrap_or_default()
-    } else {
-        s
+    if from == 0 {
+        return String::from_utf8_lossy(&buf).into_owned();
     }
+    let s = String::from_utf8_lossy(&buf);
+    // From the first newline at or after the byte before the cut: a line
+    // that starts exactly at the cut is whole and kept.
+    s.split_once('\n').map(|(_, r)| r.to_string()).unwrap_or_default()
+}
+
+/// One entry's rows, and whether it is only tool results (drawn right under
+/// the call, with no blank row between).
+fn entry(v: &Value) -> (Vec<String>, bool) {
+    let rows = entry_rows(v);
+    let blocks = v["message"]["content"].as_array();
+    let result_only = v["type"] == "user" && blocks.is_some_and(|b| !b.is_empty() && b.iter().all(|b| b["type"] == "tool_result"));
+    (rows, result_only)
 }
 
 /// Rows for transcript JSONL text, a blank row between entries.
@@ -58,18 +74,48 @@ pub fn rows_of(jsonl: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in jsonl.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        let entry = entry_rows(&v);
-        if entry.is_empty() {
+        let (rows, result_only) = entry(&v);
+        if rows.is_empty() {
             continue;
         }
-        // A tool's result sits right under its call, as Claude Code draws it.
-        let result_only = entry[0].contains("⎿");
         if !out.is_empty() && !result_only {
             out.push(String::new());
         }
-        out.extend(entry);
+        out.extend(rows);
     }
     out
+}
+
+/// The last `n` of rows_of(jsonl), rendering entries from the end back only
+/// until there are enough: a guest's append asks for a few rows of a
+/// transcript that may hold thousands.
+pub fn last_rows(jsonl: &str, n: usize) -> Vec<String> {
+    let mut groups: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut count = 0;
+    for line in jsonl.lines().rev() {
+        if count >= n + 1 {
+            break;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let (rows, result_only) = entry(&v);
+        if rows.is_empty() {
+            continue;
+        }
+        // Its rows, and the blank row before it unless it is a tool result:
+        // past n plus that blank, the rows built hold the last n.
+        count += rows.len() + usize::from(!result_only);
+        groups.push((rows, result_only));
+    }
+    groups.reverse();
+    let mut out: Vec<String> = Vec::new();
+    for (rows, result_only) in groups {
+        if !out.is_empty() && !result_only {
+            out.push(String::new());
+        }
+        out.extend(rows);
+    }
+    let from = out.len().saturating_sub(n);
+    out.split_off(from)
 }
 
 fn entry_rows(v: &Value) -> Vec<String> {
@@ -267,6 +313,38 @@ mod tests {
         assert_eq!(r[0].chars().count(), "● Grep()".chars().count() + SUMMARY);
         assert!(r[0].ends_with("…)"));
         assert_eq!(r[1], "  ⎿  (no output)");
+    }
+
+    #[test]
+    fn a_prompt_that_contains_the_result_mark_still_gets_its_blank_row() {
+        let r = plain(&rows_of(&[
+            line(json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}})),
+            line(json!({"type": "user", "message": {"content": "⎿  Read 40 lines, why?"}})),
+        ].join("\n")));
+        assert_eq!(r, ["● done", "", "› ⎿  Read 40 lines, why?"]);
+    }
+
+    #[test]
+    fn the_last_rows_are_the_end_of_all_the_rows() {
+        let f = fixture();
+        let all = rows_of(&f);
+        for n in 0..=all.len() + 2 {
+            let want = &all[all.len().saturating_sub(n)..];
+            assert_eq!(last_rows(&f, n), want, "n={n}");
+        }
+    }
+
+    #[test]
+    fn a_cut_right_after_a_newline_keeps_the_whole_next_line() {
+        let dir = std::env::temp_dir().join(format!("seamux-transcript-cut-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("t.jsonl");
+        std::fs::write(&p, "first line\nsecond line\n").unwrap();
+        // The cut falls exactly at the start of "second line".
+        assert_eq!(tail(&p, "second line\n".len() as u64), "second line\n");
+        // Inside "second line": the partial line goes.
+        assert_eq!(tail(&p, 5), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

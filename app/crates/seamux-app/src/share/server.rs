@@ -475,14 +475,15 @@ fn tick_loop(sh: Arc<Shared>) {
 /// history: when `transcript` names its Claude session's transcript, the
 /// rows are that transcript's, rendered by transcript.rs (plan
 /// share-guest-transcript), under the same cap.
-pub fn history(t: &Target, lines: u64, transcript: Option<&std::path::Path>) -> (String, usize) {
+pub fn history(t: &Target, lines: u64, transcript: Option<&TranscriptOf>) -> (String, usize) {
     let pane = format!("={}:", t.session);
-    if let Some(path) = transcript {
+    // The screen first: the transcript is looked for (a scan of the
+    // projects folder) only for a pane on the alternate screen.
+    if let Some(find) = transcript {
         let alt = tmux_read(t, &["display-message", "-p", "-t", &pane, "#{alternate_on}"]).is_some_and(|s| s.trim() == "1");
-        if alt {
-            let all = super::transcript::rows(path);
-            let from = all.len().saturating_sub(lines as usize);
-            return capped(all[from..].iter().map(String::as_str).collect());
+        if let Some(path) = alt.then(|| find()).flatten() {
+            let rows = super::transcript::rows(&path, lines as usize);
+            return capped(rows.iter().map(String::as_str).collect());
         }
     }
     // capture-pane prints one empty row for an empty history, which reads
@@ -964,8 +965,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                             }
                         }
                         let _done = Done(busy);
-                        let path = transcript_of.as_ref().and_then(|f| f());
-                        let (data, rows) = history(&target, lines, path.as_deref());
+                        let (data, rows) = history(&target, lines, transcript_of.as_ref());
                         let _ = htx.send(Out::Text(json!({"t": "history", "id": rid, "data": data, "rows": rows}).to_string()));
                     });
                 }
