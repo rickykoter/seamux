@@ -333,7 +333,7 @@ pub fn from_view(kind: &str, path: &str) -> Option<(String, String)> {
 // Pages are written for the host: a plan's checks name their commands and
 // logs by absolute path, Claude's scratchpad paths carry the session id,
 // a link may carry a token. Before a guest reads any page or label, those
-// are cut: the home folder reads as ~, Claude's temp folders as <tmp>,
+// are cut: a home folder reads as ~, a temp path as <tmp>,
 // session ids as <id>, and a token= or key= value as "…".
 
 /// Where a path ends inside HTML or prose.
@@ -363,7 +363,9 @@ pub fn scrub_with(text: &str, homes: &[&str]) -> String {
     while i < b.len() {
         let rest = &text[i..];
         let prev = if i > 0 { b[i - 1] } else { b' ' };
-        if ["/private/tmp/claude-", "/tmp/claude-", "/private/var/folders/"].iter().any(|t| rest.starts_with(t)) {
+        // A path starts where no name character runs into it.
+        let starts = !(prev.is_ascii_alphanumeric() || b"._-".contains(&prev));
+        if starts && ["/private/", "/tmp/", "/var/folders/"].iter().any(|t| rest.starts_with(t)) {
             out.push_str("<tmp>");
             i = path_end(b, i);
             continue;
@@ -372,6 +374,17 @@ pub fn scrub_with(text: &str, homes: &[&str]) -> String {
             out.push('~');
             i += h.len();
             continue;
+        }
+        // Anyone's home folder, not only this host's: /Users/<name>, /home/<name>.
+        if starts {
+            if let Some(t) = ["/Users/", "/home/"].iter().find(|t| rest.starts_with(**t)) {
+                let n = b[i + t.len()..].iter().take_while(|c| c.is_ascii_alphanumeric() || b"._-".contains(c)).count();
+                if n > 0 {
+                    out.push('~');
+                    i += t.len() + n;
+                    continue;
+                }
+            }
         }
         if let Some(h) = spelled.iter().find(|h| rest.starts_with(h.as_str())) {
             out.push('~');
@@ -441,7 +454,9 @@ mod tests {
         assert!(s.contains("~/.claude/projects/~-code-x/<id>.jsonl"), "{s}");
         assert!(s.contains("token=…\"") && s.contains("session_…"), "{s}");
         assert!(s.contains("claude.ai/artifact/9b3c2a10-1111-4222-8333-444455556666"), "an artifact link keeps its id: {s}");
-        assert!(s.contains(&format!("{home}c/other")), "another user's folder is not the home: {s}");
+        assert!(s.contains("~/other"), "another user's folder is cut too: {s}");
+        let s = scrub_with("root /home/dev/repo/x.rs and /var/folders/q1/T/scn-1/repo/plan.md and /tmp/scn/w and /private/etc but src/tmp/keep and https://x.dev/tmp/keep", &[]);
+        assert_eq!(s, "root ~/repo/x.rs and <tmp> and <tmp> and <tmp> but src/tmp/keep and https://x.dev/tmp/keep");
         assert_eq!(scrub_with("café — plain", &[&home]), "café — plain");
     }
 

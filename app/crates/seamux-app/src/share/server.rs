@@ -998,7 +998,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let pty = match Pty::attach_guest(&sh.opts.target, cols, rows, ro_tmux) {
         Ok(p) => p,
         Err(e) => {
-            send_now(&mut conn, json!({"t": "ended", "why": "attach", "error": e}))?;
+            send_now(&mut conn, json!({"t": "ended", "why": "attach", "error": pages::scrub(&e.to_string())}))?;
             close(&mut conn);
             return Ok(());
         }
