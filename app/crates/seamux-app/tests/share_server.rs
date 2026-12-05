@@ -407,6 +407,9 @@ fn a_socket_that_only_pings_is_closed_at_the_hello_deadline() {
     o.hello_wait = Duration::from_millis(1200);
     let s = Share::start(o).unwrap();
     let mut c = Client::local(s.port());
+    // Set once, while the socket is surely open: macOS refuses the call
+    // (EINVAL) on a socket the server has already closed.
+    c.c.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
     let start = Instant::now();
     let mut closed = false;
     while start.elapsed() < Duration::from_secs(5) {
@@ -414,7 +417,6 @@ fn a_socket_that_only_pings_is_closed_at_the_hello_deadline() {
             closed = true;
             break;
         }
-        c.c.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
         match ws::read_message(&mut c.c, false, &mut c.partial) {
             Ok(Message::Close(_)) => {
                 closed = true;
