@@ -9,9 +9,11 @@
 //! invite is refused at once. A good one waits, as a knock the host sees,
 //! until the host allows or denies it or `knock_wait` passes. An allowed
 //! guest gets a tmux client of its own (Pty::attach_guest): its redraws go
-//! down as binary messages, its keys come up as binary messages (dropped
-//! here for a read-only guest, whatever tmux would do), and a
-//! {t:"resize"} sizes only its own client.
+//! down as binary messages, its keys come up as binary messages, and a
+//! {t:"resize"} sizes only its own client. A read-only guest's connection
+//! holds no writer to its client at all, so it types nothing: this server
+//! is what enforces read-only, since tmux's own read-only flag is off by
+//! default (Options::tmux_read_only says why).
 //!
 //! Every guest has a queue its own writer thread drains, so a slow guest
 //! stalls nobody else; a full queue ends that guest. Presence (who is in,
@@ -844,7 +846,10 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     // a failure leaves nothing behind.
     conn.set_read_timeout(None)?;
     let reader = pty.reader().map_err(std::io::Error::other)?;
-    let mut keys = pty.writer().map_err(std::io::Error::other)?;
+    // Only a read-write guest holds a way to write to its client at all: a
+    // read-only guest's connection never has one, so no message, now or
+    // added later, can type for them (tmux's read-only flag is off by default).
+    let mut keys = if level.writes() { Some(pty.writer().map_err(std::io::Error::other)?) } else { None };
     let writer = conn.try_clone()?;
     let listed = conn.try_clone()?;
     let psock = conn.try_clone()?;
@@ -893,10 +898,10 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     while pumped.is_ok() {
         match ws::read_message(&mut rd, true, &mut partial) {
             Ok(Message::Binary(b)) => {
-                if !level.writes() || b.is_empty() {
+                let Some(k) = keys.as_mut().filter(|_| !b.is_empty()) else {
                     continue;
-                }
-                if keys.write_all(&b).is_err() {
+                };
+                if k.write_all(&b).is_err() {
                     break;
                 }
                 let mut st = sh.st.lock().unwrap();
