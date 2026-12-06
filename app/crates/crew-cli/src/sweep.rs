@@ -89,19 +89,26 @@ fn git(cwd: &str, args: &[&str]) -> (i32, String) {
     }
 }
 
-/// f over items, eight at a time on their own threads, answers in items' order.
-/// Each card costs several git calls of ~20ms; one after another, a machine
-/// with dozens of worktrees waits seconds for the sweep's first card.
+/// f over items on eight threads, answers in items' order. Each card costs
+/// several git calls of ~20ms; one after another, a machine with dozens of
+/// worktrees waits seconds for the sweep's first card. Each thread takes the
+/// next item as it finishes one, so one slow item holds up no other.
 fn par<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let f = &f;
-    let mut out = Vec::with_capacity(items.len());
-    for chunk in items.chunks(8) {
-        std::thread::scope(|s| {
-            let hs: Vec<_> = chunk.iter().map(|x| s.spawn(move || f(x))).collect();
-            out.extend(hs.into_iter().map(|h| h.join().expect("a sweep worker panicked")));
-        });
-    }
-    out
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..items.len().min(8) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(x) = items.get(i) else { break };
+                let r = f(x);
+                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+            });
+        }
+    });
+    slots.into_iter().map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()).expect("a sweep worker panicked")).collect()
 }
 
 /// (primary checkout, linked worktree paths) of the repo cwd belongs to.
