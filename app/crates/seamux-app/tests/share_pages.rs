@@ -373,6 +373,8 @@ fn extras_fixture() -> &'static Extras {
         std::fs::write(sa.join("page.key"), "PAGEKEY-SECRET-0123456789abcdef").unwrap();
         std::fs::write(sa.join("evidence-20261205T101010/s1/shot.png"), b"\x89PNG judge").unwrap();
         std::fs::write(sa.join("evidence-20261205T101010/s1/clip.mp4"), b"judge video").unwrap();
+        std::fs::create_dir_all(sa.join("evidence-20261205T101010/s1/shots")).unwrap();
+        std::fs::write(sa.join("evidence-20261205T101010/s1/shots/deep.png"), b"\x89PNG deeper").unwrap();
         std::fs::write(sa.join("evidence-20261205T101010/s1/page.html"), "<script>evil</script>").unwrap();
         // A browser check's replay in the plan's runs folder.
         let run = plans.join("alpha.runs/inc1-flow-1");
@@ -545,6 +547,7 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     assert!(ev.iter().any(|l| l.contains("inc1-flow-1")) && ev.iter().any(|l| l.ends_with("shot.png")) && ev.iter().any(|l| l.ends_with("clip.mp4")), "{ev:?}");
     assert!(!ev.iter().any(|l| l.contains("page.html") || l.contains("trace")), "{ev:?}");
     assert!(!ev.iter().any(|l| l.contains("inc1-linked-2")), "a replay linked out of the runs folder: {ev:?}");
+    assert!(ev.iter().any(|l| l.ends_with("shots/deep.png")), "a picture a folder down in the evidence: {ev:?}");
     assert_eq!(of("chart").len(), 1, "a chart pane linked out of its folder is not listed");
 
     // Scenarios: in full, escaped, never the page key.
@@ -692,4 +695,24 @@ fn a_page_a_guest_reads_has_the_hosts_paths_and_session_ids_cut() {
 fn scrub_a_real_page() {
     let f = std::env::var("SEAMUX_SCRUB_FILE").unwrap();
     print!("{}", seamux_app::share::pages::scrub(&std::fs::read_to_string(f).unwrap()));
+}
+
+#[test]
+fn pictures_stop_at_media_max_newest_first() {
+    use seamux_app::share::extras::{extra_pages, WakeItem, MEDIA_MAX};
+    let dir = std::env::temp_dir().join(format!("seamux-share-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wake: Vec<WakeItem> = (0..MEDIA_MAX + 20)
+        .map(|i| {
+            let f = dir.join(format!("p{i:04}.png"));
+            std::fs::write(&f, b"\x89PNG").unwrap();
+            WakeItem { kind: "image".into(), title: format!("p{i:04}"), path: f.to_string_lossy().into_owned(), at: format!("{i:04}"), ..Default::default() }
+        })
+        .collect();
+    let got = extra_pages(&[], &wake, &[dir.clone()]);
+    let media: Vec<&str> = got.iter().filter(|p| p.kind == "media").map(|p| p.label.as_str()).collect();
+    assert_eq!(media.len(), MEDIA_MAX);
+    assert_eq!(media[0], format!("p{:04}", MEDIA_MAX + 19));
+    let _ = std::fs::remove_dir_all(&dir);
 }

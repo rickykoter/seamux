@@ -800,14 +800,15 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
 
 /// The pages behind the switch, gathered at most every EXTRAS_FRESH.
 fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
-    let mut c = sh.extras_cache.lock().unwrap();
-    if let Some((at, pages)) = c.as_ref() {
+    if let Some((at, pages)) = sh.extras_cache.lock().unwrap().as_ref() {
         if at.elapsed() < EXTRAS_FRESH {
             return pages.clone();
         }
     }
+    // Gathered without the lock held: one slow gather doesn't queue every
+    // other guest's request behind it.
     let pages = sh.opts.extra_pages.as_ref().map(|f| f()).unwrap_or_default();
-    *c = Some((Instant::now(), pages.clone()));
+    *sh.extras_cache.lock().unwrap() = Some((Instant::now(), pages.clone()));
     pages
 }
 

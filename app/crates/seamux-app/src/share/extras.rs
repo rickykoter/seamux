@@ -143,7 +143,26 @@ fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
         .collect()
 }
 
-/// The Wake's pictures and recordings, newest first.
+/// The files under `dir`, down to `depth` folders.
+fn files_under(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for p in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        if p.is_dir() {
+            if depth > 1 {
+                out.extend(files_under(&p, depth - 1));
+            }
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The most pictures and recordings a guest is offered, newest first: the
+/// Wake keeps up to 2000 rows, and each would be a page and a thumbnail.
+pub const MEDIA_MAX: usize = 100;
+
+/// The Wake's pictures and recordings, newest first, at most MEDIA_MAX.
 fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
     // Real paths, so a link out of the workspace doesn't pass for inside
     // it (file_page checks each file's real path against these).
@@ -163,6 +182,7 @@ fn media(wake: &[WakeItem], roots: &[PathBuf]) -> Vec<PageRef> {
         })
         // Once per real file: two links to one picture are one page.
         .filter(|p| seen_real.insert(p.id.clone()))
+        .take(MEDIA_MAX)
         .collect()
 }
 
@@ -201,10 +221,12 @@ fn evidence(slug: &str) -> Vec<PageRef> {
         let mut files = Vec::new();
         for s in std::fs::read_dir(&run).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             let sid = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            for f in std::fs::read_dir(&s).into_iter().flatten().flatten().map(|e| e.path()) {
+            // deep-plan keeps a run's evidence with its folders, so a picture
+            // may sit a level or two down (shots/a.png).
+            for f in files_under(&s, 3) {
                 // The judge's output: pictures and video only, never its text, HTML or SVG.
                 let Some(mime) = media_mime(&f).filter(|m| *m != "image/svg+xml") else { continue };
-                let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = f.strip_prefix(&s).unwrap_or(&f).to_string_lossy().into_owned();
                 files.push((format!("{slug} · scenario {sid} · {name}"), f, mime));
             }
         }

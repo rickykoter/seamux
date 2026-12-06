@@ -502,7 +502,7 @@ function drawGrid(items: Page[]): void {
       const cell = noFocus(el("button", "page-cell"));
       cell.type = "button";
       cell.title = p.label;
-      const thumb = p.state === "video" ? Object.assign(el("video"), { muted: true, preload: "metadata", playsInline: true }) : Object.assign(el("img"), { loading: "lazy", alt: p.label });
+      const thumb = p.state === "video" ? Object.assign(el("video"), { muted: true, preload: "none", playsInline: true }) : Object.assign(el("img"), { loading: "lazy", alt: p.label });
       thumb.className = "page-thumb";
       (thumb as HTMLImageElement | HTMLVideoElement).src = urlOf(p);
       cell.append(thumb, el("span", "page-cell-label", p.label));

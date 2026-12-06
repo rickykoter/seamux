@@ -281,7 +281,9 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
         })
         .collect();
     let run = match last["at"].as_str() {
-        Some(at) => format!("Last judged {} · {} at {threshold:.1}", esc(at), if last["pass"].as_bool() == Some(true) { "passed" } else { "not passed" }),
+        // A run with no scores (it errored or was stopped) judged nothing.
+        Some(at) if last["scores"].as_array().is_none_or(|s| s.is_empty()) => format!("The last run, {}, did not finish", esc(at)),
+        Some(at) => format!("Last judged {} · {} at {threshold}", esc(at), if last["pass"].as_bool() == Some(true) { "passed" } else { "not passed" }),
         None => "Not judged yet".to_string(),
     };
     format!(
@@ -423,9 +425,15 @@ fn scrub_in(text: &str, homes: &[String], html: bool) -> String {
             i += 36;
             continue;
         }
+        // A token or key only as a link's parameter (after ? or &, or &amp;'s
+        // ;), and a session id only as a word of its own, long and with a
+        // digit: a chart's `o.key=Object.keys(t)` or a `session_manager` is
+        // left alone.
         if let Some(t) = ["session_", "token=", "key="].iter().find(|t| rest.starts_with(**t)) {
-            let n = b[i + t.len()..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'-' || **c == b'_').count();
-            if n >= 6 {
+            let val = &b[i + t.len()..];
+            let n = val.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'-' || **c == b'_').count();
+            let cut = if *t == "session_" { starts && n >= 16 && val[..n].iter().any(|c| c.is_ascii_digit()) } else { b"?&;".contains(&prev) && n >= 6 };
+            if cut {
                 out.push_str(t);
                 out.push('…');
                 i += t.len() + n;
@@ -493,6 +501,13 @@ mod tests {
         assert_eq!(s, "cat …/system.log …/sh …/ping …/env node");
         let s = scrub_in("log /tmp/claude-1/x scratch 246d4ee5-6b1d-419a-929a-d4f2592c678e;", &[], true);
         assert_eq!(s, "log &lt;tmp&gt; scratch &lt;id&gt;;", "in HTML the stand-ins are escaped");
+        let unfinished = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"last": {"at": "2026-12-05T10:00:00Z", "pass": false, "error": "stopped", "scores": []}}));
+        assert!(unfinished.contains("did not finish") && !unfinished.contains("Last judged"), "{unfinished}");
+        let odd = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.85, "scores": [{"id": "s1", "score": 0.9}]}}));
+        assert!(odd.contains("at 0.85"), "{odd}");
+        let code = "o.key=Object.keys(t);var session_manager=1;monkey=bananas;a.token=tokenize(x)";
+        assert_eq!(scrub_with(code, &[]), code, "a chart's own code is left alone");
+        assert_eq!(scrub_with("x?a=1&amp;key=abcdef123 y", &[]), "x?a=1&amp;key=… y");
         assert_eq!(scrub_with("café — plain", &[&home]), "café — plain");
     }
 
