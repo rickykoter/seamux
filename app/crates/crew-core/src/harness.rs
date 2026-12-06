@@ -963,6 +963,16 @@ pub fn doctor(r: &Registry) -> Vec<(&'static str, String)> {
     out
 }
 
+/// Whether `h`'s program is on PATH (or, for a path, executable there):
+/// what the New workspace form offers.
+pub fn installed(h: &Harness) -> bool {
+    let prog = match h.kind {
+        Kind::Generic => h.command.split_whitespace().next().unwrap_or_default().to_string(),
+        _ => h.command.clone(),
+    };
+    which(&prog).is_some()
+}
+
 fn which(prog: &str) -> Option<PathBuf> {
     if prog.is_empty() {
         return None;

@@ -1634,6 +1634,12 @@ const handlers = {
     remote: false,
     sandbox: true,
   }),
+  // The Model row: Claude, a router profile and OpenCode (newws_app.rs ModelRow).
+  new_ws_models: () => [
+    { value: "", label: "Claude (your login)", slots: null, claude: true, routed: false },
+    { value: "profile:local", label: "local (profile)", slots: "haiku → qwen3, opus → qwen3", claude: true, routed: true },
+    { value: "harness:opencode", label: "OpenCode", slots: null, claude: false, routed: false },
+  ],
   new_ws_create: ({ form, onStep }) => create(form, onStep),
 
   // The board's diff chip on tmux (dock.ts openDiff): the review it made.

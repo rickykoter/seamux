@@ -8,6 +8,9 @@ type Repo = { name: string; path: string; base: string };
 type Options = { repos: Repo[]; prefix: string; remote: boolean; sandbox: boolean };
 type StepMsg = { step: string; phase: "start" | "done" | "warn" | "failed"; detail: string };
 type Made = { path: string; branch: string; workspaceRef: string; workspaceId: string | null };
+/** One choice in the Model row (newws_app.rs ModelRow). */
+type ModelRow = { value: string; label: string; slots: string | null; claude: boolean; routed: boolean };
+const CLAUDE: ModelRow = { value: "", label: "Claude (your login)", slots: null, claude: true, routed: false };
 
 const STEPS: Record<string, string> = {
   fetch: "Fetch origin",
@@ -18,6 +21,8 @@ const STEPS: Record<string, string> = {
 };
 
 const LAST_REPO = "seamux.newws.repo";
+/** The Model row's last pick, per repo: `seamux.newws.model.<repo>`. */
+const LAST_MODEL = "seamux.newws.model.";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -95,6 +100,30 @@ function remember(repo: string): void {
   }
 }
 
+function rememberedModel(repo: string): string {
+  try {
+    return localStorage.getItem(LAST_MODEL + repo) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberModel(repo: string, value: string): void {
+  try {
+    localStorage.setItem(LAST_MODEL + repo, value);
+  } catch {
+    /* a private store: Claude is the default next time */
+  }
+}
+
+/** What a pick turns off, and why, in one line; "" when nothing. */
+export function modelNote(m: ModelRow, sandboxOffered: boolean): string {
+  if (!m.claude) return `${m.label} runs without Remote Control${sandboxOffered ? " or the sandbox" : ""}: both start Claude Code.`;
+  if (m.routed) return `Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's.${sandboxOffered ? " The sandbox runs plain Claude, so it's off too." : ""}`;
+  if (m.value && sandboxOffered) return "The sandbox runs plain Claude, without a profile's env, so it's off.";
+  return "";
+}
+
 /** A button's words, then its key as a keycap. */
 function keyed(b: HTMLButtonElement, words: string, key: string): void {
   b.replaceChildren(words, el("kbd", "newws-key", key));
@@ -113,6 +142,15 @@ export class NewWorkspace {
   private sourceRow = el("div", "newws-row newws-sourcerow");
   private sourceName = el("b");
   private sourceDrop = el("button", "newws-source-x");
+  /** The Model row: Claude, a profile or another harness (D7). */
+  private model = el("select", "newws-model");
+  /** Under it: a profile's slot map, and what the pick turns off. */
+  private modelNote = el("div", "newws-row newws-modelnote");
+  private modelSlots = el("span", "newws-model-slots");
+  private modelWhy = el("span", "newws-model-why");
+  private models: ModelRow[] = [CLAUDE];
+  /** Counts model lists asked for, so a late one for another repo is dropped. */
+  private modelAsk = 0;
   private source: Source | null = null;
   /** The link the person dismissed: it stays plain text until the link changes. */
   private dismissed = "";
@@ -148,7 +186,15 @@ export class NewWorkspace {
     this.repo.addEventListener("change", () => {
       this.chosen = true;
       this.drawMore();
+      void this.loadModels();
     });
+    this.model.setAttribute("aria-label", "Model");
+    this.model.addEventListener("change", () => this.drawMore());
+    const noteText = el("span", "newws-model-text");
+    noteText.append(this.modelSlots, this.modelWhy);
+    this.modelNote.append(el("span"), noteText);
+    this.modelNote.hidden = true;
+    this.fillModels("");
     this.branch.type = "text";
     this.branch.spellcheck = false;
     this.branch.autocomplete = "off";
@@ -224,6 +270,8 @@ export class NewWorkspace {
       this.row("Branch", branchBox),
       this.row("Prompt", this.prompt, "newws-top"),
       this.sourceRow,
+      this.row("Model", this.model),
+      this.modelNote,
       this.more,
       this.steps,
       this.say,
@@ -288,6 +336,40 @@ export class NewWorkspace {
     if (keep) this.repo.value = keep.name;
   }
 
+  /** The Model row's options, `want` picked when it is one of them. */
+  private fillModels(want: string): void {
+    this.model.replaceChildren(
+      ...this.models.map((m) => {
+        const o = el("option", "", m.label);
+        o.value = m.value;
+        return o;
+      }),
+    );
+    this.model.value = this.models.some((m) => m.value === want) ? want : "";
+  }
+
+  /** The picked repo's models (its models file layered under yours), with
+   *  the last pick for that repo. Claude alone until they answer. */
+  private async loadModels(): Promise<void> {
+    const ask = ++this.modelAsk;
+    const repo = this.opts?.repos.find((r) => r.name === this.repo.value);
+    const keep = this.model.value;
+    let rows: ModelRow[] = [CLAUDE];
+    try {
+      if (repo) rows = await invoke<ModelRow[]>("new_ws_models", { path: repo.path });
+    } catch (e) {
+      if (ask === this.modelAsk) this.tell(`Could not read the models files: ${String(e)}`, true);
+    }
+    if (ask !== this.modelAsk) return;
+    this.models = rows.length ? rows : [CLAUDE];
+    this.fillModels(rememberedModel(this.repo.value) || keep);
+    this.drawMore();
+  }
+
+  private picked(): ModelRow {
+    return this.models.find((m) => m.value === this.model.value) ?? CLAUDE;
+  }
+
   /** Open the form, `repo` picked when given. */
   async open(repo = ""): Promise<void> {
     if (!this.el.hidden) return;
@@ -332,8 +414,11 @@ export class NewWorkspace {
     this.sandboxRow.hidden = !this.opts.sandbox;
     this.sandbox.value = "";
     this.base.value = "";
+    this.models = [CLAUDE];
+    this.fillModels("");
     this.drawBranch();
     this.drawMore();
+    void this.loadModels();
     // Still on Branch unless the person has moved on while the list loaded.
     if (!this.card.contains(document.activeElement)) this.branch.focus();
   }
@@ -372,10 +457,24 @@ export class NewWorkspace {
   private drawMore(): void {
     const repo = this.opts?.repos.find((r) => r.name === this.repo.value);
     this.base.placeholder = repo?.base ?? "origin/main";
+    // A profile or another harness: no sandbox (it starts plain Claude), and
+    // no Remote Control for a router or a non-Claude CLI. Greyed, with why.
+    const m = this.picked();
+    const noSandbox = m.value !== "";
+    const noRemote = !m.claude || m.routed;
+    if (noSandbox) this.sandbox.value = "";
+    this.sandbox.disabled = noSandbox || this.busy;
+    if (noRemote) this.remote.checked = false;
     const sandboxed = this.sandbox.value !== "";
+    this.model.disabled = sandboxed || this.busy;
+    this.modelSlots.textContent = m.slots ? `${m.label.replace(/ \(profile\)$/, "")}: ${m.slots}` : "";
+    const why = modelNote(m, !this.sandboxRow.hidden);
+    this.modelWhy.textContent = why;
+    this.modelNote.hidden = !m.slots && !why;
+    const who = m.value ? m.label.replace(/ \(profile\)$/, "") : "Claude";
     this.prompt.disabled = sandboxed || this.busy;
-    this.prompt.placeholder = sandboxed ? "A sandboxed workspace can't take a first prompt yet" : "What should Claude start on? (optional)";
-    this.remote.disabled = sandboxed || this.busy;
+    this.prompt.placeholder = sandboxed ? "A sandboxed workspace can't take a first prompt yet" : `What should ${who} start on? (optional)`;
+    this.remote.disabled = sandboxed || noRemote || this.busy;
     const bits = [`base ${this.base.value.trim() || this.base.placeholder}`];
     if (sandboxed) bits.push(`sandbox ${this.sandbox.value}`);
     else bits.push(this.remote.checked ? "Remote Control on" : "Remote Control off");
@@ -385,7 +484,7 @@ export class NewWorkspace {
 
   private setBusy(on: boolean): void {
     this.busy = on;
-    for (const f of [this.repo, this.branch, this.base, this.sandbox, this.cancel, this.create]) f.disabled = on;
+    for (const f of [this.repo, this.branch, this.base, this.sandbox, this.model, this.cancel, this.create]) f.disabled = on;
     if (on) this.create.textContent = "Creating…";
     else keyed(this.create, "Create", "⌘↵");
     this.drawMore();
@@ -442,10 +541,13 @@ export class NewWorkspace {
           prompt: sandbox ? null : this.source ? firstMessage(this.source) : this.prompt.value.trim() || null,
           sandbox,
           remote: this.remote.checked,
+          harness: this.model.value.startsWith("harness:") ? this.model.value.slice(8) : null,
+          profile: this.model.value.startsWith("profile:") ? this.model.value.slice(8) : null,
         },
         onStep: ch,
       });
       remember(this.repo.value);
+      rememberModel(this.repo.value, this.model.value);
       this.setBusy(false);
       if (made.workspaceId) {
         this.close();
