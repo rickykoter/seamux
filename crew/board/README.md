@@ -183,7 +183,10 @@ inventing one.
 - **The palette is whimsy's**, byte-for-byte from `shaders/20-state.glsl`: sage `#a7c080`,
   aqua `#83c092`, sand `#dbbc7f`, teal `#7fbbb3`, red `#e67e80`, ochre `#dfa000`.
   That is the dark palette. The board also has a light one, for when the app or the
-  OS is set to light (`prefers-color-scheme`, or `data-theme="light"` on the root).
+  OS is set to light (`prefers-color-scheme`, or `data-theme="light"` on the root),
+  and a Daylight one, the cream light it first wore, for when the app is set to
+  Daylight (`data-daylight` on the root beside `data-theme="light"`; it changes
+  only the grounds and neutrals).
   There each tier takes a darker shade (ochre `#8a5d00`, teal `#296a8d`, red `#ae3b39`,
   sage `#5d6a01`), dark enough to read as words on a card. No tier fills a button. Every colour lives in a token in `board.html`'s `:root` blocks;
   render.js and intent.js name tokens, never a hex, and the probe fails on a dark-only

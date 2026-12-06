@@ -57,7 +57,7 @@ function __boardIntent(cfg) {
   // newer handler, and the check inside the listener retires the older one --
   // which is why removeEventListener is not needed (and not possible: the old
   // function is not reachable from here).
-  var V = "25";
+  var V = "26";
   // In a page of its own, or (cfg.root) inside the regatta app's page: cfg.root
   // holds its elements, cfg.mount takes its toast and styles, and cfg.app
   // carries what a frame sends by postMessage and fetch (tell, act, listen).
@@ -162,7 +162,9 @@ function __boardIntent(cfg) {
     // and every signal declare what they do, so a new target is one attribute
     // in render.js rather than a new entry in the table above, and it cannot
     // drift, because there is no label to match.
-    var hit = el.closest && el.closest("[data-a], .chip");
+    // A ⋯ menu item with data-v is a card's verb moved there in the app
+    // (render.js verbsOf): read by its label, as a chip is.
+    var hit = el.closest && el.closest("[data-a], .chip, .tki[data-v]");
     // The open ⋯ menu sits inside the header, which jumps: a click on its
     // padding, between items, does nothing rather than switch workspace.
     var menu = el.closest && el.closest(".tkm");
@@ -173,7 +175,8 @@ function __boardIntent(cfg) {
     }
     var chip = hit;
     if (chip) {
-      var label = (chip.textContent || "").trim();
+      // A menu verb names its verb in data-v; its words are for reading.
+      var label = (chip.getAttribute && chip.getAttribute("data-v")) || (chip.textContent || "").trim();
       var m = /^(?:go|parent goes \u00b7 inc)\s+(\d+)$/.exec(label);
       if (m) return { a: "go", x: m[1], el: chip };
       if (MAP[label]) return { a: MAP[label], x: "", el: chip };
@@ -501,6 +504,17 @@ function __boardIntent(cfg) {
   if (framed()) shelfPick();
 
   if (host.getAttribute("data-intent") !== V) {
+    // The ⋯ menu by keyboard: Enter or Space on the ⋯ or an item acts as a
+    // click; Escape shuts an open menu.
+    host.addEventListener("keydown", function (ev) {
+      if (host.getAttribute("data-intent") !== V) return;
+      if (ev.key === "Escape") { if (host.getAttribute("data-tk-open")) { shutMenu(); ev.stopPropagation(); } return; }
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      var k = ev.target.closest && ev.target.closest(".tk, .tki");
+      if (!k) return;
+      ev.preventDefault();
+      k.click();
+    });
     host.addEventListener("click", function (ev) {
       // A listener from a superseded version stands down instead of acting, so
       // an upgraded page fires exactly one command per click.
@@ -524,6 +538,8 @@ function __boardIntent(cfg) {
       ev.preventDefault();
       ev.stopPropagation();
       if (t.a === "fold") return fold(row, rid);
+      // A verb picked from the ⋯ menu shuts it, as a hide does.
+      if (t.a !== "tk" && t.el && t.el.closest && t.el.closest(".tkm")) shutMenu();
       // A held command's line: open or fold it. Which one is open lives on
       // the host, so the next push keeps it (render.js heldOf).
       if (t.a === "heldfold") {

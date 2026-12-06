@@ -164,6 +164,10 @@ let dropping = false;
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   for (const t of live) t.retheme();
 });
+// Daylight changes the palette without changing the scheme.
+new MutationObserver(() => {
+  for (const t of live) t.retheme();
+}).observe(document.documentElement, { attributes: true, attributeFilter: ["data-daylight"] });
 
 /** Files dropped on the window: Tauri catches the drop and says where. The
  *  pane under it, if any, takes their paths. Listened for once, for all. */

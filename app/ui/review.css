@@ -253,6 +253,8 @@ button.r-link:hover { text-decoration: underline; }
 }
 .r-rail-stage:disabled { cursor: default; color: var(--muted); }
 .r-rail-stage.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.r-rail-stage.needs { border-color: var(--role-attend); }
+.r-rail-stage.on.needs { background: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .r-rail-mark { font-weight: 700; }
 .r-rail-stage.done .r-rail-mark { color: var(--good-t); }
 .r-rail-stage.now .r-rail-mark { color: var(--accent-t); }

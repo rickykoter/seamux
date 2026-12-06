@@ -34,7 +34,7 @@ function viewerClass(): Promise<new (o: object) => Viewer> {
 function colours(): { fill: string; stroke: string } {
   const css = getComputedStyle(document.documentElement);
   return {
-    fill: css.getPropertyValue("--ef-bg").trim() || "#fdf6e3",
+    fill: css.getPropertyValue("--ef-bg").trim() || "#ffffff",
     stroke: css.getPropertyValue("--ef-fg").trim() || "#5c6a72",
   };
 }
@@ -118,7 +118,7 @@ export async function drawBpmn(host: HTMLElement, source: string): Promise<void>
     });
   };
   const themeAttr = new MutationObserver(recolour);
-  themeAttr.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  themeAttr.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-daylight"] });
   const system = window.matchMedia("(prefers-color-scheme: dark)");
   system.addEventListener("change", recolour);
   // Taken off the page (another pick, a closed tab): let the viewer go.

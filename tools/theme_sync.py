@@ -86,6 +86,8 @@ GROUNDS = {
     "light": ["bg-dim", "bg", "bg1", "bg3", "card3", "bg-green", "bg-red", "bg-blue"],
 }
 FAINT_GROUNDS = {"dark": ["bg-dim", "bg", "bg1"], "light": ["bg-dim", "bg", "bg1"]}
+# Daylight (the cream light, :root[data-daylight]) is held as light is.
+GROUNDS["daylight"], FAINT_GROUNDS["daylight"] = GROUNDS["light"], FAINT_GROUNDS["light"]
 
 GRAPHIC = 3.0
 # A state's word or mark sits on a page, a side bar, a raised row or card, or
@@ -94,6 +96,7 @@ ROLE_GROUNDS = {
     "dark": ["bg-dim", "bg", "bg1", "card", "card3"],
     "light": ["bg-dim", "bg", "bg1", "bg3", "card3"],
 }
+ROLE_GROUNDS["daylight"] = ROLE_GROUNDS["light"]
 # Words also sit on the tints: lookout puts a gate pill or an addressed
 # finding's status on a green, red or blue wash.
 ROLE_WORD_GROUNDS = {m: g + ["bg-green", "bg-red", "bg-blue"] for m, g in ROLE_GROUNDS.items()}
@@ -116,7 +119,7 @@ TERM_KEYS |= set(TERM_TINTS)
 # Slots programs paint as grounds rather than print words in: black in dark
 # (Claude Code's dark-ansi theme fills its bash and inverse text with it),
 # bright white in light (its light-ansi theme's bash background).
-TERM_GROUND_SLOTS = {"dark": {"0"}, "light": {"15"}}
+TERM_GROUND_SLOTS = {"dark": {"0"}, "light": {"15"}, "daylight": {"15"}}
 
 
 def tokens(css: str) -> dict[str, str]:
@@ -155,10 +158,11 @@ def roles(css: str, ef: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def blocks(css: str) -> tuple[str, str, str]:
-    """The dark block, the OS-light media block and the data-theme light block."""
-    i, j = css.index("/* light */"), css.index(':root[data-theme="light"]')
-    return css[:i], css[i:j], css[j:]
+def blocks(css: str) -> tuple[str, str, str, str]:
+    """The dark block, the OS-light media block, the data-theme light block
+    and the daylight block (the cream light, last so it wins)."""
+    i, j, k = css.index("/* light */"), css.index(':root[data-theme="light"]'), css.index("/* daylight */")
+    return css[:i], css[i:j], css[j:k], css[k:]
 
 
 def luminance(hex_: str) -> float:
@@ -178,12 +182,12 @@ def contrast_failures() -> list[str]:
     css = SOURCE.read_text()
     # The data-theme="light" block repeats the media block; check that one,
     # and that the two say the same.
-    dark, media, light = blocks(css)
+    dark, media, light, daylight = blocks(css)
     out = []
     same = lambda b: (tokens(b), re.findall(r"--role-[^;]+;", b), terms(b))
     if same(media) != same(light):
         out.append('light: the media block and :root[data-theme="light"] differ')
-    for mode, block_ in (("dark", dark), ("light", light)):
+    for mode, block_ in (("dark", dark), ("light", light), ("daylight", daylight)):
         t = tokens(block_)
         texts = [k for k in t if k == "text" or k.startswith("text-")]
         if not texts:
@@ -406,7 +410,7 @@ CLAUDE_THEMES = [
 @functools.lru_cache(maxsize=None)
 def mode_tokens(mode: str) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     """The --ef-*, --role-* (resolved) and --term-* tokens of one mode, read once."""
-    dark, _, light = blocks(SOURCE.read_text())
+    dark, _, light, _ = blocks(SOURCE.read_text())
     b = dark if mode == "dark" else light
     ef = tokens(b)
     return ef, roles(b, ef), terms(b)

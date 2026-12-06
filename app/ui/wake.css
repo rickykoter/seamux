@@ -3,6 +3,9 @@
    risk), so a kind is told by its word. The rest are the index.html tokens. */
 
 .wake { display: flex; flex-direction: column; height: 100%; position: relative; }
+/* In light the column sits on the page's ground, so its boxes (on --card) lift as they do in dark. */
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .wake { background: var(--bg); } }
+:root[data-theme="light"] .wake { background: var(--bg); }
 .wake .grow { flex: 1; }
 
 .w-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 16px 12px 6px; }
@@ -41,10 +44,10 @@
 
 /* Always a column beside a terminal: narrow margins, a row's path under it at full width. */
 /* Positioned: a row's clipped extras (.rep) are absolute, and must not hang off the column. */
-.w-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; transition: opacity 0.12s; }
-/* Another worktree is being read: the last one's rows dim, and take no clicks. */
+.w-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; }
+/* Another worktree is being read: the last one's rows dim, and take no clicks.
+   A static dim, not a fade: nothing moves on a workspace switch. */
 .w-list.switching { opacity: 0.35; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .w-list { transition: none; } }
 .wake :is(.w-act, .w-st) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-day h2 { font-size: var(--fs-2); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); margin: 14px 0 6px; }
 /* The day heading folds its day: a folded day is its heading and a count. */
@@ -200,8 +203,8 @@
 .w-prs-gh { all: unset; cursor: pointer; display: flex; align-items: baseline; gap: 4px; font-size: var(--fs-1); color: var(--muted); padding: 3px 2px; }
 .w-prs-gh:hover { color: var(--fg); }
 .w-prs-gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-.w-prs-g.you > .w-prs-gh { color: var(--bad-t); }
-.w-prs-g.people > .w-prs-gh { color: var(--ask-t); }
+.w-prs-g.you > .w-prs-gh { color: var(--ask-t); }
+.w-prs-g.people > .w-prs-gh { color: var(--muted); }
 .w-prs-tw { width: 1em; display: inline-block; }
 .w-prs-gn { font-variant-numeric: tabular-nums; }
 .w-prs-l { list-style: none; margin: 0; padding: 0 0 2px 18px; }
@@ -216,7 +219,7 @@
 .w-pr-bar .seg.fail { background: var(--bad); }
 .w-pr-bar .seg.run { background: var(--working); }
 .w-pr-bar .seg.pass { background: var(--good); }
-.w-pr-bar .seg.gate { background: var(--ask); }
+.w-pr-bar .seg.gate { background: var(--muted); }
 .w-pr-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .w-pr-tag { color: var(--muted); }
 .w-pr.merged .w-pr-t, .w-pr.closed .w-pr-t { color: var(--muted); }
@@ -225,7 +228,8 @@
 .w-pr-fails { list-style: none; margin: 2px 0 2px 54px; padding: 0; width: 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .w-pr-f { color: var(--bad-t); text-decoration: none; font-size: var(--fs-1); }
 .w-st.pr-bad { color: var(--bad-t); }
-.w-st.pr-wait { color: var(--ask-t); }
+.w-st.pr-wait { color: var(--muted); }
+.w-st.pr-ask { color: var(--ask-t); }
 .w-st.pr-ok { color: var(--good-t); }
 
 /* A merged PR's landing (release.ts chipFor): a click follows it in Lookout. */
@@ -299,7 +303,7 @@
 /* A narrow column: the four cells shrink and their labels with them. */
 @container (max-width: 380px) {
   .w-lane-hd, .w-lane { grid-template-columns: minmax(0, 1fr) repeat(4, 36px); }
-  .w-lane-hd { font-size: 9px; letter-spacing: 0; }
+  .w-lane-hd { font-size: var(--fs-1); letter-spacing: 0; }
   .w-lane-hd span:first-child { visibility: hidden; }
 }
 .w-lane-hd { padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-1); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
@@ -312,7 +316,8 @@
 .w-lane-who .w-pr-n { flex: none; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: var(--fs-2); }
 .w-lane-t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-cell { display: grid; place-items: center; }
-.w-dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--line); }
+/* A stage not reached yet: a ring in the quiet text colour, so it holds 3:1. */
+.w-dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--muted); }
 .w-dot.done { background: var(--good-t); border-color: var(--good-t); }
 .w-dot.now { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 .w-dot.needs { background: var(--ask); border-color: var(--ask); }
@@ -462,14 +467,16 @@
 .w-plan-go { display: inline-flex; align-items: center; color: var(--muted); }
 .w-plan-go svg { width: 0.45em; height: 1.15em; }
 .w-plan-go.auto svg { width: 0.6em; }
-.w-plan-go.person, .w-plan-go.parent { color: var(--ask-t); }
+/* A gate for a person is drawn strong, not amber: amber is a call on you now,
+   and a gate ahead of a working plan is not one yet. */
+.w-plan-go.person, .w-plan-go.parent { color: var(--fg); }
 .w-plan-ph.chosen { color: var(--good-t); }
 .w-chart-said.waits { color: var(--ask-t); }
 .w-chart.gone .w-plan-t { color: var(--muted); text-decoration: line-through; }
 .w-plan-pol { font-size: var(--fs-1); color: var(--muted); overflow-wrap: anywhere; }
 .w-plan-dot { width: 1.4em; text-align: center; color: var(--muted); }
 .w-plan-dot.done { color: var(--good-t); }
-.w-plan-dot.now { color: var(--ask-t); }
+.w-plan-dot.now { color: var(--accent-t); }
 .w-plan-dot.blocked { color: var(--bad-t); }
 .w-plan-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .w-chip { font: inherit; font-size: var(--fs-2); padding: 2px 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }

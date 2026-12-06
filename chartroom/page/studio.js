@@ -794,7 +794,7 @@
   function markFocus() {
     document.querySelectorAll("#threads .thread").forEach(function (el) { el.classList.toggle("focus", el.id === "thread-" + S.focus); });
     var el = S.focus && document.getElementById("thread-" + S.focus);
-    if (el && S.scrollTo === S.focus) { S.scrollTo = ""; el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+    if (el && S.scrollTo === S.focus) { S.scrollTo = ""; el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
   }
 
   $("threads").addEventListener("focusout", function () {
@@ -895,3 +895,6 @@
     tick();
   }
 })();
+
+// Daylight: the regatta app that frames this page says when its cream light is on (appearance.ts).
+typeof addEventListener==="function"&&addEventListener("message",function(e){if(e.source!==parent||!e.data||typeof e.data.regattaDaylight!=="boolean")return;var d=document.documentElement;if(e.data.regattaDaylight)d.setAttribute("data-daylight","");else d.removeAttribute("data-daylight")});

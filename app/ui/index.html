@@ -16,7 +16,10 @@
         --on: var(--ef-bg1); --accent: var(--role-focus); --ask: var(--role-attend); --working: var(--role-working);
         /* The filled primary button: high-contrast neutral, so it never reads as a state. */
         --primary: var(--role-primary); --on-primary: var(--role-on-primary); --bad: var(--role-broken); --good: var(--role-done);
-        --card: var(--ef-bg1); --shade: rgba(0, 0, 0, 0.06);
+        --card: var(--ef-bg1); --shade: rgba(31, 35, 40, 0.14);
+        /* What a dialog lays over the page: dark mutes it toward the ground; light
+           dims it (GitHub's overlay), since a white wash over white was nothing. */
+        --scrim: rgba(31, 35, 40, 0.22);
         /* A dialog's edges: a line that holds in light too, and a field ground
            that parts from the card (the palette's lightest in light, darkest in dark). */
         --line2: var(--role-edge); --field: var(--ef-ink);
@@ -31,8 +34,9 @@
         --pane-bg-or: var(--pane-bg, var(--term)); --pane-fg-or: var(--pane-fg, var(--term-fg));
       }
       @media (prefers-color-scheme: dark) {
-        :root { --shade: rgba(0, 0, 0, 0.4); }
+        :root:not([data-theme="light"]) { --shade: rgba(0, 0, 0, 0.4); --scrim: color-mix(in srgb, var(--bg) 50%, transparent); }
       }
+      :root[data-theme="dark"] { --shade: rgba(0, 0, 0, 0.4); --scrim: color-mix(in srgb, var(--bg) 50%, transparent); }
       /* A workspace's own colour, where you are (Sheet.paintWs sets --ws-raw).
          Workspace colours run dark (Charcoal, Navy) and Everforest light, so
          --ws holds its lightness to a band that clears 3:1 on each theme's
@@ -55,7 +59,16 @@
         display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 84px; background: var(--strip);
         border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default;
       }
-      .mark { width: 16px; height: 16px; margin: 0 8px 0 2px; flex: none; }
+      /* The mark and the wordmark: the app's name where the window's title would
+         be, so the top bar says which app this is. Not a control. */
+      .brand { display: inline-flex; align-items: center; gap: 6px; margin: 0 10px 0 2px; flex: none; }
+      /* The icon in small: its own slate tile in both themes, so the gold hull and
+         the teal cox read as the app's icon rather than a grey smudge. Regatta's
+         two brand colours (the hull's gold, the water's teal) live here and dress
+         the mark alone, never a state or a button: amber is needs-you, and the
+         primary button is neutral. */
+      .mark { width: 18px; height: 18px; flex: none; --brand-hull: #dbbc7f; --brand-water: #7fbbb3; }
+      .wordmark { font-weight: 650; font-size: var(--fs-3); letter-spacing: 0.02em; color: var(--fg); }
       #strip { display: flex; gap: 2px; }
       .tab {
         font: inherit; color: var(--muted); background: none; border: 0; border-radius: 6px;
@@ -67,7 +80,7 @@
       button:focus:not(:focus-visible), select:focus:not(:focus-visible) { outline: none; }
       .tab.on { color: var(--fg); background: var(--on); box-shadow: 0 0 0 1px var(--line); }
       .grow { flex: 1; align-self: stretch; }
-      /* The appearance button (appearance.ts): one click cycles system, light, dark. */
+      /* The appearance button (appearance.ts): one click cycles auto, light, dark, daylight. */
       #appearance {
         flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 26px; height: 26px; margin-right: 6px;
         padding: 0 5px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; font: inherit;
@@ -151,6 +164,13 @@
          every word on them keeps 4.5:1; plain where there is no colour. */
       .sheet { --head: var(--bg); --head-mix: 14%; }
       .sheet.ws-near-attend { --head-mix: 9%; }
+      /* Daylight's scrim and shadows are warm, as its board's are: a cool grey over cream reads olive. */
+      :root[data-daylight] { --scrim: rgba(60, 50, 20, 0.2); --shade: rgba(60, 50, 20, 0.16); }
+      /* On light's white a warm colour at 14% reads as the old cream page, so
+         the header keeps only a trace; the 3px band carries the identity. */
+      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .sheet { --head-mix: 6%; } :root:not([data-theme="dark"]) .sheet.ws-near-attend { --head-mix: 4%; } }
+      :root[data-theme="light"] .sheet { --head-mix: 6%; }
+      :root[data-theme="light"] .sheet.ws-near-attend { --head-mix: 4%; }
       .sheet[style*="--ws-raw"] { --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
       /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
          as lines: a double rule for the band, hollow swatches, a double ring
@@ -416,14 +436,17 @@
     <header data-tauri-drag-region>
       <!-- The app icon's eight at 16 px (icons/icon.svg): a hull on the diagonal,
            six oars alternating sides, and the cox in the stern. -->
+      <span class="brand" data-tauri-drag-region>
       <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="0.5" y="0.5" width="15" height="15" rx="4" fill="currentColor" opacity="0.18" />
+        <rect x="0" y="0" width="16" height="16" rx="4" fill="#2d353b" />
         <g transform="rotate(-45 8 8)">
-          <path d="M5.4 8V3.6M6.9 8v4.4M8.4 8V3.6M9.9 8v4.4M11.4 8V3.6M12.9 8v4.4" stroke="var(--ef-mark)" stroke-width="0.9" stroke-linecap="round" />
-          <path d="M1.8 8C4.6 6.6 11.4 6.6 14.2 8 11.4 9.4 4.6 9.4 1.8 8Z" fill="var(--ef-mark)" />
-          <circle cx="3.9" cy="8" r="1.25" fill="var(--ef-accent)" />
+          <path d="M5.4 8V3.6M6.9 8v4.4M8.4 8V3.6M9.9 8v4.4M11.4 8V3.6M12.9 8v4.4" stroke="var(--brand-hull)" stroke-width="0.9" stroke-linecap="round" />
+          <path d="M1.8 8C4.6 6.6 11.4 6.6 14.2 8 11.4 9.4 4.6 9.4 1.8 8Z" fill="var(--brand-hull)" />
+          <circle cx="3.9" cy="8" r="1.25" fill="var(--brand-water)" />
         </g>
       </svg>
+      <span class="wordmark" data-tauri-drag-region>regatta</span>
+      </span>
       <nav id="strip"></nav>
       <span id="here" hidden><i aria-hidden="true"></i><span></span></span>
       <div class="grow" data-tauri-drag-region></div>

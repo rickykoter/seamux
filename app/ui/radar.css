@@ -1,15 +1,19 @@
 /* The Radar tab (radar.ts): a scope per repo, with workspaces as contacts. */
 #radar {
-  --radar-line: var(--role-done);
+  /* The scope's rim, spokes and sweep are a neutral: green means done. */
+  --radar-line: var(--role-edge);
   --radar-ground: var(--ef-bg-dim);
   --radar-hot: var(--role-broken);
   /* Contact hues without a workspace colour: oklch lightness and chroma per mode. */
   --radar-l: 0.78; --radar-ch: 0.11;
+  /* A workspace's own colour, held between these lightnesses: light enough on
+     dark to clear 3:1, dark enough on light to carry a white letter. */
+  --radar-c-lo: 0.67; --radar-c-hi: 0.82;
   --radar-isl-l: 0.72; --radar-isl-ch: 0.07;
   height: 100%; display: flex; flex-direction: column; min-height: 0;
 }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) #radar { --radar-l: 0.58; --radar-ch: 0.13; --radar-isl-l: 0.62; --radar-isl-ch: 0.08; } }
-:root[data-theme="light"] #radar { --radar-l: 0.58; --radar-ch: 0.13; --radar-isl-l: 0.62; --radar-isl-ch: 0.08; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) #radar { --radar-c-lo: 0.38; --radar-c-hi: 0.48; --radar-l: 0.48; --radar-ch: 0.13; --radar-isl-l: 0.62; --radar-isl-ch: 0.08; } }
+:root[data-theme="light"] #radar { --radar-c-lo: 0.38; --radar-c-hi: 0.48; --radar-l: 0.48; --radar-ch: 0.13; --radar-isl-l: 0.62; --radar-isl-ch: 0.08; }
 #radar[hidden] { display: none; }
 
 /* Repo chips: one per repo, busiest first. */
@@ -62,9 +66,14 @@
 
 .radar-ground { fill: var(--radar-ground); }
 /* The inner zone where shared files sit, faintly tinted so it reads as "the danger area". */
-.radar-zone { fill: color-mix(in srgb, var(--radar-hot) 6%, transparent); }
+/* A zone is a faint step of the line colour, not red: sharing a file is a
+   thing to see, not a breakage. */
+.radar-zone { fill: color-mix(in srgb, var(--radar-line) 10%, transparent); }
 .radar-ring { fill: none; stroke: var(--radar-line); stroke-width: 0.35; opacity: 0.35; stroke-dasharray: 1.2 1.6; }
 .radar-rim { fill: none; stroke: var(--radar-line); stroke-width: 0.8; opacity: 0.7; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) #radar { --radar-line: #6e7781; } :root:not([data-theme="dark"]) .radar-rim { opacity: 1; } :root:not([data-theme="dark"]) .radar-zone { fill: color-mix(in srgb, var(--radar-line) 16%, transparent); } :root:not([data-theme="dark"]) .radar-ring { opacity: 0.6; } }
+:root[data-theme="light"] #radar { --radar-line: #6e7781; }
+:root[data-daylight] #radar { --radar-line: #717c69; } :root[data-theme="light"] .radar-rim { opacity: 1; } :root[data-theme="light"] .radar-zone { fill: color-mix(in srgb, var(--radar-line) 16%, transparent); } :root[data-theme="light"] .radar-ring { opacity: 0.6; }
 .radar-tick { stroke: var(--radar-line); stroke-width: 0.4; opacity: 0.6; }
 .radar-spoke { stroke: var(--radar-line); stroke-width: 0.35; opacity: 0.35; }
 .radar-hub { fill: var(--radar-line); }

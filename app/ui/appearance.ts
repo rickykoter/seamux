@@ -1,6 +1,11 @@
-// The app's appearance: follow the system, or always light, or always dark.
-// One button in the top bar cycles them (system → light → dark), for a person
-// who moves between indoors and out.
+// The app's appearance: follow the system (light or dark), or always light,
+// always dark, or Daylight, the cream light the app first wore. One button in
+// the top bar cycles them, for a person who moves between indoors and out.
+//
+// Daylight is light with data-daylight on the root: the window is light, every
+// light rule holds, and theme/everforest.css's daylight block swaps in the
+// cream. Framed pages can't see this page's root, so each is told by a
+// message ({ regattaDaylight }) when it loads and on every change.
 //
 // It sets the window's own theme (Tauri setTheme), and on macOS everything in
 // the window then reports that scheme through prefers-color-scheme: the app's
@@ -10,20 +15,15 @@
 // cannot be themed (the demo in a browser).
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-export type Appearance = "system" | "light" | "dark";
+export type Appearance = "system" | "light" | "dark" | "daylight";
 
 const KEY = "seamux.appearance";
-/** The system's own look, as last seen while following it (the window's
- *  theme hides it otherwise). Dark until seen. */
-let sysDark = true;
 
-/** What a click goes to: the look that changes the screen first, then the
- *  other, then back to the system. Following a dark system: light, dark,
- *  system; a light one: dark, light, system. No click is a no-op. */
-export function next(a: Appearance, systemIsDark = sysDark): Appearance {
-  const other: Appearance = systemIsDark ? "light" : "dark";
-  const same: Appearance = systemIsDark ? "dark" : "light";
-  return a === "system" ? other : a === other ? same : "system";
+/** What a click goes to, in one order whatever the system does: dark, light,
+ *  daylight, auto, dark. Light and Daylight sit side by side, so moving
+ *  between them never passes through dark. */
+export function next(a: Appearance): Appearance {
+  return a === "dark" ? "light" : a === "light" ? "daylight" : a === "daylight" ? "system" : "dark";
 }
 
 /** What the look is in force now: the system's, when following it. */
@@ -38,14 +38,14 @@ function systemDark(): boolean {
  *  /theme: foam follows this button, dark and light fit one mode each. */
 export function said(a: Appearance, dark: boolean): string {
   const then0 = next(a);
-  const now = a === "system" ? `follows the system (${dark ? "dark" : "light"} now)` : a;
+  const now = a === "system" ? `follows the system (${dark ? "dark" : "light"} now)` : a === "daylight" ? "daylight (the cream light)" : a;
   const then = then0 === "system" ? "to follow the system" : `for ${then0}`;
   return `Appearance: ${now}. Click ${then}. To match Claude Code's colours, pick a theme in its /theme: seamux foam follows this button, and seamux ${dark ? "dark" : "light"} fits this mode.`;
 }
 
 /** The short word shown beside the icon after a click. */
 function word(a: Appearance, dark: boolean): string {
-  return a === "system" ? `System · ${dark ? "dark" : "light"}` : a === "light" ? "Light" : "Dark";
+  return a === "system" ? `Auto · ${dark ? "dark" : "light"}` : a === "light" ? "Light" : a === "daylight" ? "Daylight" : "Dark";
 }
 
 /** How long that word stays. */
@@ -54,7 +54,7 @@ const SAY_MS = 1500;
 function saved(): Appearance {
   try {
     const v = localStorage.getItem(KEY);
-    return v === "light" || v === "dark" ? v : "system";
+    return v === "light" || v === "dark" || v === "daylight" ? v : "system";
   } catch {
     return "system";
   }
@@ -69,18 +69,48 @@ function save(a: Appearance): void {
   }
 }
 
-/** Put the choice in force: the window's theme, and this page's root. */
+/** Whether Daylight is in force, as framed pages are told it. */
+let daylight = false;
+
+/** Tell a framed page whether Daylight is on (it sets data-daylight on its
+ *  own root). Light and dark reach it through the window's theme. */
+function tell(f: HTMLIFrameElement): void {
+  try {
+    f.contentWindow?.postMessage({ regattaDaylight: daylight }, "*");
+  } catch {
+    // A frame mid-teardown: it will be told again when it loads.
+  }
+}
+
+/** Put the choice in force: the window's theme, this page's root, and every
+ *  framed page. */
 function apply(a: Appearance): void {
   const root = document.documentElement;
-  if (a === "system") delete root.dataset.theme;
-  else root.dataset.theme = a;
+  const look = a === "daylight" ? "light" : a;
+  if (look === "system") delete root.dataset.theme;
+  else root.dataset.theme = look;
+  daylight = a === "daylight";
+  if (daylight) root.dataset.daylight = "";
+  else delete root.dataset.daylight;
+  document.querySelectorAll("iframe").forEach(tell);
   void getCurrentWindow()
-    .setTheme(a === "system" ? null : a)
+    .setTheme(look === "system" ? null : look)
     .catch(() => {});
 }
 
+// A frame that loads (or reloads) later is told too. load doesn't bubble, so
+// listen in the capture phase.
+document.addEventListener(
+  "load",
+  (e) => {
+    if (e.target instanceof HTMLIFrameElement) tell(e.target);
+  },
+  true,
+);
+
 const NS = "http://www.w3.org/2000/svg";
-/** The button's mark: a half-filled circle (system), a sun (light), a moon (dark). */
+/** The button's mark: a half-filled circle (system), a sun (light), a sun
+ *  rising over a horizon (daylight), a moon (dark). */
 function icon(a: Appearance): SVGSVGElement {
   const s = document.createElementNS(NS, "svg");
   s.setAttribute("viewBox", "0 0 16 16");
@@ -98,6 +128,10 @@ function icon(a: Appearance): SVGSVGElement {
   if (a === "system") {
     path("M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z");
     path("M8 2.5a5.5 5.5 0 0 1 0 11z", true);
+  } else if (a === "daylight") {
+    path("M1.5 12.5h13");
+    path("M4.5 12.5a3.5 3.5 0 0 1 7 0z", true);
+    path("M8 3v1.5M3.4 5.4l1.06 1.06M12.6 5.4l-1.06 1.06M1.5 9.5H3M13 9.5h1.5");
   } else if (a === "light") {
     path("M8 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6z");
     path("M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06");
@@ -112,9 +146,6 @@ function icon(a: Appearance): SVGSVGElement {
  *  made outdoors, at a glance, is confirmed. */
 export function appearanceButton(): HTMLButtonElement {
   let now = saved();
-  // Before the window takes a theme, the media query shows the system's own
-  // look: read it now, so an explicit choice at launch still cycles right.
-  sysDark = systemDark();
   apply(now);
   const b = document.createElement("button");
   b.type = "button";
@@ -124,9 +155,6 @@ export function appearanceButton(): HTMLButtonElement {
   tag.setAttribute("aria-live", "polite");
   let timer = 0;
   const draw = () => {
-    // Following the system, the media query shows its look: remember it for
-    // the cycle, since an explicit choice hides it.
-    if (now === "system") sysDark = systemDark();
     b.replaceChildren(icon(now), tag);
     b.title = said(now, systemDark());
     b.setAttribute("aria-label", b.title);

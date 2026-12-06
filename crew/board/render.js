@@ -504,15 +504,21 @@ function __boardRender(d, env) {
     var first = chipsOf(a)[0];
     return !!first && (a.kind === "attend" || (a.kind === "wilt" && first !== "jump"));
   }
+  // In the app a card is the way in: a click opens its workspace and the Wake
+  // beside it carries the PR, the checks and the plan. So the card drops its
+  // verb buttons and signal chips there, keeping only what says something no
+  // other mark does (the armed chip, the pane tags); the verbs move to its ⋯
+  // menu (verbsOf), so reclaim and the rest are still a click away.
+  var bare = !!(env && env.app);
   function buttons(a) {
     var fill = fills(a);
-    var out = chipsOf(a).map(function (c, i) {
+    var out = bare ? [] : chipsOf(a).map(function (c, i) {
       return '<span class="chip' + (i === 0 && fill ? " pri" : "") +
         '"' + heldAttrs(a, c) + ' title="' + esc(chipTip(c)) + '">' + esc(c) + "</span>";
     });
     var arm = armedChip(a);
     if (arm) out.push(arm);
-    (a.signals || []).forEach(function (e) {
+    (bare ? [] : a.signals || []).forEach(function (e) {
       if (!e.a) return;
       var sa = sigAttr(e.c, e.t);
       out.push('<span class="chip sig' + sa.cls + '"' + sa.style +
@@ -550,6 +556,12 @@ function __boardRender(d, env) {
   // bold, then the body, both escaped (no affordances: the log is plain text).
   var NOTE_TIER = { waiting: "attend", reminder: "attend", blocked: "attend", limit: "wilt", resume: "wilt",
     finished: "done", turn: "done" };
+  // The wave's class for a batch's tier (render's news block).
+  var RANKED = { attend: " w-attend", done: " w-done" };
+  // The notifications' wave: how long one wave takes (board.html's wake-line;
+  // a note that lands while it is still crossing joins it, one after starts
+  // its own), and how long the line says how many came.
+  var WAVE_MS = 1000, NEW_MS = 10000;
   function noteText(n) {
     var b = String(n.body || "");
     return "<b>" + esc(n.title || "") + "</b>" + (b ? " " + esc(b) : "");
@@ -1036,12 +1048,34 @@ function __boardRender(d, env) {
   // workspace's terminal and Claude (now, or when the turn ends). A parked
   // row with nothing open has one way out: back, resumed.
   var PARK_TIP = "Close its terminal and Claude (when the turn ends, if one is running). Bringing it back resumes the session.";
+  // The card's verbs as ⋯ menu items, in the app (bare): its chips but jump
+  // (a click on the card is that), then its actionable signals. A chip's item
+  // carries data-v, so intent.js reads it by its label as it reads a chip.
+  function verbsOf(a) {
+    if (!bare) return "";
+    var out = chipsOf(a).filter(function (c) { return c !== "jump"; }).map(function (c) {
+      var held = heldAttrs(a, c);
+      var said = String(c).charAt(0).toUpperCase() + String(c).slice(1);
+      return '<span class="tki" role="menuitem" tabindex="0"' + (held || ' data-v="' + esc(c) + '"') + ' title="' + esc(chipTip(c)) + '">' + esc(said) + "</span>";
+    });
+    (a.signals || []).forEach(function (e) {
+      if (!e.a) return;
+      out.push('<span class="tki" role="menuitem" tabindex="0" data-a="' + esc(e.a) + '"' +
+        (e.x !== undefined && e.x !== null && e.x !== "" ? ' data-x="' + esc(e.x) + '"' : "") +
+        ' title="' + esc(e.h) + '">' + esc(e.t) + "</span>");
+    });
+    return out.join("");
+  }
   function tuckOf(a) {
-    if (!inApp || !a.cwd) return "";
-    var item = function (label, x, tip) {
-      return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ">" + label + "</span>";
-    };
+    var verbs = verbsOf(a);
     var sep = '<span class="tks" role="separator"></span>';
+    if (!inApp || !a.cwd) {
+      return verbs ? '<span class="tk tkv" data-a="tk" role="button" tabindex="0" title="Actions" aria-label="Actions">' + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
+        '<span class="tkm">' + verbs + "</span>" : "";
+    }
+    var item = function (label, x, tip) {
+      return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ' role="menuitem" tabindex="0">' + label + "</span>";
+    };
     if (a.parked === "closed") {
       return '<span class="tk" data-a="tk" title="Bring back" aria-label="Bring back and resume">' +
         '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
@@ -1050,9 +1084,10 @@ function __boardRender(d, env) {
     var back = item("Show again", "none");
     var snooze = a.tuck === "snooze" ? back :
       SNOOZES.map(function (s) { return item(s[1], "snooze:" + s[0]); }).join("");
-    return '<span class="tk" data-a="tk" title="Hide" aria-label="Hide or show again">' +
+    return '<span class="tk' + (verbs ? " tkv" : "") + '" data-a="tk" role="button" tabindex="0" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
+      (verbs ? "Actions, hide or show again" : "Hide or show again") + '">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-      '<span class="tkm">' + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
+      '<span class="tkm">' + (verbs ? verbs + sep : "") + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
       (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
       (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) + "</span>";
   }
@@ -1156,7 +1191,7 @@ function __boardRender(d, env) {
   // would say again what the why says. Its ⋯ comes last, after the why.
   function quietRow(a) {
     var shelf = !!shelfOf(a);
-    var acts = shelf ? [] : chipsOf(a).filter(function (c) { return c !== "jump"; });
+    var acts = shelf || bare ? [] : chipsOf(a).filter(function (c) { return c !== "jump"; });
     var arm = armedChip(a);
     var qb = acts.length || arm ? '<span class="chips">' + acts.map(function (c) {
       return '<span class="chip" title="' + esc(chipTip(c)) + '">' + esc(c) + "</span>";
@@ -1173,7 +1208,7 @@ function __boardRender(d, env) {
   // its first chip, filled, on the header line, as a family child does.
   function loudChip(a) {
     var first = chipsOf(a)[0];
-    return fills(a) ?
+    return fills(a) && !bare ?
       '<span class="chip pri fq" title="' + esc(chipTip(first)) + '">' + esc(first) + "</span>" : "";
   }
   function card(a, kids, roll, g) {
@@ -1217,7 +1252,7 @@ function __boardRender(d, env) {
   function kid(a, inCard) {
     var loud = a.kind === "attend" || a.kind === "wilt";
     var first = chipsOf(a)[0];
-    var inline = fills(a) ? '<span class="chip pri" title="' + esc(chipTip(first)) + '">' +
+    var inline = fills(a) && !bare ? '<span class="chip pri" title="' + esc(chipTip(first)) + '">' +
       esc(first) + "</span>" : "";
     return opening(a, " fam kid", inCard, foldCls(a.id, a.kind, true, true)) +
       topOpen(a, " kidhd" + (inline ? " loud" : ""), true) + dial(a.frac, a.kind, a.meta) +
@@ -1293,6 +1328,14 @@ function __boardRender(d, env) {
     return sect + card(g.lead, kids, g.kids.length ? rollup(g.kids, g.lead.kind) : "", g.kids.length ? g : null);
   }).join("") :
     '<div class="empty">Nothing is waiting on you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
+  // A turning dial keeps the wall clock's stroke: its start is set back by
+  // where the two-second stroke is now, so a push that redraws it does not
+  // snap it back to the catch, and every working dial rows in time. Set after
+  // the write, so the markup itself stays the same from push to push.
+  if (host.querySelectorAll) {
+    var spin = host.querySelectorAll(".dial.pending"), phase = "-" + (Date.now() % 2000) + "ms";
+    for (var si = 0; si < spin.length; si++) spin[si].style.animationDelay = phase;
+  }
   // The fold-all button: there while any card folds; "Collapse all" while
   // one is open, else "Expand all" (intent.js keeps it so after a click).
   var fa = $("foldall");
@@ -1402,13 +1445,53 @@ function __boardRender(d, env) {
   if (nw) {
     var notes = Object.prototype.toString.call(d.notes) === "[object Array]" ? d.notes : [];
     nw.hidden = !notes.length;
-    var ttl = $("news-ttl");
-    if (ttl) ttl.textContent = "notifications";
     var lede = $("news-lede");
+    // A new notification: a wake passes over the closed line once. Notes that
+    // come together (one push, or pushes under WAVE_MS apart) make one wave,
+    // and the line counts them ("3 new"); a later one waves again. Never on
+    // the first push, so a reload does not wave at the whole log.
+    // A note is new when it came after the newest one the last push showed;
+    // a log that lost its newest entry shows an older one, which is not news.
+    var atOf = function (n) { return typeof n.at === "number" ? n.at : 0; };
+    var topAt = notes.length ? atOf(notes[0]) : 0;
+    var prevAt = nw.getAttribute("data-top-at");
+    if (topAt || prevAt === null) nw.setAttribute("data-top-at", String(Math.max(topAt, +(prevAt || 0))));
+    var now = Date.now(), waveAt = +(nw.getAttribute("data-wave-at") || 0);
+    if (prevAt !== null && topAt > +prevAt) {
+      var fresh = 0;
+      while (fresh < notes.length && atOf(notes[fresh]) > +prevAt) fresh++;
+      var joining = now - waveAt < WAVE_MS;
+      nw.setAttribute("data-new", String((joining ? +(nw.getAttribute("data-new") || 0) : 0) + fresh));
+      if (!joining) { waveAt = now; nw.setAttribute("data-wave-at", String(now)); }
+      // The wave's colour is the batch's strongest: a call on you, then a
+      // finish, else working's. A later note in the batch never lowers it.
+      var RANK = { attend: 2, done: 1 }, tier = joining ? nw.getAttribute("data-wave-tier") || "" : "";
+      for (var fi = 0; fi < fresh; fi++) {
+        var ft = NOTE_TIER[notes[fi].kind];
+        if ((RANK[ft] || 0) > (RANK[tier] || 0)) tier = ft;
+      }
+      nw.setAttribute("data-wave-tier", tier);
+      // The wave's class comes off once it has passed (a WebKit animation
+      // replays when its element is shown again, as opening the footer does),
+      // and the count a while later, leaving the note alone on the line.
+      var mine = waveAt, later = function (ms, fn) {
+        if (typeof setTimeout !== "function") return;
+        var t = setTimeout(function () { if (+(nw.getAttribute("data-wave-at") || 0) === mine) fn(); }, ms);
+        if (t && t.unref) t.unref();
+      };
+      later(WAVE_MS, function () { var l = $("news-lede"); if (l) l.className = l.className.replace(/ ?\b(?:wave|w-attend|w-done)\b/g, ""); });
+      later(NEW_MS, function () { nw.removeAttribute("data-new"); var c = $("news-new"); if (c) c.textContent = ""; });
+    }
+    var waving = notes.length && now - waveAt < WAVE_MS;
+    var newN = +(nw.getAttribute("data-new") || 0);
+    var cnt = $("news-new");
+    if (cnt) cnt.textContent = newN > 1 ? newN + " new" : "";
     if (lede) {
-      lede.innerHTML = notes.length ? noteText(notes[0]) : "";
+      // The title on its line and the body under it, so the two don't run on.
+      lede.innerHTML = notes.length ? noteText(notes[0]).replace("</b> ", "</b><br>") : "";
       // Greyed, as in the open list, when the newest banner was not shown.
-      lede.className = notes.length && notes[0].shown === false ? "skip" : "";
+      lede.className = (notes.length && notes[0].shown === false ? "skip" : "") +
+        (waving ? (notes[0].shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
     }
     var body = $("news-body");
     if (body) body.innerHTML = notes.map(function (n) {
