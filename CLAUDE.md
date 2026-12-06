@@ -34,8 +34,8 @@ guessing, preview with `./install.sh --dry-run`, verify with
   crew probes. Those probes also run alone (`node deep-plan/probe.mjs`), side
   by side, and take `--only <word>`; each section stands alone, so a new one
   must not lean on another's state. CI splits the jobs with `--shard K/N` by
-  `tools/probe_times.json`; refresh it with `--save-times` when a probe's
-  time moves a lot. A probe never reaches the network or the person's app:
+  `tools/probe_times.json`; when a probe's time moves a lot, refresh it
+  from the macOS parts' `probe-times-*` CI artifacts. A probe never reaches the network or the person's app:
   mocks on 127.0.0.1, a throwaway HOME, and no pane.
 - `app/` is the regatta app (Tauri: Rust in `app/crates`, Vite + TypeScript
   pages in `app/ui`). Unlike the plugins it is not live from the checkout:
