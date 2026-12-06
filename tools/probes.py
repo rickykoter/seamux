@@ -339,6 +339,8 @@ def main(argv=None):
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--shard", metavar="K/N", help="run part K of N, split by tools/probe_times.json")
     ap.add_argument("--save-times", action="store_true", help="write this run's times to tools/probe_times.json")
+    ap.add_argument("--times-out", metavar="FILE", help="also write this run's times, and only them, to FILE "
+                    "(CI uploads it, to refresh tools/probe_times.json from the runners)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print every probe's output, not only failures")
     ap.add_argument("--list", action="store_true", help="print what would run and stop")
     a = ap.parse_args(argv)
@@ -406,6 +408,10 @@ def main(argv=None):
             json.dump({**_load_json(LAST_FILE), **mine}, fh)
     except OSError:
         pass
+    if a.times_out:
+        with open(a.times_out, "w") as fh:
+            json.dump({key: round(v, 1) for key, v in sorted(mine.items())}, fh, indent=0, ensure_ascii=False)
+            fh.write("\n")
     if a.save_times:
         with open(os.path.join(ROOT, TIMES_FILE), "w") as fh:
             json.dump({key: round(v, 1) for key, v in sorted({**committed, **mine}.items())}, fh, indent=0,
