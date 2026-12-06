@@ -594,15 +594,18 @@ impl Pick<'_> {
     }
 
     /// A one-shot run that prints the final answer, for `delegate --wait`
-    /// and seamux's own headless jobs.
-    pub fn headless_line(&self, prompt: &str, model: Option<&str>) -> Result<Launch, String> {
+    /// and seamux's own headless jobs. `read_only` runs each CLI in its own
+    /// read-only mode: Claude's plan permission mode, OpenCode's plan
+    /// agent, agy's plan mode.
+    pub fn headless_line(&self, prompt: &str, model: Option<&str>, read_only: bool) -> Result<Launch, String> {
         let h = self.harness;
         let p = sh_quote(prompt);
         let m = |flag: &str| model.map(|m| format!(" {flag} {}", sh_quote(m))).unwrap_or_default();
+        let ro = |flag: &str| if read_only { format!(" {flag} plan") } else { String::new() };
         let line = match h.kind {
-            Kind::Claude => format!("{}{} -p --output-format json{} -- {p}", self.exports(), sh_quote(&h.command), m("--model")),
-            Kind::OpenCode => format!("{} run --format json{} {p}", sh_quote(&h.command), m("-m")),
-            Kind::Agy => format!("{} -p {p} --output-format json{}", sh_quote(&h.command), m("--model")),
+            Kind::Claude => format!("{}{} -p --output-format json{}{} -- {p}", self.exports(), sh_quote(&h.command), m("--model"), ro("--permission-mode")),
+            Kind::OpenCode => format!("{} run --format json{}{} {p}", sh_quote(&h.command), m("-m"), ro("--agent")),
+            Kind::Agy => format!("{} -p {p} --output-format json{}{}", sh_quote(&h.command), m("--model"), ro("--mode")),
             Kind::Generic => return Err(format!("{} has no headless mode seamux knows", h.name)),
         };
         Ok(self.launch(line, self.model(model), vec![]))
@@ -659,7 +662,15 @@ pub fn guarding_plan_in(state: &Path, dir: &Path) -> Option<String> {
 
 /// `guarding_plan_in` on this machine's deep-plan state.
 pub fn guarding_plan(dir: &Path) -> Option<String> {
-    guarding_plan_in(&home().join(".claude/deep-plan/state"), dir)
+    guarding_plan_in(&plan_state_dir(), dir)
+}
+
+/// deep-plan's state folder as its engine finds it (deep-plan/lib/state.mjs):
+/// DEEP_PLAN_STATE_DIR, else ~/.claude/deep-plan/state. The engine's
+/// cloud-session default (the repo's .seamux/state) is left out on purpose:
+/// seamux launches panes on this machine only.
+pub fn plan_state_dir() -> PathBuf {
+    env_or("DEEP_PLAN_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude/deep-plan/state"))
 }
 
 /// Why this launch can't go ahead, if it can't: a sandbox runs only Claude
@@ -1211,15 +1222,15 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let oc = r.pick(Some("opencode")).unwrap();
         assert_eq!(oc.launch_line(&Request { prompt: Some("fix it"), ..Default::default() }).line, "opencode --prompt 'fix it'");
         assert_eq!(oc.resume_line(Some("ses_1"), None).line, "opencode -s ses_1");
-        assert_eq!(oc.headless_line("sum it", Some("opencode/x-free")).unwrap().line, "opencode run --format json -m opencode/x-free 'sum it'");
+        assert_eq!(oc.headless_line("sum it", Some("opencode/x-free"), false).unwrap().line, "opencode run --format json -m opencode/x-free 'sum it'");
         let agy = r.pick(Some("agy")).unwrap();
         assert_eq!(agy.launch_line(&Request { prompt: Some("fix it"), model: Some("gemini-4-neon"), ..Default::default() }).line, "agy --model gemini-4-neon --prompt-interactive 'fix it'");
         assert_eq!(agy.resume_line(Some("892d"), None).line, "agy -r 892d");
-        assert_eq!(agy.headless_line("sum it", None).unwrap().line, "agy -p 'sum it' --output-format json");
+        assert_eq!(agy.headless_line("sum it", None, false).unwrap().line, "agy -p 'sum it' --output-format json");
         let cl = r.pick(None).unwrap();
         assert_eq!(cl.resume_line(Some("abc"), Some("r/b")).line, "claude --resume abc --remote-control r/b");
         assert_eq!(cl.resume_line(None, None).line, "claude");
-        assert_eq!(cl.headless_line("q", Some("haiku")).unwrap().line, "claude -p --output-format json --model haiku -- q");
+        assert_eq!(cl.headless_line("q", Some("haiku"), false).unwrap().line, "claude -p --output-format json --model haiku -- q");
     }
 
     #[test]
@@ -1244,7 +1255,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let l = b.launch_line(&Request { prompt: Some("go"), ..Default::default() });
         assert_eq!(l.line, "bare-cli");
         assert!(l.notes[0].contains("no promptArg"), "{:?}", l.notes);
-        assert!(b.headless_line("q", None).is_err());
+        assert!(b.headless_line("q", None, false).is_err());
         assert!(b.resume_line(Some("x"), None).notes[0].contains("starts fresh"));
     }
 

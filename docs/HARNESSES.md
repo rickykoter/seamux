@@ -184,3 +184,34 @@ What happened:
 The same profile shape reaches OpenAI's models, Codex models included, by
 pointing a LiteLLM `model_name` at an `openai/…` model with the person's own
 key in the router's environment. seamux stores no key.
+
+## Delegating from a Claude session
+
+`seamux delegate <harness|profile> [--wait] [--model M] [--ungated] "<prompt>"`
+hands a prompt to another harness from the caller's worktree.
+
+- `--wait` runs it headless in that CLI's read-only mode (Claude's plan
+  permission mode, OpenCode's `plan` agent, agy's `--mode plan`) and prints
+  only the final answer, or exits 1 when there is none. It stops a run
+  after 600 seconds (`--timeout` changes that). A Claude session calls it through Bash the way it
+  would start a subagent, for a second opinion from another model family,
+  a question a cheaper or local model can answer, or a read of the code
+  that Claude's own context shouldn't carry.
+- Without `--wait` a pane opens in the caller's workspace and the harness
+  works there interactively, with its own edits. Use that for work the
+  person wants to watch or steer.
+- In a worktree a live deep-plan guards, a non-Claude harness is refused
+  unless `--ungated` is passed: the plan's edit gate is a Claude Code hook
+  the other CLIs don't run. A profile runs Claude Code, so it is never
+  refused there.
+
+A delegated run reads the repo but does not share the caller's context, so
+the prompt has to carry what the other model needs to know.
+
+Each plan mode was checked in print mode by asking for a file to be made
+(December 2026: Claude Code 2.1.337, OpenCode v2.4.5, agy 1.5.25; check
+again after an upgrade).
+OpenCode's plan agent refused ("I can't create files in Plan mode"). agy
+wrote an implementation plan into its own `~/.gemini/antigravity-cli/brain`
+folder and asked for approval. Claude refused the Write and wrote only its
+plan file. In each case no file appeared in the worktree.
