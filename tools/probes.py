@@ -27,6 +27,7 @@ so the parts cover every job once. `--save-times` writes this run's times
 there; a local run also remembers its own, which order the next one.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -149,9 +150,15 @@ def sections_of(r, root=ROOT):
         p = subprocess.run(["node", m.group(1), "--list-sections"], cwd=root, capture_output=True,
                            text=True, timeout=120, stdin=subprocess.DEVNULL)
         secs = json.loads(p.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return secs if isinstance(secs, list) and secs else None
+        if isinstance(secs, list) and secs:
+            return secs
+        why = "it listed no sections"
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        why = f"{type(e).__name__}: {e}"
+    # The probe still runs whole (it runs its own sections side by side), but
+    # as one job: say so, since a shard then holds the whole probe.
+    print(f"probes: could not list {m.group(1)}'s sections ({why}); it runs as one job", file=sys.stderr, flush=True)
+    return None
 
 
 def plan(picked, times, root=ROOT):
@@ -308,7 +315,10 @@ def run_all(picked, jobs, verbose, logdir, root=ROOT, times=None):
     return {rid: v[:3] for rid, v in results.items()}
 
 
-LAST_FILE = os.path.join(tempfile.gettempdir(), "seamux-probe-times.json")
+# This checkout's own: worktrees and other sessions run probes too, and one
+# shared file let a run elsewhere drop this one's times.
+LAST_FILE = os.path.join(tempfile.gettempdir(), "seamux-probe-times-%s.json"
+                         % hashlib.sha1(ROOT.encode()).hexdigest()[:10])
 
 
 def _load_json(path):
@@ -347,6 +357,11 @@ def main(argv=None):
     # A shard reads only the committed times, so every part splits alike.
     times = committed if a.shard else {**committed, **_load_json(LAST_FILE)}
     jobs = plan(picked, times) if picked else []
+    if a.shard:
+        unknown = sorted({j["rid"] for j in jobs if j["key"] not in committed and j["rid"] not in committed})
+        if unknown:
+            print(f"probes: no time in {TIMES_FILE} for {', '.join(unknown)}; each counts as 30 s in the split "
+                  "(refresh it with --save-times)", file=sys.stderr, flush=True)
     if n > 1:
         jobs = shard(jobs, k, n)
         picked = [r for r in picked if any(j["rid"] == r["id"] for j in jobs)]
