@@ -239,7 +239,7 @@ fn the_drafted_prompt_carries_the_sample() {
                       background: vec![task("teammate", "t1", "helper"), task("subagent", "a9", "other")], ..Default::default() };
     let missing = host::Notice { kind: "missing".into(), adapter: None, task_type: Some("teammate".into()), count: 1, why: "no adapter".into() };
     let p = crew_core::runs::draft::prompt(&c, &missing, Path::new("/crew/adapters/template"));
-    assert!(p.contains("background work of type `teammate` that no seamux adapter reads"), "{p}");
+    assert!(p.contains("background work of type `teammate` that no regatta adapter reads"), "{p}");
     assert!(p.contains("docs/adapters.md") && p.contains("docs/RUNS.md") && p.contains("/crew/adapters/template"));
     assert!(p.contains("~/.config/seamux/adapters/teammate/") && p.contains("[\"teammate\"]"));
     assert!(p.contains(r#""id":"t1""#) && !p.contains(r#""id":"a9""#), "only the type's tasks: {p}");
@@ -248,7 +248,7 @@ fn the_drafted_prompt_carries_the_sample() {
     let failed = host::Notice { kind: "failed".into(), adapter: Some("mine".into()), task_type: None, count: 1,
                                 why: "runs[0].status: \"x\" is not one of running".into() };
     let f = crew_core::runs::draft::prompt(&c, &failed, Path::new("/t"));
-    assert!(f.starts_with("The seamux adapter `mine` failed: runs[0].status"), "a broken adapter's prompt names the check: {f}");
+    assert!(f.starts_with("The regatta adapter `mine` failed: runs[0].status"), "a broken adapter's prompt names the check: {f}");
     assert!(crew_core::runs::draft::listing(&fixture("s-done")).len() <= crew_core::runs::draft::LIST_MAX + 1);
 }
 

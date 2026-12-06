@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""seamux adapter for Claude Code's Explore sub-agents (docs/adapters.md).
+"""regatta adapter for Claude Code's Explore sub-agents (docs/adapters.md).
 
 An Explore agent searches a codebase and hands back an answer full of
 path:line citations. For each background sub-agent whose agentType is

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""seamux adapter for deep-plan's scouts (docs/adapters.md).
+"""regatta adapter for deep-plan's scouts (docs/adapters.md).
 
 A scout is a background sub-agent a deep-plan session sends to check one
 claim before the plan is written (deep-plan's SKILL.md, step 3). By habit

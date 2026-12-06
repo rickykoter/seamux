@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""seamux adapter for lookout reviewers (docs/adapters.md, docs/RUNS.md).
+"""regatta adapter for lookout reviewers (docs/adapters.md, docs/RUNS.md).
 
 A lookout reviewer is a background sub-agent whose brief tells it to run
 `lookout findings add <review-id> <file>`. For each such sub-agent in the

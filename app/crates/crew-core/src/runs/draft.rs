@@ -48,9 +48,9 @@ pub fn listing(dir: &Path) -> Vec<String> {
 /// The prompt a Create adapter session starts on.
 pub fn prompt(ctx: &Context, notice: &Notice, template: &Path) -> String {
     let what = match (notice.kind.as_str(), &notice.adapter, &notice.task_type) {
-        ("failed", Some(a), _) => format!("The seamux adapter `{a}` failed: {}. Fix it so its output validates.", notice.why),
-        (_, _, Some(t)) => format!("This Claude session runs background work of type `{t}` that no seamux adapter reads. Write an adapter for it."),
-        _ => "Write a seamux adapter for this session's background work.".to_string(),
+        ("failed", Some(a), _) => format!("The regatta adapter `{a}` failed: {}. Fix it so its output validates.", notice.why),
+        (_, _, Some(t)) => format!("This Claude session runs background work of type `{t}` that no regatta adapter reads. Write an adapter for it."),
+        _ => "Write a regatta adapter for this session's background work.".to_string(),
     };
     let tasks: Vec<String> = ctx.background.iter()
         .filter(|b| notice.task_type.as_deref().is_none_or(|t| b.kind == t))

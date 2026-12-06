@@ -37,7 +37,7 @@ function __boardRender(d, env) {
     "go": "Authorize this increment",
     "wake": "Open the Wake: what this workspace's sessions left behind",
     "prs": "Open the Wake on this workspace's pull requests",
-    "adapter": "Open a new session in this worktree that writes a seamux adapter for this work",
+    "adapter": "Open a new session in this worktree that writes a regatta adapter for this work",
     "runs": "Open every background agent and run this session started",
     "run held": "Run the command bash-guard held, as you: typed into Claude's prompt as a ! command, so Claude sees its output",
     "copy held": "Copy the command bash-guard held",
