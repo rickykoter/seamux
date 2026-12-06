@@ -105,7 +105,6 @@ macro_rules! handlers {
             crate::wake_app::wake_charts,
             crate::wake_app::wake_open,
             crate::wake_app::wake_keep,
-            crate::wake_app::wake_keep_all,
             crate::wake_app::wake_publish,
             crate::wake_app::home_dir,
             crate::wake_app::wake_file,

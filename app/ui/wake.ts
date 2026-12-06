@@ -234,8 +234,6 @@ export class Wake {
   /** Each row's turn, for Space's prompt on Shelves (built once per draw). */
   private turnIdx = new Map<number, Turn<Row>>();
   private cards: Turn<Row>[] = [];
-  /** Needs you's keep-all, made once so its ask-then-confirm survives a redraw. */
-  private riskKeep = button("", "w-act");
   /** Thumbnails by row id, kept across redraws so a picture is not fetched
    *  again: a search, a switch to Timeline and back, or a poll redraws them
    *  from here. Let go only when another worktree is shown. */
@@ -637,7 +635,7 @@ export class Wake {
 
     const rows = this.data.rows;
 
-    // Stats and keep all.
+    // Stats.
     const risk = rows.filter((r) => r.state === "risk").length;
     const kept = rows.filter((r) => r.state === "kept").length;
     const gone = rows.filter((r) => r.state === "gone").length;
@@ -1096,7 +1094,7 @@ export class Wake {
     const rows = this.data.rows;
     if (kind === "pr" || kind === "needpr" || kind === "land") return rows.find((r) => r.kind === "pr" && ghLink(r)?.n === v);
     if (kind === "review" || kind === "needreview") return rows.find((r) => r.kind === "review" && r.locator === v);
-    if (kind === "risk") return rows.find((r) => r.state === "risk");
+    if (kind === "needplan") return rows.find((r) => r.kind === "plan" && r.locator === v);
     return undefined;
   }
 
@@ -1367,7 +1365,7 @@ export class Wake {
 
   /** A Needs you tile: what waits, and a click (or Enter) does it. */
   private needTile(n: Need): HTMLElement {
-    // Prefixed: a bare "review" or "risk" class meets the app's global rules.
+    // Prefixed: a bare "review" or "plan" class meets the app's global rules.
     const t = el("div", `w-need n-${n.kind}${n.key === this.selKey ? " sel" : ""}`);
     t.dataset.key = n.key;
     // The title truncates in its own span; the tile's button stays whole.
@@ -1391,28 +1389,12 @@ export class Wake {
     } else if (n.kind === "review") {
       sub.textContent = `${n.why}${n.findings ? ` · ${n.findings} finding${n.findings === 1 ? "" : "s"}` : ""}`;
       open = () => this.openReview(n.id, n.title);
-    } else if (n.kind === "risk") {
-      const names = n.rows.slice(0, 3).map((r) => r.title).join(", ");
-      sub.textContent = n.rows.length > 3 ? `${names} and ${n.rows.length - 3} more` : names;
-      const one = n.rows.length === 1;
-      // Made once: a redraw between its ask and its confirm keeps the ask.
-      const b = this.riskKeep;
-      if (!b.classList.contains("sure")) b.textContent = one ? "keep" : `keep all ${n.rows.length}`;
-      b.title = "copy into ~/.claude/crew/kept before temp storage is cleared";
-      b.onclick = (e) => {
-        e.stopPropagation();
-        if (one) void this.keep(n.rows[0] as Row);
-        else void this.keepAll(b, n.rows.length);
-      };
-      head.append(b);
-      // A click (or Enter) shows them, row by row on their shelves; keeping
-      // them all is the button's alone.
+    } else if (n.kind === "plan") {
+      sub.textContent = n.why;
+      // The plan's scenarios page, where each revision is taken or left.
       open = () => {
-        this.shelfAll.add("files");
-        this.shelfAll.add("pictures");
-        if (this.mode !== "shelves") this.setMode("shelves");
-        else this.draw();
-        this.selectKey(`row:${n.rows[0].id}`, true);
+        const r = this.data.rows.find((x) => x.kind === "plan" && x.locator === n.slug);
+        if (r) void this.open(r, "scenarios");
       };
     }
     t.append(head, sub);
@@ -1961,38 +1943,6 @@ ${p.url}`;
     }
   }
 
-  /** Keep every file at risk: the first click asks, a second within 3.5 s
-   *  keeps. `b` is Needs you's button, `n` the files it names. */
-  private async keepAll(b: HTMLButtonElement, n: number): Promise<void> {
-    b.dataset.n = String(n);
-    if (!b.classList.contains("sure")) {
-      arm(b);
-      b.classList.add("sure");
-      b.textContent = `sure? copy ${this.data.truncated ? "at least " : ""}${b.dataset.n} files`;
-      clearTimeout(Number(b.dataset.timer));
-      b.dataset.timer = String(
-        window.setTimeout(() => {
-          b.classList.remove("sure");
-          if (b.isConnected) b.textContent = `keep all ${b.dataset.n}`;
-        }, 3500),
-      );
-      return;
-    }
-    if (tooSoon(b)) return;
-    clearTimeout(Number(b.dataset.timer));
-    b.classList.remove("sure");
-    try {
-      const j = await invoke<{ results?: { ok: boolean; why?: string }[] }>("wake_keep_all", { ws: this.ws });
-      const res = j.results ?? [];
-      const ok = res.filter((x) => x.ok).length;
-      const no = res.length - ok;
-      this.toast(`kept ${ok}${no ? ` · refused ${no}` : ""}`, !!no);
-      void this.load(true);
-    } catch (e) {
-      this.toast(String(e), true);
-    }
-  }
-
   private async copy(text: string, what: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
@@ -2109,7 +2059,6 @@ ${p.url}`;
         break;
       case "K":
         if (!act) this.toast("pick something first: j");
-        else if (this.selKey === "risk") this.riskKeep.click();
         else if (r?.state === "risk") void this.keep(r);
         else this.toast(r?.state === "kept" ? "already kept" : "only a file at risk can be kept");
         break;

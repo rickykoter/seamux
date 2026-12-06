@@ -46,9 +46,11 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
     row("temp", "coupon-totals.json", "go 2", at(13, 33), { state: "risk" }), row("image", "coupon-error.png", "go 2", at(13, 16), { state: "risk" }),
     row("ask", "Bad code: what should checkout do?", "go 2", at(13, 10)),
   ];
-  const n = needsOf({ ...empty, prs, reviews, rows });
-  ok("needs: landing, red PR, review to close, files at risk, in that order",
-    n.map((x) => x.kind).join() === "landing,pr,review,risk", n.map((x) => x.kind));
+  const sc = (waiting: number) => ({ count: 4, last: null, waiting });
+  const plans: PlanRow[] = [{ slug: "coupons", title: "Clear coupon errors", scenarios: sc(2) }, { slug: "quiet", scenarios: sc(0) }, { slug: "bare" }];
+  const n = needsOf({ ...empty, prs, reviews, rows, plans });
+  ok("needs: landing, red PR, review to close, then a plan whose scenarios wait, in that order",
+    n.map((x) => x.kind).join() === "landing,pr,review,plan", n.map((x) => x.kind));
   // An ask's page says it waits until answered there; one answered in
   // Claude's terminal would stay. So asks are not in Needs you.
   ok("needs: an ask is not in Needs you; it is on Plans and asks",
@@ -60,8 +62,11 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
   const asked = needsOf({ ...empty, reviews: [review("used", { stage: "ask", needsPerson: true, addressed: 3, round: { sealed: 2, pending: 3, max: 2, n: 2 } })] });
   ok("needs: a review whose rounds are used up counts its waiting fixes and says it is the person's call",
     asked[0]?.kind === "review" && asked[0].findings === 3 && /your call/.test(asked[0].why), asked);
-  const risk = n.find((x) => x.kind === "risk");
-  ok("needs: files at risk are one item that lists them", risk?.kind === "risk" && risk.rows.length === 2 && risk.title === "1 file and 1 picture will be lost", risk?.title);
+  const plan = n.filter((x) => x.kind === "plan");
+  ok("needs: only a plan with scenario revisions waiting is in Needs you, by its title, saying how many",
+    plan.length === 1 && plan[0].kind === "plan" && plan[0].slug === "coupons" && plan[0].title === "Clear coupon errors" && plan[0].why === "2 scenario revisions to answer", plan);
+  // Files at risk say so on their own rows (Files, Pictures); they are not a tile.
+  ok("needs: files at risk are not in Needs you", !n.some((x) => (x.kind as string) === "risk"));
 }
 
 // ------------------------------------------------------------ lanes
@@ -106,7 +111,7 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
   ok("shelves: past reviews newest closed first", s.reviews.past.map((r) => r.id).join() === "old,older");
   const kinds = s.order.map((k) => k.split(":")[0]);
   ok("shelves: reading order is needs, reviews, plans, PRs, pictures, files, commits",
-    kinds.join() === "needpr,risk,review,review,review,row,row,pr,pr,row,row,row,row,row", kinds);
+    kinds.join() === "needpr,review,review,review,row,row,pr,pr,row,row,row,row,row", kinds);
 }
 
 // ------------------------------------------------------------ turns
@@ -134,8 +139,8 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
   ok("turns: named by the increment whose window holds the turn", cards[0].name === "coupons · increment 2" && cards[1].name === "coupons · increment 1" && cards[2].name === null);
   ok("turns: sections follow the shelves' order and skip empty ones", cards[0].sections.map((s) => s.shelf).join() === "pictures,files,commits" && cards[1].sections.map((s) => s.shelf).join() === "reviews,commits");
   ok("turns: a card's day is local", cards[3].day === "2026-11-25" && cards[0].day === "2026-11-26");
-  const order = timelineOrder([{ key: "risk", kind: "risk", title: "", rows: [] }], cards);
-  ok("timeline order: needs first, then each card's sections in order", order[0] === "risk" && order[1] === `row:${rows[1].id}` && order[2] === `row:${rows[2].id}` && order[3] === `row:${rows[0].id}`, order);
+  const order = timelineOrder([{ key: "needplan:coupons", kind: "plan", title: "", slug: "coupons", why: "" }], cards);
+  ok("timeline order: needs first, then each card's sections in order", order[0] === "needplan:coupons" && order[1] === `row:${rows[1].id}` && order[2] === `row:${rows[2].id}` && order[3] === `row:${rows[0].id}`, order);
 }
 
 // ------------------------------------------------------------ keys and words
@@ -157,8 +162,6 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
   ok("atRiskFirst: at risk, then what lasts, then gone", atRiskFirst(rs).map((r) => r.title).join() === "c,b,a");
   const s2 = shelves({ ...empty, rows: [row("image", "dead.png", "go", at(13, 5), { state: "gone" }), row("image", "live.png", "go", at(13, 4))] });
   ok("shelves: a gone picture sorts after a live one", s2.pictures.map((r) => r.title).join() === "live.png,dead.png");
-  const mixed = needsOf({ ...empty, rows: [row("temp", "a.log", "go", at(13, 3), { state: "risk" }), row("image", "b.png", "go", at(13, 2), { state: "risk" }), row("image", "c.png", "go", at(13, 1), { state: "risk" })] });
-  ok("needs: the risk tile counts files and pictures as the shelves do", mixed[0]?.title === "1 file and 2 pictures will be lost", mixed[0]?.title);
 
   const note = 'ba8u2crv3 toolu_01CWm2gazdggKGnc85nzSxaL /private/tmp/claude-501/x/tasks/ba8u2crv3.output completed Background command "Run the full Rust suite" completed (exit code 0)';
   ok("backgroundTask: a notification's command description", backgroundTask(note) === "Run the full Rust suite");

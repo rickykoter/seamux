@@ -53,7 +53,7 @@ async function run({ dark = true, width = 1440, tag = "" } = {}) {
     const shelves = await wake.locator(".w-shelf").evaluateAll((els) => els.map((e) => e.getAttribute("data-shelf")));
     say(shelves.join() === "needs,reviews,plans,charts,prs,pictures,files,commits", "the shelves, in order", shelves.join());
     const needs = await wake.locator(".w-need").evaluateAll((els) => els.map((e) => e.className.replace("w-need n-", "").replace(" sel", "")));
-    say(needs.includes("review") && needs.includes("risk"), "Needs you holds the review to close and the files at risk", needs.join());
+    say(needs.includes("review") && !needs.includes("risk"), "Needs you holds the review to close, and no tile for files at risk", needs.join());
 
     // j walks every item in reading order, shelf by shelf.
     await wake.locator(".w-shelf-h").first().click();
@@ -275,14 +275,6 @@ async function run({ dark = true, width = 1440, tag = "" } = {}) {
     await page.waitForTimeout(500);
     say(await page.evaluate((k) => document.querySelector(`.sheet-wake [data-key="${k}"]`)?.__kept === 1, tk), "a thumbnail survives Timeline and back", tk);
 
-    // Keep all asks first, and a redraw between ask and confirm keeps the ask.
-    const keepAll = wake.locator(".w-need.n-risk .w-act");
-    await keepAll.click();
-    await page.keyboard.press("t");
-    await page.keyboard.press("t");
-    await page.waitForTimeout(300);
-    say(/sure\?/.test((await keepAll.textContent()) ?? ""), "keep all's ask survives a redraw", await keepAll.textContent());
-
     // A past review's search keeps its focus while typing.
     const pastq = wake.locator(".w-pastq");
     if (await pastq.count()) {
@@ -373,6 +365,11 @@ async function run({ dark = true, width = 1440, tag = "" } = {}) {
     say(await mp4.locator(".w-repo").isVisible().catch(() => false), "a recording saved in the worktree is marked repo");
     say(!(await wake.locator(".w-thumb", { hasText: "checkout-walkthrough.webm" }).count()), "another worktree's videos are not shown");
     await page.screenshot({ path: join(out, "videos-repo.png") });
+    // checkout-errors has 2 scenario revisions waiting: its plan is a Needs you tile.
+    const planNeed = wake.locator('.w-need.n-plan[data-key="needplan:checkout-errors"]');
+    say(/2 scenario revisions to answer/.test((await planNeed.textContent().catch(() => "")) ?? ""), "a plan with scenario revisions waiting is in Needs you", await planNeed.textContent().catch(() => "none"));
+    await planNeed.scrollIntoViewIfNeeded().catch(() => {});
+    await page.screenshot({ path: join(out, "needs-plan.png") });
 
     // search-index's #41 was opened in a turn ("merge it"): Space on its lane shows that prompt.
     await wake.locator(".w-ws").selectOption(treeOf(byKey.search));

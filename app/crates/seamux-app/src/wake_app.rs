@@ -198,21 +198,6 @@ pub async fn wake_keep(id: i64) -> Result<Value, String> {
     .await
 }
 
-/// Keep every at-risk file of workspace `ws`.
-#[tauri::command]
-pub async fn wake_keep_all(ws: String) -> Result<Value, String> {
-    blocking(move || {
-        let mut body = Map::new();
-        body.insert("ws".into(), json!(ws));
-        body.insert("all".into(), json!(true));
-        match wake::keep(&body) {
-            (200, v) => Ok(v),
-            (_, v) => Err(v.get("error").and_then(Value::as_str).unwrap_or("refused").to_string()),
-        }
-    })
-    .await
-}
-
 /// Publish row `id`'s file to claude.ai through a tools-limited claude in a
 /// terminal. The page confirms first: this sends a file off the machine.
 #[tauri::command]
