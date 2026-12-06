@@ -1033,6 +1033,8 @@ checks.push(["and it has something to say about each",
     render({ rows: [A], quiet: "", stamp: "9" });
     checks.push(["chips: the page's card keeps its buttons; the app's card drops them",
       /class="chip pri"[^>]*>jump</.test(page) && /checks failed/.test(page) && !/class="chip/.test(app), app]);
+    checks.push(["chips: in the app the verbs move to the card's ⋯ menu, all but jump (the card is that)",
+      /<span class="tkm"><span class="tki" data-v title="[^"]*">reclaim<\/span><span class="tki" data-a="pr"[^>]*>checks failed<\/span>/.test(app) && !/>jump</.test(app), app]);
   }
   render({ rows: [R4("c1", "done")], quiet: "", stamp: "2" });
   checks.push(["confetti: ...and only on the push it turned done", !els.rows.innerHTML.includes("confetti")]);

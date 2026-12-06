@@ -78,11 +78,11 @@ export const VIEWS = {
   },
   async reclaim(page) {
     await VIEWS.dock(page);
-    // search-index merged: its card is folded; open it, then its reclaim chip.
+    // search-index merged: in the app its verbs sit in the card's ⋯ menu.
     const row = page.locator(".dock-board").locator(`.row[data-id="${byKey.search.id}"]`);
-    const chip = row.locator(".chip", { hasText: /^reclaim$/ }).first();
-    if (!(await chip.isVisible())) await row.locator('[data-a="fold"]').first().click();
-    await chip.click();
+    await row.hover();
+    await row.locator('[data-a="tk"]').first().click();
+    await row.locator(".tki[data-v]", { hasText: /^reclaim$/ }).first().click();
     await page.locator(".reclaim .rc-foot button + button").waitFor();
     await settle(page, 600);
   },

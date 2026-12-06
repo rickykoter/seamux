@@ -505,9 +505,10 @@ function __boardRender(d, env) {
     return !!first && (a.kind === "attend" || (a.kind === "wilt" && first !== "jump"));
   }
   // In the app a card is the way in: a click opens its workspace and the Wake
-  // beside it carries the PR, the checks, the plan and the reclaim. So the
-  // card drops its verb buttons and signal chips there and keeps only what
-  // says something no other mark does: the armed chip and the pane tags.
+  // beside it carries the PR, the checks and the plan. So the card drops its
+  // verb buttons and signal chips there, keeping only what says something no
+  // other mark does (the armed chip, the pane tags); the verbs move to its ⋯
+  // menu (verbsOf), so reclaim and the rest are still a click away.
   var bare = !!(env && env.app);
   function buttons(a) {
     var fill = fills(a);
@@ -1045,12 +1046,33 @@ function __boardRender(d, env) {
   // workspace's terminal and Claude (now, or when the turn ends). A parked
   // row with nothing open has one way out: back, resumed.
   var PARK_TIP = "Close its terminal and Claude (when the turn ends, if one is running). Bringing it back resumes the session.";
+  // The card's verbs as ⋯ menu items, in the app (bare): its chips but jump
+  // (a click on the card is that), then its actionable signals. A chip's item
+  // carries data-v, so intent.js reads it by its label as it reads a chip.
+  function verbsOf(a) {
+    if (!bare) return "";
+    var out = chipsOf(a).filter(function (c) { return c !== "jump"; }).map(function (c) {
+      var held = heldAttrs(a, c);
+      return '<span class="tki"' + (held || " data-v") + ' title="' + esc(chipTip(c)) + '">' + esc(c) + "</span>";
+    });
+    (a.signals || []).forEach(function (e) {
+      if (!e.a) return;
+      out.push('<span class="tki" data-a="' + esc(e.a) + '"' +
+        (e.x !== undefined && e.x !== null && e.x !== "" ? ' data-x="' + esc(e.x) + '"' : "") +
+        ' title="' + esc(e.h) + '">' + esc(e.t) + "</span>");
+    });
+    return out.join("");
+  }
   function tuckOf(a) {
-    if (!inApp || !a.cwd) return "";
+    var verbs = verbsOf(a);
+    var sep = '<span class="tks" role="separator"></span>';
+    if (!inApp || !a.cwd) {
+      return verbs ? '<span class="tk" data-a="tk" title="Actions" aria-label="Actions">' + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
+        '<span class="tkm">' + verbs + "</span>" : "";
+    }
     var item = function (label, x, tip) {
       return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ">" + label + "</span>";
     };
-    var sep = '<span class="tks" role="separator"></span>';
     if (a.parked === "closed") {
       return '<span class="tk" data-a="tk" title="Bring back" aria-label="Bring back and resume">' +
         '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
@@ -1059,9 +1081,10 @@ function __boardRender(d, env) {
     var back = item("Show again", "none");
     var snooze = a.tuck === "snooze" ? back :
       SNOOZES.map(function (s) { return item(s[1], "snooze:" + s[0]); }).join("");
-    return '<span class="tk" data-a="tk" title="Hide" aria-label="Hide or show again">' +
+    return '<span class="tk" data-a="tk" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
+      (verbs ? "Actions, hide or show again" : "Hide or show again") + '">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-      '<span class="tkm">' + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
+      '<span class="tkm">' + (verbs ? verbs + sep : "") + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
       (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
       (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) + "</span>";
   }
