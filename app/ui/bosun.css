@@ -71,7 +71,7 @@
   display: flex; flex-direction: column; font-size: var(--fs-2);
 }
 .bosun-card:hover { border-color: var(--line2); background: color-mix(in srgb, var(--card) 70%, var(--on)); }
-.bosun-card.reading { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.bosun-card.reading { border-color: var(--accent); }
 .bosun-card.new::before {
   content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--good);
 }
@@ -161,8 +161,9 @@
 
 /* A dispatch waiting in the outbox: pinned above the feed, its whole brief
    shown as it will be sent, then Drop and Send. */
-.bosun-outbox .bosun-day-t { color: var(--accent-t); }
-.bosun-card.outbox { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.bosun-outbox .bosun-day-t { color: var(--section); }
+.bosun-card.outbox { border-color: var(--line); }
+.bosun-card.outbox:has(.bosun-err) { border-color: var(--bad); }
 .bosun-ob-head { padding: 8px 10px 0; }
 .bosun-ob-brief {
   margin: 6px 10px 4px; padding: 6px 8px; max-height: calc(12 * 1.4em); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -298,7 +299,7 @@
 .bosun-reader-col { max-width: 760px; margin: 0 auto; padding: 22px 28px 48px; }
 .bosun-reader-meta { margin: 0 0 4px; font-size: var(--fs-2); color: var(--muted); }
 .bosun-age { color: var(--fg); }
-.bosun-age.old { color: var(--ef-text-warn); }
+.bosun-age.old { color: var(--muted); font-style: italic; }
 .bosun-reader-q { margin: 0 0 14px; font-size: var(--fs-5, 18px); line-height: 1.3; color: var(--fg); }
 .bosun-reader-col > .bosun-pending, .bosun-reader-col > .bosun-newer {
   border: 1px solid var(--line); border-radius: 8px; margin: 0 0 14px; font-size: var(--fs-2);
@@ -454,5 +455,6 @@ mark.bosun-hit { background: color-mix(in srgb, var(--accent) 28%, transparent);
 @media (prefers-reduced-motion: reduce) {
   .bosun-drop, .bosun-dim { transition: none; }
   .bosun-whistle .bw-arc, .bosun-whistle .bw-body, .bosun-spin, .bosun-state-dot, .tab[data-tab="bosun"]::after { animation: none !important; }
+  .bosun-spin { border-color: var(--accent); }
   .bosun-whistle[data-mood="pipe"] .bw-arc { opacity: 0.7; }
 }

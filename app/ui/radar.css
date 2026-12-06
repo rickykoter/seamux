@@ -71,6 +71,8 @@
 .radar-zone { fill: color-mix(in srgb, var(--radar-line) 10%, transparent); }
 .radar-ring { fill: none; stroke: var(--radar-line); stroke-width: 0.35; opacity: 0.35; stroke-dasharray: 1.2 1.6; }
 .radar-rim { fill: none; stroke: var(--radar-line); stroke-width: 0.8; opacity: 0.7; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) #radar { --radar-line: #8c959f; } :root:not([data-theme="dark"]) .radar-rim { opacity: 1; } :root:not([data-theme="dark"]) .radar-zone { fill: color-mix(in srgb, var(--radar-line) 16%, transparent); } :root:not([data-theme="dark"]) .radar-ring { opacity: 0.6; } }
+:root[data-theme="light"] #radar { --radar-line: #8c959f; } :root[data-theme="light"] .radar-rim { opacity: 1; } :root[data-theme="light"] .radar-zone { fill: color-mix(in srgb, var(--radar-line) 16%, transparent); } :root[data-theme="light"] .radar-ring { opacity: 0.6; }
 .radar-tick { stroke: var(--radar-line); stroke-width: 0.4; opacity: 0.6; }
 .radar-spoke { stroke: var(--radar-line); stroke-width: 0.35; opacity: 0.35; }
 .radar-hub { fill: var(--radar-line); }

@@ -794,7 +794,7 @@
   function markFocus() {
     document.querySelectorAll("#threads .thread").forEach(function (el) { el.classList.toggle("focus", el.id === "thread-" + S.focus); });
     var el = S.focus && document.getElementById("thread-" + S.focus);
-    if (el && S.scrollTo === S.focus) { S.scrollTo = ""; el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+    if (el && S.scrollTo === S.focus) { S.scrollTo = ""; el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
   }
 
   $("threads").addEventListener("focusout", function () {

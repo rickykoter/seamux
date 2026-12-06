@@ -159,11 +159,8 @@ function __boardRender(d, env) {
     // that is mid-turn, which is the honest shape for "working, cannot say how
     // far". A dial that HAS a percentage never spins -- it already answered.
     var indet = frac === null || frac === undefined;
-    // A turning dial keeps the wall clock's stroke: its start is set back by
-    // where the two-second stroke is now, so a push that redraws it does not
-    // snap it back to the catch, and every working dial rows in time.
     var head = '<svg class="dial' + (indet ? " pending" : "") +
-      '"' + (indet ? ' style="animation-delay:-' + (Date.now() % 2000) + 'ms"' : "") + ' width="26" height="26" viewBox="0 0 32 32">' +
+      '" width="26" height="26" viewBox="0 0 32 32">' +
       '<circle cx="16" cy="16" r="' + r + '" fill="none" style="stroke:var(--track)" stroke-width="3"/>';
     // A plan with no increments has nothing to fill. Show a dot, not a lying 0%.
     if (indet) {
@@ -507,15 +504,20 @@ function __boardRender(d, env) {
     var first = chipsOf(a)[0];
     return !!first && (a.kind === "attend" || (a.kind === "wilt" && first !== "jump"));
   }
+  // In the app a card is the way in: a click opens its workspace and the Wake
+  // beside it carries the PR, the checks, the plan and the reclaim. So the
+  // card drops its verb buttons and signal chips there and keeps only what
+  // says something no other mark does: the armed chip and the pane tags.
+  var bare = !!(env && env.app);
   function buttons(a) {
     var fill = fills(a);
-    var out = chipsOf(a).map(function (c, i) {
+    var out = bare ? [] : chipsOf(a).map(function (c, i) {
       return '<span class="chip' + (i === 0 && fill ? " pri" : "") +
         '"' + heldAttrs(a, c) + ' title="' + esc(chipTip(c)) + '">' + esc(c) + "</span>";
     });
     var arm = armedChip(a);
     if (arm) out.push(arm);
-    (a.signals || []).forEach(function (e) {
+    (bare ? [] : a.signals || []).forEach(function (e) {
       if (!e.a) return;
       var sa = sigAttr(e.c, e.t);
       out.push('<span class="chip sig' + sa.cls + '"' + sa.style +
@@ -553,9 +555,10 @@ function __boardRender(d, env) {
   // bold, then the body, both escaped (no affordances: the log is plain text).
   var NOTE_TIER = { waiting: "attend", reminder: "attend", blocked: "attend", limit: "wilt", resume: "wilt",
     finished: "done", turn: "done" };
-  // The notifications' wave: how long one wave takes (and how close notes must
-  // come to share it), and how long the line says how many came.
-  var WAVE_MS = 1500, NEW_MS = 10000;
+  // The notifications' wave: how long one wave takes (board.html's wake-line;
+  // a note that lands while it is still crossing joins it, one after starts
+  // its own), and how long the line says how many came.
+  var WAVE_MS = 1000, NEW_MS = 10000;
   function noteText(n) {
     var b = String(n.body || "");
     return "<b>" + esc(n.title || "") + "</b>" + (b ? " " + esc(b) : "");
@@ -1162,7 +1165,7 @@ function __boardRender(d, env) {
   // would say again what the why says. Its ⋯ comes last, after the why.
   function quietRow(a) {
     var shelf = !!shelfOf(a);
-    var acts = shelf ? [] : chipsOf(a).filter(function (c) { return c !== "jump"; });
+    var acts = shelf || bare ? [] : chipsOf(a).filter(function (c) { return c !== "jump"; });
     var arm = armedChip(a);
     var qb = acts.length || arm ? '<span class="chips">' + acts.map(function (c) {
       return '<span class="chip" title="' + esc(chipTip(c)) + '">' + esc(c) + "</span>";
@@ -1179,7 +1182,7 @@ function __boardRender(d, env) {
   // its first chip, filled, on the header line, as a family child does.
   function loudChip(a) {
     var first = chipsOf(a)[0];
-    return fills(a) ?
+    return fills(a) && !bare ?
       '<span class="chip pri fq" title="' + esc(chipTip(first)) + '">' + esc(first) + "</span>" : "";
   }
   function card(a, kids, roll, g) {
@@ -1223,7 +1226,7 @@ function __boardRender(d, env) {
   function kid(a, inCard) {
     var loud = a.kind === "attend" || a.kind === "wilt";
     var first = chipsOf(a)[0];
-    var inline = fills(a) ? '<span class="chip pri" title="' + esc(chipTip(first)) + '">' +
+    var inline = fills(a) && !bare ? '<span class="chip pri" title="' + esc(chipTip(first)) + '">' +
       esc(first) + "</span>" : "";
     return opening(a, " fam kid", inCard, foldCls(a.id, a.kind, true, true)) +
       topOpen(a, " kidhd" + (inline ? " loud" : ""), true) + dial(a.frac, a.kind, a.meta) +
@@ -1299,6 +1302,14 @@ function __boardRender(d, env) {
     return sect + card(g.lead, kids, g.kids.length ? rollup(g.kids, g.lead.kind) : "", g.kids.length ? g : null);
   }).join("") :
     '<div class="empty">Nothing is waiting on you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
+  // A turning dial keeps the wall clock's stroke: its start is set back by
+  // where the two-second stroke is now, so a push that redraws it does not
+  // snap it back to the catch, and every working dial rows in time. Set after
+  // the write, so the markup itself stays the same from push to push.
+  if (host.querySelectorAll) {
+    var spin = host.querySelectorAll(".dial.pending"), phase = "-" + (Date.now() % 2000) + "ms";
+    for (var si = 0; si < spin.length; si++) spin[si].style.animationDelay = phase;
+  }
   // The fold-all button: there while any card folds; "Collapse all" while
   // one is open, else "Expand all" (intent.js keeps it so after a click).
   var fa = $("foldall");
@@ -1408,8 +1419,6 @@ function __boardRender(d, env) {
   if (nw) {
     var notes = Object.prototype.toString.call(d.notes) === "[object Array]" ? d.notes : [];
     nw.hidden = !notes.length;
-    var ttl = $("news-ttl");
-    if (ttl) ttl.textContent = "notifications";
     var lede = $("news-lede");
     // A new notification: a wake passes over the closed line once. Notes that
     // come together (one push, or pushes under WAVE_MS apart) make one wave,

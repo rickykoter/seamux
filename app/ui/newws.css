@@ -89,10 +89,11 @@
 .newws-mark.wait { opacity: 0.35; }
 .newws-mark.start { color: var(--accent); animation: newws-turn 0.9s linear infinite; }
 .newws-mark.done { color: var(--good); }
-.newws-mark.warn { color: var(--accent); }
+.newws-mark.warn { color: var(--fg); }
 .newws-mark.failed { color: var(--bad); }
 @keyframes newws-turn { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .newws-mark.start { animation: none; } }
+/* Under reduced motion the open arc would look stuck: a steady dot says "going". */
+@media (prefers-reduced-motion: reduce) { .newws-mark.start { animation: none; background: radial-gradient(circle, currentColor 0 2.5px, transparent 3px); } .newws-mark.start path { display: none; } }
 
 .newws-say { margin: 0; font-size: var(--fs-3); color: var(--fg); }
 .newws-say.bad { color: var(--bad-t); }

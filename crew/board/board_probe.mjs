@@ -1023,6 +1023,17 @@ checks.push(["and it has something to say about each",
   els.rows.attrs["data-prev"] = JSON.stringify({ c1: "running" });
   render({ rows: [R4("c1", "done")], quiet: "", stamp: "1" });
   checks.push(["confetti: ...the same handful every time, from the row id", els.rows.innerHTML === conf1]);
+  // In the app the card is the way in, so it carries no verb buttons; the page keeps them.
+  {
+    const A = R4("a1", "attend", { chips: ["jump", "reclaim"], signals: [{ a: "pr", t: "checks failed", c: "wilt", h: "h" }] });
+    render({ rows: [A], quiet: "", stamp: "9" });
+    const page = els.rows.innerHTML;
+    render({ rows: [A], quiet: "", stamp: "9" }, { app: true });
+    const app = els.rows.innerHTML;
+    render({ rows: [A], quiet: "", stamp: "9" });
+    checks.push(["chips: the page's card keeps its buttons; the app's card drops them",
+      /class="chip pri"[^>]*>jump</.test(page) && /checks failed/.test(page) && !/class="chip/.test(app), app]);
+  }
   render({ rows: [R4("c1", "done")], quiet: "", stamp: "2" });
   checks.push(["confetti: ...and only on the push it turned done", !els.rows.innerHTML.includes("confetti")]);
 
@@ -3132,7 +3143,8 @@ checks.push(["an empty board does not say the same thing twice",
   render({ rows: [], quiet: "", notes: NOTES });
   const body = els["news-body"].innerHTML, lede = els["news-lede"].innerHTML;
   checks.push(["notes: the footer shows when the log has entries", els.news.hidden === false]);
-  checks.push(["notes: the title says notifications", els["news-ttl"].textContent === "notifications"]);
+  checks.push(["notes: the title is a bell named Notifications, not a word",
+    /<span id="news-ttl" role="img" aria-label="Notifications"[^>]*><svg[^>]*aria-hidden="true"/.test(pageHtml)]);
   checks.push(["notes: the collapsed line is the newest entry", lede.startsWith("<b>api · waiting on you</b>") && els["news-lede"].className === ""]);
   checks.push(["notes: one paragraph per entry, newest first, coloured by kind",
     (body.match(/<p class="ni /g) || []).length === 3 && body.indexOf("api ·") < body.indexOf("docs ·") &&
@@ -3183,7 +3195,7 @@ checks.push(["an empty board does not say the same thing twice",
       /\bwave\b/.test(two) && /w-attend/.test(two) && twoN === "2 new" && waveAt === els.news.getAttribute("data-wave-at"), two + " / " + twoN]);
     checks.push(["notes: a log that lost its newest entries is not news", back === "2 new" && els.news.getAttribute("data-new") === "2"]);
     checks.push(["board.html: the closed line shows two lines of the newest note, and the wave stops under reduced motion",
-      /#news-lede\{[^}]*-webkit-line-clamp:2/.test(pageHtml) && /prefers-reduced-motion:no-preference\)\{\s*#news-lede\{position:relative\}[\s\S]*#news-lede\.wave::after\{[^}]*animation:wake-line/.test(pageHtml)]);
+      /#news-lede\{[^}]*-webkit-line-clamp:2/.test(pageHtml) && /prefers-reduced-motion:no-preference\)\{\s*#news-lede\{position:relative[^}]*\}[\s\S]*#news-lede\.wave::after\{[^}]*animation:wake-line/.test(pageHtml)]);
   }
   checks.push(["board.html has the footer's targets inside a <details>",
     /<details id="news"[^>]*>[\s\S]*id="news-ttl"[\s\S]*id="news-lede"[\s\S]*id="news-body"[\s\S]*<\/details>/.test(pageHtml)]);

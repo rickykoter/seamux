@@ -539,7 +539,7 @@ export class Palette {
 
   /** done of total as a thin bar, for the eye; the line beside it says it in words. */
   private bar(done: number, total: number): HTMLElement {
-    const b = el("div", "search-p-bar");
+    const b = el("div", done >= total ? "search-p-bar done" : "search-p-bar");
     b.setAttribute("aria-hidden", "true");
     const fill = el("i");
     fill.style.width = `${Math.round((100 * Math.min(done, total)) / total)}%`;

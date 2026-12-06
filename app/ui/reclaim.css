@@ -56,7 +56,7 @@
 .rc-mark { width: 12px; height: 12px; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .rc-mark.pass, .rc-mark.done { color: var(--good); }
 .rc-mark.fail, .rc-mark.error { color: var(--bad); }
-.rc-mark.warn { color: var(--accent); }
+.rc-mark.warn { color: var(--fg); }
 .rc-mark.skip, .rc-mark.note { color: var(--muted); }
 .rc-mark.info { color: var(--accent); stroke-width: 1.2; }
 .rc-check.info { color: var(--muted); }

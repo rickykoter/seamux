@@ -164,6 +164,11 @@
          every word on them keeps 4.5:1; plain where there is no colour. */
       .sheet { --head: var(--bg); --head-mix: 14%; }
       .sheet.ws-near-attend { --head-mix: 9%; }
+      /* On light's white a warm colour at 14% reads as the old cream page, so
+         the header keeps only a trace; the 3px band carries the identity. */
+      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .sheet { --head-mix: 6%; } :root:not([data-theme="dark"]) .sheet.ws-near-attend { --head-mix: 4%; } }
+      :root[data-theme="light"] .sheet { --head-mix: 6%; }
+      :root[data-theme="light"] .sheet.ws-near-attend { --head-mix: 4%; }
       .sheet[style*="--ws-raw"] { --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
       /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
          as lines: a double rule for the band, hollow swatches, a double ring

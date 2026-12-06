@@ -21,13 +21,13 @@
      working, links and focus share the teal accent in both modes (in light,
      a teal of their own: --ef-accent stays Everforest's blue, a palette
      colour that means nothing). Lines and edges are separators, held to no floor. */
-  --role-attend: #dfa000; --role-attend-t: var(--ef-text-mark);
+  --role-attend: #dfa000; --role-attend-t: #f2ba3a;
   --role-working: var(--ef-blue); --role-working-t: var(--ef-text-accent);
   --role-done: var(--ef-green); --role-done-t: var(--ef-text-green);
   --role-broken: var(--ef-red); --role-broken-t: var(--ef-text-red);
   --role-text: var(--ef-text); --role-text-quiet: var(--ef-text-dim);
   --role-line: var(--ef-line); --role-edge: var(--ef-line2);
-  --role-primary: var(--ef-fg); --role-on-primary: var(--ef-ink);
+  --role-primary: #cfd5ce; --role-on-primary: var(--ef-ink);
   --role-link: var(--ef-text-accent); --role-focus: var(--ef-accent);
   /* terminal: the app's terminals draw with these in every mode, whatever a
      Ghostty config names (the app reads only the font from it). Ground,
@@ -70,7 +70,7 @@
     --ef-text-red: #c21f2b; --ef-text-orange: #a34200; --ef-text-yellow: #7d5300; --ef-text-green: #116329;
     --ef-text-aqua: #176b71; --ef-text-blue: #0860c4; --ef-text-purple: #7342c9;
     --ef-text-accent: #0860c4; --ef-text-good: #116329; --ef-text-warn: #7d5300; --ef-text-bad: #c21f2b; --ef-text-mark: #7d5300;
-    --role-attend: #9a6700; --role-attend-t: var(--ef-text-mark);
+    --role-attend: #9a6700; --role-attend-t: #8a5d00;
     --role-working: #1b7c83; --role-working-t: #176b71;
     --role-done: #1a7f37; --role-done-t: var(--ef-text-green);
     --role-broken: #cf222e; --role-broken-t: var(--ef-text-red);
@@ -103,7 +103,7 @@
   --ef-text-red: #c21f2b; --ef-text-orange: #a34200; --ef-text-yellow: #7d5300; --ef-text-green: #116329;
   --ef-text-aqua: #176b71; --ef-text-blue: #0860c4; --ef-text-purple: #7342c9;
   --ef-text-accent: #0860c4; --ef-text-good: #116329; --ef-text-warn: #7d5300; --ef-text-bad: #c21f2b; --ef-text-mark: #7d5300;
-  --role-attend: #9a6700; --role-attend-t: var(--ef-text-mark);
+  --role-attend: #9a6700; --role-attend-t: #8a5d00;
   --role-working: #1b7c83; --role-working-t: #176b71;
   --role-done: #1a7f37; --role-done-t: var(--ef-text-green);
   --role-broken: #cf222e; --role-broken-t: var(--ef-text-red);
