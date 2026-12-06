@@ -970,12 +970,11 @@ pub fn resume_session(session: Option<&str>, dir: Option<&Path>) -> Result<Strin
     resume_for(pane.as_ref(), session, dir)
 }
 
-/// `models mark`: record what this pane runs in its pane file, keyed by
-/// SEAMUX_PANE_ID. Silent, and exit 0 whatever happens: it runs ahead of
-/// the agent on the launch line and must never stop it.
+/// `models mark`: link a configDir profile's settings in (anywhere), and
+/// record what this pane runs in its pane file, keyed by SEAMUX_PANE_ID
+/// (in a pane only). Exit 0 whatever happens: it runs ahead of the agent on
+/// the launch line and must never stop it.
 fn mark(args: &[&str]) -> i32 {
-    let Some(ws) = crate::ident::workspace_id() else { return 0 };
-    let pane = crate::ident::pane_id();
     let mut it = args.iter();
     let (mut agent, mut model, mut harness, mut profile, mut ungated) = (None, None, None, None, false);
     while let Some(a) = it.next() {
@@ -989,20 +988,12 @@ fn mark(args: &[&str]) -> i32 {
         }
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    // What the agent's state needs before it starts: agy's hooks file in
-    // its folder, OpenCode's one watcher on the service's events.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    // A profile with configDir: your settings and plugins linked in, so
+    // crew's hooks and the gate run (prepare). In a pane or not: a resume
+    // run "here" in a plain shell runs this line too. Without the links the
+    // pane is ungated, and its file says so.
     if !cfg!(test) {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        match agent.as_deref() {
-            Some("agy") => {
-                let _ = agy_hooks_in(&cwd, &crate::bosun::launch::seamux_bin());
-            }
-            Some("opencode") => opencode_watch(),
-            _ => {}
-        }
-        // A profile with configDir: your settings and plugins linked in, so
-        // crew's hooks and the gate run in the pane (prepare). Without them
-        // the pane is ungated, and its file says so.
         if let Some(name) = profile.as_deref() {
             if let Ok(reg) = Registry::load(Some(&cwd)) {
                 if let Ok(pick) = reg.pick(Some(name)) {
@@ -1015,6 +1006,19 @@ fn mark(args: &[&str]) -> i32 {
                     }
                 }
             }
+        }
+    }
+    let Some(ws) = crate::ident::workspace_id() else { return 0 };
+    let pane = crate::ident::pane_id();
+    // What the agent's state needs before it starts: agy's hooks file in
+    // its folder, OpenCode's one watcher on the service's events.
+    if !cfg!(test) {
+        match agent.as_deref() {
+            Some("agy") => {
+                let _ = agy_hooks_in(&cwd, &crate::bosun::launch::seamux_bin());
+            }
+            Some("opencode") => opencode_watch(),
+            _ => {}
         }
     }
     crate::status::update(&crate::status::pane_dir(), &ws, &pane, "", now, |p| {
