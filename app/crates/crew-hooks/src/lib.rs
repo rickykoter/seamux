@@ -5,6 +5,7 @@
 //! with that script's args, stdin, stdout, exit codes and files written.
 //! The Python stays until the family's cutover; hooks_probe runs either.
 
+pub mod agents;
 pub mod asked_hook;
 pub mod events;
 pub mod merge_settings;

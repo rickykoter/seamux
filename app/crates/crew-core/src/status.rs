@@ -738,7 +738,9 @@ pub fn screen_asks(screen: &str) -> bool {
 /// failed) proves nothing. `activity` is the pane's (tool start, tool end).
 pub fn interrupted(p: &Pane, activity: (u64, u64), screen: &str, now_ms: u64) -> bool {
     let last = p.at.max(activity.0).max(activity.1);
-    p.state == "working" && p.at > 0 && !p.bg_only && now_ms.saturating_sub(last) >= INTERRUPT_QUIET_MS
+    // Only Claude's screen is read this way: another agent draws no spinner.
+    p.agent.as_deref().unwrap_or("claude") == "claude"
+        && p.state == "working" && p.at > 0 && !p.bg_only && now_ms.saturating_sub(last) >= INTERRUPT_QUIET_MS
         && !screen.trim().is_empty() && !screen_busy(screen) && !screen_asks(screen)
 }
 
@@ -773,6 +775,17 @@ pub fn quiet_due(panes: &[Pane], activity: impl Fn(&str) -> (u64, u64), now_ms: 
         .min()
 }
 
+/// Whether an agy pane waits on an approval: a tool started and has not
+/// ended, and the screen shows agy's prompt. agy fires no hook while it
+/// waits (docs/HARNESSES.md).
+pub fn agy_waits(p: &Pane, activity: (u64, u64), screen: &str) -> bool {
+    p.agent.as_deref() == Some("agy") && p.state == "working" && activity.0 > activity.1
+        && screen.lines().any(|l| {
+            let l = l.trim();
+            l.starts_with("Requesting permission for:") || l.starts_with("Run this command?")
+        })
+}
+
 /// Set `seen` to idle if it was interrupted (see `interrupted`) and nothing
 /// wrote its file since it was read: a hook that moved it first wins. Under
 /// the status lock; the workspace's markers follow, and the history says
@@ -780,7 +793,21 @@ pub fn quiet_due(panes: &[Pane], activity: impl Fn(&str) -> (u64, u64), now_ms: 
 /// True when it changed the pane.
 pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, now_ms: u64) -> bool {
     let k = seen.key().to_string();
-    if !interrupted(seen, activity(dir, &k), screen, now_ms) {
+    let act = activity(dir, &k);
+    if agy_waits(seen, act, screen) {
+        let _l = lock(dir);
+        let Some(mut p) = read(dir, &k) else { return false };
+        if p.state != "working" || p.at != seen.at {
+            return false;
+        }
+        p.state = "needs_input".into();
+        p.at = now_ms;
+        write(dir, &p);
+        write_markers(dir, &p.ws, &rollup_of(&panes(dir, &p.ws)));
+        crate::history::record_in(hist, &p.ws, &p.surface, "needs_input", "approval", "agy");
+        return true;
+    }
+    if !interrupted(seen, act, screen, now_ms) {
         return false;
     }
     let _l = lock(dir);
@@ -1149,4 +1176,31 @@ mod tests {
         assert_eq!((after.agent.as_deref(), after.ungated, after.session.as_str()), (Some("agy"), true, "S1"), "a hook's update keeps what the launch marked");
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn an_agy_approval_waits_and_no_other_agent_reads_as_interrupted() {
+        let d = std::env::temp_dir().join(format!("sx-status-agy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let hist = d.join("hist");
+        let mut p = Pane::new("W1", "AGY");
+        p.state = "working".into();
+        p.at = 1_000;
+        p.agent = Some("agy".into());
+        write(&d, &p);
+        let prompt = "Requesting permission for:\n  touch x\nRun this command?";
+        assert!(!agy_waits(&p, (0, 0), prompt), "no tool in flight");
+        assert!(agy_waits(&p, (5_000, 2_000), prompt));
+        assert!(!agy_waits(&p, (5_000, 2_000), "thinking"));
+        let late = 10_000 + INTERRUPT_QUIET_MS;
+        assert!(!interrupted(&p, (0, 0), "agy idle prompt", late), "agy draws no Claude spinner: never read as interrupted");
+        let mut c = p.clone();
+        c.agent = None;
+        assert!(interrupted(&c, (0, 0), "agy idle prompt", late), "an unmarked pane is Claude");
+        fs::write(d.join("act-AGY"), b"").unwrap();
+        assert!(settle_interrupted(&d, &hist, &p, prompt, late));
+        assert_eq!(read(&d, "AGY").unwrap().state, "needs_input");
+        let _ = fs::remove_dir_all(&d);
+    }
+
 }

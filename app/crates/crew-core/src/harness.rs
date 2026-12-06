@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -789,6 +790,18 @@ fn mark(args: &[&str]) -> i32 {
         }
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    // What the agent's state needs before it starts: agy's hooks file in
+    // its folder, OpenCode's one watcher on the service's events.
+    if !cfg!(test) {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        match agent.as_deref() {
+            Some("agy") => {
+                let _ = agy_hooks_in(&cwd, &crate::bosun::launch::seamux_bin());
+            }
+            Some("opencode") => opencode_watch(),
+            _ => {}
+        }
+    }
     crate::status::update(&crate::status::pane_dir(), &ws, &pane, "", now, |p| {
         p.agent = agent;
         p.model = model;
@@ -797,6 +810,74 @@ fn mark(args: &[&str]) -> i32 {
         p.ungated = ungated;
     });
     0
+}
+
+/// agy's six events, each to `seamux crew-hook --agent agy <Event>`, as the
+/// named set "seamux" beside whatever sets `existing` already holds. The
+/// four events without a matcher take the command directly; the tool
+/// events wrap it (docs/HARNESSES.md).
+pub fn agy_hooks_json(existing: Option<Value>, seamux: &str) -> Value {
+    let cmd = |e: &str| format!("{} crew-hook --agent agy {e}", sh_quote(seamux));
+    let direct = |e: &str| json!([{"type": "command", "command": cmd(e), "timeout": 10}]);
+    let tool = |e: &str| json!([{"matcher": ".*", "hooks": [{"type": "command", "command": cmd(e), "timeout": 10}]}]);
+    let ours = json!({
+        "SessionStart": direct("SessionStart"),
+        "PreInvocation": direct("PreInvocation"),
+        "PostInvocation": direct("PostInvocation"),
+        "Stop": direct("Stop"),
+        "PreToolUse": tool("PreToolUse"),
+        "PostToolUse": tool("PostToolUse"),
+    });
+    let mut all = match existing {
+        Some(Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    all.insert("seamux".into(), ours);
+    Value::Object(all)
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> Option<String> {
+    let o = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// Write agy's hooks into `dir/.agents/hooks.json` (agy reads hooks only
+/// from its folder) and keep the file out of git through info/exclude. A
+/// hooks file the repo tracks is left alone: seamux never edits committed
+/// files, so that pane's states come from the screen alone.
+pub fn agy_hooks_in(dir: &Path, seamux: &str) -> Result<PathBuf, String> {
+    let file = dir.join(".agents").join("hooks.json");
+    if git_in(dir, &["ls-files", "--error-unmatch", ".agents/hooks.json"]).is_some() {
+        return Err(format!("{} is committed; seamux leaves it alone", file.display()));
+    }
+    let existing = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok());
+    let v = agy_hooks_json(existing, seamux);
+    std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&file, serde_json::to_string_pretty(&v).unwrap_or_default() + "\n").map_err(|e| e.to_string())?;
+    if let (Some(ex), Some(prefix)) = (git_in(dir, &["rev-parse", "--git-path", "info/exclude"]), git_in(dir, &["rev-parse", "--show-prefix"])) {
+        let ex = if Path::new(&ex).is_absolute() { PathBuf::from(ex) } else { dir.join(ex) };
+        let line = format!("/{prefix}.agents/hooks.json");
+        let have = std::fs::read_to_string(&ex).unwrap_or_default();
+        if !have.lines().any(|l| l.trim() == line) {
+            let _ = std::fs::create_dir_all(ex.parent().unwrap_or(Path::new(".")));
+            let sep = if have.is_empty() || have.ends_with('\n') { "" } else { "\n" };
+            let _ = std::fs::write(&ex, format!("{have}{sep}{line}\n"));
+        }
+    }
+    Ok(file)
+}
+
+/// Start OpenCode's state watcher, detached; it exits at once when one
+/// already runs, and by itself once no OpenCode pane is left.
+fn opencode_watch() {
+    use std::os::unix::process::CommandExt;
+    let _ = Command::new(crate::bosun::launch::seamux_bin())
+        .args(["crew-hook", "--agent", "opencode", "watch"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn();
 }
 
 // ---------------------------------------------------------------- doctor ---
@@ -1363,6 +1444,35 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         crate::status::update(&d.0, "W1", "C", "s-2", now + 9, |_| {});
         assert_eq!(pane_of_session(&d.0, "s-1").and_then(|p| p.harness).as_deref(), Some("opencode"));
         assert!(pane_of_session(&d.0, "").is_none() && pane_of_session(&d.0, "s-9").is_none());
+    }
+
+
+    #[test]
+    fn agy_hooks_land_beside_other_sets_and_stay_out_of_git() {
+        let v = agy_hooks_json(Some(json!({"mine": {"Stop": []}})), "/x/seamux");
+        assert!(v["mine"].is_object(), "another named set stays");
+        assert_eq!(v["seamux"]["Stop"][0]["command"], "/x/seamux crew-hook --agent agy Stop");
+        assert_eq!(v["seamux"]["PreToolUse"][0]["matcher"], ".*");
+        assert_eq!(v["seamux"]["PreToolUse"][0]["hooks"][0]["command"], "/x/seamux crew-hook --agent agy PreToolUse");
+        let d = dir("agyhooks");
+        let ok = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&d.0).args(a).output().unwrap().status.success());
+        ok(&["init", "-q"]);
+        let sub = d.0.join("pkg");
+        std::fs::create_dir_all(&sub).unwrap();
+        let f = agy_hooks_in(&sub, "/x/seamux").unwrap();
+        assert!(f.ends_with("pkg/.agents/hooks.json") && f.exists());
+        agy_hooks_in(&sub, "/x/seamux").unwrap();
+        let ex = std::fs::read_to_string(d.0.join(".git/info/exclude")).unwrap();
+        assert_eq!(ex.lines().filter(|l| *l == "/pkg/.agents/hooks.json").count(), 1, "listed once: {ex}");
+        let st = Command::new("git").arg("-C").arg(&d.0).args(["status", "--porcelain"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&st.stdout).trim().is_empty(), "git sees nothing new");
+        // A committed hooks file is the repo's: left alone.
+        let top = d.0.join(".agents");
+        std::fs::create_dir_all(&top).unwrap();
+        std::fs::write(top.join("hooks.json"), "{}").unwrap();
+        ok(&["add", "-f", ".agents/hooks.json"]);
+        assert!(agy_hooks_in(&d.0, "/x/seamux").unwrap_err().contains("committed"));
+        assert_eq!(std::fs::read_to_string(top.join("hooks.json")).unwrap(), "{}");
     }
 
 }

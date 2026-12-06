@@ -79,6 +79,12 @@ that prompt, as needs_input, and falls back to working, never to idle.
 Per-session permission rules do work through `--settings`, for example
 `{"permissions": {"ask": ["command(touch)"]}}`.
 
+**A new folder asks for trust first.** In a folder agy hasn't seen, it asks
+"Do you trust the contents of this project?" and loads `.agents/hooks.json`
+only after the answer. A prompt given on the command line starts its turn
+before that, so the first turn in a new worktree fires no hooks and the pane
+reads idle until the next turn.
+
 **Modes.** Interactive sessions start in `auto` mode (edits and safe commands
 run without asking). `--mode` takes `accept-edits`, `auto` or `plan`. In print
 mode, a tool that would need approval is declined and the run still exits 0.
