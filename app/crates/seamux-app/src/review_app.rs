@@ -1138,7 +1138,12 @@ fn profile_env(name: &str, wt: &Path) -> Result<Vec<(String, String)>, String> {
     if pick.profile.is_none() {
         return Err(format!("{name} is a harness, not a profile: a review runs Claude Code"));
     }
-    pick.resolved_env(&|n| std::env::var(n).ok().filter(|v| !v.is_empty())).map_err(|e| format!("profile {name}: {e}"))
+    let env = pick.resolved_env(&|n| std::env::var(n).ok().filter(|v| !v.is_empty())).map_err(|e| format!("profile {name}: {e}"))?;
+    // A configDir gets your settings and plugins linked in before the run.
+    for n in crew_core::harness::prepare(&pick) {
+        eprintln!("review: {n}");
+    }
+    Ok(env)
 }
 
 /// The profiles the review form offers after Claude's aliases: the

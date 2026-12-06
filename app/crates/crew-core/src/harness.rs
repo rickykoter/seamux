@@ -848,6 +848,69 @@ pub fn config_dir(dir: Option<&Path>, profile: &str) -> Option<PathBuf> {
     config_dir_in(&Registry::load(dir).ok()?, profile)
 }
 
+/// What a profile's own Claude config folder shares with `~/.claude`: your
+/// settings (hooks, enabled plugins, permissions) and your installed
+/// plugins, so crew's hooks and deep-plan's gate run in a routed pane too.
+/// Login, history, sessions and first-run state stay the folder's own.
+pub const SHARED_CONFIG: &[&str] = &["settings.json", "plugins"];
+
+/// Link `SHARED_CONFIG` from `src` (your `~/.claude`) into `config`, a
+/// profile's CLAUDE_CONFIG_DIR, before Claude Code starts there: Claude Code
+/// reads user settings and plugins only from its config folder. A link
+/// already right stays; a stale link is replaced. A real file or folder of
+/// that name (Claude Code makes its own `plugins/` on a folder's first
+/// start) is moved aside to `<name>.before-regatta`, never deleted, and
+/// named in the result.
+pub fn link_shared_config(src: &Path, config: &Path) -> Result<Vec<String>, String> {
+    let mut kept = Vec::new();
+    if config == src {
+        return Ok(kept);
+    }
+    std::fs::create_dir_all(config).map_err(|e| format!("{}: {e}", config.display()))?;
+    for name in SHARED_CONFIG {
+        let from = src.join(name);
+        if !from.exists() {
+            continue;
+        }
+        let to = config.join(name);
+        match std::fs::symlink_metadata(&to) {
+            Ok(m) if m.file_type().is_symlink() => {
+                if std::fs::read_link(&to).is_ok_and(|t| t == from) {
+                    continue;
+                }
+                std::fs::remove_file(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+            }
+            Ok(_) => {
+                let aside = (0..)
+                    .map(|i| config.join(if i == 0 { format!("{name}.before-regatta") } else { format!("{name}.before-regatta.{i}") }))
+                    .find(|p| std::fs::symlink_metadata(p).is_err())
+                    .expect("a free name");
+                std::fs::rename(&to, &aside).map_err(|e| format!("{}: {e}", to.display()))?;
+                kept.push(format!("moved {} aside to {}, to link yours", to.display(), aside.display()));
+            }
+            Err(_) => {}
+        }
+        std::os::unix::fs::symlink(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(kept)
+}
+
+/// Before a launch on `pick`: when its profile has a configDir, link your
+/// settings and plugins in (`link_shared_config`). Best-effort: a launch
+/// still runs when the link can't be made, and the reason is returned.
+pub fn prepare(pick: &Pick) -> Vec<String> {
+    let Some(dir) = pick.profile.and_then(|p| p.config_dir.as_deref()).filter(|d| !d.trim().is_empty()) else {
+        return vec![];
+    };
+    if cfg!(test) {
+        return vec![];
+    }
+    match link_shared_config(&home().join(".claude"), &expand_user(dir)) {
+        Ok(kept) => kept,
+        Err(e) => vec![format!("profile {}: could not link your settings into its configDir: {e}", pick.profile.map(|p| p.name.as_str()).unwrap_or(""))],
+    }
+}
+
 /// `config_dir` on a loaded registry.
 pub fn config_dir_in(reg: &Registry, profile: &str) -> Option<PathBuf> {
     reg.profile(profile)?.config_dir.as_deref().filter(|d| !d.trim().is_empty()).map(expand_user)
@@ -899,6 +962,17 @@ fn mark(args: &[&str]) -> i32 {
             }
             Some("opencode") => opencode_watch(),
             _ => {}
+        }
+        // A profile with configDir: your settings and plugins linked in, so
+        // crew's hooks and the gate run in the pane (prepare).
+        if let Some(name) = profile.as_deref() {
+            if let Ok(reg) = Registry::load(Some(&cwd)) {
+                if let Ok(pick) = reg.pick(Some(name)) {
+                    for n in prepare(&pick) {
+                        eprintln!("seamux: {n}");
+                    }
+                }
+            }
         }
     }
     crate::status::update(&crate::status::pane_dir(), &ws, &pane, "", now, |p| {
@@ -1175,6 +1249,10 @@ pub fn main(args: &[String]) -> i32 {
             // shell (deep-plan's and lookout's headless runs).
             Ok(pick) if pick.profile.is_some() && as_json => match pick.resolved_env(&env_or) {
                 Ok(env) => {
+                    // The caller runs Claude Code with this env next.
+                    for n in prepare(&pick) {
+                        eprintln!("seamux models: {n}");
+                    }
                     let m: Map<String, Value> = env.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
                     println!("{}", Value::Object(m));
                     0
@@ -1272,6 +1350,41 @@ mod tests {
         }
         let long = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7";
         assert!(looks_secret(Some("ANYTHING"), long));
+    }
+
+    #[test]
+    fn a_config_dir_links_your_settings_and_plugins_and_moves_its_own_aside() {
+        let d = dir("link");
+        let src = d.0.join("dot-claude");
+        std::fs::create_dir_all(src.join("plugins")).unwrap();
+        std::fs::write(src.join("settings.json"), "{}").unwrap();
+        let cfg = d.0.join("router");
+        assert!(link_shared_config(&src, &cfg).unwrap().is_empty());
+        for n in SHARED_CONFIG {
+            assert_eq!(std::fs::read_link(cfg.join(n)).unwrap(), src.join(n), "{n} links to yours");
+        }
+        assert!(link_shared_config(&src, &cfg).unwrap().is_empty(), "a second launch finds the links right");
+        // A stale link is replaced; a real file of the name is the folder's own.
+        std::fs::remove_file(cfg.join("plugins")).unwrap();
+        std::os::unix::fs::symlink(d.0.join("elsewhere"), cfg.join("plugins")).unwrap();
+        std::fs::remove_file(cfg.join("settings.json")).unwrap();
+        std::fs::write(cfg.join("settings.json"), "{\"mine\": 1}").unwrap();
+        let kept = link_shared_config(&src, &cfg).unwrap();
+        assert_eq!(std::fs::read_link(cfg.join("plugins")).unwrap(), src.join("plugins"));
+        assert_eq!(std::fs::read_link(cfg.join("settings.json")).unwrap(), src.join("settings.json"));
+        assert_eq!(std::fs::read_to_string(cfg.join("settings.json.before-regatta")).unwrap(), "{\"mine\": 1}", "moved aside, not lost");
+        assert!(kept.len() == 1 && kept[0].contains("settings.json.before-regatta"), "{kept:?}");
+        // Claude Code's own plugins/ folder from a first start: moved aside too.
+        std::fs::remove_file(cfg.join("plugins")).unwrap();
+        std::fs::create_dir_all(cfg.join("plugins/cache")).unwrap();
+        link_shared_config(&src, &cfg).unwrap();
+        assert_eq!(std::fs::read_link(cfg.join("plugins")).unwrap(), src.join("plugins"));
+        assert!(cfg.join("plugins.before-regatta/cache").is_dir());
+        // Nothing to link when yours is missing, and nothing when it is ~/.claude itself.
+        let bare = d.0.join("bare");
+        let other = d.0.join("other");
+        assert!(link_shared_config(&bare, &other).unwrap().is_empty() && std::fs::read_dir(&other).unwrap().next().is_none());
+        assert!(link_shared_config(&src, &src).unwrap().is_empty());
     }
 
     #[test]

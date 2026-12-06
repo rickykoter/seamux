@@ -361,7 +361,11 @@ export function compare(base, cur) {
 }
 
 export function report(res) {
-  const lines = [`lookout bench: ${res.model} at ${res.effort} effort, ${res.runs} run(s) per case, engine ${res.engine}, cost $${res.cost}`];
+  // On a profile the alias is the profile's slot and the cost is Claude
+  // Code's estimate at Claude's price, not what the router billed.
+  const lines = [res.profile
+    ? `lookout bench: profile ${res.profile} (its ${res.model} slot) at ${res.effort} effort, ${res.runs} run(s) per case, engine ${res.engine}, cost as Claude Code prices it $${res.cost} (the router bills its own)`
+    : `lookout bench: ${res.model} at ${res.effort} effort, ${res.runs} run(s) per case, engine ${res.engine}, cost $${res.cost}`];
   for (const [name, slot] of Object.entries(res.cases)) {
     const s = slot.summary;
     if (slot.mode === "skeptic") {

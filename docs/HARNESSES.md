@@ -60,7 +60,7 @@ A profile always runs Claude Code. Its fields:
 | `model` | The main session's model (`ANTHROPIC_MODEL`). |
 | `slots` | `opus`, `sonnet`, `haiku`, `fable` and `default`, each mapped to a router model name, so a subagent asking for `haiku` gets yours. |
 | `thinking` | `false` sets `MAX_THINKING_TOKENS=0`, for a model that can't take extended thinking. |
-| `configDir` | A separate `CLAUDE_CONFIG_DIR`, to keep the routed sessions' login and history apart. |
+| `configDir` | A separate `CLAUDE_CONFIG_DIR`, to keep the routed sessions' login and history apart. Claude Code reads user settings and plugins only from its config folder, so before each launch regatta links your `~/.claude/settings.json` and `~/.claude/plugins` into it: your hooks, plugins and deep-plan's gate run there too. A file or folder already there by those names is moved aside to `<name>.before-regatta`. |
 
 **No keys in the file.** A value that looks like a key (an `sk-` or `AIza`
 prefix, or a long token) is refused when the file loads, in either layer.
@@ -127,6 +127,10 @@ litellm_settings:
 LITELLM_MASTER_KEY=<key> litellm --config config.yaml --host 127.0.0.1 --port 4000
 ```
 
+LiteLLM 1.112 won't start without a master key, even on 127.0.0.1. Make a
+random one and export it in the shell that starts the router and the one
+that opens the pane; the profile reads it as `$LITELLM_MASTER_KEY`.
+
 Then a profile points at it, as in the example above: `ANTHROPIC_BASE_URL`
 is the router's address, `ANTHROPIC_AUTH_TOKEN` is `$LITELLM_MASTER_KEY`, and
 `model` and `slots` use the `model_name`s from the config. Two things to
@@ -139,7 +143,20 @@ check before you rely on a model:
   a model in a profile.
 
 A local model through Ollama is heavy: keep it to about 8B parameters on a
-laptop, or it slows every other session on the machine.
+laptop, or it slows every other session on the machine. Expect it to be
+slow too: on qwen3:8b, a one-sentence `delegate --wait` took a minute to
+six, and one `lookout bench` case six minutes.
+
+Three things you'll see in a routed session:
+
+- **First-run screens.** A new `configDir` is a new Claude Code folder, so
+  its first pane shows Claude Code's theme and trust screens once. Answer
+  them in the pane; regatta doesn't.
+- **`[claude-code:unrecognized_model]`** on stderr, for a router's model
+  name. Claude Code carries on.
+- **Auto mode's notice.** Claude Code says auto mode's safety checks go
+  through the gateway for now, and that sessions like this one will later
+  ask you to approve each action those checks would have cleared.
 
 ## A router profile with claude-code-router
 

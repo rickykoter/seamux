@@ -121,6 +121,10 @@ pub fn plan_run(a: &Args, reg: &Registry, top: &Path, plan: Option<&str>) -> Res
     }
     if a.wait {
         let l = pick.headless_line(&a.prompt, a.model.as_deref(), true)?;
+        // The headless run has no models mark: link a configDir here.
+        for n in harness::prepare(&pick) {
+            eprintln!("delegate: {n}");
+        }
         return Ok((l.line, Some(pick.harness.kind), l.notes));
     }
     let l = pick.launch_line(&Request { prompt: Some(&a.prompt), model: a.model.as_deref(), ..Default::default() });
