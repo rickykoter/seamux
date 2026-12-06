@@ -66,12 +66,22 @@ term.loadAddon(fit);
 term.loadAddon(new Unicode11Addon());
 term.unicode.activeVersion = "11";
 term.open(termEl);
-try {
-  const gl = new WebglAddon();
-  gl.onContextLoss(() => gl.dispose());
-  term.loadAddon(gl);
-} catch {
-  // DOM rows, then.
+withWebgl(term);
+
+/** Draw `t` with WebGL where it can; on a lost context it falls back to DOM
+ *  rows and `lost` runs (the history view sizes itself again then, since
+ *  DOM cells are wider). One helper for both terminals, so they draw alike. */
+function withWebgl(t: Terminal, lost?: () => void): void {
+  try {
+    const gl = new WebglAddon();
+    gl.onContextLoss(() => {
+      gl.dispose();
+      lost?.();
+    });
+    t.loadAddon(gl);
+  } catch {
+    // DOM rows, then.
+  }
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (term.options.theme = colours()));
 
@@ -135,22 +145,21 @@ histTerm.unicode.activeVersion = "11";
 histTerm.open(histEl);
 // Drawn the way the live terminal is, so a cell is as wide in both and the
 // rows line up; the DOM renderer's cells come out a little wider, and the
-// same columns then ran past the pane's edge.
-try {
-  const gl = new WebglAddon();
-  gl.onContextLoss(() => gl.dispose());
-  histTerm.loadAddon(gl);
-} catch {
-  // DOM rows, then: histSize still keeps them inside the box.
-}
-const histFit = new FitAddon();
-histTerm.loadAddon(histFit);
-
+// same columns then ran past the pane's edge. Without WebGL, histSize still
+// keeps them inside the box.
+withWebgl(histTerm, () => {
+  if (hist.open) histSize(term.cols, term.rows);
+});
 /** The live terminal's size, but never more columns than the view's own
  *  box holds. */
-function histSize(cols: number, rows: number): void {
-  const fits = histFit.proposeDimensions();
-  histTerm.resize(Math.max(2, Math.min(cols, fits?.cols ?? cols)), rows);
+function histSize(cols: number, rows: number, again = true): void {
+  // The cell as xterm measured it (what FitAddon reads too; FitAddon would
+  // also take 15px for a scrollbar this view doesn't show).
+  const cell = (histTerm as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } } } })._core?._renderService?.dimensions?.css?.cell?.width ?? 0;
+  const fits = cell > 0 ? Math.floor(histEl.clientWidth / cell) : 0;
+  histTerm.resize(Math.max(2, fits > 0 ? Math.min(cols, fits) : cols), rows);
+  // Not measured yet (it was hidden until now): size it again once drawn.
+  if (!fits && again) requestAnimationFrame(() => hist.open && histSize(term.cols, term.rows, false));
 }
 // Clicks and wheels on the view are the page's: focus stays on the live terminal.
 for (const el of [histEl, backBtn]) el.addEventListener("mousedown", (e) => e.preventDefault(), true);

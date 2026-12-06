@@ -49,10 +49,12 @@ body {
 #term > .xterm .xterm-viewport { overflow: hidden; scrollbar-width: none; }
 
 /* The guest's own history view (guest.ts): over the live terminal, which
-   keeps running under it, with a thin bar to show it scrolls. */
+   keeps running under it, marked by the bar on the left and Back to live.
+   No scrollbar: one that takes width would cost it columns, and its rows
+   would no longer line up with the pane's. */
 #term .hist { position: absolute; inset: 8px; z-index: 5; background: var(--term-bg); }
 #term .hist[hidden], #term .hist-back[hidden] { display: none; }
-#term .hist .xterm-viewport { overflow-y: auto; scrollbar-width: thin; }
+#term .hist .xterm-viewport { overflow-y: auto; scrollbar-width: none; }
 #term.scrolled { box-shadow: inset 3px 0 0 var(--role-attend); }
 #term .hist-back {
   position: absolute; z-index: 6; right: 16px; bottom: 14px; height: 26px; padding: 0 12px; border-radius: 13px; cursor: pointer;
