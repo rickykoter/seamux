@@ -736,7 +736,7 @@ The app installs on its own, after the plugins:
 ```
 
 It checks for `cargo`, `node` and the Xcode command line tools, builds the
-pages and the release binaries, puts the bundle in `~/Applications/seamux.app`
+pages and the release binaries, puts the bundle in `~/Applications/Regatta.app`
 and links the `seamux` CLI inside it to `~/.local/bin/seamux`. The bundle is a
 copy, so unlike the plugins an edit to `app/` is not live: run `--app` again
 to rebuild. A previous bundle is moved to `$TMPDIR`, not deleted, and a
@@ -844,7 +844,7 @@ This moves the crew folder to a timestamped backup,
 uninstalls the plugins, and removes the marketplace and the shims. It keeps
 your plan state (`~/.claude/deep-plan`, `~/.claude/plans`), each repo's
 `.seamux/restack.json`, and `~/.config/cmux/crew-local`. It leaves the app:
-quit it from the tray, then move `~/Applications/seamux.app` to the Trash and
+quit it from the tray, then move `~/Applications/Regatta.app` to the Trash and
 remove the `~/.local/bin/seamux` link.
 
 ## Configuration

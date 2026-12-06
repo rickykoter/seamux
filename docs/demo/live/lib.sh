@@ -17,7 +17,7 @@ DEMO_TOOLS=${DEMO_TOOLS:-$DEMO_ROOT/tools}
 
 app_pid() { cat "$DEMO_ROOT/app.pid"; }
 ui() { osascript "$DEMO_LIVE/ui.applescript" "$(app_pid)" "$@"; }
-win_id() { "$DEMO_TOOLS/wins" "$(app_pid)" | awk '$3=="seamux"{print $1; exit}'; }
+win_id() { "$DEMO_TOOLS/wins" "$(app_pid)" | awk '$3=="Regatta"{print $1; exit}'; }
 snap() { screencapture -x -o -l "$(win_id)" "$1"; }
 
 # The tmux session of the workspace whose folder is BRANCH (its first pane).
@@ -66,7 +66,7 @@ newws() {
   # 70,54 from the window's corner (the takes set the frame first).
   front; sleep 0.3
   hand "New workspace" 2 >/dev/null 2>&1 || {
-    local wx wy; read -r wx wy <<< "$("$DEMO_TOOLS/wins" "$(app_pid)" | awk '$3=="seamux"{print $4, $5; exit}')"
+    local wx wy; read -r wx wy <<< "$("$DEMO_TOOLS/wins" "$(app_pid)" | awk '$3=="Regatta"{print $4, $5; exit}')"
     "$DEMO_TOOLS/click" $((wx + 70)) $((wy + 54)) >/dev/null; }
   sleep 1.2
   # Branch has focus when the form opens; type into it and submit with ⌘↩.
