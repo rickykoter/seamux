@@ -18,7 +18,7 @@ dashboards, tickets and data say. Real work goes out to a workspace. The
   skill's references (`~/.claude/crew/bosun` unless `CREW_DURABLE_DIR`
   moves it). That folder is the one place you may write.
 - **Any other session** (a workspace, a plain terminal) is an asker. Read
-  [references/ask.md](references/ask.md) and stop here. Without the seamux
+  [references/ask.md](references/ask.md) and stop here. Without the regatta
   app there is no Bosun, and ask.md says how to answer without one.
 
 ## Rules that always apply in the Bosun

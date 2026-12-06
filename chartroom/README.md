@@ -1,12 +1,12 @@
 # chartroom: charts you review beside the terminal
 
-Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
+Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
 > **In short**
 > - **What:** Claude draws your mockups, architectures and domain glossaries as charts: plain HTML files kept with the repo. A local studio shows them, and there you flip options and versions, pin comments on any element and pick an option. The session hears each comment and pick.
 > - **Use it:** ask in plain words ("mock up two layouts for the checkout page", "show me how the orders service fits together", "map the words billing uses").
 > - **The rule that matters:** nothing leaves the machine unless you say yes to publishing that chart, and only you pick an option.
-> - **Needs:** Claude Code, `node` and `git`. It has no tie to the rest of seamux and works the same without the seamux app.
+> - **Needs:** Claude Code, `node` and `git`. It has no tie to the rest of seamux and works the same without the regatta app.
 
 ![The chartroom studio: a checkout chart on version 2, its two options as tabs, and a pinned comment on the Pay button whose thread waits on you in amber](../docs/demo/media/chart-studio.png)
 
@@ -43,7 +43,7 @@ On any machine, in Claude Code:
 /plugin install chartroom@seamux
 ```
 
-Then start a new session. With seamux's own `./install.sh`, chartroom comes
+Then start a new session. With regatta's own `./install.sh`, chartroom comes
 with the rest; `--no-chartroom` leaves it out. The `chartroom` command and the
 comments hook find `node` on `PATH`, or under asdf or Homebrew when a session
 started from an app has none. `chartroom doctor` shows the host, where charts
@@ -63,9 +63,9 @@ network.
 
 ## The studio
 
-`chartroom open` prints the studio's address. In the seamux app, clicking the link opens it in the Dock; in Claude
+`chartroom open` prints the studio's address. In the regatta app, clicking the link opens it in the Dock; in Claude
 desktop it opens in the browser pane; anywhere else, open it in a browser.
-The seamux app's Wake also lists every chart the studio has served on its
+The regatta app's Wake also lists every chart the studio has served on its
 Charts shelf. A chart keeps the Claude Code session it was made in
 (`session` in chart.json), so the Wake's Timeline shows it on that turn.
 

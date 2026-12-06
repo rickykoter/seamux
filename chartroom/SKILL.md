@@ -52,7 +52,7 @@ chartroom wait checkout-layout        # run in the background: returns when the 
 1. **Make the chart** with `new`, then write each pane from its kind's
    starter (`chartroom template <kind> <file>`) and `add` them as version 1.
    Options get keys a, b, c and a short label; views get their file's name.
-2. **Open the studio** and give the person the URL. In the seamux app a click
+2. **Open the studio** and give the person the URL. In the regatta app a click
    on it opens the Dock; in Claude desktop, open it with `preview_start`; in
    a plain terminal they click it. On a remote host there is no live page:
    see [references/publishing.md](references/publishing.md).

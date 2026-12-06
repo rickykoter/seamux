@@ -114,7 +114,7 @@ drop. Keys starting with `$` are comments.
 ## Land recipes
 
 A recipe of `"kind": "land"` is not a check. It says what happens after a
-merge, and the seamux app runs it when a workspace's PR merges: in the
+merge, and the regatta app runs it when a workspace's PR merges: in the
 repo's kept checkout, never a feature worktree. Plan check resolution never
 picks one, and a check cannot name one.
 

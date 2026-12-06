@@ -1,14 +1,14 @@
 # bosun: one read-only session for questions across your repos
 
-Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
+Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
 > **In short**
 > - **What:** one Claude session over your whole code root. It answers questions that need no code change, with a source on every fact: is a claim true, where does a project stand, what do Snowflake, Datadog, Splunk or Jira say.
 > - **Use it:** "sitrep" in the Bosun, or from any other session, `seamux bosun ask "<question>"`. Scheduled reports run on their own.
 > - **The rule that matters:** the Bosun never writes under the code root. Real work goes to its outbox, and a new workspace opens only when you send it.
-> - **Needs:** the seamux app on its tmux backend. Anywhere else there is no Bosun (cmux, a plain terminal, Claude desktop, a cloud session). There, `ask` exits 1 or 127 and the asking session answers the question itself.
+> - **Needs:** the regatta app on its tmux backend. Anywhere else there is no Bosun (cmux, a plain terminal, Claude desktop, a cloud session). There, `ask` exits 1 or 127 and the asking session answers the question itself.
 
-![The Bosun tab in the seamux app: the answer log on the left, the morning report open on the right with one section that needs you, one fine and one not checked](../docs/demo/media/app-bosun.png)
+![The Bosun tab in the regatta app: the answer log on the left, the morning report open on the right with one section that needs you, one fine and one not checked](../docs/demo/media/app-bosun.png)
 
 ## How it works
 
@@ -117,7 +117,7 @@ server you have; `afternoon` covers PRs. A report looks like this:
              "to": ["doc", "banner"]}]
 ```
 
-seamux knows the hosts of a few CLIs that always call one API (`gh`,
+regatta knows the hosts of a few CLIs that always call one API (`gh`,
 `vercel`, `netlify`, `fly`, `heroku`, `doctl`, `stripe`, `circleci`). For
 any other CLI, or to change those, give the section a `hosts` list and add
 the same hosts to `sandbox.allowedDomains`. An empty list turns the check

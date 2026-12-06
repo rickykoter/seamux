@@ -1,20 +1,26 @@
-# seamux
+# regatta
 
-seamux helps you run many Claude Code agents at once and keep track of them.
+regatta helps you run many Claude Code agents at once and keep track of them.
 It is a set of Claude Code plugins. Take the one you came for, or all of them.
+
+regatta was called seamux, and the names that scripts and installs depend on
+still say so: the `seamux` command, `SEAMUX_*` variables, a repo's `.seamux/`
+folder, the seamux marketplace and repo, and the seamux-mods plugin. They
+change in a later step, with a fallback for the old name
+([ADR 0133](docs/adr/0133-regatta-is-the-product-s-name-in-everything-a-person-reads-t.md)).
 
 | plugin | what it does | runs on |
 |---|---|---|
-| **crew** | A board in the seamux app's Dock that ranks your worktrees by which one needs you next. | macOS, with the seamux app |
+| **crew** | A board in the regatta app's Dock that ranks your worktrees by which one needs you next. | macOS, with the regatta app |
 | **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | anywhere Claude Code runs |
 | **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | anywhere Claude Code runs |
 | **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs |
-| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other seamux skills use it on the text they write. | anywhere Claude Code runs |
+| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | anywhere Claude Code runs |
 | **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | anywhere Claude Code runs |
-| **bosun** | A skill for the Bosun, a read-only Claude session the seamux app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the seamux app on tmux |
+| **bosun** | A skill for the Bosun, a read-only Claude session the regatta app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the regatta app on tmux |
 | **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ |
 
-deep-plan and lookout don't need the seamux app. They serve their own pages in Claude
+deep-plan and lookout don't need the regatta app. They serve their own pages in Claude
 desktop or a terminal, a repo can carry them into claude.ai/code cloud
 sessions, and a plan can sync through git so several machines and people
 work it together. See [Where it runs](#where-it-runs) and
@@ -65,7 +71,7 @@ covers a first install and an update, and what to ask you along the way.
 
 ## Tour
 
-Two short videos of the seamux app. Every Claude in them is a live session
+Two short videos of the regatta app. Every Claude in them is a live session
 (Sonnet, low effort) working in a small demo shop repo. Only the prompts are
 scripted.
 
@@ -126,7 +132,7 @@ A big goal does not have to run down one line. A parent plan splits it into
 workstreams, each its own plan, worktree and agent, and they join at the end
 (see [Families](#families-one-goal-parallel-workstreams)). restack moves a
 branch onto its moved base without hand-merging generated files, and in the
-seamux app the crew board shows every worktree on the line, ranked by which one needs
+regatta app the crew board shows every worktree on the line, ranked by which one needs
 you next.
 
 **deep-plan up close** (63 s). A live agent plans a coupon feature from
@@ -185,13 +191,13 @@ that host can show it.
 
 | host | detected by | pages | plan state |
 |---|---|---|---|
-| the seamux app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the plan, reviews and questions beside the terminal, so nothing opens, and a pick on a question page is typed into the pane through tmux | `~/.claude` |
+| the regatta app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the plan, reviews and questions beside the terminal, so nothing opens, and a pick on a question page is typed into the pane through tmux | `~/.claude` |
 | Claude desktop | `CLAUDE_CODE_ENTRYPOINT` | the plugin's own server; Claude opens it in the app's browser pane | `~/.claude` |
 | a terminal | none of the others | the plugin's own server; you open the printed link | `~/.claude` |
 | claude.ai/code cloud | `CLAUDE_CODE_REMOTE=true` | no live page; a review is shared as an Artifact | the repo, under `.seamux/state/` (kept out of git) |
 | CI | no signal, or `SEAMUX_HOST=terminal` | none; checks and verdicts are the output | whatever the job restores |
 
-Outside the seamux app, deep-plan and lookout each start a small server on 127.0.0.1
+Outside the regatta app, deep-plan and lookout each start a small server on 127.0.0.1
 when a page is first wanted and stop it after 30 idle minutes. Every verb
 that opens a page prints `served at <url> (host: …)`. `deep-plan doctor`
 says which host it detected, and `SEAMUX_HOST=seamux|desktop|terminal|remote`
@@ -275,7 +281,7 @@ plan touches a lesson's paths without saying how it heeds it. Details:
 
 ### Reviews across machines
 
-lookout's review page works the same in the seamux app, desktop and a terminal. A
+lookout's review page works the same in the regatta app, desktop and a terminal. A
 cloud session has no live page, so its review is published as an Artifact
 on your say-so, and `lookout pull` brings the comments and closes back as
 data, marked unverified. Only a person closes a blocker or a major, unless
@@ -304,9 +310,9 @@ https://github.com/user-attachments/assets/f692dd27-cedc-48f2-8510-f6e0fd9f5789
 
 #### Notifications
 
-The board's footer lists what seamux told you in the last five hours, newest
+The board's footer lists what regatta told you in the last five hours, newest
 first: each question, block, finished turn, limit stop and resume that gave up.
-Banners seamux skipped because you were already looking at that pane are there
+Banners regatta skipped because you were already looking at that pane are there
 too, greyed, so you can tell what you missed. Collapsed, it shows the newest.
 Click one to go to its pane. The app's search (⌘K) shows the newest three as
 well, and `crew-digest` opens with them. They all read one log in
@@ -409,7 +415,7 @@ risks, ADRs, families, loops and lessons.
 
 ### lookout: review a diff with the agent
 
-In the seamux app, the Lookout tab runs a change from review to release. A
+In the regatta app, the Lookout tab runs a change from review to release. A
 rail over the selected change shows four stages: Review, PR (its checks),
 Merge (read-only: what stands in the way, or what it merged into) and Land.
 When a workspace's PR merges, the app runs the land recipes whose `match`
@@ -489,7 +495,7 @@ Bash command, so no hook holds them; below it the merge is yours, on GitHub
 or with `deep-plan ship <slug> --merge`. A held merge can be allowed for its
 PR for the rest of the session (below); an approval only ever copies.
 
-In a pane of the seamux app's own tmux, a refused command doesn't stop
+In a pane of the regatta app's own tmux, a refused command doesn't stop
 there. A banner over Claude's prompt shows the whole command and why it was
 refused, and the workspace's Dock card moves to *needs you* with the same
 choices:
@@ -531,7 +537,7 @@ claude.ai only when you say yes. [chartroom's README](chartroom/README.md).
 
 ### bosun: questions across your repos, answered with sources
 
-The Bosun is one Claude session the seamux app keeps running over your code
+The Bosun is one Claude session the regatta app keeps running over your code
 root, off the board and read-only on files. The bosun skill tells it how to
 give a sitrep, cite every fact, log each answer, and hand real work to a new
 workspace through its outbox, which you send from the app or a shell. In
@@ -557,7 +563,7 @@ away.
 
 ![the gate band above the prompt after a blocked edit: the reason, go next, open plan and dismiss](docs/img/gate-band.png)
 
-### The seamux app: your agents on a hotkey
+### The regatta app: your agents on a hotkey
 
 A small Mac app for running your Claude sessions. It runs each session in
 its own tmux server and keeps a list of workspaces and panes itself. Press
@@ -671,15 +677,15 @@ environment), or push anything.
 
 | | why | without it |
 |---|---|---|
-| macOS | the seamux app and its Dock are Mac-only | no crew or app; the other plugins still run |
-| `tmux` | the seamux app runs every session in its own tmux server | no app; crew's files install and nothing shows |
-| `cargo`, `node` + Xcode CLT | build the seamux app and its `seamux` CLI, which every crew tool and hook runs as | install refuses |
+| macOS | the regatta app and its Dock are Mac-only | no crew or app; the other plugins still run |
+| `tmux` | the regatta app runs every session in its own tmux server | no app; crew's files install and nothing shows |
+| `cargo`, `node` + Xcode CLT | build the regatta app and its `seamux` CLI, which every crew tool and hook runs as | install refuses |
 | `python3` | crew apply's and the bash tools' JSON helpers, and the probes | install refuses |
 | Claude Code | the agents this is all for | not much point |
 | `gh` *(optional)* | PR and checks chips on rows | those chips stay blank |
 | `ccusage` *(optional)* | spend on rows and `/usage` | cost surfaces are absent |
 | [TypeSafe](https://typesafe.ai) key *(optional)* | judgment calls: turn-end questions, board ranking, plan citation checks | those judgments don't happen |
-| Rust (`cargo`) + Xcode command line tools *(optional)* | building the seamux app with `./install.sh --app` | no app; everything else works |
+| Rust (`cargo`) + Xcode command line tools *(optional)* | building the regatta app with `./install.sh --app` | no app; everything else works |
 
 deep-plan, lookout, restack, humanize and chartroom need only Claude Code and `node`;
 the macOS and tmux rows are for crew and the app.
@@ -757,8 +763,8 @@ options, and `--no-crew`, `--no-restack`, `--no-guard`, `--no-lookout`,
 
 ### Without the app: Claude desktop, a terminal, the cloud
 
-crew needs the seamux app, which runs your sessions on its own tmux, as
-[The seamux app](#the-seamux-app-your-agents-on-a-hotkey)
+crew needs the regatta app, which runs your sessions on its own tmux, as
+[The regatta app](#the-regatta-app-your-agents-on-a-hotkey)
 describes. The other plugins don't.
 
 Without the app there is nothing more to install: deep-plan and lookout serve their
@@ -768,7 +774,7 @@ runs `deep-plan install-repo` and `lookout install-repo` once and commits
 
 ### If you used cmux before
 
-seamux no longer works with cmux, and crew no longer touches it. Earlier
+regatta no longer works with cmux, and crew no longer touches it. Earlier
 versions of `crew apply` wrote `~/.config/cmux/cmux.json`, `.cmux/dock.json`
 in your repos, `~/.config/cmux/dock.json` and
 `~/.config/cmux/sidebars/crew.swift`. A new apply leaves those files
@@ -821,7 +827,7 @@ node deep-plan/probe.mjs && node restack/probe.mjs && node crew/board/board_prob
 python3 tools/skill_lint.py                      # every skill against the authoring rules
 ```
 
-Open the board with Option-Space (the seamux app's Dock tab). New Claude Code sessions pick up the plugins' hooks;
+Open the board with Option-Space (the regatta app's Dock tab). New Claude Code sessions pick up the plugins' hooks;
 sessions already running don't.
 
 Then ask Claude for a "deep plan" of any change. You'll get the review page,
@@ -892,7 +898,7 @@ installing over a live setup that has files the repo never had.
 
 ## Security notes
 
-Read these before you rely on seamux.
+Read these before you rely on regatta.
 
 - **The deep-plan gate is a discipline tool, not a security boundary.** It
   blocks the normal ways an agent edits files, so the agent can't get ahead
@@ -934,7 +940,7 @@ Read these before you rely on seamux.
 
 | path | what |
 |---|---|
-| `CLAUDE.md` | where an agent installing, updating or changing seamux should start |
+| `CLAUDE.md` | where an agent installing, updating or changing regatta should start |
 | `.claude-plugin/marketplace.json` | the `seamux` marketplace, one entry per plugin below |
 | `deep-plan/` | plugin: the skill, its gate hook and `bin/deep-plan` (see its `README.md` and `SKILL.md`); `verify/` holds the remote QA templates and the setup prompt |
 | `restack/` | plugin: the skill and `bin/restack` (see its `README.md` and `SKILL.md`) |
@@ -946,7 +952,7 @@ Read these before you rely on seamux.
 | `crew/` | plugin: Claude hooks and options; `crew apply` copies it to `~/.config/cmux/crew` (see `crew/README.md`) |
 | `crew/claude/` | the status line, and the settings merge `crew apply` runs |
 | `seamux-mods/` | optional plugin: deep-plan drawn in the terminal (see its `README.md`) |
-| `app/` | the seamux app and the `seamux` CLI: a cargo workspace (`crates/seamux-app`, the Tauri window; `crates/seamux-cli`; the crew ports) and the pages in `ui/`; built by `./install.sh --app` |
+| `app/` | the regatta app and the `seamux` CLI: a cargo workspace (`crates/seamux-app`, the Tauri window; `crates/seamux-cli`; the crew ports) and the pages in `ui/`; built by `./install.sh --app` |
 | `docs/` | the team rollout guide (`ADOPTING.md`), the public-release checklist (`RELEASE-PREP.md`), dev history, test notes, ADRs and README images; not installed |
 | `docs/SYNCING.md` | who owns which path, and how a change moves between the repo and your machine |
 | `tools/scrub_check.py` | refuses internal identifiers in tracked files; the first step in CI |

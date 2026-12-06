@@ -5,7 +5,7 @@ The repo is the source of truth, and since 0.3.0 most of it is also what runs.
 marketplace, so Claude Code reads deep-plan, restack, bash-guard and
 seamux-mods straight from it: an edit plus `/reload-plugins` is live, with no
 version bump and no copy. crew is the one plugin that is also copied, because
-the seamux app, launchd and the intent server address it by a path that must
+the regatta app, launchd and the intent server address it by a path that must
 not move. The path keeps its old `cmux` name.
 `crew doctor` compares that copy with the plugin every time, so an edit made
 in the live tree is a red check rather than a thing you have to remember.
@@ -68,7 +68,7 @@ snapshot `installed_plugins.json` records (`crew/bin/crew-plugin-root`).
   `.cmux/dock.json`: an earlier `crew apply` wrote these for cmux. crew no
   longer renders or reads them, and a new apply leaves them as they are;
   delete them by hand if you no longer use cmux.
-- `~/.claude/settings.json` — Claude's. seamux writes two things there, through
+- `~/.claude/settings.json` — Claude's. regatta writes two things there, through
   `seamux merge_settings`: `statusLine` (`<seamux> statusline`, only when absent
   or when it is crew's own) and the two push flags (only when absent). No hook entries: each
   plugin's `hooks/hooks.json` carries its own.

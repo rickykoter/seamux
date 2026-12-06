@@ -16,7 +16,7 @@ The "how" column says how each scene is captured:
   throwaway repos, scrubs paths and names from the output, and plays it back
   in an xterm.js page. A `live` beat is a real Claude session (Sonnet, low
   effort) on the same repo, with this checkout's hooks.
-- An `app` scene runs the seamux app's pages from `app/ui` in Vite, with
+- An `app` scene runs the regatta app's pages from `app/ui` in Vite, with
   Tauri's `mockIPC` standing in for the app's tmux with five workspaces
   (`docs/demo/app/`).
 - Each video is stitched onto one 1920x1080 canvas and lands in
@@ -86,19 +86,19 @@ The "how" column says how each scene is captured:
 | 4.2 | Risky commands stop at the guard. | the agent tries a force push; bash-guard blocks it | term, live |
 | 4.3 | Make prose read like a person wrote it. | `scan.py`, then the agent humanizes a PR description | term, live |
 
-## V5. The crew board (the seamux app)
+## V5. The crew board (the regatta app)
 
 | # | cue card | shows | how |
 |---|---|---|---|
 | 5.1 | Who needs you comes first. | the board, ranked | page |
 | | Approve the next step from the board. | `go 3`, the row moves to working | page |
 | | A family is one card. | a workstream opened inside its family | page |
-| | The footer lists what seamux told you. | the notifications footer | page |
+| | The footer lists what regatta told you. | the notifications footer | page |
 | 5.2 | See what you're spending. | `/usage` | page |
 | | Dollars per workspace. | | page |
 | | Know when the cache goes cold. | the cache panel | page |
 
-## V6. The seamux app
+## V6. The regatta app
 
 | # | cue card | shows | how |
 |---|---|---|---|

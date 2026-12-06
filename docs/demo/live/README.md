@@ -1,6 +1,6 @@
 # Live app demo
 
-A product video of the seamux app made from live Claude sessions (Sonnet, low
+A product video of the regatta app made from live Claude sessions (Sonnet, low
 effort), not scripted terminal output. A second copy of the installed app runs
 on a throwaway HOME, real Claude sessions work in its workspaces, and its
 window is filmed and edited onto a 1920x1080 canvas with captions and a

@@ -234,6 +234,6 @@ lists each entry's observe, and each file's observed level.
 
 ## The Merge stage
 
-The seamux app's Lookout tab shows, at a PR's Merge stage, the change's
+The regatta app's Lookout tab shows, at a PR's Merge stage, the change's
 level and the entry that set it, and what ship waits on, from
 `deep-plan ship --at <worktree> --dry-run --json`.

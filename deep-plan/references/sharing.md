@@ -79,7 +79,7 @@ teammate:
    with the person.
 3. `--export <dir>` writes main's untracked `.seamux` files to
    `<dir>/<project>/`, leaving out `state/` and `evidence/`. `<dir>` is a
-   git repo the person commits and pushes themselves; seamux never pushes it.
+   git repo the person commits and pushes themselves; regatta never pushes it.
 4. A teammate pulls that repo and runs `--import <dir>` from their checkout.
    It prints what would change in their main checkout, with diffs, and
    writes nothing. Show them the diffs, and rerun with `--yes` only on

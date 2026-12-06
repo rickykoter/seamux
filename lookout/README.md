@@ -1,6 +1,6 @@
 # lookout: review a diff with the agent
 
-Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
+Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
 > **In short**
 > - **What:** puts a diff on a page beside the terminal, files ranked by
@@ -13,7 +13,7 @@ Part of [seamux](../README.md). Install and setup are in the [main README](../RE
 >   passes when no blocker or major is open, and a deep-plan increment can
 >   wait on it.
 > - **Needs:** Claude Code and `node`. It runs in a terminal, Claude
->   desktop, the seamux app or a cloud session, with no app needed.
+>   desktop, the regatta app or a cloud session, with no app needed.
 >   Opening a review never touches your git index.
 
 ![a lookout review: files by risk on the left, the group's note above a split diff of the checkout route, and a minor finding under the line it names](../docs/demo/media/lo-risk.png)
@@ -66,7 +66,7 @@ key and the `seamux` CLI; without them the page says it ranks on the
 signals alone.
 
 The page is live when a server serves it: lookout's own, started on demand,
-or crew's in the seamux app. Click a line number to comment, reply
+or crew's in the regatta app. Click a line number to comment, reply
 under a finding, resolve or dismiss it. What you write reaches the agent at
 its next prompt, and its replies show without a reload. Opened as a file,
 the page is read-only; `lookout serve --url /review/<id>` prints a live
@@ -148,7 +148,7 @@ whose code changed on the PR's head is marked stale. `lookout gh post <id>
 f1 f3` posts findings as one GitHub review, only when you ask. lookout
 never answers or resolves GitHub's threads itself.
 
-In the seamux app, the Lookout tab follows a change from review to release:
+In the regatta app, the Lookout tab follows a change from review to release:
 Review, PR, Merge and Land, and raises a banner for someone else's comment
 or a red check.
 

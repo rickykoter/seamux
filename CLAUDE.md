@@ -1,6 +1,6 @@
-# seamux
+# regatta (the seamux repo)
 
-**Setting up or updating seamux for someone?** Follow
+**Setting up or updating regatta for someone?** Follow
 [README.md → Install or update with an agent](README.md#install-or-update-with-an-agent).
 In short: install from the checkout the person will keep (never a git
 worktree), ask them which plugins and integrations they want instead of
@@ -8,7 +8,7 @@ guessing, preview with `./install.sh --dry-run`, verify with
 `./install.sh --check` and `crew doctor`, and leave slash commands
 (`/plugin`, `/reload-plugins`) to them.
 
-**Changing seamux itself?**
+**Changing regatta itself?**
 
 - Each plugin is a folder: `deep-plan/`, `restack/`, `crew/`, `bash-guard/`,
   `lookout/`, `humanize/`, `seamux-mods/`. Start with its `SKILL.md` or `README.md` (bash-guard is
@@ -32,7 +32,7 @@ guessing, preview with `./install.sh --dry-run`, verify with
   deep-plan, restack and lookout probes run their own sections side by side
   too, and take `--only <word>` to run just the matching ones; each section
   stands alone, so a new one must not lean on another's state.
-- `app/` is the seamux app (Tauri: Rust in `app/crates`, Vite + TypeScript
+- `app/` is the regatta app (Tauri: Rust in `app/crates`, Vite + TypeScript
   pages in `app/ui`). Unlike the plugins it is not live from the checkout:
   `./install.sh --app` builds it and copies the bundle to `~/Applications`.
   To try an app change before it merges, `./install.sh --app --from <worktree

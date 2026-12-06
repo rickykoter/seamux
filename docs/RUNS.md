@@ -2,7 +2,7 @@
 
 A run is background work a Claude session started: one background sub-agent,
 or an orchestrated run of many agents, such as a Claude Code workflow.
-seamux reads runs through adapters. Each adapter turns one orchestrator's
+regatta reads runs through adapters. Each adapter turns one orchestrator's
 files into the same neutral model, `seamux.run/1`, and the Dock card, the
 transcript page and the run page read only that model. No orchestrator is
 built into the pages.
@@ -63,7 +63,7 @@ Ids are letters, digits, `.`, `_` and `-`, since the pages put them in
 their paths; a run or agent with any other id is shown but cannot be
 opened. A lone agent's card row opens `/agent/<session>/<agent id>`, and a
 run's opens `/run/<session>/<run id>`.
-Everything else is optional, and seamux fills the gaps: a missing name or
+Everything else is optional, and regatta fills the gaps: a missing name or
 label becomes the id, and missing totals are counted from the agents.
 
 | Field | Meaning |
@@ -82,7 +82,7 @@ label becomes the id, and missing totals are counted from the agents.
 | agent `result.detail` | Hover text, cut to 2,000 characters. |
 | agent `transcript` | An absolute path to the agent's JSONL transcript. The transcript page serves only paths an adapter listed. |
 
-seamux refuses a document it cannot read, and names the field: a missing or
+regatta refuses a document it cannot read, and names the field: a missing or
 different `schema`, a status or state outside its list, a number that is not
 a number, or a relative transcript path. It keeps the first 50 runs and the
 first 500 agents of each.
@@ -124,7 +124,7 @@ as before.
 A bad entry fails the document like any other field, named by its path
 (`runs[0].links[1].url: "file:///x" is not an http or https URL`).
 
-**Grouping by prompt.** seamux reads the session's own transcript to learn
+**Grouping by prompt.** regatta reads the session's own transcript to learn
 which prompt launched each run. When Claude Code launches a background agent
 or workflow, the tool result line carries the prompt's `promptId` and a
 `toolUseResult` with `agentId`, or with `runId` and `taskId`. The first
@@ -190,7 +190,7 @@ A background entry's `waiting` lists the agents of that task stopped on a
 permission prompt (only while one is). An adapter sets `needsYou` on those
 agents.
 
-seamux caches each result until a file under the session's folder, the
+regatta caches each result until a file under the session's folder, the
 adapter's own folder or a folder it watches changes, so an adapter runs only
 when there is something new to read.
 

@@ -331,7 +331,7 @@ still wants a full run at HEAD.
 
 ## The person's page
 
-In the seamux app, a plan with sealed scenarios has a Scenarios tab beside
+In the regatta app, a plan with sealed scenarios has a Scenarios tab beside
 its plan tab in the Dock, marked when revisions wait on the person or the
 last run failed; the plan's Wake row has a scenarios entry that opens it.
 The app reads the page's key from the sealed folder itself and adds it to

@@ -2,7 +2,7 @@
 
 What the human sees on the review page, and the keys that drive it. Read this when they ask how the page works.
 
-The page is live when a server serves it: crew's in the seamux app, lookout's own
+The page is live when a server serves it: crew's in the regatta app, lookout's own
 (`lookout serve`, started on demand) everywhere else. Live, it takes
 comments and closes and polls for replies. Opened as a file it is
 read-only. lookout's server stops after 30 idle minutes; `lookout open`
@@ -15,7 +15,7 @@ tree (single-child folders folded together), one file's diff on the right.
 
 - [Views](#views)
 - [Findings and the pull request](#findings-and-the-pull-request)
-- [In the seamux app](#in-the-seamux-app)
+- [In the regatta app](#in-the-regatta-app)
 - [Drawing](#drawing)
 
 ## Views
@@ -97,7 +97,7 @@ tree (single-child folders folded together), one file's diff on the right.
   once a minute), a strip under the header shows the PR, its link and its
   state. It says how many commits the PR's head is past the reviewed one,
   with both shas; when lookout cannot tell, it says "drift unknown" and
-  why. In the seamux app it also offers Re-review. The checks button comes
+  why. In the regatta app it also offers Re-review. The checks button comes
   next and names the worst news in words ("2 failed"); a click lists the
   checks under it, failed first, each linked to its run. The strip counts
   open items that are stale or not on GitHub, and a click on either count
@@ -124,9 +124,9 @@ tree (single-child folders folded together), one file's diff on the right.
   line with the net result, or none when it ends where it began. "Changed
   4 times" opens to each change.
 
-## In the seamux app
+## In the regatta app
 
-- **In the seamux app** the header row has one findings button, "N open ▾"
+- **In the regatta app** the header row has one findings button, "N open ▾"
   or "N open · M picked ▾", filled only while something is picked. N is
   the number the gate pill counts ("blocked · N open"): every finding not
   resolved or dismissed. Both tooltips give the breakdown by severity, and
