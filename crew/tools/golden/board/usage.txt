@@ -11,7 +11,7 @@ crew-board — the agent board: who needs you, ranked.
 The last two are for probes: they let a probe drive the ranking and the click
 table through the command line.
 
-The board is served live by crew-board-intent, a loopback HTTP server: the seamux
+The board is served live by crew-board-intent, a loopback HTTP server: the regatta
 app's Board tab frames it. A click carries only (row id, action); crew-board-intent
 resolves the target from the snapshot write_targets() leaves behind.
 
