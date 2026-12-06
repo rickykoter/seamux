@@ -1,4 +1,4 @@
-//! The seamux app. Its sessions live in the app's own tmux
+//! The regatta app. Its sessions live in the app's own tmux
 //! (seamux_app::backend). At start it lists the backend's workspaces, or
 //! names why it can't, so a dead backend never means a blank window.
 
@@ -330,7 +330,7 @@ fn main() {
         })
         .invoke_handler(handlers!())
         .build(tauri::generate_context!())
-        .expect("seamux app failed to start")
+        .expect("the regatta app failed to start")
         .run(|app, e| match e {
             // A clean quit stops a review's agents. A crash or SIGKILL skips
             // this; the saved pgid and its start time catch that next launch.

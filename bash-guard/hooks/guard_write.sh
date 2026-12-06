@@ -32,7 +32,7 @@ fi
 # (cmux-crew/./allow, cmux-crew/x/../allow) counts.
 shopt -s nocasematch
 if [[ "$path" =~ (^|/)cmux-crew/(.*/)?allow(/|$) ]]; then
-  printf 'Blocked by bash-guard: the session allow folder is the person'\''s\nPath: %s\nOnly the seamux app writes it, when the person allows a force push from a held banner.\n' "$path" >&2
+  printf 'Blocked by bash-guard: the session allow folder is the person'\''s\nPath: %s\nOnly the regatta app writes it, when the person allows a force push from a held banner.\n' "$path" >&2
   exit 2
 fi
 exit 0

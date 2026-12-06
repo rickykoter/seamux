@@ -330,7 +330,9 @@ fn app_path() -> Option<PathBuf> {
 fn contact_sheet(path: &Path, sprites: &[Sprite]) -> Result<(), String> {
     let mut rows = String::new();
     for s in sprites {
-        let img = data_url(&sheet_svg(s));
+        // The SVG quotes its attributes with ', which would end the style='…'
+        // attribute the URL sits in, so ' is escaped for HTML here.
+        let img = data_url(&sheet_svg(s)).replace('\'', "&#39;");
         let cells: String = FRAMES
             .iter()
             .enumerate()
@@ -429,6 +431,22 @@ mod tests {
         assert!(svg.contains("M0 0h24v1h-24z") && svg.contains("M24 0h24v1h-24z"), "{svg}");
         assert!(svg.contains(&format!("width='{}' height='30'", 48 * 18)));
         assert_eq!(svg.matches("<path").count(), 1);
+    }
+
+    #[test]
+    fn the_contact_sheet_keeps_each_frame_inside_its_style_attribute() {
+        let s = parse("t", &tiny("t")).unwrap();
+        let dir = std::env::temp_dir().join(format!("sprites-sheet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("sheet.html");
+        contact_sheet(&out, &[s]).unwrap();
+        let html = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        for style in html.split("<i style='").skip(1) {
+            let attr = &style[..style.find('\'').expect("the attribute closes")];
+            assert!(attr.contains("%3Cpath fill=&#39;") && attr.ends_with(" 0"), "{attr}");
+        }
+        assert_eq!(html.matches("<i style='").count(), FRAMES.len());
     }
 
     #[test]
