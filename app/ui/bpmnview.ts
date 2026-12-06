@@ -34,7 +34,7 @@ function viewerClass(): Promise<new (o: object) => Viewer> {
 function colours(): { fill: string; stroke: string } {
   const css = getComputedStyle(document.documentElement);
   return {
-    fill: css.getPropertyValue("--ef-bg").trim() || "#fdf6e3",
+    fill: css.getPropertyValue("--ef-bg").trim() || "#ffffff",
     stroke: css.getPropertyValue("--ef-fg").trim() || "#5c6a72",
   };
 }

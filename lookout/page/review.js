@@ -1475,7 +1475,7 @@
   async function drawBpmn(box, xml, marks, compare, viewers) {
     const css = getComputedStyle(document.documentElement);
     const v = new window.BpmnJS({ container: box, bpmnRenderer: {
-      defaultFillColor: css.getPropertyValue("--ef-bg").trim() || "#fdf6e3",
+      defaultFillColor: css.getPropertyValue("--ef-bg").trim() || "#ffffff",
       defaultStrokeColor: css.getPropertyValue("--ef-fg").trim() || "#5c6a72",
       defaultLabelColor: css.getPropertyValue("--ef-fg").trim() || "#5c6a72" } });
     viewers.push(v);
