@@ -841,6 +841,18 @@ pub fn slot_line(dir: Option<&Path>, profile: &str) -> Option<String> {
     Some(line)
 }
 
+/// The Claude config folder a profile's panes run with (its `configDir`,
+/// `~` expanded), where their transcripts land. None for a profile without
+/// one, or a name the registry (with `dir`'s repo file) lacks.
+pub fn config_dir(dir: Option<&Path>, profile: &str) -> Option<PathBuf> {
+    config_dir_in(&Registry::load(dir).ok()?, profile)
+}
+
+/// `config_dir` on a loaded registry.
+pub fn config_dir_in(reg: &Registry, profile: &str) -> Option<PathBuf> {
+    reg.profile(profile)?.config_dir.as_deref().filter(|d| !d.trim().is_empty()).map(expand_user)
+}
+
 /// The newest pane file in `dir` that recorded `session`: what ran it.
 pub fn pane_of_session(dir: &Path, session: &str) -> Option<crate::status::Pane> {
     let session = session.trim();
@@ -1335,6 +1347,8 @@ mod tests {
 export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; export ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen3-small; export MAX_THINKING_TOKENS=0; claude -- 'hi there'"
         );
         assert_eq!(l.agent, "claude");
+        assert_eq!(config_dir_in(&r, "local"), Some(PathBuf::from("/tmp/claude-router")), "where its transcripts land");
+        assert_eq!(config_dir_in(&r, "gone"), None);
         assert_eq!(l.profile.as_deref(), Some("local"));
         assert_eq!(l.model.as_deref(), Some("qwen3"));
         assert!(l.notes[0].starts_with("Remote Control is off"), "{:?}", l.notes);

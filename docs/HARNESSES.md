@@ -208,8 +208,9 @@ Share mirrors any pane's terminal, so a guest sees and drives an OpenCode,
 agy or profile pane like any other. The history a guest scrolls back
 through is thinner for some of them. For a full-screen program, Share
 shows the Claude transcript, and OpenCode and agy write none, so the guest
-sees only the current screen. A profile with `configDir` keeps its
-transcript under that folder, where Share doesn't yet look. A profile's
+sees only the current screen. A profile pane's history works: Share looks
+for its transcript under the profile's `configDir` when it sets one, and
+under `~/.claude/projects` otherwise. A profile's
 router key is exported into the pane's shell, so a guest you let in could
 read it there.
 

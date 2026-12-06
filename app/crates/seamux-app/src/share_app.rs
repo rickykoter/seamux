@@ -182,7 +182,17 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
             if pane.state == "ended" {
                 return None;
             }
-            crew_core::bgshells::transcript_of(&crew_core::py::home(), &pane.session)
+            // A profile with configDir runs Claude Code with that folder as
+            // CLAUDE_CONFIG_DIR, so its transcripts land under it. The
+            // profile may be the repo's: its models file is found from the
+            // pane's folder, as the board finds its slots.
+            let routed = pane.profile.as_deref().filter(|p| !p.trim().is_empty()).and_then(|p| {
+                let cwd = crate::wall_app::last_frame().and_then(|f| f.tiles.iter().find(|t| t.surface == surface).map(|t| t.cwd.clone())).filter(|c| !c.is_empty());
+                crew_core::harness::config_dir(cwd.as_deref().map(std::path::Path::new), p)
+            });
+            routed
+                .and_then(|d| crew_core::bgshells::transcript_in(&d, &pane.session))
+                .or_else(|| crew_core::bgshells::transcript_of(&crew_core::py::home(), &pane.session))
         }));
         // The guest page, from the app's own bundle (vite's guest.html entry).
         if let Some(app) = app().get() {
