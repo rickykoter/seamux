@@ -1257,6 +1257,29 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
     rm -f "$_berr"
   fi
 
+  head_ "models"
+  # Harnesses and profiles (seamux models): each CLI's install and login, and
+  # each profile's env references, never their values. Notes only: a missing
+  # harness is one a person may never use.
+  if [ ! -x "$SEAMUX" ]; then
+    note "no seamux to ask about harnesses and profiles"
+  else
+    _merr="$(mktemp)"
+    _mout="$("$SEAMUX" models doctor 2>"$_merr")"; _mrc=$?
+    if [ "$_mrc" -eq 0 ] && [ -n "$_mout" ]; then
+      while IFS=$'\t' read -r _mlvl _mmsg; do
+        case "$_mlvl" in
+          ok) ok "$_mmsg" ;; warn|bad) warn "$_mmsg" ;; *) note "$_mmsg" ;;
+        esac
+      done <<<"$_mout"
+    elif grep -q 'no tool named "models"' "$_merr"; then
+      note "this seamux has no models verb: update it to see harnesses and profiles"
+    elif [ "$_mrc" -ne 0 ]; then
+      warn "seamux models doctor failed (exit $_mrc): $(head -1 "$_merr")"
+    fi
+    rm -f "$_merr"
+  fi
+
   head_ "context"
   # The id the hooks read (crew_core::ident): SEAMUX_WORKSPACE_ID, which
   # the app's tmux sets.

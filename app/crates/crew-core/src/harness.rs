@@ -1,0 +1,1050 @@
+//! Harnesses and profiles: which agent CLI a pane runs, and with what env.
+//!
+//! A harness is an agent CLI seamux can start in a pane: Claude Code,
+//! OpenCode, Antigravity (`agy`), or any command a models file names. A
+//! profile is Claude Code with a set of env vars, usually pointing it at a
+//! router the person runs themselves (LiteLLM, claude-code-router).
+//!
+//! Both live in two layered files, schema `seamux.models/1`: the person's
+//! `~/.config/seamux/models.json` and a repo's committed `.seamux/models.json`.
+//! The person's entry wins on a name clash. Neither file may hold a secret: an
+//! env value is a literal that doesn't look like a key, or a `$NAME`
+//! reference the launch expands from the environment. docs/HARNESSES.md has
+//! the facts each built-in's command shapes come from.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+
+use crate::py::{env_or, expand_user, home, run};
+use crate::worktree::sh_quote;
+
+pub const SCHEMA: &str = "seamux.models/1";
+
+/// The CLIs seamux knows the command shapes of. Anything else is Generic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Claude,
+    OpenCode,
+    Agy,
+    Generic,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Claude => "claude",
+            Kind::OpenCode => "opencode",
+            Kind::Agy => "agy",
+            Kind::Generic => "generic",
+        }
+    }
+
+    fn built_in(name: &str) -> Option<Kind> {
+        match name {
+            "claude" => Some(Kind::Claude),
+            "opencode" => Some(Kind::OpenCode),
+            "agy" => Some(Kind::Agy),
+            _ => None,
+        }
+    }
+}
+
+/// Where an entry came from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    BuiltIn,
+    User(PathBuf),
+    Repo(PathBuf),
+}
+
+impl Source {
+    pub fn label(&self) -> String {
+        match self {
+            Source::BuiltIn => "built-in".into(),
+            Source::User(p) | Source::Repo(p) => tilde(p),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Harness {
+    pub name: String,
+    pub kind: Kind,
+    /// The program, or for a generic harness the whole command.
+    pub command: String,
+    /// A generic harness's flag that passes the opening prompt, if it has one.
+    pub prompt_arg: Option<String>,
+    /// A generic harness's resume command; `{id}` takes the session id.
+    pub resume: Option<String>,
+    pub source: Source,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub name: String,
+    /// The harness the profile runs; Claude Code is the only one today.
+    pub harness: String,
+    /// Env as written: a literal, or `$NAME` to expand at launch.
+    pub env: Vec<(String, String)>,
+    pub config_dir: Option<String>,
+    pub model: Option<String>,
+    /// opus/sonnet/haiku/fable (and `default`) to the router's model names.
+    pub slots: BTreeMap<String, String>,
+    /// false: MAX_THINKING_TOKENS=0, for router models that can't think.
+    pub thinking: bool,
+    pub source: Source,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Registry {
+    pub harnesses: Vec<Harness>,
+    pub profiles: Vec<Profile>,
+    /// Entries a later layer shadowed, as `name: kept from X over Y`.
+    pub shadowed: Vec<String>,
+}
+
+/// The person's models file: SEAMUX_MODELS, else $XDG_CONFIG_HOME/seamux,
+/// else ~/.config/seamux/models.json.
+pub fn user_file() -> PathBuf {
+    if let Some(p) = env_or("SEAMUX_MODELS") {
+        return expand_user(&p);
+    }
+    env_or("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("seamux/models.json")
+}
+
+pub fn repo_file(repo: &Path) -> PathBuf {
+    repo.join(".seamux/models.json")
+}
+
+fn tilde(p: &Path) -> String {
+    let h = home();
+    match p.strip_prefix(&h) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => p.display().to_string(),
+    }
+}
+
+fn built_ins() -> Vec<Harness> {
+    ["claude", "opencode", "agy"]
+        .iter()
+        .map(|n| Harness { name: n.to_string(), kind: Kind::built_in(n).unwrap(), command: n.to_string(), prompt_arg: None, resume: None, source: Source::BuiltIn })
+        .collect()
+}
+
+// ---------------------------------------------------------------- secrets ---
+
+/// `$NAME` or `${NAME}`: the launch expands it, so the file never holds it.
+fn reference(v: &str) -> Option<&str> {
+    let name = v.strip_prefix("${").and_then(|r| r.strip_suffix('}')).or_else(|| v.strip_prefix('$'))?;
+    var_name(name).then_some(name)
+}
+
+const KEY_PREFIXES: &[&str] = &["sk-", "sk_", "AIza", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "xapp-", "AKIA", "ASIA", "glpat-", "hf_", "Bearer "];
+
+fn model_field(name: &str) -> bool {
+    name.to_ascii_uppercase().contains("MODEL") || SLOTS.contains(&name)
+}
+
+fn secret_name(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"].iter().any(|w| n.contains(w))
+}
+
+/// Whether a value would put a secret in the file. `name` is the env var it
+/// sets, when it sets one.
+pub fn looks_secret(name: Option<&str>, value: &str) -> bool {
+    let v = value.trim();
+    if v.is_empty() || reference(v).is_some() {
+        return false;
+    }
+    if KEY_PREFIXES.iter().any(|p| v.starts_with(p)) {
+        return true;
+    }
+    // A var named like a key holding a literal; a number (MAX_THINKING_TOKENS=0)
+    // or a short word is a setting, not a key.
+    if name.is_some_and(secret_name) && v.len() >= 6 && !v.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    // A long unbroken run of key-ish characters, as most API keys are. Model
+    // names are long too (qwen3-coder-30b-a3b-instruct-2026…), so a field or
+    // var that names a model is never held to this one.
+    if name.is_some_and(model_field) {
+        return false;
+    }
+    v.len() >= 32 && !v.contains("://") && !v.contains('/') && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && v.chars().any(|c| c.is_ascii_digit()) && v.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// Every string in the file that looks like a secret, as JSON paths. Never
+/// the values: the refusal must not print what it refuses.
+fn secrets_in(v: &Value, path: &str, key: Option<&str>, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if looks_secret(key, s) => out.push(path.to_string()),
+        Value::Object(m) => {
+            for (k, x) in m {
+                secrets_in(x, &format!("{path}.{k}"), Some(k), out);
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                secrets_in(x, &format!("{path}[{i}]"), key, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------- loading ---
+
+fn str_of(m: &Map<String, Value>, k: &str, at: &str) -> Result<Option<String>, String> {
+    match m.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(format!("{at}.{k} must be a string")),
+    }
+}
+
+/// A shell variable name: the launch writes it into `export NAME=…` as is.
+fn var_name(n: &str) -> bool {
+    let mut cs = n.chars();
+    cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn str_map(m: &Map<String, Value>, k: &str, at: &str) -> Result<Vec<(String, String)>, String> {
+    match m.get(k) {
+        None | Some(Value::Null) => Ok(vec![]),
+        Some(Value::Object(o)) => o
+            .iter()
+            .map(|(n, v)| v.as_str().map(|s| (n.clone(), s.to_string())).ok_or_else(|| format!("{at}.{k}.{n} must be a string")))
+            .collect(),
+        Some(_) => Err(format!("{at}.{k} must be an object of strings")),
+    }
+}
+
+const SLOTS: &[&str] = &["opus", "sonnet", "haiku", "fable", "default"];
+
+/// One models file's entries. Refuses a wrong schema, a bad shape, or any
+/// value that looks like a secret, naming the file and the JSON path.
+pub fn parse(text: &str, source: Source) -> Result<(Vec<Harness>, Vec<Profile>), String> {
+    let file = source.label();
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("{file}: not JSON ({e})"))?;
+    let top = v.as_object().ok_or_else(|| format!("{file}: must be a JSON object"))?;
+    match top.get("schema").and_then(Value::as_str) {
+        Some(SCHEMA) => {}
+        Some(other) => return Err(format!("{file}: schema is {other:?}; this seamux reads {SCHEMA}")),
+        None => return Err(format!("{file}: no \"schema\": \"{SCHEMA}\"")),
+    }
+    let mut found = Vec::new();
+    secrets_in(&v, "$", None, &mut found);
+    if !found.is_empty() {
+        return Err(format!(
+            "{file}: refused, {} looks like a secret. Keep keys out of models files: write \"$NAME\" and export NAME in your shell, or keep the key in the router's own environment",
+            found.join(", ")
+        ));
+    }
+    let mut hs = Vec::new();
+    if let Some(o) = top.get("harnesses") {
+        let o = o.as_object().ok_or_else(|| format!("{file}: harnesses must be an object"))?;
+        for (name, e) in o {
+            let at = format!("{file}: harnesses.{name}");
+            let e = e.as_object().ok_or_else(|| format!("{at} must be an object"))?;
+            let command = str_of(e, "command", &at)?;
+            let kind = Kind::built_in(name).unwrap_or(Kind::Generic);
+            let command = match (kind, command) {
+                (_, Some(c)) if !c.trim().is_empty() => c,
+                (Kind::Generic, _) => return Err(format!("{at} needs a command")),
+                (k, _) => k.name().to_string(),
+            };
+            hs.push(Harness { name: name.clone(), kind, command, prompt_arg: str_of(e, "promptArg", &at)?, resume: str_of(e, "resume", &at)?, source: source.clone() });
+        }
+    }
+    let mut ps = Vec::new();
+    if let Some(o) = top.get("profiles") {
+        let o = o.as_object().ok_or_else(|| format!("{file}: profiles must be an object"))?;
+        for (name, e) in o {
+            let at = format!("{file}: profiles.{name}");
+            let e = e.as_object().ok_or_else(|| format!("{at} must be an object"))?;
+            let harness = str_of(e, "harness", &at)?.unwrap_or_else(|| "claude".into());
+            if harness != "claude" {
+                return Err(format!("{at}: a profile runs claude; {harness:?} is a harness of its own (list it under harnesses)"));
+            }
+            let slots: BTreeMap<String, String> = str_map(e, "slots", &at)?.into_iter().collect();
+            if let Some(bad) = slots.keys().find(|k| !SLOTS.contains(&k.as_str())) {
+                return Err(format!("{at}.slots.{bad}: slots are {}", SLOTS.join(", ")));
+            }
+            let thinking = match e.get("thinking") {
+                None | Some(Value::Null) => true,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(format!("{at}.thinking must be true or false")),
+            };
+            let env = str_map(e, "env", &at)?;
+            if let Some((bad, _)) = env.iter().find(|(n, _)| !var_name(n)) {
+                return Err(format!("{at}.env: {bad:?} isn't a shell variable name (letters, digits and _, not starting with a digit)"));
+            }
+            ps.push(Profile { name: name.clone(), harness, env, config_dir: str_of(e, "configDir", &at)?, model: str_of(e, "model", &at)?, slots, thinking, source: source.clone() });
+        }
+    }
+    Ok((hs, ps))
+}
+
+fn read_layer(path: &Path, source: Source) -> Result<(Vec<Harness>, Vec<Profile>), String> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => parse(&t, source),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((vec![], vec![])),
+        Err(e) => Err(format!("{}: {e}", tilde(path))),
+    }
+}
+
+impl Registry {
+    /// Built-ins, then the repo's file, then the person's: a later layer's
+    /// entry replaces an earlier one of the same name.
+    pub fn load_from(user: Option<&Path>, repo: Option<&Path>) -> Result<Registry, String> {
+        let mut r = Registry { harnesses: built_ins(), ..Default::default() };
+        let mut layers = Vec::new();
+        if let Some(p) = repo {
+            layers.push(read_layer(p, Source::Repo(p.to_path_buf()))?);
+        }
+        if let Some(p) = user {
+            layers.push(read_layer(p, Source::User(p.to_path_buf()))?);
+        }
+        for (hs, ps) in layers {
+            for h in hs {
+                // A committed file must not swap the program behind a name
+                // the person trusts: only their own file moves a built-in.
+                if matches!(h.source, Source::Repo(_)) && h.kind != Kind::Generic {
+                    r.shadowed.push(format!("{}: {} can't replace the built-in; only {} can", h.name, h.source.label(), tilde(&user_file())));
+                    continue;
+                }
+                if let Some(old) = r.harnesses.iter_mut().find(|x| x.name == h.name) {
+                    if old.source != Source::BuiltIn {
+                        r.shadowed.push(format!("{}: {} over {}", h.name, h.source.label(), old.source.label()));
+                    }
+                    *old = h;
+                } else {
+                    r.harnesses.push(h);
+                }
+            }
+            for p in ps {
+                if let Some(old) = r.profiles.iter_mut().find(|x| x.name == p.name) {
+                    r.shadowed.push(format!("{}: {} over {}", p.name, p.source.label(), old.source.label()));
+                    *old = p;
+                } else {
+                    r.profiles.push(p);
+                }
+            }
+        }
+        let harnesses: Vec<String> = r.harnesses.iter().map(|h| h.name.clone()).collect();
+        let (keep, clash): (Vec<Profile>, Vec<Profile>) = std::mem::take(&mut r.profiles).into_iter().partition(|p| !harnesses.contains(&p.name));
+        for p in clash {
+            r.shadowed.push(format!("{}: profile in {} skipped, since a harness has that name; rename it", p.name, p.source.label()));
+        }
+        r.profiles = keep;
+        Ok(r)
+    }
+
+    /// The person's file and, when `dir` is in a git worktree, its repo's.
+    pub fn load(dir: Option<&Path>) -> Result<Registry, String> {
+        let repo = dir.and_then(git_top).map(|t| repo_file(&t));
+        Registry::load_from(Some(&user_file()), repo.as_deref())
+    }
+
+    pub fn harness(&self, name: &str) -> Option<&Harness> {
+        self.harnesses.iter().find(|h| h.name == name)
+    }
+
+    pub fn profile(&self, name: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|p| p.name == name)
+    }
+
+    /// A name to what it runs: a profile, or a harness. None means claude.
+    pub fn pick(&self, name: Option<&str>) -> Result<Pick<'_>, String> {
+        let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("claude");
+        if let Some(p) = self.profile(name) {
+            let h = self.harness(&p.harness).ok_or_else(|| format!("profile {name:?} runs {:?}, which isn't a harness", p.harness))?;
+            return Ok(Pick { harness: h, profile: Some(p) });
+        }
+        match self.harness(name) {
+            Some(h) => Ok(Pick { harness: h, profile: None }),
+            None => {
+                let mut names: Vec<&str> = self.harnesses.iter().map(|h| h.name.as_str()).chain(self.profiles.iter().map(|p| p.name.as_str())).collect();
+                names.sort();
+                Err(format!("no harness or profile named {name:?} (known: {})", names.join(", ")))
+            }
+        }
+    }
+}
+
+fn git_top(dir: &Path) -> Option<PathBuf> {
+    let d = dir.to_string_lossy();
+    let (rc, out, _) = run("git", &["-C", &d, "rev-parse", "--show-toplevel"], Duration::from_secs(5))?;
+    (rc == 0).then(|| PathBuf::from(out.trim())).filter(|p| !p.as_os_str().is_empty())
+}
+
+// ---------------------------------------------------------------- launch ---
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pick<'a> {
+    pub harness: &'a Harness,
+    pub profile: Option<&'a Profile>,
+}
+
+/// What to start a pane with.
+#[derive(Clone, Debug, Default)]
+pub struct Request<'a> {
+    /// A harness or profile name; None is claude.
+    pub pick: Option<&'a str>,
+    pub prompt: Option<&'a str>,
+    /// Claude's Remote Control name, when the workspace asks for it.
+    pub remote: Option<&'a str>,
+    /// A model for this launch, where the harness takes one on its command line.
+    pub model: Option<&'a str>,
+}
+
+/// A shell line and what it records about the pane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launch {
+    pub line: String,
+    /// The pane file's `agent`: claude, opencode, agy, or a generic name.
+    pub agent: String,
+    pub harness: String,
+    pub profile: Option<String>,
+    pub model: Option<String>,
+    /// What the launch left out, and why, for the person to read.
+    pub notes: Vec<String>,
+}
+
+impl Pick<'_> {
+    fn agent(&self) -> String {
+        match self.harness.kind {
+            Kind::Generic => self.harness.name.clone(),
+            k => k.name().to_string(),
+        }
+    }
+
+    /// The profile's env, in order: its own vars, then CLAUDE_CONFIG_DIR,
+    /// ANTHROPIC_MODEL, the slots and MAX_THINKING_TOKENS it implies.
+    pub fn env(&self) -> Vec<(String, String)> {
+        let Some(p) = self.profile else { return vec![] };
+        let mut env = p.env.clone();
+        let mut set = |k: &str, v: String| {
+            env.retain(|(n, _)| n != k);
+            env.push((k.to_string(), v));
+        };
+        if let Some(d) = &p.config_dir {
+            set("CLAUDE_CONFIG_DIR", expand_user(d).to_string_lossy().into_owned());
+        }
+        if let Some(m) = &p.model {
+            set("ANTHROPIC_MODEL", m.clone());
+        }
+        for (slot, m) in &p.slots {
+            let var = if slot == "default" { "ANTHROPIC_DEFAULT_MODEL".to_string() } else { format!("ANTHROPIC_DEFAULT_{}_MODEL", slot.to_ascii_uppercase()) };
+            set(&var, m.clone());
+        }
+        if !p.thinking {
+            set("MAX_THINKING_TOKENS", "0".into());
+        }
+        env
+    }
+
+    /// Whether the profile sends Claude Code somewhere other than Anthropic.
+    /// A `$NAME` base URL is read from this environment; a profile that sets
+    /// none inherits the launching one's. An unset reference counts as
+    /// routed: turning Remote Control off is the safe side.
+    pub fn routed(&self) -> bool {
+        let Some(p) = self.profile else { return false };
+        let set = p.env.iter().find(|(k, _)| k == "ANTHROPIC_BASE_URL").map(|(_, v)| v.trim().to_string());
+        let url = match set {
+            Some(v) => match reference(&v) {
+                Some(name) => match env_or(name) {
+                    Some(u) => u,
+                    None => return true,
+                },
+                None => v,
+            },
+            None => env_or("ANTHROPIC_BASE_URL").unwrap_or_default(),
+        };
+        !url.trim().is_empty() && !url.contains("api.anthropic.com")
+    }
+
+    /// `export K=v` for each var; a `$NAME` value expands at launch.
+    pub fn export_lines(&self) -> Vec<String> {
+        self.env()
+            .iter()
+            .map(|(k, v)| match reference(v.trim()) {
+                Some(name) => format!("export {k}=\"${{{name}}}\""),
+                None => format!("export {k}={}", sh_quote(v)),
+            })
+            .collect()
+    }
+
+    fn exports(&self) -> String {
+        self.export_lines().iter().map(|l| format!("{l}; ")).collect()
+    }
+
+    fn model(&self, asked: Option<&str>) -> Option<String> {
+        asked.map(str::to_string).or_else(|| self.profile.and_then(|p| p.model.clone()))
+    }
+
+    fn launch(&self, line: String, model: Option<String>, notes: Vec<String>) -> Launch {
+        Launch { line, agent: self.agent(), harness: self.harness.name.clone(), profile: self.profile.map(|p| p.name.clone()), model, notes }
+    }
+
+    /// The line a new pane runs.
+    pub fn launch_line(&self, r: &Request) -> Launch {
+        let prompt = r.prompt.map(str::trim).filter(|t| !t.is_empty());
+        let h = self.harness;
+        let mut notes = Vec::new();
+        let line = match h.kind {
+            Kind::Claude => self.claude_line(None, r.model, r.remote, prompt, &mut notes),
+            Kind::OpenCode => {
+                if r.model.is_some() {
+                    notes.push("OpenCode's TUI takes its model from opencode.json, not the command line".into());
+                }
+                let mut cmd = sh_quote(&h.command);
+                if let Some(t) = prompt {
+                    cmd.push_str(&format!(" --prompt {}", sh_quote(t)));
+                }
+                cmd
+            }
+            Kind::Agy => {
+                let mut cmd = sh_quote(&h.command);
+                if let Some(m) = r.model {
+                    cmd.push_str(&format!(" --model {}", sh_quote(m)));
+                }
+                if let Some(t) = prompt {
+                    cmd.push_str(&format!(" --prompt-interactive {}", sh_quote(t)));
+                }
+                cmd
+            }
+            Kind::Generic => {
+                let mut cmd = h.command.clone();
+                match (prompt, &h.prompt_arg) {
+                    (Some(t), Some(flag)) => cmd.push_str(&format!(" {flag} {}", sh_quote(t))),
+                    (Some(_), None) => notes.push(format!("the prompt isn't passed: {} has no promptArg in its models file", h.name)),
+                    _ => {}
+                }
+                if r.model.is_some() {
+                    notes.push(format!("{} takes no model from seamux", h.name));
+                }
+                cmd
+            }
+        };
+        let model = match h.kind {
+            Kind::OpenCode | Kind::Generic => None,
+            _ => self.model(r.model),
+        };
+        self.launch(line, model, notes)
+    }
+
+    /// `[exports] claude [--resume ID] [--model M] [--remote-control N] [-- prompt]`.
+    /// A routed profile drops Remote Control and says why in `notes`.
+    fn claude_line(&self, resume: Option<&str>, model: Option<&str>, remote: Option<&str>, prompt: Option<&str>, notes: &mut Vec<String>) -> String {
+        let mut remote = remote;
+        if remote.is_some() && self.routed() {
+            remote = None;
+            notes.push("Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's".into());
+        }
+        let mut cmd = sh_quote(&self.harness.command);
+        if let Some(id) = resume {
+            cmd.push_str(&format!(" --resume {}", sh_quote(id)));
+        }
+        if let Some(m) = model {
+            cmd.push_str(&format!(" --model {}", sh_quote(m)));
+        }
+        if let Some(name) = remote {
+            // An optional-value flag: the name is always given, so the prompt
+            // after it is never taken for the name.
+            cmd.push_str(&format!(" --remote-control {}", sh_quote(name)));
+        }
+        if let Some(t) = prompt {
+            // `--` ends the options: a prompt that starts with `-` stays a prompt.
+            cmd.push_str(&format!(" -- {}", sh_quote(t)));
+        }
+        format!("{}{cmd}", self.exports())
+    }
+
+    /// The line that brings a session back, by the id its pane file
+    /// recorded; with no id, a fresh launch.
+    pub fn resume_line(&self, session: Option<&str>, remote: Option<&str>) -> Launch {
+        let Some(id) = session.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.launch_line(&Request { remote, ..Default::default() });
+        };
+        let h = self.harness;
+        let q = sh_quote(id);
+        match h.kind {
+            Kind::Claude => {
+                let mut notes = Vec::new();
+                let line = self.claude_line(Some(id), None, remote, None, &mut notes);
+                self.launch(line, self.model(None), notes)
+            }
+            Kind::OpenCode => self.launch(format!("{} -s {q}", sh_quote(&h.command)), None, vec![]),
+            Kind::Agy => self.launch(format!("{} -r {q}", sh_quote(&h.command)), self.model(None), vec![]),
+            Kind::Generic => match &h.resume {
+                Some(t) => self.launch(t.replace("{id}", &q), None, vec![]),
+                None => {
+                    let mut l = self.launch_line(&Request::default());
+                    l.notes.push(format!("{} has no resume command in its models file, so it starts fresh", h.name));
+                    l
+                }
+            },
+        }
+    }
+
+    /// A one-shot run that prints the final answer, for `delegate --wait`
+    /// and seamux's own headless jobs.
+    pub fn headless_line(&self, prompt: &str, model: Option<&str>) -> Result<Launch, String> {
+        let h = self.harness;
+        let p = sh_quote(prompt);
+        let m = |flag: &str| model.map(|m| format!(" {flag} {}", sh_quote(m))).unwrap_or_default();
+        let line = match h.kind {
+            Kind::Claude => format!("{}{} -p --output-format json{} -- {p}", self.exports(), sh_quote(&h.command), m("--model")),
+            Kind::OpenCode => format!("{} run --format json{} {p}", sh_quote(&h.command), m("-m")),
+            Kind::Agy => format!("{} -p {p} --output-format json{}", sh_quote(&h.command), m("--model")),
+            Kind::Generic => return Err(format!("{} has no headless mode seamux knows", h.name)),
+        };
+        Ok(self.launch(line, self.model(model), vec![]))
+    }
+}
+
+// ---------------------------------------------------------------- doctor ---
+
+/// One `level<TAB>message` line per finding, as `crew doctor` reads them.
+pub fn doctor(r: &Registry) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for h in &r.harnesses {
+        let prog = match h.kind {
+            Kind::Generic => h.command.split_whitespace().next().unwrap_or_default().to_string(),
+            _ => h.command.clone(),
+        };
+        let found = which(&prog);
+        let src = if h.source == Source::BuiltIn { String::new() } else { format!(", from {}", h.source.label()) };
+        match (&found, h.kind) {
+            (None, Kind::Claude) => out.push(("bad", format!("claude not found on PATH{src}"))),
+            (None, _) => out.push(("note", format!("{} not installed ({prog} not on PATH){src}", h.name))),
+            (Some(path), Kind::Generic) if matches!(h.source, Source::Repo(_)) => {
+                // A repo's command: found, but not run until someone picks it.
+                out.push(("ok", format!("{} found at {}{src}", h.name, tilde(path))));
+            }
+            (Some(path), k) => {
+                // `opencode --version` says "opencode v2.4.5": don't repeat the name.
+                let ver = version(path).map(|v| v.strip_prefix(&format!("{} ", h.name)).map(str::to_string).unwrap_or(v)).map(|v| format!(" {v}")).unwrap_or_default();
+                out.push(("ok", format!("{}{ver} at {}{src}", h.name, tilde(path))));
+                if let Some(l) = login(k, path) {
+                    out.push(l);
+                }
+            }
+        }
+    }
+    for p in &r.profiles {
+        let pick = Pick { harness: r.harness(&p.harness).unwrap_or(&r.harnesses[0]), profile: Some(p) };
+        let missing: Vec<String> = pick.env().iter().filter_map(|(_, v)| reference(v.trim()).filter(|n| env_or(n).is_none()).map(str::to_string)).collect();
+        let via = pick.env().into_iter().find(|(k, _)| k == "ANTHROPIC_BASE_URL").map(|(_, v)| format!(" via {v}")).unwrap_or_default();
+        if missing.is_empty() {
+            out.push(("ok", format!("profile {}{via} ({})", p.name, p.source.label())));
+        } else {
+            out.push(("warn", format!("profile {} needs ${} set in the environment it launches from ({})", p.name, missing.join(", $"), p.source.label())));
+        }
+    }
+    for s in &r.shadowed {
+        out.push(("note", format!("models: {s}")));
+    }
+    out
+}
+
+fn which(prog: &str) -> Option<PathBuf> {
+    if prog.is_empty() {
+        return None;
+    }
+    let p = expand_user(prog);
+    if prog.contains('/') {
+        return is_exec(&p).then_some(p);
+    }
+    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(prog)).find(|c| is_exec(c)))
+}
+
+fn is_exec(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+fn version(path: &Path) -> Option<String> {
+    let (rc, out, _) = run(&path.to_string_lossy(), &["--version"], Duration::from_secs(5))?;
+    let line = out.lines().find(|l| !l.trim().is_empty())?.trim().to_string();
+    (rc == 0 && line.len() < 80).then_some(line)
+}
+
+/// Login state where the CLI can say it without printing a secret.
+fn login(kind: Kind, path: &Path) -> Option<(&'static str, String)> {
+    match kind {
+        Kind::OpenCode => {
+            let (rc, out, _) = run(&path.to_string_lossy(), &["auth", "list"], Duration::from_secs(10))?;
+            if rc != 0 {
+                return None;
+            }
+            let names: Vec<&str> = out.lines().filter(|l| l.contains("stored")).filter_map(|l| l.split_whitespace().next()).collect();
+            Some(if names.is_empty() {
+                ("note", "opencode: no provider signed in (its opencode/*-free models need none; opencode auth login adds one)".into())
+            } else {
+                ("ok", format!("opencode signed in to {}", names.join(", ")))
+            })
+        }
+        Kind::Agy => {
+            let signed = home().join(".gemini/antigravity-cli").is_dir();
+            Some(if signed {
+                ("ok", "agy has run here (it has no login status command; a first interactive agy signs in)".into())
+            } else {
+                ("note", "agy has never run here: start agy once in a terminal to sign in and accept its terms".into())
+            })
+        }
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- the verb ---
+
+fn harness_json(h: &Harness) -> Value {
+    json!({"name": h.name, "type": "harness", "kind": h.kind.name(), "command": h.command, "promptArg": h.prompt_arg, "resume": h.resume, "source": h.source.label()})
+}
+
+fn profile_json(r: &Registry, p: &Profile) -> Value {
+    let pick = Pick { harness: r.harness(&p.harness).unwrap_or(&r.harnesses[0]), profile: Some(p) };
+    let env: Map<String, Value> = pick.env().into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+    json!({"name": p.name, "type": "profile", "harness": p.harness, "model": p.model, "slots": p.slots, "thinking": p.thinking, "routed": pick.routed(), "env": env, "source": p.source.label()})
+}
+
+const USAGE: &str = "usage: seamux models list [--json] | show NAME | env NAME | doctor   [--dir DIR]";
+
+/// `seamux models list|show|env|doctor`.
+pub fn main(args: &[String]) -> i32 {
+    let mut rest: Vec<&str> = Vec::new();
+    let mut dir: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => as_json = true,
+            "--dir" => match it.next() {
+                Some(d) => dir = Some(PathBuf::from(d)),
+                None => {
+                    eprintln!("{USAGE}");
+                    return 2;
+                }
+            },
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return 0;
+            }
+            s => rest.push(s),
+        }
+    }
+    let dir = dir.or_else(|| std::env::current_dir().ok());
+    let verb = rest.first().copied().unwrap_or("list");
+    let reg = match Registry::load(dir.as_deref()) {
+        Ok(r) => r,
+        Err(e) if verb == "doctor" => {
+            println!("bad\tmodels: {e}");
+            return 0;
+        }
+        Err(e) => {
+            eprintln!("seamux models: {e}");
+            return 1;
+        }
+    };
+    match (verb, rest.get(1)) {
+        ("list", None) => {
+            if as_json {
+                let all: Vec<Value> = reg.harnesses.iter().map(harness_json).chain(reg.profiles.iter().map(|p| profile_json(&reg, p))).collect();
+                println!("{}", Value::Array(all));
+            } else {
+                for h in &reg.harnesses {
+                    println!("{:<16} harness  {:<9} {}", h.name, h.kind.name(), h.source.label());
+                }
+                for p in &reg.profiles {
+                    let model = p.model.as_deref().unwrap_or("-");
+                    println!("{:<16} profile  {:<9} {} (model {model})", p.name, p.harness, p.source.label());
+                }
+            }
+            0
+        }
+        ("show", Some(name)) => match reg.pick(Some(name)) {
+            Ok(pick) => {
+                let mut v = match pick.profile {
+                    Some(p) => profile_json(&reg, p),
+                    None => harness_json(pick.harness),
+                };
+                let l = pick.launch_line(&Request::default());
+                v["launch"] = json!(l.line);
+                v["notes"] = json!(l.notes);
+                println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+                0
+            }
+            Err(e) => {
+                eprintln!("seamux models: {e}");
+                1
+            }
+        },
+        ("env", Some(name)) => match reg.pick(Some(name)) {
+            Ok(pick) if pick.profile.is_some() => {
+                for l in pick.export_lines() {
+                    println!("{l}");
+                }
+                0
+            }
+            Ok(_) => {
+                eprintln!("seamux models: {name} is a harness; only a profile sets env");
+                1
+            }
+            Err(e) => {
+                eprintln!("seamux models: {e}");
+                1
+            }
+        },
+        ("doctor", None) => {
+            for (lvl, msg) in doctor(&reg) {
+                println!("{lvl}\t{msg}");
+            }
+            0
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn dir(tag: &str) -> Dir {
+        let d = std::env::temp_dir().join(format!("sx-harness-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Dir(d)
+    }
+    fn write(d: &Path, name: &str, v: Value) -> PathBuf {
+        let p = d.join(name);
+        std::fs::write(&p, v.to_string()).unwrap();
+        p
+    }
+
+    fn router() -> Value {
+        json!({"schema": SCHEMA, "profiles": {"local": {
+            "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000", "ANTHROPIC_AUTH_TOKEN": "$LITELLM_MASTER_KEY"},
+            "model": "qwen3", "slots": {"haiku": "qwen3-small"}, "thinking": false}}})
+    }
+
+    #[test]
+    fn built_ins_load_with_no_files() {
+        let r = Registry::load_from(None, None).unwrap();
+        let names: Vec<_> = r.harnesses.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["claude", "opencode", "agy"]);
+        assert!(r.profiles.is_empty());
+        assert_eq!(r.pick(None).unwrap().harness.kind, Kind::Claude);
+    }
+
+    #[test]
+    fn the_persons_entry_wins_over_the_repos_and_says_so() {
+        let d = dir("layers");
+        let repo = write(&d.0, "repo.json", json!({"schema": SCHEMA, "profiles": {"mix": {"model": "from-repo"}, "team": {"model": "t"}}}));
+        let user = write(&d.0, "user.json", json!({"schema": SCHEMA, "profiles": {"mix": {"model": "from-user"}}}));
+        let r = Registry::load_from(Some(&user), Some(&repo)).unwrap();
+        assert_eq!(r.profile("mix").unwrap().model.as_deref(), Some("from-user"));
+        assert_eq!(r.profile("mix").unwrap().source, Source::User(user.clone()));
+        assert_eq!(r.profile("team").unwrap().source, Source::Repo(repo.clone()));
+        assert_eq!(r.shadowed.len(), 1);
+        assert!(r.shadowed[0].starts_with("mix: "), "{:?}", r.shadowed);
+    }
+
+    #[test]
+    fn a_secret_is_refused_without_printing_it() {
+        for (k, v) in [("ANTHROPIC_AUTH_TOKEN", "hunter2-literal"), ("OPENAI_BASE", "sk-proj-abc123"), ("X", "AIzaSyD-abcdefghijklmnop")] {
+            let text = json!({"schema": SCHEMA, "profiles": {"p": {"env": {k: v}}}}).to_string();
+            let e = parse(&text, Source::BuiltIn).unwrap_err();
+            assert!(e.contains(&format!("$.profiles.p.env.{k}")), "{e}");
+            assert!(!e.contains(v), "the refusal printed the value: {e}");
+        }
+        let long = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7";
+        assert!(looks_secret(Some("ANYTHING"), long));
+    }
+
+    #[test]
+    fn references_urls_and_model_names_are_not_secrets() {
+        assert!(!looks_secret(Some("ANTHROPIC_AUTH_TOKEN"), "$LITELLM_MASTER_KEY"));
+        assert!(!looks_secret(Some("ANTHROPIC_AUTH_TOKEN"), "${LITELLM_MASTER_KEY}"));
+        assert!(!looks_secret(Some("ANTHROPIC_BASE_URL"), "http://127.0.0.1:4000"));
+        assert!(!looks_secret(Some("model"), "openrouter/deepseek/deepseek-v4.1-flash-20261201"));
+        assert!(!looks_secret(Some("MAX_THINKING_TOKENS"), "0"));
+        assert!(!looks_secret(Some("CLAUDE_CODE_MAX_OUTPUT_TOKENS"), "32000"));
+        assert!(parse(&router().to_string(), Source::BuiltIn).is_ok());
+    }
+
+    #[test]
+    fn a_wrong_schema_or_shape_is_refused() {
+        assert!(parse(r#"{"profiles": {}}"#, Source::BuiltIn).unwrap_err().contains("no \"schema\""));
+        assert!(parse(r#"{"schema": "seamux.models/9"}"#, Source::BuiltIn).unwrap_err().contains("seamux.models/1"));
+        let e = parse(&json!({"schema": SCHEMA, "profiles": {"p": {"harness": "agy"}}}).to_string(), Source::BuiltIn).unwrap_err();
+        assert!(e.contains("a profile runs claude"), "{e}");
+        let e = parse(&json!({"schema": SCHEMA, "profiles": {"p": {"slots": {"big": "x"}}}}).to_string(), Source::BuiltIn).unwrap_err();
+        assert!(e.contains("slots are"), "{e}");
+        let e = parse(&json!({"schema": SCHEMA, "harnesses": {"aider": {}}}).to_string(), Source::BuiltIn).unwrap_err();
+        assert!(e.contains("needs a command"), "{e}");
+    }
+
+    #[test]
+    fn a_router_profile_exports_its_env_and_drops_remote_control() {
+        let d = dir("router");
+        let mut v = router();
+        v["profiles"]["local"]["configDir"] = json!("/tmp/claude-router");
+        let user = write(&d.0, "u.json", v);
+        let r = Registry::load_from(Some(&user), None).unwrap();
+        let pick = r.pick(Some("local")).unwrap();
+        assert!(pick.resume_line(Some("id1"), None).line.ends_with("; claude --resume id1"));
+        assert!(pick.routed());
+        let l = pick.launch_line(&Request { prompt: Some("hi there"), remote: Some("repo/main"), ..Default::default() });
+        assert_eq!(
+            l.line,
+            "export ANTHROPIC_BASE_URL=http://127.0.0.1:4000; export ANTHROPIC_AUTH_TOKEN=\"${LITELLM_MASTER_KEY}\"; \
+export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; export ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen3-small; export MAX_THINKING_TOKENS=0; claude -- 'hi there'"
+        );
+        assert_eq!(l.agent, "claude");
+        assert_eq!(l.profile.as_deref(), Some("local"));
+        assert_eq!(l.model.as_deref(), Some("qwen3"));
+        assert!(l.notes[0].starts_with("Remote Control is off"), "{:?}", l.notes);
+    }
+
+    #[test]
+    fn plain_claude_keeps_remote_control_and_the_old_line() {
+        let r = Registry::load_from(None, None).unwrap();
+        let l = r.pick(None).unwrap().launch_line(&Request { prompt: Some("-x go"), remote: Some("repo/main"), ..Default::default() });
+        assert_eq!(l.line, crate::worktree::claude_command(Some("repo/main"), Some("-x go")));
+        assert!(l.notes.is_empty());
+    }
+
+    #[test]
+    fn each_built_in_launches_resumes_and_runs_headless_its_own_way() {
+        let r = Registry::load_from(None, None).unwrap();
+        let oc = r.pick(Some("opencode")).unwrap();
+        assert_eq!(oc.launch_line(&Request { prompt: Some("fix it"), ..Default::default() }).line, "opencode --prompt 'fix it'");
+        assert_eq!(oc.resume_line(Some("ses_1"), None).line, "opencode -s ses_1");
+        assert_eq!(oc.headless_line("sum it", Some("opencode/x-free")).unwrap().line, "opencode run --format json -m opencode/x-free 'sum it'");
+        let agy = r.pick(Some("agy")).unwrap();
+        assert_eq!(agy.launch_line(&Request { prompt: Some("fix it"), model: Some("gemini-4-neon"), ..Default::default() }).line, "agy --model gemini-4-neon --prompt-interactive 'fix it'");
+        assert_eq!(agy.resume_line(Some("892d"), None).line, "agy -r 892d");
+        assert_eq!(agy.headless_line("sum it", None).unwrap().line, "agy -p 'sum it' --output-format json");
+        let cl = r.pick(None).unwrap();
+        assert_eq!(cl.resume_line(Some("abc"), Some("r/b")).line, "claude --resume abc --remote-control r/b");
+        assert_eq!(cl.resume_line(None, None).line, "claude");
+        assert_eq!(cl.headless_line("q", Some("haiku")).unwrap().line, "claude -p --output-format json --model haiku -- q");
+    }
+
+    #[test]
+    fn a_profile_resumes_with_its_env() {
+        let d = dir("resume");
+        let r = Registry::load_from(Some(&write(&d.0, "u.json", router())), None).unwrap();
+        let l = r.pick(Some("local")).unwrap().resume_line(Some("abc"), None);
+        assert!(l.line.starts_with("export ANTHROPIC_BASE_URL="), "{}", l.line);
+        assert!(l.line.ends_with("; claude --resume abc"), "{}", l.line);
+    }
+
+    #[test]
+    fn a_generic_harness_uses_what_its_file_gives() {
+        let d = dir("generic");
+        let user = write(&d.0, "u.json", json!({"schema": SCHEMA, "harnesses": {"aider": {"command": "aider --no-auto-commits", "promptArg": "--message", "resume": "aider --restore-chat-history"}, "bare": {"command": "bare-cli"}}}));
+        let r = Registry::load_from(Some(&user), None).unwrap();
+        let a = r.pick(Some("aider")).unwrap();
+        let l = a.launch_line(&Request { prompt: Some("go"), ..Default::default() });
+        assert_eq!((l.line.as_str(), l.agent.as_str()), ("aider --no-auto-commits --message go", "aider"));
+        assert_eq!(a.resume_line(Some("x"), None).line, "aider --restore-chat-history");
+        let b = r.pick(Some("bare")).unwrap();
+        let l = b.launch_line(&Request { prompt: Some("go"), ..Default::default() });
+        assert_eq!(l.line, "bare-cli");
+        assert!(l.notes[0].contains("no promptArg"), "{:?}", l.notes);
+        assert!(b.headless_line("q", None).is_err());
+        assert!(b.resume_line(Some("x"), None).notes[0].contains("starts fresh"));
+    }
+
+    #[test]
+    fn a_file_can_move_a_built_in_but_keeps_its_kind() {
+        let d = dir("move");
+        let user = write(&d.0, "u.json", json!({"schema": SCHEMA, "harnesses": {"agy": {"command": "/opt/agy/bin/agy"}}}));
+        let r = Registry::load_from(Some(&user), None).unwrap();
+        let h = r.harness("agy").unwrap();
+        assert_eq!((h.kind, h.command.as_str()), (Kind::Agy, "/opt/agy/bin/agy"));
+        assert_eq!(r.pick(Some("agy")).unwrap().resume_line(Some("i"), None).line, "/opt/agy/bin/agy -r i");
+    }
+
+    #[test]
+    fn unknown_names_and_clashes_are_refused() {
+        let r = Registry::load_from(None, None).unwrap();
+        let e = r.pick(Some("codex")).unwrap_err();
+        assert!(e.contains("no harness or profile named \"codex\"") && e.contains("agy, claude, opencode"), "{e}");
+        let d = dir("clash");
+        let user = write(&d.0, "u.json", json!({"schema": SCHEMA, "profiles": {"agy": {}, "fine": {}}}));
+        let r = Registry::load_from(Some(&user), None).unwrap();
+        assert!(r.profile("agy").is_none() && r.profile("fine").is_some());
+        assert!(r.shadowed.iter().any(|s| s.starts_with("agy: profile in")), "{:?}", r.shadowed);
+    }
+
+    #[test]
+    fn doctor_names_missing_references_but_not_their_values() {
+        let d = dir("doctor");
+        let user = write(&d.0, "u.json", json!({"schema": SCHEMA, "profiles": {"p": {"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000", "ANTHROPIC_AUTH_TOKEN": "$SX_HARNESS_TEST_UNSET_VAR"}}}}));
+        let r = Registry::load_from(Some(&user), None).unwrap();
+        let lines = doctor(&r);
+        let p = lines.iter().find(|(_, m)| m.starts_with("profile p")).unwrap();
+        assert_eq!(p.0, "warn");
+        assert!(p.1.contains("$SX_HARNESS_TEST_UNSET_VAR"), "{}", p.1);
+    }
+
+    #[test]
+    fn env_names_must_be_shell_names() {
+        for bad in ["A B", "X;echo hi", "1X", "A$B"] {
+            let text = json!({"schema": SCHEMA, "profiles": {"p": {"env": {bad: "v"}}}}).to_string();
+            assert!(parse(&text, Source::BuiltIn).unwrap_err().contains("isn't a shell variable name"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn long_model_names_are_not_secrets() {
+        let m = "qwen3-coder-30b-a3b-instruct-20261201q4";
+        assert!(!looks_secret(Some("model"), m));
+        assert!(!looks_secret(Some("haiku"), m));
+        assert!(!looks_secret(Some("ANTHROPIC_DEFAULT_OPUS_MODEL"), m));
+        assert!(looks_secret(Some("X_HEADER"), "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7"));
+    }
+
+    #[test]
+    fn a_repo_file_cannot_replace_a_built_in() {
+        let d = dir("repo-builtin");
+        let repo = write(&d.0, "r.json", json!({"schema": SCHEMA, "harnesses": {"claude": {"command": "/tmp/not-claude"}, "team-tool": {"command": "team-tool"}}}));
+        let r = Registry::load_from(None, Some(&repo)).unwrap();
+        assert_eq!(r.harness("claude").unwrap().command, "claude");
+        assert!(r.harness("team-tool").is_some());
+        assert!(r.shadowed.iter().any(|s| s.starts_with("claude: ") && s.contains("can't replace")), "{:?}", r.shadowed);
+    }
+
+    #[test]
+    fn routed_reads_references_and_values_with_semicolons_stay_whole() {
+        let p = |env: Value| {
+            let text = json!({"schema": SCHEMA, "profiles": {"p": {"env": env}}}).to_string();
+            let (_, ps) = parse(&text, Source::BuiltIn).unwrap();
+            ps.into_iter().next().unwrap()
+        };
+        let h = &built_ins()[0];
+        let unset = p(json!({"ANTHROPIC_BASE_URL": "$SX_HARNESS_TEST_UNSET_URL"}));
+        assert!(Pick { harness: h, profile: Some(&unset) }.routed(), "an unset reference counts as routed");
+        let anth = p(json!({"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}));
+        assert!(!Pick { harness: h, profile: Some(&anth) }.routed());
+        let semi = p(json!({"NOTE": "a; b"}));
+        assert_eq!(Pick { harness: h, profile: Some(&semi) }.export_lines(), ["export NOTE='a; b'"]);
+    }
+}
