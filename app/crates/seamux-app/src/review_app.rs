@@ -1140,7 +1140,7 @@ fn profile_env(name: &str, wt: &Path) -> Result<Vec<(String, String)>, String> {
     }
     let env = pick.resolved_env(&|n| std::env::var(n).ok().filter(|v| !v.is_empty())).map_err(|e| format!("profile {name}: {e}"))?;
     // A configDir gets your settings and plugins linked in before the run.
-    for n in crew_core::harness::prepare(&pick) {
+    for n in crew_core::harness::prepare_notes(&pick) {
         eprintln!("review: {n}");
     }
     Ok(env)

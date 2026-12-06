@@ -77,11 +77,19 @@ pub fn newest_in(rows: &[Value], want: &str, key: impl Fn(&str) -> String) -> Op
 fn resume_cmd(root: &str) -> String {
     let (rows, _) = w::build_index(false);
     match newest_in(&rows, &crew_store::wskey(root), crew_store::wskey) {
-        // On the harness the session's pane file names; plain Claude when
-        // the models file can't be read.
-        Some(id) => crew_core::harness::resume_session(Some(&id), Some(Path::new(root))).unwrap_or_else(|_| format!("claude --resume {id}")),
-        None => crew_core::harness::resume_session(None, Some(Path::new(root))).unwrap_or_else(|_| "claude".into()),
+        // On the harness the session's pane file names. When that can't be
+        // worked out (a models file that doesn't load, a harness or profile
+        // that's gone), the pane says why and starts nothing: plain Claude
+        // would bring a routed or other-vendor session back on Anthropic.
+        Some(id) => crew_core::harness::resume_session(Some(&id), Some(Path::new(root))).unwrap_or_else(|e| cannot_resume(&e)),
+        None => crew_core::harness::resume_session(None, Some(Path::new(root))).unwrap_or_else(|e| cannot_resume(&e)),
     }
+}
+
+/// The line a restored pane runs when its session can't be resumed: the
+/// reason, on stderr, and no agent.
+fn cannot_resume(why: &str) -> String {
+    format!("printf '%s\\n' {} >&2", crew_core::tmuxutil::sh_quote(&format!("regatta could not resume this session: {why}")))
 }
 
 /// Park the worktree `root`, named `name`. Refused, with nothing changed,

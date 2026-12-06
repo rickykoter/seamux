@@ -333,6 +333,11 @@ pub fn parse(text: &str, source: Source) -> Result<(Vec<Harness>, Vec<Profile>),
             if let Some((bad, _)) = env.iter().find(|(n, _)| !var_name(n)) {
                 return Err(format!("{at}.env: {bad:?} isn't a shell variable name (letters, digits and _, not starting with a digit)"));
             }
+            // configDir is how a profile gets its own folder: it links your
+            // settings and plugins in, which a bare env var would skip.
+            if env.iter().any(|(n, _)| n == "CLAUDE_CONFIG_DIR") {
+                return Err(format!("{at}.env sets CLAUDE_CONFIG_DIR: use \"configDir\" instead, so your settings and plugins (and deep-plan's gate) come along"));
+            }
             ps.push(Profile { name: name.clone(), harness, env, config_dir: str_of(e, "configDir", &at)?, model: str_of(e, "model", &at)?, slots, thinking, source: source.clone() });
         }
     }
@@ -834,7 +839,34 @@ pub fn resume_in(reg: &Registry, pane: Option<&crate::status::Pane>, session: Op
 
 /// A profile's slot map in a line, for a pane's tooltip: "opus → a,
 /// haiku → b". None for a name the registry (with `dir`'s repo file) lacks.
+///
+/// Remembered for SLOT_LINE_TTL per folder and profile: the Wall and the
+/// board ask on every frame they build, and each load runs git and reads
+/// two files.
 pub fn slot_line(dir: Option<&Path>, profile: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Memo = HashMap<(Option<PathBuf>, String), (std::time::Instant, Option<String>)>;
+    static MEMO: OnceLock<Mutex<Memo>> = OnceLock::new();
+    let key = (dir.map(Path::to_path_buf), profile.to_string());
+    let memo = MEMO.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((at, line)) = memo.lock().ok().and_then(|m| m.get(&key).cloned()) {
+        if at.elapsed() < SLOT_LINE_TTL {
+            return line;
+        }
+    }
+    let line = slot_line_now(dir, profile);
+    if let Ok(mut m) = memo.lock() {
+        m.retain(|_, (at, _)| at.elapsed() < SLOT_LINE_TTL);
+        m.insert(key, (std::time::Instant::now(), line.clone()));
+    }
+    line
+}
+
+/// How long `slot_line` keeps an answer: a models file edit shows within it.
+const SLOT_LINE_TTL: Duration = Duration::from_secs(10);
+
+fn slot_line_now(dir: Option<&Path>, profile: &str) -> Option<String> {
     let reg = Registry::load(dir).ok()?;
     let p = reg.profile(profile)?;
     let line = p.slots.iter().map(|(s, m)| format!("{s} → {m}")).collect::<Vec<_>>().join(", ");
@@ -896,18 +928,23 @@ pub fn link_shared_config(src: &Path, config: &Path) -> Result<Vec<String>, Stri
 }
 
 /// Before a launch on `pick`: when its profile has a configDir, link your
-/// settings and plugins in (`link_shared_config`). Best-effort: a launch
-/// still runs when the link can't be made, and the reason is returned.
-pub fn prepare(pick: &Pick) -> Vec<String> {
+/// settings and plugins in (`link_shared_config`): Ok with what was moved
+/// aside. Err when the links can't be made: the launch still runs, but
+/// without your hooks or deep-plan's gate, and a pane says so by its
+/// ungated mark.
+pub fn prepare(pick: &Pick) -> Result<Vec<String>, String> {
     let Some(dir) = pick.profile.and_then(|p| p.config_dir.as_deref()).filter(|d| !d.trim().is_empty()) else {
-        return vec![];
+        return Ok(vec![]);
     };
-    if cfg!(test) {
-        return vec![];
-    }
-    match link_shared_config(&home().join(".claude"), &expand_user(dir)) {
-        Ok(kept) => kept,
-        Err(e) => vec![format!("profile {}: could not link your settings into its configDir: {e}", pick.profile.map(|p| p.name.as_str()).unwrap_or(""))],
+    link_shared_config(&home().join(".claude"), &expand_user(dir))
+        .map_err(|e| format!("profile {}: could not link your settings into its configDir, so it runs without your hooks or deep-plan's gate: {e}", pick.profile.map(|p| p.name.as_str()).unwrap_or("")))
+}
+
+/// `prepare`'s lines for a caller that only reports them.
+pub fn prepare_notes(pick: &Pick) -> Vec<String> {
+    match prepare(pick) {
+        Ok(v) => v,
+        Err(e) => vec![e],
     }
 }
 
@@ -964,12 +1001,17 @@ fn mark(args: &[&str]) -> i32 {
             _ => {}
         }
         // A profile with configDir: your settings and plugins linked in, so
-        // crew's hooks and the gate run in the pane (prepare).
+        // crew's hooks and the gate run in the pane (prepare). Without them
+        // the pane is ungated, and its file says so.
         if let Some(name) = profile.as_deref() {
             if let Ok(reg) = Registry::load(Some(&cwd)) {
                 if let Ok(pick) = reg.pick(Some(name)) {
-                    for n in prepare(&pick) {
-                        eprintln!("seamux: {n}");
+                    match prepare(&pick) {
+                        Ok(moved) => moved.iter().for_each(|n| eprintln!("seamux: {n}")),
+                        Err(e) => {
+                            eprintln!("seamux: {e}");
+                            ungated = true;
+                        }
                     }
                 }
             }
@@ -1250,7 +1292,7 @@ pub fn main(args: &[String]) -> i32 {
             Ok(pick) if pick.profile.is_some() && as_json => match pick.resolved_env(&env_or) {
                 Ok(env) => {
                     // The caller runs Claude Code with this env next.
-                    for n in prepare(&pick) {
+                    for n in prepare_notes(&pick) {
                         eprintln!("seamux models: {n}");
                     }
                     let m: Map<String, Value> = env.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
@@ -1441,6 +1483,8 @@ mod tests {
         assert!(e.contains("slots are"), "{e}");
         let e = parse(&json!({"schema": SCHEMA, "harnesses": {"aider": {}}}).to_string(), Source::BuiltIn).unwrap_err();
         assert!(e.contains("needs a command"), "{e}");
+        let e = parse(&json!({"schema": SCHEMA, "profiles": {"p": {"env": {"CLAUDE_CONFIG_DIR": "/x"}}}}).to_string(), Source::BuiltIn).unwrap_err();
+        assert!(e.contains("use \"configDir\" instead"), "{e}");
     }
 
     #[test]

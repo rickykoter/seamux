@@ -122,7 +122,7 @@ pub fn plan_run(a: &Args, reg: &Registry, top: &Path, plan: Option<&str>) -> Res
     if a.wait {
         let l = pick.headless_line(&a.prompt, a.model.as_deref(), true)?;
         // The headless run has no models mark: link a configDir here.
-        for n in harness::prepare(&pick) {
+        for n in harness::prepare_notes(&pick) {
             eprintln!("delegate: {n}");
         }
         return Ok((l.line, Some(pick.harness.kind), l.notes));
@@ -138,7 +138,10 @@ pub fn plan_run(a: &Args, reg: &Registry, top: &Path, plan: Option<&str>) -> Res
 fn run_for(line: &str, dir: &Path, limit: std::time::Duration) -> Result<(Option<i32>, String), String> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
+    // Not the caller's pane: a hook of the headless CLI (agy's, Claude's)
+    // writes the pane file SEAMUX_PANE_ID names, and that is the caller's.
     let mut child = Command::new("/bin/sh").args(["-c", line]).current_dir(dir)
+        .env_remove("SEAMUX_PANE_ID").env_remove("SEAMUX_WORKSPACE_ID")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit())
         .process_group(0).spawn().map_err(|e| e.to_string())?;
     let mut so = child.stdout.take().ok_or("no stdout")?;
