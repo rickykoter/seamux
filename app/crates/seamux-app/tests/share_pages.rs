@@ -682,7 +682,7 @@ fn a_page_a_guest_reads_has_the_hosts_paths_and_session_ids_cut() {
     let (_, _, list) = req(s.port(), "GET", &format!("/pages/{key}/list"));
     assert!(list.contains("~/scrubbed") && !list.contains(&home), "a label is scrubbed too: {list}");
     assert!(!body.contains(&home) && !body.contains("claude-501") && !body.contains("246d4ee5"), "{body}");
-    assert!(body.contains("~/.asdf/bin/node") && body.contains("<tmp>"), "{body}");
+    assert!(body.contains("~/.asdf/bin/node") && body.contains("&lt;tmp&gt;") && !body.contains("<tmp>"), "{body}");
 }
 
 /// Prints a real page as a guest would read it (SEAMUX_SCRUB_FILE), for a

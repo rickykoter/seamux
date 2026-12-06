@@ -765,7 +765,7 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                 if parts.len() == 4 {
                     return respond(conn, 200, "text/plain", pages::stamp_of(html).as_bytes());
                 }
-                return respond_with(conn, 200, "text/html; charset=utf-8", pages::scrub(html).as_bytes(), pages::card_headers());
+                return respond_with(conn, 200, "text/html; charset=utf-8", pages::scrub_html(html).as_bytes(), pages::card_headers());
             }
             // A file the app found (a chart pane, a picture, a frame): by
             // its id only, as the type the app gave it.
@@ -780,7 +780,7 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                     return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
                 }
                 if mime.starts_with("text/html") {
-                    let body = pages::scrub(&String::from_utf8_lossy(&std::fs::read(&file)?));
+                    let body = pages::scrub_html(&String::from_utf8_lossy(&std::fs::read(&file)?));
                     return respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers());
                 }
                 return serve_media(conn, &file, &mime, range);
@@ -791,7 +791,7 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
             }
             // Every page a guest reads is scrubbed of the host's paths, session
             // ids and tokens first.
-            let body = pages::scrub(&String::from_utf8_lossy(&std::fs::read(&file)?));
+            let body = pages::scrub_html(&String::from_utf8_lossy(&std::fs::read(&file)?));
             respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers())
         }
         _ => respond(conn, 404, "text/plain", b"not found"),

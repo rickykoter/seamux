@@ -335,7 +335,7 @@ pub fn from_view(kind: &str, path: &str) -> Option<(String, String)> {
 // session ids as <id>, and a token= or key= value as "…".
 
 /// Folders whose paths say where things live on the host, cut to the last name.
-const SYSTEM_ROOTS: &[&str] = &["/opt/", "/usr/", "/etc/", "/Applications/", "/Library/", "/System/", "/Volumes/", "/nix/", "/root/", "/srv/", "/mnt/", "/Users/Shared/"];
+const SYSTEM_ROOTS: &[&str] = &["/var/", "/bin/", "/sbin/", "/dev/", "/cores/", "/lib/", "/lib64/", "/proc/", "/sys/", "/boot/", "/snap/", "/Network/", "/opt/", "/usr/", "/etc/", "/Applications/", "/Library/", "/System/", "/Volumes/", "/nix/", "/root/", "/srv/", "/mnt/", "/Users/Shared/"];
 
 /// Where a path ends inside HTML or prose.
 fn path_end(b: &[u8], from: usize) -> usize {
@@ -347,15 +347,32 @@ fn is_uuid(b: &[u8]) -> bool {
         && b[..36].iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() })
 }
 
-/// The text with the host's paths, session ids and tokens cut (see above).
-pub fn scrub(text: &str) -> String {
-    let home = crew_core::py::home().to_string_lossy().trim_end_matches('/').to_string();
-    let real = std::fs::canonicalize(&home).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    scrub_with(text, &[real.as_str(), home.as_str()])
+/// HTML with the host's paths, session ids and tokens cut (see above); the
+/// stand-ins are escaped, so a browser shows <tmp> rather than reading a tag.
+pub fn scrub_html(text: &str) -> String {
+    scrub_in(text, &homes(), true)
 }
 
+/// Plain text (a list label, an error) with the same cut.
+pub fn scrub(text: &str) -> String {
+    scrub_in(text, &homes(), false)
+}
+
+fn homes() -> Vec<String> {
+    let home = crew_core::py::home().to_string_lossy().trim_end_matches('/').to_string();
+    let real = std::fs::canonicalize(&home).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    vec![real, home]
+}
+
+/// Plain text cut against the given home folders.
 pub fn scrub_with(text: &str, homes: &[&str]) -> String {
-    let homes: Vec<&str> = homes.iter().copied().filter(|h| h.len() > 1).collect();
+    let homes: Vec<String> = homes.iter().map(|h| h.to_string()).collect();
+    scrub_in(text, &homes, false)
+}
+
+fn scrub_in(text: &str, homes: &[String], html: bool) -> String {
+    let (tmp, id) = if html { ("&lt;tmp&gt;", "&lt;id&gt;") } else { ("<tmp>", "<id>") };
+    let homes: Vec<&str> = homes.iter().map(|h| h.as_str()).filter(|h| h.len() > 1).collect();
     // The home folder as Claude spells it in a folder name: every / and . as -.
     let spelled: Vec<String> = homes.iter().map(|h| h.replace(['/', '.'], "-")).collect();
     let b = text.as_bytes();
@@ -372,7 +389,7 @@ pub fn scrub_with(text: &str, homes: &[&str]) -> String {
             continue;
         }
         if starts && ["/private/", "/tmp/", "/var/folders/"].iter().any(|t| rest.starts_with(t)) {
-            out.push_str("<tmp>");
+            out.push_str(tmp);
             i = path_end(b, i);
             continue;
         }
@@ -402,7 +419,7 @@ pub fn scrub_with(text: &str, homes: &[&str]) -> String {
             continue;
         }
         if !prev.is_ascii_alphanumeric() && is_uuid(&b[i..]) && b.get(i + 36).is_none_or(|c| !c.is_ascii_alphanumeric()) && !out.ends_with("/artifact/") && !out.ends_with("/artifacts/") {
-            out.push_str("<id>");
+            out.push_str(id);
             i += 36;
             continue;
         }
@@ -472,6 +489,10 @@ mod tests {
         let short = &real["/private".len()..];
         let s = scrub_with(&format!("root {real}/world/shop and {short}/x then /opt/homebrew/bin/node and /usr/local/bin/cargo, </p>"), &[&real, short]);
         assert_eq!(s, "root ~/world/shop and ~/x then …/node and …/cargo, </p>");
+        let s = scrub_with("cat /var/log/system.log /bin/sh /sbin/ping /usr/bin/env node", &[]);
+        assert_eq!(s, "cat …/system.log …/sh …/ping …/env node");
+        let s = scrub_in("log /tmp/claude-1/x scratch 246d4ee5-6b1d-419a-929a-d4f2592c678e;", &[], true);
+        assert_eq!(s, "log &lt;tmp&gt; scratch &lt;id&gt;;", "in HTML the stand-ins are escaped");
         assert_eq!(scrub_with("café — plain", &[&home]), "café — plain");
     }
 
