@@ -381,6 +381,12 @@ def main(argv=None):
     if a.shard:
         print(f"shard {k}/{n}: {len(jobs)} jobs, about {sum(j['est'] for j in jobs):.0f}s of work", flush=True)
     prebuild_seamux(picked)
+    # Node's compile cache for every node a job starts: each deep_plan.mjs
+    # call compiles 1.3 MB of modules, and the probes make thousands of
+    # them. Node checks each entry against its source, so a stale one is
+    # never used. About 6% of deep-plan's probe.
+    os.environ.setdefault("NODE_COMPILE_CACHE", os.path.join(
+        tempfile.gettempdir(), "seamux-probe-node-cache-" + hashlib.sha1(ROOT.encode()).hexdigest()[:10]))
     logdir = tempfile.mkdtemp(prefix="seamux-probes-")
     t = time.time()
     results, took = run_jobs(jobs, max(1, a.jobs), a.verbose, logdir)

@@ -131,11 +131,18 @@ const git = (root, ...a) => spawnSync("git", ["-C", root, ...a], { encoding: "ut
 // The base branch, as a ref the policy is read from: origin's HEAD, else
 // origin/main or origin/master, else a local main or master (a repo with no
 // remote). null when there is none.
+// One git call for all five (render and status read this on every run): the
+// refs that exist and point at a commit, and what origin/HEAD names.
+const BASE_REFS = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master",
+  "refs/heads/main", "refs/heads/master"];
 export function baseOf(root) {
-  const head = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
-  if (head.status === 0 && head.stdout.trim()) return head.stdout.trim().replace(/^refs\/remotes\//, "");
-  for (const r of ["origin/main", "origin/master", "main", "master"])
-    if (git(root, "rev-parse", "--verify", "--quiet", `${r}^{commit}`).status === 0) return r;
+  const r = git(root, "for-each-ref", "--format=%(refname)%00%(symref)%00%(objecttype)", ...BASE_REFS);
+  if (r.status !== 0) return null;
+  const refs = new Map(r.stdout.split("\n").filter(Boolean).map(l => { const [n, sym, type] = l.split("\0"); return [n, { sym, type }]; }));
+  const head = refs.get("refs/remotes/origin/HEAD");
+  if (head && head.sym) return head.sym.replace(/^refs\/remotes\//, "");
+  for (const n of BASE_REFS.slice(1))
+    if (refs.get(n)?.type === "commit") return n.replace(/^refs\/(remotes|heads)\//, "");
   return null;
 }
 
