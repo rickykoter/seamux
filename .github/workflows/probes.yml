@@ -14,10 +14,21 @@ env:
   LOOKOUT_VENDOR_DIR: ${{ github.workspace }}/lookout/vendor
 
 jobs:
-  probes:
+  # The probes in even parts, side by side: tools/probes.py --shard splits the
+  # jobs (a probe's each section, or a whole probe) by tools/probe_times.json,
+  # the same way in every part, and runs its part a job per CPU. The checks
+  # that need no split (lint, plugin validation, install.sh) run in part 1.
+  shards:
+    name: probes ${{ matrix.shard }}/${{ matrix.of }} (${{ matrix.os }})
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - { os: ubuntu-latest, shard: 1, of: 3 }
+          - { os: ubuntu-latest, shard: 2, of: 3 }
+          - { os: ubuntu-latest, shard: 3, of: 3 }
+          - { os: macos-latest, shard: 1, of: 2 }
+          - { os: macos-latest, shard: 2, of: 2 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,21 +42,26 @@ jobs:
       # First, and before the network: an internal identifier in a tracked file
       # is the one failure that cannot be fixed by a follow-up commit.
       - name: scrub check
+        if: matrix.shard == 1
         run: python3 tools/scrub_check.py
 
       # claude plugin validate skips a SKILL.md at a plugin's root, which is
       # where every seamux skill lives (docs/adr/0004); this checks them.
       - name: skill lint
+        if: matrix.shard == 1
         run: python3 tools/skill_lint.py
 
       # Every page's copy of the palette matches theme/everforest.css.
       - name: theme sync
+        if: matrix.shard == 1
         run: python3 tools/theme_sync.py --check
 
-      - name: skill lint, eval-harness and scrub-check probes
-        run: python3 tools/skill_lint_probe.py && python3 tools/skill_evals_probe.py && python3 tools/scrub_check_probe.py
+      - name: skill lint, eval-harness, scrub-check and probe-runner probes
+        if: matrix.shard == 1
+        run: python3 tools/skill_lint_probe.py && python3 tools/skill_evals_probe.py && python3 tools/scrub_check_probe.py && python3 tools/probes_probe.py
 
       - name: install.sh parses
+        if: matrix.shard == 1
         run: bash -n install.sh
 
       # The pointer and the shim land in the runner's temp dir, never in a
@@ -65,61 +81,60 @@ jobs:
       # The manifests, hooks and mods module as Claude Code reads them. The CLI
       # comes from npm; validate and test need no login.
       - name: Install the Claude Code CLI
+        if: matrix.shard == 1
         run: npm install -g @anthropic-ai/claude-code
 
       - name: Validate the marketplace and every plugin
+        if: matrix.shard == 1
         run: |
           claude plugin validate .
           for p in deep-plan restack bash-guard crew seamux-mods lookout humanize bosun chartroom; do claude plugin validate "$p" || exit 1; done
 
       - name: seamux-mods tests
+        if: matrix.shard == 1
         run: claude plugin test seamux-mods
 
       # The whole plugin install, previewed under a throwaway HOME: nothing is
       # written, no network, and the claude CLI is only looked up. Without
       # cargo and the Xcode tools it says crew is skipped, which is fine here.
       - name: install.sh --dry-run
+        if: matrix.shard == 1
         run: |
           home="$(mktemp -d)"
           HOME="$home" ./install.sh --dry-run
-
-      # Every must-block and must-allow command, read by python3 and by the
-      # plain-shell fallback; macOS runs it under its own bash.
-      - name: bash-guard probe
-        run: bash bash-guard/hooks/guard_bash_probe.sh
 
       # An ask's answer is typed into its tmux pane; the probe's delivery
       # cases run a real tmux on a private socket, and fail without one.
       - name: tmux
         run: command -v tmux || { if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update -q && sudo apt-get install -y tmux; fi; }
 
-      - name: deep-plan probe
-        run: node deep-plan/probe.mjs
-
-      # Throwaway repos, reviews, pointer and shim under a temp dir; a mock
-      # TypeSafe client, so nothing reaches the network.
-      - name: lookout probe
+      # bash-guard: every must-block and must-allow command, read by python3
+      # and the plain-shell fallback (macOS runs it under its own bash).
+      # deep-plan, lookout, chartroom, restack: throwaway repos, homes and
+      # servers under a temp dir, mocks on 127.0.0.1; nothing reaches the
+      # network. crew's probes that run seamux are in the app job, which
+      # builds it; crew_impl's and install's run stubs, so they need none.
+      - name: probes, part ${{ matrix.shard }} of ${{ matrix.of }}
         env:
           LOOKOUT_PROBE_HLJS: ${{ github.workspace }}/lookout/vendor/highlight.min.js
-        run: node lookout/probe.mjs
+        run: >-
+          python3 tools/probes.py --shard ${{ matrix.shard }}/${{ matrix.of }}
+          bash-guard-probe deep-plan-probe lookout-probe chartroom-probe restack-probe
+          crew-impl-probe install-probe
 
-      # Throwaway home, repos and server under a temp dir; nothing reaches
-      # the network.
-      - name: chartroom probe
-        run: node chartroom/probe.mjs
-
-      # Real git repos in a temp dir; the probe carries its own identity and
-      # GIT_CONFIG_GLOBAL, so a runner with no git user is the normal case.
-      - name: restack probe
-        run: node restack/probe.mjs
-
-      # crew's probes that run seamux are in the app job, which builds it.
-      # These two run stub seamuxes, so they need no build.
-      - name: crew probe helper (crew_impl)
-        run: python3 crew/tools/crew_impl_probe.py
-
-      - name: crew install probe (apply, uninstall, sandboxes)
-        run: python3 crew/tools/install_probe.py
+  # The names the main branch's ruleset requires, probes (ubuntu-latest) and
+  # probes (macos-latest): each passes when every part passed. They run on
+  # ubuntu and only read the parts' result, so they hold no macOS runner.
+  probes:
+    needs: shards
+    if: always()
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: every part passed
+        run: test "${{ needs.shards.result }}" = success
 
   # The seamux app (app/): its pages, then every crate in the cargo workspace.
   # macOS only. It is the one platform the app ships for, the crates' macOS
@@ -160,34 +175,13 @@ jobs:
 
       # crew's probes, written in Python and node, drive this build's seamux
       # (app/target/debug/seamux) from outside, each in a throwaway HOME,
-      # with no app and no network. macOS only, as the app.
+      # with no app and no network, side by side. macOS only, as the app.
       - name: build seamux for the crew probes
         run: cargo build --manifest-path app/Cargo.toml -p seamux-cli
 
-      - name: board probe
-        run: node crew/board/board_probe.mjs
-
-      # A local mock of /v1/systemone: every failure path degrades to "no
-      # judgment", so the TypeSafe layer can never change CI-less behavior.
-      - name: typesafe probe
-        run: python3 crew/hooks/typesafe_probe.py
-
-      # A deep-plan family through seamux crew-sync: tokens, shades, and the
-      # colors from before coming back when the family closes.
-      - name: family sync probe
-        run: python3 crew/tools/family_sync_probe.py
-
-      - name: cli probe
-        run: python3 crew/tools/cli_probe.py
-
-      - name: hooks probe
-        run: python3 crew/tools/hooks_probe.py
-
-      - name: workspaces probe
-        run: python3 crew/tools/workspaces_probe.py
-
-      - name: artifacts probe
-        run: python3 crew/tools/artifacts_probe.py
-
-      - name: core probe
-        run: python3 crew/tools/core_probe.py
+      # board, typesafe (a local mock of /v1/systemone), family sync, cli,
+      # hooks, workspaces, artifacts and core.
+      - name: crew probes
+        run: >-
+          python3 tools/probes.py board-probe typesafe-probe family-sync cli-probe
+          hooks-probe workspaces-probe artifacts-probe core-probe
