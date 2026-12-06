@@ -608,6 +608,135 @@ impl Pick<'_> {
     }
 }
 
+/// What `--harness` and `--profile` ask for, as a pick; None when neither
+/// is given (plain Claude, no registry read). A profile runs claude, so
+/// `--harness` beside it may only say claude.
+pub fn pick_for<'r>(reg: &'r Registry, harness: Option<&str>, profile: Option<&str>) -> Result<Pick<'r>, String> {
+    let clean = |x: Option<&str>| x.map(str::trim).filter(|x| !x.is_empty()).map(str::to_string);
+    match (clean(harness), clean(profile)) {
+        (Some(h), Some(_)) if h != "claude" => Err(format!("--profile runs claude, so it takes no --harness {h}")),
+        (_, Some(p)) => match reg.profile(&p) {
+            Some(_) => reg.pick(Some(&p)),
+            None => Err(format!("no profile named {p:?}{}", if reg.harness(&p).is_some() { format!(" ({p} is a harness: --harness {p})") } else { String::new() })),
+        },
+        (Some(h), None) => match reg.harness(&h) {
+            Some(_) => reg.pick(Some(&h)),
+            None if reg.profile(&h).is_some() => Err(format!("no harness named {h:?} ({h} is a profile: --profile {h})")),
+            None => reg.pick(Some(&h)),
+        },
+        (None, None) => reg.pick(None),
+    }
+}
+
+// ---------------------------------------------------------------- guards ---
+
+/// The deep-plan whose root holds `dir` while it still gates edits: some
+/// increment not done and its gate not opened by hand, as the engine's own
+/// gate reads it, and not closed. `state` is deep-plan's state folder.
+pub fn guarding_plan_in(state: &Path, dir: &Path) -> Option<String> {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let dir = canon(dir);
+    let mut found: Vec<String> = std::fs::read_dir(state)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            let root = v.get("root").and_then(Value::as_str).filter(|r| !r.is_empty())?;
+            let closed = v.get("phase").and_then(Value::as_str) == Some("closed");
+            if closed || !dir.starts_with(canon(Path::new(root))) || v.get("gate").and_then(Value::as_str) == Some("open") {
+                return None;
+            }
+            let incs = v.get("increments").and_then(Value::as_array)?;
+            let open = incs.iter().any(|i| i.get("status").and_then(Value::as_str) != Some("done"));
+            open.then(|| v.get("slug").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| e.path().file_stem().unwrap_or_default().to_string_lossy().into_owned()))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// `guarding_plan_in` on this machine's deep-plan state.
+pub fn guarding_plan(dir: &Path) -> Option<String> {
+    guarding_plan_in(&home().join(".claude/deep-plan/state"), dir)
+}
+
+/// Why this launch can't go ahead, if it can't: a sandbox runs only Claude
+/// on Anthropic (D8), and a plan's root takes a non-Claude harness only with
+/// `ungated`, since the gate and bash-guard are Claude Code hooks (D2).
+pub fn refusal(pick: &Pick, sandbox: bool, dir: &Path, plan: Option<&str>, ungated: bool) -> Option<String> {
+    let name = pick.profile.map(|p| p.name.as_str()).unwrap_or(&pick.harness.name);
+    let claude = pick.harness.kind == Kind::Claude;
+    // Any profile: the sandbox starts its own Claude, and a profile's env
+    // never reaches it, so it would run as plain Claude without saying so.
+    if sandbox && (!claude || pick.profile.is_some()) {
+        return Some(format!("{name} can't run in a sandbox yet: the sandbox starts plain Claude Code on Anthropic's API, without a harness or a profile's env"));
+    }
+    match plan {
+        Some(slug) if !claude && !ungated => Some(format!(
+            "{} is the root of deep-plan {slug}, and its edit gate and bash-guard are Claude Code hooks {name} doesn't run. Pass --ungated to start {name} anyway and take responsibility for its edits",
+            dir.display()
+        )),
+        _ => None,
+    }
+}
+
+impl Launch {
+    /// Whether the board needs telling: anything but plain Claude.
+    pub fn marks(&self, ungated: bool) -> bool {
+        self.agent != "claude" || self.profile.is_some() || ungated
+    }
+
+    /// The line with `seamux models mark …` first, so the pane file names
+    /// the agent, model and launch before any hook of the agent's writes.
+    /// Plain Claude's line stays as it was: its own hooks say it is Claude.
+    pub fn marked_line(&self, ungated: bool) -> String {
+        if !self.marks(ungated) {
+            return self.line.clone();
+        }
+        let mut m = format!("{} models mark --agent {} --harness {}", sh_quote(&crate::bosun::launch::seamux_bin()), sh_quote(&self.agent), sh_quote(&self.harness));
+        if let Some(p) = &self.profile {
+            m.push_str(&format!(" --profile {}", sh_quote(p)));
+        }
+        if let Some(x) = &self.model {
+            m.push_str(&format!(" --model {}", sh_quote(x)));
+        }
+        if ungated {
+            m.push_str(" --ungated");
+        }
+        format!("{m}; {}", self.line)
+    }
+}
+
+/// `models mark`: record what this pane runs in its pane file, keyed by
+/// SEAMUX_PANE_ID. Silent, and exit 0 whatever happens: it runs ahead of
+/// the agent on the launch line and must never stop it.
+fn mark(args: &[&str]) -> i32 {
+    let Some(ws) = crate::ident::workspace_id() else { return 0 };
+    let pane = crate::ident::pane_id();
+    let mut it = args.iter();
+    let (mut agent, mut model, mut harness, mut profile, mut ungated) = (None, None, None, None, false);
+    while let Some(a) = it.next() {
+        match *a {
+            "--agent" => agent = it.next().map(|s| s.to_string()),
+            "--model" => model = it.next().map(|s| s.to_string()),
+            "--harness" => harness = it.next().map(|s| s.to_string()),
+            "--profile" => profile = it.next().map(|s| s.to_string()),
+            "--ungated" => ungated = true,
+            _ => {}
+        }
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    crate::status::update(&crate::status::pane_dir(), &ws, &pane, "", now, |p| {
+        p.agent = agent;
+        p.model = model;
+        p.harness = harness;
+        p.profile = profile;
+        p.ungated = ungated;
+    });
+    0
+}
+
 // ---------------------------------------------------------------- doctor ---
 
 /// One `level<TAB>message` line per finding, as `crew doctor` reads them.
@@ -714,10 +843,14 @@ fn profile_json(r: &Registry, p: &Profile) -> Value {
     json!({"name": p.name, "type": "profile", "harness": p.harness, "model": p.model, "slots": p.slots, "thinking": p.thinking, "routed": pick.routed(), "env": env, "source": p.source.label()})
 }
 
-const USAGE: &str = "usage: seamux models list [--json] | show NAME | env NAME | doctor   [--dir DIR]";
+const USAGE: &str = "usage: seamux models list [--json] | show NAME | env NAME | doctor   [--dir DIR]\n       seamux models mark --agent A [--harness H] [--profile P] [--model M] [--ungated]   (the launch line's)";
 
 /// `seamux models list|show|env|doctor`.
 pub fn main(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("mark") {
+        let a: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+        return mark(&a);
+    }
     let mut rest: Vec<&str> = Vec::new();
     let mut dir: Option<PathBuf> = None;
     let mut as_json = false;
@@ -1046,5 +1179,82 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert!(!Pick { harness: h, profile: Some(&anth) }.routed());
         let semi = p(json!({"NOTE": "a; b"}));
         assert_eq!(Pick { harness: h, profile: Some(&semi) }.export_lines(), ["export NOTE='a; b'"]);
+    }
+
+    fn state_with(d: &Path, slug: &str, root: &Path, statuses: &[&str], gate: Option<&str>) {
+        let incs: Vec<Value> = statuses.iter().enumerate().map(|(i, st)| json!({"n": i + 1, "status": st})).collect();
+        let mut v = json!({"slug": slug, "root": root, "increments": incs});
+        if let Some(g) = gate {
+            v["gate"] = json!(g);
+        }
+        std::fs::write(d.join(format!("{slug}.json")), v.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_plan_guards_its_root_until_every_increment_is_done() {
+        let d = dir("guard");
+        let (state, root) = (d.0.join("state"), d.0.join("wt"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert_eq!(guarding_plan_in(&state, &root), None);
+        state_with(&state, "done-one", &root, &["done", "done"], None);
+        assert_eq!(guarding_plan_in(&state, &root), None, "a finished plan guards nothing");
+        state_with(&state, "live", &root, &["done", "authorized", "pending"], None);
+        assert_eq!(guarding_plan_in(&state, &root.join("sub")).as_deref(), Some("live"), "a folder under the root counts");
+        assert_eq!(guarding_plan_in(&state, &d.0), None, "the root's parent doesn't");
+        state_with(&state, "live", &root, &["pending"], Some("open"));
+        assert_eq!(guarding_plan_in(&state, &root), None, "a gate opened by hand guards nothing");
+        let mut v: Value = json!({"slug": "shut", "root": root, "phase": "closed", "increments": [{"n": 1, "status": "pending"}]});
+        std::fs::write(state.join("shut.json"), v.to_string()).unwrap();
+        assert_eq!(guarding_plan_in(&state, &root), None, "a closed plan guards nothing, finished or not");
+        v["phase"] = json!("implementing");
+        std::fs::write(state.join("shut.json"), v.to_string()).unwrap();
+        assert_eq!(guarding_plan_in(&state, &root).as_deref(), Some("shut"));
+    }
+
+    #[test]
+    fn refusals_follow_the_sandbox_and_plan_rules() {
+        let d = dir("refuse");
+        let r = Registry::load_from(Some(&write(&d.0, "u.json", router())), None).unwrap();
+        let (claude, agy, local) = (r.pick(None).unwrap(), r.pick(Some("agy")).unwrap(), r.pick(Some("local")).unwrap());
+        let wt = Path::new("/w/x");
+        assert_eq!(refusal(&claude, true, wt, Some("p"), false), None, "plain Claude goes anywhere");
+        assert!(refusal(&agy, true, wt, None, true).unwrap().contains("can't run in a sandbox"));
+        assert!(refusal(&local, true, wt, None, false).unwrap().contains("local can't run in a sandbox"));
+        let mut plain_profile = local.profile.unwrap().clone();
+        plain_profile.env.clear();
+        let pp = Pick { harness: local.harness, profile: Some(&plain_profile) };
+        assert!(!pp.routed());
+        assert!(refusal(&pp, true, wt, None, false).unwrap().contains("can't run in a sandbox"), "a profile that isn't routed still loses its env in a sandbox");
+        let e = refusal(&agy, false, wt, Some("plan-x"), false).unwrap();
+        assert!(e.contains("root of deep-plan plan-x") && e.contains("--ungated"), "{e}");
+        assert_eq!(refusal(&agy, false, wt, Some("plan-x"), true), None);
+        assert_eq!(refusal(&local, false, wt, Some("plan-x"), false), None, "a profile is still Claude, hooks and all");
+    }
+
+    #[test]
+    fn the_mark_goes_first_on_every_line_but_plain_claudes() {
+        let d = dir("mark");
+        let r = Registry::load_from(Some(&write(&d.0, "u.json", router())), None).unwrap();
+        let plain = r.pick(None).unwrap().launch_line(&Request::default());
+        assert_eq!(plain.marked_line(false), "claude");
+        assert!(plain.marked_line(true).contains(" models mark --agent claude --harness claude --ungated; claude"));
+        let agy = r.pick(Some("agy")).unwrap().launch_line(&Request { model: Some("gemini-4-neon"), ..Default::default() });
+        let l = agy.marked_line(false);
+        assert!(l.contains(" models mark --agent agy --harness agy --model gemini-4-neon; agy --model gemini-4-neon"), "{l}");
+        let local = r.pick(Some("local")).unwrap().launch_line(&Request::default());
+        assert!(local.marked_line(false).contains("--harness claude --profile local --model qwen3; export "), "{}", local.marked_line(false));
+    }
+
+    #[test]
+    fn pick_for_keeps_harnesses_and_profiles_apart() {
+        let d = dir("pickfor");
+        let r = Registry::load_from(Some(&write(&d.0, "u.json", router())), None).unwrap();
+        assert_eq!(pick_for(&r, Some("agy"), None).unwrap().harness.name, "agy");
+        assert_eq!(pick_for(&r, None, Some("local")).unwrap().profile.unwrap().name, "local");
+        assert_eq!(pick_for(&r, Some("claude"), Some("local")).unwrap().profile.unwrap().name, "local");
+        assert!(pick_for(&r, Some("agy"), Some("local")).unwrap_err().contains("takes no --harness agy"));
+        assert!(pick_for(&r, None, Some("agy")).unwrap_err().contains("agy is a harness"));
+        assert!(pick_for(&r, Some("local"), None).unwrap_err().contains("local is a profile"));
     }
 }

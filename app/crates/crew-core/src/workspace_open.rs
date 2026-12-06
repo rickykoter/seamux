@@ -7,7 +7,14 @@
 //! seamux workspace-open <worktree> [--prompt TEXT] [--no-remote] [--if-missing] [--json]
 //! seamux workspace-open <worktree> --command CMD [--if-missing] [--json]
 //! seamux workspace-open <worktree> --pane [--prompt TEXT] [--env K=V]... [--no-remote] [--json]
+//! seamux workspace-open <worktree> [--harness NAME | --profile NAME] [--ungated] [--prompt TEXT] …
 //! ```
+//!
+//! `--harness` starts that harness from the models files (opencode, agy, a
+//! generic command) in place of Claude; `--profile` starts Claude with a
+//! profile's env (`seamux models list`). A router profile turns Remote
+//! Control off and says so on stderr. A non-Claude harness is refused in a
+//! worktree a live deep-plan guards, unless `--ungated` is passed.
 //!
 //! `--command` runs CMD in the new session in place of Claude: crew-worktree
 //! opens a sandbox's `crew-sandbox attach` this way. It shapes nothing of
@@ -63,6 +70,9 @@ pub struct Args {
     pub pane: bool,
     /// Exported before the session's command, in order.
     pub env: Vec<(String, String)>,
+    pub harness: Option<String>,
+    pub profile: Option<String>,
+    pub ungated: bool,
 }
 
 /// An environment name: a letter or underscore, then letters, digits and
@@ -85,6 +95,9 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--if-missing" => a.if_missing = true,
             "--json" => a.json = true,
             "--pane" => a.pane = true,
+            "--harness" => a.harness = Some(it.next().ok_or("--harness wants a name (seamux models list)")?.clone()),
+            "--profile" => a.profile = Some(it.next().ok_or("--profile wants a name (seamux models list)")?.clone()),
+            "--ungated" => a.ungated = true,
             "--env" => {
                 let kv = it.next().ok_or("--env wants K=V")?;
                 let (k, v) = kv.split_once('=').ok_or_else(|| format!("--env wants K=V, not {kv}"))?;
@@ -109,8 +122,8 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         if c.trim().is_empty() {
             return Err("--command wants the command".into());
         }
-        if a.prompt.is_some() || a.remote.is_some() {
-            return Err("--command replaces the Claude command, so it takes no --prompt, --remote or --no-remote".into());
+        if a.prompt.is_some() || a.remote.is_some() || a.harness.is_some() || a.profile.is_some() {
+            return Err("--command replaces the Claude command, so it takes no --prompt, --remote, --no-remote, --harness or --profile".into());
         }
     }
     Ok(a)
@@ -128,6 +141,32 @@ pub fn session_command(a: &Args, remote_name: Option<&str>) -> String {
     }
     let exports: Vec<String> = a.env.iter().map(|(k, v)| format!("{k}={}", sh_quote(v))).collect();
     format!("export {}; {cmd}", exports.join(" "))
+}
+
+/// `session_command`, through the models files when `--harness` or
+/// `--profile` names one: the line, and what it left out and why. Refuses
+/// a non-Claude harness in a plan's root without --ungated (D2).
+pub fn launch_command(a: &Args, remote_name: Option<&str>, top: &Path) -> Result<(String, Vec<String>), String> {
+    if a.harness.is_none() && a.profile.is_none() {
+        return Ok((session_command(a, remote_name), vec![]));
+    }
+    let reg = crate::harness::Registry::load(Some(top))?;
+    let pick = crate::harness::pick_for(&reg, a.harness.as_deref(), a.profile.as_deref())?;
+    launch_for(a, remote_name, top, &pick, crate::harness::guarding_plan(top).as_deref())
+}
+
+/// `launch_command` once the pick and the guarding plan are known.
+pub fn launch_for(a: &Args, remote_name: Option<&str>, top: &Path, pick: &crate::harness::Pick, plan: Option<&str>) -> Result<(String, Vec<String>), String> {
+    if let Some(e) = crate::harness::refusal(pick, false, top, plan, a.ungated) {
+        return Err(e);
+    }
+    let l = pick.launch_line(&crate::harness::Request { prompt: a.prompt.as_deref(), remote: remote_name, ..Default::default() });
+    let cmd = l.marked_line(a.ungated);
+    if a.env.is_empty() {
+        return Ok((cmd, l.notes));
+    }
+    let exports: Vec<String> = a.env.iter().map(|(k, v)| format!("{k}={}", sh_quote(v))).collect();
+    Ok((format!("export {}; {cmd}", exports.join(" ")), l.notes))
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -194,7 +233,10 @@ pub fn main(args: &[String]) -> i32 {
         let (top, repo, branch) = worktree_facts(&a.path)?;
         let s = Settings::from_env();
         let name = a.remote.unwrap_or(s.remote).then(|| format!("{}/{}", name_of(&repo), if branch.is_empty() { name_of(&top) } else { branch.clone() }));
-        let cmd = session_command(&a, name.as_deref());
+        let (cmd, notes) = launch_command(&a, name.as_deref(), &top)?;
+        for n in &notes {
+            eprintln!("workspace-open: {n}");
+        }
         let (kind, b) = crate::backend::pick();
         let b = b?;
         let out = if a.pane { Done::Pane(pane_for(b.as_ref(), &top, &cmd)?) } else { Done::Workspace(open_for(b.as_ref(), &top, &cmd, a.if_missing)?) };
@@ -382,5 +424,36 @@ mod tests {
         assert_eq!(branch, "dev/x");
         assert!(worktree_facts(&base.join("nope")).is_err());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn harness_flags_parse_and_refuse_beside_command() {
+        let a = parse(&s(&["/w/x", "--harness", "agy", "--ungated", "--prompt", "go"])).unwrap();
+        assert_eq!((a.harness.as_deref(), a.ungated), (Some("agy"), true));
+        let b = parse(&s(&["/w/x", "--profile", "local"])).unwrap();
+        assert_eq!(b.profile.as_deref(), Some("local"));
+        assert!(parse(&s(&["/w/x", "--harness"])).is_err());
+        for extra in [&["--harness", "agy"][..], &["--profile", "p"][..]] {
+            let mut v = s(&["/w/x", "--command", "c"]);
+            v.extend(s(extra));
+            assert!(parse(&v).unwrap_err().contains("--harness or --profile"), "{extra:?}");
+        }
+        let plain = parse(&s(&["/w/x", "--prompt", "go"])).unwrap();
+        assert_eq!(launch_command(&plain, None, Path::new("/nowhere")).unwrap(), (claude_command(None, Some("go")), vec![]), "no flags, no registry read");
+    }
+
+    #[test]
+    fn a_plan_root_refuses_a_non_claude_harness_unless_ungated() {
+        let reg = crate::harness::Registry::load_from(None, None).unwrap();
+        let agy = reg.pick(Some("agy")).unwrap();
+        let top = Path::new("/w/x");
+        let a = parse(&s(&["/w/x", "--harness", "agy", "--prompt", "go"])).unwrap();
+        let e = launch_for(&a, None, top, &agy, Some("plan-x")).unwrap_err();
+        assert!(e.contains("deep-plan plan-x") && e.contains("--ungated"), "{e}");
+        let u = parse(&s(&["/w/x", "--harness", "agy", "--ungated", "--env", "K=v"])).unwrap();
+        let (line, _) = launch_for(&u, None, top, &agy, Some("plan-x")).unwrap();
+        assert!(line.starts_with("export K=v; ") && line.contains(" models mark --agent agy --harness agy --ungated; agy"), "{line}");
+        let (free, _) = launch_for(&a, None, top, &agy, None).unwrap();
+        assert!(free.ends_with("; agy --prompt-interactive go"), "{free}");
     }
 }

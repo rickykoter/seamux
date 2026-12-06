@@ -77,7 +77,7 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
     if sandbox.is_some() && form.prompt.as_deref().is_some_and(|p| !p.trim().is_empty()) {
         return Err("a sandboxed workspace cannot take a first prompt yet".into());
     }
-    let req = Request { repo: form.repo, branch: form.branch, base: form.base, prompt: form.prompt, sandbox, remote: form.remote };
+    let req = Request { repo: form.repo, branch: form.branch, base: form.base, prompt: form.prompt, sandbox, remote: form.remote, ..Default::default() };
     tauri::async_runtime::spawn_blocking(move || {
         let s = Settings::from_env();
         let mut tell = |st: Step, ph: Phase, detail: &str| {

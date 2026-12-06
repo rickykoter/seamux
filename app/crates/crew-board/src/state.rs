@@ -357,8 +357,10 @@ pub fn live_panes_of(v: &Value) -> Vec<LivePane> {
 /// Every running terminal pane on the app's tmux; empty when it lists none.
 fn live_panes() -> Vec<LivePane> {
     let panes = crate::backend::tmux().panes(None).unwrap_or_default();
-    let dir = state_dir();
-    live_panes_of(&crew_core::backend::current_list_of(&panes, &|p| crew_core::backend::pane_state(&dir, p)))
+    // Pane files live where the hooks and `seamux models mark` write them
+    // (status::pane_dir, which honors XDG_CACHE_HOME), not in state_dir.
+    let dir = crew_core::status::pane_dir();
+    live_panes_of(&crew_core::backend::current_list_with(&panes, &|p| crew_core::backend::pane_agent(&dir, p)))
 }
 
 /// Each workspace's panes, as its card lists them. A row gets `panes`, one

@@ -57,6 +57,17 @@ pub struct Pane {
     /// The session's task list as "3/5 · what is in progress" (the
     /// progress hook), shown on the pane's tab; None without a task list.
     pub progress: Option<String>,
+    /// What runs in the pane, as its launch recorded it (`seamux models
+    /// mark`): claude, opencode, agy or a generic harness's name. None is a
+    /// pane nothing marked, which is Claude.
+    pub agent: Option<String>,
+    /// The model the launch asked for, for the board's tooltip.
+    pub model: Option<String>,
+    /// The harness and profile the pane was started on, for resume.
+    pub harness: Option<String>,
+    pub profile: Option<String>,
+    /// Started with --ungated in a plan's root: no gate covers its edits.
+    pub ungated: bool,
 }
 
 /// The background task types that keep a pane working: agents, which
@@ -214,6 +225,11 @@ impl Pane {
             background: Vec::new(),
             bg_only: false,
             progress: None,
+            agent: None,
+            model: None,
+            harness: None,
+            profile: None,
+            ungated: false,
         }
     }
 
@@ -288,6 +304,14 @@ impl Pane {
         if let Some(p) = &self.progress {
             v["progress"] = Value::String(p.clone());
         }
+        for (k, x) in [("agent", &self.agent), ("model", &self.model), ("harness", &self.harness), ("profile", &self.profile)] {
+            if let Some(x) = x {
+                v[k] = Value::String(x.clone());
+            }
+        }
+        if self.ungated {
+            v["ungated"] = Value::Bool(true);
+        }
 
         v
     }
@@ -309,6 +333,11 @@ impl Pane {
                 .map(|a| a.iter().filter_map(Background::from_json).collect()).unwrap_or_default(),
             bg_only: v.get("bg_only").and_then(Value::as_bool).unwrap_or(false),
             progress: s("progress").filter(|p| !p.is_empty()),
+            agent: s("agent").filter(|x| !x.is_empty()),
+            model: s("model").filter(|x| !x.is_empty()),
+            harness: s("harness").filter(|x| !x.is_empty()),
+            profile: s("profile").filter(|x| !x.is_empty()),
+            ungated: v.get("ungated").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -1103,5 +1132,21 @@ mod tests {
         assert!(!end_stale(&d, "a", 7), "already ended");
         assert!(!end_stale(&d, "nope", 7), "no file");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn launch_fields_round_trip_and_stay_out_of_a_plain_pane() {
+        let plain = Pane::new("W", "P").to_json();
+        for k in ["agent", "model", "harness", "profile", "ungated"] {
+            assert!(plain.get(k).is_none(), "{k} written for a plain pane");
+        }
+        let p = Pane { agent: Some("agy".into()), model: Some("gemini-4-neon".into()), harness: Some("agy".into()), ungated: true, ..Pane::new("W", "P") };
+        assert_eq!(Pane::from_json(&p.to_json()).unwrap(), p);
+        let dir = std::env::temp_dir().join(format!("sx-status-launch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        write(&dir, &p);
+        let (_, _, after) = update(&dir, "W", "P", "S1", 9, |q| q.state = "working".into());
+        assert_eq!((after.agent.as_deref(), after.ungated, after.session.as_str()), (Some("agy"), true, "S1"), "a hook's update keeps what the launch marked");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
