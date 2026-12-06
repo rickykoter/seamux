@@ -119,8 +119,20 @@ jobs:
           LOOKOUT_PROBE_HLJS: ${{ github.workspace }}/lookout/vendor/highlight.min.js
         run: >-
           python3 tools/probes.py --shard ${{ matrix.shard }}/${{ matrix.of }}
+          --times-out probe-times-${{ matrix.os }}-${{ matrix.shard }}.json
           bash-guard-probe deep-plan-probe lookout-probe chartroom-probe restack-probe
           crew-impl-probe install-probe
+      # Each job's time on this runner. The macOS parts' times are what
+      # tools/probe_times.json should hold: macOS is the slowest platform, with
+      # the fewest parts. Merge them in when a probe's time moves a lot.
+      - name: keep this part's times
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-times-${{ matrix.os }}-${{ matrix.shard }}
+          path: probe-times-${{ matrix.os }}-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The names the main branch's ruleset requires, probes (ubuntu-latest) and
   # probes (macos-latest): each passes when every part passed. They run on
