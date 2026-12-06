@@ -89,6 +89,28 @@ fn git(cwd: &str, args: &[&str]) -> (i32, String) {
     }
 }
 
+/// f over items on eight threads, answers in items' order. Each card costs
+/// several git calls of ~20ms; one after another, a machine with dozens of
+/// worktrees waits seconds for the sweep's first card. Each thread takes the
+/// next item as it finishes one, so one slow item holds up no other.
+fn par<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..items.len().min(8) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(x) = items.get(i) else { break };
+                let r = f(x);
+                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+            });
+        }
+    });
+    slots.into_iter().map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()).expect("a sweep worker panicked")).collect()
+}
+
 /// (primary checkout, linked worktree paths) of the repo cwd belongs to.
 fn worktrees_of(cwd: &str) -> Vec<String> {
     let (rc, out) = git(cwd, &["worktree", "list", "--porcelain"]);
@@ -202,13 +224,24 @@ pub fn gather(family_ok: bool) -> Option<Vec<Card>> {
 
     // Keyed by worktree root: a subdirectory workspace, its record and the
     // worktree git lists are one card.
+    // git's answer for every path is asked side by side first (tops); root_of
+    // only reads it.
+    let mut tops: HashMap<String, (String, bool)> = HashMap::new();
+    let ask_tops = |tops: &mut HashMap<String, (String, bool)>, paths: Vec<String>| {
+        let mut paths: Vec<String> = paths.into_iter().filter(|p| !tops.contains_key(p)).collect();
+        paths.sort();
+        paths.dedup();
+        let got = par(&paths, |p| if Path::new(p).is_dir() { toplevel(p).unwrap_or((String::new(), false)) } else { (String::new(), false) });
+        tops.extend(paths.into_iter().zip(got));
+    };
+    ask_tops(&mut tops, live.iter().map(|w| w.cwd.clone()).filter(|c| !c.is_empty()).chain(archived.keys().cloned()).collect());
     let mut roots: HashMap<String, String> = HashMap::new();
     let mut linked_of: HashMap<String, bool> = HashMap::new();
-    let mut root_of = |path: &str| -> String {
+    let mut root_of = |tops: &HashMap<String, (String, bool)>, path: &str| -> String {
         if let Some(r) = roots.get(path) {
             return r.clone();
         }
-        let (top, linked) = if Path::new(path).is_dir() { toplevel(path).unwrap_or((String::new(), false)) } else { (String::new(), false) };
+        let (top, linked) = tops.get(path).cloned().unwrap_or((String::new(), false));
         let r = if top.is_empty() { path.to_string() } else { top };
         roots.insert(path.to_string(), r.clone());
         linked_of.insert(r.clone(), linked);
@@ -217,7 +250,7 @@ pub fn gather(family_ok: bool) -> Option<Vec<Card>> {
     let mut open_at: Vec<(String, Ws)> = Vec::new();
     for ws in &live {
         if !ws.cwd.is_empty() {
-            let r = root_of(&ws.cwd);
+            let r = root_of(&tops, &ws.cwd);
             if !open_at.iter().any(|(k, _)| *k == r) {
                 open_at.push((r, ws.clone()));
             }
@@ -225,7 +258,7 @@ pub fn gather(family_ok: bool) -> Option<Vec<Card>> {
     }
     let mut rec_at: Vec<(String, Value)> = Vec::new();
     for (k, rec) in &archived {
-        let r = root_of(k);
+        let r = root_of(&tops, k);
         if !rec_at.iter().any(|(x, _)| *x == r) {
             rec_at.push((r, rec.clone()));
         }
@@ -236,16 +269,13 @@ pub fn gather(family_ok: bool) -> Option<Vec<Card>> {
             cwds.push(c.clone());
         }
     }
-    for c in cwds.clone() {
-        if Path::new(&c).is_dir() {
-            for p in worktrees_of(&c) {
-                if Path::new(&p).is_dir() {
-                    let r = root_of(&p);
-                    if !cwds.contains(&r) {
-                        cwds.push(r);
-                    }
-                }
-            }
+    let listed: Vec<Vec<String>> =
+        par(&cwds, |c| if Path::new(c).is_dir() { worktrees_of(c).into_iter().filter(|p| Path::new(p).is_dir()).collect() } else { vec![] });
+    ask_tops(&mut tops, listed.iter().flatten().cloned().collect());
+    for p in listed.iter().flatten() {
+        let r = root_of(&tops, p);
+        if !cwds.contains(&r) {
+            cwds.push(r);
         }
     }
     // A session in a subdirectory, or on a symlinked path, joins its
@@ -271,13 +301,14 @@ pub fn gather(family_ok: bool) -> Option<Vec<Card>> {
     let days = w::dormant_days();
     cwds.sort();
 
-    let mut out = Vec::new();
-    for cwd in cwds {
+    // Each card's git and deep-plan calls, side by side; cwds' order is kept.
+    let cards = par(&cwds, |cwd| -> Option<Card> {
+        let cwd = cwd.clone();
         let ws = open_at.iter().find(|(k, _)| *k == cwd).map(|(_, v)| v.clone());
         let rec = rec_at.iter().find(|(k, _)| *k == cwd).map(|(_, v)| v.clone());
         let exists = Path::new(&cwd).is_dir();
         if !exists && rec.is_none() {
-            continue; // a worktree git still lists, removed by hand
+            return None; // a worktree git still lists, removed by hand
         }
         let ss = by_cwd.iter().find(|(k, _)| *k == cwd).map(|(_, v)| v.clone()).unwrap_or_default();
         let latest = ss.first().cloned().unwrap_or(json!({}));
@@ -337,10 +368,9 @@ pub fn gather(family_ok: bool) -> Option<Vec<Card>> {
                 c.held = !family_ok;
             }
         }
-        if !c.reason.is_empty() {
-            out.push(c);
-        }
-    }
+        (!c.reason.is_empty()).then_some(c)
+    });
+    let out: Vec<Card> = cards.into_iter().flatten().collect();
     Some(out)
 }
 
