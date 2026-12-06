@@ -131,6 +131,21 @@ export function benchEnv(tmp, engine) {
   };
 }
 
+// A seamux models profile's env (`seamux models env <name> --json`), for
+// benching a reviewer on another vendor's model through a router: the
+// profile's slots map the bench's model alias onto its models. {env} or
+// {error}; no name is {env: {}}.
+export function profileEnv(name, dir = process.cwd()) {
+  if (!name) return { env: {} };
+  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
+  const r = spawnSync(bin, ["models", "env", name, "--json", "--dir", dir], { encoding: "utf8", timeout: 15000 });
+  if (r.error) return { error: `profile ${name}: could not run ${bin} (${r.error.code || r.error.message})` };
+  if (r.status !== 0 && /no tool named "models"/.test(r.stderr || ""))
+    return { error: `profile ${name}: ${bin} is older than models profiles; update seamux (./install.sh --app) and run again` };
+  if (r.status !== 0) return { error: `profile ${name}: ${(r.stderr || "").trim().replace(/^seamux models: /, "") || `exit ${r.status}`}` };
+  try { return { env: JSON.parse(r.stdout) }; } catch { return { error: `profile ${name}: seamux printed no env` }; }
+}
+
 function lookout(engine, env, cwd, args, input) {
   const r = spawnSync(process.execPath, [path.join(engine, "lookout.mjs"), ...args],
     { cwd, env, input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -260,15 +275,18 @@ async function pool(thunks, jobs) {
 }
 
 export async function bench({ engine = HERE, cases = loadCases(), runs = 3, model = "sonnet", effort = "medium", jobs = 4,
-  claude = runClaude, tmp, keep = false } = {}) {
+  claude = runClaude, tmp, keep = false, extraEnv = {} } = {}) {
   const made = !tmp;
   tmp = tmp || fs.mkdtempSync(path.join(os.tmpdir(), "lookout-bench-"));
-  try { return await benchIn(tmp, { engine, cases, runs, model, effort, jobs, claude }); }
+  try { return await benchIn(tmp, { engine, cases, runs, model, effort, jobs, claude, extraEnv }); }
   finally { if (made && !keep) fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-async function benchIn(tmp, { engine, cases, runs, model, effort, jobs, claude }) {
-  const ctx = { engine, env: benchEnv(tmp, engine), model, effort, claude, schemas: await engineSchemas(engine) };
+async function benchIn(tmp, { engine, cases, runs, model, effort, jobs, claude, extraEnv = {} }) {
+  // A profile's env goes over the person's, never over the bench's own
+  // isolation (its store, fake gh, no TypeSafe).
+  const routed = Object.fromEntries(Object.entries(extraEnv).filter(([k]) => !/^(LOOKOUT_|DEEP_PLAN_|FAKE_GH_)/.test(k)));
+  const ctx = { engine, env: { ...benchEnv(tmp, engine), ...routed }, model, effort, claude, schemas: await engineSchemas(engine) };
   const repos = {};
   const repoFor = c => {
     const src = c.key.repo ? cases.find(x => x.name === c.key.repo) || loadCases().find(x => x.name === c.key.repo) : c;
@@ -368,7 +386,7 @@ export async function cli(argv) {
   const sub = argv[0];
   const opt = (n, d) => { const i = argv.indexOf("--" + n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
   if (!["run", "record", "compare"].includes(sub)) {
-    process.stderr.write("lookout bench run|record|compare [--case NAME] [--runs N] [--model M] [--effort E] [--jobs N] [--engine DIR] [--baseline FILE] [--json] [--keep]\n");
+    process.stderr.write("lookout bench run|record|compare [--case NAME] [--runs N] [--model M] [--profile P] [--effort E] [--jobs N] [--engine DIR] [--baseline FILE] [--json] [--keep]\n");
     return 2;
   }
   const engine = path.resolve(opt("engine", HERE));
@@ -381,8 +399,15 @@ export async function cli(argv) {
   const runs = Number(opt("runs", 3)), jobs = Number(opt("jobs", 4));
   for (const [n, v] of [["runs", runs], ["jobs", jobs]])
     if (!Number.isInteger(v) || v < 1) { process.stderr.write(`lookout bench: --${n} wants a whole number, 1 or more\n`); return 2; }
+  // --profile: the reviewer on another vendor's model. A baseline is
+  // Claude's own, so record refuses one.
+  const profile = opt("profile", "");
+  if (profile && sub === "record") { process.stderr.write("lookout bench: a baseline is recorded on Claude; run or compare with --profile instead\n"); return 2; }
+  const pe = profileEnv(profile);
+  if (pe.error) { process.stderr.write(`lookout bench: ${pe.error}\n`); return 2; }
   const res = await bench({ engine, cases, runs, model: opt("model", "sonnet"), effort: opt("effort", "medium"), jobs,
-    keep: argv.includes("--keep") });
+    keep: argv.includes("--keep"), extraEnv: pe.env });
+  if (profile) res.profile = profile;
   const json = argv.includes("--json");
   if (sub === "record") {
     const failed = Object.values(res.cases).reduce((n, s) => n + s.summary.failed, 0);

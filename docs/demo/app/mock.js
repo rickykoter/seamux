@@ -1498,6 +1498,8 @@ const handlers = {
     branches: [{ input: `${GH}@sam/coupons-ui`, repo: GH, title: "sam/coupons-ui", updated: secs(ago(5)) }],
     problem: "",
   }),
+  // The person's models profiles, listed after Claude's aliases.
+  review_profiles: () => ["local-qwen"],
   review_start: ({ input: inp, depth, model }) => {
     const id = `j-${jobs.length + 50}`;
     jobs = [...jobs, { ...jobs[1], id, input: inp, depth, model, status: "resolving", started: secs(Date.now()), stage_at: secs(Date.now()), activity: "Asking GitHub", log: [`resolving ${inp}`] }];

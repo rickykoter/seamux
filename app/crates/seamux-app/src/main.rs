@@ -31,6 +31,7 @@ macro_rules! handlers {
             crate::wall_app::desk_cleanup_run,
             crate::review_app::review_jobs,
             crate::review_app::review_start,
+            crate::review_app::review_profiles,
             crate::review_app::review_findings,
             crate::review_app::review_fix,
             crate::review_app::review_post,

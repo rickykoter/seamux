@@ -20,7 +20,7 @@ use tauri::Emitter;
 
 use seamux_app::review::{
     branch_ok, depth_guide, gh_summary, panel_phase, panel_prompt, panel_tools, parse_target,
-    remote_for, review_id, GhSummary, What, DEPTHS, MODELS, REVIEWERS,
+    remote_for, review_id, model_ok, profile_of, GhSummary, What, DEPTHS, REVIEWERS,
 };
 
 const REVIEW_TIME: Duration = Duration::from_secs(45 * 60);
@@ -555,8 +555,24 @@ fn exec_lines(
     on_line: Option<LineFn>,
     owner: Option<&str>,
 ) -> Result<Out, String> {
+    exec_lines_env(program, args, cwd, stdin, limit, on_line, owner, &[])
+}
+
+/// `exec_lines`, with `env` set on the child (a models profile's).
+#[allow(clippy::too_many_arguments)]
+fn exec_lines_env(
+    program: &str,
+    args: &[&str],
+    cwd: Option<&Path>,
+    stdin: Option<&str>,
+    limit: Duration,
+    on_line: Option<LineFn>,
+    owner: Option<&str>,
+    env: &[(String, String)],
+) -> Result<Out, String> {
     let mut c = Command::new(program);
     c.args(args)
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .env("PATH", tool_path())
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -1114,6 +1130,28 @@ fn watch_panel(id: &str, wt: &Path) -> Arc<std::sync::atomic::AtomicBool> {
     stop
 }
 
+/// A models profile's env, resolved from the app's own environment, with
+/// `wt`'s repo file read beside the person's.
+fn profile_env(name: &str, wt: &Path) -> Result<Vec<(String, String)>, String> {
+    let reg = crew_core::harness::Registry::load(Some(wt))?;
+    let pick = reg.pick(Some(name))?;
+    if pick.profile.is_none() {
+        return Err(format!("{name} is a harness, not a profile: a review runs Claude Code"));
+    }
+    pick.resolved_env(&|n| std::env::var(n).ok().filter(|v| !v.is_empty())).map_err(|e| format!("profile {name}: {e}"))
+}
+
+/// The profiles the review form offers after Claude's aliases: the
+/// person's models file (a repo's is read once the review has a worktree).
+#[tauri::command]
+pub async fn review_profiles() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crew_core::harness::Registry::load(None).map(|r| r.profiles.iter().filter(|p| p.harness == "claude").map(|p| p.name.clone()).collect()).unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// One headless Claude turn in `wt`. Returns its session id and final text.
 /// With `watch`, each tool call it makes is shown on that job as it happens.
 #[allow(clippy::too_many_arguments)]
@@ -1138,7 +1176,13 @@ fn claude(
         "--disallowedTools",
         NEVER,
     ];
-    if !model.is_empty() {
+    // A profile sets the model itself (ANTHROPIC_MODEL and its slots).
+    let profile = profile_of(model);
+    let env = match profile {
+        Some(name) => profile_env(name, wt)?,
+        None => Vec::new(),
+    };
+    if !model.is_empty() && profile.is_none() {
         args.extend(["--model", model]);
     }
     if DEPTHS.contains(&effort) {
@@ -1171,7 +1215,7 @@ fn claude(
             }
         }) as LineFn
     });
-    let o = exec_lines("claude", &args, Some(wt), Some(prompt), limit, on_line, watch)?;
+    let o = exec_lines_env("claude", &args, Some(wt), Some(prompt), limit, on_line, watch, &env)?;
     if let Some(id) = watch {
         update(id, |j| j.activity.clear());
     }
@@ -1423,7 +1467,7 @@ fn start_review(input: String, depth: String, model: String, reviewer: String) -
     if t.what == What::Default {
         return Err("name a branch or a pull request: owner/repo@branch, owner/repo#123, or a /tree/ or /pull/ URL".into());
     }
-    if !DEPTHS.contains(&depth.as_str()) || !MODELS.contains(&model.as_str()) || !REVIEWERS.contains(&reviewer.as_str()) {
+    if !DEPTHS.contains(&depth.as_str()) || !model_ok(&model) || !REVIEWERS.contains(&reviewer.as_str()) {
         return Err("unknown depth, model or reviewer".into());
     }
     // One card per branch or pull request: reviewing it again replaces the

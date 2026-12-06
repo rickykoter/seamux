@@ -480,6 +480,24 @@ impl Pick<'_> {
             .collect()
     }
 
+    /// The profile's env with each `$NAME` read from `lookup` (this
+    /// process's environment, for a caller that spawns without a shell).
+    /// An unset reference is an error naming it: a run without its key
+    /// would only fail later, less clearly.
+    pub fn resolved_env(&self, lookup: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, String)>, String> {
+        let mut out = Vec::new();
+        for (k, v) in self.env() {
+            match reference(v.trim()) {
+                Some(name) => match lookup(name) {
+                    Some(x) => out.push((k, x)),
+                    None => return Err(format!("{k} reads ${name}, which isn't set here")),
+                },
+                None => out.push((k, v)),
+            }
+        }
+        Ok(out)
+    }
+
     fn exports(&self) -> String {
         self.export_lines().iter().map(|l| format!("{l}; ")).collect()
     }
@@ -997,7 +1015,7 @@ fn profile_json(r: &Registry, p: &Profile) -> Value {
     json!({"name": p.name, "type": "profile", "harness": p.harness, "model": p.model, "slots": p.slots, "thinking": p.thinking, "routed": pick.routed(), "env": env, "source": p.source.label()})
 }
 
-const USAGE: &str = "usage: seamux models list [--json] | show NAME | env NAME | doctor   [--dir DIR]\n       seamux models mark --agent A [--harness H] [--profile P] [--model M] [--ungated]   (the launch line's)";
+const USAGE: &str = "usage: seamux models list [--json] | show NAME | env NAME [--json] | doctor   [--dir DIR]\n       seamux models mark --agent A [--harness H] [--profile P] [--model M] [--ungated]   (the launch line's)";
 
 /// `seamux models list|show|env|doctor`.
 pub fn main(args: &[String]) -> i32 {
@@ -1073,6 +1091,19 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         ("env", Some(name)) => match reg.pick(Some(name)) {
+            // --json: the env resolved, for a caller that spawns without a
+            // shell (deep-plan's and lookout's headless runs).
+            Ok(pick) if pick.profile.is_some() && as_json => match pick.resolved_env(&env_or) {
+                Ok(env) => {
+                    let m: Map<String, Value> = env.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+                    println!("{}", Value::Object(m));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("seamux models: {name}: {e}");
+                    1
+                }
+            },
             Ok(pick) if pick.profile.is_some() => {
                 for l in pick.export_lines() {
                     println!("{l}");
@@ -1484,6 +1515,20 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         ok(&["add", "-f", ".agents/hooks.json"]);
         assert!(agy_hooks_in(&d.0, "/x/seamux").unwrap_err().contains("committed"));
         assert_eq!(std::fs::read_to_string(top.join("hooks.json")).unwrap(), "{}");
+    }
+
+
+    #[test]
+    fn a_resolved_env_reads_references_and_names_a_missing_one() {
+        let d = dir("resolved");
+        let user = d.0.join("models.json");
+        std::fs::write(&user, json!({"schema": SCHEMA, "profiles": {"local": {"harness": "claude", "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000", "ANTHROPIC_AUTH_TOKEN": "$SX_TEST_KEY"}, "model": "qwen3:8b", "thinking": false}}}).to_string()).unwrap();
+        let reg = Registry::load_from(Some(&user), None).unwrap();
+        let p = reg.pick(Some("local")).unwrap();
+        let env = p.resolved_env(&|n| (n == "SX_TEST_KEY").then(|| "k-123".to_string())).unwrap();
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!((get("ANTHROPIC_AUTH_TOKEN"), get("ANTHROPIC_MODEL"), get("MAX_THINKING_TOKENS")), (Some("k-123"), Some("qwen3:8b"), Some("0")));
+        assert!(p.resolved_env(&|_| None).unwrap_err().contains("$SX_TEST_KEY"));
     }
 
 }
