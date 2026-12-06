@@ -809,7 +809,8 @@ fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
         }
     }
     // One gather at a time: while it runs, the others get the last list.
-    if sh.extras_gathering.swap(true, Ordering::SeqCst) {
+    let mine = !sh.extras_gathering.swap(true, Ordering::SeqCst);
+    if !mine {
         if let Some((_, pages)) = last {
             return pages;
         }
@@ -820,7 +821,9 @@ fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
             self.0.store(false, Ordering::SeqCst);
         }
     }
-    let _done = Done(&sh.extras_gathering);
+    // Only the gather that set the flag clears it: on a cold cache another
+    // request gathers too, but leaves the flag to the first.
+    let _done = mine.then(|| Done(&sh.extras_gathering));
     // Gathered without the lock held: one slow gather doesn't queue every
     // other guest's request behind it.
     let pages = sh.opts.extra_pages.as_ref().map(|f| f()).unwrap_or_default();
