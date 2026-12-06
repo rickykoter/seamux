@@ -12158,9 +12158,17 @@ if (want("scout workflow")) {
   ok("scout: a hypothesis without a falsify check is refused", /wants \[\{id, claim, kind/.test(threw), threw);
 }
 
-// A detached child (lookout open --link's gh sync) may still be writing here:
-// retry a removal that a late file trips (ENOTEMPTY) rather than crash the
-// run (plan flaky-probes).
-fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+// A detached child (lookout open --link's gh sync) may still be writing here.
+// rmSync's own maxRetries is no help on Node 22: it retries only the last
+// rmdir and never re-reads the folder, so one late file fails every try.
+// Run the whole removal again instead, and if the child still outlasts it,
+// leave the folder behind: a cleanup never fails a run whose checks passed.
+for (let i = 1; ; i++) {
+  try { fs.rmSync(TMP, { recursive: true, force: true }); break; }
+  catch (e) {
+    if (i >= 20) { console.error(`deep-plan probe: left ${TMP} behind (${e.code})`); break; }
+    await new Promise(r => setTimeout(r, 250));
+  }
+}
 console.log(`\ndeep-plan probe: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
