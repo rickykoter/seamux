@@ -1,15 +1,221 @@
-# Harnesses: what each CLI actually does
+# Other vendors' agents in seamux
 
-These are the findings from the spike that opens the `harness-vendors` plan,
-run by hand on 2026-12-05 before any seamux code depended on them. Each
-section says how the CLI was installed and signed in, how seamux can see its
-state, how it runs headless, and how it resumes. Versions drift (agy updates
-itself in the background), so re-check a finding against the version named
-before you build on it.
+seamux can run an agent from another vendor in a pane, beside your Claude
+sessions. It works in two ways:
 
-Codex was dropped from the plan during the spike. Its CLI is not a built-in
-harness; OpenAI's Codex models are reached through a Claude router profile on
-LiteLLM instead (see the last section).
+- **A native harness.** OpenCode or Antigravity (`agy`) runs as itself, with
+  its own login and its own models. seamux reads its state from that CLI's
+  hooks or event stream, so the board knows when it is working or waiting
+  on you.
+- **A router profile.** Claude Code runs as usual, but its env points it at a
+  router you run, such as LiteLLM or claude-code-router, which forwards to
+  another vendor's model. Claude Code's hooks, skills and plugins all still
+  apply.
+
+Codex has no harness of its own: reach OpenAI's models, Codex included,
+through a router profile.
+
+## The models file
+
+Harnesses and profiles live in two layered files, both with the schema
+`seamux.models/1`:
+
+- `~/.config/seamux/models.json`, yours;
+- `.seamux/models.json` in a repo, committed and shared with the team.
+
+Your entry wins when both name the same thing. `seamux models list` shows
+every entry and which file it came from, `seamux models show NAME` one entry,
+and `seamux models doctor` checks that each CLI is installed and that
+every `$NAME` a profile needs is set in your shell.
+
+```json
+{
+  "schema": "seamux.models/1",
+  "harnesses": {
+    "aider": { "command": "aider --no-auto-commits", "promptArg": "--message",
+               "resume": "aider --restore-chat-history" }
+  },
+  "profiles": {
+    "local": {
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000",
+               "ANTHROPIC_AUTH_TOKEN": "$LITELLM_MASTER_KEY" },
+      "model": "qwen3",
+      "slots": { "haiku": "qwen3", "sonnet": "qwen3", "opus": "qwen3" },
+      "thinking": false
+    }
+  }
+}
+```
+
+`claude`, `opencode` and `agy` are built in; list one under `harnesses` only
+to change its `command`. Any other name is a generic harness: `command` is the
+whole command, `promptArg` the flag that passes an opening prompt, and
+`resume` the command that brings a session back (`{id}` takes the session id).
+
+A profile always runs Claude Code. Its fields:
+
+| Field | What it does |
+|---|---|
+| `env` | Variables the launch exports. A value is a literal, or `$NAME` to read it from your shell when the pane starts. |
+| `model` | The main session's model (`ANTHROPIC_MODEL`). |
+| `slots` | `opus`, `sonnet`, `haiku`, `fable` and `default`, each mapped to a router model name, so a subagent asking for `haiku` gets yours. |
+| `thinking` | `false` sets `MAX_THINKING_TOKENS=0`, for a model that can't take extended thinking. |
+| `configDir` | A separate `CLAUDE_CONFIG_DIR`, to keep the routed sessions' login and history apart. |
+
+**No keys in the file.** A value that looks like a key (an `sk-` or `AIza`
+prefix, or a long token) is refused when the file loads, in either layer.
+Write `"$NAME"` and export `NAME` in your shell, or keep the key in the
+router's own environment. seamux stores no key anywhere.
+
+## Starting a pane
+
+```sh
+seamux workspace-open <worktree> --harness opencode --prompt "…"
+seamux workspace-open <worktree> --profile local
+seamux workspace-open <worktree> --pane --harness agy   # beside the panes already there
+```
+
+The New workspace form has the same choice in its Model row. The pane
+remembers its harness and profile: resuming it, or restarting the app, brings
+it back on the same one.
+
+Two things change with a router profile. Remote Control is turned off,
+because Claude Code refuses it when `ANTHROPIC_BASE_URL` isn't Anthropic's.
+And a sandboxed workspace refuses both a profile and a non-Claude harness for
+now, since the sandbox starts plain Claude Code on Anthropic's API.
+
+On the board and the Dock tab, a pane that isn't plain Claude wears a small
+glyph for its vendor in place of its state dot. Its tooltip names the model
+and, for a profile, the slot map.
+
+## Signing in
+
+Each harness signs in its own way, and the first run of each is yours to
+answer: seamux never drives a terms screen or a login.
+
+- **agy:** run `agy` once in a terminal. It walks through Google's terms and
+  a data-use choice, then signs in with your Google account.
+- **OpenCode:** `opencode auth login`, in a real terminal. The
+  `opencode/*-free` models need no login, but they may keep your prompts, so
+  use them for throwaway work.
+- **A router profile:** the router holds the vendor's key; the profile holds
+  only the router's own key, as a `$NAME` reference.
+
+## A router profile with LiteLLM
+
+Run LiteLLM yourself (`pip install 'litellm[proxy]'` or its Docker image)
+with a config that names your models:
+
+```yaml
+model_list:
+  - model_name: qwen3
+    litellm_params:
+      model: ollama_chat/<tag>
+      api_base: http://127.0.0.1:11434
+  - model_name: gpt
+    litellm_params:
+      model: openai/<model>
+      api_key: os.environ/OPENAI_API_KEY
+litellm_settings:
+  drop_params: true
+```
+
+```sh
+LITELLM_MASTER_KEY=<key> litellm --config config.yaml --host 127.0.0.1 --port 4000
+```
+
+Then a profile points at it, as in the example above: `ANTHROPIC_BASE_URL`
+is the router's address, `ANTHROPIC_AUTH_TOKEN` is `$LITELLM_MASTER_KEY`, and
+`model` and `slots` use the `model_name`s from the config. Two things to
+check before you rely on a model:
+
+- **Thinking.** Claude Code always asks for extended thinking, and a model
+  without it fails with `does not support thinking`. Set `"thinking": false`.
+- **Real tool calls.** Some models write a tool call as plain text instead of
+  making it, and Claude Code can't act on that. Try one Write before you name
+  a model in a profile.
+
+A local model through Ollama is heavy: keep it to about 8B parameters on a
+laptop, or it slows every other session on the machine.
+
+## A router profile with claude-code-router
+
+claude-code-router (`npm install -g @musistudio/claude-code-router`) runs a
+local gateway on `http://127.0.0.1:3456` by default. You set up its providers
+in its own UI (`ccr ui`), start it with `ccr start`, and make a client key on
+its API Keys page. A profile then sets `ANTHROPIC_BASE_URL` to the gateway
+and `ANTHROPIC_AUTH_TOKEN` to a `$NAME` reference for that key, such as
+`$CCR_KEY`.
+These details come from its documentation (December 2026); seamux was tested
+live with LiteLLM only.
+
+## Delegating from a Claude session
+
+`seamux delegate <harness|profile> [--wait] [--model M] [--ungated] "<prompt>"`
+hands a prompt to another harness from the caller's worktree.
+
+- `--wait` runs it headless in that CLI's read-only mode (Claude's plan
+  permission mode, OpenCode's `plan` agent, agy's `--mode plan`) and prints
+  only the final answer, or exits 1 when there is none. It stops a run
+  after 600 seconds (`--timeout` changes that). A Claude session calls it
+  through Bash the way it would start a subagent: for a second opinion from
+  another model family, a question a cheaper or local model can answer, or
+  a read of the code that Claude's own context shouldn't carry.
+- Without `--wait` a pane opens in the caller's workspace and the harness
+  works there interactively, with its own edits. Use that for work the
+  person wants to watch or steer.
+
+A delegated run reads the repo but does not share the caller's context, so
+the prompt has to carry what the other model needs to know.
+
+Each plan mode was checked in print mode by asking for a file to be made
+(December 2026: Claude Code 2.1.337, OpenCode v2.4.5, agy 1.5.25; check
+again after an upgrade).
+OpenCode's plan agent refused ("I can't create files in Plan mode"). agy
+wrote an implementation plan into its own `~/.gemini/antigravity-cli/brain`
+folder and asked for approval. Claude refused the Write and wrote only its
+plan file. In each case no file appeared in the worktree.
+
+## What's ungated
+
+deep-plan's edit gate and bash-guard are Claude Code hooks. OpenCode and agy
+don't load them, so in a worktree a live deep-plan guards, seamux refuses to
+start either one, or delegate to it, unless you pass `--ungated`. Passing it
+means you take responsibility for that agent's edits. Such a pane wears an
+outlined warning mark on the board and the Dock tab until it closes. A
+router profile runs Claude Code, hooks included, so it is never refused.
+
+## seamux's own headless runs on a profile
+
+The Claude runs seamux makes for itself can take a profile too. Each merges
+the profile's env into its run and records the profile beside the model:
+
+- deep-plan's scenario writer, reviser and judge: `"profile"` in the repo's
+  `.seamux/scenarios.json`;
+- lookout's bench and replay: `--profile NAME` (a bench baseline is recorded
+  on Claude, so `bench record` refuses one);
+- the app's review form: each profile is listed after Claude's models.
+
+Runs that start subagents inside your own session, such as lookout's agent
+reviewer, follow that session's slots and need nothing here.
+
+## Sharing a pane
+
+Share mirrors any pane's terminal, so a guest sees and drives an OpenCode,
+agy or profile pane like any other. The history a guest scrolls back
+through is thinner for some of them. For a full-screen program, Share
+shows the Claude transcript, and OpenCode and agy write none, so the guest
+sees only the current screen. A profile with `configDir` keeps its
+transcript under that folder, where Share doesn't yet look. A profile's
+router key is exported into the pane's shell, so a guest you let in could
+read it there.
+
+## What each CLI does: the spike's findings
+
+These are the findings from the spike that opened the `harness-vendors`
+plan, run by hand on 2026-12-05 before any seamux code depended on them.
+Versions drift (agy updates itself in the background), so re-check a
+finding against the version named before you build on it.
 
 | | agy 1.5.25 | OpenCode v2.4.5 | Claude Code 2.1.337 via LiteLLM 1.112.2 |
 |---|---|---|---|
@@ -20,7 +226,7 @@ LiteLLM instead (see the last section).
 | Headless | `agy -p … --output-format json` | `opencode run … --format json` | `claude -p` with the profile's env |
 | Resume | `agy -r <conversationId>` | `opencode -s <sessionID>` | `claude --resume <id>` with the profile's env |
 
-## agy (Antigravity CLI)
+### agy (Antigravity CLI)
 
 **Install and sign-in.** The installer writes `~/.local/bin/agy` and appends a
 PATH line to both `~/.zshrc` and `~/.zprofile`. A second run does nothing;
@@ -98,7 +304,7 @@ mode, a tool that would need approval is declined and the run still exits 0.
 <id>`. A resumed session fires no SessionStart; its first event is
 PreInvocation. Conversations belong to the folder they started in.
 
-## OpenCode v2
+### OpenCode v2
 
 **Install and sign-in.** The Homebrew formula pulls in ripgrep.
 `opencode auth login` needs a real terminal. Google's sign-in method is an API
@@ -135,7 +341,7 @@ By default OpenCode runs shell commands without asking; `"permission":
 both brought the session back. `-s` also creates a session with that id when
 none exists.
 
-## Claude Code through a router (LiteLLM)
+### Claude Code through a router (LiteLLM)
 
 The router ran without Docker, from a Python venv:
 
@@ -184,34 +390,3 @@ What happened:
 The same profile shape reaches OpenAI's models, Codex models included, by
 pointing a LiteLLM `model_name` at an `openai/…` model with the person's own
 key in the router's environment. seamux stores no key.
-
-## Delegating from a Claude session
-
-`seamux delegate <harness|profile> [--wait] [--model M] [--ungated] "<prompt>"`
-hands a prompt to another harness from the caller's worktree.
-
-- `--wait` runs it headless in that CLI's read-only mode (Claude's plan
-  permission mode, OpenCode's `plan` agent, agy's `--mode plan`) and prints
-  only the final answer, or exits 1 when there is none. It stops a run
-  after 600 seconds (`--timeout` changes that). A Claude session calls it through Bash the way it
-  would start a subagent, for a second opinion from another model family,
-  a question a cheaper or local model can answer, or a read of the code
-  that Claude's own context shouldn't carry.
-- Without `--wait` a pane opens in the caller's workspace and the harness
-  works there interactively, with its own edits. Use that for work the
-  person wants to watch or steer.
-- In a worktree a live deep-plan guards, a non-Claude harness is refused
-  unless `--ungated` is passed: the plan's edit gate is a Claude Code hook
-  the other CLIs don't run. A profile runs Claude Code, so it is never
-  refused there.
-
-A delegated run reads the repo but does not share the caller's context, so
-the prompt has to carry what the other model needs to know.
-
-Each plan mode was checked in print mode by asking for a file to be made
-(December 2026: Claude Code 2.1.337, OpenCode v2.4.5, agy 1.5.25; check
-again after an upgrade).
-OpenCode's plan agent refused ("I can't create files in Plan mode"). agy
-wrote an implementation plan into its own `~/.gemini/antigravity-cli/brain`
-folder and asked for approval. Claude refused the Write and wrote only its
-plan file. In each case no file appeared in the worktree.
