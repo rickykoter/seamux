@@ -171,7 +171,7 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/seamux-hook.sh\" task",
             "timeout": 5,
-            "statusMessage": "Publishing plan to seamux..."
+            "statusMessage": "Publishing plan to regatta..."
           }
         ]
       }

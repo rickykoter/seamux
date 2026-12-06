@@ -617,10 +617,10 @@ check("crew doctor shows seamux's Bosun lines under their own heading, each at i
 r2 = crew("doctor")
 check("…a Bosun warning never fails doctor on its own, and an older seamux without the verb is one note",
       r.returncode == r2.returncode
-      and "this seamux has no bosun report doctor: update it" in r2.stdout + r2.stderr, (r2.stdout + r2.stderr)[-800:])
+      and "this seamux CLI has no bosun report doctor: update it" in r2.stdout + r2.stderr, (r2.stdout + r2.stderr)[-800:])
 r4 = crew("doctor", FAKE_NO_BOSUN="1")
 check("…and so is a seamux from before the Bosun, which has no bosun tool at all",
-      "this seamux has no bosun report doctor: update it" in r4.stdout + r4.stderr, (r4.stdout + r4.stderr)[-800:])
+      "this seamux CLI has no bosun report doctor: update it" in r4.stdout + r4.stderr, (r4.stdout + r4.stderr)[-800:])
 r3 = crew("doctor", FAKE_BOSUN_FAIL="1")
 check("…and a doctor verb that fails says so with its error, not that seamux is old",
       "seamux bosun report doctor failed (exit 1): bosun.json is not JSON" in r3.stdout + r3.stderr

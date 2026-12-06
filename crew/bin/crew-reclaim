@@ -61,7 +61,7 @@ ws_tool() {
   if [ -x "$SEAMUX" ]; then
     "$SEAMUX" workspaces "$@"
   else
-    printf 'crew-reclaim: seamux is not installed at %s (./install.sh --app)\n' "$SEAMUX" >&2
+    printf 'crew-reclaim: the seamux CLI is not installed at %s (./install.sh --app)\n' "$SEAMUX" >&2
     return 1
   fi
 }
@@ -637,7 +637,7 @@ fi
 
 cid others
 if [ ! -x "$SEAMUX" ]; then
-  fail "seamux not found ($SEAMUX) — could not tell whether another workspace is open here"
+  fail "the seamux CLI was not found ($SEAMUX) — could not tell whether another workspace is open here"
   note "install the regatta app (./install.sh --app)"
 elif [ -z "$others" ]; then
   fail "the regatta app listed no workspaces — could not tell whether another workspace is open here"

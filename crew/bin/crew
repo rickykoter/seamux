@@ -349,9 +349,9 @@ cmd_apply() {
   # without it would replace a working live tree with one that does nothing.
   if [ ! -x "$SEAMUX" ]; then
     if [ "$dry" = 1 ]; then
-      warn "seamux is not installed at ${SEAMUX/#$HOME/~} — a real apply would refuse; run ./install.sh --app first"
+      warn "the seamux CLI is not installed at ${SEAMUX/#$HOME/~} — a real apply would refuse; run ./install.sh --app first"
     else
-      bad "seamux is not installed at ${SEAMUX/#$HOME/~} — nothing changed; run ./install.sh --app from the seamux checkout, then crew apply"
+      bad "the seamux CLI is not installed at ${SEAMUX/#$HOME/~} — nothing changed; run ./install.sh --app from the seamux checkout, then crew apply"
       return 1
     fi
   fi
@@ -398,7 +398,7 @@ cmd_apply() {
       else
         # An older seamux: say so, and drop a link into the package that now
         # points at nothing (the Python is not in the live tree).
-        warn "seamux does not provide $f — rebuild it: ./install.sh --app"
+        warn "the seamux CLI does not provide $f — rebuild it: ./install.sh --app"
         [ -L "$LOCALBIN/$f" ] && [ ! -e "$LOCALBIN/$f" ] && rm -f "$LOCALBIN/$f"
       fi
     done
@@ -677,7 +677,7 @@ cmd_uninstall() {
   if [ -x "$SEAMUX" ]; then
     "$SEAMUX" merge_settings --remove | sed 's/^/  /'
   else
-    warn "seamux is not installed: statusLine and the push flags stay in settings.json"
+    warn "the seamux CLI is not installed: statusLine and the push flags stay in settings.json"
   fi
 
   # Only remove links that actually point back into the package. The names
@@ -945,10 +945,10 @@ cmd_doctor() {
     local _tools _need="crew-hook asked-hook statusline options merge_settings crew-sync crew-color crew-digest crew-plugin-root crew-resume crew-sweep crew-artifacts crew-board crew-board-intent workspaces typesafe asked cachefacts pricing costs" _gone=""
     _tools="$("$SEAMUX" --tools 2>/dev/null)"
     for _t in $_need; do printf '%s\n' "$_tools" | grep -qx "$_t" || _gone="$_gone $_t"; done
-    [ -z "$_gone" ] && ok "seamux registers every crew tool ($(printf '%s\n' "$_tools" | grep -c .))" \
-      || bad "seamux is missing tools:$_gone — rebuild it: ./install.sh --app"
+    [ -z "$_gone" ] && ok "the seamux CLI registers every crew tool ($(printf '%s\n' "$_tools" | grep -c .))" \
+      || bad "the seamux CLI is missing tools:$_gone — rebuild it: ./install.sh --app"
   else
-    bad "seamux not installed at ${SEAMUX/#$HOME/~} — every crew tool and hook runs as seamux: ./install.sh --app"
+    bad "the seamux CLI is not installed at ${SEAMUX/#$HOME/~} — every crew tool and hook runs as seamux: ./install.sh --app"
   fi
   command -v python3 >/dev/null && ok "python3 (crew apply and the bash tools' JSON helpers)" \
     || bad "python3 missing (crew apply and the bash tools need it)"
@@ -1238,7 +1238,7 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   [ -f "${CREW_DURABLE_DIR:-$HOME/.claude/crew}/bosun/bosun.json" ] \
     && note "checking the report sources (claude mcp list can take up to a minute)"
   if [ ! -x "$SEAMUX" ]; then
-    note "no seamux to ask what the Bosun's reports need"
+    note "no seamux CLI to ask what the Bosun's reports need"
   else
     _berr="$(mktemp)"
     _bout="$("$SEAMUX" bosun report doctor 2>"$_berr")"; _brc=$?
@@ -1250,7 +1250,7 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
       done <<<"$_bout"
     elif grep -q -e '^usage: seamux bosun' -e 'no tool named "bosun"' "$_berr"; then
       # An older seamux: one whose bosun has no report doctor, or no bosun.
-      note "this seamux has no bosun report doctor: update it to see what the Bosun's reports need"
+      note "this seamux CLI has no bosun report doctor: update it to see what the Bosun's reports need"
     else
       warn "seamux bosun report doctor failed (exit $_brc): $(head -1 "$_berr")"
     fi
