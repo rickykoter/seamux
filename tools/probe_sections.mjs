@@ -12,6 +12,7 @@
 //     -j N            at most N children (default: one per CPU)
 //     --only <word>   only the sections whose name contains the word
 //     --serial        every (or every --only) section in this one process
+//     --list-sections print the sections as JSON ([{ name, size }]) and exit
 //     -v              each child's whole report is printed, not only a failing one's
 //     anything else   passed to each child as given (restack's --keep, say)
 //
@@ -40,6 +41,12 @@ export async function sections(metaUrl, { label, argv = process.argv } = {}) {
   const only = argAfter(argv, "--only");
   const named = n => only === null || n.toLowerCase().includes(only.toLowerCase());
   const want = n => section !== null ? n === section : named(n);
+  // tools/probes.py runs each section as a job of its own, beside every other
+  // probe's, so the machine is shared once rather than split twice.
+  if (argv.includes("--list-sections")) {
+    console.log(JSON.stringify(listSections(fs.readFileSync(file, "utf8"))));
+    process.exit(0);
+  }
   if (section === null && !argv.includes("--serial")) process.exit(await runChildren(file, { label, argv, named }));
   return { want, section };
 }

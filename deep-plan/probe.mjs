@@ -46,6 +46,10 @@ const ENV = {
   DEEP_PLAN_VENDOR_DIR: path.join(TMP, "vendor"),
   DEEP_PLAN_ENGINE_FILE: path.join(TMP, "engine.json"),
   DEEP_PLAN_BIN_DIR: path.join(TMP, "shim-bin"),
+  // No browser driver unless a section brings its fake one: the real lookup
+  // (browser.mjs findPlaywright) runs npm and npx, and depends on what this
+  // machine has installed.
+  DEEP_PLAN_PLAYWRIGHT: "none",
   // A judge run makes its harness cache folder (judge.mjs harnessCache):
   // under TMP, never in the person's ~/.cache/deep-plan/harness.
   DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "harness-cache"),
@@ -6998,10 +7002,11 @@ if (want("repo admin between increments; out-of-scope edits flagged")) {
       T("sed --in-place s/a/b/ f1") === '["/w/f1"]' && T("sed --in-place=.bak -e s/a/b/ f1") === '["/w/f1"]',
       T("sed -ie s/a/b/ f1") + T("sed --in-place s/a/b/ f1"));
     // Each option word matches one way: 60 -e words took minutes when two could.
-    const t0 = Date.now();
+    // CPU time, not the clock, which load from other probes stretches.
+    const t0 = process.cpuUsage(), cpu = () => { const u = process.cpuUsage(t0); return (u.user + u.system) / 1000; };
     ok("targets: a long run of sed -e words is read in linear time",
-      !lib.bashMutates("sed " + "-e ".repeat(60) + "x f") && !lib.bashMutates("sed " + "-e 'a' ".repeat(60) + "x f") && Date.now() - t0 < 500,
-      `${Date.now() - t0} ms`);
+      !lib.bashMutates("sed " + "-e ".repeat(60) + "x f") && !lib.bashMutates("sed " + "-e 'a' ".repeat(60) + "x f") && cpu() < 500,
+      `${Math.round(cpu())} ms of CPU`);
     ok("targets: a redirect's name is read where it is, past 2>&1 and 2>/dev/null",
       T("ls 2>/dev/null >out.txt") === '["/w/out.txt"]' && T("node x 2>&1 >/tmp/y") === '["/tmp/y"]' &&
       T("cd /tmp; node x 2>&1 > /r/f") === '["/r/f"]' && T("grep x f 2>/dev/null > list.txt") === '["/w/list.txt"]',
@@ -8171,17 +8176,19 @@ if (want("the go is the human's; what a pass covers; and friends")) {
     ok("b1: a gate that cannot read a deep-plan command refuses it", r.status === 2 && /could not read this command/.test(r.stderr), r.stderr);
     ok("b1: …and passes one that is no deep-plan call", thr("ls -la").status === 0);
     const big = 'bash -c "' + "\\n".repeat(200000) + " " + 'a\\" '.repeat(100000);
-    const t1 = Date.now(); lib.deepPlanCalls(big); lib.trustOverride(big); lib.decideToolCall("Bash", { command: big }, TMP);
-    const took1 = Date.now() - t1;
-    ok(`b1: a ${Math.round(big.length / 1024)} KB pathological command decides in under a second (${took1} ms)`, took1 < 1000);
+    // CPU time, not the clock: load from other probes must not fail it.
+    const cpuMs = c => { const u = process.cpuUsage(c); return Math.round((u.user + u.system) / 1000); };
+    const t1 = process.cpuUsage(); lib.deepPlanCalls(big); lib.trustOverride(big); lib.decideToolCall("Bash", { command: big }, TMP);
+    const took1 = cpuMs(t1);
+    ok(`b1: a ${Math.round(big.length / 1024)} KB pathological command decides in under a second of CPU (${took1} ms)`, took1 < 1000);
   }
   // A pathological command (an unclosed quote full of escapes) decides fast.
   {
     const nasty = 'bash -c "' + "\\n".repeat(7000) + " " + 'a\\" '.repeat(2000);
-    const t0 = Date.now();
+    const t0 = process.cpuUsage();
     lib.deepPlanCalls(nasty); lib.decideToolCall("Bash", { command: nasty }, TMP);
-    const took = Date.now() - t0;
-    ok(`b1: a ${Math.round(nasty.length / 1024)} KB pathological command decides in well under 100ms (${took} ms)`, nasty.length >= 20000 && took < 100);
+    const u = process.cpuUsage(t0), took = Math.round((u.user + u.system) / 1000);
+    ok(`b1: a ${Math.round(nasty.length / 1024)} KB pathological command decides in well under 100ms of CPU (${took} ms)`, nasty.length >= 20000 && took < 100);
   }
   ok("b1: a write from inside the state dir is refused too", hook(S2, "Bash", { command: "rm -f b1-gate.json" }, SD).status === 2);
   ok("b1: …and one after a cd into it", hook(S2, "Bash", { command: `cd ${path.dirname(SD)} && cd state && rm -f b1-gate.json` }, TMP).status === 2 &&
