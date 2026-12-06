@@ -391,8 +391,13 @@ pick.setAttribute("aria-label", "Which page");
 pick.tabIndex = -1;
 const frame = document.createElement("iframe");
 frame.className = "page-frame";
-// An origin of its own, scripts for its own drawing, nothing else.
-frame.setAttribute("sandbox", "allow-scripts allow-popups");
+// An origin of its own, scripts for its own drawing, nothing else. A
+// window it opens may leave the sandbox: a site such as claude.ai, whose
+// opener policy refuses a sandboxed window, then loads (instead of
+// ERR_BLOCKED_BY_RESPONSE). Each page's own CSP sandbox still decides:
+// only pages served with allow-popups-to-escape-sandbox (the PR card, the
+// artifact links) get it; a plan, review or chart page does not.
+frame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
 frame.setAttribute("referrerpolicy", "no-referrer");
 frame.title = "Workspace page";
 const pageHead = document.createElement("div");

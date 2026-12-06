@@ -178,6 +178,8 @@ fn only_listed_pages_inside_the_plugin_folders_are_served() {
     let (st, head, body) = req(port, "GET", &format!("/pages/{key}/plan/alpha"));
     assert!(st.contains("200") && body.contains("alpha plan"), "{st}");
     assert!(head.contains("Content-Security-Policy: sandbox allow-scripts") && head.contains("connect-src 'none'"), "{head}");
+    // A page that runs scripts never opens a window outside the sandbox.
+    assert!(!head.contains("allow-popups-to-escape-sandbox"), "{head}");
     assert!(req(port, "GET", &format!("/pages/{key}/plan/beta")).2.contains("beta review surface"), "a plan in review serves its review surface");
     assert!(req(port, "GET", &format!("/pages/{key}/review/alpha-inc1")).2.contains("alpha inc 1 review"));
     for bad in [
@@ -557,7 +559,10 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     assert!(!body.contains("PAGEKEY-SECRET") && !head.contains("allow-scripts"), "no key, no scripts");
 
     // Artifacts: claude.ai artifact links only, each once.
-    let (_, _, body) = req(s.port(), "GET", &format!("/pages/{key}/artifacts/links"));
+    let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/artifacts/links"));
+    // claude.ai's opener policy refuses a sandboxed window: its links open
+    // a normal one, and the page itself runs no scripts.
+    assert!(head.contains("allow-popups-to-escape-sandbox") && !head.contains("allow-scripts"), "{head}");
     assert!(body.contains("https://claude.ai/artifact/abc-123") && body.contains("https://claude.ai/artifact/chart-9") && body.contains("https://claude.ai/code/artifact/dash-1"), "{body}");
     assert!(!body.contains("evil.example") && !body.contains("example.com"), "other links dropped");
 
