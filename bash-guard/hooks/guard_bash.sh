@@ -77,13 +77,21 @@ shell_command() {
 # record names them, and a session's force-push allow is keyed by the session.
 # python3 prints them on the first two lines, then the command; a cwd with a
 # newline in it is dropped rather than misread.
+#
+# Every python3 here drops sys.path[0] before it imports anything: with -c that
+# is the session's cwd, and a json.py in the repo Claude works in once read
+# the payload as an empty command and waved everything through. -s -S skip
+# the user site and site's .pth files, part of every start on a Homebrew
+# python3. Not -I: its -E drops Apple's bytecode-cache prefix, and
+# /usr/bin/python3 then recompiles json on every call, twice as slow. The
+# guard runs before every Bash call.
 NL0=$'\n'
 cmd=""
 read_by=""
 sid=""
 pcwd=""
 if command -v python3 >/dev/null 2>&1; then
-  if got="$(printf '%s' "$payload" | python3 -c 'import json,sys
+  if got="$(printf '%s' "$payload" | python3 -s -S -c 'import sys; del sys.path[0]; import json,sys
 d=json.load(sys.stdin)
 c=(d.get("tool_input") or {}).get("command","")
 s=d.get("session_id") or ""
@@ -166,7 +174,7 @@ held_max=16384
 command -v python3 >/dev/null 2>&1 || held_max=2000
 held_cmd_json() {
   if [ "$held_max" -gt 2000 ]; then
-    printf '%s' "$cmd" | python3 -c 'import json,sys
+    printf '%s' "$cmd" | python3 -s -S -c 'import sys; del sys.path[0]; import json,sys
 b=sys.stdin.buffer.read()[:int(sys.argv[1])]
 sys.stdout.write(json.dumps(b.decode("utf-8","ignore")))' "$held_max" 2>/dev/null && return 0
   fi
@@ -177,7 +185,7 @@ sys.stdout.write(json.dumps(b.decode("utf-8","ignore")))' "$held_max" 2>/dev/nul
 # time, and two blocks in one second must not share one. Without python3,
 # whole seconds (date has no finer clock on macOS).
 held_at() {
-  python3 -c 'import time; print(time.time_ns() // 1000000)' 2>/dev/null || printf '%s000' "$(date +%s)"
+  python3 -s -S -c 'import sys; del sys.path[0]; import time; print(time.time_ns() // 1000000)' 2>/dev/null || printf '%s000' "$(date +%s)"
 }
 
 # write_state NAME TEXT: TEXT into the state folder as NAME, whole or not at

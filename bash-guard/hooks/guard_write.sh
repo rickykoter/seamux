@@ -16,7 +16,7 @@ payload="$(cat 2>/dev/null || true)"
 # first plain file_path or notebook_path string in the payload.
 path=""
 if command -v python3 >/dev/null 2>&1; then
-  path="$(printf '%s' "$payload" | python3 -c 'import json,os,sys
+  path="$(printf '%s' "$payload" | python3 -s -S -c 'import sys; del sys.path[0]; import json,os,sys
 d=json.load(sys.stdin)
 t=d.get("tool_input") or {}
 p=t.get("file_path") or t.get("notebook_path") or ""
