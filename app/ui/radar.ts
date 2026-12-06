@@ -390,9 +390,10 @@ export class RadarView {
 
   /** A contact's colour: its workspace's own, held to the scope's lightness band
    *  (--radar-c-lo/hi) so a pale or a dark one still reads on the ground and
-   *  under its letter; else a hue of the scope's own. */
+   *  under its letter; else (none, or one CSS can't read) a hue of the
+   *  scope's own, since a bad colour would void the whole oklch(from …). */
   private colour(c: Contact, i: number): string {
-    if (c.color) return `oklch(from ${c.color} clamp(var(--radar-c-lo), l, var(--radar-c-hi)) c h)`;
+    if (c.color && CSS.supports("color", c.color)) return `oklch(from ${c.color} clamp(var(--radar-c-lo), l, var(--radar-c-hi)) c h)`;
     return `oklch(var(--radar-l) var(--radar-ch) ${HUES[i % HUES.length]})`;
   }
 
