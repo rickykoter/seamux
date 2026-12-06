@@ -66,12 +66,22 @@ term.loadAddon(fit);
 term.loadAddon(new Unicode11Addon());
 term.unicode.activeVersion = "11";
 term.open(termEl);
-try {
-  const gl = new WebglAddon();
-  gl.onContextLoss(() => gl.dispose());
-  term.loadAddon(gl);
-} catch {
-  // DOM rows, then.
+withWebgl(term);
+
+/** Draw `t` with WebGL where it can; on a lost context it falls back to DOM
+ *  rows and `lost` runs (the history view sizes itself again then, since
+ *  DOM cells are wider). One helper for both terminals, so they draw alike. */
+function withWebgl(t: Terminal, lost?: () => void): void {
+  try {
+    const gl = new WebglAddon();
+    gl.onContextLoss(() => {
+      gl.dispose();
+      lost?.();
+    });
+    t.loadAddon(gl);
+  } catch {
+    // DOM rows, then.
+  }
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (term.options.theme = colours()));
 
@@ -133,6 +143,27 @@ const histTerm = new Terminal({
 histTerm.loadAddon(new Unicode11Addon());
 histTerm.unicode.activeVersion = "11";
 histTerm.open(histEl);
+// Drawn the way the live terminal is, so a cell is as wide in both and the
+// rows line up; the DOM renderer's cells come out a little wider, and the
+// same columns then ran past the pane's edge. Without WebGL, histSize still
+// keeps them inside the box.
+withWebgl(histTerm, () => {
+  if (hist.open) histSize(term.cols, term.rows);
+});
+/** The live terminal's size, but never more columns than the view's own
+ *  box holds. */
+function histSize(cols: number, rows: number, again = true): void {
+  // The cell as xterm measured it (what FitAddon reads too; FitAddon would
+  // also take 15px for a scrollbar this view doesn't show).
+  // If a later xterm moves that field, the drawn screen's width over its
+  // columns gives the same.
+  const drawn = histEl.querySelector(".xterm-screen")?.getBoundingClientRect().width ?? 0;
+  const cell = (histTerm as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } } } })._core?._renderService?.dimensions?.css?.cell?.width || (histTerm.cols > 0 ? drawn / histTerm.cols : 0);
+  const fits = cell > 0 ? Math.floor(histEl.clientWidth / cell) : 0;
+  histTerm.resize(Math.max(2, fits > 0 ? Math.min(cols, fits) : cols), rows);
+  // Not measured yet (it was hidden until now): size it again once drawn.
+  if (!fits && again) requestAnimationFrame(() => hist.open && histSize(term.cols, term.rows, false));
+}
 // Clicks and wheels on the view are the page's: focus stays on the live terminal.
 for (const el of [histEl, backBtn]) el.addEventListener("mousedown", (e) => e.preventDefault(), true);
 histEl.querySelector("textarea")?.setAttribute("tabindex", "-1");
@@ -174,7 +205,7 @@ function openHistory(): void {
   // Shown before it is sized and cleared: a hidden xterm measures nothing
   // and keeps drawing the rows it showed last time.
   histEl.hidden = backBtn.hidden = false;
-  histTerm.resize(term.cols, term.rows);
+  histSize(term.cols, term.rows);
   histTerm.reset();
   histTerm.write("\x1b[2mreading history…\x1b[0m");
   termEl.classList.add("scrolled");
@@ -258,7 +289,7 @@ histTerm.attachCustomWheelEventHandler((e) => {
 });
 term.onResize(({ cols, rows }) => {
   // The history view keeps the live terminal's size, so its rows line up.
-  if (hist.open) histTerm.resize(cols, rows);
+  if (hist.open) histSize(cols, rows);
   if (screen.s === "in" && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "resize", cols, rows }));
 });
 let fitTimer = 0;
