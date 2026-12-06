@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -128,11 +129,17 @@ with tempfile.TemporaryDirectory() as d:
     with redirect_stdout(out):
         res, _ = P.run_jobs([{"rid": "hang", "key": "hang", "section": None, "est": 1, "timeout": 1,
                               "cmd": f"sleep 30 & echo $! > {pidf}; wait"}], 1, False, d, root=d)
-    try:
-        os.kill(int(open(pidf).read()), 0)
-        alive = True
-    except (OSError, ValueError):
-        alive = False
+    # Killed is enough: on Linux the orphan can stay a zombie (ps state Z)
+    # until whatever adopted it reaps it, and a zombie still answers kill 0.
+    def running(pid):
+        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return bool(st) and not st.startswith("Z")
+    pid = int(open(pidf).read())
+    for _ in range(20):
+        alive = running(pid)
+        if not alive:
+            break
+        time.sleep(0.1)
     check("a job past its timeout fails, and its children go with it", res["hang"][0] == "timeout" and not alive, res)
 
     # Which probes get the prebuilt seamux: an `import crew_impl`, or node's
