@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -223,6 +223,8 @@ struct Shared {
     /// reads the Wake and several folders, and every list, stamp poll and
     /// video range would otherwise do it again.
     extras_cache: Mutex<Option<(Instant, Vec<pages::PageRef>)>>,
+    /// Set while one request gathers the extras: the others use the last list.
+    extras_gathering: AtomicBool,
 }
 
 /// How long gathered extra pages are reused.
@@ -274,7 +276,7 @@ impl Share {
             guests: Vec::new(),
             ended: None,
         };
-        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None) });
+        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false) });
         let a = sh.clone();
         std::thread::Builder::new().name("share-accept".into()).spawn(move || accept_loop(a, listener)).map_err(|e| e.to_string())?;
         let t = sh.clone();
@@ -800,11 +802,25 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
 
 /// The pages behind the switch, gathered at most every EXTRAS_FRESH.
 fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
-    if let Some((at, pages)) = sh.extras_cache.lock().unwrap().as_ref() {
+    let last = sh.extras_cache.lock().unwrap().clone();
+    if let Some((at, pages)) = &last {
         if at.elapsed() < EXTRAS_FRESH {
             return pages.clone();
         }
     }
+    // One gather at a time: while it runs, the others get the last list.
+    if sh.extras_gathering.swap(true, Ordering::SeqCst) {
+        if let Some((_, pages)) = last {
+            return pages;
+        }
+    }
+    struct Done<'a>(&'a AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _done = Done(&sh.extras_gathering);
     // Gathered without the lock held: one slow gather doesn't queue every
     // other guest's request behind it.
     let pages = sh.opts.extra_pages.as_ref().map(|f| f()).unwrap_or_default();

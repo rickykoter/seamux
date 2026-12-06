@@ -425,16 +425,24 @@ fn scrub_in(text: &str, homes: &[String], html: bool) -> String {
             i += 36;
             continue;
         }
-        // A token or key only as a link's parameter (after ? or &, or &amp;'s
-        // ;), and a session id only as a word of its own, long and with a
-        // digit: a chart's `o.key=Object.keys(t)` or a `session_manager` is
-        // left alone.
-        if let Some(t) = ["session_", "token=", "key="].iter().find(|t| rest.starts_with(**t)) {
+        // A secret's value: after a link's ?, & (or &amp;'s ;) any value of
+        // 6 or more; after a dash, underscore or space (--token=, API_KEY=)
+        // one of 8 or more with a digit in it. A session id only as a word of
+        // its own, long and with a digit. So a chart's `o.key=Object.keys(t)`,
+        // `var key=Object` or a `session_manager` is left alone.
+        let lower = |n: usize| rest.get(..n).map(|s| s.to_ascii_lowercase());
+        let name = ["session_", "token=", "key=", "secret=", "password="].into_iter().find(|t| lower(t.len()).as_deref() == Some(*t));
+        if let Some(t) = name {
             let val = &b[i + t.len()..];
             let n = val.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'-' || **c == b'_').count();
-            let cut = if *t == "session_" { starts && n >= 16 && val[..n].iter().any(|c| c.is_ascii_digit()) } else { b"?&;".contains(&prev) && n >= 6 };
+            let digit = val[..n].iter().any(|c| c.is_ascii_digit());
+            let cut = if t == "session_" {
+                &rest[..t.len()] == "session_" && starts && n >= 16 && digit
+            } else {
+                (b"?&;".contains(&prev) && n >= 6) || (b"-_ \t\n\"'".contains(&prev) && n >= 8 && digit)
+            };
             if cut {
-                out.push_str(t);
+                out.push_str(&rest[..t.len()]);
                 out.push('…');
                 i += t.len() + n;
                 continue;
@@ -508,6 +516,7 @@ mod tests {
         let code = "o.key=Object.keys(t);var session_manager=1;monkey=bananas;a.token=tokenize(x)";
         assert_eq!(scrub_with(code, &[]), code, "a chart's own code is left alone");
         assert_eq!(scrub_with("x?a=1&amp;key=abcdef123 y", &[]), "x?a=1&amp;key=… y");
+        assert_eq!(scrub_with("run --token=ghp_A1b2C3d4E5 and API_KEY=sk-12345678 then secret=hunter22a var key=Object", &[]), "run --token=… and API_KEY=… then secret=… var key=Object");
         assert_eq!(scrub_with("café — plain", &[&home]), "café — plain");
     }
 

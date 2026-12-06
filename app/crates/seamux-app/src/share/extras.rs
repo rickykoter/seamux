@@ -231,7 +231,7 @@ fn evidence(slug: &str) -> Vec<PageRef> {
             }
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        out.extend(files.into_iter().filter_map(|(label, f, mime)| file_page("evidence", &label, kind_of(mime), f, mime, &in_sealed)));
+        out.extend(files.into_iter().filter_map(|(label, f, mime)| file_page("evidence", &label, kind_of(mime), f, mime, &in_sealed)).take(MEDIA_MAX));
     }
     out
 }
