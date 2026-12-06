@@ -2,7 +2,7 @@
    with a reading pane over the terminal, and the ⌘B drop-down over the top
    of any view. */
 
-:root { --bosun-scrim: rgba(40, 34, 20, 0.18); }
+:root { --bosun-scrim: rgba(31, 35, 40, 0.18); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bosun-scrim: rgba(0, 0, 0, 0.5); } }
 :root[data-theme="dark"] { --bosun-scrim: rgba(0, 0, 0, 0.5); }
 
@@ -100,7 +100,7 @@
 }
 /* A report run's card: its head, a line per section with its dot, Run again.
    One that needs you carries a touch of amber on its edge. */
-.bosun-card.report.needs { border-color: color-mix(in srgb, var(--ef-yellow) 45%, var(--line)); }
+.bosun-card.report.needs { border-color: var(--ask); }
 .bosun-rep-head { display: flex; gap: 6px; align-items: center; min-width: 0; padding-right: 48px; color: var(--muted); font-size: var(--fs-1); }
 .bosun-rep-head .bosun-ico { flex: none; color: var(--accent-t); }
 .bosun-rep-title { color: var(--fg); font-weight: 600; font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -116,7 +116,7 @@
 .bosun-rep-text { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .bosun-rep-line.s-unchecked .bosun-rep-sec, .bosun-rep-line.s-unchecked .bosun-rep-text { color: var(--muted); font-style: italic; }
 .bosun-dot { flex: none; display: block; }
-.bosun-dot .fill { fill: var(--ef-yellow); }
+.bosun-dot .fill { fill: var(--ask); }
 .bosun-dot.s-ok .ring { stroke: var(--good); }
 .bosun-dot.s-unchecked .ring { stroke: var(--muted); }
 .bosun-rep-doc {
@@ -131,10 +131,10 @@
 /* The reading pane's list of sections. */
 .bosun-rep-list { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .bosun-rep-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--card); }
-.bosun-rep-item.s-needs { border-color: color-mix(in srgb, var(--ef-yellow) 45%, var(--line)); }
+.bosun-rep-item.s-needs { border-color: var(--ask); }
 .bosun-rep-item-h { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; }
 .bosun-rep-st { margin-left: auto; font-size: var(--fs-1); color: var(--muted); }
-.bosun-rep-item.s-needs .bosun-rep-st { color: var(--ef-text-yellow); font-weight: 600; }
+.bosun-rep-item.s-needs .bosun-rep-st { color: var(--ask-t); font-weight: 600; }
 .bosun-rep-item-t { margin: 0; color: var(--fg); line-height: 1.45; }
 .bosun-rep-item.s-unchecked .bosun-rep-item-t { color: var(--muted); font-style: italic; }
 .bosun-rep-item-why { margin: 2px 0 0; font-size: var(--fs-1); color: var(--muted); }
@@ -272,6 +272,9 @@
 /* ---- the reading pane: over the terminal, which stays live beneath ---- */
 .bosun-reader { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--bg); }
 .bosun-reader[hidden] { display: none; }
+/* The reader lies over the terminal; the terminal's share chip would float over
+   the reader's own bar (and its Run again), so it steps aside while it is open. */
+#bosun:has(.bosun-reader:not([hidden])) .share-bar { display: none; }
 .bosun-reader-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .bosun-bar-gap { flex: 1; }
 /* One button size across the tab: the reader's bar, the drop-down's header, Show older. */

@@ -3183,7 +3183,7 @@ checks.push(["an empty board does not say the same thing twice",
       /\bwave\b/.test(two) && /w-attend/.test(two) && twoN === "2 new" && waveAt === els.news.getAttribute("data-wave-at"), two + " / " + twoN]);
     checks.push(["notes: a log that lost its newest entries is not news", back === "2 new" && els.news.getAttribute("data-new") === "2"]);
     checks.push(["board.html: the closed line shows two lines of the newest note, and the wave stops under reduced motion",
-      /#news-lede\{[^}]*-webkit-line-clamp:2/.test(pageHtml) && /prefers-reduced-motion:no-preference\)\{\s*#news-lede\.wave/.test(pageHtml)]);
+      /#news-lede\{[^}]*-webkit-line-clamp:2/.test(pageHtml) && /prefers-reduced-motion:no-preference\)\{\s*#news-lede\{position:relative\}[\s\S]*#news-lede\.wave::after\{[^}]*animation:wake-line/.test(pageHtml)]);
   }
   checks.push(["board.html has the footer's targets inside a <details>",
     /<details id="news"[^>]*>[\s\S]*id="news-ttl"[\s\S]*id="news-lede"[\s\S]*id="news-body"[\s\S]*<\/details>/.test(pageHtml)]);

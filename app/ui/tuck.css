@@ -50,7 +50,7 @@
 
 .palette {
   position: fixed; inset: 0; z-index: 45; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;
-  background: color-mix(in srgb, var(--bg) 50%, transparent); backdrop-filter: blur(2px);
+  background: var(--scrim); backdrop-filter: blur(2px);
 }
 .palette[hidden] { display: none; }
 .palette-card {
@@ -126,7 +126,7 @@
 .search-p-v { min-width: 0; overflow-wrap: anywhere; }
 .search-p-ask {
   margin: 4px 0; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--ask) 55%, transparent); border-radius: 6px;
-  background: color-mix(in srgb, var(--ask) 10%, transparent); font-size: var(--fs-3);
+  background: var(--card); font-size: var(--fs-3);
 }
 .search-p-lines {
   margin: 4px 0 0; padding: 8px 10px; border-radius: 7px; background: var(--term); color: var(--term-fg);

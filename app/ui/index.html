@@ -16,7 +16,10 @@
         --on: var(--ef-bg1); --accent: var(--role-focus); --ask: var(--role-attend); --working: var(--role-working);
         /* The filled primary button: high-contrast neutral, so it never reads as a state. */
         --primary: var(--role-primary); --on-primary: var(--role-on-primary); --bad: var(--role-broken); --good: var(--role-done);
-        --card: var(--ef-bg1); --shade: rgba(0, 0, 0, 0.06);
+        --card: var(--ef-bg1); --shade: rgba(31, 35, 40, 0.14);
+        /* What a dialog lays over the page: dark mutes it toward the ground; light
+           dims it (GitHub's overlay), since a white wash over white was nothing. */
+        --scrim: rgba(31, 35, 40, 0.22);
         /* A dialog's edges: a line that holds in light too, and a field ground
            that parts from the card (the palette's lightest in light, darkest in dark). */
         --line2: var(--role-edge); --field: var(--ef-ink);
@@ -31,21 +34,15 @@
         --pane-bg-or: var(--pane-bg, var(--term)); --pane-fg-or: var(--pane-fg, var(--term-fg));
       }
       @media (prefers-color-scheme: dark) {
-        :root { --shade: rgba(0, 0, 0, 0.4); }
+        :root:not([data-theme="light"]) { --shade: rgba(0, 0, 0, 0.4); --scrim: color-mix(in srgb, var(--bg) 50%, transparent); }
       }
+      :root[data-theme="dark"] { --shade: rgba(0, 0, 0, 0.4); --scrim: color-mix(in srgb, var(--bg) 50%, transparent); }
       /* A workspace's own colour, where you are (Sheet.paintWs sets --ws-raw).
          Workspace colours run dark (Charcoal, Navy) and Everforest light, so
          --ws holds its lightness to a band that clears 3:1 on each theme's
          ground and keeps its chroma, so Charcoal stays a grey beside Navy. It is
          never a word colour: text stays on the text roles (ADR 0044). */
       :root { --ws-lo: 0.67; --ws-hi: 0.82; }
-      /* Regatta's two brand colours, from the app icon: the hull's gold and the
-         water's teal. They dress the mark and the wordmark only, never a state
-         or a button: amber is needs-you, and the primary button is neutral.
-         Light takes a deeper gold, so the hull keeps 3:1 on white. */
-      :root { --brand-hull: #dbbc7f; --brand-water: #7fbbb3; }
-      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --brand-hull: #a8822f; --brand-water: #1b7c83; } }
-      :root[data-theme="light"] { --brand-hull: #a8822f; --brand-water: #1b7c83; }
       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --ws-lo: 0.4; --ws-hi: 0.54; } }
       :root[data-theme="light"] { --ws-lo: 0.4; --ws-hi: 0.54; }
       [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) c h); --ws-odd: var(--ws); }
@@ -65,7 +62,12 @@
       /* The mark and the wordmark: the app's name where the window's title would
          be, so the top bar says which app this is. Not a control. */
       .brand { display: inline-flex; align-items: center; gap: 6px; margin: 0 10px 0 2px; flex: none; }
-      .mark { width: 16px; height: 16px; flex: none; }
+      /* The icon in small: its own slate tile in both themes, so the gold hull and
+         the teal cox read as the app's icon rather than a grey smudge. Regatta's
+         two brand colours (the hull's gold, the water's teal) live here and dress
+         the mark alone, never a state or a button: amber is needs-you, and the
+         primary button is neutral. */
+      .mark { width: 18px; height: 18px; flex: none; --brand-hull: #dbbc7f; --brand-water: #7fbbb3; }
       .wordmark { font-weight: 650; font-size: var(--fs-3); letter-spacing: 0.02em; color: var(--fg); }
       #strip { display: flex; gap: 2px; }
       .tab {
@@ -429,7 +431,7 @@
            six oars alternating sides, and the cox in the stern. -->
       <span class="brand" data-tauri-drag-region>
       <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="0.5" y="0.5" width="15" height="15" rx="4" fill="currentColor" opacity="0.18" />
+        <rect x="0" y="0" width="16" height="16" rx="4" fill="#2d353b" />
         <g transform="rotate(-45 8 8)">
           <path d="M5.4 8V3.6M6.9 8v4.4M8.4 8V3.6M9.9 8v4.4M11.4 8V3.6M12.9 8v4.4" stroke="var(--brand-hull)" stroke-width="0.9" stroke-linecap="round" />
           <path d="M1.8 8C4.6 6.6 11.4 6.6 14.2 8 11.4 9.4 4.6 9.4 1.8 8Z" fill="var(--brand-hull)" />

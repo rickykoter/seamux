@@ -159,8 +159,11 @@ function __boardRender(d, env) {
     // that is mid-turn, which is the honest shape for "working, cannot say how
     // far". A dial that HAS a percentage never spins -- it already answered.
     var indet = frac === null || frac === undefined;
+    // A turning dial keeps the wall clock's stroke: its start is set back by
+    // where the two-second stroke is now, so a push that redraws it does not
+    // snap it back to the catch, and every working dial rows in time.
     var head = '<svg class="dial' + (indet ? " pending" : "") +
-      '" width="26" height="26" viewBox="0 0 32 32">' +
+      '"' + (indet ? ' style="animation-delay:-' + (Date.now() % 2000) + 'ms"' : "") + ' width="26" height="26" viewBox="0 0 32 32">' +
       '<circle cx="16" cy="16" r="' + r + '" fill="none" style="stroke:var(--track)" stroke-width="3"/>';
     // A plan with no increments has nothing to fill. Show a dot, not a lying 0%.
     if (indet) {

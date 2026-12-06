@@ -2,7 +2,7 @@
    workspace form is. */
 .reclaim {
   position: fixed; inset: 0; z-index: 47; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;
-  background: color-mix(in srgb, var(--bg) 50%, transparent); backdrop-filter: blur(2px);
+  background: var(--scrim); backdrop-filter: blur(2px);
 }
 .reclaim[hidden] { display: none; }
 .reclaim-card {

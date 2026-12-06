@@ -1577,9 +1577,9 @@ const DP_ALIASES = `/* deep-plan's names for the palette: what a colour means is
 --good:var(--role-done);--warn:var(--role-attend);--bad:var(--role-broken);--mark:var(--role-attend);
 --good-t:var(--role-done-t);--warn-t:var(--role-attend-t);--bad-t:var(--role-broken-t);--mark-t:var(--role-attend-t);--accent-t:var(--role-link);--card:var(--ef-card);--card2:var(--ef-card2);--card3:var(--ef-card3);
 --primary:var(--role-primary);--on-primary:var(--role-on-primary);
---hl:rgba(167,192,128,.26);--hl-on:rgba(167,192,128,.5);--find:color-mix(in srgb,var(--role-focus) 30%,transparent);--find-on:var(--ef-orange);
+--hl:color-mix(in srgb,var(--role-done) 26%,transparent);--hl-on:color-mix(in srgb,var(--role-done) 50%,transparent);--find:color-mix(in srgb,var(--role-focus) 30%,transparent);--find-on:var(--ef-orange);
 --mono:var(--ef-mono)}
-:root[data-theme="light"]{--hl:rgba(141,161,1,.2);--hl-on:rgba(141,161,1,.38);color-scheme:light}
+:root[data-theme="light"]{color-scheme:light}
 :root[data-theme="dark"]{color-scheme:dark}
 `;
 
