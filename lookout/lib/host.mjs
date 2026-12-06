@@ -107,14 +107,15 @@ export function resolveSeamux(root, rel, { warn = true } = {}) {
   // git's answer depends only on the repository a folder is in, so it is kept
   // per repository: the nearest folder at or above with a .git entry (a repo,
   // a worktree or a submodule), else per folder. A plan's files in twenty
-  // folders cost one git call, not twenty.
+  // folders cost one git call, not twenty. git runs in that folder, which
+  // exists, so a folder not made yet cannot cache a failure for its repo.
   let key = base;
   for (let d = base; ; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, ".git"))) { key = d; break; }
     if (path.dirname(d) === d) break;
   }
   if (!seamuxGit.has(key)) {
-    const r = spawnSync("git", ["-C", base, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+    const r = spawnSync("git", ["-C", key, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
       { encoding: "utf8", timeout: 5000 });
     const [top, common] = r.status === 0 ? r.stdout.trim().split("\n") : [];
     seamuxGit.set(key, top && common ? { top, main: path.basename(common) === ".git" ? path.dirname(common) : "" } : null);
