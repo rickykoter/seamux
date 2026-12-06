@@ -43,7 +43,11 @@ function findPlaywright(root) {
   for (const from of tries) {
     try { createRequire(from).resolve("playwright"); return from; } catch { /* not here */ }
   }
-  const x = spawnSync("npx", ["--no-install", "-p", "playwright", "-c", "echo \"$PATH\""],
+  // --offline: npx's cache only. Without it npm asks the registry for the
+  // newest playwright on every lookup (--no-install still does), a network
+  // call from every doctor, and a cached copy that is not the newest then
+  // reads as missing.
+  const x = spawnSync("npx", ["--no-install", "--offline", "-p", "playwright", "-c", "echo \"$PATH\""],
     { encoding: "utf8", timeout: 20000, cwd: os.tmpdir() });
   const bin = x.status === 0 && (x.stdout || "").split(":").find(d => /node_modules\/\.bin$/.test(d.trim()) && fs.existsSync(path.join(d.trim(), "..", "playwright")));
   return bin ? path.join(bin.trim(), "..", "noop.js") : "";

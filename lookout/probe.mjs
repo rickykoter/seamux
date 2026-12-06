@@ -365,9 +365,11 @@ if (want("risk + groups")) {
   const hubEdges = hub.slice(1).map(f => ({ a: "m/mod0.js", b: f.path, weight: 1, why: "x", provider: "references" }));
   {
     const many = Array.from({ length: GR.REF_MAX_FILES + 1 }, (_, i) => F(`big/m${i}.js`));
-    const t0 = Date.now();
+    // CPU time, not the clock, which load from other probes stretches.
+    const t0 = process.cpuUsage();
     const e = GR.edges(many, { text: () => 'import x from "./m1.js";', findings: [] }, ["references"]).edges;
-    ok("edges: references is bounded on a sweeping change", e.length === 0 && Date.now() - t0 < 2000);
+    const u = process.cpuUsage(t0);
+    ok("edges: references is bounded on a sweeping change", e.length === 0 && (u.user + u.system) / 1000 < 2000);
   }
   ok("groups: a hub cannot swallow the whole change", Math.max(...GR.group(hub, hubEdges).map(g => g.files.length)) === GR.MAX_GROUP);
   {

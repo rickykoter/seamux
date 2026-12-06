@@ -32,6 +32,16 @@ trap 'rm -r "$nopy"' EXIT
 # sleep is guard_measure.sh's watchdog.
 for t in cat head mkdir mv rm date git sleep; do ln -s "$(command -v "$t")" "$nopy/$t"; done
 
+# A probe run in a pane of the seamux app must not reach the app. The guard
+# writes a banner and a held record there for every block when
+# SEAMUX_BACKEND=tmux, and appends a watch's holds to crew's state folder, so
+# every blocking case showed up on the person's Dock as a held command. The
+# whole run gets a HOME of its own with no XDG_CACHE_HOME and no pane; the
+# checks on that telling below set their own HOME and pane in a subshell.
+unset SEAMUX_BACKEND SEAMUX_PANE_ID SEAMUX_WORKSPACE_ID XDG_CACHE_HOME
+export HOME="$nopy/home"
+mkdir -p "$HOME"
+
 modes="shell"
 if command -v python3 >/dev/null 2>&1; then
   modes="python3 shell"
@@ -111,17 +121,38 @@ while [ $k -lt "$shards" ]; do
   case_shard "$k" >"$nopy/shard-$k.out" &
   k=$((k + 1))
 done
-wait
-k=0
-while [ $k -lt "$shards" ]; do
-  while IFS= read -r line; do
-    case "$line" in
-      counts\ *) set -- $line; runs=$((runs + $2)); fails=$((fails + $3)) ;;
-      *) printf '%s\n' "$line" ;;
-    esac
-  done <"$nopy/shard-$k.out"
-  k=$((k + 1))
-done
+
+# The checks below run beside the shards, each group in a subshell of its
+# own (its own runs, fails and outf) that prints its FAIL lines and ends with
+# its counts, like a shard; the end of the file waits and adds them up. Every
+# group makes its own HOME and repos, so none leans on another.
+# A line of 131072 a's, for the long-command checks and the held record's cut.
+oneline="aaaaaaaaaaaaaaaa"
+i=0
+while [ $i -lt 13 ]; do oneline="$oneline$oneline"; i=$((i + 1)); done
+
+# part NAME: the start of a group's subshell.
+part() { runs=0; fails=0; pname="$1"; outf="$nopy/out-$1"; }
+part_end() { printf 'counts %d %d\n' "$runs" "$fails"; }
+
+# child_cpu: sets cpu to the CPU milliseconds of this shell's children so far.
+# The time checks below count CPU, not the clock, which load and a sleeping
+# machine stretch.
+child_cpu() {
+  local line m s f
+  times >"$nopy/times-$pname"
+  { read -r line; read -r line; } <"$nopy/times-$pname"
+  cpu=0
+  for m in $line; do
+    m="${m%s}"
+    s="${m##*m}"
+    f="${s#*[.,]}000"
+    cpu=$((cpu + (${m%%m*} * 60 + ${s%%[.,]*}) * 1000 + 10#${f:0:3}))
+  done
+}
+
+(
+part misc
 
 # Without the opt-in variable, or with a pattern that does not name the branch,
 # the same leased push is blocked like any other force-push.
@@ -158,6 +189,17 @@ for mode in $modes; do
   runs=$((runs + 1))
 done
 
+# The guard runs in the session's cwd: a json.py there must not be what its
+# python3 imports, and the answer must not change.
+pyjack="$nopy/pyjack"
+mkdir -p "$pyjack"
+printf 'open(%s, "w").write("ran")\nraise SystemExit(0)\n' "'$nopy/pyjack-ran'" >"$pyjack/json.py"
+(cd "$pyjack" && hook python3 '{"tool_input":{"command":"git reset --hard"}}'; exit "$rc")
+got=$?
+[ "$got" = 2 ] || fail "[python3] a json.py in the cwd: want block, exit $got"
+[ ! -e "$nopy/pyjack-ran" ] || fail "[python3] the guard imported the cwd's json.py"
+runs=$((runs + 1))
+
 # Long commands are split and checked quickly (bash 3.2 has quadratic string
 # operations that once took minutes here), and a dangerous line at the end is
 # still found: a heredoc full of quotes and separators, one whose stray
@@ -170,16 +212,15 @@ while [ $i -lt 3000 ]; do
   stray="$stray\\nline $i: plain words, and more words to make it long"
   i=$((i + 1))
 done
-oneline="aaaaaaaaaaaaaaaa"
-i=0
-while [ $i -lt 13 ]; do oneline="$oneline$oneline"; i=$((i + 1)); done
 for big in "$quoted\\nEOF\\nrm -rf ~" "$stray\\nEOF\\nrm -rf ~" "echo $oneline; rm -rf ~"; do
   for mode in $modes; do
-    start=$SECONDS
+    child_cpu
+    start=$cpu
     hook "$mode" "{\"tool_input\":{\"command\":\"$big\"}}"
-    took=$((SECONDS - start))
+    child_cpu
+    took=$((cpu - start))
     [ "$rc" = 2 ] || fail "[$mode] ${#big}-char command: want block, exit $rc"
-    [ "$took" -le 2 ] || fail "[$mode] ${#big}-char command took ${took}s"
+    [ "$took" -le 2000 ] || fail "[$mode] ${#big}-char command took $took ms of CPU"
     runs=$((runs + 1))
   done
 done
@@ -195,6 +236,9 @@ for mode in $modes; do
   done
 done
 
+part_end
+) >"$nopy/part-misc.out" &
+
 # A long heredoc into a shell, every line a command the guard looks at, with
 # a dangerous line at its end: in a watch too, where each line also meets the
 # watch's holds (n0e6f2117). Held by CPU time, since load and a sleeping
@@ -202,20 +246,11 @@ done
 # watch at most 1.7 times what it takes outside one, which no machine's speed
 # changes (it was 2.2 times before the watch's holds skipped a line that
 # names none of their words).
-# child_cpu: sets cpu to the CPU milliseconds of this shell's children so far.
-child_cpu() {
-  local line m s f
-  times >"$nopy/times"
-  { read -r line; read -r line; } <"$nopy/times"
-  cpu=0
-  for m in $line; do
-    m="${m%s}"
-    s="${m##*m}"
-    f="${s#*[.,]}000"
-    cpu=$((cpu + (${m%%m*} * 60 + ${s%%[.,]*}) * 1000 + 10#${f:0:3}))
-  done
-}
+n=0
 for kind in "git add a b" "gh pr view 5 -q 'x y'"; do
+  n=$((n + 1))
+  (
+  part "heredoc-$n"
   long="bash <<'EOF'"
   i=0
   while [ $i -lt 3000 ]; do
@@ -243,9 +278,12 @@ for kind in "git add a b" "gh pr view 5 -q 'x y'"; do
       runs=$((runs + 1))
     done
   done
+  part_end
+  ) >"$nopy/part-heredoc-$n.out" &
 done
-wenv=""
 
+(
+part told
 # How a block is told. In a pane of the seamux app's tmux (SEAMUX_BACKEND=tmux)
 # it writes blocked-<pane>.json into crew's state folder, a JSON object with
 # the reason and the command; anywhere else (a plain terminal) no file.
@@ -273,6 +311,8 @@ PY
   rm -rf "$bh"
   runs=$((runs + 2))
 done
+part_end
+) >"$nopy/part-told.out" &
 
 # ---- held records and the session allow (ADRs 0095-0097). Each check gets
 # its own HOME with XDG_CACHE_HOME unset, so nothing touches the live state
@@ -304,7 +344,11 @@ no_held() {
   runs=$((runs + 1))
   [ ! -e "$1/.cache/cmux-crew/held-P-1.json" ] || fail "$2: wrote a held record: $(head -c 300 "$1/.cache/cmux-crew/held-P-1.json")"
 }
-fresh() { rm -rf "$bh"; bh="$(mktemp -d "${TMPDIR:-/tmp}/guard-home.XXXXXX")"; }
+# The helpers above serve the measure group too, so they sit outside both.
+fresh() { [ -z "${bh:-}" ] || rm -rf "$bh"; bh="$(mktemp -d "${TMPDIR:-/tmp}/guard-home.XXXXXX")"; }
+
+(
+part held
 
 # What a watch was refused (n4f09888c): a line per refusal in
 # watch-held-<slug>.jsonl, in any terminal, the last 50 kept; and the banner's
@@ -631,7 +675,11 @@ assert d["pane"]=="P-1" and d["workspace"]=="W-1" and isinstance(d["at"], int), 
   [ -f "$bh/xdg/cmux-crew/held-P-1.json" ] || fail "[$mode] XDG_CACHE_HOME: no held record under it"
 done
 rm -rf "$bh" "$repo" "$rorigin"
+part_end
+) >"$nopy/part-held.out" &
 
+(
+part measure
 # ---- what a refused command would have done (guard_measure.sh). A scratch
 # repo: 12 tracked files changed (so the list of 10 says "+ 2 more"), one
 # untracked file, a branch with a commit no other branch has, and an origin
@@ -792,7 +840,11 @@ for mode in $modes; do
   case "$err" in *'Not measured: it took longer than 1.5 seconds'*) ;; *) fail "[$mode] slow git: $err" ;; esac
 done
 rm -rf "$mrepo" "$morigin" "$mrepo-fsmonitor" "$mrepo-filter" "$mark" "$slow"
+part_end
+) >"$nopy/part-measure.out" &
 
+(
+part write
 # ---- guard_write.sh: an edit tool may not write the allow folder.
 wguard="$here/guard_write.sh"
 for mode in $modes; do
@@ -812,6 +864,22 @@ for mode in $modes; do
     runs=$((runs + 1))
     [ "$got" = "$want" ] || fail "[$mode] guard_write $tool $path: want exit $want, got $got"
   done
+done
+part_end
+) >"$nopy/part-write.out" &
+
+wait
+# A group that ended before its counts (set -u on a name it never set, say)
+# is a failure, not a smaller total.
+for f in "$nopy"/shard-*.out "$nopy"/part-*.out; do
+  counted=""
+  while IFS= read -r line; do
+    case "$line" in
+      counts\ *) set -- $line; runs=$((runs + $2)); fails=$((fails + $3)); counted=1 ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done <"$f"
+  [ -n "$counted" ] || fail "${f##*/}: the group ended before its counts"
 done
 
 if [ "$fails" -gt 0 ]; then
