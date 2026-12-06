@@ -110,9 +110,9 @@ A recipe in .seamux/verify.json with a pack mark is the pack's: change the pack'
 
 ## L19
 applies: **
-from: ship-and-land inc 7 (retry c8222cfe3), 2026-11-26
+from: ship-and-land inc 7 (retry c8222cfe3), 2026-11-26; share-guest-pages inc 3 (retry c8293a381), 2026-12-05
 
-When a scenarios check misses the same scenario twice and prints no hint, stop guessing: ask the person to read the judge's reasons and say what it found missing, and check whether the scenario asks for more than the plan promises, which is the person's to edit.
+When a scenarios check misses a scenario for a product cause and prints no hint, ask the person for the judge's reason before the next try, and check whether the scenario asks for more than the plan promises, which is the person's to edit. A fix that looks clean on your own data proves little: the judge builds its own world (a temp HOME, /private/var paths, system tools).
 
 ## L20
 applies: **
