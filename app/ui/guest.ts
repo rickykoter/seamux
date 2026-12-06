@@ -155,7 +155,10 @@ withWebgl(histTerm, () => {
 function histSize(cols: number, rows: number, again = true): void {
   // The cell as xterm measured it (what FitAddon reads too; FitAddon would
   // also take 15px for a scrollbar this view doesn't show).
-  const cell = (histTerm as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } } } })._core?._renderService?.dimensions?.css?.cell?.width ?? 0;
+  // If a later xterm moves that field, the drawn screen's width over its
+  // columns gives the same.
+  const drawn = histEl.querySelector(".xterm-screen")?.getBoundingClientRect().width ?? 0;
+  const cell = (histTerm as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } } } })._core?._renderService?.dimensions?.css?.cell?.width || (histTerm.cols > 0 ? drawn / histTerm.cols : 0);
   const fits = cell > 0 ? Math.floor(histEl.clientWidth / cell) : 0;
   histTerm.resize(Math.max(2, fits > 0 ? Math.min(cols, fits) : cols), rows);
   // Not measured yet (it was hidden until now): size it again once drawn.
