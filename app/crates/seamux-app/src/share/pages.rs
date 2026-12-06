@@ -252,10 +252,8 @@ pub fn artifacts_page(links: &[(String, String)]) -> String {
 /// it.
 pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serde_json::Value) -> String {
     let last = if verdicts["lastFull"].is_object() { &verdicts["lastFull"] } else { &verdicts["last"] };
-    // The host's home folder, as ~: a writer or judge may have quoted a path.
-    let home = crew_core::py::home().to_string_lossy().into_owned();
-    let tidy = |t: &str| if home.len() > 1 { t.replace(&home, "~") } else { t.to_string() };
-    let esc = |t: &str| esc(&tidy(t));
+    // Paths a writer or judge quoted are cut by scrub() as the page is
+    // served (a step of its own here once left "/private~/…" behind).
     let score_of = |id: &str| last["scores"].as_array().and_then(|a| a.iter().find(|s| s["id"] == id)).cloned();
     let threshold = last["threshold"].as_f64().unwrap_or(0.8);
     let rows: String = scenarios["scenarios"]
@@ -336,6 +334,9 @@ pub fn from_view(kind: &str, path: &str) -> Option<(String, String)> {
 // are cut: a home folder reads as ~, a temp path as <tmp>,
 // session ids as <id>, and a token= or key= value as "…".
 
+/// Folders whose paths say where things live on the host, cut to the last name.
+const SYSTEM_ROOTS: &[&str] = &["/opt/", "/usr/", "/etc/", "/Applications/", "/Library/", "/System/", "/Volumes/", "/nix/", "/root/", "/srv/", "/mnt/", "/Users/Shared/"];
+
 /// Where a path ends inside HTML or prose.
 fn path_end(b: &[u8], from: usize) -> usize {
     b[from..].iter().position(|c| c.is_ascii_whitespace() || b"\"'<>`)]&;,".contains(c)).map_or(b.len(), |n| from + n)
@@ -365,7 +366,7 @@ pub fn scrub_with(text: &str, homes: &[&str]) -> String {
         let prev = if i > 0 { b[i - 1] } else { b' ' };
         // A path starts where no name character runs into it.
         let starts = !(prev.is_ascii_alphanumeric() || b"._-".contains(&prev));
-        if let Some(h) = homes.iter().find(|h| rest.starts_with(**h) && b.get(i + h.len()).is_none_or(|c| *c == b'/' || !(c.is_ascii_alphanumeric() || *c == b'.' || *c == b'_' || *c == b'-'))) {
+        if let Some(h) = homes.iter().find(|h| starts && rest.starts_with(**h) && b.get(i + h.len()).is_none_or(|c| *c == b'/' || !(c.is_ascii_alphanumeric() || *c == b'.' || *c == b'_' || *c == b'-'))) {
             out.push('~');
             i += h.len();
             continue;
@@ -373,6 +374,15 @@ pub fn scrub_with(text: &str, homes: &[&str]) -> String {
         if starts && ["/private/", "/tmp/", "/var/folders/"].iter().any(|t| rest.starts_with(t)) {
             out.push_str("<tmp>");
             i = path_end(b, i);
+            continue;
+        }
+        // A system folder's path, as its last name: /opt/homebrew/bin/node -> …/node.
+        if starts && SYSTEM_ROOTS.iter().any(|t| rest.starts_with(t)) {
+            let end = path_end(b, i);
+            let path = text[i..end].trim_end_matches('/');
+            out.push_str("…/");
+            out.push_str(path.rsplit('/').next().unwrap_or(""));
+            i = end;
             continue;
         }
         // Anyone's home folder, not only this host's: /Users/<name>, /home/<name>.
@@ -457,6 +467,11 @@ mod tests {
         assert!(s.contains("~/other"), "another user's folder is cut too: {s}");
         let s = scrub_with("root /home/dev/repo/x.rs and /var/folders/q1/T/scn-1/repo/plan.md and /tmp/scn/w and /private/etc but src/tmp/keep and https://x.dev/tmp/keep", &[]);
         assert_eq!(s, "root ~/repo/x.rs and <tmp> and <tmp> and <tmp> but src/tmp/keep and https://x.dev/tmp/keep");
+        // The host's home inside its canonical temp path, as a test HOME is.
+        let real = format!("/private/var/folders/q1/T/{}", "h");
+        let short = &real["/private".len()..];
+        let s = scrub_with(&format!("root {real}/world/shop and {short}/x then /opt/homebrew/bin/node and /usr/local/bin/cargo, </p>"), &[&real, short]);
+        assert_eq!(s, "root ~/world/shop and ~/x then …/node and …/cargo, </p>");
         assert_eq!(scrub_with("café — plain", &[&home]), "café — plain");
     }
 
