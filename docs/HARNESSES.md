@@ -64,6 +64,9 @@ A profile always runs Claude Code. Its fields:
 
 **No keys in the file.** A value that looks like a key (an `sk-` or `AIza`
 prefix, or a long token) is refused when the file loads, in either layer.
+So is a key inside a longer value: a harness command's `--api-key …`, a
+`Bearer …` header, or a URL's password or `?key=…`. The refusal names
+where in the file it found the key, never the key itself.
 Write `"$NAME"` and export `NAME` in your shell, or keep the key in the
 router's own environment. regatta stores no key anywhere.
 

@@ -161,7 +161,7 @@ pub fn looks_secret(name: Option<&str>, value: &str) -> bool {
     if v.is_empty() || reference(v).is_some() {
         return false;
     }
-    if KEY_PREFIXES.iter().any(|p| v.starts_with(p)) {
+    if KEY_PREFIXES.iter().any(|p| v.starts_with(p)) || embedded_secret(v) {
         return true;
     }
     // A var named like a key holding a literal; a number (MAX_THINKING_TOKENS=0)
@@ -176,6 +176,55 @@ pub fn looks_secret(name: Option<&str>, value: &str) -> bool {
         return false;
     }
     v.len() >= 32 && !v.contains("://") && !v.contains('/') && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && v.chars().any(|c| c.is_ascii_digit()) && v.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// A literal that is a key, as a setting would hold one: not a reference, not
+/// a number, not a path.
+fn key_literal(v: &str) -> bool {
+    let v = v.trim_matches(|c| c == '"' || c == '\'');
+    v.len() >= 6 && reference(v).is_none() && !v.chars().all(|c| c.is_ascii_digit()) && !v.starts_with('/') && !v.starts_with('~')
+}
+
+/// A name that says its value is a key: KEY, TOKEN, … but not a key's file.
+fn key_name(name: &str) -> bool {
+    let n = name.trim_start_matches('-').to_ascii_uppercase();
+    secret_name(&n) && !n.contains("FILE") && !n.contains("PATH")
+}
+
+/// A key inside a longer value: a word of a command or a part of a URL that
+/// starts like a key, a flag or `name=` that names a key and gives it a
+/// literal (`--api-key X`, `?key=X`), `Bearer X`, or a URL's password. The
+/// long-run test is not applied to parts: account ids in gateway URLs are
+/// long runs too.
+fn embedded_secret(v: &str) -> bool {
+    let words: Vec<&str> = v.split_whitespace().collect();
+    for (i, w) in words.iter().enumerate() {
+        let next = words.get(i + 1).copied().unwrap_or("");
+        if (*w == "Bearer" || (w.starts_with('-') && key_name(w))) && key_literal(next) {
+            return true;
+        }
+        if let Some(url) = w.split_once("://").map(|(_, rest)| rest) {
+            let authority = url.split(['/', '?', '#']).next().unwrap_or("");
+            if let Some((user, _)) = authority.rsplit_once('@') {
+                if user.split_once(':').is_some_and(|(_, pass)| !pass.is_empty() && reference(pass).is_none()) {
+                    return true;
+                }
+            }
+        }
+        for part in w.split(['?', '&', ';', ',']) {
+            if let Some((n, x)) = part.split_once('=') {
+                if key_name(n.rsplit(['/', ':']).next().unwrap_or(n)) && key_literal(x) {
+                    return true;
+                }
+            }
+        }
+        if w.split(['=', '?', '&', '@', ':', '/', ',', ';', '"', '\''])
+            .any(|p| KEY_PREFIXES.iter().any(|k| !k.ends_with(' ') && p.starts_with(k) && p.len() > k.len() + 7))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Every string in the file that looks like a secret, as JSON paths. Never
@@ -1211,6 +1260,39 @@ mod tests {
         }
         let long = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7";
         assert!(looks_secret(Some("ANYTHING"), long));
+    }
+
+    #[test]
+    fn a_key_inside_a_command_or_a_url_is_refused() {
+        for (k, v) in [
+            ("command", "opencode --api-key sk-proj-abc123def456ghi"),
+            ("command", "agy --token=hunter2-literal"),
+            ("command", "curl -H 'Authorization: Bearer abcdef123456' x"),
+            ("ANTHROPIC_BASE_URL", "https://user:hunter2-pass@router.example/v1"),
+            ("ANTHROPIC_BASE_URL", "https://router.example/v1?key=AIzaSyD-abcdefghijklmnop12"),
+            ("ANTHROPIC_BASE_URL", "https://router.example/v1?api_key=abc123def456"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "x-api-key: sk-ant-abc123def456ghi"),
+        ] {
+            assert!(looks_secret(Some(k), v), "{k}={v}");
+            let text = json!({"schema": SCHEMA, "harnesses": {"opencode": {"command": "opencode"}}, "profiles": {"p": {"env": {k: v}}}}).to_string();
+            let e = parse(&text, Source::BuiltIn).unwrap_err();
+            assert!(!e.contains(v), "the refusal must not print the value: {e}");
+        }
+    }
+
+    #[test]
+    fn commands_and_urls_without_a_key_pass() {
+        for (k, v) in [
+            ("command", "opencode --model openai/gpt-6-mini --max-tokens 4000"),
+            ("command", "agy --api-key-file ~/.config/agy/key"),
+            ("command", "opencode --api-key $OPENCODE_KEY"),
+            ("ANTHROPIC_BASE_URL", "https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/gw/anthropic"),
+            ("ANTHROPIC_BASE_URL", "https://user:${ROUTER_PASS}@router.example/v1"),
+            ("ANTHROPIC_BASE_URL", "https://router.example/v1?key=$ROUTER_KEY"),
+            ("ANTHROPIC_MODEL", "openrouter/deepseek/deepseek-v4.1-flash-20261201"),
+        ] {
+            assert!(!looks_secret(Some(k), v), "{k}={v}");
+        }
     }
 
     #[test]
