@@ -1262,7 +1262,7 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
   # each profile's env references, never their values. Notes only: a missing
   # harness is one a person may never use.
   if [ ! -x "$SEAMUX" ]; then
-    note "no seamux to ask about harnesses and profiles"
+    note "no seamux CLI to ask about harnesses and profiles"
   else
     _merr="$(mktemp)"
     _mout="$("$SEAMUX" models doctor 2>"$_merr")"; _mrc=$?
@@ -1273,7 +1273,7 @@ sys.exit(0 if any(k.startswith("bash-guard@") and v for k,v in (d.get("enabledPl
         esac
       done <<<"$_mout"
     elif grep -q 'no tool named "models"' "$_merr"; then
-      note "this seamux has no models verb: update it to see harnesses and profiles"
+      note "this seamux CLI has no models verb: update it to see harnesses and profiles"
     elif [ "$_mrc" -ne 0 ]; then
       warn "seamux models doctor failed (exit $_mrc): $(head -1 "$_merr")"
     fi

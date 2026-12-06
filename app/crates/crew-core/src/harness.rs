@@ -234,7 +234,7 @@ pub fn parse(text: &str, source: Source) -> Result<(Vec<Harness>, Vec<Profile>),
     let top = v.as_object().ok_or_else(|| format!("{file}: must be a JSON object"))?;
     match top.get("schema").and_then(Value::as_str) {
         Some(SCHEMA) => {}
-        Some(other) => return Err(format!("{file}: schema is {other:?}; this seamux reads {SCHEMA}")),
+        Some(other) => return Err(format!("{file}: schema is {other:?}; this seamux CLI reads {SCHEMA}")),
         None => return Err(format!("{file}: no \"schema\": \"{SCHEMA}\"")),
     }
     let mut found = Vec::new();
@@ -545,7 +545,7 @@ impl Pick<'_> {
                     _ => {}
                 }
                 if r.model.is_some() {
-                    notes.push(format!("{} takes no model from seamux", h.name));
+                    notes.push(format!("{} takes no model from regatta", h.name));
                 }
                 cmd
             }
@@ -624,7 +624,7 @@ impl Pick<'_> {
             Kind::Claude => format!("{}{} -p --output-format json{}{} -- {p}", self.exports(), sh_quote(&h.command), m("--model"), ro("--permission-mode")),
             Kind::OpenCode => format!("{} run --format json{}{} {p}", sh_quote(&h.command), m("-m"), ro("--agent")),
             Kind::Agy => format!("{} -p {p} --output-format json{}{}", sh_quote(&h.command), m("--model"), ro("--mode")),
-            Kind::Generic => return Err(format!("{} has no headless mode seamux knows", h.name)),
+            Kind::Generic => return Err(format!("{} has no headless mode regatta knows", h.name)),
         };
         Ok(self.launch(line, self.model(model), vec![]))
     }
@@ -886,7 +886,7 @@ fn git_in(dir: &Path, args: &[&str]) -> Option<String> {
 pub fn agy_hooks_in(dir: &Path, seamux: &str) -> Result<PathBuf, String> {
     let file = dir.join(".agents").join("hooks.json");
     if git_in(dir, &["ls-files", "--error-unmatch", ".agents/hooks.json"]).is_some() {
-        return Err(format!("{} is committed; seamux leaves it alone", file.display()));
+        return Err(format!("{} is committed; regatta leaves it alone", file.display()));
     }
     let existing = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok());
     let v = agy_hooks_json(existing, seamux);

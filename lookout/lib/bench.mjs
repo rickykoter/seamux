@@ -141,9 +141,9 @@ export function profileEnv(name, dir = process.cwd()) {
   const r = spawnSync(bin, ["models", "env", name, "--json", "--dir", dir], { encoding: "utf8", timeout: 15000 });
   if (r.error) return { error: `profile ${name}: could not run ${bin} (${r.error.code || r.error.message})` };
   if (r.status !== 0 && /no tool named "models"/.test(r.stderr || ""))
-    return { error: `profile ${name}: ${bin} is older than models profiles; update seamux (./install.sh --app) and run again` };
+    return { error: `profile ${name}: ${bin} is older than models profiles; update the regatta app (./install.sh --app) and run again` };
   if (r.status !== 0) return { error: `profile ${name}: ${(r.stderr || "").trim().replace(/^seamux models: /, "") || `exit ${r.status}`}` };
-  try { return { env: JSON.parse(r.stdout) }; } catch { return { error: `profile ${name}: seamux printed no env` }; }
+  try { return { env: JSON.parse(r.stdout) }; } catch { return { error: `profile ${name}: the seamux CLI printed no env` }; }
 }
 
 function lookout(engine, env, cwd, args, input) {

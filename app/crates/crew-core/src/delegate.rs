@@ -103,7 +103,7 @@ fn answer_of(kind: Kind, out: &str) -> Result<String, String> {
             let last = step.trim().to_string();
             if last.is_empty() { Err("opencode stopped before its last step wrote an answer".into()) } else { Ok(last) }
         }
-        Kind::Generic => Err("a generic harness has no headless mode seamux knows".into()),
+        Kind::Generic => Err("a generic harness has no headless mode regatta knows".into()),
     }
 }
 

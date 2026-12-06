@@ -1,10 +1,10 @@
-# Other vendors' agents in seamux
+# Other vendors' agents in regatta
 
-seamux can run an agent from another vendor in a pane, beside your Claude
+regatta can run an agent from another vendor in a pane, beside your Claude
 sessions. It works in two ways:
 
 - **A native harness.** OpenCode or Antigravity (`agy`) runs as itself, with
-  its own login and its own models. seamux reads its state from that CLI's
+  its own login and its own models. regatta reads its state from that CLI's
   hooks or event stream, so the board knows when it is working or waiting
   on you.
 - **A router profile.** Claude Code runs as usual, but its env points it at a
@@ -65,7 +65,7 @@ A profile always runs Claude Code. Its fields:
 **No keys in the file.** A value that looks like a key (an `sk-` or `AIza`
 prefix, or a long token) is refused when the file loads, in either layer.
 Write `"$NAME"` and export `NAME` in your shell, or keep the key in the
-router's own environment. seamux stores no key anywhere.
+router's own environment. regatta stores no key anywhere.
 
 ## Starting a pane
 
@@ -91,7 +91,7 @@ and, for a profile, the slot map.
 ## Signing in
 
 Each harness signs in its own way, and the first run of each is yours to
-answer: seamux never drives a terms screen or a login.
+answer: regatta never drives a terms screen or a login.
 
 - **agy:** run `agy` once in a terminal. It walks through Google's terms and
   a data-use choice, then signs in with your Google account.
@@ -146,7 +146,7 @@ in its own UI (`ccr ui`), start it with `ccr start`, and make a client key on
 its API Keys page. A profile then sets `ANTHROPIC_BASE_URL` to the gateway
 and `ANTHROPIC_AUTH_TOKEN` to a `$NAME` reference for that key, such as
 `$CCR_KEY`.
-These details come from its documentation (December 2026); seamux was tested
+These details come from its documentation (December 2026); regatta was tested
 live with LiteLLM only.
 
 ## Delegating from a Claude session
@@ -179,15 +179,15 @@ plan file. In each case no file appeared in the worktree.
 ## What's ungated
 
 deep-plan's edit gate and bash-guard are Claude Code hooks. OpenCode and agy
-don't load them, so in a worktree a live deep-plan guards, seamux refuses to
+don't load them, so in a worktree a live deep-plan guards, regatta refuses to
 start either one, or delegate to it, unless you pass `--ungated`. Passing it
 means you take responsibility for that agent's edits. Such a pane wears an
 outlined warning mark on the board and the Dock tab until it closes. A
 router profile runs Claude Code, hooks included, so it is never refused.
 
-## seamux's own headless runs on a profile
+## regatta's own headless runs on a profile
 
-The Claude runs seamux makes for itself can take a profile too. Each merges
+The Claude runs regatta makes for itself can take a profile too. Each merges
 the profile's env into its run and records the profile beside the model:
 
 - deep-plan's scenario writer, reviser and judge: `"profile"` in the repo's
@@ -213,7 +213,7 @@ read it there.
 ## What each CLI does: the spike's findings
 
 These are the findings from the spike that opened the `harness-vendors`
-plan, run by hand on 2026-12-05 before any seamux code depended on them.
+plan, run by hand on 2026-12-05 before any regatta code depended on them.
 Versions drift (agy updates itself in the background), so re-check a
 finding against the version named before you build on it.
 
@@ -232,7 +232,7 @@ finding against the version named before you build on it.
 PATH line to both `~/.zshrc` and `~/.zprofile`. A second run does nothing;
 agy updates itself. The first interactive run walks through a color scheme,
 then Google's terms and a data-use checkbox that starts ticked. That screen is
-the person's to answer, so seamux must not drive it. After sign-in, `agy -p`
+the person's to answer, so regatta must not drive it. After sign-in, `agy -p`
 works without a TTY.
 
 **Hooks need a file in the working folder.** `--settings <json|file>` applies
@@ -243,7 +243,7 @@ Error: --settings: unknown setting "hooks"
 ```
 
 A workspace file, `.agents/hooks.json`, does load (agy's log says `loaded 1
-named hooks from 1 hooks.json file(s)`). For a pane, seamux writes that file
+named hooks from 1 hooks.json file(s)`). For a pane, regatta writes that file
 into the worktree and lists it in `.git/info/exclude`. Parse errors show up
 only in `~/.gemini/antigravity-cli/cli.log`.
 
@@ -280,7 +280,7 @@ and `hookEventName`. Tool events add `toolCall {id, name, args}`; Stop adds
 **No event marks an approval wait.** With a rule that asks first, PreToolUse
 fired, agy showed `Requesting permission for:` / `Run this command?`, nothing
 fired while it waited, and PostToolUse fired after the answer (22 s later in
-the run). seamux reads a PreToolUse with no PostToolUse, while the pane shows
+the run). regatta reads a PreToolUse with no PostToolUse, while the pane shows
 that prompt, as needs_input, and falls back to working, never to idle.
 Per-session permission rules do work through `--settings`, for example
 `{"permissions": {"ask": ["command(touch)"]}}`.
@@ -389,4 +389,4 @@ What happened:
 
 The same profile shape reaches OpenAI's models, Codex models included, by
 pointing a LiteLLM `model_name` at an `openai/…` model with the person's own
-key in the router's environment. seamux stores no key.
+key in the router's environment. regatta stores no key.

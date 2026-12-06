@@ -639,7 +639,7 @@ Profiles live in `~/.config/seamux/models.json` and a repo's
 `.seamux/models.json`, which never hold a key: a value is a `$NAME` read
 from your shell. A Claude session can hand work to one with `seamux
 delegate`. OpenCode and agy don't run deep-plan's gate or bash-guard, so
-seamux starts them in a plan's worktree only with `--ungated`.
+regatta starts them in a plan's worktree only with `--ungated`.
 [docs/HARNESSES.md](docs/HARNESSES.md) is the guide: the models file, each
 harness's sign-in, router setup, delegating, and what each CLI was found to
 do.

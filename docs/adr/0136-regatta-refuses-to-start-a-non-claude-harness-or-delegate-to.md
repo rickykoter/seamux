@@ -1,4 +1,4 @@
-# 0134. seamux refuses to start a non-Claude harness, or delegate to one, in a worktree an active deep-plan guards, unless `--ungated` is passed. The board marks such a pane ungated.
+# 0136. regatta refuses to start a non-Claude harness, or delegate to one, in a worktree an active deep-plan guards, unless `--ungated` is passed. The board marks such a pane ungated.
 
 Date: 2026-12-06
 

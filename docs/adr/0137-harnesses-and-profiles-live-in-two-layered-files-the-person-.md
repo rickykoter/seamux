@@ -1,4 +1,4 @@
-# 0135. Harnesses and profiles live in two layered files: the person's `~/.config/seamux/models.json`, and a repo's committed `.seamux/models.json`. The person's entry wins on a name clash. Neither file may hold a secret value.
+# 0137. Harnesses and profiles live in two layered files: the person's `~/.config/seamux/models.json`, and a repo's committed `.seamux/models.json`. The person's entry wins on a name clash. Neither file may hold a secret value.
 
 Date: 2026-12-06
 
@@ -8,7 +8,7 @@ Accepted
 
 ## Context
 
-seamux keeps a person's config under ~/.config (adapters at ~/.config/seamux/adapters) and a repo's under .seamux/.
+regatta keeps a person's config under ~/.config (adapters at ~/.config/seamux/adapters) and a repo's under .seamux/.
 
 ## Decision
 
