@@ -133,6 +133,37 @@
   --term-8: #57606a; --term-9: #a40e26; --term-10: #1a7f37; --term-11: #633c01; --term-12: #0550ae; --term-13: #6639ba; --term-14: #136061; --term-15: #ffffff;
   --term-22: #c8f0d1; --term-52: #ffdcd7; --term-28: #a6e4b4; --term-88: #ffc0b9; --term-236: #ebeef1; --term-237: #e3e8ec;
 }
+/* daylight */
+/* Daylight: Everforest's own light, the cream page seamux first wore. The
+   app sets it beside data-theme="light" (data-daylight on the root), so every
+   light rule still holds and only these values change. Last, so it wins. */
+:root[data-daylight] {
+  --ef-bg-dim: #efebd4; --ef-bg: #fdf6e3; --ef-bg1: #f4f0d9; --ef-bg2: #efebd4; --ef-bg3: #e6e2cc;
+  --ef-fg: #5c6a72; --ef-dim: #829181; --ef-faint: #a6b0a0; --ef-grey0: #a6b0a0; --ef-grey2: #829181;
+  --ef-line: #e6e2cc; --ef-line2: #c9cdb6; --ef-card: #efebd4; --ef-card2: #f4f0d9; --ef-card3: #e6e2cc;
+  --ef-red: #f85552; --ef-orange: #f57d26; --ef-yellow: #dfa000; --ef-green: #8da101;
+  --ef-aqua: #35a77c; --ef-blue: #3a94c5; --ef-purple: #df69ba;
+  --ef-accent: #3a94c5; --ef-good: #8da101; --ef-warn: #c08000; --ef-bad: #f85552; --ef-mark: #a77c00;
+  --ef-bg-red: #fde3da; --ef-bg-green: #f0f1d2; --ef-bg-yellow: #faedcd; --ef-bg-blue: #e9f0e9; --ef-bg-visual: #eaedc8;
+  --ef-ink: #fffbef;
+  --ef-text: #3e4a51; --ef-text-dim: #4f5b51; --ef-text-faint: #5c6a72;
+  --ef-text-red: #ae3b39; --ef-text-orange: #9a4e18; --ef-text-yellow: #815d00; --ef-text-green: #5d6a01;
+  --ef-text-aqua: #247053; --ef-text-blue: #296a8d; --ef-text-purple: #98477e;
+  --ef-text-accent: #296a8d; --ef-text-good: #5d6a01; --ef-text-warn: #875a00; --ef-text-bad: #ae3b39; --ef-text-mark: #805e00;
+  --role-attend: #946c00; --role-attend-t: #7a5800;
+  --role-working: #2a8079; --role-working-t: #22675f;
+  --role-done: #6f7f00; --role-done-t: var(--ef-text-green);
+  --role-broken: #d94a47; --role-broken-t: var(--ef-text-red);
+  --role-text: var(--ef-text); --role-text-quiet: var(--ef-text-dim);
+  --role-line: #ddd8bf; --role-edge: #b9bea6;
+  --role-primary: var(--ef-fg); --role-on-primary: var(--ef-ink);
+  --role-link: #22675f; --role-focus: #2a8079;
+  --term-bg: #efebd4; --term-text: #3e4a51; --term-cursor: #9a4e18; --term-cursor-text: #efebd4;
+  --term-selection: #c9d8c6; --term-selection-text: #3e4a51;
+  --term-0: #2f3a40; --term-1: #ae3b39; --term-2: #5d6a01; --term-3: #815d00; --term-4: #296a8d; --term-5: #98477e; --term-6: #247053; --term-7: #3e4a51;
+  --term-8: #545f58; --term-9: #9c2f2d; --term-10: #4f5a00; --term-11: #6f5000; --term-12: #215b79; --term-13: #843a6c; --term-14: #1d5f46; --term-15: #fffbef;
+  --term-22: #d7d9a1; --term-52: #f1cebb; --term-28: #c4ca77; --term-88: #f2b6a6; --term-236: #e6e2cc; --term-237: #e0dcc3;
+}
 /* everforest:end */
 :root{
   --bg:var(--ef-bg); --card:var(--ef-bg1); --card2:var(--ef-bg2); --line:var(--ef-line); --ink:var(--ef-text);
@@ -254,6 +285,9 @@ svg.mk{flex:none;width:10px;height:10px}
 <div class="tip" id="tip" hidden></div>
 <script id="boot" type="application/json">__BOOT__</script>
 <script>
+// Daylight: the regatta app that frames this page says when its cream light is on (appearance.ts).
+typeof addEventListener==="function"&&addEventListener("message",function(e){if(e.source!==parent||!e.data||typeof e.data.regattaDaylight!=="boolean")return;var d=document.documentElement;if(e.data.regattaDaylight)d.setAttribute("data-daylight","");else d.removeAttribute("data-daylight")});
+
 /*__RUN_JS__*/
 </script>
 </body>

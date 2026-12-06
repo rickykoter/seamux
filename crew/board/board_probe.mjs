@@ -3197,6 +3197,14 @@ checks.push(["an empty board does not say the same thing twice",
     checks.push(["board.html: the closed line shows two lines of the newest note, and the wave stops under reduced motion",
       /#news-lede\{[^}]*-webkit-line-clamp:2/.test(pageHtml) && /prefers-reduced-motion:no-preference\)\{\s*#news-lede\{position:relative[^}]*\}[\s\S]*#news-lede\.wave::after\{[^}]*animation:wake-line/.test(pageHtml)]);
   }
+  // Daylight, the app's cream light: the board carries its own tokens for it,
+  // and each page the app frames listens for the app saying it is on.
+  checks.push(["board.html: Daylight's own tokens come last, after the light palette",
+    pageHtml.lastIndexOf(":root[data-daylight]{") > pageHtml.lastIndexOf(':root[data-theme="light"]{')]);
+  for (const f of ["agent.html", "run.html", "runs.html", "usage.tmpl.html", "artifacts.tmpl.html"]) {
+    checks.push([`${f}: listens for the app's Daylight`,
+      /addEventListener\("message",function\(e\)\{if\(e\.source!==parent[^}]*regattaDaylight/.test(readFileSync(join(HERE, f), "utf8"))]);
+  }
   checks.push(["board.html has the footer's targets inside a <details>",
     /<details id="news"[^>]*>[\s\S]*id="news-ttl"[\s\S]*id="news-lede"[\s\S]*id="news-body"[\s\S]*<\/details>/.test(pageHtml)]);
 }
