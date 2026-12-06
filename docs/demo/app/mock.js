@@ -1483,7 +1483,6 @@ const handlers = {
     return { kind: "html", title: "totals-report.html", data: `data:text/html;base64,${btoa(page)}` };
   },
   wake_keep: () => ({ path: `${HOME}/.claude/crew/kept/coupon-totals.json` }),
-  wake_keep_all: () => ({ results: [{ ok: true }] }),
   wake_publish: () => "publishing needs a real Claude account",
 
   review_jobs: () => jobs,

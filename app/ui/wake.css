@@ -267,14 +267,14 @@
 .w-calm-ok { color: var(--good-t); font-weight: 700; }
 .w-needs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .w-need { min-width: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--ask); background: var(--card); cursor: pointer; display: grid; gap: 2px; }
-.w-need.n-risk, .w-need.n-pr { border-color: color-mix(in srgb, var(--bad-t) 60%, var(--line)); }
+.w-need.n-pr { border-color: color-mix(in srgb, var(--bad-t) 60%, var(--line)); }
 .w-need:hover { background: color-mix(in srgb, var(--fg) 5%, var(--card)); }
 .w-need-t { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
 .w-need-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-need-t .w-act { margin-left: auto; flex: none; }
 .w-need-s { font-size: var(--fs-2); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.w-need.n-landing .w-need-s, .w-need.n-review .w-need-s { color: var(--ask-t); }
-.w-need.n-risk .w-need-s, .w-need.n-pr .w-need-s { color: var(--bad-t); }
+.w-need.n-landing .w-need-s, .w-need.n-review .w-need-s, .w-need.n-plan .w-need-s { color: var(--ask-t); }
+.w-need.n-pr .w-need-s { color: var(--bad-t); }
 
 /* Reviews: live ones by stage, past ones searchable. */
 .w-rv, .w-past { padding: 7px 10px; cursor: pointer; border-top: 1px solid var(--line); }

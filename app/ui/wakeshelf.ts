@@ -181,7 +181,7 @@ export type Need =
   | { key: string; kind: "landing"; title: string; n: number; stage: string; recipe: string }
   | { key: string; kind: "pr"; title: string; n: number; why: string }
   | { key: string; kind: "review"; title: string; id: string; findings: number; why: string }
-  | { key: string; kind: "risk"; title: string; rows: ShelfRow[] };
+  | { key: string; kind: "plan"; title: string; slug: string; why: string };
 
 export type LaneState = "done" | "now" | "needs" | "failed" | "none";
 export type Lane = {
@@ -261,13 +261,14 @@ export function needsOf<R extends ShelfRow>(inp: Input<R>): Need[] {
       out.push({ key: `needreview:${r.id}`, kind: "review", title: reviewName(r), id: r.id,
         findings: r.stage === "ask" ? r.addressed : r.closeIds.length, why: stageSaid(r) });
   }
-  const risk = inp.rows.filter((r) => r.state === "risk");
-  if (risk.length) {
-    // Said as the shelves count them: files, and pictures and recordings.
-    const pics = risk.filter((r) => shelfOf(r.kind) === "pictures").length;
-    const files = risk.length - pics;
-    const said = [files ? `${files} file${files === 1 ? "" : "s"}` : "", pics ? `${pics} picture${pics === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
-    out.push({ key: "risk", kind: "risk", title: `${said} will be lost`, rows: risk });
+  // A plan whose scenarios have revisions waiting on the person: the
+  // scenarios page asks them to take or leave each one. Files at risk are
+  // not here: their rows say "at risk" on Files and Pictures.
+  for (const p of inp.plans) {
+    const w = p.scenarios?.waiting ?? 0;
+    if (w > 0)
+      out.push({ key: `needplan:${p.slug}`, kind: "plan", title: p.title || p.slug, slug: p.slug,
+        why: `${w} scenario revision${w === 1 ? "" : "s"} to answer` });
   }
   return out;
 }
