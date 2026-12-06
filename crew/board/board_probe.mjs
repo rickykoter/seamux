@@ -787,7 +787,8 @@ checks.push(["a broken card whose first chip is only jump fills nothing, folded 
     /var\(--pri\)/.test(rb(".row.attend .chip.pri::after")) && !/--attend/.test(rb(".row.attend .chip.pri::after"))]);
   // An endless animation of anything else repaints the page on every frame.
   const frames = (n) => (css.match(new RegExp("@keyframes " + n + "\\{((?:[^{}]*\\{[^}]*\\})*)\\}")) || [])[1] || "";
-  const moves = (n) => [...new Set([...frames(n).matchAll(/([\w-]+):/g)].map((m) => m[1]))].join();
+  // A keyframe's own easing (the dial's stroke) is timing, not a property that moves.
+  const moves = (n) => [...new Set([...frames(n).matchAll(/([\w-]+):/g)].map((m) => m[1]).filter((p) => p !== "animation-timing-function"))].join();
   checks.push(["the halo and the working dial move only by opacity and transform, on a layer of their own",
     moves("breathe") === "opacity" && moves("sweep") === "transform" &&
     /will-change:opacity/.test(rb(".row.attend .chip.pri::after")) &&
@@ -867,7 +868,13 @@ checks.push(["the worktree colour draws no dot and no stripe: a corner wash on e
 checks.push(["a new card blooms its colour once, never on the first push, and never under reduced motion",
   /if \(!first && !seen\[id\] && !el\.getAttribute\("data-in"\)\) el\.classList\.add\("fresh"\)/.test(script) &&
   /\.row\.owned\.fresh::after\{[^}]*animation:bloom/.test(css) &&
-  /prefers-reduced-motion:reduce\)\{[\s\S]*\.row\.owned\.fresh::after\{animation:none\}/.test(css)]);
+  /prefers-reduced-motion:reduce\)\{[\s\S]*\.row\.owned\.fresh::after,[^{]*\{animation:none\}/.test(css)]);
+// ...and its wake: the two lines of a boat's wake cross it once, as they do a
+// card that turns done, only under motion.
+checks.push(["a new or finished card's wake crosses it once, and never under reduced motion",
+  /prefers-reduced-motion:no-preference\)\{\s*\.row\.fresh,\.row\.ripple\{isolation:isolate\}/.test(css) &&
+  /\.row\.fresh::before,\.row\.ripple::before\{[^}]*animation:wake [^}]* 1 /.test(css) &&
+  /prefers-reduced-motion:reduce\)\{[\s\S]*\.row\.fresh::before,\.row\.ripple::before[^{]*\{animation:none\}/.test(css)]);
 // The header is the jump with no arrow: its ground lifts on hover.
 checks.push(["no arrow on any header, and no rule for one; the hover ground is the cue",
   !/\.go\b/.test(css) && /\.top\.jumps:hover\{background:/.test(css)]);
@@ -3155,6 +3162,29 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["notes: an empty log hides the footer", els.news.hidden === true]);
   render({ rows: [], quiet: "" });
   checks.push(["notes: a push without notes (an old collector) hides it too", els.news.hidden === true]);
+  // The wave: a note newer than the last push's newest waves the closed line
+  // once; notes in one push or close pushes share one wave and are counted.
+  {
+    mk("news-new");
+    els.news = mk("news");
+    render({ rows: [], quiet: "", notes: NOTES });
+    const firstWave = els["news-lede"].className;
+    const later1 = { ...NOTES[0], at: NOW + 1000, title: "web · done", kind: "finished" };
+    const later2 = { ...NOTES[0], at: NOW + 2000, title: "api · waiting on you" };
+    render({ rows: [], quiet: "", notes: [later1, ...NOTES] });
+    const one = els["news-lede"].className, oneN = els["news-new"].textContent;
+    render({ rows: [], quiet: "", notes: [later2, later1, ...NOTES] });
+    const two = els["news-lede"].className, twoN = els["news-new"].textContent, waveAt = els.news.getAttribute("data-wave-at");
+    render({ rows: [], quiet: "", notes: NOTES });
+    const back = els["news-new"].textContent;
+    checks.push(["notes: the first push does not wave (a reload is not news)", !/wave/.test(firstWave), firstWave]);
+    checks.push(["notes: a newer note waves the closed line once, in working's colour", /\bwave\b/.test(one) && !/w-attend/.test(one) && oneN === "", one + " / " + oneN]);
+    checks.push(["notes: a second note close behind joins the same wave and is counted; a call on you waves amber",
+      /\bwave\b/.test(two) && /w-attend/.test(two) && twoN === "2 new" && waveAt === els.news.getAttribute("data-wave-at"), two + " / " + twoN]);
+    checks.push(["notes: a log that lost its newest entries is not news", back === "2 new" && els.news.getAttribute("data-new") === "2"]);
+    checks.push(["board.html: the closed line shows two lines of the newest note, and the wave stops under reduced motion",
+      /#news-lede\{[^}]*-webkit-line-clamp:2/.test(pageHtml) && /prefers-reduced-motion:no-preference\)\{\s*#news-lede\.wave/.test(pageHtml)]);
+  }
   checks.push(["board.html has the footer's targets inside a <details>",
     /<details id="news"[^>]*>[\s\S]*id="news-ttl"[\s\S]*id="news-lede"[\s\S]*id="news-body"[\s\S]*<\/details>/.test(pageHtml)]);
 }

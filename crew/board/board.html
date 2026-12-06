@@ -597,6 +597,19 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
   background:radial-gradient(130% 160% at 0 0,color-mix(in oklch,var(--own-w) 45%,transparent),transparent 70%);
   opacity:0;animation:bloom 520ms cubic-bezier(.23,1,.32,1) 200ms 1 backwards}
 @keyframes bloom{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
+/* A wake: when a workspace arrives (.fresh) or finishes (.ripple), the two
+   lines of a boat's wake pass across its card once, left to right, in the
+   worktree's colour on arrival and done's green on finishing. Only under
+   motion; the reduced-motion board shows the card as it is. */
+@media (prefers-reduced-motion:no-preference){
+.row.fresh,.row.ripple{isolation:isolate}
+.row.fresh::before,.row.ripple::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;
+  --wake:color-mix(in oklch,var(--own-w,var(--running)) 45%,transparent);
+  background:linear-gradient(104deg,transparent 42%,var(--wake) 45.5%,transparent 47.5%,transparent 50%,var(--wake) 53%,transparent 56%) 100% 0/320% 100% no-repeat;
+  opacity:0;animation:wake 1.1s cubic-bezier(.23,1,.32,1) 260ms 1 backwards}
+.row.ripple::before{--wake:color-mix(in oklch,var(--done) 45%,transparent)}
+}
+@keyframes wake{0%{opacity:1;background-position:100% 0}70%{opacity:1}100%{opacity:0;background-position:0 0}}
 
 /* --- the button row ---------------------------------------------------- */
 /* Every target is at least 24px tall (WCAG 2.5.8's floor): small, since they
@@ -966,12 +979,17 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 /* Mid-turn with no measurable progress: an indeterminate sweep on the dial,
    which is the honest shape for "working, cannot say how far". A dial WITH a
    percentage does not spin -- it already answers the question. */
-@keyframes sweep{to{transform:rotate(360deg)}}
+/* Regatta's stroke: the turn surges and glides like a rowing stroke, a quick
+   drive through most of the circle and a slow recovery round to the catch,
+   one stroke every two seconds (a steady 30 a minute). */
+@keyframes sweep{0%{transform:rotate(0);animation-timing-function:cubic-bezier(.3,0,.2,1)}
+  40%{transform:rotate(250deg);animation-timing-function:cubic-bezier(.4,0,.6,1)}
+  100%{transform:rotate(360deg)}}
 /* Its OWN dial (>.top>): a family card holds children of every tier. Only a
    working row's dial is drawn with an arc at all, so nothing else can spin.
    The whole svg turns (its track and dot look the same at any angle): WebKit
    gives a turning svg a layer, but repaints for a part turning inside one. */
-.row.running>.top>.dial.pending{will-change:transform;animation:sweep 1.9s linear infinite}
+.row.running>.top>.dial.pending{will-change:transform;animation:sweep 2s infinite}
 
 /* Everything above is decoration. If the reader has asked the OS for less
    motion, none of it is worth overriding that. */
@@ -987,7 +1005,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   /* The board. */
   .row.up,.row.attend .chip.pri::after,.row.running>.top>.dial.pending,.row.ripple,
   .row.famdone,.row.up.ripple,.row.up.famdone,.confetti i,#shelf[data-sky=night] .stars,
-  .ag.new,.row.owned.fresh::after{animation:none}
+  .ag.new,.row.owned.fresh::after,.row.fresh::before,.row.ripple::before,#news-lede.wave{animation:none}
   .right{transition:none}
   #shelf .sky,#shelf .orb{transition:none}
 }
@@ -1007,13 +1025,28 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   padding:6px 11px 8px;background:var(--bg);border-top:1px solid var(--line);
   max-height:45vh;overflow-y:auto}
 #news[hidden]{display:none}
-#news summary{display:flex;gap:8px;align-items:center;cursor:pointer;min-height:24px;
-  list-style:none;white-space:nowrap;overflow:hidden;color:var(--fg2);font-size:var(--fs-2)}
+/* Closed, the newest note shows two lines, not one: it is what the footer is
+   for. The title, the caret and the count keep to the first line. */
+#news summary{display:flex;gap:8px;align-items:baseline;cursor:pointer;min-height:24px;
+  list-style:none;color:var(--fg2);font-size:var(--fs-2);line-height:1.4;padding-top:3px}
 #news summary::-webkit-details-marker{display:none}
 #news summary::before{content:"\25B8";color:var(--grey)}
 #news[open] summary::before{content:"\25BE"}
-#news-ttl{flex:none;color:var(--grey);text-transform:uppercase;letter-spacing:.06em;font-size:var(--fs-1)}
-#news-lede{overflow:hidden;text-overflow:ellipsis}
+#news summary::before,#news-ttl,#news-new{flex:none;white-space:nowrap}
+#news-ttl{color:var(--grey);text-transform:uppercase;letter-spacing:.06em;font-size:var(--fs-1)}
+#news-lede{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  word-break:break-word;border-radius:4px}
+#news-new{color:var(--running-t);font-weight:600;font-size:var(--fs-1)}
+#news-new:empty,#news[open] #news-new{display:none}
+/* A new note: a wake passes over the line once, in working's teal, or in
+   amber when the note is a call on you. render.js takes the class off after. */
+@media (prefers-reduced-motion:no-preference){
+#news-lede.wave{--wake:color-mix(in oklch,var(--running) 40%,transparent);
+  background:linear-gradient(104deg,transparent 40%,var(--wake) 45%,transparent 48%,transparent 51%,var(--wake) 54%,transparent 59%) 100% 0/320% 100% no-repeat;
+  animation:wake-line 1.2s cubic-bezier(.23,1,.32,1) 1 both}
+#news-lede.wave.w-attend{--wake:color-mix(in oklch,var(--attend) 45%,transparent)}
+}
+@keyframes wake-line{0%{background-position:100% 0}100%{background-position:0 0;background-size:320% 100%}}
 #news[open] #news-lede{display:none}
 #news-lede b,#news-body b{color:var(--fg);font-weight:600}
 #news-lede code,#news-body code{color:var(--running-t);font-size:var(--fs-2)}
@@ -1079,7 +1112,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 </div>
 <div id="quiet"></div>
 <details id="news" hidden>
-  <summary><span id="news-ttl">notifications</span><span id="news-lede"></span></summary>
+  <summary><span id="news-ttl">notifications</span><span id="news-lede"></span><span id="news-new"></span></summary>
   <div id="news-body"></div>
 </details>
 </body></html>

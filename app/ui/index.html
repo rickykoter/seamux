@@ -39,6 +39,13 @@
          ground and keeps its chroma, so Charcoal stays a grey beside Navy. It is
          never a word colour: text stays on the text roles (ADR 0044). */
       :root { --ws-lo: 0.67; --ws-hi: 0.82; }
+      /* Regatta's two brand colours, from the app icon: the hull's gold and the
+         water's teal. They dress the mark and the wordmark only, never a state
+         or a button: amber is needs-you, and the primary button is neutral.
+         Light takes a deeper gold, so the hull keeps 3:1 on white. */
+      :root { --brand-hull: #dbbc7f; --brand-water: #7fbbb3; }
+      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --brand-hull: #a8822f; --brand-water: #1b7c83; } }
+      :root[data-theme="light"] { --brand-hull: #a8822f; --brand-water: #1b7c83; }
       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --ws-lo: 0.4; --ws-hi: 0.54; } }
       :root[data-theme="light"] { --ws-lo: 0.4; --ws-hi: 0.54; }
       [style*="--ws-raw"] { --ws: oklch(from var(--ws-raw) clamp(var(--ws-lo), l, var(--ws-hi)) c h); --ws-odd: var(--ws); }
@@ -55,7 +62,11 @@
         display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 84px; background: var(--strip);
         border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default;
       }
-      .mark { width: 16px; height: 16px; margin: 0 8px 0 2px; flex: none; }
+      /* The mark and the wordmark: the app's name where the window's title would
+         be, so the top bar says which app this is. Not a control. */
+      .brand { display: inline-flex; align-items: center; gap: 6px; margin: 0 10px 0 2px; flex: none; }
+      .mark { width: 16px; height: 16px; flex: none; }
+      .wordmark { font-weight: 650; font-size: var(--fs-3); letter-spacing: 0.02em; color: var(--fg); }
       #strip { display: flex; gap: 2px; }
       .tab {
         font: inherit; color: var(--muted); background: none; border: 0; border-radius: 6px;
@@ -416,14 +427,17 @@
     <header data-tauri-drag-region>
       <!-- The app icon's eight at 16 px (icons/icon.svg): a hull on the diagonal,
            six oars alternating sides, and the cox in the stern. -->
+      <span class="brand" data-tauri-drag-region>
       <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
         <rect x="0.5" y="0.5" width="15" height="15" rx="4" fill="currentColor" opacity="0.18" />
         <g transform="rotate(-45 8 8)">
-          <path d="M5.4 8V3.6M6.9 8v4.4M8.4 8V3.6M9.9 8v4.4M11.4 8V3.6M12.9 8v4.4" stroke="var(--ef-mark)" stroke-width="0.9" stroke-linecap="round" />
-          <path d="M1.8 8C4.6 6.6 11.4 6.6 14.2 8 11.4 9.4 4.6 9.4 1.8 8Z" fill="var(--ef-mark)" />
-          <circle cx="3.9" cy="8" r="1.25" fill="var(--ef-accent)" />
+          <path d="M5.4 8V3.6M6.9 8v4.4M8.4 8V3.6M9.9 8v4.4M11.4 8V3.6M12.9 8v4.4" stroke="var(--brand-hull)" stroke-width="0.9" stroke-linecap="round" />
+          <path d="M1.8 8C4.6 6.6 11.4 6.6 14.2 8 11.4 9.4 4.6 9.4 1.8 8Z" fill="var(--brand-hull)" />
+          <circle cx="3.9" cy="8" r="1.25" fill="var(--brand-water)" />
         </g>
       </svg>
+      <span class="wordmark" data-tauri-drag-region>regatta</span>
+      </span>
       <nav id="strip"></nav>
       <span id="here" hidden><i aria-hidden="true"></i><span></span></span>
       <div class="grow" data-tauri-drag-region></div>

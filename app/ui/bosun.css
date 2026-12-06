@@ -245,13 +245,20 @@
 .bosun-state[hidden] { display: none; }
 .bosun-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--good); }
 .bosun-state[data-state="working"] { color: var(--role-working-t); }
-.bosun-state[data-state="working"] .bosun-state-dot { background: var(--working); animation: bosun-blink 1.2s ease-in-out infinite; }
+.bosun-state[data-state="working"] .bosun-state-dot { background: var(--working); animation: bosun-stroke 2s infinite; }
 .bosun-state[data-state="needs_input"] { color: var(--ask-t); box-shadow: inset 0 0 0 1px var(--ask); }
 .bosun-state[data-state="needs_input"] .bosun-state-dot { background: var(--ask); }
 .bosun-state[data-state="off"] { color: var(--bad-t); }
 .bosun-state[data-state="off"] .bosun-state-dot { background: var(--bad); }
 .bosun-state[data-state="starting"] .bosun-state-dot { background: var(--muted); }
 @keyframes bosun-blink { 50% { opacity: 0.35; } }
+/* Working, the dot pulls like a stroke: a quick drive to full, a slow
+   recovery back (the board's dial turns to the same two-second stroke). */
+@keyframes bosun-stroke {
+  0% { opacity: 0.45; transform: scale(0.8); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  35% { opacity: 1; transform: scale(1.1); animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+  100% { opacity: 0.45; transform: scale(0.8); }
+}
 .bosun-hint { flex: none; font-size: var(--fs-1); color: var(--muted); }
 .bosun-host { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; background: var(--term); }
 .bosun-host > .term-slot { flex: 1; min-height: 0; }

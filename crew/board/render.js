@@ -550,6 +550,9 @@ function __boardRender(d, env) {
   // bold, then the body, both escaped (no affordances: the log is plain text).
   var NOTE_TIER = { waiting: "attend", reminder: "attend", blocked: "attend", limit: "wilt", resume: "wilt",
     finished: "done", turn: "done" };
+  // The notifications' wave: how long one wave takes (and how close notes must
+  // come to share it), and how long the line says how many came.
+  var WAVE_MS = 1500, NEW_MS = 10000;
   function noteText(n) {
     var b = String(n.body || "");
     return "<b>" + esc(n.title || "") + "</b>" + (b ? " " + esc(b) : "");
@@ -1405,10 +1408,43 @@ function __boardRender(d, env) {
     var ttl = $("news-ttl");
     if (ttl) ttl.textContent = "notifications";
     var lede = $("news-lede");
+    // A new notification: a wake passes over the closed line once. Notes that
+    // come together (one push, or pushes under WAVE_MS apart) make one wave,
+    // and the line counts them ("3 new"); a later one waves again. Never on
+    // the first push, so a reload does not wave at the whole log.
+    // A note is new when it came after the newest one the last push showed;
+    // a log that lost its newest entry shows an older one, which is not news.
+    var atOf = function (n) { return typeof n.at === "number" ? n.at : 0; };
+    var topAt = notes.length ? atOf(notes[0]) : 0;
+    var prevAt = nw.getAttribute("data-top-at");
+    if (topAt || prevAt === null) nw.setAttribute("data-top-at", String(Math.max(topAt, +(prevAt || 0))));
+    var now = Date.now(), waveAt = +(nw.getAttribute("data-wave-at") || 0);
+    if (prevAt !== null && topAt > +prevAt) {
+      var fresh = 0;
+      while (fresh < notes.length && atOf(notes[fresh]) > +prevAt) fresh++;
+      var joining = now - waveAt < WAVE_MS;
+      nw.setAttribute("data-new", String((joining ? +(nw.getAttribute("data-new") || 0) : 0) + fresh));
+      if (!joining) { waveAt = now; nw.setAttribute("data-wave-at", String(now)); }
+      // The wave's class comes off once it has passed (a WebKit animation
+      // replays when its element is shown again, as opening the footer does),
+      // and the count a while later, leaving the note alone on the line.
+      var mine = waveAt, later = function (ms, fn) {
+        if (typeof setTimeout !== "function") return;
+        var t = setTimeout(function () { if (+(nw.getAttribute("data-wave-at") || 0) === mine) fn(); }, ms);
+        if (t && t.unref) t.unref();
+      };
+      later(WAVE_MS, function () { var l = $("news-lede"); if (l) l.className = l.className.replace(/ ?\b(?:wave|w-attend)\b/g, ""); });
+      later(NEW_MS, function () { nw.removeAttribute("data-new"); var c = $("news-new"); if (c) c.textContent = ""; });
+    }
+    var waving = notes.length && now - waveAt < WAVE_MS;
+    var newN = +(nw.getAttribute("data-new") || 0);
+    var cnt = $("news-new");
+    if (cnt) cnt.textContent = newN > 1 ? newN + " new" : "";
     if (lede) {
       lede.innerHTML = notes.length ? noteText(notes[0]) : "";
       // Greyed, as in the open list, when the newest banner was not shown.
-      lede.className = notes.length && notes[0].shown === false ? "skip" : "";
+      lede.className = (notes.length && notes[0].shown === false ? "skip" : "") +
+        (waving ? (notes[0].shown === false ? " " : "") + "wave" + (NOTE_TIER[notes[0].kind] === "attend" ? " w-attend" : "") : "");
     }
     var body = $("news-body");
     if (body) body.innerHTML = notes.map(function (n) {
