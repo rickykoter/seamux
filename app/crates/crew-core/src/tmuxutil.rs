@@ -23,15 +23,6 @@ pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// The claude command a native session runs: resuming `resume` when given.
-pub fn claude_line(resume: Option<&str>) -> Result<String, String> {
-    match resume {
-        None => Ok("claude".into()),
-        Some(id) if crate::ident::is_uuid(id) => Ok(format!("claude --resume {id}")),
-        Some(id) => Err(format!("not a session id: {id:?}")),
-    }
-}
-
 /// A tmux command's output, trimmed.
 pub fn tmux_out(sock: &str, args: &[&str]) -> Result<String, String> {
     let o = Command::new(tmux_bin()).arg("-S").arg(sock).args(args).output().map_err(|e| e.to_string())?;

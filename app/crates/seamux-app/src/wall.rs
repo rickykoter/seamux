@@ -804,11 +804,14 @@ pub fn resume_line(session: &str, cwd: &str, in_agent: bool) -> Result<String, S
     if cwd.chars().any(char::is_control) {
         return Err("the session's directory has control characters".into());
     }
-    let resume = format!("claude --resume {session}");
+    let dir = (!cwd.is_empty()).then(|| std::path::Path::new(cwd));
+    let resume = crew_core::harness::resume_session(Some(session), dir)?;
     if cwd.is_empty() {
         return Ok(resume);
     }
-    Ok(format!("cd '{}' && {resume}", cwd.replace('\'', "'\\''")))
+    // Braced: the line is a mark, maybe exports, then the agent, and none of
+    // it may run when the cd fails.
+    Ok(format!("cd '{}' && {{ {resume}; }}", cwd.replace('\'', "'\\''")))
 }
 
 #[cfg(test)]
@@ -857,8 +860,11 @@ mod tests {
     #[test]
     fn resume_line_starts_in_a_shell_and_swaps_in_an_agent() {
         let id = "4d1720f1-de6f-498e-b58e-cc8b66b09027";
-        assert_eq!(resume_line(id, "/a b/it's", false).unwrap(), format!("cd '/a b/it'\\''s' && claude --resume {id}"));
-        assert_eq!(resume_line(id, "", false).unwrap(), format!("claude --resume {id}"));
+        let l = resume_line(id, "/a b/it's", false).unwrap();
+        assert!(l.starts_with("cd '/a b/it'\\''s' && { ") && l.ends_with(&format!("; claude --resume {id}; }}")), "{l}");
+        assert!(l.contains("models mark --agent claude --harness claude"), "{l}");
+        let l = resume_line(id, "", false).unwrap();
+        assert!(l.ends_with(&format!("; claude --resume {id}")), "{l}");
         assert_eq!(resume_line(id, "/x", true).unwrap(), format!("/resume {id}"));
         assert!(resume_line("x; rm -rf ~", "/x", false).is_err());
         assert!(resume_line(id, "/x\n", false).is_err());

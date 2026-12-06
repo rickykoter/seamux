@@ -694,6 +694,12 @@ impl Launch {
         if !self.marks(ungated) {
             return self.line.clone();
         }
+        self.mark_first(ungated)
+    }
+
+    /// The line with the mark first, whatever runs: a resume or restart
+    /// reuses a pane id, and its file must not keep an earlier launch's harness.
+    pub fn mark_first(&self, ungated: bool) -> String {
         let mut m = format!("{} models mark --agent {} --harness {}", sh_quote(&crate::bosun::launch::seamux_bin()), sh_quote(&self.agent), sh_quote(&self.harness));
         if let Some(p) = &self.profile {
             m.push_str(&format!(" --profile {}", sh_quote(p)));
@@ -706,6 +712,62 @@ impl Launch {
         }
         format!("{m}; {}", self.line)
     }
+}
+
+/// Whether `id` may stand on a resume line as a session id: a UUID for
+/// Claude, a plain token (`ses_…`, letters, digits, `-`, `_`) otherwise.
+fn session_ok(kind: Kind, id: &str) -> bool {
+    match kind {
+        Kind::Claude => crate::ident::is_uuid(id),
+        _ => !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)),
+    }
+}
+
+/// The marked line that brings `session` back (None: starts fresh) in a
+/// pane whose file is `pane`, on the harness and profile that file names.
+/// No file, or one that names neither, is plain Claude, and then the
+/// registry is not read. `dir` places the repo's models file.
+pub fn resume_for(pane: Option<&crate::status::Pane>, session: Option<&str>, dir: Option<&Path>) -> Result<String, String> {
+    let plain = ran(pane).0.as_deref().unwrap_or("claude") == "claude" && ran(pane).1.is_none();
+    let reg = if plain { Registry::load_from(None, None)? } else { Registry::load(dir)? };
+    resume_in(&reg, pane, session)
+}
+
+/// The harness and profile a pane file names, blanks as none.
+fn ran(pane: Option<&crate::status::Pane>) -> (Option<String>, Option<String>) {
+    let clean = |x: Option<&String>| x.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    (pane.and_then(|p| clean(p.harness.as_ref())), pane.and_then(|p| clean(p.profile.as_ref())))
+}
+
+/// `resume_for` on a loaded registry.
+pub fn resume_in(reg: &Registry, pane: Option<&crate::status::Pane>, session: Option<&str>) -> Result<String, String> {
+    let (harness, profile) = ran(pane);
+    let ungated = pane.is_some_and(|p| p.ungated);
+    let pick = pick_for(reg, harness.as_deref(), profile.as_deref())?;
+    let session = session.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(id) = session {
+        if !session_ok(pick.harness.kind, id) {
+            return Err(format!("not a session id: {id:?}"));
+        }
+    }
+    Ok(pick.resume_line(session, None).mark_first(ungated))
+}
+
+/// The newest pane file in `dir` that recorded `session`: what ran it.
+pub fn pane_of_session(dir: &Path, session: &str) -> Option<crate::status::Pane> {
+    let session = session.trim();
+    if session.is_empty() {
+        return None;
+    }
+    crate::status::all(dir).into_iter().filter(|p| p.session == session).max_by_key(|p| p.at)
+}
+
+/// `resume_for` a session found by id alone (crew resume, the Wall, park,
+/// the app's native session): its harness comes from the pane file that
+/// recorded it, if one still does.
+pub fn resume_session(session: Option<&str>, dir: Option<&Path>) -> Result<String, String> {
+    let pane = session.and_then(|id| pane_of_session(&crate::status::pane_dir(), id));
+    resume_for(pane.as_ref(), session, dir)
 }
 
 /// `models mark`: record what this pane runs in its pane file, keyed by
@@ -1257,4 +1319,50 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert!(pick_for(&r, None, Some("agy")).unwrap_err().contains("agy is a harness"));
         assert!(pick_for(&r, Some("local"), None).unwrap_err().contains("local is a profile"));
     }
+
+    #[test]
+    fn a_resume_runs_what_the_pane_file_names_and_always_marks() {
+        use crate::status::Pane;
+        let d = dir("resume");
+        let user = d.0.join("models.json");
+        std::fs::write(&user, json!({"schema": SCHEMA, "profiles": {"local": {"harness": "claude", "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000"}, "model": "qwen3:8b", "thinking": false}}}).to_string()).unwrap();
+        let reg = Registry::load_from(Some(&user), None).unwrap();
+        let id = "21b4ad73-7b2a-4926-a7dc-33f10ebfac32";
+        // No file: plain Claude, and the mark clears whatever ran before.
+        let l = resume_in(&reg, None, Some(id)).unwrap();
+        assert!(l.contains(" models mark --agent claude --harness claude; claude --resume ") && l.ends_with(id), "{l}");
+        assert!(resume_in(&reg, None, Some("x; rm")).is_err(), "only a session id reaches the line");
+        // A profile: its env and the resume, and its mark.
+        let mut p = Pane::new("W", "P");
+        p.harness = Some("claude".into());
+        p.profile = Some("local".into());
+        let l = resume_in(&reg, Some(&p), Some(id)).unwrap();
+        assert!(l.contains("--profile local") && l.contains("export ANTHROPIC_BASE_URL=") && l.contains("export MAX_THINKING_TOKENS=0") && l.ends_with(&format!("claude --resume {id}")), "{l}");
+        // OpenCode and agy use their own resume, and keep the ungated mark.
+        let mut o = Pane::new("W", "P");
+        o.harness = Some("opencode".into());
+        o.ungated = true;
+        let l = resume_in(&reg, Some(&o), Some("ses_4Fa9")).unwrap();
+        assert!(l.contains("--agent opencode --harness opencode --ungated; opencode -s ses_4Fa9"), "{l}");
+        assert!(resume_in(&reg, Some(&o), Some("a b")).is_err());
+        o.harness = Some("agy".into());
+        assert!(resume_in(&reg, Some(&o), Some("abc-123")).unwrap().ends_with("; agy -r abc-123"));
+        // No session: a fresh launch on the same harness, still marked.
+        assert!(resume_in(&reg, Some(&o), None).unwrap().ends_with("; agy"));
+        // A profile the file no longer has is an error, not plain Claude.
+        p.profile = Some("gone".into());
+        assert!(resume_in(&reg, Some(&p), Some(id)).unwrap_err().contains("no profile named \"gone\""));
+    }
+
+    #[test]
+    fn pane_of_session_takes_the_newest_file_that_recorded_it() {
+        let d = dir("ofsession");
+        let now = 1_000;
+        crate::status::update(&d.0, "W1", "A", "s-1", now, |p| p.harness = Some("agy".into()));
+        crate::status::update(&d.0, "W1", "B", "s-1", now + 5, |p| p.harness = Some("opencode".into()));
+        crate::status::update(&d.0, "W1", "C", "s-2", now + 9, |_| {});
+        assert_eq!(pane_of_session(&d.0, "s-1").and_then(|p| p.harness).as_deref(), Some("opencode"));
+        assert!(pane_of_session(&d.0, "").is_none() && pane_of_session(&d.0, "s-9").is_none());
+    }
+
 }

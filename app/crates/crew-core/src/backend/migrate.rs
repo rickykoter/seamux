@@ -32,6 +32,10 @@ pub struct Offer {
     pub state: String,
     /// Working or waiting on an answer: the restart waits.
     pub busy: bool,
+    /// What the pane's file says it ran, so the restart runs it again.
+    pub harness: Option<String>,
+    pub profile: Option<String>,
+    pub ungated: bool,
 }
 
 impl Move {
@@ -65,14 +69,22 @@ pub fn restart_offers(gone: &[(String, String, String)], titles: &dyn Fn(&str) -
                 claude: p.session.clone(),
                 state: String::new(),
                 busy: false,
+                harness: p.harness.clone(),
+                profile: p.profile.clone(),
+                ungated: p.ungated,
             })
         })
         .collect()
 }
 
-/// The `claude --resume` line for an offer, refusing an id that is not one.
+/// The marked line that resumes an offer's session on the harness its
+/// pane ran, refusing an id that is not one.
 pub fn resume_line(o: &Offer) -> Result<String, String> {
-    crate::tmuxutil::claude_line(Some(&o.claude))
+    let mut ran = Pane::new(&o.ws, &o.pane);
+    ran.harness = o.harness.clone();
+    ran.profile = o.profile.clone();
+    ran.ungated = o.ungated;
+    crate::harness::resume_for(Some(&ran), Some(&o.claude), (!o.cwd.is_empty()).then(|| std::path::Path::new(&o.cwd)))
 }
 
 /// Carry out one offer. `t` is the app's tmux backend. A busy session is
@@ -108,7 +120,9 @@ mod tests {
         let o = restart_offers(&gone, &|_| "shop".into(), &|s| (s == S1).then(|| pane("idle")));
         assert_eq!(o.len(), 1, "S2 has no session id to resume");
         assert_eq!((o[0].kind, o[0].pane.as_str(), o[0].busy), (Move::Restart, S1, false));
-        assert_eq!(resume_line(&o[0]).unwrap(), format!("claude --resume {C1}"));
+        let line = resume_line(&o[0]).unwrap();
+        assert!(line.contains("models mark --agent claude --harness claude; "), "{line}");
+        assert!(line.ends_with(&format!("; claude --resume {C1}")), "{line}");
         let mut bad = o[0].clone();
         bad.claude = "x; rm -rf /".into();
         assert!(resume_line(&bad).is_err(), "only a session id reaches the command line");

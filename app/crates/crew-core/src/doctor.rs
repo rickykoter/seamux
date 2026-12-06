@@ -161,6 +161,16 @@ fn up(x: &str) -> String {
 }
 
 /// A short id for a line a person reads.
+/// The pane file for registry pane `pane` in `dir`, keys compared without case.
+fn pane_file(dir: &std::path::Path, pane: &str) -> Option<status::Pane> {
+    (!pane.is_empty()).then(|| status::all(dir).into_iter().find(|p| up(p.key()) == up(pane))).flatten()
+}
+
+/// Where a finding's session runs, to place its repo's models file.
+fn cwd_of(f: &Finding) -> Option<&std::path::Path> {
+    (!f.cwd.is_empty()).then(|| std::path::Path::new(f.cwd.as_str()))
+}
+
 fn short(id: &str) -> &str {
     &id[..id.len().min(8)]
 }
@@ -680,7 +690,8 @@ impl Doctor {
                 Ok(format!("forgot {name}"))
             }
             ("empty-workspace", "reopen") => {
-                let line = crate::tmuxutil::claude_line(Some(&f.session).filter(|x| !x.is_empty()).map(String::as_str))?;
+                let ran = crate::harness::pane_of_session(&files, &f.session);
+                let line = crate::harness::resume_for(ran.as_ref(), Some(&f.session).filter(|x| !x.is_empty()).map(String::as_str), cwd_of(f))?;
                 use crate::backend::Backend;
                 let pane = t.start_session(&f.ws, &f.cwd, &line)?;
                 Ok(format!("reopened {name} in pane {}", short(&pane)))
@@ -697,7 +708,7 @@ impl Doctor {
                 if !others.is_empty() {
                     return Err(format!("pane {} runs {}, not only its shell: nothing was typed", short(&f.pane), others.join(", ")));
                 }
-                let line = crate::tmuxutil::claude_line(if verb == "resume" { Some(f.session.as_str()) } else { None })?;
+                let line = crate::harness::resume_for(pane_file(&files, &f.pane).as_ref(), if verb == "resume" { Some(f.session.as_str()) } else { None }, cwd_of(f))?;
                 // Clear whatever is half-typed at the prompt, then the line.
                 let _ = tmux::tmux(&target.socket, &["send-keys", "-t", &tmux::pane_of(&target), "C-u"]);
                 tmux::send_text(&target, &format!("{line}\r"))?;
@@ -725,7 +736,7 @@ impl Doctor {
                 Ok(format!("forgot pane {}", short(&f.pane)))
             }
             ("lost-pane", "restart") => {
-                t.restart(&f.pane, &crate::tmuxutil::claude_line(Some(&f.session))?)?;
+                t.restart(&f.pane, &crate::harness::resume_for(pane_file(&files, &f.pane).as_ref(), Some(&f.session), cwd_of(f))?)?;
                 Ok(format!("restarted pane {} in {name}", short(&f.pane)))
             }
             ("orphan-session", "adopt") => {

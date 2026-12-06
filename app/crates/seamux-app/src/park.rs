@@ -77,8 +77,10 @@ pub fn newest_in(rows: &[Value], want: &str, key: impl Fn(&str) -> String) -> Op
 fn resume_cmd(root: &str) -> String {
     let (rows, _) = w::build_index(false);
     match newest_in(&rows, &crew_store::wskey(root), crew_store::wskey) {
-        Some(id) => format!("claude --resume {id}"),
-        None => "claude".into(),
+        // On the harness the session's pane file names; plain Claude when
+        // the models file can't be read.
+        Some(id) => crew_core::harness::resume_session(Some(&id), Some(Path::new(root))).unwrap_or_else(|_| format!("claude --resume {id}")),
+        None => crew_core::harness::resume_session(None, Some(Path::new(root))).unwrap_or_else(|_| "claude".into()),
     }
 }
 
