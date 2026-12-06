@@ -46,7 +46,7 @@ planned. Pass it yourself only for a plan review deep-plan did not open.
 
 It prints the review id, the page and the store, and shows the page where
 this session can. The page line says `served at <url>
-(host: …)`. In the seamux app crew serves it and the Dock shows it beside
+(host: …)`. In the regatta app crew serves it and the Dock shows it beside
 the terminal; elsewhere lookout's own server does. In Claude desktop open
 that URL in the browser pane with `preview_start`, and in a plain terminal give the
 person the link. A remote host has no live page. `--no-open` skips the
@@ -149,7 +149,7 @@ marked addressed still holds the gate until the human closes it.
 created; a re-open neither adds nor removes it. On the served page each
 high group's question hides its note until the human answers, and the
 server that served the page (lookout's own, or crew's in
-the seamux app) records the
+the regatta app) records the
 answer once. It never gates. A wrong answer
 reaches you at the human's next prompt, beside their comments: if they
 ask, explain the gap from the code, not from the note. Never answer a
@@ -178,7 +178,7 @@ increment's start sha, every increment's description in the brief), through
 A review whose branch has an open PR follows it. `lookout gh sync <id>`
 reads the PR's head, its review threads and its checks into the review, and
 marks a finding stale when its code changed on the PR's head. The page's
-server runs it while the page is in view, and the seamux app runs it in the
+server runs it while the page is in view, and the regatta app runs it in the
 background, raising a banner for someone else's comment or a red check. Run
 it yourself to see the state now (`lookout gh status <id>`). `lookout open
 --pr <n|owner/repo#n|url>` names the PR when the branch does not.

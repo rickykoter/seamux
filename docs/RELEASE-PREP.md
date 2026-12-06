@@ -1,6 +1,6 @@
 # Release prep: what stands between this repo and a public push
 
-Rolling seamux out to a team is in [ADOPTING.md](ADOPTING.md). This file is
+Rolling regatta out to a team is in [ADOPTING.md](ADOPTING.md). This file is
 the audit for publishing the repo itself.
 
 Written 2026-09-13 as the seamux cutover's final increment. Everything here is
@@ -112,8 +112,8 @@ crew-sandbox:
 
 ## Telemetry emission — deferred, shaped (2026-09-13)
 
-seamux now READS observability stacks for planning (the `observability` entry
-in integrations.json / `.seamux/observability.json`). Emitting seamux's own
+regatta now READS observability stacks for planning (the `observability` entry
+in integrations.json / `.seamux/observability.json`). Emitting regatta's own
 events — session phases, gate go/done, per-workspace cost — to Datadog,
 Splunk or Grafana is deferred, not rejected. The shaped slot: a canonical
 `events.jsonl` stream first (every vendor's agent tails files natively), an

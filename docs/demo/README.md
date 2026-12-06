@@ -1,6 +1,6 @@
 # Demo media
 
-Videos and screenshots of every seamux feature, made against a throwaway
+Videos and screenshots of every regatta feature, made against a throwaway
 world, never your own workspaces, plans or spend.
 
 - [FEATURES.md](FEATURES.md) lists each feature and the shot that covers it.
@@ -34,7 +34,7 @@ new command needs its mock answer in the same change.
 Each video stages its own world with [stage.sh](stage.sh): a small shop repo
 from [world/shop](world/shop), a bare remote beside it, and deep-plan, lookout
 and restack state in the same folder. `SEAMUX_HOST=terminal` makes the plugins
-serve their own pages on 127.0.0.1, so nothing reaches a running seamux app.
+serve their own pages on 127.0.0.1, so nothing reaches a running regatta app.
 
 Terminal scenes run the real commands. The agent's turns are real Claude
 sessions (`claude -p`, Sonnet, low effort), run with this checkout's deep-plan
@@ -61,9 +61,9 @@ title card and the cue cards from `cards.mjs`.
 | `reel/term.html` | plays a cast back in xterm.js for filming |
 | `reel/stitch.mjs`, `cards.mjs`, `cut.mjs` | the canvas, cue cards and editing, shared with the README Tour |
 | `reel/record.mjs`, `take.md` | the README Tour's own scenes |
-| `app/` | the seamux app's pages in a browser with a mocked Tauri backend; `mock_probe.mjs` keeps the mock up with the app |
+| `app/` | the regatta app's pages in a browser with a mocked Tauri backend; `mock_probe.mjs` keeps the mock up with the app |
 | `board-preview.py` | the crew board from this checkout on a fixed cast |
-| `live/` | the README Tour's two videos: the real seamux app, filmed with live Claude sessions ([live/README.md](live/README.md)) |
+| `live/` | the README Tour's two videos: the real regatta app, filmed with live Claude sessions ([live/README.md](live/README.md)) |
 
 ## What is not filmed
 

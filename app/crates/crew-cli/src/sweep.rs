@@ -680,7 +680,7 @@ fn run(args: &[String]) -> i32 {
         println!("{DIM}→ looking at every workspace and worktree on this machine{RESET}");
     }
     let Some(all) = gather(family_ok) else {
-        eprintln!("crew-sweep: the seamux app did not list its workspaces — nothing to sweep against");
+        eprintln!("crew-sweep: the regatta app did not list its workspaces — nothing to sweep against");
         return 1;
     };
     let (mut held, mut cands): (Vec<Card>, Vec<Card>) = all.into_iter().partition(|c| c.held);

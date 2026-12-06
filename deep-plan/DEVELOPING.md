@@ -80,7 +80,7 @@ place mermaid is looked for when set), `DEEP_PLAN_ENGINE_FILE`, `DEEP_PLAN_BIN_D
   `#dp-foot` (quiz count, copy button) to the shell after them; the client moves `#dp-mode` and
   `label.auto` into the rail and sections each `h2` at load. Theme (htmlHead's
   head script): framed (`window.self !== window.top`), a page follows
-  `prefers-color-scheme` alone, since the seamux app's appearance toggle sets
+  `prefers-color-scheme` alone, since the regatta app's appearance toggle sets
   its window theme and the webview reports it there. It ignores a saved ◐
   choice, hides `#dp-mode` (`:root[data-framed]`) and follows a live
   `change`: in place, or by a reload when the page has a `.mermaid`
@@ -129,7 +129,7 @@ place mermaid is looked for when set), `DEEP_PLAN_ENGINE_FILE`, `DEEP_PLAN_BIN_D
   `between` on an auto plan) and `review` (`increments`, `delivery`,
   `reviewer`, `agentMayClose`), and each increment its `go` (`by`: person,
   auto or parent, and `why`, from autogo.mjs `goOf`). The plan page's gates
-  and Policies block and the seamux app's Wake plan card draw them.
+  and Policies block and the regatta app's Wake plan card draw them.
 - Family members' rows carry `family` (`role`, `parent`, `members[]` with
   phase and progress, `owns`, `after`, `waitingOn`, `trespasses {total,
   pairs}`, `news`, `done`); rows outside a family have no such key. The
@@ -566,7 +566,7 @@ A no-hook control run showed exactly that before the isolation went in.
 `tools/family-fixture.sh DIR` stages the family both use (a repo, two
 worktrees, three rendered plans, private state) and prints the shell to drive
 it. A demo take can source the same fixture and start a visible session in a
-seamux app pane, with the e2e's checks as proof the scene really happened.
+regatta app pane, with the e2e's checks as proof the scene really happened.
 
 The probes need the pinned mermaid bundle. They copy it from
 `$DEEP_PLAN_VENDOR_DIR`, `~/.claude/deep-plan/vendor`, the checkout's gitignored

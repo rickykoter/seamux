@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>seamux</title>
+    <title>Regatta</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -414,10 +414,15 @@
   </head>
   <body>
     <header data-tauri-drag-region>
+      <!-- The app icon's eight at 16 px (icons/icon.svg): a hull on the diagonal,
+           six oars alternating sides, and the cox in the stern. -->
       <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
         <rect x="0.5" y="0.5" width="15" height="15" rx="4" fill="currentColor" opacity="0.18" />
-        <path d="M3 13 13 3" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" />
-        <path d="M4.5 9.5l2 2M6.5 7.5l2 2M8.5 5.5l2 2" stroke="var(--accent)" stroke-width="1.2" stroke-linecap="round" />
+        <g transform="rotate(-45 8 8)">
+          <path d="M5.4 8V3.6M6.9 8v4.4M8.4 8V3.6M9.9 8v4.4M11.4 8V3.6M12.9 8v4.4" stroke="var(--ef-mark)" stroke-width="0.9" stroke-linecap="round" />
+          <path d="M1.8 8C4.6 6.6 11.4 6.6 14.2 8 11.4 9.4 4.6 9.4 1.8 8Z" fill="var(--ef-mark)" />
+          <circle cx="3.9" cy="8" r="1.25" fill="var(--ef-accent)" />
+        </g>
       </svg>
       <nav id="strip"></nav>
       <span id="here" hidden><i aria-hidden="true"></i><span></span></span>

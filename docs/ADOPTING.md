@@ -1,6 +1,6 @@
-# Adopting seamux
+# Adopting regatta
 
-How to roll seamux out, one step at a time: one person on one machine, then
+How to roll regatta out, one step at a time: one person on one machine, then
 a team, then cloud sessions, then families of plans and plans shared across
 machines. Each step builds on the one before and is useful on its own. For
 what each plugin does, start with the [README](../README.md).
@@ -12,7 +12,7 @@ what each plugin does, start with the [README](../README.md).
 - [3. Cloud sessions](#3-cloud-sessions)
 - [4. Families: parallel workstreams](#4-families-parallel-workstreams)
 - [5. Shared plan state](#5-shared-plan-state)
-- [Without the seamux app](#without-the-seamux-app)
+- [Without the regatta app](#without-the-regatta-app)
 - [Hosts in detail](#hosts-in-detail)
 - [Machine-local overlay (crew)](#machine-local-overlay-crew)
 
@@ -26,13 +26,13 @@ cd ~/code/seamux && ./install.sh
 ```
 
 deep-plan, lookout, restack, humanize and chartroom need only Claude Code
-and `node`, and run in a terminal, Claude desktop or the seamux app.
+and `node`, and run in a terminal, Claude desktop or the regatta app.
 bash-guard needs only `bash`. crew needs macOS and the `seamux` CLI, which
 `./install.sh --app` builds with `cargo` and the Xcode command line tools;
 without them, install skips crew and bosun and installs the rest. The app
 runs your sessions in its own tmux. `./install.sh --check` and `deep-plan doctor` confirm the install
-and say which host the session is on. [Without the seamux
-app](#without-the-seamux-app) lists what changes when you skip it.
+and say which host the session is on. [Without the regatta
+app](#without-the-regatta-app) lists what changes when you skip it.
 
 Then ask Claude for a "deep plan" of a real change, and let it run every
 station once: plan, quiz, go, build, checks, review, deliver. The first plan
@@ -53,7 +53,7 @@ the repo, so everyone gets it from git:
   `deep-plan proof --attach` puts a browser run's frames on the PR when a
   person says yes.
 - Land recipes (`kind: "land"` in the same file) say what runs after a
-  merge. The seamux app starts them by itself. Without it, a watch that
+  merge. The regatta app starts them by itself. Without it, a watch that
   waits on a landing says, 10 minutes after the merge, which `deep-plan
   land run` commands to run by hand.
 
@@ -152,7 +152,7 @@ Before you turn it on:
 More in [deep-plan's README](../deep-plan/README.md#sharing-a-plans-state)
 and the skill's [sharing reference](../deep-plan/references/sharing.md#state-branches).
 
-## Without the seamux app
+## Without the regatta app
 
 Every skill but bosun works with no app running and no `seamux` CLI
 installed: in a terminal, Claude desktop, or a cloud session.
@@ -173,7 +173,7 @@ and TypeSafe's judgment calls.
 
 | host | detected by | pages | who answers an ask | plan state |
 |---|---|---|---|---|
-| the seamux app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the page beside the terminal | the page types the answer into the pane through tmux | `~/.claude` |
+| the regatta app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the page beside the terminal | the page types the answer into the pane through tmux | `~/.claude` |
 | Claude desktop | `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop`, `claude-desktop-3p` or `local-agent` | the plugin's own server; Claude opens the URL in the browser pane | the chat prompt | `~/.claude` |
 | a terminal | none of the others | the plugin's own server; a printed `served at` link | the terminal prompt | `~/.claude` |
 | cloud | `CLAUDE_CODE_REMOTE=true` | none live; a review goes out as an Artifact | the chat prompt | the repo, under `.seamux/state/` |

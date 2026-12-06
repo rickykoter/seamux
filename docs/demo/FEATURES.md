@@ -1,4 +1,4 @@
-# seamux features, for the demo media
+# regatta features, for the demo media
 
 Every user-visible feature, grouped by plugin, taken from the READMEs and the
 code. Each row names the shot that covers it: a screenshot in
@@ -51,7 +51,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Shared plan state on `seamux-state/<slug>`, push per transition, pull at start, merge on race | Sharing a plan's state | V3.2 |
 | `state push|pull|status|list`, unsynced status, archive tag on deliver | Sharing a plan's state | V3.2 (terminal) |
 | `export-state` / `import-state` by hand | README Shared plan state | V3.2 (card) |
-| Hosts: seamux app pane, desktop browser pane, terminal link, cloud (no page), CI | README Where it runs | V3.1 |
+| Hosts: regatta app pane, desktop browser pane, terminal link, cloud (no page), CI | README Where it runs | V3.1 |
 | `served at <url> (host: …)`, `doctor`, `SEAMUX_HOST` | README Where it runs | V3.1 |
 | `install-repo` for cloud sessions, `--check` | README Where it runs | V3.3 |
 | Observability stack read before planning (Datadog/Splunk/Grafana) | README Integrations | S-dp-checks-review (Datadog check) |
@@ -118,7 +118,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Signal badges: CI, review state, conflicts, draft, Jira, `⇣ parent open`, `stuck`, unpriced spend | crew/README.md "Signals on the board" | S-crew-board |
 | Chips: `go N`, plan, diff, pr, checks, sandbox, jump, reclaim, archive | "Parity with the Swift sidebar" | S-crew-board, V5.1 |
 | Whimsy: cat and sky by hour | board README "Whimsy" | V5.1 |
-| Notifications footer: what seamux told you, skipped banners greyed | "The notifications footer" | S-crew-notifications, V5.1 |
+| Notifications footer: what regatta told you, skipped banners greyed | "The notifications footer" | S-crew-notifications, V5.1 |
 | `/plan/<slug>` served into the Dock | "Serving a plan" | V1.2 (cmux route card) |
 | `/usage`: 5h window, daily bars, week by model, dollars per workspace | "The spend dashboard" | S-crew-usage, V5.2 |
 | Usage-billing layout: month card and pace | README Usage-based billing | S-crew-usage-billing |
@@ -138,7 +138,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Remote Control: board and approvals in the Claude phone app | "Remote Control" | not filmed: needs a real account and phone |
 | `crew status`, `doctor`, `on`/`off`, `adopt`, `sync` | "Commands" | not filmed: they read and change your real setup |
 
-## The seamux app
+## The regatta app
 
 | feature | source | shot |
 |---|---|---|

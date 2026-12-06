@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A seamux adapter template: a working one, to copy and change.
+"""A regatta adapter template: a working one, to copy and change.
 
 seamux runs this with the session's context on stdin (seamux.context/1)
 and reads one seamux.run/1 document from stdout. docs/adapters.md is the

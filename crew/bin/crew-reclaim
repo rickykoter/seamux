@@ -2,7 +2,7 @@
 # crew-reclaim [-n|--dry-run] [-y|--yes] [--family-ok] [--json] [--fix <action>] [<workspace-id>|<path>]
 #
 # The board's Merged bucket knows a worktree can go; this is the tap that
-# actually removes it. Invoked from the seamux app's reclaim wizard, or by hand.
+# actually removes it. Invoked from the regatta app's reclaim wizard, or by hand.
 #
 # Deliberately conservative — this deletes work, so every one of these must
 # hold or it refuses:
@@ -32,7 +32,7 @@
 # that is the path a detached `fire()` from the hook still takes.
 #
 # --json is a dry run that prints the report as one JSON object instead (the
-# seamux app's reclaim wizard reads it): the worktree, branch, size and what
+# regatta app's reclaim wizard reads it): the worktree, branch, size and what
 # else it names, every check as {kind: pass|fail|skip|warn, text, hint}, the
 # blocker count, and what it would remove. Nothing is changed; the exit code
 # is the dry run's (1 with blockers).
@@ -55,13 +55,13 @@
 
 set -uo pipefail
 
-# workspaces: `seamux workspaces`, the seamux app's registry.
+# workspaces: `seamux workspaces`, the regatta app's registry.
 SEAMUX="${SEAMUX_BIN:-$HOME/.local/bin/seamux}"
 ws_tool() {
   if [ -x "$SEAMUX" ]; then
     "$SEAMUX" workspaces "$@"
   else
-    printf 'crew-reclaim: seamux is not installed at %s (./install.sh --app)\n' "$SEAMUX" >&2
+    printf 'crew-reclaim: the seamux CLI is not installed at %s (./install.sh --app)\n' "$SEAMUX" >&2
     return 1
   fi
 }
@@ -148,7 +148,7 @@ if [ -n "$arg" ] && [ -d "$arg" ]; then
   path="$arg"
 elif [ -n "$arg" ]; then
   ws="$arg"
-  # Its folder from the seamux app's registry.
+  # Its folder from the regatta app's registry.
   path="$(ws_tool dir "$ws" 2>/dev/null)"
 else
   path="$PWD"
@@ -290,7 +290,7 @@ ignored_n="$(printf '%s' "$ignored_list" | grep -c . || true)"
 
 # Unknown until the backend answers: no backend at all is the same "could not
 # tell" as one that does not answer, and both block below. Never a default of 0.
-# The backend is the seamux app's tmux (`seamux workspaces list-json`).
+# The backend is the regatta app's tmux (`seamux workspaces list-json`).
 # The fixes --fix runs (see the header). Each exits: 0 when it did its one
 # thing (or there was nothing to do), 1 with a ✗ saying why not. The files
 # are the ones this run found, never a list handed in.
@@ -637,10 +637,10 @@ fi
 
 cid others
 if [ ! -x "$SEAMUX" ]; then
-  fail "seamux not found ($SEAMUX) — could not tell whether another workspace is open here"
-  note "install the seamux app (./install.sh --app)"
+  fail "the seamux CLI was not found ($SEAMUX) — could not tell whether another workspace is open here"
+  note "install the regatta app (./install.sh --app)"
 elif [ -z "$others" ]; then
-  fail "the seamux app listed no workspaces — could not tell whether another workspace is open here"
+  fail "the regatta app listed no workspaces — could not tell whether another workspace is open here"
 elif [ "$others" -eq 0 ]; then
   pass "no other workspace is open here"
 else

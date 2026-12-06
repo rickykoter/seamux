@@ -8,7 +8,7 @@ description: Plans a change as a reviewable artifact — spec → markdown plan 
 Plan as artifact, gate per increment. Every increment is gated on its checks
 (tests, e2e runs, observability signals, manual steps), run by the engine
 from per-project recipes where it can and recorded by hand where it cannot.
-A plan's live pages are served at `/plan/<slug>`, by crew in the seamux app,
+A plan's live pages are served at `/plan/<slug>`, by crew in the regatta app,
 and by deep-plan's own server everywhere else; the cutover bundle is how a plan
 reaches a ticket system.
 
@@ -155,7 +155,7 @@ These survive a compaction; everything below them is how.
    other types, and one on each ADR decision
    ([spec.md](references/spec.md#the-quiz)). `deep-plan page <slug> --review`
    shows it where this session can and prints `served at <url> (host: …)`.
-   In the seamux app the Dock shows it beside the terminal. In Claude desktop, open that URL in
+   In the regatta app the Dock shows it beside the terminal. In Claude desktop, open that URL in
    the browser pane with `preview_start`, and prefer the inline widget for
    the quiz itself. In a plain terminal, give the person the link or the
    text quiz. On a remote host there is no live

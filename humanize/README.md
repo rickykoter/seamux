@@ -1,12 +1,12 @@
 # humanize: prose that reads like a person wrote it
 
-Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
+Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
 > **In short**
 > - **What:** rewrites a draft so it has no marks of machine-written text and every sentence reads right the first time.
 > - **Use it:** "humanize this", "de-AI this README", or nothing at all: Claude runs it as the last pass on docs, ADRs, READMEs, PR descriptions and commit messages it writes.
 > - **The rule that matters:** it never adds a fact, and it leaves code, ids and link targets alone. Text that already reads plainly comes back unchanged.
-> - **Needs:** Claude Code, and `python3` for the scanner. Works without the seamux app.
+> - **Needs:** Claude Code, and `python3` for the scanner. Works without the regatta app.
 
 A short draft, the scanner's report on it, and the rewrite:
 

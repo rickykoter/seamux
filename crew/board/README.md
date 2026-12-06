@@ -4,7 +4,7 @@ One ordered list: the agents blocked on a human decision first, then the broken 
 then the working ones. Everything calm collapses to a count.
 
 The board is the page the intent server serves at `http://127.0.0.1:7345/board`, fed
-live over server-sent events. Open it as the seamux app's Board tab, or with:
+live over server-sent events. Open it as the regatta app's Board tab, or with:
 
 ```
 crew-board open              open /board in your browser (starts the server if needed)
@@ -12,7 +12,7 @@ crew-board usage             open /usage the same way
 crew-board state [--json]    the ranked state, as text or JSON
 ```
 
-Only the seamux app (`tauri://localhost`) and the server's own pages may frame
+Only the regatta app (`tauri://localhost`) and the server's own pages may frame
 these pages: every page carries a `frame-ancestors` policy, and the board talks
 by `postMessage` only to those origins. If you run the app's pages under Vite,
 start the intent server with `CREW_INTENT_FRAME_ANCESTORS=http://localhost:5173`,
@@ -291,9 +291,9 @@ says `nothing needs you`, which is the question it can actually answer; the tall
 answers the rest. The probe asserts the headline never claims all-clear over a
 broken board.
 
-**The sprite** (`#cat`) is one of five: the tuxedo cat, a sandy cat, a penguin,
-an owl and a little robot. Each is a JSON file in `sprites/`: a palette and the
-same 18 frames of 24x15 cells, drawn at 2px a cell. `seamux sprites` turns each
+**The sprite** (`#cat`) is one of seven: the tuxedo cat, a sandy cat, a penguin,
+an owl, a little robot, a rowing crew and a pirate. Each is a JSON file in
+`sprites/`: a palette and the same 18 frames of 24x15 cells, drawn at 2px a cell. `seamux sprites` turns each
 into one SVG sheet (its frames side by side, as a `data:` image) in the page's
 generated `SPRITES` block, along with the `sp-*` keyframes that step through
 them, and writes the same grids to the app's `app/ui/sprites.gen.ts`.
@@ -381,7 +381,7 @@ which `crew-sync` fills and which hands it to Peacock:
 
 | surface | how |
 |---|---|
-| the seamux app's workspace | the app reads the registry |
+| the regatta app's workspace | the app reads the registry |
 | the VS Code title bar | Peacock, via `crew-color` |
 | the board's card | a dot in that colour before the branch in the footer; a ring around `.row.here` |
 | Claude Code's status line | `seamux statusline` prints `▊ <title>` in it |
@@ -557,7 +557,7 @@ Say so in `~/.config/cmux/crew-local/config.json`:
 
 **A file rather than an env var, and that was learned the hard way.** Both
 surfaces originally read only `CREW_BILLING`. The status line is spawned by
-Claude Code and this server by different parents (`crew apply`, the seamux app,
+Claude Code and this server by different parents (`crew apply`, the regatta app,
 `crew-board`), none of which source a shell rc — so a value
 exported in a terminal reaches some of them, sometimes. In practice the server
 inherited it from the `crew apply` that spawned it and looked perfectly correct,
@@ -639,7 +639,7 @@ a backgrounded plan page from finishing its load — not a bug in the page.
 
 ## The notifications footer
 
-The cards say who needs you now. The footer says what seamux told you: every
+The cards say who needs you now. The footer says what regatta told you: every
 banner it posted in the last five hours, newest first, and every banner it
 chose not to show because you were already looking at that pane.
 
@@ -672,7 +672,7 @@ Two clocks, because they answer different questions.
 
 | | when | what it answers |
 |---|---|---|
-| reconcile (`crew-sync`) | the seamux app's tick, a workspace opening or closing, and a turn's end | CI, review, Jira: things only a remote knows |
+| reconcile (`crew-sync`) | the regatta app's tick, a workspace opening or closing, and a turn's end | CI, review, Jira: things only a remote knows |
 | board build | a watched file changing, and the heartbeat (`CREW_BOARD_HEARTBEAT`, 30s) | does the page still show what is true locally |
 
 A gate you just opened or a turn that just finished reaches the page as soon as its
@@ -717,7 +717,7 @@ is always in the tooltip.
 
 The same board also comes as a page of the intent server: `GET /board` serves
 `board.html` with `render.js`, `intent.js` and a small boot script, for the
-seamux app's tab or any browser on this machine (`http://127.0.0.1:<port>/board`). It
+regatta app's tab or any browser on this machine (`http://127.0.0.1:<port>/board`). It
 carries the token the way `/plan/` pages do, so the Host check keeps a rebound
 page from reading it.
 
@@ -750,7 +750,7 @@ and findings `/lookout` left on it come along. `crew-diff branch` is the fallbac
 when lookout is not installed.
 
 `crew-board-intent` binds a loopback HTTP server and the page sends a plain `fetch`.
-The board does not silently authorize or delete: `reclaim` is left to the seamux
+The board does not silently authorize or delete: `reclaim` is left to the regatta
 app's wizard, which asks first, and `archive` runs the plan guard first.
 
 ### What the page is trusted with

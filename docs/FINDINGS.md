@@ -1,8 +1,8 @@
 # FINDINGS
 
-> **History.** This file records what cmux did when crew ran on it. seamux no
-> longer uses cmux: the seamux app's tmux is the only backend (ADR 0130). The
-> notes below are kept as history and describe cmux, not how seamux works today.
+> **History.** This file records what cmux did when crew ran on it. regatta no
+> longer uses cmux: the regatta app's tmux is the only backend (ADR 0130). The
+> notes below are kept as history and describe cmux, not how regatta works today.
 
 What cmux 0.64.22 and Claude Code 2.1.224 actually do on this machine, measured
 rather than assumed. Read this before changing anything in `crew` — several of
@@ -1900,7 +1900,7 @@ about a second later it is gone.
 
 ## The live agent wall, measured, and what the overlay had to work around (2026-10-21)
 
-The seamux app's wall (`app/crates/seamux-app/src/wall.rs`) polls, because
+The regatta app's wall (`app/crates/seamux-app/src/wall.rs`) polls, because
 nothing in cmux says a terminal changed: there is no output event, and
 `surface.read_text` has no follow mode.
 

@@ -29,6 +29,9 @@ const NECK: Record<SpriteId, Partial<Record<Frame, [number, number, number]>>> =
   penguin: { sit: [9, 5, 18], perk: [8, 5, 18], "hop-crouch": [10, 5, 18], "hop-air": [8, 5, 18] },
   owl: { sit: [9, 6, 17], perk: [9, 6, 17], "hop-crouch": [10, 5, 18], "hop-air": [8, 6, 17] },
   robot: { sit: [10, 6, 17], perk: [10, 6, 17], "hop-crouch": [11, 5, 18], "hop-air": [8, 6, 17] },
+  // The rowers' collar is the boat's gunwale; the pirate's, the shirt's top stripe.
+  rowers: { sit: [10, 2, 22], perk: [10, 2, 22], "hop-crouch": [11, 2, 22], "hop-air": [7, 2, 22] },
+  pirate: { sit: [9, 6, 18], perk: [9, 6, 18], "hop-crouch": [10, 6, 18], "hop-air": [8, 6, 18] },
 };
 
 /** A frame as SVG markup, a run of same-coloured cells one rect, at `cell` px

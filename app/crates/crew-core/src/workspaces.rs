@@ -32,7 +32,7 @@
 //! y/N naming the family, the yes logged to family-ok.log). No deep-plan is no
 //! guard, said once; a deep-plan that does not answer is a refusal.
 //!
-//! Workspaces live in the seamux app's tmux (backend::tmux): its registry,
+//! Workspaces live in the regatta app's tmux (backend::tmux): its registry,
 //! and the tmux server behind it.
 
 use std::io::{BufRead, Read, Write};
@@ -344,7 +344,7 @@ pub fn find_live(handle: &str, live: Option<&[Ws]>) -> Option<Ws> {
 /// holds live plan or family work unless a person overrides (guard()).
 pub fn close(handle: &str, family_ok: bool) -> (bool, String) {
     let Some(live) = live_workspaces() else {
-        return (false, "the seamux app's tmux did not list its workspaces — could not tell what is in it".into());
+        return (false, "the regatta app's tmux did not list its workspaces — could not tell what is in it".into());
     };
     if let Some(ws) = find_live(handle, Some(&live)).filter(|w| !w.cwd.is_empty()) {
         let name = if ws.title.is_empty() { ws.r#ref.clone() } else { ws.title.clone() };
@@ -847,7 +847,7 @@ pub fn archive_with(handle: &str, live: Option<&[Ws]>, records: Option<&[Value]>
                 fetched = l;
                 &fetched[..]
             }
-            None => return (false, "the seamux app's tmux did not list its workspaces".into()),
+            None => return (false, "the regatta app's tmux did not list its workspaces".into()),
         },
     };
     let Some(ws) = find_live(handle, Some(live)) else { return (false, format!("no open workspace {handle}")) };
@@ -933,7 +933,7 @@ pub fn archive_with(handle: &str, live: Option<&[Ws]>, records: Option<&[Value]>
                 recs.insert(cwd.clone(), b.clone());
             }
         });
-        return (false, format!("{name}: the seamux app's tmux did not close it ({why})"));
+        return (false, format!("{name}: the regatta app's tmux did not close it ({why})"));
     }
     (true, format!("archived {name}"))
 }
@@ -972,7 +972,7 @@ pub fn open_at(cwd: &str, title: &str, cmd: &str, old_id: &str) -> (bool, String
             crate::focus::open(&ws, None);
             (true, format!("restored {}", if title.is_empty() { cwd } else { title }))
         }
-        Err(e) => (false, format!("the seamux app's tmux did not open {cwd} ({e})")),
+        Err(e) => (false, format!("the regatta app's tmux did not open {cwd} ({e})")),
     }
 }
 

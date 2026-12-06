@@ -1,11 +1,20 @@
 # Changelog
 
-Notable changes to seamux. Dates are release dates; the repo is the source of
+Notable changes to regatta (called seamux before 2026-12). Dates are release dates; the repo is the source of
 truth. Since 0.3.0 the plugins run from the checkout (a folder marketplace), so
 an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **seamux is now regatta.** The name changes in everything a person reads:
+  the app installs as `~/Applications/Regatta.app` with a rowing-eight icon,
+  its window, tray and banners say Regatta, and the docs, skills and
+  deep-plan, lookout and restack messages say the regatta app. The board's
+  sprite shelf gains a rowing crew and a pirate. The machine names stay
+  seamux for now: the `seamux` command, `SEAMUX_*` variables, `.seamux/`,
+  the bundle id `dev.seamux.app`, the marketplace and repo, and seamux-mods
+  (ADR 0133, ADR 0134). `install.sh --app` moves an old `seamux.app` aside;
+  re-add a Dock pin or Login Item once.
 - **cmux support is removed.** The seamux app's tmux is the only backend
   (ADR 0130). `SEAMUX_BACKEND=cmux` and `SEAMUX_HOST=cmux` are ignored with
   a one-line note, and the hosts are seamux, desktop, terminal and remote.

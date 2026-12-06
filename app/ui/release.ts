@@ -363,9 +363,9 @@ export function mergePanel(pr: PrRow, open: (url: string) => void, ship: ShipVie
     const offer = shipItOffer(ship);
     if (offer.show && shipIt) box.append(shipItButton(ship!, offer, shipIt));
     box.append(el("p", "r-note", ship && ship.level === "auto-merge" && !ship.capped
-      ? "Land approvals stay yours; seamux lands the merge once it is in."
-      : offer.show ? "Merge here with Ship it, or on GitHub; seamux lands the merge once it is in."
-      : "Merging happens on GitHub; seamux lands the merge once it is in."));
+      ? "Land approvals stay yours; regatta lands the merge once it is in."
+      : offer.show ? "Merge here with Ship it, or on GitHub; regatta lands the merge once it is in."
+      : "Merging happens on GitHub; regatta lands the merge once it is in."));
   }
   // The watch goes on after the merge (it watches the landing), so its card
   // shows at every state.
@@ -547,7 +547,7 @@ export function landPanel(land: Landing | null, merged: boolean, acts: LandActs)
     return box;
   }
   if (!land) {
-    box.append(el("p", "r-detail", "Nothing has landed for this merge: no land recipe covers what it changed, or it merged before seamux watched for it."));
+    box.append(el("p", "r-detail", "Nothing has landed for this merge: no land recipe covers what it changed, or it merged before regatta watched for it."));
     return box;
   }
   const recipes = Object.values(land.state.recipes);

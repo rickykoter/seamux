@@ -23,7 +23,7 @@ What is asserted:
     transcripts while clearing the rest of the state, does not kill a
     listen.pid that is no longer the reconciler, and claims no removal of a
     thing that was never there;
-  - crew status and crew adopt in a seamux app pane read the pane file and
+  - crew status and crew adopt in a regatta app pane read the pane file and
     the app's registry, and a shell outside one says so;
   - crew doctor's context line passes on SEAMUX_WORKSPACE_ID and warns
     without it.
@@ -568,7 +568,7 @@ check("…and shows the workspace from the registry: title, folder, facts withou
 r = crew("status")
 out = r.stdout + r.stderr
 check("outside an app pane, crew status says so, for the session and the workspace, and names no cmux",
-      out.count("not in a seamux app pane") == 2 and not says_cmux(out), out)
+      out.count("not in a regatta app pane") == 2 and not says_cmux(out), out)
 r = crew("status", FAKE_LIST_FAIL="1", **APP)
 out = r.stdout + r.stderr
 check("when list-json fails, this workspace says seamux failed and why, not that the workspace closed",
@@ -585,7 +585,7 @@ check("crew adopt runs in an app pane and replays the session and task hooks wit
       and os.path.exists(os.path.join(STATE, "session-sess-app.adopted")), r.stdout + r.stderr + "\n" + hooks)
 r = crew("adopt")
 check("…and outside one it refuses, saying so",
-      r.returncode == 1 and "not in a seamux app pane" in r.stdout + r.stderr, r.stdout + r.stderr)
+      r.returncode == 1 and "not in a regatta app pane" in r.stdout + r.stderr, r.stdout + r.stderr)
 
 # --- crew doctor's context line (plan crew-status-tmux) ----------------------
 def doctor_lines(**env):
@@ -601,7 +601,7 @@ check("…and doctor names no cmux: no cmux section, binary, backend, Computer U
       not says_cmux(out, dock=False), out)
 out, lines = doctor_lines()
 check("without it, it warns that hooks no-op outside the app's panes",
-      any("no SEAMUX_WORKSPACE_ID — hooks no-op outside the seamux app's panes" in l for l in lines), "\n".join(lines))
+      any("no SEAMUX_WORKSPACE_ID — hooks no-op outside the regatta app's panes" in l for l in lines), "\n".join(lines))
 
 # --- crew doctor's Bosun lines (plan bosun-gh-tls) ---------------------------
 r = crew("doctor", FAKE_BOSUN="ok\\tBosun reports: every section's sources work (1 report)\\n"
@@ -617,10 +617,10 @@ check("crew doctor shows seamux's Bosun lines under their own heading, each at i
 r2 = crew("doctor")
 check("…a Bosun warning never fails doctor on its own, and an older seamux without the verb is one note",
       r.returncode == r2.returncode
-      and "this seamux has no bosun report doctor: update it" in r2.stdout + r2.stderr, (r2.stdout + r2.stderr)[-800:])
+      and "this seamux CLI has no bosun report doctor: update it" in r2.stdout + r2.stderr, (r2.stdout + r2.stderr)[-800:])
 r4 = crew("doctor", FAKE_NO_BOSUN="1")
 check("…and so is a seamux from before the Bosun, which has no bosun tool at all",
-      "this seamux has no bosun report doctor: update it" in r4.stdout + r4.stderr, (r4.stdout + r4.stderr)[-800:])
+      "this seamux CLI has no bosun report doctor: update it" in r4.stdout + r4.stderr, (r4.stdout + r4.stderr)[-800:])
 r3 = crew("doctor", FAKE_BOSUN_FAIL="1")
 check("…and a doctor verb that fails says so with its error, not that seamux is old",
       "seamux bosun report doctor failed (exit 1): bosun.json is not JSON" in r3.stdout + r3.stderr

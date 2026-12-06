@@ -1,12 +1,12 @@
 # restack: rebase a stack without merging generated files
 
-Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
+Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
 > **In short**
 > - **What:** rebases a stack of branches onto a moved base and regenerates checked-in generated files (schemas, clients, lockfiles) instead of making you merge them. Then it runs the staleness and breaking-change checks CI would run, and stops before the push.
 > - **Use it:** ask Claude to "restack this", or run `restack run` yourself.
 > - **The rule that matters:** restack never pushes. `restack push` prints leased force-push lines and a person runs them. `restack abort` puts everything back at any point before that.
-> - **Needs:** git and node, plus a per-repo `.seamux/restack.json`. Graphite is optional. Works without the seamux app.
+> - **Needs:** git and node, plus a per-repo `.seamux/restack.json`. Graphite is optional. Works without the regatta app.
 
 A two-branch stack after `main` moved. Both sides added a GraphQL type, so the
 generated `schema.graphql` conflicts, and both changed the tax rate in
@@ -125,7 +125,7 @@ remote tip restack recorded when it planned the walk
 (`--force-with-lease=<branch>:<sha>`), so the push fails if anyone pushed to
 that branch since. Branches never pushed get a plain `git push -u`.
 
-seamux's [bash-guard](../bash-guard/README.md) refuses force pushes from Claude by
+regatta's [bash-guard](../bash-guard/README.md) refuses force pushes from Claude by
 default. It lets a leased push through when you click **Run and allow
 `<branch>` this session** in the app, or when the branch matches
 `BASH_GUARD_FORCE_PUSH_BRANCHES` in your settings' `env` block

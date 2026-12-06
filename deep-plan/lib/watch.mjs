@@ -643,7 +643,7 @@ function landed(root, d, at = Date.now()) {
   if (failed) return landFailure(failed);
   if (!rs.length && at - d.mergedAt > LAND_UNSTARTED_S * 1000) {
     const keys = plan.recipes.map(r => r.key).join(", ");
-    return { wait: `no landing of ${d.merge.slice(0, 8)} has started, so the seamux app is not watching this repo: for each recipe (${keys}) the person runs \`deep-plan land run --repo ${root} --merge ${d.merge} --recipe <key>\`, or \`deep-plan land skip\` with the same flags`, unstarted: true };
+    return { wait: `no landing of ${d.merge.slice(0, 8)} has started, so the regatta app is not watching this repo: for each recipe (${keys}) the person runs \`deep-plan land run --repo ${root} --merge ${d.merge} --recipe <key>\`, or \`deep-plan land skip\` with the same flags`, unstarted: true };
   }
   if (rs.length < plan.recipes.length || rs.some(r => r.status !== "done" && r.status !== "skipped"))
     return { wait: `the landing of ${d.merge.slice(0, 8)} is not done yet` };

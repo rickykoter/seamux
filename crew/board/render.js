@@ -12,7 +12,7 @@
 // carries no cross-push state in `window`, and stashes what it must remember on an
 // element attribute instead. That makes a push self-contained and the page inert HTML.
 function __boardRender(d, env) {
-  // Drawn in a page of its own, or (env) inside the seamux app's page: env.root
+  // Drawn in a page of its own, or (env) inside the regatta app's page: env.root
   // is where its elements are (a shadow root), env.host carries the marks a
   // page's <html> would, and env.app is set there. Left out, it is the page.
   var R = (env && env.root) || document;
@@ -37,7 +37,7 @@ function __boardRender(d, env) {
     "go": "Authorize this increment",
     "wake": "Open the Wake: what this workspace's sessions left behind",
     "prs": "Open the Wake on this workspace's pull requests",
-    "adapter": "Open a new session in this worktree that writes a seamux adapter for this work",
+    "adapter": "Open a new session in this worktree that writes a regatta adapter for this work",
     "runs": "Open every background agent and run this session started",
     "run held": "Run the command bash-guard held, as you: typed into Claude's prompt as a ! command, so Claude sees its output",
     "copy held": "Copy the command bash-guard held",
@@ -1435,6 +1435,6 @@ function __boardRender(d, env) {
   return rows.length;
 }
 
-// The seamux app imports this file into its own page (app/ui/board.ts), where a
+// The regatta app imports this file into its own page (app/ui/board.ts), where a
 // declaration is the module's alone: it is put where the app finds it.
 if (typeof globalThis !== "undefined") globalThis.__boardRender = __boardRender;

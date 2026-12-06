@@ -1,6 +1,6 @@
 # crew
 
-A layer over the seamux app that answers one question at a glance: **which of my agents needs
+A layer over the regatta app that answers one question at a glance: **which of my agents needs
 me, and what was it doing?**
 
 Twelve worktrees of one Ruby monolith, a dozen Claude sessions, and a habit of
@@ -13,13 +13,13 @@ worth looking at.
   Claude Code hooks ──▶ seamux-hook.sh ──▶ seamux crew-hook ──▶ pane files + the app's registry
        │                                                  ▲           │
        └── ~/.claude/tasks/<session>/*.json ──────────────┘           ▼
-              (authoritative plan state, read not parsed)     seamux app: Board tab,
+              (authoritative plan state, read not parsed)     regatta app: Board tab,
                                                               agent wall (/board, SSE)
 ```
 
 **Since the seamux-inversion cutover every crew tool is Rust, run as
 `seamux <tool>`** (`app/crates`; `seamux --tools` lists them), hooks included.
-`install.sh` builds the seamux app and links its CLI at `~/.local/bin/seamux`,
+`install.sh` builds the regatta app and links its CLI at `~/.local/bin/seamux`,
 and `crew apply` links each tool's old name (`crew-sync`, `crew-resume`, …) to
 it. crew's Python implementations are gone (plan sunset-crew-python); the
 probes in `tools/` are still Python and node, and drive this checkout's
@@ -50,10 +50,10 @@ server-sent events, its buttons acting on the same origin.
 
 | How | What it does |
 |---|---|
-| **Option-Space** (or Control-Option-Space) | summons the seamux app's overlay; its **Dock** tab is the board |
+| **Option-Space** (or Control-Option-Space) | summons the regatta app's overlay; its **Dock** tab is the board |
 | `open http://127.0.0.1:7345/board` | the same page in any browser on this machine |
 
-The port is `CREW_INTENT_PORT` (default 7345). The seamux app keeps the
+The port is `CREW_INTENT_PORT` (default 7345). The regatta app keeps the
 intent server up; `crew doctor` reports whether it runs the installed code.
 
 ## Layers
@@ -84,7 +84,7 @@ intent server up; `crew doctor` reports whether it runs the installed code.
 Each event that changes an agent's state (ask, answered, prompt,
 notification, stop, end, and a turn-end ask) also appends a line to
 `~/.claude/crew/history/<day>.jsonl`, and an ask keeps its questions and
-options in `question-<ws>.json` beside its marker. The seamux app's views
+options in `question-<ws>.json` beside its marker. The regatta app's views
 read both.
 
 ## Diffs
@@ -218,7 +218,7 @@ merged first, then the longest idle. The finder never asks Jev anything.
 
 ## The Wake
 
-The Wake is a workspace's Artifact Log: the seamux app shows it beside the
+The Wake is a workspace's Artifact Log: the regatta app shows it beside the
 terminal and as its own tab. Sessions leave things all over the place: scratch scripts and screenshots in
 `/private/tmp` scratchpads, plans and reviews in `~/.claude/plans`, docs in the
 worktree, claude.ai artifacts behind a URL, and commits. The Wake ties each one
@@ -347,7 +347,7 @@ color and wears it in all three places you look at it:
 
 | Where | How |
 |---|---|
-| seamux app | the workspace's color, read from crew-color's registry |
+| regatta app | the workspace's color, read from crew-color's registry |
 | crew board | a 3pt sliver down the row's leading edge |
 | VS Code window | title bar, activity bar and status bar, via Peacock |
 
@@ -567,7 +567,7 @@ Otherwise a tap on row 3 would act on whichever row you happen to be standing on
 | `#51158` | the PR, in your default browser |
 | `✗ CI` | that PR's checks page, in your default browser |
 | `▣ sandbox` / `▢ sandbox` | stops / starts the sandbox |
-| `shipped · reclaim this worktree` | opens a terminal where you are, dry-runs the reclaim in it, and asks. In the seamux app's Dock it opens the reclaim wizard instead: the same report (`crew-reclaim --json`), every guard, what would go, and a Reclaim button that enables only once every guard passes |
+| `shipped · reclaim this worktree` | opens a terminal where you are, dry-runs the reclaim in it, and asks. In the regatta app's Dock it opens the reclaim wizard instead: the same report (`crew-reclaim --json`), every guard, what would go, and a Reclaim button that enables only once every guard passes |
 | `archive` on a quiet row | closes the workspace and remembers it, for `crew-resume` to bring back |
 | `↻` in the header | forces a full reconcile |
 | anywhere else on the row | selects the workspace |
@@ -716,7 +716,7 @@ crew-digest --notify     post a one-line summary as a notification
 
 It opens with **what pinged you**: the notification log's last five hours,
 newest first, the same entries as the Dock board's footer. Each is a banner
-seamux posted, or one it skipped because you were looking at that pane, marked
+regatta posted, or one it skipped because you were looking at that pane, marked
 "not shown". It reads `~/.claude/crew/notifications` directly, so it works with
 the board closed (see `board/README.md`, "The notifications footer").
 
@@ -769,7 +769,7 @@ anyway; the app's tick (below) closes that.
 
 ### The reconciler
 
-The seamux app runs crew-sync itself (ADR 0110): at once when a workspace
+The regatta app runs crew-sync itself (ADR 0110): at once when a workspace
 opens or closes, and on a tick for everything crew can only learn by asking,
 such as CI, review and Jira. The tick slows to every 10 minutes while the
 app's window is hidden. The watcher and the Stop hook share one sync stamp,
@@ -916,7 +916,7 @@ it was written for.
 
 ### From the app's Dock
 
-The seamux app's Dock has a **New** button above the board (⌘N in the app).
+The regatta app's Dock has a **New** button above the board (⌘N in the app).
 It asks for a repo, a branch and an optional first prompt for Claude, and
 then does what `crew-worktree` does without a terminal: it fetches, adds the
 worktree, copies the commit-hook fixups, opens a workspace, starts

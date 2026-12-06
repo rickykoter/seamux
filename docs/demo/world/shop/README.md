@@ -1,3 +1,3 @@
 # shop
 
-A throwaway shop app for seamux demo media. Not a real product.
+A throwaway shop app for regatta demo media. Not a real product.

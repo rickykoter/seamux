@@ -26,7 +26,7 @@ or second-guess those steps.
    means someone switched the worktree's branch: say so on the watched PR
    and keep looping; never start fixing the other PR. A record with
    `unstarted` set means the PR merged but no landing started, as happens
-   without the seamux app: tell the person its `wait` once, in this
+   without the regatta app: tell the person its `wait` once, in this
    session, and keep looping. Never run `land approve` yourself.
 4. `held` is set: the worktree has uncommitted changes. If they are yours
    from a round that did not finish, finish or undo them. If they are not

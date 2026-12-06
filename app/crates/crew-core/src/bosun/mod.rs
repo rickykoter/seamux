@@ -331,7 +331,7 @@ pub fn main(args: &[String]) -> i32 {
                 if pane.as_deref().is_none_or(|p| supervised(&t, p) == Some(false)) {
                     // Worded for the person: the asking session answers the
                     // question itself rather than starting a Bosun.
-                    return fail("ask", "no Bosun is running (it needs the seamux app on its tmux backend); answer the question with this session's own tools");
+                    return fail("ask", "no Bosun is running (it needs the regatta app on its tmux backend); answer the question with this session's own tools");
                 }
                 if crate::py::env_or("SEAMUX_PANE_ID").is_some_and(|me| pane.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(&me))) {
                     return fail("ask", "this is the Bosun's own pane: answer the question here instead of asking yourself");

@@ -48,9 +48,9 @@ pub fn listing(dir: &Path) -> Vec<String> {
 /// The prompt a Create adapter session starts on.
 pub fn prompt(ctx: &Context, notice: &Notice, template: &Path) -> String {
     let what = match (notice.kind.as_str(), &notice.adapter, &notice.task_type) {
-        ("failed", Some(a), _) => format!("The seamux adapter `{a}` failed: {}. Fix it so its output validates.", notice.why),
-        (_, _, Some(t)) => format!("This Claude session runs background work of type `{t}` that no seamux adapter reads. Write an adapter for it."),
-        _ => "Write a seamux adapter for this session's background work.".to_string(),
+        ("failed", Some(a), _) => format!("The regatta adapter `{a}` failed: {}. Fix it so its output validates.", notice.why),
+        (_, _, Some(t)) => format!("This Claude session runs background work of type `{t}` that no regatta adapter reads. Write an adapter for it."),
+        _ => "Write a regatta adapter for this session's background work.".to_string(),
     };
     let tasks: Vec<String> = ctx.background.iter()
         .filter(|b| notice.task_type.as_deref().is_none_or(|t| b.kind == t))
@@ -60,7 +60,7 @@ pub fn prompt(ctx: &Context, notice: &Notice, template: &Path) -> String {
     format!(
 "{what}
 
-An adapter is a folder under ~/.config/seamux/adapters/ with an adapter.json manifest and a program. seamux runs the program with a context (seamux.context/1) on stdin; the program prints one seamux.run/1 document on stdout within its timeout. The authoring guide is https://github.com/rickykoter/seamux/blob/main/docs/adapters.md and the schema https://github.com/rickykoter/seamux/blob/main/docs/RUNS.md (the same files are docs/adapters.md and docs/RUNS.md in a seamux checkout). A working template is at {template}: copy it to ~/.config/seamux/adapters/{name}/, set `recognizes` to [\"{type_}\"], and change the program to read this orchestrator's files.
+An adapter is a folder under ~/.config/seamux/adapters/ with an adapter.json manifest and a program. regatta runs the program with a context (seamux.context/1) on stdin; the program prints one seamux.run/1 document on stdout within its timeout. The authoring guide is https://github.com/rickykoter/seamux/blob/main/docs/adapters.md and the schema https://github.com/rickykoter/seamux/blob/main/docs/RUNS.md (the same files are docs/adapters.md and docs/RUNS.md in a seamux checkout). A working template is at {template}: copy it to ~/.config/seamux/adapters/{name}/, set `recognizes` to [\"{type_}\"], and change the program to read this orchestrator's files.
 
 What is there to read:
 

@@ -2,7 +2,7 @@
 # crew-worktree [--repo <name|path>] [--sandbox [--claude=link|isolated]]
 #               [--dry-run] [branch] [base]
 #   new worktree for any repo under ~/code, ready to commit, opened as a
-#   workspace on the seamux app's own tmux with Claude already running.
+#   workspace on the regatta app's own tmux with Claude already running.
 #
 # Which repo, in order:
 #   --repo <name|path>   explicit; a bare name resolves under $CREW_CODE_ROOT
@@ -250,13 +250,13 @@ if [ -n "$sandbox" ]; then
   command="$(printf '%q attach %q' "$SANDBOX_BIN" "$path")"
 fi
 
-# The seamux app opens it on its own tmux: seamux workspace-open runs this
+# The regatta app opens it on its own tmux: seamux workspace-open runs this
 # script's command as given (Claude, or the sandbox attach). If it fails, or
 # there is no app on this machine, say so and leave the command to run by hand.
 SEAMUX_BIN="${SEAMUX_BIN:-$(command -v seamux 2>/dev/null || true)}"
 start_by_hand="start it with: cd $(printf '%q' "$path") && $command"
 if [ -z "$SEAMUX_BIN" ] || [ ! -x "$SEAMUX_BIN" ]; then
-  printf '\033[33m!\033[0m %s\n' "no seamux app here to open it (./install.sh --app installs one)"
+  printf '\033[33m!\033[0m %s\n' "no regatta app here to open it (./install.sh --app installs one)"
   printf '\033[32m✓\033[0m %s\n' "$full ready at $path — $start_by_hand"
 elif opened="$("$SEAMUX_BIN" workspace-open "$path" --command "$command" 2>&1)"; then
   say "$opened"

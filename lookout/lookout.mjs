@@ -168,7 +168,7 @@ function showPage(id) {
   if (host === "seamux") {
     const served = servedUrl(id);
     return served ? `served at ${served} (host: seamux); the Dock shows it beside this workspace's terminal`
-                  : "read-only: crew's intent server is not serving reviews (the seamux app starts it) (host: seamux)";
+                  : "read-only: crew's intent server is not serving reviews (the regatta app starts it) (host: seamux)";
   }
   if (host === "remote") return "no live page on this host (host: remote)";
   if (process.env.LOOKOUT_REVIEWS_DIR && !process.env.LOOKOUT_SERVE_FILE) return "";

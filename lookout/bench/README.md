@@ -37,7 +37,7 @@ which the report quotes so a person can tell which. Items are matched by
 line, not by what a finding says, so a finding about something else on a
 trap's lines counts as that trap; the report quotes those too. A reviewer
 whose reply findings add rejects gets one repair round in the same session,
-as the seamux app gives it.
+as the regatta app gives it.
 
 A **skeptic** case names a reviewer case as its `repo` and lists findings,
 each with the verdict a skeptic should reach: `holds`, `refuted` or `unsure`.

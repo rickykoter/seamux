@@ -1,4 +1,4 @@
-//! `crew-color`: one color per worktree, worn by the seamux app, the board and
+//! `crew-color`: one color per worktree, worn by the regatta app, the board and
 //! VS Code.
 //!
 //! The registry is `$XDG_CACHE_HOME/cmux-crew/colors/<md5 of root>`, one
@@ -900,14 +900,14 @@ fn cmd_prune() -> R<()> {
 }
 
 /// The Python's docstring, verbatim: `crew-color --help` prints it trimmed.
-const HELP: &str = r##"crew-color — one color per worktree, worn by the seamux app, the board, and VS Code.
+const HELP: &str = r##"crew-color — one color per worktree, worn by the regatta app, the board, and VS Code.
 
 The point is recognition. With twenty worktrees open, "which window is this?" is
 a question you should be able to answer from across the room instead of reading a
 title bar. So every worktree gets a color and then wears it in all three places
 you look at it:
 
-    seamux app       the workspace's color, read from this registry
+    regatta app      the workspace's color, read from this registry
     crew board       a vertical sliver on the row
     VS Code window   Peacock, via <root>/.vscode/settings.json
 

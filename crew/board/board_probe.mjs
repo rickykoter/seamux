@@ -1286,14 +1286,15 @@ checks.push(["the sprites are in sync with their JSON (seamux sprites --check)",
 }
 
 // Every sprite in crew/board/sprites has its sheet in the page; the tuxedo's is
-// the unqualified rule, so a board no app has told shows it. Five data: sheets
-// are most of the page's weight, so they have a budget.
+// the unqualified rule, so a board no app has told shows it. The seven data:
+// sheets are most of the page's weight, so they have a budget: about 23 KB a
+// sprite, with room for one more.
 {
   const ids = readdirSync(join(HERE, "sprites")).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, ""));
   checks.push(["every sprite has its sheet in the page, and the tuxedo is the default",
     ids.length >= 5 && ids.includes("tuxedo") && spritesCss.includes("#cat .body,#cat .heart{background-image:url(") &&
     ids.filter((i) => i !== "tuxedo").every((i) => spritesCss.includes("#cat[data-sprite=" + i + "] .body"))]);
-  checks.push(["the sprite sheets stay under 150 KB", spritesCss.length < 150_000, String(spritesCss.length)]);
+  checks.push(["the sprite sheets stay under 200 KB", spritesCss.length < 200_000, String(spritesCss.length)]);
 }
 
 // An indeterminate dial is the only one allowed to spin; one with a number is not.

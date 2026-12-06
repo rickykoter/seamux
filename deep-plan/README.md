@@ -1,6 +1,6 @@
 # deep-plan: plans you approve one step at a time
 
-Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
+Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
 > **In short**
 > - **What:** the agent plans a change with you before it writes any code,
@@ -12,7 +12,7 @@ Part of [seamux](../README.md). Install and setup are in the [main README](../RE
 >   have passed the plan's quiz and said `go`, and `done` is refused until
 >   every check passes against the code being closed.
 > - **Needs:** Claude Code and `node`. Pages work in a terminal, Claude
->   desktop, the seamux app or a cloud session; no app needed.
+>   desktop, the regatta app or a cloud session; no app needed.
 
 ![a plan's review page: the section rail, the bottom-line card, and a comment pinned to a highlighted phrase](../docs/demo/media/dp-review.png)
 
@@ -88,7 +88,7 @@ has the whole lane.
 
 ### Where the pages show
 
-In the seamux app, crew serves the pages and they open beside the
+In the regatta app, crew serves the pages and they open beside the
 terminal. In Claude desktop and a terminal, deep-plan starts its own small
 server and prints `served at <url>`. In a cloud session there is no live
 page, and the plan's state lives in the repo. Browser checks run through
@@ -432,7 +432,7 @@ Ship opens a watch on the PR, a session in a pane beside you. It reruns and
 labels red checks, fixes what is the PR's own in at most three rounds, and
 stops at 24 hours or $5 of its own spend. After the merge, the repo's land
 recipes (`kind: "land"` in `.seamux/verify.json`) deploy and verify the
-change; the seamux app starts them as soon as it sees the merge, and
+change; the regatta app starts them as soon as it sees the merge, and
 without the app the watch says which `deep-plan land run` commands to run.
 A red signal after the landing opens a draft revert PR, which you decide
 on. More in [references/watch.md](references/watch.md) and
@@ -462,7 +462,7 @@ Once the family exists:
   its go from the parent agent once its last increment is done, checks and
   review included. The parent can `family hold` a child, and you can
   `family take-back` a go to give it yourself.
-- **The family reads as one** on the seamux app's Dock and the crew board,
+- **The family reads as one** on the regatta app's Dock and the crew board,
   grouped under the parent, and `deep-plan family status <parent>` prints
   it. The skill's [families reference](references/families.md) has the rest.
 
