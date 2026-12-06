@@ -18,18 +18,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 export type Appearance = "system" | "light" | "dark" | "daylight";
 
 const KEY = "seamux.appearance";
-/** The system's own look, as last seen while following it (the window's
- *  theme hides it otherwise). Dark until seen. */
-let sysDark = true;
 
-/** What a click goes to: the look that changes the screen first, then the
- *  other, then Daylight, then back to the system. Following a dark system:
- *  light, dark, daylight, system; a light one: dark, light, daylight, system.
- *  No click is a no-op. */
-export function next(a: Appearance, systemIsDark = sysDark): Appearance {
-  const other: Appearance = systemIsDark ? "light" : "dark";
-  const same: Appearance = systemIsDark ? "dark" : "light";
-  return a === "system" ? other : a === other ? same : a === same ? "daylight" : "system";
+/** What a click goes to, in one order whatever the system does: dark, light,
+ *  daylight, auto, dark. Light and Daylight sit side by side, so moving
+ *  between them never passes through dark. */
+export function next(a: Appearance): Appearance {
+  return a === "dark" ? "light" : a === "light" ? "daylight" : a === "daylight" ? "system" : "dark";
 }
 
 /** What the look is in force now: the system's, when following it. */
@@ -116,7 +110,7 @@ document.addEventListener(
 
 const NS = "http://www.w3.org/2000/svg";
 /** The button's mark: a half-filled circle (system), a sun (light), a sun
- *  with a filled disc (daylight), a moon (dark). */
+ *  rising over a horizon (daylight), a moon (dark). */
 function icon(a: Appearance): SVGSVGElement {
   const s = document.createElementNS(NS, "svg");
   s.setAttribute("viewBox", "0 0 16 16");
@@ -134,8 +128,12 @@ function icon(a: Appearance): SVGSVGElement {
   if (a === "system") {
     path("M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z");
     path("M8 2.5a5.5 5.5 0 0 1 0 11z", true);
-  } else if (a === "light" || a === "daylight") {
-    path("M8 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", a === "daylight");
+  } else if (a === "daylight") {
+    path("M1.5 12.5h13");
+    path("M4.5 12.5a3.5 3.5 0 0 1 7 0z", true);
+    path("M8 3v1.5M3.4 5.4l1.06 1.06M12.6 5.4l-1.06 1.06M1.5 9.5H3M13 9.5h1.5");
+  } else if (a === "light") {
+    path("M8 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6z");
     path("M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06");
   } else {
     path("M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z");
@@ -148,9 +146,6 @@ function icon(a: Appearance): SVGSVGElement {
  *  made outdoors, at a glance, is confirmed. */
 export function appearanceButton(): HTMLButtonElement {
   let now = saved();
-  // Before the window takes a theme, the media query shows the system's own
-  // look: read it now, so an explicit choice at launch still cycles right.
-  sysDark = systemDark();
   apply(now);
   const b = document.createElement("button");
   b.type = "button";
@@ -160,9 +155,6 @@ export function appearanceButton(): HTMLButtonElement {
   tag.setAttribute("aria-live", "polite");
   let timer = 0;
   const draw = () => {
-    // Following the system, the media query shows its look: remember it for
-    // the cycle, since an explicit choice hides it.
-    if (now === "system") sysDark = systemDark();
     b.replaceChildren(icon(now), tag);
     b.title = said(now, systemDark());
     b.setAttribute("aria-label", b.title);

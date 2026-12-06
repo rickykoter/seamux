@@ -1034,7 +1034,8 @@ checks.push(["and it has something to say about each",
     checks.push(["chips: the page's card keeps its buttons; the app's card drops them",
       /class="chip pri"[^>]*>jump</.test(page) && /checks failed/.test(page) && !/class="chip/.test(app), app]);
     checks.push(["chips: in the app the verbs move to the card's ⋯ menu, all but jump (the card is that)",
-      /<span class="tkm"><span class="tki" data-v title="[^"]*">reclaim<\/span><span class="tki" data-a="pr"[^>]*>checks failed<\/span>/.test(app) && !/>jump</.test(app), app]);
+      /<span class="tkm"><span class="tki" role="menuitem" tabindex="0" data-v="reclaim" title="[^"]*">Reclaim<\/span><span class="tki" role="menuitem" tabindex="0" data-a="pr"[^>]*>checks failed<\/span>/.test(app) &&
+      /<span class="tk tkv" data-a="tk" role="button" tabindex="0"/.test(app) && !/>jump</.test(app), app]);
   }
   render({ rows: [R4("c1", "done")], quiet: "", stamp: "2" });
   checks.push(["confetti: ...and only on the push it turned done", !els.rows.innerHTML.includes("confetti")]);
@@ -2851,8 +2852,8 @@ checks.push(["an empty board does not say the same thing twice",
   const hf = els.rows.innerHTML;
   delete sandbox.parent;
   checks.push(["tuck: framed by the app, a workspace row has the ⋯ menu, set by its level",
-    /data-id="mr"[^]*?data-a="tk"[^]*?data-x="none">Show again<[^]*?data-x="tuck">Hide until you bring it back</.test(hf) &&
-    /data-id="tq"[^]*?data-x="mute">Hide until it needs you<[^]*?data-x="none">Show again</.test(hf)]);
+    /data-id="mr"[^]*?data-a="tk"[^]*?data-x="none"[^>]*>Show again<[^]*?data-x="tuck"[^>]*>Hide until you bring it back</.test(hf) &&
+    /data-id="tq"[^]*?data-x="mute"[^>]*>Hide until it needs you<[^]*?data-x="none"[^>]*>Show again</.test(hf)]);
   const plAt = hf.indexOf('data-id="pl"');
   const plCard = hf.slice(plAt, hf.indexOf('<div class="row ', plAt) > 0 ? hf.indexOf('<div class="row ', plAt) : hf.indexOf("<details", plAt));
   checks.push(["tuck: a plan row with no workspace has no menu", plAt > 0 && plCard.length > 0 && !/data-a="tk"/.test(plCard)]);
@@ -2943,18 +2944,18 @@ checks.push(["an empty board does not say the same thing twice",
   delete sandbox.parent;
   // The menu reads as one verb: Hide, then until when; the presets sit
   // between dividers; whatever hid the row reads Show again.
-  const T = (x, label) => '<span class="tki" data-a="tuck" data-x="' + x + '">' + label + "</span>";
+  const T = (x, label) => '<span class="tki" data-a="tuck" data-x="' + x + '" role="menuitem" tabindex="0">' + label + "</span>";
   const SEP = '<span class="tks" role="separator"></span>';
   const PK = '<span class="tki" data-a="tuck" data-x="park" title="Close its terminal and Claude (when the turn ends, if one is running). ' +
-    'Bringing it back resumes the session.">Park: close it, resume on return</span>';
+    'Bringing it back resumes the session." role="menuitem" tabindex="0">Park: close it, resume on return</span>';
   checks.push(["menu: framed by the app, one Hide verb with its until, the presets grouped by dividers, Park beside the tuck, and no resume on a row no limit stopped",
     hf.includes(T("mute", "Hide until it needs you") + SEP + T("snooze:1h", "Hide for 1 hour") + T("snooze:3h", "Hide for 3 hours") +
       T("snooze:tomorrow", "Hide until tomorrow 9 AM") + T("snooze:monday", "Hide until Monday 9 AM") + SEP +
       T("tuck", "Hide until you bring it back") + PK + "</span>") && !/data-a="resume"/.test(hf) &&
     /title="Hide" aria-label="Hide or show again"/.test(hf) && !/Mute|Snooze|Tuck away|Unmute|Wake now|Bring back/.test(hf)]);
   checks.push(["snooze: framed by the app, the ⋯ menu offers the four presets, or Show again on a snoozed row",
-    /data-id="q"[^]*?data-x="snooze:1h">Hide for 1 hour<[^]*?data-x="tuck">Hide until you bring it back</.test(hf) &&
-    /data-id="zq"[^]*?data-x="none">Show again<[^]*?data-x="tuck">Hide until you bring it back</.test(hf) &&
+    /data-id="q"[^]*?data-x="snooze:1h"[^>]*>Hide for 1 hour<[^]*?data-x="tuck"[^>]*>Hide until you bring it back</.test(hf) &&
+    /data-id="zq"[^]*?data-x="none"[^>]*>Show again<[^]*?data-x="tuck"[^>]*>Hide until you bring it back</.test(hf) &&
     !hf.slice(hf.indexOf('data-id="zq"'), hf.indexOf('<div class="row ', hf.indexOf('data-id="zq"'))).includes("snooze:1h")]);
   checks.push(["shelf: it stays open across a push when it was open", /<details class="away" open>/.test(hf)]);
   // A parked row: closing (pending) keeps the usual menu less Park; closed,
@@ -2970,9 +2971,9 @@ checks.push(["an empty board does not say the same thing twice",
       whyP("pc") === "parked, resumes when you bring it back" && whyP("pp") === "parking when the turn ends" && whyP("pt") === "until you bring it back",
       [whyP("pc"), whyP("pp"), whyP("pt")].join(" | ")]);
     checks.push(["park: a closed park's menu is one item, Bring back and resume; a closing one offers Show again and no second Park; a plain tuck offers Park",
-      /<span class="tkm"><span class="tki" data-a="tuck" data-x="none">Bring back and resume<\/span><\/span>/.test(cutP("pc")) &&
+      /<span class="tkm"><span class="tki" data-a="tuck" data-x="none" role="menuitem" tabindex="0">Bring back and resume<\/span><\/span>/.test(cutP("pc")) &&
       !/data-x="(mute|snooze|park)/.test(cutP("pc")) &&
-      /data-x="none">Show again</.test(cutP("pp")) && !/data-x="park"/.test(cutP("pp")) && /data-x="park"/.test(cutP("pt")), cutP("pc")]);
+      /data-x="none"[^>]*>Show again</.test(cutP("pp")) && !/data-x="park"/.test(cutP("pp")) && /data-x="park"/.test(cutP("pt")), cutP("pc")]);
   }
   // The ⋯ waits for a pointer or focus on its row (or its own open menu);
   // a touch screen, with no hover, always shows it.

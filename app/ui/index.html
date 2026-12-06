@@ -164,6 +164,8 @@
          every word on them keeps 4.5:1; plain where there is no colour. */
       .sheet { --head: var(--bg); --head-mix: 14%; }
       .sheet.ws-near-attend { --head-mix: 9%; }
+      /* Daylight's scrim and shadows are warm, as its board's are: a cool grey over cream reads olive. */
+      :root[data-daylight] { --scrim: rgba(60, 50, 20, 0.2); --shade: rgba(60, 50, 20, 0.16); }
       /* On light's white a warm colour at 14% reads as the old cream page, so
          the header keeps only a trace; the 3px band carries the identity. */
       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .sheet { --head-mix: 6%; } :root:not([data-theme="dark"]) .sheet.ws-near-attend { --head-mix: 4%; } }

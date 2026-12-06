@@ -556,6 +556,8 @@ function __boardRender(d, env) {
   // bold, then the body, both escaped (no affordances: the log is plain text).
   var NOTE_TIER = { waiting: "attend", reminder: "attend", blocked: "attend", limit: "wilt", resume: "wilt",
     finished: "done", turn: "done" };
+  // The wave's class for a batch's tier (render's news block).
+  var RANKED = { attend: " w-attend", done: " w-done" };
   // The notifications' wave: how long one wave takes (board.html's wake-line;
   // a note that lands while it is still crossing joins it, one after starts
   // its own), and how long the line says how many came.
@@ -1053,11 +1055,12 @@ function __boardRender(d, env) {
     if (!bare) return "";
     var out = chipsOf(a).filter(function (c) { return c !== "jump"; }).map(function (c) {
       var held = heldAttrs(a, c);
-      return '<span class="tki"' + (held || " data-v") + ' title="' + esc(chipTip(c)) + '">' + esc(c) + "</span>";
+      var said = String(c).charAt(0).toUpperCase() + String(c).slice(1);
+      return '<span class="tki" role="menuitem" tabindex="0"' + (held || ' data-v="' + esc(c) + '"') + ' title="' + esc(chipTip(c)) + '">' + esc(said) + "</span>";
     });
     (a.signals || []).forEach(function (e) {
       if (!e.a) return;
-      out.push('<span class="tki" data-a="' + esc(e.a) + '"' +
+      out.push('<span class="tki" role="menuitem" tabindex="0" data-a="' + esc(e.a) + '"' +
         (e.x !== undefined && e.x !== null && e.x !== "" ? ' data-x="' + esc(e.x) + '"' : "") +
         ' title="' + esc(e.h) + '">' + esc(e.t) + "</span>");
     });
@@ -1067,11 +1070,11 @@ function __boardRender(d, env) {
     var verbs = verbsOf(a);
     var sep = '<span class="tks" role="separator"></span>';
     if (!inApp || !a.cwd) {
-      return verbs ? '<span class="tk" data-a="tk" title="Actions" aria-label="Actions">' + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
+      return verbs ? '<span class="tk tkv" data-a="tk" role="button" tabindex="0" title="Actions" aria-label="Actions">' + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
         '<span class="tkm">' + verbs + "</span>" : "";
     }
     var item = function (label, x, tip) {
-      return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ">" + label + "</span>";
+      return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ' role="menuitem" tabindex="0">' + label + "</span>";
     };
     if (a.parked === "closed") {
       return '<span class="tk" data-a="tk" title="Bring back" aria-label="Bring back and resume">' +
@@ -1081,7 +1084,7 @@ function __boardRender(d, env) {
     var back = item("Show again", "none");
     var snooze = a.tuck === "snooze" ? back :
       SNOOZES.map(function (s) { return item(s[1], "snooze:" + s[0]); }).join("");
-    return '<span class="tk" data-a="tk" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
+    return '<span class="tk' + (verbs ? " tkv" : "") + '" data-a="tk" role="button" tabindex="0" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
       (verbs ? "Actions, hide or show again" : "Hide or show again") + '">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
       '<span class="tkm">' + (verbs ? verbs + sep : "") + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
@@ -1460,6 +1463,14 @@ function __boardRender(d, env) {
       var joining = now - waveAt < WAVE_MS;
       nw.setAttribute("data-new", String((joining ? +(nw.getAttribute("data-new") || 0) : 0) + fresh));
       if (!joining) { waveAt = now; nw.setAttribute("data-wave-at", String(now)); }
+      // The wave's colour is the batch's strongest: a call on you, then a
+      // finish, else working's. A later note in the batch never lowers it.
+      var RANK = { attend: 2, done: 1 }, tier = joining ? nw.getAttribute("data-wave-tier") || "" : "";
+      for (var fi = 0; fi < fresh; fi++) {
+        var ft = NOTE_TIER[notes[fi].kind];
+        if ((RANK[ft] || 0) > (RANK[tier] || 0)) tier = ft;
+      }
+      nw.setAttribute("data-wave-tier", tier);
       // The wave's class comes off once it has passed (a WebKit animation
       // replays when its element is shown again, as opening the footer does),
       // and the count a while later, leaving the note alone on the line.
@@ -1468,7 +1479,7 @@ function __boardRender(d, env) {
         var t = setTimeout(function () { if (+(nw.getAttribute("data-wave-at") || 0) === mine) fn(); }, ms);
         if (t && t.unref) t.unref();
       };
-      later(WAVE_MS, function () { var l = $("news-lede"); if (l) l.className = l.className.replace(/ ?\b(?:wave|w-attend)\b/g, ""); });
+      later(WAVE_MS, function () { var l = $("news-lede"); if (l) l.className = l.className.replace(/ ?\b(?:wave|w-attend|w-done)\b/g, ""); });
       later(NEW_MS, function () { nw.removeAttribute("data-new"); var c = $("news-new"); if (c) c.textContent = ""; });
     }
     var waving = notes.length && now - waveAt < WAVE_MS;
@@ -1476,10 +1487,11 @@ function __boardRender(d, env) {
     var cnt = $("news-new");
     if (cnt) cnt.textContent = newN > 1 ? newN + " new" : "";
     if (lede) {
-      lede.innerHTML = notes.length ? noteText(notes[0]) : "";
+      // The title on its line and the body under it, so the two don't run on.
+      lede.innerHTML = notes.length ? noteText(notes[0]).replace("</b> ", "</b><br>") : "";
       // Greyed, as in the open list, when the newest banner was not shown.
       lede.className = (notes.length && notes[0].shown === false ? "skip" : "") +
-        (waving ? (notes[0].shown === false ? " " : "") + "wave" + (NOTE_TIER[notes[0].kind] === "attend" ? " w-attend" : "") : "");
+        (waving ? (notes[0].shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
     }
     var body = $("news-body");
     if (body) body.innerHTML = notes.map(function (n) {

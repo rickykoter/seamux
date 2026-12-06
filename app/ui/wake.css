@@ -3,6 +3,9 @@
    risk), so a kind is told by its word. The rest are the index.html tokens. */
 
 .wake { display: flex; flex-direction: column; height: 100%; position: relative; }
+/* In light the column sits on the page's ground, so its boxes (on --card) lift as they do in dark. */
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .wake { background: var(--bg); } }
+:root[data-theme="light"] .wake { background: var(--bg); }
 .wake .grow { flex: 1; }
 
 .w-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 16px 12px 6px; }
@@ -200,8 +203,8 @@
 .w-prs-gh { all: unset; cursor: pointer; display: flex; align-items: baseline; gap: 4px; font-size: var(--fs-1); color: var(--muted); padding: 3px 2px; }
 .w-prs-gh:hover { color: var(--fg); }
 .w-prs-gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-.w-prs-g.you > .w-prs-gh { color: var(--bad-t); }
-.w-prs-g.people > .w-prs-gh { color: var(--ask-t); }
+.w-prs-g.you > .w-prs-gh { color: var(--ask-t); }
+.w-prs-g.people > .w-prs-gh { color: var(--muted); }
 .w-prs-tw { width: 1em; display: inline-block; }
 .w-prs-gn { font-variant-numeric: tabular-nums; }
 .w-prs-l { list-style: none; margin: 0; padding: 0 0 2px 18px; }
@@ -216,7 +219,7 @@
 .w-pr-bar .seg.fail { background: var(--bad); }
 .w-pr-bar .seg.run { background: var(--working); }
 .w-pr-bar .seg.pass { background: var(--good); }
-.w-pr-bar .seg.gate { background: var(--ask); }
+.w-pr-bar .seg.gate { background: var(--muted); }
 .w-pr-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .w-pr-tag { color: var(--muted); }
 .w-pr.merged .w-pr-t, .w-pr.closed .w-pr-t { color: var(--muted); }
@@ -225,7 +228,8 @@
 .w-pr-fails { list-style: none; margin: 2px 0 2px 54px; padding: 0; width: 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .w-pr-f { color: var(--bad-t); text-decoration: none; font-size: var(--fs-1); }
 .w-st.pr-bad { color: var(--bad-t); }
-.w-st.pr-wait { color: var(--ask-t); }
+.w-st.pr-wait { color: var(--muted); }
+.w-st.pr-ask { color: var(--ask-t); }
 .w-st.pr-ok { color: var(--good-t); }
 
 /* A merged PR's landing (release.ts chipFor): a click follows it in Lookout. */

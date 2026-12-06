@@ -400,7 +400,7 @@ body[data-bosun="working"] .tab[data-tab="bosun"]::after, body[data-bosun="needs
 body[data-bosun="new"] .tab[data-tab="bosun"]::after { content: ""; }
 body[data-bosun="needs"] .tab[data-tab="bosun"]::after {
   width: 7px; height: 7px; top: 4px; right: 3px; background: var(--ask);
-  box-shadow: 0 0 0 2px var(--strip), 0 0 0 3px var(--ask); animation: bosun-blink 1.6s ease-in-out infinite;
+  box-shadow: 0 0 0 2px var(--strip), 0 0 0 3px var(--ask); animation: bosun-blink 1.6s ease-in-out 3;
 }
 body[data-bosun="new"] .tab[data-tab="bosun"]::after { width: 7px; height: 7px; top: 4px; right: 3px; box-sizing: border-box; background: none; border: 2px solid var(--good); }
 /* A filter's words, marked where they matched. */

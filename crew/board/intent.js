@@ -175,7 +175,8 @@ function __boardIntent(cfg) {
     }
     var chip = hit;
     if (chip) {
-      var label = (chip.textContent || "").trim();
+      // A menu verb names its verb in data-v; its words are for reading.
+      var label = (chip.getAttribute && chip.getAttribute("data-v")) || (chip.textContent || "").trim();
       var m = /^(?:go|parent goes \u00b7 inc)\s+(\d+)$/.exec(label);
       if (m) return { a: "go", x: m[1], el: chip };
       if (MAP[label]) return { a: MAP[label], x: "", el: chip };
@@ -503,6 +504,17 @@ function __boardIntent(cfg) {
   if (framed()) shelfPick();
 
   if (host.getAttribute("data-intent") !== V) {
+    // The ⋯ menu by keyboard: Enter or Space on the ⋯ or an item acts as a
+    // click; Escape shuts an open menu.
+    host.addEventListener("keydown", function (ev) {
+      if (host.getAttribute("data-intent") !== V) return;
+      if (ev.key === "Escape") { if (host.getAttribute("data-tk-open")) { shutMenu(); ev.stopPropagation(); } return; }
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      var k = ev.target.closest && ev.target.closest(".tk, .tki");
+      if (!k) return;
+      ev.preventDefault();
+      k.click();
+    });
     host.addEventListener("click", function (ev) {
       // A listener from a superseded version stands down instead of acting, so
       // an upgraded page fires exactly one command per click.

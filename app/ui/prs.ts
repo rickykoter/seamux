@@ -124,6 +124,6 @@ export function byUrl(prs: Pr[]): Map<string, Pr> {
 export function badgeOf(pr: Pr): { text: string; cls: string } {
   if (pr.state === "merged" || pr.state === "closed") return { text: pr.state, cls: "done" };
   const g = groupOf(pr);
-  const cls = n(pr.checks, "fail") > 0 ? "bad" : g === "people" ? "wait" : "ok";
+  const cls = n(pr.checks, "fail") > 0 ? "bad" : g === "you" ? "ask" : g === "people" ? "wait" : "ok";
   return { text: pr.state, cls };
 }

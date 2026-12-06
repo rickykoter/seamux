@@ -82,7 +82,7 @@ export const VIEWS = {
     const row = page.locator(".dock-board").locator(`.row[data-id="${byKey.search.id}"]`);
     await row.hover();
     await row.locator('[data-a="tk"]').first().click();
-    await row.locator(".tki[data-v]", { hasText: /^reclaim$/ }).first().click();
+    await row.locator('.tki[data-v="reclaim"]').first().click();
     await page.locator(".reclaim .rc-foot button + button").waitFor();
     await settle(page, 600);
   },
