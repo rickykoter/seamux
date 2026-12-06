@@ -387,9 +387,16 @@ PLIST
     did "the previous Regatta.app moved to $shown"
   fi
   if ! run "mkdir -p $(q "$HOME/Applications") && cp -R $(q "$bundle") $(q "$APPDIR")"; then
-    [ -n "$aside" ] && mv "$APPDIR" "$aside.failed" 2>/dev/null; [ -n "$aside" ] && mv "$aside" "$APPDIR"
+    if [ -n "$aside" ]; then
+      mv "$APPDIR" "$aside.failed" 2>/dev/null; mv "$aside" "$APPDIR"
+    else
+      rm -rf "$APPDIR"
+    fi
     [ -n "$old_aside" ] && mv "$old_aside" "$OLD_APPDIR"
-    die "copying the bundle to $APPDIR failed; the previous app is back in place"
+    if [ -n "$aside" ] || [ -n "$old_aside" ]; then
+      die "copying the bundle to $APPDIR failed; the previous app is back in place"
+    fi
+    die "copying the bundle to $APPDIR failed; the partial copy is removed"
   fi
   did "installed $APPDIR"
   if [ "$DRY" != 1 ] && [ -d "$keep" ]; then
