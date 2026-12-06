@@ -62,6 +62,8 @@ pub struct Agent {
     pub kind: String,
     pub state: String,
     pub model: Option<String>,
+    /// The models profile its launch named, if any.
+    pub profile: Option<String>,
     /// Started with --ungated in a plan's root.
     pub ungated: bool,
 }
@@ -76,6 +78,9 @@ pub fn current_list_with(panes: &[PaneRow], agent: &dyn Fn(&str) -> Agent) -> se
             let mut ag = serde_json::json!({"kind": a.kind, "state": a.state});
             if let Some(m) = &a.model {
                 ag["model"] = serde_json::json!(m);
+            }
+            if let Some(p) = &a.profile {
+                ag["profile"] = serde_json::json!(p);
             }
             if a.ungated {
                 ag["ungated"] = serde_json::json!(true);
@@ -101,6 +106,7 @@ pub fn pane_agent(state_dir: &Path, pane: &str) -> Agent {
         kind: p.as_ref().and_then(|p| p.agent.clone()).unwrap_or_else(|| "claude".into()),
         state: p.as_ref().map(|p| p.state.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "idle".into()),
         model: p.as_ref().and_then(|p| p.model.clone()),
+        profile: p.as_ref().and_then(|p| p.profile.clone()),
         ungated: p.as_ref().is_some_and(|p| p.ungated),
     }
 }
@@ -178,12 +184,12 @@ mod tests {
     fn current_list_carries_the_marked_agent_and_defaults_to_claude() {
         let dir = std::env::temp_dir().join(format!("sx-backend-agent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let marked = crate::status::Pane { agent: Some("agy".into()), model: Some("gemini-4-neon".into()), ungated: true, state: "working".into(), ..crate::status::Pane::new("W", "P1") };
+        let marked = crate::status::Pane { agent: Some("agy".into()), model: Some("gemini-4-neon".into()), profile: Some("lab".into()), ungated: true, state: "working".into(), ..crate::status::Pane::new("W", "P1") };
         crate::status::write(&dir, &marked);
         let panes = [PaneRow { id: "P1".into(), workspace: "W".into(), cwd: "/w".into(), label: "x".into() }, PaneRow { id: "P2".into(), workspace: "W".into(), cwd: "/w".into(), label: "y".into() }];
         let v = current_list_with(&panes, &|p| pane_agent(&dir, p));
         let a = |i: usize| v["items"][i]["agents"][0].clone();
-        assert_eq!(a(0), serde_json::json!({"kind": "agy", "state": "working", "model": "gemini-4-neon", "ungated": true}));
+        assert_eq!(a(0), serde_json::json!({"kind": "agy", "state": "working", "model": "gemini-4-neon", "profile": "lab", "ungated": true}));
         assert_eq!(a(1), serde_json::json!({"kind": "claude", "state": "idle"}));
         assert_eq!(current_list_of(&panes, &|_| "idle".into())["items"][0]["agents"][0], serde_json::json!({"kind": "claude", "state": "idle"}));
         let _ = std::fs::remove_dir_all(&dir);

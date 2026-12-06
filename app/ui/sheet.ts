@@ -8,6 +8,7 @@ import { splitter } from "./splitter";
 import { familyOf, memberState, type FamilyBrief } from "./family";
 import { face, GROUPS, groupOf, jump, ordered, round, WAKE, type GroupId } from "./sheetgroups";
 import { drawBpmn, xmlOf } from "./bpmnview";
+import { GLYPH, glyphSvg, UNGATED, vendorOf, vendorTip, type Vendor } from "./glyphs";
 import { placeFor } from "./linkroute";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
@@ -70,8 +71,10 @@ const ageOf = (secs: number): string => {
 
 /** What a pane's tab says: a Claude by its state (and how long it has
  *  waited), a terminal by what it runs. */
-function tabView(p: Tile): { cls: string; name: string; state: string; tip: string } {
+function tabView(p: Tile): { cls: string; name: string; state: string; tip: string; vendor?: Vendor | null; ungated?: boolean } {
   if (p.agent && p.state !== "ended") {
+    const vendor = vendorOf(p.agent, p.model, p.profile);
+    const v = vendorTip(p.model, p.profile, p.slots, p.ungated);
     const who = p.agent === "claude" ? "Claude" : p.agent;
     const waiting = p.state === "needs_input";
     const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
@@ -80,7 +83,8 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
     const st = waiting ? (wait ? `needs you · ${wait}` : "needs you") : done;
     const said = p.state === "needs_input" ? "needs you" : p.state.replace("_", " ");
     const tasks = p.progress ? " · " + p.progress : "";
-    return { cls: `agent ${p.state}`, name: who, state: st, tip: `${who} · ${said}${wait ? " for " + wait : ""}${tasks}${p.topic ? " · " + p.topic : ""}` };
+    return { cls: `agent ${p.state}`, name: who, state: st, vendor, ungated: !!p.ungated,
+      tip: `${who}${v} · ${said}${wait ? " for " + wait : ""}${tasks}${p.topic ? " · " + p.topic : ""}` };
   }
   // A terminal's stock title says nothing; the folder it is in does.
   const dir = p.cwd.replace(/\/+$/, "").split("/").pop() || "";
@@ -278,7 +282,7 @@ class Chat {
     this.order = this.order.filter((s) => live.has(s));
     const panes = [...this.panes].sort((a, b) => this.order.indexOf(a.surface) - this.order.indexOf(b.surface));
     const views = panes.map((p) => ({ p, ...tabView(p) }));
-    const sig = JSON.stringify([this.surface, views.map((v) => [v.p.surface, v.cls, v.name, v.state, v.tip])]);
+    const sig = JSON.stringify([this.surface, views.map((v) => [v.p.surface, v.cls, v.name, v.state, v.tip, v.vendor, v.ungated])]);
     if (sig === this.tabSig) return this.scrollShown();
     this.tabSig = sig;
     const focused = (document.activeElement as HTMLElement | null)?.closest?.(".sheet-chat-tab") as HTMLElement | null;
@@ -295,6 +299,7 @@ class Chat {
         b.tabIndex = on ? 0 : -1;
         b.title = v.tip;
         if (v.cls.startsWith("term")) b.append(mark("M3.5 2.5 6 5 3.5 7.5"));
+        else if (v.vendor) b.append(glyphSvg(GLYPH[v.vendor], `sheet-chat-tab-glyph ${v.vendor}`));
         else {
           const dot = document.createElement("i");
           dot.className = "sheet-chat-tab-dot";
@@ -304,6 +309,7 @@ class Chat {
         name.className = "sheet-chat-tab-name";
         name.textContent = v.name;
         b.append(name);
+        if (v.ungated) b.append(glyphSvg(UNGATED, "sheet-chat-tab-ungated"));
         if (v.state) {
           const st = document.createElement("span");
           st.className = "sheet-chat-tab-state";

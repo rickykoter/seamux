@@ -328,6 +328,11 @@ pub struct LivePane {
     /// That agent's state as the list reports it (`unknown` when it gets no
     /// lifecycle hooks from the agent).
     pub state: String,
+    /// What its launch marked: the model, the models profile, and whether
+    /// it runs ungated in a plan's root.
+    pub model: Option<String>,
+    pub profile: Option<String>,
+    pub ungated: bool,
 }
 
 /// The running terminal panes in a current.list result, in its order.
@@ -348,6 +353,9 @@ pub fn live_panes_of(v: &Value) -> Vec<LivePane> {
                 label: sv(i, "label"),
                 agent: agent.map(|a| sv(a, "kind")).filter(|k| !k.is_empty()),
                 state: agent.map(|a| sv(a, "state")).unwrap_or_default(),
+                model: agent.map(|a| sv(a, "model")).filter(|k| !k.is_empty()),
+                profile: agent.map(|a| sv(a, "profile")).filter(|k| !k.is_empty()),
+                ungated: agent.and_then(|a| a.get("ungated")).and_then(Value::as_bool).unwrap_or(false),
             })
         })
         .filter(|p| !p.surface.is_empty())
@@ -363,13 +371,35 @@ fn live_panes() -> Vec<LivePane> {
     live_panes_of(&crew_core::backend::current_list_with(&panes, &|p| crew_core::backend::pane_agent(&dir, p)))
 }
 
+/// A pane row's model, profile (with its slot map) and ungated mark.
+fn mark_vendor(m: &mut Value, p: &LivePane) {
+    if let Some(x) = &p.model {
+        m["model"] = json!(x);
+    }
+    if let Some(x) = &p.profile {
+        m["profile"] = json!(x);
+        let dir = (!p.cwd.is_empty()).then(|| std::path::Path::new(&p.cwd));
+        if let Some(s) = crew_core::harness::slot_line(dir, x).filter(|s| !s.is_empty()) {
+            m["slots"] = json!(s);
+        }
+    }
+    if p.ungated {
+        m["ungated"] = json!(true);
+    }
+}
+
 /// Each workspace's panes, as its card lists them. A row gets `panes`, one
 /// entry per running terminal in its workspace:
 ///
 /// ```text
 /// {"surface", "kind": "claude"|<agent>|"term", "state", "since": ms|0,
-///  "asked": bool, "what": <title>, "plan": <slug>?, "outside": true?}
+///  "asked": bool, "what": <title>, "plan": <slug>?, "outside": true?,
+///  "model": <name>?, "profile": <name>?, "slots": "opus → x, ..."?,
+///  "ungated": true?}
 /// ```
+///
+/// An agent's model, profile and ungated mark are what its launch wrote to
+/// its pane file; `slots` is the profile's slot map, for the tooltip.
 ///
 /// A pane's state is what crew's hooks last wrote for it (`files`, the same
 /// pane files the card's roll-up reads), else what the pane list says, else `shell`
@@ -432,6 +462,9 @@ pub fn mark_panes(rows: &mut [Value], plans: &Map<String, Value>, wss: &[Value],
                 _ => ("term".to_string(), "shell".to_string(), 0, false),
             };
             let mut m = json!({"surface": p.surface, "kind": kind, "state": state, "since": since, "asked": asked, "what": p.label});
+            if kind != "term" {
+                mark_vendor(&mut m, p);
+            }
             if let Some(s) = slugs(&p.surface) {
                 m["plan"] = json!(s);
             }
@@ -1000,7 +1033,32 @@ mod tests {
             label: label.into(),
             agent: agent.map(|a| a.0.to_string()),
             state: agent.map(|a| a.1.to_string()).unwrap_or_default(),
+            model: None,
+            profile: None,
+            ungated: false,
         }
+    }
+
+    #[test]
+    fn a_pane_row_carries_its_launchs_model_profile_and_ungated_mark() {
+        let list = json!({"items": [{"kind": "terminal", "lifecycle": "running", "cwd": "", "label": "agy",
+            "projections": [{"panel_id": "P1", "workspace_id": "W"}],
+            "agents": [{"kind": "agy", "state": "working", "model": "gemini-4-neon", "profile": "zz-no-such-profile", "ungated": true}]},
+            {"kind": "terminal", "lifecycle": "running", "cwd": "", "label": "zsh",
+            "projections": [{"panel_id": "P2", "workspace_id": "W"}], "agents": [{"kind": "claude", "state": "idle"}]}]});
+        let live = live_panes_of(&list);
+        assert_eq!((live[0].model.as_deref(), live[0].profile.as_deref(), live[0].ungated), (Some("gemini-4-neon"), Some("zz-no-such-profile"), true));
+        assert_eq!((live[1].model.clone(), live[1].profile.clone(), live[1].ungated), (None, None, false));
+        let mut rows = vec![json!({"id": "W"})];
+        mark_panes(&mut rows, &Map::new(), &[], &live, &[]);
+        let ps = rows[0]["panes"].as_array().unwrap();
+        let agy = ps.iter().find(|p| p["surface"] == "P1").unwrap();
+        assert_eq!((agy["kind"].clone(), agy["model"].clone(), agy["profile"].clone(), agy["ungated"].clone()),
+            (json!("agy"), json!("gemini-4-neon"), json!("zz-no-such-profile"), json!(true)));
+        // A profile the registry doesn't have gets no slot map.
+        assert!(agy.get("slots").is_none());
+        let plain = ps.iter().find(|p| p["surface"] == "P2").unwrap();
+        assert!(plain.get("model").is_none() && plain.get("profile").is_none() && plain.get("ungated").is_none());
     }
 
     fn file(ws: &str, surface: &str, state: &str, at: u64) -> crew_core::status::Pane {

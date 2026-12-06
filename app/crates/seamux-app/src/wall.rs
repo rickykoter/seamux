@@ -60,6 +60,11 @@ pub struct Terminal {
     /// The agent's state (`working`, `needs_input`, `idle`, `ended`), or
     /// `shell` for a terminal with no agent.
     pub state: String,
+    /// What the agent's launch marked: its model and models profile, and
+    /// whether it runs ungated in a plan's root.
+    pub model: Option<String>,
+    pub profile: Option<String>,
+    pub ungated: bool,
 }
 
 /// The running terminal panes in a current.list result. A pane's surface
@@ -84,6 +89,9 @@ pub fn terminals(current: &Value) -> Vec<Terminal> {
                 cwd: s(i, "cwd"),
                 agent: agent.map(|a| s(a, "kind")).filter(|k| !k.is_empty()),
                 state: agent.map(|a| s(a, "state")).filter(|k| !k.is_empty()).unwrap_or_else(|| "shell".into()),
+                model: agent.map(|a| s(a, "model")).filter(|k| !k.is_empty()),
+                profile: agent.map(|a| s(a, "profile")).filter(|k| !k.is_empty()),
+                ungated: agent.and_then(|a| a.get("ungated")).and_then(Value::as_bool).unwrap_or(false),
             })
         })
         .collect()
@@ -337,6 +345,14 @@ pub struct Tile {
     pub outside: bool,
     /// Its Claude's task list, "3/5 · what is in progress" (its pane file).
     pub progress: Option<String>,
+    /// The agent's model, as its launch marked it.
+    pub model: Option<String>,
+    /// The models profile it runs, and that profile's slot map
+    /// ("opus → x, haiku → y") for the tab's tooltip.
+    pub profile: Option<String>,
+    pub slots: Option<String>,
+    /// Started with --ungated in a plan's root.
+    pub ungated: bool,
 }
 
 /// Each pane file's task progress, by surface (upper case).
@@ -665,6 +681,13 @@ impl Wall {
                     owner: st.owners.get(&t.surface.to_uppercase()).cloned(),
                     outside: st.pins.get(&t.workspace).is_some_and(|r| is_outside(&t.cwd, r)),
                     progress: st.progress.get(&t.surface.to_uppercase()).cloned(),
+                    model: t.model.clone(),
+                    profile: t.profile.clone(),
+                    slots: t.profile.as_deref().and_then(|p| {
+                        let dir = (!t.cwd.is_empty()).then(|| std::path::Path::new(&t.cwd));
+                        crew_core::harness::slot_line(dir, p).filter(|s| !s.is_empty())
+                    }),
+                    ungated: t.ungated,
                 }
             })
             .collect();

@@ -783,6 +783,15 @@ pub fn resume_in(reg: &Registry, pane: Option<&crate::status::Pane>, session: Op
     Ok(pick.resume_line(session, None).mark_first(ungated))
 }
 
+/// A profile's slot map in a line, for a pane's tooltip: "opus → a,
+/// haiku → b". None for a name the registry (with `dir`'s repo file) lacks.
+pub fn slot_line(dir: Option<&Path>, profile: &str) -> Option<String> {
+    let reg = Registry::load(dir).ok()?;
+    let p = reg.profile(profile)?;
+    let line = p.slots.iter().map(|(s, m)| format!("{s} → {m}")).collect::<Vec<_>>().join(", ");
+    Some(line)
+}
+
 /// The newest pane file in `dir` that recorded `session`: what ran it.
 pub fn pane_of_session(dir: &Path, session: &str) -> Option<crate::status::Pane> {
     let session = session.trim();

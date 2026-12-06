@@ -2627,6 +2627,31 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["panes: a Claude that asked you at turn end reads as waiting",
     /class="pn agent wait"[^>]*>.*?asked you · 4m</.test(els.rows.innerHTML), els.rows.innerHTML.slice(0, 900)]);
 }
+// ---- a pane's vendor glyph: other harnesses and profiles ---------------------
+{
+  const panes = [
+    { surface: "S-C", kind: "claude", state: "idle", since: 0, asked: false, what: "" },
+    { surface: "S-G", kind: "agy", state: "working", since: 0, asked: false, what: "", model: "gemini-4-neon", ungated: true },
+    { surface: "S-R", kind: "claude", state: "needs_input", since: 0, asked: false, what: "", model: "opus", profile: "lab", slots: "opus → <qwen>" },
+    { surface: "S-O", kind: "opencode", state: "idle", since: 0, asked: false, what: "", model: "openai/gpt-6-mini" },
+    { surface: "S-X", kind: "opencode", state: "idle", since: 0, asked: false, what: "", model: "opencode/big-pickle-free" },
+    { surface: "S-N", kind: "aider", state: "idle", since: 0, asked: false, what: "" },
+  ];
+  render({ rows: [{ id: "vg", name: "vg", kind: "attend", badge: "", said: "", chips: ["jump"], frac: null, meta: "", ref: "workspace:1", cwd: "/w", panes }], quiet: "" });
+  const h = els.rows.innerHTML;
+  const row = (s) => (h.match(new RegExp('<div class="pn ([^"]*)" data-a="pane" data-x="' + s + '" title="([^"]*)">(.*?)</div>')) || []);
+  checks.push(["glyphs: plain Claude keeps its state dot and no glyph",
+    /<span class="pg"><\/span>/.test(row("S-C")[3] || "") && !/class="pv/.test(row("S-C")[3] || ""), row("S-C")[0]]);
+  checks.push(["glyphs: agy wears the google glyph in the dot's place, its model in the tooltip, and an ungated mark",
+    /^<svg class="pv google"/.test(row("S-G")[3] || "") && /gemini-4-neon/.test(row("S-G")[2] || "") &&
+    /class="pu"/.test(row("S-G")[3] || "") && /ungated/.test(row("S-G")[2] || ""), row("S-G")[0]]);
+  checks.push(["glyphs: a profile pane wears the router glyph, its tooltip naming the profile and its slot map, escaped",
+    /^<svg class="pv router"/.test(row("S-R")[3] || "") && /profile lab \(opus → &lt;qwen&gt;\)/.test(row("S-R")[2] || "") &&
+    !/class="pu"/.test(row("S-R")[3] || ""), row("S-R")[0]]);
+  checks.push(["glyphs: OpenCode names its provider by model prefix, else its own glyph; an unknown harness gets the generic one",
+    /^<svg class="pv openai"/.test(row("S-O")[3] || "") && /^<svg class="pv opencode"/.test(row("S-X")[3] || "") &&
+    /^<svg class="pv agent"/.test(row("S-N")[3] || "") && />aider</.test(row("S-N")[3] || ""), [row("S-O")[0], row("S-X")[0], row("S-N")[0]].join("\n")]);
+}
 // ---- a pane's background sub-agents and runs ------------------------------
 {
   const start = Date.now() - 7 * 60 * 1000;

@@ -555,6 +555,39 @@ function __boardRender(d, env) {
     return "<b>" + esc(n.title || "") + "</b>" + (b ? " " + esc(b) : "");
   }
   var PST = { needs_input: ["wait", "needs you"], working: ["work", "working"], idle: ["idle", "idle"], ended: ["end", "ended"] };
+  // A pane that isn't plain Claude wears its vendor's glyph in the dot's
+  // place: custom line marks, not logos, in the dot's state colour. The
+  // paths match app/ui/glyphs.ts, the Dock tab's copy.
+  var GLYPH = {
+    claude: "M5 1v8M1 5h8M2.2 2.2l5.6 5.6M7.8 2.2 2.2 7.8",
+    openai: "M5 1 8.5 3v4L5 9 1.5 7V3Z",
+    opencode: "M3 1.5H1.5v7H3M7 1.5h1.5v7H7",
+    google: "M5 1C5.4 3.6 6.4 4.6 9 5 6.4 5.4 5.4 6.4 5 9 4.6 6.4 3.6 5.4 1 5 3.6 4.6 4.6 3.6 5 1Z",
+    router: "M1 5h3M4 5l4.5-3M4 5l4.5 3M7 1.6l1.5.4-.4 1.5M7 8.4l1.5-.4-.4-1.5",
+    agent: "M5 1.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Z"
+  };
+  var UNGATED = "M5 1.2 9 8.6H1ZM5 4v2.2M5 7.4v.1";
+  // Which glyph: a profile is a router; OpenCode's model prefix names its
+  // provider; plain Claude keeps the dot (null).
+  function vendorOf(p) {
+    if (p.profile) return "router";
+    var k = String(p.kind || "claude");
+    if (k === "claude") return null;
+    if (k === "agy") return "google";
+    if (k === "opencode") {
+      var m = String(p.model || "").toLowerCase();
+      return m.indexOf("openai/") === 0 ? "openai" : m.indexOf("google/") === 0 ? "google" : m.indexOf("anthropic/") === 0 ? "claude" : "opencode";
+    }
+    return "agent";
+  }
+  function glyph(d, cls) {
+    return '<svg class="' + cls + '" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="' + d + '"/></svg>';
+  }
+  // The tooltip's vendor part: model, profile with its slot map, ungated.
+  function vendorTip(p) {
+    return (p.model ? " · " + p.model : "") + (p.profile ? " · profile " + p.profile + (p.slots ? " (" + p.slots + ")" : "") : "") +
+      (p.ungated ? " · ungated: runs without the plan gate's hooks" : "");
+  }
   var CHEV = '<svg class="pg" viewBox="0 0 8 8" width="8" height="8" aria-hidden="true"><path d="M2.5 1.5 5.5 4 2.5 6.5"/></svg>';
   // Background sub-agents and runs, under the pane that started them: a
   // mark, the label, then the model (an agent) or its phase and k/n (a run),
@@ -651,11 +684,12 @@ function __boardRender(d, env) {
       var when = !term && st[0] !== "work" && typeof p.since === "number" && p.since > 0 ? " · " + ago(p.since) : "";
       // A terminal's stock title says nothing its chevron does not.
       var what = term ? (p.what === "Terminal" ? "" : String(p.what || "")) : st[1] + when;
-      var tip = (term ? "Terminal" + (p.what ? " running " + p.what : "") : who + (st[1] ? ", " + st[1] + when : "")) +
+      var vendor = term ? null : vendorOf(p);
+      var tip = (term ? "Terminal" + (p.what ? " running " + p.what : "") : who + vendorTip(p) + (st[1] ? ", " + st[1] + when : "")) +
         ": focus this pane";
       return '<div class="pn ' + (term ? "term " : "agent ") + st[0] + '" data-a="pane" data-x="' + esc(p.surface) +
-        '" title="' + esc(tip) + '">' + (term ? CHEV : '<span class="pg"></span>') +
-        '<span class="pk">' + esc(who) + "</span>" + (what ? '<span class="pw">' + esc(what) + "</span>" : "") +
+        '" title="' + esc(tip) + '">' + (term ? CHEV : vendor ? glyph(GLYPH[vendor], "pv " + vendor) : '<span class="pg"></span>') +
+        '<span class="pk">' + esc(who) + "</span>" + (!term && p.ungated ? glyph(UNGATED, "pu") : "") + (what ? '<span class="pw">' + esc(what) + "</span>" : "") +
         (p.plan ? '<span class="ptag plan" title="' + esc("Owns plan " + p.plan) + '">plan</span>' : "") +
         (p.outside ? '<span class="ptag outside" title="Has left the workspace\'s worktree">outside</span>' : "") +
         "</div>" + agentRows(a, p.surface);
