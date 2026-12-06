@@ -1,6 +1,6 @@
 // node app/ui/share_probe.ts — the share controls' model (share_model.ts),
 // a pure module, which Node runs as TypeScript.
-import { bannerKnock, chip, knockText, left, normalize, ordered, pill, sharedElsewhere, sharedHere, stale, statusLine, type ShareView } from "./share_model.ts";
+import { bannerKnock, chip, extrasSwitch, knockText, left, normalize, ordered, pill, sharedElsewhere, sharedHere, stale, statusLine, type ShareView } from "./share_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -68,6 +68,13 @@ const after = v({ ...knocking, knocks: knocking.knocks.filter((k) => k.id !== 7)
 ok("a knock answered elsewhere is stale", stale(after, 7));
 ok("…and the banner moves to the next", bannerKnock(after, "p1")?.id === 9);
 ok("every knock is stale once the share is off", stale(off, 9));
+
+// The switch for the pages behind it.
+ok("switch: off by default, and a view without it reads off", !normalize({}).extras && !normalize({ extras: "yes" as never }).extras);
+ok("switch: shown only on the shared, live pane", extrasSwitch(live, "p1").show && !extrasSwitch(live, "p2").show && !extrasSwitch(starting, "p1").show && !extrasSwitch(off, "p1").show);
+const lit = { ...live, extras: true };
+ok("switch: on says what guests see and how to hide it", extrasSwitch(lit, "p1").on && extrasSwitch(lit, "p1").title.includes("Click to hide"));
+ok("switch: off says what turning it on adds", !extrasSwitch(live, "p1").on && extrasSwitch(live, "p1").title.includes("full scenarios"));
 
 console.log(`share_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

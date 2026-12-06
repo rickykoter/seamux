@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -137,6 +137,12 @@ pub struct Options {
     /// The shared pane's Claude transcript, looked up on each history
     /// request (a new session or /clear changes it). None: tmux's only.
     pub transcript: Option<TranscriptOf>,
+    /// The pages only the host's switch lets guests read (extras.rs):
+    /// charts, pictures and recordings, evidence, scenarios, artifact links.
+    /// Built only while `extras` is on.
+    pub extra_pages: Option<PageList>,
+    /// The host's switch, off for each new share (Share::set_extras).
+    pub extras: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Where the shared pane's Claude session keeps its transcript, if it has one.
@@ -148,6 +154,8 @@ impl Options {
             assets: None,
             pages: None,
             transcript: None,
+            extra_pages: None,
+            extras: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             title: target.session.clone(),
             target,
             ttl: Duration::from_secs(12 * 3600),
@@ -211,7 +219,16 @@ struct Shared {
     st: Mutex<State>,
     cv: Condvar,
     conns: AtomicUsize,
+    /// The pages behind the switch, as last gathered and when: gathering
+    /// reads the Wake and several folders, and every list, stamp poll and
+    /// video range would otherwise do it again.
+    extras_cache: Mutex<Option<(Instant, Vec<pages::PageRef>)>>,
+    /// Set while one request gathers the extras: the others use the last list.
+    extras_gathering: AtomicBool,
 }
+
+/// How long gathered extra pages are reused.
+const EXTRAS_FRESH: Duration = Duration::from_secs(2);
 
 /// A knock as the host sees it.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -259,7 +276,7 @@ impl Share {
             guests: Vec::new(),
             ended: None,
         };
-        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0) });
+        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false) });
         let a = sh.clone();
         std::thread::Builder::new().name("share-accept".into()).spawn(move || accept_loop(a, listener)).map_err(|e| e.to_string())?;
         let t = sh.clone();
@@ -283,6 +300,17 @@ impl Share {
         let (rw, ro) = self.tokens();
         let b = base.trim_end_matches('/');
         (format!("{b}/#join={rw}"), format!("{b}/#join={ro}"))
+    }
+
+    /// The host's switch for the pages behind it (extras.rs): on, guests can
+    /// list and read them; off, they are neither listed nor served.
+    pub fn set_extras(&self, on: bool) {
+        self.sh.opts.extras.store(on, Ordering::SeqCst);
+        (self.sh.opts.on_change)();
+    }
+
+    pub fn extras(&self) -> bool {
+        self.sh.opts.extras.load(Ordering::SeqCst)
     }
 
     /// New tokens: the old links stop working; guests already in stay.
@@ -641,6 +669,8 @@ fn read_head(conn: &mut TcpStream, deadline: Instant) -> Option<Request> {
 fn reason(code: u16) -> &'static str {
     match code {
         200 => "OK",
+        206 => "Partial Content",
+        416 => "Range Not Satisfiable",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -687,7 +717,7 @@ fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
             None => respond(&mut conn, 200, "text/html; charset=utf-8", PLACEHOLDER.as_bytes()),
         },
         "/ws" => upgrade(sh, conn, &req, &host),
-        p if p.starts_with("/pages/") => serve_page(sh, &mut conn, p),
+        p if p.starts_with("/pages/") => serve_page(sh, &mut conn, p, req.headers.get("range")),
         p => match asset_name(p).and_then(|name| sh.opts.assets.as_ref().and_then(|a| a(&format!("assets/{name}")))) {
             Some((body, mime)) => respond(&mut conn, 200, &mime, &body),
             None => respond(&mut conn, 404, "text/plain", b"not found"),
@@ -698,35 +728,160 @@ fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
 /// /pages/<key>/list, /pages/<key>/<kind>/<id> and its /stamp: the
 /// workspace's pages, to an admitted guest (their key), and only those the
 /// app lists for the workspace now.
-fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Result<()> {
+fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<&String>) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches("/pages/").split('/').collect();
     let key = parts.first().copied().unwrap_or("");
     let admitted = !key.is_empty() && sh.st.lock().unwrap().guests.iter().any(|g| crew_board::server::ct_eq(key, &g.page_key));
     if !admitted {
         return respond(conn, 403, "text/plain", b"not admitted");
     }
-    let list = sh.opts.pages.as_ref().map(|f| f()).unwrap_or_default();
+    let extras = sh.opts.extras.load(Ordering::SeqCst);
+    // A kind behind the switch, asked for while it is off: refused, and
+    // its pages are not even gathered.
+    if !extras && parts.get(1).is_some_and(|k| pages::EXTRA_KINDS.contains(k)) {
+        return respond(conn, 403, "text/plain", b"the host has not turned this on");
+    }
+    let mut list = sh.opts.pages.as_ref().map(|f| f()).unwrap_or_default();
+    if extras {
+        // Only kinds behind the switch come from the extras, whatever they say.
+        list.extend(extra_pages(sh).into_iter().filter(|p| pages::EXTRA_KINDS.contains(&p.kind.as_str())));
+    }
     match parts.as_slice() {
         [_, "list"] => {
             let out: Vec<Value> = list
                 .iter()
                 .map(|p| {
-                    let stamp = pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default();
-                    json!({"kind": p.kind, "id": p.id, "label": p.label, "state": p.state, "stamp": stamp})
+                    let stamp = match (&p.html, &p.file) {
+                        (Some(h), _) => pages::stamp_of(h),
+                        (None, Some(f)) => pages::stamp(f),
+                        (None, None) => pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default(),
+                    };
+                    json!({"kind": p.kind, "id": p.id, "label": pages::scrub(&p.label), "state": pages::scrub(&p.state), "stamp": stamp})
                 })
                 .collect();
             respond(conn, 200, "application/json", Value::Array(out).to_string().as_bytes())
         }
         [_, kind, id] | [_, kind, id, "stamp"] if pages::listed(&list, kind, id) => {
+            // A page rendered here (the PR card) comes with its listing.
+            if let Some(html) = list.iter().find(|p| p.kind == *kind && p.id == *id).and_then(|p| p.html.as_deref()) {
+                if parts.len() == 4 {
+                    return respond(conn, 200, "text/plain", pages::stamp_of(html).as_bytes());
+                }
+                return respond_with(conn, 200, "text/html; charset=utf-8", pages::scrub_html(html).as_bytes(), pages::card_headers());
+            }
+            // A file the app found (a chart pane, a picture, a frame): by
+            // its id only, as the type the app gave it.
+            if let Some((file, mime)) = list.iter().find(|p| p.kind == *kind && p.id == *id).and_then(|p| p.file.clone().map(|f| (f, p.mime.clone()))) {
+                // The real path was kept when listed: if resolving it now
+                // gives anything else (the file or any folder above it has
+                // since become a link), it is not served.
+                if std::fs::canonicalize(&file).ok().as_ref() != Some(&file) {
+                    return respond(conn, 404, "text/plain", b"not found");
+                }
+                if parts.len() == 4 {
+                    return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
+                }
+                if mime.starts_with("text/html") {
+                    let body = pages::scrub_html(&String::from_utf8_lossy(&std::fs::read(&file)?));
+                    return respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers());
+                }
+                return serve_media(conn, &file, &mime, range);
+            }
             let Some(file) = pages::file_for(kind, id) else { return respond(conn, 404, "text/plain", b"not found") };
             if parts.len() == 4 {
                 return respond(conn, 200, "text/plain", pages::stamp(&file).as_bytes());
             }
-            let body = std::fs::read(&file)?;
-            respond_with(conn, 200, "text/html; charset=utf-8", &body, pages::page_headers())
+            // Every page a guest reads is scrubbed of the host's paths, session
+            // ids and tokens first.
+            let body = pages::scrub_html(&String::from_utf8_lossy(&std::fs::read(&file)?));
+            respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers())
         }
         _ => respond(conn, 404, "text/plain", b"not found"),
     }
+}
+
+/// The pages behind the switch, gathered at most every EXTRAS_FRESH.
+fn extra_pages(sh: &Arc<Shared>) -> Vec<pages::PageRef> {
+    let last = sh.extras_cache.lock().unwrap().clone();
+    if let Some((at, pages)) = &last {
+        if at.elapsed() < EXTRAS_FRESH {
+            return pages.clone();
+        }
+    }
+    // One gather at a time: while it runs, the others get the last list.
+    let mine = !sh.extras_gathering.swap(true, Ordering::SeqCst);
+    if !mine {
+        if let Some((_, pages)) = last {
+            return pages;
+        }
+    }
+    struct Done<'a>(&'a AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    // Only the gather that set the flag clears it: on a cold cache another
+    // request gathers too, but leaves the flag to the first.
+    let _done = mine.then(|| Done(&sh.extras_gathering));
+    // Gathered without the lock held: one slow gather doesn't queue every
+    // other guest's request behind it.
+    let pages = sh.opts.extra_pages.as_ref().map(|f| f()).unwrap_or_default();
+    *sh.extras_cache.lock().unwrap() = Some((Instant::now(), pages.clone()));
+    pages
+}
+
+/// The most of a media file one reply carries: a range asks for more, it
+/// gets this much; a whole file past MEDIA_WHOLE is only served in ranges.
+const MEDIA_CHUNK: u64 = 4 << 20;
+const MEDIA_WHOLE: u64 = 16 << 20;
+/// The longest one media reply may take: a guest reading slowly can't hold
+/// a connection slot for good.
+const MEDIA_WAIT: Duration = Duration::from_secs(60);
+
+/// A picture or a recording: whole when small and not asked for in
+/// part, else the range asked for (at most MEDIA_CHUNK), so a video plays
+/// and seeks through the tunnel.
+fn serve_media(conn: &mut TcpStream, file: &std::path::Path, mime: &str, range: Option<&String>) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    let len = std::fs::metadata(file)?.len();
+    let asked = range.and_then(|r| pages::parse_range(r, len));
+    if asked.is_none() && len <= MEDIA_WHOLE && range.is_none() {
+        // Streamed from disk, never held whole in memory.
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{}Connection: close\r\n\r\n",
+            pages::media_headers()
+        );
+        conn.write_all(head.as_bytes())?;
+        let mut f = std::fs::File::open(file)?;
+        let end = Instant::now() + MEDIA_WAIT;
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if Instant::now() > end {
+                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "media reply too slow"));
+            }
+            conn.write_all(&buf[..n])?;
+        }
+        return conn.flush();
+    }
+    let (start, end) = match asked {
+        Some((s, e)) => (s, e.min(s + MEDIA_CHUNK - 1)),
+        None if range.is_some() => {
+            let extra = format!("{}Content-Range: bytes */{len}\r\n", pages::media_headers());
+            return respond_with(conn, 416, "text/plain", b"range not satisfiable", &extra);
+        }
+        None => (0, (MEDIA_CHUNK - 1).min(len.saturating_sub(1))),
+    };
+    let mut f = std::fs::File::open(file)?;
+    f.seek(SeekFrom::Start(start))?;
+    let mut body = vec![0u8; (end + 1 - start) as usize];
+    f.read_exact(&mut body)?;
+    let extra = format!("{}Content-Range: bytes {start}-{end}/{len}\r\n", pages::media_headers());
+    respond_with(conn, 206, mime, &body, &extra)
 }
 
 /// The file name in an /assets/<name> path, if it is a plain one: letters,
@@ -863,7 +1018,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let pty = match Pty::attach_guest(&sh.opts.target, cols, rows, ro_tmux) {
         Ok(p) => p,
         Err(e) => {
-            send_now(&mut conn, json!({"t": "ended", "why": "attach", "error": e}))?;
+            send_now(&mut conn, json!({"t": "ended", "why": "attach", "error": pages::scrub(&e.to_string())}))?;
             close(&mut conn);
             return Ok(());
         }

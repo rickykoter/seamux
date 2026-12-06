@@ -1,6 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
-import { badge, canRejoin, canType, first, GAP_ROW, historyRows, hue, HUES, initials, joinHistory, keyGoesOn, next, outText, people, tokenOf, viewOpen, type Screen } from "./guest_model.ts";
+import { badge, canRejoin, canType, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, outText, people, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen } from "./guest_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -110,6 +110,19 @@ ok("view: a key closes", !viewOpen("key"));
 ok("view: Back to live closes", !viewOpen("back"));
 ok("view: scrolling down past the bottom closes", !viewOpen("wheel-down-at-bottom"));
 ok("view: a read-write guest's key goes on, a read-only guest's doesn't", keyGoesOn("read-write") && !keyGoesOn("read-only"));
+
+// The right pane's tabs.
+const pg = (kind: Page["kind"], id: string): Page => ({ kind, id, label: id, state: "", stamp: "" });
+const listed = [pg("media", "m2"), pg("plan", "alpha"), pg("pr", "card"), pg("media", "m1"), pg("ask", "q1"), pg("review", "r1"), pg("plan", "beta"), { ...pg("plan", "x"), kind: "unknown" as never }];
+const tabs = tabsOf(listed);
+ok("tabs: one per kind with pages, in the fixed order", tabs.map((t) => t.label).join() === "Question,Plan,Review,PR,Pictures", tabs.map((t) => t.label));
+ok("tabs: a tab keeps the server's order", tabs.find((t) => t.kind === "media")!.pages.map((p) => p.id).join() === "m2,m1");
+ok("tabs: a kind the page doesn't know is left out", !tabs.some((t) => (t.kind as string) === "unknown"));
+ok("tabs: the chosen tab survives a refresh", pickTab(tabs, "pr") === "pr");
+ok("tabs: a vanished tab falls back to the first", pickTab(tabsOf(listed.filter((p) => p.kind !== "media")), "media") === "ask");
+ok("tabs: none at all is none", pickTab([], "plan") === "");
+ok("pages: the chosen page survives, a gone one falls back", pickPage(tabs[1], "beta") === "beta" && pickPage(tabs[1], "gone") === "alpha" && pickPage(undefined, "x") === "");
+ok("grid: pictures and evidence draw as a grid, the rest in a frame", isGrid("media") && isGrid("evidence") && !isGrid("plan") && !isGrid("pr") && !isGrid(""));
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -179,3 +179,53 @@ export function viewOpen(e: ScrollEvent): boolean {
 export function keyGoesOn(level: Level): boolean {
   return level === "read-write";
 }
+
+// ------------------------------------------------------------ pages
+// The right pane's pages (plan share-guest-pages): what the share server
+// lists for the workspace, in tabs by kind.
+
+export type PageKind = "ask" | "plan" | "review" | "pr" | "chart" | "media" | "evidence" | "scenarios" | "artifacts";
+export type Page = { kind: PageKind; id: string; label: string; state: string; stamp: string };
+export type Tab = { kind: PageKind; label: string; pages: Page[] };
+
+/** The tabs in the order they show, and what each is called. */
+export const TABS: [PageKind, string][] = [
+  ["ask", "Question"],
+  ["plan", "Plan"],
+  ["review", "Review"],
+  ["pr", "PR"],
+  ["chart", "Charts"],
+  ["media", "Pictures"],
+  ["evidence", "Evidence"],
+  ["scenarios", "Scenarios"],
+  ["artifacts", "Artifacts"],
+];
+
+/** The tabs for `pages`: one per kind that has something, in TABS order,
+ *  each holding its pages in the order the server listed them. A kind the
+ *  page doesn't know is left out. */
+export function tabsOf(pages: Page[]): Tab[] {
+  return TABS.map(([kind, label]) => ({ kind, label, pages: pages.filter((p) => p.kind === kind) })).filter((t) => t.pages.length > 0);
+}
+
+/** The tab to show: the one shown before while it still has pages, else
+ *  the first. A tab whose pages went away (the host's switch turned off)
+ *  falls back. */
+export function pickTab(tabs: Tab[], current: PageKind | ""): PageKind | "" {
+  if (current && tabs.some((t) => t.kind === current)) return current;
+  return tabs[0]?.kind ?? "";
+}
+
+/** The page to show within a tab: the one shown before while it is still
+ *  listed, else the tab's first. */
+export function pickPage(tab: Tab | undefined, current: string): string {
+  if (!tab) return "";
+  if (tab.pages.some((p) => p.id === current)) return current;
+  return tab.pages[0]?.id ?? "";
+}
+
+/** Whether a tab draws a grid (pictures and evidence: images and video)
+ *  rather than one page in a frame. */
+export function isGrid(kind: PageKind | ""): boolean {
+  return kind === "media" || kind === "evidence";
+}

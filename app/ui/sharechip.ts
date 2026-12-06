@@ -11,7 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
-import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView } from "./share_model";
+import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView, extrasSwitch } from "./share_model";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -251,6 +251,20 @@ export class ShareChip {
         list.append(row);
       }
       this.pop.append(list);
+      // The switch for the pages behind it (plan share-guest-pages).
+      const sw = extrasSwitch(v, s);
+      if (sw.show) {
+        const row = el("div", "sp-switch");
+        const toggle = button(`sp-toggle${sw.on ? " on" : ""}`, "", sw.title, () => void this.run(() => invoke<ShareView>("share_extras", { on: !sw.on })));
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-checked", String(sw.on));
+        toggle.setAttribute("aria-label", sw.label);
+        toggle.disabled = this.busy;
+        const text = el("span", "sp-switch-text", sw.label);
+        text.title = sw.title;
+        row.append(toggle, text);
+        this.pop.append(row);
+      }
       const foot = el("div", "sp-foot");
       const fresh = button("sp-quiet", "New links", "Make new links: the old ones stop working, and guests already in stay", () => void this.run(() => invoke<ShareView>("share_new_links"), "New links made: the old ones no longer work"));
       fresh.disabled = this.busy || v.status !== "live";
