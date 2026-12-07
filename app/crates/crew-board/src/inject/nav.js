@@ -49,14 +49,20 @@
   // A link to another seamux page (another plan, a review, an ask, an
   // agent, a run) opens as its own tab beside this one, or brings that page's
   // tab forward when it is open already: the app takes it (sheet.ts, as
-  // { seamux: "open" }). A link within this page (an anchor, a query, the
-  // plan's own scenarios) moves in place, as before. A page that handles
-  // the click itself (preventDefault) keeps it.
+  // { seamux: "open" }). Only once the frame's parent has said it does
+  // ({ seamux: "tabs" }, the side column's answer to this page's first
+  // "at"): under any other parent a link moves the frame, as before. A link
+  // within this page (an anchor, a query, the plan's own scenarios) moves
+  // in place. A page that handles the click itself (preventDefault) keeps it.
+  var tabs = false;
+  addEventListener("message", function (e) {
+    if (e.source === window.parent && e.data && e.data.seamux === "tabs") tabs = true;
+  });
   // As the app's router names a page (app/ui/linkroute.ts SEAMUX_PAGE).
   var PAGE = /^\/(plan|review|ask|agent|run|runs)\/[^/]+/;
   function pageOf(p) { var s = p.split("/"); return s[1] + "/" + (s[2] || ""); }
   addEventListener("click", function (e) {
-    if (e.defaultPrevented || e.button !== 0 || e.altKey || e.ctrlKey) return;
+    if (!tabs || e.defaultPrevented || e.button !== 0 || e.altKey || e.ctrlKey) return;
     var a = e.target && e.target.closest && e.target.closest("a[href]");
     if (!a || a.hasAttribute("download")) return;
     var u;

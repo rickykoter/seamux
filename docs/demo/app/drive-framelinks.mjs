@@ -33,7 +33,11 @@ const srv = http.createServer((req, res) => {
   if (p === "/parent") {
     res.writeHead(200, { "content-type": "text/html" });
     return res.end(`<!doctype html><body><iframe id="f" src="/plan/a" style="width:800px;height:600px"></iframe>
-<script>window.got = []; addEventListener("message", e => { if (e.data && e.data.seamux === "open") window.got.push(e.data); });</script></body>`);
+<script>window.got = []; addEventListener("message", e => {
+  // As the side column does: a framed page's first "at" is answered with "tabs".
+  if (e.data && e.data.seamux === "at" && e.data.load && !/[?&]quiet/.test(location.search)) e.source.postMessage({ seamux: "tabs" }, e.origin);
+  if (e.data && e.data.seamux === "open") window.got.push(e.data);
+});</script></body>`);
   }
   res.writeHead(200, { "content-type": "text/html" });
   res.end(plan(p));
@@ -79,6 +83,12 @@ for (const engine of ["webkit", "chromium"]) {
   await page.waitForTimeout(300);
   const g = await page.evaluate(() => window.got);
   ok(g.length === 0, `${engine}: a web link is not taken`, g);
+  // A parent that never says it opens tabs (the guest page, a share page):
+  // a link to another page moves the frame, as before.
+  await page.goto(base + "/parent?quiet");
+  await f.locator("#rv").waitFor();
+  r = await click("rv");
+  ok(r.got.length === 0 && r.at === "/review/rv-1?t=abc", `${engine}: under a parent that does not open tabs, a review link moves the frame`, r);
   await b.close();
 }
 srv.close();
