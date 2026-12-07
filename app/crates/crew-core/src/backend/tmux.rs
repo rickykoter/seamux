@@ -253,9 +253,9 @@ pub fn scrubbed(name: &str) -> bool {
     name.starts_with("CMUX_") || name == "TMUX" || name == "TMUX_PANE"
 }
 
-/// tmux on `sock`, with no cmux (or outer tmux) in its environment: a server
+/// The tmux command with no cmux (or outer tmux) in its environment: a server
 /// it starts must never hand a session cmux's ids.
-pub fn tmux(sock: &str, args: &[&str]) -> std::io::Result<Output> {
+fn tmux_command() -> Command {
     let mut c = Command::new(tmux_bin());
     for (k, _) in std::env::vars_os() {
         let k = k.to_string_lossy();
@@ -263,7 +263,13 @@ pub fn tmux(sock: &str, args: &[&str]) -> std::io::Result<Output> {
             c.env_remove(k.as_ref());
         }
     }
-    c.arg("-S").arg(sock).args(args).stdin(Stdio::null()).output()
+    c.stdin(Stdio::null());
+    c
+}
+
+/// tmux on `sock` (tmux_command).
+pub fn tmux(sock: &str, args: &[&str]) -> std::io::Result<Output> {
+    tmux_command().arg("-S").arg(sock).args(args).output()
 }
 
 fn tmux_ok(sock: &str, args: &[&str]) -> Result<String, String> {
@@ -625,6 +631,36 @@ impl TmuxBackend {
         Ok(())
     }
 
+    /// Start the server on its own when none runs, from the state folder with
+    /// the socket named relative to it. A tmux server keeps the command line
+    /// that started it, and a new-session's names the pane's program (the
+    /// Bosun's `seamux bosun run`, or claude), so a broad `pkill -f seamux`
+    /// once killed the whole server. Started this way, ps shows only
+    /// `tmux -S tmux.sock start-server ; set-option -s exit-empty off`.
+    /// exit-empty goes off in the same call, or the server would exit at once
+    /// with no session. A server that cannot be asked is left alone; the
+    /// new-session after this starts one as before.
+    fn start_server(&self) {
+        let sock = self.socket();
+        if !matches!(server_says(&sock), Server::Gone) {
+            return;
+        }
+        let Some(name) = Path::new(&sock).file_name() else { return };
+        let started = tmux_command()
+            .current_dir(&self.dir)
+            .arg("-S")
+            .arg(name)
+            .args(["start-server", ";", "set-option", "-s", "exit-empty", "off"])
+            .output();
+        // Said, not fatal: the new-session after this starts a server anyway,
+        // with its program in the server's command line.
+        match started {
+            Ok(o) if !o.status.success() => eprintln!("seamux: tmux start-server: {}", String::from_utf8_lossy(&o.stderr).trim()),
+            Err(e) => eprintln!("seamux: tmux start-server: {e}"),
+            Ok(_) => {}
+        }
+    }
+
     /// A new pane (tmux session) in workspace `ws` at `cwd` running `claude`,
     /// recorded. `$SHELL -l` runs it, so PATH is a login shell's, and stays
     /// after it so the pane outlives Claude.
@@ -652,6 +688,7 @@ impl TmuxBackend {
         let run = format!("{claude}; exec {} -l", sh_quote(&shell));
         let program = format!("{} -lc {}", sh_quote(&shell), sh_quote(&run));
         let (wenv, penv) = (format!("SEAMUX_WORKSPACE_ID={ws}"), format!("SEAMUX_PANE_ID={id}"));
+        self.start_server();
         tmux_ok(
             &self.socket(),
             &[
@@ -1144,6 +1181,28 @@ mod tests {
         }
         assert!(odd.join(TOUCHED).exists());
         assert_eq!(fs::read_dir(&odd).unwrap().count(), 1, "and nothing else was written");
+    }
+
+    #[test]
+    fn the_server_s_command_line_names_no_pane_program_and_no_state_path() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("argv");
+        let (ws, _) = f.0.open_workspace(&f.1, "sleep 600 # seamux bosun run claude").unwrap();
+        let pid = f.0.server_pid().expect("a server");
+        let o = Command::new("ps").args(["-o", "command=", "-p", &pid.to_string()]).output().unwrap();
+        let line = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        assert!(line.contains("start-server"), "started on its own: {line}");
+        for word in ["seamux", "bosun", "claude", "sleep 600", f.1.to_str().unwrap()] {
+            assert!(!line.contains(word), "{word:?} in the server's command line: {line}");
+        }
+        // It outlives its last session, as configure would have set.
+        for p in f.0.panes(Some(&ws)).unwrap() {
+            f.0.close_pane(&p.id).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(f.0.server_pid(), Some(pid), "the server stays with no session");
     }
 
     #[test]
