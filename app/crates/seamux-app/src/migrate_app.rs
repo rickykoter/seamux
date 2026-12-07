@@ -18,8 +18,9 @@ fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 's
 
 /// Every offer: the tmux panes lost with their server, to restart, each
 /// marked tucked when tucked.json tucks its worktree (by its cwd's root,
-/// as tuck.rs keys it).
-fn offers() -> Vec<Offer> {
+/// as tuck.rs keys it). Err when the gone panes cannot be read: the
+/// banner must not take a failed read for "nothing waits".
+fn offers() -> Result<Vec<Offer>, String> {
     let t = TmuxBackend::default();
     let state = crew_core::status::pane_dir();
     let pane = |id: &str| crew_core::status::read(&state, id);
@@ -29,20 +30,21 @@ fn offers() -> Vec<Offer> {
         .map(|text| crew_core::tucked::levels(&text, crew_core::history::now_ms()))
         .unwrap_or_default();
     let tucked = |cwd: &str| !quiet.is_empty() && quiet.get(&seamux_app::tuck::root_of(cwd)).is_some_and(|q| q.level == "tuck");
-    migrate::restart_offers(&t.gone().unwrap_or_default(), &title, &pane, &tucked)
+    let gone = t.gone()?;
+    Ok(migrate::restart_offers(&gone, &title, &pane, &tucked))
 }
 
 /// What the launch prompt lists; [] when nothing waits.
 #[tauri::command]
 pub async fn migrate_offers() -> Result<Vec<Value>, String> {
-    blocking(|| Ok(offers().iter().map(Offer::to_json).collect())).await
+    blocking(|| Ok(offers()?.iter().map(Offer::to_json).collect())).await
 }
 
 /// Carry out the offer of `kind` for `pane`. Err says why not (busy, gone).
 #[tauri::command]
 pub async fn migrate_apply(kind: String, pane: String) -> Result<String, String> {
     blocking(move || {
-        let o = offers()
+        let o = offers()?
             .into_iter()
             .find(|o| o.kind.name() == kind && o.pane.eq_ignore_ascii_case(&pane))
             .ok_or_else(|| "that session is no longer on offer".to_string())?;
