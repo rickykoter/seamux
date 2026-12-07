@@ -145,6 +145,21 @@ fn reference(v: &str) -> Option<&str> {
 
 const KEY_PREFIXES: &[&str] = &["sk-", "sk_", "AIza", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "xapp-", "AKIA", "ASIA", "glpat-", "hf_", "Bearer "];
 
+/// Other vendors' key prefixes, which model names can share ("xai-…"): a
+/// key only when a run of 12 or more letters and digits, both, follows.
+const VENDOR_PREFIXES: &[&str] = &["xai-", "gsk_", "pplx-", "csk-", "r8_", "fw_", "nvapi-", "sk-ant-", "LTAI"];
+
+fn vendor_key(v: &str) -> bool {
+    VENDOR_PREFIXES.iter().any(|p| {
+        v.strip_prefix(p).is_some_and(|rest| {
+            rest.len() >= 12
+                && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && rest.chars().any(|c| c.is_ascii_digit())
+                && rest.chars().any(|c| c.is_ascii_alphabetic())
+        })
+    })
+}
+
 fn model_field(name: &str) -> bool {
     name.to_ascii_uppercase().contains("MODEL") || SLOTS.contains(&name)
 }
@@ -161,7 +176,7 @@ pub fn looks_secret(name: Option<&str>, value: &str) -> bool {
     if v.is_empty() || reference(v).is_some() {
         return false;
     }
-    if KEY_PREFIXES.iter().any(|p| v.starts_with(p)) || embedded_secret(v) {
+    if KEY_PREFIXES.iter().any(|p| v.starts_with(p)) || vendor_key(v) || embedded_secret(v) {
         return true;
     }
     // A var named like a key holding a literal; a number (MAX_THINKING_TOKENS=0)
@@ -203,6 +218,23 @@ fn embedded_secret(v: &str) -> bool {
         if (*w == "Bearer" || (w.starts_with('-') && key_name(w))) && key_literal(next) {
             return true;
         }
+        // A header line: `x-api-key: X`, `Authorization: Basic X`, or the
+        // same without the space.
+        let w = w.trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';');
+        if !w.contains("://") {
+            if let Some((n, x)) = w.split_once(':') {
+                let header = key_name(n) || n.eq_ignore_ascii_case("authorization");
+                let x = if x.is_empty() { next.trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';') } else { x };
+                let x = if ["Bearer", "Basic", "Token"].contains(&x) && n.eq_ignore_ascii_case("authorization") {
+                    words.get(i + 2).copied().unwrap_or("").trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';')
+                } else {
+                    x
+                };
+                if header && key_literal(x) {
+                    return true;
+                }
+            }
+        }
         if let Some(url) = w.split_once("://").map(|(_, rest)| rest) {
             let authority = url.split(['/', '?', '#']).next().unwrap_or("");
             if let Some((user, _)) = authority.rsplit_once('@') {
@@ -219,7 +251,7 @@ fn embedded_secret(v: &str) -> bool {
             }
         }
         if w.split(['=', '?', '&', '@', ':', '/', ',', ';', '"', '\''])
-            .any(|p| KEY_PREFIXES.iter().any(|k| !k.ends_with(' ') && p.starts_with(k) && p.len() > k.len() + 7))
+            .any(|p| vendor_key(p) || KEY_PREFIXES.iter().any(|k| !k.ends_with(' ') && p.starts_with(k) && p.len() > k.len() + 7))
         {
             return true;
         }
@@ -280,12 +312,8 @@ const SLOTS: &[&str] = &["opus", "sonnet", "haiku", "fable", "default"];
 pub fn parse(text: &str, source: Source) -> Result<(Vec<Harness>, Vec<Profile>), String> {
     let file = source.label();
     let v: Value = serde_json::from_str(text).map_err(|e| format!("{file}: not JSON ({e})"))?;
-    let top = v.as_object().ok_or_else(|| format!("{file}: must be a JSON object"))?;
-    match top.get("schema").and_then(Value::as_str) {
-        Some(SCHEMA) => {}
-        Some(other) => return Err(format!("{file}: schema is {other:?}; this seamux CLI reads {SCHEMA}")),
-        None => return Err(format!("{file}: no \"schema\": \"{SCHEMA}\"")),
-    }
+    // Keys first: a file holding one is refused for that, whatever else is
+    // wrong with it, so the person learns the key is there.
     let mut found = Vec::new();
     secrets_in(&v, "$", None, &mut found);
     if !found.is_empty() {
@@ -293,6 +321,12 @@ pub fn parse(text: &str, source: Source) -> Result<(Vec<Harness>, Vec<Profile>),
             "{file}: refused, {} looks like a secret. Keep keys out of models files: write \"$NAME\" and export NAME in your shell, or keep the key in the router's own environment",
             found.join(", ")
         ));
+    }
+    let top = v.as_object().ok_or_else(|| format!("{file}: must be a JSON object"))?;
+    match top.get("schema").and_then(Value::as_str) {
+        Some(SCHEMA) => {}
+        Some(other) => return Err(format!("{file}: schema is {other:?}; this seamux CLI reads {SCHEMA}")),
+        None => return Err(format!("{file}: no \"schema\": \"{SCHEMA}\"")),
     }
     let mut hs = Vec::new();
     if let Some(o) = top.get("harnesses") {
@@ -745,6 +779,41 @@ pub fn plan_state_dir() -> PathBuf {
     env_or("DEEP_PLAN_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude/deep-plan/state"))
 }
 
+/// Whether crew-sandbox holds a sandbox for the worktree at `top`: its
+/// registry ($XDG_CACHE_HOME/cmux-crew/sandbox/roots) has a file naming it
+/// as ROOT. A stopped sandbox counts: the workspace's panes attach into it.
+pub fn sandboxed(top: &Path) -> bool {
+    let cache = env_or("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".cache"));
+    sandboxed_in(&cache.join("cmux-crew/sandbox/roots"), top)
+}
+
+/// `sandboxed`, with the registry folder given.
+pub fn sandboxed_in(reg: &Path, top: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let want = canon(top);
+    let Ok(rd) = std::fs::read_dir(reg) else { return false };
+    rd.flatten().any(|e| {
+        std::fs::read_to_string(e.path()).ok().is_some_and(|t| {
+            t.lines().filter_map(|l| l.strip_prefix("ROOT=")).any(|v| {
+                // printf %q: quotes around it, or backslashes before odd characters.
+                let v = v.trim();
+                let v = v.strip_prefix("$'").and_then(|x| x.strip_suffix('\'')).or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\''))).unwrap_or(v);
+                let mut root = String::new();
+                let mut esc = false;
+                for c in v.chars() {
+                    if esc || c != '\\' {
+                        root.push(c);
+                        esc = false;
+                    } else {
+                        esc = true;
+                    }
+                }
+                !root.is_empty() && canon(Path::new(&root)) == want
+            })
+        })
+    })
+}
+
 /// Why this launch can't go ahead, if it can't: a sandbox runs only Claude
 /// on Anthropic (D8), and a plan's root takes a non-Claude harness only with
 /// `ungated`, since the gate and bash-guard are Claude Code hooks (D2).
@@ -814,6 +883,15 @@ fn session_ok(kind: Kind, id: &str) -> bool {
 pub fn resume_for(pane: Option<&crate::status::Pane>, session: Option<&str>, dir: Option<&Path>) -> Result<String, String> {
     let plain = ran(pane).0.as_deref().unwrap_or("claude") == "claude" && ran(pane).1.is_none();
     let reg = if plain { Registry::load_from(None, None)? } else { Registry::load(dir)? };
+    // A sandboxed worktree runs only Claude on Anthropic (D8): a session
+    // that ran a harness or profile is not brought back on the host there.
+    if let Some(top) = dir.filter(|d| !plain && sandboxed(d)) {
+        let (harness, profile) = ran(pane);
+        let pick = pick_for(&reg, harness.as_deref(), profile.as_deref())?;
+        if let Some(e) = refusal(&pick, true, top, None, true) {
+            return Err(e);
+        }
+    }
     resume_in(&reg, pane, session)
 }
 
@@ -1443,11 +1521,29 @@ mod tests {
             ("ANTHROPIC_BASE_URL", "https://router.example/v1?key=AIzaSyD-abcdefghijklmnop12"),
             ("ANTHROPIC_BASE_URL", "https://router.example/v1?api_key=abc123def456"),
             ("ANTHROPIC_CUSTOM_HEADERS", "x-api-key: sk-ant-abc123def456ghi"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "x-api-key: abcdef1234567890xyz"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "x-goog-api-key:abcdef1234567890"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Basic dXNlcjpodW50ZXIy"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "X-Org: acme, X-Api-Key: hunter2-literal"),
+            ("XAI", "xai-AbC123dEf456gH"),
+            ("GROQ", "gsk_AbC123dEf456gHiJ"),
+            ("command", "opencode --model x pplx-AbC123dEf456gH"),
         ] {
             assert!(looks_secret(Some(k), v), "{k}={v}");
             let text = json!({"schema": SCHEMA, "harnesses": {"opencode": {"command": "opencode"}}, "profiles": {"p": {"env": {k: v}}}}).to_string();
             let e = parse(&text, Source::BuiltIn).unwrap_err();
             assert!(!e.contains(v), "the refusal must not print the value: {e}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_refused_before_a_wrong_or_missing_schema() {
+        for top in [json!({}), json!({"schema": "seamux.models/0"}), json!({"$schema": SCHEMA})] {
+            let mut v = top;
+            v["profiles"] = json!({"p": {"env": {"ANTHROPIC_AUTH_TOKEN": "sk-1234567890abcdefghij"}}});
+            let e = parse(&v.to_string(), Source::BuiltIn).unwrap_err();
+            assert!(e.contains("looks like a secret") && e.contains("$.profiles.p.env.ANTHROPIC_AUTH_TOKEN"), "{e}");
+            assert!(!e.contains("sk-1234567890"), "{e}");
         }
     }
 
@@ -1461,6 +1557,11 @@ mod tests {
             ("ANTHROPIC_BASE_URL", "https://user:${ROUTER_PASS}@router.example/v1"),
             ("ANTHROPIC_BASE_URL", "https://router.example/v1?key=$ROUTER_KEY"),
             ("ANTHROPIC_MODEL", "openrouter/deepseek/deepseek-v4.1-flash-20261201"),
+            ("ANTHROPIC_MODEL", "xai-grok-4-fast-reasoning"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "x-api-key: $ROUTER_KEY"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Bearer ${ROUTER_KEY}"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "X-Org: acme, X-Team: tools"),
+            ("command", "opencode --mode fast:on"),
         ] {
             assert!(!looks_secret(Some(k), v), "{k}={v}");
         }
@@ -1671,6 +1772,22 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         v["phase"] = json!("implementing");
         std::fs::write(state.join("shut.json"), v.to_string()).unwrap();
         assert_eq!(guarding_plan_in(&state, &root).as_deref(), Some("shut"));
+    }
+
+    #[test]
+    fn a_worktree_in_crew_sandboxs_registry_is_sandboxed() {
+        let d = dir("sbxreg");
+        let (wt, other, spaced, reg) = (d.0.join("wt"), d.0.join("other"), d.0.join("my wt"), d.0.join("roots"));
+        for p in [&wt, &other, &spaced, &reg] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        assert!(!sandboxed_in(&reg, &wt), "an empty registry holds nothing");
+        assert!(!sandboxed_in(&d.0.join("missing"), &wt), "nor does a missing one");
+        std::fs::write(reg.join("a1"), format!("NAME=crew-wt-1\nROOT={}\nWS=\n", wt.display())).unwrap();
+        std::fs::write(reg.join("b2"), format!("NAME=crew-my-2\nROOT={}\nWS=\n", spaced.display().to_string().replace(' ', "\\ "))).unwrap();
+        assert!(sandboxed_in(&reg, &wt));
+        assert!(sandboxed_in(&reg, &spaced), "printf %q's backslashes are read");
+        assert!(!sandboxed_in(&reg, &other));
     }
 
     #[test]

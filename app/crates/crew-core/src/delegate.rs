@@ -116,7 +116,9 @@ fn head(s: &str) -> String {
 /// output it reads. Refusals come back as Err.
 pub fn plan_run(a: &Args, reg: &Registry, top: &Path, plan: Option<&str>) -> Result<(String, Option<Kind>, Vec<String>), String> {
     let pick = reg.pick(Some(&a.name))?;
-    if let Some(why) = harness::refusal(&pick, false, top, plan, a.ungated) {
+    // A sandboxed worktree's files are the sandbox's: no other vendor on
+    // the host works on them (D8).
+    if let Some(why) = harness::refusal(&pick, harness::sandboxed(top), top, plan, a.ungated) {
         return Err(why);
     }
     if a.wait {

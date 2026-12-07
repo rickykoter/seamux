@@ -62,11 +62,14 @@ A profile always runs Claude Code. Its fields:
 | `thinking` | `false` sets `MAX_THINKING_TOKENS=0`, for a model that can't take extended thinking. |
 | `configDir` | A separate `CLAUDE_CONFIG_DIR`, to keep the routed sessions' login and history apart. Claude Code reads user settings and plugins only from its config folder, so before each launch regatta links your `~/.claude/settings.json` and `~/.claude/plugins` into it: your hooks, plugins and deep-plan's gate run there too. A file or folder already there by those names is moved aside to `<name>.before-regatta`. |
 
-**No keys in the file.** A value that looks like a key (an `sk-` or `AIza`
-prefix, or a long token) is refused when the file loads, in either layer.
-So is a key inside a longer value: a harness command's `--api-key …`, a
-`Bearer …` header, or a URL's password or `?key=…`. The refusal names
-where in the file it found the key, never the key itself.
+**No keys in the file.** A value that looks like a key (a vendor's prefix
+such as `sk-`, `AIza`, `xai-` or `gsk_`, or a long token) is refused when the
+file loads, in either layer, before anything else in it is checked. So is a
+key inside a longer value: a harness command's `--api-key …`, a header line
+such as `x-api-key: …` or `Authorization: Bearer …`, or a URL's password or
+`?key=…`. The refusal names the file and where in it the key sits, never the
+key itself, and every command that reads the file stops with it: `seamux
+models`, a launch, `delegate`, and the app's New workspace and review forms.
 Write `"$NAME"` and export `NAME` in your shell, or keep the key in the
 router's own environment. regatta stores no key anywhere.
 
@@ -85,7 +88,9 @@ it back on the same one.
 Two things change with a router profile. Remote Control is turned off,
 because Claude Code refuses it when `ANTHROPIC_BASE_URL` isn't Anthropic's.
 And a sandboxed workspace refuses both a profile and a non-Claude harness for
-now, since the sandbox starts plain Claude Code on Anthropic's API.
+now, since the sandbox starts plain Claude Code on Anthropic's API. That holds
+however the launch comes in: the New workspace form, `seamux workspace-open`,
+`delegate` and a resume all refuse in a worktree crew-sandbox holds.
 
 On the board and the Dock tab, a pane that isn't plain Claude wears a small
 glyph for its vendor in place of its state dot. Its tooltip names the model

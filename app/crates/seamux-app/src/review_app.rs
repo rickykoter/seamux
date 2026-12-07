@@ -1148,13 +1148,15 @@ fn profile_env(name: &str, wt: &Path) -> Result<Vec<(String, String)>, String> {
 
 /// The profiles the review form offers after Claude's aliases: the
 /// person's models file (a repo's is read once the review has a worktree).
+/// Err when the file is refused (a key in it, a bad shape), so the form
+/// says why it offers no profiles instead of quietly offering none.
 #[tauri::command]
-pub async fn review_profiles() -> Vec<String> {
+pub async fn review_profiles() -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        crew_core::harness::Registry::load(None).map(|r| r.profiles.iter().filter(|p| p.harness == "claude").map(|p| p.name.clone()).collect()).unwrap_or_default()
+        crew_core::harness::Registry::load(None).map(|r| r.profiles.iter().filter(|p| p.harness == "claude").map(|p| p.name.clone()).collect())
     })
     .await
-    .unwrap_or_default()
+    .map_err(|e| e.to_string())?
 }
 
 /// One headless Claude turn in `wt`. Returns its session id and final text.

@@ -157,7 +157,9 @@ pub fn launch_command(a: &Args, remote_name: Option<&str>, top: &Path) -> Result
 
 /// `launch_command` once the pick and the guarding plan are known.
 pub fn launch_for(a: &Args, remote_name: Option<&str>, top: &Path, pick: &crate::harness::Pick, plan: Option<&str>) -> Result<(String, Vec<String>), String> {
-    if let Some(e) = crate::harness::refusal(pick, false, top, plan, a.ungated) {
+    // A worktree crew-sandbox holds runs only Claude on Anthropic (D8),
+    // whichever way the launch comes in.
+    if let Some(e) = crate::harness::refusal(pick, crate::harness::sandboxed(top), top, plan, a.ungated) {
         return Err(e);
     }
     let l = pick.launch_line(&crate::harness::Request { prompt: a.prompt.as_deref(), remote: remote_name, ..Default::default() });
