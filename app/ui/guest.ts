@@ -395,8 +395,9 @@ frame.className = "page-frame";
 // window it opens may leave the sandbox: a site such as claude.ai, whose
 // opener policy refuses a sandboxed window, then loads (instead of
 // ERR_BLOCKED_BY_RESPONSE). Each page's own CSP sandbox still decides:
-// only pages served with allow-popups-to-escape-sandbox (the PR card, the
-// artifact links) get it; a plan, review or chart page does not.
+// only the pages the app builds itself, which run no scripts (the PR card,
+// the artifact links, the scenarios page; pages.rs card_headers), get it; a
+// plan, review or chart page (page_headers) does not.
 frame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
 frame.setAttribute("referrerpolicy", "no-referrer");
 frame.title = "Workspace page";
