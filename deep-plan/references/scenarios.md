@@ -201,7 +201,11 @@ trace is there to download, and the start of each text file shows, all
 fetched from the page's own path with its key (`?file=STAMP/<path>`, which
 answers a byte range so the video can seek; so does the board's proxy in
 the app). Text the judge saved, html and scripts included, is served as
-sandboxed plain text. A scenario's kept scripts show with its
+sandboxed plain text. The open page keeps itself current: it polls a
+stamp of the plan's sealed files (`?stamp=1`, behind the same key) and
+reloads in place when a verdict, the writer's revisions or an edit land,
+keeping the scroll and an open edit card. It waits while the person types
+in an edit card, the lightbox is open or a video plays. A scenario's kept scripts show with its
 text files whether its score listed them or not. The building session sees
 only how many files back each score.
 

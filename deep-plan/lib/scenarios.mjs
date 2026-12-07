@@ -332,6 +332,22 @@ export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP, first = []) {
 
 // One evidence file for the page: "STAMP/rel/path". Returns { body, type }
 // or null for anything outside a kept run's folder.
+// The page's change stamp (plan judge-video): the name, size and mtime of
+// each file in the plan's sealed folder, so a new verdict, the writer's
+// revisions or the person's edit all move it. The access log (a refused
+// read) and the page key are left out: neither changes what the page shows.
+export function scenariosStamp(slug) {
+  const dir = sealedDir(slug);
+  let names = [];
+  try { names = fs.readdirSync(dir).sort(); } catch { return ""; }
+  const h = crypto.createHash("sha256");
+  for (const n of names) {
+    if (n === "access.log" || n === "page.key") continue;
+    try { const st = fs.statSync(path.join(dir, n)); if (st.isFile()) h.update(`${n}\0${st.size}\0${st.mtimeMs}\n`); } catch { /* gone meanwhile */ }
+  }
+  return h.digest("hex").slice(0, 16);
+}
+
 export function evidenceFile(slug, spec) {
   const m = /^(\d{8,17})\/(.+)$/.exec(String(spec || ""));
   if (!m || m[2].split("/").some(s => !s || s === "." || s === "..")) return null;
@@ -1545,7 +1561,7 @@ ${access.length ? `<details class="log"${access.length <= 5 ? " open" : ""}><sum
 <dialog id="lb" aria-label="the judge's screenshots"><figure><img id="lb-img" alt=""><figcaption><code id="lb-name"></code> <span id="lb-note"></span></figcaption></figure>
 <div class="lb-bar"><button type="button" id="lb-prev" aria-label="previous step">‹ Previous</button><span class="pos" id="lb-pos" aria-live="polite"></span><button type="button" id="lb-next" aria-label="next step">Next ›</button><button type="button" id="lb-close">Close</button></div></dialog>
 </main><script>
-const KEY=${JSON.stringify(key)},SLUG=${JSON.stringify(slug)},HERE="scn-place-"+SLUG;
+const KEY=${JSON.stringify(key)},SLUG=${JSON.stringify(slug)},HERE="scn-place-"+SLUG,STAMP=${JSON.stringify(scenariosStamp(slug))};
 async function call(op,id,fields){const q=new URLSearchParams({k:KEY,op,id,...fields});const r=await fetch("/scenarios-edit/"+SLUG+"?"+q,{cache:"no-store"});const j=await r.json().catch(()=>({detail:"no reply"}));if(!r.ok)throw new Error(j.detail||j.error||r.status);return j}
 // Keep the person's place across the reload an answer needs: the scroll,
 // and the card being edited.
@@ -1561,6 +1577,12 @@ const open=(a,back)=>{set=[...a.closest("ol.strip").querySelectorAll("a.ev-shot"
 document.addEventListener("click",e=>{const x=e.target.closest("button.ev-expand");if(x){e.preventDefault();open(x.parentElement.querySelector("a.ev-shot"),x);return}const a=e.target.closest("a.ev-shot");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;e.preventDefault();
 const v=a.dataset.at!=null&&a.closest("details").querySelector("video.ev-video");if(v){v.currentTime=Number(a.dataset.at);v.pause();for(const o of a.closest("ol.strip").querySelectorAll("a.now"))o.classList.remove("now");a.classList.add("now");return}open(a)});
 for(const v of document.querySelectorAll("video.ev-video")){const line=v.parentElement.querySelector(".ev-marks");const marks=JSON.parse(v.dataset.marks||"[]");const place=()=>{const d=Number.isFinite(v.duration)?v.duration:v.seekable.length?v.seekable.end(v.seekable.length-1):NaN;if(!(d>0))return;line.replaceChildren(...marks.map(t=>{const m=document.createElement("span");m.style.left=Math.min(100,Math.max(0,t/d*100))+"%";return m}))};for(const k of["loadedmetadata","durationchange","progress"])v.addEventListener(k,place);place()}
+// Keep current, as the plan page does: poll the folder's stamp while the
+// page shows, and reload in place on a change, keeping the scroll and an
+// open edit card. Wait while the person types, looks in the lightbox or
+// watches a video.
+{let busy=0;const held=()=>{const a=document.activeElement;if(a&&a.closest("details.edit")&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;if(document.getElementById("lb").open)return true;return[...document.querySelectorAll("video")].some(v=>!v.paused&&!v.ended)};
+const tick=async()=>{if(document.hidden||busy)return;busy=1;try{const r=await fetch("?k="+encodeURIComponent(KEY)+"&stamp=1",{cache:"no-store"});const j=r.ok?await r.json():null;if(j&&j.stamp&&j.stamp!==STAMP&&!held()){const o=document.querySelector("details.edit[open]");reload(o&&o.closest("[id^=sc-]")?o.closest("[id^=sc-]").id.slice(3):"")}}catch(e){}busy=0};setInterval(tick,3000);document.addEventListener("visibilitychange",tick)}
 pv.addEventListener("click",()=>go(-1));nx.addEventListener("click",()=>go(1));document.getElementById("lb-close").addEventListener("click",()=>lb.close());
 document.addEventListener("keydown",e=>{if(!lb.open)return;if(e.key==="ArrowLeft"){e.preventDefault();go(-1)}else if(e.key==="ArrowRight"){e.preventDefault();go(1)}});
 lb.addEventListener("click",e=>{if(e.target===lb)lb.close()});lb.addEventListener("close",()=>{im.removeAttribute("src");if(from)from.focus()})}

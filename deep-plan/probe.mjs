@@ -10111,6 +10111,22 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       open.status === 206 && (await open.text()) === WEBM.slice(10) && last.status === 206 && (await last.text()) === WEBM.slice(-4) &&
       past.status === 416 && past.headers.get("content-range") === `bytes */${WEBM.length}` && many.status === 416,
       [whole.status, part.status, open.status, last.status, past.status, many.status].join(" "));
+    // The page keeps itself current: its stamp, polled behind the key.
+    const stampOf = async () => (await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}&stamp=1`)).json()).stamp;
+    const inPage = ((await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}`)).text()).match(/STAMP="([0-9a-f]+)"/) || [])[1];
+    const s0 = await stampOf(), s1 = await stampOf();
+    fs.appendFileSync(path.join(SEALED, "scn-a", "access.log"), "probe\n");
+    const sLog = await stampOf();
+    const vf2 = path.join(SEALED, "scn-a", "verdicts.json");
+    fs.writeFileSync(vf2, fs.readFileSync(vf2, "utf8") + " ");
+    const sNew = await stampOf();
+    const noKeyStamp = await fetch(`${VB}/scenarios/scn-a?stamp=1`);
+    ok("scenarios page: its stamp matches the page's own, holds while nothing changes (serving the page writes nothing), ignores the access log, and moves when a verdict lands",
+      inPage && inPage === s0 && s0 === s1 && sLog === s0 && sNew && sNew !== s0, [inPage, s0, s1, sLog, sNew].join(" "));
+    ok("scenarios page: the stamp needs the page key", noKeyStamp.status === 403, noKeyStamp.status);
+    ok("scenarios page: it polls the stamp and reloads in place, holding off while the person types, the lightbox is open or a video plays",
+      /fetch\("\?k="\+encodeURIComponent\(KEY\)\+"&stamp=1"/.test(vpg) && /setInterval\(tick,3000\)/.test(vpg) && /j\.stamp!==STAMP&&!held\(\)/.test(vpg) &&
+      /details\.edit/.test(vpg) && /getElementById\("lb"\)\.open/.test(vpg) && /!v\.paused&&!v\.ended/.test(vpg), vpg.slice(-2500));
   }
   spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
 }

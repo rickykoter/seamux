@@ -491,6 +491,9 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
           log(`DENY scenarios ${slug}: no key`);
           return reply(res, 403, '{"error":"the scenarios page needs its key: deep-plan scenarios show <slug>, in your own shell"}');
         }
+        // The page's change stamp (?stamp=1), which the open page polls to
+        // keep itself current (plan judge-video).
+        if (!edit && u.searchParams.has("stamp")) return reply(res, 200, { stamp: SCN.scenariosStamp(slug) });
         // One file of a run's evidence (?file=STAMP/<path>), behind the same
         // key and on the same path, so crew's proxy forwards it as it does
         // the page. Text the judge saved is served as text, never as a page.
