@@ -233,22 +233,27 @@ export class MigrateBanner {
   }
 
   private async ask(): Promise<void> {
+    let answered = true;
     try {
       this.offers = (await invoke<Offer[] | null>("migrate_offers")) ?? [];
     } catch (e) {
       this.offers = [];
+      answered = false;
       console.error("migrate", e);
     }
     // After Later, a session it did not show (the server died again)
-    // brings the banner back, with everything waiting.
-    // A session that left the offers (restarted, or forgotten) is forgotten
-    // here too: if the server dies again it comes back under the same id,
-    // and that must bring the banner back.
-    const now = new Set(this.offers.map(key));
-    this.laterSeen = new Set([...this.laterSeen].filter((k) => now.has(k)));
-    if (this.closed && this.offers.some((o) => !this.laterSeen.has(key(o)))) {
-      this.closed = false;
-      this.reset();
+    // brings the banner back, with everything waiting. A session that left
+    // the offers (restarted, or forgotten) is forgotten here too: if the
+    // server dies again it comes back under the same id, and that must
+    // bring the banner back. Only on an answer: a failed ask says nothing
+    // about what left.
+    if (answered) {
+      const now = new Set(this.offers.map(key));
+      this.laterSeen = new Set([...this.laterSeen].filter((k) => now.has(k)));
+      if (this.closed && this.offers.some((o) => !this.laterSeen.has(key(o)))) {
+        this.closed = false;
+        this.reset();
+      }
     }
     this.draw();
     // Queued busy ones that went idle: move them now.
