@@ -2981,6 +2981,13 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["menu: the row's ⋯ shows only on hover, focus within, or while its menu is open, under (hover:hover)",
     /\.row:not\(:hover\):not\(:focus-within\):not\(\.tkopen\) \.tk\{opacity:0/.test(hovBlocks) &&
     !/(^|\})\s*\.tk\{[^}]*(opacity:0|display:none|visibility:hidden)/.test(css.replace(/@media \(hover:hover\)\{[^]*?\}\s*\}/g, ""))]);
+  // An open menu is over the rows after its own: a muted row's filter or a new
+  // row's isolation makes a stacking context that would hold the menu under
+  // the next row, so the open row (and a child's parent) is lifted, under the
+  // sticky header and news (5). A muted row drops its filter while open:
+  // WebKit does not paint the menu of a filtered row with a z-index.
+  checks.push(["menu: the row whose menu is open, and a child row's parent, sit above the rows after it, under the header and news; a muted one drops its filter",
+    /\.row\.tkopen,\.row:has\(\.row\.tkopen\)\{z-index:4\}/.test(css) && /\.row\.muted\.tkopen,\.row\.muted:has\(\.row\.tkopen\)\{filter:none\}/.test(css) && /header\{position:sticky;top:0;z-index:5/.test(css) && /#news\{position:sticky;bottom:0;z-index:5/.test(css)]);
   // The ⋯ comes after the badge in the line, never over it: the badge and a
   // limit's pill read in full while you point at them. At rest it takes no
   // width; while it shows, the name gives the room by its ellipsis.
