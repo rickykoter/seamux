@@ -384,9 +384,10 @@ pub fn frame_ancestors(port: u16) -> String {
     v.join(" ")
 }
 
-fn reason(code: u16) -> &'static str {
+pub(crate) fn reason(code: u16) -> &'static str {
     match code {
         200 => "OK",
+        206 => "Partial Content",
         302 => "Found",
         405 => "Method Not Allowed",
         502 => "Bad Gateway",
@@ -399,6 +400,7 @@ fn reason(code: u16) -> &'static str {
         413 => "Request Entity Too Large",
         414 => "Request-URI Too Long",
         415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         501 => "Not Implemented",

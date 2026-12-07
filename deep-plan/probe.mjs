@@ -10077,6 +10077,40 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     ok("scenarios evidence: pruning never removes a folder the saved verdict still points to (a carried pass, review f4)", pr.held === true, JSON.stringify(pr));
     ok("scenarios evidence: a run's copy stops at its cap and lists what it dropped, and links are never followed",
       pr.capped && pr.capped.files === 1 && pr.capped.dropped.length === 1 && pr.link === false, JSON.stringify(pr));
+
+    // The video page (plan judge-video): the recording leads, timed stills
+    // seek it, an untimed one keeps the lightbox; its file is served in byte
+    // ranges, so the page can seek.
+    const WEBM = "WEBM-0123456789";
+    scores([{ id: a, score: 1, reason: "R-VPAGE", kind: "ui", files: { [`${a}/video.webm`]: WEBM, [`${a}/01-open.png`]: PNG, [`${a}/02-save.png`]: PNG, [`${a}/03-end.png`]: PNG },
+      evidence: [{ path: `${a}/video.webm`, note: "the session" }, { path: `${a}/01-open.png`, at: 1.5 }, { path: `${a}/02-save.png`, at: 72.25 }, { path: `${a}/03-end.png` }] },
+      { id: b, score: 0.9, reason: "R-VPAGE-B", kind: "ui", files: { [`${b}/01.png`]: PNG } }]);
+    r = sc("scenarios", "judge", "scn-a", "--full");
+    v = vlast();
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "scn-a"], { encoding: "utf8", env: VENV, cwd: SR });
+    const VB = `http://127.0.0.1:${JSON.parse(fs.readFileSync(VENV.DEEP_PLAN_SERVE_FILE, "utf8")).port}`;
+    const vst = v.scores[0].evidenceRun;
+    const vpg = await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}`)).text();
+    const vpart = vpg.slice(vpg.indexOf("R-VPAGE"), vpg.indexOf("R-VPAGE-B"));
+    const vurl = `?k=${KEY}&amp;file=${encodeURIComponent(`${vst}/${a}/video.webm`)}`;
+    ok("scenarios video page: the recording leads the strip, with the timed stills' moments for its marks",
+      r.status === 0 && vpart.includes(`<video class="ev-video" src="${vurl}"`) && vpart.indexOf("ev-video") < vpart.indexOf('<ol class="strip"') &&
+      vpart.includes('data-marks="[1.5,72.25]"') && vpart.split(vurl).length === 2, vpart.slice(0, 1500));
+    ok("scenarios video page: a timed still seeks and shows its time with an expand control; an untimed one keeps the plain lightbox link",
+      /class="ev-shot ev-seek"[^>]*data-at="1\.5"[^]*?<span class="at">0:01<\/span>/.test(vpart) && /data-at="72\.25"[^]*?<span class="at">1:12<\/span>/.test(vpart) &&
+      (vpart.match(/class="ev-expand"/g) || []).length === 2 && /<a class="ev-shot" [^>]*03-end\.png/.test(vpart) && /aria-label="open step 2, at 1:12 in the video large"/.test(vpart), vpart.slice(0, 2500));
+    ok("scenarios video page: a page pass with no video says so; the page script seeks on a plain click and opens the lightbox from the expand control",
+      v.scores[1].noVideo === true && /No video of this session was kept/.test(vpg.slice(vpg.indexOf("R-VPAGE-B"))) &&
+      /button\.ev-expand/.test(vpg) && /v\.currentTime=Number\(a\.dataset\.at\);v\.pause\(\)/.test(vpg) && /seekable\.end/.test(vpg), vpg.slice(-3000));
+    const vf = (range) => fetch(`${VB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${vst}/${a}/video.webm`)}`, range ? { headers: { Range: range } } : {});
+    const whole = await vf(), part = await vf("bytes=0-3"), open = await vf("bytes=10-"), last = await vf("bytes=-4"), past = await vf("bytes=99-"), many = await vf("bytes=0-1,3-4");
+    ok("scenarios video page: the evidence file is served whole with Accept-Ranges, a single range as 206, and a range past the end or several as 416",
+      whole.status === 200 && whole.headers.get("accept-ranges") === "bytes" && (await whole.text()) === WEBM &&
+      part.status === 206 && part.headers.get("content-range") === `bytes 0-3/${WEBM.length}` && (await part.text()) === "WEBM" &&
+      open.status === 206 && (await open.text()) === WEBM.slice(10) && last.status === 206 && (await last.text()) === WEBM.slice(-4) &&
+      past.status === 416 && past.headers.get("content-range") === `bytes */${WEBM.length}` && many.status === 416,
+      [whole.status, part.status, open.status, last.status, past.status, many.status].join(" "));
   }
   spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
 }

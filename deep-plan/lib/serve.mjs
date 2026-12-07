@@ -386,6 +386,19 @@ export async function lookoutUrl(rel) {
 
 // ---------------------------------------------------------------- server
 
+// A Range header's one span within len bytes, as [first, last]: undefined
+// when there is no header (send it whole), null when it asks for nothing
+// inside the file or for several spans (416).
+export function byteRange(h, len) {
+  if (h == null || h === "") return undefined;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(h).trim());
+  if (!m || (m[1] === "" && m[2] === "") || len === 0) return null;
+  let a, b;
+  if (m[1] === "") { a = Math.max(0, len - Number(m[2])); b = len - 1; if (Number(m[2]) === 0) return null; }
+  else { a = Number(m[1]); b = m[2] === "" ? len - 1 : Math.min(Number(m[2]), len - 1); }
+  return a > b || a >= len ? null : [a, b];
+}
+
 function send(res, code, ctype, body, cache = "no-store") {
   res.writeHead(code, { "Content-Type": ctype, "Cache-Control": cache, "Content-Length": Buffer.byteLength(body), "Server": SERVER_NAME });
   res.end(body);
@@ -484,8 +497,20 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
         if (!edit && u.searchParams.has("file")) {
           const f = SCN.evidenceFile(slug, one("file"));
           if (!f) return reply(res, 404, '{"error":"no such evidence file"}');
-          res.writeHead(200, { "Content-Type": f.type, "Cache-Control": "no-store", "Content-Length": f.body.length,
-            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Server": SERVER_NAME });
+          const base = { "Content-Type": f.type, "Cache-Control": "no-store", "Accept-Ranges": "bytes",
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Server": SERVER_NAME };
+          // One byte range, so the page can seek a video: Chromium can't seek
+          // a Playwright webm served whole (plan judge-video).
+          const span = byteRange(req.headers.range, f.body.length);
+          if (span === null) {
+            res.writeHead(416, { ...base, "Content-Range": `bytes */${f.body.length}`, "Content-Length": 0 });
+            return res.end();
+          }
+          if (span) {
+            res.writeHead(206, { ...base, "Content-Range": `bytes ${span[0]}-${span[1]}/${f.body.length}`, "Content-Length": span[1] - span[0] + 1 });
+            return res.end(f.body.subarray(span[0], span[1] + 1));
+          }
+          res.writeHead(200, { ...base, "Content-Length": f.body.length });
           return res.end(f.body);
         }
         if (!edit) return send(res, 200, "text/html; charset=utf-8", SCN.scenariosPage(slug, one("k")));
