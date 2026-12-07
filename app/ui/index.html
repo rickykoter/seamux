@@ -238,8 +238,10 @@
       .sheet-tabmenu[hidden] { display: none; }
       .sheet-tabmenu-item {
         display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: var(--fs-2); color: var(--fg);
-        background: none; border: 0; border-left: 2px solid transparent; border-radius: 6px; padding: 6px 10px; cursor: pointer;
+        background: none; border: 0; border-left: 2px solid transparent; border-radius: 6px; padding: 6px 10px; min-height: 32px; cursor: pointer;
       }
+      /* The dot's place, kept on every row so the names start in one column. */
+      .sheet-tabmenu-dot { flex: none; width: 10px; display: inline-flex; justify-content: center; }
       .sheet-tabmenu-item:hover, .sheet-tabmenu-item:focus-visible { background: var(--on); }
       .sheet-tabmenu-item.on { border-left-color: var(--accent); }
       .sheet-tabmenu-item .sheet-tab-name { flex: 0 1 auto; }
