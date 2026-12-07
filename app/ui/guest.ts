@@ -572,7 +572,10 @@ function drawGroup(g: EvidenceGroup): HTMLElement {
     const place = () => {
       line.replaceChildren(
         ...g.stills.filter((p) => seeks(g, p)).flatMap((p) => {
-          const at = markAt(p.at!, v.duration);
+          // A Playwright webm may report no duration until played through;
+          // how far it can be seeked says the same then.
+          const end = Number.isFinite(v.duration) ? v.duration : v.seekable.length ? v.seekable.end(v.seekable.length - 1) : NaN;
+          const at = markAt(p.at!, end);
           if (at === null) return [];
           const m = el("span", "ev-mark");
           m.style.left = `${at}%`;
@@ -582,6 +585,7 @@ function drawGroup(g: EvidenceGroup): HTMLElement {
     };
     v.addEventListener("loadedmetadata", place);
     v.addEventListener("durationchange", place);
+    v.addEventListener("progress", place);
     wrap.append(v, line);
     box.append(wrap);
   }

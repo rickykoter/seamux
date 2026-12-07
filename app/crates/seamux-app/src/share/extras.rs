@@ -270,12 +270,13 @@ fn scenarios(slug: &str) -> Option<PageRef> {
     let scen: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("scenarios.json")).ok()?).ok()?;
     let verdicts: Value = std::fs::read_to_string(dir.join("verdicts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let n = scen["scenarios"].as_array().map(Vec::len).unwrap_or(0);
+    let groups: Vec<String> = judge_evidence(&sealed_dir(), slug).iter().filter_map(|p| p.group.rsplit('/').next().map(str::to_string)).collect();
     Some(PageRef {
         kind: "scenarios".into(),
         id: slug.into(),
         label: slug.into(),
         state: format!("{n} scenarios"),
-        html: Some(scenarios_page(slug, &scen, &verdicts)),
+        html: Some(scenarios_page(slug, &scen, &verdicts, &groups)),
         ..Default::default()
     })
 }
@@ -380,8 +381,14 @@ mod tests {
     fn the_scenarios_page_links_only_scenarios_with_kept_media() {
         let (root, verdicts) = sealed_fixture();
         let scen = serde_json::json!({"scenarios": [{"id": "s1", "title": "Save"}, {"id": "s2", "title": "Undo"}, {"id": "s3", "title": "Low"}]});
-        let html = super::super::pages::scenarios_page("plan", &scen, &verdicts);
+        let groups: Vec<String> = judge_evidence(&root, "plan").iter().filter_map(|p| p.group.rsplit('/').next().map(str::to_string)).collect();
+        let html = super::super::pages::scenarios_page("plan", &scen, &verdicts, &groups);
         assert!(html.contains("data-group=\"plan/s1\"") && html.contains("data-group=\"plan/s2\"") && !html.contains("data-group=\"plan/s3\""));
+        // A score whose listed file is gone gets no group, so no link (review f1).
+        std::fs::remove_file(root.join("plan/evidence-1/s2/01.png")).unwrap();
+        let groups: Vec<String> = judge_evidence(&root, "plan").iter().filter_map(|p| p.group.rsplit('/').next().map(str::to_string)).collect();
+        let html = super::super::pages::scenarios_page("plan", &scen, &verdicts, &groups);
+        assert!(html.contains("data-group=\"plan/s1\"") && !html.contains("data-group=\"plan/s2\""));
         assert!(html.contains("parent.postMessage({evidence:a.dataset.group},\"*\")"));
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -259,7 +259,9 @@ pub fn artifacts_page(links: &[(String, String)]) -> String {
 /// as deep-plan writes them. Never deep-plan's own page, which carries its
 /// key and edit controls. Every text is escaped: a writer and a judge wrote
 /// it.
-pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serde_json::Value) -> String {
+/// `groups` are the scenario ids the guest's Evidence tab lists a group
+/// for (extras.rs judge_evidence): only those get an evidence link.
+pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serde_json::Value, groups: &[String]) -> String {
     let last = if verdicts["lastFull"].is_object() { &verdicts["lastFull"] } else { &verdicts["last"] };
     // Paths a writer or judge quoted are cut by scrub() as the page is
     // served (a step of its own here once left "/private~/…" behind).
@@ -276,11 +278,9 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
                 Some(v) => {
                     let n = v["score"].as_f64().unwrap_or(0.0);
                     let tone = if n >= threshold { "good" } else { "bad" };
-                    // A link to its group in the Evidence tab, when the judge
-                    // kept a picture or a recording for it (extras.rs evidence).
-                    let has_media = v["evidenceRun"].as_str().is_some()
-                        && v["evidence"].as_array().into_iter().flatten().any(|e| e["path"].as_str().is_some_and(|p| super::extras::media_mime(Path::new(p)).is_some_and(|m| m != "image/svg+xml")));
-                    let link = if has_media && id_ok(id) { format!(" <a class=ev href=\"#\" data-group=\"{}/{}\">evidence →</a>", esc(slug), esc(id)) } else { String::new() };
+                    // A link to its group in the Evidence tab, when the
+                    // guest is sent one (the same files extras.rs lists).
+                    let link = if groups.iter().any(|g| g == id) && id_ok(id) { format!(" <a class=ev href=\"#\" data-group=\"{}/{}\">evidence →</a>", esc(slug), esc(id)) } else { String::new() };
                     (format!("<b class=\"st {tone}\">{n:.2}</b>{link}"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
                 }
                 None => ("<b class=\"st\">not judged</b>".to_string(), String::new()),
@@ -524,9 +524,9 @@ mod tests {
         assert_eq!(s, "cat …/system.log …/sh …/ping …/env node");
         let s = scrub_in("log /tmp/claude-1/x scratch 246d4ee5-6b1d-419a-929a-d4f2592c678e;", &[], true);
         assert_eq!(s, "log &lt;tmp&gt; scratch &lt;id&gt;;", "in HTML the stand-ins are escaped");
-        let unfinished = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"last": {"at": "2026-12-05T10:00:00Z", "pass": false, "error": "stopped", "scores": []}}));
+        let unfinished = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"last": {"at": "2026-12-05T10:00:00Z", "pass": false, "error": "stopped", "scores": []}}), &[]);
         assert!(unfinished.contains("did not finish") && !unfinished.contains("Last judged"), "{unfinished}");
-        let odd = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.85, "scores": [{"id": "s1", "score": 0.9}]}}));
+        let odd = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.85, "scores": [{"id": "s1", "score": 0.9}]}}), &[]);
         assert!(odd.contains("at 0.85"), "{odd}");
         let code = "o.key=Object.keys(t);var session_manager=1;monkey=bananas;a.token=tokenize(x)";
         assert_eq!(scrub_with(code, &[]), code, "a chart's own code is left alone");
