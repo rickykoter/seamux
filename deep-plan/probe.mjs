@@ -9963,6 +9963,44 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     v = vlast();
     ok("scenarios evidence: a score below the threshold needs no evidence and keeps its own cause",
       v.scores[1].score === 0.3 && v.scores[1].cause === "product" && v.scores[0].score === 1, JSON.stringify(v.scores));
+    ok("scenarios video: the brief asks for a recording of every page scenario and each screenshot's moment in it",
+      /recordVideo: \{ dir: <a temp folder outside \$EVIDENCE_DIR>/.test(jv.prompt) && /t0 = Date\.now\(\) right after context\.newPage\(\)/.test(jv.prompt) &&
+      /saveAs\(<its folder>\/video\.webm\)/.test(jv.prompt) && /listed with at, its seconds since t0/.test(jv.prompt) &&
+      jv.args.some(x => /"at":\{"type":"number","minimum":0\},"video":\{"type":"string"\}/.test(x)), jv.prompt);
+    // A recorded ui pass: a good time, a negative one, one naming a recording
+    // in another scenario's folder; and a cli pass, never flagged.
+    scores([{ id: a, score: 0.95, reason: "R-VID", kind: "ui", files: { [`${a}/video.webm`]: "WEBM", [`${a}/01.png`]: PNG, [`${a}/02.png`]: PNG, [`${a}/03.png`]: PNG, [`${b}/other.webm`]: "WEBM" },
+      evidence: [{ path: `${a}/video.webm`, note: "the session" }, { path: `${a}/01.png`, at: 1.234 }, { path: `${a}/02.png`, at: -3 },
+        { path: `${a}/03.png`, at: 4, video: `${b}/other.webm` }] },
+      { id: b, score: 0.9, reason: "R-CLI-V", kind: "cli" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    const evA = Object.fromEntries((v.scores[0].evidence || []).map(e => [e.path, e]));
+    ok("scenarios video: a still keeps a valid at, loses a negative one or one naming another scenario's recording, and stays either way",
+      v.scores[0].score === 0.95 && !v.scores[0].noVideo && evA[`${a}/01.png`] && evA[`${a}/01.png`].at === 1.23 &&
+      evA[`${a}/02.png`] && evA[`${a}/02.png`].at === undefined && evA[`${a}/03.png`] && evA[`${a}/03.png`].at === undefined &&
+      !("video" in evA[`${a}/01.png`]) && evA[`${a}/video.webm`] && !v.scores[1].noVideo && !/kept no video/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+    scores([{ id: a, score: 0.9, reason: "R-NOVID", kind: "ui", files: { [`${a}/01.png`]: PNG } }, { id: b, score: 0.9, reason: "R-CLI-V2", kind: "cli" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    ok("scenarios video: a ui pass with no recording keeps its score, is marked noVideo, and check run counts it",
+      r.status === 0 && v.scores[0].score === 0.9 && v.scores[0].noVideo === true && !v.scores[1].noVideo &&
+      /1 ui pass\(es\) kept no video of the session/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+    const held2 = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import fs from "node:fs"; import path from "node:path"; import { listedEvidence } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
+      const d = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "vid-")); fs.mkdirSync(path.join(d, "s1"));
+      for (const f of ["a.webm", "b.webm", "1.png", "2.png", "3.png"]) fs.writeFileSync(path.join(d, "s1", f), "x");
+      console.log(JSON.stringify({ two: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/b.webm" }, { path: "s1/1.png", at: 2, video: "s1/b.webm" },
+        { path: "s1/2.png", at: 3, video: "s1/c.webm" }, { path: "s1/3.png", at: "4" }] }, d),
+        none: listedEvidence({ id: "s1", evidence: [{ path: "s1/1.png", at: 2 }] }, d) }));`], { encoding: "utf8" }).stdout || "{}");
+    ok("scenarios video: with two recordings a still names its own; an unknown recording, a string at, or no recording at all drop the time",
+      held2.two && held2.two[2].at === 2 && held2.two[2].video === "s1/b.webm" && held2.two[3].at === undefined && held2.two[4].at === undefined &&
+      held2.none && held2.none[0].at === undefined && held2.none[0].path === "s1/1.png", JSON.stringify(held2));
+    // The checks below read the run before these video ones: judge it again.
+    scores([{ id: a, score: 1, reason: "R-OK", kind: "ui", files: { [`${a}/shot.png`]: PNG, [`${a}/page.html`]: "<script>alert(1)</script>" } },
+      { id: b, score: 0.3, reason: "R-LOW", cause: "product", evidence: [] }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
     const lt = sc("scenarios", "list", "scn-a").stdout, lj3 = JSON.parse(sc("scenarios", "list", "scn-a", "--json").stdout);
     ok("scenarios evidence: list gives the builder a count per score, never a path",
       lj3.last.scores[0].evidence === 2 && lj3.last.scores[1].evidence === 0 && /\(2 evidence files\)/.test(lt) &&

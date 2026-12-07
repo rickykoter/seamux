@@ -164,8 +164,11 @@ The judge keeps what it judged by. Its shell gets `EVIDENCE_DIR`, a
 folder in the judge's temp folder with one subfolder per scenario, and its
 prompt asks for:
 
-- a screenshot after every step on a page, and a Playwright trace (`.zip`)
-  or video (`.webm`) when the scenario is about motion or timing;
+- a video of every scenario on a page: Playwright's `recordVideo`, saved
+  as `<id>/video.webm` once the browser context closes;
+- a screenshot after every step on a page, listed with `at`, its seconds
+  into the video, so the person can jump to that moment; a Playwright
+  trace (`.zip`) too when the scenario is about motion or timing;
 - every command it ran, with its output and exit code, in a text file;
 - every script it wrote to drive the change (a Playwright `.mjs`, a shell
   script), saved in `<id>/scripts/` before it runs it from there.
@@ -175,8 +178,12 @@ commands and their output) and lists its files with a note on each.
 deep-plan keeps only listed paths that are regular files inside the
 folder and that the sealed copy below holds. A score at or above the
 threshold with none left, with no kind, or a `ui` score with no picture
-among them, counts as `unscored` (0). A score below the threshold needs no
-evidence. A retry carries a pass only while its evidence is still kept;
+among them, counts as `unscored` (0). A `ui` pass with no video keeps its
+score and is marked `noVideo`; `check run` counts those, and the page says
+so. A still's `at` is kept when it is a number from 0 and the scenario kept
+a video (with more than one, the still names its own in `video`);
+otherwise the time is dropped and the still stays. A score below the
+threshold needs no evidence. A retry carries a pass only while its evidence is still kept;
 one whose folder was pruned is judged again.
 
 Before the scores are held to it, the whole folder is copied into the
