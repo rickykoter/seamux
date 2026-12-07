@@ -81,6 +81,7 @@ fn file_page(kind: &str, label: &str, state: &str, path: PathBuf, mime: &str, wi
         html: None,
         mime: mime.into(),
         file: Some(real),
+        ..Default::default()
     })
 }
 
@@ -143,21 +144,6 @@ fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
         .collect()
 }
 
-/// The files under `dir`, down to `depth` folders.
-fn files_under(dir: &Path, depth: usize) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for p in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
-        if p.is_dir() {
-            if depth > 1 {
-                out.extend(files_under(&p, depth - 1));
-            }
-        } else {
-            out.push(p);
-        }
-    }
-    out
-}
-
 /// The most pictures and recordings a guest is offered, newest first: the
 /// Wake keeps up to 2000 rows, and each would be a page and a thumbnail.
 pub const MEDIA_MAX: usize = 100;
@@ -208,31 +194,73 @@ fn evidence(slug: &str) -> Vec<PageRef> {
             out.push(p);
         }
     }
-    let sealed = sealed_dir().join(slug);
+    out.extend(judge_evidence(&sealed_dir(), slug));
+    out
+}
+
+/// The judge's evidence for a guest, grouped by scenario (plan judge-video):
+/// for each score of the verdict the Scenarios page shows, the pictures and
+/// recordings its evidence lists, from that score's own run's folder (a
+/// carried score's run included), the video first and the stills in step
+/// order, each still with its moment in that video. Never its text, HTML
+/// or SVG. At most MEDIA_MAX files in all.
+fn judge_evidence(sealed_root: &Path, slug: &str) -> Vec<PageRef> {
+    let sealed = sealed_root.join(slug);
     let in_sealed: Vec<PathBuf> = std::fs::canonicalize(&sealed).into_iter().collect();
-    let latest = std::fs::read_dir(&sealed)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("evidence-")))
-        .max();
-    if let Some(run) = latest {
-        let mut files = Vec::new();
-        for s in std::fs::read_dir(&run).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
-            let sid = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            // deep-plan keeps a run's evidence with its folders, so a picture
-            // may sit a level or two down (shots/a.png).
-            for f in files_under(&s, 3) {
-                // The judge's output: pictures and video only, never its text, HTML or SVG.
-                let Some(mime) = media_mime(&f).filter(|m| *m != "image/svg+xml") else { continue };
-                let name = f.strip_prefix(&s).unwrap_or(&f).to_string_lossy().into_owned();
-                files.push((format!("{slug} · scenario {sid} · {name}"), f, mime));
-            }
+    let verdicts: Value = std::fs::read_to_string(sealed.join("verdicts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let last = if verdicts["lastFull"].is_object() { &verdicts["lastFull"] } else { &verdicts["last"] };
+    let mut out = Vec::new();
+    for sc in last["scores"].as_array().into_iter().flatten() {
+        let (Some(id), Some(run)) = (sc["id"].as_str(), sc["evidenceRun"].as_str()) else { continue };
+        if !super::pages::id_ok(id) || !run.chars().all(|c| c.is_ascii_digit()) {
+            continue;
         }
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-        out.extend(files.into_iter().filter_map(|(label, f, mime)| file_page("evidence", &label, kind_of(mime), f, mime, &in_sealed)).take(MEDIA_MAX));
+        let dir = sealed.join(format!("evidence-{run}"));
+        let listed: Vec<&Value> = sc["evidence"].as_array().into_iter().flatten().collect();
+        let media = |e: &Value| -> Option<(String, PathBuf, &'static str)> {
+            let rel = e["path"].as_str()?;
+            if rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") || !rel.starts_with(&format!("{id}/")) {
+                return None;
+            }
+            let f = dir.join(rel);
+            let mime = media_mime(&f).filter(|m| *m != "image/svg+xml")?;
+            Some((rel.to_string(), f, mime))
+        };
+        let title = sc["title"].as_str().unwrap_or(id);
+        let score = sc["score"].as_f64().unwrap_or(0.0);
+        let group = format!("{slug}/{id}");
+        let group_label = format!("{slug} · {id} · {title} ({score:.2})");
+        let page = |rel: &str, f: PathBuf, mime: &str, at: Option<u32>| {
+            file_page("evidence", &format!("{slug} · scenario {id} · {}", rel.strip_prefix(&format!("{id}/")).unwrap_or(rel)), kind_of(mime), f, mime, &in_sealed).map(|mut p| {
+                p.group = group.clone();
+                p.group_label = group_label.clone();
+                p.at_cs = at;
+                p
+            })
+        };
+        // The video: the first listed recording that is still there.
+        let video = listed.iter().filter_map(|e| media(e)).find(|(_, _, m)| m.starts_with("video/")).and_then(|(rel, f, m)| page(&rel, f, m, None).map(|p| (rel, p)));
+        let mut stills: Vec<(String, PathBuf, &str, Option<u32>)> = listed
+            .iter()
+            .filter_map(|e| {
+                let (rel, f, mime) = media(e)?;
+                if !mime.starts_with("image/") {
+                    return None;
+                }
+                // A moment counts only in the video shown: the still names
+                // it, or names none.
+                let own = e["video"].as_str().is_none_or(|v| video.as_ref().is_some_and(|(vr, _)| vr == v));
+                let at = e["at"].as_f64().filter(|a| a.is_finite() && *a >= 0.0 && *a < 86_400.0 && own && video.is_some()).map(|a| (a * 100.0).round() as u32);
+                Some((rel, f, mime, at))
+            })
+            .collect();
+        stills.sort_by(|a, b| a.0.cmp(&b.0));
+        if let Some((_, p)) = video {
+            out.push(p);
+        }
+        out.extend(stills.into_iter().filter_map(|(rel, f, mime, at)| page(&rel, f, mime, at)));
     }
+    out.truncate(MEDIA_MAX);
     out
 }
 
@@ -302,5 +330,59 @@ mod tests {
         if let Some(parent) = home.parent() {
             assert!(real_roots(&[parent.to_path_buf()]).is_empty());
         }
+    }
+
+    /// A temp sealed folder: the newest run (2) holds s1, judged there; s2's
+    /// pass was carried from run 1, whose folder holds its files.
+    fn sealed_fixture() -> (PathBuf, Value) {
+        let root = std::env::temp_dir().join(format!("share-ev-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = root.join("plan");
+        let put = |rel: &str| {
+            let f = p.join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"x").unwrap();
+        };
+        for f in ["evidence-2/s1/video.webm", "evidence-2/s1/02-b.png", "evidence-2/s1/01-a.png", "evidence-2/s1/run.log", "evidence-2/s1/page.svg", "evidence-2/s2/x.png", "evidence-1/s2/01.png", "evidence-1/s2/other.webm"] {
+            put(f);
+        }
+        let verdicts = serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.8, "scores": [
+            {"id": "s1", "title": "Save keeps the draft", "score": 0.92, "evidenceRun": "2", "evidence": [
+                {"path": "s1/01-a.png", "at": 2.5}, {"path": "s1/video.webm"}, {"path": "s1/02-b.png", "at": -1}, {"path": "s1/run.log"}, {"path": "s1/page.svg"}, {"path": "s2/x.png"}, {"path": "s1/../s2/x.png"}]},
+            {"id": "s2", "title": "Undo", "score": 0.85, "evidenceRun": "1", "evidence": [{"path": "s2/01.png"}]},
+            {"id": "s3", "title": "Low", "score": 0.1}]}});
+        std::fs::write(p.join("verdicts.json"), verdicts.to_string()).unwrap();
+        (root, verdicts)
+    }
+
+    #[test]
+    fn judge_evidence_is_grouped_by_scenario_from_each_scores_own_run() {
+        let (root, _) = sealed_fixture();
+        let got = judge_evidence(&root, "plan");
+        let names: Vec<(String, String, Option<u32>)> = got.iter().map(|p| (p.group.clone(), p.label.rsplit(" · ").next().unwrap().to_string(), p.at_cs)).collect();
+        assert_eq!(
+            names,
+            vec![
+                ("plan/s1".into(), "video.webm".into(), None),
+                ("plan/s1".into(), "01-a.png".into(), Some(250)),
+                ("plan/s1".into(), "02-b.png".into(), None),
+                ("plan/s2".into(), "01.png".into(), None),
+            ],
+            "video first, stills in step order, only listed media in its own folder, a bad time dropped, a still with no video untimed, a carried score from its own run"
+        );
+        assert_eq!(got[0].state, "video");
+        assert_eq!(got[0].group_label, "plan · s1 · Save keeps the draft (0.92)");
+        assert!(got[3].file.as_ref().unwrap().to_string_lossy().contains("evidence-1"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_scenarios_page_links_only_scenarios_with_kept_media() {
+        let (root, verdicts) = sealed_fixture();
+        let scen = serde_json::json!({"scenarios": [{"id": "s1", "title": "Save"}, {"id": "s2", "title": "Undo"}, {"id": "s3", "title": "Low"}]});
+        let html = super::super::pages::scenarios_page("plan", &scen, &verdicts);
+        assert!(html.contains("data-group=\"plan/s1\"") && html.contains("data-group=\"plan/s2\"") && !html.contains("data-group=\"plan/s3\""));
+        assert!(html.contains("parent.postMessage({evidence:a.dataset.group},\"*\")"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

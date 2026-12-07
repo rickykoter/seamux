@@ -41,6 +41,15 @@ pub struct PageRef {
     pub file: Option<PathBuf>,
     #[serde(skip)]
     pub mime: String,
+    /// The judge's evidence: which scenario a file belongs to ("<slug>/<id>"),
+    /// that group's heading, and a still's moment in the group's video, in
+    /// hundredths of a second. Empty and None everywhere else.
+    #[serde(skip)]
+    pub group: String,
+    #[serde(skip)]
+    pub group_label: String,
+    #[serde(skip)]
+    pub at_cs: Option<u32>,
 }
 
 /// The kinds a guest gets only while the host's switch is on.
@@ -267,7 +276,12 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
                 Some(v) => {
                     let n = v["score"].as_f64().unwrap_or(0.0);
                     let tone = if n >= threshold { "good" } else { "bad" };
-                    (format!("<b class=\"st {tone}\">{n:.2}</b>"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
+                    // A link to its group in the Evidence tab, when the judge
+                    // kept a picture or a recording for it (extras.rs evidence).
+                    let has_media = v["evidenceRun"].as_str().is_some()
+                        && v["evidence"].as_array().into_iter().flatten().any(|e| e["path"].as_str().is_some_and(|p| super::extras::media_mime(Path::new(p)).is_some_and(|m| m != "image/svg+xml")));
+                    let link = if has_media && id_ok(id) { format!(" <a class=ev href=\"#\" data-group=\"{}/{}\">evidence →</a>", esc(slug), esc(id)) } else { String::new() };
+                    (format!("<b class=\"st {tone}\">{n:.2}</b>{link}"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
                 }
                 None => ("<b class=\"st\">not judged</b>".to_string(), String::new()),
             };
@@ -287,8 +301,9 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
         None => "Not judged yet".to_string(),
     };
     format!(
-        "<!doctype html><meta charset=utf-8><title>Scenarios · {s}</title><style>{CARD_CSS}main{{max-width:none}}section{{padding:10px 0;border-bottom:1px solid var(--line)}}h2{{font-size:14px;margin:0 0 4px}}p{{margin:4px 0}}.ex span,.why{{color:var(--muted)}}.why{{font-style:italic}}</style>\
-         <main><h1>Scenarios · {s}</h1><p class=br>{run}. These are sealed from the agent building the plan: they are what it is judged by.</p>{rows}</main>",
+        "<!doctype html><meta charset=utf-8><title>Scenarios · {s}</title><style>{CARD_CSS}main{{max-width:none}}section{{padding:10px 0;border-bottom:1px solid var(--line)}}h2{{font-size:14px;margin:0 0 4px}}p{{margin:4px 0}}.ex span,.why{{color:var(--muted)}}.why{{font-style:italic}}a.ev{{font-size:12px;font-weight:400;margin-left:6px}}</style>\
+         <main><h1>Scenarios · {s}</h1><p class=br>{run}. These are sealed from the agent building the plan: they are what it is judged by.</p>{rows}</main>\
+         <script>document.addEventListener(\"click\",e=>{{const a=e.target.closest(\"a.ev\");if(!a)return;e.preventDefault();parent.postMessage({{evidence:a.dataset.group}},\"*\")}})</script>",
         s = esc(slug),
     )
 }

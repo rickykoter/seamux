@@ -1,6 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
-import { badge, canRejoin, canType, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, outText, people, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen } from "./guest_model.ts";
+import { badge, canRejoin, canType, clock, evidenceAsked, evidenceGroups, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, markAt, seeks, joinHistory, keyGoesOn, next, outText, people, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen } from "./guest_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -123,6 +123,27 @@ ok("tabs: a vanished tab falls back to the first", pickTab(tabsOf(listed.filter(
 ok("tabs: none at all is none", pickTab([], "plan") === "");
 ok("pages: the chosen page survives, a gone one falls back", pickPage(tabs[1], "beta") === "beta" && pickPage(tabs[1], "gone") === "alpha" && pickPage(undefined, "x") === "");
 ok("grid: pictures and evidence draw as a grid, the rest in a frame", isGrid("media") && isGrid("evidence") && !isGrid("plan") && !isGrid("pr") && !isGrid(""));
+
+// The judge's evidence, grouped by scenario (plan judge-video).
+const ev = (id: string, extra: Partial<Page> = {}): Page => ({ kind: "evidence", id, label: id, state: "image", stamp: "1", ...extra });
+const evPages: Page[] = [
+  ev("replay"),
+  ev("v1", { state: "video", group: "p/s1", groupLabel: "p · s1 · Save (0.92)" }),
+  ev("a1", { group: "p/s1", groupLabel: "p · s1 · Save (0.92)", at: 2.5 }),
+  ev("a2", { group: "p/s1", groupLabel: "p · s1 · Save (0.92)" }),
+  ev("v1b", { state: "video", group: "p/s1" }),
+  ev("b1", { group: "p/s2", groupLabel: "p · s2 · Undo (0.85)", at: 1 }),
+];
+const eg = evidenceGroups(evPages);
+ok("evidence: pages without a group stay loose, a second recording too; groups keep the listed order",
+  eg.loose.map((p) => p.id).join() === "replay,v1b" && eg.groups.map((g) => g.group).join() === "p/s1,p/s2", eg);
+ok("evidence: a group has its video and its stills in order, and its heading", eg.groups[0].video?.id === "v1" && eg.groups[0].stills.map((p) => p.id).join() === "a1,a2" && eg.groups[0].label === "p · s1 · Save (0.92)" && !eg.groups[1].video, eg.groups);
+ok("evidence: only a timed still in a group with a video seeks", seeks(eg.groups[0], eg.groups[0].stills[0]) && !seeks(eg.groups[0], eg.groups[0].stills[1]) && !seeks(eg.groups[1], eg.groups[1].stills[0]));
+ok("evidence: times read m:ss", clock(0) === "0:00" && clock(7.9) === "0:07" && clock(72) === "1:12" && clock(-3) === "0:00");
+ok("evidence: a mark sits at its share of the duration, none while it is unknown", markAt(5, 20) === 25 && markAt(30, 20) === 100 && markAt(1, Infinity) === null && markAt(1, 0) === null);
+ok("evidence: a link opens only from the guest's own frame and only a listed group",
+  evidenceAsked({ evidence: "p/s1" }, true, ["p/s1"]) === "p/s1" && evidenceAsked({ evidence: "p/s1" }, false, ["p/s1"]) === "" &&
+  evidenceAsked({ evidence: "p/s9" }, true, ["p/s1"]) === "" && evidenceAsked("p/s1", true, ["p/s1"]) === "" && evidenceAsked({ evidence: 1 }, true, ["1"]) === "");
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

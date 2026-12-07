@@ -185,7 +185,18 @@ export function keyGoesOn(level: Level): boolean {
 // lists for the workspace, in tabs by kind.
 
 export type PageKind = "ask" | "plan" | "review" | "pr" | "chart" | "media" | "evidence" | "scenarios" | "artifacts";
-export type Page = { kind: PageKind; id: string; label: string; state: string; stamp: string };
+export type Page = {
+  kind: PageKind;
+  id: string;
+  label: string;
+  state: string;
+  stamp: string;
+  /** The judge's evidence: its scenario ("<slug>/<id>"), that group's
+   *  heading, and a still's moment in the group's video, in seconds. */
+  group?: string;
+  groupLabel?: string;
+  at?: number;
+};
 export type Tab = { kind: PageKind; label: string; pages: Page[] };
 
 /** The tabs in the order they show, and what each is called. */
@@ -228,4 +239,60 @@ export function pickPage(tab: Tab | undefined, current: string): string {
  *  rather than one page in a frame. */
 export function isGrid(kind: PageKind | ""): boolean {
   return kind === "media" || kind === "evidence";
+}
+
+// ------------------------------------------------------------ evidence groups
+// The judge's evidence in the Evidence tab (plan judge-video): one group per
+// scenario, its video on top and its stills under it, a click on a still
+// seeking the video to its moment.
+
+/** An Evidence tab's group. */
+export type EvidenceGroup = { group: string; label: string; video?: Page; stills: Page[] };
+
+/** The tab's pages as loose ones (the browser checks' replays, drawn as
+ *  the grid) and the judge's groups, each in the order listed. A group's
+ *  video is its first recording; any later one is left in the grid. */
+export function evidenceGroups(pages: Page[]): { loose: Page[]; groups: EvidenceGroup[] } {
+  const loose: Page[] = [];
+  const groups: EvidenceGroup[] = [];
+  for (const p of pages) {
+    if (!p.group) {
+      loose.push(p);
+      continue;
+    }
+    let g = groups.find((x) => x.group === p.group);
+    if (!g) groups.push((g = { group: p.group, label: p.groupLabel || p.group, stills: [] }));
+    if (p.state === "video") {
+      if (!g.video) g.video = p;
+      else loose.push(p);
+    } else g.stills.push(p);
+  }
+  return { loose, groups };
+}
+
+/** A moment as m:ss. */
+export function clock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Whether a still seeks: it has a moment and its group a video. */
+export function seeks(g: EvidenceGroup, still: Page): boolean {
+  return !!g.video && typeof still.at === "number" && Number.isFinite(still.at) && still.at >= 0;
+}
+
+/** Where a mark for `at` sits on a timeline of `duration`, as a percentage
+ *  from 0 to 100; null while the duration is unknown. */
+export function markAt(at: number, duration: number): number | null {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  return Math.min(100, Math.max(0, (at / duration) * 100));
+}
+
+/** The group a framed page asked to open (an evidence link posts
+ *  { evidence: "<slug>/<id>" }), when the message came from the guest's
+ *  own frame and names a group it lists; else "". */
+export function evidenceAsked(data: unknown, fromFrame: boolean, groups: string[]): string {
+  if (!fromFrame || !data || typeof data !== "object") return "";
+  const g = (data as { evidence?: unknown }).evidence;
+  return typeof g === "string" && groups.includes(g) ? g : "";
 }
