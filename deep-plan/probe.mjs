@@ -9987,15 +9987,20 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       r.status === 0 && v.scores[0].score === 0.9 && v.scores[0].noVideo === true && !v.scores[1].noVideo &&
       /1 ui pass\(es\) kept no video of the session/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
     const held2 = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
-      import fs from "node:fs"; import path from "node:path"; import { listedEvidence } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
+      import fs from "node:fs"; import path from "node:path"; import { listedEvidence, holdToEvidence } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
       const d = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "vid-")); fs.mkdirSync(path.join(d, "s1"));
       for (const f of ["a.webm", "b.webm", "1.png", "2.png", "3.png"]) fs.writeFileSync(path.join(d, "s1", f), "x");
       console.log(JSON.stringify({ two: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/b.webm" }, { path: "s1/1.png", at: 2, video: "s1/b.webm" },
         { path: "s1/2.png", at: 3, video: "s1/c.webm" }, { path: "s1/3.png", at: "4" }] }, d),
-        none: listedEvidence({ id: "s1", evidence: [{ path: "s1/1.png", at: 2 }] }, d) }));`], { encoding: "utf8" }).stdout || "{}");
+        none: listedEvidence({ id: "s1", evidence: [{ path: "s1/1.png", at: 2 }] }, d),
+        unnamed: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/b.webm" }, { path: "s1/1.png", at: 2 }] }, d),
+        capped: holdToEvidence({ id: "s1", score: 1, kind: "ui", evidence: [{ path: "s1/a.webm" }, { path: "s1/1.png", at: 2 }] }, d, 0.8, new Set(["s1/1.png"])) }));`], { encoding: "utf8" }).stdout || "{}");
     ok("scenarios video: with two recordings a still names its own; an unknown recording, a string at, or no recording at all drop the time",
       held2.two && held2.two[2].at === 2 && held2.two[2].video === "s1/b.webm" && held2.two[3].at === undefined && held2.two[4].at === undefined &&
       held2.none && held2.none[0].at === undefined && held2.none[0].path === "s1/1.png", JSON.stringify(held2));
+    ok("scenarios video: with two recordings a still naming neither loses its time, and a still whose recording the sealed copy dropped loses it too (review f1, f2)",
+      held2.unnamed && held2.unnamed[2].at === undefined && held2.unnamed[2].path === "s1/1.png" &&
+      held2.capped && held2.capped.n === 1 && held2.capped.noVideo === true && held2.capped.evidence.length === 1 && held2.capped.evidence[0].at === undefined, JSON.stringify(held2));
     // The checks below read the run before these video ones: judge it again.
     scores([{ id: a, score: 1, reason: "R-OK", kind: "ui", files: { [`${a}/shot.png`]: PNG, [`${a}/page.html`]: "<script>alert(1)</script>" } },
       { id: b, score: 0.3, reason: "R-LOW", cause: "product", evidence: [] }]);

@@ -88,7 +88,20 @@ export const JUDGE_SCHEMA = {
 // A still's at (its seconds into the recording) and video (which
 // recording, when the scenario kept more than one) are kept only when at
 // is a number from 0 and video names a listed recording of the same
-// scenario; otherwise they go and the still stays.
+// scenario; otherwise they go and the still stays. With more than one
+// recording, a still that names none loses its time too.
+// A time only means something while its recording is there: after the
+// sealed copy's filter, a still whose recording was dropped loses it.
+function timesFollowVideos(list) {
+  const videos = new Set(list.filter(x => VIDEO_RE.test(x.path)).map(x => x.path));
+  return list.map(x => {
+    if (x.at === undefined) return x;
+    const own = x.video || (videos.size === 1 ? [...videos][0] : "");
+    if (own && videos.has(own)) return x;
+    const { at, video, ...rest } = x;
+    return rest;
+  });
+}
 export function listedEvidence(g, evRoot) {
   const out = [];
   const items = Array.isArray(g && g.evidence) ? g.evidence : [];
@@ -107,13 +120,14 @@ export function listedEvidence(g, evRoot) {
       video = evidenceRel(evRoot, raw.video);
       if (!video || !videos.has(video)) return x;
     }
+    if (videos.size > 1 && !video) return x;
     return { ...x, at, ...(video && videos.size > 1 ? { video } : {}) };
   });
 }
 export function holdToEvidence(g, evRoot, th, kept) {
   const n = Number.isFinite(Number(g.score)) ? Math.max(0, Math.min(1, Number(g.score))) : 0;
   const kind = KINDS.includes(g.kind) ? g.kind : undefined;
-  const evidence = listedEvidence(g, evRoot).filter(x => !kept || kept.has(x.path));
+  const evidence = timesFollowVideos(listedEvidence(g, evRoot).filter(x => !kept || kept.has(x.path)));
   let why = "";
   if (n >= th && !kind) why = "the judge did not say whether this score is about a page (ui) or commands (cli)";
   else if (n >= th && !evidence.length) why = "the judge kept no evidence for this score";
