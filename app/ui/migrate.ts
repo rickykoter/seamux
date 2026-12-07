@@ -241,6 +241,11 @@ export class MigrateBanner {
     }
     // After Later, a session it did not show (the server died again)
     // brings the banner back, with everything waiting.
+    // A session that left the offers (restarted, or forgotten) is forgotten
+    // here too: if the server dies again it comes back under the same id,
+    // and that must bring the banner back.
+    const now = new Set(this.offers.map(key));
+    this.laterSeen = new Set([...this.laterSeen].filter((k) => now.has(k)));
     if (this.closed && this.offers.some((o) => !this.laterSeen.has(key(o)))) {
       this.closed = false;
       this.reset();
@@ -390,7 +395,8 @@ export class MigrateBanner {
     this.setLine(summary(offers, true), offers.every((o) => o.tucked) ? `${offers.length} tucked stopped` : `${offers.length} stopped`);
     this.line.title = summary(offers);
     const idle = this.idle();
-    this.acts(...(idle.length ? [this.all] : []), this.review, this.later);
+    // Review only when it has rows: all tucked lists none.
+    this.acts(...(idle.length ? [this.all] : []), ...(this.rows().length ? [this.review] : []), this.later);
     if (idle.length) {
       const same = idle.every((o) => verb(o) === verb(idle[0]));
       const v = same ? verb(idle[0]) : "Do";
