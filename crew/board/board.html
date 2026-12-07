@@ -916,6 +916,14 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .tk svg{width:14px;height:14px;fill:currentColor}
 .tkm{display:none}
 .row.tkopen>.top{position:relative}
+/* The row whose menu is open sits above the rows after it. A row that makes
+   its own stacking context (a muted row's filter, a new row's isolation)
+   holds the menu's z-index inside it, and the next row would paint over
+   the menu. A child row's parent goes up with it. Under the sticky header
+   and the news (5). A muted row keeps its colour while its menu is open:
+   WebKit does not paint the menu of a filtered row that has a z-index. */
+.row.tkopen,.row:has(.row.tkopen){z-index:4}
+.row.muted.tkopen,.row.muted:has(.row.tkopen){filter:none}
 .row.tkopen .tkm{display:flex;flex-direction:column;position:absolute;right:-2px;top:100%;z-index:5;
   margin-top:6px;padding:4px;min-width:120px;background:var(--bg1);border:1px solid var(--line);
   border-radius:7px;box-shadow:0 6px 18px var(--shadow)}
