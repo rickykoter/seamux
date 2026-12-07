@@ -7523,7 +7523,10 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   }
   const next = path.join(built.dir, "pr-body.md");
   fs.writeFileSync(next, withProof(body.out, built.md));
-  const r = gh(["pr", "edit", num, "-F", next, ...built.files.flatMap(f => ["--attach", f])], { cwd: built.dir });
+  // gh runs in the proof folder so each --attach names the file as the
+  // markdown does (./name); that folder is no git repo, so the repo is named.
+  const repo = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd });
+  const r = gh(["pr", "edit", num, "-F", next, ...built.files.flatMap(f => ["--attach", f]), ...(repo.ok && repo.out ? ["-R", repo.out] : [])], { cwd: built.dir });
   if (!r.ok) die(`gh pr edit failed: ${(r.err || r.out).split("\n").slice(-1)[0]}`);
   log1(st, `proof: attached ${built.files.length} file(s) to PR ${num}`);
   writeState(st);

@@ -3322,6 +3322,7 @@ echo "$*" >> ${JSON.stringify(GLOG)}
 case "$*" in
   "pr edit --help") [ -n "$FAKE_GH_ATTACH" ] && echo "  --attach file   Upload a file"; echo "  -F, --body-file"; exit 0;;
   "pr view --json number -q .number") echo 42; exit 0;;
+  "repo view --json nameWithOwner -q .nameWithOwner") echo own/repo; exit 0;;
   "pr view 42 --json body -q .body") cat ${JSON.stringify(BODY)}; exit 0;;
   "pr edit 42 -F "*) f="$5"; cp "$f" ${JSON.stringify(BODY)}; exit 0;;
 esac
@@ -3350,7 +3351,7 @@ exit 1
     const sent = fs.readFileSync(GLOG, "utf8").split("\n").find(l => l.startsWith("pr edit 42 -F")) || "";
     const body1 = fs.readFileSync(BODY, "utf8");
     ok("--attach --yes edits the PR body through gh, uploading every file the markdown names",
-      pr.status === 0 && /--attach 1-flow-01\.png --attach 1-flow-02\.png/.test(sent) &&
+      pr.status === 0 && /--attach 1-flow-01\.png --attach 1-flow-02\.png -R own\/repo$/.test(sent) &&
       body1.startsWith("What this PR does.") && body1.includes("<!-- deep-plan proof -->"));
     {
       const dir = path.join(TMP, "md-esc"); fs.mkdirSync(path.join(dir, "ev"), { recursive: true });
