@@ -10592,13 +10592,15 @@ const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { r
 const s1 = [1, 2, 3, 4, 5, 6, 7, 8].map(i => "s1/0" + i + "-step.png");
 for (const f of s1) save(f, "PNG " + f);
 save("s1/video.webm", "WEBM s1");
+save("s1/run.log", "LOG s1"); save("s1/notes.txt", "NOTES s1");
 save("s2/01-home.png", "PNG s2");
 // s2's video is past the proof's 10 MB cap, unless the probe says none.
 const noVid = fs.existsSync(${JSON.stringify(path.join(TMP, "pf-novideo"))});
 if (!noVid) save("s2/video.webm", Buffer.alloc(11 * 1024 * 1024));
 const out = { scores: [
   { id: "s1", score: 1, reason: "The cart showed one bag; REASON-S1.", kind: "ui",
-    evidence: [{ path: "s1/video.webm", note: "the session" }, ...s1.map((p, i) => ({ path: p, note: "step " + (i + 1), at: (i + 1) * 1.5 + (i === 7 ? 60 : 0) }))] },
+    evidence: [{ path: "s1/video.webm", note: "the session" }, ...s1.map((p, i) => ({ path: p, note: "step " + (i + 1), at: (i + 1) * 1.5 + (i === 7 ? 60 : 0) })),
+      { path: "s1/run.log" }, { path: "s1/notes.txt" }] },
   { id: "s2", score: 0.9, reason: "Home loaded; REASON-S2.", kind: "ui",
     evidence: [...(noVid ? [] : [{ path: "s2/video.webm" }]), { path: "s2/01-home.png", note: "home", at: 0.5 }] }] };
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
@@ -10640,19 +10642,19 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     /with 1 video\(s\)/.test(r.stdout), md + r.stdout);
   ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
     !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
-  ok("proof: each scenario folds under its id, title and score, closed when it passed, with its evidence inside the fold",
+  ok("proof: each scenario folds under its id, title and score, marked with what the judge kept by kind and count (a kind it kept none of is left out), closed when it passed, with its evidence inside the fold",
     (md.match(/<details>\n<summary>/g) || []).length === 2 && !/<details open>/.test(md) &&
-    md.includes("<details>\n<summary>s1: Add a bag to the cart (1.00)</summary>") && md.includes("<summary>s2: Open the home page (0.90)</summary>") &&
+    md.includes("<details>\n<summary>s1: Add a bag to the cart (1.00) 🎬 1 🖼️ 8 📜 1 📝 1</summary>") && md.includes("<summary>s2: Open the home page (0.90) 🎬 1 🖼️ 1</summary>") &&
     md.indexOf("<summary>s1:") < md.indexOf("REASON-S1") && md.indexOf("](./scenario-s1-06.png)") < md.indexOf("</details>") &&
     md.indexOf("| s2 | Open the home page") < md.indexOf("<details>") && !/^##### /m.test(md), md.slice(md.indexOf("<details>"), md.indexOf("<details>") + 400));
   const low = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
     import fs from "node:fs"; import path from "node:path"; import { scenariosPart } from ${JSON.stringify(path.join(HERE, "lib", "proof.mjs"))};
     const out = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "pf-low-"));
     console.log(JSON.stringify(scenariosPart(out, { v: { head: "abcdef12", model: "m", threshold: 0.8 }, threshold: 0.8,
-      items: [{ id: "s1", title: "Ok", score: 1, passed: true }, { id: "s2", title: "A <b> & c", score: 0.4, passed: false }] }, []).join("\\n")));`],
+      items: [{ id: "s1", title: "Ok", score: 1, passed: true, kinds: { video: 0, image: 2, log: 0, text: 3 } }, { id: "s2", title: "A <b> & c", score: 0.4, passed: false }] }, []).join("\\n")));`],
     { encoding: "utf8" }).stdout || '""');
   ok("proof: a scenario below the threshold starts open and says so; its title is html-escaped in the summary",
-    low.includes("<details>\n<summary>s1: Ok (1.00)</summary>") && low.includes("<details open>\n<summary>s2: A &lt;b&gt; &amp; c (0.40, below 0.80)</summary>"), low);
+    low.includes("<details>\n<summary>s1: Ok (1.00) 🖼️ 2 📝 3</summary>") && low.includes("<details open>\n<summary>s2: A &lt;b&gt; &amp; c (0.40, below 0.80)</summary>"), low);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
     pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 8 && pj.files.includes("scenario-s1.webm"), JSON.stringify(pj));
