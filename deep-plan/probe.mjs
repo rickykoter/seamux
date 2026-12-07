@@ -10640,6 +10640,19 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     /with 1 video\(s\)/.test(r.stdout), md + r.stdout);
   ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
     !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
+  ok("proof: each scenario folds under its id, title and score, closed when it passed, with its evidence inside the fold",
+    (md.match(/<details>\n<summary>/g) || []).length === 2 && !/<details open>/.test(md) &&
+    md.includes("<details>\n<summary>s1: Add a bag to the cart (1.00)</summary>") && md.includes("<summary>s2: Open the home page (0.90)</summary>") &&
+    md.indexOf("<summary>s1:") < md.indexOf("REASON-S1") && md.indexOf("](./scenario-s1-06.png)") < md.indexOf("</details>") &&
+    md.indexOf("| s2 | Open the home page") < md.indexOf("<details>") && !/^##### /m.test(md), md.slice(md.indexOf("<details>"), md.indexOf("<details>") + 400));
+  const low = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+    import fs from "node:fs"; import path from "node:path"; import { scenariosPart } from ${JSON.stringify(path.join(HERE, "lib", "proof.mjs"))};
+    const out = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "pf-low-"));
+    console.log(JSON.stringify(scenariosPart(out, { v: { head: "abcdef12", model: "m", threshold: 0.8 }, threshold: 0.8,
+      items: [{ id: "s1", title: "Ok", score: 1, passed: true }, { id: "s2", title: "A <b> & c", score: 0.4, passed: false }] }, []).join("\\n")));`],
+    { encoding: "utf8" }).stdout || '""');
+  ok("proof: a scenario below the threshold starts open and says so; its title is html-escaped in the summary",
+    low.includes("<details>\n<summary>s1: Ok (1.00)</summary>") && low.includes("<details open>\n<summary>s2: A &lt;b&gt; &amp; c (0.40, below 0.80)</summary>"), low);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
     pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 8 && pj.files.includes("scenario-s1.webm"), JSON.stringify(pj));
@@ -10648,12 +10661,12 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const j2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
   const nv = pc("proof", "pf");
   const mdNv = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
-  const s2part = mdNv.slice(mdNv.indexOf("##### s2"));
+  const s2part = mdNv.slice(mdNv.indexOf("<summary>s2:"));
   // s1's video listed but gone from the sealed copy: it reads as none kept (review f2).
   for (const d of fs.readdirSync(path.join(SEALED, "pf")).filter(f => /^evidence-/.test(f))) fs.rmSync(path.join(SEALED, "pf", d, "s1", "video.webm"), { force: true });
   const gone = pc("proof", "pf");
   const mdGone = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
-  const s1gone = mdGone.slice(mdGone.indexOf("##### s1"), mdGone.indexOf("##### s2"));
+  const s1gone = mdGone.slice(mdGone.indexOf("<summary>s1:"), mdGone.indexOf("<summary>s2:"));
   ok("proof: a video listed but no longer kept reads as none kept, and the stills lose their times (review f1, f2)",
     gone.status === 0 && /No video of this session was kept\./.test(s1gone) && /1\. step 1/.test(s1gone) && !/\(0:0/.test(s1gone), s1gone);
   ok("proof: a ui pass that kept no video says so, and its stills carry no time",
