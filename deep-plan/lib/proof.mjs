@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { clock } from "./scenarios.mjs";
 
 export const OPEN = "<!-- deep-plan proof -->";
 export const CLOSE = "<!-- /deep-plan proof -->";
@@ -51,7 +52,7 @@ export function buildProof(slug, out, runs, { title = "", scenarios = null } = {
 // PROOF_VIDEO_MAX is left out with a line saying so.
 const score = n => (typeof n === "number" ? n.toFixed(2) : "–");
 export const PROOF_VIDEO_MAX = 10 * 1024 * 1024;
-export const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+export { clock };
 const mb = n => `${(n / 1024 / 1024).toFixed(1)} MB`;
 function scenariosPart(out, { v, threshold, items }, files) {
   const at = String(v.head || "").slice(0, 8);

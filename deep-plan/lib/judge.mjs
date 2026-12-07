@@ -34,7 +34,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
+import { VIDEO_EXT_RE, readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
   saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
@@ -65,7 +65,7 @@ const CAUSE_SAYS = {
 // their output (cli). A ui score needs a picture among its evidence, and
 // should have a video of the session too (a pass without one is flagged).
 export const KINDS = ["ui", "cli"];
-export const VIDEO_RE = /\.(webm|mp4)$/i;
+export const VIDEO_RE = VIDEO_EXT_RE;
 
 export const JUDGE_SCHEMA = {
   type: "object", required: ["scores"],

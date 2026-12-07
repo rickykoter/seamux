@@ -10107,12 +10107,13 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       v.scores[1].noVideo === true && /No video of this session was kept/.test(vpg.slice(vpg.indexOf("R-VPAGE-B"))) &&
       /button\.ev-expand/.test(vpg) && /v\.currentTime=Number\(a\.dataset\.at\);v\.pause\(\)/.test(vpg) && /seekable\.end/.test(vpg), vpg.slice(-3000));
     const vf = (range) => fetch(`${VB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${vst}/${a}/video.webm`)}`, range ? { headers: { Range: range } } : {});
-    const whole = await vf(), part = await vf("bytes=0-3"), open = await vf("bytes=10-"), last = await vf("bytes=-4"), past = await vf("bytes=99-"), many = await vf("bytes=0-1,3-4"), back = await vf("bytes=5-2");
-    ok("scenarios video page: the evidence file is served whole with Accept-Ranges, a single range as 206, and a range past the end or several as 416",
+    const whole = await vf(), part = await vf("bytes=0-3"), open = await vf("bytes=10-"), last = await vf("bytes=-4"), past = await vf("bytes=99-"), many = await vf("bytes=0-1,3-4"), back = await vf("bytes=5-2"), unit = await vf("items=0-1");
+    ok("scenarios video page: the evidence file is served whole with Accept-Ranges, a single range as 206, a range past the end as 416, and several spans or another unit ignored, the file sent whole (delivery f2)",
       whole.status === 200 && whole.headers.get("accept-ranges") === "bytes" && (await whole.text()) === WEBM &&
       part.status === 206 && part.headers.get("content-range") === `bytes 0-3/${WEBM.length}` && (await part.text()) === "WEBM" &&
       open.status === 206 && (await open.text()) === WEBM.slice(10) && last.status === 206 && (await last.text()) === WEBM.slice(-4) &&
-      past.status === 416 && past.headers.get("content-range") === `bytes */${WEBM.length}` && many.status === 416,
+      past.status === 416 && past.headers.get("content-range") === `bytes */${WEBM.length}` &&
+      many.status === 200 && (await many.text()) === WEBM && unit.status === 200,
       [whole.status, part.status, open.status, last.status, past.status, many.status].join(" "));
     ok("scenarios video page: a range that ends before it starts is ignored and the file sent whole, as RFC 9110 says (review f3)",
       back.status === 200 && (await back.text()) === WEBM, back.status);

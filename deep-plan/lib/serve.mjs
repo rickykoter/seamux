@@ -387,14 +387,15 @@ export async function lookoutUrl(rel) {
 
 // ---------------------------------------------------------------- server
 
-// A Range header's one span within len bytes, as [first, last]: undefined
-// when there is no header or the span is invalid, last before first (send it
-// whole, as RFC 9110 says), null when it asks for nothing inside the file or
-// for several spans (416).
+// A Range header's one span within len bytes, as [first, last]. undefined
+// (send it whole, as RFC 9110 says) when there is no header, or one this
+// server does not take: another unit, several spans, or last before first.
+// null (416) when its one span lies past the end of the file.
 export function byteRange(h, len) {
   if (h == null || h === "") return undefined;
   const m = /^bytes=(\d*)-(\d*)$/.exec(String(h).trim());
-  if (!m || (m[1] === "" && m[2] === "") || len === 0) return null;
+  if (!m || (m[1] === "" && m[2] === "")) return undefined;
+  if (len === 0) return null;
   let a, b;
   if (m[1] === "") { a = Math.max(0, len - Number(m[2])); b = len - 1; if (Number(m[2]) === 0) return null; }
   else { if (m[2] !== "" && Number(m[2]) < Number(m[1])) return undefined; a = Number(m[1]); b = m[2] === "" ? len - 1 : Math.min(Number(m[2]), len - 1); }

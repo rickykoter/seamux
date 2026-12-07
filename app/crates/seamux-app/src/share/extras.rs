@@ -254,7 +254,8 @@ fn judge_evidence(sealed_root: &Path, slug: &str) -> Vec<PageRef> {
                 Some((rel, f, mime, at))
             })
             .collect();
-        stills.sort_by(|a, b| a.0.cmp(&b.0));
+        // In step order as the scenarios page has it: 2-open before 10-done.
+        stills.sort_by(|a, b| natural_cmp(&a.0, &b.0));
         if let Some((_, p)) = video {
             out.push(p);
         }
@@ -262,6 +263,38 @@ fn judge_evidence(sealed_root: &Path, slug: &str) -> Vec<PageRef> {
     }
     out.truncate(MEDIA_MAX);
     out
+}
+
+/// Names compared with their digit runs as numbers, as the scenarios page
+/// sorts them (localeCompare with numeric: true), so 2-open.png comes
+/// before 10-done.png (delivery review f1).
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn runs(s: &str) -> Vec<(bool, String)> {
+        let mut out: Vec<(bool, String)> = Vec::new();
+        for c in s.chars() {
+            let d = c.is_ascii_digit();
+            match out.last_mut() {
+                Some((k, r)) if *k == d => r.push(c),
+                _ => out.push((d, c.to_string())),
+            }
+        }
+        out
+    }
+    let (ra, rb) = (runs(a), runs(b));
+    for (x, y) in ra.iter().zip(rb.iter()) {
+        let o = match (x.0, y.0) {
+            (true, true) => {
+                let (xs, ys) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
+                xs.len().cmp(&ys.len()).then_with(|| xs.cmp(ys))
+            }
+            _ => x.1.to_lowercase().cmp(&y.1.to_lowercase()),
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    ra.len().cmp(&rb.len()).then_with(|| a.cmp(b))
 }
 
 /// A plan's scenarios page, if it has scenarios.
@@ -354,6 +387,13 @@ mod tests {
             {"id": "s3", "title": "Low", "score": 0.1}]}});
         std::fs::write(p.join("verdicts.json"), verdicts.to_string()).unwrap();
         (root, verdicts)
+    }
+
+    #[test]
+    fn stills_sort_with_their_numbers_as_numbers() {
+        let mut v = vec!["s1/10-done.png", "s1/2-open.png", "s1/02b.png", "s1/1-start.png", "s1/B.png", "s1/a.png"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["s1/1-start.png", "s1/2-open.png", "s1/02b.png", "s1/10-done.png", "s1/a.png", "s1/B.png"]);
     }
 
     #[test]

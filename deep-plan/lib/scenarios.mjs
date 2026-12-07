@@ -444,7 +444,10 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
 
 // The most screenshots a scenario puts in the PR proof.
 export const PROOF_SHOTS = 6;
-const VIDEO_EXT_RE = /\.(webm|mp4)$/i;
+// A recording the judge kept, and a moment in one as m:ss: one definition
+// for the judge, the page and the PR proof (delivery review f3).
+export const VIDEO_EXT_RE = /\.(webm|mp4)$/i;
+export const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 // What the PR proof says of the scenarios (deep-plan proof): the newest full
 // run when it passed at HEAD, as each current scenario's title, score,
 // harness, the judge's reason and its screenshots in step order. Never the
@@ -1372,7 +1375,6 @@ export function scenariosPage(slug, key) {
   // untimed still opens the lightbox on a click. A modified click opens a
   // new tab. Traces and text follow. Open when the scenario fails, where
   // the person looks first.
-  const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
   const EXPAND = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M7 1h4v4M5 11H1V7M11 1L7.5 4.5M1 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   const evidenceHtml = (sc, open) => {
     const ev = (sc && sc.evidence) || [];
@@ -1381,7 +1383,7 @@ export function scenariosPage(slug, key) {
     const cap = e => `<figcaption><code>${esc(e.path)}</code>${e.note ? ` ${esc(e.note)}` : ""}</figcaption>`;
     const kept = ev.filter(e => evidenceKept(slug, stamp, e.path));
     const shots = kept.filter(e => IMAGE_RE.test(e.path)).sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
-    const vid = kept.find(e => /\.(webm|mp4)$/i.test(e.path));
+    const vid = kept.find(e => VIDEO_EXT_RE.test(e.path));
     const timed = e => vid && typeof e.at === "number" && Number.isFinite(e.at) && e.at >= 0 && (!e.video || e.video === vid.path);
     const lead = vid ? `<div class="ev-lead">${cap(vid)}<video class="ev-video" src="${esc(fileUrl(stamp, vid.path))}" controls preload="metadata" data-marks="${esc(JSON.stringify(shots.filter(timed).map(e => e.at)))}"></video><div class="ev-marks" aria-hidden="true"></div></div>`
       : sc.noVideo ? `<p class="dim novideo">No video of this session was kept: the stills below are what the judge scored by.</p>` : "";
@@ -1398,7 +1400,7 @@ export function scenariosPage(slug, key) {
     const rest = [...ev, ...scripts].filter(e => !shots.includes(e) && e !== vid).map(e => {
       const url = fileUrl(stamp, e.path);
       if (!kept.includes(e)) return `<li class="gone">${cap(e)}<span class="dim">no longer kept: only the last ${KEEP_RUNS} runs' evidence stays</span></li>`;
-      if (/\.(webm|mp4)$/i.test(e.path)) return `<li><figure>${cap(e)}<video src="${esc(url)}" controls preload="metadata"></video></figure></li>`;
+      if (VIDEO_EXT_RE.test(e.path)) return `<li><figure>${cap(e)}<video src="${esc(url)}" controls preload="metadata"></video></figure></li>`;
       if (/\.zip$/i.test(e.path)) return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download the trace</a> <span class="dim">(open it with <code>npx playwright show-trace</code>)</span></figure></li>`;
       if (evidenceType(e.path).startsWith("text/")) return `<li><figure>${cap(e)}<pre>${esc(textOf(stamp, e.path))}</pre><a href="${esc(url)}" target="_blank" rel="noopener">the whole file</a></figure></li>`;
       return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download</a></figure></li>`;
