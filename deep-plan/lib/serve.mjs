@@ -16,6 +16,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { pipeline } from "node:stream";
 
 import { STATE_DIR, PLANS_DIR, SEALED_DIR, readState, checksOf } from "./state.mjs";
 import * as SCN from "./scenarios.mjs";
@@ -514,9 +515,8 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
           const [a, b] = span || [0, f.size - 1];
           res.writeHead(span ? 206 : 200, { ...base, "Content-Length": f.size ? b - a + 1 : 0, ...(span ? { "Content-Range": `bytes ${a}-${b}/${f.size}` } : {}) });
           if (!f.size) return res.end();
-          const rs = fs.createReadStream(f.file, { start: a, end: b });
-          rs.on("error", () => res.destroy());
-          return void rs.pipe(res);
+          // pipeline closes the file when the client drops mid-reply (review f5).
+          return void pipeline(fs.createReadStream(f.file, { start: a, end: b }), res, () => {});
         }
         if (!edit) return send(res, 200, "text/html; charset=utf-8", SCN.scenariosPage(slug, one("k")));
         const op = one("op"), id = one("id");
