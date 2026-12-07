@@ -152,6 +152,17 @@ pub fn review_id(repo: &str, label: &str) -> String {
 
 pub const DEPTHS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const MODELS: [&str; 5] = ["", "haiku", "sonnet", "opus", "fable"];
+
+/// What a review's model field may hold: one of MODELS, or `profile:NAME`
+/// for a seamux models profile (another vendor's model through a router).
+pub fn model_ok(m: &str) -> bool {
+    MODELS.contains(&m) || profile_of(m).is_some()
+}
+
+/// The profile a model field names, if it names one.
+pub fn profile_of(m: &str) -> Option<&str> {
+    m.strip_prefix("profile:").filter(|n| !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+}
 /// Who reviews: one fresh agent, or lookout's review panel
 /// (lookout/workflows/review.js: a lead, three finders and a skeptic on
 /// each blocker or major).
@@ -434,6 +445,14 @@ mod tests {
         );
         assert_eq!(remote_for(v, "acme/ap"), None);
         assert_eq!(remote_for("", "acme/app"), None);
+    }
+
+    #[test]
+    fn a_model_is_an_alias_or_a_named_profile() {
+        assert!(model_ok("") && model_ok("sonnet") && model_ok("profile:local-qwen"));
+        assert_eq!(profile_of("profile:local-qwen"), Some("local-qwen"));
+        assert!(!model_ok("gpt-9") && !model_ok("profile:") && !model_ok("profile:a b") && !model_ok("profile:x;rm"));
+        assert_eq!(profile_of("sonnet"), None);
     }
 
     #[test]

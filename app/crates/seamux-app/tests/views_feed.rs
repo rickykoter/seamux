@@ -70,6 +70,10 @@ fn tile(surface: &str, ws: &str, cwd: &str, state: &str) -> Tile {
         exited: None,
         outside: false,
         progress: None,
+        model: None,
+        profile: None,
+        slots: None,
+        ungated: false,
     }
 }
 

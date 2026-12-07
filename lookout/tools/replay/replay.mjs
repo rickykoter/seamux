@@ -3,7 +3,7 @@
 // report a known cross-system bug?
 //
 //   node lookout/tools/replay/replay.mjs [--case deploy-order] [--scenario base|range|all]
-//        [--runs 3] [--model sonnet] [--effort medium] [--judge-model haiku]
+//        [--runs 3] [--model sonnet] [--profile P] [--effort medium] [--judge-model haiku]
 //        [--lookout <path to a lookout.mjs>] [--json FILE] [--keep] [--no-model]
 //
 // Each run builds the case's fixture repo in a temp dir (<case>/fixture.sh),
@@ -15,6 +15,10 @@
 // the same way. A hit is a finding of minor or above, on a fixture file, that
 // a judge model, reading only <case>/expect.md and the findings, says names
 // the bug. It prints the hit rate per scenario.
+//
+// --profile runs the reviewer and the judge on a seamux models profile (its
+// env, from `seamux models env P --json`): another vendor's model through a
+// router, its slots mapping --model and --judge-model onto its models.
 //
 // --lookout runs another checkout's lookout (its lookout/lookout.mjs), so
 // main's brief gives the baseline for a change to this one. --no-model builds
@@ -28,6 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { profileEnv } from "../../lib/bench.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -42,6 +47,7 @@ const EFFORT = opt("effort", "medium");
 const JUDGE = opt("judge-model", "haiku");
 const LOOKOUT = path.resolve(opt("lookout", path.join(HERE, "..", "..", "lookout.mjs")));
 const NO_MODEL = flag("no-model");
+const PROFILE = opt("profile", "");
 const SCEN = opt("scenario", "all");
 // The seamux app's reviewer tools (review_app.rs REVIEWER_TOOLS): read the
 // repo and its history, nothing that writes.
@@ -66,9 +72,16 @@ const SHIM = path.join(TMP, "bin");
 fs.mkdirSync(SHIM);
 fs.writeFileSync(path.join(SHIM, "lookout"), `#!/bin/sh\nexec "${process.execPath}" "${LOOKOUT}" "$@"\n`, { mode: 0o755 });
 
+const PROFILE_ENV = (() => {
+  const pe = profileEnv(PROFILE);
+  if (pe.error) die(pe.error);
+  return pe.env;
+})();
+
 function envFor(store) {
   return {
     ...process.env,
+    ...PROFILE_ENV,
     PATH: SHIM + path.delimiter + process.env.PATH,
     LOOKOUT_REVIEWS_DIR: store,
     LOOKOUT_VENDOR_DIR: path.join(TMP, "vendor"),

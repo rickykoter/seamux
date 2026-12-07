@@ -57,6 +57,17 @@ pub struct Pane {
     /// The session's task list as "3/5 · what is in progress" (the
     /// progress hook), shown on the pane's tab; None without a task list.
     pub progress: Option<String>,
+    /// What runs in the pane, as its launch recorded it (`seamux models
+    /// mark`): claude, opencode, agy or a generic harness's name. None is a
+    /// pane nothing marked, which is Claude.
+    pub agent: Option<String>,
+    /// The model the launch asked for, for the board's tooltip.
+    pub model: Option<String>,
+    /// The harness and profile the pane was started on, for resume.
+    pub harness: Option<String>,
+    pub profile: Option<String>,
+    /// Started with --ungated in a plan's root: no gate covers its edits.
+    pub ungated: bool,
 }
 
 /// The background task types that keep a pane working: agents, which
@@ -214,6 +225,11 @@ impl Pane {
             background: Vec::new(),
             bg_only: false,
             progress: None,
+            agent: None,
+            model: None,
+            harness: None,
+            profile: None,
+            ungated: false,
         }
     }
 
@@ -288,6 +304,14 @@ impl Pane {
         if let Some(p) = &self.progress {
             v["progress"] = Value::String(p.clone());
         }
+        for (k, x) in [("agent", &self.agent), ("model", &self.model), ("harness", &self.harness), ("profile", &self.profile)] {
+            if let Some(x) = x {
+                v[k] = Value::String(x.clone());
+            }
+        }
+        if self.ungated {
+            v["ungated"] = Value::Bool(true);
+        }
 
         v
     }
@@ -309,6 +333,11 @@ impl Pane {
                 .map(|a| a.iter().filter_map(Background::from_json).collect()).unwrap_or_default(),
             bg_only: v.get("bg_only").and_then(Value::as_bool).unwrap_or(false),
             progress: s("progress").filter(|p| !p.is_empty()),
+            agent: s("agent").filter(|x| !x.is_empty()),
+            model: s("model").filter(|x| !x.is_empty()),
+            harness: s("harness").filter(|x| !x.is_empty()),
+            profile: s("profile").filter(|x| !x.is_empty()),
+            ungated: v.get("ungated").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -709,7 +738,9 @@ pub fn screen_asks(screen: &str) -> bool {
 /// failed) proves nothing. `activity` is the pane's (tool start, tool end).
 pub fn interrupted(p: &Pane, activity: (u64, u64), screen: &str, now_ms: u64) -> bool {
     let last = p.at.max(activity.0).max(activity.1);
-    p.state == "working" && p.at > 0 && !p.bg_only && now_ms.saturating_sub(last) >= INTERRUPT_QUIET_MS
+    // Only Claude's screen is read this way: another agent draws no spinner.
+    p.agent.as_deref().unwrap_or("claude") == "claude"
+        && p.state == "working" && p.at > 0 && !p.bg_only && now_ms.saturating_sub(last) >= INTERRUPT_QUIET_MS
         && !screen.trim().is_empty() && !screen_busy(screen) && !screen_asks(screen)
 }
 
@@ -744,6 +775,17 @@ pub fn quiet_due(panes: &[Pane], activity: impl Fn(&str) -> (u64, u64), now_ms: 
         .min()
 }
 
+/// Whether an agy pane waits on an approval: a tool started and has not
+/// ended, and the screen shows agy's prompt. agy fires no hook while it
+/// waits (docs/HARNESSES.md).
+pub fn agy_waits(p: &Pane, activity: (u64, u64), screen: &str) -> bool {
+    p.agent.as_deref() == Some("agy") && p.state == "working" && activity.0 > activity.1
+        && screen.lines().any(|l| {
+            let l = l.trim();
+            l.starts_with("Requesting permission for:") || l.starts_with("Run this command?")
+        })
+}
+
 /// Set `seen` to idle if it was interrupted (see `interrupted`) and nothing
 /// wrote its file since it was read: a hook that moved it first wins. Under
 /// the status lock; the workspace's markers follow, and the history says
@@ -751,7 +793,21 @@ pub fn quiet_due(panes: &[Pane], activity: impl Fn(&str) -> (u64, u64), now_ms: 
 /// True when it changed the pane.
 pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, now_ms: u64) -> bool {
     let k = seen.key().to_string();
-    if !interrupted(seen, activity(dir, &k), screen, now_ms) {
+    let act = activity(dir, &k);
+    if agy_waits(seen, act, screen) {
+        let _l = lock(dir);
+        let Some(mut p) = read(dir, &k) else { return false };
+        if p.state != "working" || p.at != seen.at {
+            return false;
+        }
+        p.state = "needs_input".into();
+        p.at = now_ms;
+        write(dir, &p);
+        write_markers(dir, &p.ws, &rollup_of(&panes(dir, &p.ws)));
+        crate::history::record_in(hist, &p.ws, &p.surface, "needs_input", "approval", "agy");
+        return true;
+    }
+    if !interrupted(seen, act, screen, now_ms) {
         return false;
     }
     let _l = lock(dir);
@@ -1104,4 +1160,47 @@ mod tests {
         assert!(!end_stale(&d, "nope", 7), "no file");
         let _ = fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn launch_fields_round_trip_and_stay_out_of_a_plain_pane() {
+        let plain = Pane::new("W", "P").to_json();
+        for k in ["agent", "model", "harness", "profile", "ungated"] {
+            assert!(plain.get(k).is_none(), "{k} written for a plain pane");
+        }
+        let p = Pane { agent: Some("agy".into()), model: Some("gemini-4-neon".into()), harness: Some("agy".into()), ungated: true, ..Pane::new("W", "P") };
+        assert_eq!(Pane::from_json(&p.to_json()).unwrap(), p);
+        let dir = std::env::temp_dir().join(format!("sx-status-launch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        write(&dir, &p);
+        let (_, _, after) = update(&dir, "W", "P", "S1", 9, |q| q.state = "working".into());
+        assert_eq!((after.agent.as_deref(), after.ungated, after.session.as_str()), (Some("agy"), true, "S1"), "a hook's update keeps what the launch marked");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_agy_approval_waits_and_no_other_agent_reads_as_interrupted() {
+        let d = std::env::temp_dir().join(format!("sx-status-agy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let hist = d.join("hist");
+        let mut p = Pane::new("W1", "AGY");
+        p.state = "working".into();
+        p.at = 1_000;
+        p.agent = Some("agy".into());
+        write(&d, &p);
+        let prompt = "Requesting permission for:\n  touch x\nRun this command?";
+        assert!(!agy_waits(&p, (0, 0), prompt), "no tool in flight");
+        assert!(agy_waits(&p, (5_000, 2_000), prompt));
+        assert!(!agy_waits(&p, (5_000, 2_000), "thinking"));
+        let late = 10_000 + INTERRUPT_QUIET_MS;
+        assert!(!interrupted(&p, (0, 0), "agy idle prompt", late), "agy draws no Claude spinner: never read as interrupted");
+        let mut c = p.clone();
+        c.agent = None;
+        assert!(interrupted(&c, (0, 0), "agy idle prompt", late), "an unmarked pane is Claude");
+        fs::write(d.join("act-AGY"), b"").unwrap();
+        assert!(settle_interrupted(&d, &hist, &p, prompt, late));
+        assert_eq!(read(&d, "AGY").unwrap().state, "needs_input");
+        let _ = fs::remove_dir_all(&d);
+    }
+
 }

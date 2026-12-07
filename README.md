@@ -64,6 +64,7 @@ covers a first install and an update, and what to ask you along the way.
 [Where it runs](#where-it-runs) ·
 [Working as a team](#working-as-a-team) ·
 [Plugins](#plugins) ·
+[Other vendors' agents](#other-vendors-agents) ·
 [Setup](#setup) ·
 [Configuration](#configuration) ·
 [Security notes](#security-notes) ·
@@ -624,6 +625,24 @@ Install it with `./install.sh --app` (see [Install](#install)). It needs
 `tmux` on your PATH.
 
 https://github.com/user-attachments/assets/dec47bb2-e619-40ba-b40c-40477d8b37bc
+
+## Other vendors' agents
+
+A pane can run an agent from another vendor beside your Claude sessions:
+OpenCode or Antigravity (`agy`) as itself, or Claude Code pointed at a
+router you run (LiteLLM, claude-code-router) that forwards to another
+vendor's model. Pick one in the New workspace form's Model row, or with
+`seamux workspace-open --harness opencode` or `--profile <name>`. The
+board and the Dock tab mark such a pane with its vendor's glyph.
+
+Profiles live in `~/.config/seamux/models.json` and a repo's
+`.seamux/models.json`, which never hold a key: a value is a `$NAME` read
+from your shell. A Claude session can hand work to one with `seamux
+delegate`. OpenCode and agy don't run deep-plan's gate or bash-guard, so
+regatta starts them in a plan's worktree only with `--ungated`.
+[docs/HARNESSES.md](docs/HARNESSES.md) is the guide: the models file, each
+harness's sign-in, router setup, delegating, and what each CLI was found to
+do.
 
 ## Setup
 
