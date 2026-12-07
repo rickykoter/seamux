@@ -795,23 +795,70 @@ pub fn sandboxed_in(reg: &Path, top: &Path) -> bool {
     rd.flatten().any(|e| {
         std::fs::read_to_string(e.path()).ok().is_some_and(|t| {
             t.lines().filter_map(|l| l.strip_prefix("ROOT=")).any(|v| {
-                // printf %q: quotes around it, or backslashes before odd characters.
-                let v = v.trim();
-                let v = v.strip_prefix("$'").and_then(|x| x.strip_suffix('\'')).or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\''))).unwrap_or(v);
-                let mut root = String::new();
-                let mut esc = false;
-                for c in v.chars() {
-                    if esc || c != '\\' {
-                        root.push(c);
-                        esc = false;
-                    } else {
-                        esc = true;
-                    }
-                }
+                let root = unquote_q(v.trim());
                 !root.is_empty() && canon(Path::new(&root)) == want
             })
         })
     })
+}
+
+/// A word as bash's `printf %q` wrote it, back to its text: `'…'`, `$'…'`
+/// with its escapes (octal bytes for non-ASCII in a C locale, \t, \xHH),
+/// or backslashes before odd characters.
+fn unquote_q(v: &str) -> String {
+    if let Some(x) = v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
+        return x.to_string();
+    }
+    let ansi = v.starts_with("$'") && v.ends_with('\'') && v.len() >= 3;
+    let body = if ansi { &v[2..v.len() - 1] } else { v };
+    let b = body.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' || i + 1 == b.len() {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        let c = b[i + 1];
+        i += 2;
+        if !ansi {
+            out.push(c);
+            continue;
+        }
+        match c {
+            b'0'..=b'7' => {
+                let mut n = (c - b'0') as u32;
+                let mut k = 0;
+                while k < 2 && i < b.len() && (b'0'..=b'7').contains(&b[i]) {
+                    n = n * 8 + (b[i] - b'0') as u32;
+                    i += 1;
+                    k += 1;
+                }
+                out.push(n as u8);
+            }
+            b'x' => {
+                let mut n = 0u32;
+                let mut k = 0;
+                while k < 2 && i < b.len() && b[i].is_ascii_hexdigit() {
+                    n = n * 16 + (b[i] as char).to_digit(16).unwrap_or(0);
+                    i += 1;
+                    k += 1;
+                }
+                out.push(n as u8);
+            }
+            b'n' => out.push(b'\n'),
+            b't' => out.push(b'\t'),
+            b'r' => out.push(b'\r'),
+            b'a' => out.push(7),
+            b'b' => out.push(8),
+            b'e' | b'E' => out.push(27),
+            b'f' => out.push(12),
+            b'v' => out.push(11),
+            other => out.push(other),
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Why this launch can't go ahead, if it can't: a sandbox runs only Claude
@@ -1788,6 +1835,15 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert!(sandboxed_in(&reg, &wt));
         assert!(sandboxed_in(&reg, &spaced), "printf %q's backslashes are read");
         assert!(!sandboxed_in(&reg, &other));
+        // Bash in a C locale writes non-ASCII as octal escapes.
+        let accented = d.0.join("café");
+        std::fs::create_dir_all(&accented).unwrap();
+        assert!(!sandboxed_in(&reg, &accented));
+        let q = format!("$'{}'", accented.display().to_string().replace("é", "\\303\\251"));
+        std::fs::write(reg.join("c3"), format!("NAME=crew-cafe-3\nROOT={q}\n")).unwrap();
+        assert!(sandboxed_in(&reg, &accented), "{q}");
+        assert_eq!(unquote_q("$'a\\tb\\x41\\'c'"), "a\tbA'c");
+        assert_eq!(unquote_q("'/w/my wt'"), "/w/my wt");
     }
 
     #[test]
