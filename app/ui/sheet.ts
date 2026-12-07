@@ -582,6 +582,8 @@ export class Sheet {
   private lastIn = new Map<GroupId, string>();
   /** A group's list of its tabs, open under its chip. */
   private groupMenu = document.createElement("div");
+  /** A pointer went down in the group list and is not yet up. */
+  private pressedIn = false;
   /** What opened the list, for Escape to give focus back to. */
   private menuFrom: HTMLElement | null = null;
   /** The list last closed, and when: a click on its own count closes it by
@@ -675,6 +677,21 @@ export class Sheet {
     this.groupMenu.setAttribute("role", "menu");
     this.groupMenu.hidden = true;
     this.groupMenu.addEventListener("click", (e) => e.stopPropagation());
+    // A press in the list keeps focus where it is. WebKit (the app) does not
+    // focus a button it clicks, so the press would move focus out of the
+    // list and its focusout would close it before the click landed.
+    this.groupMenu.addEventListener("mousedown", (e) => e.preventDefault());
+    this.groupMenu.addEventListener("pointerdown", () => (this.pressedIn = true));
+    document.addEventListener("pointerup", () => (this.pressedIn = false));
+    // A pointer picks on release, by the item's key: a redraw between press
+    // and release (a page's state moved on) replaces the item, and a click
+    // needs both on the same element. Keys still pick by click (Enter, Space).
+    this.groupMenu.addEventListener("pointerup", (e) => {
+      // Only a press that began in the list: not a drag in from the chip.
+      if (e.button !== 0 || !this.pressedIn) return;
+      const it = (e.target as HTMLElement).closest<HTMLElement>(".sheet-tabmenu-item");
+      if (it?.dataset.key) this.pickFromMenu(it.dataset.key);
+    });
     this.groupMenu.addEventListener("keydown", (e) => {
       const its = [...this.groupMenu.querySelectorAll<HTMLButtonElement>("button")];
       const i = its.indexOf(document.activeElement as HTMLButtonElement);
@@ -1334,15 +1351,18 @@ export class Sheet {
         const i = document.createElement("button");
         i.type = "button";
         i.className = "sheet-tabmenu-item" + (t.key === this.active ? " on" : "");
+        i.dataset.key = t.key;
         i.setAttribute("role", "menuitemradio");
         i.setAttribute("aria-checked", String(t.key === this.active));
-        if (t.waiting) i.append(needsYou());
-        i.append(...tabWords(t));
+        // Every row keeps the dot's place, so the names line up.
+        const slot = document.createElement("span");
+        slot.className = "sheet-tabmenu-dot";
+        if (t.waiting) slot.append(needsYou());
+        i.append(slot, ...tabWords(t));
         i.title = `${t.label}${t.state ? " · " + t.state : ""}${t.waiting ? " · waiting on you" : ""}`;
-        i.addEventListener("click", () => {
-          this.closeGroupMenu();
-          this.pageHidden = false;
-          this.select(t.key, true);
+        // A pointer's pick is pointerup's (above); this is the keyboard's.
+        i.addEventListener("click", (e) => {
+          if (e.detail === 0) this.pickFromMenu(t.key);
         });
         return i;
       }),
@@ -1358,6 +1378,13 @@ export class Sheet {
     this.refilling = false;
     if (focus === "shown") (items.find((i) => i.classList.contains("on")) ?? items[0])?.focus();
     else if (focus >= 0) items[Math.min(focus, items.length - 1)]?.focus();
+  }
+
+  /** A page picked from a group's list: shown, and the list away. */
+  private pickFromMenu(key: string): void {
+    this.closeGroupMenu();
+    this.pageHidden = false;
+    this.select(key, true);
   }
 
   private closeGroupMenu(refocus = false): void {
