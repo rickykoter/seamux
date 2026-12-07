@@ -1625,6 +1625,9 @@ export class Sheet {
     // A seamux page's frame, speaking from its own origin, of its own kind of page.
     const path = pagePath(d.path);
     if (!t || !f || t.web || t.shown || !path || e.origin !== new URL(f.src, location.href).origin) return;
+    // The side column opens a link to another seamux page as its own tab:
+    // tell the page (nav.js) so it hands those links over ({ seamux: "open" }).
+    if (d.load === true) f.contentWindow?.postMessage({ seamux: "tabs" }, e.origin);
     const was = t.at;
     t.at = path;
     if (t.want && d.load === true) {
