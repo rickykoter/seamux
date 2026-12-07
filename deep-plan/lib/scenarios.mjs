@@ -330,17 +330,41 @@ export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP, first = []) {
   return out;
 }
 
+// The page's change stamp (plan judge-video): the name, size and mtime of
+// each file in the plan's sealed folder, so a new verdict, the writer's
+// revisions or the person's edit all move it. The access log (a refused
+// read) and the page key are left out: neither changes what the page shows.
+export function scenariosStamp(slug) {
+  const dir = sealedDir(slug);
+  let names = [];
+  try { names = fs.readdirSync(dir).sort(); } catch { return ""; }
+  const h = crypto.createHash("sha256");
+  for (const n of names) {
+    if (n === "access.log" || n === "page.key") continue;
+    try { const st = fs.statSync(path.join(dir, n)); if (st.isFile()) h.update(`${n}\0${st.size}\0${st.mtimeMs}\n`); } catch { /* gone meanwhile */ }
+  }
+  return h.digest("hex").slice(0, 16);
+}
+
 // One evidence file for the page: "STAMP/rel/path". Returns { body, type }
 // or null for anything outside a kept run's folder.
 export function evidenceFile(slug, spec) {
+  const at = evidenceAt(slug, spec);
+  if (!at) return null;
+  try { return { body: fs.readFileSync(at.file), type: at.type }; } catch { return null; }
+}
+// The same lookup without the read: { file, type, size }, so the server can
+// send one byte range of a large video without reading all of it (review f4).
+export function evidenceAt(slug, spec) {
   const m = /^(\d{8,17})\/(.+)$/.exec(String(spec || ""));
   if (!m || m[2].split("/").some(s => !s || s === "." || s === "..")) return null;
   const dir = path.join(sealedDir(slug), `evidence-${m[1]}`);
   const f = path.join(dir, ...m[2].split("/"));
   if (!f.startsWith(dir + path.sep)) return null;
   try {
-    if (!fs.lstatSync(f).isFile() || fs.realpathSync(f) !== path.join(fs.realpathSync(dir), ...m[2].split("/"))) return null;
-    return { body: fs.readFileSync(f), type: evidenceType(f) };
+    const st = fs.lstatSync(f);
+    if (!st.isFile() || fs.realpathSync(f) !== path.join(fs.realpathSync(dir), ...m[2].split("/"))) return null;
+    return { file: f, type: evidenceType(f), size: st.size };
   } catch { return null; }
 }
 // The scripts the judge kept for a scenario in a run (<id>/scripts/), as
@@ -420,6 +444,10 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
 
 // The most screenshots a scenario puts in the PR proof.
 export const PROOF_SHOTS = 6;
+// A recording the judge kept, and a moment in one as m:ss: one definition
+// for the judge, the page and the PR proof (delivery review f3).
+export const VIDEO_EXT_RE = /\.(webm|mp4)$/i;
+export const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 // What the PR proof says of the scenarios (deep-plan proof): the newest full
 // run when it passed at HEAD, as each current scenario's title, score,
 // harness, the judge's reason and its screenshots in step order. Never the
@@ -438,10 +466,18 @@ export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
       .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
     // Past the cap, the first steps and the last: the last shows the end
     // state the judge scored.
+    const abs = p => path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...p.split("/"));
+    // The session's video, the first one listed that is still kept; its
+    // stills keep their moments in it.
+    const v = (sc.evidence || []).find(e => VIDEO_EXT_RE.test(e.path) && sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path));
+    let video = null;
+    if (v) { try { video = { path: v.path, note: v.note || "", abs: abs(v.path), bytes: fs.statSync(abs(v.path)).size }; } catch { video = null; } }
+    const timed = e => typeof e.at === "number" && video && (!e.video || e.video === video.path);
     const shots = (all.length > PROOF_SHOTS ? [...all.slice(0, PROOF_SHOTS - 1), all[all.length - 1]] : all)
-      .map(e => ({ path: e.path, note: e.note || "", abs: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...e.path.split("/")) }));
+      .map(e => ({ path: e.path, note: e.note || "", abs: abs(e.path), ...(timed(e) ? { at: e.at } : {}) }));
     return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots,
-      passed: typeof sc.score === "number" && sc.score >= threshold };
+      // A video listed but no longer kept reads as none kept.
+      video, ...(sc.noVideo || (!video && (sc.evidence || []).some(e => VIDEO_EXT_RE.test(e.path))) ? { noVideo: true } : {}), passed: typeof sc.score === "number" && sc.score >= threshold };
   });
   return { v: f.v, threshold, items };
 }
@@ -1351,10 +1387,14 @@ export function scenariosPage(slug, key) {
     const t = f.body.subarray(0, 8192).toString("utf8");
     return t + (f.body.length > 8192 ? "\n…" : "");
   };
-  // The pictures run as a strip in step order (the judge numbers its
-  // files); a click opens them in the page's lightbox, a modified click in
-  // a new tab. Videos, traces and text follow the strip. Open when the
-  // scenario fails, where the person looks first.
+  // The session's video leads (plan judge-video), with a mark at each
+  // still's moment; the pictures run under it as a strip in step order (the
+  // judge numbers its files). A click on a timed still seeks the video
+  // there and pauses it, and its expand control opens the lightbox; an
+  // untimed still opens the lightbox on a click. A modified click opens a
+  // new tab. Traces and text follow. Open when the scenario fails, where
+  // the person looks first.
+  const EXPAND = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M7 1h4v4M5 11H1V7M11 1L7.5 4.5M1 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   const evidenceHtml = (sc, open) => {
     const ev = (sc && sc.evidence) || [];
     if (!ev.length) return "";
@@ -1362,23 +1402,29 @@ export function scenariosPage(slug, key) {
     const cap = e => `<figcaption><code>${esc(e.path)}</code>${e.note ? ` ${esc(e.note)}` : ""}</figcaption>`;
     const kept = ev.filter(e => evidenceKept(slug, stamp, e.path));
     const shots = kept.filter(e => IMAGE_RE.test(e.path)).sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
+    const vid = kept.find(e => VIDEO_EXT_RE.test(e.path));
+    const timed = e => vid && typeof e.at === "number" && Number.isFinite(e.at) && e.at >= 0 && (!e.video || e.video === vid.path);
+    const lead = vid ? `<div class="ev-lead">${cap(vid)}<video class="ev-video" src="${esc(fileUrl(stamp, vid.path))}" controls preload="metadata" data-marks="${esc(JSON.stringify(shots.filter(timed).map(e => e.at)))}"></video><div class="ev-marks" aria-hidden="true"></div></div>`
+      : sc.noVideo ? `<p class="dim novideo">No video of this session was kept: the stills below are what the judge scored by.</p>` : "";
     const strip = shots.length ? `<ol class="strip" aria-label="screenshots, in step order">${shots.map((e, i) => {
       const url = fileUrl(stamp, e.path);
-      return `<li><a class="ev-shot" href="${esc(url)}" target="_blank" rel="noopener" data-name="${esc(e.path)}" data-note="${esc(e.note || "")}"><img src="${esc(url)}" alt="${esc(e.note || e.path)}" loading="lazy"><span class="step">${i + 1}</span></a>${cap(e)}</li>`;
+      const t = timed(e);
+      const label = t ? `step ${i + 1}, at ${clock(e.at)} in the video` : `step ${i + 1}`;
+      return `<li><a class="ev-shot${t ? " ev-seek" : ""}" href="${esc(url)}" target="_blank" rel="noopener" data-name="${esc(e.path)}" data-note="${esc(e.note || "")}"${t ? ` data-at="${e.at}" title="show this moment in the video"` : ""}><img src="${esc(url)}" alt="${esc(e.note || e.path)}" loading="lazy"><span class="step">${i + 1}</span>${t ? `<span class="at">${clock(e.at)}</span>` : ""}</a>${t ? `<button type="button" class="ev-expand" aria-label="open ${esc(label)} large">${EXPAND}</button>` : ""}${cap(e)}</li>`;
     }).join("")}</ol>` : "";
     // The scripts it kept under <id>/scripts/ show with the text files,
     // listed or not.
     const scripts = scriptsOf(slug, stamp, sc.id).filter(r => !ev.some(e => e.path === r)).map(r => ({ path: r, note: "a script the judge ran" }));
     for (const x of scripts) kept.push(x);
-    const rest = [...ev, ...scripts].filter(e => !shots.includes(e)).map(e => {
+    const rest = [...ev, ...scripts].filter(e => !shots.includes(e) && e !== vid).map(e => {
       const url = fileUrl(stamp, e.path);
       if (!kept.includes(e)) return `<li class="gone">${cap(e)}<span class="dim">no longer kept: only the last ${KEEP_RUNS} runs' evidence stays</span></li>`;
-      if (/\.(webm|mp4)$/i.test(e.path)) return `<li><figure>${cap(e)}<video src="${esc(url)}" controls preload="metadata"></video></figure></li>`;
+      if (VIDEO_EXT_RE.test(e.path)) return `<li><figure>${cap(e)}<video src="${esc(url)}" controls preload="metadata"></video></figure></li>`;
       if (/\.zip$/i.test(e.path)) return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download the trace</a> <span class="dim">(open it with <code>npx playwright show-trace</code>)</span></figure></li>`;
       if (evidenceType(e.path).startsWith("text/")) return `<li><figure>${cap(e)}<pre>${esc(textOf(stamp, e.path))}</pre><a href="${esc(url)}" target="_blank" rel="noopener">the whole file</a></figure></li>`;
       return `<li><figure>${cap(e)}<a href="${esc(url)}" download>download</a></figure></li>`;
     }).join("");
-    return `<details class="evidence"${open ? " open" : ""}><summary>What the judge kept (${plural(ev.length + scripts.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary>${strip}${rest ? `<ul class="files">${rest}</ul>` : ""}</details>`;
+    return `<details class="evidence"${open ? " open" : ""}><summary>What the judge kept (${plural(ev.length + scripts.length, "file")}${sc.kind ? `, ${esc(sc.kind)}` : ""})</summary>${lead}${strip}${rest ? `<ul class="files">${rest}</ul>` : ""}</details>`;
   };
 
   const card = s => {
@@ -1512,6 +1558,14 @@ details.evidence figure{margin:0}details.evidence figcaption{font-size:var(--fs-
 .strip li{flex:0 0 200px;scroll-snap-align:start}.strip a{position:relative;display:block;border-radius:6px}
 .strip img{display:block;width:200px;height:130px;object-fit:cover;object-position:top;background:var(--card);border:1px solid var(--line);border-radius:6px}
 .strip a:hover img{border-color:var(--focus)}.strip a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.ev-lead{margin:6px 0 4px}.ev-lead figcaption{margin-bottom:4px}
+.ev-video{display:block;width:100%;max-width:960px;max-height:60vh;background:var(--card);border:1px solid var(--line);border-radius:6px}
+.ev-marks{position:relative;max-width:960px;height:6px;margin-top:4px}.ev-marks span{position:absolute;top:0;width:2px;height:6px;margin-left:-1px;border-radius:1px;background:var(--focus)}
+.strip li{position:relative}.strip .at{position:absolute;right:6px;bottom:6px;font:600 var(--fs-2)/1 ui-monospace,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line2);border-radius:4px;padding:2px 5px}
+.strip a.ev-seek{cursor:pointer}.strip a.ev-seek.now img{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+.ev-expand{position:absolute;right:6px;top:6px;display:grid;place-items:center;width:24px;height:24px;padding:0;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--fg);cursor:zoom-in}
+.ev-expand:hover{border-color:var(--focus)}.ev-expand:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.novideo{margin:6px 0}
 .strip .step{position:absolute;left:6px;top:6px;font:600 var(--fs-2)/1 system-ui;background:var(--bg);color:var(--fg);border:1px solid var(--line2);border-radius:999px;padding:3px 7px}
 details.evidence ul.files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
 details.evidence video{display:block;width:100%;max-height:320px;background:var(--card);border:1px solid var(--line);border-radius:6px}
@@ -1536,7 +1590,7 @@ ${access.length ? `<details class="log"${access.length <= 5 ? " open" : ""}><sum
 <dialog id="lb" aria-label="the judge's screenshots"><figure><img id="lb-img" alt=""><figcaption><code id="lb-name"></code> <span id="lb-note"></span></figcaption></figure>
 <div class="lb-bar"><button type="button" id="lb-prev" aria-label="previous step">‹ Previous</button><span class="pos" id="lb-pos" aria-live="polite"></span><button type="button" id="lb-next" aria-label="next step">Next ›</button><button type="button" id="lb-close">Close</button></div></dialog>
 </main><script>
-const KEY=${JSON.stringify(key)},SLUG=${JSON.stringify(slug)},HERE="scn-place-"+SLUG;
+const KEY=${JSON.stringify(key)},SLUG=${JSON.stringify(slug)},HERE="scn-place-"+SLUG,STAMP=${JSON.stringify(scenariosStamp(slug))};
 async function call(op,id,fields){const q=new URLSearchParams({k:KEY,op,id,...fields});const r=await fetch("/scenarios-edit/"+SLUG+"?"+q,{cache:"no-store"});const j=await r.json().catch(()=>({detail:"no reply"}));if(!r.ok)throw new Error(j.detail||j.error||r.status);return j}
 // Keep the person's place across the reload an answer needs: the scroll,
 // and the card being edited.
@@ -1548,7 +1602,16 @@ if(p.flash){const box=p.at&&document.querySelector('#sc-'+CSS.escape(p.at));cons
 {const lb=document.getElementById("lb"),im=document.getElementById("lb-img"),nm=document.getElementById("lb-name"),nt=document.getElementById("lb-note"),ps=document.getElementById("lb-pos"),pv=document.getElementById("lb-prev"),nx=document.getElementById("lb-next");let set=[],at=0,from=null;
 const show=()=>{const a=set[at];im.src=a.href;im.alt=a.dataset.note||a.dataset.name;nm.textContent=a.dataset.name;nt.textContent=a.dataset.note||"";ps.textContent="step "+(at+1)+" of "+set.length;pv.disabled=at===0;nx.disabled=at===set.length-1;const f=document.activeElement;if(lb.open&&(!lb.contains(f)||f.disabled))(nx.disabled?(pv.disabled?document.getElementById("lb-close"):pv):nx).focus()};
 const go=d=>{const n=at+d;if(n<0||n>=set.length)return;at=n;show()};
-document.addEventListener("click",e=>{const a=e.target.closest("a.ev-shot");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;e.preventDefault();set=[...a.closest("ol.strip").querySelectorAll("a.ev-shot")];at=set.indexOf(a);from=a;show();lb.showModal();(at<set.length-1?nx:pv).focus()});
+const open=(a,back)=>{set=[...a.closest("ol.strip").querySelectorAll("a.ev-shot")];at=set.indexOf(a);from=back||a;show();lb.showModal();(at<set.length-1?nx:pv).focus()};
+document.addEventListener("click",e=>{const x=e.target.closest("button.ev-expand");if(x){e.preventDefault();open(x.parentElement.querySelector("a.ev-shot"),x);return}const a=e.target.closest("a.ev-shot");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;e.preventDefault();
+const v=a.dataset.at!=null&&a.closest("details").querySelector("video.ev-video");if(v){v.currentTime=Number(a.dataset.at);v.pause();for(const o of a.closest("ol.strip").querySelectorAll("a.now"))o.classList.remove("now");a.classList.add("now");return}open(a)});
+for(const v of document.querySelectorAll("video.ev-video")){const line=v.parentElement.querySelector(".ev-marks");const marks=JSON.parse(v.dataset.marks||"[]");const place=()=>{const d=Number.isFinite(v.duration)?v.duration:v.seekable.length?v.seekable.end(v.seekable.length-1):NaN;if(!(d>0))return;line.replaceChildren(...marks.map(t=>{const m=document.createElement("span");m.style.left=Math.min(100,Math.max(0,t/d*100))+"%";return m}))};for(const k of["loadedmetadata","durationchange","progress"])v.addEventListener(k,place);place()}
+// Keep current, as the plan page does: poll the folder's stamp while the
+// page shows, and reload in place on a change, keeping the scroll and an
+// open edit card. Wait while the person types, looks in the lightbox or
+// watches a video.
+{let busy=0;const held=()=>{if(document.querySelector(".sc[data-dirty]"))return true;const a=document.activeElement;if(a&&a.closest("details.edit")&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;if(document.getElementById("lb").open)return true;return[...document.querySelectorAll("video")].some(v=>!v.paused&&!v.ended)};
+const tick=async()=>{if(document.hidden||busy)return;busy=1;try{const r=await fetch("?k="+encodeURIComponent(KEY)+"&stamp=1",{cache:"no-store"});const j=r.ok?await r.json():null;if(j&&j.stamp&&j.stamp!==STAMP&&!held()){const o=document.querySelector("details.edit[open]");reload(o&&o.closest("[id^=sc-]")?o.closest("[id^=sc-]").id.slice(3):"")}}catch(e){}busy=0};setInterval(tick,3000);document.addEventListener("visibilitychange",tick)}
 pv.addEventListener("click",()=>go(-1));nx.addEventListener("click",()=>go(1));document.getElementById("lb-close").addEventListener("click",()=>lb.close());
 document.addEventListener("keydown",e=>{if(!lb.open)return;if(e.key==="ArrowLeft"){e.preventDefault();go(-1)}else if(e.key==="ArrowRight"){e.preventDefault();go(1)}});
 lb.addEventListener("click",e=>{if(e.target===lb)lb.close()});lb.addEventListener("close",()=>{im.removeAttribute("src");if(from)from.focus()})}

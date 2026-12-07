@@ -199,7 +199,8 @@ fn target(req: &Request) -> String {
 /// second policy beside this server's.
 fn kept_headers(headers: &[(String, String)]) -> Vec<(&str, String)> {
     headers.iter().filter_map(|(k, v)| match k.to_ascii_lowercase().as_str() {
-        "content-type" | "cache-control" | "location" => Some((k.as_str(), v.clone())),
+        // A byte range of a video passes through, so the page can seek it.
+        "content-type" | "cache-control" | "location" | "content-range" | "accept-ranges" => Some((k.as_str(), v.clone())),
         "content-security-policy" => without_frame_ancestors(v).map(|c| (k.as_str(), c)),
         _ => None,
     }).collect()
@@ -226,6 +227,17 @@ fn relay(req: &mut Request, p: Plugin, out: std::io::Result<(u16, Vec<(String, S
     }
 }
 
+/// A single byte range ("bytes=a-b", "bytes=a-", "bytes=-n"), short and
+/// digits only: the one request header a GET passes on, so a video served
+/// through here can seek. A browser can't seek a Playwright webm without
+/// one (plan judge-video).
+fn range_ok(r: &str) -> bool {
+    r.len() <= 64 && r.strip_prefix("bytes=").is_some_and(|s| {
+        let (a, b) = s.split_once('-').unwrap_or(("x", ""));
+        (!a.is_empty() || !b.is_empty()) && a.chars().chain(b.chars()).all(|c| c.is_ascii_digit())
+    })
+}
+
 /// A GET for a forwarded route. Proofs can take minutes, so reads wait long.
 pub fn get(req: &mut Request, p: Plugin) {
     let port = match ensure(p) {
@@ -235,7 +247,8 @@ pub fn get(req: &mut Request, p: Plugin) {
             return req.json(502, &json!({"error": e}));
         }
     };
-    let out = exchange(port, "GET", &target(req), &[], b"", Duration::from_secs(330));
+    let range: Vec<(&str, String)> = req.header("Range").filter(|r| range_ok(r)).map(|r| vec![("Range", r.to_string())]).unwrap_or_default();
+    let out = exchange(port, "GET", &target(req), &range, b"", Duration::from_secs(330));
     relay(req, p, out);
 }
 
@@ -284,6 +297,41 @@ mod tests {
         let kept = kept_headers(&headers);
         assert_eq!(kept, vec![("Content-Type", "text/html".to_string()),
             ("Content-Security-Policy", "default-src 'self'; img-src data:".to_string())]);
+    }
+
+    #[test]
+    fn a_range_goes_through_and_its_partial_answer_comes_back() {
+        use std::io::{BufRead, BufReader};
+        // A fake plugin: it answers a Range with 206 and says what it got.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut range = String::new();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+                if let Some(v) = line.strip_prefix("Range: ") { range = v.trim().to_string(); }
+            }
+            let mut s = s;
+            write!(s, "HTTP/1.0 206 Partial Content\r\nContent-Type: video/webm\r\nContent-Range: bytes 0-3/10\r\nAccept-Ranges: bytes\r\nSet-Cookie: x=y\r\n\r\nWEBM").unwrap();
+            range
+        });
+        let (code, headers, body) = exchange(port, "GET", "/scenarios/x?file=1/s1/video.webm", &[("Range", "bytes=0-3".into())], b"", Duration::from_secs(5)).unwrap();
+        assert_eq!(t.join().unwrap(), "bytes=0-3", "the plugin got the range");
+        assert_eq!((code, body.as_slice()), (206, b"WEBM".as_slice()));
+        let kept = kept_headers(&headers);
+        assert!(kept.contains(&("Content-Range", "bytes 0-3/10".to_string())) && kept.contains(&("Accept-Ranges", "bytes".to_string())), "{kept:?}");
+        assert!(!kept.iter().any(|(k, _)| k.eq_ignore_ascii_case("set-cookie")), "{kept:?}");
+        assert_eq!(crate::server::reason(206), "Partial Content");
+        assert_eq!(crate::server::reason(416), "Range Not Satisfiable");
+    }
+
+    #[test]
+    fn only_a_single_byte_range_is_forwarded() {
+        assert!(range_ok("bytes=0-99") && range_ok("bytes=100-") && range_ok("bytes=-500"));
+        assert!(!range_ok("bytes=-") && !range_ok("bytes=0-1,4-5") && !range_ok("items=0-1") && !range_ok("bytes=0-1\r\nX: y") && !range_ok(&format!("bytes=0-{}", "9".repeat(80))));
     }
 
     #[test]

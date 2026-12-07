@@ -41,6 +41,15 @@ pub struct PageRef {
     pub file: Option<PathBuf>,
     #[serde(skip)]
     pub mime: String,
+    /// The judge's evidence: which scenario a file belongs to ("<slug>/<id>"),
+    /// that group's heading, and a still's moment in the group's video, in
+    /// hundredths of a second. Empty and None everywhere else.
+    #[serde(skip)]
+    pub group: String,
+    #[serde(skip)]
+    pub group_label: String,
+    #[serde(skip)]
+    pub at_cs: Option<u32>,
     /// For a chart pane: its chart, version and pane, so the guest page can
     /// lay out every version of a chart.
     #[serde(skip)]
@@ -266,7 +275,9 @@ pub fn artifacts_page(links: &[(String, String)]) -> String {
 /// as deep-plan writes them. Never deep-plan's own page, which carries its
 /// key and edit controls. Every text is escaped: a writer and a judge wrote
 /// it.
-pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serde_json::Value) -> String {
+/// `groups` are the scenario ids the guest's Evidence tab lists a group
+/// for (extras.rs judge_evidence): only those get an evidence link.
+pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serde_json::Value, groups: &[String]) -> String {
     let last = if verdicts["lastFull"].is_object() { &verdicts["lastFull"] } else { &verdicts["last"] };
     // Paths a writer or judge quoted are cut by scrub() as the page is
     // served (a step of its own here once left "/private~/…" behind).
@@ -283,7 +294,10 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
                 Some(v) => {
                     let n = v["score"].as_f64().unwrap_or(0.0);
                     let tone = if n >= threshold { "good" } else { "bad" };
-                    (format!("<b class=\"st {tone}\">{n:.2}</b>"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
+                    // A link to its group in the Evidence tab, when the
+                    // guest is sent one (the same files extras.rs lists).
+                    let link = if groups.iter().any(|g| g == id) && id_ok(id) { format!(" <a class=ev href=\"#\" data-group=\"{}/{}\">evidence →</a>", esc(slug), esc(id)) } else { String::new() };
+                    (format!("<b class=\"st {tone}\">{n:.2}</b>{link}"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
                 }
                 None => ("<b class=\"st\">not judged</b>".to_string(), String::new()),
             };
@@ -303,8 +317,9 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
         None => "Not judged yet".to_string(),
     };
     format!(
-        "<!doctype html><meta charset=utf-8><title>Scenarios · {s}</title><style>{CARD_CSS}main{{max-width:none}}section{{padding:10px 0;border-bottom:1px solid var(--line)}}h2{{font-size:14px;margin:0 0 4px}}p{{margin:4px 0}}.ex span,.why{{color:var(--muted)}}.why{{font-style:italic}}</style>\
-         <main><h1>Scenarios · {s}</h1><p class=br>{run}. These are sealed from the agent building the plan: they are what it is judged by.</p>{rows}</main>",
+        "<!doctype html><meta charset=utf-8><title>Scenarios · {s}</title><style>{CARD_CSS}main{{max-width:none}}section{{padding:10px 0;border-bottom:1px solid var(--line)}}h2{{font-size:14px;margin:0 0 4px}}p{{margin:4px 0}}.ex span,.why{{color:var(--muted)}}.why{{font-style:italic}}a.ev{{font-size:12px;font-weight:400;margin-left:6px}}</style>\
+         <main><h1>Scenarios · {s}</h1><p class=br>{run}. These are sealed from the agent building the plan: they are what it is judged by.</p>{rows}</main>\
+         <script>document.addEventListener(\"click\",e=>{{const a=e.target.closest(\"a.ev\");if(!a)return;e.preventDefault();parent.postMessage({{evidence:a.dataset.group}},\"*\")}})</script>",
         s = esc(slug),
     )
 }
@@ -535,9 +550,9 @@ mod tests {
         assert_eq!(s, "cat …/system.log …/sh …/ping …/env node");
         let s = scrub_in("log /tmp/claude-1/x scratch 246d4ee5-6b1d-419a-929a-d4f2592c678e;", &[], true);
         assert_eq!(s, "log &lt;tmp&gt; scratch &lt;id&gt;;", "in HTML the stand-ins are escaped");
-        let unfinished = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"last": {"at": "2026-12-05T10:00:00Z", "pass": false, "error": "stopped", "scores": []}}));
+        let unfinished = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"last": {"at": "2026-12-05T10:00:00Z", "pass": false, "error": "stopped", "scores": []}}), &[]);
         assert!(unfinished.contains("did not finish") && !unfinished.contains("Last judged"), "{unfinished}");
-        let odd = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.85, "scores": [{"id": "s1", "score": 0.9}]}}));
+        let odd = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.85, "scores": [{"id": "s1", "score": 0.9}]}}), &[]);
         assert!(odd.contains("at 0.85"), "{odd}");
         let code = "o.key=Object.keys(t);var session_manager=1;monkey=bananas;a.token=tokenize(x)";
         assert_eq!(scrub_with(code, &[]), code, "a chart's own code is left alone");

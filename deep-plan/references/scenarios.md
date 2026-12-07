@@ -164,8 +164,11 @@ The judge keeps what it judged by. Its shell gets `EVIDENCE_DIR`, a
 folder in the judge's temp folder with one subfolder per scenario, and its
 prompt asks for:
 
-- a screenshot after every step on a page, and a Playwright trace (`.zip`)
-  or video (`.webm`) when the scenario is about motion or timing;
+- a video of every scenario on a page: Playwright's `recordVideo`, saved
+  as `<id>/video.webm` once the browser context closes;
+- a screenshot after every step on a page, listed with `at`, its seconds
+  into the video, so the person can jump to that moment; a Playwright
+  trace (`.zip`) too when the scenario is about motion or timing;
 - every command it ran, with its output and exit code, in a text file;
 - every script it wrote to drive the change (a Playwright `.mjs`, a shell
   script), saved in `<id>/scripts/` before it runs it from there.
@@ -175,8 +178,12 @@ commands and their output) and lists its files with a note on each.
 deep-plan keeps only listed paths that are regular files inside the
 folder and that the sealed copy below holds. A score at or above the
 threshold with none left, with no kind, or a `ui` score with no picture
-among them, counts as `unscored` (0). A score below the threshold needs no
-evidence. A retry carries a pass only while its evidence is still kept;
+among them, counts as `unscored` (0). A `ui` pass with no video keeps its
+score and is marked `noVideo`; `check run` counts those, and the page says
+so. A still's `at` is kept when it is a number from 0 and the scenario kept
+a video (with more than one, the still names its own in `video`);
+otherwise the time is dropped and the still stays. A score below the
+threshold needs no evidence. A retry carries a pass only while its evidence is still kept;
 one whose folder was pruned is judged again.
 
 Before the scores are held to it, the whole folder is copied into the
@@ -184,12 +191,21 @@ sealed folder as `evidence-STAMP/`, beside that run's `judge-STAMP.json`.
 Each run's copy is capped at 100 MB, the files the scores name first
 (files past the cap are listed as dropped), links are not followed, and only the last five runs are kept, as
 with transcripts. A carried score keeps its own run's stamp. The scenarios
-page shows each score's pictures as a strip in step order (open when the
-scenario fails; a click opens a lightbox that steps through them with the
-arrow keys, a modified click a new tab), its videos, a trace to download,
-and the start of each text file, fetched from the page's own path with its key
-(`?file=STAMP/<path>`); text the judge saved, html and scripts included,
-is served as sandboxed plain text. A scenario's kept scripts show with its
+page leads each score's evidence with its video, with a mark at each
+still's moment, and shows its pictures under it as a strip in step order
+(open when the scenario fails). A click on a timed still moves the video to
+that moment and pauses it, and the still's expand control opens it in a
+lightbox that steps through the strip with the arrow keys; an untimed still
+opens the lightbox on a click, and a modified click opens a new tab. A
+trace is there to download, and the start of each text file shows, all
+fetched from the page's own path with its key (`?file=STAMP/<path>`, which
+answers a byte range so the video can seek; so does the board's proxy in
+the app). Text the judge saved, html and scripts included, is served as
+sandboxed plain text. The open page keeps itself current: it polls a
+stamp of the plan's sealed files (`?stamp=1`, behind the same key) and
+reloads in place when a verdict, the writer's revisions or an edit land,
+keeping the scroll and an open edit card. It waits while the person types
+in an edit card, the lightbox is open or a video plays. A scenario's kept scripts show with its
 text files whether its score listed them or not. The building session sees
 only how many files back each score.
 
