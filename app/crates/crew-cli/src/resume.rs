@@ -318,7 +318,7 @@ pub fn resume_latest(cwd: &str, kind: crew_core::backend::Kind) -> Result<String
         return Err(format!("{cwd} no longer exists"));
     }
     let id = s.get("id").map(py_str).unwrap_or_default();
-    let line = crew_core::tmuxutil::claude_line(Some(&id))?;
+    let line = crew_core::harness::resume_session(Some(&id), Some(Path::new(cwd)))?;
     match open_resumed_on(crew_core::backend::open(kind), cwd, &line) {
         0 => Ok(format!("resumed {} in a new workspace", head(&id, 8))),
         _ => Err(format!("could not open a workspace at {cwd}")),
@@ -530,12 +530,20 @@ fn resume(mode: &str, s: &Value) -> i32 {
         eprintln!("  to read it anyway:  claude --resume {id}   (from a checkout of the same repo)");
         return 1;
     }
-    let cmd = format!("claude --resume {id}");
+    // On the harness and profile the session's pane ran, when a pane file
+    // still says; plain Claude otherwise.
+    let cmd = match crew_core::harness::resume_session(Some(&id), Some(Path::new(&cwd))) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("crew-resume: {e}");
+            return 1;
+        }
+    };
     if mode == "here" {
         println!("→ {cwd}");
         println!("→ {cmd}");
         let _ = std::env::set_current_dir(&cwd);
-        return std::process::Command::new("claude").args(["--resume", &id]).status().map(|s| s.code().unwrap_or(1)).unwrap_or(1);
+        return std::process::Command::new("/bin/sh").args(["-c", &cmd]).status().map(|s| s.code().unwrap_or(1)).unwrap_or(1);
     }
     let rc = open_resumed(&cwd, &cmd);
     if rc == 0 {

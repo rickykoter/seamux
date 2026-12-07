@@ -253,7 +253,12 @@ impl Hook {
     /// decides.
     pub fn settle(&mut self, change: impl FnOnce(&mut Pane)) -> Rollup {
         let sid = self.json("session_id");
-        let (_, after, _pane) = status::update(&self.state, &self.ws, &surface(), &sid, crew_core::history::now_ms(), change);
+        self.settle_session(&sid, change)
+    }
+
+    /// `settle`, with the session id given: another harness names it its own way.
+    pub fn settle_session(&mut self, sid: &str, change: impl FnOnce(&mut Pane)) -> Rollup {
+        let (_, after, _pane) = status::update(&self.state, &self.ws, &surface(), sid, crew_core::history::now_ms(), change);
         self.lane_to(&after);
         after
     }
@@ -696,6 +701,10 @@ fn from_subagent(payload: &str) -> bool {
 pub fn main(args: &[String]) -> i32 {
     use std::io::Write;
     let event = args.first().map(String::as_str).unwrap_or("");
+    // Another harness's event (agy's hooks, OpenCode's watcher).
+    if event == "--agent" {
+        return crate::agents::main(&args[1..]);
+    }
     if event == "pretool" {
         return pretool();
     }

@@ -13,7 +13,7 @@ use std::process::{Child, Command, Stdio};
 
 
 use crew_core::tmuxutil::{tmux_ok, tmux_out};
-pub use crew_core::tmuxutil::{claude_line, sh_quote, tmux_bin};
+pub use crew_core::tmuxutil::{sh_quote, tmux_bin};
 
 pub use crew_core::backend::Target;
 
@@ -426,9 +426,6 @@ mod tests {
 
     #[test]
     fn pty_reads_claude_lines_and_topics() {
-        assert_eq!(claude_line(None).unwrap(), "claude");
-        assert_eq!(claude_line(Some("21b4ad73-7b2a-4926-a7dc-33f10ebfac32")).unwrap(), "claude --resume 21b4ad73-7b2a-4926-a7dc-33f10ebfac32");
-        assert!(claude_line(Some("x; rm -rf /")).is_err());
         assert_eq!(topic_of("✳ Fix Dock button sizes").as_deref(), Some("Fix Dock button sizes"));
         assert_eq!(topic_of("_ Workspace status reporting bugs").as_deref(), Some("Workspace status reporting bugs"));
         assert_eq!(topic_of("⠂ Claude Code"), None);

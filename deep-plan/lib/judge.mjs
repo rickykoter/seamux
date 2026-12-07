@@ -34,7 +34,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, withoutTerminal, TERMINAL_IDS, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
+import { readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, profileEnv, withoutTerminal, TERMINAL_IDS, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
   saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
@@ -256,6 +256,10 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   }
   const th = typeof threshold === "number" ? threshold : typeof cfg.threshold === "number" ? cfg.threshold : DEFAULT_THRESHOLD;
   const m = model || cfg.judge || JUDGE_MODEL;
+  // A models profile in scenarios.json routes the judge to another vendor.
+  const pe = profileEnv(cfg.profile, root);
+  if (pe.error) return { code: NO_VERDICT, lines: [...lines, pe.error] };
+  const prof = cfg.profile ? { profile: cfg.profile } : {};
   const head = (git(root, "rev-parse", "HEAD").stdout || "").trim();
   const eng = engineOf(root, { asked: ownEngine });
   if (!head) return { code: NO_VERDICT, lines: [`${root} has no commit to judge`] };
@@ -387,7 +391,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         const home = path.join(tmp, "judge");
         fs.mkdirSync(home, { recursive: true });
         const r = runClaude({ prompt: judgePrompt({ scenarios: g.scenarios, exports, worktree: wt, evidenceDir: evDir, threshold: th }), model: m, tools: JUDGE_TOOLS,
-          denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: withoutTerminal(headlessEnv({ CLAUDE_ENV_FILE: envFile, TMUX_TMPDIR: env.TMUX_TMPDIR })), schema: JUDGE_SCHEMA, timeoutS, stream: true });
+          denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: withoutTerminal(headlessEnv({ ...pe.env, CLAUDE_ENV_FILE: envFile, TMUX_TMPDIR: env.TMUX_TMPDIR })), schema: JUDGE_SCHEMA, timeoutS, stream: true });
         lap("judge");
         raws[g.name] = r.raw;
         for (const c of r.calls || []) calls.push(multi ? { harness: g.name, ...c } : c);
@@ -417,7 +421,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       // another one would hide it.
       const judgeError = [...silent.values(), ...[...broken.values()].map(b => b.what)].join("; ");
       const tk = total();
-      saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores: [], error: judgeError, took: tk, engine: eng }, transcript, calls);
+      saveVerdict(slug, { at: now.toISOString(), head, threshold: th, model: m, ...prof, pass: false, full: false, scores: [], error: judgeError, took: tk, engine: eng }, transcript, calls);
       return { code: NO_VERDICT, lines: [...lines, `scenarios: the judge did not answer (${judgeError})`, tookLine(tk)] };
     }
     const startScore = s => { const b = broken.get(s.harness || "default"); return b && { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: b.what, cause: "start" }; };
@@ -427,7 +431,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       // (the builder can fix what does not start).
       const first = broken.get(groups[0].name);
       const scores = doc.scenarios.map(s => startScore(s) || { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: first.what, cause: "start" });
-      const v = { at: now.toISOString(), head, threshold: th, model: m, pass: false, full: false, scores, harness: first,
+      const v = { at: now.toISOString(), head, threshold: th, model: m, ...prof, pass: false, full: false, scores, harness: first,
         ...(multi ? { harnesses: Object.fromEntries(broken) } : {}), took: total(), engine: eng };
       saveVerdict(slug, v);
       return { code: 1, lines: [...lines, ...[...broken.values()].flatMap(b => [`scenarios: not judged, ${b.what}`, ...(b.tail ? b.tail.split("\n").map(l => `  | ${l}`) : [])]),
@@ -462,7 +466,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     const tk = total();
     // A harness that did not come up leaves its scenarios unjudged, so the
     // run is not full; the others' scores stand.
-    saveVerdict(slug, { at, head, threshold: th, model: m, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
+    saveVerdict(slug, { at, head, threshold: th, model: m, ...prof, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
       scores, cost, access, took: tk, engine: eng, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript, calls);
     lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
       `${eng.own ? `, with ${engineSays(eng)}` : ""}` +

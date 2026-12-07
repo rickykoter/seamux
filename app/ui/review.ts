@@ -384,7 +384,11 @@ export class ReviewView {
     this.fillGo();
     this.depth.setAttribute("aria-label", "Depth");
     this.model.setAttribute("aria-label", "Model");
-    this.model.title = "Model (Default is Claude Code's own)";
+    this.model.title = "Model (Default is Claude Code's own; a profile is another vendor's model through a router)";
+    // The person's models profiles, after Claude's aliases.
+    void invoke<string[]>("review_profiles").then((names) => {
+      for (const n of names) this.model.append(new Option(`${n} (profile)`, `profile:${n}`));
+    }).catch((e) => (this.err.textContent = `No profiles offered: could not read your models file: ${String(e)}`));
     this.reviewer.setAttribute("aria-label", "Reviewer");
     this.reviewer.title = "One fresh reviewer, or a panel: a lead and three finders, then a skeptic on each blocker or major (several times the tokens)";
     const means = () => (this.depth.title = DEPTH_MEANS[this.depth.value] ?? "");

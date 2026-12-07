@@ -22,6 +22,8 @@ pub mod held;
 pub mod landing;
 pub mod focus;
 pub mod githead;
+pub mod delegate;
+pub mod harness;
 pub mod history;
 pub mod home;
 pub mod ident;
@@ -55,6 +57,8 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("cachefacts", cachefacts::main),
     ("costs", costs::main),
     ("families", families::main),
+    ("delegate", delegate::main),
+    ("models", harness::main),
     ("notify", notifications::main),
     ("pricing", pricing::main),
     ("runs", runs::main),

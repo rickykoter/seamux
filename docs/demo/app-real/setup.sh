@@ -19,6 +19,8 @@
 #                            empty, so every gh call exits 1 unless a
 #                            scenario maps it
 #   $HOME/.local/bin/seamux  the seamux CLI built beside the bridge
+#   $HOME/.config/cmux/crew/bin/crew-sandbox
+#                            a stub (bin/crew-sandbox): no container
 set -eu
 : "${HARNESS_CACHE:?the app-real harness runs under the scenarios judge, which sets HARNESS_CACHE}"
 # It deletes and remakes $HOME/world and $HOME/st: only ever under the
@@ -64,6 +66,10 @@ ln -sf "$HARNESS_CACHE/target/debug/seamux" "$HOME/.local/bin/seamux"
 rm -rf "$HOME/.config/cmux/crew/board"
 mkdir -p "$HOME/.config/cmux/crew/board"
 (cd crew/board && cp -R ./*.html ./*.js "$HOME/.config/cmux/crew/board/")
+# A stub crew-sandbox where the app looks for it, so the New workspace form
+# offers a sandbox; it makes no container (bin/crew-sandbox says what it does).
+mkdir -p "$HOME/.config/cmux/crew/bin"
+cp docs/demo/app-real/bin/crew-sandbox "$HOME/.config/cmux/crew/bin/crew-sandbox"
 git() { command git -c user.email=world@app-real -c user.name=world "$@"; }
 git init -q --bare "$WORLD/origin.git"
 git init -q -b main "$WORLD/shop"

@@ -1526,6 +1526,8 @@ const handlers = {
     branches: [{ input: `${GH}@sam/coupons-ui`, repo: GH, title: "sam/coupons-ui", updated: secs(ago(5)) }],
     problem: "",
   }),
+  // The person's models profiles, listed after Claude's aliases.
+  review_profiles: () => ["local-qwen"],
   review_start: ({ input: inp, depth, model }) => {
     const id = `j-${jobs.length + 50}`;
     jobs = [...jobs, { ...jobs[1], id, input: inp, depth, model, status: "resolving", started: secs(Date.now()), stage_at: secs(Date.now()), activity: "Asking GitHub", log: [`resolving ${inp}`] }];
@@ -1660,6 +1662,12 @@ const handlers = {
     remote: false,
     sandbox: true,
   }),
+  // The Model row: Claude, a router profile and OpenCode (newws_app.rs ModelRow).
+  new_ws_models: () => [
+    { value: "", label: "Claude (your login)", slots: null, claude: true, routed: false },
+    { value: "profile:local", label: "local (profile)", slots: "haiku → qwen3, opus → qwen3", claude: true, routed: true },
+    { value: "harness:opencode", label: "OpenCode", slots: null, claude: false, routed: false },
+  ],
   new_ws_create: ({ form, onStep }) => create(form, onStep),
 
   // The board's diff chip on tmux (dock.ts openDiff): the review it made.

@@ -2648,6 +2648,31 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["panes: a Claude that asked you at turn end reads as waiting",
     /class="pn agent wait"[^>]*>.*?asked you · 4m</.test(els.rows.innerHTML), els.rows.innerHTML.slice(0, 900)]);
 }
+// ---- a pane's vendor glyph: other harnesses and profiles ---------------------
+{
+  const panes = [
+    { surface: "S-C", kind: "claude", state: "idle", since: 0, asked: false, what: "" },
+    { surface: "S-G", kind: "agy", state: "working", since: 0, asked: false, what: "", model: "gemini-4-neon", ungated: true },
+    { surface: "S-R", kind: "claude", state: "needs_input", since: 0, asked: false, what: "", model: "opus", profile: "lab", slots: "opus → <qwen>" },
+    { surface: "S-O", kind: "opencode", state: "idle", since: 0, asked: false, what: "", model: "openai/gpt-6-mini" },
+    { surface: "S-X", kind: "opencode", state: "idle", since: 0, asked: false, what: "", model: "opencode/big-pickle-free" },
+    { surface: "S-N", kind: "aider", state: "idle", since: 0, asked: false, what: "" },
+  ];
+  render({ rows: [{ id: "vg", name: "vg", kind: "attend", badge: "", said: "", chips: ["jump"], frac: null, meta: "", ref: "workspace:1", cwd: "/w", panes }], quiet: "" });
+  const h = els.rows.innerHTML;
+  const row = (s) => (h.match(new RegExp('<div class="pn ([^"]*)" data-a="pane" data-x="' + s + '" title="([^"]*)">(.*?)</div>')) || []);
+  checks.push(["glyphs: plain Claude keeps its state dot and no glyph",
+    /<span class="pg"><\/span>/.test(row("S-C")[3] || "") && !/class="pv/.test(row("S-C")[3] || ""), row("S-C")[0]]);
+  checks.push(["glyphs: agy wears the google glyph in the dot's place, its model in the tooltip, and an ungated mark",
+    /^<svg class="pv google"/.test(row("S-G")[3] || "") && /gemini-4-neon/.test(row("S-G")[2] || "") &&
+    /class="pu"/.test(row("S-G")[3] || "") && /ungated/.test(row("S-G")[2] || ""), row("S-G")[0]]);
+  checks.push(["glyphs: a profile pane wears the router glyph, its tooltip naming the profile and its slot map, escaped",
+    /^<svg class="pv router"/.test(row("S-R")[3] || "") && /profile lab \(opus → &lt;qwen&gt;\)/.test(row("S-R")[2] || "") &&
+    !/class="pu"/.test(row("S-R")[3] || ""), row("S-R")[0]]);
+  checks.push(["glyphs: OpenCode names its provider by model prefix, else its own glyph; an unknown harness gets the generic one",
+    /^<svg class="pv openai"/.test(row("S-O")[3] || "") && /^<svg class="pv opencode"/.test(row("S-X")[3] || "") &&
+    /^<svg class="pv agent"/.test(row("S-N")[3] || "") && />aider</.test(row("S-N")[3] || ""), [row("S-O")[0], row("S-X")[0], row("S-N")[0]].join("\n")]);
+}
 // ---- a pane's background sub-agents and runs ------------------------------
 {
   const start = Date.now() - 7 * 60 * 1000;
@@ -2981,6 +3006,13 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["menu: the row's ⋯ shows only on hover, focus within, or while its menu is open, under (hover:hover)",
     /\.row:not\(:hover\):not\(:focus-within\):not\(\.tkopen\) \.tk\{opacity:0/.test(hovBlocks) &&
     !/(^|\})\s*\.tk\{[^}]*(opacity:0|display:none|visibility:hidden)/.test(css.replace(/@media \(hover:hover\)\{[^]*?\}\s*\}/g, ""))]);
+  // An open menu is over the rows after its own: a muted row's filter or a new
+  // row's isolation makes a stacking context that would hold the menu under
+  // the next row, so the open row (and a child's parent) is lifted, under the
+  // sticky header and news (5). A muted row drops its filter while open:
+  // WebKit does not paint the menu of a filtered row with a z-index.
+  checks.push(["menu: the row whose menu is open, and a child row's parent, sit above the rows after it, under the header and news; a muted one drops its filter",
+    /\.row\.tkopen,\.row:has\(\.row\.tkopen\)\{z-index:4\}/.test(css) && /\.row\.muted\.tkopen,\.row\.muted:has\(\.row\.tkopen\)\{filter:none\}/.test(css) && /header\{position:sticky;top:0;z-index:5/.test(css) && /#news\{position:sticky;bottom:0;z-index:5/.test(css)]);
   // The ⋯ comes after the badge in the line, never over it: the badge and a
   // limit's pill read in full while you point at them. At rest it takes no
   // width; while it shows, the name gives the room by its ellipsis.

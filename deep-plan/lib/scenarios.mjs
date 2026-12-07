@@ -589,9 +589,9 @@ export function scenariosConfig(root, { recipes = true } = {}) {
       }
     }
   }
-  for (const k of ["style", "writer", "judge"]) if (raw[k] !== undefined && typeof raw[k] !== "string") errs.push(`${k} is text`);
+  for (const k of ["style", "writer", "judge", "profile"]) if (raw[k] !== undefined && typeof raw[k] !== "string") errs.push(`${k} is text`);
   if (raw.threshold !== undefined && !(typeof raw.threshold === "number" && raw.threshold >= 0 && raw.threshold <= 1)) errs.push("threshold is a number from 0 to 1");
-  return { file: f, harness: h || null, harnesses: (hs && typeof hs === "object" && !Array.isArray(hs)) ? hs : {}, style: raw.style || "", writer: raw.writer || "", judge: raw.judge || "",
+  return { file: f, harness: h || null, harnesses: (hs && typeof hs === "object" && !Array.isArray(hs)) ? hs : {}, style: raw.style || "", writer: raw.writer || "", judge: raw.judge || "", profile: raw.profile || "",
     threshold: raw.threshold, errors: errs.map(e => `${SCENARIOS_REL}: ${e}`) };
 }
 // The harness a scenario runs under: its named one, or the default. null for
@@ -803,6 +803,21 @@ export function withoutTerminal(env) {
   return out;
 }
 
+// A seamux models profile's env (`seamux models env <name> --json`), merged
+// into the writer's and judge's headless runs so they reach another vendor's
+// model through a router. A profile's slots map the writer and judge aliases
+// (opus, sonnet) onto its models. {env} or {error}; no name is {env: {}}.
+export function profileEnv(name, root) {
+  if (!name) return { env: {} };
+  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
+  const r = spawnSync(bin, ["models", "env", name, "--json", "--dir", root || "."], { encoding: "utf8", timeout: 15000 });
+  if (r.error) return { error: `profile ${name}: could not run ${bin} (${r.error.code || r.error.message})` };
+  if (r.status !== 0 && /no tool named "models"/.test(r.stderr || ""))
+    return { error: `profile ${name}: ${bin} is older than models profiles; update the regatta app (./install.sh --app) and run again` };
+  if (r.status !== 0) return { error: `profile ${name}: ${(r.stderr || "").trim().replace(/^seamux models: /, "") || `exit ${r.status}`}` };
+  try { return { env: JSON.parse(r.stdout) }; } catch { return { error: `profile ${name}: the seamux CLI printed no env` }; }
+}
+
 // Text from a model or a person, handed to another model: fenced, named as
 // data, with a boundary the text cannot close (L7).
 export function fence(name, text) {
@@ -913,12 +928,14 @@ export function writeScenarios(slug, { root, model } = {}) {
   const cfg = scenariosConfig(root);
   if (cfg.errors.length) return { error: cfg.errors.join("; ") };
   const m = model || cfg.writer || WRITER_MODEL;
+  const pe = profileEnv(cfg.profile, root);
+  if (pe.error) return { error: pe.error };
   // An empty folder to start in: the writer gets the plan and the harness, and
   // nothing else of the repo's.
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dp-writer-"));
   try {
     const r = runClaude({ prompt: writerPrompt({ plan, harness: cfg.harness, harnesses: harnessesText(cfg), style: cfg.style }), model: m, tools: [],
-      cwd, schema: WRITER_SCHEMA, timeoutS: 900 });
+      cwd, env: headlessEnv(pe.env), schema: WRITER_SCHEMA, timeoutS: 900 });
     if (!r.ok) return { error: `the writer did not finish: ${r.error}` };
     const list = (r.value.scenarios || []).map((s, i) => ({
       id: ID_OK.test(String(s.id || "")) ? s.id : `s${i + 1}`, title: String(s.title || "").trim(), body: String(s.body || "").trim(),
@@ -926,7 +943,7 @@ export function writeScenarios(slug, { root, model } = {}) {
       // A name the config does not have is dropped: the scenario runs under the default.
       ...(s.harness && harnessOf(cfg, String(s.harness)) && s.harness !== "default" ? { harness: String(s.harness) } : {}),
     }));
-    const doc = { slug, version: 1, writtenAt: new Date().toISOString(), writer: { model: m, cost: r.cost ?? null },
+    const doc = { slug, version: 1, writtenAt: new Date().toISOString(), writer: { model: m, ...(cfg.profile ? { profile: cfg.profile } : {}), cost: r.cost ?? null },
       planSha: crypto.createHash("sha256").update(plan).digest("hex").slice(0, 12), scenarios: list };
     // The page's key is made with them, so the seamux app finds it to open
     // the page in the Dock (crew-board scenarios.rs) without a first show.
@@ -1040,12 +1057,14 @@ export function reviseScenarios(slug, { root, model } = {}) {
   const cfg = scenariosConfig(root);
   if (cfg.errors.length) return { error: cfg.errors.join("; ") };
   const m = model || cfg.writer || WRITER_MODEL;
+  const pe = profileEnv(cfg.profile, root);
+  if (pe.error) return { error: pe.error };
   let live = "";
   try { live = fs.readFileSync(path.join(PLANS_DIR, `${slug}.md`), "utf8"); } catch { /* said in the prompt */ }
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dp-reviser-"));
   try {
     const out = runClaude({ prompt: revisePrompt({ approved: approvedPlan(slug), live, amendments: r.stale.amendments || [], scenarios: doc.scenarios, harness: cfg.harness, harnesses: harnessesText(cfg) }),
-      model: m, tools: [], cwd, schema: REVISE_SCHEMA, timeoutS: 900 });
+      model: m, tools: [], cwd, env: headlessEnv(pe.env), schema: REVISE_SCHEMA, timeoutS: 900 });
     if (!out.ok) return { error: `the writer did not finish: ${out.error}` };
     const ids = new Set(doc.scenarios.map(s => s.id));
     const draft = crypto.randomBytes(3).toString("hex");

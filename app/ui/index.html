@@ -238,8 +238,10 @@
       .sheet-tabmenu[hidden] { display: none; }
       .sheet-tabmenu-item {
         display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: var(--fs-2); color: var(--fg);
-        background: none; border: 0; border-left: 2px solid transparent; border-radius: 6px; padding: 6px 10px; cursor: pointer;
+        background: none; border: 0; border-left: 2px solid transparent; border-radius: 6px; padding: 6px 10px; min-height: 32px; cursor: pointer;
       }
+      /* The dot's place, kept on every row so the names start in one column. */
+      .sheet-tabmenu-dot { flex: none; width: 10px; display: inline-flex; justify-content: center; }
       .sheet-tabmenu-item:hover, .sheet-tabmenu-item:focus-visible { background: var(--on); }
       .sheet-tabmenu-item.on { border-left-color: var(--accent); }
       .sheet-tabmenu-item .sheet-tab-name { flex: 0 1 auto; }
@@ -347,6 +349,14 @@
       .sheet-chat-tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
       .sheet-chat-tab.needs_input .sheet-chat-tab-dot { background: var(--ask); }
       .sheet-chat-tab.working .sheet-chat-tab-dot { background: var(--good); }
+      /* A pane that isn't plain Claude wears its vendor's glyph in the dot's
+         place, in the dot's state colour; an ungated one adds an outlined
+         warning mark after its name. */
+      .sheet-chat-tab-glyph, .sheet-chat-tab-ungated { flex: none; width: 10px; height: 10px; fill: none; stroke: currentColor;
+        stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
+      .sheet-chat-tab.needs_input .sheet-chat-tab-glyph { color: var(--ask); }
+      .sheet-chat-tab.working .sheet-chat-tab-glyph { color: var(--good); }
+      .sheet-chat-tab-ungated { color: var(--ask); }
       .sheet-chat-tab.term.bell svg { color: var(--ask); }
       .sheet-chat-tab-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 3ch; }
       .sheet-chat-tab.term .sheet-chat-tab-name { font: var(--fs-2) ui-monospace, SFMono-Regular, Menlo, monospace; }

@@ -178,6 +178,8 @@ fn only_listed_pages_inside_the_plugin_folders_are_served() {
     let (st, head, body) = req(port, "GET", &format!("/pages/{key}/plan/alpha"));
     assert!(st.contains("200") && body.contains("alpha plan"), "{st}");
     assert!(head.contains("Content-Security-Policy: sandbox allow-scripts") && head.contains("connect-src 'none'"), "{head}");
+    // A page that runs scripts never opens a window outside the sandbox.
+    assert!(!head.contains("allow-popups-to-escape-sandbox"), "{head}");
     assert!(req(port, "GET", &format!("/pages/{key}/plan/beta")).2.contains("beta review surface"), "a plan in review serves its review surface");
     assert!(req(port, "GET", &format!("/pages/{key}/review/alpha-inc1")).2.contains("alpha inc 1 review"));
     for bad in [
@@ -383,11 +385,24 @@ fn extras_fixture() -> &'static Extras {
         std::fs::write(run.join("trace.jsonl"), "{\"typed\":\"secret\"}").unwrap();
         // The plan's attached artifact.
         std::fs::write(state.join("alpha.json"), r#"{"artifact":{"url":"https://claude.ai/artifact/abc-123"}}"#).unwrap();
-        // A chart: two versions, the latest with a chosen pane.
+        // A chart as chartroom writes it (store.mjs addVersion, ops.mjs
+        // pick): two versions, the host's pick in the latest, and a pane
+        // entry that points out of the chart's folder.
         let chart = media.join("chart-a");
         std::fs::create_dir_all(chart.join("v1")).unwrap();
         std::fs::create_dir_all(chart.join("v2")).unwrap();
-        std::fs::write(chart.join("chart.json"), r#"{"title":"Latency by route","chosen":"b","published":[{"url":"https://claude.ai/artifact/chart-9"},{"url":"https://evil.example/x"}]}"#).unwrap();
+        std::fs::write(
+            chart.join("chart.json"),
+            r#"{"title":"Latency by route","status":"chosen",
+                "chosen":{"version":2,"pane":"b","at":"2026-12-07T10:00:00Z","by":"human"},
+                "versions":[
+                  {"n":1,"panes":[{"key":"a","label":"Option A","role":"option","file":"v1/a.html"}]},
+                  {"n":2,"panes":[{"key":"a","label":"Option A","role":"option","file":"v2/a.html"},
+                                  {"key":"b","label":"Option B","role":"option","file":"v2/b.html"},
+                                  {"key":"out","label":"Out","role":"option","file":"../../secret.html"}]}],
+                "published":[{"url":"https://claude.ai/artifact/chart-9"},{"url":"https://evil.example/x"}]}"#,
+        )
+        .unwrap();
         std::fs::write(chart.join("v1/a.html"), "<p>old version</p>").unwrap();
         std::fs::write(chart.join("v2/a.html"), "<p>pane a</p>").unwrap();
         std::fs::write(chart.join("v2/b.html"), "<p>pane b, chosen</p>").unwrap();
@@ -533,13 +548,22 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     let head = String::from_utf8_lossy(&whole[..at]).into_owned();
     assert!(head.starts_with("HTTP/1.1 200") && head.contains("Content-Length: 100000") && head.contains("video/mp4"), "{head}");
     assert_eq!(whole.len() - at - 4, 100_000);
-    assert_eq!(of("chart").len(), 1, "a chart the Wake recorded twice is one page");
-
-    // A chart: its latest version's chosen pane, sandboxed.
-    let chart = &of("chart")[0];
-    assert_eq!((chart["label"].as_str(), chart["state"].as_str()), (Some("Latency by route"), Some("v2")));
-    let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/chart/{}", chart["id"].as_str().unwrap()));
-    assert!(body.contains("pane b, chosen") && head.contains("sandbox allow-scripts") && head.contains("connect-src 'none'"));
+    // A chart: every version and pane, once though the Wake recorded it
+    // twice, oldest version first; never the pane that points out of it.
+    let charts = of("chart");
+    let at: Vec<String> = charts.iter().map(|p| format!("v{}:{}", p["version"], p["pane"].as_str().unwrap())).collect();
+    assert_eq!(at, ["v1:Option A", "v2:Option A", "v2:Option B"], "{charts:?}");
+    assert!(charts.iter().all(|p| p["chart"] == charts[0]["chart"] && p["label"] == "Latency by route"), "one chart: {charts:?}");
+    assert!(!charts[0]["chart"].as_str().unwrap().contains('/'), "the chart's id is no path");
+    // The host's pick, as chartroom records it ({version, pane}), is marked.
+    let picked: Vec<&Value> = charts.iter().filter(|p| p["picked"] == true).collect();
+    assert_eq!((picked.len(), picked[0]["state"].as_str()), (1, Some("v2 · Option B")), "{charts:?}");
+    let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/chart/{}", picked[0]["id"].as_str().unwrap()));
+    assert!(body.contains("pane b, chosen") && head.contains("sandbox allow-scripts") && head.contains("connect-src 'none'"), "{head}");
+    // chartroom's own pane policy: its CDNs, and nothing leaves the sandbox.
+    assert!(head.contains("https://cdn.jsdelivr.net") && !head.contains("allow-popups"), "no windows at all: {head}");
+    let v1 = charts.iter().find(|p| p["version"] == 1).unwrap();
+    assert!(req(s.port(), "GET", &format!("/pages/{key}/chart/{}", v1["id"].as_str().unwrap())).2.contains("old version"));
 
     // Evidence: the check's replay and the judge's picture and video; never
     // the judge's HTML or the trace.
@@ -548,7 +572,7 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     assert!(!ev.iter().any(|l| l.contains("page.html") || l.contains("trace")), "{ev:?}");
     assert!(!ev.iter().any(|l| l.contains("inc1-linked-2")), "a replay linked out of the runs folder: {ev:?}");
     assert!(ev.iter().any(|l| l.ends_with("shots/deep.png")), "a picture a folder down in the evidence: {ev:?}");
-    assert_eq!(of("chart").len(), 1, "a chart pane linked out of its folder is not listed");
+    assert_eq!(of("chart").len(), 3, "a chart pane linked out of its folder is not listed");
 
     // Scenarios: in full, escaped, never the page key.
     let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/scenarios/alpha"));
@@ -557,7 +581,10 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     assert!(!body.contains("PAGEKEY-SECRET") && !head.contains("allow-scripts"), "no key, no scripts");
 
     // Artifacts: claude.ai artifact links only, each once.
-    let (_, _, body) = req(s.port(), "GET", &format!("/pages/{key}/artifacts/links"));
+    let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/artifacts/links"));
+    // claude.ai's opener policy refuses a sandboxed window: its links open
+    // a normal one, and the page itself runs no scripts.
+    assert!(head.contains("allow-popups-to-escape-sandbox") && !head.contains("allow-scripts"), "{head}");
     assert!(body.contains("https://claude.ai/artifact/abc-123") && body.contains("https://claude.ai/artifact/chart-9") && body.contains("https://claude.ai/code/artifact/dash-1"), "{body}");
     assert!(!body.contains("evil.example") && !body.contains("example.com"), "other links dropped");
 
