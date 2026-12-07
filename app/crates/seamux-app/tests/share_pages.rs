@@ -561,7 +561,7 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/chart/{}", picked[0]["id"].as_str().unwrap()));
     assert!(body.contains("pane b, chosen") && head.contains("sandbox allow-scripts") && head.contains("connect-src 'none'"), "{head}");
     // chartroom's own pane policy: its CDNs, and nothing leaves the sandbox.
-    assert!(head.contains("https://cdn.jsdelivr.net") && !head.contains("allow-popups-to-escape-sandbox"), "{head}");
+    assert!(head.contains("https://cdn.jsdelivr.net") && !head.contains("allow-popups"), "no windows at all: {head}");
     let v1 = charts.iter().find(|p| p["version"] == 1).unwrap();
     assert!(req(s.port(), "GET", &format!("/pages/{key}/chart/{}", v1["id"].as_str().unwrap())).2.contains("old version"));
 

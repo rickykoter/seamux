@@ -528,6 +528,8 @@ function drawPages(): void {
 function drawChart(items: Page[]): void {
   const charts = chartsOf(items);
   const at = pickChartPane(charts, shown, shownChart);
+  // A pane gone from the list: whatever shows next loads afresh.
+  if (at.pane !== shown) shownStamp = "";
   shown = at.pane;
   shownChart = at.chart;
   const c = charts.find((x) => x.chart === at.chart)!;

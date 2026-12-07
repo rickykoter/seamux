@@ -168,12 +168,18 @@ fn chart_panes(w: &WakeItem) -> Option<Vec<PageRef>> {
     let skip = panes.len().saturating_sub(CHART_PANES_MAX);
     let chart = file_id(&real_dir);
     let within = [real_dir];
+    // A page's id is its real file's: two entries naming one file are one
+    // page, the first (chartroom gives each version its own files).
+    let mut ids = std::collections::HashSet::new();
     Some(
         panes
             .into_iter()
             .skip(skip)
             .filter_map(|(n, key, label, file)| {
                 let mut page = file_page("chart", &title, &format!("v{n} · {label}"), file, "text/html; charset=utf-8", &within)?;
+                if !ids.insert(page.id.clone()) {
+                    return None;
+                }
                 page.pane = Some(ChartPane { chart: chart.clone(), version: n, picked: chosen == (Some(n), Some(key.as_str())), pane: label });
                 Some(page)
             })
@@ -363,6 +369,18 @@ mod tests {
         std::fs::write(d.join("chart.json"), r#"{"title":"Old","chosen":null}"#).unwrap();
         let got: Vec<(u64, String, bool)> = charts(&[row(&d)]).into_iter().map(|p| p.pane.map(|c| (c.version, c.pane, c.picked)).unwrap()).collect();
         assert_eq!(got, vec![(1, "x".into(), false), (2, "a".into(), false), (2, "b".into(), false)]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn two_entries_naming_one_file_are_one_page() {
+        let d = chart_dir("same");
+        std::fs::create_dir_all(d.join("v1")).unwrap();
+        std::fs::write(d.join("v1/a.html"), "<p>a</p>").unwrap();
+        let pane = serde_json::json!({"key": "a", "label": "A", "file": "v1/a.html"});
+        std::fs::write(d.join("chart.json"), serde_json::json!({"title": "Same", "versions": [{"n": 1, "panes": [pane]}, {"n": 2, "panes": [pane]}]}).to_string()).unwrap();
+        let got = charts(&[row(&d)]);
+        assert_eq!(got.iter().map(|p| p.pane.as_ref().unwrap().version).collect::<Vec<_>>(), vec![1]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

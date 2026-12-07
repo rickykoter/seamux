@@ -311,11 +311,12 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
 
 /// The headers a chart pane wears: chartroom's own pane policy (its
 /// serve.mjs PANE_CSP), so a pane that draws with a library from one of the
-/// CDNs a published Artifact allows draws here too. Sandboxed, no
-/// connections, framed only by the guest page; no window it opens leaves
-/// the sandbox.
+/// CDNs a published Artifact allows draws here too, in the guest's browser
+/// as in the host's. Sandboxed, no connections, framed only by the guest
+/// page, and, as in chartroom, no windows: a script can't open one to carry
+/// anything out.
 pub fn chart_headers() -> &'static str {
-    "Content-Security-Policy: sandbox allow-scripts allow-popups; default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'\r\n"
+    "Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'\r\n"
 }
 
 /// The headers the PR card wears: the pages' own, except that its GitHub
