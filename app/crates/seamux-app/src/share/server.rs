@@ -756,7 +756,14 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                         (None, Some(f)) => pages::stamp(f),
                         (None, None) => pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default(),
                     };
-                    json!({"kind": p.kind, "id": p.id, "label": pages::scrub(&p.label), "state": pages::scrub(&p.state), "stamp": stamp})
+                    let mut v = json!({"kind": p.kind, "id": p.id, "label": pages::scrub(&p.label), "state": pages::scrub(&p.state), "stamp": stamp});
+                    if let Some(c) = &p.pane {
+                        v["chart"] = json!(c.chart);
+                        v["version"] = json!(c.version);
+                        v["pane"] = json!(pages::scrub(&c.pane));
+                        v["picked"] = json!(c.picked);
+                    }
+                    v
                 })
                 .collect();
             respond(conn, 200, "application/json", Value::Array(out).to_string().as_bytes())
@@ -783,7 +790,8 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                 }
                 if mime.starts_with("text/html") {
                     let body = pages::scrub_html(&String::from_utf8_lossy(&std::fs::read(&file)?));
-                    return respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers());
+                    let headers = if *kind == "chart" { pages::chart_headers() } else { pages::page_headers() };
+                    return respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), headers);
                 }
                 return serve_media(conn, &file, &mime, range);
             }

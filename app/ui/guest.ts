@@ -14,7 +14,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
-import { badge, canRejoin, canType, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, joinHistory, keyGoesOn, next, outText, people, tokenOf, type Event, type Person, type Screen, isGrid, pickPage, pickTab, tabsOf, type Page, type PageKind } from "./guest_model";
+import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const bar = { title: $("title"), people: $("people"), badge: $("badge") };
@@ -375,6 +375,9 @@ let pageKey = "";
 let pages: Page[] = [];
 let tab: PageKind | "" = "";
 let shown = "";
+// On the Charts tab: the chart shown (shown is then its pane).
+let shownChart = "";
+let navSig = "";
 let shownStamp = "";
 let enlarged = "";
 let gridSig = "";
@@ -406,12 +409,21 @@ pageHead.className = "page-head";
 const pageState = document.createElement("span");
 pageState.className = "page-state";
 pageHead.append(pick, pageState);
+// A chart's versions and its panes, as two rows of chips; the host's
+// pick is marked.
+const chartNav = document.createElement("div");
+chartNav.className = "chart-nav";
 const grid = document.createElement("div");
 grid.className = "page-grid";
 const big = document.createElement("div");
 big.className = "page-big";
 pick.onchange = () => {
-  shown = pick.value;
+  if (tab === "chart") {
+    shownChart = pick.value;
+    shown = "";
+  } else {
+    shown = pick.value;
+  }
   shownStamp = "";
   void pollPages();
 };
@@ -446,6 +458,7 @@ function drawPages(): void {
   tab = pickTab(tabs, tab);
   if (tab !== was) {
     shown = "";
+    shownChart = "";
     shownStamp = "";
     enlarged = "";
     gridSig = "";
@@ -453,16 +466,17 @@ function drawPages(): void {
   const t = tabs.find((x) => x.kind === tab);
   pagesEmpty.hidden = !!t;
   tabBar.hidden = !t;
-  if (!tabBar.isConnected) pagesEl.append(tabBar, pageHead, frame, grid, big);
+  if (!tabBar.isConnected) pagesEl.append(tabBar, pageHead, chartNav, frame, grid, big);
   tabBar.replaceChildren(
     ...tabs.map((x) => {
-      const b = noFocus(el("button", `page-tab${x.kind === tab ? " on" : ""}`, x.pages.length > 1 ? `${x.label} ${x.pages.length}` : x.label));
+      const b = noFocus(el("button", `page-tab${x.kind === tab ? " on" : ""}`, x.count > 1 ? `${x.label} ${x.count}` : x.label));
       b.type = "button";
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(x.kind === tab));
       b.onclick = () => {
         tab = x.kind;
         shown = "";
+        shownChart = "";
         shownStamp = "";
         enlarged = "";
         gridSig = "";
@@ -471,6 +485,7 @@ function drawPages(): void {
       return b;
     }),
   );
+  chartNav.hidden = !t || t.kind !== "chart";
   if (!t) {
     pageHead.hidden = frame.hidden = grid.hidden = big.hidden = true;
     frame.removeAttribute("src");
@@ -483,6 +498,10 @@ function drawPages(): void {
     return;
   }
   grid.hidden = big.hidden = true;
+  if (t.kind === "chart") {
+    drawChart(t.pages);
+    return;
+  }
   shown = pickPage(t, shown);
   const cur = t.pages.find((p) => p.id === shown)!;
   pageHead.hidden = frame.hidden = false;
@@ -497,6 +516,71 @@ function drawPages(): void {
   );
   pick.value = shown;
   pageState.textContent = t.pages.length < 2 ? [cur.label, cur.state].filter(Boolean).join(" · ") : cur.state;
+  // Reload only when the file changed: a reload loses the guest's scroll.
+  if (cur.stamp !== shownStamp) {
+    shownStamp = cur.stamp;
+    frame.src = urlOf(cur);
+  }
+}
+
+/** The Charts tab: which chart (the dropdown), its versions and its
+ *  panes (two rows of chips), and the pane in the frame. */
+function drawChart(items: Page[]): void {
+  const charts = chartsOf(items);
+  const at = pickChartPane(charts, shown, shownChart);
+  shown = at.pane;
+  shownChart = at.chart;
+  const c = charts.find((x) => x.chart === at.chart)!;
+  const cur = items.find((p) => p.id === shown)!;
+  pageHead.hidden = frame.hidden = false;
+  pick.hidden = charts.length < 2;
+  pick.replaceChildren(
+    ...charts.map((x) => {
+      const o = document.createElement("option");
+      o.value = x.chart;
+      o.textContent = x.label;
+      return o;
+    }),
+  );
+  pick.value = c.chart;
+  pageState.textContent = charts.length < 2 ? c.label : "";
+  // Rebuilt only when what it shows changes, so a click isn't lost to a
+  // refresh.
+  const sig = [shown, ...c.versions.map((v) => `${v.n}:${v.panes.map((p) => `${p.id}${p.picked ? "*" : ""}`).join("+")}`)].join("|");
+  if (sig !== navSig) {
+    navSig = sig;
+    const latest = c.versions[c.versions.length - 1]?.n;
+    const chip = (text: string, on: boolean, go: () => void, cls = "") => {
+      const b = noFocus(el("button", `chart-chip${on ? " on" : ""}${cls}`, text));
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(on));
+      b.onclick = () => {
+        go();
+        shownStamp = "";
+        drawPages();
+      };
+      return b;
+    };
+    const versions = el("div", "chart-row");
+    versions.setAttribute("aria-label", "Versions");
+    for (const v of c.versions) {
+      const b = chip(`v${v.n}`, v.n === cur.version, () => (shown = paneIn(c, v.n, shown)));
+      if (v.n === latest) b.title = "The latest version";
+      versions.append(b);
+    }
+    if (latest !== undefined) versions.append(el("span", "chart-latest", `latest v${latest}`));
+    const panes = el("div", "chart-row");
+    panes.setAttribute("aria-label", "Panes");
+    for (const p of c.versions.find((v) => v.n === cur.version)?.panes ?? []) {
+      const b = chip(p.pane || p.label, p.id === shown, () => (shown = p.id), p.picked ? " picked" : "");
+      if (p.picked) {
+        b.title = "The host picked this one";
+        b.append(el("span", "chart-pick", "picked"));
+      }
+      panes.append(b);
+    }
+    chartNav.replaceChildren(versions, panes);
+  }
   // Reload only when the file changed: a reload loses the guest's scroll.
   if (cur.stamp !== shownStamp) {
     shownStamp = cur.stamp;
