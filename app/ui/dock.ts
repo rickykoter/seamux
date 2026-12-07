@@ -210,9 +210,13 @@ export class DockView {
       this.priority = e.payload.priority ?? {};
       this.fallback();
     });
-    const [w, v] = await Promise.all([invoke<WallFrame | null>("wall_frame"), invoke<{ decisions?: Decision[]; priority?: Record<string, number> } | null>("views_frame")]);
+    const [w, v] = await Promise.all([invoke<WallFrame | null>("wall_frame"), invoke<{ decisions?: Decision[]; levels?: Levels; priority?: Record<string, number> } | null>("views_frame")]);
     if (w) this.tiles = w.tiles;
     if (v?.decisions) this.decisions = v.decisions;
+    // The levels too: until the first views:frame, a tucked workspace
+    // would look live and the fallback could pick it.
+    if (v?.levels) this.levels = v.levels;
+    if (v?.priority) this.priority = v.priority;
     if (v?.priority) this.priority = v.priority;
     this.fallback();
     await this.boardView.start();
@@ -284,8 +288,11 @@ export class DockView {
       ...agents.filter((t) => t.state === "working").map((t) => t.workspace),
       ...agents.map((t) => t.workspace),
     ];
-    // Never a tucked one: a restore brings tucked panes back hidden.
-    const ws = order.find((w) => this.levels[w] !== "tuck" && this.tiles.some((t) => t.workspace === w)) ?? "";
+    // Never a tucked one: a restore brings tucked panes back hidden. One
+    // the banner just restarted counts as tucked until the views frame has
+    // a level for it (its tile can come first).
+    const tucked = (w: string) => this.levels[w] === "tuck" || (this.levels[w] === undefined && this.migrate.restartedTucked(w));
+    const ws = order.find((w) => !tucked(w) && this.tiles.some((t) => t.workspace === w)) ?? "";
     if (ws && ws !== this.ws) this.select(ws, false);
     else if (!ws) this.draw();
   }

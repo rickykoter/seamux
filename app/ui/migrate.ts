@@ -10,7 +10,7 @@
 // the banner restarts it when it gets there. × forgets a row.
 // It asks again whenever the registry changes (hub:reg), so it shows the
 // moment the tmux server dies, not only at launch. A tucked worktree's
-// session is counted on the line ("and 1 tucked") but never named, and the
+// session is counted on the line ("and 1 tucked (stays tucked)") but never named, and the
 // one-click "all" restarts it too: it comes back still tucked.
 // Later hides the banner until a session it did not show stops (or the next
 // launch), and it hides itself once
@@ -87,10 +87,11 @@ export function summary(offers: Offer[], short = false): string {
   const t = restarts.length - n;
   const tail = short ? "" : " with tmux";
   if (!n && !t) return "";
-  // Only tucked ones: say so, or the line would read as nothing.
-  if (!n) return t === 1 ? `1 tucked session stopped${tail}` : `${t} tucked sessions stopped${tail}`;
+  // Only tucked ones: say so, or the line would read as nothing. Either
+  // way the line says a restart keeps them tucked.
+  if (!n) return t === 1 ? `1 tucked session stopped${tail}, stays tucked` : `${t} tucked sessions stopped${tail}, stay tucked`;
   const head = n === 1 ? `1 session stopped${tail}` : `${n} sessions stopped${tail}`;
-  return t ? `${head}, and ${t} tucked` : head;
+  return t ? `${head}, and ${t} tucked (${t === 1 ? "stays" : "stay"} tucked)` : head;
 }
 
 function verb(_o: Offer): string {
@@ -115,8 +116,8 @@ export class MigrateBanner {
   /** Moving now: its row stays disabled. */
   private running = new Set<string>();
   private open = false;
-  /** The line's words, long and short (say). */
-  private words: [string, string] = ["", ""];
+  /** The line's words, longest first (say). */
+  private words: string[] = [];
   private timer = 0;
   private doneTimer = 0;
   /** How many moved this launch, by what was done to them, for the closing line. */
@@ -315,18 +316,20 @@ export class MigrateBanner {
     this.el.classList.remove("done", "failed");
   }
 
-  /** The line's words, or `short` when the rail is too narrow for them: the
-   *  line is one line at any width. The long words stay in its tooltip. */
-  private setLine(text: string, short: string): void {
-    this.words = [text, short];
+  /** The line's words, or the first shorter form that fits when the rail is
+   *  too narrow for them: the line is one line at any width. The long words
+   *  stay in its tooltip. */
+  private setLine(text: string, ...shorter: string[]): void {
+    this.words = [text, ...shorter];
     this.fit();
   }
 
   private fit(): void {
-    const [text, short] = this.words;
-    if (!text) return;
-    this.line.textContent = text;
-    if (this.line.scrollWidth > this.line.clientWidth) this.line.textContent = short;
+    if (!this.words[0]) return;
+    for (const w of this.words) {
+      this.line.textContent = w;
+      if (this.line.scrollWidth <= this.line.clientWidth) return;
+    }
   }
 
   /** Which buttons the line shows; the rest are hidden. */
@@ -397,7 +400,12 @@ export class MigrateBanner {
     }
     this.el.hidden = false;
     this.el.classList.remove("done", "failed");
-    this.setLine(summary(offers, true), offers.every((o) => o.tucked) ? `${offers.length} tucked stopped` : `${offers.length} stopped`);
+    // The short form still says the tucked ones stay tucked.
+    const nt = offers.filter((o) => o.tucked).length;
+    const stay = nt === 1 ? "stays" : "stay";
+    if (nt === offers.length) this.setLine(summary(offers, true), `${nt} tucked stopped, ${stay} tucked`, `${nt} tucked stopped`);
+    else if (nt) this.setLine(summary(offers, true), `${offers.length - nt} stopped · ${nt} tucked, ${stay} tucked`, `${offers.length - nt} stopped · ${nt} tucked`, `${offers.length - nt} + ${nt} tucked`);
+    else this.setLine(summary(offers, true), `${offers.length} stopped`);
     this.line.title = summary(offers);
     const idle = this.idle();
     // Review only when it has rows: all tucked lists none.
@@ -565,6 +573,19 @@ export class MigrateBanner {
     return row;
   }
 
+  /** Workspaces of tucked sessions this banner restarted, and when. */
+  private backTucked = new Map<string, number>();
+
+  /**
+   * Whether `ws` is a tucked session this banner restarted in the last
+   * minute: its tile can reach the Dock before the views frame says it is
+   * tucked, and the Dock must not pick it in between.
+   */
+  restartedTucked(ws: string): boolean {
+    const at = this.backTucked.get(ws);
+    return at !== undefined && Date.now() - at < 60_000;
+  }
+
   private async apply(o: Offer): Promise<void> {
     const k = key(o);
     if (this.running.has(k)) return;
@@ -572,7 +593,9 @@ export class MigrateBanner {
     this.draw();
     try {
       await invoke<string>("migrate_apply", { kind: o.kind, pane: o.pane });
-      const v = "restarted";
+      if (o.tucked && o.ws) this.backTucked.set(o.ws, Date.now());
+      // The run's line says which came back still tucked: "2 restarted · 1 still tucked".
+      const v = o.tucked ? "still tucked" : "restarted";
       this.moved.set(v, (this.moved.get(v) ?? 0) + 1);
       this.failed.delete(k);
       this.failedOffers.delete(k);
