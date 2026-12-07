@@ -1219,7 +1219,10 @@ const CARD = {
 
 // Terminals that stopped with tmux (a reboot), for the Dock's restart banner
 // (migrate.ts): ?migrate=N offers N of them, and ?migratefail=K makes the
-// first K fail to restart, each for its own reason. Off by default.
+// first K fail to restart, each for its own reason; ?migratetucked=T marks
+// the last T of them tucked. Off by default. window.__seamuxDemo.serverDies(n,
+// tucked) stops n more (the last `tucked` of them tucked) and says so on
+// hub:reg, as the app's hub does when its tmux server dies.
 const MIGRATE_NAMES = ["ux-sweep", "coupons-bf", "resume-reset", "turn-ckpt", "board-snooze", "search-preview", "auto-go", "floor-plan"];
 const MIGRATE_WHY = [
   (n) => `tmux could not start ${n}: its worktree is gone`,
@@ -1228,9 +1231,22 @@ const MIGRATE_WHY = [
 ];
 const migrateQ = new URLSearchParams(location.search);
 const migrateFail = Number(migrateQ.get("migratefail") || 0);
-let migrateOffers = MIGRATE_NAMES.slice(0, Number(migrateQ.get("migrate") || 0)).map((n, i) => ({
+const migrateN = Number(migrateQ.get("migrate") || 0);
+const migrateTucked = Number(migrateQ.get("migratetucked") || 0);
+let migrateOffers = MIGRATE_NAMES.slice(0, migrateN).map((n, i) => ({
   kind: "restart", pane: `P${i}`, ws: `W${i}`, title: n, cwd: `~/code/shop.worktrees/${n}`, claude: `s${i}`, state: "idle", busy: false,
+  tucked: i >= migrateN - migrateTucked,
 }));
+let migrateNext = migrateN;
+function serverDies(n = 1, tucked = 0) {
+  for (let k = 0; k < n; k++) {
+    const i = migrateNext++;
+    const name = MIGRATE_NAMES[i % MIGRATE_NAMES.length] + (i >= MIGRATE_NAMES.length ? `-${i}` : "");
+    migrateOffers.push({ kind: "restart", pane: `P${i}`, ws: `W${i}`, title: name, cwd: `~/code/shop.worktrees/${name}`, claude: `s${i}`,
+      state: "idle", busy: false, tucked: k >= n - tucked });
+  }
+  void emit("hub:reg", null);
+}
 const dropOffer = (pane) => (migrateOffers = migrateOffers.filter((o) => o.pane !== pane));
 
 // The Bosun (app/crates/seamux-app/src/bosun_app.rs): a live one drawn in
@@ -1754,4 +1770,4 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock };
+window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, serverDies };

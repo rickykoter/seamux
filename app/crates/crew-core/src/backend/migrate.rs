@@ -32,6 +32,9 @@ pub struct Offer {
     pub state: String,
     /// Working or waiting on an answer: the restart waits.
     pub busy: bool,
+    /// Its worktree is tucked: the banner counts it without naming it, and
+    /// Restart all brings it back still hidden.
+    pub tucked: bool,
 }
 
 impl Move {
@@ -46,13 +49,19 @@ impl Offer {
     /// What the app's page gets.
     pub fn to_json(&self) -> Value {
         json!({"kind": self.kind.name(), "pane": self.pane, "ws": self.ws, "title": self.title, "cwd": self.cwd,
-               "claude": self.claude, "state": self.state, "busy": self.busy})
+               "claude": self.claude, "state": self.state, "busy": self.busy, "tucked": self.tucked})
     }
 }
 
 /// Gone tmux panes to restart: each with a Claude session id to resume.
-/// A gone pane runs nothing, so none is busy.
-pub fn restart_offers(gone: &[(String, String, String)], titles: &dyn Fn(&str) -> String, pane: &dyn Fn(&str) -> Option<Pane>) -> Vec<Offer> {
+/// A gone pane runs nothing, so none is busy. `tucked` says, by a pane's
+/// cwd, whether its worktree is tucked.
+pub fn restart_offers(
+    gone: &[(String, String, String)],
+    titles: &dyn Fn(&str) -> String,
+    pane: &dyn Fn(&str) -> Option<Pane>,
+    tucked: &dyn Fn(&str) -> bool,
+) -> Vec<Offer> {
     gone.iter()
         .filter_map(|(id, ws, cwd)| {
             let p = pane(id)?;
@@ -65,6 +74,7 @@ pub fn restart_offers(gone: &[(String, String, String)], titles: &dyn Fn(&str) -
                 claude: p.session.clone(),
                 state: String::new(),
                 busy: false,
+                tucked: tucked(cwd),
             })
         })
         .collect()
@@ -105,7 +115,7 @@ mod tests {
     #[test]
     fn a_dead_registry_pane_is_offered_a_resume_from_its_pane_file() {
         let gone = vec![(S1.to_string(), W1.to_string(), "/w".to_string()), (S2.to_string(), W1.to_string(), "/w".to_string())];
-        let o = restart_offers(&gone, &|_| "shop".into(), &|s| (s == S1).then(|| pane("idle")));
+        let o = restart_offers(&gone, &|_| "shop".into(), &|s| (s == S1).then(|| pane("idle")), &|_| false);
         assert_eq!(o.len(), 1, "S2 has no session id to resume");
         assert_eq!((o[0].kind, o[0].pane.as_str(), o[0].busy), (Move::Restart, S1, false));
         assert_eq!(resume_line(&o[0]).unwrap(), format!("claude --resume {C1}"));
@@ -115,9 +125,17 @@ mod tests {
     }
 
     #[test]
+    fn a_tucked_worktree_s_pane_is_offered_marked_tucked() {
+        let gone = vec![(S1.to_string(), W1.to_string(), "/w/hidden".to_string()), (S2.to_string(), W1.to_string(), "/w/shown".to_string())];
+        let o = restart_offers(&gone, &|_| "shop".into(), &|_| Some(pane("idle")), &|cwd| cwd == "/w/hidden");
+        assert_eq!(o.iter().map(|x| (x.pane.as_str(), x.tucked)).collect::<Vec<_>>(), vec![(S1, true), (S2, false)]);
+        assert_eq!(o[0].to_json()["tucked"], json!(true), "the page reads it");
+    }
+
+    #[test]
     fn a_busy_offer_is_refused_and_nothing_is_written() {
         let gone = vec![(S1.to_string(), W1.to_string(), "/w".to_string())];
-        let mut o = restart_offers(&gone, &|_| "shop".into(), &|_| Some(pane("idle"))).remove(0);
+        let mut o = restart_offers(&gone, &|_| "shop".into(), &|_| Some(pane("idle")), &|_| false).remove(0);
         o.busy = true;
         o.state = "working".into();
         let dir = std::path::PathBuf::from(format!("/tmp/sx-mig-busy-{}", std::process::id()));

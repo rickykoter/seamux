@@ -284,7 +284,8 @@ export class DockView {
       ...agents.filter((t) => t.state === "working").map((t) => t.workspace),
       ...agents.map((t) => t.workspace),
     ];
-    const ws = order.find((w) => this.tiles.some((t) => t.workspace === w)) ?? "";
+    // Never a tucked one: a restore brings tucked panes back hidden.
+    const ws = order.find((w) => this.levels[w] !== "tuck" && this.tiles.some((t) => t.workspace === w)) ?? "";
     if (ws && ws !== this.ws) this.select(ws, false);
     else if (!ws) this.draw();
   }
