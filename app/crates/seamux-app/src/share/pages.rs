@@ -50,6 +50,22 @@ pub struct PageRef {
     pub group_label: String,
     #[serde(skip)]
     pub at_cs: Option<u32>,
+    /// For a chart pane: its chart, version and pane, so the guest page can
+    /// lay out every version of a chart.
+    #[serde(skip)]
+    pub pane: Option<ChartPane>,
+}
+
+/// Where a chart pane sits in its chart (chartroom's chart.json).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChartPane {
+    /// The chart's id, the same for each of its panes: a hash, never a path.
+    pub chart: String,
+    pub version: u64,
+    /// The pane's label ("Option A", "context").
+    pub pane: String,
+    /// Whether this is the pane the host picked.
+    pub picked: bool,
 }
 
 /// The kinds a guest gets only while the host's switch is on.
@@ -306,6 +322,16 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
          <script>document.addEventListener(\"click\",e=>{{const a=e.target.closest(\"a.ev\");if(!a)return;e.preventDefault();parent.postMessage({{evidence:a.dataset.group}},\"*\")}})</script>",
         s = esc(slug),
     )
+}
+
+/// The headers a chart pane wears: chartroom's own pane policy (its
+/// serve.mjs PANE_CSP), so a pane that draws with a library from one of the
+/// CDNs a published Artifact allows draws here too, in the guest's browser
+/// as in the host's. Sandboxed, no connections, framed only by the guest
+/// page, and, as in chartroom, no windows: a script can't open one to carry
+/// anything out.
+pub fn chart_headers() -> &'static str {
+    "Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'\r\n"
 }
 
 /// The headers the PR card wears: the pages' own, except that its GitHub

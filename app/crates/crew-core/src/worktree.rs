@@ -150,6 +150,13 @@ pub struct Request {
     pub sandbox: Option<SandboxMode>,
     /// Remote Control; the settings' default when not given.
     pub remote: Option<bool>,
+    /// A harness from the models files (claude, opencode, agy, …), in
+    /// place of plain Claude.
+    pub harness: Option<String>,
+    /// A Claude profile from the models files: claude with its env.
+    pub profile: Option<String>,
+    /// Start a non-Claude harness in a plan's root anyway (D2).
+    pub ungated: bool,
 }
 
 /// Where it goes, worked out before anything is made.
@@ -215,13 +222,34 @@ pub fn sh_quote(s: &str) -> String {
 }
 
 /// The workspace's command: Claude (named for Remote Control, opening with
-/// the prompt), or crew-sandbox's attach when sandboxed.
-pub fn command(s: &Settings, p: &Plan, r: &Request) -> String {
-    if r.sandbox.is_some() {
-        return format!("{} attach {}", sh_quote(&s.bin.join("crew-sandbox").to_string_lossy()), sh_quote(&p.path.to_string_lossy()));
-    }
+/// the prompt), the harness or profile the request names, or
+/// crew-sandbox's attach when sandboxed.
+pub fn command(s: &Settings, p: &Plan, r: &Request) -> Result<String, String> {
+    launch(s, p, r).map(|(line, _)| line)
+}
+
+/// `command`, with what the launch left out and why (Remote Control off on
+/// a router profile). Refuses what the harness rules refuse (D2, D8).
+pub fn launch(s: &Settings, p: &Plan, r: &Request) -> Result<(String, Vec<String>), String> {
     let name = r.remote.unwrap_or(s.remote).then(|| format!("{}/{}", name_of(&p.repo), p.branch));
-    claude_command(name.as_deref(), r.prompt.as_deref())
+    let attach = || format!("{} attach {}", sh_quote(&s.bin.join("crew-sandbox").to_string_lossy()), sh_quote(&p.path.to_string_lossy()));
+    if r.harness.is_none() && r.profile.is_none() {
+        if r.sandbox.is_some() {
+            return Ok((attach(), vec![]));
+        }
+        return Ok((claude_command(name.as_deref(), r.prompt.as_deref()), vec![]));
+    }
+    let reg = crate::harness::Registry::load(Some(&p.repo))?;
+    let pick = crate::harness::pick_for(&reg, r.harness.as_deref(), r.profile.as_deref())?;
+    let plan = crate::harness::guarding_plan(&p.path);
+    if let Some(e) = crate::harness::refusal(&pick, r.sandbox.is_some(), &p.path, plan.as_deref(), r.ungated) {
+        return Err(e);
+    }
+    if r.sandbox.is_some() {
+        return Ok((attach(), vec![]));
+    }
+    let l = pick.launch_line(&crate::harness::Request { prompt: r.prompt.as_deref(), remote: name.as_deref(), ..Default::default() });
+    Ok((l.marked_line(r.ungated), l.notes))
 }
 
 /// `claude`, named `remote` for Remote Control when given, opening with
@@ -294,6 +322,8 @@ pub const KEPT_AT: &str = "the worktree is kept at";
 
 pub fn create(s: &Settings, r: &Request, open: &Opener, tell: &mut dyn FnMut(Step, Phase, &str)) -> Result<Made, String> {
     let p = plan(s, r)?;
+    // Before anything is made: a refused harness leaves no worktree behind.
+    let (cmd, notes) = launch(s, &p, r)?;
     let mut step = |st: Step, f: &mut dyn FnMut() -> Result<String, String>| -> Result<String, String> {
         tell(st, Phase::Start, "");
         match f() {
@@ -347,11 +377,10 @@ pub fn create(s: &Settings, r: &Request, open: &Opener, tell: &mut dyn FnMut(Ste
         .map_err(kept)?;
     }
 
-    let cmd = command(s, &p, r);
     let mut opened = None;
     step(Step::Workspace, &mut || {
         let (wref, id) = open(&p.path, &cmd)?;
-        let note = wref.clone();
+        let note = if notes.is_empty() { wref.clone() } else { format!("!{wref}: {}", notes.join("; ")) };
         opened = Some((wref, id));
         Ok(note)
     })
@@ -499,12 +528,12 @@ mod tests {
         let (root, s) = fixture("cmd");
         let p = plan(&s, &Request { repo: "app".into(), branch: "x".into(), ..Default::default() }).unwrap();
         let mut r = Request { prompt: Some("fix the -flag, it's broken".into()), ..Default::default() };
-        assert_eq!(command(&s, &p, &r), r"claude --remote-control app/dev/x -- 'fix the -flag, it'\''s broken'");
+        assert_eq!(command(&s, &p, &r).unwrap(), r"claude --remote-control app/dev/x -- 'fix the -flag, it'\''s broken'");
         r.remote = Some(false);
         r.prompt = Some("  ".into());
-        assert_eq!(command(&s, &p, &r), "claude");
+        assert_eq!(command(&s, &p, &r).unwrap(), "claude");
         r.sandbox = Some(SandboxMode::Link);
-        assert!(command(&s, &p, &r).ends_with(&format!("crew-sandbox attach {}", p.path.display())));
+        assert!(command(&s, &p, &r).unwrap().ends_with(&format!("crew-sandbox attach {}", p.path.display())));
         let _ = std::fs::remove_dir_all(root);
     }
 

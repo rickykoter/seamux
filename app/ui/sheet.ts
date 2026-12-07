@@ -8,6 +8,7 @@ import { splitter } from "./splitter";
 import { familyOf, memberState, type FamilyBrief } from "./family";
 import { face, GROUPS, groupOf, jump, ordered, round, WAKE, type GroupId } from "./sheetgroups";
 import { drawBpmn, xmlOf } from "./bpmnview";
+import { GLYPH, glyphSvg, UNGATED, vendorOf, vendorTip, type Vendor } from "./glyphs";
 import { placeFor } from "./linkroute";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
@@ -70,8 +71,10 @@ const ageOf = (secs: number): string => {
 
 /** What a pane's tab says: a Claude by its state (and how long it has
  *  waited), a terminal by what it runs. */
-function tabView(p: Tile): { cls: string; name: string; state: string; tip: string } {
+function tabView(p: Tile): { cls: string; name: string; state: string; tip: string; vendor?: Vendor | null; ungated?: boolean } {
   if (p.agent && p.state !== "ended") {
+    const vendor = vendorOf(p.agent, p.model, p.profile);
+    const v = vendorTip(p.model, p.profile, p.slots, p.ungated);
     const who = p.agent === "claude" ? "Claude" : p.agent;
     const waiting = p.state === "needs_input";
     const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
@@ -80,7 +83,8 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
     const st = waiting ? (wait ? `needs you · ${wait}` : "needs you") : done;
     const said = p.state === "needs_input" ? "needs you" : p.state.replace("_", " ");
     const tasks = p.progress ? " · " + p.progress : "";
-    return { cls: `agent ${p.state}`, name: who, state: st, tip: `${who} · ${said}${wait ? " for " + wait : ""}${tasks}${p.topic ? " · " + p.topic : ""}` };
+    return { cls: `agent ${p.state}`, name: who, state: st, vendor, ungated: !!p.ungated,
+      tip: `${who}${v} · ${said}${wait ? " for " + wait : ""}${tasks}${p.topic ? " · " + p.topic : ""}` };
   }
   // A terminal's stock title says nothing; the folder it is in does.
   const dir = p.cwd.replace(/\/+$/, "").split("/").pop() || "";
@@ -278,7 +282,7 @@ class Chat {
     this.order = this.order.filter((s) => live.has(s));
     const panes = [...this.panes].sort((a, b) => this.order.indexOf(a.surface) - this.order.indexOf(b.surface));
     const views = panes.map((p) => ({ p, ...tabView(p) }));
-    const sig = JSON.stringify([this.surface, views.map((v) => [v.p.surface, v.cls, v.name, v.state, v.tip])]);
+    const sig = JSON.stringify([this.surface, views.map((v) => [v.p.surface, v.cls, v.name, v.state, v.tip, v.vendor, v.ungated])]);
     if (sig === this.tabSig) return this.scrollShown();
     this.tabSig = sig;
     const focused = (document.activeElement as HTMLElement | null)?.closest?.(".sheet-chat-tab") as HTMLElement | null;
@@ -295,6 +299,7 @@ class Chat {
         b.tabIndex = on ? 0 : -1;
         b.title = v.tip;
         if (v.cls.startsWith("term")) b.append(mark("M3.5 2.5 6 5 3.5 7.5"));
+        else if (v.vendor) b.append(glyphSvg(GLYPH[v.vendor], `sheet-chat-tab-glyph ${v.vendor}`));
         else {
           const dot = document.createElement("i");
           dot.className = "sheet-chat-tab-dot";
@@ -304,6 +309,7 @@ class Chat {
         name.className = "sheet-chat-tab-name";
         name.textContent = v.name;
         b.append(name);
+        if (v.ungated) b.append(glyphSvg(UNGATED, "sheet-chat-tab-ungated"));
         if (v.state) {
           const st = document.createElement("span");
           st.className = "sheet-chat-tab-state";
@@ -582,6 +588,8 @@ export class Sheet {
   private lastIn = new Map<GroupId, string>();
   /** A group's list of its tabs, open under its chip. */
   private groupMenu = document.createElement("div");
+  /** A pointer went down in the group list and is not yet up. */
+  private pressedIn = false;
   /** What opened the list, for Escape to give focus back to. */
   private menuFrom: HTMLElement | null = null;
   /** The list last closed, and when: a click on its own count closes it by
@@ -675,6 +683,21 @@ export class Sheet {
     this.groupMenu.setAttribute("role", "menu");
     this.groupMenu.hidden = true;
     this.groupMenu.addEventListener("click", (e) => e.stopPropagation());
+    // A press in the list keeps focus where it is. WebKit (the app) does not
+    // focus a button it clicks, so the press would move focus out of the
+    // list and its focusout would close it before the click landed.
+    this.groupMenu.addEventListener("mousedown", (e) => e.preventDefault());
+    this.groupMenu.addEventListener("pointerdown", () => (this.pressedIn = true));
+    document.addEventListener("pointerup", () => (this.pressedIn = false));
+    // A pointer picks on release, by the item's key: a redraw between press
+    // and release (a page's state moved on) replaces the item, and a click
+    // needs both on the same element. Keys still pick by click (Enter, Space).
+    this.groupMenu.addEventListener("pointerup", (e) => {
+      // Only a press that began in the list: not a drag in from the chip.
+      if (e.button !== 0 || !this.pressedIn) return;
+      const it = (e.target as HTMLElement).closest<HTMLElement>(".sheet-tabmenu-item");
+      if (it?.dataset.key) this.pickFromMenu(it.dataset.key);
+    });
     this.groupMenu.addEventListener("keydown", (e) => {
       const its = [...this.groupMenu.querySelectorAll<HTMLButtonElement>("button")];
       const i = its.indexOf(document.activeElement as HTMLButtonElement);
@@ -1334,15 +1357,18 @@ export class Sheet {
         const i = document.createElement("button");
         i.type = "button";
         i.className = "sheet-tabmenu-item" + (t.key === this.active ? " on" : "");
+        i.dataset.key = t.key;
         i.setAttribute("role", "menuitemradio");
         i.setAttribute("aria-checked", String(t.key === this.active));
-        if (t.waiting) i.append(needsYou());
-        i.append(...tabWords(t));
+        // Every row keeps the dot's place, so the names line up.
+        const slot = document.createElement("span");
+        slot.className = "sheet-tabmenu-dot";
+        if (t.waiting) slot.append(needsYou());
+        i.append(slot, ...tabWords(t));
         i.title = `${t.label}${t.state ? " · " + t.state : ""}${t.waiting ? " · waiting on you" : ""}`;
-        i.addEventListener("click", () => {
-          this.closeGroupMenu();
-          this.pageHidden = false;
-          this.select(t.key, true);
+        // A pointer's pick is pointerup's (above); this is the keyboard's.
+        i.addEventListener("click", (e) => {
+          if (e.detail === 0) this.pickFromMenu(t.key);
         });
         return i;
       }),
@@ -1358,6 +1384,13 @@ export class Sheet {
     this.refilling = false;
     if (focus === "shown") (items.find((i) => i.classList.contains("on")) ?? items[0])?.focus();
     else if (focus >= 0) items[Math.min(focus, items.length - 1)]?.focus();
+  }
+
+  /** A page picked from a group's list: shown, and the list away. */
+  private pickFromMenu(key: string): void {
+    this.closeGroupMenu();
+    this.pageHidden = false;
+    this.select(key, true);
   }
 
   private closeGroupMenu(refocus = false): void {

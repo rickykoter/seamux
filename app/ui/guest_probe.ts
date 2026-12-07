@@ -1,6 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
-import { badge, canRejoin, canType, clock, evidenceAsked, evidenceGroups, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, markAt, seeks, joinHistory, keyGoesOn, next, outText, people, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen } from "./guest_model.ts";
+import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -144,6 +144,23 @@ ok("evidence: a mark sits at its share of the duration, none while it is unknown
 ok("evidence: a link opens only from the guest's own frame and only a listed group",
   evidenceAsked({ evidence: "p/s1" }, true, ["p/s1"]) === "p/s1" && evidenceAsked({ evidence: "p/s1" }, false, ["p/s1"]) === "" &&
   evidenceAsked({ evidence: "p/s9" }, true, ["p/s1"]) === "" && evidenceAsked("p/s1", true, ["p/s1"]) === "" && evidenceAsked({ evidence: 1 }, true, ["1"]) === "");
+
+// Charts: every version, each pane a page.
+const cp = (id: string, chart: string, version: number, pane: string, picked = false): Page => ({ kind: "chart", id, label: chart.toUpperCase(), state: "", stamp: "", chart, version, pane, picked });
+const chartPages = [cp("a1", "a", 1, "Option A"), cp("a2", "a", 2, "Option A"), cp("a2b", "a", 2, "Option B"), cp("b1", "b", 1, "context"), cp("a3", "a", 3, "Option A"), cp("a3b", "a", 3, "Option B")];
+const charts = chartsOf(chartPages);
+ok("charts: grouped by chart, in listed order", charts.map((c) => c.chart).join() === "a,b");
+ok("charts: versions oldest first, panes in order", charts[0].versions.map((v) => `${v.n}:${v.panes.map((p) => p.id).join("+")}`).join() === "1:a1,2:a2+a2b,3:a3+a3b");
+ok("charts: the Charts tab counts charts, not panes", tabsOf(chartPages).find((t) => t.kind === "chart")!.count === 2);
+ok("charts: no pick opens on the latest version's first pane", openingPane(charts[0]) === "a3");
+const pickedCharts = chartsOf(chartPages.map((p) => (p.id === "a2b" ? { ...p, picked: true } : p)));
+ok("charts: the host's pick opens first, even in an older version", openingPane(pickedCharts[0]) === "a2b");
+ok("charts: a version change keeps the pane's name", paneIn(charts[0], 2, "a3b") === "a2b");
+ok("charts: a version without that pane opens its first", paneIn(charts[0], 1, "a3b") === "a1");
+ok("charts: the pane shown survives a refresh", pickChartPane(charts, "a2", "a").pane === "a2");
+ok("charts: a gone pane falls back to its chart's opening pane", JSON.stringify(pickChartPane(charts, "gone", "b")) === JSON.stringify({ chart: "b", pane: "b1" }));
+ok("charts: nothing shown yet opens the first chart", pickChartPane(charts, "", "").pane === "a3" && pickChartPane([], "", "").pane === "");
+ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart", "x"), pg("chart", "y")]).length === 2);
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

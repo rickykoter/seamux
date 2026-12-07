@@ -3587,7 +3587,7 @@ if (want("bench")) {
   fs.writeFileSync(fake, `#!/usr/bin/env node
 const fs = require("fs");
 const input = fs.readFileSync(0, "utf8");
-fs.appendFileSync(${JSON.stringify(flog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).filter(k => /^LOOKOUT_|^CLAUDECODE$/.test(k)), input }) + "\\n");
+fs.appendFileSync(${JSON.stringify(flog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).filter(k => /^LOOKOUT_|^CLAUDECODE$|^SEAMUX_PROFILE_PROBE$/.test(k)), input }) + "\\n");
 let v;
 if (/Try to refute it/.test(input) && process.env.FAKE_SKEPTIC_FAIL && /store\.put rejects/.test(input)) {
   process.stdout.write(JSON.stringify({ type: "result", is_error: true, result: "overloaded", total_cost_usd: 0 }));
@@ -3655,6 +3655,21 @@ process.stdout.write(JSON.stringify({ type: "result", is_error: false, structure
   ok("bench: a skeptic call that fails makes its run failed, not a wrong verdict, and record then writes nothing",
     failed.status === 1 && /1 skeptic call\(s\) gave no verdict \(s-unsure: overloaded\)/.test(failed.stdout) && /no baseline was written/.test(failed.stdout) &&
     fs.readFileSync(baseFile, "utf8") === before, failed.stdout + failed.stderr);
+  const fakeSx = path.join(TMP, "fake-seamux");
+  fs.writeFileSync(fakeSx, `#!/bin/sh\necho '{"SEAMUX_PROFILE_PROBE":"routed","LOOKOUT_REVIEWS_DIR":"/elsewhere"}'\n`, { mode: 0o755 });
+  fs.writeFileSync(flog, "");
+  const viaProfile = spawnSync("node", [path.join(HERE, "lookout.mjs"), "bench", "run", "--runs", "1", "--case", "skeptic-verdicts", "--profile", "local", "--json"],
+    { encoding: "utf8", env: { ...benchEnv, SEAMUX_BIN: fakeSx }, cwd: TMP });
+  const pcalls = fs.readFileSync(flog, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l));
+  ok("bench: --profile merges the profile's env into every claude call, never over the bench's own store, and says so in the result",
+    viaProfile.status === 0 && pcalls.length > 0 && pcalls.every(c => c.env.includes("SEAMUX_PROFILE_PROBE")) && JSON.parse(viaProfile.stdout).profile === "local" &&
+    (!fs.existsSync("/elsewhere")),
+    viaProfile.stdout.slice(0, 300) + viaProfile.stderr);
+  const head = B.report({ ...JSON.parse(viaProfile.stdout), cases: {} }).split("\n")[0];
+  ok("bench: a profile run's header names the profile and its slot, and says the cost is Claude Code's estimate",
+    /^lookout bench: profile local \(its sonnet slot\)/.test(head) && /cost as Claude Code prices it \$[\d.]+ \(the router bills its own\)/.test(head), head);
+  ok("bench: record refuses --profile, since a baseline is Claude's own",
+    spawnSync("node", [path.join(HERE, "lookout.mjs"), "bench", "record", "--profile", "local"], { encoding: "utf8", env: { ...benchEnv, SEAMUX_BIN: fakeSx }, cwd: TMP }).status === 2);
   ok("bench: each recorded case carries its own stamp", saved && Object.values(saved.cases).every(c => c.at && c.engine && c.model === "sonnet" && c.effort === "medium"));
   ok("bench: the temp folder is removed after a run", !fs.readdirSync(os.tmpdir()).some(n => n.startsWith("lookout-bench-") &&
     calls.some(c => c.cwd.includes(n))));

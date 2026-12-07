@@ -206,7 +206,8 @@ pub async fn pty_detach(id: u32) {
 #[tauri::command]
 pub async fn native_session(workspace_id: String, cwd: String, resume: Option<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let claude = seamux_app::pty::claude_line(resume.as_deref())?;
+        // On the harness the session's pane file names; plain Claude otherwise.
+        let claude = crew_core::harness::resume_session(resume.as_deref(), Some(std::path::Path::new(&cwd)))?;
         seamux_app::backend::get()?.start_session(&workspace_id, &cwd, &claude)
     })
         .await

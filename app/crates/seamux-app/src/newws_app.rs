@@ -24,6 +24,55 @@ pub struct Options {
     sandbox: bool,
 }
 
+/// One choice in the form's Model row.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRow {
+    /// "" for plain Claude, `harness:NAME` or `profile:NAME`.
+    value: String,
+    label: String,
+    /// A profile's slot map, "opus → x, haiku → y".
+    slots: Option<String>,
+    /// It runs Claude Code (plain or a profile), so hooks and the
+    /// sandbox's rules are Claude's.
+    claude: bool,
+    /// A profile pointed at a router: Remote Control is off.
+    routed: bool,
+}
+
+/// The Model row's choices for a repo: Claude on your login, then each
+/// profile, then each other harness that is installed (D7).
+pub fn model_rows(reg: &crew_core::harness::Registry, installed: &dyn Fn(&crew_core::harness::Harness) -> bool) -> Vec<ModelRow> {
+    let mut rows = vec![ModelRow { value: String::new(), label: "Claude (your login)".into(), slots: None, claude: true, routed: false }];
+    for p in &reg.profiles {
+        let pick = crew_core::harness::Pick { harness: reg.harness("claude").unwrap_or(&reg.harnesses[0]), profile: Some(p) };
+        let slots = p.slots.iter().map(|(s, m)| format!("{s} → {m}")).collect::<Vec<_>>().join(", ");
+        rows.push(ModelRow { value: format!("profile:{}", p.name), label: format!("{} (profile)", p.name), slots: (!slots.is_empty()).then_some(slots), claude: true, routed: pick.routed() });
+    }
+    for h in reg.harnesses.iter().filter(|h| h.kind != crew_core::harness::Kind::Claude && installed(h)) {
+        let label = match h.kind {
+            crew_core::harness::Kind::OpenCode => "OpenCode".to_string(),
+            crew_core::harness::Kind::Agy => "Antigravity (agy)".to_string(),
+            _ => h.name.clone(),
+        };
+        rows.push(ModelRow { value: format!("harness:{}", h.name), label, slots: None, claude: false, routed: false });
+    }
+    rows
+}
+
+/// The Model row's choices for the repo at `path` (its own models file
+/// layered under yours).
+#[tauri::command]
+pub async fn new_ws_models(path: String) -> Result<Vec<ModelRow>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = (!path.is_empty()).then(|| std::path::PathBuf::from(&path));
+        let reg = crew_core::harness::Registry::load(dir.as_deref())?;
+        Ok(model_rows(&reg, &crew_core::harness::installed))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The repos to offer and the defaults the form starts from.
 #[tauri::command]
 pub async fn new_ws_options() -> Result<Options, String> {
@@ -49,6 +98,9 @@ pub struct Form {
     /// "link" or "isolated"; none for no sandbox.
     sandbox: Option<String>,
     remote: Option<bool>,
+    /// The Model row's pick: a harness or a profile, neither for Claude.
+    harness: Option<String>,
+    profile: Option<String>,
 }
 
 /// One step's news, as the form draws it.
@@ -77,7 +129,18 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
     if sandbox.is_some() && form.prompt.as_deref().is_some_and(|p| !p.trim().is_empty()) {
         return Err("a sandboxed workspace cannot take a first prompt yet".into());
     }
-    let req = Request { repo: form.repo, branch: form.branch, base: form.base, prompt: form.prompt, sandbox, remote: form.remote };
+    let some = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
+    let req = Request {
+        repo: form.repo,
+        branch: form.branch,
+        base: form.base,
+        prompt: form.prompt,
+        sandbox,
+        remote: form.remote,
+        harness: some(form.harness),
+        profile: some(form.profile),
+        ..Default::default()
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let s = Settings::from_env();
         let mut tell = |st: Step, ph: Phase, detail: &str| {
@@ -101,4 +164,30 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_model_row_lists_claude_then_profiles_then_installed_harnesses() {
+        let d = std::env::temp_dir().join(format!("sx-newws-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let user = d.join("models.json");
+        std::fs::write(&user, serde_json::json!({"schema": crew_core::harness::SCHEMA, "profiles": {
+            "lab": {"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000"}, "slots": {"haiku": "q", "opus": "g"}},
+            "plain": {"configDir": "~/.claude-alt"}}}).to_string()).unwrap();
+        let reg = crew_core::harness::Registry::load_from(Some(&user), None).unwrap();
+        let rows = model_rows(&reg, &|h| h.name == "opencode");
+        let vals: Vec<&str> = rows.iter().map(|r| r.value.as_str()).collect();
+        assert_eq!(vals, ["", "profile:lab", "profile:plain", "harness:opencode"], "agy isn't installed, so it isn't offered");
+        assert_eq!(rows[0].label, "Claude (your login)");
+        let lab = &rows[1];
+        assert_eq!((lab.slots.as_deref(), lab.claude, lab.routed), (Some("haiku → q, opus → g"), true, true));
+        assert_eq!((rows[2].slots.clone(), rows[2].routed), (None, false), "a profile with no router keeps Remote Control");
+        assert_eq!((rows[3].label.as_str(), rows[3].claude), ("OpenCode", false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

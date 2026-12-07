@@ -765,6 +765,12 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                     if let Some(cs) = p.at_cs {
                         o["at"] = json!(f64::from(cs) / 100.0);
                     }
+                    if let Some(c) = &p.pane {
+                        o["chart"] = json!(c.chart);
+                        o["version"] = json!(c.version);
+                        o["pane"] = json!(pages::scrub(&c.pane));
+                        o["picked"] = json!(c.picked);
+                    }
                     o
                 })
                 .collect();
@@ -795,7 +801,12 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                 }
                 if mime.starts_with("text/html") {
                     let body = pages::scrub_html(&String::from_utf8_lossy(&std::fs::read(&file)?));
-                    return respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), pages::page_headers());
+                    // A file-backed page: a chart pane wears chartroom's pane
+                    // policy, any other page_headers. (A page the app renders
+                    // itself, the PR card, scenarios and artifacts, was
+                    // answered above with card_headers.)
+                    let headers = if *kind == "chart" { pages::chart_headers() } else { pages::page_headers() };
+                    return respond_with(conn, 200, "text/html; charset=utf-8", body.as_bytes(), headers);
                 }
                 return serve_media(conn, &file, &mime, range);
             }

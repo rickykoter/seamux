@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use crate::wall::{Source, SourceError};
 
 pub use crew_core::backend::current_list_of as current_of;
-use crew_core::backend::pane_state as agent_state;
+use crew_core::backend::pane_agent;
 
 /// workspace.list's shape for the backend's workspaces.
 pub fn workspaces_of(rows: &[WorkspaceRow]) -> Value {
@@ -47,7 +47,9 @@ impl TmuxSource {
 impl Source for TmuxSource {
     fn current(&self) -> Result<Value, SourceError> {
         let (_, panes) = self.backend.rows_within(self.max_age).map_err(SourceError)?;
-        Ok(current_of(&panes, &|p| agent_state(&self.state_dir, p)))
+        // Each pane's agent as its launch marked it (claude, agy, ...), with
+        // its model, profile and ungated mark for the tab's glyph.
+        Ok(crew_core::backend::current_list_with(&panes, &|p| pane_agent(&self.state_dir, p)))
     }
     fn workspaces(&self) -> Result<Value, SourceError> {
         self.backend.rows_within(self.max_age).map(|(w, _)| workspaces_of(&w)).map_err(SourceError)

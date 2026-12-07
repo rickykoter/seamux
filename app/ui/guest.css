@@ -71,6 +71,18 @@ body {
   background: var(--card); color: var(--fg); font: var(--fs-2, 12px) -apple-system, system-ui, sans-serif;
 }
 .page-state { color: var(--muted); font-size: var(--fs-1, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-nav { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.chart-nav[hidden] { display: none; }
+.chart-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.chart-chip {
+  height: 22px; padding: 0 9px; border-radius: 11px; border: 1px solid var(--line); cursor: pointer;
+  background: transparent; color: var(--muted); font: 500 var(--fs-1, 11px) -apple-system, system-ui, sans-serif;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.chart-chip:hover { color: var(--fg); }
+.chart-chip.on { color: var(--fg); background: var(--card); border-color: var(--accent); }
+.chart-pick { font-size: 10px; color: var(--accent); }
+.chart-latest { margin-left: auto; color: var(--muted); font-size: var(--fs-1, 11px); }
 .page-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
 #pages-empty svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; opacity: 0.7; }
 

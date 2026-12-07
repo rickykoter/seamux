@@ -185,19 +185,26 @@ export function keyGoesOn(level: Level): boolean {
 // lists for the workspace, in tabs by kind.
 
 export type PageKind = "ask" | "plan" | "review" | "pr" | "chart" | "media" | "evidence" | "scenarios" | "artifacts";
+/** A page as the server lists it. A chart pane also says which chart,
+ *  version and pane it is, and whether it is the one the host picked. The
+ *  judge's evidence says its scenario ("<slug>/<id>"), that group's heading,
+ *  and a still's moment in the group's video, in seconds. */
 export type Page = {
   kind: PageKind;
   id: string;
   label: string;
   state: string;
   stamp: string;
-  /** The judge's evidence: its scenario ("<slug>/<id>"), that group's
-   *  heading, and a still's moment in the group's video, in seconds. */
+  chart?: string;
+  version?: number;
+  pane?: string;
+  picked?: boolean;
   group?: string;
   groupLabel?: string;
   at?: number;
 };
-export type Tab = { kind: PageKind; label: string; pages: Page[] };
+/** A tab; `count` is how many things it holds (charts, not their panes). */
+export type Tab = { kind: PageKind; label: string; pages: Page[]; count: number };
 
 /** The tabs in the order they show, and what each is called. */
 export const TABS: [PageKind, string][] = [
@@ -216,7 +223,62 @@ export const TABS: [PageKind, string][] = [
  *  each holding its pages in the order the server listed them. A kind the
  *  page doesn't know is left out. */
 export function tabsOf(pages: Page[]): Tab[] {
-  return TABS.map(([kind, label]) => ({ kind, label, pages: pages.filter((p) => p.kind === kind) })).filter((t) => t.pages.length > 0);
+  return TABS.map(([kind, label]) => {
+    const mine = pages.filter((p) => p.kind === kind);
+    return { kind, label, pages: mine, count: kind === "chart" ? chartsOf(mine).length : mine.length };
+  }).filter((t) => t.pages.length > 0);
+}
+
+/** A chart: its panes by version, oldest version first. */
+export type Chart = { chart: string; label: string; versions: { n: number; panes: Page[] }[] };
+
+/** The charts among `pages`, in the order first listed. A page without a
+ *  chart id is a chart of its own, with one version. */
+export function chartsOf(pages: Page[]): Chart[] {
+  const out: Chart[] = [];
+  const by = new Map<string, Chart>();
+  for (const p of pages) {
+    const key = p.chart || p.id;
+    let c = by.get(key);
+    if (!c) {
+      c = { chart: key, label: p.label, versions: [] };
+      by.set(key, c);
+      out.push(c);
+    }
+    const n = p.version ?? 0;
+    let v = c.versions.find((x) => x.n === n);
+    if (!v) {
+      v = { n, panes: [] };
+      c.versions.push(v);
+    }
+    v.panes.push(p);
+  }
+  for (const c of out) c.versions.sort((a, b) => a.n - b.n);
+  return out;
+}
+
+/** The pane a chart opens on: the host's pick, else its latest version's
+ *  first pane. */
+export function openingPane(c: Chart): string {
+  for (const v of c.versions) for (const p of v.panes) if (p.picked) return p.id;
+  return c.versions[c.versions.length - 1]?.panes[0]?.id ?? "";
+}
+
+/** Moving to version `n` from pane `from`: the pane of the same name in
+ *  that version, else its first. */
+export function paneIn(c: Chart, n: number, from: string): string {
+  const name = c.versions.flatMap((v) => v.panes).find((p) => p.id === from)?.pane;
+  const v = c.versions.find((x) => x.n === n);
+  return (v?.panes.find((p) => p.pane === name) ?? v?.panes[0])?.id ?? "";
+}
+
+/** The chart and pane to show: the pane shown before while it is listed;
+ *  else the chart shown before, on its opening pane; else the first
+ *  chart's. */
+export function pickChartPane(charts: Chart[], shown: string, chart: string): { chart: string; pane: string } {
+  for (const c of charts) if (c.versions.some((v) => v.panes.some((p) => p.id === shown))) return { chart: c.chart, pane: shown };
+  const c = charts.find((x) => x.chart === chart) ?? charts[0];
+  return c ? { chart: c.chart, pane: openingPane(c) } : { chart: "", pane: "" };
 }
 
 /** The tab to show: the one shown before while it still has pages, else

@@ -401,11 +401,17 @@ pub fn board_state(s: &Shell) -> &'static str {
 
 /// The transcript of `session`: `~/.claude/projects/<any>/<session>.jsonl`.
 pub fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
+    transcript_in(&home.join(".claude"), session)
+}
+
+/// The transcript of `session` under a Claude config folder (`~/.claude`,
+/// or a profile's CLAUDE_CONFIG_DIR): `<config>/projects/<any>/<session>.jsonl`.
+pub fn transcript_in(config: &Path, session: &str) -> Option<PathBuf> {
     if session.is_empty() || session.contains('/') {
         return None;
     }
     let name = format!("{session}.jsonl");
-    std::fs::read_dir(home.join(".claude/projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+    std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
 }
 
 /// The last `max` bytes of a shell's output, from a line start where it can.
@@ -543,6 +549,21 @@ mod tests {
         let sh = &s.list[0];
         assert_eq!((sh.status.as_str(), sh.exit), ("failed", Some(1)));
         assert_eq!(sh.ended, Some(1_794_391_500_000));
+    }
+
+    #[test]
+    fn a_transcript_is_found_under_a_profiles_config_folder() {
+        let d = std::env::temp_dir().join(format!("bgshells-tr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let id = "21b4ad73-7b2a-4926-a7dc-33f10ebfac32";
+        let routed = d.join("claude-router");
+        std::fs::create_dir_all(routed.join("projects/-w-shop")).unwrap();
+        std::fs::write(routed.join(format!("projects/-w-shop/{id}.jsonl")), "{}\n").unwrap();
+        assert_eq!(transcript_in(&routed, id), Some(routed.join(format!("projects/-w-shop/{id}.jsonl"))));
+        assert_eq!(transcript_of(&d, id), None, "~/.claude/projects does not hold it");
+        assert_eq!(transcript_in(&routed, "../x"), None);
+        assert_eq!(transcript_in(&routed, ""), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

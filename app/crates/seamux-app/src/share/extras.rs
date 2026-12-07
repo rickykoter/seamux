@@ -9,14 +9,15 @@
 //! verdicts, the judge's evidence) and its state (a plan's artifact).
 //! A file-backed page carries its path and type only inside the app; a
 //! guest names it by `file_id`. Only pictures and recordings are served as
-//! media, and a chart pane (written by an agent) only as a sandboxed page.
+//! media, and a chart pane (written by an agent) only as a sandboxed page:
+//! every version of a chart, each of its panes a page of its own.
 //! A file the Wake records more than once is listed once.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::pages::{artifact_url_ok, artifacts_page, file_id, scenarios_page, PageRef};
+use super::pages::{artifact_url_ok, artifacts_page, file_id, scenarios_page, ChartPane, PageRef};
 
 /// A Wake row as this module needs it.
 #[derive(Clone, Debug, Default)]
@@ -117,31 +118,73 @@ pub fn extra_pages(slugs: &[String], wake: &[WakeItem], roots: &[PathBuf]) -> Ve
     out
 }
 
-/// Each chart's latest version: its chosen pane, else its first.
+/// The most panes one chart offers a guest: past it, the oldest versions go.
+pub const CHART_PANES_MAX: usize = 60;
+
+/// Every version of each chart, each pane a page, oldest version first and
+/// each version's panes in chartroom's order. The pane the host picked
+/// (chart.json `chosen`: {version, pane}) is marked.
 fn charts(wake: &[WakeItem]) -> Vec<PageRef> {
     let mut seen = std::collections::HashSet::new();
     wake.iter()
         .filter(|w| w.kind == "chart" && seen.insert(w.path.clone()))
-        .filter_map(|w| {
-            let dir = Path::new(&w.path);
-            let within = [std::fs::canonicalize(dir).ok()?];
-            let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("chart.json")).ok()?).ok()?;
-            let latest = std::fs::read_dir(dir)
-                .ok()?
-                .flatten()
-                .filter_map(|e| {
-                    let n = e.file_name().to_str()?.strip_prefix('v')?.parse::<u32>().ok()?;
-                    e.path().is_dir().then_some((n, e.path()))
-                })
-                .max_by_key(|(n, _)| *n)?;
-            let mut panes: Vec<PathBuf> = std::fs::read_dir(&latest.1).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "html")).collect();
-            panes.sort();
-            let chosen = meta["chosen"].as_str().unwrap_or("");
-            let pane = panes.iter().find(|p| p.file_stem().is_some_and(|s| s == chosen)).or(panes.first())?.clone();
-            let title = meta["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(&w.title).to_string();
-            file_page("chart", &title, &format!("v{}", latest.0), pane, "text/html; charset=utf-8", &within)
-        })
+        .flat_map(|w| chart_panes(w).unwrap_or_default())
         .collect()
+}
+
+/// One chart's panes. The versions come from chart.json's `versions`
+/// (chartroom store.mjs addVersion); a chart.json without them falls back
+/// to the v<n> folders, each .html in one a pane named by its file.
+fn chart_panes(w: &WakeItem) -> Option<Vec<PageRef>> {
+    let dir = Path::new(&w.path);
+    let real_dir = std::fs::canonicalize(dir).ok()?;
+    let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("chart.json")).ok()?).ok()?;
+    let title = meta["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(&w.title).to_string();
+    let chosen = (meta["chosen"]["version"].as_u64(), meta["chosen"]["pane"].as_str());
+    // (version, key, label, file)
+    let mut panes: Vec<(u64, String, String, PathBuf)> = Vec::new();
+    if let Some(vs) = meta["versions"].as_array().filter(|v| !v.is_empty()) {
+        for v in vs {
+            let Some(n) = v["n"].as_u64() else { continue };
+            for p in v["panes"].as_array().into_iter().flatten() {
+                let (Some(key), Some(file)) = (p["key"].as_str(), p["file"].as_str()) else { continue };
+                let label = p["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(key);
+                panes.push((n, key.into(), label.into(), dir.join(file)));
+            }
+        }
+    } else {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let Some(n) = e.file_name().to_str().and_then(|n| n.strip_prefix('v')).and_then(|n| n.parse::<u64>().ok()) else { continue };
+            let mut files: Vec<PathBuf> = std::fs::read_dir(e.path()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "html")).collect();
+            files.sort();
+            for f in files {
+                let key = f.file_stem()?.to_string_lossy().into_owned();
+                panes.push((n, key.clone(), key, f));
+            }
+        }
+    }
+    // Oldest version first; within one, the order chartroom gave.
+    panes.sort_by_key(|p| p.0);
+    let skip = panes.len().saturating_sub(CHART_PANES_MAX);
+    let chart = file_id(&real_dir);
+    let within = [real_dir];
+    // A page's id is its real file's: two entries naming one file are one
+    // page, the first (chartroom gives each version its own files).
+    let mut ids = std::collections::HashSet::new();
+    Some(
+        panes
+            .into_iter()
+            .skip(skip)
+            .filter_map(|(n, key, label, file)| {
+                let mut page = file_page("chart", &title, &format!("v{n} · {label}"), file, "text/html; charset=utf-8", &within)?;
+                if !ids.insert(page.id.clone()) {
+                    return None;
+                }
+                page.pane = Some(ChartPane { chart: chart.clone(), version: n, picked: chosen == (Some(n), Some(key.as_str())), pane: label });
+                Some(page)
+            })
+            .collect(),
+    )
 }
 
 /// The most pictures and recordings a guest is offered, newest first: the
@@ -431,5 +474,58 @@ mod tests {
         assert!(html.contains("data-group=\"plan/s1\"") && !html.contains("data-group=\"plan/s2\""));
         assert!(html.contains("parent.postMessage({evidence:a.dataset.group},\"*\")"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn chart_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("seamux-chart-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn row(d: &Path) -> WakeItem {
+        WakeItem { kind: "chart".into(), title: "t".into(), path: d.to_string_lossy().into_owned(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_chart_without_a_versions_list_shows_its_version_folders() {
+        let d = chart_dir("folders");
+        for (v, f) in [("v1", "x.html"), ("v2", "a.html"), ("v2", "b.html"), ("v2", "notes.txt")] {
+            std::fs::create_dir_all(d.join(v)).unwrap();
+            std::fs::write(d.join(v).join(f), "<p>pane</p>").unwrap();
+        }
+        std::fs::write(d.join("chart.json"), r#"{"title":"Old","chosen":null}"#).unwrap();
+        let got: Vec<(u64, String, bool)> = charts(&[row(&d)]).into_iter().map(|p| p.pane.map(|c| (c.version, c.pane, c.picked)).unwrap()).collect();
+        assert_eq!(got, vec![(1, "x".into(), false), (2, "a".into(), false), (2, "b".into(), false)]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn two_entries_naming_one_file_are_one_page() {
+        let d = chart_dir("same");
+        std::fs::create_dir_all(d.join("v1")).unwrap();
+        std::fs::write(d.join("v1/a.html"), "<p>a</p>").unwrap();
+        let pane = serde_json::json!({"key": "a", "label": "A", "file": "v1/a.html"});
+        std::fs::write(d.join("chart.json"), serde_json::json!({"title": "Same", "versions": [{"n": 1, "panes": [pane]}, {"n": 2, "panes": [pane]}]}).to_string()).unwrap();
+        let got = charts(&[row(&d)]);
+        assert_eq!(got.iter().map(|p| p.pane.as_ref().unwrap().version).collect::<Vec<_>>(), vec![1]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_long_chart_keeps_its_newest_panes() {
+        let d = chart_dir("long");
+        let mut versions = Vec::new();
+        for n in 1..=CHART_PANES_MAX as u64 + 10 {
+            std::fs::create_dir_all(d.join(format!("v{n}"))).unwrap();
+            std::fs::write(d.join(format!("v{n}/a.html")), "<p>a</p>").unwrap();
+            versions.push(serde_json::json!({"n": n, "panes": [{"key": "a", "label": "A", "file": format!("v{n}/a.html")}]}));
+        }
+        std::fs::write(d.join("chart.json"), serde_json::json!({"title": "Long", "versions": versions}).to_string()).unwrap();
+        let got = charts(&[row(&d)]);
+        assert_eq!(got.len(), CHART_PANES_MAX);
+        assert_eq!(got.first().and_then(|p| p.pane.as_ref()).map(|c| c.version), Some(11), "the oldest go first");
+        assert_eq!(got.last().and_then(|p| p.pane.as_ref()).map(|c| c.version), Some(CHART_PANES_MAX as u64 + 10));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
