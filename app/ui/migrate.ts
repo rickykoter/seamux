@@ -10,13 +10,14 @@
 // the banner restarts it when it gets there. × forgets a row.
 // It asks again whenever the registry changes (hub:reg), so it shows the
 // moment the tmux server dies, not only at launch. A tucked worktree's
-// session is counted on the line ("and 1 tucked (stays tucked)") but never named, and the
-// one-click "all" restarts it too: it comes back still tucked.
+// session is counted on the line ("and 1 tucked (stays tucked)") but never
+// named, not even when its restart fails, and the one-click "all" restarts
+// it too: it comes back still tucked.
 // Later hides the banner until a session it did not show stops (or the next
 // launch), and it hides itself once
 // nothing is left to restart (after a line on how it went). When all that is
 // left failed, the line says so with Try again and Dismiss, and the list
-// names each failure on its own row with its own Try again: a failed
+// names each untucked failure on its own row with its own Try again: a failed
 // restart stays on offer (the registry keeps its gone pane), so trying again
 // is the same apply.
 import { invoke } from "@tauri-apps/api/core";
@@ -280,12 +281,12 @@ export class MigrateBanner {
   }
 
   /** The list's rows: every offer still shown but a tucked one (counted on
-   *  the line, never named, unless it failed), and any failure the backend
-   *  no longer lists (kept to try again). */
+   *  the line, never named, failed or not), and any untucked failure the
+   *  backend no longer lists (kept to try again). */
   private rows(): Offer[] {
-    const offers = this.shown().filter((o) => !o.tucked || this.failed.has(key(o)));
+    const offers = this.shown().filter((o) => !o.tucked);
     const listed = new Set(offers.map(key));
-    const gone = [...this.failedOffers].filter(([k]) => !listed.has(k) && !this.skipped.has(k)).map(([, o]) => o);
+    const gone = [...this.failedOffers].filter(([k, o]) => !o.tucked && !listed.has(k) && !this.skipped.has(k)).map(([, o]) => o);
     return [...offers, ...gone];
   }
 
@@ -356,13 +357,18 @@ export class MigrateBanner {
       this.el.hidden = false;
       this.el.classList.remove("done");
       this.el.classList.add("failed");
-      this.setLine(this.failed.size === 1 ? "1 did not come back" : `${this.failed.size} did not come back`, `${this.failed.size} failed`);
-      this.line.title = [...this.failed.values()].join("\n");
+      // Tucked failures are counted apart, never named.
+      const ft = [...this.failedOffers.values()].filter((o) => o.tucked).length;
+      const n = this.failed.size;
+      const of = ft ? (ft === n ? ` (${ft === 1 ? "tucked" : "all tucked"})` : ` (${ft} tucked)`) : "";
+      this.setLine(`${n} did not come back${of}`, `${n} failed${of}`, `${n} failed`);
+      const named = [...this.failed].filter(([k]) => !this.failedOffers.get(k)?.tucked).map(([, why]) => why);
+      this.line.title = [...named, ...(ft ? [ft === 1 ? "1 tucked session could not restart" : `${ft} tucked sessions could not restart`] : [])].join("\n");
       this.later.textContent = "Dismiss";
       this.later.title = "Hide this until the app starts again";
       const retry = this.retryable().length;
       this.retry.textContent = retry > 1 ? "Try all again" : "Try again";
-      this.acts(...(retry ? [this.retry] : []), this.review, this.later);
+      this.acts(...(retry ? [this.retry] : []), ...(this.rows().length ? [this.review] : []), this.later);
       this.drawList();
       return;
     }
@@ -372,7 +378,7 @@ export class MigrateBanner {
       // Trying again one the backend no longer lists: wait for its answer.
       this.setLine("Trying again…", "Trying again…");
       this.line.title = "";
-      this.acts(this.review);
+      this.acts(...(this.rows().length ? [this.review] : []));
       this.drawList();
       return;
     }
@@ -612,7 +618,9 @@ export class MigrateBanner {
         // path, and never a title too short to tell apart ("a").
         const esc = o.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const why = o.title.length >= 3 ? String(e).replace(new RegExp(`(?<![\\w./-])${esc}(?![\\w./-])`, "g"), "it") : String(e);
-        this.failed.set(k, `${name}: ${why}`);
+        // A tucked one is never named, here either (the error can carry
+        // its worktree's path): only that one tucked session failed.
+        this.failed.set(k, o.tucked ? "a tucked session could not restart" : `${name}: ${why}`);
         this.failedOffers.set(k, o);
       }
     } finally {
