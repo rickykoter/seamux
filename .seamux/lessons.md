@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L27 -->
+<!-- next: L28 -->
 
 ## L1
 applies: **
@@ -155,3 +155,9 @@ applies: app/crates/**, crew/**
 from: remove-cmux inc 10 (retry cd1a45226), 2026-12-05
 
 When a behavior moves off a retired backend, carry over how that backend recorded the fact it acts on (cmux's custom_title for a person's title), not a guess from other fields. A guess fails on records written without the mark.
+
+## L27
+applies: **
+from: tmux-server-survival (correction cba01f5cf), 2026-12-07
+
+Before editing a file the increment did not list, run deep-plan policy show <file>; on an auto-go increment, a supervised path stops for the person's go first.
