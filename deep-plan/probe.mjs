@@ -9993,8 +9993,11 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       console.log(JSON.stringify({ two: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/b.webm" }, { path: "s1/1.png", at: 2, video: "s1/b.webm" },
         { path: "s1/2.png", at: 3, video: "s1/c.webm" }, { path: "s1/3.png", at: "4" }] }, d),
         none: listedEvidence({ id: "s1", evidence: [{ path: "s1/1.png", at: 2 }] }, d),
+        one: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/1.png", at: 7.2, video: "s1/a.webm" }, { path: "s1/2.png", at: 1 }] }, d),
         unnamed: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/b.webm" }, { path: "s1/1.png", at: 2 }] }, d),
         capped: holdToEvidence({ id: "s1", score: 1, kind: "ui", evidence: [{ path: "s1/a.webm" }, { path: "s1/1.png", at: 2 }] }, d, 0.8, new Set(["s1/1.png"])) }));`], { encoding: "utf8" }).stdout || "{}");
+    ok("scenarios video: with one recording a still that names it keeps the link, and one that names none keeps only its time (scenario s3)",
+      held2.one && held2.one[1].at === 7.2 && held2.one[1].video === "s1/a.webm" && held2.one[2].at === 1 && !("video" in held2.one[2]), JSON.stringify(held2.one));
     ok("scenarios video: with two recordings a still names its own; an unknown recording, a string at, or no recording at all drop the time",
       held2.two && held2.two[2].at === 2 && held2.two[2].video === "s1/b.webm" && held2.two[3].at === undefined && held2.two[4].at === undefined &&
       held2.none && held2.none[0].at === undefined && held2.none[0].path === "s1/1.png", JSON.stringify(held2));

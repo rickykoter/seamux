@@ -156,6 +156,19 @@ a different model judge them by running the change in a throwaway
 worktree, with the person's stores swapped for temp folders. The builder
 learns only each title, its score and the hints you allowed.
 
+**What the judge kept.** The judge saves what it judged by: screenshots,
+logs, and for a scenario about a page, a video of the whole session. Each
+screenshot records its moment in that video. A page scenario that passes
+with no video still passes, and the check run counts how many kept none.
+On the scenarios page each score's video comes first, with a mark at each
+screenshot's moment; a click on a screenshot moves the video there and
+pauses it, and its expand button opens it full size. The page refreshes
+itself when a new verdict or revision lands. `deep-plan proof --attach`
+puts the same video and screenshots on the PR, each screenshot captioned
+with its time; a video over 10 MB is left out with a note.
+
+![the scenarios page for a passing scenario, "A saved note survives a reload": the judge's video of the session first, paused at 0:03 with the note saved, four marks under it, then the four screenshots at 0:00, 0:02, 0:03 and 0:03, the third outlined as the one the video is at](docs/img/scenarios-video.png)
+
 **A policy per path.** `.seamux/policy.json` sets how far work on each
 path goes alone: `supervised`, `auto-go`, `auto-pr` or `auto-merge`. It is
 read from the base branch, so a branch cannot raise its own level, and a

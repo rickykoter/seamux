@@ -86,7 +86,8 @@ export const JUDGE_SCHEMA = {
 // `kept`, when given, is the set of paths the sealed copy holds: a file
 // the copy dropped (past its cap) or lost does not back a score.
 // A still's at (its seconds into the recording) and video (which
-// recording, when the scenario kept more than one) are kept only when at
+// recording; required when the scenario kept more than one, kept whenever
+// it names a listed one, scenario s3) are kept only when at
 // is a number from 0 and video names a listed recording of the same
 // scenario; otherwise they go and the still stays. With more than one
 // recording, a still that names none loses its time too.
@@ -121,7 +122,7 @@ export function listedEvidence(g, evRoot) {
       if (!video || !videos.has(video)) return x;
     }
     if (videos.size > 1 && !video) return x;
-    return { ...x, at, ...(video && videos.size > 1 ? { video } : {}) };
+    return { ...x, at, ...(video ? { video } : {}) };
   });
 }
 export function holdToEvidence(g, evRoot, th, kept) {
