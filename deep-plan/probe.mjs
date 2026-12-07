@@ -10104,13 +10104,15 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       v.scores[1].noVideo === true && /No video of this session was kept/.test(vpg.slice(vpg.indexOf("R-VPAGE-B"))) &&
       /button\.ev-expand/.test(vpg) && /v\.currentTime=Number\(a\.dataset\.at\);v\.pause\(\)/.test(vpg) && /seekable\.end/.test(vpg), vpg.slice(-3000));
     const vf = (range) => fetch(`${VB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${vst}/${a}/video.webm`)}`, range ? { headers: { Range: range } } : {});
-    const whole = await vf(), part = await vf("bytes=0-3"), open = await vf("bytes=10-"), last = await vf("bytes=-4"), past = await vf("bytes=99-"), many = await vf("bytes=0-1,3-4");
+    const whole = await vf(), part = await vf("bytes=0-3"), open = await vf("bytes=10-"), last = await vf("bytes=-4"), past = await vf("bytes=99-"), many = await vf("bytes=0-1,3-4"), back = await vf("bytes=5-2");
     ok("scenarios video page: the evidence file is served whole with Accept-Ranges, a single range as 206, and a range past the end or several as 416",
       whole.status === 200 && whole.headers.get("accept-ranges") === "bytes" && (await whole.text()) === WEBM &&
       part.status === 206 && part.headers.get("content-range") === `bytes 0-3/${WEBM.length}` && (await part.text()) === "WEBM" &&
       open.status === 206 && (await open.text()) === WEBM.slice(10) && last.status === 206 && (await last.text()) === WEBM.slice(-4) &&
       past.status === 416 && past.headers.get("content-range") === `bytes */${WEBM.length}` && many.status === 416,
       [whole.status, part.status, open.status, last.status, past.status, many.status].join(" "));
+    ok("scenarios video page: a range that ends before it starts is ignored and the file sent whole, as RFC 9110 says (review f3)",
+      back.status === 200 && (await back.text()) === WEBM, back.status);
     // The page keeps itself current: its stamp, polled behind the key.
     const stampOf = async () => (await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}&stamp=1`)).json()).stamp;
     const inPage = ((await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}`)).text()).match(/STAMP="([0-9a-f]+)"/) || [])[1];
@@ -10124,9 +10126,9 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     ok("scenarios page: its stamp matches the page's own, holds while nothing changes (serving the page writes nothing), ignores the access log, and moves when a verdict lands",
       inPage && inPage === s0 && s0 === s1 && sLog === s0 && sNew && sNew !== s0, [inPage, s0, s1, sLog, sNew].join(" "));
     ok("scenarios page: the stamp needs the page key", noKeyStamp.status === 403, noKeyStamp.status);
-    ok("scenarios page: it polls the stamp and reloads in place, holding off while the person types, the lightbox is open or a video plays",
+    ok("scenarios page: it polls the stamp and reloads in place, holding off while an edit is unsaved or being typed, the lightbox is open or a video plays (review f1)",
       /fetch\("\?k="\+encodeURIComponent\(KEY\)\+"&stamp=1"/.test(vpg) && /setInterval\(tick,3000\)/.test(vpg) && /j\.stamp!==STAMP&&!held\(\)/.test(vpg) &&
-      /details\.edit/.test(vpg) && /getElementById\("lb"\)\.open/.test(vpg) && /!v\.paused&&!v\.ended/.test(vpg), vpg.slice(-2500));
+      /details\.edit/.test(vpg) && /held=\(\)=>\{if\(document\.querySelector\("\.sc\[data-dirty\]"\)\)return true/.test(vpg) && /getElementById\("lb"\)\.open/.test(vpg) && /!v\.paused&&!v\.ended/.test(vpg), vpg.slice(-2500));
   }
   spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
 }

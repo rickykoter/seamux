@@ -387,15 +387,16 @@ export async function lookoutUrl(rel) {
 // ---------------------------------------------------------------- server
 
 // A Range header's one span within len bytes, as [first, last]: undefined
-// when there is no header (send it whole), null when it asks for nothing
-// inside the file or for several spans (416).
+// when there is no header or the span is invalid, last before first (send it
+// whole, as RFC 9110 says), null when it asks for nothing inside the file or
+// for several spans (416).
 export function byteRange(h, len) {
   if (h == null || h === "") return undefined;
   const m = /^bytes=(\d*)-(\d*)$/.exec(String(h).trim());
   if (!m || (m[1] === "" && m[2] === "") || len === 0) return null;
   let a, b;
   if (m[1] === "") { a = Math.max(0, len - Number(m[2])); b = len - 1; if (Number(m[2]) === 0) return null; }
-  else { a = Number(m[1]); b = m[2] === "" ? len - 1 : Math.min(Number(m[2]), len - 1); }
+  else { if (m[2] !== "" && Number(m[2]) < Number(m[1])) return undefined; a = Number(m[1]); b = m[2] === "" ? len - 1 : Math.min(Number(m[2]), len - 1); }
   return a > b || a >= len ? null : [a, b];
 }
 
@@ -498,23 +499,24 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
         // key and on the same path, so crew's proxy forwards it as it does
         // the page. Text the judge saved is served as text, never as a page.
         if (!edit && u.searchParams.has("file")) {
-          const f = SCN.evidenceFile(slug, one("file"));
+          const f = SCN.evidenceAt(slug, one("file"));
           if (!f) return reply(res, 404, '{"error":"no such evidence file"}');
           const base = { "Content-Type": f.type, "Cache-Control": "no-store", "Accept-Ranges": "bytes",
             "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Server": SERVER_NAME };
           // One byte range, so the page can seek a video: Chromium can't seek
           // a Playwright webm served whole (plan judge-video).
-          const span = byteRange(req.headers.range, f.body.length);
+          // Only the span is read, streamed from disk (review f4).
+          const span = byteRange(req.headers.range, f.size);
           if (span === null) {
-            res.writeHead(416, { ...base, "Content-Range": `bytes */${f.body.length}`, "Content-Length": 0 });
+            res.writeHead(416, { ...base, "Content-Range": `bytes */${f.size}`, "Content-Length": 0 });
             return res.end();
           }
-          if (span) {
-            res.writeHead(206, { ...base, "Content-Range": `bytes ${span[0]}-${span[1]}/${f.body.length}`, "Content-Length": span[1] - span[0] + 1 });
-            return res.end(f.body.subarray(span[0], span[1] + 1));
-          }
-          res.writeHead(200, { ...base, "Content-Length": f.body.length });
-          return res.end(f.body);
+          const [a, b] = span || [0, f.size - 1];
+          res.writeHead(span ? 206 : 200, { ...base, "Content-Length": f.size ? b - a + 1 : 0, ...(span ? { "Content-Range": `bytes ${a}-${b}/${f.size}` } : {}) });
+          if (!f.size) return res.end();
+          const rs = fs.createReadStream(f.file, { start: a, end: b });
+          rs.on("error", () => res.destroy());
+          return void rs.pipe(res);
         }
         if (!edit) return send(res, 200, "text/html; charset=utf-8", SCN.scenariosPage(slug, one("k")));
         const op = one("op"), id = one("id");

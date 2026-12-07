@@ -330,8 +330,6 @@ export function saveEvidence(slug, stamp, src, cap = EVIDENCE_CAP, first = []) {
   return out;
 }
 
-// One evidence file for the page: "STAMP/rel/path". Returns { body, type }
-// or null for anything outside a kept run's folder.
 // The page's change stamp (plan judge-video): the name, size and mtime of
 // each file in the plan's sealed folder, so a new verdict, the writer's
 // revisions or the person's edit all move it. The access log (a refused
@@ -348,15 +346,25 @@ export function scenariosStamp(slug) {
   return h.digest("hex").slice(0, 16);
 }
 
+// One evidence file for the page: "STAMP/rel/path". Returns { body, type }
+// or null for anything outside a kept run's folder.
 export function evidenceFile(slug, spec) {
+  const at = evidenceAt(slug, spec);
+  if (!at) return null;
+  try { return { body: fs.readFileSync(at.file), type: at.type }; } catch { return null; }
+}
+// The same lookup without the read: { file, type, size }, so the server can
+// send one byte range of a large video without reading all of it (review f4).
+export function evidenceAt(slug, spec) {
   const m = /^(\d{8,17})\/(.+)$/.exec(String(spec || ""));
   if (!m || m[2].split("/").some(s => !s || s === "." || s === "..")) return null;
   const dir = path.join(sealedDir(slug), `evidence-${m[1]}`);
   const f = path.join(dir, ...m[2].split("/"));
   if (!f.startsWith(dir + path.sep)) return null;
   try {
-    if (!fs.lstatSync(f).isFile() || fs.realpathSync(f) !== path.join(fs.realpathSync(dir), ...m[2].split("/"))) return null;
-    return { body: fs.readFileSync(f), type: evidenceType(f) };
+    const st = fs.lstatSync(f);
+    if (!st.isFile() || fs.realpathSync(f) !== path.join(fs.realpathSync(dir), ...m[2].split("/"))) return null;
+    return { file: f, type: evidenceType(f), size: st.size };
   } catch { return null; }
 }
 // The scripts the judge kept for a scenario in a run (<id>/scripts/), as
@@ -1581,7 +1589,7 @@ for(const v of document.querySelectorAll("video.ev-video")){const line=v.parentE
 // page shows, and reload in place on a change, keeping the scroll and an
 // open edit card. Wait while the person types, looks in the lightbox or
 // watches a video.
-{let busy=0;const held=()=>{const a=document.activeElement;if(a&&a.closest("details.edit")&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;if(document.getElementById("lb").open)return true;return[...document.querySelectorAll("video")].some(v=>!v.paused&&!v.ended)};
+{let busy=0;const held=()=>{if(document.querySelector(".sc[data-dirty]"))return true;const a=document.activeElement;if(a&&a.closest("details.edit")&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;if(document.getElementById("lb").open)return true;return[...document.querySelectorAll("video")].some(v=>!v.paused&&!v.ended)};
 const tick=async()=>{if(document.hidden||busy)return;busy=1;try{const r=await fetch("?k="+encodeURIComponent(KEY)+"&stamp=1",{cache:"no-store"});const j=r.ok?await r.json():null;if(j&&j.stamp&&j.stamp!==STAMP&&!held()){const o=document.querySelector("details.edit[open]");reload(o&&o.closest("[id^=sc-]")?o.closest("[id^=sc-]").id.slice(3):"")}}catch(e){}busy=0};setInterval(tick,3000);document.addEventListener("visibilitychange",tick)}
 pv.addEventListener("click",()=>go(-1));nx.addEventListener("click",()=>go(1));document.getElementById("lb-close").addEventListener("click",()=>lb.close());
 document.addEventListener("keydown",e=>{if(!lb.open)return;if(e.key==="ArrowLeft"){e.preventDefault();go(-1)}else if(e.key==="ArrowRight"){e.preventDefault();go(1)}});
