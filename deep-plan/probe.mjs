@@ -10568,7 +10568,7 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   ok("proof: a scenario's video comes before its stills, and one past 10 MB is left out with a line saying so",
     fs.readFileSync(path.join(dir, "scenario-s1.webm"), "utf8") === "WEBM s1" && md.indexOf("![](./scenario-s1.webm)") > md.indexOf("REASON-S1") &&
     md.indexOf("![](./scenario-s1.webm)") < md.indexOf("](./scenario-s1-01.png)") && !fs.existsSync(path.join(dir, "scenario-s2.webm")) &&
-    /The video of this session \(11\.0 MB\) is left out: a PR takes a video of at most 10\.0 MB\./.test(md) && /1\. home/.test(md) === false &&
+    /The video of this session \(11\.0 MB\) is left out: a PR takes a video of at most 10\.0 MB\./.test(md) && /1\. home/.test(md) && !/\(0:00\) home/.test(md) &&
     /with 1 video\(s\)/.test(r.stdout), md + r.stdout);
   ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
     !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
@@ -10581,6 +10581,13 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const nv = pc("proof", "pf");
   const mdNv = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
   const s2part = mdNv.slice(mdNv.indexOf("##### s2"));
+  // s1's video listed but gone from the sealed copy: it reads as none kept (review f2).
+  for (const d of fs.readdirSync(path.join(SEALED, "pf")).filter(f => /^evidence-/.test(f))) fs.rmSync(path.join(SEALED, "pf", d, "s1", "video.webm"), { force: true });
+  const gone = pc("proof", "pf");
+  const mdGone = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  const s1gone = mdGone.slice(mdGone.indexOf("##### s1"), mdGone.indexOf("##### s2"));
+  ok("proof: a video listed but no longer kept reads as none kept, and the stills lose their times (review f1, f2)",
+    gone.status === 0 && /No video of this session was kept\./.test(s1gone) && /1\. step 1/.test(s1gone) && !/\(0:0/.test(s1gone), s1gone);
   ok("proof: a ui pass that kept no video says so, and its stills carry no time",
     j2.status === 0 && nv.status === 0 && /No video of this session was kept\./.test(s2part) && /1\. home/.test(s2part) && !/left out/.test(mdNv), s2part + j2.stdout);
   // A scenario removed since the run is not shown or counted.

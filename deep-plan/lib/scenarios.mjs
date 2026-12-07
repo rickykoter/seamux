@@ -449,7 +449,8 @@ export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
     const shots = (all.length > PROOF_SHOTS ? [...all.slice(0, PROOF_SHOTS - 1), all[all.length - 1]] : all)
       .map(e => ({ path: e.path, note: e.note || "", abs: abs(e.path), ...(timed(e) ? { at: e.at } : {}) }));
     return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots,
-      video, ...(sc.noVideo ? { noVideo: true } : {}), passed: typeof sc.score === "number" && sc.score >= threshold };
+      // A video listed but no longer kept reads as none kept.
+      video, ...(sc.noVideo || (!video && (sc.evidence || []).some(e => VIDEO_EXT_RE.test(e.path))) ? { noVideo: true } : {}), passed: typeof sc.score === "number" && sc.score >= threshold };
   });
   return { v: f.v, threshold, items };
 }

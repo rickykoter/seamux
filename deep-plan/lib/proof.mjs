@@ -65,6 +65,8 @@ function scenariosPart(out, { v, threshold, items }, files) {
     parts.push(`##### ${mdText(x.id)}: ${mdText(x.title)} (${score(x.score)})`, "");
     if (x.reason) parts.push(mdText(x.reason.length > 1200 ? x.reason.slice(0, 1200) + "…" : x.reason), "");
     const safe = String(x.id).replace(/[^a-z0-9._-]+/gi, "_");
+    // A still's time is shown only beside the video it points into.
+    let shown = false;
     if (x.video && fs.existsSync(x.video.abs)) {
       if (x.video.bytes > PROOF_VIDEO_MAX) parts.push(`The video of this session (${mb(x.video.bytes)}) is left out: a PR takes a video of at most ${mb(PROOF_VIDEO_MAX)}.`, "");
       else {
@@ -72,6 +74,7 @@ function scenariosPart(out, { v, threshold, items }, files) {
         fs.copyFileSync(x.video.abs, path.join(out, name));
         files.push(name);
         parts.push(`![](./${name})`, "");
+        shown = true;
       }
     } else if (x.noVideo) parts.push("No video of this session was kept.", "");
     let k = 0;
@@ -82,7 +85,7 @@ function scenariosPart(out, { v, threshold, items }, files) {
       fs.copyFileSync(s.abs, path.join(out, name));
       files.push(name);
       const cap = s.note || path.basename(s.path);
-      parts.push(`${k}. ${typeof s.at === "number" ? `(${clock(s.at)}) ` : ""}${mdText(cap)}`, "", `   ![${mdText(cap)}](./${name})`, "");
+      parts.push(`${k}. ${shown && typeof s.at === "number" ? `(${clock(s.at)}) ` : ""}${mdText(cap)}`, "", `   ![${mdText(cap)}](./${name})`, "");
     }
   }
   return parts;
