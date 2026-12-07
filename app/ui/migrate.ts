@@ -238,7 +238,9 @@ export class MigrateBanner {
     try {
       this.offers = (await invoke<Offer[] | null>("migrate_offers")) ?? [];
     } catch (e) {
-      this.offers = [];
+      // A failed read says nothing about what is gone: the offers it last
+      // read stay, so a banner already showing does not vanish (a restart
+      // that no longer applies says so when tried).
       answered = false;
       console.error("migrate", e);
     }
