@@ -14,6 +14,9 @@ export const CLOSE = "<!-- /deep-plan proof -->";
 
 // A step label or a check name is the repo's text: inert in markdown, one line.
 const mdText = s => String(s || "").replace(/[\r\n]+/g, " ").replace(/([\\`*_[\]<>#|!])/g, "\\$1");
+// Text inside an html tag (a fold's <summary>), where markdown escapes show
+// as written.
+const htmlText = s => String(s || "").replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Build the proof directory from runs: [{ n, id, name, dir (abs evidence
 // dir), ev (readEvidence) }]. Returns { dir, md, files } — files are the
@@ -54,7 +57,10 @@ const score = n => (typeof n === "number" ? n.toFixed(2) : "–");
 export const PROOF_VIDEO_MAX = 10 * 1024 * 1024;
 export { clock };
 const mb = n => `${(n / 1024 / 1024).toFixed(1)} MB`;
-function scenariosPart(out, { v, threshold, items }, files) {
+// A fold's marks for the evidence the judge kept: videos, images, logs,
+// and other text (notes, JSON, saved html).
+const KIND_MARKS = [["video", "🎬"], ["image", "🖼️"], ["log", "📜"], ["text", "📝"]];
+export function scenariosPart(out, { v, threshold, items }, files) {
   const at = String(v.head || "").slice(0, 8);
   const th = typeof threshold === "number" ? threshold : v.threshold;
   const passed = items.filter(x => x.passed !== false).length;
@@ -62,8 +68,13 @@ function scenariosPart(out, { v, threshold, items }, files) {
     `Judged by ${mdText(v.model || "the judge")} on ${at}: ${passed} of ${items.length} at or above ${score(th)}.`, "",
     "| | Scenario | Score | Harness |", "|---|---|---|---|",
     ...items.map(x => `| ${mdText(x.id)} | ${mdText(x.title)} | ${score(x.score)} | ${mdText(x.harness || "default")} |`), ""];
+  // Each scenario folds under its title and score, so the table stays the
+  // page's summary; one below the threshold starts open. Its title marks
+  // what the judge kept, by kind and count.
   for (const x of items) {
-    parts.push(`##### ${mdText(x.id)}: ${mdText(x.title)} (${score(x.score)})`, "");
+    const low = x.passed === false;
+    const marks = KIND_MARKS.filter(([k]) => x.kinds && x.kinds[k] > 0).map(([k, m]) => `${m} ${x.kinds[k]}`).join(" ");
+    parts.push(`<details${low ? " open" : ""}>`, `<summary>${htmlText(x.id)}: ${htmlText(x.title)} (${score(x.score)}${low ? `, below ${score(th)}` : ""})${marks ? ` ${marks}` : ""}</summary>`, "");
     if (x.reason) parts.push(mdText(x.reason.length > 1200 ? x.reason.slice(0, 1200) + "…" : x.reason), "");
     const safe = String(x.id).replace(/[^a-z0-9._-]+/gi, "_");
     // A still's time is shown only beside the video it points into.
@@ -88,6 +99,7 @@ function scenariosPart(out, { v, threshold, items }, files) {
       const cap = s.note || path.basename(s.path);
       parts.push(`${k}. ${shown && typeof s.at === "number" ? `(${clock(s.at)}) ` : ""}${mdText(cap)}`, "", `   ![${mdText(cap)}](./${name})`, "");
     }
+    parts.push("</details>", "");
   }
   return parts;
 }

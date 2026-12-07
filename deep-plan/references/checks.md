@@ -247,9 +247,13 @@ person's ok. The plan page's "attach to PR" button asks first.
 
 A plan with a scenarios check adds a Scenarios part from its newest full
 judge run, when that run passed at HEAD: a table of every scenario's title,
-score and harness, then each one's reason from the judge, the video of its
-session, and up to six of its screenshots in step order (past six, the
-first five and the last), each captioned with its moment in the video. A
+score and harness, then a fold per scenario, titled with its score and a
+mark per kind of evidence the judge kept with its count (🎬 videos,
+🖼️ images, 📜 logs, 📝 other text), that
+holds the judge's reason, the video of its session, and up to six of its
+screenshots in step order (past six, the first five and the last), each
+captioned with its moment in the video. A scenario below the threshold
+starts open. A
 video over 10 MB is left out with a line saying so, and a page scenario
 that kept no video says that instead. The
 steps, acceptance and hint fields stay out, but the judge's reason is
