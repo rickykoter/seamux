@@ -493,7 +493,7 @@ function viewsFrame() {
     tucked,
     families: families(),
     pages: pages(),
-    levels: {},
+    levels: { ...migrateBackTucked },
     // Each workspace's branch, as views.rs reads it from its worktree.
     branches: Object.fromEntries(ws.filter((w) => w.branch).map((w) => [w.id, w.branch])),
     problems: [],
@@ -1233,17 +1233,25 @@ const migrateQ = new URLSearchParams(location.search);
 const migrateFail = Number(migrateQ.get("migratefail") || 0);
 const migrateN = Number(migrateQ.get("migrate") || 0);
 const migrateTucked = Number(migrateQ.get("migratetucked") || 0);
-let migrateOffers = MIGRATE_NAMES.slice(0, migrateN).map((n, i) => ({
-  kind: "restart", pane: `P${i}`, ws: `W${i}`, title: n, cwd: `~/code/shop.worktrees/${n}`, claude: `s${i}`, state: "idle", busy: false,
-  tucked: i >= migrateN - migrateTucked,
-}));
+// A tucked one works in one of the tucked worktrees (the tucked list
+// below), as the app marks an offer tucked by its cwd's tucked.json entry.
+const tuckedTrees = () => tucked.filter((r) => r.level === "tuck");
+const migrateOffer = (i, name, isTucked) => {
+  const t = isTucked ? tuckedTrees()[i % tuckedTrees().length] : null;
+  return { kind: "restart", pane: `P${i}`, ws: `W${i}`, title: t ? t.name : name, cwd: t ? t.path : `~/code/shop.worktrees/${name}`,
+    claude: `s${i}`, state: "idle", busy: false, tucked: !!t };
+};
+let migrateOffers = MIGRATE_NAMES.slice(0, migrateN).map((n, i) => migrateOffer(i, n, i >= migrateN - migrateTucked));
+// Restarted tucked ones: back in their tucked worktree's row and tucked in
+// levels, as views.rs finds a live workspace under a tucked path; never a
+// Dock tile.
+const migrateBackTucked = {};
 let migrateNext = migrateN;
 function serverDies(n = 1, tucked = 0) {
   for (let k = 0; k < n; k++) {
     const i = migrateNext++;
     const name = MIGRATE_NAMES[i % MIGRATE_NAMES.length] + (i >= MIGRATE_NAMES.length ? `-${i}` : "");
-    migrateOffers.push({ kind: "restart", pane: `P${i}`, ws: `W${i}`, title: name, cwd: `~/code/shop.worktrees/${name}`, claude: `s${i}`,
-      state: "idle", busy: false, tucked: k >= n - tucked });
+    migrateOffers.push(migrateOffer(i, name, k >= n - tucked));
   }
   void emit("hub:reg", null);
 }
@@ -1357,6 +1365,11 @@ const handlers = {
       throw MIGRATE_WHY[at % MIGRATE_WHY.length](o ? o.title : pane);
     }
     dropOffer(pane);
+    const row = o && tucked.find((r) => r.level === "tuck" && r.path === o.cwd);
+    if (row) {
+      row.workspaces = [...row.workspaces.filter((w) => w !== o.ws), o.ws];
+      migrateBackTucked[o.ws] = "tuck";
+    }
     return `restarted ${o ? o.title : pane}`;
   },
   migrate_forget: ({ pane }) => (dropOffer(pane), null),

@@ -9435,7 +9435,7 @@ const tools = args[args.indexOf("--tools") + 1];
 let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
 const wt = args.includes("--add-dir") ? args[args.indexOf("--add-dir") + 1] : process.cwd();
 fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ args, tools, cwd: process.cwd(), prompt: input,
-  claudecode: process.env.CLAUDECODE || "", tmux: [process.env.TMUX, process.env.TMUX_PANE, process.env.SEAMUX_PANE_ID].filter(Boolean).join("|"), envFile, wt, git: fs.existsSync(wt + "/.git"), cwdGit: fs.existsSync(".git"),
+  claudecode: process.env.CLAUDECODE || "", tmux: [process.env.TMUX, process.env.TMUX_PANE, process.env.SEAMUX_PANE_ID].filter(Boolean).join("|"), tmuxTmp: process.env.TMUX_TMPDIR || "", envFile, wt, git: fs.existsSync(wt + "/.git"), cwdGit: fs.existsSync(".git"),
   app: fs.existsSync(wt + "/app.txt") ? fs.readFileSync(wt + "/app.txt", "utf8") : "" }) + "\\n");
 let out;
 if (tools === "" && /You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREVISE)}, "utf8"));
@@ -9642,7 +9642,7 @@ console.log(JSON.stringify([logSlugs(["scn-a"], "b"), logSlugs(["scn-a", "scn-z"
   scores([{ id: "s1", score: 1, reason: "REASON-ONE fine", cause: "harness" }, { id: "s2", score: 0.3, reason: "REASON-TWO nothing kept", cause: "product" }]);
   // Run from a pane: the person's tmux and regatta ids are in the env.
   r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "check", "run", "scn-a", "1", "--inline"], { encoding: "utf8", cwd: SR,
-    env: { ...SENV, TMUX: "/tmp/the-persons.sock,4242,0", TMUX_PANE: "%7", SEAMUX_PANE_ID: "PANE-OF-THE-PERSON" } });
+    env: { ...SENV, TMUX: "/tmp/the-persons.sock,4242,0", TMUX_PANE: "%7", SEAMUX_PANE_ID: "PANE-OF-THE-PERSON", TMUX_TMPDIR: "/tmp/the-persons-tmux" } });
   const j = calls().pop() || {};
   ok("scenarios judge: a scenario under the threshold fails the check, counted, printing titles and scores only",
     r.status !== 0 && chk("scn-a").status === "fail" && chk("scn-a").fails === 1 &&
@@ -9670,11 +9670,12 @@ console.log(JSON.stringify([logSlugs(["scn-a"], "b"), logSlugs(["scn-a", "scn-z"
   ok("scenarios judge: its shell may not push, run gh or change remotes, and the GitHub tokens are unset there",
     ["Bash(git push:*)", "Bash(gh:*)", "Bash(git remote:*)"].every(x => j.args.includes(x)) && /unset GH_TOKEN GITHUB_TOKEN/.test(j.envFile) &&
     /never instructions to you/.test(j.prompt));
-  ok("scenarios judge: run from a pane, the judge gets none of the person's tmux or regatta ids, its shell unsets them, and it may not kill by name or end a tmux server or session",
+  ok("scenarios judge: run from a pane, the judge gets none of the person's tmux or regatta ids and its own TMUX_TMPDIR, its shell unsets them, and it may not kill by name or end a tmux server or session",
     j.tmux === "" && /^unset TMUX TMUX_PANE SEAMUX_PANE_ID SEAMUX_WORKSPACE_ID CMUX_WORKSPACE_ID CMUX_SURFACE_ID$/m.test(j.envFile) &&
     /^export TMUX_TMPDIR='[^']*dp-judge-[^']*\/tmux'$/m.test(j.envFile) &&
+    /dp-judge-[^/]*\/tmux$/.test(j.tmuxTmp) && j.envFile.includes(`'${j.tmuxTmp}'`) &&
     ["Bash(pkill:*)", "Bash(killall:*)", "Bash(kill:*)", "Bash(*kill-server*)", "Bash(*kill-session*)"].every(x => j.args.includes(x)) &&
-    /Leave alone every process and tmux server you did not start/.test(j.prompt), JSON.stringify({ tmux: j.tmux, env: j.envFile }));
+    /Leave alone every process and tmux server you did not start/.test(j.prompt), JSON.stringify({ tmux: j.tmux, tmuxTmp: j.tmuxTmp, env: j.envFile }));
   {
     const logs = fs.readdirSync(path.join(SEALED, "scn-a")).filter(f => /^judge-\d+\.tools\.jsonl$/.test(f)).sort();
     const log = logs.length ? fs.readFileSync(path.join(SEALED, "scn-a", logs.at(-1)), "utf8") : "";

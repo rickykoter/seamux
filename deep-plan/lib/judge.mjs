@@ -387,7 +387,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         const home = path.join(tmp, "judge");
         fs.mkdirSync(home, { recursive: true });
         const r = runClaude({ prompt: judgePrompt({ scenarios: g.scenarios, exports, worktree: wt, evidenceDir: evDir, threshold: th }), model: m, tools: JUDGE_TOOLS,
-          denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: withoutTerminal(headlessEnv({ CLAUDE_ENV_FILE: envFile })), schema: JUDGE_SCHEMA, timeoutS, stream: true });
+          denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: withoutTerminal(headlessEnv({ CLAUDE_ENV_FILE: envFile, TMUX_TMPDIR: env.TMUX_TMPDIR })), schema: JUDGE_SCHEMA, timeoutS, stream: true });
         lap("judge");
         raws[g.name] = r.raw;
         for (const c of r.calls || []) calls.push(multi ? { harness: g.name, ...c } : c);
