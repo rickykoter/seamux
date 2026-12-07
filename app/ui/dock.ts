@@ -217,7 +217,6 @@ export class DockView {
     // would look live and the fallback could pick it.
     if (v?.levels) this.levels = v.levels;
     if (v?.priority) this.priority = v.priority;
-    if (v?.priority) this.priority = v.priority;
     this.fallback();
     await this.boardView.start();
   }
