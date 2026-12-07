@@ -46,6 +46,25 @@
     last = here();
     quiet = false;
   });
+  // A link to another seamux page (another plan, a review, an ask, an
+  // agent, a run) opens as its own tab beside this one, or brings that page's
+  // tab forward when it is open already: the app takes it (sheet.ts, as
+  // { seamux: "open" }). A link within this page (an anchor, a query, the
+  // plan's own scenarios) moves in place, as before. A page that handles
+  // the click itself (preventDefault) keeps it.
+  // As the app's router names a page (app/ui/linkroute.ts SEAMUX_PAGE).
+  var PAGE = /^\/(plan|review|ask|agent|run|runs)\/[^/]+/;
+  function pageOf(p) { var s = p.split("/"); return s[1] + "/" + (s[2] || ""); }
+  addEventListener("click", function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.altKey || e.ctrlKey) return;
+    var a = e.target && e.target.closest && e.target.closest("a[href]");
+    if (!a || a.hasAttribute("download")) return;
+    var u;
+    try { u = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
+    if (u.origin !== location.origin || !PAGE.test(u.pathname) || pageOf(u.pathname) === pageOf(location.pathname)) return;
+    e.preventDefault();
+    say({ seamux: "open", url: u.href, shift: e.shiftKey, meta: e.metaKey });
+  });
   // A mouse's side buttons.
   addEventListener("mouseup", function (e) {
     if (e.button !== 3 && e.button !== 4) return;
