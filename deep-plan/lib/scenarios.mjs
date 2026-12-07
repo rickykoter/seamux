@@ -420,6 +420,7 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
 
 // The most screenshots a scenario puts in the PR proof.
 export const PROOF_SHOTS = 6;
+const VIDEO_EXT_RE = /\.(webm|mp4)$/i;
 // What the PR proof says of the scenarios (deep-plan proof): the newest full
 // run when it passed at HEAD, as each current scenario's title, score,
 // harness, the judge's reason and its screenshots in step order. Never the
@@ -438,10 +439,17 @@ export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
       .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
     // Past the cap, the first steps and the last: the last shows the end
     // state the judge scored.
+    const abs = p => path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...p.split("/"));
+    // The session's video, the first one listed that is still kept; its
+    // stills keep their moments in it.
+    const v = (sc.evidence || []).find(e => VIDEO_EXT_RE.test(e.path) && sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path));
+    let video = null;
+    if (v) { try { video = { path: v.path, note: v.note || "", abs: abs(v.path), bytes: fs.statSync(abs(v.path)).size }; } catch { video = null; } }
+    const timed = e => typeof e.at === "number" && video && (!e.video || e.video === video.path);
     const shots = (all.length > PROOF_SHOTS ? [...all.slice(0, PROOF_SHOTS - 1), all[all.length - 1]] : all)
-      .map(e => ({ path: e.path, note: e.note || "", abs: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...e.path.split("/")) }));
+      .map(e => ({ path: e.path, note: e.note || "", abs: abs(e.path), ...(timed(e) ? { at: e.at } : {}) }));
     return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots,
-      passed: typeof sc.score === "number" && sc.score >= threshold };
+      video, ...(sc.noVideo ? { noVideo: true } : {}), passed: typeof sc.score === "number" && sc.score >= threshold };
   });
   return { v: f.v, threshold, items };
 }

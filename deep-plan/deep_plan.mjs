@@ -29,7 +29,7 @@ import { SURFACE_CSS, SURFACE_JS, surfaceOpen, surfaceClose, fileTreeHtml, diagr
 import { resolveFiles, resolver, matchesGlob } from "./lib/verify.mjs";
 import { runExec, acquireSteps, alive, sleep, tail } from "./lib/runner.mjs";
 import { releaseClaims } from "./lib/claims.mjs";
-import { buildProof, withProof, ghCanAttach, gh } from "./lib/proof.mjs";
+import { buildProof, withProof, ghCanAttach, gh, PROOF_VIDEO_MAX } from "./lib/proof.mjs";
 import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, browserDriver } from "./lib/browser.mjs";
 import { detect, draftFile } from "./lib/detect.mjs";
 import { detectHost, hostLine, sessionIds, resolveSeamux } from "./lib/host.mjs";
@@ -7492,13 +7492,14 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   // building agent runs this, so it says only how many, never what.
   const hasScenarios = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
   const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st)) : null;
-  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s) from the full run on ${String(scen.v.head || "").slice(0, 8)}`
+  const videos = scen && scen.items ? scen.items.filter(x => x.video && x.video.bytes <= PROOF_VIDEO_MAX).length : 0;
+  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s) from the full run on ${String(scen.v.head || "").slice(0, 8)}, with ${videos} video(s)`
     : `scenarios left out: ${scen.why}`;
   if (!runs.length && !(scen && scen.items)) die(`${slug} has no passed browser check${scen ? ` and no scenarios run to show (${scen.why})` : ""} to prove`);
   const out = path.join(PLANS_DIR, slug + ".proof");
   const built = buildProof(slug, out, runs, { title: st.title || slug, scenarios: scen && scen.items ? scen : null });
   if (!attach) {
-    if (json) process.stdout.write(JSON.stringify({ ok: true, dir: built.dir, md: path.join(built.dir, "proof.md"), files: built.files, ...(scen ? { scenarios: scen.items ? scen.items.length : 0, ...(scen.why ? { scenariosLeftOut: scen.why } : {}) } : {}) }) + "\n");
+    if (json) process.stdout.write(JSON.stringify({ ok: true, dir: built.dir, md: path.join(built.dir, "proof.md"), files: built.files, ...(scen ? { scenarios: scen.items ? scen.items.length : 0, videos, ...(scen.why ? { scenariosLeftOut: scen.why } : {}) } : {}) }) + "\n");
     else {
       const what = [runs.length ? runs.map(r => `${r.n} ${r.id}`).join(", ") : "", scen && scen.items ? scenSays : ""].filter(Boolean).join("; ");
       say(`proof for ${what}: ${path.join(built.dir, "proof.md")} (${built.files.length} file(s))`);

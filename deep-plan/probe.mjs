@@ -10523,10 +10523,16 @@ const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
 const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { recursive: true }); fs.writeFileSync(path.join(ev, rel), text); };
 const s1 = [1, 2, 3, 4, 5, 6, 7, 8].map(i => "s1/0" + i + "-step.png");
 for (const f of s1) save(f, "PNG " + f);
+save("s1/video.webm", "WEBM s1");
 save("s2/01-home.png", "PNG s2");
+// s2's video is past the proof's 10 MB cap, unless the probe says none.
+const noVid = fs.existsSync(${JSON.stringify(path.join(TMP, "pf-novideo"))});
+if (!noVid) save("s2/video.webm", Buffer.alloc(11 * 1024 * 1024));
 const out = { scores: [
-  { id: "s1", score: 1, reason: "The cart showed one bag; REASON-S1.", kind: "ui", evidence: s1.map((p, i) => ({ path: p, note: "step " + (i + 1) })) },
-  { id: "s2", score: 0.9, reason: "Home loaded; REASON-S2.", kind: "ui", evidence: [{ path: "s2/01-home.png", note: "home" }] }] };
+  { id: "s1", score: 1, reason: "The cart showed one bag; REASON-S1.", kind: "ui",
+    evidence: [{ path: "s1/video.webm", note: "the session" }, ...s1.map((p, i) => ({ path: p, note: "step " + (i + 1), at: (i + 1) * 1.5 + (i === 7 ? 60 : 0) }))] },
+  { id: "s2", score: 0.9, reason: "Home loaded; REASON-S2.", kind: "ui",
+    evidence: [...(noVid ? [] : [{ path: "s2/video.webm" }]), { path: "s2/01-home.png", note: "home", at: 0.5 }] }] };
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
 `, { mode: 0o755 });
   const PENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R };
@@ -10557,12 +10563,26 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     [1, 2, 3, 4, 5, 6].every(i => fs.existsSync(path.join(dir, `scenario-s1-0${i}.png`)) && md.includes(`](./scenario-s1-0${i}.png)`)) &&
     !fs.existsSync(path.join(dir, "scenario-s1-07.png")) && fs.readFileSync(path.join(dir, "scenario-s1-01.png"), "utf8") === "PNG s1/01-step.png" &&
     fs.readFileSync(path.join(dir, "scenario-s1-05.png"), "utf8") === "PNG s1/05-step.png" &&
-    fs.readFileSync(path.join(dir, "scenario-s1-06.png"), "utf8") === "PNG s1/08-step.png" && /6\. step 8/.test(md) &&
-    fs.existsSync(path.join(dir, "scenario-s2-01.png")) && /1\. step 1/.test(md), md);
+    fs.readFileSync(path.join(dir, "scenario-s1-06.png"), "utf8") === "PNG s1/08-step.png" && /6\. \(1:12\) step 8/.test(md) &&
+    fs.existsSync(path.join(dir, "scenario-s2-01.png")) && /1\. \(0:01\) step 1/.test(md), md);
+  ok("proof: a scenario's video comes before its stills, and one past 10 MB is left out with a line saying so",
+    fs.readFileSync(path.join(dir, "scenario-s1.webm"), "utf8") === "WEBM s1" && md.indexOf("![](./scenario-s1.webm)") > md.indexOf("REASON-S1") &&
+    md.indexOf("![](./scenario-s1.webm)") < md.indexOf("](./scenario-s1-01.png)") && !fs.existsSync(path.join(dir, "scenario-s2.webm")) &&
+    /The video of this session \(11\.0 MB\) is left out: a PR takes a video of at most 10\.0 MB\./.test(md) && /1\. home/.test(md) === false &&
+    /with 1 video\(s\)/.test(r.stdout), md + r.stdout);
   ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
     !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
-  ok("proof --json: counts the scenarios and lists their files for --attach", pj.ok && pj.scenarios === 2 && pj.files.filter(f => /^scenario-/.test(f)).length === 7, JSON.stringify(pj));
+  ok("proof --json: counts the scenarios and videos and lists their files for --attach",
+    pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 8 && pj.files.includes("scenario-s1.webm"), JSON.stringify(pj));
+  // A run where s2 kept no video: the proof says so, and its still has no time.
+  fs.writeFileSync(path.join(TMP, "pf-novideo"), "");
+  const j2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
+  const nv = pc("proof", "pf");
+  const mdNv = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  const s2part = mdNv.slice(mdNv.indexOf("##### s2"));
+  ok("proof: a ui pass that kept no video says so, and its stills carry no time",
+    j2.status === 0 && nv.status === 0 && /No video of this session was kept\./.test(s2part) && /1\. home/.test(s2part) && !/left out/.test(mdNv), s2part + j2.stdout);
   // A scenario removed since the run is not shown or counted.
   spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
     const d = S.readScenarios("pf"); d.scenarios = d.scenarios.filter(x => x.id !== "s2"); S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });
