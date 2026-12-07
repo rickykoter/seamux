@@ -240,13 +240,20 @@ export function readAccess(slug, tail = LOG_MAX) {
 export const verdictStamp = at => String(at || "").replace(/[^0-9]/g, "").slice(0, 17);
 export const KEEP_RUNS = 5;
 
-export function saveVerdict(slug, v, transcript) {
+export function saveVerdict(slug, v, transcript, calls) {
   const prev = readSealedJson(slug, "verdicts.json") || { history: [] };
   const stamp = verdictStamp(v.at);
   if (transcript !== undefined) {
     writeSealed(slug, `judge-${stamp}.json`, typeof transcript === "string" ? transcript : JSON.stringify(transcript, null, 2));
-    // The last five transcripts; the verdicts keep their reasons longer.
-    const old = fs.readdirSync(sealedDir(slug)).filter(f => /^judge-\d+\.json$/.test(f)).sort().slice(0, -KEEP_RUNS);
+    // What the judge's tools ran, one call a line, beside its transcript:
+    // what to read when a run breaks something outside its world.
+    if (calls && calls.length) writeSealed(slug, `judge-${stamp}.tools.jsonl`, calls.map(c => JSON.stringify(c)).join("\n") + "\n");
+    // The last five transcripts, each with its run's tool log; the verdicts
+    // keep their reasons longer.
+    const all = fs.readdirSync(sealedDir(slug));
+    const kept = new Set(all.filter(f => /^judge-\d+\.json$/.test(f)).sort().slice(-KEEP_RUNS));
+    const old = all.filter(f => (/^judge-\d+\.json$/.test(f) && !kept.has(f)) ||
+      (/^judge-\d+\.tools\.jsonl$/.test(f) && !kept.has(f.replace(/\.tools\.jsonl$/, ".json"))));
     for (const f of old) fs.rmSync(path.join(sealedDir(slug), f), { force: true });
   }
   // The evidence folders go with them: the last five runs that kept any,
@@ -822,6 +829,16 @@ export function headlessEnv(extra = {}) {
   return { ...env, ...extra };
 }
 
+// The names that tie a process to the person's own terminal. With TMUX set, a
+// bare tmux command reaches the person's real server whatever HOME says, so
+// an agent a check starts never gets them (its harness steps neither).
+export const TERMINAL_IDS = ["TMUX", "TMUX_PANE", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID"];
+export function withoutTerminal(env) {
+  const out = { ...env };
+  for (const k of TERMINAL_IDS) delete out[k];
+  return out;
+}
+
 // A seamux models profile's env (`seamux models env <name> --json`), merged
 // into the writer's and judge's headless runs so they reach another vendor's
 // model through a router. A profile's slots map the writer and judge aliases
@@ -848,9 +865,13 @@ export function fence(name, text) {
 
 // One headless run. The prompt goes on stdin. Returns {ok, value, raw, error,
 // cost}: value is the structured output (or the JSON the result holds).
-export function runClaude({ prompt, model, tools = [], denied = [], addDirs = [], cwd, env, schema, timeoutS = 900, budget }) {
-  const args = ["-p", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config",
+// With `stream`, the run's events come as stream-json: the result is its last
+// result line (raw holds that line alone, as without it), and `calls` holds
+// each tool call the run made, {tool, input}, in order.
+export function runClaude({ prompt, model, tools = [], denied = [], addDirs = [], cwd, env, schema, timeoutS = 900, budget, stream = false }) {
+  const args = ["-p", "--output-format", stream ? "stream-json" : "json", "--setting-sources", "", "--strict-mcp-config",
     "--no-session-persistence", "--tools", tools.join(",")];
+  if (stream) args.push("--verbose");
   if (tools.length) args.push("--allowedTools", tools.join(","));
   if (denied.length) args.push("--disallowedTools", ...denied);
   for (const d of addDirs) args.push("--add-dir", d);
@@ -858,17 +879,36 @@ export function runClaude({ prompt, model, tools = [], denied = [], addDirs = []
   if (schema) args.push("--json-schema", JSON.stringify(schema));
   if (budget) args.push("--max-budget-usd", String(budget));
   const r = spawnSync(claudeBin(), args, { cwd, env: env || headlessEnv(), input: prompt, encoding: "utf8",
-    timeout: timeoutS * 1000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 });
-  const raw = r.stdout || "";
-  if (r.error) return { ok: false, raw, error: r.error.code === "ETIMEDOUT" ? `timed out after ${timeoutS}s` : r.error.code === "ENOENT" ? `${claudeBin()} is not installed (or not on PATH)` : r.error.message };
-  let out = null;
-  try { out = JSON.parse(raw); } catch { /* below */ }
-  if (!out) return { ok: false, raw, error: `exit ${r.status}: ${(r.stderr || raw).trim().split("\n").pop() || "no output"}` };
-  if (out.is_error) return { ok: false, raw, error: String(out.result || out.subtype || "the run failed").slice(0, 300), cost: out.total_cost_usd };
+    // A stream carries every tool result too (build logs, test output), not
+    // only the answer: it gets more room.
+    timeout: timeoutS * 1000, killSignal: "SIGKILL", maxBuffer: (stream ? 512 : 64) * 1024 * 1024 });
+  const all = r.stdout || "";
+  let raw = all, out = null, calls;
+  if (stream) {
+    const events = all.split("\n").flatMap(l => { try { const e = JSON.parse(l); return e && typeof e === "object" ? [e] : []; } catch { return []; } });
+    calls = streamCalls(events);
+    out = events.filter(e => e.type === "result").pop() || null;
+    raw = out ? JSON.stringify(out) : all;
+  }
+  const done = o => stream ? { ...o, calls } : o;
+  if (r.error) return done({ ok: false, raw, error: r.error.code === "ETIMEDOUT" ? `timed out after ${timeoutS}s` : r.error.code === "ENOENT" ? `${claudeBin()} is not installed (or not on PATH)` : r.error.message });
+  if (!stream) try { out = JSON.parse(raw); } catch { /* below */ }
+  if (!out) return done({ ok: false, raw, error: `exit ${r.status}: ${stream && all.trim() ? "the stream had no result line" : (r.stderr || raw).trim().split("\n").pop() || "no output"}` });
+  if (out.is_error) return done({ ok: false, raw, error: String(out.result || out.subtype || "the run failed").slice(0, 300), cost: out.total_cost_usd });
   let value = out.structured_output;
   if (!value && typeof out.result === "string") value = jsonIn(out.result);
-  if (!value) return { ok: false, raw, error: "the run returned no JSON", cost: out.total_cost_usd };
-  return { ok: true, value, raw, cost: out.total_cost_usd };
+  if (!value) return done({ ok: false, raw, error: "the run returned no JSON", cost: out.total_cost_usd });
+  return done({ ok: true, value, raw, cost: out.total_cost_usd });
+}
+// The tool calls in a stream-json run, in order. The structured answer is
+// the result's own, not a call.
+function streamCalls(events) {
+  const calls = [];
+  for (const e of events) {
+    if (e.type !== "assistant" || !e.message || !Array.isArray(e.message.content)) continue;
+    for (const c of e.message.content) if (c && c.type === "tool_use" && c.name !== "StructuredOutput") calls.push({ tool: c.name, input: c.input });
+  }
+  return calls;
 }
 function jsonIn(text) {
   try { return JSON.parse(text); } catch { /* look inside */ }

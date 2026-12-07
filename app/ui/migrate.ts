@@ -8,16 +8,23 @@
 // row is its own button (click, or Enter): it restarts that one; a busy one
 // (working, or waiting on you) is asked to restart once idle instead, and
 // the banner restarts it when it gets there. × forgets a row.
-// Later hides the banner until the next launch, and it hides itself once
+// It asks again whenever the registry changes (hub:reg), so it shows the
+// moment the tmux server dies, not only at launch. A tucked worktree's
+// session is counted on the line ("and 1 tucked (stays tucked)") but never
+// named, not even when its restart fails, and the one-click "all" restarts
+// it too: it comes back still tucked.
+// Later hides the banner until a session it did not show stops (or the next
+// launch), and it hides itself once
 // nothing is left to restart (after a line on how it went). When all that is
 // left failed, the line says so with Try again and Dismiss, and the list
-// names each failure on its own row with its own Try again: a failed
+// names each untucked failure on its own row with its own Try again: a failed
 // restart stays on offer (the registry keeps its gone pane), so trying again
 // is the same apply.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 type Kind = "restart";
-type Offer = { kind: Kind; pane: string; ws: string; title: string; cwd: string; claude: string; state: string; busy: boolean };
+type Offer = { kind: Kind; pane: string; ws: string; title: string; cwd: string; claude: string; state: string; busy: boolean; tucked?: boolean };
 
 /** How often a queued busy session is looked at again. */
 const POLL_MS = 3000;
@@ -76,10 +83,16 @@ const nameOf = (o: Offer) => o.title || o.cwd.split("/").pop() || o.pane.slice(0
  *  ("8 sessions stopped"); the long form ("... with tmux") is its tooltip
  *  and the popover's heading. */
 export function summary(offers: Offer[], short = false): string {
-  const n = offers.filter((o) => o.kind === "restart").length;
-  const s = (one: string, many: string) => (n === 1 ? one : many.replace("#", String(n)));
-  if (!n) return "";
-  return short ? s("1 session stopped", "# sessions stopped") : s("1 session stopped with tmux", "# sessions stopped with tmux");
+  const restarts = offers.filter((o) => o.kind === "restart");
+  const n = restarts.filter((o) => !o.tucked).length;
+  const t = restarts.length - n;
+  const tail = short ? "" : " with tmux";
+  if (!n && !t) return "";
+  // Only tucked ones: say so, or the line would read as nothing. Either
+  // way the line says a restart keeps them tucked.
+  if (!n) return t === 1 ? `1 tucked session stopped${tail}, stays tucked` : `${t} tucked sessions stopped${tail}, stay tucked`;
+  const head = n === 1 ? `1 session stopped${tail}` : `${n} sessions stopped${tail}`;
+  return t ? `${head}, and ${t} tucked (${t === 1 ? "stays" : "stay"} tucked)` : head;
 }
 
 function verb(_o: Offer): string {
@@ -104,8 +117,8 @@ export class MigrateBanner {
   /** Moving now: its row stays disabled. */
   private running = new Set<string>();
   private open = false;
-  /** The line's words, long and short (say). */
-  private words: [string, string] = ["", ""];
+  /** The line's words, longest first (say). */
+  private words: string[] = [];
   private timer = 0;
   private doneTimer = 0;
   /** How many moved this launch, by what was done to them, for the closing line. */
@@ -115,8 +128,15 @@ export class MigrateBanner {
   private failed = new Map<string, string>();
   /** The offers that failed, kept to try them again. */
   private failedOffers = new Map<string, Offer>();
-  /** Later was pressed: the banner stays away until the next launch. */
+  /** Later was pressed: the banner stays away until a session it did not
+   *  show stops (another server death), or the next launch. */
   private closed = false;
+  /** The sessions on offer when Later was pressed. */
+  private laterSeen = new Set<string>();
+  /** An ask in flight, and whether another was wanted meanwhile: hub:reg
+   *  comes in bursts (every restart writes the registry). */
+  private asking: Promise<void> | null = null;
+  private askAgain = false;
   private review = button("Review", "migrate-review");
   private later = button("Later", "migrate-later");
   /** Failed: the failed ones again. */
@@ -182,8 +202,11 @@ export class MigrateBanner {
     window.addEventListener("resize", () => this.open && this.place());
   }
 
-  /** Ask once at launch; nothing shows when nothing waits. */
+  /** Ask at launch, and again whenever the registry changes: a server that
+   *  dies moves its panes to gone, which is a registry change. Nothing shows
+   *  when nothing waits. */
   async start(): Promise<void> {
+    void listen("hub:reg", () => void this.refresh());
     await this.refresh();
   }
 
@@ -196,12 +219,45 @@ export class MigrateBanner {
     else if (refocus) this.review.focus();
   }
 
-  private async refresh(): Promise<void> {
+  /** One ask at a time; a call while one runs asks once more after it. */
+  private refresh(): Promise<void> {
+    if (this.asking) {
+      this.askAgain = true;
+      return this.asking;
+    }
+    this.asking = (async () => {
+      do {
+        this.askAgain = false;
+        await this.ask();
+      } while (this.askAgain);
+    })().finally(() => (this.asking = null));
+    return this.asking;
+  }
+
+  private async ask(): Promise<void> {
+    let answered = true;
     try {
       this.offers = (await invoke<Offer[] | null>("migrate_offers")) ?? [];
     } catch (e) {
-      this.offers = [];
+      // A failed read says nothing about what is gone: the offers it last
+      // read stay, so a banner already showing does not vanish (a restart
+      // that no longer applies says so when tried).
+      answered = false;
       console.error("migrate", e);
+    }
+    // After Later, a session it did not show (the server died again)
+    // brings the banner back, with everything waiting. A session that left
+    // the offers (restarted, or forgotten) is forgotten here too: if the
+    // server dies again it comes back under the same id, and that must
+    // bring the banner back. Only on an answer: a failed ask says nothing
+    // about what left.
+    if (answered) {
+      const now = new Set(this.offers.map(key));
+      this.laterSeen = new Set([...this.laterSeen].filter((k) => now.has(k)));
+      if (this.closed && this.offers.some((o) => !this.laterSeen.has(key(o)))) {
+        this.closed = false;
+        this.reset();
+      }
     }
     this.draw();
     // Queued busy ones that went idle: move them now.
@@ -224,16 +280,18 @@ export class MigrateBanner {
     return [...this.failedOffers].filter(([k]) => !this.skipped.has(k) && !this.running.has(k)).map(([k, o]) => this.offers.find((x) => key(x) === k) ?? o);
   }
 
-  /** The list's rows: every offer still shown, and any failure the backend
-   *  no longer lists (kept to try again). */
+  /** The list's rows: every offer still shown but a tucked one (counted on
+   *  the line, never named, failed or not), and any untucked failure the
+   *  backend no longer lists (kept to try again). */
   private rows(): Offer[] {
-    const offers = this.shown();
+    const offers = this.shown().filter((o) => !o.tucked);
     const listed = new Set(offers.map(key));
-    const gone = [...this.failedOffers].filter(([k]) => !listed.has(k) && !this.skipped.has(k)).map(([, o]) => o);
+    const gone = [...this.failedOffers].filter(([k, o]) => !o.tucked && !listed.has(k) && !this.skipped.has(k)).map(([, o]) => o);
     return [...offers, ...gone];
   }
 
   private close(): void {
+    this.laterSeen = new Set(this.offers.map(key));
     window.clearTimeout(this.timer);
     window.clearTimeout(this.doneTimer);
     this.queued.clear();
@@ -261,18 +319,20 @@ export class MigrateBanner {
     this.el.classList.remove("done", "failed");
   }
 
-  /** The line's words, or `short` when the rail is too narrow for them: the
-   *  line is one line at any width. The long words stay in its tooltip. */
-  private setLine(text: string, short: string): void {
-    this.words = [text, short];
+  /** The line's words, or the first shorter form that fits when the rail is
+   *  too narrow for them: the line is one line at any width. The long words
+   *  stay in its tooltip. */
+  private setLine(text: string, ...shorter: string[]): void {
+    this.words = [text, ...shorter];
     this.fit();
   }
 
   private fit(): void {
-    const [text, short] = this.words;
-    if (!text) return;
-    this.line.textContent = text;
-    if (this.line.scrollWidth > this.line.clientWidth) this.line.textContent = short;
+    if (!this.words[0]) return;
+    for (const w of this.words) {
+      this.line.textContent = w;
+      if (this.line.scrollWidth <= this.line.clientWidth) return;
+    }
   }
 
   /** Which buttons the line shows; the rest are hidden. */
@@ -297,13 +357,18 @@ export class MigrateBanner {
       this.el.hidden = false;
       this.el.classList.remove("done");
       this.el.classList.add("failed");
-      this.setLine(this.failed.size === 1 ? "1 did not come back" : `${this.failed.size} did not come back`, `${this.failed.size} failed`);
-      this.line.title = [...this.failed.values()].join("\n");
+      // Tucked failures are counted apart, never named.
+      const ft = [...this.failedOffers.values()].filter((o) => o.tucked).length;
+      const n = this.failed.size;
+      const of = ft ? (ft === n ? ` (${ft === 1 ? "tucked" : "all tucked"})` : ` (${ft} tucked)`) : "";
+      this.setLine(`${n} did not come back${of}`, `${n} failed${of}`, `${n} failed`);
+      const named = [...this.failed].filter(([k]) => !this.failedOffers.get(k)?.tucked).map(([, why]) => why);
+      this.line.title = [...named, ...(ft ? [ft === 1 ? "1 tucked session could not restart" : `${ft} tucked sessions could not restart`] : [])].join("\n");
       this.later.textContent = "Dismiss";
       this.later.title = "Hide this until the app starts again";
       const retry = this.retryable().length;
       this.retry.textContent = retry > 1 ? "Try all again" : "Try again";
-      this.acts(...(retry ? [this.retry] : []), this.review, this.later);
+      this.acts(...(retry ? [this.retry] : []), ...(this.rows().length ? [this.review] : []), this.later);
       this.drawList();
       return;
     }
@@ -313,7 +378,7 @@ export class MigrateBanner {
       // Trying again one the backend no longer lists: wait for its answer.
       this.setLine("Trying again…", "Trying again…");
       this.line.title = "";
-      this.acts(this.review);
+      this.acts(...(this.rows().length ? [this.review] : []));
       this.drawList();
       return;
     }
@@ -343,15 +408,24 @@ export class MigrateBanner {
     }
     this.el.hidden = false;
     this.el.classList.remove("done", "failed");
-    this.setLine(summary(offers, true), `${offers.length} stopped`);
+    // The short form still says the tucked ones stay tucked.
+    const nt = offers.filter((o) => o.tucked).length;
+    const stay = nt === 1 ? "stays" : "stay";
+    if (nt === offers.length) this.setLine(summary(offers, true), `${nt} tucked stopped, ${stay} tucked`, `${nt} tucked stopped`);
+    else if (nt) this.setLine(summary(offers, true), `${offers.length - nt} stopped · ${nt} tucked, ${stay} tucked`, `${offers.length - nt} stopped · ${nt} tucked`, `${offers.length - nt} + ${nt} tucked`);
+    else this.setLine(summary(offers, true), `${offers.length} stopped`);
     this.line.title = summary(offers);
     const idle = this.idle();
-    this.acts(...(idle.length ? [this.all] : []), this.review, this.later);
+    // Review only when it has rows: all tucked lists none.
+    this.acts(...(idle.length ? [this.all] : []), ...(this.rows().length ? [this.review] : []), this.later);
     if (idle.length) {
       const same = idle.every((o) => verb(o) === verb(idle[0]));
       const v = same ? verb(idle[0]) : "Do";
       this.all.textContent = idle.length === 1 ? v : same ? `${v} all` : "Do all";
-      this.all.title = idle.length === offers.length ? `${v} all ${idle.length}` : `${v} the ${idle.length} idle: ${offers.length - idle.length} busy or failed wait in Review`;
+      const hid = idle.filter((o) => o.tucked).length;
+      this.all.title =
+        (idle.length === offers.length ? `${v} all ${idle.length}` : `${v} the ${idle.length} idle: ${offers.length - idle.length} busy or failed wait in Review`) +
+        (hid ? ` (${hid} tucked, kept hidden)` : "");
     }
     this.fit();
     this.drawList();
@@ -366,7 +440,7 @@ export class MigrateBanner {
     const had = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>(".migrate-row")?.dataset.key;
     const rows = this.rows();
     const fails = rows.filter((o) => this.failed.has(key(o))).length;
-    this.popHead.textContent = fails && fails === rows.length ? (fails === 1 ? "1 did not come back" : `${fails} did not come back`) : summary(rows.filter((o) => !this.failed.has(key(o)))) + (fails ? ` · ${fails} did not come back` : "");
+    this.popHead.textContent = fails && fails === rows.length ? (fails === 1 ? "1 did not come back" : `${fails} did not come back`) : summary(this.shown().filter((o) => !this.failed.has(key(o)))) + (fails ? ` · ${fails} did not come back` : "");
     // A row's state shows only where they differ (a busy one among idle
     // ones): ten rows of "idle" say nothing.
     const said = rows.map((o) => STATE[o.state] ?? o.state);
@@ -507,6 +581,19 @@ export class MigrateBanner {
     return row;
   }
 
+  /** Workspaces of tucked sessions this banner restarted, and when. */
+  private backTucked = new Map<string, number>();
+
+  /**
+   * Whether `ws` is a tucked session this banner restarted in the last
+   * minute: its tile can reach the Dock before the views frame says it is
+   * tucked, and the Dock must not pick it in between.
+   */
+  restartedTucked(ws: string): boolean {
+    const at = this.backTucked.get(ws);
+    return at !== undefined && Date.now() - at < 60_000;
+  }
+
   private async apply(o: Offer): Promise<void> {
     const k = key(o);
     if (this.running.has(k)) return;
@@ -514,7 +601,9 @@ export class MigrateBanner {
     this.draw();
     try {
       await invoke<string>("migrate_apply", { kind: o.kind, pane: o.pane });
-      const v = "restarted";
+      if (o.tucked && o.ws) this.backTucked.set(o.ws, Date.now());
+      // The run's line says which came back still tucked: "2 restarted · 1 still tucked".
+      const v = o.tucked ? "still tucked" : "restarted";
       this.moved.set(v, (this.moved.get(v) ?? 0) + 1);
       this.failed.delete(k);
       this.failedOffers.delete(k);
@@ -529,7 +618,9 @@ export class MigrateBanner {
         // path, and never a title too short to tell apart ("a").
         const esc = o.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const why = o.title.length >= 3 ? String(e).replace(new RegExp(`(?<![\\w./-])${esc}(?![\\w./-])`, "g"), "it") : String(e);
-        this.failed.set(k, `${name}: ${why}`);
+        // A tucked one is never named, here either (the error can carry
+        // its worktree's path): only that one tucked session failed.
+        this.failed.set(k, o.tucked ? "a tucked session could not restart" : `${name}: ${why}`);
         this.failedOffers.set(k, o);
       }
     } finally {

@@ -15,7 +15,7 @@
       "setup": "docs/demo/app-real/setup.sh",
       "start": "docs/demo/app-real/start.sh",
       "ready": "curl -fsS -o /dev/null http://127.0.0.1:$PORT/ && curl -fsS -o /dev/null http://127.0.0.1:$PORT/__bridge/health",
-      "teardown": "tmux -S \"$HOME/st/seamux/tmux.sock\" kill-server 2>/dev/null; pkill -f \"$HOME/.local/bin/seamux\" 2>/dev/null; true",
+      "teardown": "tmux -S \"$HOME/st/seamux/tmux.sock\" kill-server 2>/dev/null; pkill -f \"^$HOME/.local/bin/seamux( |$)\" 2>/dev/null; true",
       "export": {
         "BASE_URL": "http://127.0.0.1:$PORT/",
         "BRIDGE_URL": "http://127.0.0.1:$PORT/__bridge",

@@ -161,3 +161,9 @@ applies: **
 from: harness-vendors inc 10 (correction c8fddd218), 2026-12-06
 
 deep-plan check run <slug> <n> with no check id also starts that increment's scenarios check, which spends real tokens. While a scenarios check waits on the person's review or word, run the other checks by id.
+
+## L28
+applies: **
+from: tmux-server-survival (correction cba01f5cf), 2026-12-07
+
+Before editing a file the increment did not list, run deep-plan policy show <file>; on an auto-go increment, a supervised path stops for the person's go first.

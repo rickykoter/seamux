@@ -493,7 +493,7 @@ function viewsFrame() {
     tucked,
     families: families(),
     pages: pages(),
-    levels: {},
+    levels: { ...migrateBackTucked },
     // Each workspace's branch, as views.rs reads it from its worktree.
     branches: Object.fromEntries(ws.filter((w) => w.branch).map((w) => [w.id, w.branch])),
     problems: [],
@@ -1219,7 +1219,10 @@ const CARD = {
 
 // Terminals that stopped with tmux (a reboot), for the Dock's restart banner
 // (migrate.ts): ?migrate=N offers N of them, and ?migratefail=K makes the
-// first K fail to restart, each for its own reason. Off by default.
+// first K fail to restart, each for its own reason; ?migratetucked=T marks
+// the last T of them tucked. Off by default. window.__seamuxDemo.serverDies(n,
+// tucked) stops n more (the last `tucked` of them tucked) and says so on
+// hub:reg, as the app's hub does when its tmux server dies.
 const MIGRATE_NAMES = ["ux-sweep", "coupons-bf", "resume-reset", "turn-ckpt", "board-snooze", "search-preview", "auto-go", "floor-plan"];
 const MIGRATE_WHY = [
   (n) => `tmux could not start ${n}: its worktree is gone`,
@@ -1228,9 +1231,30 @@ const MIGRATE_WHY = [
 ];
 const migrateQ = new URLSearchParams(location.search);
 const migrateFail = Number(migrateQ.get("migratefail") || 0);
-let migrateOffers = MIGRATE_NAMES.slice(0, Number(migrateQ.get("migrate") || 0)).map((n, i) => ({
-  kind: "restart", pane: `P${i}`, ws: `W${i}`, title: n, cwd: `~/code/shop.worktrees/${n}`, claude: `s${i}`, state: "idle", busy: false,
-}));
+const migrateN = Number(migrateQ.get("migrate") || 0);
+const migrateTucked = Number(migrateQ.get("migratetucked") || 0);
+// A tucked one works in one of the tucked worktrees (the tucked list
+// below), as the app marks an offer tucked by its cwd's tucked.json entry.
+const tuckedTrees = () => tucked.filter((r) => r.level === "tuck");
+const migrateOffer = (i, name, isTucked) => {
+  const t = isTucked ? tuckedTrees()[i % tuckedTrees().length] : null;
+  return { kind: "restart", pane: `P${i}`, ws: `W${i}`, title: t ? t.name : name, cwd: t ? t.path : `~/code/shop.worktrees/${name}`,
+    claude: `s${i}`, state: "idle", busy: false, tucked: !!t };
+};
+let migrateOffers = MIGRATE_NAMES.slice(0, migrateN).map((n, i) => migrateOffer(i, n, i >= migrateN - migrateTucked));
+// Restarted tucked ones: back in their tucked worktree's row and tucked in
+// levels, as views.rs finds a live workspace under a tucked path; never a
+// Dock tile.
+const migrateBackTucked = {};
+let migrateNext = migrateN;
+function serverDies(n = 1, tucked = 0) {
+  for (let k = 0; k < n; k++) {
+    const i = migrateNext++;
+    const name = MIGRATE_NAMES[i % MIGRATE_NAMES.length] + (i >= MIGRATE_NAMES.length ? `-${i}` : "");
+    migrateOffers.push(migrateOffer(i, name, k >= n - tucked));
+  }
+  void emit("hub:reg", null);
+}
 const dropOffer = (pane) => (migrateOffers = migrateOffers.filter((o) => o.pane !== pane));
 
 // The Bosun (app/crates/seamux-app/src/bosun_app.rs): a live one drawn in
@@ -1341,6 +1365,11 @@ const handlers = {
       throw MIGRATE_WHY[at % MIGRATE_WHY.length](o ? o.title : pane);
     }
     dropOffer(pane);
+    const row = o && tucked.find((r) => r.level === "tuck" && r.path === o.cwd);
+    if (row) {
+      row.workspaces = [...row.workspaces.filter((w) => w !== o.ws), o.ws];
+      migrateBackTucked[o.ws] = "tuck";
+    }
     return `restarted ${o ? o.title : pane}`;
   },
   migrate_forget: ({ pane }) => (dropOffer(pane), null),
@@ -1762,4 +1791,4 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock };
+window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, serverDies };

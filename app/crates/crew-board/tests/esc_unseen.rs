@@ -7,11 +7,16 @@ use std::time::{Duration, Instant};
 
 use crew_core::backend::{tmux::TmuxBackend, Backend};
 
-/// The server, home and tmux gone when the test ends, however it ends.
-struct Home(PathBuf);
+/// The server, home and tmux gone when the test ends, however it ends. The
+/// socket is set once HOME is the test's own and its socket is inside it:
+/// before that, the default socket is the person's, and a panic there must
+/// not kill their server.
+struct Home(PathBuf, Option<String>);
 impl Drop for Home {
     fn drop(&mut self) {
-        let _ = crew_core::backend::tmux::tmux(&TmuxBackend::default().socket(), &["kill-server"]);
+        if let Some(sock) = &self.1 {
+            let _ = crew_core::backend::tmux::tmux(sock, &["kill-server"]);
+        }
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -54,7 +59,7 @@ fn a_turn_ended_with_esc_is_found_with_nobody_listening() {
         eprintln!("skipped: no tmux");
         return;
     }
-    let home = Home(PathBuf::from(format!("/tmp/sx-esc-{}", std::process::id())));
+    let mut home = Home(PathBuf::from(format!("/tmp/sx-esc-{}", std::process::id())), None);
     let _ = std::fs::remove_dir_all(&home.0);
     std::fs::create_dir_all(&home.0).unwrap();
     for k in ["XDG_STATE_HOME", "XDG_CACHE_HOME", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "CREW_INTENT_TAKEOVER", "CREW_HISTORY_DIR"] {
@@ -71,6 +76,8 @@ fn a_turn_ended_with_esc_is_found_with_nobody_listening() {
     assert!(dir.starts_with(&home.0), "{dir:?}: never the person's own");
 
     let b = TmuxBackend::default();
+    assert!(Path::new(&b.socket()).starts_with(&home.0), "{}: never the person's own socket", b.socket());
+    home.1 = Some(b.socket());
     let (ws, _) = b.open_workspace(&home.0, "sleep 600").unwrap();
     let done = "  ⎿  ran a thing\n\n✻ Worked for 34s\n\n────\n❯ \n────\n  ⏵⏵ auto mode on\n";
     let busy = "  ⎿  ran a thing\n\n✽ Bloviating… (34s · ↓ 1.9k tokens)\n\n────\n❯ \n────\n  ⏵⏵ auto mode on\n";
