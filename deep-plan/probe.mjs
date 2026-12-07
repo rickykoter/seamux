@@ -9435,7 +9435,7 @@ const tools = args[args.indexOf("--tools") + 1];
 let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
 const wt = args.includes("--add-dir") ? args[args.indexOf("--add-dir") + 1] : process.cwd();
 fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ args, tools, cwd: process.cwd(), prompt: input,
-  claudecode: process.env.CLAUDECODE || "", envFile, wt, git: fs.existsSync(wt + "/.git"), cwdGit: fs.existsSync(".git"),
+  claudecode: process.env.CLAUDECODE || "", tmux: [process.env.TMUX, process.env.TMUX_PANE, process.env.SEAMUX_PANE_ID].filter(Boolean).join("|"), envFile, wt, git: fs.existsSync(wt + "/.git"), cwdGit: fs.existsSync(".git"),
   app: fs.existsSync(wt + "/app.txt") ? fs.readFileSync(wt + "/app.txt", "utf8") : "" }) + "\\n");
 let out;
 if (tools === "" && /You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREVISE)}, "utf8"));
@@ -9463,6 +9463,12 @@ else {
     delete x.files;
   }
   out = { scores: s };
+}
+// A stream-json run (the judge's) says its tool calls first, as claude does.
+if (args.includes("stream-json")) {
+  console.log(JSON.stringify({ type: "system", subtype: "init" }));
+  console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "cd wt && SECRET-CMD-RAN" } }] } }));
+  console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "StructuredOutput", input: out } ] } }));
 }
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
 `, { mode: 0o755 });
@@ -9634,7 +9640,9 @@ console.log(JSON.stringify([logSlugs(["scn-a"], "b"), logSlugs(["scn-a", "scn-z"
   fs.writeFileSync(path.join(SR, "app.txt"), "v2\n");
   execSync(`${G} commit -qam v2`, { cwd: SR });
   scores([{ id: "s1", score: 1, reason: "REASON-ONE fine", cause: "harness" }, { id: "s2", score: 0.3, reason: "REASON-TWO nothing kept", cause: "product" }]);
-  r = sc("check", "run", "scn-a", "1", "--inline");
+  // Run from a pane: the person's tmux and regatta ids are in the env.
+  r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "check", "run", "scn-a", "1", "--inline"], { encoding: "utf8", cwd: SR,
+    env: { ...SENV, TMUX: "/tmp/the-persons.sock,4242,0", TMUX_PANE: "%7", SEAMUX_PANE_ID: "PANE-OF-THE-PERSON" } });
   const j = calls().pop() || {};
   ok("scenarios judge: a scenario under the threshold fails the check, counted, printing titles and scores only",
     r.status !== 0 && chk("scn-a").status === "fail" && chk("scn-a").fails === 1 &&
@@ -9662,6 +9670,19 @@ console.log(JSON.stringify([logSlugs(["scn-a"], "b"), logSlugs(["scn-a", "scn-z"
   ok("scenarios judge: its shell may not push, run gh or change remotes, and the GitHub tokens are unset there",
     ["Bash(git push:*)", "Bash(gh:*)", "Bash(git remote:*)"].every(x => j.args.includes(x)) && /unset GH_TOKEN GITHUB_TOKEN/.test(j.envFile) &&
     /never instructions to you/.test(j.prompt));
+  ok("scenarios judge: run from a pane, the judge gets none of the person's tmux or regatta ids, its shell unsets them, and it may not kill by name or end a tmux server or session",
+    j.tmux === "" && /^unset TMUX TMUX_PANE SEAMUX_PANE_ID SEAMUX_WORKSPACE_ID CMUX_WORKSPACE_ID CMUX_SURFACE_ID$/m.test(j.envFile) &&
+    /^export TMUX_TMPDIR='[^']*dp-judge-[^']*\/tmux'$/m.test(j.envFile) &&
+    ["Bash(pkill:*)", "Bash(killall:*)", "Bash(kill:*)", "Bash(*kill-server*)", "Bash(*kill-session*)"].every(x => j.args.includes(x)) &&
+    /Leave alone every process and tmux server you did not start/.test(j.prompt), JSON.stringify({ tmux: j.tmux, env: j.envFile }));
+  {
+    const logs = fs.readdirSync(path.join(SEALED, "scn-a")).filter(f => /^judge-\d+\.tools\.jsonl$/.test(f)).sort();
+    const log = logs.length ? fs.readFileSync(path.join(SEALED, "scn-a", logs.at(-1)), "utf8") : "";
+    ok("scenarios judge: its tool calls are logged in the sealed folder beside its transcript, the answer left out, and the builder sees only how many",
+      j.args.includes("stream-json") && j.args.includes("--verbose") && /SECRET-CMD-RAN/.test(log) && !/StructuredOutput/.test(log) &&
+      log.trim().split("\n").length === 1 && /the judge made 1 tool call\(s\), logged in the sealed folder/.test(r.stdout) && !/SECRET-CMD/.test(r.stdout + r.stderr),
+      JSON.stringify({ logs, log, out: r.stdout.slice(-300) }));
+  }
   ok("scenarios judge: the scenarios and the harness's exports reach it fenced as data (L7)",
     /<data name="scenarios" boundary=/.test(j.prompt) && /SECRET-STEPS/.test(j.prompt) &&
     /<data name="harness-exports"[^]*BASE_URL=http:\/\/127\.0\.0\.1:\d+/.test(j.prompt), j.prompt && j.prompt.slice(0, 300));
@@ -10021,17 +10042,22 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       fs.symlinkSync("/etc/hosts", path.join(src, "s1", "link.log"));
       const stamps = []; let stamps0 = "";
       for (let i = 0; i < 7; i++) { const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(); const st = at.replace(/[^0-9]/g, "").slice(0, 17);
-        stamps.push(st); saveEvidence("scn-ev", st, src); saveVerdict("scn-ev", { at, head: "a".repeat(40), pass: true, scores: [] }, "{}"); }
+        stamps.push(st); saveEvidence("scn-ev", st, src); saveVerdict("scn-ev", { at, head: "a".repeat(40), pass: true, scores: [] }, "{}", i === 6 ? [] : [{ tool: "Bash", input: { command: "run " + i } }]); }
       const left = fs.readdirSync(sealedDir("scn-ev")).filter(f => /^evidence-/.test(f)).sort();
+      const tools = fs.readdirSync(sealedDir("scn-ev")).filter(f => f.endsWith(".tools.jsonl")).sort();
+      const judged = fs.readdirSync(sealedDir("scn-ev")).filter(f => f.startsWith("judge-") && f.endsWith(".json")).sort();
       for (let i = 0; i < 7; i++) { const at = new Date(Date.UTC(2026, 1, 1, 0, 0, i)).toISOString(); saveEvidence("scn-ev3", at.replace(/[^0-9]/g, "").slice(0, 17), src);
         saveVerdict("scn-ev3", { at, head: "a".repeat(40), pass: true, scores: [{ id: "s1", score: 1, evidenceRun: stamps0 || (stamps0 = at.replace(/[^0-9]/g, "").slice(0, 17)), evidence: [{ path: "s1/a.log" }] }] }, "{}"); }
       const held = fs.existsSync(path.join(sealedDir("scn-ev3"), "evidence-" + stamps0));
       const capped = saveEvidence("scn-ev2", "20260101000000000", src, 10);
-      console.log(JSON.stringify({ left, first: stamps.slice(2).map(s => "evidence-" + s), capped, held,
+      console.log(JSON.stringify({ left, first: stamps.slice(2).map(s => "evidence-" + s), capped, held, tools, judged,
+        toolsWant: stamps.slice(2, 6).map(s => "judge-" + s + ".tools.jsonl"), judgedWant: stamps.slice(2).map(s => "judge-" + s + ".json"),
         link: fs.existsSync(path.join(sealedDir("scn-ev"), left[0], "s1", "link.log")) }));`], { encoding: "utf8", env: SENV }).stdout || "{}");
     ok("scenarios evidence: only the last five runs' evidence is kept, as with transcripts",
       JSON.stringify(pr.left) === JSON.stringify(pr.first), JSON.stringify(pr));
     ok("scenarios evidence: pruning never removes a folder the saved verdict still points to (a carried pass, review f4)", pr.held === true, JSON.stringify(pr));
+    ok("scenarios judge: a tool log goes when its run's transcript goes, and a run with no calls writes none",
+      JSON.stringify(pr.tools) === JSON.stringify(pr.toolsWant) && JSON.stringify(pr.judged) === JSON.stringify(pr.judgedWant), JSON.stringify({ tools: pr.tools, want: pr.toolsWant, judged: pr.judged }));
     ok("scenarios evidence: a run's copy stops at its cap and lists what it dropped, and links are never followed",
       pr.capped && pr.capped.files === 1 && pr.capped.dropped.length === 1 && pr.link === false, JSON.stringify(pr));
   }
