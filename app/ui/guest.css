@@ -131,7 +131,10 @@ body {
 .page-tab.on { color: var(--fg); border-bottom-color: var(--accent); }
 
 /* Pictures and evidence: a grid of thumbnails, newest first. */
-.page-grid { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; align-content: start; }
+/* Rows as tall as their content: a cell clips (overflow hidden), so an auto
+   row would shrink it to nothing once the evidence groups overflow the tab
+   (plan judge-video, scenario s10). */
+.page-grid { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: max-content; gap: 12px; align-content: start; }
 .page-cell {
   position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
   background: var(--card); color: var(--fg); cursor: zoom-in; text-align: left; font: var(--fs-1, 11px) -apple-system, system-ui, sans-serif;
@@ -140,6 +143,24 @@ body {
 .page-thumb { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--strip); display: block; }
 .page-cell-label { padding: 0 8px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .page-cell-play { position: absolute; top: 8px; left: 8px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; background: color-mix(in srgb, var(--bg) 75%, transparent); color: var(--fg); }
+
+/* The judge's evidence, one scenario per group: its video on top with a
+   mark at each still's moment, then the stills with their times. */
+.ev-group { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); scroll-margin-top: 12px; }
+.ev-group-head { margin: 0; font: 600 var(--fs-2, 12px) -apple-system, system-ui, sans-serif; color: var(--fg); }
+.ev-video { position: relative; }
+/* Its box is set before the video loads, so a scroll to the group lands
+   where it will stay (scenario s11); the recording letterboxes inside. */
+.ev-video video { display: block; width: 100%; aspect-ratio: 16 / 10; max-height: 52vh; object-fit: contain; background: var(--strip); border: 1px solid var(--line); border-radius: 8px; }
+.ev-marks { position: relative; height: 6px; margin: 4px 0 0; }
+.ev-mark { position: absolute; top: 0; width: 2px; height: 6px; margin-left: -1px; border-radius: 1px; background: var(--accent); }
+.ev-stills { list-style: none; margin: 0; padding: 0 0 4px; display: flex; gap: 10px; overflow-x: auto; }
+.ev-stills li { flex: 0 0 150px; display: flex; flex-direction: column; gap: 4px; }
+.ev-still { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--card); cursor: pointer; }
+.ev-still:hover { border-color: var(--accent); }
+.ev-still img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; background: var(--strip); }
+.ev-step { position: absolute; left: 6px; top: 6px; padding: 2px 6px; border-radius: 999px; font: 600 var(--fs-1, 11px)/1 -apple-system, system-ui, sans-serif; background: color-mix(in srgb, var(--bg) 80%, transparent); color: var(--fg); }
+.ev-time { color: var(--muted); font: var(--fs-1, 11px) ui-monospace, monospace; min-height: 1em; }
 
 /* One picture or recording, full width. */
 .page-big { flex: 1; min-height: 0; display: flex; flex-direction: column; }

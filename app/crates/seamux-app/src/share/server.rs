@@ -756,14 +756,22 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                         (None, Some(f)) => pages::stamp(f),
                         (None, None) => pages::file_for(&p.kind, &p.id).map(|f| pages::stamp(&f)).unwrap_or_default(),
                     };
-                    let mut v = json!({"kind": p.kind, "id": p.id, "label": pages::scrub(&p.label), "state": pages::scrub(&p.state), "stamp": stamp});
-                    if let Some(c) = &p.pane {
-                        v["chart"] = json!(c.chart);
-                        v["version"] = json!(c.version);
-                        v["pane"] = json!(pages::scrub(&c.pane));
-                        v["picked"] = json!(c.picked);
+                    let mut o = json!({"kind": p.kind, "id": p.id, "label": pages::scrub(&p.label), "state": pages::scrub(&p.state), "stamp": stamp});
+                    // The judge's evidence, grouped by scenario (plan judge-video).
+                    if !p.group.is_empty() {
+                        o["group"] = json!(p.group);
+                        o["groupLabel"] = json!(pages::scrub(&p.group_label));
                     }
-                    v
+                    if let Some(cs) = p.at_cs {
+                        o["at"] = json!(f64::from(cs) / 100.0);
+                    }
+                    if let Some(c) = &p.pane {
+                        o["chart"] = json!(c.chart);
+                        o["version"] = json!(c.version);
+                        o["pane"] = json!(pages::scrub(&c.pane));
+                        o["picked"] = json!(c.picked);
+                    }
+                    o
                 })
                 .collect();
             respond(conn, 200, "application/json", Value::Array(out).to_string().as_bytes())
@@ -774,7 +782,10 @@ fn serve_page(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str, range: Option<
                 if parts.len() == 4 {
                     return respond(conn, 200, "text/plain", pages::stamp_of(html).as_bytes());
                 }
-                return respond_with(conn, 200, "text/html; charset=utf-8", pages::scrub_html(html).as_bytes(), pages::card_headers());
+                // The Scenarios page runs one inline script: its evidence
+                // links post to the guest page. The PR card runs none.
+                let headers = if *kind == "scenarios" { pages::page_headers() } else { pages::card_headers() };
+                return respond_with(conn, 200, "text/html; charset=utf-8", pages::scrub_html(html).as_bytes(), headers);
             }
             // A file the app found (a chart pane, a picture, a frame): by
             // its id only, as the type the app gave it.

@@ -14,7 +14,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
-import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind } from "./guest_model";
+import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind, clock, evidenceAsked, evidenceGroups, markAt, seeks, type EvidenceGroup } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const bar = { title: $("title"), people: $("people"), badge: $("badge") };
@@ -620,28 +620,109 @@ function drawGrid(items: Page[]): void {
   const sig = items.map((p) => p.id + p.stamp).join("|");
   if (sig === gridSig) return;
   gridSig = sig;
-  grid.replaceChildren(
-    ...items.map((p) => {
-      const cell = noFocus(el("button", "page-cell"));
-      cell.type = "button";
-      cell.title = p.label;
-      const thumb = p.state === "video" ? Object.assign(el("video"), { muted: true, preload: "none", playsInline: true }) : Object.assign(el("img"), { loading: "lazy", alt: p.label });
-      thumb.className = "page-thumb";
-      (thumb as HTMLImageElement | HTMLVideoElement).src = urlOf(p);
-      cell.append(thumb, el("span", "page-cell-label", p.label));
-      if (p.state === "video") {
-        const play = el("span", "page-cell-play");
-        play.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 2l5 3-5 3z" fill="currentColor"/></svg>';
-        cell.append(play);
-      }
-      cell.onclick = () => {
+  const cellOf = (p: Page) => {
+    const cell = noFocus(el("button", "page-cell"));
+    cell.type = "button";
+    cell.title = p.label;
+    const thumb = p.state === "video" ? Object.assign(el("video"), { muted: true, preload: "none", playsInline: true }) : Object.assign(el("img"), { loading: "lazy", alt: p.label });
+    thumb.className = "page-thumb";
+    (thumb as HTMLImageElement | HTMLVideoElement).src = urlOf(p);
+    cell.append(thumb, el("span", "page-cell-label", p.label));
+    if (p.state === "video") {
+      const play = el("span", "page-cell-play");
+      play.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 2l5 3-5 3z" fill="currentColor"/></svg>';
+      cell.append(play);
+    }
+    cell.onclick = () => {
+      enlarged = p.id;
+      drawPages();
+    };
+    return cell;
+  };
+  // The judge's evidence comes grouped by scenario: each group full width,
+  // its video on top and its stills under it (plan judge-video).
+  const { loose, groups } = tab === "evidence" ? evidenceGroups(items) : { loose: items, groups: [] as EvidenceGroup[] };
+  grid.replaceChildren(...loose.map(cellOf), ...groups.map(drawGroup));
+}
+
+/** One scenario's evidence: its video with a mark at each still's moment,
+ *  then the stills with their times. A click on a timed still seeks the
+ *  video there and pauses it; an untimed one opens full width. Nothing
+ *  here takes the keyboard from the terminal. */
+function drawGroup(g: EvidenceGroup): HTMLElement {
+  const box = el("section", "ev-group");
+  box.dataset.group = g.group;
+  box.append(el("h3", "ev-group-head", g.label));
+  let video: HTMLVideoElement | null = null;
+  if (g.video) {
+    const wrap = el("div", "ev-video");
+    video = noFocus(Object.assign(el("video"), { controls: true, muted: true, playsInline: true, preload: "metadata" }));
+    video.src = urlOf(g.video);
+    const line = el("div", "ev-marks");
+    line.setAttribute("aria-hidden", "true");
+    const v = video;
+    const place = () => {
+      line.replaceChildren(
+        ...g.stills.filter((p) => seeks(g, p)).flatMap((p) => {
+          // A Playwright webm may report no duration until played through;
+          // how far it can be seeked says the same then.
+          const end = Number.isFinite(v.duration) ? v.duration : v.seekable.length ? v.seekable.end(v.seekable.length - 1) : NaN;
+          const at = markAt(p.at!, end);
+          if (at === null) return [];
+          const m = el("span", "ev-mark");
+          m.style.left = `${at}%`;
+          return [m];
+        }),
+      );
+    };
+    v.addEventListener("loadedmetadata", place);
+    v.addEventListener("durationchange", place);
+    v.addEventListener("progress", place);
+    wrap.append(v, line);
+    box.append(wrap);
+  }
+  const strip = el("ol", "ev-stills");
+  strip.append(
+    ...g.stills.map((p, i) => {
+      const li = el("li");
+      const b = noFocus(el("button", "ev-still"));
+      b.type = "button";
+      b.title = p.label;
+      const img = Object.assign(el("img"), { loading: "lazy", alt: p.label });
+      img.src = urlOf(p);
+      b.append(img, el("span", "ev-step", String(i + 1)));
+      const timed = seeks(g, p);
+      b.onclick = () => {
+        if (timed && video) {
+          video.currentTime = p.at!;
+          video.pause();
+          return;
+        }
         enlarged = p.id;
         drawPages();
       };
-      return cell;
+      li.append(b, el("span", "ev-time", timed ? clock(p.at!) : ""));
+      return li;
     }),
   );
+  if (g.stills.length) box.append(strip);
+  return box;
 }
+
+// An evidence link on a framed page (it posts { evidence: "<slug>/<id>" }):
+// open the Evidence tab at that group. Only the guest's own frame is heard.
+window.addEventListener("message", (e) => {
+  const listed = [...new Set(pages.filter((p) => p.kind === "evidence" && p.group).map((p) => p.group!))];
+  const g = evidenceAsked(e.data, e.source === frame.contentWindow, listed);
+  if (!g) return;
+  tab = "evidence";
+  shown = "";
+  shownStamp = "";
+  enlarged = "";
+  gridSig = "";
+  drawPages();
+  grid.querySelector<HTMLElement>(`[data-group="${CSS.escape(g)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+});
 
 function watchPages(): void {
   tab = "";

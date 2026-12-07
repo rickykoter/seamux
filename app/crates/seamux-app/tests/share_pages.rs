@@ -369,15 +369,15 @@ fn extras_fixture() -> &'static Extras {
         std::env::set_var("DEEP_PLAN_STATE_DIR", &state);
         // A plan's scenarios, verdicts, page key and the judge's evidence.
         let sa = sealed.join("alpha");
-        std::fs::create_dir_all(sa.join("evidence-20261205T101010/s1")).unwrap();
+        std::fs::create_dir_all(sa.join("evidence-20261205101010/s1")).unwrap();
         std::fs::write(sa.join("scenarios.json"), r#"{"scenarios":[{"id":"s1","title":"Guests <b>see</b> it","body":"A guest opens the page <script>alert(1)</script>","expect":"the page renders"}]}"#).unwrap();
-        std::fs::write(sa.join("verdicts.json"), r#"{"lastFull":{"at":"2026-12-05T10:10:10Z","pass":true,"threshold":0.8,"scores":[{"id":"s1","score":0.9,"reason":"it <i>rendered</i>"}]}}"#).unwrap();
+        std::fs::write(sa.join("verdicts.json"), r#"{"lastFull":{"at":"2026-12-05T10:10:10Z","pass":true,"threshold":0.8,"scores":[{"id":"s1","score":0.9,"reason":"it <i>rendered</i>","evidenceRun":"20261205101010","evidence":[{"path":"s1/clip.mp4"},{"path":"s1/shot.png","at":1.5},{"path":"s1/shots/deep.png"},{"path":"s1/page.html"}]}]}}"#).unwrap();
         std::fs::write(sa.join("page.key"), "PAGEKEY-SECRET-0123456789abcdef").unwrap();
-        std::fs::write(sa.join("evidence-20261205T101010/s1/shot.png"), b"\x89PNG judge").unwrap();
-        std::fs::write(sa.join("evidence-20261205T101010/s1/clip.mp4"), b"judge video").unwrap();
-        std::fs::create_dir_all(sa.join("evidence-20261205T101010/s1/shots")).unwrap();
-        std::fs::write(sa.join("evidence-20261205T101010/s1/shots/deep.png"), b"\x89PNG deeper").unwrap();
-        std::fs::write(sa.join("evidence-20261205T101010/s1/page.html"), "<script>evil</script>").unwrap();
+        std::fs::write(sa.join("evidence-20261205101010/s1/shot.png"), b"\x89PNG judge").unwrap();
+        std::fs::write(sa.join("evidence-20261205101010/s1/clip.mp4"), b"judge video").unwrap();
+        std::fs::create_dir_all(sa.join("evidence-20261205101010/s1/shots")).unwrap();
+        std::fs::write(sa.join("evidence-20261205101010/s1/shots/deep.png"), b"\x89PNG deeper").unwrap();
+        std::fs::write(sa.join("evidence-20261205101010/s1/page.html"), "<script>evil</script>").unwrap();
         // A browser check's replay in the plan's runs folder.
         let run = plans.join("alpha.runs/inc1-flow-1");
         std::fs::create_dir_all(&run).unwrap();
@@ -565,20 +565,30 @@ fn with_the_switch_on_each_extra_kind_is_served_safely() {
     let v1 = charts.iter().find(|p| p["version"] == 1).unwrap();
     assert!(req(s.port(), "GET", &format!("/pages/{key}/chart/{}", v1["id"].as_str().unwrap())).2.contains("old version"));
 
-    // Evidence: the check's replay and the judge's picture and video; never
-    // the judge's HTML or the trace.
+    // Evidence: the check's replay and the judge's listed picture and video,
+    // grouped under its scenario with the still's moment; never the judge's
+    // HTML or the trace.
     let ev: Vec<&str> = of("evidence").iter().map(|p| p["label"].as_str().unwrap().to_string()).map(|l| Box::leak(l.into_boxed_str()) as &str).collect();
     assert!(ev.iter().any(|l| l.contains("inc1-flow-1")) && ev.iter().any(|l| l.ends_with("shot.png")) && ev.iter().any(|l| l.ends_with("clip.mp4")), "{ev:?}");
     assert!(!ev.iter().any(|l| l.contains("page.html") || l.contains("trace")), "{ev:?}");
     assert!(!ev.iter().any(|l| l.contains("inc1-linked-2")), "a replay linked out of the runs folder: {ev:?}");
     assert!(ev.iter().any(|l| l.ends_with("shots/deep.png")), "a picture a folder down in the evidence: {ev:?}");
+    let judged: Vec<Value> = of("evidence").into_iter().filter(|p| p["group"] == "alpha/s1").collect();
+    assert_eq!(judged.len(), 3, "the video and two stills, grouped: {judged:?}");
+    assert!(judged[0]["state"] == "video" && judged[0]["label"].as_str().unwrap().ends_with("clip.mp4"), "the video first: {judged:?}");
+    assert!(judged.iter().any(|p| p["label"].as_str().unwrap().ends_with("shot.png") && p["at"] == 1.5), "a still with its moment: {judged:?}");
+    assert!(judged.iter().all(|p| p["groupLabel"].as_str().is_some_and(|l| l.contains("s1") && l.contains("0.90"))), "{judged:?}");
     assert_eq!(of("chart").len(), 3, "a chart pane linked out of its folder is not listed");
 
     // Scenarios: in full, escaped, never the page key.
     let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/scenarios/alpha"));
-    assert!(body.contains("Guests &lt;b&gt;see&lt;/b&gt; it") && body.contains("&lt;script&gt;") && !body.contains("<script>"), "escaped");
+    assert!(body.contains("Guests &lt;b&gt;see&lt;/b&gt; it") && body.contains("&lt;script&gt;") && !body.contains("<script>alert"), "escaped");
     assert!(body.contains("0.90") && body.contains("it &lt;i&gt;rendered&lt;/i&gt;") && body.contains("sealed from the agent"));
-    assert!(!body.contains("PAGEKEY-SECRET") && !head.contains("allow-scripts"), "no key, no scripts");
+    assert!(!body.contains("PAGEKEY-SECRET"), "no key");
+    // One script, its own: the evidence link posts to the guest page. The
+    // sandbox still fetches nothing.
+    assert_eq!(body.matches("<script>").count(), 1, "only the page's own script");
+    assert!(body.contains("data-group=\"alpha/s1\"") && head.contains("sandbox allow-scripts") && head.contains("connect-src 'none'"), "{head}");
 
     // Artifacts: claude.ai artifact links only, each once.
     let (_, head, body) = req(s.port(), "GET", &format!("/pages/{key}/artifacts/links"));

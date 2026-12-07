@@ -16,6 +16,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { pipeline } from "node:stream";
 
 import { STATE_DIR, PLANS_DIR, SEALED_DIR, readState, checksOf } from "./state.mjs";
 import * as SCN from "./scenarios.mjs";
@@ -386,6 +387,21 @@ export async function lookoutUrl(rel) {
 
 // ---------------------------------------------------------------- server
 
+// A Range header's one span within len bytes, as [first, last]. undefined
+// (send it whole, as RFC 9110 says) when there is no header, or one this
+// server does not take: another unit, several spans, or last before first.
+// null (416) when its one span lies past the end of the file.
+export function byteRange(h, len) {
+  if (h == null || h === "") return undefined;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(h).trim());
+  if (!m || (m[1] === "" && m[2] === "")) return undefined;
+  if (len === 0) return null;
+  let a, b;
+  if (m[1] === "") { a = Math.max(0, len - Number(m[2])); b = len - 1; if (Number(m[2]) === 0) return null; }
+  else { if (m[2] !== "" && Number(m[2]) < Number(m[1])) return undefined; a = Number(m[1]); b = m[2] === "" ? len - 1 : Math.min(Number(m[2]), len - 1); }
+  return a > b || a >= len ? null : [a, b];
+}
+
 function send(res, code, ctype, body, cache = "no-store") {
   res.writeHead(code, { "Content-Type": ctype, "Cache-Control": cache, "Content-Length": Buffer.byteLength(body), "Server": SERVER_NAME });
   res.end(body);
@@ -478,15 +494,30 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
           log(`DENY scenarios ${slug}: no key`);
           return reply(res, 403, '{"error":"the scenarios page needs its key: deep-plan scenarios show <slug>, in your own shell"}');
         }
+        // The page's change stamp (?stamp=1), which the open page polls to
+        // keep itself current (plan judge-video).
+        if (!edit && u.searchParams.has("stamp")) return reply(res, 200, { stamp: SCN.scenariosStamp(slug) });
         // One file of a run's evidence (?file=STAMP/<path>), behind the same
         // key and on the same path, so crew's proxy forwards it as it does
         // the page. Text the judge saved is served as text, never as a page.
         if (!edit && u.searchParams.has("file")) {
-          const f = SCN.evidenceFile(slug, one("file"));
+          const f = SCN.evidenceAt(slug, one("file"));
           if (!f) return reply(res, 404, '{"error":"no such evidence file"}');
-          res.writeHead(200, { "Content-Type": f.type, "Cache-Control": "no-store", "Content-Length": f.body.length,
-            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Server": SERVER_NAME });
-          return res.end(f.body);
+          const base = { "Content-Type": f.type, "Cache-Control": "no-store", "Accept-Ranges": "bytes",
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Server": SERVER_NAME };
+          // One byte range, so the page can seek a video: Chromium can't seek
+          // a Playwright webm served whole (plan judge-video).
+          // Only the span is read, streamed from disk (review f4).
+          const span = byteRange(req.headers.range, f.size);
+          if (span === null) {
+            res.writeHead(416, { ...base, "Content-Range": `bytes */${f.size}`, "Content-Length": 0 });
+            return res.end();
+          }
+          const [a, b] = span || [0, f.size - 1];
+          res.writeHead(span ? 206 : 200, { ...base, "Content-Length": f.size ? b - a + 1 : 0, ...(span ? { "Content-Range": `bytes ${a}-${b}/${f.size}` } : {}) });
+          if (!f.size) return res.end();
+          // pipeline closes the file when the client drops mid-reply (review f5).
+          return void pipeline(fs.createReadStream(f.file, { start: a, end: b }), res, () => {});
         }
         if (!edit) return send(res, 200, "text/html; charset=utf-8", SCN.scenariosPage(slug, one("k")));
         const op = one("op"), id = one("id");

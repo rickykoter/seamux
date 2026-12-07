@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { clock } from "./scenarios.mjs";
 
 export const OPEN = "<!-- deep-plan proof -->";
 export const CLOSE = "<!-- /deep-plan proof -->";
@@ -44,10 +45,15 @@ export function buildProof(slug, out, runs, { title = "", scenarios = null } = {
 }
 
 // The scenarios' part of the proof (scenarios.mjs proofScenarios): the
-// run, a table of every scenario, then each one's reason and screenshots.
-// Their steps, acceptance and hint are never in it. Copies the screenshots
-// into out and adds their names to files.
+// run, a table of every scenario, then each one's reason, its video of the
+// session and its screenshots, each captioned with its moment in the video.
+// Their steps, acceptance and hint are never in it. Copies the video and
+// screenshots into out and adds their names to files. A video past
+// PROOF_VIDEO_MAX is left out with a line saying so.
 const score = n => (typeof n === "number" ? n.toFixed(2) : "–");
+export const PROOF_VIDEO_MAX = 10 * 1024 * 1024;
+export { clock };
+const mb = n => `${(n / 1024 / 1024).toFixed(1)} MB`;
 function scenariosPart(out, { v, threshold, items }, files) {
   const at = String(v.head || "").slice(0, 8);
   const th = typeof threshold === "number" ? threshold : v.threshold;
@@ -59,15 +65,28 @@ function scenariosPart(out, { v, threshold, items }, files) {
   for (const x of items) {
     parts.push(`##### ${mdText(x.id)}: ${mdText(x.title)} (${score(x.score)})`, "");
     if (x.reason) parts.push(mdText(x.reason.length > 1200 ? x.reason.slice(0, 1200) + "…" : x.reason), "");
+    const safe = String(x.id).replace(/[^a-z0-9._-]+/gi, "_");
+    // A still's time is shown only beside the video it points into.
+    let shown = false;
+    if (x.video && fs.existsSync(x.video.abs)) {
+      if (x.video.bytes > PROOF_VIDEO_MAX) parts.push(`The video of this session (${mb(x.video.bytes)}) is left out: a PR takes a video of at most ${mb(PROOF_VIDEO_MAX)}.`, "");
+      else {
+        const name = `scenario-${safe}${path.extname(x.video.abs).toLowerCase()}`;
+        fs.copyFileSync(x.video.abs, path.join(out, name));
+        files.push(name);
+        parts.push(`![](./${name})`, "");
+        shown = true;
+      }
+    } else if (x.noVideo) parts.push("No video of this session was kept.", "");
     let k = 0;
     for (const s of x.shots || []) {
       if (!fs.existsSync(s.abs)) continue;
       k++;
-      const name = `scenario-${String(x.id).replace(/[^a-z0-9._-]+/gi, "_")}-${String(k).padStart(2, "0")}${path.extname(s.abs).toLowerCase()}`;
+      const name = `scenario-${safe}-${String(k).padStart(2, "0")}${path.extname(s.abs).toLowerCase()}`;
       fs.copyFileSync(s.abs, path.join(out, name));
       files.push(name);
       const cap = s.note || path.basename(s.path);
-      parts.push(`${k}. ${mdText(cap)}`, "", `   ![${mdText(cap)}](./${name})`, "");
+      parts.push(`${k}. ${shown && typeof s.at === "number" ? `(${clock(s.at)}) ` : ""}${mdText(cap)}`, "", `   ![${mdText(cap)}](./${name})`, "");
     }
   }
   return parts;

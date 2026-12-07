@@ -3322,6 +3322,7 @@ echo "$*" >> ${JSON.stringify(GLOG)}
 case "$*" in
   "pr edit --help") [ -n "$FAKE_GH_ATTACH" ] && echo "  --attach file   Upload a file"; echo "  -F, --body-file"; exit 0;;
   "pr view --json number -q .number") echo 42; exit 0;;
+  "repo view --json nameWithOwner -q .nameWithOwner") echo own/repo; exit 0;;
   "pr view 42 --json body -q .body") cat ${JSON.stringify(BODY)}; exit 0;;
   "pr edit 42 -F "*) f="$5"; cp "$f" ${JSON.stringify(BODY)}; exit 0;;
 esac
@@ -3350,7 +3351,7 @@ exit 1
     const sent = fs.readFileSync(GLOG, "utf8").split("\n").find(l => l.startsWith("pr edit 42 -F")) || "";
     const body1 = fs.readFileSync(BODY, "utf8");
     ok("--attach --yes edits the PR body through gh, uploading every file the markdown names",
-      pr.status === 0 && /--attach 1-flow-01\.png --attach 1-flow-02\.png/.test(sent) &&
+      pr.status === 0 && /--attach 1-flow-01\.png --attach 1-flow-02\.png -R own\/repo$/.test(sent) &&
       body1.startsWith("What this PR does.") && body1.includes("<!-- deep-plan proof -->"));
     {
       const dir = path.join(TMP, "md-esc"); fs.mkdirSync(path.join(dir, "ev"), { recursive: true });
@@ -9985,6 +9986,52 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     v = vlast();
     ok("scenarios evidence: a score below the threshold needs no evidence and keeps its own cause",
       v.scores[1].score === 0.3 && v.scores[1].cause === "product" && v.scores[0].score === 1, JSON.stringify(v.scores));
+    ok("scenarios video: the brief asks for a recording of every page scenario and each screenshot's moment in it",
+      /recordVideo: \{ dir: <a temp folder outside \$EVIDENCE_DIR>/.test(jv.prompt) && /t0 = Date\.now\(\) right after context\.newPage\(\)/.test(jv.prompt) &&
+      /saveAs\(<its folder>\/video\.webm\)/.test(jv.prompt) && /listed with at, its seconds since t0/.test(jv.prompt) &&
+      jv.args.some(x => /"at":\{"type":"number","minimum":0\},"video":\{"type":"string"\}/.test(x)), jv.prompt);
+    // A recorded ui pass: a good time, a negative one, one naming a recording
+    // in another scenario's folder; and a cli pass, never flagged.
+    scores([{ id: a, score: 0.95, reason: "R-VID", kind: "ui", files: { [`${a}/video.webm`]: "WEBM", [`${a}/01.png`]: PNG, [`${a}/02.png`]: PNG, [`${a}/03.png`]: PNG, [`${b}/other.webm`]: "WEBM" },
+      evidence: [{ path: `${a}/video.webm`, note: "the session" }, { path: `${a}/01.png`, at: 1.234 }, { path: `${a}/02.png`, at: -3 },
+        { path: `${a}/03.png`, at: 4, video: `${b}/other.webm` }] },
+      { id: b, score: 0.9, reason: "R-CLI-V", kind: "cli" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    const evA = Object.fromEntries((v.scores[0].evidence || []).map(e => [e.path, e]));
+    ok("scenarios video: a still keeps a valid at, loses a negative one or one naming another scenario's recording, and stays either way",
+      v.scores[0].score === 0.95 && !v.scores[0].noVideo && evA[`${a}/01.png`] && evA[`${a}/01.png`].at === 1.23 &&
+      evA[`${a}/02.png`] && evA[`${a}/02.png`].at === undefined && evA[`${a}/03.png`] && evA[`${a}/03.png`].at === undefined &&
+      !("video" in evA[`${a}/01.png`]) && evA[`${a}/video.webm`] && !v.scores[1].noVideo && !/kept no video/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+    scores([{ id: a, score: 0.9, reason: "R-NOVID", kind: "ui", files: { [`${a}/01.png`]: PNG } }, { id: b, score: 0.9, reason: "R-CLI-V2", kind: "cli" }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
+    ok("scenarios video: a ui pass with no recording keeps its score, is marked noVideo, and check run counts it",
+      r.status === 0 && v.scores[0].score === 0.9 && v.scores[0].noVideo === true && !v.scores[1].noVideo &&
+      /1 ui pass\(es\) kept no video of the session/.test(r.stdout), JSON.stringify(v.scores) + r.stdout);
+    const held2 = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import fs from "node:fs"; import path from "node:path"; import { listedEvidence, holdToEvidence } from ${JSON.stringify(path.join(HERE, "lib", "judge.mjs"))};
+      const d = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "vid-")); fs.mkdirSync(path.join(d, "s1"));
+      for (const f of ["a.webm", "b.webm", "1.png", "2.png", "3.png"]) fs.writeFileSync(path.join(d, "s1", f), "x");
+      console.log(JSON.stringify({ two: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/b.webm" }, { path: "s1/1.png", at: 2, video: "s1/b.webm" },
+        { path: "s1/2.png", at: 3, video: "s1/c.webm" }, { path: "s1/3.png", at: "4" }] }, d),
+        none: listedEvidence({ id: "s1", evidence: [{ path: "s1/1.png", at: 2 }] }, d),
+        one: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/1.png", at: 7.2, video: "s1/a.webm" }, { path: "s1/2.png", at: 1 }] }, d),
+        unnamed: listedEvidence({ id: "s1", evidence: [{ path: "s1/a.webm" }, { path: "s1/b.webm" }, { path: "s1/1.png", at: 2 }] }, d),
+        capped: holdToEvidence({ id: "s1", score: 1, kind: "ui", evidence: [{ path: "s1/a.webm" }, { path: "s1/1.png", at: 2 }] }, d, 0.8, new Set(["s1/1.png"])) }));`], { encoding: "utf8" }).stdout || "{}");
+    ok("scenarios video: with one recording a still that names it keeps the link, and one that names none keeps only its time (scenario s3)",
+      held2.one && held2.one[1].at === 7.2 && held2.one[1].video === "s1/a.webm" && held2.one[2].at === 1 && !("video" in held2.one[2]), JSON.stringify(held2.one));
+    ok("scenarios video: with two recordings a still names its own; an unknown recording, a string at, or no recording at all drop the time",
+      held2.two && held2.two[2].at === 2 && held2.two[2].video === "s1/b.webm" && held2.two[3].at === undefined && held2.two[4].at === undefined &&
+      held2.none && held2.none[0].at === undefined && held2.none[0].path === "s1/1.png", JSON.stringify(held2));
+    ok("scenarios video: with two recordings a still naming neither loses its time, and a still whose recording the sealed copy dropped loses it too (review f1, f2)",
+      held2.unnamed && held2.unnamed[2].at === undefined && held2.unnamed[2].path === "s1/1.png" &&
+      held2.capped && held2.capped.n === 1 && held2.capped.noVideo === true && held2.capped.evidence.length === 1 && held2.capped.evidence[0].at === undefined, JSON.stringify(held2));
+    // The checks below read the run before these video ones: judge it again.
+    scores([{ id: a, score: 1, reason: "R-OK", kind: "ui", files: { [`${a}/shot.png`]: PNG, [`${a}/page.html`]: "<script>alert(1)</script>" } },
+      { id: b, score: 0.3, reason: "R-LOW", cause: "product", evidence: [] }]);
+    r = sc("scenarios", "judge", "scn-a");
+    v = vlast();
     const lt = sc("scenarios", "list", "scn-a").stdout, lj3 = JSON.parse(sc("scenarios", "list", "scn-a", "--json").stdout);
     ok("scenarios evidence: list gives the builder a count per score, never a path",
       lj3.last.scores[0].evidence === 2 && lj3.last.scores[1].evidence === 0 && /\(2 evidence files\)/.test(lt) &&
@@ -10061,6 +10108,59 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       JSON.stringify(pr.tools) === JSON.stringify(pr.toolsWant) && JSON.stringify(pr.judged) === JSON.stringify(pr.judgedWant), JSON.stringify({ tools: pr.tools, want: pr.toolsWant, judged: pr.judged }));
     ok("scenarios evidence: a run's copy stops at its cap and lists what it dropped, and links are never followed",
       pr.capped && pr.capped.files === 1 && pr.capped.dropped.length === 1 && pr.link === false, JSON.stringify(pr));
+
+    // The video page (plan judge-video): the recording leads, timed stills
+    // seek it, an untimed one keeps the lightbox; its file is served in byte
+    // ranges, so the page can seek.
+    const WEBM = "WEBM-0123456789";
+    scores([{ id: a, score: 1, reason: "R-VPAGE", kind: "ui", files: { [`${a}/video.webm`]: WEBM, [`${a}/01-open.png`]: PNG, [`${a}/02-save.png`]: PNG, [`${a}/03-end.png`]: PNG },
+      evidence: [{ path: `${a}/video.webm`, note: "the session" }, { path: `${a}/01-open.png`, at: 1.5 }, { path: `${a}/02-save.png`, at: 72.25 }, { path: `${a}/03-end.png` }] },
+      { id: b, score: 0.9, reason: "R-VPAGE-B", kind: "ui", files: { [`${b}/01.png`]: PNG } }]);
+    r = sc("scenarios", "judge", "scn-a", "--full");
+    v = vlast();
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
+    spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "show", "scn-a"], { encoding: "utf8", env: VENV, cwd: SR });
+    const VB = `http://127.0.0.1:${JSON.parse(fs.readFileSync(VENV.DEEP_PLAN_SERVE_FILE, "utf8")).port}`;
+    const vst = v.scores[0].evidenceRun;
+    const vpg = await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}`)).text();
+    const vpart = vpg.slice(vpg.indexOf("R-VPAGE"), vpg.indexOf("R-VPAGE-B"));
+    const vurl = `?k=${KEY}&amp;file=${encodeURIComponent(`${vst}/${a}/video.webm`)}`;
+    ok("scenarios video page: the recording leads the strip, with the timed stills' moments for its marks",
+      r.status === 0 && vpart.includes(`<video class="ev-video" src="${vurl}"`) && vpart.indexOf("ev-video") < vpart.indexOf('<ol class="strip"') &&
+      vpart.includes('data-marks="[1.5,72.25]"') && vpart.split(vurl).length === 2, vpart.slice(0, 1500));
+    ok("scenarios video page: a timed still seeks and shows its time with an expand control; an untimed one keeps the plain lightbox link",
+      /class="ev-shot ev-seek"[^>]*data-at="1\.5"[^]*?<span class="at">0:01<\/span>/.test(vpart) && /data-at="72\.25"[^]*?<span class="at">1:12<\/span>/.test(vpart) &&
+      (vpart.match(/class="ev-expand"/g) || []).length === 2 && /<a class="ev-shot" [^>]*03-end\.png/.test(vpart) && /aria-label="open step 2, at 1:12 in the video large"/.test(vpart), vpart.slice(0, 2500));
+    ok("scenarios video page: a page pass with no video says so; the page script seeks on a plain click and opens the lightbox from the expand control",
+      v.scores[1].noVideo === true && /No video of this session was kept/.test(vpg.slice(vpg.indexOf("R-VPAGE-B"))) &&
+      /button\.ev-expand/.test(vpg) && /v\.currentTime=Number\(a\.dataset\.at\);v\.pause\(\)/.test(vpg) && /seekable\.end/.test(vpg), vpg.slice(-3000));
+    const vf = (range) => fetch(`${VB}/scenarios/scn-a?k=${KEY}&file=${encodeURIComponent(`${vst}/${a}/video.webm`)}`, range ? { headers: { Range: range } } : {});
+    const whole = await vf(), part = await vf("bytes=0-3"), open = await vf("bytes=10-"), last = await vf("bytes=-4"), past = await vf("bytes=99-"), many = await vf("bytes=0-1,3-4"), back = await vf("bytes=5-2"), unit = await vf("items=0-1");
+    ok("scenarios video page: the evidence file is served whole with Accept-Ranges, a single range as 206, a range past the end as 416, and several spans or another unit ignored, the file sent whole (delivery f2)",
+      whole.status === 200 && whole.headers.get("accept-ranges") === "bytes" && (await whole.text()) === WEBM &&
+      part.status === 206 && part.headers.get("content-range") === `bytes 0-3/${WEBM.length}` && (await part.text()) === "WEBM" &&
+      open.status === 206 && (await open.text()) === WEBM.slice(10) && last.status === 206 && (await last.text()) === WEBM.slice(-4) &&
+      past.status === 416 && past.headers.get("content-range") === `bytes */${WEBM.length}` &&
+      many.status === 200 && (await many.text()) === WEBM && unit.status === 200,
+      [whole.status, part.status, open.status, last.status, past.status, many.status].join(" "));
+    ok("scenarios video page: a range that ends before it starts is ignored and the file sent whole, as RFC 9110 says (review f3)",
+      back.status === 200 && (await back.text()) === WEBM, back.status);
+    // The page keeps itself current: its stamp, polled behind the key.
+    const stampOf = async () => (await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}&stamp=1`)).json()).stamp;
+    const inPage = ((await (await fetch(`${VB}/scenarios/scn-a?k=${KEY}`)).text()).match(/STAMP="([0-9a-f]+)"/) || [])[1];
+    const s0 = await stampOf(), s1 = await stampOf();
+    fs.appendFileSync(path.join(SEALED, "scn-a", "access.log"), "probe\n");
+    const sLog = await stampOf();
+    const vf2 = path.join(SEALED, "scn-a", "verdicts.json");
+    fs.writeFileSync(vf2, fs.readFileSync(vf2, "utf8") + " ");
+    const sNew = await stampOf();
+    const noKeyStamp = await fetch(`${VB}/scenarios/scn-a?stamp=1`);
+    ok("scenarios page: its stamp matches the page's own, holds while nothing changes (serving the page writes nothing), ignores the access log, and moves when a verdict lands",
+      inPage && inPage === s0 && s0 === s1 && sLog === s0 && sNew && sNew !== s0, [inPage, s0, s1, sLog, sNew].join(" "));
+    ok("scenarios page: the stamp needs the page key", noKeyStamp.status === 403, noKeyStamp.status);
+    ok("scenarios page: it polls the stamp and reloads in place, holding off while an edit is unsaved or being typed, the lightbox is open or a video plays (review f1)",
+      /fetch\("\?k="\+encodeURIComponent\(KEY\)\+"&stamp=1"/.test(vpg) && /setInterval\(tick,3000\)/.test(vpg) && /j\.stamp!==STAMP&&!held\(\)/.test(vpg) &&
+      /details\.edit/.test(vpg) && /held=\(\)=>\{if\(document\.querySelector\("\.sc\[data-dirty\]"\)\)return true/.test(vpg) && /getElementById\("lb"\)\.open/.test(vpg) && /!v\.paused&&!v\.ended/.test(vpg), vpg.slice(-2500));
   }
   spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "serve", "--stop"], { env: VENV });
 }
@@ -10518,10 +10618,16 @@ const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
 const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { recursive: true }); fs.writeFileSync(path.join(ev, rel), text); };
 const s1 = [1, 2, 3, 4, 5, 6, 7, 8].map(i => "s1/0" + i + "-step.png");
 for (const f of s1) save(f, "PNG " + f);
+save("s1/video.webm", "WEBM s1");
 save("s2/01-home.png", "PNG s2");
+// s2's video is past the proof's 10 MB cap, unless the probe says none.
+const noVid = fs.existsSync(${JSON.stringify(path.join(TMP, "pf-novideo"))});
+if (!noVid) save("s2/video.webm", Buffer.alloc(11 * 1024 * 1024));
 const out = { scores: [
-  { id: "s1", score: 1, reason: "The cart showed one bag; REASON-S1.", kind: "ui", evidence: s1.map((p, i) => ({ path: p, note: "step " + (i + 1) })) },
-  { id: "s2", score: 0.9, reason: "Home loaded; REASON-S2.", kind: "ui", evidence: [{ path: "s2/01-home.png", note: "home" }] }] };
+  { id: "s1", score: 1, reason: "The cart showed one bag; REASON-S1.", kind: "ui",
+    evidence: [{ path: "s1/video.webm", note: "the session" }, ...s1.map((p, i) => ({ path: p, note: "step " + (i + 1), at: (i + 1) * 1.5 + (i === 7 ? 60 : 0) }))] },
+  { id: "s2", score: 0.9, reason: "Home loaded; REASON-S2.", kind: "ui",
+    evidence: [...(noVid ? [] : [{ path: "s2/video.webm" }]), { path: "s2/01-home.png", note: "home", at: 0.5 }] }] };
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
 `, { mode: 0o755 });
   const PENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R };
@@ -10552,12 +10658,33 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     [1, 2, 3, 4, 5, 6].every(i => fs.existsSync(path.join(dir, `scenario-s1-0${i}.png`)) && md.includes(`](./scenario-s1-0${i}.png)`)) &&
     !fs.existsSync(path.join(dir, "scenario-s1-07.png")) && fs.readFileSync(path.join(dir, "scenario-s1-01.png"), "utf8") === "PNG s1/01-step.png" &&
     fs.readFileSync(path.join(dir, "scenario-s1-05.png"), "utf8") === "PNG s1/05-step.png" &&
-    fs.readFileSync(path.join(dir, "scenario-s1-06.png"), "utf8") === "PNG s1/08-step.png" && /6\. step 8/.test(md) &&
-    fs.existsSync(path.join(dir, "scenario-s2-01.png")) && /1\. step 1/.test(md), md);
+    fs.readFileSync(path.join(dir, "scenario-s1-06.png"), "utf8") === "PNG s1/08-step.png" && /6\. \(1:12\) step 8/.test(md) &&
+    fs.existsSync(path.join(dir, "scenario-s2-01.png")) && /1\. \(0:01\) step 1/.test(md), md);
+  ok("proof: a scenario's video comes before its stills, and one past 10 MB is left out with a line saying so",
+    fs.readFileSync(path.join(dir, "scenario-s1.webm"), "utf8") === "WEBM s1" && md.indexOf("![](./scenario-s1.webm)") > md.indexOf("REASON-S1") &&
+    md.indexOf("![](./scenario-s1.webm)") < md.indexOf("](./scenario-s1-01.png)") && !fs.existsSync(path.join(dir, "scenario-s2.webm")) &&
+    /The video of this session \(11\.0 MB\) is left out: a PR takes a video of at most 10\.0 MB\./.test(md) && /1\. home/.test(md) && !/\(0:00\) home/.test(md) &&
+    /with 1 video\(s\)/.test(r.stdout), md + r.stdout);
   ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
     !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
-  ok("proof --json: counts the scenarios and lists their files for --attach", pj.ok && pj.scenarios === 2 && pj.files.filter(f => /^scenario-/.test(f)).length === 7, JSON.stringify(pj));
+  ok("proof --json: counts the scenarios and videos and lists their files for --attach",
+    pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 8 && pj.files.includes("scenario-s1.webm"), JSON.stringify(pj));
+  // A run where s2 kept no video: the proof says so, and its still has no time.
+  fs.writeFileSync(path.join(TMP, "pf-novideo"), "");
+  const j2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
+  const nv = pc("proof", "pf");
+  const mdNv = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  const s2part = mdNv.slice(mdNv.indexOf("##### s2"));
+  // s1's video listed but gone from the sealed copy: it reads as none kept (review f2).
+  for (const d of fs.readdirSync(path.join(SEALED, "pf")).filter(f => /^evidence-/.test(f))) fs.rmSync(path.join(SEALED, "pf", d, "s1", "video.webm"), { force: true });
+  const gone = pc("proof", "pf");
+  const mdGone = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  const s1gone = mdGone.slice(mdGone.indexOf("##### s1"), mdGone.indexOf("##### s2"));
+  ok("proof: a video listed but no longer kept reads as none kept, and the stills lose their times (review f1, f2)",
+    gone.status === 0 && /No video of this session was kept\./.test(s1gone) && /1\. step 1/.test(s1gone) && !/\(0:0/.test(s1gone), s1gone);
+  ok("proof: a ui pass that kept no video says so, and its stills carry no time",
+    j2.status === 0 && nv.status === 0 && /No video of this session was kept\./.test(s2part) && /1\. home/.test(s2part) && !/left out/.test(mdNv), s2part + j2.stdout);
   // A scenario removed since the run is not shown or counted.
   spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
     const d = S.readScenarios("pf"); d.scenarios = d.scenarios.filter(x => x.id !== "s2"); S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });

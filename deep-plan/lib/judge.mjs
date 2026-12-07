@@ -34,7 +34,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, profileEnv, withoutTerminal, TERMINAL_IDS, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
+import { VIDEO_EXT_RE, readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, profileEnv, withoutTerminal, TERMINAL_IDS, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
   saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
@@ -68,8 +68,10 @@ const CAUSE_SAYS = {
 };
 
 // What a score is about: a page someone looks at (ui), or commands and
-// their output (cli). A ui score needs a picture among its evidence.
+// their output (cli). A ui score needs a picture among its evidence, and
+// should have a video of the session too (a pass without one is flagged).
 export const KINDS = ["ui", "cli"];
+export const VIDEO_RE = VIDEO_EXT_RE;
 
 export const JUDGE_SCHEMA = {
   type: "object", required: ["scores"],
@@ -78,7 +80,8 @@ export const JUDGE_SCHEMA = {
       cause: { type: "string", enum: CAUSES },
       kind: { type: "string", enum: KINDS },
       evidence: { type: "array", items: { type: "object", required: ["path"],
-        properties: { path: { type: "string" }, note: { type: "string" } } } } } } } },
+        properties: { path: { type: "string" }, note: { type: "string" },
+          at: { type: "number", minimum: 0 }, video: { type: "string" } } } } } } } },
 };
 
 // A judged score, held to its evidence. Each listed path must name a file
@@ -88,24 +91,57 @@ export const JUDGE_SCHEMA = {
 // counts as unscored: a pass nobody can check is a claim.
 // `kept`, when given, is the set of paths the sealed copy holds: a file
 // the copy dropped (past its cap) or lost does not back a score.
+// A still's at (its seconds into the recording) and video (which
+// recording; required when the scenario kept more than one, kept whenever
+// it names a listed one, scenario s3) are kept only when at
+// is a number from 0 and video names a listed recording of the same
+// scenario; otherwise they go and the still stays. With more than one
+// recording, a still that names none loses its time too.
+// A time only means something while its recording is there: after the
+// sealed copy's filter, a still whose recording was dropped loses it.
+function timesFollowVideos(list) {
+  const videos = new Set(list.filter(x => VIDEO_RE.test(x.path)).map(x => x.path));
+  return list.map(x => {
+    if (x.at === undefined) return x;
+    const own = x.video || (videos.size === 1 ? [...videos][0] : "");
+    if (own && videos.has(own)) return x;
+    const { at, video, ...rest } = x;
+    return rest;
+  });
+}
 export function listedEvidence(g, evRoot) {
   const out = [];
-  for (const e of Array.isArray(g && g.evidence) ? g.evidence : []) {
+  const items = Array.isArray(g && g.evidence) ? g.evidence : [];
+  for (const e of items) {
     const rel = evidenceRel(evRoot, e && e.path);
     if (rel && g.id != null && !rel.startsWith(`${g.id}/`)) continue;
-    if (rel && !out.some(x => x.path === rel)) out.push({ path: rel, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) });
+    if (rel && !out.some(x => x.path === rel)) out.push({ path: rel, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}), raw: e });
   }
-  return out;
+  const videos = new Set(out.filter(x => VIDEO_RE.test(x.path)).map(x => x.path));
+  return out.map(({ raw, ...x }) => {
+    if (VIDEO_RE.test(x.path) || !IMAGE_RE.test(x.path)) return x;
+    const at = typeof raw.at === "number" && Number.isFinite(raw.at) && raw.at >= 0 ? Math.round(raw.at * 100) / 100 : undefined;
+    if (at === undefined || !videos.size) return x;
+    let video;
+    if (raw.video != null) {
+      video = evidenceRel(evRoot, raw.video);
+      if (!video || !videos.has(video)) return x;
+    }
+    if (videos.size > 1 && !video) return x;
+    return { ...x, at, ...(video ? { video } : {}) };
+  });
 }
 export function holdToEvidence(g, evRoot, th, kept) {
   const n = Number.isFinite(Number(g.score)) ? Math.max(0, Math.min(1, Number(g.score))) : 0;
   const kind = KINDS.includes(g.kind) ? g.kind : undefined;
-  const evidence = listedEvidence(g, evRoot).filter(x => !kept || kept.has(x.path));
+  const evidence = timesFollowVideos(listedEvidence(g, evRoot).filter(x => !kept || kept.has(x.path)));
   let why = "";
   if (n >= th && !kind) why = "the judge did not say whether this score is about a page (ui) or commands (cli)";
   else if (n >= th && !evidence.length) why = "the judge kept no evidence for this score";
   else if (n >= th && kind === "ui" && !evidence.some(x => IMAGE_RE.test(x.path))) why = "the judge kept no screenshot for this ui score";
-  return { n: why ? 0 : n, kind, evidence, why, claimed: why ? n : undefined };
+  // A ui pass with no recording keeps its score: the stills back it.
+  const noVideo = !why && n >= th && kind === "ui" && !evidence.some(x => VIDEO_RE.test(x.path));
+  return { n: why ? 0 : n, kind, evidence, why, claimed: why ? n : undefined, ...(noVideo ? { noVideo: true } : {}) };
 }
 
 function tookLine(t, cost) {
@@ -183,14 +219,20 @@ export function judgePrompt({ scenarios, exports, worktree, evidenceDir = "$EVID
     "Give a short reason for each score, naming what you saw.",
     "",
     `Keep the evidence you judge by, in ${evidenceDir}/<scenario id>/ (also $EVIDENCE_DIR in your shell; the folder for each scenario exists):`,
-    "- for every step on a page: a screenshot (page.screenshot to a .png) after the step, named for it (s1/02-after-save.png);",
-    "  when the scenario is about motion or timing, also a Playwright trace (context.tracing, saved as a .zip) or a video (recordVideo, .webm);",
+    "- for every scenario on a page: a video of the whole session. Make the browser context with",
+    "  recordVideo: { dir: <a temp folder outside $EVIDENCE_DIR>, size: <the viewport> }, take t0 = Date.now() right after context.newPage(),",
+    "  and before you score: const v = page.video(); await context.close(); await v.saveAs(<its folder>/video.webm) (Playwright writes it only on close);",
+    "- for every step on a page: a screenshot (page.screenshot to a .png) after the step, named for it (s1/02-after-save.png),",
+    "  listed with at, its seconds since t0 ((Date.now() - t0) / 1000), so the person can jump to that moment in the video;",
+    "  when the scenario is about motion or timing, a Playwright trace (context.tracing, saved as a .zip) may be kept too;",
     "- for every command: the command and its output, in a text file (s1/03-list.log: the command line, then what it printed and its exit code).",
     "- for every script you write to drive it (a Playwright .mjs, a shell script): the script itself, in <scenario id>/scripts/ (s1/scripts/walk.mjs), saved before you run it",
     "  and run from there, so the person can rerun it as a test; list it in the evidence too.",
     "Give each score a kind (ui when it is about a page someone looks at, cli when it is about commands and their output) and",
-    "an evidence list naming those files (paths relative to the evidence folder) with a short note on what each shows.",
-    `A score at or above the threshold (${threshold}) whose files are missing, or a ui score with no screenshot, is not counted, so save as you go.`,
+    "an evidence list naming those files (paths relative to the evidence folder) with a short note on what each shows,",
+    "the video included, and at on each screenshot of a recorded page (video too, naming the recording, if the scenario kept more than one).",
+    `A score at or above the threshold (${threshold}) whose files are missing, or a ui score with no screenshot, is not counted, so save as you go;`,
+    "a ui pass with no video still counts, and is marked as having none.",
     "",
     "For any score below 1, also give its cause:",
     "- product: the change runs, and does not do what the scenario expects;",
@@ -457,7 +499,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       const cause = h.why ? "unscored" : h.n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
       return { id: s.id, title: s.title, sha: scenarioSha(s), score: h.n,
         reason: h.why ? `${h.why}, so it counts as 0 (it scored ${h.claimed.toFixed(2)}): ${String(g.reason || "")}` : String(g.reason || ""),
-        ...(cause ? { cause } : {}), ...(h.kind ? { kind: h.kind } : {}),
+        ...(cause ? { cause } : {}), ...(h.kind ? { kind: h.kind } : {}), ...(h.noVideo ? { noVideo: true } : {}),
         ...(h.evidence.length ? { evidence: h.evidence, evidenceRun: stamp } : {}) };
     });
     const met = scores.filter(s => s.score >= th).length;
@@ -482,6 +524,8 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       if (low && sc && sc.hint && sc.hintApproved) lines.push(`        hint: ${sc.hint}`);
     }
     for (const c of Object.keys(CAUSE_SAYS)) if (seen.has(c)) lines.push(`  ${CAUSE_SAYS[c]}`);
+    const noVideo = scores.filter(s => s.noVideo && !s.carried).length;
+    if (noVideo) lines.push(`  ${noVideo} ui pass(es) kept no video of the session; the stills back the score, and the page says so`);
     if (seen.size) lines.push("  every failed run counts toward the retry cap, whatever its cause");
     for (const e of silent.values()) lines.push(`  not judged, the judge did not answer (${e})`);
     for (const b of broken.values()) { lines.push(`  not judged, ${b.what}`); if (b.tail) lines.push(...b.tail.split("\n").map(l => `  | ${l}`)); }
