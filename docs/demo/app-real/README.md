@@ -58,6 +58,12 @@ setup.sh makes it fresh for every judging:
   shown, one JSON line each (`at`, `kind`, `title`, `body`, and the pane,
   workspace or review it points at).
 - `$APP_REAL_WORLD/bridge.log`: what the bridge printed.
+- A stub `crew-sandbox` in the crew home's bin (`bin/crew-sandbox`), so the
+  New workspace form offers a sandbox. It makes no container. Its `up`
+  records the worktree in crew-sandbox's registry
+  (`$XDG_CACHE_HOME/cmux-crew/sandbox/roots`), as the real one does, so the
+  app treats it as sandboxed; its `attach` runs a plain shell. Each call is a
+  line in `$APP_REAL_WORLD/crew-sandbox.log`, `{"at": <ms>, "argv": [...]}`.
 
 A scenario changes the world from the judge's shell: edits the gh map, adds
 a pane (a tmux session on the socket and a registry entry), rewrites the PR

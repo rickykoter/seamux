@@ -1,0 +1,46 @@
+#!/bin/sh
+# crew-sandbox for the app-real world: setup.sh installs it in the crew home's
+# bin, where the New workspace form looks for it, so the form offers a
+# sandbox and a scenario can pick one. It makes no container and never runs
+# sbx. Each call is a line in $APP_REAL_WORLD/crew-sandbox.log,
+# {"at": ms, "argv": [...]}.
+#
+#   up PATH      records PATH in crew-sandbox's registry, as the real one
+#                does ($XDG_CACHE_HOME/cmux-crew/sandbox/roots/<md5 of
+#                PATH>), so the app's sandbox check sees the worktree
+#   attach PATH  says it is a stub, then runs a plain shell in PATH
+#   anything else  exits 0
+set -eu
+if [ -n "${APP_REAL_WORLD:-}" ]; then
+  # Plain sh, no node: the judge's HOME is a temp one, where a version
+  # manager's node shim may not resolve.
+  args=""
+  for a in "$@"; do
+    j=$(printf '%s' "$a" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    args="${args:+$args, }\"$j\""
+  done
+  printf '{"at": %s000, "argv": [%s]}\n' "$(date +%s)" "$args" >> "$APP_REAL_WORLD/crew-sandbox.log" 2>/dev/null || true
+fi
+verb="" target=""
+for a in "$@"; do
+  case "$a" in
+    -*) ;;
+    *) if [ -z "$verb" ]; then verb=$a; elif [ -z "$target" ]; then target=$a; fi ;;
+  esac
+done
+case "$verb" in
+  up)
+    [ -n "$target" ] || { echo "crew-sandbox (stub): up needs a path" >&2; exit 2; }
+    reg="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-crew/sandbox/roots"
+    mkdir -p "$reg"
+    hash=$(printf '%s' "$target" | md5 -q 2>/dev/null || printf '%s' "$target" | md5sum | cut -d' ' -f1)
+    printf 'NAME=crew-stub-%s\nROOT=%s\nWS=\nTEMPLATE=\nCLAUDE_MODE=link\nCREATED=%s\n' \
+      "$(printf '%s' "$hash" | cut -c1-8)" "$(printf '%s' "$target" | sed 's/[^A-Za-z0-9_./-]/\\&/g')" "$(date +%s)" > "$reg/$hash"
+    echo "crew-sandbox (stub): up $target"
+    ;;
+  attach)
+    echo "crew-sandbox (stub): no container here; a plain shell in ${target:-.}"
+    cd "${target:-.}" && exec /bin/sh
+    ;;
+esac
+exit 0
