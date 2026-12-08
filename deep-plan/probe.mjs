@@ -83,6 +83,8 @@ delete ENV.CLAUDE_SESSION_ID;
 // outside seamux would be typed into this pane.
 for (const k of ["SEAMUX_HOST", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "DEEP_PLAN_SERVE_FILE", "LOOKOUT_SERVE_FILE",
   "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"]) delete ENV[k];
+// An Orca terminal's own signals (ADR 0138): with them every probe run would be the orca host.
+for (const k of Object.keys(ENV)) if (/^ORCA_/.test(k)) delete ENV[k];
 const MERMAID_VENDOR = path.join(ENV.DEEP_PLAN_VENDOR_DIR, "mermaid.min.js");
 // The real bundle to test with: where CI fetched it, where `deep-plan setup`
 // put it, a checkout's own vendor/, or the old skills copy. Copied, not moved.
@@ -6397,6 +6399,14 @@ if (want("host detection")) {
     [{ SEAMUX_HOST: "cmux", SEAMUX_PANE_ID: "P1" }, "seamux"],
     [{ CMUX_WORKSPACE_ID: "W1" }, "terminal"],
     [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "remote"],
+    // Orca (ADR 0138): ORCA_WORKTREE_ID, after the app's tmux and the cloud, before desktop.
+    [{ ORCA_WORKTREE_ID: "R1::/w" }, "orca"],
+    [{ ORCA_WORKTREE_ID: "R1::/w", CLAUDE_CODE_REMOTE: "true" }, "remote"],
+    [{ ORCA_WORKTREE_ID: "R1::/w", SEAMUX_PANE_ID: "P1" }, "seamux"],
+    [{ ORCA_WORKTREE_ID: "R1::/w", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "orca"],
+    [{ SEAMUX_HOST: "orca" }, "orca"],
+    [{ SEAMUX_HOST: "terminal", ORCA_WORKTREE_ID: "R1::/w" }, "terminal"],
+    [{ TERM_PROGRAM: "Orca" }, "terminal"],
   ];
   for (const [env, want] of HOST_TABLE) {
     const got = HOST.detectHost(env), twin = HOST_TWIN.detectHost(env);
@@ -7171,6 +7181,12 @@ if (want("remote host: state in the repo, export and import")) {
     HOST.detectHost({ SEAMUX_HOST: "cmux", CLAUDE_CODE_REMOTE: "true" }).host === "remote" &&
     spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: { ...REnv(RB), SEAMUX_HOST: "cmux", CLAUDE_CODE_REMOTE: "true" },
       input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(RB, "a.txt") }, cwd: RB }) }).status === 2);
+  // SEAMUX_HOST=orca keeps state in ~/.claude in the fast path too, as host.mjs
+  // says orca over the remote signal: the repo's plan is not seen, nothing is gated.
+  ok("remote: SEAMUX_HOST=orca keeps state in ~/.claude in the gate's fast path, as in host.mjs",
+    HOST.detectHost({ SEAMUX_HOST: "orca", CLAUDE_CODE_REMOTE: "true" }).host === "orca" &&
+    spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: { ...REnv(RB), SEAMUX_HOST: "orca", CLAUDE_CODE_REMOTE: "true" },
+      input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path.join(RB, "a.txt") }, cwd: RB }) }).status === 0);
   // A worktree of the same repo, with no CLAUDE_PROJECT_DIR: the same state.
   const WT = path.join(TMP, "remote-b-wt");
   execSync(`git worktree add -q ${WT} -b wt-probe`, { cwd: RB });

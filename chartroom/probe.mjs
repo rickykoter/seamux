@@ -29,6 +29,8 @@ const ENV = {
 };
 for (const k of ["SEAMUX_HOST", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "SEAMUX_BACKEND", "SEAMUX_PANE_ID",
   "SEAMUX_WORKSPACE_ID", "CLAUDE_PROJECT_DIR", "TMUX", "TMUX_PANE"]) delete ENV[k];
+// An Orca terminal's own signals (ADR 0138): with them every probe run would be the orca host.
+for (const k of Object.keys(ENV)) if (/^ORCA_/.test(k)) delete ENV[k];
 fs.writeFileSync(ENV.GIT_CONFIG_GLOBAL, "[init]\n\tdefaultBranch = main\n");
 Object.assign(process.env, ENV);
 
@@ -229,7 +231,9 @@ if (want("host: the copy agrees with lookout's")) {
       { CMUX_WORKSPACE_ID: "w" }, { CMUX_WORKSPACE_ID: "w", SEAMUX_BACKEND: "tmux" }, { SEAMUX_PANE_ID: "p" },
       { CLAUDE_CODE_REMOTE: "true" }, { CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, { CLAUDE_CODE_ENTRYPOINT: "cli" },
       { SEAMUX_BACKEND: "tmux", SEAMUX_WORKSPACE_ID: "s", CMUX_WORKSPACE_ID: "c", CMUX_SURFACE_ID: "x" },
-      { CMUX_WORKSPACE_ID: "c", CMUX_SURFACE_ID: "x" }];
+      { CMUX_WORKSPACE_ID: "c", CMUX_SURFACE_ID: "x" },
+      { ORCA_WORKTREE_ID: "R1::/w" }, { ORCA_WORKTREE_ID: "R1::/w", CLAUDE_CODE_REMOTE: "true" },
+      { ORCA_WORKTREE_ID: "R1::/w", SEAMUX_PANE_ID: "p" }, { SEAMUX_HOST: "orca" }, { TERM_PROGRAM: "Orca" }];
     for (const env of cases) {
       ok("host: detectHost agrees on " + JSON.stringify(env), JSON.stringify(H.detectHost(env)) === JSON.stringify(L.detectHost(env)));
       ok("host: sessionIds agrees on " + JSON.stringify(env), JSON.stringify(H.sessionIds(env)) === JSON.stringify(L.sessionIds(env)));

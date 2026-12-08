@@ -43,6 +43,8 @@ delete ENV.LOOKOUT_ENGINE;
 // The seamux app's tmux panes set SEAMUX_* and TMUX*.
 for (const k of ["SEAMUX_HOST", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_ENTRYPOINT", "LOOKOUT_SERVE_FILE",
   "SEAMUX_BACKEND", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "TMUX", "TMUX_PANE"]) delete ENV[k];
+// An Orca terminal's own signals (ADR 0138): with them every probe run would be the orca host.
+for (const k of Object.keys(ENV)) if (/^ORCA_/.test(k)) delete ENV[k];
 // The libs read their overrides at import time, so set them before importing.
 Object.assign(process.env, ENV);
 
@@ -1338,6 +1340,14 @@ if (want("host detection")) {
     [{ SEAMUX_HOST: "cmux", SEAMUX_PANE_ID: "P1" }, "seamux"],
     [{ CMUX_WORKSPACE_ID: "W1" }, "terminal"],
     [{ CMUX_WORKSPACE_ID: "W1", CLAUDE_CODE_REMOTE: "true" }, "remote"],
+    // Orca (ADR 0138): ORCA_WORKTREE_ID, after the app's tmux and the cloud, before desktop.
+    [{ ORCA_WORKTREE_ID: "R1::/w" }, "orca"],
+    [{ ORCA_WORKTREE_ID: "R1::/w", CLAUDE_CODE_REMOTE: "true" }, "remote"],
+    [{ ORCA_WORKTREE_ID: "R1::/w", SEAMUX_PANE_ID: "P1" }, "seamux"],
+    [{ ORCA_WORKTREE_ID: "R1::/w", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "orca"],
+    [{ SEAMUX_HOST: "orca" }, "orca"],
+    [{ SEAMUX_HOST: "terminal", ORCA_WORKTREE_ID: "R1::/w" }, "terminal"],
+    [{ TERM_PROGRAM: "Orca" }, "terminal"],
   ];
   for (const [env, want] of HOST_TABLE) {
     const got = HOST.detectHost(env), twin = HOST_TWIN.detectHost(env);

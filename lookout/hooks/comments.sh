@@ -12,7 +12,7 @@ seamux_data_root() {
   [ -n "${SEAMUX_HOST:-}" ] && h=$(printf '%s' "$SEAMUX_HOST" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
   case "$h" in
     remote) ;;
-    seamux|desktop|terminal) return 1 ;;
+    seamux|orca|desktop|terminal) return 1 ;;
     *)
       # The seamux app's tmux comes before remote, as in host.mjs; cmux, a
       # host no longer, is an unknown value like any other.

@@ -6,16 +6,17 @@
 // seamux to run: with no SEAMUX_* signal the host is terminal or
 // desktop, and the studio is a URL.
 //
-//   SEAMUX_HOST=seamux|desktop|terminal|remote       beats every signal below
+//   SEAMUX_HOST=seamux|orca|desktop|terminal|remote  beats every signal below
 //   SEAMUX_PANE_ID set                                seamux (the app's own tmux)
 //   CLAUDE_CODE_REMOTE=true                           remote (documented)
+//   ORCA_WORKTREE_ID set                              orca (a terminal Orca manages)
 //   CLAUDE_CODE_ENTRYPOINT desktop values             desktop (undocumented; may move)
 //   anything else                                     terminal
 //
 // cmux was retired as a host: SEAMUX_HOST=cmux is reported and ignored like
 // any unknown value, and cmux's own variables are not read.
 
-export const HOSTS = ["seamux", "desktop", "terminal", "remote"];
+export const HOSTS = ["seamux", "orca", "desktop", "terminal", "remote"];
 export const DESKTOP_ENTRYPOINTS = ["claude-desktop", "claude-desktop-3p", "local-agent"];
 
 // Returns { host, why }. An unknown SEAMUX_HOST is reported and ignored, so a
@@ -28,9 +29,11 @@ export function detectHost(env = process.env) {
   if (HOSTS.includes(o)) return { host: o, why: "SEAMUX_HOST=" + o };
   if (env.SEAMUX_PANE_ID) return { host: "seamux", why: "SEAMUX_PANE_ID is set" + note };
   if (env.CLAUDE_CODE_REMOTE === "true") return { host: "remote", why: "CLAUDE_CODE_REMOTE=true" + note };
+  // Orca sets ORCA_WORKTREE_ID only in a terminal it manages (ADR 0138).
+  if (env.ORCA_WORKTREE_ID) return { host: "orca", why: "ORCA_WORKTREE_ID is set" + note };
   const ep = env.CLAUDE_CODE_ENTRYPOINT || "";
   if (DESKTOP_ENTRYPOINTS.includes(ep)) return { host: "desktop", why: "CLAUDE_CODE_ENTRYPOINT=" + ep + note };
-  return { host: "terminal", why: "no seamux, remote or desktop signal" + note };
+  return { host: "terminal", why: "no seamux, remote, orca or desktop signal" + note };
 }
 
 // The workspace and pane this session runs in, as the seamux app's tmux sets
