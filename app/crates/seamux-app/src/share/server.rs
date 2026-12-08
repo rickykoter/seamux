@@ -471,7 +471,7 @@ impl Share {
     pub fn clear_turn(&self) {
         let had = self.sh.st.lock().unwrap().turn.take().is_some();
         if had {
-            turn_changed(&self.sh);
+            turn_changed(&self.sh, "cleared");
         }
     }
 
@@ -575,14 +575,15 @@ fn prompts_msg(st: &State) -> String {
 }
 
 /// Tell every guest and the host the queue changed.
-fn turn_msg(st: &State) -> String {
-    json!({"t": "turn", "holder": st.turn.as_ref().map(|(t, _)| t)}).to_string()
+fn turn_msg(st: &State, why: &str) -> String {
+    json!({"t": "turn", "holder": st.turn.as_ref().map(|(t, _)| t), "why": why}).to_string()
 }
 
-/// Tell every guest, and the host, who holds the turn now.
-fn turn_changed(sh: &Shared) {
+/// Tell every guest, and the host, who holds the turn now, and why it
+/// changed: "taken", "released", "cleared" (the host), "lapsed" or "left".
+fn turn_changed(sh: &Shared, why: &str) {
     let st = sh.st.lock().unwrap();
-    let msg = turn_msg(&st);
+    let msg = turn_msg(&st, why);
     for g in &st.guests {
         let _ = g.out.try_send(Out::Text(msg.clone()));
     }
@@ -871,7 +872,7 @@ fn tick_loop(sh: Arc<Shared>) {
             changed(&sh);
         }
         if lapsed {
-            turn_changed(&sh);
+            turn_changed(&sh, "lapsed");
         }
     }
 }
@@ -1451,7 +1452,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
         }
         st.guests.push(Guest { id, name, level, last_key: None, typing: false, out: tx.clone(), sock: listed, page_key });
         let _ = tx.try_send(Out::Text(prompts_msg(&st)));
-        let _ = tx.try_send(Out::Text(turn_msg(&st)));
+        let _ = tx.try_send(Out::Text(turn_msg(&st, "")));
     }
     changed(sh);
 
@@ -1549,10 +1550,11 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                     }
                 } else if v["t"] == "turn" {
                     let now = Instant::now();
+                    let release = v["release"] == true;
                     let changed_turn = {
                         let mut st = sh.st.lock().unwrap();
                         let mine = st.turn.as_ref().is_some_and(|(t, _)| t.id == id);
-                        if v["release"] == true {
+                        if release {
                             if mine {
                                 st.turn = None;
                             }
@@ -1570,7 +1572,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                         }
                     };
                     if changed_turn {
-                        turn_changed(sh);
+                        turn_changed(sh, if release { "released" } else { "taken" });
                     }
                 } else if v["t"] == "resize" {
                     let d = |k: &str| v[k].as_u64().unwrap_or(0).clamp(10, 500) as u16;
@@ -1637,7 +1639,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
         prompts_changed(sh);
     }
     if held {
-        turn_changed(sh);
+        turn_changed(sh, "left");
     }
     Ok(())
 }

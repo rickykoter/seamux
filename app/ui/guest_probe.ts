@@ -1,6 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
-import { canPrompt, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
+import { canPrompt, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, turnLostText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
 import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
 
 let pass = 0;
@@ -207,6 +207,7 @@ ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart"
   ok("turn: a read-only guest never gets the button", !turnButton(ro, null).show && !turnButton(ro, rins).show && !turnButton({ s: "joining" } as Screen, null).show);
   ok("turn: nobody holding means no turn", !hasTurn(rw, null) && !hasTurn({ s: "joining" } as Screen, mine));
   ok("turn: a key without the turn names the holder and keeps the box", turnNeededText(rins).startsWith("Rin has the keys") && turnNeededText(null).startsWith("Take the keys") && turnNeededText(null).includes("box below"));
+  ok("turn: losing the keys says why", turnLostText("cleared") === "The host took the keys back." && turnLostText("lapsed").includes("20 seconds") && turnLostText("released") === "");
   ok("turn: a refused claim says why", turnRefusedText("held", rins) === "Rin took the keys first." && turnRefusedText("read-only", null).includes("watch"));
 }
 

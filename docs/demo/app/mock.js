@@ -993,18 +993,40 @@ function knock(name = "Sam", level = "read-write") {
   share.knocks.push({ id: shareNext++, name, level, waited_s: 0 });
   shareEmit();
 }
-// A guest's prompt and the turn for raw keys (plan multiplayer-prompts):
-// window.__seamuxDemo.prompt(name, text, state, why) and .turn(name).
+// Guests' prompts and the turn for raw keys (plan multiplayer-prompts), for
+// the host's side of a share (start one from a pane's Share chip first):
+// - window.__seamuxDemo.prompt(name, text, state, why) adds a prompt;
+//   state is queued, held (why: asking, host-typing or not-claude), sent,
+//   dropped (why: host, sender, kicked or left) or failed;
+// - .turn(name) gives that guest the keys; .turn() frees them;
+// - .guestsPrompting() fills it all in: two guests, prompts waiting, held
+//   and finished, and Rin holding the keys.
+// A name that isn't a guest yet joins as a read-write one.
 let promptNext = 1;
+function guestNamed(name) {
+  let g = share.guests.find((x) => x.name === name);
+  if (!g) {
+    g = { id: shareNext++, name, level: "read-write", typing: false };
+    share.guests.push(g);
+  }
+  return g;
+}
 function prompt(name = "Sam", text = "fix the header on the checkout page", state = "queued", why = "") {
-  const g = share.guests.find((x) => x.name === name) ?? { id: 0 };
+  const g = guestNamed(name);
   share.prompts = [...(share.prompts ?? []), { id: promptNext++, guest: g.id, name, text, state, why, at: Date.now() }];
   shareEmit();
 }
 function turn(name = null) {
-  const g = name ? share.guests.find((x) => x.name === name) : null;
+  const g = name ? guestNamed(name) : null;
   share.turn = g ? { id: g.id, name: g.name } : null;
   shareEmit();
+}
+function guestsPrompting() {
+  prompt("Sam", "add a test for the empty cart", "sent");
+  prompt("Rin", "rename CartRow to LineItem", "dropped", "host");
+  prompt("Sam", "fix the header on the checkout page", "queued");
+  prompt("Rin", "explain the retry in checkout.ts\nthen shorten it", "held", "asking");
+  turn("Rin");
 }
 function shareAnswer(id, allow) {
   const k = share.knocks.find((x) => x.id === id);
@@ -1817,4 +1839,4 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, serverDies };
+window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies };

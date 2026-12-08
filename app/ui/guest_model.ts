@@ -399,6 +399,14 @@ export function turnNeededText(holder: Holder): string {
   return holder === null ? "Take the keys to type in the terminal. Prompts still go from the box below." : `${holder.name} has the keys. Prompts still go from the box below.`;
 }
 
+/** What a guest who held the keys is told when they go without their
+ *  release, by the server's reason; "" for anything else. */
+export function turnLostText(why: string): string {
+  if (why === "cleared") return "The host took the keys back.";
+  if (why === "lapsed") return "The keys went back after 20 seconds without a key.";
+  return "";
+}
+
 /** Why a claim of the keys was refused. */
 export function turnRefusedText(why: string, holder: Holder): string {
   if (why === "read-only") return "This link only lets you watch.";

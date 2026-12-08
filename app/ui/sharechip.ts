@@ -306,7 +306,9 @@ export class ShareChip {
    *  multiplayer-prompts). */
   private drawChannel(): void {
     const v = view;
-    if (v.status !== "live") return;
+    // Whose plan the prompts run on shows on any running share; the restart
+    // needs a live one (canRestart).
+    if (v.status !== "live" && v.status !== "starting") return;
     const box = el("div", "sp-channel");
     box.append(el("div", "sp-say sp-prompt-note", deliveryNote(v)));
     if (canRestart(v) && !this.asking) {

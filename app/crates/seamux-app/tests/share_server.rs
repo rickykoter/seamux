@@ -629,7 +629,7 @@ fn raw_keys_need_the_turn_which_is_claimed_free_only_lapses_and_the_host_clears(
     s.clear_turn();
     assert!(s.state().turn.is_none(), "the host cleared it");
     let v = b.until("turn", &mut Vec::new()).unwrap();
-    assert_eq!(v["holder"], Value::Null, "every guest hears it is free");
+    assert_eq!((v["holder"].clone(), v["why"].as_str()), (Value::Null, Some("cleared")), "every guest hears the host took it back");
     // A read-only guest never gets it.
     let (mut r, _) = admit(&s, s.port(), &ro, "Lee");
     r.text(json!({"t": "turn", "take": true}));
@@ -670,6 +670,7 @@ fn a_turn_lapses_without_keys_and_a_key_keeps_it() {
         }
     };
     assert!(v["holder"].is_null());
+    assert_eq!(v["why"], "lapsed", "the guest hears why");
     assert!(s.state().turn.is_none(), "no key for the lapse frees it");
 }
 

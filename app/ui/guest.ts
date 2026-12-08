@@ -14,7 +14,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
-import { canPrompt, composerKey, hasTurn, tooLongText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, type Holder, type Prompt } from "./guest_model";
+import { canPrompt, composerKey, hasTurn, tooLongText, turnLostText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, type Holder, type Prompt } from "./guest_model";
 import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind, clock, evidenceAsked, evidenceGroups, markAt, seeks, type EvidenceGroup } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -354,7 +354,10 @@ function connect(name: string): void {
       return;
     }
     if (msg.t === "turn" || msg.t === "turn-needed") {
+      const had = hasTurn(screen, holder);
       holder = (msg.holder as Holder) ?? null;
+      const lost = had && !hasTurn(screen, holder) ? turnLostText(String(msg.why ?? "")) : "";
+      if (lost) turnNote(lost);
       if (msg.t === "turn-needed") turnNote(turnNeededText(holder));
       drawBar();
       return;
