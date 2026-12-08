@@ -967,7 +967,7 @@ const push = () => {
 // Sharing a pane (share_app.rs): one share at a time, live a moment after
 // Start (the tunnel), with guests and join requests the demo adds through
 // window.__seamuxDemo.knock(name, level).
-const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "" };
+const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "", channel: "none" };
 let share = { ...SHARE_OFF };
 let shareNext = 1;
 const shareEmit = () => void emit("share:state", share);
@@ -1618,6 +1618,11 @@ const handlers = {
   share_answer: ({ id, allow }) => shareAnswer(id, allow),
   share_drop: ({ id }) => {
     share.prompts = (share.prompts ?? []).map((p) => (p.id === id && (p.state === "queued" || p.state === "held") ? { ...p, state: "dropped", why: "host", at: Date.now() } : p));
+    shareEmit();
+  },
+  share_channel_restart: () => {
+    // The demo has no Claude to restart: the channel answers at once.
+    share.channel = "live";
     shareEmit();
   },
   share_kick: ({ id }) => {

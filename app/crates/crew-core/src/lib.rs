@@ -38,6 +38,7 @@ pub mod py;
 pub mod pyjson;
 pub mod radar;
 pub mod runs;
+pub mod share_channel;
 pub mod share_log;
 pub mod status;
 pub mod tmuxutil;
@@ -63,6 +64,7 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("notify", notifications::main),
     ("pricing", pricing::main),
     ("runs", runs::main),
+    ("share-channel", share_channel::main),
     ("typesafe", typesafe::main),
     ("workspace-doctor", doctor::main),
     ("workspace-open", workspace_open::main),

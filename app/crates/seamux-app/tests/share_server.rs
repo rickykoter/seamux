@@ -502,6 +502,82 @@ fn prompts_wait_while_the_hold_says_so_and_go_in_order_once_it_clears() {
     assert_eq!(*sent.lock().unwrap(), ["one", "two"]);
 }
 
+/// Increment 4: once the pane's channel answers the probe, prompts go
+/// through it with the sender as meta, ignoring the hold; when it closes,
+/// they go by paste again.
+#[test]
+fn a_live_channel_carries_prompts_and_a_closed_one_falls_back_to_paste() {
+    use std::io::{BufRead, BufReader, Write};
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-channel");
+    let dir = TempDir::new("chan");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let sock = dir.0.join("ch.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let pasted = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    o.channel = Some(sock.clone());
+    // Claude is "asking": a paste would wait, a channel message doesn't.
+    o.hold = Some(Arc::new(|| "asking".to_string()));
+    let rec = pasted.clone();
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (conn, _) = listener.accept().unwrap();
+    let mut w = conn.try_clone().unwrap();
+    let mut r = BufReader::new(conn);
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    let probe: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(probe["t"], "probe");
+    assert_eq!(s.state().channel, "none", "not live before the reply");
+    writeln!(w, "{}", json!({"t": "reply", "text": "something else"})).unwrap();
+    writeln!(w, "{}", json!({"t": "reply", "text": probe["nonce"]})).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while s.state().channel != "live" && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(s.state().channel, "live");
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "fix the header"}));
+    let one = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    let m: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!((m["t"].as_str(), m["text"].as_str(), m["meta"]["sender"].as_str()), (Some("message"), Some("fix the header"), Some("Sam")));
+    assert!(prompts_until(&mut c, one, "sent").is_some(), "sent by channel while the hold says asking");
+    assert!(pasted.lock().unwrap().is_empty());
+    // The channel closes (Claude exited) and a prompt comes at once: whether
+    // its write fails or the link noticed first, it goes back to the paste
+    // path and waits for the hold, never pasted into the bare shell.
+    drop((w, r));
+    c.text(json!({"t": "prompt", "text": "two"}));
+    let two = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    assert!(prompts_until(&mut c, two, "held").is_some(), "a paste waits for the hold");
+    assert!(pasted.lock().unwrap().is_empty());
+    assert_eq!(s.state().channel, "none");
+    // The channel is still there: the share connects again and probes at
+    // once, and the held prompt goes through it once Claude answers.
+    let (conn, _) = listener.accept().unwrap();
+    let mut w = conn.try_clone().unwrap();
+    let mut r = BufReader::new(conn);
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    let probe: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(probe["t"], "probe", "a new connection is probed at once");
+    writeln!(w, "{}", json!({"t": "reply", "text": probe["nonce"]})).unwrap();
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["text"], "two");
+    assert!(prompts_until(&mut c, two, "sent").is_some());
+    assert!(pasted.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_failed_delivery_is_marked_and_the_next_prompt_still_goes() {
     if !have_tmux() {

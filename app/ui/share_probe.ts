@@ -1,6 +1,6 @@
 // node app/ui/share_probe.ts — the share controls' model (share_model.ts),
 // a pure module, which Node runs as TypeScript.
-import { chipCount, doneText, firstLine, heldText, OFF, recent, RECENT, waiting, type Prompt } from "./share_model.ts";
+import { canRestart, CHANNEL_NOTE, chipCount, deliveryNote, doneText, firstLine, heldText, OFF, PASTE_NOTE, recent, RECENT, RESTART_ASK, waiting, type Prompt } from "./share_model.ts";
 import { bannerKnock, chip, extrasSwitch, knockText, left, normalize, ordered, pill, sharedElsewhere, sharedHere, stale, statusLine, type ShareView } from "./share_model.ts";
 
 let pass = 0;
@@ -91,6 +91,14 @@ ok("switch: off says what turning it on adds", !extrasSwitch(live, "p1").on && e
   ok("prompts: a kicked or departed guest's prompts say so", doneText(P(2, "dropped", "kicked")) === "dropped: you removed them" && doneText(P(2, "dropped", "left")) === "dropped: they left");
   ok("prompts: an old view has no log error", normalize({ status: "live" }).promptLogError === "");
   ok("prompts: a long prompt shows its first line", firstLine("fix it\nand test") === "fix it …" && firstLine("one line") === "one line");
+}
+
+{
+  const live = normalize({ status: "live" });
+  ok("channel: an old view has none", live.channel === "none" && normalize({ status: "live", channel: "bogus" as "live" }).channel === "none");
+  ok("channel: pasting until it's live", deliveryNote(live) === PASTE_NOTE && deliveryNote({ ...live, channel: "live" }) === CHANNEL_NOTE);
+  ok("channel: the restart is offered on a live share without one", canRestart(live) && !canRestart({ ...live, channel: "live" }) && !canRestart(normalize({ status: "starting" })) && !canRestart(OFF));
+  ok("channel: the ask names the warning to accept and the paste until then", RESTART_ASK.includes("I am using this for local development") && RESTART_ASK.includes("still pasted"));
 }
 
 console.log(`share_probe: ${pass} passed, ${fail} failed`);

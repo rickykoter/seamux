@@ -43,6 +43,9 @@ pub struct ShareView {
     pub prompts: Vec<PromptView>,
     /// Why the prompt log isn't being written, if a write failed.
     pub prompt_log_error: String,
+    /// "live" when guests' prompts go through the pane's channel, "none"
+    /// while they go by paste.
+    pub channel: String,
 }
 
 /// The running share.
@@ -115,6 +118,7 @@ fn view_of(s: &Slot) -> ShareView {
         extras: l.share.extras(),
         prompts: st.prompts,
         prompt_log_error: st.prompt_log_error.unwrap_or_default(),
+        channel: st.channel.into(),
     }
 }
 
@@ -178,6 +182,8 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         // and while no Claude runs in the pane (prompts::hold_reason).
         let (surface, t) = (surface_id.clone(), target.clone());
         opts.hold = Some(Arc::new(move || hold_now(&surface, &t)));
+        // The pane's share channel, once the host restarts Claude with it.
+        opts.channel = Some(crew_core::share_channel::sock_for(&crew_core::status::pane_dir(), &surface_id));
         if let Some(t) = title_of(&surface_id) {
             opts.title = t;
         }
@@ -401,6 +407,62 @@ pub fn answer_from_banner(id: u64, allow: bool) {
     if let Err(e) = share_answer(id, allow) {
         eprintln!("seamux: share answer from a banner: {e}");
     }
+}
+
+/// How long the restart waits for Claude to exit after /exit.
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Restart the shared pane's Claude with the share channel (plan
+/// multiplayer-prompts): /exit once it's idle, then, in the bare shell the
+/// pane falls back to, the session's own resume line with the channel's
+/// flags, as the doctor brings a session back. The host accepts Claude
+/// Code's development-channels warning in the terminal; the share server
+/// counts the channel live once its probe comes back. The page asks the
+/// host first.
+#[tauri::command]
+pub async fn share_channel_restart() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let surface = lock().live.as_ref().map(|l| l.surface.clone()).ok_or("Nothing is shared.")?;
+        let t = seamux_app::pty::target_for(&surface)?.ok_or("This pane is not a local tmux session.")?;
+        let dir = crew_core::status::pane_dir();
+        let pane = crew_core::status::read(&dir, &surface).ok_or("crew has no record of this pane's Claude session.")?;
+        if pane.state == "working" {
+            return Err("Claude is mid-turn: restart it once it's idle.".into());
+        }
+        // /exit and Enter would answer an open question or permission
+        // prompt, or land on the end of what the host is writing.
+        match hold_now(&surface, &t).as_str() {
+            "asking" => return Err("Claude is asking something: answer it, then restart.".into()),
+            "host-typing" => return Err("You're typing in the pane: restart once you've stopped.".into()),
+            _ => {}
+        }
+        if pane.session.trim().is_empty() {
+            return Err("crew has no session id for this pane, so it can't be resumed.".into());
+        }
+        if crew_core::backend::tmux::claude_on(&t) != Some(true) {
+            return Err("No Claude runs in this pane.".into());
+        }
+        let target = format!("={}:", t.session);
+        let cwd = crew_core::tmuxutil::tmux_out(&t.socket, &["display-message", "-p", "-t", &target, "#{pane_current_path}"])?;
+        let line = crew_core::harness::resume_session(Some(&pane.session), Some(std::path::Path::new(cwd.trim())))?;
+        let cfg = crew_core::share_channel::write_config(&dir, &surface, std::path::Path::new(&crew_core::bosun::launch::seamux_bin())).map_err(|e| e.to_string())?;
+        let line = crew_core::share_channel::with_channel(&line, &cfg)?;
+        let keys = |text: &str| -> Result<(), String> {
+            crew_core::tmuxutil::tmux_out(&t.socket, &["send-keys", "-t", &target, "-l", text])?;
+            crew_core::tmuxutil::tmux_out(&t.socket, &["send-keys", "-t", &target, "Enter"]).map(|_| ())
+        };
+        keys("/exit")?;
+        let end = std::time::Instant::now() + EXIT_WAIT;
+        while crew_core::backend::tmux::claude_on(&t) != Some(false) {
+            if std::time::Instant::now() > end {
+                return Err("Claude didn't exit after /exit; nothing else was typed.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        keys(&line)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Drop guest prompt `id` before it reaches the pane.

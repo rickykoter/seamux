@@ -166,6 +166,14 @@ impl Queue {
         self.sending = Some(id);
     }
 
+    /// `id` is no longer on its way and waits as before, in its place: its
+    /// way in broke before it went, and the next try asks the hold again.
+    pub fn release(&mut self, id: u64) {
+        if self.sending == Some(id) {
+            self.sending = None;
+        }
+    }
+
     /// Hold `id` for `why`, or let it wait again (why empty). Logged only
     /// when it changes. Returns whether it did.
     pub fn hold(&mut self, id: u64, why: &str, now: u64) -> bool {

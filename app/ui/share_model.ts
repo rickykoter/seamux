@@ -28,14 +28,16 @@ export type ShareView = {
   prompts: Prompt[];
   /** Why the prompt log isn't being written, if a write failed. */
   promptLogError: string;
+  /** "live" when guests' prompts go through the pane's channel. */
+  channel: "none" | "live";
 };
 
-export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "" };
+export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "", channel: "none" };
 
 /** A view from the wire, with anything missing filled in. */
 export function normalize(v: Partial<ShareView> | null | undefined): ShareView {
   const status: Status = v && ["off", "starting", "live", "error"].includes(v.status as string) ? (v.status as Status) : "off";
-  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [], extras: v?.extras === true, prompts: v?.prompts ?? [], promptLogError: v?.promptLogError ?? "" };
+  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [], extras: v?.extras === true, prompts: v?.prompts ?? [], promptLogError: v?.promptLogError ?? "", channel: v?.channel === "live" ? "live" : "none" };
 }
 
 /** Whether the share is running on `surface` (starting or live). */
@@ -187,5 +189,20 @@ export function doneText(p: Prompt): string {
   }
 }
 
-/** The line under the Prompts heading: how guests' prompts reach this pane. */
+/** What the popover says about how guests' prompts reach Claude. */
+export function deliveryNote(v: ShareView): string {
+  return v.channel === "live" ? CHANNEL_NOTE : PASTE_NOTE;
+}
+
+export const CHANNEL_NOTE = "Guests' prompts reach Claude through a channel, tagged with their name, and run on your Claude plan.";
+
+/** Whether the popover offers to restart the pane's Claude with a channel. */
+export function canRestart(v: ShareView): boolean {
+  return v.status === "live" && v.channel !== "live";
+}
+
+/** What the host reads before the restart. */
+export const RESTART_ASK =
+  "Claude exits and resumes this conversation with a channel, so guests' prompts stop being pasted. Claude Code shows a development-channels warning in the terminal: pick \"I am using this for local development\". Until the channel answers, prompts are still pasted.";
+
 export const PASTE_NOTE = "Guests' prompts are pasted into this terminal as \"[Name] …\" and run on your Claude plan.";

@@ -21,6 +21,15 @@
 //! through `Options::deliver`: by default a bracketed paste of
 //! "[Name] text" and Enter. Every guest and the host see the queue.
 //!
+//! When the pane's Claude runs with the share channel (crew-core's
+//! share_channel, `Options::channel` names its socket), a thread keeps a
+//! connection to it and sends a probe; once Claude's reply carries the
+//! probe's nonce back, the channel is live and prompts go through it, with
+//! the sender as meta, instead of the paste. Claude Code queues a channel
+//! message itself and leaves its dialogs alone, so a live channel holds
+//! nothing. Any error on the channel ends it, and that prompt and the rest
+//! go by paste again.
+//!
 //! Every guest has a queue its own writer thread drains, so a slow guest
 //! stalls nobody else; a full queue ends that guest. Presence (who is in,
 //! who is typing) goes to every guest and, through `on_change`, to the host.
@@ -28,7 +37,9 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::io::BufRead;
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -162,6 +173,9 @@ pub struct Options {
     /// Why prompts must wait right now, or "" (prompts::hold_reason). Asked
     /// before each delivery, off the lock. None: they never wait.
     pub hold: Option<Hold>,
+    /// The pane's share-channel socket (share_channel::sock_for). None: no
+    /// channel, prompts always go by `deliver`.
+    pub channel: Option<std::path::PathBuf>,
 }
 
 pub type Hold = Arc<dyn Fn() -> String + Send + Sync>;
@@ -202,6 +216,7 @@ impl Options {
             log_key: target.session.clone(),
             deliver: paste_into(target.clone()),
             hold: None,
+            channel: None,
             target,
             ttl: Duration::from_secs(12 * 3600),
             knock_wait: Duration::from_secs(120),
@@ -273,6 +288,19 @@ struct Shared {
     extras_gathering: AtomicBool,
     /// Wakes the delivery thread when a prompt comes or is dropped.
     wake: SyncSender<()>,
+    /// The connection to the pane's share channel, when there is one.
+    link: Mutex<Link>,
+}
+
+/// The share server's end of the pane's channel.
+#[derive(Default)]
+struct Link {
+    /// Where messages go; None while not connected.
+    conn: Option<UnixStream>,
+    /// The nonce of the probe sent on this connection.
+    nonce: String,
+    /// Claude answered the probe: messages reach it.
+    live: bool,
 }
 
 /// How long gathered extra pages are reused.
@@ -308,6 +336,8 @@ pub struct ShareState {
     pub prompts: Vec<PromptView>,
     /// Why the prompt log could not be written, if a write failed.
     pub prompt_log_error: Option<String>,
+    /// "live" when prompts go through the pane's channel, else "none".
+    pub channel: &'static str,
 }
 
 /// A running share. Dropping it stops it.
@@ -330,13 +360,17 @@ impl Share {
             prompts: Queue::new(opts.prompt_log.as_ref().map(|d| crew_core::share_log::file_for(d, &opts.log_key, prompts::now_ms()))),
         };
         let (wake, woken) = sync_channel::<()>(1);
-        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false), wake });
+        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false), wake, link: Mutex::default() });
         let a = sh.clone();
         std::thread::Builder::new().name("share-accept".into()).spawn(move || accept_loop(a, listener)).map_err(|e| e.to_string())?;
         let t = sh.clone();
         std::thread::Builder::new().name("share-tick".into()).spawn(move || tick_loop(t)).map_err(|e| e.to_string())?;
         let d = sh.clone();
         std::thread::Builder::new().name("share-deliver".into()).spawn(move || deliver_loop(d, woken)).map_err(|e| e.to_string())?;
+        if let Some(sock) = sh.opts.channel.clone() {
+            let c = sh.clone();
+            std::thread::Builder::new().name("share-channel".into()).spawn(move || channel_loop(c, sock)).map_err(|e| e.to_string())?;
+        }
         Ok(Share { sh })
     }
 
@@ -455,6 +489,7 @@ fn state_of(sh: &Shared) -> ShareState {
         guests: views(&st),
         prompts: st.prompts.views(),
         prompt_log_error: st.prompts.log_error.clone(),
+        channel: if sh.link.lock().unwrap().live { "live" } else { "none" },
     }
 }
 
@@ -534,7 +569,10 @@ fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
             if sh.st.lock().unwrap().prompts.next().is_none() {
                 break;
             }
-            let why = sh.opts.hold.as_ref().map(|h| h()).unwrap_or_default();
+            // A live channel waits for nothing: Claude Code queues its
+            // messages and leaves its dialogs alone.
+            let live = sh.link.lock().unwrap().live;
+            let why = if live { String::new() } else { sh.opts.hold.as_ref().map(|h| h()).unwrap_or_default() };
             let held = {
                 let mut st = sh.st.lock().unwrap();
                 if st.ended.is_some() {
@@ -563,7 +601,17 @@ fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
             };
             let Some(p) = next else { break };
             let from = Sender { id: p.guest, name: p.name.clone(), kind: "guest".into() };
-            let went = (sh.opts.deliver)(&from, &p.text);
+            let went = match send_channel(&sh, &from, &p.text) {
+                Channel::Sent => Ok("channel".to_string()),
+                Channel::Off => (sh.opts.deliver)(&from, &p.text),
+                // The channel broke (Claude exited, say): the hold was
+                // skipped for it, so the prompt waits and goes round again,
+                // where the hold is asked before any paste.
+                Channel::Broke => {
+                    sh.st.lock().unwrap().prompts.release(p.id);
+                    continue;
+                }
+            };
             {
                 let mut st = sh.st.lock().unwrap();
                 match &went {
@@ -572,6 +620,127 @@ fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
                 };
             }
             prompts_changed(&sh);
+        }
+    }
+}
+
+/// How often the channel thread tries the socket, and reads it.
+const CHANNEL_LOOK: Duration = Duration::from_secs(1);
+/// How long a probe waits for Claude's reply before another goes.
+const PROBE_AGAIN: Duration = Duration::from_secs(300);
+
+/// How a try at the channel went.
+enum Channel {
+    Sent,
+    /// No live channel: the prompt goes by `deliver`.
+    Off,
+    /// The write failed, which ended the link.
+    Broke,
+}
+
+/// How long a channel write may block: the link's lock is held for it.
+const CHANNEL_WRITE: Duration = Duration::from_secs(2);
+
+/// Send `text` from `from` through a live channel.
+fn send_channel(sh: &Shared, from: &Sender, text: &str) -> Channel {
+    let mut link = sh.link.lock().unwrap();
+    if !link.live {
+        return Channel::Off;
+    }
+    let line = format!("{}\n", json!({"t": "message", "text": text, "meta": {"sender": from.name, "sender_id": from.id.to_string(), "sender_kind": from.kind}}));
+    let ok = link.conn.as_mut().is_some_and(|c| c.write_all(line.as_bytes()).is_ok());
+    if ok {
+        return Channel::Sent;
+    }
+    *link = Link::default();
+    drop(link);
+    (sh.opts.on_change)();
+    Channel::Broke
+}
+
+/// Keep a connection to the pane's channel at `sock`: connect when it is
+/// there, probe it, and mark it live when Claude's reply brings the
+/// probe's nonce back; a closed connection is not live.
+fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
+    let mut reader: Option<std::io::BufReader<UnixStream>> = None;
+    let mut probed = Instant::now();
+    let mut partial = String::new();
+    loop {
+        if sh.st.lock().unwrap().ended.is_some() {
+            return;
+        }
+        // A send that failed reset the link: this connection is done too.
+        // Connect again, and probe at once, so a channel still up is live
+        // again in a turn rather than after PROBE_AGAIN.
+        if reader.is_some() && sh.link.lock().unwrap().conn.is_none() {
+            reader = None;
+        }
+        if reader.is_none() {
+            if let Ok(c) = UnixStream::connect(&sock) {
+                let _ = c.set_read_timeout(Some(CHANNEL_LOOK));
+                let _ = c.set_write_timeout(Some(CHANNEL_WRITE));
+                if let Ok(w) = c.try_clone() {
+                    sh.link.lock().unwrap().conn = Some(w);
+                    reader = Some(std::io::BufReader::new(c));
+                    partial.clear();
+                    probed = Instant::now() - PROBE_AGAIN;
+                }
+            }
+        }
+        let Some(r) = reader.as_mut() else {
+            std::thread::sleep(CHANNEL_LOOK);
+            continue;
+        };
+        // A probe on a new connection, and again while none came back.
+        if !sh.link.lock().unwrap().live && probed.elapsed() >= PROBE_AGAIN {
+            probed = Instant::now();
+            let nonce = format!("share-{}-{}", std::process::id(), prompts::now_ms());
+            let mut link = sh.link.lock().unwrap();
+            link.nonce = nonce.clone();
+            let line = format!("{}\n", json!({"t": "probe", "nonce": nonce}));
+            if !link.conn.as_mut().is_some_and(|c| c.write_all(line.as_bytes()).is_ok()) {
+                *link = Link::default();
+                drop(link);
+                reader = None;
+                // A socket that takes a connection but not a write: wait
+                // before the next try rather than spin.
+                std::thread::sleep(CHANNEL_LOOK);
+                continue;
+            }
+        }
+        match r.read_line(&mut partial) {
+            Ok(0) => {
+                // The channel went (Claude exited): back to paste.
+                let was = std::mem::take(&mut *sh.link.lock().unwrap()).live;
+                reader = None;
+                if was {
+                    (sh.opts.on_change)();
+                }
+                std::thread::sleep(CHANNEL_LOOK);
+            }
+            Ok(_) if partial.ends_with('\n') => {
+                let line = std::mem::take(&mut partial);
+                let text = serde_json::from_str::<Value>(&line).ok().filter(|v| v["t"] == "reply").and_then(|v| v["text"].as_str().map(str::to_string));
+                let became = {
+                    let mut link = sh.link.lock().unwrap();
+                    let hit = !link.live && text.as_deref().is_some_and(|t| !link.nonce.is_empty() && t.trim() == link.nonce);
+                    link.live |= hit;
+                    hit
+                };
+                if became {
+                    (sh.opts.on_change)();
+                    let _ = sh.wake.try_send(());
+                }
+            }
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => {
+                let was = std::mem::take(&mut *sh.link.lock().unwrap()).live;
+                reader = None;
+                if was {
+                    (sh.opts.on_change)();
+                }
+            }
         }
     }
 }

@@ -11,7 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
-import { chipCount, doneText, firstLine, heldText, PASTE_NOTE, recent, waiting } from "./share_model";
+import { canRestart, chipCount, deliveryNote, doneText, firstLine, heldText, recent, RESTART_ASK, waiting } from "./share_model";
 import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView, extrasSwitch } from "./share_model";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -69,6 +69,8 @@ export class ShareChip {
   private open = false;
   private busy = false;
   private note = "";
+  /** The host pressed "Restart with a channel": the ask is showing. */
+  private asking = false;
   /** The knock the banner was drawn for: an answer goes to it alone. */
   private knockId = -1;
   private ticker = 0;
@@ -258,6 +260,7 @@ export class ShareChip {
         list.append(row);
       }
       this.pop.append(list);
+      this.drawChannel();
       this.drawPrompts();
       // The switch for the pages behind it (plan share-guest-pages).
       const sw = extrasSwitch(v, s);
@@ -284,6 +287,40 @@ export class ShareChip {
     if (this.note) this.pop.append(el("div", "sp-note", this.note));
   }
 
+  /** How guests' prompts reach Claude, and the offer to restart the pane's
+   *  Claude with a channel, which asks before it does (plan
+   *  multiplayer-prompts). */
+  private drawChannel(): void {
+    const v = view;
+    if (v.status !== "live") return;
+    const box = el("div", "sp-channel");
+    box.append(el("div", "sp-say sp-prompt-note", deliveryNote(v)));
+    if (canRestart(v) && !this.asking) {
+      const b = button("sp-quiet", "Restart with a channel", "Prompts reach Claude tagged with the sender instead of pasted into the terminal", () => {
+        this.asking = true;
+        this.drawPop();
+      });
+      b.disabled = this.busy;
+      box.append(b);
+    }
+    if (canRestart(v) && this.asking) {
+      const ask = el("div", "sp-ask");
+      const go = button("sp-primary", "Restart", "Exit Claude and resume this conversation with a channel", () => {
+        this.asking = false;
+        void this.run(() => invoke("share_channel_restart"), "Restarting: accept the warning in the terminal");
+      });
+      go.disabled = this.busy;
+      const cancel = button("sp-quiet", "Cancel", "Keep pasting prompts", () => {
+        this.asking = false;
+        this.drawPop();
+      });
+      ask.append(el("div", "sp-say", RESTART_ASK), el("div", "sp-ask-row"));
+      ask.lastElementChild!.append(go, cancel);
+      box.append(ask);
+    }
+    this.pop.append(box);
+  }
+
   /** Guests' prompts (plan multiplayer-prompts): those waiting, each with
    *  Drop, then the last few finished. Shown once a guest has sent one. */
   private drawPrompts(): void {
@@ -291,7 +328,7 @@ export class ShareChip {
     if (!v.prompts.length) return;
     const box = el("div", "sp-prompts");
     const wait = waiting(v);
-    box.append(el("div", "sp-sub", wait.length ? `Prompts waiting (${wait.length})` : "Prompts"), el("div", "sp-say sp-prompt-note", PASTE_NOTE));
+    box.append(el("div", "sp-sub", wait.length ? `Prompts waiting (${wait.length})` : "Prompts"));
     if (v.promptLogError) box.append(el("div", "sp-say sp-prompt-error", `The prompt log isn't being written: ${v.promptLogError}`));
     for (const p of wait) {
       const row = el("div", "sp-prompt");
