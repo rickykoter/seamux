@@ -160,7 +160,6 @@ fn up(x: &str) -> String {
     x.to_ascii_uppercase()
 }
 
-/// A short id for a line a person reads.
 /// The pane file for registry pane `pane` in `dir`, keys compared without case.
 fn pane_file(dir: &std::path::Path, pane: &str) -> Option<status::Pane> {
     (!pane.is_empty()).then(|| status::all(dir).into_iter().find(|p| up(p.key()) == up(pane))).flatten()
@@ -171,8 +170,14 @@ fn cwd_of(f: &Finding) -> Option<&std::path::Path> {
     (!f.cwd.is_empty()).then(|| std::path::Path::new(f.cwd.as_str()))
 }
 
+/// A short id for a line a person reads.
 fn short(id: &str) -> &str {
     &id[..id.len().min(8)]
+}
+
+/// Whether Claude Code's `projects` folder holds a transcript for `sid`.
+fn transcript_in(projects: &Path, sid: &str) -> bool {
+    std::fs::read_dir(projects).map(|rd| rd.flatten().any(|d| d.path().join(format!("{sid}.jsonl")).is_file())).unwrap_or(false)
 }
 
 /// A pane on the registry, as the scan saw it.
@@ -191,7 +196,24 @@ impl Doctor {
     /// Whether a transcript for Claude session `sid` exists anywhere.
     /// Only whether the file is there: a transcript can be tens of MB.
     fn has_transcript(&self, sid: &str) -> bool {
-        std::fs::read_dir(&self.projects).map(|rd| rd.flatten().any(|d| d.path().join(format!("{sid}.jsonl")).is_file())).unwrap_or(false)
+        transcript_in(&self.projects, sid)
+    }
+
+    /// Whether the session a pane file names can come back: its transcript
+    /// is kept, under ~/.claude or its configDir profile's own folder. Another
+    /// vendor's agent keeps its own store, which is not read here, so its
+    /// session counts as kept.
+    fn kept(&self, file: Option<&status::Pane>, sid: &str, cwd: &str) -> bool {
+        if !crate::harness::keeps_claude_transcripts(file) {
+            return true;
+        }
+        let dir = (!cwd.is_empty()).then(|| Path::new(cwd));
+        self.has_transcript(sid) || crate::harness::config_dir_of(file, dir).is_some_and(|d| transcript_in(&d.join("projects"), sid))
+    }
+
+    /// The newest pane file that ran in workspace `ws` and recorded a session.
+    fn newest_pane_file(files: &HashMap<String, status::Pane>, ws: &str) -> Option<status::Pane> {
+        files.values().filter(|f| f.ws.eq_ignore_ascii_case(ws) && !f.session.is_empty()).max_by_key(|f| f.at).cloned()
     }
 
     /// The newest transcript Claude stored for `cwd`: its session id.
@@ -303,9 +325,13 @@ impl Doctor {
             .map(|rec| {
                 let t = self.tmux.target_of(&rec);
                 let alive = server != Server::Unknown && self.tmux.has_session(&t);
-                let claude = if alive { tmux::claude_on(&t) } else { None };
                 let id = s(&rec, "id");
-                Seen { file: files.get(&up(&id)).cloned(), ws: s(&rec, "ws"), id, alive, claude, rec }
+                let file = files.get(&up(&id)).cloned();
+                // A pane that runs another vendor's agent is asked for that program.
+                let cwd = s(&rec, "cwd");
+                let program = crate::harness::program_of(file.as_ref(), (!cwd.is_empty()).then(|| Path::new(cwd.as_str())));
+                let claude = if alive { program.and_then(|p| tmux::program_on(&t, &p)) } else { None };
+                Seen { file, ws: s(&rec, "ws"), id, alive, claude, rec }
             })
             .collect();
         let gone = list(reg, "gone");
@@ -334,7 +360,7 @@ impl Doctor {
                 Some("its workspace is gone")
             } else if running_sessions.contains_key(&sid) {
                 Some("its session runs in another pane")
-            } else if !self.has_transcript(&sid) {
+            } else if !self.kept(files.get(&up(&s(g, "id"))), &sid, &cwd) {
                 Some("its session has no transcript")
             } else {
                 None
@@ -394,7 +420,9 @@ impl Doctor {
                 let mut f = base("empty-workspace", &id, Class::Confirm, &id);
                 f.summary = "open, but has no pane".into();
                 f.detail = "The registry keeps it, so it counts as open, but the Dock shows nothing for it.".into();
-                let label = match self.newest_session(&cwd) {
+                // The session its own panes last recorded, on their harness;
+                // else Claude's newest transcript for the folder.
+                let label = match Self::newest_pane_file(&files, &id).map(|f| f.session).or_else(|| self.newest_session(&cwd)) {
                     Some(sid) => {
                         f.session = sid.clone();
                         format!("Reopen, resuming {}", short(&sid))
@@ -424,7 +452,7 @@ impl Doctor {
                 let mut f = base("claude-exited", &p.id, Class::Confirm, &p.ws);
                 f.pane = p.id.clone();
                 f.summary = "Claude exited; the pane is a bare shell".into();
-                if !sid.is_empty() && self.has_transcript(&sid) && !running_sessions.contains_key(&sid) {
+                if !sid.is_empty() && self.kept(p.file.as_ref(), &sid, &s(&p.rec, "cwd")) && !running_sessions.contains_key(&sid) {
                     f.session = sid.clone();
                     f.detail = format!("No claude runs on pane {}. Its last session was {}.", short(&p.id), short(&sid));
                     f.fixes = vec![fix("resume", format!("Resume {}", short(&sid))), fix("fresh", "New Claude")];
@@ -1141,6 +1169,50 @@ mod tests {
         let scan = f.d.scan();
         assert!(scan.find(&format!("dead-gone:{}", b.to_uppercase())).is_some());
         assert!(scan.find(&format!("empty-workspace:{}", ws.to_uppercase())).is_some(), "{:?}", scan.findings);
+    }
+
+    #[test]
+    fn a_lost_agy_pane_restarts_on_agy_with_its_own_session() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fx::new("lostagy");
+        let t = &f.d.tmux;
+        let wt = f.wt("g");
+        let (ws, _) = t.open_workspace(&wt, "sleep 600").unwrap();
+        let a = t.panes(Some(&ws)).unwrap()[0].id.clone();
+        // agy keeps its own transcripts: none under Claude's projects.
+        let p = status::Pane { session: "agy-ses-42".into(), state: "idle".into(), at: 1, harness: Some("agy".into()), ..status::Pane::new(&ws, &a) };
+        status::write(&t.pane_files(), &p);
+        tmux::tmux(&t.socket(), &["kill-server"]).unwrap();
+        let scan = f.d.scan();
+        let lost = scan.find(&format!("lost-pane:{}", a.to_uppercase())).expect("restartable, though Claude holds no transcript for it");
+        assert_eq!(lost.session, "agy-ses-42", "the session id is the pane file's");
+        let files = t.pane_files();
+        let line = crate::harness::resume_for(pane_file(&files, &a).as_ref(), Some(&lost.session), Some(&wt)).unwrap();
+        assert!(line.contains("--harness agy") && line.contains("agy-ses-42") && !line.contains("claude --resume"), "{line}");
+    }
+
+    #[test]
+    fn an_empty_workspace_reopens_the_session_its_pane_file_recorded() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fx::new("emptyagy");
+        let t = &f.d.tmux;
+        let wt = f.wt("e");
+        let (ws, _) = t.open_workspace(&wt, "sleep 600").unwrap();
+        let a = t.panes(Some(&ws)).unwrap()[0].id.clone();
+        t.close_pane(&a).unwrap();
+        t.forget(&a).ok();
+        // What its pane last ran, as the pane file kept it.
+        let p = status::Pane { session: "agy-ses-7".into(), state: "ended".into(), at: 5, harness: Some("agy".into()), ..status::Pane::new(&ws, &a) };
+        status::write(&t.pane_files(), &p);
+        // A newer Claude transcript in the folder is not what the workspace ran.
+        f.transcript(&wt, "cccccccc-2222-4333-8444-555555555555");
+        let scan = f.d.scan();
+        let e = scan.find(&format!("empty-workspace:{}", ws.to_uppercase())).expect("empty");
+        assert_eq!(e.session, "agy-ses-7");
     }
 
     #[test]

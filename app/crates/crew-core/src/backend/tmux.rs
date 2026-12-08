@@ -51,10 +51,16 @@ pub fn runs_claude(t: &Target) -> bool {
 /// `runs_claude`, except that None means tmux or ps did not answer: a
 /// guard reads that as "could not tell", never as "no Claude".
 pub fn claude_on(t: &Target) -> Option<bool> {
+    program_on(t, "claude")
+}
+
+/// `claude_on` for any agent's program, as ps names it ("agy"): a pane
+/// that runs another vendor's agent is asked for that one.
+pub fn program_on(t: &Target, program: &str) -> Option<bool> {
     let tty = pane_tty(t)?;
     let ps = crate::py::env_or("CREW_PS").unwrap_or_else(|| "/bin/ps".into());
     let out = Command::new(ps).args(["-t", &tty, "-o", "comm="]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).lines().any(is_claude))
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).lines().any(|c| c.trim().rsplit('/').next() == Some(program)))
 }
 
 /// The terminal of `t`'s pane, as `ps -t` takes it ("ttys012"), or None

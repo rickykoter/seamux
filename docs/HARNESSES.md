@@ -25,8 +25,17 @@ Harnesses and profiles live in two layered files, both with the schema
 
 Your entry wins when both name the same thing. `seamux models list` shows
 every entry and which file it came from, `seamux models show NAME` one entry,
-and `seamux models doctor` checks that each CLI is installed and that
-every `$NAME` a profile needs is set in your shell.
+and `seamux models doctor` checks each CLI: whether it is on PATH, whether it
+answers `--version`, and whether it is signed in where it can say so. It does the
+same check for Claude Code in each configDir profile's own folder. It also checks
+that every `$NAME` a profile needs is set in your shell. It prints whether and how
+a CLI is signed in, never the account's email, a key or a token.
+
+A pane's file records what it ran: harness, profile and session id. Every
+resume path builds its line from that record: the Dock's restart after a lost tmux
+server, `crew doctor`'s reopen, resume and restart, the Wall, park, and
+restoring an archived workspace. An agy or OpenCode workspace comes back on agy or OpenCode,
+and a profile comes back with its env.
 
 ```json
 {
@@ -70,7 +79,12 @@ such as `x-api-key: …` or `Authorization: Bearer …`, or a URL's password or
 `?key=…`. The refusal names the file and where in it the key sits, never the
 key itself, and every command that reads the file stops with it: `seamux
 models`, a launch, `delegate`, and the app's New workspace and review forms.
-Write `"$NAME"` and export `NAME` in your shell, or keep the key in the
+`seamux models env NAME --json`, which deep-plan's and lookout's headless
+runs read, keeps each `$NAME` as written and exits 1 when one is unset, so a
+key never reaches its output: the caller reads the name from its own
+environment. `seamux models doctor` prints a refused file as a `bad` line and exits 1, and `crew
+doctor` counts it as a failure. A key written as a name is refused the same
+way. Write `"$NAME"` and export `NAME` in your shell, or keep the key in the
 router's own environment. regatta stores no key anywhere.
 
 ## Starting a pane

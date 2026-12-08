@@ -893,6 +893,24 @@ pub fn archive_with(handle: &str, live: Option<&[Ws]>, records: Option<&[Value]>
             sids.push(s);
         }
     }
+    // What its panes last ran, by their pane files: the harness and profile
+    // a restore runs again, and the session id it resumes. A pane that ran
+    // another vendor's agent has no Claude record, so this is its only one.
+    // Claude's records keep their order (the live one first); the pane file
+    // that ran the first of them names its harness. With no Claude record,
+    // the newest pane file's session is the one to resume.
+    let files: Vec<crate::status::Pane> = crate::status::all(&tmux().pane_files())
+        .into_iter()
+        .filter(|f| f.ws.eq_ignore_ascii_case(&ws.id) && !f.session.is_empty())
+        .collect();
+    let first = sids.first().and_then(Value::as_str).map(str::to_string);
+    let ran = match first {
+        Some(sid) => files.into_iter().find(|f| f.session == sid),
+        None => files.into_iter().max_by_key(|f| f.at),
+    };
+    if let Some(f) = ran.as_ref().filter(|f| sids.is_empty() || !sids.contains(&json!(f.session))) {
+        sids.insert(0, json!(f.session));
+    }
     let mut rec = json!({
         "cwd": cwd,
         "title": ws.title,
@@ -903,6 +921,11 @@ pub fn archive_with(handle: &str, live: Option<&[Ws]>, records: Option<&[Value]>
         "workspace_id": ws.id,
         "archived_at": pyjson::float(py::now()),
     });
+    if let Some(f) = &ran {
+        rec["harness"] = json!(f.harness.clone().unwrap_or_default());
+        rec["profile"] = json!(f.profile.clone().unwrap_or_default());
+        rec["ungated"] = json!(f.ungated);
+    }
     let before = match update(|recs| {
         let prev = recs.get(&cwd).cloned();
         if let Some(p) = prev.as_ref().filter(|p| !is_falsy(p)) {
@@ -946,14 +969,35 @@ pub fn restore(cwd: &str) -> (bool, String) {
     if !Path::new(cwd).is_dir() {
         return (false, format!("{cwd} no longer exists — forget the record instead"));
     }
-    let sid = sval(rec.get("session_id"));
-    let cmd = if sid.is_empty() { "claude".to_string() } else { format!("claude --resume {sid}") };
+    let cmd = match restore_line(&rec, cwd) {
+        Ok(c) => c,
+        Err(e) => return (false, format!("{cwd}: {e}")),
+    };
     let title = sval(rec.get("title"));
     let (ok, msg) = open_at(cwd, &title, &cmd, &sval(rec.get("workspace_id")));
     if ok {
         let _ = update(|recs| recs.remove(cwd));
     }
     (ok, msg)
+}
+
+/// The line a restore runs: the archived session on the harness and profile
+/// its pane file named when it was archived. A record from before those were
+/// kept finds them by the session's pane file, if one still has it.
+fn restore_line(rec: &Value, cwd: &str) -> Result<String, String> {
+    let sid = sval(rec.get("session_id"));
+    let session = (!sid.is_empty()).then_some(sid.as_str());
+    let dir = Some(Path::new(cwd));
+    let (harness, profile) = (sval(rec.get("harness")), sval(rec.get("profile")));
+    if harness.is_empty() && profile.is_empty() {
+        return crate::harness::resume_session(session, dir);
+    }
+    let mut pane = crate::status::Pane::new(&sval(rec.get("workspace_id")), "");
+    pane.session = sid.clone();
+    pane.harness = (!harness.is_empty()).then_some(harness);
+    pane.profile = (!profile.is_empty()).then_some(profile);
+    pane.ungated = rec.get("ungated").and_then(Value::as_bool).unwrap_or(false);
+    crate::harness::resume_for(Some(&pane), session, dir)
 }
 
 /// Open a workspace at `cwd` running `cmd`, titled `title`, and show it. It
@@ -1140,6 +1184,20 @@ mod tests {
         ];
         let ids: Vec<String> = sessions_for("w", "workspace:1", &recs).iter().map(|r| sval(r.get("session_id"))).collect();
         assert_eq!(ids, vec!["new", "mid", "old"]);
+    }
+
+    #[test]
+    fn a_restore_runs_the_harness_its_record_names() {
+        let wt = std::env::temp_dir();
+        let cwd = wt.to_string_lossy();
+        let rec = json!({"session_id": "agy-ses-9", "harness": "agy", "profile": "", "ungated": true, "workspace_id": "W"});
+        let line = restore_line(&rec, &cwd).unwrap();
+        assert!(line.contains("--harness agy") && line.contains("agy-ses-9") && !line.contains("claude --resume"), "{line}");
+        // A Claude record with no pane file left resumes on Claude.
+        let id = "dddddddd-2222-4333-8444-555555555555";
+        let line = restore_line(&json!({"session_id": id}), &cwd).unwrap();
+        assert!(line.ends_with(&format!("claude --resume {id}")), "{line}");
+        assert!(restore_line(&json!({"session_id": "not a uuid"}), &cwd).is_err(), "only an id Claude takes reaches its line");
     }
 
     #[test]

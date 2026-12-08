@@ -10259,15 +10259,17 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     be.some(e => /harnesses\.ok\.teardown is a shell command/.test(e)), JSON.stringify(be));
   // A models profile: the key is text, and its env comes from seamux.
   const fakeSx = path.join(TMP, "fake-seamux"); fs.writeFileSync(fakeSx, `#!/bin/sh
-case "$3" in good) echo '{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000","ANTHROPIC_MODEL":"qwen3:8b"}' ;; *) echo "seamux models: no profile named \\"$3\\"" >&2; exit 1 ;; esac
+case "$3" in good) echo '{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000","ANTHROPIC_MODEL":"qwen3:8b","ANTHROPIC_AUTH_TOKEN":"$DP_PROBE_KEY"}' ;; *) echo "seamux models: no profile named \\"$3\\"" >&2; exit 1 ;; esac
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(bad, ".seamux", "scenarios.json"), JSON.stringify({ profile: 5 }));
-  const pr = inNode(`process.env.SEAMUX_BIN = ${JSON.stringify(fakeSx)}; console.log(JSON.stringify([S.scenariosConfig(${JSON.stringify(bad)}).errors,
+  const pr = inNode(`process.env.SEAMUX_BIN = ${JSON.stringify(fakeSx)}; const unset = S.profileEnv("good", ${JSON.stringify(R)});
+    process.env.DP_PROBE_KEY = "k-probe-1"; console.log(JSON.stringify([S.scenariosConfig(${JSON.stringify(bad)}).errors,
     S.profileEnv("good", ${JSON.stringify(R)}), S.profileEnv("gone", ${JSON.stringify(R)}), S.profileEnv("", ${JSON.stringify(R)}),
-    S.headlessEnv(S.profileEnv("good", ${JSON.stringify(R)}).env).ANTHROPIC_MODEL]))`);
-  ok("profiles: scenarios.json's profile is text, and its env comes from seamux models env --json",
-    pr[0].some(e => /profile is text/.test(e)) && pr[1].env && pr[1].env.ANTHROPIC_BASE_URL === "http://127.0.0.1:4000" &&
-    /profile gone: no profile named "gone"/.test(pr[2].error) && JSON.stringify(pr[3]) === '{"env":{}}' && pr[4] === "qwen3:8b", JSON.stringify(pr));
+    S.headlessEnv(S.profileEnv("good", ${JSON.stringify(R)}).env).ANTHROPIC_MODEL, unset]))`);
+  ok("profiles: scenarios.json's profile is text, and its env comes from seamux models env --json, a $NAME read from this process's env",
+    pr[0].some(e => /profile is text/.test(e)) && pr[1].env && pr[1].env.ANTHROPIC_BASE_URL === "http://127.0.0.1:4000" && pr[1].env.ANTHROPIC_AUTH_TOKEN === "k-probe-1" &&
+    /profile gone: no profile named "gone"/.test(pr[2].error) && JSON.stringify(pr[3]) === '{"env":{}}' && pr[4] === "qwen3:8b" &&
+    /ANTHROPIC_AUTH_TOKEN reads \$DP_PROBE_KEY, which isn't set here/.test(pr[5].error || ""), JSON.stringify(pr));
   // A judge that does not answer on one harness: the others' scores stand.
   inNode(`S.saveScenarios("hn2", { slug: "hn2", version: 1, scenarios: [
     { id: "s1", title: "Plain one", body: "b" }, { id: "s2", title: "On mute", body: "b", harness: "mute" }] }, { by: "writer" }); console.log("1")`);
