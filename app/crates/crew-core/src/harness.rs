@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use crate::py::{env_or, expand_user, home, run};
+use crate::py::{env_or, expand_user, home, run, run_env};
 use crate::worktree::sh_quote;
 
 pub const SCHEMA: &str = "seamux.models/1";
@@ -266,7 +266,14 @@ fn secrets_in(v: &Value, path: &str, key: Option<&str>, out: &mut Vec<String>) {
         Value::String(s) if looks_secret(key, s) => out.push(path.to_string()),
         Value::Object(m) => {
             for (k, x) in m {
-                secrets_in(x, &format!("{path}.{k}"), Some(k), out);
+                // A key written as a name: refused too, and the path that
+                // names it says where without repeating it.
+                if looks_secret(None, k) {
+                    out.push(format!("{path} (a name in it)"));
+                    secrets_in(x, &format!("{path}.<that name>"), None, out);
+                } else {
+                    secrets_in(x, &format!("{path}.{k}"), Some(k), out);
+                }
             }
         }
         Value::Array(a) => {
@@ -962,6 +969,32 @@ pub fn resume_in(reg: &Registry, pane: Option<&crate::status::Pane>, session: Op
     Ok(pick.resume_line(session, None).mark_first(ungated))
 }
 
+/// The program a pane's agent runs as, as `ps -o comm=` names it ("claude",
+/// "agy", "opencode"): what says its agent still runs. Its pane file's
+/// harness, read in `dir`'s registry; claude for no file, a profile, or a
+/// registry that will not load.
+pub fn program_of(pane: Option<&crate::status::Pane>, dir: Option<&Path>) -> String {
+    let (harness, _) = ran(pane);
+    let Some(h) = harness.filter(|h| h != "claude") else { return "claude".into() };
+    let command = Registry::load(dir).ok().and_then(|r| r.harness(&h).map(|x| x.command.clone())).unwrap_or(h);
+    let first = command.split_whitespace().next().unwrap_or("claude");
+    first.rsplit('/').next().unwrap_or(first).to_string()
+}
+
+/// Whether a pane file's harness keeps transcripts where Claude Code does,
+/// so a missing one there means its session cannot come back. Another
+/// vendor's agent keeps its own, which crew does not read.
+pub fn keeps_claude_transcripts(pane: Option<&crate::status::Pane>) -> bool {
+    ran(pane).0.as_deref().unwrap_or("claude") == "claude"
+}
+
+/// A pane file's configDir profile's own folder, where Claude Code keeps
+/// that profile's transcripts; None for no profile or one without a configDir.
+pub fn config_dir_of(pane: Option<&crate::status::Pane>, dir: Option<&Path>) -> Option<PathBuf> {
+    let profile = ran(pane).1?;
+    config_dir_in(&Registry::load(dir).ok()?, &profile)
+}
+
 /// A profile's slot map in a line, for a pane's tooltip: "opus → a,
 /// haiku → b". None for a name the registry (with `dir`'s repo file) lacks.
 ///
@@ -1245,9 +1278,14 @@ pub fn doctor(r: &Registry) -> Vec<(&'static str, String)> {
             }
             (Some(path), k) => {
                 // `opencode --version` says "opencode v2.4.5": don't repeat the name.
-                let ver = version(path).map(|v| v.strip_prefix(&format!("{} ", h.name)).map(str::to_string).unwrap_or(v)).map(|v| format!(" {v}")).unwrap_or_default();
-                out.push(("ok", format!("{}{ver} at {}{src}", h.name, tilde(path))));
-                if let Some(l) = login(k, path) {
+                match version(path) {
+                    Some(v) => {
+                        let v = v.strip_prefix(&format!("{} ", h.name)).map(str::to_string).unwrap_or(v);
+                        out.push(("ok", format!("{} {v} at {}{src}", h.name, tilde(path))));
+                    }
+                    None => out.push(("warn", format!("{} at {} did not answer --version within 5s: it may be broken or not the program it names{src}", h.name, tilde(path)))),
+                }
+                if let Some(l) = login(k, path, None) {
                     out.push(l);
                 }
             }
@@ -1261,6 +1299,20 @@ pub fn doctor(r: &Registry) -> Vec<(&'static str, String)> {
             out.push(("ok", format!("profile {}{via} ({})", p.name, p.source.label())));
         } else {
             out.push(("warn", format!("profile {} needs ${} set in the environment it launches from ({})", p.name, missing.join(", $"), p.source.label())));
+        }
+        // A configDir profile keeps its own login, in its own folder.
+        if let (Some(d), Some(claude)) = (p.config_dir.as_deref().filter(|d| !d.trim().is_empty()), r.harness("claude").and_then(|c| which(&c.command))) {
+            let d = expand_user(d);
+            // Asking Claude Code would make the folder: one not there yet
+            // was never launched, so it is said without asking.
+            let said = if d.is_dir() {
+                login(Kind::Claude, &claude, Some(&d))
+            } else {
+                Some(("note", "never launched: launch the profile once and sign in (a router profile with its own token needs none)".into()))
+            };
+            if let Some((lvl, msg)) = said {
+                out.push((lvl, format!("profile {} ({}): {msg}", p.name, tilde(&d))));
+            }
         }
     }
     for s in &r.shadowed {
@@ -1298,12 +1350,28 @@ fn is_exec(p: &Path) -> bool {
 fn version(path: &Path) -> Option<String> {
     let (rc, out, _) = run(&path.to_string_lossy(), &["--version"], Duration::from_secs(5))?;
     let line = out.lines().find(|l| !l.trim().is_empty())?.trim().to_string();
-    (rc == 0 && line.len() < 80).then_some(line)
+    (rc == 0 && line.len() < 80 && !embedded_secret(&line) && !line.split_whitespace().any(|w| looks_secret(None, w))).then_some(line)
 }
 
-/// Login state where the CLI can say it without printing a secret.
-fn login(kind: Kind, path: &Path) -> Option<(&'static str, String)> {
+/// Login state where the CLI can say it without printing a secret. `config`
+/// is a configDir profile's folder, for Claude Code's login there.
+fn login(kind: Kind, path: &Path, config: Option<&Path>) -> Option<(&'static str, String)> {
     match kind {
+        Kind::Claude => {
+            // Only whether and how: the status also holds the account's
+            // email and organization, which never reach the output.
+            let dir = config.map(|d| d.to_string_lossy().into_owned());
+            let env: Vec<(&str, &str)> = dir.as_deref().map(|d| vec![("CLAUDE_CONFIG_DIR", d)]).unwrap_or_default();
+            let (_, out, _) = run_env(&path.to_string_lossy(), &["auth", "status", "--json"], &env, Duration::from_secs(10))?;
+            let v: Value = serde_json::from_str(out.trim()).ok()?;
+            let how = v.get("authMethod").and_then(Value::as_str).filter(|m| m.chars().all(|c| c.is_ascii_alphanumeric() || ".-_ ".contains(c)) && m.len() < 40);
+            Some(match v.get("loggedIn").and_then(Value::as_bool) {
+                Some(true) => ("ok", format!("claude signed in{}", how.map(|m| format!(" ({m})")).unwrap_or_default())),
+                Some(false) if config.is_some() => ("note", "not signed in: launch the profile once and sign in (a router profile with its own token needs none)".into()),
+                Some(false) => ("warn", "claude is not signed in: run claude and sign in, or set ANTHROPIC_API_KEY".into()),
+                None => return None,
+            })
+        }
         Kind::OpenCode => {
             let (rc, out, _) = run(&path.to_string_lossy(), &["auth", "list"], Duration::from_secs(10))?;
             if rc != 0 {
@@ -1592,6 +1660,25 @@ mod tests {
             assert!(e.contains("looks like a secret") && e.contains("$.profiles.p.env.ANTHROPIC_AUTH_TOKEN"), "{e}");
             assert!(!e.contains("sk-1234567890"), "{e}");
         }
+    }
+
+    #[test]
+    fn a_key_written_as_a_name_is_refused_without_repeating_it() {
+        let key = "sk-ant-api03-AbCdEf123456GhIjKl7890";
+        let v = json!({"schema": SCHEMA, "profiles": {"p": {"env": {key: "x"}}}});
+        let e = parse(&v.to_string(), Source::BuiltIn).unwrap_err();
+        assert!(e.contains("looks like a secret") && e.contains("$.profiles.p.env (a name in it)"), "{e}");
+        assert!(!e.contains("AbCdEf123456"), "{e}");
+    }
+
+    #[test]
+    fn a_pane_s_program_is_its_harness_s() {
+        let pane = |h: Option<&str>, p: Option<&str>| crate::status::Pane { harness: h.map(str::to_string), profile: p.map(str::to_string), ..crate::status::Pane::new("w", "p") };
+        assert_eq!(program_of(None, None), "claude");
+        assert_eq!(program_of(Some(&pane(Some("agy"), None)), None), "agy");
+        assert_eq!(program_of(Some(&pane(None, Some("local"))), None), "claude", "a profile runs claude");
+        assert!(keeps_claude_transcripts(Some(&pane(None, Some("local")))));
+        assert!(!keeps_claude_transcripts(Some(&pane(Some("opencode"), None))));
     }
 
     #[test]

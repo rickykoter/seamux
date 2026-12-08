@@ -815,10 +815,13 @@ pub fn reply_line(text: &str) -> Result<String, String> {
     Ok(line)
 }
 
-/// The line that puts `session` in a pane. The id must be a UUID and the
-/// directory free of control characters: both end up on a command line.
+/// The line that puts `session` in a pane, on the harness and profile its
+/// pane file recorded. The id must be one that harness takes (a UUID for
+/// Claude; resume_session checks) and the directory free of control
+/// characters: both end up on a command line.
 pub fn resume_line(session: &str, cwd: &str, in_agent: bool) -> Result<String, String> {
-    if !crew_core::ident::is_uuid(session) {
+    let word = !session.is_empty() && session.len() <= 128 && session.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+    if !word || (in_agent && !crew_core::ident::is_uuid(session)) {
         return Err(format!("{session:?} is not a session id"));
     }
     if in_agent {

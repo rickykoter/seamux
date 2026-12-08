@@ -338,10 +338,16 @@ pub fn expand_user(p: &str) -> PathBuf {
 /// Some((returncode, stdout, stderr)), or None where Python would raise
 /// (cannot start, or the timeout passed, after which the child is killed).
 pub fn run(program: &str, args: &[&str], timeout: std::time::Duration) -> Option<(i32, String, String)> {
+    run_env(program, args, &[], timeout)
+}
+
+/// `run`, with `env` added to the child's environment.
+pub fn run_env(program: &str, args: &[&str], env: &[(&str, &str)], timeout: std::time::Duration) -> Option<(i32, String, String)> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let mut child = Command::new(program)
         .args(args)
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
