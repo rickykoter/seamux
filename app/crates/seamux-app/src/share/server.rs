@@ -735,7 +735,7 @@ fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
     // The wait before the next probe: short just after a connect, when
     // Claude Code may not have the channel yet, then longer, since each
     // probe Claude answers is a turn.
-    let mut wait = PROBE_FIRST;
+    let mut wait = Duration::ZERO;
     let mut partial = String::new();
     loop {
         if sh.st.lock().unwrap().ended.is_some() {
@@ -755,8 +755,8 @@ fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
                     sh.link.lock().unwrap().conn = Some(w);
                     reader = Some(std::io::BufReader::new(c));
                     partial.clear();
-                    probed = Instant::now() - PROBE_AGAIN;
-                    wait = PROBE_FIRST;
+                    probed = Instant::now();
+                    wait = Duration::ZERO;
                 }
             }
         }
@@ -767,7 +767,8 @@ fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
         // A probe on a new connection, and again while none came back.
         if !sh.link.lock().unwrap().live && probed.elapsed() >= wait {
             probed = Instant::now();
-            wait = (wait * 3).min(PROBE_AGAIN);
+            // At once on a connect, then after 10 s, 30 s, 90 s, 270 s, 300 s.
+            wait = if wait.is_zero() { PROBE_FIRST } else { (wait * 3).min(PROBE_AGAIN) };
             let nonce = format!("share-{}-{}", std::process::id(), prompts::now_ms());
             let mut link = sh.link.lock().unwrap();
             link.nonce = nonce.clone();
