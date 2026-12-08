@@ -571,10 +571,10 @@ fn changed(sh: &Shared) {
 
 /// The queue as every guest is sent it.
 fn prompts_msg(st: &State) -> String {
-    json!({"t": "prompts", "items": st.prompts.views()}).to_string()
+    json!({"t": "prompts", "items": st.prompts.views(), "now": prompts::now_ms()}).to_string()
 }
 
-/// Tell every guest and the host the queue changed.
+/// Who holds the turn, and why it changed ("" on a guest's admission).
 fn turn_msg(st: &State, why: &str) -> String {
     json!({"t": "turn", "holder": st.turn.as_ref().map(|(t, _)| t), "why": why}).to_string()
 }
@@ -591,6 +591,7 @@ fn turn_changed(sh: &Shared, why: &str) {
     (sh.opts.on_change)();
 }
 
+/// Tell every guest and the host the queue changed.
 fn prompts_changed(sh: &Shared) {
     let st = sh.st.lock().unwrap();
     let msg = prompts_msg(&st);
@@ -616,6 +617,11 @@ fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
     loop {
         let _ = woken.recv_timeout(look);
         look = DELIVER_LOOK;
+        // The share ended: stop, even with nothing waiting (the sender of
+        // `woken` lives in Shared, so the channel never disconnects).
+        if sh.st.lock().unwrap().ended.is_some() {
+            return;
+        }
         loop {
             if sh.st.lock().unwrap().prompts.next().is_none() {
                 break;
@@ -646,7 +652,7 @@ fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
                 let p = st.prompts.next().cloned();
                 if let Some(p) = &p {
                     // From here it can't be dropped: it is on its way.
-                    st.prompts.begin(p.id);
+                    st.prompts.begin(p.id, prompts::now_ms());
                 }
                 p
             };
@@ -654,11 +660,12 @@ fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
             let from = Sender { id: p.guest, name: p.name.clone(), kind: "guest".into() };
             let went = match send_channel(&sh, &from, &p.text) {
                 Channel::Sent => Ok("channel".to_string()),
-                Channel::Off => (sh.opts.deliver)(&from, &p.text),
-                // The channel broke (Claude exited, say): the hold was
-                // skipped for it, so the prompt waits and goes round again,
-                // where the hold is asked before any paste.
-                Channel::Broke => {
+                Channel::Off if !live => (sh.opts.deliver)(&from, &p.text),
+                // The channel broke (Claude exited, say), or went down
+                // after it was read live: the hold was skipped for it, so
+                // the prompt waits and goes round again, where the hold is
+                // asked before any paste.
+                Channel::Off | Channel::Broke => {
                     sh.st.lock().unwrap().prompts.release(p.id);
                     continue;
                 }
@@ -679,6 +686,9 @@ fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
 const CHANNEL_LOOK: Duration = Duration::from_secs(1);
 /// How long a probe waits for Claude's reply before another goes.
 const PROBE_AGAIN: Duration = Duration::from_secs(300);
+/// The first wait for a reply on a new connection; each probe that gets
+/// none triples it, up to PROBE_AGAIN.
+const PROBE_FIRST: Duration = Duration::from_secs(10);
 
 /// How a try at the channel went.
 enum Channel {
@@ -698,7 +708,7 @@ fn send_channel(sh: &Shared, from: &Sender, text: &str) -> Channel {
     if !link.live {
         return Channel::Off;
     }
-    let line = format!("{}\n", json!({"t": "message", "text": text, "meta": {"sender": from.name, "sender_id": from.id.to_string(), "sender_kind": from.kind}}));
+    let line = format!("{}\n", json!({"t": "message", "text": text, "meta": {"sender": meta_safe(&from.name), "sender_id": from.id.to_string(), "sender_kind": meta_safe(&from.kind)}}));
     let ok = link.conn.as_mut().is_some_and(|c| c.write_all(line.as_bytes()).is_ok());
     if ok {
         return Channel::Sent;
@@ -709,12 +719,23 @@ fn send_channel(sh: &Shared, from: &Sender, text: &str) -> Channel {
     Channel::Broke
 }
 
+/// `s` without the characters that could end or open a tag's attribute
+/// where Claude Code shows a channel message's meta: quotes, angle
+/// brackets and ampersands.
+fn meta_safe(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '"' | '\'' | '<' | '>' | '&' | '`')).collect()
+}
+
 /// Keep a connection to the pane's channel at `sock`: connect when it is
 /// there, probe it, and mark it live when Claude's reply brings the
 /// probe's nonce back; a closed connection is not live.
 fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
     let mut reader: Option<std::io::BufReader<UnixStream>> = None;
     let mut probed = Instant::now();
+    // The wait before the next probe: short just after a connect, when
+    // Claude Code may not have the channel yet, then longer, since each
+    // probe Claude answers is a turn.
+    let mut wait = PROBE_FIRST;
     let mut partial = String::new();
     loop {
         if sh.st.lock().unwrap().ended.is_some() {
@@ -735,6 +756,7 @@ fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
                     reader = Some(std::io::BufReader::new(c));
                     partial.clear();
                     probed = Instant::now() - PROBE_AGAIN;
+                    wait = PROBE_FIRST;
                 }
             }
         }
@@ -743,8 +765,9 @@ fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
             continue;
         };
         // A probe on a new connection, and again while none came back.
-        if !sh.link.lock().unwrap().live && probed.elapsed() >= PROBE_AGAIN {
+        if !sh.link.lock().unwrap().live && probed.elapsed() >= wait {
             probed = Instant::now();
+            wait = (wait * 3).min(PROBE_AGAIN);
             let nonce = format!("share-{}-{}", std::process::id(), prompts::now_ms());
             let mut link = sh.link.lock().unwrap();
             link.nonce = nonce.clone();

@@ -96,7 +96,7 @@ impl Queue {
             guest: p.guest,
             name: p.name.clone(),
             text: p.text.clone(),
-            event: p.state.word().into(),
+            event: if self.sending == Some(p.id) && p.state.waiting() { "sending".into() } else { p.state.word().into() },
             via: via.map(str::to_string),
             why: (!p.why.is_empty() && via.is_none()).then(|| p.why.clone()),
         };
@@ -162,8 +162,13 @@ impl Queue {
 
     /// `id` is being delivered now: a drop is refused until it is sent or
     /// has failed.
-    pub fn begin(&mut self, id: u64) {
+    /// `id` is on its way. The log says so before it goes, so crew's
+    /// prompt hook, which can run as soon as Enter lands, finds it.
+    pub fn begin(&mut self, id: u64, now: u64) {
         self.sending = Some(id);
+        if let Some(p) = self.items.iter().find(|p| p.id == id).cloned() {
+            self.write(&PromptView { at: now, ..p }, None);
+        }
     }
 
     /// `id` is no longer on its way and waits as before, in its place: its
@@ -337,7 +342,7 @@ mod tests {
         let mut q = Queue::new(None);
         let a = q.add(1, "Sam", "one", 0).unwrap();
         let b = q.add(2, "Rin", "two", 0).unwrap();
-        q.begin(a);
+        q.begin(a, 0);
         assert!(q.hold_all("asking", 1));
         assert!(!q.hold_all("asking", 2), "no change the second time");
         let st = |q: &Queue, id: u64| q.views().into_iter().find(|p| p.id == id).map(|p| (p.state, p.why)).unwrap();
@@ -352,7 +357,7 @@ mod tests {
     fn a_prompt_being_delivered_cannot_be_dropped() {
         let mut q = Queue::new(None);
         let a = q.add(1, "Sam", "one", 0).unwrap();
-        q.begin(a);
+        q.begin(a, 0);
         assert_eq!(q.drop_prompt(a, None, 1), Err("sending"));
         assert_eq!(q.drop_prompt(a, Some(1), 1), Err("sending"));
         assert!(q.sent(a, "paste", 2));
@@ -366,7 +371,7 @@ mod tests {
         let a = q.add(1, "Sam", "one", 0).unwrap();
         let b = q.add(1, "Sam", "two", 0).unwrap();
         let c = q.add(2, "Rin", "three", 0).unwrap();
-        q.begin(a);
+        q.begin(a, 0);
         assert!(q.drop_guest(1, "kicked", 1));
         assert!(!q.drop_guest(1, "left", 2), "nothing more to drop");
         let v = q.views();
@@ -412,12 +417,13 @@ mod tests {
         let a = q.add(7, "Sam", "go", 1).unwrap();
         q.hold(a, "asking", 2);
         q.hold(a, "", 3);
+        q.begin(a, 4);
         q.sent(a, "paste", 4);
         let b = q.add(7, "Sam", "stop", 5).unwrap();
         q.drop_prompt(b, None, 6).unwrap();
         let log = share_log::read(&path);
         let ev: Vec<(&str, Option<&str>, Option<&str>)> = log.iter().map(|e| (e.event.as_str(), e.via.as_deref(), e.why.as_deref())).collect();
-        assert_eq!(ev, vec![("queued", None, None), ("held", None, Some("asking")), ("sent", Some("paste"), None), ("queued", None, None), ("dropped", None, Some("host"))]);
+        assert_eq!(ev, vec![("queued", None, None), ("held", None, Some("asking")), ("sending", None, None), ("sent", Some("paste"), None), ("queued", None, None), ("dropped", None, Some("host"))]);
         assert!(log.iter().all(|e| e.guest == 7 && e.name == "Sam"));
         assert!(q.log_error.is_none());
         let _ = std::fs::remove_dir_all(&d);

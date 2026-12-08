@@ -345,8 +345,8 @@ fn a_read_write_guests_prompt_reaches_the_pane_with_their_name_and_is_logged() {
     assert!(path.starts_with(&logs.0) && path.file_name().unwrap().to_string_lossy().starts_with("share-prompts-PANE-1-"), "{path:?}");
     let log = crew_core::share_log::read(&path);
     let ev: Vec<&str> = log.iter().map(|e| e.event.as_str()).collect();
-    assert_eq!(ev, ["queued", "sent"]);
-    assert_eq!((log[1].name.as_str(), log[1].via.as_deref(), log[1].guest), ("Sam", Some("paste"), item["guest"].as_u64().unwrap()));
+    assert_eq!(ev, ["queued", "sending", "sent"], "on its way is logged before the paste, for crew's hook");
+    assert_eq!((log[2].name.as_str(), log[2].via.as_deref(), log[2].guest), ("Sam", Some("paste"), item["guest"].as_u64().unwrap()));
 }
 
 #[test]

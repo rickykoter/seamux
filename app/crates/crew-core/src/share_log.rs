@@ -91,7 +91,9 @@ pub fn labeled(name: &str, text: &str) -> String {
 pub const MATCH_WINDOW_MS: u64 = 30_000;
 
 /// The guest who sent `prompt`, as the UserPromptSubmit hook sees it, or
-/// None: the newest log for `pane` must hold a "sent" entry whose labeled
+/// None: the newest log for `pane` must hold a "sending" or "sent" entry
+/// (the first is written before the paste, so a hook that runs at once
+/// finds it) whose labeled
 /// text is the prompt, sent at most MATCH_WINDOW_MS before `now`. A prompt
 /// the host typed as "[Sam] ..." by hand matches nothing.
 pub fn sender_of(dir: &Path, pane: &str, prompt: &str, now: u64) -> Option<Entry> {
@@ -102,7 +104,7 @@ pub fn sender_of(dir: &Path, pane: &str, prompt: &str, now: u64) -> Option<Entry
     read(&newest(dir, pane)?)
         .into_iter()
         .rev()
-        .filter(|e| e.event == "sent" && e.at <= now + 1_000 && now.saturating_sub(e.at) <= MATCH_WINDOW_MS)
+        .filter(|e| (e.event == "sent" || e.event == "sending") && e.at <= now + 1_000 && now.saturating_sub(e.at) <= MATCH_WINDOW_MS)
         .find(|e| labeled(&e.name, &e.text).trim() == prompt)
 }
 
@@ -154,6 +156,8 @@ mod tests {
         assert!(sender_of(&d, "P1", "[Sam] two\nlines", 12_000).is_some(), "a multi-line prompt");
         assert!(sender_of(&d, "P1", "[Sam] something else", 12_000).is_none(), "the host typed [Sam] by hand");
         assert!(sender_of(&d, "P1", "[Sam] queued only", 12_000).is_none(), "not sent yet");
+        append(&p, &Entry { event: "sending".into(), via: None, ..sent("on its way", 11_000) }).unwrap();
+        assert!(sender_of(&d, "P1", "[Sam] on its way", 11_000).is_some(), "logged before the paste, so a hook that runs at once finds it");
         assert!(sender_of(&d, "P1", "[Sam] fix the header", 10_000 + MATCH_WINDOW_MS + 1).is_none(), "too old");
         assert!(sender_of(&d, "P2", "[Sam] fix the header", 12_000).is_none(), "another pane's share");
         assert!(sender_of(&d, "", "[Sam] fix the header", 12_000).is_none(), "no pane");

@@ -388,6 +388,8 @@ function connect(name: string): void {
     }
     if (msg.t === "prompts") {
       prompts = Array.isArray(msg.items) ? (msg.items as Prompt[]) : [];
+      // Prompt times are the host's clock: keep how far ours is off.
+      if (typeof msg.now === "number") skew = msg.now - Date.now();
       drawComposer();
       drawPages();
       return;
@@ -957,6 +959,8 @@ let chipTimer = 0;
 // late prompt-ok still empties the box, if it holds that text, so a retry
 // doesn't send it twice.
 let late = { ref: 0, text: "" };
+/** The host's clock less this browser's, from the last prompts message. */
+let skew = 0;
 
 function grow(): void {
   promptBox.style.height = "auto";
@@ -1039,7 +1043,7 @@ function drawComposer(): void {
     return;
   }
   const me = screen.s === "in" ? screen.id : -1;
-  const now = Date.now();
+  const now = Date.now() + skew;
   const mine = myChips(prompts, me, now);
   chipsEl.replaceChildren(
     ...mine.map((p) => {

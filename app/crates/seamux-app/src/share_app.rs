@@ -267,7 +267,12 @@ fn hold_now(surface: &str, t: &seamux_app::pty::Target) -> String {
     // The screen's last rows, where a permission prompt or a menu draws.
     let screen = crew_core::tmuxutil::tmux_out(&t.socket, &["capture-pane", "-p", "-t", &format!("={}:", t.session)]).unwrap_or_default();
     let tail: Vec<&str> = screen.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
-    let host = crate::pty_app::host_typed_within(&t.session, HOST_TYPING_FOR);
+    // A draft the host left in Claude's input counts as typing, however
+    // long ago: a paste would land after it (supervise::input_text reads
+    // the dim placeholder as empty, so it wants the colours).
+    let coloured = crew_core::tmuxutil::tmux_out(&t.socket, &["capture-pane", "-e", "-p", "-t", &format!("={}:", t.session)]).unwrap_or_default();
+    let draft = crew_core::bosun::supervise::input_text(&coloured).is_some_and(|s| !s.trim().is_empty());
+    let host = draft || crate::pty_app::host_typed_within(&t.session, HOST_TYPING_FOR);
     seamux_app::share::prompts::hold_reason(claude, question, &tail.join("\n"), host).to_string()
 }
 
@@ -436,7 +441,7 @@ pub async fn share_channel_restart() -> Result<(), String> {
         // prompt, or land on the end of what the host is writing.
         match hold_now(&surface, &t).as_str() {
             "asking" => return Err("Claude is asking something: answer it, then restart.".into()),
-            "host-typing" => return Err("You're typing in the pane: restart once you've stopped.".into()),
+            "host-typing" => return Err("You're typing in the pane, or Claude's input holds a draft: restart once it's clear.".into()),
             _ => {}
         }
         if pane.session.trim().is_empty() {
