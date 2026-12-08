@@ -45,7 +45,11 @@ let turnNoteTimer = 0;
 // ------------------------------------------------------------ the terminal
 
 /** The terminal's colours from everforest.css, in the mode in force. */
-function colours(): ITheme {
+/** The terminal's colours. `dimCursor`: a guest without the keys gets a
+ *  grey cursor (palette colour 8), since what they type won't land. The
+ *  terminal draws with WebGL, so this goes through the theme: CSS on the
+ *  cursor's elements matches nothing there. */
+function colours(dimCursor = false): ITheme {
   const cs = getComputedStyle(document.documentElement);
   const v = (k: string) => cs.getPropertyValue(`--term-${k}`).trim();
   const names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
@@ -54,8 +58,12 @@ function colours(): ITheme {
     selectionBackground: v("selection"), selectionForeground: v("selection-text"),
   };
   for (let i = 0; i < 16; i++) t[i < 8 ? names[i] : "bright" + names[i - 8][0].toUpperCase() + names[i - 8].slice(1)] = v(String(i));
+  if (dimCursor) t.cursor = v("8");
   return t as ITheme;
 }
+
+/** Whether the main terminal's cursor is drawn dim (no turn for raw keys). */
+let cursorDimmed = false;
 
 const term = new Terminal({
   fontFamily: "ui-monospace, Menlo, monospace",
@@ -89,7 +97,7 @@ function withWebgl(t: Terminal, lost?: () => void): void {
     // DOM rows, then.
   }
 }
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (term.options.theme = colours()));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (term.options.theme = colours(cursorDimmed)));
 
 const enc = new TextEncoder();
 const sendKeys = (b: Uint8Array) => {
@@ -833,7 +841,13 @@ function drawBar(): void {
   bar.turn.title = t.title;
   bar.turn.disabled = t.disabled;
   bar.turn.toggleAttribute("data-mine", hasTurn(screen, holder));
-  termEl.classList.toggle("no-turn", screen.s === "in" && !hasTurn(screen, holder));
+  const dim = screen.s === "in" && !hasTurn(screen, holder);
+  termEl.classList.toggle("no-turn", dim);
+  termEl.dataset.cursor = dim ? "dim" : "full";
+  if (dim !== cursorDimmed) {
+    cursorDimmed = dim;
+    term.options.theme = colours(dim);
+  }
 }
 
 /** The card over the terminal, for every screen but "in". */

@@ -12,6 +12,18 @@ const read = (f) => {
     return "";
   }
 };
+/** The guest page's mark of how it draws the terminal's cursor: "dim"
+ *  without the keys, "full" with them. */
+async function cursorIs(want) {
+  const end = Date.now() + 3000;
+  let got = "";
+  while (Date.now() < end) {
+    got = await page.locator("#term").getAttribute("data-cursor");
+    if (got === want) return;
+    await sleep(100);
+  }
+  throw new Error(`the cursor is ${got}, not ${want}`);
+}
 async function hostSees(what, test) {
   const end = Date.now() + 5000;
   while (Date.now() < end) {
@@ -68,14 +80,22 @@ try {
   });
   await step("without the keys, typing in the terminal lands nowhere and says why", async () => {
     await expect(page.locator("#turn")).toHaveText("Take the keys");
+    await cursorIs("dim");
     await page.keyboard.type("echo noturn-$((7*6))\r");
     await expect(page.locator("#turn-note")).toContainText("Take the keys to type");
     await sleep(600);
     if (read("pane.txt").includes("noturn-42")) throw new Error("a key without the turn reached the pane");
   });
   await step("Take the keys, type, and it lands", async () => {
+    // The cursor is drawn by WebGL: compare what's on screen, not classes.
+    await sleep(300);
+    const before = await page.locator("#term").screenshot();
     await page.locator("#turn").click();
     await expect(page.locator("#turn")).toHaveText("Release");
+    await cursorIs("full");
+    await sleep(300);
+    const after = await page.locator("#term").screenshot();
+    if (before.equals(after)) throw new Error("the terminal looks the same with and without the keys: the cursor isn't dimmed");
     await page.locator("#term").click();
     await page.keyboard.type("echo typed-$((7*6))\r");
     await hostSees("the terminal's own keys", () => read("pane.txt").includes("typed-42"));

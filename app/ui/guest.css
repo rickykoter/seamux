@@ -51,8 +51,9 @@ body {
 #turn:disabled { cursor: default; border-color: var(--line); color: var(--muted); }
 #turn[hidden] { display: none; }
 #turn-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-1, 11px); }
-/* Without the keys the terminal's cursor dims: what this guest types won't land there. */
-#term.no-turn .xterm-cursor, #term.no-turn .xterm-cursor-layer { opacity: 0.3; }
+/* Without the keys the terminal's cursor is drawn grey (guest.ts colours):
+   what this guest types won't land there. The terminal draws with WebGL,
+   so the cursor isn't an element CSS can reach. */
 
 #split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 #left { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
