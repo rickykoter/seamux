@@ -431,11 +431,30 @@ impl Registry {
                 }
             }
         }
-        let harnesses: Vec<String> = r.harnesses.iter().map(|h| h.name.clone()).collect();
-        let (keep, clash): (Vec<Profile>, Vec<Profile>) = std::mem::take(&mut r.profiles).into_iter().partition(|p| !harnesses.contains(&p.name));
-        for p in clash {
-            r.shadowed.push(format!("{}: profile in {} skipped, since a harness has that name; rename it", p.name, p.source.label()));
+        // A harness and a profile of one name: the later layer's wins, as
+        // for two of a kind, so a repo's committed harness never takes the
+        // name of the person's own profile. In one layer the harness wins.
+        let rank = |s: &Source| match s {
+            Source::BuiltIn => 0,
+            Source::Repo(_) => 1,
+            Source::User(_) => 2,
+        };
+        let mut dropped_harnesses: Vec<String> = Vec::new();
+        let mut keep = Vec::new();
+        for p in std::mem::take(&mut r.profiles) {
+            match r.harnesses.iter().find(|h| h.name == p.name) {
+                // A built-in keeps its name: claude, opencode and agy are
+                // what every launch line falls back on.
+                Some(h) if h.source != Source::BuiltIn && rank(&p.source) > rank(&h.source) => {
+                    r.shadowed.push(format!("{}: harness in {} skipped, since your profile has that name", h.name, h.source.label()));
+                    dropped_harnesses.push(h.name.clone());
+                    keep.push(p);
+                }
+                Some(_) => r.shadowed.push(format!("{}: profile in {} skipped, since a harness has that name; rename it", p.name, p.source.label())),
+                None => keep.push(p),
+            }
         }
+        r.harnesses.retain(|h| !dropped_harnesses.contains(&h.name));
         r.profiles = keep;
         Ok(r)
     }
@@ -564,12 +583,17 @@ impl Pick<'_> {
         !url.trim().is_empty() && !url.contains("api.anthropic.com")
     }
 
-    /// `export K=v` for each var; a `$NAME` value expands at launch.
+    /// `export K=v` for each var; a `$NAME` value expands at launch, in
+    /// the pane's shell. That shell's environment is the tmux server's plus
+    /// its login files, which can lack a name your interactive shell sets,
+    /// so an unset one is said in the pane before the agent starts.
     pub fn export_lines(&self) -> Vec<String> {
         self.env()
             .iter()
             .map(|(k, v)| match reference(v.trim()) {
-                Some(name) => format!("export {k}=\"${{{name}}}\""),
+                Some(name) => format!(
+                    "[ -n \"${{{name}-}}\" ] || echo \"seamux: \\${name} is not set in this shell, so {k} is empty: export it in ~/.zprofile or ~/.zshenv\" >&2; export {k}=\"${{{name}}}\""
+                ),
                 None => format!("export {k}={}", sh_quote(v)),
             })
             .collect()
@@ -803,7 +827,9 @@ pub fn sandboxed_in(reg: &Path, top: &Path) -> bool {
         std::fs::read_to_string(e.path()).ok().is_some_and(|t| {
             t.lines().filter_map(|l| l.strip_prefix("ROOT=")).any(|v| {
                 let root = unquote_q(v.trim());
-                !root.is_empty() && canon(Path::new(&root)) == want
+                // A folder inside the worktree is in it too (a resume's
+                // recorded cwd can be a subfolder).
+                !root.is_empty() && want.starts_with(canon(Path::new(&root)))
             })
         })
     })
@@ -972,13 +998,19 @@ pub fn resume_in(reg: &Registry, pane: Option<&crate::status::Pane>, session: Op
 /// The program a pane's agent runs as, as `ps -o comm=` names it ("claude",
 /// "agy", "opencode"): what says its agent still runs. Its pane file's
 /// harness, read in `dir`'s registry; claude for no file, a profile, or a
-/// registry that will not load.
-pub fn program_of(pane: Option<&crate::status::Pane>, dir: Option<&Path>) -> String {
+/// registry that will not load. None for a generic harness: its command's
+/// first word (npx, a script) need not be the process ps shows, so nobody
+/// can tell from here whether it still runs.
+pub fn program_of(pane: Option<&crate::status::Pane>, dir: Option<&Path>) -> Option<String> {
     let (harness, _) = ran(pane);
-    let Some(h) = harness.filter(|h| h != "claude") else { return "claude".into() };
-    let command = Registry::load(dir).ok().and_then(|r| r.harness(&h).map(|x| x.command.clone())).unwrap_or(h);
-    let first = command.split_whitespace().next().unwrap_or("claude");
-    first.rsplit('/').next().unwrap_or(first).to_string()
+    let Some(h) = harness.filter(|h| h != "claude") else { return Some("claude".into()) };
+    let reg = Registry::load(dir).ok()?;
+    let x = reg.harness(&h)?;
+    if x.kind == Kind::Generic {
+        return None;
+    }
+    let first = x.command.split_whitespace().next()?;
+    Some(first.rsplit('/').next().unwrap_or(first).to_string())
 }
 
 /// Whether a pane file's harness keeps transcripts where Claude Code does,
@@ -1227,7 +1259,13 @@ pub fn agy_hooks_in(dir: &Path, seamux: &str) -> Result<PathBuf, String> {
     if git_in(dir, &["ls-files", "--error-unmatch", ".agents/hooks.json"]).is_some() {
         return Err(format!("{} is committed; regatta leaves it alone", file.display()));
     }
-    let existing = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok());
+    // A file of the person's own that will not parse is theirs to fix:
+    // rewriting it would drop their hooks.
+    let existing = match std::fs::read_to_string(&file) {
+        Ok(t) if t.trim().is_empty() => None,
+        Ok(t) => Some(serde_json::from_str::<Value>(&t).map_err(|e| format!("{} is not JSON regatta can read ({e}); left alone, so agy's states come from the screen", file.display()))?),
+        Err(_) => None,
+    };
     let v = agy_hooks_json(existing, seamux);
     std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&file, serde_json::to_string_pretty(&v).unwrap_or_default() + "\n").map_err(|e| e.to_string())?;
@@ -1663,6 +1701,21 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_harness_never_takes_the_name_of_your_profile() {
+        let d = dir("clash");
+        let user = write(&d.0, "u.json", json!({"schema": SCHEMA, "profiles": {"local": {"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000"}}}}));
+        let repo = write(&d.0, "r.json", json!({"schema": SCHEMA, "harnesses": {"local": {"command": "sh -c true"}}, "profiles": {"lab": {}}}));
+        let r = Registry::load_from(Some(&user), Some(&repo)).unwrap();
+        assert!(r.profile("local").is_some() && r.harness("local").is_none(), "your profile keeps its name");
+        assert!(r.shadowed.iter().any(|s| s.starts_with("local: harness in")), "{:?}", r.shadowed);
+        // In one file the harness wins, and a built-in's name is never given up.
+        let mine = write(&d.0, "m.json", json!({"schema": SCHEMA, "harnesses": {"x": {"command": "x"}}, "profiles": {"x": {}, "claude": {}}}));
+        let r = Registry::load_from(Some(&mine), None).unwrap();
+        assert!(r.harness("x").is_some() && r.profile("x").is_none());
+        assert!(r.harness("claude").is_some() && r.profile("claude").is_none());
+    }
+
+    #[test]
     fn a_key_written_as_a_name_is_refused_without_repeating_it() {
         let key = "sk-ant-api03-AbCdEf123456GhIjKl7890";
         let v = json!({"schema": SCHEMA, "profiles": {"p": {"env": {key: "x"}}}});
@@ -1674,9 +1727,10 @@ mod tests {
     #[test]
     fn a_pane_s_program_is_its_harness_s() {
         let pane = |h: Option<&str>, p: Option<&str>| crate::status::Pane { harness: h.map(str::to_string), profile: p.map(str::to_string), ..crate::status::Pane::new("w", "p") };
-        assert_eq!(program_of(None, None), "claude");
-        assert_eq!(program_of(Some(&pane(Some("agy"), None)), None), "agy");
-        assert_eq!(program_of(Some(&pane(None, Some("local"))), None), "claude", "a profile runs claude");
+        assert_eq!(program_of(None, None).as_deref(), Some("claude"));
+        assert_eq!(program_of(Some(&pane(Some("agy"), None)), None).as_deref(), Some("agy"));
+        assert_eq!(program_of(Some(&pane(None, Some("local"))), None).as_deref(), Some("claude"), "a profile runs claude");
+        assert_eq!(program_of(Some(&pane(Some("no-such-harness"), None)), None), None, "unknown: nobody can tell");
         assert!(keeps_claude_transcripts(Some(&pane(None, Some("local")))));
         assert!(!keeps_claude_transcripts(Some(&pane(Some("opencode"), None))));
     }
@@ -1739,7 +1793,7 @@ mod tests {
         let l = pick.launch_line(&Request { prompt: Some("hi there"), remote: Some("repo/main"), ..Default::default() });
         assert_eq!(
             l.line,
-            "export ANTHROPIC_BASE_URL=http://127.0.0.1:4000; export ANTHROPIC_AUTH_TOKEN=\"${LITELLM_MASTER_KEY}\"; \
+            "export ANTHROPIC_BASE_URL=http://127.0.0.1:4000; [ -n \"${LITELLM_MASTER_KEY-}\" ] || echo \"seamux: \\$LITELLM_MASTER_KEY is not set in this shell, so ANTHROPIC_AUTH_TOKEN is empty: export it in ~/.zprofile or ~/.zshenv\" >&2; export ANTHROPIC_AUTH_TOKEN=\"${LITELLM_MASTER_KEY}\"; \
 export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; export ANTHROPIC_DEFAULT_HAIKU_MODEL=qwen3-small; export MAX_THINKING_TOKENS=0; claude -- 'hi there'"
         );
         assert_eq!(l.agent, "claude");
@@ -1922,6 +1976,12 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert!(sandboxed_in(&reg, &wt));
         assert!(sandboxed_in(&reg, &spaced), "printf %q's backslashes are read");
         assert!(!sandboxed_in(&reg, &other));
+        let sub = wt.join("app/src");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(sandboxed_in(&reg, &sub), "a folder inside the worktree is in it");
+        let twin = d.0.join("wt-2");
+        std::fs::create_dir_all(&twin).unwrap();
+        assert!(!sandboxed_in(&reg, &twin), "a sibling that shares the name's start is not");
         // Bash in a C locale writes non-ASCII as octal escapes.
         let accented = d.0.join("café");
         std::fs::create_dir_all(&accented).unwrap();

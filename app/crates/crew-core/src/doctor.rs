@@ -330,7 +330,7 @@ impl Doctor {
                 // A pane that runs another vendor's agent is asked for that program.
                 let cwd = s(&rec, "cwd");
                 let program = crate::harness::program_of(file.as_ref(), (!cwd.is_empty()).then(|| Path::new(cwd.as_str())));
-                let claude = if alive { tmux::program_on(&t, &program) } else { None };
+                let claude = if alive { program.and_then(|p| tmux::program_on(&t, &p)) } else { None };
                 Seen { file, ws: s(&rec, "ws"), id, alive, claude, rec }
             })
             .collect();

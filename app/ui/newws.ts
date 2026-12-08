@@ -100,11 +100,12 @@ function remember(repo: string): void {
   }
 }
 
-function rememberedModel(repo: string): string {
+/** The repo's last pick ("" is Claude), or null when it has none. */
+function rememberedModel(repo: string): string | null {
   try {
-    return localStorage.getItem(LAST_MODEL + repo) ?? "";
+    return localStorage.getItem(LAST_MODEL + repo);
   } catch {
-    return "";
+    return null;
   }
 }
 
@@ -158,6 +159,9 @@ export class NewWorkspace {
   private moreSum = el("summary");
   private base = el("input", "newws-base");
   private remote = el("input");
+  /** Remote Control as the person last set it: a pick that greys it out
+   *  unticks the box, and picking Claude again puts this back. */
+  private remoteWanted = false;
   private sandbox = el("select", "newws-sandbox");
   private sandboxRow = el("label", "newws-row");
   private steps = el("ol", "newws-steps");
@@ -231,7 +235,10 @@ export class NewWorkspace {
     this.base.setAttribute("aria-label", "Base branch");
     this.base.addEventListener("input", () => this.drawMore());
     this.remote.type = "checkbox";
-    this.remote.addEventListener("change", () => this.drawMore());
+    this.remote.addEventListener("change", () => {
+      this.remoteWanted = this.remote.checked;
+      this.drawMore();
+    });
     for (const [v, t] of [
       ["", "off"],
       ["link", "linked: your Claude setup, read-only"],
@@ -362,7 +369,7 @@ export class NewWorkspace {
     }
     if (ask !== this.modelAsk) return;
     this.models = rows.length ? rows : [CLAUDE];
-    this.fillModels(rememberedModel(this.repo.value) || keep);
+    this.fillModels(rememberedModel(this.repo.value) ?? keep);
     this.drawMore();
   }
 
@@ -410,7 +417,7 @@ export class NewWorkspace {
     }
     this.pick(this.chosen ? this.repo.value : repo);
     this.prefix.textContent = this.opts.prefix;
-    this.remote.checked = this.opts.remote;
+    this.remote.checked = this.remoteWanted = this.opts.remote;
     this.sandboxRow.hidden = !this.opts.sandbox;
     this.sandbox.value = "";
     this.base.value = "";
@@ -464,7 +471,7 @@ export class NewWorkspace {
     const noRemote = !m.claude || m.routed;
     if (noSandbox) this.sandbox.value = "";
     this.sandbox.disabled = noSandbox || this.busy;
-    if (noRemote) this.remote.checked = false;
+    this.remote.checked = noRemote ? false : this.remoteWanted;
     const sandboxed = this.sandbox.value !== "";
     this.model.disabled = sandboxed || this.busy;
     this.modelSlots.textContent = m.slots ? `${m.label.replace(/ \(profile\)$/, "")}: ${m.slots}` : "";

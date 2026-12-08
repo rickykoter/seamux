@@ -415,6 +415,16 @@ fn session(h: &mut Hook) {
             p.background.clear();
             p.bg_only = false;
             p.progress = None;
+            // Claude Code fired this, so Claude runs here now: a mark an
+            // earlier agy or OpenCode launch left would make the pane show
+            // and resume as that harness. A profile's mark stays; a plain
+            // launch and a profile's look alike from here.
+            if p.agent.as_deref().is_some_and(|a| a != "claude") || p.harness.as_deref().is_some_and(|x| x != "claude") {
+                p.agent = Some("claude".into());
+                p.harness = None;
+                p.model = None;
+                p.ungated = false;
+            }
         });
         h.history("idle", "session");
     }
