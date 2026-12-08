@@ -201,6 +201,13 @@ if (want("orca tabs")) {
     r.opened && !r.reused && st.read().tabs.length === 2 && st.read().tabs[0].url === U + "/plan/b");
   ok("orca: every call names the worktree from ORCA_WORKTREE_ID",
     calls.every(c => c.join(" ").includes("--worktree id:R1::/w") && c.includes("--json")));
+  {
+    const fo = orcaStub(path.join(TMP, "orca-forced")), fenv = { PATH: process.env.PATH, ...fo.env };
+    delete fenv.ORCA_WORKTREE_ID;
+    O.openInOrca(U + "/plan/a", fenv);
+    ok("orca: with no ORCA_WORKTREE_ID every call names the current worktree, never all of them",
+      fo.read().calls.length > 0 && fo.read().calls.every(c => c.join(" ").includes("--worktree current")), JSON.stringify(fo.read().calls));
+  }
   const n = st.read().calls.length;
   const k = O.openInOrca(U + "/scenarios/a?k=1", env);
   ok("orca: sealed scenarios are refused before any call", !k.opened && k.kind === "sealed" && st.read().calls.length === n);

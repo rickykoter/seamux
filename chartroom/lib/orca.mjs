@@ -54,7 +54,9 @@ export function openInOrca(url, env = process.env) {
   if (!kind) return { opened: false, kind, why: "not a page Orca tabs hold" };
   const bin = orcaBin(env);
   if (!bin) return { opened: false, kind, why: "no orca CLI found" };
-  const where = env.ORCA_WORKTREE_ID ? ["--worktree", "id:" + env.ORCA_WORKTREE_ID] : [];
+  // Always one worktree: with no selector tab list covers every worktree, so
+  // a forced SEAMUX_HOST=orca names the one holding this directory.
+  const where = ["--worktree", env.ORCA_WORKTREE_ID ? "id:" + env.ORCA_WORKTREE_ID : "current"];
   const run = args => {
     // A short timeout each: a verb waits on at most three calls, and a page
     // that does not open is still served and its link printed.
