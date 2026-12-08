@@ -42,6 +42,17 @@ body {
 }
 #badge[data-level="read-write"] { border-color: var(--role-attend); color: var(--role-attend-t); }
 #badge[hidden] { display: none; }
+#turn {
+  flex: none; height: 24px; padding: 0 10px; border-radius: 12px; cursor: pointer;
+  font: 600 var(--fs-1, 11px)/1 -apple-system, system-ui, sans-serif;
+  border: 1px solid var(--role-attend); background: transparent; color: var(--role-attend-t);
+}
+#turn[data-mine] { background: var(--role-attend); color: var(--term-bg); }
+#turn:disabled { cursor: default; border-color: var(--line); color: var(--muted); }
+#turn[hidden] { display: none; }
+#turn-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-1, 11px); }
+/* Without the keys the terminal's cursor dims: what this guest types won't land there. */
+#term.no-turn .xterm-cursor, #term.no-turn .xterm-cursor-layer { opacity: 0.3; }
 
 #split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 #left { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }

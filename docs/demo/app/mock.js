@@ -967,7 +967,7 @@ const push = () => {
 // Sharing a pane (share_app.rs): one share at a time, live a moment after
 // Start (the tunnel), with guests and join requests the demo adds through
 // window.__seamuxDemo.knock(name, level).
-const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "", channel: "none" };
+const SHARE_OFF = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "", channel: "none", turn: null };
 let share = { ...SHARE_OFF };
 let shareNext = 1;
 const shareEmit = () => void emit("share:state", share);
@@ -991,6 +991,19 @@ async function shareStart(surface) {
 }
 function knock(name = "Sam", level = "read-write") {
   share.knocks.push({ id: shareNext++, name, level, waited_s: 0 });
+  shareEmit();
+}
+// A guest's prompt and the turn for raw keys (plan multiplayer-prompts):
+// window.__seamuxDemo.prompt(name, text, state, why) and .turn(name).
+let promptNext = 1;
+function prompt(name = "Sam", text = "fix the header on the checkout page", state = "queued", why = "") {
+  const g = share.guests.find((x) => x.name === name) ?? { id: 0 };
+  share.prompts = [...(share.prompts ?? []), { id: promptNext++, guest: g.id, name, text, state, why, at: Date.now() }];
+  shareEmit();
+}
+function turn(name = null) {
+  const g = name ? share.guests.find((x) => x.name === name) : null;
+  share.turn = g ? { id: g.id, name: g.name } : null;
   shareEmit();
 }
 function shareAnswer(id, allow) {
@@ -1620,6 +1633,10 @@ const handlers = {
     share.prompts = (share.prompts ?? []).map((p) => (p.id === id && (p.state === "queued" || p.state === "held") ? { ...p, state: "dropped", why: "host", at: Date.now() } : p));
     shareEmit();
   },
+  share_turn_clear: () => {
+    share.turn = null;
+    shareEmit();
+  },
   share_channel_restart: () => {
     // The demo has no Claude to restart: the channel answers at once.
     share.channel = "live";
@@ -1800,4 +1817,4 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, serverDies };
+window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, serverDies };

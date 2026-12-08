@@ -46,6 +46,8 @@ pub struct ShareView {
     /// "live" when guests' prompts go through the pane's channel, "none"
     /// while they go by paste.
     pub channel: String,
+    /// The guest holding the turn for raw keys, if one does.
+    pub turn: Option<seamux_app::share::server::TurnView>,
 }
 
 /// The running share.
@@ -119,6 +121,7 @@ fn view_of(s: &Slot) -> ShareView {
         prompts: st.prompts,
         prompt_log_error: st.prompt_log_error.unwrap_or_default(),
         channel: st.channel.into(),
+        turn: st.turn,
     }
 }
 
@@ -463,6 +466,15 @@ pub async fn share_channel_restart() -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Take the turn for raw keys back from the guest holding it.
+#[tauri::command]
+pub fn share_turn_clear() -> Result<(), String> {
+    with_share(|s| {
+        s.clear_turn();
+        Ok(())
+    })
 }
 
 /// Drop guest prompt `id` before it reaches the pane.

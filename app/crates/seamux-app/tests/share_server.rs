@@ -162,6 +162,18 @@ impl Client {
     }
 }
 
+/// Claim the turn for raw keys and wait until this guest holds it.
+fn take_turn(c: &mut Client, name: &str) {
+    c.text(json!({"t": "turn", "take": true}));
+    for _ in 0..20 {
+        let v = c.until("turn", &mut Vec::new()).expect("a turn message");
+        if v["holder"]["name"] == name {
+            return;
+        }
+    }
+    panic!("{name} never got the turn");
+}
+
 fn wait_knock(s: &Share) -> u64 {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
@@ -243,6 +255,7 @@ fn an_allowed_read_write_guest_types_into_the_pane_and_shows_as_typing() {
     assert_eq!(v["level"], "read-write");
     assert!(s.state().knocks.is_empty());
     assert_eq!(s.state().guests.len(), 1);
+    take_turn(&mut c, "Sam");
     c.keys(b"echo share-$((6*7))\r");
     assert!(t.wait_pane("share-42"), "the guest's keys never reached the pane");
     assert!(c.screen_until("share-42"), "the guest never saw its own output");
@@ -578,6 +591,88 @@ fn a_live_channel_carries_prompts_and_a_closed_one_falls_back_to_paste() {
     assert!(pasted.lock().unwrap().is_empty());
 }
 
+/// Increment 5: one guest at a time holds the raw keys.
+#[test]
+fn raw_keys_need_the_turn_which_is_claimed_free_only_lapses_and_the_host_clears() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("turns");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, ro) = s.tokens();
+    let (mut a, _) = admit(&s, s.port(), &rw, "Sam");
+    let (mut b, _) = admit(&s, s.port(), &rw, "Rin");
+    // No turn: keys never reach the pane, and Sam hears nobody holds it.
+    a.keys(b"echo noturn-$((6*7))\r");
+    let v = a.until("turn-needed", &mut Vec::new()).expect("told they need the turn");
+    assert_eq!(v["holder"], Value::Null);
+    take_turn(&mut a, "Sam");
+    assert_eq!(s.state().turn.map(|t| t.name), Some("Sam".into()));
+    // Rin can't take a held turn, and Rin's keys don't land.
+    b.text(json!({"t": "turn", "take": true}));
+    let v = b.until("turn-refused", &mut Vec::new()).unwrap();
+    assert_eq!((v["why"].as_str(), v["holder"]["name"].as_str()), (Some("held"), Some("Sam")));
+    b.keys(b"echo rin-$((6*7))\r");
+    a.keys(b"echo sam-$((6*7))\r");
+    assert!(t.wait_pane("sam-42"), "the holder's keys land");
+    std::thread::sleep(Duration::from_millis(300));
+    let pane = t.pane();
+    assert!(!pane.contains("noturn-42") && !pane.contains("rin-42"), "keys without the turn reached the pane:\n{pane}");
+    // Release, then Rin takes it; the host clears it.
+    a.text(json!({"t": "turn", "release": true}));
+    let end = Instant::now() + Duration::from_secs(3);
+    while s.state().turn.is_some() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(s.state().turn.is_none(), "released");
+    take_turn(&mut b, "Rin");
+    s.clear_turn();
+    assert!(s.state().turn.is_none(), "the host cleared it");
+    let v = b.until("turn", &mut Vec::new()).unwrap();
+    assert_eq!(v["holder"], Value::Null, "every guest hears it is free");
+    // A read-only guest never gets it.
+    let (mut r, _) = admit(&s, s.port(), &ro, "Lee");
+    r.text(json!({"t": "turn", "take": true}));
+    assert_eq!(r.until("turn-refused", &mut Vec::new()).unwrap()["why"], "read-only");
+    // The holder leaving frees it.
+    take_turn(&mut a, "Sam");
+    drop(a);
+    let end = Instant::now() + Duration::from_secs(5);
+    while s.state().turn.is_some() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(s.state().turn.is_none(), "a holder who left frees the turn");
+    assert_eq!(seamux_app::share::server::TURN_LAPSE, Duration::from_secs(20), "the lapse the plan names");
+}
+
+#[test]
+fn a_turn_lapses_without_keys_and_a_key_keeps_it() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("lapse");
+    let mut o = opts(&t);
+    o.turn_lapse = Duration::from_millis(1200);
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut a, _) = admit(&s, s.port(), &rw, "Sam");
+    take_turn(&mut a, "Sam");
+    // Keys every 400 ms keep it past the lapse.
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(400));
+        a.keys(b" ");
+    }
+    assert!(s.state().turn.is_some(), "a key keeps the turn");
+    let v = loop {
+        let v = a.until("turn", &mut Vec::new()).expect("told when it lapses");
+        if v["holder"].is_null() {
+            break v;
+        }
+    };
+    assert!(v["holder"].is_null());
+    assert!(s.state().turn.is_none(), "no key for the lapse frees it");
+}
+
 #[test]
 fn a_failed_delivery_is_marked_and_the_next_prompt_still_goes() {
     if !have_tmux() {
@@ -641,6 +736,7 @@ fn a_small_guest_leaves_the_hosts_window_its_size() {
     let (rw, _) = s.tokens();
     let (mut c, _) = admit(&s, s.port(), &rw, "Phone");
     c.text(json!({"t": "resize", "cols": 30, "rows": 12}));
+    take_turn(&mut c, "Phone");
     c.keys(b"echo small-$((6*7))\r");
     assert!(t.wait_pane("small-42"));
     std::thread::sleep(Duration::from_millis(300));
@@ -1040,6 +1136,7 @@ fn history_requests_are_clamped_paced_and_never_break_the_session() {
     // A malformed request is ignored and the guest still types.
     a.c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     a.text(json!({"t": "history", "lines": "lots"}));
+    take_turn(&mut a, "Sam");
     a.keys(b"echo still-here\r");
     assert!(t.wait_pane("still-here"));
     assert!(s.state().guests.iter().any(|g| g.name == "Sam"));

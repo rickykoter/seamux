@@ -14,11 +14,11 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
-import { canPrompt, composerKey, hhmm, myChips, refusedText, stateText, withPrompts, type Prompt } from "./guest_model";
+import { canPrompt, composerKey, hasTurn, tooLongText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, type Holder, type Prompt } from "./guest_model";
 import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind, clock, evidenceAsked, evidenceGroups, markAt, seeks, type EvidenceGroup } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const bar = { title: $("title"), people: $("people"), badge: $("badge") };
+const bar = { title: $("title"), people: $("people"), badge: $("badge"), turn: $<HTMLButtonElement>("turn"), turnNote: $("turn-note") };
 const card = $<HTMLFormElement>("card");
 const cardWrap = $("card-wrap");
 const termEl = $("term");
@@ -38,6 +38,9 @@ let ws: WebSocket | null = null;
 let everyone: Person[] = [];
 // Guests' prompts, as the server last sent them (plan multiplayer-prompts).
 let prompts: Prompt[] = [];
+/** Who holds the turn for raw keys (plan multiplayer-prompts). */
+let holder: Holder = null;
+let turnNoteTimer = 0;
 
 // ------------------------------------------------------------ the terminal
 
@@ -90,7 +93,27 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (ter
 
 const enc = new TextEncoder();
 const sendKeys = (b: Uint8Array) => {
-  if (canType(screen) && ws?.readyState === WebSocket.OPEN) ws.send(b);
+  if (!canType(screen) || ws?.readyState !== WebSocket.OPEN) return;
+  // Raw keys only with the turn: without it, say who has the keys.
+  if (!hasTurn(screen, holder)) {
+    turnNote(turnNeededText(holder));
+    return;
+  }
+  ws.send(b);
+};
+
+/** A line beside the turn button for a few seconds. */
+function turnNote(text: string): void {
+  bar.turnNote.textContent = text;
+  clearTimeout(turnNoteTimer);
+  turnNoteTimer = window.setTimeout(() => (bar.turnNote.textContent = ""), 4000);
+}
+
+bar.turn.onclick = () => {
+  const b = turnButton(screen, holder);
+  if (b.disabled || ws?.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(b.take ? { t: "turn", take: true } : { t: "turn", release: true }));
+  if (b.take) term.focus();
 };
 // A key with the history view open closes it first (a read-only guest's
 // key only does that); mouse reports never go: the wheel is the page's.
@@ -327,6 +350,18 @@ function connect(name: string): void {
     }
     if (msg.t === "presence") {
       everyone = msg.guests ?? [];
+      drawBar();
+      return;
+    }
+    if (msg.t === "turn" || msg.t === "turn-needed") {
+      holder = (msg.holder as Holder) ?? null;
+      if (msg.t === "turn-needed") turnNote(turnNeededText(holder));
+      drawBar();
+      return;
+    }
+    if (msg.t === "turn-refused") {
+      if (msg.holder) holder = msg.holder as Holder;
+      turnNote(turnRefusedText(String(msg.why ?? ""), holder));
       drawBar();
       return;
     }
@@ -789,6 +824,13 @@ function drawBar(): void {
     bar.badge.title = b.title;
     bar.badge.dataset.level = screen.level;
   } else bar.badge.hidden = true;
+  const t = turnButton(screen, holder);
+  bar.turn.hidden = !t.show;
+  bar.turn.textContent = t.text;
+  bar.turn.title = t.title;
+  bar.turn.disabled = t.disabled;
+  bar.turn.toggleAttribute("data-mine", hasTurn(screen, holder));
+  termEl.classList.toggle("no-turn", screen.s === "in" && !hasTurn(screen, holder));
 }
 
 /** The card over the terminal, for every screen but "in". */
@@ -893,7 +935,14 @@ function grow(): void {
   promptBox.style.height = "auto";
   promptBox.style.height = `${Math.min(promptBox.scrollHeight + 2, 132)}px`;
 }
-promptBox.addEventListener("input", grow);
+promptBox.addEventListener("input", () => {
+  grow();
+  // Over the limit: say so as it happens, rather than cutting the text.
+  const long = tooLongText(promptBox.value);
+  if (long || noteEl.dataset.long) noteEl.textContent = long;
+  if (long) noteEl.dataset.long = "1";
+  else delete noteEl.dataset.long;
+});
 promptBox.addEventListener("keydown", (e) => {
   const what = composerKey(e.key, e.shiftKey, e.isComposing);
   if (what === "send") {
@@ -910,6 +959,11 @@ composer.addEventListener("submit", (e) => {
   const text = promptBox.value;
   if (!text.trim()) {
     noteEl.textContent = refusedText("empty");
+    return;
+  }
+  const long = tooLongText(text);
+  if (long) {
+    noteEl.textContent = long;
     return;
   }
   askedRef = ++asked;

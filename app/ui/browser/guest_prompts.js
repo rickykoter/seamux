@@ -65,13 +65,44 @@ try {
     await page.keyboard.press("Escape");
     const inTerm = await page.evaluate(() => document.activeElement?.classList.contains("xterm-helper-textarea") ?? false);
     if (!inTerm) throw new Error("Escape left the keyboard in the composer");
+  });
+  await step("without the keys, typing in the terminal lands nowhere and says why", async () => {
+    await expect(page.locator("#turn")).toHaveText("Take the keys");
+    await page.keyboard.type("echo noturn-$((7*6))\r");
+    await expect(page.locator("#turn-note")).toContainText("Take the keys to type");
+    await sleep(600);
+    if (read("pane.txt").includes("noturn-42")) throw new Error("a key without the turn reached the pane");
+  });
+  await step("Take the keys, type, and it lands", async () => {
+    await page.locator("#turn").click();
+    await expect(page.locator("#turn")).toHaveText("Release");
+    await page.locator("#term").click();
     await page.keyboard.type("echo typed-$((7*6))\r");
     await hostSees("the terminal's own keys", () => read("pane.txt").includes("typed-42"));
+  });
+  await step("Release gives the keys back, and the box still sends", async () => {
+    await page.locator("#turn").click();
+    await expect(page.locator("#turn")).toHaveText("Take the keys");
+    const box = page.getByLabel("A prompt for Claude");
+    await box.click();
+    await box.fill("echo after-release");
+    await page.keyboard.press("Enter");
+    await hostSees("a prompt sent without the keys", () => read("pane.txt").includes("after-release"));
   });
   await step("an empty prompt is not sent", async () => {
     await page.getByLabel("A prompt for Claude").click();
     await page.keyboard.press("Enter");
     await expect(page.locator("#compose-note")).toHaveText("Write something first.");
+  });
+  await step("a prompt over 8 KB stays whole in the box, says why, and isn't sent", async () => {
+    const box = page.getByLabel("A prompt for Claude");
+    await box.fill("echo long-" + "x".repeat(9000));
+    if ((await box.inputValue()).length < 9000) throw new Error("the box cut the paste short");
+    await expect(page.locator("#compose-note")).toContainText("too long: 8 KB at most");
+    await page.keyboard.press("Enter");
+    await sleep(600);
+    if (read("pane.txt").includes("long-xxxx")) throw new Error("an over-long prompt reached the pane");
+    await box.fill("");
   });
 } finally {
   fs.writeFileSync(`${dir}/stop`, "");

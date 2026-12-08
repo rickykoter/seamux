@@ -30,14 +30,16 @@ export type ShareView = {
   promptLogError: string;
   /** "live" when guests' prompts go through the pane's channel. */
   channel: "none" | "live";
+  /** The guest holding the turn for raw keys, if one does. */
+  turn: { id: number; name: string } | null;
 };
 
-export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "", channel: "none" };
+export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "", channel: "none", turn: null };
 
 /** A view from the wire, with anything missing filled in. */
 export function normalize(v: Partial<ShareView> | null | undefined): ShareView {
   const status: Status = v && ["off", "starting", "live", "error"].includes(v.status as string) ? (v.status as Status) : "off";
-  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [], extras: v?.extras === true, prompts: v?.prompts ?? [], promptLogError: v?.promptLogError ?? "", channel: v?.channel === "live" ? "live" : "none" };
+  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [], extras: v?.extras === true, prompts: v?.prompts ?? [], promptLogError: v?.promptLogError ?? "", channel: v?.channel === "live" ? "live" : "none", turn: v?.turn ?? null };
 }
 
 /** Whether the share is running on `surface` (starting or live). */
@@ -202,6 +204,11 @@ export function canRestart(v: ShareView): boolean {
 }
 
 /** What the host reads before the restart. */
+/** The popover's line about the turn for raw keys, or "" when nobody holds it. */
+export function turnText(v: ShareView): string {
+  return v.turn ? `${v.turn.name} has the keys` : "";
+}
+
 export const RESTART_ASK =
   "Claude exits and resumes this conversation with a channel, so guests' prompts stop being pasted. Claude Code shows a development-channels warning in the terminal: pick \"I am using this for local development\". Until the channel answers, prompts are still pasted.";
 

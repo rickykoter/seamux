@@ -21,6 +21,13 @@
 //! through `Options::deliver`: by default a bracketed paste of
 //! "[Name] text" and Enter. Every guest and the host see the queue.
 //!
+//! Raw keys (a permission prompt's digits, Esc, a menu) go one guest at a
+//! time: a read-write guest's keys reach their tmux client only while they
+//! hold the turn. {t:"turn", take:true} claims it only when it is free;
+//! it lapses after TURN_LAPSE without a key, on {t:"turn", release:true},
+//! when its holder leaves, or when the host clears it. Every guest hears
+//! {t:"turn", holder} on each change. The host's own keys never need it.
+//!
 //! When the pane's Claude runs with the share channel (crew-core's
 //! share_channel, `Options::channel` names its socket), a thread keeps a
 //! connection to it and sends a probe; once Claude's reply carries the
@@ -73,6 +80,10 @@ const KNOCK_LOOK: Duration = Duration::from_millis(500);
 const QUEUE: usize = 256;
 /// A guest counts as typing for this long after a key.
 const TYPING_FOR: Duration = Duration::from_secs(2);
+/// The turn for raw keys lapses after this long without a key from its holder.
+pub const TURN_LAPSE: Duration = Duration::from_secs(20);
+/// A guest without the turn hears who holds it at most this often.
+const TURN_NEEDED_GAP: Duration = Duration::from_secs(2);
 /// How long one write to a peer may block: a peer that stops reading loses
 /// its connection, and its slot, after this.
 const WRITE_WAIT: Duration = Duration::from_secs(15);
@@ -176,6 +187,8 @@ pub struct Options {
     /// The pane's share-channel socket (share_channel::sock_for). None: no
     /// channel, prompts always go by `deliver`.
     pub channel: Option<std::path::PathBuf>,
+    /// How long the turn for raw keys lasts without a key (TURN_LAPSE).
+    pub turn_lapse: Duration,
 }
 
 pub type Hold = Arc<dyn Fn() -> String + Send + Sync>;
@@ -217,6 +230,7 @@ impl Options {
             deliver: paste_into(target.clone()),
             hold: None,
             channel: None,
+            turn_lapse: TURN_LAPSE,
             target,
             ttl: Duration::from_secs(12 * 3600),
             knock_wait: Duration::from_secs(120),
@@ -272,6 +286,15 @@ struct State {
     guests: Vec<Guest>,
     ended: Option<&'static str>,
     prompts: Queue,
+    /// Who holds the turn for raw keys, and their last key (or the claim).
+    turn: Option<(TurnView, Instant)>,
+}
+
+/// The guest holding the turn for raw keys.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TurnView {
+    pub id: u64,
+    pub name: String,
 }
 
 struct Shared {
@@ -338,6 +361,8 @@ pub struct ShareState {
     pub prompt_log_error: Option<String>,
     /// "live" when prompts go through the pane's channel, else "none".
     pub channel: &'static str,
+    /// The guest holding the turn for raw keys, if one does.
+    pub turn: Option<TurnView>,
 }
 
 /// A running share. Dropping it stops it.
@@ -358,6 +383,7 @@ impl Share {
             guests: Vec::new(),
             ended: None,
             prompts: Queue::new(opts.prompt_log.as_ref().map(|d| crew_core::share_log::file_for(d, &opts.log_key, prompts::now_ms()))),
+            turn: None,
         };
         let (wake, woken) = sync_channel::<()>(1);
         let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false), wake, link: Mutex::default() });
@@ -441,6 +467,14 @@ impl Share {
         Ok(())
     }
 
+    /// The host takes the turn for raw keys back from whoever holds it.
+    pub fn clear_turn(&self) {
+        let had = self.sh.st.lock().unwrap().turn.take().is_some();
+        if had {
+            turn_changed(&self.sh);
+        }
+    }
+
     /// The share's prompt log, when it keeps one.
     pub fn prompt_log(&self) -> Option<std::path::PathBuf> {
         self.sh.st.lock().unwrap().prompts.log_path().cloned()
@@ -490,6 +524,7 @@ fn state_of(sh: &Shared) -> ShareState {
         prompts: st.prompts.views(),
         prompt_log_error: st.prompts.log_error.clone(),
         channel: if sh.link.lock().unwrap().live { "live" } else { "none" },
+        turn: st.turn.as_ref().map(|(t, _)| t.clone()),
     }
 }
 
@@ -540,6 +575,21 @@ fn prompts_msg(st: &State) -> String {
 }
 
 /// Tell every guest and the host the queue changed.
+fn turn_msg(st: &State) -> String {
+    json!({"t": "turn", "holder": st.turn.as_ref().map(|(t, _)| t)}).to_string()
+}
+
+/// Tell every guest, and the host, who holds the turn now.
+fn turn_changed(sh: &Shared) {
+    let st = sh.st.lock().unwrap();
+    let msg = turn_msg(&st);
+    for g in &st.guests {
+        let _ = g.out.try_send(Out::Text(msg.clone()));
+    }
+    drop(st);
+    (sh.opts.on_change)();
+}
+
 fn prompts_changed(sh: &Shared) {
     let st = sh.st.lock().unwrap();
     let msg = prompts_msg(&st);
@@ -797,6 +847,11 @@ fn tick_loop(sh: Arc<Shared>) {
                 let _ = g.out.try_send(Out::Ping);
             }
         }
+        // A turn no key has used for TURN_LAPSE is free again.
+        let lapsed = st.turn.as_ref().is_some_and(|(_, at)| now.duration_since(*at) >= sh.opts.turn_lapse);
+        if lapsed {
+            st.turn = None;
+        }
         let mut flipped = false;
         for g in st.guests.iter_mut() {
             let typing = g.last_key.is_some_and(|t| now.duration_since(t) < TYPING_FOR);
@@ -814,6 +869,9 @@ fn tick_loop(sh: Arc<Shared>) {
         }
         if flipped {
             changed(&sh);
+        }
+        if lapsed {
+            turn_changed(&sh);
         }
     }
 }
@@ -1393,6 +1451,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
         }
         st.guests.push(Guest { id, name, level, last_key: None, typing: false, out: tx.clone(), sock: listed, page_key });
         let _ = tx.try_send(Out::Text(prompts_msg(&st)));
+        let _ = tx.try_send(Out::Text(turn_msg(&st)));
     }
     changed(sh);
 
@@ -1423,12 +1482,32 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let mut last_history: Option<Instant> = None;
     // Whether a history read for this guest is still running.
     let history_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // When this guest was last told they lack the turn.
+    let mut told_turn: Option<Instant> = None;
     while pumped.is_ok() {
         match ws::read_message(&mut rd, true, &mut partial) {
             Ok(Message::Binary(b)) => {
                 let Some(k) = keys.as_mut().filter(|_| !b.is_empty()) else {
                     continue;
                 };
+                // Raw keys only with the turn, which each key keeps fresh.
+                let holder = {
+                    let mut st = sh.st.lock().unwrap();
+                    match st.turn.as_mut() {
+                        Some((t, at)) if t.id == id => {
+                            *at = Instant::now();
+                            None
+                        }
+                        other => Some(other.map(|(t, _)| t.clone())),
+                    }
+                };
+                if let Some(holder) = holder {
+                    if told_turn.is_none_or(|t| t.elapsed() >= TURN_NEEDED_GAP) {
+                        told_turn = Some(Instant::now());
+                        let _ = tx.try_send(Out::Text(json!({"t": "turn-needed", "holder": holder}).to_string()));
+                    }
+                    continue;
+                }
                 if k.write_all(&b).is_err() {
                     break;
                 }
@@ -1467,6 +1546,31 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
                     if answer.is_ok() {
                         prompts_changed(sh);
                         let _ = sh.wake.try_send(());
+                    }
+                } else if v["t"] == "turn" {
+                    let now = Instant::now();
+                    let changed_turn = {
+                        let mut st = sh.st.lock().unwrap();
+                        let mine = st.turn.as_ref().is_some_and(|(t, _)| t.id == id);
+                        if v["release"] == true {
+                            if mine {
+                                st.turn = None;
+                            }
+                            mine
+                        } else if !level.writes() {
+                            let _ = tx.try_send(Out::Text(json!({"t": "turn-refused", "why": "read-only"}).to_string()));
+                            false
+                        } else if let Some((t, _)) = st.turn.as_ref().filter(|_| !mine) {
+                            // Held by someone else: a claim never takes it.
+                            let _ = tx.try_send(Out::Text(json!({"t": "turn-refused", "why": "held", "holder": t}).to_string()));
+                            false
+                        } else {
+                            st.turn = Some((TurnView { id, name: me.clone() }, now));
+                            !mine
+                        }
+                    };
+                    if changed_turn {
+                        turn_changed(sh);
                     }
                 } else if v["t"] == "resize" {
                     let d = |k: &str| v[k].as_u64().unwrap_or(0).clamp(10, 500) as u16;
@@ -1520,11 +1624,20 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
         let mut st = sh.st.lock().unwrap();
         st.guests.retain(|g| g.id != id);
         // A guest who has gone can't see what becomes of their prompts.
-        st.prompts.drop_guest(id, "left", prompts::now_ms())
+        let dropped = st.prompts.drop_guest(id, "left", prompts::now_ms());
+        let held = st.turn.as_ref().is_some_and(|(t, _)| t.id == id);
+        if held {
+            st.turn = None;
+        }
+        (dropped, held)
     };
+    let (dropped, held) = dropped;
     changed(sh);
     if dropped {
         prompts_changed(sh);
+    }
+    if held {
+        turn_changed(sh);
     }
     Ok(())
 }

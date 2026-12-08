@@ -1,6 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
-import { canPrompt, composerKey, holdText, hhmm, myChips, refusedText, stateText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
+import { canPrompt, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
 import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
 
 let pass = 0;
@@ -191,6 +191,23 @@ ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart"
   ok("prompts: the Prompts tab comes last, counted", withPrompts(tabs, 2).at(-1)?.kind === "prompts" && withPrompts(tabs, 2).at(-1)?.count === 2);
   ok("prompts: Prompts alone when there are no pages", pickTab(withPrompts([], 1), "") === "prompts");
   ok("prompts: a time is hours and minutes", /^\d\d:\d\d$/.test(hhmm(Date.UTC(2026, 11, 8, 9, 5))));
+}
+
+{
+  const rw: Screen = { s: "in", id: 3, level: "read-write", name: "Sam", title: "" };
+  const ro: Screen = { s: "in", id: 4, level: "read-only", name: "Ana", title: "" };
+  const mine = { id: 3, name: "Sam" };
+  const rins = { id: 9, name: "Rin" };
+  ok("long: a prompt at the limit fits", tooLongText("x".repeat(MAX_PROMPT_BYTES)) === "");
+  ok("long: one byte over says how long it is", tooLongText("x".repeat(MAX_PROMPT_BYTES + 1)).startsWith("That prompt is too long: 8 KB at most, and this is 8.0 KB"));
+  ok("long: bytes, not characters, as the server counts", tooLongText("\u00e9".repeat(5000)) !== "");
+  ok("turn: free keys offer Take", turnButton(rw, null).show && turnButton(rw, null).take && !turnButton(rw, null).disabled && turnButton(rw, null).text === "Take the keys");
+  ok("turn: holding them offers Release", turnButton(rw, mine).text === "Release" && !turnButton(rw, mine).take && hasTurn(rw, mine));
+  ok("turn: someone else's keys can't be taken", turnButton(rw, rins).disabled && turnButton(rw, rins).text === "Rin has the keys" && !hasTurn(rw, rins));
+  ok("turn: a read-only guest never gets the button", !turnButton(ro, null).show && !turnButton(ro, rins).show && !turnButton({ s: "joining" } as Screen, null).show);
+  ok("turn: nobody holding means no turn", !hasTurn(rw, null) && !hasTurn({ s: "joining" } as Screen, mine));
+  ok("turn: a key without the turn names the holder and keeps the box", turnNeededText(rins).startsWith("Rin has the keys") && turnNeededText(null).startsWith("Take the keys") && turnNeededText(null).includes("box below"));
+  ok("turn: a refused claim says why", turnRefusedText("held", rins) === "Rin took the keys first." && turnRefusedText("read-only", null).includes("watch"));
 }
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);

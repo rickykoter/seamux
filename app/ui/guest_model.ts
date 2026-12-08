@@ -370,6 +370,41 @@ export type PromptState = "queued" | "held" | "sent" | "dropped" | "failed";
  *  failed, or how it was sent; `at` is when it last changed (ms). */
 export type Prompt = { id: number; guest: number; name: string; text: string; state: PromptState; why: string; at: number };
 
+// ------------------------------------------------------------ turns
+// Raw keys go one guest at a time (plan multiplayer-prompts): the share
+// server sends {t:"turn", holder} on each change; holder is null when free.
+
+export type Holder = { id: number; name: string } | null;
+
+/** Whether this guest holds the turn for raw keys. */
+export function hasTurn(sc: Screen, holder: Holder): boolean {
+  return sc.s === "in" && holder !== null && holder.id === sc.id;
+}
+
+/** The bar's turn button: none for a read-only guest. `take` says which
+ *  message a press sends; a turn someone else holds can't be taken. */
+export function turnButton(sc: Screen, holder: Holder): { show: boolean; text: string; title: string; take: boolean; disabled: boolean } {
+  const none = { show: false, text: "", title: "", take: false, disabled: true };
+  if (sc.s !== "in" || sc.level !== "read-write") return none;
+  if (holder === null)
+    return { show: true, text: "Take the keys", title: "Type straight into the terminal: Esc, menus and permission prompts. One guest at a time.", take: true, disabled: false };
+  if (holder.id === sc.id)
+    return { show: true, text: "Release", title: "Let someone else take the keys. They free up by themselves after 20 seconds without a key.", take: false, disabled: false };
+  return { show: true, text: `${holder.name} has the keys`, title: `${holder.name} is typing into the terminal. The keys free up when they release them, or after 20 seconds without a key.`, take: true, disabled: true };
+}
+
+/** What a read-write guest is told when a key doesn't go: who has the
+ *  keys, or how to take them. Prompts still go from the box below. */
+export function turnNeededText(holder: Holder): string {
+  return holder === null ? "Take the keys to type in the terminal. Prompts still go from the box below." : `${holder.name} has the keys. Prompts still go from the box below.`;
+}
+
+/** Why a claim of the keys was refused. */
+export function turnRefusedText(why: string, holder: Holder): string {
+  if (why === "read-only") return "This link only lets you watch.";
+  return holder ? `${holder.name} took the keys first.` : "Someone took the keys first.";
+}
+
 /** Whether this guest gets the composer. */
 export function canPrompt(sc: Screen): boolean {
   return sc.s === "in" && sc.level === "read-write";
@@ -427,6 +462,16 @@ export function myChips(items: Prompt[], me: number, now: number): Prompt[] {
 }
 
 /** What the composer says when the server refuses a prompt. */
+/** The share server's limit on a prompt, in UTF-8 bytes (prompts.rs MAX_TEXT). */
+export const MAX_PROMPT_BYTES = 8 * 1024;
+
+/** Why `text` is too long to send, with its size, or "" when it fits.
+ *  The box never cuts a paste short: it says so instead. */
+export function tooLongText(text: string): string {
+  const n = new TextEncoder().encode(text).length;
+  return n > MAX_PROMPT_BYTES ? `That prompt is too long: 8 KB at most, and this is ${(n / 1024).toFixed(1)} KB.` : "";
+}
+
 export function refusedText(why: string): string {
   switch (why) {
     case "read-only":

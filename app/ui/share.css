@@ -111,6 +111,7 @@
 .sp-channel { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .sp-ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
 .sp-ask-row { display: flex; gap: 6px; }
+.sp-turn { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sp-prompt-note { font-size: var(--fs-1); }
 .sp-prompt-error { font-size: var(--fs-1); color: var(--role-attend-t); }
 .sp-prompt { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; min-height: 24px; }

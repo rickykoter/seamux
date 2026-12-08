@@ -11,6 +11,8 @@
     <header id="bar">
       <span id="title">seamux</span>
       <span id="people" aria-label="Who is here"></span>
+      <span id="turn-note" aria-live="polite"></span>
+      <button id="turn" type="button" hidden></button>
       <span id="badge" hidden></span>
     </header>
     <main id="split">
@@ -19,7 +21,7 @@
         <form id="composer" hidden autocomplete="off">
           <div id="chips" aria-live="polite"></div>
           <div id="compose-row">
-            <textarea id="prompt" rows="1" maxlength="8192" placeholder="Write a prompt for Claude…" aria-label="A prompt for Claude"></textarea>
+            <textarea id="prompt" rows="1" placeholder="Write a prompt for Claude…" aria-label="A prompt for Claude"></textarea>
             <button id="send" type="submit">Send</button>
           </div>
           <div id="compose-note" aria-live="polite"></div>

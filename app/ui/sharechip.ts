@@ -11,7 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
-import { canRestart, chipCount, deliveryNote, doneText, firstLine, heldText, recent, RESTART_ASK, waiting } from "./share_model";
+import { canRestart, chipCount, deliveryNote, doneText, firstLine, heldText, recent, RESTART_ASK, turnText, waiting } from "./share_model";
 import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView, extrasSwitch } from "./share_model";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -261,6 +261,7 @@ export class ShareChip {
       }
       this.pop.append(list);
       this.drawChannel();
+      this.drawTurn();
       this.drawPrompts();
       // The switch for the pages behind it (plan share-guest-pages).
       const sw = extrasSwitch(v, s);
@@ -285,6 +286,19 @@ export class ShareChip {
       this.pop.append(foot);
     }
     if (this.note) this.pop.append(el("div", "sp-note", this.note));
+  }
+
+  /** Who holds the turn for raw keys, with Clear to take it back. */
+  private drawTurn(): void {
+    const v = view;
+    const text = turnText(v);
+    if (!text || !v.turn) return;
+    const name = v.turn.name;
+    const row = el("div", "sp-turn");
+    const clear = button("sp-kick", "Clear", `Take the keys back: ${name}'s keys stop reaching the terminal`, () => void this.run(() => invoke("share_turn_clear")));
+    clear.disabled = this.busy;
+    row.append(el("span", "sp-say", text), clear);
+    this.pop.append(row);
   }
 
   /** How guests' prompts reach Claude, and the offer to restart the pane's
