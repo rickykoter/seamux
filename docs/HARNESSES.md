@@ -79,7 +79,10 @@ such as `x-api-key: …` or `Authorization: Bearer …`, or a URL's password or
 `?key=…`. The refusal names the file and where in it the key sits, never the
 key itself, and every command that reads the file stops with it: `seamux
 models`, a launch, `delegate`, and the app's New workspace and review forms.
-`seamux models doctor` prints it as a `bad` line and exits 1, and `crew
+`seamux models env NAME --json`, which deep-plan's and lookout's headless
+runs read, keeps each `$NAME` as written and exits 1 when one is unset, so a
+key never reaches its output: the caller reads the name from its own
+environment. `seamux models doctor` prints a refused file as a `bad` line and exits 1, and `crew
 doctor` counts it as a failure. A key written as a name is refused the same
 way. Write `"$NAME"` and export `NAME` in your shell, or keep the key in the
 router's own environment. regatta stores no key anywhere.

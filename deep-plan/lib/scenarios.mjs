@@ -851,7 +851,17 @@ export function profileEnv(name, root) {
   if (r.status !== 0 && /no tool named "models"/.test(r.stderr || ""))
     return { error: `profile ${name}: ${bin} is older than models profiles; update the regatta app (./install.sh --app) and run again` };
   if (r.status !== 0) return { error: `profile ${name}: ${(r.stderr || "").trim().replace(/^seamux models: /, "") || `exit ${r.status}`}` };
-  try { return { env: JSON.parse(r.stdout) }; } catch { return { error: `profile ${name}: the seamux CLI printed no env` }; }
+  let env;
+  try { env = JSON.parse(r.stdout); } catch { return { error: `profile ${name}: the seamux CLI printed no env` }; }
+  // A `$NAME` value is a reference (seamux never prints a key): read it from
+  // this process's environment, which the run is spawned from.
+  for (const [k, v] of Object.entries(env)) {
+    const m = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(String(v));
+    if (!m) continue;
+    if (!process.env[m[1]]) return { error: `profile ${name}: ${k} reads $${m[1]}, which isn't set here` };
+    env[k] = process.env[m[1]];
+  }
+  return { env };
 }
 
 // Text from a model or a person, handed to another model: fenced, named as

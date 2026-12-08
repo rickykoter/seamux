@@ -160,7 +160,6 @@ fn up(x: &str) -> String {
     x.to_ascii_uppercase()
 }
 
-/// A short id for a line a person reads.
 /// The pane file for registry pane `pane` in `dir`, keys compared without case.
 fn pane_file(dir: &std::path::Path, pane: &str) -> Option<status::Pane> {
     (!pane.is_empty()).then(|| status::all(dir).into_iter().find(|p| up(p.key()) == up(pane))).flatten()
@@ -171,6 +170,7 @@ fn cwd_of(f: &Finding) -> Option<&std::path::Path> {
     (!f.cwd.is_empty()).then(|| std::path::Path::new(f.cwd.as_str()))
 }
 
+/// A short id for a line a person reads.
 fn short(id: &str) -> &str {
     &id[..id.len().min(8)]
 }

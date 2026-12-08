@@ -617,6 +617,18 @@ impl Pick<'_> {
         Ok(out)
     }
 
+    /// The profile's env as written, each `$NAME` kept as a reference, once
+    /// every name it reads is set in `lookup`: what `models env --json`
+    /// prints. The caller expands the names from its own environment, so
+    /// no key's value reaches the output.
+    pub fn checked_env(&self, lookup: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, String)>, String> {
+        self.resolved_env(lookup)?;
+        Ok(self.env().into_iter().map(|(k, v)| match reference(v.trim()) {
+            Some(name) => (k, format!("${name}")),
+            None => (k, v),
+        }).collect())
+    }
+
     fn exports(&self) -> String {
         self.export_lines().iter().map(|l| format!("{l}; ")).collect()
     }
@@ -1524,9 +1536,11 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         ("env", Some(name)) => match reg.pick(Some(name)) {
-            // --json: the env resolved, for a caller that spawns without a
-            // shell (deep-plan's and lookout's headless runs).
-            Ok(pick) if pick.profile.is_some() && as_json => match pick.resolved_env(&env_or) {
+            // --json: the env for a caller that spawns without a shell
+            // (deep-plan's and lookout's headless runs). A `$NAME` stays a
+            // reference, which the caller expands from its own environment;
+            // an unset one is refused here, naming it. A key never prints.
+            Ok(pick) if pick.profile.is_some() && as_json => match pick.checked_env(&env_or) {
                 Ok(env) => {
                     // The caller runs Claude Code with this env next.
                     for n in prepare_notes(&pick) {
@@ -2129,6 +2143,11 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!((get("ANTHROPIC_AUTH_TOKEN"), get("ANTHROPIC_MODEL"), get("MAX_THINKING_TOKENS")), (Some("k-123"), Some("qwen3:8b"), Some("0")));
         assert!(p.resolved_env(&|_| None).unwrap_err().contains("$SX_TEST_KEY"));
+        // What --json prints: the reference, never the key, and only once it is set.
+        let shown = p.checked_env(&|n| (n == "SX_TEST_KEY").then(|| "k-123".to_string())).unwrap();
+        assert!(shown.iter().any(|(k, v)| k == "ANTHROPIC_AUTH_TOKEN" && v == "$SX_TEST_KEY"), "{shown:?}");
+        assert!(!shown.iter().any(|(_, v)| v.contains("k-123")));
+        assert!(p.checked_env(&|_| None).unwrap_err().contains("$SX_TEST_KEY"));
     }
 
 }
