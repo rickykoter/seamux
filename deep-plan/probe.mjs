@@ -7807,7 +7807,7 @@ if (want("sync on transitions, and a pull at session start")) {
   r = on(ENV, IRP, "install-repo", "--root", IRP);
   const rs = r.status === 0 ? JSON.parse(fs.readFileSync(path.join(IRP, ".claude", "settings.json"), "utf8")) : {};
   ok("install-repo gives a cloud repo the same session-start pull", r.status === 0 &&
-    (rs.hooks.SessionStart || []).some(gr => gr.hooks.some(h => /skills\/deep-plan\/deep_plan\.mjs" state pull --session/.test(h.command))), r.stderr);
+    (rs.hooks.SessionStart || []).some(gr => gr.hooks.some(h => /skills\/deep-plan\/bin\/deep-plan" state pull --session/.test(h.command))), r.stderr);
 }
 
 // -------------------------------------------------- shared state: a family's branches, archive on deliver and close
