@@ -896,18 +896,20 @@ pub fn archive_with(handle: &str, live: Option<&[Ws]>, records: Option<&[Value]>
     // What its panes last ran, by their pane files: the harness and profile
     // a restore runs again, and the session id it resumes. A pane that ran
     // another vendor's agent has no Claude record, so this is its only one.
-    let ran = crate::status::all(&tmux().pane_files())
+    // Claude's records keep their order (the live one first); the pane file
+    // that ran the first of them names its harness. With no Claude record,
+    // the newest pane file's session is the one to resume.
+    let files: Vec<crate::status::Pane> = crate::status::all(&tmux().pane_files())
         .into_iter()
         .filter(|f| f.ws.eq_ignore_ascii_case(&ws.id) && !f.session.is_empty())
-        .max_by_key(|f| f.at);
-    if let Some(f) = &ran {
-        let s = json!(f.session);
-        if !sids.contains(&s) {
-            sids.insert(0, s);
-        } else if let Some(i) = sids.iter().position(|x| x == &s) {
-            sids.remove(i);
-            sids.insert(0, s);
-        }
+        .collect();
+    let first = sids.first().and_then(Value::as_str).map(str::to_string);
+    let ran = match first {
+        Some(sid) => files.into_iter().find(|f| f.session == sid),
+        None => files.into_iter().max_by_key(|f| f.at),
+    };
+    if let Some(f) = ran.as_ref().filter(|f| sids.is_empty() || !sids.contains(&json!(f.session))) {
+        sids.insert(0, json!(f.session));
     }
     let mut rec = json!({
         "cwd": cwd,

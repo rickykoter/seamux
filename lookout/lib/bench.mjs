@@ -148,10 +148,14 @@ export function profileEnv(name, dir = process.cwd()) {
   // A `$NAME` value is a reference (seamux never prints a key): read it from
   // this process's environment, which the run is spawned from.
   for (const [k, v] of Object.entries(env)) {
-    const m = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(String(v));
+    // `$NAME` or `${NAME}`, as seamux's reference() reads one; any other
+    // value is a literal. Kept in step with lookout/lib/bench.mjs and
+    // deep-plan/lib/scenarios.mjs, which carry the same loop.
+    const m = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/.exec(String(v));
     if (!m) continue;
-    if (!process.env[m[1]]) return { error: `profile ${name}: ${k} reads $${m[1]}, which isn't set here` };
-    env[k] = process.env[m[1]];
+    const ref = m[1] || m[2];
+    if (!process.env[ref]) return { error: `profile ${name}: ${k} reads $${ref}, which isn't set here` };
+    env[k] = process.env[ref];
   }
   return { env };
 }
