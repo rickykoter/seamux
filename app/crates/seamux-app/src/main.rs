@@ -13,6 +13,9 @@ macro_rules! handlers {
     () => {
         tauri::generate_handler![
             crate::backend_status,
+            crate::disk_access::disk_access,
+            crate::disk_access::disk_access_open,
+            crate::disk_access::disk_access_later,
             crate::notify_app::notify_looking,
             crate::notify_app::notify_review_looking,
             crate::notify_app::notify_take_link,
@@ -155,6 +158,7 @@ mod radar_app;
 mod doctor_app;
 mod diff_app;
 mod dialogs_app;
+mod disk_access;
 mod focus_log;
 mod reclaim_app;
 mod resume;
@@ -277,6 +281,11 @@ fn start_watches(app: &rt::AppHandle) {
     // What is running, for a landing that waits on it: the commit
     // this app was built from (plan landing).
     seamux_app::build_stamp::write(&crew_core::home::xdg_cache());
+    start_background(app);
+}
+
+/// start_watches less the build stamp: what waits for Full Disk Access.
+fn start_background(app: &rt::AppHandle) {
     // The board's server, on this app's backend.
     std::thread::spawn(|| {
         shell::ensure_intent();
@@ -321,10 +330,18 @@ fn main() {
         })
         .setup(|app| {
             shell::install(app)?;
-            start_watches(app.handle());
-            // A Bosun started once comes back after a reboot or a tmux
-            // kill-server, so its loops run.
-            bosun_app::start();
+            // The build stamp at once, so a landing waiting on this app
+            // does not wait on the Full Disk Access card too.
+            seamux_app::build_stamp::write(&crew_core::home::xdg_cache());
+            // What starts processes waits for Full Disk Access or "Not now"
+            // (disk_access.rs), so no folder prompt comes up meanwhile.
+            let handle = app.handle().clone();
+            disk_access::start_or_hold(move || {
+                start_background(&handle);
+                // A Bosun started once comes back after a reboot or a tmux
+                // kill-server, so its loops run.
+                bosun_app::start();
+            });
             Ok(())
         })
         .invoke_handler(handlers!())
