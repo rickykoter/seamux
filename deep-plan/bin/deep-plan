@@ -13,7 +13,7 @@ ROOT=$(cd "${self%/*}/.." && pwd -P)
 if command -v node >/dev/null 2>&1; then
   NODE=node
 else
-  for c in "$HOME/.asdf/shims/node" /opt/homebrew/bin/node /usr/local/bin/node; do
+  for c in "$HOME/.asdf/shims/node" "$HOME/.nvm/versions/node/v$(cat "$HOME/.nvm/alias/default" 2>/dev/null)/bin/node" /opt/homebrew/bin/node /usr/local/bin/node; do
     [ -x "$c" ] && NODE="$c" && break
   done
 fi

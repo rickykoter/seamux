@@ -150,7 +150,7 @@ for key, installs in plugins.items():
 
 find_node() {
   if command -v node >/dev/null 2>&1; then echo node; return; fi
-  for c in "$HOME/.asdf/shims/node" /opt/homebrew/bin/node /usr/local/bin/node; do
+  for c in "$HOME/.asdf/shims/node" "$HOME/.nvm/versions/node/v$(cat "$HOME/.nvm/alias/default" 2>/dev/null)/bin/node" /opt/homebrew/bin/node /usr/local/bin/node; do
     [ -x "$c" ] && { echo "$c"; return; }
   done
 }
