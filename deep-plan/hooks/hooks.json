@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/deep_plan.mjs\" engine >/dev/null 2>&1 || true",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/deep-plan\" engine >/dev/null 2>&1 || true",
             "timeout": 10
           },
           {
@@ -28,7 +28,7 @@
           },
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/deep_plan.mjs\" state pull --session 2>/dev/null || true",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/deep-plan\" state pull --session 2>/dev/null || true",
             "timeout": 60
           }
         ]
