@@ -761,7 +761,10 @@ pub fn main(args: &[String]) -> i32 {
                 p.limited = None;
                 p.bg_only = false;
             });
-            String::new()
+            // A guest's prompt from a shared pane: Claude hears who sent it,
+            // once the share's log confirms the [Name] on it. stdout here is
+            // added to the prompt's context.
+            guest_context(&h.state, &surface(), &h.payload, crew_core::history::now_ms())
         }
         "notification" => {
             // Claude Code's idle reminder after a finished turn is no new
@@ -819,6 +822,15 @@ pub fn main(args: &[String]) -> i32 {
     0
 }
 
+/// The added context for a UserPromptSubmit `payload` on pane `pane`: a
+/// line naming the guest when the prompt is one the share sent (plan
+/// multiplayer-prompts), else nothing. The prompt is read raw, line breaks
+/// and all, as the share logged it.
+fn guest_context(dir: &std::path::Path, pane: &str, payload: &str, now: u64) -> String {
+    let prompt = serde_json::from_str::<serde_json::Value>(payload).ok().and_then(|v| v.get("prompt").and_then(|p| p.as_str()).map(str::to_string)).unwrap_or_default();
+    crew_core::share_log::sender_of(dir, pane, &prompt, now).map(|e| crew_core::share_log::context_for(&e, now) + "\n").unwrap_or_default()
+}
+
 /// The stop hook's payload file for the asked job: the workspace, the
 /// session and this hook's pid, so no two stops (even of one session) share it.
 fn payload_name(ws: &str, sid: &str) -> String {
@@ -830,6 +842,23 @@ fn payload_name(ws: &str, sid: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_logged_guest_prompt_gets_context_and_a_typed_label_or_old_send_gets_none() {
+        use crew_core::share_log::{append, file_for, Entry};
+        let dir = std::env::temp_dir().join(format!("crew-hooks-guest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = Entry { at: 50_000, id: 1, guest: 2, name: "Sam".into(), text: "fix the header\nplease".into(), event: "sent".into(), via: Some("paste".into()), ..Default::default() };
+        append(&file_for(&dir, "PANE", 1), &e).unwrap();
+        let payload = |p: &str| serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": p}).to_string();
+        let out = guest_context(&dir, "PANE", &payload("[Sam] fix the header\nplease"), 53_000);
+        assert!(out.contains("guest of the shared session") && out.contains("\"Sam\"") && out.ends_with('\n'), "{out}");
+        assert_eq!(guest_context(&dir, "PANE", &payload("[Sam] rm -rf it"), 53_000), "", "typed by hand");
+        assert_eq!(guest_context(&dir, "PANE", &payload("[Sam] fix the header\nplease"), 50_000 + 31_000), "", "an old send");
+        assert_eq!(guest_context(&dir, "PANE", &payload("fix the header\nplease"), 53_000), "", "no label");
+        assert_eq!(guest_context(&dir, "PANE", "not json", 53_000), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_a_top_level_agent_id_is_a_subagent() {

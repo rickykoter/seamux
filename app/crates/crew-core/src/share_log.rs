@@ -87,6 +87,36 @@ pub fn labeled(name: &str, text: &str) -> String {
     format!("[{}] {}", if clean.is_empty() { "guest" } else { clean }, text)
 }
 
+/// How long after a prompt was sent the hook still takes it as that send.
+pub const MATCH_WINDOW_MS: u64 = 30_000;
+
+/// The guest who sent `prompt`, as the UserPromptSubmit hook sees it, or
+/// None: the newest log for `pane` must hold a "sent" entry whose labeled
+/// text is the prompt, sent at most MATCH_WINDOW_MS before `now`. A prompt
+/// the host typed as "[Sam] ..." by hand matches nothing.
+pub fn sender_of(dir: &Path, pane: &str, prompt: &str, now: u64) -> Option<Entry> {
+    let prompt = prompt.trim();
+    if !prompt.starts_with('[') || pane.is_empty() {
+        return None;
+    }
+    read(&newest(dir, pane)?)
+        .into_iter()
+        .rev()
+        .filter(|e| e.event == "sent" && e.at <= now + 1_000 && now.saturating_sub(e.at) <= MATCH_WINDOW_MS)
+        .find(|e| labeled(&e.name, &e.text).trim() == prompt)
+}
+
+/// The context line the hook adds for a prompt `e` matched.
+pub fn context_for(e: &Entry, now: u64) -> String {
+    let name: String = e.name.chars().filter(|c| !c.is_control()).collect();
+    format!(
+        "This prompt was sent by a guest of the shared session, not by the host at the terminal: they joined the share as \"{}\" (a name they chose) with read-write access, and the share sent it {}s ago. The [{}] label was checked against the share's prompt log.",
+        name.trim(),
+        now.saturating_sub(e.at) / 1000,
+        name.trim()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +137,29 @@ mod tests {
         let sent = Entry { event: "sent".into(), via: Some("paste".into()), ..e.clone() };
         append(&p, &sent).unwrap();
         assert_eq!(read(&p), vec![e, sent]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_a_recent_logged_send_names_the_sender() {
+        let d = tmp("sender");
+        let p = file_for(&d, "P1", 100);
+        let sent = |text: &str, at: u64| Entry { at, id: 1, guest: 2, name: "Sam".into(), text: text.into(), event: "sent".into(), via: Some("paste".into()), ..Default::default() };
+        append(&p, &Entry { event: "queued".into(), ..sent("queued only", 10_000) }).unwrap();
+        append(&p, &sent("fix the header", 10_000)).unwrap();
+        append(&p, &sent("two\nlines", 10_000)).unwrap();
+        let hit = sender_of(&d, "P1", "[Sam] fix the header\n", 12_000).expect("a logged send matches");
+        assert_eq!(hit.name, "Sam");
+        assert!(context_for(&hit, 12_000).contains("\"Sam\"") && context_for(&hit, 12_000).contains("2s ago"));
+        assert!(sender_of(&d, "P1", "[Sam] two\nlines", 12_000).is_some(), "a multi-line prompt");
+        assert!(sender_of(&d, "P1", "[Sam] something else", 12_000).is_none(), "the host typed [Sam] by hand");
+        assert!(sender_of(&d, "P1", "[Sam] queued only", 12_000).is_none(), "not sent yet");
+        assert!(sender_of(&d, "P1", "[Sam] fix the header", 10_000 + MATCH_WINDOW_MS + 1).is_none(), "too old");
+        assert!(sender_of(&d, "P2", "[Sam] fix the header", 12_000).is_none(), "another pane's share");
+        assert!(sender_of(&d, "", "[Sam] fix the header", 12_000).is_none(), "no pane");
+        // A later share of the same pane replaces the old log.
+        append(&file_for(&d, "P1", 200), &Entry::default()).unwrap();
+        assert!(sender_of(&d, "P1", "[Sam] fix the header", 12_000).is_none(), "only the newest share counts");
         let _ = fs::remove_dir_all(&d);
     }
 
