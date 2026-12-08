@@ -33,6 +33,7 @@ import { buildProof, withProof, ghCanAttach, gh, PROOF_VIDEO_MAX } from "./lib/p
 import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, browserDriver } from "./lib/browser.mjs";
 import { detect, draftFile } from "./lib/detect.mjs";
 import { detectHost, hostLine, sessionIds, resolveSeamux } from "./lib/host.mjs";
+import { openInOrca, orcaLine, orcaBin } from "./lib/orca.mjs";
 import { survey, writeOnlyHere, exportBundle, importBundle, diffText } from "./lib/consolidate.mjs";
 import * as SERVE from "./lib/serve.mjs";
 import * as SYNC from "./lib/sync.mjs";
@@ -4218,7 +4219,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
           : "Start it."));
       for (const l of safeStaleLines(st)) say(l);
       const url = openWorkingSurface(st);
-      if (url) say(`  served at ${url} (host: ${detectHost().host})`);
+      if (url) { say(`  served at ${url} (host: ${detectHost().host})`); orcaSay(url); }
     } else if (nx && nx.stop) {
       say(`auto-go stops: increment ${nx.stop} needs a person's go — ${nx.why}. Ask the human; only on their word: deep-plan go ${slug} next`);
     }
@@ -4230,7 +4231,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
   if (action === "go") {
     for (const l of safeStaleLines(st)) say(l);
     const url = openWorkingSurface(st);
-    if (url) say(`  served at ${url} (host: ${detectHost().host})`);
+    if (url) { say(`  served at ${url} (host: ${detectHost().host})`); orcaSay(url); }
     else if (!process.env.DEEP_PLAN_FROM_SERVE && detectHost().host === "remote")
       say(`  no live page on this host (host: remote); deep-plan export-artifact ${st.slug} shares one`);
   }
@@ -4502,7 +4503,7 @@ function askCreate(file) {
   if (!ask.surface) say("  (not in a seamux terminal: the page shows the options; the chat prompt takes the answer)");
   const url = openAskSurface(ask);
   const host = detectHost().host;
-  if (url) say(`  served at ${url} (host: ${host})`);
+  if (url) { say(`  served at ${url} (host: ${host})`); orcaSay(url); }
   else if (host === "remote") say("  no live page on this host (host: remote): answer in the chat prompt");
   else if (host === "seamux") say(`  intent server not reachable — open the file, or start the regatta app, which runs it (host: ${host})`);
   else say(`  deep-plan serve did not start — open the file read-only (host: ${host})`);
@@ -4544,6 +4545,14 @@ function servedUrl(rel) {
   const rec = SERVE.ensureServer({ script: path.join(HERE, "deep_plan.mjs"), root: HERE });
   warnForeign(rec);
   return rec ? SERVE.urlFor(rec, rel) : "";
+}
+
+// On the orca host, a served page opens in its kind's Orca tab beside the
+// terminal (lib/orca.mjs, ADR 0138), and one line says where. A page asked
+// for from the server itself (a go clicked on a page) is open already.
+function orcaSay(url) {
+  if (!url || process.env.DEEP_PLAN_FROM_SERVE || detectHost().host !== "orca") return;
+  say(orcaLine(openInOrca(url)));
 }
 
 // A server another engine copy started is reused as it is (its open pages
@@ -5440,8 +5449,9 @@ function pageCmd(slug, flags) {
   const url = servedUrl(rel);
   if (!url) { say(`not served: deep-plan serve did not start (see ${SERVE.LOG_FILE}); the read-only file is ${any} (host: ${host})`); return; }
   say(`served at ${url} (host: ${host})`);
+  orcaSay(url);
   if (host === "desktop") say("  open it in the app's browser pane (preview_start with this url)");
-  if (host === "terminal" && flags.review) say(`  or the text quiz: cat ${quiz}`);
+  if ((host === "terminal" || host === "orca") && flags.review) say(`  or the text quiz: cat ${quiz}`);
 }
 
 // ---------------------------------------------------------------- ship
@@ -7548,6 +7558,7 @@ function checkWatch(slug, n, id) {
   const url = host === "seamux" ? crewUrl(rel) : servedUrl(rel);
   if (!url) die(`not served: ${host === "seamux" ? "crew's intent server is down (the regatta app starts it)" : "deep-plan serve did not start"}`);
   say(`served at ${url} (host: ${host})`);
+  orcaSay(url);
 }
 
 function checkStatus(slug, n, ids, json) {
@@ -8459,6 +8470,7 @@ switch (cmd) {
     // Later verbs route pages by the same host.
     if (flags.json) { process.stdout.write(JSON.stringify({ ...detectHost(), root: HERE, version: engineVersion() }, null, 2) + "\n"); break; }
     say(hostLine());
+    if (detectHost().host === "orca") say(`orca CLI: ${orcaBin() || "not found (pages are served, and only their links printed)"}`);
     say(`engine: ${HERE} (${engineVersion()})`);
     say(`end state map: ${planMapJs() ? "renderer present (lib/plan-map.js)" : "renderer MISSING (lib/plan-map.js): plan pages draw no map; reinstall the plugin"}`);
     const drv = browserDriver(process.cwd());

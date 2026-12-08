@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import * as S from "./lib/store.mjs";
 import { hostLine, detectHost } from "./lib/host.mjs";
+import { openInOrca, orcaLine } from "./lib/orca.mjs";
 import * as SV from "./lib/serve.mjs";
 import * as N from "./lib/news.mjs";
 import * as A from "./lib/artifact.mjs";
@@ -274,11 +275,17 @@ const verbs = {
     if (!rec) die(`chartroom serve did not start (see ${SV.logFile()})`);
     const room = SV.addRoom(l);
     const url = SV.urlFor(rec, `/room/${room}/`) + (id ? "#" + id : "");
-    const opened = false;
+    let opened = false;
     let how = "";
     if (!flags["no-open"]) {
       if (h.host === "seamux") how = "click it in the terminal to open it in the Dock beside this session";
       else if (h.host === "desktop") how = "open it in the browser pane (preview_start)";
+      else if (h.host === "orca") {
+        // Orca's chart tab beside the terminal (ADR 0138).
+        const r = openInOrca(url);
+        opened = r.opened;
+        how = orcaLine(r).trim();
+      }
     }
     out({ url, host: h.host, opened, room },
       `served at ${url} (host: ${h.host})` + (how ? `\n  ${how}` : ""));

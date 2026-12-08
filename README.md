@@ -206,6 +206,7 @@ that host can show it.
 | host | detected by | pages | plan state |
 |---|---|---|---|
 | the regatta app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the plan, reviews and questions beside the terminal, so nothing opens, and a pick on a question page is typed into the pane through tmux | `~/.claude` |
+| an Orca terminal | `ORCA_WORKTREE_ID` | the plugin's own server; the page opens in an Orca browser tab beside the terminal, one tab each for plans, reviews, questions and charts, so a later page of the same kind loads in its tab | `~/.claude` |
 | Claude desktop | `CLAUDE_CODE_ENTRYPOINT` | the plugin's own server; Claude opens it in the app's browser pane | `~/.claude` |
 | a terminal | none of the others | the plugin's own server; you open the printed link | `~/.claude` |
 | claude.ai/code cloud | `CLAUDE_CODE_REMOTE=true` | no live page; a review is shared as an Artifact | the repo, under `.seamux/state/` (kept out of git) |
@@ -214,7 +215,7 @@ that host can show it.
 Outside the regatta app, deep-plan and lookout each start a small server on 127.0.0.1
 when a page is first wanted and stop it after 30 idle minutes. Every verb
 that opens a page prints `served at <url> (host: …)`. `deep-plan doctor`
-says which host it detected, and `SEAMUX_HOST=seamux|desktop|terminal|remote`
+says which host it detected, and `SEAMUX_HOST=seamux|orca|desktop|terminal|remote`
 overrides it. Browser checks run through Playwright and headless Chromium
 on every host.
 
@@ -811,7 +812,7 @@ For scripted installs, `--main-repo PATH`, `--with-jira=SITE`,
 options, and `--no-crew`, `--no-restack`, `--no-guard`, `--no-lookout`,
 `--no-humanize`, `--no-chartroom` and `--no-bosun` skip plugins. bosun installs only with crew.
 
-### Without the app: Claude desktop, a terminal, the cloud
+### Without the app: Claude desktop, Orca, a terminal, the cloud
 
 crew needs the regatta app, which runs your sessions on its own tmux, as
 [The regatta app](#the-regatta-app-your-agents-on-a-hotkey)
@@ -821,6 +822,16 @@ Without the app there is nothing more to install: deep-plan and lookout serve th
 own pages, as [Where it runs](#where-it-runs) describes. A repo that cloud sessions work in
 runs `deep-plan install-repo` and `lookout install-repo` once and commits
 `.claude/`; [docs/ADOPTING.md](docs/ADOPTING.md) walks through it.
+
+[Orca](https://orca.dev) runs the real `claude` binary in each worktree's
+terminal, so it loads the plugins you installed with `./install.sh --no-crew`.
+Pages open through Orca's own `orca` CLI, which it puts on the terminal's
+`PATH`; `deep-plan doctor` names the copy it found. Orca starts Claude with
+`--dangerously-skip-permissions` by default, and the deep-plan gate and
+bash-guard still refuse there, since their hooks run before any tool does.
+`deep-plan scenarios show` still opens in your default browser, never in an
+Orca tab: the agent can read every Orca tab, and the scenarios are kept from
+it ([ADR 0138](docs/adr/0138-orca-is-a-fifth-host-orca-detected-by-orca-worktree-id.md)).
 
 ### If you used cmux before
 

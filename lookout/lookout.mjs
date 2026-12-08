@@ -36,6 +36,7 @@ import { brief, claimsBrief, DIMENSIONS } from "./lib/prompt.mjs";
 import * as CL from "./lib/claims.mjs";
 import * as SM from "./lib/summary.mjs";
 import { detectHost, sessionIds } from "./lib/host.mjs";
+import { openInOrca, orcaLine } from "./lib/orca.mjs";
 import * as SV from "./lib/serve.mjs";
 import * as AR from "./lib/artifact.mjs";
 import * as GH from "./lib/github.mjs";
@@ -173,8 +174,10 @@ function showPage(id) {
   if (host === "remote") return "no live page on this host (host: remote)";
   if (process.env.LOOKOUT_REVIEWS_DIR && !process.env.LOOKOUT_SERVE_FILE) return "";
   const rec = SV.ensureServer({ cli: path.join(HERE, "lookout.mjs"), root: HERE });
-  return rec ? `served at ${SV.urlFor(rec, "/review/" + id)} (host: ${host})`
-             : `lookout serve did not start (see ${SV.LOG_FILE}) (host: ${host})`;
+  if (!rec) return `lookout serve did not start (see ${SV.LOG_FILE}) (host: ${host})`;
+  const url = SV.urlFor(rec, "/review/" + id);
+  // orca: the review opens in Orca's review tab beside the terminal (ADR 0138).
+  return `served at ${url} (host: ${host})` + (host === "orca" ? "; " + orcaLine(openInOrca(url)).trim() : "");
 }
 
 function cmdOpen() {

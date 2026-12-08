@@ -114,7 +114,7 @@ export function scoreSkeptic(key, verdicts) {
 // route to the person's reviews, pointer, TypeSafe or GitHub.
 export function benchEnv(tmp, engine) {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^LOOKOUT_/.test(k) || /^DEEP_PLAN_/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^LOOKOUT_/.test(k) || /^DEEP_PLAN_/.test(k) || /^ORCA_/.test(k)) delete env[k];
   for (const k of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SSE_PORT",
     "CLAUDE_ENV_FILE", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID", "SEAMUX_HOST", "TMUX", "TMUX_PANE"]) delete env[k];
   return { ...env,
