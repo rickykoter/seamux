@@ -176,3 +176,21 @@
 .migrate-more[hidden] { display: none; }
 .migrate-say { margin: 0; padding: 2px 8px 0; font-size: var(--fs-2); color: var(--bad-t); }
 .migrate-say[hidden] { display: none; }
+
+/* The Full Disk Access card (diskaccess.ts): above the restart banner, in
+   the same accent frame, but a few lines tall since it asks once and says
+   why. Open System Settings is the primary button; Not now is words only. */
+.fda { flex: none; margin: 8px 6px 4px; padding: 8px 9px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg)); font-size: var(--fs-3); color: var(--fg); }
+.fda[hidden] { display: none; }
+.fda-head { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: inherit; font-weight: 600; }
+.fda-mark { flex: none; width: 10px; height: 10px; color: var(--accent); }
+.fda-why, .fda-say { margin: 0 0 8px; line-height: 1.4; color: var(--muted); }
+.fda-say { color: var(--fg); }
+.fda-say[hidden] { display: none; }
+.fda-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fda .fda-open { padding: 3px 7px; background: var(--primary); border: 1px solid var(--primary); color: var(--on-primary); font-weight: 500; white-space: nowrap; }
+.fda .fda-later { padding: 3px 4px; background: none; border: 1px solid transparent; border-radius: 5px; color: var(--muted); font: inherit; cursor: pointer; }
+.fda .fda-later:hover { color: var(--fg); border-color: var(--line2); }
+.fda button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

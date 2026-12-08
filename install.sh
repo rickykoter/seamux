@@ -41,6 +41,10 @@ APPDIR="$HOME/Applications/Regatta.app"
 # The app's bundle before the rename: replaced like any previous app.
 OLD_APPDIR="$HOME/Applications/seamux.app"
 APP_BUNDLE_ID="dev.seamux.app"
+# The app's own signing identity: a self-signed certificate in a keychain of
+# its own (never the login keychain), made on the first --app install.
+SIGN_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/seamux/signing"
+SIGN_CN="Regatta Local Signing"
 DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 APPLY=1 MIGRATE=1 MAIN="" FROM=""
 WITH_JIRA="" JIRA_SITE="" WITH_GHI="" OBS_STACK=""
 
@@ -268,6 +272,81 @@ restart_app() {
   open "$APPDIR" && ok "restarted the regatta app"
 }
 
+# Why the app is signed with a certificate and not ad hoc: macOS keeps a
+# person's privacy answers (Downloads, Documents, Photos, network volumes)
+# against the app's designated requirement. With an ad-hoc signature that
+# requirement is one build's hash, so every install looked like a new app
+# and asked again at its next start. With a certificate it is the bundle id
+# and the certificate, which stay the same from build to build. Nothing needs to trust the
+# certificate: codesign uses it as it is, so no password dialog appears.
+
+# The local identity's SHA-1, made first if there is none; nothing printed
+# and non-zero when it cannot be made.
+signing_identity() {
+  local kc="$SIGN_DIR/regatta.keychain-db" pw="$SIGN_DIR/password" cert="$SIGN_DIR/cert.pem"
+  if [ ! -f "$kc" ] || [ ! -s "$pw" ] || [ ! -s "$cert" ]; then
+    local tmp p12pw
+    rm -f "$kc" "$pw" "$cert"
+    mkdir -p "$SIGN_DIR" && chmod 700 "$SIGN_DIR" || return 1
+    tmp="$(mktemp -d "$SIGN_DIR/new.XXXXXX")" || return 1
+    p12pw="$(/usr/bin/openssl rand -hex 16)"
+    ( umask 077; /usr/bin/openssl rand -hex 24 > "$pw" ) || { rm -rf "$tmp"; return 1; }
+    printf '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=%s\n[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n' "$SIGN_CN" > "$tmp/req.cnf"
+    if /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$tmp/req.cnf" \
+         -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1 \
+       && /usr/bin/openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
+         -out "$tmp/id.p12" -passout "pass:$p12pw" >/dev/null 2>&1 \
+       && security create-keychain -p "$(cat "$pw")" "$kc" >/dev/null 2>&1 \
+       && security set-keychain-settings "$kc" >/dev/null 2>&1 \
+       && security import "$tmp/id.p12" -k "$kc" -P "$p12pw" -T /usr/bin/codesign >/dev/null 2>&1 \
+       && security set-key-partition-list -S apple-tool:,apple: -s -k "$(cat "$pw")" "$kc" >/dev/null 2>&1; then
+      mv "$tmp/cert.pem" "$cert"
+      rm -rf "$tmp"
+    else
+      rm -rf "$tmp"; security delete-keychain "$kc" >/dev/null 2>&1; rm -f "$kc" "$pw"
+      return 1
+    fi
+  fi
+  /usr/bin/openssl x509 -in "$cert" -noout -fingerprint -sha1 2>/dev/null | sed 's/.*=//; s/://g'
+}
+
+# Sign the bundle at $1 with the local identity, or ad hoc when that cannot
+# be had. The identity's keychain joins the person's search list only for
+# the codesign call (codesign finds identities nowhere else), and the list is
+# put back as it was.
+sign_app() {
+  local bundle="$1" id kc="$SIGN_DIR/regatta.keychain-db" line rc
+  if [ "$DRY" = 1 ]; then
+    say "would sign with \"$SIGN_CN\" (made in ${SIGN_DIR/#$HOME/~} on first use), so macOS remembers the app's folder permissions"
+    return 0
+  fi
+  if ! id="$(signing_identity)" || [ -z "$id" ]; then
+    warn "no local signing identity (openssl or security failed); signing ad hoc, so macOS will ask for folder access again after each install"
+    codesign --force --deep --sign - "$bundle" >/dev/null 2>&1
+    return
+  fi
+  local -a orig=()
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"; line="${line#\"}"; line="${line%\"}"
+    [ -n "$line" ] && [ "$line" != "$kc" ] && orig+=("$line")
+  done < <(security list-keychains -d user)
+  # Never leave the person with an empty search list.
+  [ ${#orig[@]} -gt 0 ] || orig=("$HOME/Library/Keychains/login.keychain-db")
+  security unlock-keychain -p "$(cat "$SIGN_DIR/password")" "$kc" >/dev/null 2>&1
+  # Ctrl-C or a kill while the keychain is on the list puts the list back too.
+  trap 'security list-keychains -d user -s "${orig[@]}" >/dev/null 2>&1; trap - INT TERM HUP; exit 130' INT TERM HUP
+  security list-keychains -d user -s "${orig[@]}" "$kc" >/dev/null 2>&1
+  codesign --force --deep --sign "$id" "$bundle" >/dev/null 2>&1; rc=$?
+  security list-keychains -d user -s "${orig[@]}" >/dev/null 2>&1
+  trap - INT TERM HUP
+  if [ $rc -ne 0 ]; then
+    warn "signing with \"$SIGN_CN\" failed; signing ad hoc, so macOS will ask for folder access again after each install"
+    codesign --force --deep --sign - "$bundle" >/dev/null 2>&1
+    return
+  fi
+  ok "signed with \"$SIGN_CN\", so macOS keeps the app's folder permissions across installs"
+}
+
 # The app's lines for --check; non-zero when something is off.
 app_report() {
   local rc=0 v link
@@ -283,6 +362,11 @@ app_report() {
   v="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APPDIR/Contents/Info.plist" 2>/dev/null)"
   from="$(/usr/libexec/PlistBuddy -c 'Print :SeamuxBuiltFrom' "$APPDIR/Contents/Info.plist" 2>/dev/null)"
   ok "Regatta.app ${v:-?} in $APPDIR${from:+, built from $from}"
+  if codesign -dvv "$APPDIR" 2>&1 | grep -q "^Authority=$SIGN_CN\$"; then
+    ok "signed with \"$SIGN_CN\": macOS keeps its folder permissions across installs"
+  else
+    warn "Regatta.app is signed ad hoc: macOS asks for folder access again after each install (./install.sh --app signs it locally)"
+  fi
   link="$(readlink "$LOCALBIN/seamux" 2>/dev/null)"
   if [ "$link" = "$APPDIR/Contents/Resources/bin/seamux" ] && [ -x "$link" ]; then
     ok "seamux -> $link ($("$LOCALBIN/seamux" --version 2>/dev/null))"
@@ -356,14 +440,14 @@ PLIST
     iconutil -c icns "$set" -o "$bundle/Contents/Resources/AppIcon.icns" 2>/dev/null || warn "no app icon (iconutil failed)"
     ok "bundle assembled: $bundle"
   fi
-  # Ad-hoc signed, so macOS treats the copied bundle as one unit. A bundle
-  # that failed to build or sign never replaces a working one.
+  # Signed, so macOS treats the copied bundle as one unit and keeps its
+  # folder permissions (sign_app). A bundle that failed to build or sign
+  # never replaces a working one.
   if [ "$DRY" != 1 ]; then
     [ -x "$bundle/Contents/MacOS/seamux-app" ] && [ -x "$bundle/Contents/Resources/bin/seamux" ] \
       || die "the bundle is incomplete ($bundle); the installed app is unchanged"
   fi
-  run "codesign --force --deep --sign - $(q "$bundle") >/dev/null 2>&1" \
-    || die "codesign failed for $bundle; the installed app is unchanged"
+  sign_app "$bundle" || die "codesign failed for $bundle; the installed app is unchanged"
   # Swap it in. A previous bundle is moved aside and comes back if the copy
   # fails. Aside is ~/.cache/seamux/replaced-apps, not $TMPDIR, which macOS
   # purges; the newest three stay there and older ones are pruned. The app

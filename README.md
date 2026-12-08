@@ -774,6 +774,24 @@ copy, so unlike the plugins an edit to `app/` is not live: run `--app` again
 to rebuild. A previous bundle is moved to `$TMPDIR`, not deleted, and a
 running app restarts on the new one.
 
+The bundle is signed with a self-signed certificate, "Regatta Local
+Signing". The first `--app` install creates it in a keychain of its own,
+`~/.config/seamux/signing`, and leaves your login keychain alone. macOS
+records your privacy answers against that certificate, so it keeps them
+when you reinstall. With the old ad-hoc signature each install counted as a
+new app, and macOS asked again.
+
+Everything the app starts (shells, tmux and the Claude sessions in it,
+crew-sync) asks macOS for folder access in the app's name, so without Full
+Disk Access macOS prompts for Downloads, Documents, Photos or a network
+volume whenever one of them touches it. macOS has no dialog for Full Disk
+Access, so at launch the Dock shows a card that opens System Settings,
+where you turn Regatta on once. Until you do, or press Not now, the app's
+background work waits, so no folder prompt comes up meanwhile. Not now is
+kept in `~/.config/cmux/crew-local/disk-access-later`; delete that file to
+see the card again. Full Disk Access reaches everything the app starts,
+the way it does for a terminal app you give it to.
+
 To try an app change before it merges, build it from a worktree or a commit:
 
 ```sh
@@ -876,8 +894,9 @@ This moves the crew folder to a timestamped backup,
 uninstalls the plugins, and removes the marketplace and the shims. It keeps
 your plan state (`~/.claude/deep-plan`, `~/.claude/plans`), each repo's
 `.seamux/restack.json`, and `~/.config/cmux/crew-local`. It leaves the app:
-quit it from the tray, then move `~/Applications/Regatta.app` to the Trash and
-remove the `~/.local/bin/seamux` link.
+quit it from the tray, then move `~/Applications/Regatta.app` to the Trash,
+remove the `~/.local/bin/seamux` link and, if you like, the app's signing
+keychain (`~/.config/seamux/signing`).
 
 ## Configuration
 

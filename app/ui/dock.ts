@@ -8,6 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Decision } from "./decisions";
+import { DiskAccessCard } from "./diskaccess";
 import { MigrateBanner } from "./migrate";
 import { answerHeld } from "./native";
 import { Board } from "./board";
@@ -50,6 +51,8 @@ export class DockView {
   private reclaim = new ReclaimWizard();
   /** tmux sessions that stopped with their server, asked at launch. */
   private migrate = new MigrateBanner();
+  /** Full Disk Access, asked once at launch (disk_access.rs). */
+  private fda = new DiskAccessCard();
   /** The shelf's sprites, opened by a click on the board's shelf. */
   private tray = new Tray();
   /** A workspace just made here, and until when it is kept while the
@@ -77,7 +80,7 @@ export class DockView {
     key.textContent = "⌘N";
     add.append(plus, label, key);
     add.addEventListener("click", () => void this.newws.open());
-    this.board.append(add, this.migrate.el, this.note, this.tray.el);
+    this.board.append(add, this.fda.el, this.migrate.el, this.note, this.tray.el);
     // A sprite picked in the Tray: the board's shelf shows it too.
     sprite.listen(() => this.tell());
     this.newws.onMade = (ws) => {
@@ -198,6 +201,7 @@ export class DockView {
   }
 
   async start(): Promise<void> {
+    void this.fda.start();
     void this.migrate.start();
     await this.sheet.start();
     await listen<WallFrame>("wall:frame", (e) => {
