@@ -38,6 +38,7 @@ pub mod py;
 pub mod pyjson;
 pub mod radar;
 pub mod runs;
+pub mod share_log;
 pub mod status;
 pub mod tmuxutil;
 pub mod tucked;

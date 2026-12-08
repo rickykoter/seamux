@@ -275,6 +275,213 @@ fn a_denied_or_unanswered_knock_never_gets_in() {
     assert!(s.answer(999, true).is_err(), "an answer to a knock that is gone");
 }
 
+/// A temp folder for a share's prompt log, removed when dropped (L10: no
+/// test writes to crew's real state folder).
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!("seamux-prompts-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&d);
+        TempDir(d)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The next {t:"prompts"} message whose list has an item with `id` in
+/// `state`.
+fn prompts_until(c: &mut Client, id: u64, state: &str) -> Option<Value> {
+    loop {
+        let v = c.until("prompts", &mut Vec::new())?;
+        if v["items"].as_array()?.iter().any(|p| p["id"] == id && p["state"] == state) {
+            return Some(v);
+        }
+    }
+}
+
+#[test]
+fn a_read_write_guests_prompt_reaches_the_pane_with_their_name_and_is_logged() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt");
+    let logs = TempDir::new("prompt");
+    let mut o = opts(&t);
+    o.prompt_log = Some(logs.0.clone());
+    o.log_key = "PANE-1".into();
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "  echo sent-$((6*7))  ", "ref": 9}));
+    let ok = c.until("prompt-ok", &mut Vec::new()).expect("the prompt was taken");
+    assert_eq!(ok["ref"], 9, "the page's ref comes back");
+    let id = ok["id"].as_u64().unwrap();
+    assert!(t.wait_pane("[Sam] echo sent-$((6*7))"), "the prompt never reached the pane with its name: {}", t.pane());
+    let v = prompts_until(&mut c, id, "sent").expect("the guest saw it sent");
+    let item = v["items"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone();
+    assert_eq!((item["name"].as_str(), item["text"].as_str(), item["why"].as_str()), (Some("Sam"), Some("echo sent-$((6*7))"), Some("paste")));
+    let st = s.state();
+    assert_eq!(st.prompts.len(), 1, "the host sees it too");
+    let path = s.prompt_log().expect("a log file");
+    assert!(path.starts_with(&logs.0) && path.file_name().unwrap().to_string_lossy().starts_with("share-prompts-PANE-1-"), "{path:?}");
+    let log = crew_core::share_log::read(&path);
+    let ev: Vec<&str> = log.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(ev, ["queued", "sent"]);
+    assert_eq!((log[1].name.as_str(), log[1].via.as_deref(), log[1].guest), ("Sam", Some("paste"), item["guest"].as_u64().unwrap()));
+}
+
+#[test]
+fn a_read_only_guests_prompt_is_refused_and_never_typed() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-ro");
+    let s = Share::start(opts(&t)).unwrap();
+    let (_, ro) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &ro, "Ana");
+    c.text(json!({"t": "prompt", "text": "echo ro-prompt", "ref": 1}));
+    let v = c.until("prompt-refused", &mut Vec::new()).expect("refused");
+    assert_eq!((v["why"].as_str(), v["ref"].as_u64()), (Some("read-only"), Some(1)));
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!t.pane().contains("ro-prompt"), "a read-only guest's prompt was typed");
+    assert!(s.state().prompts.is_empty());
+}
+
+#[test]
+fn prompts_go_one_at_a_time_in_order_and_a_dropped_one_never_goes() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-order");
+    let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut o = opts(&t);
+    let (rec, open) = (sent.clone(), gate.clone());
+    // A delivery that waits until the test opens the gate, so the queue
+    // behind the first prompt stays put while the host drops one.
+    o.deliver = Arc::new(move |from: &seamux_app::share::server::Sender, text: &str| {
+        while !open.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        rec.lock().unwrap().push(format!("{}: {text}", from.name));
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut sam, _) = admit(&s, s.port(), &rw, "Sam");
+    let (mut rin, _) = admit(&s, s.port(), &rw, "Rin");
+    sam.text(json!({"t": "prompt", "text": "one"}));
+    sam.until("prompt-ok", &mut Vec::new()).unwrap();
+    rin.text(json!({"t": "prompt", "text": "two"}));
+    let two = rin.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    sam.text(json!({"t": "prompt", "text": "three"}));
+    sam.until("prompt-ok", &mut Vec::new()).unwrap();
+    // Sam can't drop Rin's; the host can.
+    sam.text(json!({"t": "drop", "id": two}));
+    assert_eq!(sam.until("prompt-refused", &mut Vec::new()).unwrap()["why"], "not yours");
+    s.drop_prompt(two).unwrap();
+    assert!(s.drop_prompt(two).is_err(), "a drop of one already gone");
+    gate.store(true, Ordering::SeqCst);
+    let end = Instant::now() + Duration::from_secs(5);
+    while sent.lock().unwrap().len() < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(*sent.lock().unwrap(), ["Sam: one", "Sam: three"]);
+    let states: Vec<(String, String)> = s.state().prompts.iter().map(|p| (p.text.clone(), serde_json::to_value(&p.state).unwrap().as_str().unwrap().to_string())).collect();
+    assert_eq!(states, [("one".into(), "sent".into()), ("two".into(), "dropped".into()), ("three".into(), "sent".into())]);
+}
+
+/// Review f1: a prompt reaches delivery with no carriage return or escape:
+/// a CR would press Enter and an ESC could end the bracketed paste early.
+/// What's left of a line break goes in as a paste, where Claude Code keeps
+/// it inside the prompt (sh here doesn't ask for bracketed paste, so the
+/// pane itself can't show that).
+#[test]
+fn a_prompt_reaches_delivery_without_control_characters() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-cr");
+    let got = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    let rec = got.clone();
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "x\recho smuggled\u{1b}[201~\u{3} end"}));
+    let id = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    assert!(prompts_until(&mut c, id, "sent").is_some());
+    assert_eq!(*got.lock().unwrap(), ["x\necho smuggled[201~ end"]);
+    assert_eq!(s.state().prompts[0].text, "x\necho smuggled[201~ end", "the log keeps what was delivered");
+}
+
+/// Review f4: a kicked guest's waiting prompts are dropped, not delivered.
+#[test]
+fn a_kicked_guests_waiting_prompts_are_dropped() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-kick");
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    let (open, rec) = (gate.clone(), sent.clone());
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        while !open.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut sam, _) = admit(&s, s.port(), &rw, "Sam");
+    for text in ["one", "two", "three"] {
+        sam.text(json!({"t": "prompt", "text": text}));
+        sam.until("prompt-ok", &mut Vec::new()).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let gid = s.state().guests[0].id;
+    s.kick(gid).unwrap();
+    gate.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(*sent.lock().unwrap(), ["one"], "only the prompt already on its way went");
+    let st: Vec<(String, String)> = s.state().prompts.iter().map(|p| (serde_json::to_value(&p.state).unwrap().as_str().unwrap().to_string(), p.why.clone())).collect();
+    assert_eq!(st, [("sent".into(), "test".into()), ("dropped".into(), "kicked".into()), ("dropped".into(), "kicked".into())]);
+}
+
+#[test]
+fn a_failed_delivery_is_marked_and_the_next_prompt_still_goes() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-fail");
+    let mut o = opts(&t);
+    o.deliver = Arc::new(|_: &seamux_app::share::server::Sender, text: &str| if text == "bad" { Err("tmux said no".into()) } else { Ok("test".into()) });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "bad"}));
+    let bad = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    c.text(json!({"t": "prompt", "text": "good"}));
+    let good = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    assert!(prompts_until(&mut c, good, "sent").is_some());
+    let p = s.state().prompts.into_iter().find(|p| p.id == bad).unwrap();
+    assert_eq!(serde_json::to_value(&p.state).unwrap(), "failed");
+    assert_eq!(p.why, "tmux said no");
+}
+
 /// The server's own layer, which is the only one by default (tmux's
 /// read-only flag is off): a read-only guest's keys never reach the pane.
 /// The tmux layer alone is proved in pty.rs.
@@ -601,6 +808,7 @@ fn guest_page_host() {
         }
         let _ = std::fs::write(out.join("pane.txt"), t.pane());
         std::fs::write(out.join("guests.json"), serde_json::to_string(&st.guests.iter().map(|g| &g.name).collect::<Vec<_>>()).unwrap()).unwrap();
+        std::fs::write(out.join("prompts.json"), serde_json::to_string(&st.prompts).unwrap()).unwrap();
         std::thread::sleep(Duration::from_millis(100));
     }
 }

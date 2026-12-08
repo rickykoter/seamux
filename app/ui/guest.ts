@@ -14,6 +14,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
+import { canPrompt, composerKey, hhmm, myChips, refusedText, stateText, withPrompts, type Prompt } from "./guest_model";
 import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind, clock, evidenceAsked, evidenceGroups, markAt, seeks, type EvidenceGroup } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,6 +36,8 @@ const token = fromLink || sessionStorage.getItem(KEY) || "";
 let screen: Screen = first(token);
 let ws: WebSocket | null = null;
 let everyone: Person[] = [];
+// Guests' prompts, as the server last sent them (plan multiplayer-prompts).
+let prompts: Prompt[] = [];
 
 // ------------------------------------------------------------ the terminal
 
@@ -327,6 +330,16 @@ function connect(name: string): void {
       drawBar();
       return;
     }
+    if (msg.t === "prompts") {
+      prompts = Array.isArray(msg.items) ? (msg.items as Prompt[]) : [];
+      drawComposer();
+      drawPages();
+      return;
+    }
+    if (msg.t === "prompt-ok" || msg.t === "prompt-refused") {
+      tookAnswer(msg.t === "prompt-ok", Number(msg.ref), String(msg.why ?? ""));
+      return;
+    }
     if (msg.t === "history") {
       tookHistory({ id: msg.id, busy: msg.busy, data: msg.data });
       return;
@@ -346,6 +359,7 @@ function go(e: Event): void {
   if (screen.s === "out") {
     // Who is here is no longer known once out, and the pages' key is gone.
     everyone = [];
+    prompts = [];
     closeHistory();
     stopPages();
     if (ws) {
@@ -453,7 +467,7 @@ async function pollPages(): Promise<void> {
 }
 
 function drawPages(): void {
-  const tabs = tabsOf(pages);
+  const tabs = withPrompts(tabsOf(pages), prompts.length);
   const was = tab;
   tab = pickTab(tabs, tab);
   if (tab !== was) {
@@ -466,7 +480,8 @@ function drawPages(): void {
   const t = tabs.find((x) => x.kind === tab);
   pagesEmpty.hidden = !!t;
   tabBar.hidden = !t;
-  if (!tabBar.isConnected) pagesEl.append(tabBar, pageHead, chartNav, frame, grid, big);
+  if (!tabBar.isConnected) pagesEl.append(tabBar, pageHead, chartNav, frame, grid, big, logEl);
+  logEl.hidden = !t || t.kind !== "prompts";
   tabBar.replaceChildren(
     ...tabs.map((x) => {
       const b = noFocus(el("button", `page-tab${x.kind === tab ? " on" : ""}`, x.count > 1 ? `${x.label} ${x.count}` : x.label));
@@ -489,6 +504,12 @@ function drawPages(): void {
   if (!t) {
     pageHead.hidden = frame.hidden = grid.hidden = big.hidden = true;
     frame.removeAttribute("src");
+    return;
+  }
+  if (t.kind === "prompts") {
+    pageHead.hidden = frame.hidden = grid.hidden = big.hidden = true;
+    frame.removeAttribute("src");
+    drawLog();
     return;
   }
   if (isGrid(t.kind)) {
@@ -838,6 +859,149 @@ function drawCard(): void {
 function draw(): void {
   drawBar();
   drawCard();
+  drawComposer();
+}
+
+// ------------------------------------------------------------ prompts
+// The composer under the terminal: a read-write guest writes a whole
+// prompt and sends it; the share server queues it and delivers it to the
+// pane with their name on it. Their own prompts show as chips above the
+// box, each waiting one with a drop button. The box takes the keyboard only
+// when clicked; Escape gives it back to the terminal.
+
+const composer = $<HTMLFormElement>("composer");
+const chipsEl = $("chips");
+const promptBox = $<HTMLTextAreaElement>("prompt");
+const sendBtn = $<HTMLButtonElement>("send");
+const noteEl = $("compose-note");
+const logEl = document.createElement("div");
+logEl.className = "p-log";
+logEl.hidden = true;
+logEl.setAttribute("role", "log");
+logEl.setAttribute("aria-label", "Prompts sent to Claude");
+// The ref of the prompt waiting for the server's answer, and its timer.
+let asked = 0;
+let askedRef = 0;
+let askedTimer = 0;
+let chipTimer = 0;
+// A prompt whose answer came too late: its ref and the text it carried. A
+// late prompt-ok still empties the box, if it holds that text, so a retry
+// doesn't send it twice.
+let late = { ref: 0, text: "" };
+
+function grow(): void {
+  promptBox.style.height = "auto";
+  promptBox.style.height = `${Math.min(promptBox.scrollHeight + 2, 132)}px`;
+}
+promptBox.addEventListener("input", grow);
+promptBox.addEventListener("keydown", (e) => {
+  const what = composerKey(e.key, e.shiftKey, e.isComposing);
+  if (what === "send") {
+    e.preventDefault();
+    composer.requestSubmit();
+  } else if (what === "terminal") {
+    e.preventDefault();
+    term.focus();
+  }
+});
+composer.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (askedRef || !canPrompt(screen) || ws?.readyState !== WebSocket.OPEN) return;
+  const text = promptBox.value;
+  if (!text.trim()) {
+    noteEl.textContent = refusedText("empty");
+    return;
+  }
+  askedRef = ++asked;
+  late = { ref: askedRef, text };
+  sendBtn.disabled = true;
+  noteEl.textContent = "";
+  ws.send(JSON.stringify({ t: "prompt", text, ref: askedRef }));
+  // A share that never answers frees the box again.
+  askedTimer = window.setTimeout(() => tookAnswer(false, askedRef, "no answer"), 8000);
+});
+
+/** The server's answer to a prompt or a drop. A sent prompt's text leaves
+ *  the box only once the server has taken it. */
+function tookAnswer(ok: boolean, ref: number, why: string): void {
+  if (!ref || ref !== askedRef) {
+    if (ok && ref && ref === late.ref && promptBox.value === late.text) {
+      promptBox.value = "";
+      grow();
+      noteEl.textContent = "That prompt went after all.";
+    } else if (!ok && why !== "no answer") noteEl.textContent = refusedText(why);
+    return;
+  }
+  clearTimeout(askedTimer);
+  askedRef = 0;
+  sendBtn.disabled = false;
+  if (ok) {
+    promptBox.value = "";
+    grow();
+    noteEl.textContent = "";
+  } else {
+    noteEl.textContent = why === "no answer" ? "The share didn't answer. Try again." : refusedText(why);
+  }
+}
+
+function dropMine(id: number): void {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "drop", id }));
+}
+
+const X_ICON = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6"/></svg>';
+
+function drawComposer(): void {
+  const on = canPrompt(screen);
+  composer.hidden = !on;
+  if (!on) {
+    chipsEl.replaceChildren();
+    return;
+  }
+  const me = screen.s === "in" ? screen.id : -1;
+  const now = Date.now();
+  const mine = myChips(prompts, me, now);
+  chipsEl.replaceChildren(
+    ...mine.map((p) => {
+      const c = el("span", "p-chip");
+      c.dataset.state = p.state;
+      c.title = `${p.text}\n${stateText(p, me)}`;
+      c.append(el("span", "p-state", stateText(p, me)), el("span", "p-text", p.text.split("\n")[0]));
+      if (p.state === "queued" || p.state === "held") {
+        const x = noFocus(el("button", "p-x"));
+        x.type = "button";
+        x.title = "Drop this prompt";
+        x.setAttribute("aria-label", "Drop this prompt");
+        x.innerHTML = X_ICON;
+        x.onclick = () => dropMine(p.id);
+        c.append(x);
+      }
+      return c;
+    }),
+  );
+  // A finished chip goes once its moment has passed.
+  clearTimeout(chipTimer);
+  if (mine.some((p) => p.state !== "queued" && p.state !== "held")) chipTimer = window.setTimeout(drawComposer, 1000);
+}
+
+/** The Prompts tab: every prompt, oldest first, with who sent it, when,
+ *  and what became of it. Kept scrolled to the newest unless the guest
+ *  has scrolled up. */
+function drawLog(): void {
+  const me = screen.s === "in" ? screen.id : -1;
+  const atEnd = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
+  logEl.replaceChildren(
+    ...prompts.map((p) => {
+      const row = el("div", "p-row");
+      row.dataset.state = p.state;
+      const who = el("div", "p-who");
+      const name = el("span", "p-name", p.guest === me ? `${p.name} (you)` : p.name);
+      name.style.setProperty("--who", hue(p.guest));
+      who.append(name, el("span", "p-time", hhmm(p.at)), el("span", "p-state", stateText(p, me)));
+      row.append(who, el("div", "p-body", p.text));
+      return row;
+    }),
+  );
+  if (atEnd) logEl.scrollTop = logEl.scrollHeight;
 }
 
 draw();

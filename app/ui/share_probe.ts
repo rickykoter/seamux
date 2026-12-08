@@ -1,5 +1,6 @@
 // node app/ui/share_probe.ts — the share controls' model (share_model.ts),
 // a pure module, which Node runs as TypeScript.
+import { chipCount, doneText, firstLine, heldText, OFF, recent, RECENT, waiting, type Prompt } from "./share_model.ts";
 import { bannerKnock, chip, extrasSwitch, knockText, left, normalize, ordered, pill, sharedElsewhere, sharedHere, stale, statusLine, type ShareView } from "./share_model.ts";
 
 let pass = 0;
@@ -75,6 +76,22 @@ ok("switch: shown only on the shared, live pane", extrasSwitch(live, "p1").show 
 const lit = { ...live, extras: true };
 ok("switch: on says what guests see and how to hide it", extrasSwitch(lit, "p1").on && extrasSwitch(lit, "p1").title.includes("Click to hide"));
 ok("switch: off says what turning it on adds", !extrasSwitch(live, "p1").on && extrasSwitch(live, "p1").title.includes("full scenarios"));
+
+// Guests' prompts (plan multiplayer-prompts).
+{
+  const P = (id: number, state: Prompt["state"], why = "", text = `t${id}`): Prompt => ({ id, guest: 1, name: "Sam", text, state, why, at: id });
+  const live = normalize({ status: "live", surface: "S1", prompts: [P(1, "sent", "paste"), P(2, "dropped", "host"), P(3, "failed", "x"), P(4, "sent", "paste"), P(5, "queued"), P(6, "held", "asking")] });
+  ok("prompts: an old view has none", normalize({ status: "live" }).prompts.length === 0);
+  ok("prompts: waiting is queued and held, in order", JSON.stringify(waiting(live).map((p) => p.id)) === "[5,6]");
+  ok("prompts: the chip counts the waiting ones on the shared pane", chipCount(live, "S1") === 2);
+  ok("prompts: no count on another pane, or with no share", chipCount(live, "S2") === 0 && chipCount(OFF, "S1") === 0);
+  ok("prompts: recent is the newest finished, newest first", JSON.stringify(recent(live).map((p) => p.id)) === "[4,3,2]" && RECENT === 3);
+  ok("prompts: a hold says why", heldText("asking") === "held: Claude is asking" && heldText("host-typing") === "held: you're typing" && heldText("") === "held");
+  ok("prompts: a finished row says what became of it", doneText(P(1, "sent")) === "sent" && doneText(P(2, "dropped", "host")) === "you dropped it" && doneText(P(2, "dropped", "sender")) === "dropped by its sender" && doneText(P(3, "failed")) === "didn't send");
+  ok("prompts: a kicked or departed guest's prompts say so", doneText(P(2, "dropped", "kicked")) === "dropped: you removed them" && doneText(P(2, "dropped", "left")) === "dropped: they left");
+  ok("prompts: an old view has no log error", normalize({ status: "live" }).promptLogError === "");
+  ok("prompts: a long prompt shows its first line", firstLine("fix it\nand test") === "fix it …" && firstLine("one line") === "one line");
+}
 
 console.log(`share_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

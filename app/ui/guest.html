@@ -14,7 +14,17 @@
       <span id="badge" hidden></span>
     </header>
     <main id="split">
-      <section id="term" aria-label="Shared terminal"></section>
+      <div id="left">
+        <section id="term" aria-label="Shared terminal"></section>
+        <form id="composer" hidden autocomplete="off">
+          <div id="chips" aria-live="polite"></div>
+          <div id="compose-row">
+            <textarea id="prompt" rows="1" maxlength="8192" placeholder="Write a prompt for Claude…" aria-label="A prompt for Claude"></textarea>
+            <button id="send" type="submit">Send</button>
+          </div>
+          <div id="compose-note" aria-live="polite"></div>
+        </form>
+      </div>
       <section id="pages" aria-label="Plan and review pages">
         <div id="pages-empty">
           <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>

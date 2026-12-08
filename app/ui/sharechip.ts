@@ -11,6 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
+import { chipCount, doneText, firstLine, heldText, PASTE_NOTE, recent, waiting } from "./share_model";
 import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView, extrasSwitch } from "./share_model";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -62,6 +63,8 @@ export class ShareChip {
   readonly pop = el("div", "share-pop");
   readonly banner = el("div", "share-knock");
   private chipText = el("span", "share-chip-text", "Share");
+  /** How many guest prompts wait to reach this pane. */
+  private chipCount = el("span", "share-chip-count");
   private surface = "";
   private open = false;
   private busy = false;
@@ -73,7 +76,7 @@ export class ShareChip {
   constructor(private pane: HTMLElement) {
     this.chip = button("share-chip", "", "", () => this.toggle());
     this.chip.insertAdjacentHTML("afterbegin", PERSON);
-    this.chip.append(this.chipText);
+    this.chip.append(this.chipText, this.chipCount);
     this.bar.append(this.pill, this.chip);
     this.pill.hidden = true;
     this.pop.hidden = true;
@@ -169,6 +172,10 @@ export class ShareChip {
     const c = chip(view, s);
     this.bar.hidden = !s;
     this.chipText.textContent = c.text;
+    const n = chipCount(view, s);
+    this.chipCount.hidden = !n;
+    this.chipCount.textContent = String(n);
+    this.chipCount.title = n ? `${n} guest prompt${n === 1 ? "" : "s"} waiting` : "";
     this.chip.title = c.title;
     this.chip.disabled = c.disabled;
     this.chip.classList.toggle("on", here);
@@ -251,6 +258,7 @@ export class ShareChip {
         list.append(row);
       }
       this.pop.append(list);
+      this.drawPrompts();
       // The switch for the pages behind it (plan share-guest-pages).
       const sw = extrasSwitch(v, s);
       if (sw.show) {
@@ -274,5 +282,38 @@ export class ShareChip {
       this.pop.append(foot);
     }
     if (this.note) this.pop.append(el("div", "sp-note", this.note));
+  }
+
+  /** Guests' prompts (plan multiplayer-prompts): those waiting, each with
+   *  Drop, then the last few finished. Shown once a guest has sent one. */
+  private drawPrompts(): void {
+    const v = view;
+    if (!v.prompts.length) return;
+    const box = el("div", "sp-prompts");
+    const wait = waiting(v);
+    box.append(el("div", "sp-sub", wait.length ? `Prompts waiting (${wait.length})` : "Prompts"), el("div", "sp-say sp-prompt-note", PASTE_NOTE));
+    if (v.promptLogError) box.append(el("div", "sp-say sp-prompt-error", `The prompt log isn't being written: ${v.promptLogError}`));
+    for (const p of wait) {
+      const row = el("div", "sp-prompt");
+      row.dataset.state = p.state;
+      const text = el("span", "sp-prompt-text", firstLine(p.text));
+      text.title = p.text;
+      row.append(
+        el("span", "sp-prompt-name", p.name),
+        text,
+        el("span", "sp-prompt-state", p.state === "held" ? heldText(p.why) : "next"),
+        button("sp-kick", "Drop", `Drop ${p.name}'s prompt: it never reaches Claude`, () => void this.run(() => invoke("share_drop", { id: p.id }))),
+      );
+      box.append(row);
+    }
+    for (const p of recent(v)) {
+      const row = el("div", "sp-prompt sp-done");
+      row.dataset.state = p.state;
+      const text = el("span", "sp-prompt-text", firstLine(p.text));
+      text.title = p.text;
+      row.append(el("span", "sp-prompt-name", p.name), text, el("span", "sp-prompt-state", doneText(p)));
+      box.append(row);
+    }
+    this.pop.append(box);
   }
 }

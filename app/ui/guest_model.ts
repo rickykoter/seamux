@@ -184,7 +184,7 @@ export function keyGoesOn(level: Level): boolean {
 // The right pane's pages (plan share-guest-pages): what the share server
 // lists for the workspace, in tabs by kind.
 
-export type PageKind = "ask" | "plan" | "review" | "pr" | "chart" | "media" | "evidence" | "scenarios" | "artifacts";
+export type PageKind = "ask" | "plan" | "review" | "pr" | "chart" | "media" | "evidence" | "scenarios" | "artifacts" | "prompts";
 /** A page as the server lists it. A chart pane also says which chart,
  *  version and pane it is, and whether it is the one the host picked. The
  *  judge's evidence says its scenario ("<slug>/<id>"), that group's heading,
@@ -357,4 +357,104 @@ export function evidenceAsked(data: unknown, fromFrame: boolean, groups: string[
   if (!fromFrame || !data || typeof data !== "object") return "";
   const g = (data as { evidence?: unknown }).evidence;
   return typeof g === "string" && groups.includes(g) ? g : "";
+}
+
+// ------------------------------------------------------------ prompts
+// Whole prompts (plan multiplayer-prompts): a read-write guest writes one
+// in the composer under the terminal and sends it; the share server queues
+// it, logs who sent it, and delivers it to the pane as "[Name] text". Every
+// guest sees the queue and the log in a Prompts tab.
+
+export type PromptState = "queued" | "held" | "sent" | "dropped" | "failed";
+/** A prompt as the server sends it. `why` says why it is held, dropped or
+ *  failed, or how it was sent; `at` is when it last changed (ms). */
+export type Prompt = { id: number; guest: number; name: string; text: string; state: PromptState; why: string; at: number };
+
+/** Whether this guest gets the composer. */
+export function canPrompt(sc: Screen): boolean {
+  return sc.s === "in" && sc.level === "read-write";
+}
+
+/** What a key in the composer does: Enter sends, Shift+Enter (or Enter
+ *  while an input method is composing) is the textarea's own, Escape gives
+ *  the keyboard back to the terminal. */
+export function composerKey(key: string, shift: boolean, composing: boolean): "send" | "terminal" | "own" {
+  if (composing) return "own";
+  if (key === "Enter" && !shift) return "send";
+  if (key === "Escape") return "terminal";
+  return "own";
+}
+
+/** Why a prompt is held, in words. */
+export function holdText(why: string): string {
+  switch (why) {
+    case "asking":
+      return "Claude is asking something";
+    case "host-typing":
+      return "the host is typing";
+    case "not-claude":
+      return "Claude isn't running in the pane";
+    default:
+      return why || "waiting";
+  }
+}
+
+/** A prompt's state, as its chip and its log row say it. */
+export function stateText(p: Prompt, me: number): string {
+  switch (p.state) {
+    case "queued":
+      return "waiting";
+    case "held":
+      return `held: ${holdText(p.why)}`;
+    case "sent":
+      return "sent";
+    case "dropped":
+      if (p.why === "host") return "dropped by the host";
+      if (p.why === "kicked" || p.why === "left") return `dropped: ${p.guest === me ? "you" : p.name} ${p.why === "kicked" ? "were removed" : "left"}`.replace(`${p.name} were`, `${p.name} was`);
+      return p.guest === me ? "you dropped it" : "dropped";
+    case "failed":
+      return "didn't send";
+  }
+}
+
+/** How long a finished prompt stays as a chip above the composer. */
+export const CHIP_LINGER_MS = 8000;
+
+/** The chips above the composer: this guest's waiting prompts, and those
+ *  that finished in the last CHIP_LINGER_MS, oldest first. */
+export function myChips(items: Prompt[], me: number, now: number): Prompt[] {
+  return items.filter((p) => p.guest === me && (p.state === "queued" || p.state === "held" || now - p.at < CHIP_LINGER_MS));
+}
+
+/** What the composer says when the server refuses a prompt. */
+export function refusedText(why: string): string {
+  switch (why) {
+    case "read-only":
+      return "You're watching, so you can't send prompts.";
+    case "too-many":
+      return "You have 5 prompts waiting. Send more once one has gone.";
+    case "too-long":
+      return "That prompt is too long: 8 KB at most.";
+    case "empty":
+      return "Write something first.";
+    case "not yours":
+      return "That prompt isn't yours to drop.";
+    case "already gone":
+      return "That prompt has already gone.";
+    case "sending":
+      return "That prompt is already on its way to Claude.";
+    default:
+      return `The share refused it (${why}).`;
+  }
+}
+
+/** The tabs with Prompts added last, once there are any. */
+export function withPrompts(tabs: Tab[], count: number): Tab[] {
+  return count > 0 ? [...tabs, { kind: "prompts", label: "Prompts", pages: [], count }] : tabs;
+}
+
+/** A log row's time: hours and minutes, local. */
+export function hhmm(at: number): string {
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }

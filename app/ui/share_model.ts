@@ -7,6 +7,10 @@ export type Level = "read-write" | "read-only";
 export type Knock = { id: number; name: string; level: Level; waited_s: number };
 export type Guest = { id: number; name: string; level: Level; typing: boolean };
 export type Status = "off" | "starting" | "live" | "error";
+/** A guest's whole prompt (plan multiplayer-prompts): waiting (queued or
+ *  held), or finished (sent, dropped, failed). */
+export type PromptState = "queued" | "held" | "sent" | "dropped" | "failed";
+export type Prompt = { id: number; guest: number; name: string; text: string; state: PromptState; why: string; at: number };
 export type ShareView = {
   status: Status;
   surface: string;
@@ -20,14 +24,18 @@ export type ShareView = {
   /** The host's switch: charts, pictures and recordings, evidence,
    *  scenarios and artifact links shown to guests. Off for each share. */
   extras: boolean;
+  /** Guests' prompts: those waiting and the newest finished ones. */
+  prompts: Prompt[];
+  /** Why the prompt log isn't being written, if a write failed. */
+  promptLogError: string;
 };
 
-export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false };
+export const OFF: ShareView = { status: "off", surface: "", message: "", url: "", linkRw: "", linkRo: "", expiresInS: 0, knocks: [], guests: [], extras: false, prompts: [], promptLogError: "" };
 
 /** A view from the wire, with anything missing filled in. */
 export function normalize(v: Partial<ShareView> | null | undefined): ShareView {
   const status: Status = v && ["off", "starting", "live", "error"].includes(v.status as string) ? (v.status as Status) : "off";
-  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [], extras: v?.extras === true };
+  return { ...OFF, ...(v ?? {}), status, knocks: v?.knocks ?? [], guests: v?.guests ?? [], extras: v?.extras === true, prompts: v?.prompts ?? [], promptLogError: v?.promptLogError ?? "" };
 }
 
 /** Whether the share is running on `surface` (starting or live). */
@@ -119,3 +127,65 @@ export function extrasSwitch(v: ShareView, surface: string): { show: boolean; on
       : "Off: guests see the terminal, plan, reviews, Claude's question and the PR. Click to also show charts, pictures and recordings, evidence, full scenarios and artifact links.",
   };
 }
+
+// ------------------------------------------------------------ prompts
+// Guests' whole prompts (plan multiplayer-prompts): the host sees each one
+// waiting to reach this pane and can drop it, never edit it.
+
+/** The prompts still waiting, in the order they will go. */
+export function waiting(v: ShareView): Prompt[] {
+  return v.prompts.filter((p) => p.state === "queued" || p.state === "held");
+}
+
+/** The count the chip shows on the shared pane: prompts waiting, or 0. */
+export function chipCount(v: ShareView, surface: string): number {
+  return sharedHere(v, surface) ? waiting(v).length : 0;
+}
+
+/** How many finished prompts the popover lists under the waiting ones. */
+export const RECENT = 3;
+
+/** The newest finished prompts, newest first. */
+export function recent(v: ShareView): Prompt[] {
+  return v.prompts.filter((p) => !(p.state === "queued" || p.state === "held")).slice(-RECENT).reverse();
+}
+
+/** Why a prompt is held, as the host reads it. */
+export function heldText(why: string): string {
+  switch (why) {
+    case "asking":
+      return "held: Claude is asking";
+    case "host-typing":
+      return "held: you're typing";
+    case "not-claude":
+      return "held: Claude isn't running";
+    default:
+      return why ? `held: ${why}` : "held";
+  }
+}
+
+/** A prompt's first line, for a one-row list. */
+export function firstLine(text: string): string {
+  const line = text.split("\n")[0];
+  return text.includes("\n") ? `${line} …` : line;
+}
+
+/** What a finished prompt's row says about it. */
+export function doneText(p: Prompt): string {
+  switch (p.state) {
+    case "sent":
+      return "sent";
+    case "dropped":
+      if (p.why === "host") return "you dropped it";
+      if (p.why === "kicked") return "dropped: you removed them";
+      if (p.why === "left") return "dropped: they left";
+      return "dropped by its sender";
+    case "failed":
+      return "didn't send";
+    default:
+      return "";
+  }
+}
+
+/** The line under the Prompts heading: how guests' prompts reach this pane. */
+export const PASTE_NOTE = "Guests' prompts are pasted into this terminal as \"[Name] …\" and run on your Claude plan.";

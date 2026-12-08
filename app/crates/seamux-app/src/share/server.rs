@@ -15,6 +15,12 @@
 //! is what enforces read-only, since tmux's own read-only flag is off by
 //! default (Options::tmux_read_only says why).
 //!
+//! A read-write guest may also send a whole prompt ({t:"prompt", text}).
+//! It waits in the share's queue (prompts.rs), logged with who sent it, and
+//! a thread of its own delivers it to the pane, one at a time and in order,
+//! through `Options::deliver`: by default a bracketed paste of
+//! "[Name] text" and Enter. Every guest and the host see the queue.
+//!
 //! Every guest has a queue its own writer thread drains, so a slow guest
 //! stalls nobody else; a full queue ends that guest. Presence (who is in,
 //! who is typing) goes to every guest and, through `on_change`, to the host.
@@ -33,6 +39,7 @@ use serde_json::{json, Value};
 
 use super::invite::{clean_name, Invites, Level};
 use super::pages::{self, PageList};
+use super::prompts::{self, PromptView, Queue};
 use super::ws::{self, Message};
 use crate::pty::{Pty, Target};
 
@@ -143,6 +150,35 @@ pub struct Options {
     pub extra_pages: Option<PageList>,
     /// The host's switch, off for each new share (Share::set_extras).
     pub extras: Arc<std::sync::atomic::AtomicBool>,
+    /// The folder the share's prompt log goes in (crew's state folder).
+    /// None: the prompts are kept in memory only.
+    pub prompt_log: Option<std::path::PathBuf>,
+    /// The pane the log is named for (its surface id; the session's name
+    /// by default).
+    pub log_key: String,
+    /// How a prompt reaches the pane: given the sender and the text, it
+    /// returns the way it went ("paste") or why it could not.
+    pub deliver: Deliver,
+}
+
+/// Who a prompt is from, as delivery sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sender {
+    pub id: u64,
+    pub name: String,
+    /// What sent it: "guest" for a share's guest.
+    pub kind: String,
+}
+
+pub type Deliver = Arc<dyn Fn(&Sender, &str) -> Result<String, String> + Send + Sync>;
+
+/// The default delivery: "[Name] text" pasted into the pane (a bracketed
+/// paste when it has a line break, so it stays one prompt), then Enter.
+pub fn paste_into(target: Target) -> Deliver {
+    Arc::new(move |from: &Sender, text: &str| {
+        crew_core::bosun::supervise::type_line(&target, &crew_core::share_log::labeled(&from.name, text))?;
+        Ok("paste".into())
+    })
 }
 
 /// Where the shared pane's Claude session keeps its transcript, if it has one.
@@ -157,6 +193,9 @@ impl Options {
             extra_pages: None,
             extras: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             title: target.session.clone(),
+            prompt_log: None,
+            log_key: target.session.clone(),
+            deliver: paste_into(target.clone()),
             target,
             ttl: Duration::from_secs(12 * 3600),
             knock_wait: Duration::from_secs(120),
@@ -211,6 +250,7 @@ struct State {
     answers: HashMap<u64, bool>,
     guests: Vec<Guest>,
     ended: Option<&'static str>,
+    prompts: Queue,
 }
 
 struct Shared {
@@ -225,6 +265,8 @@ struct Shared {
     extras_cache: Mutex<Option<(Instant, Vec<pages::PageRef>)>>,
     /// Set while one request gathers the extras: the others use the last list.
     extras_gathering: AtomicBool,
+    /// Wakes the delivery thread when a prompt comes or is dropped.
+    wake: SyncSender<()>,
 }
 
 /// How long gathered extra pages are reused.
@@ -256,6 +298,10 @@ pub struct ShareState {
     pub expires_in_s: u64,
     pub knocks: Vec<KnockView>,
     pub guests: Vec<GuestView>,
+    /// Waiting prompts and the newest finished ones, oldest first.
+    pub prompts: Vec<PromptView>,
+    /// Why the prompt log could not be written, if a write failed.
+    pub prompt_log_error: Option<String>,
 }
 
 /// A running share. Dropping it stops it.
@@ -275,12 +321,16 @@ impl Share {
             answers: HashMap::new(),
             guests: Vec::new(),
             ended: None,
+            prompts: Queue::new(opts.prompt_log.as_ref().map(|d| crew_core::share_log::file_for(d, &opts.log_key, prompts::now_ms()))),
         };
-        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false) });
+        let (wake, woken) = sync_channel::<()>(1);
+        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false), wake });
         let a = sh.clone();
         std::thread::Builder::new().name("share-accept".into()).spawn(move || accept_loop(a, listener)).map_err(|e| e.to_string())?;
         let t = sh.clone();
         std::thread::Builder::new().name("share-tick".into()).spawn(move || tick_loop(t)).map_err(|e| e.to_string())?;
+        let d = sh.clone();
+        std::thread::Builder::new().name("share-deliver".into()).spawn(move || deliver_loop(d, woken)).map_err(|e| e.to_string())?;
         Ok(Share { sh })
     }
 
@@ -344,11 +394,29 @@ impl Share {
         Ok(())
     }
 
+    /// The host drops waiting prompt `id`: it is never delivered.
+    pub fn drop_prompt(&self, id: u64) -> Result<(), String> {
+        self.sh.st.lock().unwrap().prompts.drop_prompt(id, None, prompts::now_ms())?;
+        prompts_changed(&self.sh);
+        Ok(())
+    }
+
+    /// The share's prompt log, when it keeps one.
+    pub fn prompt_log(&self) -> Option<std::path::PathBuf> {
+        self.sh.st.lock().unwrap().prompts.log_path().cloned()
+    }
+
     /// End guest `id`'s session: they are told, then their socket closes.
     pub fn kick(&self, id: u64) -> Result<(), String> {
-        let st = self.sh.st.lock().unwrap();
+        let mut st = self.sh.st.lock().unwrap();
         let g = st.guests.iter().find(|g| g.id == id).ok_or("no such guest")?;
         end_guest(g, why::KICKED);
+        // Their waiting prompts go with them.
+        let dropped = st.prompts.drop_guest(id, why::KICKED, prompts::now_ms());
+        drop(st);
+        if dropped {
+            prompts_changed(&self.sh);
+        }
         Ok(())
     }
 
@@ -379,6 +447,8 @@ fn state_of(sh: &Shared) -> ShareState {
         expires_in_s: st.invites.until().duration_since(SystemTime::now()).unwrap_or_default().as_secs(),
         knocks: st.knocks.iter().map(|k| KnockView { id: k.id, name: k.name.clone(), level: k.level, waited_s: now.duration_since(k.at).as_secs() }).collect(),
         guests: views(&st),
+        prompts: st.prompts.views(),
+        prompt_log_error: st.prompts.log_error.clone(),
     }
 }
 
@@ -421,6 +491,58 @@ fn broadcast(sh: &Shared) {
 fn changed(sh: &Shared) {
     broadcast(sh);
     (sh.opts.on_change)();
+}
+
+/// The queue as every guest is sent it.
+fn prompts_msg(st: &State) -> String {
+    json!({"t": "prompts", "items": st.prompts.views()}).to_string()
+}
+
+/// Tell every guest and the host the queue changed.
+fn prompts_changed(sh: &Shared) {
+    let st = sh.st.lock().unwrap();
+    let msg = prompts_msg(&st);
+    for g in &st.guests {
+        let _ = g.out.try_send(Out::Text(msg.clone()));
+    }
+    drop(st);
+    (sh.opts.on_change)();
+}
+
+/// How often the delivery thread looks at the queue when nothing wakes it.
+const DELIVER_LOOK: Duration = Duration::from_millis(250);
+
+/// Deliver waiting prompts, one at a time, in the order they came. The
+/// delivery itself runs off the lock: a slow tmux holds up no guest.
+fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
+    loop {
+        let _ = woken.recv_timeout(DELIVER_LOOK);
+        loop {
+            let next = {
+                let mut st = sh.st.lock().unwrap();
+                if st.ended.is_some() {
+                    return;
+                }
+                let p = st.prompts.next().cloned();
+                if let Some(p) = &p {
+                    // From here it can't be dropped: it is on its way.
+                    st.prompts.begin(p.id);
+                }
+                p
+            };
+            let Some(p) = next else { break };
+            let from = Sender { id: p.guest, name: p.name.clone(), kind: "guest".into() };
+            let went = (sh.opts.deliver)(&from, &p.text);
+            {
+                let mut st = sh.st.lock().unwrap();
+                match &went {
+                    Ok(via) => st.prompts.sent(p.id, via, prompts::now_ms()),
+                    Err(e) => st.prompts.failed(p.id, &pages::scrub(e), prompts::now_ms()),
+                };
+            }
+            prompts_changed(&sh);
+        }
+    }
 }
 
 fn accept_loop(sh: Arc<Shared>, listener: TcpListener) {
@@ -1061,6 +1183,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     std::thread::Builder::new().name("share-out".into()).spawn(move || drain(writer, rx))?;
     let page_key = crew_board::server::token_urlsafe(24);
     let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name, "title": sh.opts.title, "pageKey": page_key}).to_string()));
+    let me = name.clone();
     {
         let mut st = sh.st.lock().unwrap();
         if st.ended.is_some() {
@@ -1069,6 +1192,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
             return Ok(());
         }
         st.guests.push(Guest { id, name, level, last_key: None, typing: false, out: tx.clone(), sock: listed, page_key });
+        let _ = tx.try_send(Out::Text(prompts_msg(&st)));
     }
     changed(sh);
 
@@ -1122,7 +1246,29 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
             }
             Ok(Message::Text(t)) => {
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
-                if v["t"] == "resize" {
+                if v["t"] == "prompt" || v["t"] == "drop" {
+                    // Echoes the page's own ref, so it can match the answer
+                    // to the box it sent from.
+                    let rf = v["ref"].clone();
+                    let now = prompts::now_ms();
+                    let answer = if !level.writes() {
+                        Err("read-only")
+                    } else if v["t"] == "prompt" {
+                        sh.st.lock().unwrap().prompts.add(id, &me, v["text"].as_str().unwrap_or(""), now)
+                    } else {
+                        let pid = v["id"].as_u64().unwrap_or(0);
+                        sh.st.lock().unwrap().prompts.drop_prompt(pid, Some(id), now).map(|_| pid)
+                    };
+                    let reply = match answer {
+                        Ok(pid) => json!({"t": "prompt-ok", "ref": rf, "id": pid}),
+                        Err(why) => json!({"t": "prompt-refused", "ref": rf, "why": why}),
+                    };
+                    let _ = tx.try_send(Out::Text(reply.to_string()));
+                    if answer.is_ok() {
+                        prompts_changed(sh);
+                        let _ = sh.wake.try_send(());
+                    }
+                } else if v["t"] == "resize" {
                     let d = |k: &str| v[k].as_u64().unwrap_or(0).clamp(10, 500) as u16;
                     let _ = pty.resize(d("cols"), d("rows"));
                 } else if v["t"] == "history" {
@@ -1170,8 +1316,16 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let _ = tx.try_send(Out::Close(1000));
     drop(pty);
     let _ = conn.shutdown(Shutdown::Both);
-    sh.st.lock().unwrap().guests.retain(|g| g.id != id);
+    let dropped = {
+        let mut st = sh.st.lock().unwrap();
+        st.guests.retain(|g| g.id != id);
+        // A guest who has gone can't see what becomes of their prompts.
+        st.prompts.drop_guest(id, "left", prompts::now_ms())
+    };
     changed(sh);
+    if dropped {
+        prompts_changed(sh);
+    }
     Ok(())
 }
 

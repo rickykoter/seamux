@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use seamux_app::share::prompts::PromptView;
 use seamux_app::share::server::{GuestView, KnockView};
 use seamux_app::share::{tunnel, Options, Share, Tunnel};
 use serde::Serialize;
@@ -37,6 +38,11 @@ pub struct ShareView {
     /// The host's switch: charts, pictures and recordings, evidence,
     /// scenarios and artifact links shown to guests (plan share-guest-pages).
     pub extras: bool,
+    /// Guests' prompts: those waiting and the newest finished ones (plan
+    /// multiplayer-prompts).
+    pub prompts: Vec<PromptView>,
+    /// Why the prompt log isn't being written, if a write failed.
+    pub prompt_log_error: String,
 }
 
 /// The running share.
@@ -107,6 +113,8 @@ fn view_of(s: &Slot) -> ShareView {
         knocks: st.knocks,
         guests: st.guests,
         extras: l.share.extras(),
+        prompts: st.prompts,
+        prompt_log_error: st.prompt_log_error.unwrap_or_default(),
     }
 }
 
@@ -162,6 +170,10 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         let target = seamux_app::pty::target_for(&surface_id)?.ok_or("This pane is not a local tmux session, so it can't be shared.")?;
         let mut opts = Options::new(target);
         opts.on_change = Arc::new(changed);
+        // Each share's prompt log, in crew's state folder, named for the
+        // pane, where crew's UserPromptSubmit hook looks for it.
+        opts.prompt_log = Some(crew_core::status::pane_dir());
+        opts.log_key = surface_id.clone();
         if let Some(t) = title_of(&surface_id) {
             opts.title = t;
         }
@@ -367,6 +379,12 @@ pub fn answer_from_banner(id: u64, allow: bool) {
     if let Err(e) = share_answer(id, allow) {
         eprintln!("seamux: share answer from a banner: {e}");
     }
+}
+
+/// Drop guest prompt `id` before it reaches the pane.
+#[tauri::command]
+pub fn share_drop(id: u64) -> Result<(), String> {
+    with_share(|s| s.drop_prompt(id))
 }
 
 #[tauri::command]
