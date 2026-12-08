@@ -333,9 +333,12 @@ sign_app() {
   # Never leave the person with an empty search list.
   [ ${#orig[@]} -gt 0 ] || orig=("$HOME/Library/Keychains/login.keychain-db")
   security unlock-keychain -p "$(cat "$SIGN_DIR/password")" "$kc" >/dev/null 2>&1
+  # Ctrl-C or a kill while the keychain is on the list puts the list back too.
+  trap 'security list-keychains -d user -s "${orig[@]}" >/dev/null 2>&1; trap - INT TERM HUP; exit 130' INT TERM HUP
   security list-keychains -d user -s "${orig[@]}" "$kc" >/dev/null 2>&1
   codesign --force --deep --sign "$id" "$bundle" >/dev/null 2>&1; rc=$?
   security list-keychains -d user -s "${orig[@]}" >/dev/null 2>&1
+  trap - INT TERM HUP
   if [ $rc -ne 0 ]; then
     warn "signing with \"$SIGN_CN\" failed; signing ad hoc, so macOS will ask for folder access again after each install"
     codesign --force --deep --sign - "$bundle" >/dev/null 2>&1

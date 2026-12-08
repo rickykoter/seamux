@@ -64,10 +64,13 @@ export class DiskAccessCard {
     this.el.append(head, why, this.say, acts);
   }
 
-  /** Ask once at launch; nothing shows when the app has access. */
+  /** Ask once at launch; nothing shows when the app has access. When the
+   *  app cannot say, the card shows: its buttons are the only way to start
+   *  work the app may be holding back, so hiding it could leave that work
+   *  waiting for good. */
   async start(): Promise<void> {
     const s = await this.state();
-    this.el.hidden = !s?.ask;
+    this.el.hidden = s ? !s.ask : false;
   }
 
   private async state(): Promise<State | null> {
