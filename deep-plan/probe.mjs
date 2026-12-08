@@ -157,6 +157,72 @@ const lib = await import(new URL("lib/state.mjs", import.meta.url));
 // The last command's result, reused by most sections.
 let r;
 
+// ---------------------------------------------------------------- orca tabs
+// A stand-in orca CLI (ADR 0138): it records each call and keeps a tab list in
+// STUB_ORCA_STATE, so no probe reaches the person's Orca. The same section is
+// in the deep-plan, lookout and chartroom probes.
+const ORCA_STUB = `#!/usr/bin/env node
+const fs = require("fs"), f = process.env.STUB_ORCA_STATE;
+const s = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : { tabs: [], calls: [] };
+const a = process.argv.slice(2), v = k => a[a.indexOf(k) + 1];
+s.calls.push(a);
+let out = { ok: true, result: {} };
+if (a[0] === "tab" && a[1] === "list") out.result = { tabs: s.tabs };
+else if (a[0] === "tab" && a[1] === "create") { const id = "p" + (s.tabs.length + 1); s.tabs.push({ browserPageId: id, url: v("--url") }); out.result = { browserPageId: id }; }
+else if (a[0] === "goto") { const t = s.tabs.find(t => t.browserPageId === v("--page")); if (t && !t.gone) t.url = v("--url"); else out = { ok: false }; }
+fs.writeFileSync(f, JSON.stringify(s));
+if (process.env.STUB_ORCA_FAIL) process.exit(1);
+process.stdout.write(JSON.stringify(out));
+`;
+function orcaStub(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const bin = path.join(dir, "orca"), state = path.join(dir, "state.json");
+  fs.writeFileSync(bin, ORCA_STUB, { mode: 0o755 });
+  return { bin, state, read: () => { try { return JSON.parse(fs.readFileSync(state, "utf8")); } catch { return { tabs: [], calls: [] }; } },
+    env: { SEAMUX_HOST: "orca", ORCA_WORKTREE_ID: "R1::/w", SEAMUX_ORCA_BIN: bin, STUB_ORCA_STATE: state } };
+}
+if (want("orca tabs")) {
+  const O = await import("./lib/orca.mjs");
+  const U = "http://127.0.0.1:5555";
+  ok("orca: a page's kind comes from its path",
+    O.pageKind(U + "/plan/a") === "plan" && O.pageKind(U + "/plan/a.review.html") === "plan" && O.pageKind(U + "/plan/a/check/1/x") === "plan" &&
+    O.pageKind(U + "/review/r") === "review" && O.pageKind(U + "/ask/q") === "ask" && O.pageKind(U + "/room/abc/#c") === "chart" &&
+    O.pageKind(U + "/scenarios/a?k=1") === "sealed" && O.pageKind(U + "/scenarios-edit/a?k=1") === "sealed" &&
+    O.pageKind(U + "/health") === "" && O.pageKind("http://example.com/plan/a") === "" && O.pageKind("not a url") === "");
+  const st = orcaStub(path.join(TMP, "orca-tabs"));
+  const env = { PATH: process.env.PATH, ...st.env };
+  const a = O.openInOrca(U + "/plan/a", env), b = O.openInOrca(U + "/plan/b", env), r = O.openInOrca(U + "/review/x", env);
+  const calls = st.read().calls;
+  ok("orca: the first plan page opens a tab split right, with focus",
+    a.opened && !a.reused && a.kind === "plan" && calls.some(c => c[0] === "tab" && c[1] === "create" && c.includes("right") && c.includes("--focus")), JSON.stringify(calls));
+  ok("orca: the next plan page loads in the plan tab and brings it forward",
+    b.opened && b.reused && calls.some(c => c[0] === "goto" && c.includes("p1")) && calls.some(c => c[1] === "switch" && c.includes("p1") && c.includes("--focus")));
+  ok("orca: a review gets a tab of its own, so two tabs in all",
+    r.opened && !r.reused && st.read().tabs.length === 2 && st.read().tabs[0].url === U + "/plan/b");
+  ok("orca: every call names the worktree from ORCA_WORKTREE_ID",
+    calls.every(c => c.join(" ").includes("--worktree id:R1::/w") && c.includes("--json")));
+  const n = st.read().calls.length;
+  const k = O.openInOrca(U + "/scenarios/a?k=1", env);
+  ok("orca: sealed scenarios are refused before any call", !k.opened && k.kind === "sealed" && st.read().calls.length === n);
+  const f = O.openInOrca(U + "/ask/q", { ...env, STUB_ORCA_FAIL: "1" });
+  ok("orca: a failing CLI leaves the page unopened and says why", !f.opened && /failed/.test(f.why) && /open the link/.test(O.orcaLine(f)));
+  ok("orca: the lines say where the page went",
+    /opened beside the terminal in Orca's plan tab/.test(O.orcaLine(a)) && /loaded in Orca's plan tab/.test(O.orcaLine(b)));
+  fs.writeFileSync(st.state, JSON.stringify({ tabs: [{ browserPageId: "gone", url: U + "/ask/old", gone: true }], calls: [] }));
+  const g = O.openInOrca(U + "/ask/new", env);
+  ok("orca: a tab that went away before the goto gets a new tab instead",
+    g.opened && !g.reused && st.read().tabs.some(t => t.url === U + "/ask/new"), JSON.stringify(st.read()));
+  const dir = path.dirname(st.bin);
+  ok("orca: under a probe's state override only SEAMUX_ORCA_BIN is used",
+    O.orcaBin({ ORCA_CLI_BIN_DIR: dir, PATH: dir, DEEP_PLAN_STATE_DIR: "/x" }) === "" &&
+    O.orcaBin({ ORCA_CLI_BIN_DIR: dir, PATH: dir, LOOKOUT_REVIEWS_DIR: "/x" }) === "" &&
+    O.orcaBin({ ORCA_CLI_BIN_DIR: dir, PATH: dir, CHARTROOM_HOME: "/x" }) === "" &&
+    O.orcaBin({ ORCA_CLI_BIN_DIR: dir, PATH: "" }) === st.bin && O.orcaBin({ PATH: dir }) === st.bin && O.orcaBin({ PATH: "" }) === "");
+  const copies = ["deep-plan", "lookout", "chartroom"].map(p => path.join(HERE, "..", p, "lib", "orca.mjs"));
+  ok("orca: the three copies of lib/orca.mjs are the same file",
+    copies.every(c => fs.existsSync(c) && fs.readFileSync(c, "utf8") === fs.readFileSync(copies[0], "utf8")), copies.join(" "));
+}
+
 // The story: one plan from render to done. Its steps build on one another,
 // so it is one section; every section after it stands alone.
 if (want("story")) {
@@ -2024,6 +2090,22 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
     plain.id && plain.out.includes(`served at ${B}/ask/${plain.id}`), plain.out);
   g = await get(`${B}/ask/${plain.id}`);
   ok("serve: the ask page is served with its token and id", g.status === 200 && g.body.includes(`var T = "${T}", ID = "${plain.id}"`));
+  {
+    // orca (ADR 0138): the page opens in Orca's plan tab and the next loads there;
+    // an ask gets a tab of its own; doctor names the orca CLI. All through a stub.
+    const os1 = orcaStub(path.join(TMP, "orca-page"));
+    const oe = { ...SENV, ...os1.env };
+    const opg = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "page", spec.slug, ...a], { encoding: "utf8", env: oe, cwd: REPO }).stdout;
+    const o1 = opg("--review"), o2 = opg();
+    ok("page: on orca it serves the page, opens it in Orca's plan tab, and loads the next page in that tab",
+      o1.includes(`served at ${B}/plan/${spec.slug}.review.html (host: orca)`) && /opened beside the terminal in Orca's plan tab/.test(o1) &&
+      /cat .*\.quiz\.txt/.test(o1) && /loaded in Orca's plan tab/.test(o2) && os1.read().tabs.length === 1, o1 + o2);
+    const oa = mk(oe);
+    ok("ask: on orca the ask opens in a tab of its own",
+      oa.out.includes(`served at ${B}/ask/${oa.id} (host: orca)`) && /Orca's ask tab/.test(oa.out) && os1.read().tabs.length === 2, oa.out);
+    const dr = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "doctor"], { encoding: "utf8", env: oe, cwd: REPO }).stdout;
+    ok("doctor: on orca it names the host and the orca CLI", /host: orca \(SEAMUX_HOST=orca\)/.test(dr) && dr.includes(`orca CLI: ${os1.bin}`), dr);
+  }
   g = await get(`${B}/answer?t=${T}&id=${plain.id}&n=2`);
   ok("serve: with no terminal surface a pick is recorded, not typed, and says to answer in the chat",
     g.status === 200 && g.json.ok && g.json.delivered === false && /in the chat prompt/.test(g.json.detail));
