@@ -44,9 +44,19 @@ let turnNoteTimer = 0;
 
 // ------------------------------------------------------------ the terminal
 
-/** The terminal's colours from everforest.css, in the mode in force. */
-/** The terminal's colours. `dimCursor`: a guest without the keys gets a
- *  grey cursor (palette colour 8), since what they type won't land. The
+/** `fg` blended over `bg` at `alpha`, as #rrggbb; `fg` unchanged when
+ *  either isn't a #rrggbb colour. */
+function faded(fg: string, bg: string, alpha: number): string {
+  const rgb = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : null);
+  const f = rgb(fg);
+  const b = rgb(bg);
+  if (!f || !b) return fg;
+  return "#" + f.map((x, i) => Math.round(x * alpha + b[i] * (1 - alpha)).toString(16).padStart(2, "0")).join("");
+}
+
+/** The terminal's colours from everforest.css, in the mode in force.
+ *  `dimCursor`: a guest without the keys gets a faded cursor (its colour
+ *  at 35% over the background), since what they type won't land. The
  *  terminal draws with WebGL, so this goes through the theme: CSS on the
  *  cursor's elements matches nothing there. */
 function colours(dimCursor = false): ITheme {
@@ -58,7 +68,7 @@ function colours(dimCursor = false): ITheme {
     selectionBackground: v("selection"), selectionForeground: v("selection-text"),
   };
   for (let i = 0; i < 16; i++) t[i < 8 ? names[i] : "bright" + names[i - 8][0].toUpperCase() + names[i - 8].slice(1)] = v(String(i));
-  if (dimCursor) t.cursor = v("8");
+  if (dimCursor) t.cursor = faded(v("cursor"), v("bg"), 0.35);
   return t as ITheme;
 }
 
