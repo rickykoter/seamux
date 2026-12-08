@@ -1,13 +1,13 @@
 #!/bin/sh
-# The app-guest-browser check's host: build the guest page if it isn't
-# built, start a loopback share of a temp tmux session in the background
+# The app-guest-browser check's host: build the guest page (every time: a
+# stale app/dist tests an old page), start a loopback share of a temp tmux session in the background
 # (share_server.rs guest_page_host), wait for its host.json, and print the
 # folder it writes to, which the check exports as GUEST_DIR. The host stops
 # when the browser script writes $GUEST_DIR/stop, or after 3 minutes.
 set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 dir=$(mktemp -d "${TMPDIR:-/tmp}/seamux-guest-check.XXXXXX")
-test -f "$root/app/dist/guest.html" || (cd "$root/app" && npm ci --silent --no-audit --no-fund && npm run build --silent) >&2
+(cd "$root/app" && { test -d node_modules || npm ci --silent --no-audit --no-fund; } && npm run build --silent) >&2
 cargo build -q --manifest-path "$root/app/Cargo.toml" -p seamux-app --tests >&2
 SEAMUX_GUEST_HOST="$dir" nohup cargo test -q --manifest-path "$root/app/Cargo.toml" -p seamux-app --test share_server guest_page_host -- --ignored >"$dir/host.log" 2>&1 &
 i=0
