@@ -32,7 +32,7 @@ case $0 in */*) HOOKS=${0%/*} ;; *) HOOKS=. ;; esac
 # Node the way bin/ finds it: a session started from an app (Claude desktop,
 # not a login shell) may have no version manager on PATH.
 NODE=node
-command -v node >/dev/null 2>&1 || for c in "$HOME/.asdf/shims/node" /opt/homebrew/bin/node /usr/local/bin/node; do
+command -v node >/dev/null 2>&1 || for c in "$HOME/.asdf/shims/node" "$HOME/.nvm/versions/node/v$(cat "$HOME/.nvm/alias/default" 2>/dev/null)/bin/node" /opt/homebrew/bin/node /usr/local/bin/node; do
   [ -x "$c" ] && NODE="$c" && break
 done
 exec "$NODE" "$HOOKS/comments.mjs"
