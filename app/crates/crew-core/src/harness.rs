@@ -1479,9 +1479,11 @@ pub fn main(args: &[String]) -> i32 {
     let verb = rest.first().copied().unwrap_or("list");
     let reg = match Registry::load(dir.as_deref()) {
         Ok(r) => r,
+        // A refused file is the doctor's finding, and a failing one: its
+        // exit says so to a script, and crew doctor counts it.
         Err(e) if verb == "doctor" => {
             println!("bad\tmodels: {e}");
-            return 0;
+            return 1;
         }
         Err(e) => {
             eprintln!("seamux models: {e}");
@@ -1555,10 +1557,12 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         ("doctor", None) => {
-            for (lvl, msg) in doctor(&reg) {
+            let found = doctor(&reg);
+            for (lvl, msg) in &found {
                 println!("{lvl}\t{msg}");
             }
-            0
+            // 1 when anything is bad (claude missing), as for a refused file.
+            i32::from(found.iter().any(|(lvl, _)| *lvl == "bad"))
         }
         _ => {
             eprintln!("{USAGE}");
