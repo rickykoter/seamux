@@ -159,7 +159,12 @@ pub struct Options {
     /// How a prompt reaches the pane: given the sender and the text, it
     /// returns the way it went ("paste") or why it could not.
     pub deliver: Deliver,
+    /// Why prompts must wait right now, or "" (prompts::hold_reason). Asked
+    /// before each delivery, off the lock. None: they never wait.
+    pub hold: Option<Hold>,
 }
+
+pub type Hold = Arc<dyn Fn() -> String + Send + Sync>;
 
 /// Who a prompt is from, as delivery sees it.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +201,7 @@ impl Options {
             prompt_log: None,
             log_key: target.session.clone(),
             deliver: paste_into(target.clone()),
+            hold: None,
             target,
             ttl: Duration::from_secs(12 * 3600),
             knock_wait: Duration::from_secs(120),
@@ -511,13 +517,38 @@ fn prompts_changed(sh: &Shared) {
 
 /// How often the delivery thread looks at the queue when nothing wakes it.
 const DELIVER_LOOK: Duration = Duration::from_millis(250);
+/// How often it asks the hold again while prompts are held: each ask runs
+/// tmux and ps.
+const HELD_LOOK: Duration = Duration::from_secs(1);
 
-/// Deliver waiting prompts, one at a time, in the order they came. The
-/// delivery itself runs off the lock: a slow tmux holds up no guest.
+/// Deliver waiting prompts, one at a time, in the order they came, while
+/// `Options::hold` names no reason to wait; while it does, every waiting
+/// prompt shows that reason, and the next look (DELIVER_LOOK) asks again.
+/// The hold and the delivery run off the lock: a slow tmux holds up no guest.
 fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
+    let mut look = DELIVER_LOOK;
     loop {
-        let _ = woken.recv_timeout(DELIVER_LOOK);
+        let _ = woken.recv_timeout(look);
+        look = DELIVER_LOOK;
         loop {
+            if sh.st.lock().unwrap().prompts.next().is_none() {
+                break;
+            }
+            let why = sh.opts.hold.as_ref().map(|h| h()).unwrap_or_default();
+            let held = {
+                let mut st = sh.st.lock().unwrap();
+                if st.ended.is_some() {
+                    return;
+                }
+                st.prompts.hold_all(&why, prompts::now_ms())
+            };
+            if held {
+                prompts_changed(&sh);
+            }
+            if !why.is_empty() {
+                look = HELD_LOOK;
+                break;
+            }
             let next = {
                 let mut st = sh.st.lock().unwrap();
                 if st.ended.is_some() {

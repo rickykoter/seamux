@@ -79,6 +79,38 @@ pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option
     .map_err(|e| e.to_string())?
 }
 
+/// When the host last pressed a key in each tmux session, by its name (plan
+/// multiplayer-prompts): a guest's prompt waits a moment after one, so a
+/// paste never lands in the middle of what the host is writing.
+fn host_keys() -> &'static Mutex<HashMap<String, std::time::Instant>> {
+    static K: OnceLock<Mutex<HashMap<String, std::time::Instant>>> = OnceLock::new();
+    K.get_or_init(Default::default)
+}
+
+/// The host pressed a key in tmux session `session` just now.
+fn stamp_host_key(session: &str) {
+    host_keys().lock().unwrap_or_else(|p| p.into_inner()).insert(session.to_string(), std::time::Instant::now());
+}
+
+/// Whether the host pressed a key in tmux session `session` within `d`.
+pub fn host_typed_within(session: &str, d: std::time::Duration) -> bool {
+    host_keys().lock().unwrap_or_else(|p| p.into_inner()).get(session).is_some_and(|t| t.elapsed() < d)
+}
+
+/// Whether bytes the page wrote are the host typing, not the terminal
+/// talking: a mouse report (SGR "ESC [<", X10 "ESC [M"), a focus report
+/// ("ESC [I", "ESC [O"), or a reply to a query (a cursor position or
+/// device attributes report: "ESC [" digits and ";" ending in R or c).
+pub fn is_typing(b: &[u8]) -> bool {
+    let Some(rest) = b.strip_prefix(b"\x1b[") else { return !b.is_empty() };
+    if rest.starts_with(b"<") || rest.starts_with(b"M") || rest == b"I" || rest == b"O" {
+        return false;
+    }
+    let body = rest.strip_prefix(b"?").unwrap_or(rest);
+    let reply = matches!(body.last(), Some(b'R' | b'c')) && body[..body.len() - 1].iter().all(|c| c.is_ascii_digit() || *c == b';');
+    !reply
+}
+
 /// Keys: text as xterm.js gives it, or raw bytes (mouse reports in X10 form).
 /// A sync command (they run one after another, in the order they came) that
 /// only queues them: the terminal's writer thread writes them, in order.
@@ -87,6 +119,9 @@ pub fn pty_write(id: u32, data: Option<String>, raw: Option<Vec<u8>>) -> Result<
     let live = get(id)?;
     let mut b = data.map(String::into_bytes).unwrap_or_default();
     b.extend(raw.unwrap_or_default());
+    if is_typing(&b) {
+        stamp_host_key(&live.target.session);
+    }
     let sent = live.keys.lock().unwrap().send(b);
     sent.map_err(|_| "the terminal is closing".to_string())
 }
@@ -103,6 +138,8 @@ pub async fn pty_leave_scroll(id: u32) -> Result<(), String> {
 #[tauri::command]
 pub async fn pty_line_key(id: u32, key: String) -> Result<(), String> {
     let live = get(id)?;
+    // The host editing their line: a guest's prompt waits, as for any key.
+    stamp_host_key(&live.target.session);
     tauri::async_runtime::spawn_blocking(move || send_line_key(&live.target, &key)).await.map_err(|e| e.to_string())?
 }
 
@@ -212,4 +249,19 @@ pub async fn native_session(workspace_id: String, cwd: String, resume: Option<St
     })
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod host_key_tests {
+    use super::is_typing;
+
+    #[test]
+    fn keys_count_as_typing_and_the_terminals_own_reports_do_not() {
+        for k in [&b"a"[..], b"\r", b"\x1b", b"\x1b[A", b"\x1b[3~", b"\x1b[1;5C", b"\x03"] {
+            assert!(is_typing(k), "{k:?} is a key");
+        }
+        for r in [&b"\x1b[<0;10;5M"[..], b"\x1b[M !!", b"\x1b[I", b"\x1b[O", b"\x1b[12;40R", b"\x1b[?1;2c", b""] {
+            assert!(!is_typing(r), "{r:?} is the terminal talking");
+        }
+    }
 }

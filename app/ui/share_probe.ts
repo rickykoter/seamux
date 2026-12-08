@@ -86,7 +86,7 @@ ok("switch: off says what turning it on adds", !extrasSwitch(live, "p1").on && e
   ok("prompts: the chip counts the waiting ones on the shared pane", chipCount(live, "S1") === 2);
   ok("prompts: no count on another pane, or with no share", chipCount(live, "S2") === 0 && chipCount(OFF, "S1") === 0);
   ok("prompts: recent is the newest finished, newest first", JSON.stringify(recent(live).map((p) => p.id)) === "[4,3,2]" && RECENT === 3);
-  ok("prompts: a hold says why", heldText("asking") === "held: Claude is asking" && heldText("host-typing") === "held: you're typing" && heldText("") === "held");
+  ok("prompts: a hold says why", heldText("asking") === "held: Claude is asking" && heldText("host-typing") === "held: you're typing" && heldText("not-claude") === "held: Claude isn't running" && heldText("") === "held");
   ok("prompts: a finished row says what became of it", doneText(P(1, "sent")) === "sent" && doneText(P(2, "dropped", "host")) === "you dropped it" && doneText(P(2, "dropped", "sender")) === "dropped by its sender" && doneText(P(3, "failed")) === "didn't send");
   ok("prompts: a kicked or departed guest's prompts say so", doneText(P(2, "dropped", "kicked")) === "dropped: you removed them" && doneText(P(2, "dropped", "left")) === "dropped: they left");
   ok("prompts: an old view has no log error", normalize({ status: "live" }).promptLogError === "");

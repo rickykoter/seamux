@@ -58,6 +58,10 @@ pub struct PromptView {
     pub why: String,
     /// When it was sent (or last changed), ms since the epoch.
     pub at: u64,
+    /// The hold reasons already in the log for it: a hold that comes and
+    /// goes (the host typing in bursts) is logged once, not on every turn.
+    #[serde(skip)]
+    logged_holds: Vec<String>,
 }
 
 pub struct Queue {
@@ -117,7 +121,7 @@ impl Queue {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let p = PromptView { id, guest, name: name.into(), text: text.into(), state: State::Queued, why: String::new(), at: now };
+        let p = PromptView { id, guest, name: name.into(), text: text.into(), state: State::Queued, why: String::new(), at: now, logged_holds: Vec::new() };
         self.write(&p, None);
         self.items.push(p);
         Ok(id)
@@ -137,8 +141,21 @@ impl Queue {
         p.state = state;
         p.why = why.into();
         p.at = now;
+        // A hold, and the release after it, are logged only the first time
+        // for each reason.
+        let quiet = match p.state {
+            State::Held if p.logged_holds.iter().any(|w| w == why) => true,
+            State::Held => {
+                p.logged_holds.push(why.into());
+                false
+            }
+            State::Queued => true,
+            _ => false,
+        };
         let p = p.clone();
-        self.write(&p, via);
+        if !quiet {
+            self.write(&p, via);
+        }
         self.trim();
         true
     }
@@ -164,6 +181,18 @@ impl Queue {
     pub fn failed(&mut self, id: u64, why: &str, now: u64) -> bool {
         self.sending = self.sending.filter(|s| *s != id);
         self.set(id, State::Failed, why, None, now)
+    }
+
+    /// Hold every waiting prompt for `why`, or let them all wait again (why
+    /// empty). The one being delivered is left alone. Returns whether any
+    /// changed.
+    pub fn hold_all(&mut self, why: &str, now: u64) -> bool {
+        let ids: Vec<u64> = self.items.iter().filter(|p| p.state.waiting() && Some(p.id) != self.sending).map(|p| p.id).collect();
+        let mut any = false;
+        for id in ids {
+            any |= self.hold(id, why, now);
+        }
+        any
     }
 
     /// Drop every waiting prompt of guest `guest`, who was kicked or left
@@ -218,6 +247,32 @@ impl Queue {
     }
 }
 
+/// Why a prompt must wait, or "" when it may go now (plan
+/// multiplayer-prompts, increment 2). A pasted prompt answers whatever
+/// dialog is up, and runs as a command in a bare shell, so it waits:
+/// - "not-claude": no Claude runs on the pane's terminal (`claude` is
+///   Some(false); None, when tmux or ps did not answer, holds nothing);
+/// - "asking": Claude shows an AskUserQuestion (`question_open`, from crew's
+///   pane record) or a permission prompt or menu (status::screen_asks on
+///   the pane's last lines). needs_input alone is not enough: it stays set
+///   after a permission prompt is answered, and after a turn that ended on
+///   a question in plain text, where a prompt is the answer;
+/// - "host-typing": the host pressed a key in the last moment, so a paste
+///   would land in the middle of what they are writing.
+/// A busy Claude is no reason: Claude Code queues a prompt sent while it
+/// works.
+pub fn hold_reason(claude: Option<bool>, question_open: bool, screen: &str, host_typing: bool) -> &'static str {
+    if claude == Some(false) {
+        "not-claude"
+    } else if question_open || crew_core::status::screen_asks(screen) {
+        "asking"
+    } else if host_typing {
+        "host-typing"
+    } else {
+        ""
+    }
+}
+
 /// A prompt's text as it may reach the pane: line breaks become "\n", tabs
 /// stay, and every other control character goes. A pasted prompt is typed
 /// into the terminal, so a carriage return would press Enter (sending the
@@ -254,6 +309,35 @@ mod tests {
         q.add(1, "Sam", "one\rtwo\x1b[201~", 0).unwrap();
         assert_eq!(q.next().unwrap().text, "one\ntwo[201~");
         assert_eq!(q.add(1, "Sam", "\x1b\r\x07", 0), Err("empty"), "nothing left but control characters");
+    }
+
+    #[test]
+    fn the_hold_rule_names_the_first_reason_that_applies() {
+        let idle = "\u{276F} \n  ? for shortcuts";
+        let perm = "Bash command\n  rm -rf build\nDo you want to proceed?\n\u{276F} 1. Yes\n  2. No";
+        assert_eq!(hold_reason(Some(true), false, idle, false), "");
+        assert_eq!(hold_reason(None, false, idle, false), "", "tmux or ps not answering holds nothing");
+        assert_eq!(hold_reason(Some(false), true, perm, true), "not-claude");
+        assert_eq!(hold_reason(Some(true), true, idle, true), "asking", "an open question");
+        assert_eq!(hold_reason(Some(true), false, perm, false), "asking", "a permission prompt on screen");
+        assert_eq!(hold_reason(Some(true), false, idle, true), "host-typing");
+        assert_eq!(hold_reason(Some(true), false, "\u{273B} Working\u{2026} (12s \u{00B7} esc to interrupt)", false), "", "a busy Claude queues it");
+    }
+
+    #[test]
+    fn holding_all_skips_the_one_on_its_way_and_lets_go_together() {
+        let mut q = Queue::new(None);
+        let a = q.add(1, "Sam", "one", 0).unwrap();
+        let b = q.add(2, "Rin", "two", 0).unwrap();
+        q.begin(a);
+        assert!(q.hold_all("asking", 1));
+        assert!(!q.hold_all("asking", 2), "no change the second time");
+        let st = |q: &Queue, id: u64| q.views().into_iter().find(|p| p.id == id).map(|p| (p.state, p.why)).unwrap();
+        assert_eq!(st(&q, a), (State::Queued, String::new()));
+        assert_eq!(st(&q, b), (State::Held, "asking".into()));
+        assert_eq!(q.next().map(|p| p.id), Some(a), "held prompts keep their places");
+        assert!(q.hold_all("", 3));
+        assert_eq!(st(&q, b), (State::Queued, String::new()));
     }
 
     #[test]
@@ -325,7 +409,7 @@ mod tests {
         q.drop_prompt(b, None, 6).unwrap();
         let log = share_log::read(&path);
         let ev: Vec<(&str, Option<&str>, Option<&str>)> = log.iter().map(|e| (e.event.as_str(), e.via.as_deref(), e.why.as_deref())).collect();
-        assert_eq!(ev, vec![("queued", None, None), ("held", None, Some("asking")), ("queued", None, None), ("sent", Some("paste"), None), ("queued", None, None), ("dropped", None, Some("host"))]);
+        assert_eq!(ev, vec![("queued", None, None), ("held", None, Some("asking")), ("sent", Some("paste"), None), ("queued", None, None), ("dropped", None, Some("host"))]);
         assert!(log.iter().all(|e| e.guest == 7 && e.name == "Sam"));
         assert!(q.log_error.is_none());
         let _ = std::fs::remove_dir_all(&d);
@@ -343,6 +427,24 @@ mod tests {
         std::fs::remove_file(&d).unwrap();
         q.add(1, "Sam", "two", 1).unwrap();
         assert!(q.log_error.is_none(), "a write that works again clears it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hold_that_comes_and_goes_is_logged_once_per_reason() {
+        let d = std::env::temp_dir().join(format!("prompts-holdlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = share_log::file_for(&d, "pane", 1);
+        let mut q = Queue::new(Some(path.clone()));
+        let a = q.add(1, "Sam", "go", 0).unwrap();
+        for i in 0..5 {
+            q.hold_all("host-typing", i);
+            q.hold_all("", i);
+        }
+        q.hold_all("asking", 9);
+        q.sent(a, "paste", 10);
+        let ev: Vec<String> = share_log::read(&path).iter().map(|e| format!("{}:{}", e.event, e.why.clone().unwrap_or_default())).collect();
+        assert_eq!(ev, ["queued:", "held:host-typing", "held:asking", "sent:"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

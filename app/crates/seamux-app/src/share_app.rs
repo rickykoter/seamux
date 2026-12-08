@@ -168,12 +168,16 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
             }
         }
         let target = seamux_app::pty::target_for(&surface_id)?.ok_or("This pane is not a local tmux session, so it can't be shared.")?;
-        let mut opts = Options::new(target);
+        let mut opts = Options::new(target.clone());
         opts.on_change = Arc::new(changed);
         // Each share's prompt log, in crew's state folder, named for the
         // pane, where crew's UserPromptSubmit hook looks for it.
         opts.prompt_log = Some(crew_core::status::pane_dir());
         opts.log_key = surface_id.clone();
+        // Prompts wait while Claude asks something, while the host types,
+        // and while no Claude runs in the pane (prompts::hold_reason).
+        let (surface, t) = (surface_id.clone(), target.clone());
+        opts.hold = Some(Arc::new(move || hold_now(&surface, &t)));
         if let Some(t) = title_of(&surface_id) {
             opts.title = t;
         }
@@ -238,6 +242,24 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// How long after the host's last key a guest's prompt waits.
+const HOST_TYPING_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Why guests' prompts must wait for `surface` right now, or "".
+fn hold_now(surface: &str, t: &seamux_app::pty::Target) -> String {
+    let pane = crew_core::status::read(&crew_core::status::pane_dir(), surface);
+    let question = pane.as_ref().is_some_and(|p| p.state == "needs_input" && p.question.is_some());
+    // The terminal's processes first: a Claude started again in the pane
+    // runs before any hook rewrites an "ended" record. The record speaks
+    // only when ps or tmux can't.
+    let claude = crew_core::backend::tmux::claude_on(t).or_else(|| pane.as_ref().filter(|p| p.state == "ended").map(|_| false));
+    // The screen's last rows, where a permission prompt or a menu draws.
+    let screen = crew_core::tmuxutil::tmux_out(&t.socket, &["capture-pane", "-p", "-t", &format!("={}:", t.session)]).unwrap_or_default();
+    let tail: Vec<&str> = screen.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
+    let host = crate::pty_app::host_typed_within(&t.session, HOST_TYPING_FOR);
+    seamux_app::share::prompts::hold_reason(claude, question, &tail.join("\n"), host).to_string()
 }
 
 /// The workspace title guests see for `surface`, from the wall's last frame.

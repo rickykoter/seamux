@@ -461,6 +461,47 @@ fn a_kicked_guests_waiting_prompts_are_dropped() {
     assert_eq!(st, [("sent".into(), "test".into()), ("dropped".into(), "kicked".into()), ("dropped".into(), "kicked".into())]);
 }
 
+/// Increment 2: while the hold names a reason, prompts wait, held with that
+/// reason for everyone to see; once it clears they go, in order.
+#[test]
+fn prompts_wait_while_the_hold_says_so_and_go_in_order_once_it_clears() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-hold");
+    let why = Arc::new(std::sync::Mutex::new(String::from("asking")));
+    let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    let w = why.clone();
+    o.hold = Some(Arc::new(move || w.lock().unwrap().clone()));
+    let rec = sent.clone();
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "one"}));
+    let one = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    let v = prompts_until(&mut c, one, "held").expect("the guest saw it held");
+    assert_eq!(v["items"][0]["why"], "asking");
+    c.text(json!({"t": "prompt", "text": "two"}));
+    let two = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    for reason in ["not-claude", "host-typing"] {
+        *why.lock().unwrap() = reason.into();
+        let end = Instant::now() + Duration::from_secs(3);
+        while !s.state().prompts.iter().all(|p| p.why == reason) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(s.state().prompts.iter().all(|p| p.why == reason), "every waiting prompt shows {reason}");
+    }
+    assert!(sent.lock().unwrap().is_empty(), "nothing went while held");
+    why.lock().unwrap().clear();
+    assert!(prompts_until(&mut c, two, "sent").is_some(), "both went once the hold cleared");
+    assert_eq!(*sent.lock().unwrap(), ["one", "two"]);
+}
+
 #[test]
 fn a_failed_delivery_is_marked_and_the_next_prompt_still_goes() {
     if !have_tmux() {
