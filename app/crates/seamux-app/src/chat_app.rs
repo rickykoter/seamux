@@ -81,6 +81,37 @@ pub async fn chat_start(workspace_id: String, cwd: String, harness: Option<Strin
     .map_err(|e| e.to_string())?
 }
 
+/// Bring a chat pane whose relay is gone back, in its own pane: its chat
+/// line, resuming the session its pane file names, typed into the shell the
+/// relay left. Refused while its relay still answers or a claude still runs
+/// on its terminal.
+#[tauri::command]
+pub async fn chat_resume(surface_id: String, cwd: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pane = chat_pane(&crew_core::status::pane_dir(), &surface_id)?;
+        if Conn::open(&socket(&surface_id)?, "app").is_ok() {
+            return Err("the chat is still running".into());
+        }
+        let t = seamux_app::backend::get()?.target(&surface_id)?.ok_or("the chat's tmux session is gone")?;
+        if crew_core::backend::tmux::runs_claude(&t) {
+            return Err("a claude still runs in that pane".into());
+        }
+        let session = Some(pane.session.as_str()).filter(|s| !s.is_empty());
+        let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
+        let line = crew_core::harness::resume_for(Some(&pane), session, dir)?;
+        use crew_core::backend::tmux;
+        let _ = tmux::tmux(&t.socket, &["send-keys", "-t", &tmux::pane_of(&t), "C-u"]);
+        tmux::send_text(&t, &format!("{line}\r"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Chat pane `surface`'s file in `dir`, or why there is none.
+fn chat_pane(dir: &Path, surface: &str) -> Result<crew_core::status::Pane, String> {
+    crew_core::status::read(dir, surface).filter(|p| p.is_chat()).ok_or_else(|| format!("{surface} is not a chat pane"))
+}
+
 /// Attach the page to chat pane `surface_id`: the hello, the events after
 /// seq `after` (all kept ones without), then live ones, over `on_event`.
 /// Answers the attachment's id, for chat_detach.
@@ -278,6 +309,19 @@ mod tests {
         assert!(detached.load(Ordering::SeqCst), "marked detached, so no relay_gone is sent");
         assert!(!attached().lock().unwrap().contains_key(&9999));
         relay.stop();
+    }
+
+    #[test]
+    fn a_resume_finds_a_chat_pane_and_refuses_a_terminal_or_none() {
+        let d = std::env::temp_dir().join(format!("chat-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let chat = crew_core::status::Pane { view: Some("chat".into()), session: "S1".into(), ..crew_core::status::Pane::new("W", "CHAT1") };
+        crew_core::status::write(&d, &chat);
+        crew_core::status::write(&d, &crew_core::status::Pane::new("W", "TERM1"));
+        assert_eq!(chat_pane(&d, "CHAT1").unwrap().session, "S1", "its session, for the resume line");
+        assert_eq!(chat_pane(&d, "TERM1").unwrap_err(), "TERM1 is not a chat pane");
+        assert_eq!(chat_pane(&d, "NONE1").unwrap_err(), "NONE1 is not a chat pane");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

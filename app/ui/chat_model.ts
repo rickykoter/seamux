@@ -1,0 +1,546 @@
+// A chat pane's state, made from its relay's lines (seamux-app chat_app.rs
+// passes them through as the relay sends them): {op:"hello"}, then
+// {op:"event",event} in seq order, and {op:"relay_gone"} when the relay
+// closes. The events are crew-core's chat::model (model.rs Body). A pure
+// module: chat.ts draws it, chat_probe.ts tests it against the recorded
+// sessions' golden events.
+
+/** One event, as model.rs serializes it: its seq, its kind, and that
+ *  kind's fields. */
+export type Ev = { seq: number; kind: string; [k: string]: unknown };
+
+/** A line from the relay. */
+export type Line =
+  | { op: "hello"; next_seq: number; replay_from?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean }
+  | { op: "event"; event: Ev }
+  | { op: "relay_gone" }
+  | { op: string; [k: string]: unknown };
+
+/** A message waiting for the running turn (held: a Stop holds it until
+ *  the person sends or cancels it). */
+export type Queued = { id: string; text: string; held: boolean; sender?: unknown };
+
+/** A tool call's card: what it was asked, what came back, and what a hook
+ *  or a subagent said about it. A subagent's own steps are its children. */
+export type Tool = {
+  k: "tool";
+  key: string;
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  result: { text: string; error: boolean } | null;
+  /** A hook refused it (PreToolUse and kin). */
+  hook: { decision: string; reason: string } | null;
+  /** A subagent's or background task's state, from its task events. */
+  task: { status: string; description: string; summary: string } | null;
+  children: Item[];
+  /** Its turn ended before a result came (a Stop, a failed turn). */
+  ended: boolean;
+};
+
+/** One entry of the feed, in the order it came. `key` names it for the
+ *  page, which redraws only the entries an event changed. */
+export type Item =
+  | { k: "user"; key: string; id: string; text: string; sender: string }
+  | { k: "text"; key: string; text: string; done: boolean }
+  | { k: "thinking"; key: string; text: string; done: boolean }
+  | Tool
+  | { k: "hooks"; key: string; chips: { id: string; name: string; event: string; outcome: string }[] }
+  | { k: "note"; key: string; text: string }
+  | { k: "compact"; key: string; trigger: string; pre: number; post: number }
+  | { k: "card"; key: string; request_id: string; ev: Ev; state: "waiting" | "answered" | "withdrawn"; by: string }
+  | { k: "end"; key: string; status: string; reason: string; result: string }
+  | { k: "resumed"; key: string }
+  /** The relay no longer kept some events between this page's last one and
+   *  its replay: the feed skips them. */
+  | { k: "gap"; key: string }
+  | { k: "raw"; key: string; line: string };
+
+export type Command = { name: string; description?: string; argument_hint?: string; kind?: string };
+
+export type Chat = {
+  items: Item[];
+  /** The highest seq applied: a replay or a second attach skips the rest. */
+  last: number;
+  session: string;
+  model: string;
+  mode: string;
+  cwd: string;
+  version: string;
+  commands: Command[];
+  slash: string[];
+  terminalOnly: string[];
+  /** A turn runs: what is sent now waits in the queue. */
+  running: boolean;
+  /** What the session is doing ("requesting", "compacting"), or "". */
+  status: string;
+  /** The plugins' status lines, by plugin. */
+  lines: Record<string, string>;
+  /** The permission and question cards still waiting, by request id. */
+  pending: Map<string, Ev>;
+  queue: Queued[];
+  /** The relay closed: the chat has no claude until it is resumed. */
+  gone: boolean;
+  /** The last turn's usage, for the composer's line. */
+  usage: { input: number; output: number; cost: number } | null;
+  /** Background tasks still running. */
+  background: number;
+  /** Each task's tool call, by task id: a later task event may carry only
+   *  the task's id. */
+  tasks: Record<string, string>;
+  /** Every entry by key, with the top-level entry it sits in: a lookup per
+   *  event, not a walk of the feed. */
+  index: Map<string, { it: Item; top: string }>;
+  /** The hooks row each hook's chip sits in, by hook id. */
+  hookRows: Map<string, string>;
+  /** Numbers the entries that have no id of their own. A relay's seq would
+   *  not do: a resumed relay numbers from 0 again. */
+  serial: number;
+};
+
+export function fresh(): Chat {
+  return {
+    items: [], last: -1, session: "", model: "", mode: "", cwd: "", version: "",
+    commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
+    pending: new Map(), queue: [], gone: false, usage: null, background: 0, tasks: {},
+    index: new Map(), hookRows: new Map(), serial: 0,
+  };
+}
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const num = (v: unknown): number => (typeof v === "number" ? v : 0);
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** Who sent a message, in a word: a sender's name, else "you". */
+export function senderName(sender: unknown): string {
+  if (typeof sender === "string" && sender) return sender;
+  const n = str(obj(sender).name);
+  return n || "you";
+}
+
+function findTool(c: Chat, id: string): Tool | null {
+  const it = c.index.get(`tool:${id}`)?.it;
+  return it?.k === "tool" ? it : null;
+}
+
+function findKey<T extends Item["k"]>(c: Chat, k: T, key: string): Extract<Item, { k: T }> | null {
+  const it = c.index.get(key)?.it;
+  return it?.k === k ? (it as Extract<Item, { k: T }>) : null;
+}
+
+/** The top-level entry an entry sits in (itself at the top), for the page
+ *  to redraw. */
+function topOf(c: Chat, key: string): string {
+  return c.index.get(key)?.top ?? key;
+}
+
+/** Put an entry in the feed, or among the children of the subagent call it
+ *  belongs to (its parent tool use id), and index it. Answers the key of
+ *  the top-level entry to redraw. */
+function place(c: Chat, it: Item, parent?: unknown): string {
+  const p = str(parent);
+  const owner = p ? c.index.get(`tool:${p}`) : undefined;
+  if (owner && owner.it.k === "tool") owner.it.children.push(it);
+  else c.items.push(it);
+  const top = owner && owner.it.k === "tool" ? owner.top : it.key;
+  c.index.set(it.key, { it, top });
+  return top;
+}
+
+/** The calls still waiting for a result never get one now (their turn
+ *  ended, or the relay did): they read as stopped. */
+function endCalls(c: Chat, ch: Change): void {
+  for (const { it, top } of c.index.values()) {
+    if (it.k === "tool" && !it.result && !it.task && !it.ended) {
+      it.ended = true;
+      ch.items.add(top);
+    }
+  }
+}
+
+/** What one line changed: the keys of the top-level entries to redraw,
+ *  and whether the chat's other state (queue, cards, status, settings) did. */
+export type Change = { items: Set<string>; state: boolean; reset: boolean };
+
+/** Apply one relay line. A line already seen (its seq at or below `last`)
+ *  changes nothing. */
+export function apply(c: Chat, line: Line): Change {
+  const ch: Change = { items: new Set(), state: false, reset: false };
+  if (line.op === "hello") {
+    const h = line as Extract<Line, { op: "hello" }>;
+    // A new relay (claude resumed, or the app attached to a restarted chat)
+    // numbers from 0 again: keep the feed, mark the seam, and take its
+    // events from the start.
+    if (c.gone || (c.last >= 0 && h.next_seq <= c.last)) {
+      c.last = -1;
+      if (c.items.length) ch.items.add(place(c, { k: "resumed", key: `resumed:${c.serial++}` }));
+    } else if (c.last >= 0 && typeof h.replay_from === "number" && h.replay_from > c.last + 1) {
+      // The same relay, but it dropped events this page never saw.
+      ch.items.add(place(c, { k: "gap", key: `gap:${c.serial++}` }));
+      c.last = h.replay_from - 1;
+    }
+    c.gone = false;
+    c.running = !!h.running;
+    c.queue = (h.queue ?? []).map((q) => ({ ...q }));
+    c.pending = new Map((h.pending ?? []).map((e) => [str(e.request_id), e]));
+    // A card still waiting whose event the replay no longer holds: draw it.
+    for (const [id, e] of c.pending) {
+      if (!c.index.has(`card:${id}`)) ch.items.add(place(c, { k: "card", key: `card:${id}`, request_id: id, ev: e, state: "waiting", by: "" }));
+    }
+    if (h.session_id) c.session = h.session_id;
+    ch.state = true;
+    return ch;
+  }
+  if (line.op === "relay_gone") {
+    c.gone = true;
+    c.running = false;
+    c.status = "";
+    c.pending.clear();
+    // Nothing from the old claude is live now: calls stop, streaming text
+    // ends, waiting cards are withdrawn.
+    endCalls(c, ch);
+    // Subagents and background tasks ran in that claude: they end with it.
+    c.background = 0;
+    for (const { it, top } of c.index.values()) {
+      if (it.k === "tool" && it.task && !["completed", "failed", "killed", "stopped"].includes(it.task.status)) {
+        it.task.status = "stopped";
+        ch.items.add(top);
+      }
+    }
+    for (const { it, top } of c.index.values()) {
+      if ((it.k === "text" || it.k === "thinking") && !it.done) {
+        it.done = true;
+        ch.items.add(top);
+      } else if (it.k === "card" && it.state === "waiting") {
+        it.state = "withdrawn";
+        ch.items.add(top);
+      }
+    }
+    ch.state = true;
+    return ch;
+  }
+  if (line.op !== "event") return ch;
+  const e = (line as { event: Ev }).event;
+  if (typeof e?.seq !== "number" || e.seq <= c.last) return ch;
+  c.last = e.seq;
+  event(c, e, ch);
+  return ch;
+}
+
+function event(c: Chat, e: Ev, ch: Change): void {
+  const add = (it: Item, parent?: unknown) => ch.items.add(place(c, it, parent));
+  const serial = (k: string) => `${k}:${c.serial++}`;
+  const touched = (key: string) => ch.items.add(topOf(c, key));
+  switch (e.kind) {
+    case "init":
+      c.session = str(e.session_id) || c.session;
+      c.model = str(e.model);
+      c.mode = str(e.permission_mode);
+      c.cwd = str(e.cwd);
+      c.version = str(e.claude_code_version);
+      c.slash = Array.isArray(e.slash_commands) ? (e.slash_commands as string[]) : c.slash;
+      c.terminalOnly = Array.isArray(e.terminal_slash_commands) ? (e.terminal_slash_commands as string[]) : c.terminalOnly;
+      ch.state = true;
+      return;
+    case "commands":
+      c.commands = Array.isArray(e.commands) ? (e.commands as Command[]) : [];
+      ch.state = true;
+      return;
+    case "status":
+      c.status = str(e.status);
+      if (c.status) c.running = true;
+      ch.state = true;
+      return;
+    case "status_line": {
+      const p = str(e.plugin);
+      if (typeof e.text === "string" && e.text) c.lines[p] = e.text;
+      else delete c.lines[p];
+      ch.state = true;
+      return;
+    }
+    case "message_start":
+      c.running = true;
+      ch.state = true;
+      return;
+    case "text_delta":
+    case "thinking_delta":
+    case "text":
+    case "thinking": {
+      const k = e.kind.startsWith("thinking") ? "thinking" : "text";
+      const key = `${k}:${str(e.message_id)}:${num(e.index)}`;
+      const done = !e.kind.endsWith("_delta");
+      const it = findKey(c, k, key);
+      if (it) {
+        it.text = done ? str(e.text) : it.text + str(e.text);
+        it.done = done;
+        touched(key);
+      } else add({ k, key, text: str(e.text), done }, e.parent);
+      return;
+    }
+    case "tool_call":
+      add({ k: "tool", key: `tool:${str(e.id)}`, id: str(e.id), name: str(e.name), input: obj(e.input), result: null, hook: null, task: null, children: [], ended: false }, e.parent);
+      return;
+    case "tool_result": {
+      const t = findTool(c, str(e.tool_use_id));
+      if (!t) return;
+      t.result = { text: str(e.content), error: !!e.is_error };
+      touched(t.key);
+      return;
+    }
+    case "hook_outcome": {
+      const t = findTool(c, str(e.tool_use_id));
+      if (!t) return;
+      t.hook = { decision: str(e.decision), reason: str(e.reason) };
+      touched(t.key);
+      return;
+    }
+    case "hook": {
+      // Lifecycle hooks in a row share one line of chips; a finished hook
+      // updates the chip its start made.
+      const id = str(e.hook_id);
+      const chip = { id, name: str(e.name), event: str(e.event), outcome: str(e.outcome) };
+      const at = c.hookRows.get(id);
+      const had = at ? findKey(c, "hooks", at)?.chips.find((x) => x.id === id) : undefined;
+      const lastItem = c.items[c.items.length - 1];
+      const row = lastItem?.k === "hooks" ? lastItem : null;
+      if (had && at) {
+        if (chip.outcome) had.outcome = chip.outcome;
+        touched(at);
+      } else if (row) {
+        row.chips.push(chip);
+        c.hookRows.set(id, row.key);
+        touched(row.key);
+      } else {
+        const key = serial("hooks");
+        c.hookRows.set(id, key);
+        add({ k: "hooks", key, chips: [chip] });
+      }
+      return;
+    }
+    case "task": {
+      const tid = str(e.task_id);
+      const use = str(e.tool_use_id) || c.tasks[tid] || "";
+      if (tid && use) c.tasks[tid] = use;
+      const t = findTool(c, use);
+      if (!t) return;
+      t.task = { status: str(e.status) || str(e.phase), description: str(e.description) || t.task?.description || "", summary: str(e.summary) || t.task?.summary || "" };
+      touched(t.key);
+      return;
+    }
+    case "background":
+      c.background = num(e.count);
+      ch.state = true;
+      return;
+    case "permission":
+    case "question": {
+      const id = str(e.request_id);
+      c.pending.set(id, e);
+      add({ k: "card", key: `card:${id}`, request_id: id, ev: e, state: "waiting", by: "" });
+      ch.state = true;
+      return;
+    }
+    case "answered":
+    case "cancelled": {
+      const id = str(e.request_id);
+      c.pending.delete(id);
+      const it = findKey(c, "card", `card:${id}`);
+      if (it) {
+        it.state = e.kind === "answered" ? "answered" : "withdrawn";
+        it.by = str(e.by);
+        touched(it.key);
+      }
+      ch.state = true;
+      return;
+    }
+    case "sent":
+      add({ k: "user", key: serial(`user:${str(e.id)}`), id: str(e.id), text: str(e.text), sender: senderName(e.sender) });
+      c.running = true;
+      ch.state = true;
+      return;
+    case "queued": {
+      const q: Queued = { id: str(e.id), text: str(e.text), held: !!e.held, sender: e.sender };
+      const at = c.queue.findIndex((x) => x.id === q.id);
+      if (at >= 0) c.queue[at] = q;
+      else c.queue.push(q);
+      ch.state = true;
+      return;
+    }
+    case "unqueued":
+      c.queue = c.queue.filter((q) => q.id !== str(e.id));
+      ch.state = true;
+      return;
+    case "note":
+      add({ k: "note", key: serial("note"), text: str(e.text) }, e.parent);
+      return;
+    case "compact":
+      add({ k: "compact", key: serial("compact"), trigger: str(e.trigger), pre: num(e.pre_tokens), post: num(e.post_tokens) });
+      return;
+    case "usage":
+      c.usage = { input: num(e.input_tokens) + num(e.cache_read_tokens) + num(e.cache_creation_tokens), output: num(e.output_tokens), cost: num(e.cost_usd) };
+      ch.state = true;
+      return;
+    case "turn_end": {
+      c.running = false;
+      c.status = "";
+      endCalls(c, ch);
+      // A queued message stays queued; after a stop the relay marks it held.
+      if (str(e.status) === "interrupted") for (const q of c.queue) q.held = true;
+      // A turn that did not complete says why; a completed one needs no line.
+      if (str(e.status) !== "completed") add({ k: "end", key: serial("end"), status: str(e.status), reason: str(e.reason), result: str(e.result) });
+      ch.state = true;
+      return;
+    }
+    case "raw":
+      add({ k: "raw", key: serial("raw"), line: str(e.line) });
+      return;
+    default:
+      // control_ack and rate_limit draw nothing; a kind this page does not
+      // know yet is kept as raw, so nothing Claude said is dropped.
+      if (e.kind === "control_ack" || e.kind === "rate_limit") return;
+      add({ k: "raw", key: serial("raw"), line: JSON.stringify(e) });
+  }
+}
+
+/** A tool call's one-line summary, for its card's header: the file, the
+ *  command, the pattern, what the subagent was asked. */
+export function toolSummary(name: string, input: Record<string, unknown>): string {
+  const s = (k: string) => str(input[k]);
+  switch (name) {
+    case "Bash":
+      return s("command").split("\n")[0];
+    case "Read":
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit":
+      return s("file_path") || s("notebook_path");
+    case "Grep":
+      return s("pattern") + (s("path") ? `  in ${s("path")}` : "");
+    case "Glob":
+      return s("pattern");
+    case "WebFetch":
+      return s("url");
+    case "WebSearch":
+      return s("query");
+    case "Task":
+    case "Agent":
+      return s("description") || s("subagent_type");
+    case "Skill":
+      return s("skill") || s("command");
+    case "TodoWrite":
+      return `${Array.isArray(input.todos) ? input.todos.length : 0} todos`;
+    default: {
+      const first = Object.values(input).find((v) => typeof v === "string") as string | undefined;
+      return (first ?? "").split("\n")[0];
+    }
+  }
+}
+
+/** A line of a diff: kept, removed or added. */
+export type DiffLine = { t: "ctx" | "del" | "add"; s: string };
+
+/** What an edit changes, as diff lines: Edit's old and new strings,
+ *  MultiEdit's edits one after another, Write's whole file as added. Long
+ *  ones are cut at `max` lines, with the count of the rest. */
+type Diff = { lines: DiffLine[]; more: number; add: number; del: number };
+/** Each call's diff, kept: a card redraws often, its input never changes. */
+const diffs = new WeakMap<object, Map<string, Diff | null>>();
+
+export function toolDiff(name: string, input: Record<string, unknown>, max = 60): Diff | null {
+  let byKey = diffs.get(input);
+  if (!byKey) diffs.set(input, (byKey = new Map()));
+  const k = `${name}:${max}`;
+  if (!byKey.has(k)) byKey.set(k, diffOf(name, input, max));
+  return byKey.get(k)!;
+}
+
+function diffOf(name: string, input: Record<string, unknown>, max: number): Diff | null {
+  const split = (v: unknown) => (typeof v === "string" && v !== "" ? v.replace(/\r\n?/g, "\n").split("\n") : []);
+  let lines: DiffLine[] = [];
+  const pair = (o: unknown, n: unknown) => {
+    const a = split(o), b = split(n);
+    // Lines shared at the start and the end are context, the rest changed.
+    let head = 0;
+    while (head < a.length && head < b.length && a[head] === b[head]) head++;
+    let tail = 0;
+    while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+    for (const s of a.slice(0, head)) lines.push({ t: "ctx", s });
+    for (const s of a.slice(head, a.length - tail)) lines.push({ t: "del", s });
+    for (const s of b.slice(head, b.length - tail)) lines.push({ t: "add", s });
+    for (const s of a.slice(a.length - tail)) lines.push({ t: "ctx", s });
+  };
+  if (name === "Edit") pair(input.old_string, input.new_string);
+  else if (name === "MultiEdit" && Array.isArray(input.edits)) for (const ed of input.edits) pair(obj(ed).old_string, obj(ed).new_string);
+  else if (name === "Write") lines = split(input.content).map((s) => ({ t: "add", s }));
+  else return null;
+  const add = lines.filter((l) => l.t === "add").length;
+  const del = lines.filter((l) => l.t === "del").length;
+  const more = Math.max(0, lines.length - max);
+  return { lines: lines.slice(0, max), more, add, del };
+}
+
+/** A tool's result, cut for its card: the first `max` lines, and how many
+ *  more there were. */
+export function clipOutput(text: string, max = 24): { text: string; more: number } {
+  const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
+  return { text: lines.slice(0, max).join("\n"), more: Math.max(0, lines.length - max) };
+}
+
+/** A tool card's state word: running, done, failed, refused by a hook, or
+ *  a subagent's status. */
+export function toolState(t: Tool): { word: string; cls: "run" | "ok" | "bad" } {
+  if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return { word: `refused by a hook`, cls: "bad" };
+  // A subagent or background task: its own status, whatever its call
+  // returned (a background one returns at once and runs on).
+  if (t.task) {
+    const st = t.task.status;
+    if (st === "failed" || st === "killed" || st === "stopped") return { word: st, cls: "bad" };
+    if (st !== "completed") return { word: st === "started" || st === "progress" || !st ? "running" : st, cls: "run" };
+    const n = t.children.filter((x) => x.k === "tool").length;
+    return { word: n ? `done · ${n} tool${n === 1 ? "" : "s"}` : "done", cls: "ok" };
+  }
+  if (!t.result) return t.ended ? { word: "stopped", cls: "bad" } : { word: "running", cls: "run" };
+  if (t.result.error) return { word: "failed", cls: "bad" };
+  const d = toolDiff(t.name, t.input);
+  if (d) return { word: `+${d.add} −${d.del}`, cls: "ok" };
+  return { word: "done", cls: "ok" };
+}
+
+/** A note as the person reads it: a local command's output without the
+ *  tags Claude Code wraps it in. */
+export function noteText(text: string): string {
+  return text.replace(/<\/?(local-command-stdout|local-command-stderr|command-name|command-message|command-args)>/g, "").trim();
+}
+
+/** A token count in a few characters: 950, 27k, 1.2M. */
+export function tokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** What a stopped or failed turn's line says. */
+export function endText(status: string, reason: string, result: string): string {
+  if (status === "interrupted") return "Stopped.";
+  if (status === "limited") return `Usage limit reached${result ? `: ${result}` : "."}`;
+  return `The turn failed${reason && reason !== "error" ? ` (${reason.replace(/_/g, " ")})` : ""}${result ? `: ${result}` : "."}`;
+}
+
+/** What Enter does in the composer: send the text, keep it as a new line
+ *  (Shift), or nothing (an empty box, or an IME still composing). The
+ *  Dock's own keys (⌘ and digits, Escape) are never the composer's. */
+export function composerKey(e: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing: boolean }, text: string): "send" | "newline" | "blur" | null {
+  if (e.isComposing) return null;
+  if (e.key === "Escape") return "blur";
+  if (e.key !== "Enter") return null;
+  if (e.shiftKey || e.altKey) return "newline";
+  if (e.metaKey || e.ctrlKey) return null;
+  return text.trim() ? "send" : null;
+}
+
+/** The held queue's line: what waits, and that it waits for the person. */
+export function heldLine(queue: Queued[]): string {
+  const n = queue.filter((q) => q.held).length;
+  if (!n) return "";
+  return n === 1 ? "Stopped: this message waits until you send it or take it out." : `Stopped: these ${n} messages wait until you send them or take them out.`;
+}

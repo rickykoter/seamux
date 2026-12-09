@@ -1,0 +1,249 @@
+// node app/ui/chat_probe.ts — a chat pane's model (chat_model.ts) against
+// the recorded sessions' golden events (app/crates/crew-core/tests/fixtures
+// /chat/*.events.jsonl, made by crew-core's chat::model from real claude
+// output), plus the relay's own lines: hello, sent, queued, answered,
+// relay_gone. A pure module, which Node runs as TypeScript.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  apply, clipOutput, composerKey, tokens, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  type Chat, type Ev, type Item, type Tool,
+} from "./chat_model.ts";
+
+let pass = 0;
+let fail = 0;
+function ok(name: string, cond: boolean, extra?: unknown): void {
+  if (cond) pass++;
+  else {
+    fail++;
+    console.log(`  FAIL ${name}${extra !== undefined ? "  :: " + JSON.stringify(extra) : ""}`);
+  }
+}
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FIX = path.join(HERE, "..", "crates", "crew-core", "tests", "fixtures", "chat");
+const golden = (name: string): Ev[] =>
+  fs.readFileSync(path.join(FIX, `${name}.events.jsonl`), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const play = (events: Ev[], c: Chat = fresh()): Chat => {
+  for (const e of events) apply(c, { op: "event", event: e });
+  return c;
+};
+const all = (items: Item[]): Item[] => items.flatMap((i) => (i.k === "tool" ? [i, ...all(i.children)] : [i]));
+const tools = (c: Chat): Tool[] => all(c.items).filter((i): i is Tool => i.k === "tool");
+const texts = (c: Chat): string[] => c.items.filter((i) => i.k === "text").map((i) => (i as { text: string }).text);
+
+// ---- every recorded session plays without a raw entry or a stray delta ----
+for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission", "hook-deny", "ask-question", "subagent", "compact"]) {
+  const c = play(golden(name));
+  ok(`${name}: nothing falls through as raw`, !all(c.items).some((i) => i.k === "raw"), all(c.items).filter((i) => i.k === "raw"));
+  ok(`${name}: every text and thinking block finished`, all(c.items).every((i) => (i.k !== "text" && i.k !== "thinking") || i.done));
+  ok(`${name}: the turn is over`, !c.running, c.status);
+  ok(`${name}: the session and model are known`, c.session !== "" && c.model !== "", [c.session, c.model]);
+}
+
+// ---- a permission turn: the tool card, its result, the card, the reply ----
+{
+  const c = play(golden("permission-turn"));
+  const bash = tools(c).find((t) => t.name === "Bash");
+  ok("permission: a Bash card with its command", !!bash && toolSummary("Bash", bash.input) === "touch chat-fixture.txt", bash?.input);
+  ok("permission: its result came back", !!bash?.result && !bash.result.error);
+  ok("permission: done", bash ? toolState(bash).word === "done" : false);
+  const card = c.items.find((i) => i.k === "card");
+  ok("permission: a card in the feed, waiting (the relay, not claude, says answered)", card?.k === "card" && card.state === "waiting" && c.pending.size === 1);
+  ok("permission: the reply is the last text", texts(c).at(-1)?.startsWith("Done.") === true, texts(c));
+  ok("permission: a completed turn draws no end line", !c.items.some((i) => i.k === "end"));
+  ok("permission: commands from initialize", c.commands.length > 0 && c.slash.length > 0, [c.commands.length, c.slash.length]);
+  // The relay's answer closes the card.
+  apply(c, { op: "event", event: { seq: 100, kind: "answered", request_id: card!.k === "card" ? card.request_id : "", by: "page" } });
+  ok("permission: answered closes the card and says by whom", card?.k === "card" && card.state === "answered" && card.by === "page" && c.pending.size === 0);
+}
+
+// ---- streaming: deltas grow one entry; the finished block replaces them ----
+{
+  const c = fresh();
+  const d = (seq: number, text: string, kind = "text_delta") => apply(c, { op: "event", event: { seq, kind, message_id: "m1", index: 0, text } });
+  d(0, "Hel");
+  const ch = d(1, "lo");
+  ok("stream: deltas append to one entry", c.items.length === 1 && (c.items[0] as { text: string }).text === "Hello" && !(c.items[0] as { done: boolean }).done);
+  ok("stream: the change names that entry", ch.items.has("text:m1:0"));
+  d(2, "Hello, world.", "text");
+  ok("stream: the finished text replaces the deltas", c.items.length === 1 && (c.items[0] as { text: string }).text === "Hello, world." && (c.items[0] as { done: boolean }).done);
+  const again = d(2, "x", "text");
+  ok("stream: a seq already seen changes nothing", again.items.size === 0 && !again.state && (c.items[0] as { text: string }).text === "Hello, world.");
+}
+
+// ---- an interrupted stream: a Stop line; the next turn goes on ----
+{
+  const c = play(golden("interrupt-stream"));
+  const end = c.items.find((i) => i.k === "end");
+  ok("interrupt: the stopped turn says so", end?.k === "end" && endText(end.status, end.reason, end.result) === "Stopped.", end);
+  ok("interrupt: the next turn's reply follows it", texts(c).at(-1) === "ok", texts(c));
+}
+
+// ---- a hook refused a command ----
+{
+  const c = play(golden("hook-deny"));
+  const t = tools(c).find((x) => x.hook);
+  ok("hook: the refused call carries the hook's reason", !!t && t.hook!.decision === "deny" && /DENYME/.test(t.hook!.reason), t?.hook);
+  ok("hook: it reads as refused", t ? toolState(t).word === "refused by a hook" && toolState(t).cls === "bad" : false);
+}
+
+// ---- a question card ----
+{
+  const c = play(golden("ask-question"));
+  const card = c.items.find((i) => i.k === "card");
+  ok("question: a question card waits", card?.k === "card" && card.ev.kind === "question" && c.pending.size === 1);
+  ok("question: the reply names the pick", texts(c).at(-1) === "Green.", texts(c));
+}
+
+// ---- a subagent: its steps nest under its call; its task says when it ends ----
+{
+  const evs = golden("subagent");
+  const c = fresh();
+  const upto = (n: number) => { for (const e of evs) if (e.seq <= n) apply(c, { op: "event", event: e }); };
+  upto(12);
+  const agent = tools(c).find((t) => t.name === "Agent")!;
+  ok("subagent: its Bash call nests under the Agent card", agent.children.some((x) => x.k === "tool" && x.name === "Bash"), agent.children.map((x) => x.k));
+  ok("subagent: running while its task runs, though its call returned", !!agent.result && toolState(agent).cls === "run", toolState(agent));
+  ok("subagent: the feed's top level has no Bash card", !c.items.some((i) => i.k === "tool" && i.name === "Bash"));
+  for (const e of evs) apply(c, { op: "event", event: e });
+  ok("subagent: a task event with only its task id still finds the card", toolState(agent).word === "done · 1 tool", toolState(agent));
+  ok("subagent: its later text nests too", agent.children.some((x) => x.k === "text"), agent.children.map((x) => x.k));
+  ok("subagent: the summary is what it was asked", toolSummary("Agent", agent.input) !== "", agent.input);
+}
+
+// ---- compact: a compact line and the session's notes ----
+{
+  const c = play(golden("compact"));
+  const cp = c.items.find((i) => i.k === "compact");
+  ok("compact: a compact entry with its token counts", cp?.k === "compact" && cp.trigger === "manual" && cp.pre > 0, cp);
+  const notes = c.items.filter((i) => i.k === "note").map((i) => noteText((i as { text: string }).text));
+  ok("compact: the local command's output loses its tags", notes.includes("Compacted"), notes);
+}
+
+// ---- the relay's own lines: hello, sent, queued, held, gone, resumed ----
+{
+  const c = fresh();
+  const h = apply(c, { op: "hello", next_seq: 0, running: false, queue: [], pending: [] });
+  ok("hello: state changed, nothing drawn", h.state && h.items.size === 0);
+  apply(c, { op: "event", event: { seq: 0, kind: "sent", id: "m0", text: "hi", sender: { name: "board" } } });
+  ok("sent: a user entry with its sender, and a turn runs", c.items[0].k === "user" && (c.items[0] as { sender: string }).sender === "board" && c.running);
+  apply(c, { op: "event", event: { seq: 1, kind: "queued", id: "q1", text: "next", held: false } });
+  apply(c, { op: "event", event: { seq: 2, kind: "queued", id: "q2", text: "and this", held: false } });
+  ok("queued: two chips", c.queue.length === 2 && !c.queue.some((q) => q.held));
+  apply(c, { op: "event", event: { seq: 3, kind: "turn_end", status: "interrupted", reason: "aborted_streaming", duration_ms: 1, num_turns: 1 } });
+  ok("stop: the queue stays, held", c.queue.length === 2 && c.queue.every((q) => q.held) && !c.running);
+  ok("stop: the held line counts them", heldLine(c.queue) === "Stopped: these 2 messages wait until you send them or take them out.", heldLine(c.queue));
+  apply(c, { op: "event", event: { seq: 4, kind: "queued", id: "q1", text: "next", held: true } });
+  ok("queued again (the relay marks it held): one chip, not two", c.queue.length === 2);
+  apply(c, { op: "event", event: { seq: 5, kind: "unqueued", id: "q1", sent: false } });
+  ok("unqueued: the chip goes", c.queue.map((q) => q.id).join() === "q2");
+  ok("held line for one", heldLine(c.queue) === "Stopped: this message waits until you send it or take it out.");
+  apply(c, { op: "event", event: { seq: 6, kind: "permission", request_id: "r1", tool: "Bash", input: {}, description: "", suggestions: [] } });
+  const gone = apply(c, { op: "relay_gone" });
+  ok("gone: the chat says so, its waiting cards drop", gone.state && c.gone && c.pending.size === 0 && !c.running);
+  const back = apply(c, { op: "hello", next_seq: 0, running: false, queue: [], pending: [] });
+  ok("resumed: a new relay's hello marks the seam and keeps the feed", !c.gone && c.items.at(-1)?.k === "resumed" && back.items.size === 1 && c.last === -1);
+  apply(c, { op: "event", event: { seq: 0, kind: "sent", id: "m0", text: "after resume" } });
+  ok("resumed: its events from seq 0 are taken, not skipped", c.items.at(-1)?.k === "user" && (c.items.at(-1) as { text: string }).text === "after resume");
+  // A second hello on the same relay (a re-attach) does not mark a seam.
+  const n = c.items.length;
+  apply(c, { op: "hello", next_seq: 5, running: false, queue: [{ id: "q9", text: "kept", held: true }], pending: [] });
+  ok("re-attach: no seam, the queue from the hello", c.items.length === n && c.queue[0]?.id === "q9" && c.queue[0].held);
+}
+
+// ---- a resumed relay numbers from 0: no entry's key repeats ----
+{
+  const c = fresh();
+  const ev = (seq: number, kind: string, x: Record<string, unknown> = {}) => apply(c, { op: "event", event: { seq, kind, ...x } });
+  apply(c, { op: "hello", next_seq: 0 });
+  ev(0, "note", { text: "first note" });
+  ev(1, "turn_end", { status: "interrupted", reason: "", duration_ms: 1, num_turns: 1 });
+  apply(c, { op: "relay_gone" });
+  apply(c, { op: "hello", next_seq: 0 });
+  ev(0, "note", { text: "second note" });
+  ev(1, "turn_end", { status: "interrupted", reason: "", duration_ms: 1, num_turns: 1 });
+  const keys = c.items.map((i) => i.key);
+  ok("resume: every entry keeps its own key", new Set(keys).size === keys.length, keys);
+  ok("resume: both notes stay in the feed", c.items.filter((i) => i.k === "note").length === 2);
+}
+
+// ---- the relay goes: nothing from the old claude reads as live ----
+{
+  const c = fresh();
+  const ev = (seq: number, kind: string, x: Record<string, unknown> = {}) => apply(c, { op: "event", event: { seq, kind, ...x } });
+  ev(0, "tool_call", { id: "b1", name: "Bash", input: { command: "make" }, message_id: "m" });
+  ev(1, "text_delta", { message_id: "m", index: 1, text: "half a rep" });
+  ev(2, "permission", { request_id: "r1", tool: "Bash", input: {}, description: "", suggestions: [] });
+  const ch = apply(c, { op: "relay_gone" });
+  const card = c.items.find((i) => i.k === "card");
+  ok("gone: the running call reads stopped", toolState(tools(c)[0]).word === "stopped");
+  ok("gone: the half-streamed text is no longer streaming", all(c.items).every((i) => i.k !== "text" || i.done));
+  ok("gone: the waiting card is withdrawn", card?.k === "card" && card.state === "withdrawn");
+  ok("gone: all three redraw", ch.items.size === 3, [...ch.items]);
+}
+{
+  const c = fresh();
+  const ev = (seq: number, kind: string, x: Record<string, unknown> = {}) => apply(c, { op: "event", event: { seq, kind, ...x } });
+  ev(0, "tool_call", { id: "a1", name: "Agent", input: { description: "look" }, message_id: "m" });
+  ev(1, "task", { phase: "started", task_id: "t1", tool_use_id: "a1" });
+  ev(2, "background", { count: 1, tasks: [] });
+  apply(c, { op: "relay_gone" });
+  ok("gone: a running subagent reads stopped", toolState(tools(c)[0]).word === "stopped", toolState(tools(c)[0]));
+  ok("gone: nothing runs in the background", c.background === 0);
+}
+
+// ---- a re-attach after the relay dropped events: a gap, and its cards ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0 });
+  apply(c, { op: "event", event: { seq: 0, kind: "note", text: "kept" } });
+  const pend = { seq: 7, kind: "question", request_id: "q7", questions: [], input: {} };
+  apply(c, { op: "hello", next_seq: 20, replay_from: 9, pending: [pend] });
+  ok("gap: the feed marks the events it never saw", c.items.some((i) => i.k === "gap") && !c.items.some((i) => i.k === "resumed"), c.items.map((i) => i.k));
+  ok("gap: a card still waiting gets drawn", c.items.some((i) => i.k === "card" && i.request_id === "q7"));
+  apply(c, { op: "event", event: { seq: 9, kind: "note", text: "after the gap" } });
+  ok("gap: the replay's first event is taken", (c.items.at(-1) as { text?: string }).text === "after the gap");
+}
+
+// ---- a stop ends the calls still waiting: they read as stopped ----
+{
+  const c = fresh();
+  apply(c, { op: "event", event: { seq: 0, kind: "tool_call", id: "b1", name: "Bash", input: { command: "sleep 9" }, message_id: "m" } });
+  ok("stop: a call without its result runs", toolState(tools(c)[0]).word === "running");
+  const ch = apply(c, { op: "event", event: { seq: 1, kind: "turn_end", status: "interrupted", reason: "", duration_ms: 1, num_turns: 1 } });
+  ok("stop: then it reads stopped, and its card redraws", toolState(tools(c)[0]).word === "stopped" && ch.items.has("tool:b1"), toolState(tools(c)[0]));
+}
+ok("tokens: short counts", tokens(950) === "950" && tokens(27_400) === "27k" && tokens(1_230_000) === "1.2M");
+
+// ---- small helpers ----
+ok("sender: a name, a string, or you", senderName({ name: "dock" }) === "dock" && senderName("bosun") === "bosun" && senderName(null) === "you");
+{
+  const d = toolDiff("Edit", { old_string: "a\nb\nc", new_string: "a\nB\nc" })!;
+  ok("diff: shared lines are context, the changed line del then add", JSON.stringify(d.lines) === JSON.stringify([{ t: "ctx", s: "a" }, { t: "del", s: "b" }, { t: "add", s: "B" }, { t: "ctx", s: "c" }]) && d.add === 1 && d.del === 1, d);
+  const w = toolDiff("Write", { content: "x\ny\n" })!;
+  ok("diff: a Write is all added", w.lines.every((l) => l.t === "add") && w.add === 3, w);
+  const long = toolDiff("Write", { content: Array.from({ length: 100 }, (_, i) => `l${i}`).join("\n") }, 10)!;
+  ok("diff: a long one is cut, with the rest counted", long.lines.length === 10 && long.more === 90);
+  ok("diff: MultiEdit's edits in turn", toolDiff("MultiEdit", { edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "d" }] })!.lines.length === 4);
+  ok("diff: a Read has none", toolDiff("Read", { file_path: "x" }) === null);
+  const t: Tool = { k: "tool", key: "t", id: "t", name: "Edit", input: { old_string: "a", new_string: "b\nc" }, result: { text: "ok", error: false }, hook: null, task: null, children: [], ended: false };
+  ok("state: an edit says what it changed", toolState(t).word === "+2 −1", toolState(t));
+}
+ok("clip: long output is cut with a count", clipOutput("1\n2\n3\n4\n", 2).text === "1\n2" && clipOutput("1\n2\n3\n4\n", 2).more === 2);
+ok("summary: Grep names its pattern and path", toolSummary("Grep", { pattern: "foo", path: "src" }) === "foo  in src");
+ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "The turn failed (error max turns).", endText("failed", "error_max_turns", ""));
+{
+  const k = (key: string, mods: Partial<{ shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing: boolean }> = {}, text = "hi") =>
+    composerKey({ key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, ...mods }, text);
+  ok("keys: Enter sends", k("Enter") === "send");
+  ok("keys: Shift+Enter is a new line", k("Enter", { shiftKey: true }) === "newline");
+  ok("keys: Enter on an empty box does nothing", k("Enter", {}, "  ") === null);
+  ok("keys: Enter while an IME composes does nothing", k("Enter", { isComposing: true }) === null);
+  ok("keys: Escape gives the keys back to the Dock", k("Escape") === "blur");
+  ok("keys: ⌘ and a digit are the Dock's", k("1", { metaKey: true }) === null && k("Enter", { metaKey: true }) === null);
+}
+
+console.log(`chat probe: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

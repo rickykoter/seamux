@@ -75,7 +75,8 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
   if (p.agent && p.state !== "ended") {
     const vendor = vendorOf(p.agent, p.model, p.profile);
     const v = vendorTip(p.model, p.profile, p.slots, p.ungated);
-    const who = p.agent === "claude" ? "Claude" : p.agent;
+    // A chat pane says so: beside Claude's terminal it would read the same.
+    const who = p.view === "chat" ? "Chat" : p.agent === "claude" ? "Claude" : p.agent;
     const waiting = p.state === "needs_input";
     const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
     // A working Claude with a task list says how far it is ("3/5").
@@ -119,7 +120,7 @@ class Chat {
 
   /** Keys to the pane: its live terminal. False while it is not up yet. */
   focusTerm(): boolean {
-    if (this.term.isNative()) {
+    if (this.term.isNative() || this.term.isChat()) {
       this.term.focus();
       return this.term.el.contains(document.activeElement);
     }
@@ -198,6 +199,7 @@ class Chat {
     };
     live(true);
     this.term.onTrouble = (bad) => live(!bad);
+    this.term.onNote = (m) => (this.note.textContent = m);
     this.term.onMode = () => {
       if (!this.shown) return;
       this.drawSessions(this.shown);
@@ -210,7 +212,7 @@ class Chat {
 
   /** A pane that is not tmux-backed has no live terminal here: say so. */
   private drawPlain(_t: Tile): void {
-    const on = this.term.ready() && !this.term.isNative();
+    const on = this.term.ready() && !this.term.isNative() && !this.term.isChat();
     this.plain.hidden = !on;
     if (!on) return;
     const say = document.createElement("p");
@@ -266,6 +268,23 @@ class Chat {
       this.note.textContent = r ? `Resumed ${r.id.slice(0, 8)} as a native session` : "Started a native session";
       this.pickOpen = false;
       this.sessAt = 0;
+    } catch (e) {
+      this.note.textContent = String(e);
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
+  /** Start a chat (Claude headless, drawn as a feed here) in this
+   *  workspace. */
+  private async chat(t: Tile): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = "Starting a chat…";
+    try {
+      await invoke<string>("chat_start", { workspaceId: t.workspace, cwd: t.cwd, harness: null, profile: null, model: null, resume: null });
+      this.note.textContent = "Started a chat";
     } catch (e) {
       this.note.textContent = String(e);
     }
@@ -376,7 +395,31 @@ class Chat {
     fresh.addEventListener("click", () => void this.native(t));
     // A start takes seconds: one at a time.
     fresh.disabled = this.starting;
-    const tools: HTMLElement[] = [fresh];
+    // A chat: Claude headless, its feed and composer here.
+    const talk = document.createElement("button");
+    talk.type = "button";
+    talk.className = "sheet-btn icon sheet-chat-talk";
+    talk.title = "New chat: Claude as a conversation, with a composer";
+    talk.setAttribute("aria-label", talk.title);
+    talk.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"));
+    talk.addEventListener("click", () => void this.chat(t));
+    talk.disabled = this.starting;
+    const tools: HTMLElement[] = [fresh, talk];
+    // A chat pane: its relay's terminal beside the feed, on and off.
+    if (t.view === "chat") {
+      const on = this.term.termShown();
+      const tty = document.createElement("button");
+      tty.type = "button";
+      tty.className = "sheet-btn sheet-chat-tty" + (on ? " on" : "");
+      tty.setAttribute("aria-pressed", String(on));
+      tty.title = on ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane";
+      tty.append(mark("M2 3l2.5 2L2 7M5.5 7.5H8"), document.createTextNode("Terminal"));
+      tty.addEventListener("click", () => {
+        this.term.toggleTerm();
+        this.bar.querySelector<HTMLButtonElement>(".sheet-chat-tty")?.focus();
+      });
+      tools.push(tty);
+    }
     // What the history menu holds besides the conversations.
     const items: HTMLButtonElement[] = [];
     const item = (label: string, title: string, run: () => void, off = false) => {
@@ -471,7 +514,7 @@ class Chat {
     // The workspace's swatch leads the row, whatever redrew the rest of it.
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
     if (this.bar.firstChild !== this.wsEl) this.bar.prepend(this.wsEl);
-    this.term.show(t.surface);
+    this.term.show(t.surface, t.view === "chat" ? { cwd: t.cwd } : undefined);
     this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
     this.term.agentState(t.state, t.since);
     this.drawPlain(t);

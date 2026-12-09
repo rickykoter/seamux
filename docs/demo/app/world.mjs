@@ -52,6 +52,8 @@ export const WORKSPACES = [
     state: "working",
     sinceMin: 2,
     plan: { slug: "coupons-ui", title: "Coupon field on the checkout form", phase: "working", done: 0, total: 2, n: 1, open: true },
+    // A chat pane beside Claude's terminal: Claude headless, drawn as a feed.
+    chat: { surface: "7C2A3E99-85D4-4F2D-9A3C-2E5F7A9B1C34" },
   },
   {
     key: "search",

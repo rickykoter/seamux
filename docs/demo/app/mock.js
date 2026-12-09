@@ -267,6 +267,21 @@ pane(W.api.shell.surface, {
   prompt: () => null,
 });
 
+// A chat pane's own terminal (the Sheet's Terminal toggle): the relay's
+// tmux pane, which shows only what the relay logs.
+for (const w of WORKSPACES) {
+  if (!w.chat) continue;
+  pane(w.chat.surface, {
+    shell: true,
+    body: () => [
+      zsh(w.title, "seamux chat-relay --pane " + w.chat.surface.slice(0, 8).toLowerCase() + " -- claude -p --input-format stream-json …"),
+      C.dim("relay: claude started, listening for the app"),
+      C.dim("relay: app attached (full)"),
+    ],
+    prompt: () => null,
+  });
+}
+
 const THEME = { background: "#17181b", foreground: "#d8d8dc", cursor: "#d8d8dc" };
 
 function screenLines(p) {
@@ -320,6 +335,28 @@ function tiles() {
       owner: w.agent && w.plan ? w.plan.slug : null,
       outside: false,
     });
+    if (w.chat) {
+      const c = chatOf(w.chat.surface);
+      out.push({
+        surface: w.chat.surface,
+        workspace: w.id,
+        workspace_title: w.title,
+        label: "Chat",
+        cwd: treeOf(w),
+        agent: "claude",
+        state: c.pending.size ? "needs_input" : c.running ? "working" : "idle",
+        lines: [],
+        error: null,
+        color: w.color,
+        since: ago(3),
+        running: null,
+        bell: false,
+        root: treeOf(w),
+        owner: null,
+        outside: false,
+        view: "chat",
+      });
+    }
     if (w.shell) {
       out.push({
         surface: w.shell.surface,
@@ -1151,7 +1188,7 @@ const ptys = new Map();
 /** The workspace a pane's terminal (by pty id) is in. */
 function wsOfPty(id) {
   const t = ptys.get(id);
-  return t ? ws.find((w) => w.surface === t.surface || w.shell?.surface === t.surface) : undefined;
+  return t ? ws.find((w) => w.surface === t.surface || w.shell?.surface === t.surface || w.chat?.surface === t.surface) : undefined;
 }
 let nextPty = 1;
 const enc = new TextEncoder();
@@ -1380,7 +1417,7 @@ function chatOf(surface) {
 // Ids get the turn's number, so a turn played twice never repeats one.
 function chatEmit(c, e) {
   const ev = { ...e, seq: c.next++ };
-  for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent_tool_use_id", "task_id"]) {
+  for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent", "task_id"]) {
     if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
   }
   if (ev.kind === "init") c.session = ev.session_id;
@@ -1486,6 +1523,8 @@ const chatHandlers = {
     return {};
   },
   chat_set: () => ({}),
+  // The demo's relays never go away: a Resume finds one running.
+  chat_resume: () => { throw "the chat is still running"; },
 };
 
 const handlers = {
