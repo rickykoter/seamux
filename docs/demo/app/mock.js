@@ -1433,6 +1433,7 @@ const chatHandlers = {
     c.listeners.set(id, send);
     return id;
   },
+  chat_reset: () => { for (const c of chats.values()) c.listeners.clear(); return null; },
   chat_detach: ({ id }) => { for (const c of chats.values()) c.listeners.delete(id); return null; },
   chat_send: ({ surfaceId, text, sender }) => {
     const c = chatOf(surfaceId);
@@ -1450,8 +1451,10 @@ const chatHandlers = {
     if (!c.pending.has(requestId)) throw "already answered";
     c.pending.delete(requestId);
     chatEmit(c, { kind: "answered", request_id: requestId, ...(by ? { by } : {}) });
+    // A stop in the meantime ends the turn: the step runs only if it is
+    // still the one playing.
     const go = c.playing;
-    if (go) setTimeout(go, 60);
+    if (go) setTimeout(() => c.playing === go && go(), 60);
     return {};
   },
   chat_interrupt: ({ surfaceId }) => {

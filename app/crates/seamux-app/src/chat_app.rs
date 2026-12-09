@@ -47,8 +47,9 @@ fn socket(surface: &str) -> Result<PathBuf, String> {
 pub const GONE: &str = r#"{"op":"relay_gone"}"#;
 
 /// Follow `c` until its relay closes or `emit` says the page went away:
-/// the hello first, then every line as the relay sent it. True when the
-/// relay closed (the caller then tells the page it is gone).
+/// the hello first, then every line as the relay sent it (one that is not
+/// JSON is skipped: the relay is still there). True when the relay closed
+/// (the caller then tells the page it is gone).
 pub fn pump(mut c: Conn, emit: impl Fn(&str) -> bool) -> bool {
     if !emit(&c.hello.to_string()) {
         return false;
@@ -60,6 +61,7 @@ pub fn pump(mut c: Conn, emit: impl Fn(&str) -> bool) -> bool {
                     return false;
                 }
             }
+            Err(e) if e.starts_with(crew_core::deliver::BAD_LINE) => continue,
             Err(_) => return true,
         }
     }
@@ -107,6 +109,18 @@ pub async fn chat_attach(surface_id: String, after: Option<u64>, on_event: Chann
 #[tauri::command]
 pub async fn chat_detach(id: u32) {
     if let Some(a) = attached().lock().unwrap().remove(&id) {
+        a.detached.store(true, Ordering::SeqCst);
+        let _ = a.closer.shutdown(Shutdown::Both);
+    }
+}
+
+/// End every attachment: the page calls it as it loads, so one a reload
+/// left behind (its page gone without a chat_detach) does not wait for the
+/// chat's next event to notice.
+#[tauri::command]
+pub async fn chat_reset() {
+    let all: Vec<Attached> = attached().lock().unwrap().drain().map(|(_, a)| a).collect();
+    for a in all {
         a.detached.store(true, Ordering::SeqCst);
         let _ = a.closer.shutdown(Shutdown::Both);
     }
@@ -222,6 +236,47 @@ mod tests {
         crew_core::deliver::to_chat(&s, &crew_core::deliver::Message::Text { text: "two".into(), sender: None }).unwrap();
         let first = c.line().unwrap();
         assert!(first["event"]["seq"].as_u64().unwrap() >= next, "nothing the page had: {first}");
+        relay.stop();
+    }
+
+    #[test]
+    fn a_line_that_is_not_json_is_skipped_and_the_follow_goes_on() {
+        // A stand-in relay: a hello, a bad line, an event, then it closes.
+        let s = std::path::PathBuf::from(format!("/tmp/app-bad-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let l = std::os::unix::net::UnixListener::bind(&s).unwrap();
+        let srv = std::thread::spawn(move || {
+            use std::io::{BufRead, Write};
+            let (mut c, _) = l.accept().unwrap();
+            let mut hi = String::new();
+            std::io::BufReader::new(c.try_clone().unwrap()).read_line(&mut hi).unwrap();
+            writeln!(c, r#"{{"op":"hello","protocol":{},"next_seq":2}}"#, crew_core::chat::relay::PROTOCOL).unwrap();
+            writeln!(c, "not json at all").unwrap();
+            writeln!(c, r#"{{"op":"event","event":{{"seq":1,"kind":"status"}}}}"#).unwrap();
+        });
+        let c = Conn::open_after(&s, "app", None, false).unwrap();
+        let seen = Mutex::new(Vec::<String>::new());
+        let gone = pump(c, |l| { seen.lock().unwrap().push(l.to_string()); true });
+        srv.join().unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert!(gone, "the close still ends it");
+        assert_eq!(seen.len(), 2, "the hello and the event, the bad line skipped: {seen:?}");
+        assert!(seen[1].contains("\"status\""));
+        let _ = std::fs::remove_file(&s);
+    }
+
+    #[test]
+    fn a_reset_ends_every_attachment_without_relay_gone() {
+        let (relay, s) = fake_chat("app-reset");
+        let c = Conn::open_after(&s, "app", None, false).unwrap();
+        c.follow().unwrap();
+        let detached = Arc::new(AtomicBool::new(false));
+        attached().lock().unwrap().insert(9999, Attached { closer: c.closer().unwrap(), detached: detached.clone() });
+        let t = std::thread::spawn(move || pump(c, |_| true));
+        tauri::async_runtime::block_on(chat_reset());
+        assert!(t.join().unwrap(), "the pump ends");
+        assert!(detached.load(Ordering::SeqCst), "marked detached, so no relay_gone is sent");
+        assert!(!attached().lock().unwrap().contains_key(&9999));
         relay.stop();
     }
 

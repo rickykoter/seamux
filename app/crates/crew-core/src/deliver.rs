@@ -19,6 +19,10 @@ use std::time::Duration;
 /// How a delivery that waits behind a running turn begins.
 pub const QUEUED: &str = "queued in the chat";
 
+/// How a line that is not JSON is reported by `Conn::line`: the
+/// connection is still good, and a follower skips it.
+pub const BAD_LINE: &str = "the chat's relay sent a bad line";
+
 /// How long a chat relay has to answer.
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -191,7 +195,7 @@ impl Conn {
         let mut s = String::new();
         match self.r.read_line(&mut s) {
             Ok(0) => Err("the chat's relay closed the connection".into()),
-            Ok(_) => serde_json::from_str(&s).map_err(|e| format!("the chat's relay sent a bad line: {e}")),
+            Ok(_) => serde_json::from_str(&s).map_err(|e| format!("{BAD_LINE}: {e}")),
             Err(e) => Err(format!("the chat's relay did not answer: {e}")),
         }
     }
