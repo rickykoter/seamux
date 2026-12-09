@@ -16,6 +16,7 @@ import { placeFor } from "./linkroute";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
+import { chatFlow } from "./chat_rail";
 
 type IntentServer = { origin: string | null; up: boolean; reason: string | null };
 
@@ -707,6 +708,8 @@ type Tab = {
   shown?: Shown;
   /** A local web page's URL, framed as it is (openWeb). */
   web?: string;
+  /** An element the app draws (chat_phase.ts's phase surfaces), shown as it is. */
+  own?: HTMLElement;
   /** Where the side column's icon sends it (panelinks.ts openElsewhere). */
   away?: Away | null;
   /** Where its page says it is (inject/nav.js), and how far down to go once it loads. */
@@ -1212,6 +1215,8 @@ export class Sheet {
     this.body.classList.toggle("with-chat", !!t);
     this.fold();
     if (t) this.chat.show(t, this.paneTiles());
+    // The chat's workflow views follow this pane, in this sheet.
+    chatFlow.place(this, t?.view === "chat" ? t : undefined);
   }
 
   /** Show a file's content: images as an image, HTML with scripts off, PDFs framed. */
@@ -1264,6 +1269,36 @@ export class Sheet {
       t.away = away;
     } else this.addTab({ key, kind: kindOf(key), label: p.title, state: "", waiting: false, now: false, el: null, page: p, away });
     this.select(key, true);
+  }
+
+  // ---- hooks for the chat's workflow views (chat_rail.ts, chat_phase.ts) ----
+
+  /** Keep a tab `key` holding `el`, an element the app draws, under `kind`'s
+   *  group, without showing it. A second call updates its label. */
+  surface(key: string, kind: string, label: string, el: HTMLElement): void {
+    const t = this.tabs.find((x) => x.key === key);
+    if (t) {
+      if (t.label !== label) {
+        t.label = label;
+        this.drawTabs();
+      }
+      return;
+    }
+    this.addTab({ key, kind, label, state: "", waiting: false, now: false, el: null, own: el });
+    this.drawTabs();
+  }
+
+  /** Show tab `key` because the session's phase moved there: not over a tab
+   *  the person picked (`hand` is their own click on the rail), and never
+   *  moving focus. False while no such tab is open yet. */
+  follow(key: string, hand = false): boolean {
+    const t = this.tabs.find((x) => x.key === bareOf(key));
+    if (!t) return false;
+    if (this.active === t.key) return true;
+    if (this.byHand && !hand) return true;
+    if (hand) this.pageHidden = false;
+    this.select(t.key, hand);
+    return true;
   }
 
   /** Open the sheet for a place: another place starts its tabs afresh. */
@@ -1354,6 +1389,8 @@ export class Sheet {
     this.byHand = false;
     this.picked = "";
     this.pageHidden = false;
+    // The chat's phase pages went with the tabs: each pane follows its phase again.
+    chatFlow.forget();
   }
 
   /** The tabs: the Wake, this workspace's open pages, then the rest opened here. */
@@ -1959,6 +1996,11 @@ export class Sheet {
     box.className = "sheet-pane";
     t.el = box;
     this.stack.append(box);
+    if (t.own) {
+      box.classList.add("own");
+      box.append(t.own);
+      return;
+    }
     if (t.web) {
       const url = t.web;
       const bar = document.createElement("div");

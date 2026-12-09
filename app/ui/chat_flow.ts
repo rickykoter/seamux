@@ -421,6 +421,49 @@ export function flowOf(c: Chat, ws: WsView, seen: Set<Phase> = new Set()): Flow 
   return { kind, entered: PHASES.filter((p) => on.has(p)), now, target, tags };
 }
 
+/** The steps a plan's rail shows after the ones entered, dimmed, as the
+ *  chart drew them: a plan goes on to Ship. A quick fix shows none: Review
+ *  and Ship join only if it takes them. */
+export function upcoming(f: Flow): Phase[] {
+  if (f.kind !== "plan") return [];
+  const last = Math.max(...f.entered.map((p) => PHASES.indexOf(p)));
+  return PHASES.slice(last + 1);
+}
+
+/** The page a rail step opens when the person clicks it: the phase's page
+ *  as it stands now, or null when that phase has none yet. */
+export function targetFor(p: Phase, f: Flow, ws: WsView): Target | null {
+  const plan = ws.plan && ws.plan.phase !== "closed" ? ws.plan : null;
+  if (p === f.now) return f.target;
+  if (p === "plan") return plan ? { kind: "page", path: `/plan/${plan.slug}${plan.phase === "review" ? ".review.html" : ""}` } : f.kind === "plan" ? { kind: "draft" } : null;
+  if (p === "build") return plan ? { kind: "page", path: `/plan/${plan.slug}` } : f.kind === "quick" ? { kind: "quick" } : null;
+  if (p === "review") {
+    const r = liveReview(ws) ?? [...ws.reviews].sort((a, b) => b.since - a.since)[0];
+    return r ? { kind: "page", path: `/review/${r.id}` } : null;
+  }
+  return f.entered.includes("ship") ? { kind: "ship" } : null;
+}
+
+/** The rail's words after its steps: where the phase stands, then tags. */
+export function railNote(f: Flow, ws: WsView, d: Draft | null): string {
+  const parts: string[] = [];
+  const plan = ws.plan;
+  const review = liveReview(ws);
+  if (f.now === "plan" && !plan && d?.started) {
+    const tick = (b: boolean) => (b ? " ✓" : "");
+    const answered = d.forks.filter((x) => x.answered).length;
+    parts.push(`Challenge${tick(!!d.challenge?.answered)}`, `Survey${tick(d.reads > 0)}`);
+    if (d.scouts.started) parts.push(`Scouts ${d.scouts.done}/${d.scouts.started}`);
+    if (d.forks.length) parts.push(`Forks ${answered}/${d.forks.length}`);
+  } else if (f.now === "plan" && plan?.phase === "review") parts.push("alignment check");
+  else if (f.now === "build" && plan && plan.total) parts.push(`inc ${plan.n} of ${plan.total}${plan.open ? "" : " next"}`);
+  else if (f.now === "review" && review) {
+    const bits = [review.open ? `${review.open} open` : "", review.addressed ? `${review.addressed} to close` : ""].filter(Boolean);
+    parts.push(bits.join(", "));
+  } else if (f.now === "ship" && ws.pr?.n) parts.push(`PR #${ws.pr.n}${ws.pr.ci ? ` · CI ${ws.pr.ci}` : ""}`);
+  return [...parts.filter(Boolean), ...f.tags].join(" · ");
+}
+
 /** The phases a rail keeps across frames: what it showed, plus now's. */
 export function remember(seen: Set<Phase>, f: Flow): Set<Phase> {
   return new Set([...seen, ...f.entered]);

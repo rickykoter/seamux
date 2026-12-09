@@ -1,0 +1,202 @@
+// A chat pane's phase rail, above its feed, and the Sheet's page tab
+// following the phase. chat_flow.ts works out the phases from the chat
+// (ChatView.onState) and the workspace's slice of views:frame; this draws the
+// rail and asks the Sheet (sheet.ts follow) to show the phase's page: a
+// plugin's /plan or /review page, or a surface chat_phase.ts draws. The
+// follow yields to a tab the person picked and never moves focus.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Chat } from "./chat_model";
+import type { ChatView } from "./chat";
+import type { Sheet } from "./sheet";
+import type { Tile } from "./tiles";
+import type { FamilyBrief } from "./family";
+import { draftOf, flowOf, railNote, remember, targetFor, upcoming, type Flow, type Phase, type Target, type WsView } from "./chat_flow";
+import { DraftSurface } from "./chat_phase";
+import "./chat_flow.css";
+
+/** views.rs's briefs, as views:frame carries them. */
+type PlanBrief = { ws: string; slug: string; phase: string; done: number; total: number; n: number; open: boolean; touched: number };
+type ReviewBrief = { ws: string; id: string; open: number; addressed: number; since: number };
+type PrBrief = { n: string; state: string; ci: string };
+type Views = { plans?: PlanBrief[]; reviews?: ReviewBrief[]; pr?: Record<string, PrBrief>; families?: FamilyBrief[] };
+
+const NAMES: Record<Phase, string> = { plan: "Plan", build: "Build", review: "Review", ship: "Ship" };
+/** The Sheet's tab for the plan before render. */
+const DRAFT_KEY = "flow:draft";
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** The Sheet's tab key for a target, or "" when no surface for it is drawn yet. */
+function keyOf(t: Target | null): string {
+  if (!t) return "";
+  if (t.kind === "page") return t.path;
+  if (t.kind === "draft") return DRAFT_KEY;
+  return "";
+}
+
+class ChatFlow {
+  private view: ChatView | null = null;
+  private sheet: Sheet | null = null;
+  private tile: Tile | undefined;
+  private chat: Chat | null = null;
+  private surface = "";
+  private views: Views = {};
+  private rail = el("nav", "chat-rail");
+  private railSig = "";
+  /** The phases each chat pane's rail has shown, by surface. */
+  private seen = new Map<string, Set<Phase>>();
+  /** The page each chat pane last followed to, by surface. */
+  private went = new Map<string, string>();
+  private draft = new DraftSurface();
+  private started = false;
+
+  constructor() {
+    this.rail.setAttribute("aria-label", "The session's phases");
+    this.rail.hidden = true;
+  }
+
+  /** The chat view (native.ts makes one, and reuses it for every chat pane). */
+  attach(v: ChatView): void {
+    this.view = v;
+    v.top.append(this.rail);
+    v.onState = (c, surface) => {
+      this.chat = c;
+      this.surface = surface;
+      this.update();
+    };
+    this.start();
+  }
+
+  /** The Sheet shows `tile` (a chat pane), or no chat (undefined). */
+  place(sheet: Sheet, tile: Tile | undefined): void {
+    this.sheet = sheet;
+    this.tile = tile;
+    this.update();
+  }
+
+  /** The Sheet started its tabs afresh (Sheet.reset): the phase pages
+   *  followed went with them, so each pane follows its phase again. */
+  forget(): void {
+    this.went.clear();
+  }
+
+  private start(): void {
+    if (this.started) return;
+    this.started = true;
+    void listen<Views>("views:frame", (e) => {
+      this.views = e.payload ?? {};
+      this.update();
+    });
+    void invoke<Views | null>("views_frame").then((v) => {
+      if (v) this.views = v;
+      this.update();
+    }, () => {});
+  }
+
+  /** The workspace's slice of views:frame: its plan (the one this pane owns
+   *  first), its reviews, its PR, and its family role. */
+  private ws(t: Tile): WsView {
+    const plans = (this.views.plans ?? []).filter((p) => p.ws === t.workspace);
+    const p = plans.find((x) => x.slug === t.owner) ?? plans[0] ?? null;
+    const reviews = (this.views.reviews ?? []).filter((r) => r.ws === t.workspace).map((r) => ({ id: r.id, open: r.open, addressed: r.addressed, since: r.since }));
+    const pr = this.views.pr?.[t.workspace] ?? null;
+    let family: WsView["family"] = "";
+    if (p) {
+      for (const f of this.views.families ?? []) {
+        if (f.parent === p.slug) family = "parent";
+        else if (f.members.some((m) => m.slug === p.slug)) family = "child";
+      }
+    }
+    return { plan: p ? { slug: p.slug, phase: p.phase, n: p.n, open: p.open, done: p.done, total: p.total } : null, reviews, pr, family };
+  }
+
+  private update(): void {
+    const t = this.tile;
+    const c = this.chat;
+    if (!t || !c || !this.surface || t.surface !== this.surface) {
+      this.rail.hidden = true;
+      // Shown again, the rail draws afresh.
+      this.railSig = "";
+      return;
+    }
+    const ws = this.ws(t);
+    const f = flowOf(c, ws, this.seen.get(this.surface));
+    this.seen.set(this.surface, remember(this.seen.get(this.surface) ?? new Set(), f));
+    const d = f.kind === "plan" ? draftOf(c) : null;
+    this.drawRail(f, ws, d);
+    if (d && (f.target?.kind === "draft" || this.went.get(this.surface) === DRAFT_KEY)) this.draft.update(d);
+    this.follow(f.target);
+  }
+
+  /** Show the phase's page when the phase moved to another one. */
+  private follow(target: Target | null): void {
+    const sheet = this.sheet;
+    const key = keyOf(target);
+    // Sheet.reset (forget) is the only way a followed draft tab goes.
+    if (!sheet || !key || this.went.get(this.surface) === key) return;
+    if (key === DRAFT_KEY) sheet.surface(DRAFT_KEY, "plan", "draft", this.draft.el);
+    // No tab for it yet (views:frame has not brought the page): next time.
+    if (sheet.follow(key)) this.went.set(this.surface, key);
+  }
+
+  private drawRail(f: Flow, ws: WsView, d: ReturnType<typeof draftOf> | null): void {
+    const next = upcoming(f);
+    const note = railNote(f, ws, d);
+    // The steps' targets are in it: one rail serves every chat pane, and
+    // two panes at the same phase open different pages.
+    const targets = f.entered.map((p) => targetFor(p, f, ws));
+    const sig = JSON.stringify([this.surface, f.entered, f.now, next, note, targets]);
+    if (sig === this.railSig) return;
+    this.railSig = sig;
+    this.rail.hidden = !f.entered.length;
+    if (this.rail.hidden) {
+      this.rail.replaceChildren();
+      return;
+    }
+    const steps: Node[] = [];
+    for (const p of [...f.entered, ...next]) {
+      if (steps.length) steps.push(el("span", "chat-rail-ln"));
+      const entered = f.entered.includes(p);
+      const cls = p === f.now ? "now" : entered ? "done" : "next";
+      const b = el("button", `chat-rail-st ${cls}`);
+      b.type = "button";
+      b.append(el("i"), document.createTextNode(NAMES[p]));
+      if (p === f.now) b.setAttribute("aria-current", "step");
+      // Only a target the app can show yet: a page or the draft.
+      const to = entered ? targetFor(p, f, ws) : null;
+      const target = to && (to.kind === "page" || to.kind === "draft") ? to : null;
+      b.disabled = !target;
+      b.title = !entered ? `${NAMES[p]}: not yet` : target ? `Show ${NAMES[p]}'s page` : `${NAMES[p]} has no page yet`;
+      b.addEventListener("click", () => target && this.open(target));
+      steps.push(b);
+    }
+    const n = el("span", "chat-rail-note", note);
+    n.title = note;
+    this.rail.replaceChildren(...steps, el("span", "chat-rail-sp"), n);
+  }
+
+  /** A rail step the person clicked: its page, as theirs. */
+  private open(target: Target): void {
+    const sheet = this.sheet;
+    const t = this.tile;
+    if (!sheet || !t) return;
+    if (target.kind === "page") {
+      void sheet.open({ path: target.path, title: target.path.split("/").pop() ?? target.path, workspace: t.workspace });
+      return;
+    }
+    if (target.kind === "draft") {
+      if (this.chat) this.draft.update(draftOf(this.chat));
+      sheet.surface(DRAFT_KEY, "plan", "draft", this.draft.el);
+      sheet.follow(DRAFT_KEY, true);
+    }
+  }
+}
+
+/** The one controller: native.ts attaches the chat view, sheet.ts places it. */
+export const chatFlow = new ChatFlow();

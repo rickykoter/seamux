@@ -28,6 +28,7 @@ import { PaneCat } from "./panecat";
 import { LabPanel, labStore, ScrollStats, type LabStore } from "./scrolllab";
 import { onShown } from "./seen";
 import { ChatView } from "./chat";
+import { chatFlow } from "./chat_rail";
 
 // A page that starts (or reloads) owns no terminal yet: any its last life
 // left attached would keep its tmux client, and its size, for nothing.
@@ -1321,6 +1322,8 @@ export class TermSlot {
     if (!this.chatView) {
       this.chatView = new ChatView();
       this.chatView.onNote = (m) => this.onNote(m);
+      // Its phase rail, workflow cards and page follow.
+      chatFlow.attach(this.chatView);
     }
     this.native.stop();
     this.native.shareChat(() => this.onHandover());

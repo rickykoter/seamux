@@ -4,7 +4,7 @@
 // spike or a quick fix did. Each tell-tale string is a golden case copied
 // from the tool that prints it. A pure module, which Node runs as TypeScript.
 import { apply, fresh, toolDiff, type Chat, type Item, type Tool } from "./chat_model.ts";
-import { classify, draftOf, editCounts, flowOf, peerOf, quickOf, remember, sameTarget, shellWords, spikeOf, type Phase, type WsView } from "./chat_flow.ts";
+import { classify, draftOf, editCounts, railNote, targetFor, upcoming, flowOf, peerOf, quickOf, remember, sameTarget, shellWords, spikeOf, type Phase, type WsView } from "./chat_flow.ts";
 
 let pass = 0;
 let fail = 0;
@@ -240,6 +240,31 @@ for (const [name, input] of [
   ok("a delivered plan whose delivery review has findings open: Review", deliveryReview.now === "review" && sameTarget(deliveryReview.target, { kind: "page", path: "/review/coupons" }) && deliveryReview.entered.includes("ship"), deliveryReview);
   const closedPr = flowOf(c, { ...NONE, plan: plan("implementing", true), pr: { n: "9", state: "closed", ci: "" } });
   ok("a closed PR does not ship", closedPr.now === "build" && !closedPr.entered.includes("ship"), closedPr);
+}
+
+// ---- the rail: upcoming steps, a step's page, its words ----
+{
+  const c = chat((_, call) => call("Skill", { skill: "deep-plan" }));
+  const plan = (phase: string, open = false, n = 2) => ({ slug: "coupons", phase, n, open, done: 1, total: 3 });
+  const ws: WsView = { ...NONE, plan: plan("implementing", true) };
+  const f = flowOf(c, ws);
+  ok("upcoming: a plan building shows Review and Ship ahead", upcoming(f).join() === "review,ship", upcoming(f));
+  const q = flowOf(chat((_, call) => call("Edit", { file_path: `${CWD}/a.ts`, old_string: "a", new_string: "b" })), NONE);
+  ok("upcoming: a quick fix shows nothing ahead", upcoming(q).length === 0);
+  ok("a step's page: Plan opens the plan page, Build too", sameTarget(targetFor("plan", f, ws), { kind: "page", path: "/plan/coupons" }) && sameTarget(targetFor("build", f, ws), { kind: "page", path: "/plan/coupons" }));
+  ok("a step's page: Review with no review yet has none", targetFor("review", f, ws) === null);
+  const ws2: WsView = { ...ws, reviews: [{ id: "coupons-inc1", open: 0, addressed: 0, since: 4 }] };
+  ok("a step's page: Review opens the last review, closed or not", sameTarget(targetFor("review", f, ws2), { kind: "page", path: "/review/coupons-inc1" }));
+  ok("a step's page: a quick fix's Build is its own page", targetFor("build", q, NONE)?.kind === "quick");
+  ok("note: building, the increment", railNote(f, ws, null) === "inc 2 of 3", railNote(f, ws, null));
+  ok("note: between increments, the next", railNote(flowOf(c, { ...NONE, plan: plan("implementing", false) }), { ...NONE, plan: plan("implementing", false) }, null) === "inc 2 of 3 next");
+  ok("note: a quick fix", railNote(q, NONE, null) === "no plan");
+  const rws: WsView = { ...ws, reviews: [{ id: "r", open: 1, addressed: 2, since: 1 }] };
+  ok("note: a review's counts", railNote(flowOf(c, rws), rws, null) === "1 open, 2 to close", railNote(flowOf(c, rws), rws, null));
+  const sws: WsView = { ...NONE, plan: plan("delivery"), pr: { n: "352", state: "open", ci: "fail" } };
+  ok("note: shipping, the PR and its CI", railNote(flowOf(c, sws), sws, null) === "PR #352 · CI fail");
+  const draft = { started: true, challenge: { question: "q", header: "", answer: "a", answered: true }, reads: 3, scouts: { started: 3, done: 2 }, forks: [{ question: "f", header: "", answer: "", answered: true }, { question: "g", header: "", answer: "", answered: false }], rendered: "" };
+  ok("note: before render, the progress", railNote(flowOf(c, NONE), NONE, draft) === "Challenge ✓ · Survey ✓ · Scouts 2/3 · Forks 1/2", railNote(flowOf(c, NONE), NONE, draft));
 }
 
 // ---- the plan's progress before render ----

@@ -56,6 +56,9 @@ const params = new URLSearchParams(location.search);
 const intentArg = params.get("intent") ?? "";
 const boardFromIntent = params.get("board") === "intent";
 const backend = "tmux";
+/** ?chat=plan: the chat workspace has no plan yet, and its first message
+ *  starts one (chat_rail.ts's Plan step and the Plan draft tab). */
+const chatPlanning = params.get("chat") === "plan";
 /** Surfaces of the panes that are not native (?plain=<workspace keys>). */
 const plainPanes = new Set((params.get("plain") ?? "").split(",").filter(Boolean).map((k) => byKey[k]?.surface).filter(Boolean));
 const demoCfg = window.__SEAMUX_DEMO__ ?? { intentPort: 0 };
@@ -519,7 +522,7 @@ function wakeRows() {
 }
 const strip = ({ _ws, _at, ...r }) => r;
 
-const plans = () => ws.filter((w) => w.plan).map((w) => ({ ws: w.id, ...w.plan, touched: ago(Math.min(w.sinceMin, 30)) }));
+const plans = () => ws.filter((w) => w.plan && !(chatPlanning && w.chat)).map((w) => ({ ws: w.id, ...w.plan, touched: ago(Math.min(w.sinceMin, 30)) }));
 const reviews = () =>
   [
     { ws: W.api.id, id: "rv-coupons-inc1", plan: "demo-coupons", inc: 1, open: 0, addressed: 1, closed: 3, since: ago(66) },
@@ -1464,7 +1467,19 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
-const chatTurns = () => [CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI];
+const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+// ?chat=plan's first turn: deep-plan starts and reads the code, in
+// model.rs's event shapes.
+const CHAT_DEEP_PLAN = [
+  { kind: "message_start", message_id: "dp1" },
+  { kind: "tool_call", id: "dp-skill", name: "Skill", input: { skill: "deep-plan:deep-plan" }, message_id: "dp1" },
+  { kind: "tool_result", tool_use_id: "dp-skill", content: "Launching skill: deep-plan:deep-plan" },
+  { kind: "tool_call", id: "dp-read", name: "Read", input: { file_path: "/work/web/checkout/form.ts" }, message_id: "dp1" },
+  { kind: "tool_result", tool_use_id: "dp-read", content: "export function CheckoutForm() {}" },
+  { kind: "message_start", message_id: "dp2" },
+  { kind: "text", message_id: "dp2", index: 0, text: "Before I plan, one challenge to the goal." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 900, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
 const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const chats = new Map();
 let chatNext = 1;

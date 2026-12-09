@@ -1,0 +1,43 @@
+/* The chat's workflow views: the phase rail above the feed (chat_rail.ts)
+   and the phase surfaces in the Sheet's page tab (chat_phase.ts). Colours
+   are the theme's tokens, as in chat.css, so the light theme follows. */
+
+/* The rail: the phases entered, the current one filled, a plan's later
+   steps dimmed, and where the phase stands at the end. */
+.chat-top:empty { display: none; }
+.chat-rail { display: flex; align-items: center; gap: 3px; padding: 6px 12px; background: var(--ef-bg-dim); border-bottom: 1px solid var(--ef-line); font-size: var(--fs-1); color: var(--ef-text-faint); white-space: nowrap; overflow: hidden; }
+.chat-rail[hidden] { display: none; }
+.chat-rail-st { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; cursor: pointer; transition: background-color 180ms ease, color 180ms ease; }
+.chat-rail-st i { width: 7px; height: 7px; border-radius: 50%; background: var(--ef-line2); transition: background-color 180ms ease; }
+.chat-rail-st.done { color: var(--ef-text-green); }
+.chat-rail-st.done i { background: var(--ef-green); }
+.chat-rail-st.now { color: var(--role-on-primary); background: var(--role-primary); font-weight: 600; }
+.chat-rail-st.now i { background: var(--role-on-primary); }
+.chat-rail-st.next { opacity: 0.7; cursor: default; }
+.chat-rail-st:disabled { cursor: default; }
+.chat-rail-st:not(:disabled):not(.now):hover { background: var(--ef-bg1); }
+.chat-rail-st:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.chat-rail-ln { flex: none; width: 10px; height: 1px; background: var(--ef-line2); }
+.chat-rail-sp { flex: 1; }
+.chat-rail-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* A phase surface in the page tab. */
+.sheet-pane.own { overflow-y: auto; }
+.flow-surface { padding: 16px 18px 24px; color: var(--ef-text); font-size: var(--fs-3); line-height: 1.45; max-width: 760px; }
+.flow-head { margin-bottom: 12px; }
+.flow-title { margin: 0; font-size: var(--fs-4); }
+.flow-sub { margin: 2px 0 0; color: var(--ef-text-faint); font-size: var(--fs-2); }
+.flow-sec { padding: 10px 0; border-top: 1px solid var(--ef-line); }
+.flow-h { margin: 0 0 6px; font-size: var(--fs-1); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ef-text-dim); }
+.flow-line, .flow-none { margin: 0; }
+.flow-none { color: var(--ef-text-faint); }
+.flow-fork { padding: 6px 0; }
+.flow-fork + .flow-fork { border-top: 1px dashed var(--ef-line); }
+.flow-q { margin: 2px 0 0; font-weight: 600; }
+.flow-a { margin: 2px 0 0; color: var(--ef-text-dim); }
+.flow-fork.waits .flow-a { color: var(--role-attend-t); }
+.flow-chip { display: inline-block; padding: 0 6px; border-radius: 8px; background: var(--ef-bg1); color: var(--ef-text-dim); font-size: var(--fs-1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-rail-st, .chat-rail-st i { transition: none; }
+}
