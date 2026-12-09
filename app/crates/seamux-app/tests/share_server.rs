@@ -568,10 +568,11 @@ fn a_live_channel_carries_prompts_and_a_closed_one_falls_back_to_paste() {
     // The channel closes (Claude exited) and a prompt comes at once: whether
     // its write fails or the link noticed first, it goes back to the paste
     // path and waits for the hold, never pasted into the bare shell.
+    let _ = w.shutdown(std::net::Shutdown::Both);
     drop((w, r));
     c.text(json!({"t": "prompt", "text": "two"}));
     let two = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
-    assert!(prompts_until(&mut c, two, "held").is_some(), "a paste waits for the hold");
+    assert!(prompts_until(&mut c, two, "held").is_some(), "a paste waits for the hold (channel={}, prompts={:?})", s.state().channel, s.state().prompts);
     assert!(pasted.lock().unwrap().is_empty());
     assert_eq!(s.state().channel, "none");
     // The channel is still there: the share connects again and probes at

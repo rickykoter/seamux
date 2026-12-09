@@ -338,10 +338,28 @@ impl Pty {
         cmd.args(args).stdin(io(&slave)?).stdout(io(&slave)?).stderr(io(&slave)?).env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
         // Inside tmux the app's own variables would mislead tmux.
         cmd.env_remove("TMUX").env_remove("TMUX_PANE");
+        // Read the descriptor limit before fork so pre_exec calls only
+        // async-signal-safe functions.
+        let max_fd = {
+            // SAFETY: sysconf(_SC_OPEN_MAX) is a read-only query.
+            let n = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
+            if n <= 0 { 1024 } else { n.min(4096) as libc::c_int }
+        };
         // SAFETY: only async-signal-safe calls between fork and exec.
         unsafe {
             use std::os::unix::process::CommandExt;
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
+                // `pre_exec` forces fork+exec on macOS (bypassing
+                // POSIX_SPAWN_CLOEXEC_DEFAULT). Close any non-stdio descriptor
+                // that lacks FD_CLOEXEC (e.g. an accept() or openpty() fd from
+                // another thread caught before its fcntl ran), while leaving
+                // FD_CLOEXEC descriptors (including std's exec-error pipe) alone.
+                for fd in 3..max_fd {
+                    let flags = libc::fcntl(fd, libc::F_GETFD);
+                    if flags >= 0 && (flags & libc::FD_CLOEXEC) == 0 {
+                        libc::close(fd);
+                    }
+                }
                 if libc::setsid() < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -721,5 +739,30 @@ mod tests {
         host.close();
         tmux(&sock, &["kill-server"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A non-CLOEXEC descriptor open in the parent (such as a socket or PTY
+    /// created on another thread in the window before fcntl(FD_CLOEXEC)) must
+    /// not be inherited by a child spawned through Pty::spawn.
+    #[test]
+    fn spawned_pty_child_does_not_inherit_non_cloexec_descriptors() {
+        let mut fds = [0 as libc::c_int; 2];
+        // SAFETY: pipe writes two new descriptors into `fds` without FD_CLOEXEC.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: `fds` are valid open descriptors we own.
+        let (mut rd, wr) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
+        let mut pty = Pty::spawn("sleep", &["10"], 80, 24).expect("spawn sleep");
+        // Drop the parent's write end while `sleep 10` is still alive. If the
+        // child inherited `wr`, reading `rd` would block for 10 seconds instead
+        // of returning EOF immediately.
+        drop(wr);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = [0u8; 1];
+            let _ = tx.send(rd.read(&mut b));
+        });
+        let got = rx.recv_timeout(Duration::from_secs(2));
+        pty.close();
+        assert!(matches!(got, Ok(Ok(0))), "child inherited parent's non-CLOEXEC pipe fd: {got:?}");
     }
 }
