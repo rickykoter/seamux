@@ -1683,7 +1683,7 @@ fn post_via_lookout(
     let has_notes = notes.values().any(|v| !v.trim().is_empty());
     let trim_intro = intro.trim();
     let payload;
-    let stdin = if has_notes || trim_intro.starts_with("--") {
+    let stdin = if has_notes || trim_intro.starts_with('-') {
         args.extend(["--post-json", "-", "--json"]);
         payload = serde_json::json!({ "intro": intro, "notes": notes }).to_string();
         Some(payload.as_str())

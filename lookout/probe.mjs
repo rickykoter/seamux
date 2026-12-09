@@ -2160,7 +2160,8 @@ if (want("page script")) {
      js.includes('return { go, title: (g.detail ? g.detail + " " : "") +') && !js.includes("`blocked · ${counts} open`") &&
      js.includes("gate: { cls: g.cls, text: g.text, title: gt.title, go: gt.go }") && app.includes("gate.title = p.gate.title;"));
   ok("app: one findings control, \"N open ▾\" or \"N open · M picked ▾\": no Findings ▸ beside an Act ▾, and the gate pill keeps the counts by severity",
-     app.includes('const words = total ? `${total} open${n ? ` · ${n} picked` : ""}` : "No open findings";') &&
+     app.includes('? `${total} open${n ? ` · ${n} picked` : ""}`') &&
+     app.includes(': threads.length') &&
      !app.includes('`${total} finding${total === 1 ? "" : "s"}') &&
      app.includes('} else toggle.textContent = `${words} ▾`;') &&
      !app.includes("`Findings ${open ? \"▾\" : \"▸\"}`") && !app.includes("r-act-btn") && !app.includes("Act on ${n} picked") &&
@@ -2223,7 +2224,8 @@ if (want("page script")) {
      app.includes("const pageOpen = j.review_id && j.review_id === this.framed ? this.pageState?.open ?? null : null;") &&
      app.includes("${JSON.stringify(pageOpen)}") &&
      app.includes('const rows = all.filter((f) => f.status !== "resolved" && f.status !== "dismissed");') &&
-     app.includes('toggle.title = (total ? `${openSummary(bySev)}. ` : "") +'));
+     app.includes('? `${openSummary(bySev)}. `') &&
+     app.includes('toggle.title = titlePrefix + titleAct;'));
   ok("app: a picker row leads with its severity chip and place, and its title wraps to two lines, clamped, not cut mid-word on one",
      app.includes('text.append(el("span", `r-sev ${f.severity}`, f.severity), " ", el("span", "r-loc", `${f.file.split("/").pop()}:${f.line}`), " ", el("span", "r-sum", f.summary));') &&
      app.includes("label.append(cb, text);") &&
@@ -2298,7 +2300,7 @@ if (want("page script")) {
      !appCss.includes('.r-mode.live::before { content: "● "; }') &&
      app.includes('mode.title = dot ? `${p.mode.text}. ${p.mode.title}` : p.mode.title;') && app.includes('mode.setAttribute("aria-label", p.mode.text);') &&
      appCss.includes('.r-mode.live.only::before { content: "●"; }') &&
-     app.includes('const short = this.folds("findings");') && app.includes('toggle.append(listIcon(), `${n ? `${n}/${total}` : total} ▾`);') && app.includes('toggle.setAttribute("aria-label", words);') &&
+     app.includes('const short = this.folds("findings");') && app.includes('toggle.append(listIcon(), `${n ? `${n}/${totalPickable}` : totalPickable} ▾`);') && app.includes('toggle.setAttribute("aria-label", words);') &&
      app.includes("private folds(f: Fold): boolean {\n    return FOLDS.indexOf(f) < this.fold;"));
   ok("app: the title keeps 12ch until every step is taken, and a cut title is the ⋯ menu's first line",
      appCss.includes("text-overflow: ellipsis; min-width: 12ch; flex: 0 1 auto; }") && appCss.includes(".r-mhead-row.tight .r-name { min-width: 3ch; }") &&

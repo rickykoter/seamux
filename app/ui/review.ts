@@ -359,7 +359,7 @@ export class ReviewView {
   private postIntro = new Map<string, string>();
   private itemNotes = new Map<string, Map<string, string>>();
   /** Pending job posts whose commentary/notes should clear only once j.posted updates. */
-  private pendingPostClear = new Map<string, { prevPosted: string; ids: string[] }>();
+  private pendingPostClear = new Map<string, { prevPosted: string; ids: string[]; seenBusy: boolean }>();
   /** Open Post to GitHub modal dialog, if any. */
   private postDialog: HTMLDialogElement | null = null;
   /** The job whose ⋯ menu is open, if any. */
@@ -797,7 +797,9 @@ export class ReviewView {
           const m = this.itemNotes.get(j.id);
           if (m) for (const id of pending.ids) m.delete(id);
           this.pendingPostClear.delete(j.id);
-        } else if (!j.busy) {
+        } else if (j.busy) {
+          pending.seenBusy = true;
+        } else if (pending.seenBusy) {
           // Post finished without updating j.posted (failed): keep commentary drafts.
           this.pendingPostClear.delete(j.id);
         }
@@ -863,7 +865,7 @@ export class ReviewView {
       rows,
       busy: !!job.busy,
       onPost: (ids, intro, notes) => {
-        this.pendingPostClear.set(job.id, { prevPosted: job.posted, ids });
+        this.pendingPostClear.set(job.id, { prevPosted: job.posted, ids, seenBusy: false });
         void this.run(job, "review_post", { ids, intro, notes }).then((ok) => {
           if (!ok) this.pendingPostClear.delete(job.id);
         });
@@ -1839,15 +1841,34 @@ export class ReviewView {
     // the breakdown by severity, as the pill's does. Short of width, an icon and "M/N".
     const bySev: Record<string, number> = {};
     for (const f of rows) bySev[f.severity] = (bySev[f.severity] ?? 0) + 1;
-    const words = total ? `${total} open${n ? ` · ${n} picked` : ""}` : "No open findings";
+    const totalPickable = total + threads.length;
+    const words = total
+      ? `${total} open${n ? ` · ${n} picked` : ""}`
+      : threads.length
+        ? `${threads.length} comment${threads.length === 1 ? "" : "s"}${n ? ` · ${n} picked` : ""}`
+        : "No open findings";
     const short = this.folds("findings");
     const toggle = el("button", `r-btn pickbtn${n ? " primary" : ""}${short ? " short" : ""}`);
     if (short) {
-      toggle.append(listIcon(), `${n ? `${n}/${total}` : total} ▾`);
+      toggle.append(listIcon(), `${n ? `${n}/${totalPickable}` : totalPickable} ▾`);
       toggle.setAttribute("aria-label", words);
     } else toggle.textContent = `${words} ▾`;
-    toggle.disabled = !total && !canPush && !threads.length;
-    toggle.title = (total ? `${openSummary(bySev)}. ` : "") + (n ? `Edit, fix or post the ${n} picked, or pick others` : total ? "Pick findings to edit, fix or post" : "Push the fixes' commits");
+    toggle.disabled = !total && !canPush && !(threads.length && j.pr);
+    const titlePrefix = total
+      ? `${openSummary(bySev)}. `
+      : threads.length
+        ? `${threads.length} unposted comment${threads.length === 1 ? "" : "s"}. `
+        : "";
+    const titleAct = n
+      ? (total ? `Edit, fix or post the ${n} picked, or pick others` : `Post the ${n} picked comment${n === 1 ? "" : "s"}`)
+      : total
+        ? "Pick findings to edit, fix or post"
+        : (threads.length && j.pr)
+          ? "Post comments to GitHub"
+          : canPush
+            ? "Push the fixes' commits"
+            : "";
+    toggle.title = titlePrefix + titleAct;
 
     const acts: HTMLButtonElement[] = [];
     const none = "Pick findings first";
