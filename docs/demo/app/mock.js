@@ -155,6 +155,9 @@ function questionBox(sel) {
 }
 
 const W = byKey;
+// ?chat=plan: search-index has a chat pane too, one whose Claude started no
+// background shell, so its tray stays hidden while coupons-ui's shows.
+if (chatPlanning) W.search.chat = { surface: "8D3B4FAA-96E5-4A3E-8B4D-3F6A8B0C2D45" };
 pane(W.checkout.surface, {
   body: () => [
     ...welcome(W.checkout),
@@ -531,14 +534,15 @@ const strip = ({ _ws, _at, ...r }) => r;
 let planStory = 0;
 // A chat that plans from scratch has no plan until it renders; one working
 // without a plan has none; one at Ship has delivered its plan.
+// The demo's stories are coupons-ui's chat; another chat pane keeps its plan.
 const chatPlan = (w) => {
-  if (!w.chat) return {};
+  if (!w.chat || w.key !== "ui") return {};
   if (chatMode === "ship") return { phase: "delivery", done: 2, n: 2, open: false };
   if (chatPlanning && planStory === 2) return { phase: "review", done: 0, n: 0, open: false };
   if (chatPlanning && planStory >= 3) return { phase: "working", done: 0, n: 1, open: true };
   return {};
 };
-const planHidden = (w) => !!w.chat && ((chatPlanning && planStory < 2) || chatMode === "spike" || chatMode === "quick");
+const planHidden = (w) => !!w.chat && w.key === "ui" && ((chatPlanning && planStory < 2) || chatMode === "spike" || chatMode === "quick");
 const plans = () => ws.filter((w) => w.plan && !planHidden(w))
   .map((w) => ({ ws: w.id, ...w.plan, ...chatPlan(w), touched: ago(Math.min(w.sinceMin, 30)) }));
 // The workspaces' PRs as views.rs briefs them: ?chat=ship's coupons-ui has one.

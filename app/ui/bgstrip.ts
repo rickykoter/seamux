@@ -60,6 +60,15 @@ function took(ms: number): string {
 
 const name = (s: Shell) => s.label || s.command;
 
+/** How a strip behaves where it is mounted. The chat's tray drops a shell
+ *  once stopped, and hands focus back to its composer. */
+export type BgOpts = {
+  /** Leave a cancelled shell out: the person stopped it, so it is done with. */
+  dropStopped?: boolean;
+  /** Where focus goes after a Stop, or when the person closes the list. */
+  refocus?: () => void;
+};
+
 export class BgStrip {
   /** The strip, under the terminal. */
   el = el("div", "pane-bgstrip");
@@ -80,7 +89,10 @@ export class BgStrip {
   private drawn = "";
   private gen = 0;
 
-  constructor(private say: (text: string) => void) {
+  constructor(
+    private say: (text: string) => void,
+    private opts: BgOpts = {},
+  ) {
     onShown(() => this.look());
     // A pane's record, or a tool use there, which can start a shell.
     void listen("hub:panes", () => this.look());
@@ -90,13 +102,17 @@ export class BgStrip {
     this.list.setAttribute("role", "dialog");
     this.list.setAttribute("aria-label", "Background shells");
     this.summary.type = "button";
-    this.summary.addEventListener("click", () => this.toggle());
+    this.summary.addEventListener("click", () => {
+      this.toggle();
+      if (!this.open) this.opts.refocus?.();
+    });
     this.el.append(this.summary);
     for (const e of [this.el, this.list]) e.addEventListener("mousedown", (ev) => ev.stopPropagation(), true);
     this.list.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         this.toggle(false);
+        this.opts.refocus?.();
       }
     });
   }
@@ -128,7 +144,7 @@ export class BgStrip {
     const got = seen ? await invoke<Shell[]>("bg_shells", { surface, tails: this.open }).catch(() => null) : null;
     if (gen !== this.gen) return;
     if (got) {
-      this.shells = got;
+      this.shells = this.opts.dropStopped ? got.filter((s) => s.state !== "cancelled") : got;
       this.draw();
     }
     clearTimeout(this.timer);
@@ -228,8 +244,17 @@ export class BgStrip {
           };
           void invoke<number>("bg_stop", { surface: this.surface, id: s.id }).then(
             (n) => {
-              if (n) this.say(`Sent stop to ${name(s)} (${n} process${n === 1 ? "" : "es"})`);
-              else {
+              if (n) {
+                this.say(`Sent stop to ${name(s)} (${n} process${n === 1 ? "" : "es"})`);
+                // Stopped by the person: it leaves this list now, and the
+                // strip with it once none is left; focus goes back.
+                if (this.opts.dropStopped) {
+                  this.stopping.delete(s.id);
+                  this.shells = this.shells.filter((x) => x.id !== s.id);
+                  this.draw();
+                  this.opts.refocus?.();
+                }
+              } else {
                 this.say("Found no process of it to stop");
                 again();
               }

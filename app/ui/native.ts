@@ -1334,7 +1334,8 @@ export class TermSlot {
       this.chatView.onNote = (m) => this.onNote(m);
       // Its phase rail, workflow cards and page follow.
       chatFlow.attach(this.chatView);
-      this.chatBg = new BgStrip((t) => this.onNote(t));
+      // A shell stopped here leaves the tray; focus goes back to the composer.
+      this.chatBg = new BgStrip((t) => this.onNote(t), { dropStopped: true, refocus: () => this.chatView?.focus() });
       this.chatView.el.append(this.chatBg.el, this.chatBg.list);
     }
     this.native.stop();
