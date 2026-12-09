@@ -333,3 +333,23 @@ fn a_second_hello_on_one_connection_is_refused() {
     assert!(more.iter().all(|e| e["kind"] != "text"));
     relay.stop();
 }
+
+#[test]
+fn a_stopped_turn_s_partial_reply_moves_into_the_log_and_replays_once() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    for _ in 0..3 {
+        a.event("text_delta", 5).unwrap();
+    }
+    a.send(json!({"op": "interrupt"}));
+    let end = a.event("turn_end", 5).unwrap()["seq"].as_u64().unwrap();
+    let (mut b, _) = Client::hello(&s, json!({}));
+    let replay = b.drain(300);
+    let seqs: Vec<u64> = replay.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+    assert!(seqs.windows(2).all(|w| w[1] > w[0]), "in order, no repeats: {seqs:?}");
+    assert!(replay.iter().filter(|e| e["kind"] == "text_delta").count() >= 3);
+    assert!(seqs.contains(&end));
+    relay.stop();
+}

@@ -84,7 +84,9 @@ const CLOSED_MAX: usize = 4_096;
 /// so a slow or stuck reader never holds the state lock.
 struct Client {
     id: u64,
-    tx: std::sync::mpsc::Sender<String>,
+    /// A line, and whether it counts toward the backlog limit: hello's
+    /// replay does not, so a long session can still be attached to.
+    tx: std::sync::mpsc::Sender<(String, bool)>,
     backlog: Arc<std::sync::atomic::AtomicUsize>,
     conn: UnixStream,
 }
@@ -97,13 +99,20 @@ impl Client {
             let _ = self.conn.shutdown(std::net::Shutdown::Both);
             return false;
         }
-        self.tx.send(line).is_ok()
+        self.tx.send((line, true)).is_ok()
+    }
+
+    /// Queue a replay line: bounded by the replay log, not the backlog.
+    fn push_replay(&self, line: String) -> bool {
+        self.tx.send((line, false)).is_ok()
     }
 }
 
-fn writer(mut out: UnixStream, rx: std::sync::mpsc::Receiver<String>, backlog: Arc<std::sync::atomic::AtomicUsize>) {
-    for line in rx {
-        backlog.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+fn writer(mut out: UnixStream, rx: std::sync::mpsc::Receiver<(String, bool)>, backlog: Arc<std::sync::atomic::AtomicUsize>) {
+    for (line, counted) in rx {
+        if counted {
+            backlog.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
         if writeln!(out, "{line}").is_err() {
             let _ = out.shutdown(std::net::Shutdown::Both);
             break;
@@ -236,6 +245,16 @@ impl State {
                 }
             }
             Body::Init { session_id, .. } => self.session_id = session_id.clone(),
+            Body::TurnEnd { .. } if !self.streaming.is_empty() => {
+                // Blocks a stopped turn left unfinished: their deltas are
+                // all there is of them, so they join the log (and its cap).
+                let first = self.streaming.iter().map(|d| d.seq).min().unwrap_or(0);
+                let at = self.log.partition_point(|x| x.seq < first);
+                let mut tail: Vec<Event> = self.log.drain(at..).collect();
+                tail.append(&mut self.streaming);
+                tail.sort_by_key(|x| x.seq);
+                self.log.extend(tail);
+            }
             Body::Text { message_id, index, .. } | Body::Thinking { message_id, index, .. } => {
                 // The finished block replaces its deltas.
                 let (m, i) = (message_id.clone(), *index);
@@ -569,7 +588,7 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             }
             let after = v.get("after").and_then(Value::as_u64);
             let full = v.get("role").and_then(Value::as_str) != Some("read");
-            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            let (tx, rx) = std::sync::mpsc::channel::<(String, bool)>();
             let backlog = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let Ok(w) = out.try_clone() else { return };
             let Ok(conn2) = out.try_clone() else { return };
@@ -589,7 +608,7 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             // between them; the lines only go into the client's channel here.
             let lines: Vec<String> = st.replay(after).into_iter().map(|e| json!({"op": "event", "event": e}).to_string()).collect();
             for l in lines {
-                mine.push(l);
+                mine.push_replay(l);
             }
             let Ok(conn3) = mine.conn.try_clone() else { return };
             st.clients.push(Client { id, tx, backlog, conn: conn3 });
