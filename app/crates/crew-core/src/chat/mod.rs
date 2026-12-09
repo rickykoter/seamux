@@ -6,5 +6,7 @@
 
 pub mod model;
 pub mod relay;
+/// T3 Code's extras (plan chat-t3): turn snapshots.
+pub mod t3;
 
 pub use model::{Body, Event, Parser, TurnStatus, VERSION};

@@ -463,9 +463,10 @@ function event(c: Chat, e: Ev, ch: Change): void {
       add({ k: "raw", key: serial("raw"), line: str(e.line) });
       return;
     default:
-      // control_ack and rate_limit draw nothing; a kind this page does not
-      // know yet is kept as raw, so nothing Claude said is dropped.
-      if (e.kind === "control_ack" || e.kind === "rate_limit") return;
+      // control_ack and rate_limit draw nothing, nor does a turn's snapshot
+      // (checkpoint: chat-t3's diff card reads it); a kind this page does
+      // not know yet is kept as raw, so nothing Claude said is dropped.
+      if (e.kind === "control_ack" || e.kind === "rate_limit" || e.kind === "checkpoint") return;
       add({ k: "raw", key: serial("raw"), line: JSON.stringify(e) });
   }
 }

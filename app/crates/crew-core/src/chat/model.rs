@@ -253,6 +253,19 @@ pub enum Body {
         duration_ms: u64,
         num_turns: u64,
     },
+    /// A snapshot of the worktree before or after a turn (made by the
+    /// relay; plan chat-t3, chat::t3). `commit` is the snapshot, kept under
+    /// refs/regatta/chat/<session>/<turn>-<phase>; `error` says why there is
+    /// none. Added within version 1: an older page shows it as raw.
+    Checkpoint {
+        turn: String,
+        sent_id: String,
+        phase: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// A line this parser does not know.
     Raw { line: String },
 }

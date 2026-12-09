@@ -1,0 +1,285 @@
+//! Turn snapshots (crew-core chat::t3, plan chat-t3) on throwaway git
+//! repositories, and the relay's hooks that take them, against
+//! fake-claude.py. HOME and git's config point at a temp folder (L10): no
+//! test reads or writes the person's own.
+
+use crew_core::chat::relay::{Opts, Relay};
+use crew_core::chat::t3;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Once;
+use std::time::{Duration, Instant};
+
+static N: AtomicU32 = AtomicU32::new(0);
+static HOME: Once = Once::new();
+
+/// A fresh temp folder, after pointing HOME and git's config away from the
+/// person's.
+fn tmp(name: &str) -> PathBuf {
+    HOME.call_once(|| {
+        let home = std::env::temp_dir().join(format!("ckpt-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::env::set_var("HOME", &home);
+        std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        std::env::set_var("GIT_CONFIG_GLOBAL", home.join("gitconfig"));
+        std::fs::write(home.join("gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n").unwrap();
+    });
+    let d = std::env::temp_dir().join(format!("ckpt-{}-{}-{name}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git").args(args).current_dir(dir).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn write(dir: &Path, f: &str, s: &str) {
+    std::fs::write(dir.join(f), s).unwrap();
+}
+
+/// A repository with one commit: a.txt, and a .gitignore for *.log.
+fn repo(name: &str) -> PathBuf {
+    let d = tmp(name);
+    git(&d, &["init", "-q"]);
+    write(&d, "a.txt", "one\n");
+    write(&d, ".gitignore", "*.log\n");
+    write(&d, "demo.pem", "tracked\n");
+    git(&d, &["add", "-A"]);
+    git(&d, &["commit", "-qm", "first"]);
+    d
+}
+
+#[test]
+fn a_snapshot_holds_every_edit_and_touches_nothing_of_the_persons() {
+    let d = repo("snap");
+    // An edit the way Bash makes one, a new file, an ignored file, and a
+    // file the person staged.
+    write(&d, "a.txt", "two\n");
+    write(&d, "b.txt", "new\n");
+    write(&d, "c.log", "noise\n");
+    write(&d, ".env", "TOKEN=secret\n");
+    write(&d, "demo.pem", "edited\n");
+    write(&d, "s.txt", "staged\n");
+    git(&d, &["add", "s.txt"]);
+    let index = std::fs::read(d.join(".git/index")).unwrap();
+    let (head, status) = (git(&d, &["rev-parse", "HEAD"]), git(&d, &["status", "--porcelain"]));
+
+    let c = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    assert_eq!(git(&d, &["show", &format!("{c}:a.txt")]), "two");
+    assert_eq!(git(&d, &["show", &format!("{c}:b.txt")]), "new");
+    assert_eq!(git(&d, &["show", &format!("{c}:s.txt")]), "staged");
+    assert!(Command::new("git").args(["cat-file", "-e", &format!("{c}:c.log")]).current_dir(&d).stderr(std::process::Stdio::null()).status().unwrap().code() != Some(0), "an ignored file stays out");
+    assert!(Command::new("git").args(["cat-file", "-e", &format!("{c}:.env")]).current_dir(&d).stderr(std::process::Stdio::null()).status().unwrap().code() != Some(0), "a secret-looking file stays out");
+    assert_eq!(git(&d, &["show", &format!("{c}:demo.pem")]), "edited", "a tracked file is snapshotted whatever its name");
+    assert_eq!(git(&d, &["rev-parse", &format!("{c}^1")]), head, "HEAD is its parent");
+
+    assert_eq!(std::fs::read(d.join(".git/index")).unwrap(), index, "the person's index is untouched");
+    assert_eq!(git(&d, &["rev-parse", "HEAD"]), head, "no branch moved");
+    assert_eq!(git(&d, &["status", "--porcelain"]), status, "git status says the same");
+    assert_eq!(git(&d, &["branch", "--list"]).lines().count(), 1, "no branch made");
+
+    t3::keep(&d, "sess-1", "1-m0", "after", &c).unwrap();
+    assert_eq!(git(&d, &["for-each-ref", "--format=%(refname)", "refs/regatta/chat"]), "refs/regatta/chat/sess-1/1-m0-after");
+}
+
+#[test]
+fn a_folder_outside_git_says_so() {
+    let d = tmp("nogit");
+    let e = t3::snapshot(&d, Duration::from_secs(5)).unwrap_err();
+    assert!(e.contains("not a git repository"), "{e}");
+}
+
+#[test]
+fn a_turn_counts_its_own_work_and_leaves_out_a_pull() {
+    // Upstream, a teammate's clone, and the chat's worktree.
+    let up = tmp("up");
+    git(&up, &["init", "-q", "--bare"]);
+    let seed = repo("seed");
+    git(&seed, &["remote", "add", "origin", up.to_str().unwrap()]);
+    git(&seed, &["push", "-q", "origin", "HEAD:main"]);
+    let mate = tmp("mate");
+    git(&mate, &["clone", "-q", up.to_str().unwrap(), "."]);
+    let w = tmp("w");
+    git(&w, &["clone", "-q", up.to_str().unwrap(), "."]);
+
+    let before = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
+    // While the turn runs: the teammate pushes x.txt; the turn commits
+    // y.txt, pulls (a merge), and leaves w.txt uncommitted.
+    write(&mate, "x.txt", "theirs\n");
+    git(&mate, &["add", "x.txt"]);
+    git(&mate, &["commit", "-qm", "theirs"]);
+    git(&mate, &["push", "-q", "origin", "HEAD:main"]);
+    write(&w, "y.txt", "mine\n");
+    git(&w, &["add", "y.txt"]);
+    git(&w, &["commit", "-qm", "mine"]);
+    git(&w, &["pull", "-q", "--no-rebase", "--no-edit", "origin", "main"]);
+    write(&w, "w.txt", "draft\n");
+    let after = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
+
+    let files = t3::turn_files(&w, &before, &after).unwrap();
+    assert_eq!(files, vec!["w.txt".to_string(), "y.txt".to_string()], "x.txt came by the pull");
+    // Without a fetch in the turn, every changed file counts.
+    let again = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
+    write(&w, "x.txt", "edited here\n");
+    let last = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
+    assert_eq!(t3::turn_files(&w, &again, &last).unwrap(), vec!["x.txt".to_string()]);
+}
+
+#[test]
+fn pruning_keeps_the_last_turns_and_drops_idle_sessions() {
+    let d = repo("prune");
+    let c = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let now = 10_000_000u64;
+    for i in 0..55u64 {
+        let key = t3::turn_key(now - 1000 + i, &format!("m{i}"));
+        t3::keep(&d, "s", &key, "before", &c).unwrap();
+        t3::keep(&d, "s", &key, "after", &c).unwrap();
+    }
+    t3::keep(&d, "old", &t3::turn_key(5, "m1"), "after", &c).unwrap();
+    t3::keep(&d, "other", &t3::turn_key(now - 10, "m1"), "after", &c).unwrap();
+    let dropped = t3::prune(&d, "s", 50, 1_000_000, now).unwrap();
+    assert_eq!(dropped, 11, "5 turns of two refs, and the idle session's one");
+    let left = git(&d, &["for-each-ref", "--format=%(refname)", "refs/regatta/chat"]);
+    let s: Vec<&str> = left.lines().filter(|l| l.starts_with("refs/regatta/chat/s/")).collect();
+    assert_eq!(s.len(), 100);
+    assert!(!left.contains(&format!("/{}-m4-", now - 1000 + 4)), "the oldest turns went");
+    assert!(left.contains(&format!("/{}-m5-after", now - 1000 + 5)), "the newest 50 stay");
+    assert!(!left.contains("/old/"), "an idle session's refs went");
+    assert!(left.contains("/other/"), "another live session is not pruned for this one");
+}
+
+// ---- the relay's hooks, against fake-claude.py ----
+
+fn sock() -> PathBuf {
+    let p = PathBuf::from(format!("/tmp/cck-{}-{}.sock", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+fn start(socket: &Path, cwd: &Path) -> Relay {
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    Relay::start(Opts { socket: socket.to_path_buf(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: Some(cwd.to_path_buf()), log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap()
+}
+
+struct Client {
+    w: UnixStream,
+    r: BufReader<UnixStream>,
+    events: Vec<Value>,
+}
+
+impl Client {
+    fn new(socket: &Path) -> Client {
+        let w = UnixStream::connect(socket).unwrap();
+        w.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let r = BufReader::new(w.try_clone().unwrap());
+        let mut c = Client { w, r, events: Vec::new() };
+        c.send(json!({"op": "hello"}));
+        c
+    }
+
+    fn send(&mut self, v: Value) {
+        writeln!(self.w, "{v}").unwrap();
+    }
+
+    /// Read until an event matches, keeping every event seen.
+    fn until(&mut self, f: impl Fn(&Value) -> bool, secs: u64) -> Option<Value> {
+        if let Some(e) = self.events.iter().find(|e| f(e)) {
+            return Some(e.clone());
+        }
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            let mut line = String::new();
+            match self.r.read_line(&mut line) {
+                Ok(0) => return None,
+                Ok(_) => {
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if v["op"] == "event" {
+                        let e = v["event"].clone();
+                        self.events.push(e.clone());
+                        if f(&e) {
+                            return Some(e);
+                        }
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+        None
+    }
+}
+
+fn kind<'a>(k: &'a str) -> impl Fn(&Value) -> bool + 'a {
+    move |e: &Value| e["kind"] == k
+}
+
+#[test]
+fn each_turn_is_snapshotted_and_a_queued_message_waits_for_the_after() {
+    let d = repo("relay");
+    let s = sock();
+    let relay = start(&s, &d);
+    let mut a = Client::new(&s);
+    a.send(json!({"op": "send", "text": "PERM"}));
+    let sent = a.until(|e| e["kind"] == "sent", 10).expect("sent");
+    let before = a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "before", 10).expect("before");
+    assert_eq!(before["sent_id"], sent["id"]);
+    assert!(before["commit"].is_string(), "{before}");
+    let p = a.until(kind("permission"), 10).expect("permission");
+    // Edit while the turn runs, then queue a second message behind it.
+    write(&d, "a.txt", "changed in the turn\n");
+    a.send(json!({"op": "send", "text": "two"}));
+    a.until(kind("queued"), 10).expect("queued");
+    a.send(json!({"op": "answer", "request_id": p["request_id"], "response": {"behavior": "allow"}}));
+    let second = a.until(|e| e["kind"] == "sent" && e["text"] == "two", 20).expect("the queued message went");
+    let after = a.events.iter().find(|e| e["kind"] == "checkpoint" && e["phase"] == "after").cloned().expect("an after snapshot");
+    assert_eq!(after["turn"], before["turn"]);
+    assert!(after["seq"].as_u64() < second["seq"].as_u64(), "the queued message waited for the after snapshot");
+    let c = after["commit"].as_str().unwrap();
+    assert_eq!(git(&d, &["show", &format!("{c}:a.txt")]), "changed in the turn");
+    let next = a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "before" && e["sent_id"] == second["id"], 10).expect("the next turn's before");
+    assert_eq!(next["commit"], after["commit"], "a queued turn starts from the last turn's after");
+    let files = t3::turn_files(&d, before["commit"].as_str().unwrap(), c).unwrap();
+    assert_eq!(files, vec!["a.txt".to_string()]);
+    let refs = git(&d, &["for-each-ref", "--format=%(refname)", "refs/regatta/chat/sess-1"]);
+    assert!(refs.contains(&format!("{}-before", before["turn"].as_str().unwrap())), "{refs}");
+    assert!(refs.contains(&format!("{}-after", after["turn"].as_str().unwrap())), "{refs}");
+    relay.stop();
+}
+
+#[test]
+fn outside_git_a_turn_still_runs_and_its_checkpoint_says_why() {
+    let d = tmp("relay-nogit");
+    let s = sock();
+    let relay = start(&s, &d);
+    let mut a = Client::new(&s);
+    a.send(json!({"op": "send", "text": "hello"}));
+    let before = a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "before", 10).expect("before");
+    assert!(before["error"].as_str().unwrap_or("").contains("not a git repository"), "{before}");
+    assert!(before.get("commit").is_none());
+    assert_eq!(a.until(kind("turn_end"), 10).expect("the turn ended")["status"], "completed");
+    let after = a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "after", 10).expect("after");
+    assert!(after["error"].is_string());
+    relay.stop();
+}
+
+#[test]
+fn a_turn_claude_dies_in_keeps_its_snapshots() {
+    let d = repo("relay-die");
+    let s = sock();
+    let relay = start(&s, &d);
+    let mut a = Client::new(&s);
+    a.send(json!({"op": "send", "text": "DIE"}));
+    let before = a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "before", 10).expect("before");
+    assert_eq!(relay.wait(), 3);
+    let turn = before["turn"].as_str().unwrap();
+    let refs = git(&d, &["for-each-ref", "--format=%(refname)", "refs/regatta/chat"]);
+    assert!(refs.contains(&format!("{turn}-before")), "{refs}");
+    assert!(!refs.contains(&format!("{turn}-after")), "the relay takes no after snapshot as it goes: {refs}");
+}
