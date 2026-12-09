@@ -72,3 +72,31 @@
 @media (prefers-reduced-motion: reduce) {
   .flow-check.run i { animation: none; }
 }
+
+/* A lookout review's findings (chat_cards.ts ReviewCard) and a chart card. */
+.flow-findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.flow-finding { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--ef-line2); border-left-width: 3px; background: var(--ef-bg); }
+.flow-finding.sev-blocker, .flow-finding.sev-major { border-left-color: var(--ef-red); }
+.flow-finding.sev-minor { border-left-color: var(--role-attend); }
+.flow-finding.sev-nit { border-left-color: var(--ef-line2); }
+.flow-finding.closed { opacity: 0.65; }
+.flow-finding-h { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.flow-finding-id { font-weight: 600; color: var(--ef-text-dim); }
+.flow-finding-at { font-family: var(--ef-mono); color: var(--ef-text-dim); overflow-wrap: anywhere; }
+.flow-finding-st { margin-left: auto; }
+.flow-finding.closed .flow-finding-st { color: var(--ef-text-green); }
+.flow-finding-s { margin: 0; font-size: var(--fs-2); overflow-wrap: anywhere; }
+.flow-finding-th { font-size: var(--fs-1); color: var(--ef-text-dim); }
+.flow-finding-th > summary { cursor: pointer; width: fit-content; }
+.flow-msg { margin: 3px 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.flow-msg.by-human b { color: var(--ef-text); }
+.flow-reply { display: flex; gap: 6px; align-items: flex-end; }
+.flow-reply[hidden] { display: none; }
+.flow-reply-in { flex: 1; min-width: 0; font: inherit; font-size: var(--fs-2); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text); resize: vertical; }
+.flow-reply-in:focus { outline: 2px solid var(--role-focus); outline-offset: -1px; }
+.flow-finding .chat-card-btns[hidden] { display: none; }
+.flow-chart-line { margin: 0; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.chat-card-d[hidden] { display: none; }
+
+/* A card waiting on its first read: .chat-card's display beats the hidden attribute. */
+.flow-card[hidden] { display: none; }

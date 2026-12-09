@@ -74,7 +74,16 @@ class ChatFlow {
   attach(v: ChatView): void {
     this.view = v;
     v.top.append(this.rail);
-    const cards = new ChatCards((text) => v.draft(text));
+    const cards = new ChatCards({
+      draft: (text) => v.draft(text),
+      openPage: (path, title) => {
+        if (this.sheet && this.tile) void this.sheet.open({ path, title, workspace: this.tile.workspace });
+      },
+      openWeb: (url) => {
+        if (this.sheet && this.tile) this.sheet.openWeb(url, { workspace: this.tile.workspace });
+      },
+      cwd: () => this.chat?.cwd ?? "",
+    });
     v.decorate = (it, node) => cards.decorate(it, node);
     v.onState = (c, surface) => {
       // It comes at the end of every flush (every 100 ms while text streams):

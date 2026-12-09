@@ -186,9 +186,258 @@ pub async fn flow_grade(slug: String, answers: Vec<String>) -> Result<Value, Str
     tauri::async_runtime::spawn_blocking(move || grade_of(&slug, &answers, &[])).await.map_err(|e| e.to_string())?
 }
 
+// ---- lookout: a review's findings, and the person's ops on them ----
+
+/// A review id as lookout makes them; anything else (a path) is refused.
+fn review_id_ok(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty() && id.len() <= 120 && !id.starts_with(['-', '.'])
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        && !id.contains("..");
+    if ok { Ok(()) } else { Err(format!("not a review id: {id}")) }
+}
+
+/// How many of a finding's thread messages a card shows, the newest.
+const THREAD_MAX: usize = 20;
+
+/// A lookout review record cut to what the finding cards show.
+fn review_cut(id: &str, r: &Value) -> Value {
+    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let findings: Vec<Value> = r["findings"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().filter(|f| f.is_object()).map(|f| {
+        let thread = f["thread"].as_array().map(|v| v.as_slice()).unwrap_or(&[]);
+        let thread: Vec<Value> = thread[thread.len().saturating_sub(THREAD_MAX)..].iter()
+            .map(|m| json!({ "by": str_of(m, "by"), "text": str_of(m, "text"), "kind": str_of(m, "kind"), "to": str_of(m, "to") }))
+            .collect();
+        json!({
+            "id": str_of(f, "id"), "severity": str_of(f, "severity"), "file": str_of(f, "file"), "line": f["line"].as_u64().unwrap_or(0),
+            "summary": str_of(f, "summary"), "short": str_of(f, "short_summary"),
+            "status": f.get("status").and_then(Value::as_str).unwrap_or("open"), "statusBy": str_of(f, "statusBy"),
+            "thread": thread,
+        })
+    }).collect();
+    json!({ "id": id, "title": str_of(r, "title"), "findings": findings })
+}
+
+fn review_in(dir: &std::path::Path, id: &str) -> Result<Value, String> {
+    review_id_ok(id)?;
+    let raw = std::fs::read(dir.join(format!("{id}.json"))).map_err(|_| format!("no review {id}"))?;
+    let r: Value = serde_json::from_slice(&raw).map_err(|e| format!("review {id} is not JSON: {e}"))?;
+    Ok(review_cut(id, &r))
+}
+
+/// A lookout review's findings, read from its record (no lookout process).
+#[tauri::command]
+pub async fn flow_review(id: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || review_in(&crew_board::review::reviews_dir(), &id)).await.map_err(|e| e.to_string())?
+}
+
+/// lookout serve's record: LOOKOUT_SERVE_FILE, else ~/.claude/lookout/serve.json.
+fn serve_token() -> Result<String, String> {
+    let f = std::env::var("LOOKOUT_SERVE_FILE").ok().filter(|s| !s.is_empty()).map(PathBuf::from)
+        .unwrap_or_else(|| crew_core::py::home().join(".claude").join("lookout").join("serve.json"));
+    let v: Value = serde_json::from_slice(&std::fs::read(&f).map_err(|_| "lookout serve has no record".to_string())?)
+        .map_err(|_| "lookout serve's record is not JSON".to_string())?;
+    v.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).map(String::from).ok_or_else(|| "lookout serve's record has no token".into())
+}
+
+/// The ops a finding card sends: lookout's page ops, recorded by:human.
+const FINDING_OPS: [&str; 4] = ["comment", "resolve", "dismiss", "reopen"];
+
+/// POST lookout's own page op to its server on `port`, as its page does:
+/// the page's Origin, JSON, and the token. (status, the JSON answer).
+fn post_op(port: u16, token: &str, id: &str, item: &str, op: &str, text: &str) -> Result<(u16, Value), String> {
+    use std::io::{Read, Write};
+    let body = serde_json::to_vec(&json!({ "t": token, "op": op, "item": item, "text": text })).map_err(|e| e.to_string())?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|e| format!("lookout serve did not answer: {e}"))?;
+    s.set_read_timeout(Some(Duration::from_secs(15))).and_then(|_| s.set_write_timeout(Some(Duration::from_secs(10)))).map_err(|e| e.to_string())?;
+    let head = format!(
+        "POST /review/{id} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body)).map_err(|e| format!("lookout serve: {e}"))?;
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).map_err(|e| format!("lookout serve: {e}"))?;
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("lookout serve's answer had no header end")?;
+    let code: u16 = String::from_utf8_lossy(&raw[..split]).split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("lookout serve's answer had no status")?;
+    let v = serde_json::from_slice(&raw[split + 4..]).unwrap_or(Value::Null);
+    Ok((code, v))
+}
+
+fn finding_op_at(port: u16, token: &str, id: &str, item: &str, op: &str, text: &str) -> Result<Value, String> {
+    review_id_ok(id)?;
+    if !FINDING_OPS.contains(&op) {
+        return Err(format!("not a finding op: {op}"));
+    }
+    let item_ok = !item.is_empty() && item.len() <= 16 && item.bytes().all(|b| b.is_ascii_alphanumeric());
+    if !item_ok {
+        return Err(format!("not a finding: {item}"));
+    }
+    if op == "comment" && text.trim().is_empty() {
+        return Err("an empty reply says nothing".into());
+    }
+    let (code, v) = post_op(port, token, id, item, op, text)?;
+    if code != 200 {
+        let why = v.get("error").and_then(Value::as_str).unwrap_or("refused");
+        return Err(format!("lookout serve refused it ({code}): {why}"));
+    }
+    let f = v["review"]["findings"].as_array().and_then(|fs| fs.iter().find(|f| f["id"] == item)).cloned().unwrap_or(Value::Null);
+    Ok(json!({ "ok": true, "status": f.get("status").cloned().unwrap_or(Value::Null) }))
+}
+
+/// The person's Reply or Close on a finding card: lookout's page op, posted
+/// to its server with its token, so lookout records it as the person's.
+/// An error means the card opens the review page at the finding instead.
+#[tauri::command]
+pub async fn flow_finding_op(id: String, item: String, op: String, text: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let port = crew_board::proxy::ensure(crew_board::proxy::Plugin::Lookout)?;
+        finding_op_at(port, &serve_token()?, &id, &item, &op, &text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---- chartroom: a chart's card ----
+
+/// The folder of chart `id`: in the room opened from the worktree `cwd`
+/// sits in, else the only room that has it.
+fn chart_folder(home: &str, id: &str, cwd: &str) -> Option<String> {
+    let rooms = crew_store::stores::chart_rooms(home);
+    let has = |dir: &str| std::path::Path::new(dir).join(id).join("chart.json").is_file();
+    let here = rooms.iter().filter(|(_, d, t)| has(d) && !cwd.is_empty() && (cwd == t || cwd.starts_with(&format!("{}/", t.trim_end_matches('/'))))).max_by_key(|(_, _, t)| t.len());
+    let found: Vec<_> = rooms.iter().filter(|(_, d, _)| has(d)).collect();
+    here.or(if found.len() == 1 { found.first().copied() } else { None })
+        .map(|(_, d, _)| format!("{}/{id}", d.trim_end_matches('/')))
+}
+
+/// A chart's card, as the Wake's Charts shelf reads it (wake::chart_card),
+/// with its Wake row's id for Open in studio (wake_open), 0 before the
+/// index has it.
+#[tauri::command]
+pub async fn flow_chart(id: String, cwd: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = crew_store::paths::Paths::from_env().chartroom;
+        let folder = chart_folder(&home, &id, &cwd).ok_or_else(|| format!("no chart {id} in a room chartroom lists"))?;
+        let mut card = crew_board::wake::chart_card_in(&home, &folder).ok_or_else(|| format!("chart {id} could not be read"))?;
+        // The id's words can match many charts' rows: look far enough for its own folder.
+        let row = crew_store::read::search(&id, None, Some("chart"), 500).ok().into_iter().flatten().find(|r| r.path == folder).map(|r| r.id).unwrap_or(0);
+        card["row"] = json!(row);
+        Ok(card)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fake lookout serve on a free port: one connection, answered as
+    /// lookout does (Origin and token checked), handing back what it got.
+    fn fake_serve(token: &'static str) -> (u16, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut buf = vec![0u8; 8192];
+            let mut got = Vec::new();
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let t = String::from_utf8_lossy(&got).to_string();
+                if let Some(at) = t.find("\r\n\r\n") {
+                    let len: usize = t.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                    if got.len() >= at + 4 + len { break }
+                }
+                if n == 0 { break }
+            }
+            let req = String::from_utf8_lossy(&got).to_string();
+            let origin_ok = req.contains(&format!("Origin: http://127.0.0.1:{port}\r\n"));
+            let body: Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or(Value::Null);
+            let (code, out) = if !origin_ok {
+                (403, json!({ "error": "cross-origin request refused" }))
+            } else if body["t"] != token {
+                (403, json!({ "error": "bad token" }))
+            } else {
+                (200, json!({ "ok": true, "item": body["item"], "review": { "findings": [{ "id": body["item"], "status": "resolved", "statusBy": "human" }] } }))
+            };
+            let b = out.to_string();
+            let _ = write!(s, "HTTP/1.0 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+            req
+        });
+        (port, h)
+    }
+
+    #[test]
+    fn a_finding_op_goes_as_the_page_does() {
+        let (port, h) = fake_serve("tok");
+        let v = finding_op_at(port, "tok", "chat-workflow-inc3", "f2", "resolve", "").unwrap();
+        assert_eq!(v["status"], "resolved");
+        let req = h.join().unwrap();
+        assert!(req.starts_with("POST /review/chat-workflow-inc3 HTTP/1.0\r\n"), "{req}");
+        assert!(req.contains("Content-Type: application/json"));
+        assert!(req.contains("\"op\":\"resolve\"") && req.contains("\"item\":\"f2\""), "{req}");
+    }
+
+    #[test]
+    fn a_refused_op_says_why() {
+        let (port, h) = fake_serve("tok");
+        let e = finding_op_at(port, "stale", "r1", "f1", "comment", "looks fine").unwrap_err();
+        assert!(e.contains("403") && e.contains("bad token"), "{e}");
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn finding_ops_refuse_what_lookout_would_not_take() {
+        assert!(finding_op_at(1, "t", "../x", "f1", "resolve", "").is_err());
+        assert!(finding_op_at(1, "t", "r1", "f1", "delete", "").is_err());
+        assert!(finding_op_at(1, "t", "r1", "f1/../", "resolve", "").is_err());
+        assert!(finding_op_at(1, "t", "r1", "f1", "comment", "  ").is_err());
+    }
+
+    #[test]
+    fn a_review_cut_to_its_cards() {
+        let dir = std::env::temp_dir().join(format!("flow-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let thread: Vec<Value> = (0..25).map(|i| json!({ "by": "reviewer", "text": format!("m{i}") })).collect();
+        std::fs::write(dir.join("r1.json"), json!({ "title": "T", "findings": [
+            { "id": "f1", "severity": "major", "file": "a.rs", "line": 3, "summary": "S", "short_summary": "s", "thread": thread, "evidence": "x" },
+            { "id": "f2", "severity": "minor", "status": "resolved", "statusBy": "human" } ] }).to_string()).unwrap();
+        let r = review_in(&dir, "r1").unwrap();
+        assert_eq!(r["findings"][0]["status"], "open");
+        assert_eq!(r["findings"][0]["thread"].as_array().unwrap().len(), THREAD_MAX);
+        assert_eq!(r["findings"][0]["thread"][0]["text"], "m5");
+        assert!(r["findings"][0].get("evidence").is_none());
+        assert_eq!(r["findings"][1]["statusBy"], "human");
+        assert!(review_in(&dir, "nope").is_err());
+        assert!(review_in(&dir, "../r1").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chart_is_found_in_its_room() {
+        let root = std::env::temp_dir().join(format!("flow-chart-{}", std::process::id()));
+        let (a, b) = (root.join("a/.chartroom"), root.join("b/.chartroom"));
+        for d in [&a, &b] {
+            std::fs::create_dir_all(d.join("flow")).unwrap();
+            std::fs::write(d.join("flow/chart.json"), "{}").unwrap();
+        }
+        std::fs::create_dir_all(a.join("only-a")).unwrap();
+        std::fs::write(a.join("only-a/chart.json"), "{}").unwrap();
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        std::fs::write(home.join("rooms.json"), json!({
+            "ra": { "dir": s(&a), "top": s(&root.join("a")) }, "rb": { "dir": s(&b), "top": s(&root.join("b")) } }).to_string()).unwrap();
+        let h = s(&home);
+        assert_eq!(chart_folder(&h, "flow", &s(&root.join("b/app"))), Some(format!("{}/flow", s(&b))));
+        assert_eq!(chart_folder(&h, "flow", "/elsewhere"), None, "two rooms have it and the cwd is in neither");
+        assert_eq!(chart_folder(&h, "only-a", "/elsewhere"), Some(format!("{}/only-a", s(&a))));
+        assert_eq!(chart_folder(&h, "none", ""), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn slugs_and_flags() {

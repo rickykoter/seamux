@@ -1467,7 +1467,19 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
-const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+// ?chat=plan's third turn: a lookout review opens (its findings as cards)
+// and a chart gets a new version (its card), as the CLIs print them.
+const CHAT_REVIEW_CHART = [
+  { kind: "message_start", message_id: "rc1" },
+  { kind: "tool_call", id: "rc-review", name: "Bash", input: { command: "lookout open --plan coupons-ui --inc 1" }, message_id: "rc1" },
+  { kind: "tool_result", tool_use_id: "rc-review", content: "lookout coupons-ui-inc1: 6 files, 2 findings\n  page: http://127.0.0.1:7345/review/coupons-ui-inc1" },
+  { kind: "tool_call", id: "rc-chart", name: "Bash", input: { command: "chartroom add coupon-lookup v2/flow.html v2/sequence.html" }, message_id: "rc1" },
+  { kind: "tool_result", tool_use_id: "rc-chart", content: "coupon-lookup v2: 2 panes" },
+  { kind: "message_start", message_id: "rc2" },
+  { kind: "text", message_id: "rc2", index: 0, text: "The review is open, and the lookup chart has a second version." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 900, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
 // ?chat=plan's second turn: the plan renders (its quiz), the gate refuses
 // an edit, a note is filed and the checks run: chat_cards.ts's cards.
 const CHAT_DP_CARDS = [
@@ -1789,7 +1801,42 @@ function flowPlanOf(slug) {
   }
   return p;
 }
+// A lookout review the demo chat opens, and the ops a finding card posts.
+const flowReviews = new Map();
+function flowReviewOf(id) {
+  let r = flowReviews.get(id);
+  if (!r) {
+    const msg = (by, text) => ({ by, text, kind: "", to: "" });
+    r = {
+      id, title: "coupons-ui · increment 1",
+      findings: [
+        { id: "f1", severity: "major", file: "web/checkout/CouponField.js", line: 42, summary: "The field sends the code on every keystroke, so a slow server answer can land after a newer one and show the wrong discount.", short: "stale answers win", status: "open", statusBy: "", thread: [] },
+        { id: "f2", severity: "minor", file: "web/checkout/route.js", line: 17, summary: "A 404 from the lookup shows the raw status text, not the server's reason.", short: "raw 404 text", status: "addressed", statusBy: "agent", thread: [msg("agent", "Fixed: the route now passes the reason through.")] },
+      ],
+    };
+    flowReviews.set(id, r);
+  }
+  return r;
+}
 const flowHandlers = {
+  flow_review: ({ id }) => structuredClone(flowReviewOf(id)),
+  flow_finding_op: ({ id, item, op, text }) => {
+    const f = flowReviewOf(id).findings.find((x) => x.id === item);
+    if (!f) throw `lookout serve refused it (404): no finding or thread ${item}`;
+    if (op === "comment") f.thread.push({ by: "human", text, kind: "", to: "" });
+    else {
+      const to = op === "resolve" ? "resolved" : op === "dismiss" ? "dismissed" : "open";
+      f.thread.push({ by: "human", text, kind: "status", to });
+      Object.assign(f, { status: to, statusBy: "human" });
+    }
+    void emit("hub:reviews", null);
+    return { ok: true, status: f.status };
+  },
+  flow_chart: ({ id }) => {
+    if (!CHARTS[id]) throw `no chart ${id} in a room chartroom lists`;
+    const row = WAKE.find(([, , kind, , , x]) => kind === "chart" && x.locator === `r1/${id}`);
+    return { path: row?.[5].path ?? "", room: "r1", id, ...CHARTS[id], row: row?.[0] ?? 0 };
+  },
   flow_plan: ({ slug }) => structuredClone(flowPlanOf(slug)),
   flow_open_gate: ({ slug }) => {
     const p = flowPlanOf(slug);
