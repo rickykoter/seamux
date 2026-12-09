@@ -68,7 +68,7 @@ macro_rules! handlers {
             crate::chat_app::chat_attach,
             crate::chat_app::chat_detach,
             crate::chat_app::chat_reset,
-            crate::chat_app::chat_resume,
+            crate::chat_app::chat_resume, crate::chat_app::chat_to_terminal, crate::chat_app::chat_from_terminal, crate::chat_app::chat_restart,
             crate::chat_app::chat_send,
             crate::chat_app::chat_answer,
             crate::chat_app::chat_cancel,

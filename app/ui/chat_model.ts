@@ -11,7 +11,7 @@ export type Ev = { seq: number; kind: string; [k: string]: unknown };
 
 /** A line from the relay. */
 export type Line =
-  | { op: "hello"; next_seq: number; replay_from?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean }
+  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean }
   | { op: "event"; event: Ev }
   | { op: "relay_gone" }
   | { op: string; [k: string]: unknown };
@@ -81,6 +81,8 @@ export type Chat = {
   queue: Queued[];
   /** The relay closed: the chat has no claude until it is resumed. */
   gone: boolean;
+  /** The relay's socket protocol, from its hello (0 before one). */
+  protocol: number;
   /** The last turn's usage, for the composer's line. */
   usage: { input: number; output: number; cost: number } | null;
   /** Background tasks still running. */
@@ -102,9 +104,23 @@ export function fresh(): Chat {
   return {
     items: [], last: -1, session: "", model: "", mode: "", cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
-    pending: new Map(), queue: [], gone: false, usage: null, background: 0, tasks: {},
+    pending: new Map(), queue: [], gone: false, protocol: 0, usage: null, background: 0, tasks: {},
     index: new Map(), hookRows: new Map(), serial: 0,
   };
+}
+
+/** The relay protocol this page speaks (crew-core chat::relay::PROTOCOL). */
+export const RELAY_PROTOCOL = 2;
+
+/** Whether the chat's relay is older than this page: it is offered a
+ *  restart, once Claude is idle and no card waits. */
+export function oldRelay(c: Chat): boolean {
+  return !c.gone && c.protocol > 0 && c.protocol < RELAY_PROTOCOL;
+}
+
+/** Whether a restart (or a hand-over) can go now with nothing lost. */
+export function settled(c: Chat): boolean {
+  return !c.running && c.pending.size === 0;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -168,6 +184,8 @@ export function apply(c: Chat, line: Line): Change {
   const ch: Change = { items: new Set(), state: false, reset: false };
   if (line.op === "hello") {
     const h = line as Extract<Line, { op: "hello" }>;
+    c.protocol = typeof h.protocol === "number" ? h.protocol : 0;
+    ch.state = true;
     // A new relay (claude resumed, or the app attached to a restarted chat)
     // numbers from 0 again: keep the feed, mark the seam, and take its
     // events from the start.

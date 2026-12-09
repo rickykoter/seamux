@@ -16,6 +16,7 @@
 //! -> {"op":"answer","request_id":"..","response":{"behavior":"allow",..},"by":"board"}
 //! -> {"op":"cancel","id":"q3"} | {"op":"send_now","id":"q3"}
 //! -> {"op":"interrupt"} | {"op":"set","model":".."} | {"op":"set","permission_mode":".."}
+//! -> {"op":"quit"}   stop claude and the relay (a hand-over to a terminal)
 //! <- {"op":"ok","ref":"answer"} | {"op":"error","ref":"answer","error":"already answered"}
 //! ```
 //!
@@ -25,6 +26,11 @@
 //! waiting; the first answer to one wins and every client hears it. It holds
 //! messages sent while a turn runs and sends the next when the turn
 //! completes; a stopped turn holds them until the person sends or cancels.
+//!
+//! With `--stdio` the relay also passes claude's lines through: what it reads
+//! on stdin goes to claude, and every line claude prints is copied to
+//! stdout (the log goes to stderr). record.py drives claude this way to
+//! check the relay changes nothing on the way.
 //!
 //! On its tty the relay prints a readable log: one line per event, each
 //! control request and its answer, and any error. It exits when claude does,
@@ -40,7 +46,9 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// The socket protocol's version, sent in hello beside the model's.
-pub const PROTOCOL: u32 = 1;
+/// 2 added the quit op. A client takes an older relay (it reads the same
+/// lines) and offers to restart it; it refuses a newer one.
+pub const PROTOCOL: u32 = 2;
 
 /// macOS caps a unix socket path at 104 bytes (sun_path), Linux at 108.
 const SUN_PATH_MAX: usize = 103;
@@ -62,6 +70,8 @@ pub struct Opts {
     pub log_to_stderr: bool,
     /// Turn off the readable log (tests).
     pub quiet: bool,
+    /// Pass claude's lines through stdin and stdout as well (record.py).
+    pub stdio: bool,
     /// Where crew hears what a turn did, in a workspace's pane; None
     /// outside one (tests, a relay run by hand).
     pub crew: Option<Crew>,
@@ -242,6 +252,10 @@ struct State {
     /// Control requests the relay sent claude, by id: what each was for.
     sent_requests: HashMap<String, String>,
     crew: Option<Crew>,
+    /// claude's pid (its process group), for the quit op.
+    pid: i32,
+    /// A client asked the relay to quit: claude's exit then is no news.
+    quit: bool,
 }
 
 /// A running relay: claude, its socket and the threads that serve them.
@@ -254,6 +268,7 @@ pub struct Relay {
     /// Set by stop(): claude's exit then is the relay's doing, not news.
     stopping: Arc<std::sync::atomic::AtomicBool>,
     socket: PathBuf,
+    stdin: Arc<Mutex<ChildStdin>>,
 }
 
 fn uuid() -> String {
@@ -456,7 +471,7 @@ impl Relay {
         let stderr = child.stderr.take().unwrap();
         let pid = child.id() as i32;
         let child = Arc::new(Mutex::new(child));
-        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), ..State::default() }));
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
         let log: Arc<dyn Fn(&str) + Send + Sync> = {
@@ -497,8 +512,14 @@ impl Relay {
         // claude's stdout: events.
         {
             let (state, stdin, ended, child, log, sock, stopping) = (state.clone(), stdin.clone(), ended.clone(), child.clone(), log.clone(), sock.clone(), stopping.clone());
+            let through = opts.stdio;
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if through {
+                        let mut o = std::io::stdout().lock();
+                        let _ = writeln!(o, "{line}");
+                        let _ = o.flush();
+                    }
                     let mut st = state.lock().unwrap();
                     let events = st.parser.line(&line);
                     for e in events {
@@ -530,7 +551,7 @@ impl Relay {
                 let status = child.lock().unwrap().wait().ok();
                 let code = status.and_then(|s| s.code()).unwrap_or(1);
                 let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
-                let (crew, session, mid_turn) = {
+                let (crew, session, mid_turn, quit) = {
                     let mut st = state.lock().unwrap();
                     let mid_turn = st.running;
                     st.ended = true;
@@ -538,7 +559,7 @@ impl Relay {
                     for c in st.clients.drain(..) {
                         let _ = c.conn.shutdown(std::net::Shutdown::Both);
                     }
-                    (st.crew.clone(), st.session_id.clone(), mid_turn)
+                    (st.crew.clone(), st.session_id.clone(), mid_turn, st.quit)
                 };
                 let how = signal.map_or(format!("code {code}"), |s| format!("signal {s}"));
                 log(&format!("{} chat-relay: claude exited ({how}); closing the socket", clock()));
@@ -553,7 +574,7 @@ impl Relay {
                     // someone stopped it: the relay's own stop (a closed
                     // pane), or a TERM, HUP or INT sent to claude (the
                     // doctor's restart, a kill by hand).
-                    let asked = stopping.load(std::sync::atomic::Ordering::SeqCst)
+                    let asked = quit || stopping.load(std::sync::atomic::Ordering::SeqCst)
                         || signal.is_some_and(|s| [libc::SIGTERM, libc::SIGHUP, libc::SIGINT].contains(&s));
                     if !asked {
                         let body = format!("claude exited ({how}). Open the workspace to resume it as a chat or a terminal.");
@@ -582,7 +603,7 @@ impl Relay {
             });
         }
 
-        Ok(Relay { state, ended, pid, stopping, socket: sock.clone() })
+        Ok(Relay { state, ended, pid, stopping, socket: sock.clone(), stdin })
     }
 
     /// Wait for claude to exit; its exit code.
@@ -617,6 +638,11 @@ impl Relay {
         }
         self.wait();
         let _ = std::fs::remove_file(&self.socket);
+    }
+
+    /// Write one line the relay read on its stdin to claude (--stdio).
+    pub fn forward(&self, v: &Value) -> Result<(), String> {
+        write_claude(&self.stdin, v)
     }
 
     /// claude's pid, which is also its process group's id.
@@ -843,6 +869,23 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             }
             Ok(None)
         }
+        "quit" => {
+            // claude's group gets TERM, as the relay's own stop sends; its
+            // exit closes the socket and the relay, and leaves the pane's
+            // shell for whatever is typed next.
+            st.quit = true;
+            let pid = st.pid;
+            if pid > 0 {
+                // A moment later: the ok goes out first, before claude's
+                // exit closes every client.
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    unsafe { libc::kill(-pid, libc::SIGTERM) };
+                });
+            }
+            log(&format!("{} chat-relay: asked to quit; stopping claude", clock()));
+            Ok(None)
+        }
         "interrupt" => {
             let id = uuid();
             st.sent_requests.insert(id.clone(), "interrupt".into());
@@ -870,6 +913,7 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
 
 /// Run until claude exits or the relay is hung up, then clean up.
 fn run_cli(opts: Opts) -> i32 {
+    let stdio = opts.stdio;
     // Hangups and kills go to one thread, so the relay stops claude and
     // removes its socket instead of dying mid-write.
     let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
@@ -887,6 +931,27 @@ fn run_cli(opts: Opts) -> i32 {
             return 1;
         }
     };
+    if stdio {
+        // Lines in go to claude as they are; the end of stdin ends claude.
+        let relay = relay.clone();
+        std::thread::spawn(move || {
+            // record.py's lines go straight to claude: the relay's own
+            // running, queue and cards don't follow them (no socket client
+            // sends while it records).
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                match serde_json::from_str::<Value>(&line) {
+                    Ok(v) => {
+                        if relay.forward(&v).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if !line.trim().is_empty() => eprintln!("chat-relay: stdin line is not JSON, not sent ({e}): {}", clip(&line, 120)),
+                    Err(_) => {}
+                }
+            }
+            relay.stop();
+        });
+    }
     {
         let relay = relay.clone();
         std::thread::spawn(move || {
@@ -904,6 +969,7 @@ pub fn main(args: &[String]) -> i32 {
     let mut cwd = None;
     let mut quiet = false;
     let mut log_to_stderr = false;
+    let mut stdio = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -920,9 +986,10 @@ pub fn main(args: &[String]) -> i32 {
                 cwd = args.get(i).map(PathBuf::from);
             }
             "--quiet" => quiet = true,
+            "--stdio" => stdio = true,
             "--log-stderr" => log_to_stderr = true,
             "-h" | "--help" => {
-                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] -- claude ARGS..");
+                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] [--stdio] -- claude ARGS..");
                 return 0;
             }
             "--" => {
@@ -937,12 +1004,14 @@ pub fn main(args: &[String]) -> i32 {
         i += 1;
     }
     let argv = args[i.min(args.len())..].to_vec();
-    let socket = socket.or_else(|| crate::py::env_or("SEAMUX_PANE_ID").map(|p| socket_path(&p)));
+    let socket = socket.or_else(|| crate::py::env_or("SEAMUX_PANE_ID").map(|p| socket_path(&p)))
+        // Out of a pane, --stdio needs no name: a socket of its own.
+        .or_else(|| stdio.then(|| socket_path(&format!("stdio{}", std::process::id()))));
     let Some(socket) = socket else {
         eprintln!("chat-relay: say --socket or --pane (or run in a pane, with SEAMUX_PANE_ID set)");
         return 2;
     };
-    run_cli(Opts { socket, argv, cwd, log_to_stderr, quiet, crew: Crew::from_env() })
+    run_cli(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew: Crew::from_env() })
 }
 
 /// Bind `sock` so no other user can connect before it is private: in a

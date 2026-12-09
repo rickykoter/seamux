@@ -16,7 +16,7 @@ fn start() -> (Relay, PathBuf) {
     let s = PathBuf::from(format!("/tmp/cdl-{}-{}.sock", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
     let _ = std::fs::remove_file(&s);
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
-    let r = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, crew: None }).unwrap();
+    let r = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap();
     (r, s)
 }
 

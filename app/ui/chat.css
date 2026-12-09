@@ -182,3 +182,12 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-stop:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .chat-compose-foot .chat-hint { margin-left: auto; }
 .chat-q-block > .chat-chip { align-self: flex-start; }
+
+/* History: a session row, and the other kind of resume beside it. */
+.sheet-chat-sess-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sheet-chat-sess-row > .sheet-chat-sess:first-child { flex: 1; min-width: 0; }
+.sheet-chat-sess.alt { flex: none; font-size: var(--fs-1); color: var(--ef-text-faint); border-color: var(--ef-line2); }
+.sheet-chat-sess.alt:focus-visible, .sheet-chat-sess-row > .sheet-chat-sess:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -1px; }
+/* An older relay: like the gone bar, quieter. */
+.chat-old { background: var(--ef-bg1); color: var(--ef-text-dim); }
+.chat-restart:disabled { opacity: 0.5; cursor: default; }

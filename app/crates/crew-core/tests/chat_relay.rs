@@ -23,7 +23,7 @@ fn sock() -> PathBuf {
 
 fn start(socket: &PathBuf) -> Relay {
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
-    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, crew: None }).unwrap()
+    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap()
 }
 
 struct Client {
@@ -104,7 +104,7 @@ fn a_send_reaches_claude_and_its_reply_comes_back_as_events() {
     let s = sock();
     let relay = start(&s);
     let (mut c, h) = Client::hello(&s, json!({}));
-    assert_eq!((h["protocol"].as_u64(), h["model"].as_u64()), (Some(1), Some(1)));
+    assert_eq!((h["protocol"].as_u64(), h["model"].as_u64()), (Some(crew_core::chat::relay::PROTOCOL as u64), Some(1)));
     c.send(json!({"op": "send", "text": "hi", "sender": {"id": "me", "name": "Me", "kind": "host"}}));
     assert_eq!(c.reply("send")["op"], "ok");
     let sent = c.event("sent", 5).unwrap();
@@ -266,7 +266,7 @@ fn a_stale_socket_is_replaced_and_a_live_one_refused() {
     let (_a, h) = Client::hello(&s, json!({}));
     assert_eq!(h["op"], "hello");
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
-    let second = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, crew: None });
+    let second = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None });
     assert!(second.err().unwrap().contains("another relay answers"));
     {
         use std::os::unix::fs::PermissionsExt;
@@ -291,7 +291,7 @@ fn a_read_only_client_watches_but_cannot_send() {
 #[test]
 fn a_socket_path_too_long_for_a_unix_socket_is_refused() {
     let long = PathBuf::from(format!("/tmp/{}.sock", "x".repeat(120)));
-    let e = Relay::start(Opts { socket: long, argv: vec!["true".into()], cwd: None, log_to_stderr: true, quiet: true, crew: None }).err().unwrap();
+    let e = Relay::start(Opts { socket: long, argv: vec!["true".into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).err().unwrap();
     assert!(e.contains("past the 103"), "{e}");
 }
 
@@ -366,7 +366,7 @@ fn start_with_crew(socket: &PathBuf, dir: &std::path::Path) -> Relay {
         ws: "ws-1".into(),
         pane: "P1".into(),
     };
-    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, crew: Some(crew) }).unwrap()
+    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: Some(crew) }).unwrap()
 }
 
 fn told(dir: &std::path::Path, n: usize) -> Vec<Value> {
@@ -455,4 +455,35 @@ fn a_claude_killed_mid_turn_is_marked_idle_and_a_term_is_no_news() {
     assert!(t[1]["detail"].as_str().unwrap().contains("mid-turn"));
     assert_eq!(std::fs::read_dir(dir.join("notes")).map(|d| d.count()).unwrap_or(0), 0, "a TERM was asked for: no note");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_quit_stops_claude_and_the_relay_and_is_no_news() {
+    let dir = std::env::temp_dir().join(format!("crt-quit-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = sock();
+    let relay = start_with_crew(&s, &dir);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "quit"}));
+    assert!(a.next_where(|v| v["op"] == "ok" && v["ref"] == "quit", 5).is_some(), "the quit is answered");
+    relay.wait();
+    let end = Instant::now() + Duration::from_secs(5);
+    while s.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!s.exists(), "the socket goes with claude");
+    assert_eq!(std::fs::read_dir(dir.join("notes")).map(|d| d.count()).unwrap_or(0), 0, "a hand-over is no news");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_read_only_client_cannot_quit() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut r, _) = Client::hello(&s, json!({"role": "read"}));
+    r.send(json!({"op": "quit"}));
+    let e = r.next_where(|v| v["op"] == "error", 5).expect("refused");
+    assert_eq!(e["error"], "this client is read-only");
+    assert!(!relay.ended());
+    relay.stop();
 }

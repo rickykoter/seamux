@@ -169,8 +169,8 @@ impl Conn {
         }
         c.write(&hi)?;
         c.hello = c.until(|v| v.get("op").and_then(Value::as_str) == Some("hello"))?;
-        if c.hello.get("protocol").and_then(Value::as_u64) != Some(relay::PROTOCOL as u64) {
-            return Err(format!("the chat's relay speaks protocol {}, not {}: restart the chat", c.hello.get("protocol").unwrap_or(&Value::Null), relay::PROTOCOL));
+        if let Some(e) = protocol_refusal(&c.hello) {
+            return Err(e);
         }
         Ok(c)
     }
@@ -217,6 +217,17 @@ impl Conn {
             return Err(v.get("error").and_then(Value::as_str).unwrap_or("the relay refused it").to_string());
         }
         Ok(v.get("result").cloned().unwrap_or(Value::Null))
+    }
+}
+
+/// Why a relay's hello can't be spoken to: no protocol, or a newer one
+/// than this build's. An older relay reads and answers the same lines (the
+/// app offers to restart it); an op it lacks it refuses as unknown.
+fn protocol_refusal(hello: &Value) -> Option<String> {
+    match hello.get("protocol").and_then(Value::as_u64) {
+        Some(p) if p >= 1 && p <= relay::PROTOCOL as u64 => None,
+        Some(p) => Some(format!("the chat's relay speaks protocol {p}, newer than this app's {}: update the app", relay::PROTOCOL)),
+        None => Some("the chat's relay said no protocol: restart the chat".into()),
     }
 }
 
@@ -407,7 +418,7 @@ pub mod testkit {
         let s = PathBuf::from(format!("/tmp/{tag}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&s);
         let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat/fake-claude.py");
-        let r = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, crew: None }).unwrap();
+        let r = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap();
         (r, s)
     }
 
@@ -477,5 +488,14 @@ mod tests {
         assert_eq!(chat_socket_in(&d, "NOFILE"), None);
         assert_eq!(chat_socket_in(&d, ""), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_older_relay_opens_and_a_newer_or_unnamed_one_is_refused() {
+        assert_eq!(super::protocol_refusal(&serde_json::json!({"protocol": relay::PROTOCOL})), None);
+        assert_eq!(super::protocol_refusal(&serde_json::json!({"protocol": 1})), None, "an older relay: the app offers a restart");
+        assert!(super::protocol_refusal(&serde_json::json!({"protocol": relay::PROTOCOL + 1})).unwrap().contains("update the app"));
+        assert!(super::protocol_refusal(&serde_json::json!({"protocol": 0})).is_some());
+        assert!(super::protocol_refusal(&serde_json::json!({})).is_some());
     }
 }

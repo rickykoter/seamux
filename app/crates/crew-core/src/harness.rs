@@ -1024,6 +1024,41 @@ pub fn resume_for(pane: Option<&crate::status::Pane>, session: Option<&str>, dir
     resume_in(&reg, pane, session)
 }
 
+/// `resume_for`, brought back as a chat (`chat`) or a terminal, whatever
+/// the pane was: a hand-over between the two. The pane's harness and
+/// profile stay; the launch's mark sets the pane's view again.
+pub fn resume_as(pane: Option<&crate::status::Pane>, session: Option<&str>, dir: Option<&Path>, chat: bool) -> Result<String, String> {
+    let mut p = pane.cloned().unwrap_or_else(|| crate::status::Pane::new("", ""));
+    p.view = chat.then(|| "chat".to_string());
+    resume_for(Some(&p), session, dir)
+}
+
+/// The chat pane whose relay runs `session` now, among the pane files in
+/// `dir`: its id. A chat whose relay is gone runs nothing.
+pub fn live_chat_of(dir: &Path, session: &str) -> Option<String> {
+    live_chat_in(dir, session, crate::chat::relay::socket_path)
+}
+
+/// `live_chat_of`, with where each pane's relay listens given (tests).
+fn live_chat_in(dir: &Path, session: &str, socket: impl Fn(&str) -> std::path::PathBuf) -> Option<String> {
+    let session = session.trim();
+    if session.is_empty() {
+        return None;
+    }
+    crate::status::all(dir).into_iter()
+        .filter(|p| p.is_chat() && p.session == session)
+        .find(|p| std::os::unix::net::UnixStream::connect(socket(&p.surface)).is_ok())
+        .map(|p| p.surface)
+}
+
+/// Why `session` can't be brought back elsewhere: a chat runs it now.
+fn running_chat(session: Option<&str>) -> Result<(), String> {
+    match session.and_then(|s| live_chat_of(&crate::status::pane_dir(), s)) {
+        Some(pane) => Err(format!("a chat runs that session now (pane {}): open it there, or open that chat in a terminal", &pane[..pane.len().min(8)])),
+        None => Ok(()),
+    }
+}
+
 /// Why a chat pane can't start in `top`, if it can't: a sandboxed
 /// worktree's panes attach into the sandbox, where the relay's socket on the
 /// host and the app would not meet.
@@ -1042,8 +1077,13 @@ pub fn chat_launch(dir: &Path, harness: Option<&str>, profile: Option<&str>, mod
     if let Some(e) = chat_refusal(dir) {
         return Err(e);
     }
+    running_chat(resume)?;
     let reg = Registry::load(Some(dir))?;
-    let pick = pick_for(&reg, harness, profile)?;
+    // A session brought back as a chat keeps the harness and profile it ran
+    // on, unless others are named.
+    let was = resume.filter(|_| harness.is_none() && profile.is_none()).and_then(|id| pane_of_session(&crate::status::pane_dir(), id));
+    let (h, p) = ran(was.as_ref());
+    let pick = pick_for(&reg, harness.or(h.as_deref()), profile.or(p.as_deref()))?;
     // The mark links a configDir profile's settings in, and marks the pane
     // ungated when it can't, as for a terminal launch.
     Ok(pick.chat_line(resume, model)?.mark_first(false))
@@ -1234,6 +1274,8 @@ pub fn pane_of_session(dir: &Path, session: &str) -> Option<crate::status::Pane>
 /// the app's native session): its harness comes from the pane file that
 /// recorded it, if one still does.
 pub fn resume_session(session: Option<&str>, dir: Option<&Path>) -> Result<String, String> {
+    // One session runs in one place: not beside a live chat of it.
+    running_chat(session)?;
     let pane = session.and_then(|id| pane_of_session(&crate::status::pane_dir(), id));
     resume_for(pane.as_ref(), session, dir)
 }
@@ -1918,7 +1960,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
 
     #[test]
     fn a_profile_resumes_with_its_env() {
-        let d = dir("resume");
+        let d = dir("profile-resume");
         let r = Registry::load_from(Some(&write(&d.0, "u.json", router())), None).unwrap();
         let l = r.pick(Some("local")).unwrap().resume_line(Some("abc"), None);
         assert!(l.line.starts_with("export ANTHROPIC_BASE_URL="), "{}", l.line);
@@ -2202,6 +2244,43 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let e = chat_refusal_if(sandboxed_in(&reg, &top), &top).unwrap();
         assert!(e.contains("runs in a sandbox") && e.contains("terminal pane"), "{e}");
         assert!(chat_refusal_if(false, &top).is_none());
+    }
+
+    #[test]
+    fn resume_as_turns_a_chat_into_a_terminal_and_back_on_its_profile() {
+        let reg = Registry::load_from(None, None).unwrap();
+        let id = "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6b";
+        let chat = crate::status::Pane { view: Some("chat".into()), ..crate::status::Pane::new("W", "P") };
+        let mut term = chat.clone();
+        term.view = None;
+        let to_term = resume_in(&reg, Some(&term), Some(id)).unwrap();
+        assert!(!to_term.contains("chat-relay") && !to_term.contains("--view"), "a terminal, its mark clears the view: {to_term}");
+        let to_chat = resume_as(Some(&term), Some(id), None, true).unwrap();
+        assert!(to_chat.contains(" chat-relay -- ") && to_chat.contains("--view chat") && to_chat.contains(id), "{to_chat}");
+        let back = resume_as(Some(&chat), Some(id), None, false).unwrap();
+        assert!(!back.contains("chat-relay") && back.contains(id), "{back}");
+    }
+
+    #[test]
+    fn a_live_chat_is_found_by_its_session_and_a_gone_one_is_not() {
+        let d = dir("livechat");
+        let id = "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6c";
+        let chat = crate::status::Pane { view: Some("chat".into()), session: id.into(), ..crate::status::Pane::new("W", "LIVECHAT1") };
+        crate::status::write(&d.0, &chat);
+        let s = std::path::PathBuf::from(format!("/tmp/livechat-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let at = |_: &str| s.clone();
+        assert_eq!(live_chat_in(&d.0, id, at), None, "no relay answers: not live");
+        let (relay, sock) = crate::deliver::testkit::fake_chat("livechat");
+        let at = |_: &str| sock.clone();
+        assert_eq!(live_chat_in(&d.0, id, at).as_deref(), Some("LIVECHAT1"));
+        assert_eq!(live_chat_in(&d.0, "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6d", at), None, "another session");
+        assert_eq!(live_chat_in(&d.0, "", at), None);
+        let mut term = chat.clone();
+        term.view = None;
+        crate::status::write(&d.0, &term);
+        assert_eq!(live_chat_in(&d.0, id, at), None, "a terminal pane is not a chat");
+        relay.stop();
     }
 
     #[test]

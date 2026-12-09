@@ -9,7 +9,7 @@ import { mdBlocks, type Span } from "./bosun_model";
 import { follow } from "./panelinks";
 import "./chat.css";
 import {
-  apply, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
+  apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
   hookParts, slashMatches, modeName, PILL_MODES, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -129,6 +129,8 @@ export class ChatView {
   private feed = el("div", "chat-feed");
   private dock = el("div", "chat-dock");
   private gone = el("div", "chat-gone");
+  /** A relay older than this page: a restart, once Claude is idle. */
+  private old = el("div", "chat-gone chat-old");
   private held = el("p", "chat-held-line");
   private queueEl = el("div", "chat-queue");
   private statusEl = el("div", "chat-status");
@@ -183,6 +185,7 @@ export class ChatView {
     this.feed.setAttribute("aria-label", "Chat");
     this.feed.tabIndex = 0;
     this.gone.hidden = true;
+    this.old.hidden = true;
     this.held.hidden = true;
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
@@ -244,7 +247,7 @@ export class ChatView {
     const foot = el("div", "chat-compose-foot");
     foot.append(this.pills, this.hint);
     form.append(this.slashEl, row, foot);
-    this.dock.append(this.gone, this.held, this.queueEl, this.statusEl, form);
+    this.dock.append(this.gone, this.old, this.held, this.queueEl, this.statusEl, form);
     this.el.append(this.feed, this.dock);
     this.drawDock();
   }
@@ -954,6 +957,18 @@ export class ChatView {
       b.addEventListener("click", () => void this.resume());
       this.gone.replaceChildren(el("span", "", "This chat's claude has stopped."), b);
     }
+    // An older relay: the app speaks a newer protocol. A restart resumes
+    // the same session under the app's relay, so it waits for a quiet chat.
+    this.old.hidden = !oldRelay(c) || !this.surface;
+    if (!this.old.hidden) {
+      const quiet = settled(c);
+      const b = el("button", "sheet-btn chat-restart", this.resuming ? "Restarting…" : "Restart");
+      b.type = "button";
+      b.disabled = this.resuming || !quiet;
+      b.title = quiet ? "Stop this chat's relay and resume the same session under the app's" : "Once Claude is idle and no card waits";
+      b.addEventListener("click", () => void this.restart());
+      this.old.replaceChildren(el("span", "", quiet ? "This chat runs an older relay than the app." : "This chat runs an older relay than the app: restart it once Claude is idle."), b);
+    }
     // The queue: each message waiting, with a way to take it out, and after
     // a Stop a way to send it.
     const line = heldLine(c.queue);
@@ -1038,6 +1053,21 @@ export class ChatView {
     } catch (e) {
       this.onNote(String(e));
     }
+  }
+
+  private async restart(): Promise<void> {
+    if (this.resuming || !settled(this.c)) return;
+    this.resuming = true;
+    this.drawDock();
+    try {
+      await invoke("chat_restart", { surfaceId: this.surface, cwd: this.cwd });
+    } catch (e) {
+      this.onNote(String(e));
+      this.resuming = false;
+      this.drawDock();
+      return;
+    }
+    this.attach(Date.now() + RETRY_FOR_MS);
   }
 
   private async resume(): Promise<void> {

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
 
@@ -299,6 +299,34 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("keys: Enter while an IME composes does nothing", k("Enter", { isComposing: true }) === null);
   ok("keys: Escape gives the keys back to the Dock", k("Escape") === "blur");
   ok("keys: ⌘ and a digit are the Dock's", k("1", { metaKey: true }) === null && k("Enter", { metaKey: true }) === null);
+}
+
+// ---- the relay's protocol, and when a restart or hand-over loses nothing ----
+{
+  const rs = fs.readFileSync(path.join(HERE, "..", "crates", "crew-core", "src", "chat", "relay.rs"), "utf8");
+  const m = /pub const PROTOCOL: u32 = (\d+);/.exec(rs);
+  ok("protocol: the page speaks the relay's own version", m !== null && Number(m[1]) === RELAY_PROTOCOL, m?.[1]);
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL });
+  ok("protocol: a current relay is not old", c.protocol === RELAY_PROTOCOL && !oldRelay(c));
+  const o = fresh();
+  apply(o, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL - 1 || 0 });
+  if (RELAY_PROTOCOL > 1) ok("protocol: an older relay is offered a restart", oldRelay(o));
+  const old = fresh();
+  old.protocol = RELAY_PROTOCOL - 0.5;
+  ok("protocol: anything below the page's is old", oldRelay(old));
+  old.gone = true;
+  ok("protocol: a gone relay is resumed, not restarted", !oldRelay(old));
+  const none = fresh();
+  apply(none, { op: "hello", next_seq: 0 });
+  ok("protocol: a hello without one is not called old", none.protocol === 0 && !oldRelay(none));
+  const s = fresh();
+  ok("settled: idle with no card", settled(s));
+  s.running = true;
+  ok("settled: not mid-turn", !settled(s));
+  s.running = false;
+  s.pending.set("r1", { seq: 1, kind: "permission" } as Ev);
+  ok("settled: not while a card waits", !settled(s));
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

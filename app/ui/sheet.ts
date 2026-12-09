@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { reflow } from "./reflow";
+
+/** What a refusal the person can override starts with (chat_app.rs CONFIRM). */
+const CONFIRM = "confirm: ";
 import { nearAttend, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
@@ -275,6 +278,72 @@ class Chat {
     this.drawSessions(t);
   }
 
+  /** Resume `r` as a new chat pane in this workspace, on the profile it ran
+   *  on. Refused while a chat already runs it. */
+  private async chatResume(t: Tile, r: SessionRow): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = `Resuming ${r.id.slice(0, 8)} as a chat…`;
+    try {
+      await invoke<string>("chat_start", { workspaceId: t.workspace, cwd: r.cwd || t.cwd, harness: null, profile: null, model: null, resume: r.id });
+      this.note.textContent = `Resumed ${r.id.slice(0, 8)} as a chat`;
+      this.pickOpen = false;
+      this.sessAt = 0;
+    } catch (e) {
+      this.note.textContent = String(e);
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
+  /** Hand chat pane `t` over to a terminal in the same pane. A waiting card
+   *  or a running turn is asked about first (the command's "confirm: "). */
+  private async toTerminal(t: Tile, force: boolean): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = "Opening the chat in a terminal…";
+    try {
+      await invoke("chat_to_terminal", { surfaceId: t.surface, cwd: t.cwd, force });
+      this.note.textContent = "Opened in a terminal";
+    } catch (e) {
+      const m = String(e);
+      if (m.startsWith(CONFIRM)) {
+        const go = document.createElement("button");
+        go.type = "button";
+        go.className = "sheet-btn sheet-chat-handover-go";
+        go.textContent = "Open anyway";
+        go.addEventListener("click", () => void this.toTerminal(t, true));
+        this.note.replaceChildren(document.createTextNode(m.slice(CONFIRM.length) + " "), go);
+        this.starting = false;
+        this.drawSessions(t);
+        go.focus();
+        return;
+      }
+      this.note.textContent = m;
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
+  /** Reopen terminal pane `t` as a chat in the same pane, at Claude's idle
+   *  prompt. */
+  private async toChat(t: Tile): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = "Reopening as a chat…";
+    try {
+      await invoke("chat_from_terminal", { surfaceId: t.surface, cwd: t.cwd });
+      this.note.textContent = "Reopened as a chat";
+    } catch (e) {
+      this.note.textContent = String(e);
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
   /** Start a chat (Claude headless, drawn as a feed here) in this
    *  workspace. */
   private async chat(t: Tile): Promise<void> {
@@ -419,6 +488,25 @@ class Chat {
         this.bar.querySelector<HTMLButtonElement>(".sheet-chat-tty")?.focus();
       });
       tools.push(tty);
+      // The same session as claude's own terminal, in this pane.
+      const hand = document.createElement("button");
+      hand.type = "button";
+      hand.className = "sheet-btn sheet-chat-handover";
+      hand.title = "Open this chat as a terminal, in the same pane: Claude's own screen, the same session";
+      hand.append(mark("M2 2.5h6v5H2zM3.5 4.5l1 1-1 1"), document.createTextNode("Open in terminal"));
+      hand.disabled = this.starting;
+      hand.addEventListener("click", () => void this.toTerminal(t, false));
+      tools.push(hand);
+    } else if (!inShell && /^claude$/i.test(t.agent ?? "")) {
+      // A terminal Claude: the same session as a chat, at its idle prompt.
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "sheet-btn sheet-chat-reopen";
+      back.title = t.state === "idle" ? "Reopen this session as a chat, in the same pane" : "Reopen as a chat once Claude is idle at its prompt";
+      back.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"), document.createTextNode("Reopen as chat"));
+      back.disabled = this.starting || t.state === "working";
+      back.addEventListener("click", () => void this.toChat(t));
+      tools.push(back);
     }
     // What the history menu holds besides the conversations.
     const items: HTMLButtonElement[] = [];
@@ -468,16 +556,41 @@ class Chat {
       list.setAttribute("role", "menu");
       list.append(...items);
       const busy = !inShell && t.state === "working";
+      const asChat = t.view === "chat";
       for (const r of rows) {
+        const row = document.createElement("div");
+        row.className = "sheet-chat-sess-row";
         const b = document.createElement("button");
         b.type = "button";
         b.className = "sheet-chat-sess" + (r.active ? " active" : "");
         b.setAttribute("role", "menuitem");
         b.textContent = (r.active ? "● " : "") + name(r);
-        b.title = busy ? "Claude is mid-turn in this pane: resume another when it is idle" : `${r.id}\n${r.cwd}`;
-        b.disabled = busy;
-        b.addEventListener("click", () => void this.resume(t, r));
-        list.append(b);
+        if (asChat) {
+          // A chat pane's own session runs here already; another comes back
+          // as a new chat beside it.
+          b.title = r.active ? "This chat runs it" : `Resume as a new chat\n${r.id}\n${r.cwd}`;
+          b.disabled = r.active || this.starting;
+          b.addEventListener("click", () => void this.chatResume(t, r));
+        } else {
+          b.title = busy ? "Claude is mid-turn in this pane: resume another when it is idle" : `${r.id}\n${r.cwd}`;
+          b.disabled = busy;
+          b.addEventListener("click", () => void this.resume(t, r));
+        }
+        // The other kind: a terminal from a chat pane, a chat from a terminal.
+        const alt = document.createElement("button");
+        alt.type = "button";
+        alt.className = "sheet-chat-sess alt";
+        alt.setAttribute("role", "menuitem");
+        alt.textContent = asChat ? "as terminal" : "as chat";
+        alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
+        alt.setAttribute("aria-label", `${name(r)}: ${alt.title}`);
+        // This pane's own session runs here already: one session, one place.
+        const here = r.active && (asChat || !inShell);
+        if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Reopen as chat moves it";
+        alt.disabled = here || this.starting;
+        alt.addEventListener("click", () => void (asChat ? this.native(t, r) : this.chatResume(t, r)));
+        row.append(b, alt);
+        list.append(row);
       }
       // Escape closes the menu and goes back to its button; arrows walk it.
       list.addEventListener("keydown", (e) => {

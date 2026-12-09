@@ -342,10 +342,11 @@ function tiles() {
         surface: w.chat.surface,
         workspace: w.id,
         workspace_title: w.title,
-        label: "Chat",
+        // Handed over to a terminal: the same pane, Claude's own screen.
+        label: c.terminal ? "Claude" : "Chat",
         cwd: treeOf(w),
         agent: "claude",
-        state: c.pending.size ? "needs_input" : c.running ? "working" : "idle",
+        state: c.terminal ? "idle" : c.pending.size ? "needs_input" : c.running ? "working" : "idle",
         lines: [],
         error: null,
         color: w.color,
@@ -355,7 +356,7 @@ function tiles() {
         root: treeOf(w),
         owner: null,
         outside: false,
-        view: "chat",
+        view: c.terminal ? null : "chat",
       });
     }
     if (w.shell) {
@@ -1407,7 +1408,7 @@ let chatNext = 1;
 function chatOf(surface) {
   let c = chats.get(surface);
   if (!c) {
-    c = { log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null };
+    c = { log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null, terminal: false };
     chats.set(surface, c);
     chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
   }
@@ -1465,7 +1466,7 @@ const chatHandlers = {
     const c = chatOf(surfaceId);
     const id = chatNext++;
     const send = (m) => onEvent?.onmessage?.(m);
-    send({ op: "hello", protocol: 1, model: 1, next_seq: c.next, replay_from: 0, session_id: c.session,
+    send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, session_id: c.session,
            pending: [...c.pending.values()], queue: c.queue, running: c.running });
     for (const e of c.log) if (after == null || e.seq > after) send({ op: "event", event: e });
     c.listeners.set(id, send);
@@ -1524,6 +1525,29 @@ const chatHandlers = {
     return {};
   },
   chat_set: () => ({}),
+  // A hand-over: a card that waits or a turn that runs is asked about
+  // first, as chat_app.rs does; then the pane shows Claude's terminal.
+  chat_to_terminal: ({ surfaceId, force }) => {
+    const c = chatOf(surfaceId);
+    if (!force && c.pending.size) throw `confirm: ${c.pending.size === 1 ? "A card waits" : `${c.pending.size} cards wait`} for an answer: the terminal asks again, and the card is withdrawn here.`;
+    if (!force && c.running) throw "confirm: Claude is mid-turn: the turn stops, and the terminal picks up the session where it stopped.";
+    if (c.running) chatHandlers.chat_interrupt({ surfaceId });
+    c.terminal = true;
+    for (const on of c.listeners.values()) on({ op: "relay_gone" });
+    c.listeners.clear();
+    return null;
+  },
+  chat_from_terminal: ({ surfaceId }) => {
+    const c = chats.get(surfaceId);
+    if (!c?.terminal) throw "this pane is already a chat";
+    c.terminal = false;
+    return null;
+  },
+  chat_restart: ({ surfaceId }) => {
+    const c = chatOf(surfaceId);
+    if (c.running || c.pending.size) throw "restart once Claude is idle and no card waits";
+    return null;
+  },
   // The demo's relays never go away: a Resume finds one running.
   chat_resume: () => { throw "the chat is still running"; },
 };
