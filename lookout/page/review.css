@@ -679,7 +679,7 @@ button.chip:hover { color: var(--fg); border-color: var(--fg); }
   padding: 0 7px; font-size: var(--fs-1); color: var(--muted); cursor: pointer; }
 .gh-note-acts button:hover { color: var(--accent-t); border-color: var(--accent-t); }
 .gh-draft-note .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-3); color: var(--fg); }
-.gh-note-input { width: 100%; height: auto; field-sizing: content; min-block-size: 2.5lh; max-block-size: 10lh;
+.gh-note-input { width: 100%; height: auto; field-sizing: content; min-height: 52px; min-block-size: 2.5lh; max-block-size: 10lh;
   font: var(--fs-3)/1.4 var(--sans); color: var(--fg); background: var(--bg);
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; resize: vertical; }
 .card-head .chip { align-self: center; }

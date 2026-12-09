@@ -1680,9 +1680,28 @@ fn post_via_lookout(
 ) -> Result<String, String> {
     let mut args: Vec<&str> = vec!["gh", "post", rid];
     args.extend(ids.iter().map(String::as_str));
-    args.extend(["--post-json", "-", "--json"]);
-    let payload = serde_json::json!({ "intro": intro, "notes": notes }).to_string();
-    let out = ok(Ok(exec("lookout", &args, Some(dir), Some(&payload), QUICK)?), "lookout gh post")?;
+    let has_notes = notes.values().any(|v| !v.trim().is_empty());
+    let trim_intro = intro.trim();
+    let payload;
+    let stdin = if has_notes || trim_intro.starts_with("--") {
+        args.extend(["--post-json", "-", "--json"]);
+        payload = serde_json::json!({ "intro": intro, "notes": notes }).to_string();
+        Some(payload.as_str())
+    } else {
+        if !trim_intro.is_empty() {
+            args.extend(["--intro", trim_intro]);
+        }
+        args.push("--json");
+        None
+    };
+    let res = ok(Ok(exec("lookout", &args, Some(dir), stdin, QUICK)?), "lookout gh post");
+    let out = match res {
+        Ok(s) => s,
+        Err(e) if stdin.is_some() && e.contains("not a finding or comment id: -") => {
+            return Err("the installed `lookout` CLI is older than this app (does not support --post-json); run `lookout setup` from the updated checkout".into());
+        }
+        Err(e) => return Err(e),
+    };
     let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
     Ok(v.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()).unwrap_or("posted").to_string())
 }
