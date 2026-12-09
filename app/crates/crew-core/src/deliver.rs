@@ -171,6 +171,17 @@ impl Conn {
         Ok(c)
     }
 
+    /// Wait for lines as long as it takes: a client that follows the chat.
+    pub fn follow(&self) -> Result<(), String> {
+        self.w.set_read_timeout(None).map_err(|e| e.to_string())
+    }
+
+    /// A handle that ends the connection from another thread
+    /// (`shutdown`), so a reader blocked in `line` returns.
+    pub fn closer(&self) -> Result<UnixStream, String> {
+        self.w.try_clone().map_err(|e| e.to_string())
+    }
+
     fn write(&mut self, v: &Value) -> Result<(), String> {
         writeln!(self.w, "{v}").map_err(|e| format!("the chat's relay: {e}"))
     }
@@ -351,7 +362,7 @@ pub fn tail_main(args: &[String]) -> i32 {
         }
     };
     if follow {
-        let _ = c.w.set_read_timeout(None);
+        let _ = c.follow();
     }
     // The replay ends at the seq before hello's next_seq: without --follow,
     // stop there.

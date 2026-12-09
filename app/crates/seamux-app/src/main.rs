@@ -64,6 +64,15 @@ macro_rules! handlers {
             crate::links_app::link_file,
             crate::pane_app::open_in_vscode,
             crate::pane_app::term_look,
+            crate::chat_app::chat_start,
+            crate::chat_app::chat_attach,
+            crate::chat_app::chat_detach,
+            crate::chat_app::chat_send,
+            crate::chat_app::chat_answer,
+            crate::chat_app::chat_cancel,
+            crate::chat_app::chat_send_now,
+            crate::chat_app::chat_interrupt,
+            crate::chat_app::chat_set,
             crate::pty_app::pty_native,
             crate::pty_app::pty_attach,
             crate::pty_app::pty_write,
@@ -142,6 +151,7 @@ macro_rules! handlers {
     };
 }
 
+mod chat_app;
 mod bg_app;
 mod board_app;
 #[cfg(feature = "bridge")]

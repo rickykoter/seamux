@@ -35,6 +35,12 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
+// A chat pane's events, as crew-core's chat::model made them from recorded
+// claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
+// commands below play them back.
+import CHAT_SUBAGENT from "../../../app/crates/crew-core/tests/fixtures/chat/subagent.events.jsonl?raw";
+import CHAT_PERMISSION from "../../../app/crates/crew-core/tests/fixtures/chat/permission-turn.events.jsonl?raw";
+import CHAT_QUESTION from "../../../app/crates/crew-core/tests/fixtures/chat/ask-question.events.jsonl?raw";
 
 const T0 = Date.now();
 const MIN = 60_000;
@@ -1350,7 +1356,137 @@ const obView = (i) => ({ id: i.id, repo: i.repo, branch: i.branch, brief: i.brie
 const bosunStatus = () =>
   ({ backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: [...panes.keys()][0], state: "idle", session: "bosun", day: bosunDay(0), root: `${HOME}/code` });
 
+// ---------------------------------------------------------------- chat panes
+// chat_app.rs's commands against a fake relay: a chat opens on one finished
+// turn (a subagent's), and each message plays the next recorded turn, which
+// stops at its permission or question card until it is answered. Lines go
+// to the page as the relay sends them: {op:"hello"}, {op:"event",event}.
+const chatTurns = () => [CHAT_PERMISSION, CHAT_QUESTION];
+const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const chats = new Map();
+let chatNext = 1;
+
+function chatOf(surface) {
+  let c = chats.get(surface);
+  if (!c) {
+    c = { log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null };
+    chats.set(surface, c);
+    chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+  }
+  return c;
+}
+
+// An event into the chat: numbered, kept, and sent to every attached page.
+// Ids get the turn's number, so a turn played twice never repeats one.
+function chatEmit(c, e) {
+  const ev = { ...e, seq: c.next++ };
+  for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent_tool_use_id", "task_id"]) {
+    if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
+  }
+  if (ev.kind === "init") c.session = ev.session_id;
+  if (ev.kind === "permission" || ev.kind === "question") c.pending.set(ev.request_id, ev);
+  c.log.push(ev);
+  for (const on of c.listeners.values()) on({ op: "event", event: ev });
+  return ev;
+}
+
+// Play a recorded turn: at once (delay 0, the opening history), or paced.
+// A card pauses it until chat_answer; a stop ends it.
+function chatPlay(c, events, delay = 60) {
+  const rest = events.filter((e) => e.kind !== "control_ack" && e.kind !== "commands");
+  c.turns++;
+  c.running = true;
+  const step = () => {
+    while (rest.length) {
+      const e = chatEmit(c, rest.shift());
+      if (e.kind === "permission" || e.kind === "question") { c.playing = step; return; }
+      if (delay) { c.playing = step; setTimeout(() => c.playing === step && step(), delay); return; }
+    }
+    c.running = false;
+    c.playing = null;
+    const q = c.queue[0];
+    if (q && !q.held) {
+      c.queue.shift();
+      chatEmit(c, { kind: "unqueued", id: q.id, sent: true });
+      chatStart(c, q.text, q.sender);
+    }
+  };
+  step();
+}
+
+function chatStart(c, text, sender) {
+  chatEmit(c, { kind: "sent", id: `m${c.next}`, text, ...(sender ? { sender } : {}) });
+  const turns = chatTurns();
+  // The opening history was turn 1: the first message plays turns[0].
+  chatPlay(c, chatLines(turns[(c.turns - 1) % turns.length]));
+}
+
+const chatHandlers = {
+  chat_start: () => `CHAT-${chatNext++}`,
+  chat_attach: ({ surfaceId, after, onEvent }) => {
+    const c = chatOf(surfaceId);
+    const id = chatNext++;
+    const send = (m) => onEvent?.onmessage?.(m);
+    send({ op: "hello", protocol: 1, model: 1, next_seq: c.next, replay_from: 0, session_id: c.session,
+           pending: [...c.pending.values()], queue: c.queue, running: c.running });
+    for (const e of c.log) if (after == null || e.seq > after) send({ op: "event", event: e });
+    c.listeners.set(id, send);
+    return id;
+  },
+  chat_detach: ({ id }) => { for (const c of chats.values()) c.listeners.delete(id); return null; },
+  chat_send: ({ surfaceId, text, sender }) => {
+    const c = chatOf(surfaceId);
+    if (c.running) {
+      const q = { id: `q${c.next}`, text, held: false, sender: sender ?? null };
+      c.queue.push(q);
+      chatEmit(c, { kind: "queued", ...q });
+      return { queued: q.id };
+    }
+    chatStart(c, text, sender);
+    return {};
+  },
+  chat_answer: ({ surfaceId, requestId, by }) => {
+    const c = chatOf(surfaceId);
+    if (!c.pending.has(requestId)) throw "already answered";
+    c.pending.delete(requestId);
+    chatEmit(c, { kind: "answered", request_id: requestId, ...(by ? { by } : {}) });
+    const go = c.playing;
+    if (go) setTimeout(go, 60);
+    return {};
+  },
+  chat_interrupt: ({ surfaceId }) => {
+    const c = chatOf(surfaceId);
+    if (!c.running) return {};
+    for (const id of c.pending.keys()) chatEmit(c, { kind: "cancelled", request_id: id });
+    c.pending.clear();
+    c.playing = null;
+    c.running = false;
+    chatEmit(c, { kind: "turn_end", status: "interrupted", reason: "aborted_streaming", duration_ms: 900, num_turns: 1 });
+    for (const q of c.queue) q.held = true;
+    return {};
+  },
+  chat_cancel: ({ surfaceId, id }) => {
+    const c = chatOf(surfaceId);
+    if (!c.queue.some((q) => q.id === id)) throw `no queued message ${id}`;
+    c.queue = c.queue.filter((q) => q.id !== id);
+    chatEmit(c, { kind: "unqueued", id, sent: false });
+    return {};
+  },
+  chat_send_now: ({ surfaceId, id }) => {
+    const c = chatOf(surfaceId);
+    const q = c.queue.find((x) => x.id === id);
+    if (!q) throw `no queued message ${id}`;
+    c.queue = c.queue.filter((x) => x !== q);
+    if (c.running) chatHandlers.chat_interrupt({ surfaceId });
+    chatEmit(c, { kind: "unqueued", id, sent: true });
+    chatStart(c, q.text, q.sender);
+    return {};
+  },
+  chat_set: () => ({}),
+};
+
 const handlers = {
+  ...chatHandlers,
   bosun_status: bosunStatus,
   bosun_ensure: () => bosunStatus(),
   bosun_log: ({ day } = {}) => {

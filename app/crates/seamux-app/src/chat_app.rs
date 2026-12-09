@@ -1,0 +1,232 @@
+//! A chat pane's commands: start one, attach the page to its relay (the
+//! events over a Channel, as pty_app streams a terminal's bytes), and send
+//! it messages, answers, a stop and settings.
+//!
+//! The page reads the relay's own lines: first `{"op":"hello",..}` (the
+//! cards still waiting, the queue, whether a turn runs), then
+//! `{"op":"event","event":{seq,kind,..}}` for the replay after the seq the
+//! page already has, and live ones after it. When the relay's socket closes
+//! (claude exited, the pane was closed) the last line is
+//! `{"op":"relay_gone"}`; a detach sends nothing more.
+//!
+//! The other commands each open a connection of their own that asks for no
+//! replay (crew-core deliver::Conn::open), so their answer is the relay's
+//! reply to that one op: its result, or its error as the command's error.
+
+use std::collections::HashMap;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crew_core::deliver::Conn;
+use serde_json::{json, Value};
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+/// An attached page: the handle that ends its connection, and whether the
+/// page asked for the end (then no relay_gone follows).
+struct Attached {
+    closer: UnixStream,
+    detached: Arc<AtomicBool>,
+}
+
+fn attached() -> &'static Mutex<HashMap<u32, Attached>> {
+    static A: OnceLock<Mutex<HashMap<u32, Attached>>> = OnceLock::new();
+    A.get_or_init(Default::default)
+}
+
+static NEXT: AtomicU32 = AtomicU32::new(1);
+
+/// The relay socket of chat pane `surface`, or why there is none.
+fn socket(surface: &str) -> Result<PathBuf, String> {
+    crew_core::deliver::chat_socket(surface).ok_or_else(|| format!("{surface} is not a chat pane"))
+}
+
+/// The line the page hears when the relay is gone.
+pub const GONE: &str = r#"{"op":"relay_gone"}"#;
+
+/// Follow `c` until its relay closes or `emit` says the page went away:
+/// the hello first, then every line as the relay sent it. True when the
+/// relay closed (the caller then tells the page it is gone).
+pub fn pump(mut c: Conn, emit: impl Fn(&str) -> bool) -> bool {
+    if !emit(&c.hello.to_string()) {
+        return false;
+    }
+    loop {
+        match c.line() {
+            Ok(v) => {
+                if !emit(&v.to_string()) {
+                    return false;
+                }
+            }
+            Err(_) => return true,
+        }
+    }
+}
+
+/// Start a chat pane in workspace `workspace_id` at `cwd`: claude -p behind
+/// its relay, on the harness and profile given (the registry's default
+/// otherwise), resuming `resume` when given. Answers the new pane's id.
+#[tauri::command]
+pub async fn chat_start(workspace_id: String, cwd: String, harness: Option<String>, profile: Option<String>,
+                        model: Option<String>, resume: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let line = crew_core::harness::chat_launch(Path::new(&cwd), harness.as_deref(), profile.as_deref(), model.as_deref(), resume.as_deref())?;
+        seamux_app::backend::get()?.start_session(&workspace_id, &cwd, &line)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Attach the page to chat pane `surface_id`: the hello, the events after
+/// seq `after` (all kept ones without), then live ones, over `on_event`.
+/// Answers the attachment's id, for chat_detach.
+#[tauri::command]
+pub async fn chat_attach(surface_id: String, after: Option<u64>, on_event: Channel) -> Result<u32, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = Conn::open_after(&socket(&surface_id)?, "app", after, false)?;
+        c.follow()?;
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let detached = Arc::new(AtomicBool::new(false));
+        attached().lock().unwrap().insert(id, Attached { closer: c.closer()?, detached: detached.clone() });
+        std::thread::spawn(move || {
+            let send = |s: &str| on_event.send(InvokeResponseBody::Json(s.to_string())).is_ok();
+            if pump(c, send) && !detached.load(Ordering::SeqCst) {
+                let _ = on_event.send(InvokeResponseBody::Json(GONE.into()));
+            }
+            attached().lock().unwrap().remove(&id);
+        });
+        Ok(id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// End attachment `id`: its connection closes, and nothing more is sent.
+#[tauri::command]
+pub async fn chat_detach(id: u32) {
+    if let Some(a) = attached().lock().unwrap().remove(&id) {
+        a.detached.store(true, Ordering::SeqCst);
+        let _ = a.closer.shutdown(Shutdown::Both);
+    }
+}
+
+/// One op on chat pane `surface`'s relay: its result.
+fn op(surface: &str, name: &str, body: Value) -> Result<Value, String> {
+    Conn::open(&socket(surface)?, "app")?.call(name, body)
+}
+
+/// Run `f` off the async runtime.
+async fn blocking(f: impl FnOnce() -> Result<Value, String> + Send + 'static) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+/// A user message, with who sent it. Answers `{}` when it went, or
+/// `{"queued": id}` when it waits for the running turn.
+#[tauri::command]
+pub async fn chat_send(surface_id: String, text: String, sender: Option<Value>) -> Result<Value, String> {
+    blocking(move || {
+        let mut body = json!({"op": "send", "text": text});
+        if let Some(s) = sender {
+            body["sender"] = s;
+        }
+        op(&surface_id, "send", body)
+    })
+    .await
+}
+
+/// Answer a waiting permission or question card. The first answer wins: a
+/// second is an error ("already answered").
+#[tauri::command]
+pub async fn chat_answer(surface_id: String, request_id: String, response: Value, by: Option<String>) -> Result<Value, String> {
+    blocking(move || op(&surface_id, "answer", json!({"op": "answer", "request_id": request_id, "response": response, "by": by}))).await
+}
+
+/// Take queued message `id` out of the queue.
+#[tauri::command]
+pub async fn chat_cancel(surface_id: String, id: String) -> Result<Value, String> {
+    blocking(move || op(&surface_id, "cancel", json!({"op": "cancel", "id": id}))).await
+}
+
+/// Send queued message `id` now: the running turn is stopped first.
+#[tauri::command]
+pub async fn chat_send_now(surface_id: String, id: String) -> Result<Value, String> {
+    blocking(move || op(&surface_id, "send_now", json!({"op": "send_now", "id": id}))).await
+}
+
+/// Stop the running turn (claude's interrupt). The queue is held.
+#[tauri::command]
+pub async fn chat_interrupt(surface_id: String) -> Result<Value, String> {
+    blocking(move || op(&surface_id, "interrupt", json!({"op": "interrupt"}))).await
+}
+
+/// Change the model or the permission mode, for the turns that follow.
+#[tauri::command]
+pub async fn chat_set(surface_id: String, model: Option<String>, permission_mode: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        let mut body = json!({"op": "set"});
+        match (model, permission_mode) {
+            (Some(m), None) => body["model"] = json!(m),
+            (None, Some(p)) => body["permission_mode"] = json!(p),
+            _ => return Err("chat_set takes a model or a permission mode, one at a time".into()),
+        }
+        op(&surface_id, "set", body)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crew_core::deliver::testkit::fake_chat;
+
+    #[test]
+    fn the_page_gets_the_hello_the_replay_and_live_events_then_hears_the_relay_go() {
+        let (relay, s) = fake_chat("app-chat");
+        crew_core::deliver::to_chat(&s, &crew_core::deliver::Message::Text { text: "first".into(), sender: None }).unwrap();
+        assert!(crew_core::deliver::testkit::chat_says(&s, "echo: first"));
+        let c = Conn::open_after(&s, "app", None, false).unwrap();
+        c.follow().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let got = seen.clone();
+        let t = std::thread::spawn(move || pump(c, move |l| {
+            got.lock().unwrap().push(serde_json::from_str(l).unwrap());
+            true
+        }));
+        let wait = |f: &dyn Fn(&[Value]) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < end && !f(&seen.lock().unwrap()) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            f(&seen.lock().unwrap())
+        };
+        let says = |want: &'static str| move |v: &[Value]| v.iter().any(|x| x["event"]["kind"] == "text" && x["event"]["text"] == want);
+        assert!(wait(&says("echo: first")), "the replay");
+        crew_core::deliver::to_chat(&s, &crew_core::deliver::Message::Text { text: "second".into(), sender: None }).unwrap();
+        assert!(wait(&says("echo: second")), "a live event");
+        assert_eq!(seen.lock().unwrap()[0]["op"], "hello", "the hello comes first");
+        let seqs: Vec<u64> = seen.lock().unwrap().iter().filter_map(|v| v["event"]["seq"].as_u64()).collect();
+        assert!(seqs.windows(2).all(|w| w[0] < w[1]), "in seq order, once each: {seqs:?}");
+        relay.stop();
+        assert!(t.join().unwrap(), "the relay closing ends the pump, for relay_gone");
+    }
+
+    #[test]
+    fn an_attach_after_a_seq_gets_only_what_follows_it() {
+        let (relay, s) = fake_chat("app-after");
+        crew_core::deliver::to_chat(&s, &crew_core::deliver::Message::Text { text: "one".into(), sender: None }).unwrap();
+        assert!(crew_core::deliver::testkit::chat_says(&s, "echo: one"));
+        let next = Conn::open(&s, "t").unwrap().hello["next_seq"].as_u64().unwrap();
+        let mut c = Conn::open_after(&s, "app", Some(next - 1), false).unwrap();
+        crew_core::deliver::to_chat(&s, &crew_core::deliver::Message::Text { text: "two".into(), sender: None }).unwrap();
+        let first = c.line().unwrap();
+        assert!(first["event"]["seq"].as_u64().unwrap() >= next, "nothing the page had: {first}");
+        relay.stop();
+    }
+
+    #[test]
+    fn a_pane_that_is_no_chat_is_refused_by_name() {
+        assert_eq!(socket("NO-SUCH-PANE-X").unwrap_err(), "NO-SUCH-PANE-X is not a chat pane");
+    }
+}
