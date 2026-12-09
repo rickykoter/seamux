@@ -85,6 +85,8 @@ export class BgStrip {
   private showing = new Set<string>();
   /** Shells sent a Stop, by id, and when: their button waits a moment for the end to show. */
   private stopping = new Map<string, number>();
+  /** Shells the person stopped here, with dropStopped: left out of every later read. */
+  private stopped = new Set<string>();
   /** What the list last drew: a poll that brings nothing new leaves it be. */
   private drawn = "";
   private gen = 0;
@@ -124,6 +126,9 @@ export class BgStrip {
     this.gen++;
     this.shells = [];
     this.showing.clear();
+    // Ids are the session's: another pane's may repeat them. A shell stopped
+    // here reads as cancelled when the pane comes back, and is left out then.
+    this.stopped.clear();
     this.toggle(false);
     this.draw();
     clearTimeout(this.timer);
@@ -144,7 +149,9 @@ export class BgStrip {
     const got = seen ? await invoke<Shell[]>("bg_shells", { surface, tails: this.open }).catch(() => null) : null;
     if (gen !== this.gen) return;
     if (got) {
-      this.shells = this.opts.dropStopped ? got.filter((s) => s.state !== "cancelled") : got;
+      // A shell stopped here stays gone, even from a read that was on its
+      // way before the stop landed.
+      this.shells = this.opts.dropStopped ? got.filter((s) => s.state !== "cancelled" && !this.stopped.has(s.id)) : got;
       this.draw();
     }
     clearTimeout(this.timer);
@@ -250,6 +257,7 @@ export class BgStrip {
                 // strip with it once none is left; focus goes back.
                 if (this.opts.dropStopped) {
                   this.stopping.delete(s.id);
+                  this.stopped.add(s.id);
                   this.shells = this.shells.filter((x) => x.id !== s.id);
                   this.draw();
                   this.opts.refocus?.();

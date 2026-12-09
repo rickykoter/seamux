@@ -1773,7 +1773,8 @@ function chatStart(c, text, sender) {
   chatPlay(c, chatLines(turns[at]));
   // ?chat=plan: what views:frame sees moves with the story (deep-plan
   // started, rendered, a review opened), a moment after the turn's events.
-  if (chatPlanning && at < 3 && at + 1 > planStory) {
+  // Only coupons-ui's chat tells the story; another chat pane's turns don't.
+  if (chatPlanning && c === chats.get(W.ui.chat.surface) && at < 3 && at + 1 > planStory) {
     planStory = at + 1;
     setTimeout(push, 1200);
   }
