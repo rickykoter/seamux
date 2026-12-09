@@ -73,6 +73,13 @@ pub fn type_line(t: &Target, text: &str) -> Result<(), String> {
     tmux::send_text(t, "\r")
 }
 
+/// `text` into the Bosun's pane: to its relay as a message from the Bosun
+/// when `chat` is its socket (a chat pane), else typed by `type_line`.
+pub fn deliver_line(chat: Option<std::path::PathBuf>, t: &Target, text: &str) -> Result<(), String> {
+    let msg = crate::deliver::Message::Text { text: text.to_string(), sender: Some(serde_json::json!({"name": "bosun"})) };
+    crate::deliver::deliver_to(chat, &msg, || type_line(t, text).map(|()| String::new())).map(|_| ())
+}
+
 /// The file holding the day the supervisor last typed /clear.
 const RESET_DAY: &str = "reset-day";
 
@@ -254,11 +261,11 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
         let typed = match action {
             // Marked once typed (a failed type is tried again next tick), so
             // a /clear that prime never hears of is not typed again on every one.
-            Action::Clear => type_line(&target, "/clear").inspect(|()| {
+            Action::Clear => deliver_line(crate::deliver::chat_socket_in(&files, &pane), &target, "/clear").inspect(|()| {
                 let _ = std::fs::write(dir.join(RESET_DAY), &today);
             }),
             // Out of the queue once the Bosun starts on it (above).
-            Action::Send(item) => type_line(&target, &item.text).inspect(|()| pending = Some((item.clone(), Instant::now()))),
+            Action::Send(item) => deliver_line(crate::deliver::chat_socket_in(&files, &pane), &target, &item.text).inspect(|()| pending = Some((item.clone(), Instant::now()))),
         };
         match typed {
             Ok(()) if pending.is_none() => sent = Some(Instant::now()),
@@ -349,6 +356,47 @@ pub fn prime(payload: &str, dir: &Path) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// A fake chat pane: a relay over crew-core's fake claude, on a short socket.
+    fn fake_chat(tag: &str) -> (crate::chat::relay::Relay, std::path::PathBuf) {
+        let s = std::path::PathBuf::from(format!("/tmp/{tag}-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat/fake-claude.py");
+        let r = crate::chat::relay::Relay::start(crate::chat::relay::Opts {
+            socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, crew: None,
+        }).unwrap();
+        (r, s)
+    }
+
+    /// Whether the chat at `s` shows a text containing `want` within 5 s.
+    fn chat_says(s: &std::path::Path, want: &str) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            let mut c = crate::deliver::Conn::open_after(s, "test", None, false).unwrap();
+            let last = c.hello["next_seq"].as_u64().unwrap_or(0);
+            while let Ok(v) = c.line() {
+                let e = &v["event"];
+                if e["kind"] == "text" && e["text"].as_str().is_some_and(|t| t.contains(want)) {
+                    return true;
+                }
+                if e["seq"].as_u64().is_some_and(|q| q + 1 >= last) {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn the_bosun_s_line_goes_to_a_chat_pane_s_relay_and_nothing_is_typed() {
+        let (relay, s) = fake_chat("bosun-chat");
+        let nowhere = Target { socket: "/nonexistent/tmux.sock".into(), session: "none".into() };
+        deliver_line(Some(s.clone()), &nowhere, "what changed today").unwrap();
+        assert!(chat_says(&s, "echo: what changed today"));
+        assert!(deliver_line(None, &nowhere, "x").is_err(), "a terminal pane is typed into with tmux, which this one has none of");
+        relay.stop();
+    }
 
     fn pane(state: &str, at: u64) -> crate::status::Pane {
         let mut p = crate::status::Pane::new("W", "P");

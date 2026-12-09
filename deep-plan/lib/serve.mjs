@@ -324,6 +324,32 @@ export async function deliver(surface, n, label, run = null) {
   return [false, `typed ${n} but could not confirm it on screen — check the terminal`, true];
 }
 
+// A chat pane (crew-core deliver.rs) takes a pick through `seamux chat-send
+// --pane P --pick LABEL`, which answers the question card waiting there.
+// DEEP_PLAN_CHAT_SEND is authoritative when set ("" = none: the probe's
+// default, so no probe reaches the machine's seamux); else SEAMUX_BIN, else
+// ~/.local/bin/seamux.
+function chatSendBin() {
+  if ("DEEP_PLAN_CHAT_SEND" in process.env) return process.env.DEEP_PLAN_CHAT_SEND || null;
+  for (const s of [process.env.SEAMUX_BIN, path.join(os.homedir(), ".local", "bin", "seamux")]) {
+    try { if (s && fs.existsSync(s)) return s; } catch {}
+  }
+  return null;
+}
+
+// The pick through the pane's chat: [delivered, detail, typed] as deliver
+// gives it, or null when the pane is no chat (exit 3) or the seamux knows no
+// chat-send (any other exit but 0 and 4): the terminal path then runs as
+// before. Exit 4 is the chat's refusal: nothing reached it, so the pick
+// stays open.
+export function chatPick(surface, label, bin = chatSendBin()) {
+  if (!bin || !surface || !label) return null;
+  const r = spawnSync(bin, ["chat-send", "--pane", surface, "--pick", label, "--by", "deep-plan"], { encoding: "utf8", timeout: 15000 });
+  if (r.status === 0) return [true, (r.stdout || "").trim() || `answered ${label} in the chat`, true];
+  if (r.status === 4) return [false, `${(r.stderr || "").trim().replace(/^chat-send: /, "").slice(0, 160)} — answer it in the chat`, false];
+  return null;
+}
+
 function localTime() {
   const d = new Date(), p = x => String(x).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
@@ -353,9 +379,11 @@ async function answerOne(id, nRaw, run) {
   // With no surface at all the page records the pick and the chat prompt
   // stays the answer of record.
   const tm = tmuxTarget(ask.tmux);
-  const [delivered, detail, typed] = ask.surface
+  // A chat pane first: it has no prompt to type a digit into.
+  const viaChat = ask.surface && !run ? chatPick(String(ask.surface), label) : null;
+  const [delivered, detail, typed] = viaChat || (ask.surface
     ? await deliver(String(ask.surface), n, label, run || (tm ? tmuxRun(tm) : null))
-    : [false, `answer ${n} in the chat prompt — this page shows the options but cannot type there`, false];
+    : [false, `answer ${n} in the chat prompt — this page shows the options but cannot type there`, false]);
   // Nothing reached the terminal: record nothing, so the pick can be made
   // again once the question is on screen. A digit that was typed (even
   // unconfirmed) is recorded: typing it twice could answer the next prompt.

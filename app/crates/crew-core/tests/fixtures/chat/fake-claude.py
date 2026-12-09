@@ -5,6 +5,7 @@ It answers initialize, and each user message by its text:
 
   SLOW    streams "tick N" deltas every 50 ms until interrupted (or 200 ticks)
   PERM    asks permission to run Bash, then finishes when answered
+  ASK     asks one AskUserQuestion, then replies "picked: <answer>"
   DIE     exits with code 3 at once
   other   replies "echo: <text>" in two deltas and finishes
 
@@ -18,7 +19,7 @@ import threading
 import time
 
 out_lock = threading.Lock()
-state = {"turn": None, "interrupted": threading.Event(), "answers": {}, "n": 0}
+state = {"turn": None, "interrupted": threading.Event(), "answers": {}, "got": {}, "n": 0}
 
 
 def emit(obj):
@@ -86,6 +87,26 @@ def turn(text):
         message(f"msg_{ids()}", ["ran ", "it"])
         result()
         return
+    if text == "ASK":
+        rid = f"req-{ids()}"
+        tid = f"toolu_{ids()}"
+        qs = [{"question": "Ship it now?", "header": "Ship", "multiSelect": False,
+               "options": [{"label": "Yes", "description": "now"}, {"label": "Later", "description": "after review"}]}]
+        emit({"type": "assistant", "message": {"id": mid, "content": [{"type": "tool_use", "id": tid, "name": "AskUserQuestion", "input": {"questions": qs}}]}, "parent_tool_use_id": None})
+        ev = threading.Event()
+        state["answers"][rid] = ev
+        emit({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+              "input": {"questions": qs}, "permission_suggestions": [], "tool_use_id": tid}})
+        while not ev.wait(0.05):
+            if state["interrupted"].is_set():
+                emit({"type": "control_cancel_request", "request_id": rid})
+                result(False, "aborted_tools")
+                return
+        got = state["got"].pop(rid, {})
+        answers = got.get("updatedInput", {}).get("answers", {})
+        message(f"msg_{ids()}", ["picked: ", answers.get("Ship it now?", "?")])
+        result()
+        return
     message(mid, ["echo: ", text])
     result()
 
@@ -104,6 +125,7 @@ def main():
             if sub == "interrupt":
                 state["interrupted"].set()
         elif t == "control_response":
+            state["got"][m["response"]["request_id"]] = m["response"].get("response", {})
             ev = state["answers"].pop(m["response"]["request_id"], None)
             if ev:
                 ev.set()

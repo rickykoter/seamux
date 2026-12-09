@@ -24,6 +24,7 @@ pub mod landing;
 pub mod focus;
 pub mod githead;
 pub mod delegate;
+pub mod deliver;
 pub mod harness;
 pub mod history;
 pub mod home;
@@ -60,6 +61,8 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("cachefacts", cachefacts::main),
     ("chat-model", chat::model::main),
     ("chat-relay", chat::relay::main),
+    ("chat-send", deliver::send_main),
+    ("chat-tail", deliver::tail_main),
     ("costs", costs::main),
     ("families", families::main),
     ("delegate", delegate::main),

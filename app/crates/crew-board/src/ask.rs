@@ -168,6 +168,14 @@ static ANSWER: Mutex<()> = Mutex::new(());
 
 /// Record and deliver one answer: (ok, delivered, detail).
 pub fn answer(ask_id: &str, n_raw: &str, runner: &dyn Runner) -> (bool, bool, String) {
+    answer_via(ask_id, n_raw, runner, &crew_core::deliver::chat_socket)
+}
+
+/// `answer`, with the ask's pane looked up as a chat by `chat` (its relay's
+/// socket, or None for a terminal). On a chat pane the pick answers the
+/// question card waiting there, through crew-core's deliver; a chat that
+/// refuses it records nothing, so the pick can be made again.
+pub fn answer_via(ask_id: &str, n_raw: &str, runner: &dyn Runner, chat: &dyn Fn(&str) -> Option<PathBuf>) -> (bool, bool, String) {
     let _held = ANSWER.lock().unwrap_or_else(|p| p.into_inner());
     let Some(jp) = ask_path(ask_id, ".json") else { return (false, false, "no such ask".into()) };
     let mut ask: Value = match std::fs::read_to_string(&jp).map_err(|e| e.to_string())
@@ -189,7 +197,18 @@ pub fn answer(ask_id: &str, n_raw: &str, runner: &dyn Runner) -> (bool, bool, St
     }
     let label = options[n as usize - 1].get("label").map(crate::pyval::str_or_empty).unwrap_or_default();
     let surface = ask.get("surface").map(crate::pyval::str_or_empty).unwrap_or_default();
-    let (delivered, detail) = deliver(&surface, n as u32, &label, runner);
+    let mut typed = None;
+    let pick = crew_core::deliver::Message::Pick { label: label.clone(), question: None, by: Some("board".into()) };
+    let chat_sock = if surface.is_empty() { None } else { chat(&surface) };
+    let sent = crew_core::deliver::deliver_to(chat_sock, &pick, || {
+        typed = Some(deliver(&surface, n as u32, &label, runner));
+        Ok(String::new())
+    });
+    let (delivered, detail) = match (typed, sent) {
+        (Some(t), _) => t,
+        (None, Ok(d)) => (true, d),
+        (None, Err(e)) => return (false, false, format!("{e}: answer it in the chat")),
+    };
     if let Some(o) = ask.as_object_mut() {
         o.insert("answer".into(), json!({"n": n, "at": local_time("%Y-%m-%dT%H:%M:%S"), "delivered": delivered}));
     }

@@ -736,7 +736,9 @@ impl Wall {
         if t.agent.is_none() || t.state == "ended" {
             return Err(format!("{} has no running agent to reply to", t.surface));
         }
-        self.actions.send_raw(&t.surface, &format!("{line}\r")).map_err(|e| e.to_string())
+        reply_to(crew_core::deliver::chat_socket(&t.surface), &line, || {
+            self.actions.send_raw(&t.surface, &format!("{line}\r")).map_err(|e| e.to_string())
+        })
     }
 
     /// Put Claude session `session` in the pane: where no Claude process
@@ -752,6 +754,9 @@ impl Wall {
         }
         if claude_alive && t.state == "working" {
             return Err("Claude is mid-turn here; swap when it is idle".into());
+        }
+        if t.view.as_deref() == Some("chat") {
+            return Err(format!("{} is a chat: it resumes from its own menu", t.surface));
         }
         let line = resume_line(session, cwd, claude_alive)?;
         self.actions.send_raw(&t.surface, &format!("{line}\r")).map_err(|e| e.to_string())
@@ -846,6 +851,13 @@ pub fn resume_line(session: &str, cwd: &str, in_agent: bool) -> Result<String, S
     Ok(format!("cd '{}' && {{ {resume}; }}", cwd.replace('\'', "'\\''")))
 }
 
+/// The Dock's reply: to a chat pane's relay (`chat`, its socket) as a
+/// message from the Dock, else by `typed`, which types it into the pane.
+pub fn reply_to(chat: Option<std::path::PathBuf>, line: &str, typed: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let msg = crew_core::deliver::Message::Text { text: line.to_string(), sender: Some(serde_json::json!({"name": "dock"})) };
+    crew_core::deliver::deliver_to(chat, &msg, || typed().map(|()| String::new())).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -866,6 +878,48 @@ mod tests {
     }
 
     use super::*;
+
+    /// A fake chat pane: a relay over crew-core's fake claude, on a short socket.
+    fn fake_chat(tag: &str) -> (crew_core::chat::relay::Relay, std::path::PathBuf) {
+        let s = std::path::PathBuf::from(format!("/tmp/{tag}-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../crew-core/tests/fixtures/chat/fake-claude.py");
+        let r = crew_core::chat::relay::Relay::start(crew_core::chat::relay::Opts {
+            socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, crew: None,
+        }).unwrap();
+        (r, s)
+    }
+
+    /// Whether the chat at `s` shows a text containing `want` within 5 s.
+    fn chat_says(s: &std::path::Path, want: &str) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            let mut c = crew_core::deliver::Conn::open_after(s, "test", None, false).unwrap();
+            let last = c.hello["next_seq"].as_u64().unwrap_or(0);
+            while let Ok(v) = c.line() {
+                let e = &v["event"];
+                if e["kind"] == "text" && e["text"].as_str().is_some_and(|t| t.contains(want)) {
+                    return true;
+                }
+                if e["seq"].as_u64().is_some_and(|q| q + 1 >= last) {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn the_dock_s_reply_goes_to_a_chat_pane_s_relay_and_nothing_is_typed() {
+        let (relay, s) = fake_chat("dock-chat");
+        reply_to(Some(s.clone()), "looks good, ship it", || panic!("typed into a chat pane")).unwrap();
+        assert!(chat_says(&s, "echo: looks good, ship it"));
+        let mut typed = false;
+        reply_to(None, "x", || { typed = true; Ok(()) }).unwrap();
+        assert!(typed, "a terminal pane is typed into as before");
+        relay.stop();
+    }
 
     #[test]
     fn a_workspace_wears_the_colour_crew_registered_for_its_root() {

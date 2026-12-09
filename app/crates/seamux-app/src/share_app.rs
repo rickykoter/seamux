@@ -174,6 +174,9 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
                 return if l.surface == surface_id { Ok(view_of(&s)) } else { Err("Another pane is already shared: stop that share first.".into()) };
             }
         }
+        if let Some(why) = chat_refusal(&crew_core::status::pane_dir(), &surface_id) {
+            return Err(why);
+        }
         let target = seamux_app::pty::target_for(&surface_id)?.ok_or("This pane is not a local tmux session, so it can't be shared.")?;
         let mut opts = Options::new(target.clone());
         opts.on_change = Arc::new(changed);
@@ -556,6 +559,14 @@ pub fn share_new_links() -> Result<ShareView, String> {
     Ok(view_of(&lock()))
 }
 
+/// Why a chat pane can't be shared yet (its guests' view is chat-share's,
+/// still to come), or None for a terminal pane.
+fn chat_refusal(dir: &std::path::Path, surface: &str) -> Option<String> {
+    crew_core::deliver::chat_socket_in(dir, surface).map(|_| {
+        "This pane is a chat, and sharing a chat isn't ready yet. Open it in a terminal, then share that pane.".to_string()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,6 +579,17 @@ mod tests {
         let v = view_of(&s);
         assert_eq!((v.status.as_str(), v.message.as_str()), ("error", "cloudflared isn't installed"));
         assert!(v.link_rw.is_empty() && v.guests.is_empty());
+    }
+
+    #[test]
+    fn a_chat_pane_is_refused_with_open_in_a_terminal_first() {
+        let d = std::env::temp_dir().join(format!("share-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crew_core::status::write(&d, &crew_core::status::Pane { view: Some("chat".into()), ..crew_core::status::Pane::new("W", "CHAT1") });
+        crew_core::status::write(&d, &crew_core::status::Pane::new("W", "TERM1"));
+        assert!(chat_refusal(&d, "CHAT1").is_some_and(|w| w.contains("Open it in a terminal")));
+        assert_eq!(chat_refusal(&d, "TERM1"), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -130,6 +130,14 @@ fn typed(text: &str, screen: &str) -> bool {
 
 const SCREEN_LINES: &str = "60";
 
+/// The resume into a chat pane: a message on its relay, from the watcher.
+/// The relay's ok is the proof; it goes when the chat is idle, and the pane
+/// was read idle just now.
+pub fn resume_chat(sock: &Path, text: &str) -> Result<(), String> {
+    let msg = crew_core::deliver::Message::Text { text: text.to_string(), sender: Some(serde_json::json!({"name": "limit-resume"})) };
+    crew_core::deliver::deliver_to(Some(sock.to_path_buf()), &msg, || unreachable!()).map(|_| ())
+}
+
 /// Type the resume into `surface` and prove it landed: Ok when the pane's
 /// hook wrote working after Enter. `working` reads whether it has, since a
 /// time (ms). Never sends Enter unless the text is on screen.
@@ -253,11 +261,16 @@ fn tick(app: &AppHandle, dir: &Path, resumed: &mut HashMap<String, (u32, u64)>) 
                 if !still {
                     continue;
                 }
-                // A pane tmux cannot find this tick is tried again on the next.
-                let Some(runner) = runner_for(&p.surface) else { continue };
                 let text = resume_text(&crew_board::usage::crew_local());
-                let res = resume(&p.surface, &text, runner.as_ref(), &|since| worked_since(dir, &key, since),
-                                 &crew_core::history::now_ms, CONFIRM_MS, crew_board::ask::CONFIRM_GAP);
+                // A chat pane takes the resume as a message on its relay.
+                let res = if let Some(sock) = crew_core::deliver::chat_socket_in(dir, &key) {
+                    resume_chat(&sock, &text)
+                } else {
+                    // A pane tmux cannot find this tick is tried again on the next.
+                    let Some(runner) = runner_for(&p.surface) else { continue };
+                    resume(&p.surface, &text, runner.as_ref(), &|since| worked_since(dir, &key, since),
+                           &crew_core::history::now_ms, CONFIRM_MS, crew_board::ask::CONFIRM_GAP)
+                };
                 match res {
                     Ok(()) => {
                         resumed.insert(l.session.clone(), (before + 1, crew_core::history::now_ms()));
@@ -285,6 +298,46 @@ pub fn start(app: AppHandle) {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    /// A fake chat pane: a relay over crew-core's fake claude, on a short socket.
+    fn fake_chat(tag: &str) -> (crew_core::chat::relay::Relay, std::path::PathBuf) {
+        let s = std::path::PathBuf::from(format!("/tmp/{tag}-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../crew-core/tests/fixtures/chat/fake-claude.py");
+        let r = crew_core::chat::relay::Relay::start(crew_core::chat::relay::Opts {
+            socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, crew: None,
+        }).unwrap();
+        (r, s)
+    }
+
+    /// Whether the chat at `s` shows a text containing `want` within 5 s.
+    fn chat_says(s: &std::path::Path, want: &str) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            let mut c = crew_core::deliver::Conn::open_after(s, "test", None, false).unwrap();
+            let last = c.hello["next_seq"].as_u64().unwrap_or(0);
+            while let Ok(v) = c.line() {
+                let e = &v["event"];
+                if e["kind"] == "text" && e["text"].as_str().is_some_and(|t| t.contains(want)) {
+                    return true;
+                }
+                if e["seq"].as_u64().is_some_and(|q| q + 1 >= last) {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_limited_chat_pane_is_resumed_through_its_relay() {
+        let (relay, s) = fake_chat("resume-chat");
+        resume_chat(&s, "continue").unwrap();
+        assert!(chat_says(&s, "echo: continue"));
+        relay.stop();
+        assert!(resume_chat(&s, "continue").unwrap_err().contains("does not answer"), "a gone relay is a failure the watcher reports");
+    }
 
     fn lim(window: Option<&str>, resets_at: Option<u64>) -> Limited {
         Limited { error: "rate_limit".into(), session: "s".into(), at: 1_000, window: window.map(String::from),
