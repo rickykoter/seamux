@@ -456,21 +456,31 @@ impl Relay {
         // Its own process group: a hangup of the pane reaches the relay, which
         // stops claude itself (and knows it did), not claude behind its back.
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        // The relay blocks HUP, TERM and INT to take them on one thread
-        // (run), and a child inherits a blocked mask: claude starts with a
-        // clear one, or a TERM sent to it (quit, stop) never arrives.
-        unsafe {
-            std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
-                let mut none: libc::sigset_t = std::mem::zeroed();
-                libc::sigemptyset(&mut none);
-                libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-                Ok(())
-            });
-        }
         if let Some(c) = &opts.cwd {
             cmd.current_dir(c);
         }
-        let mut child = match cmd.spawn() {
+        // The relay blocks HUP, TERM and INT to take them on one thread
+        // (run), and a child inherits the mask of the thread that starts it:
+        // claude is started from a thread that has them unblocked, or a TERM
+        // sent to it (quit, stop) never arrives. Not pre_exec, which would
+        // trade posix_spawn for fork and exec (a claude that sometimes died
+        // at once under load).
+        let spawned = std::thread::scope(|s| {
+            s.spawn(|| {
+                unsafe {
+                    let mut set: libc::sigset_t = std::mem::zeroed();
+                    libc::sigemptyset(&mut set);
+                    for sig in [libc::SIGHUP, libc::SIGTERM, libc::SIGINT] {
+                        libc::sigaddset(&mut set, sig);
+                    }
+                    libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+                }
+                cmd.spawn()
+            })
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("the start thread panicked")))
+        });
+        let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
                 let _ = std::fs::remove_file(sock);
@@ -931,6 +941,16 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
     }
 }
 
+/// A HUP, TERM or INT that reached the thread starting claude (the one
+/// thread with them unblocked, for the moment it runs): kept, so run acts
+/// on it once claude has started, instead of the default action ending the
+/// relay mid-start. 0 for none.
+static EARLY_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn note_signal(sig: libc::c_int) {
+    EARLY_SIGNAL.store(sig, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Run until claude exits or the relay is hung up, then clean up: what
 /// `seamux chat-relay` does. Its exit code is claude's, or 0 after a quit.
 pub fn run(opts: Opts) -> i32 {
@@ -944,6 +964,12 @@ pub fn run(opts: Opts) -> i32 {
             libc::sigaddset(&mut set, s);
         }
         libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        // A handler, not the default: one that lands on the start thread is
+        // noted (EARLY_SIGNAL). exec puts handled signals back to their
+        // default, so claude still dies on a TERM.
+        for s in [libc::SIGHUP, libc::SIGTERM, libc::SIGINT] {
+            libc::signal(s, note_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        }
     }
     let relay = match Relay::start(opts) {
         Ok(r) => Arc::new(r),
@@ -976,8 +1002,12 @@ pub fn run(opts: Opts) -> i32 {
     {
         let relay = relay.clone();
         std::thread::spawn(move || {
-            let mut sig: libc::c_int = 0;
-            unsafe { libc::sigwait(&set, &mut sig) };
+            // One that came while claude was starting stops it now; any later
+            // one waits, blocked, for sigwait.
+            if EARLY_SIGNAL.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                let mut sig: libc::c_int = 0;
+                unsafe { libc::sigwait(&set, &mut sig) };
+            }
             relay.stop();
         });
     }
