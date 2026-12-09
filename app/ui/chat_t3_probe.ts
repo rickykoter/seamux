@@ -4,7 +4,7 @@
 // arguments it sends, and git's unified diff split by file. A pure module,
 // which Node runs as TypeScript.
 import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts";
-import { diffArgs, parsePatch, reviewTitle, snapNote, snapOf, statLine, SCOPES } from "./chat_t3_model.ts";
+import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_t3_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -74,7 +74,7 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
     { seq: 1, kind: "checkpoint", turn: "1700000000000-m1", sent_id: "m1", phase: "after", commit: "bbbbbbb2" },
   ]);
   ok("picker: four scopes, the turn first", SCOPES.map((x) => x.id).join() === "turn,uncommitted,branch,commit");
-  ok("diffArgs: the turn sends its two snapshots", JSON.stringify(diffArgs("/w", s, "turn", "")) === JSON.stringify({ cwd: "/w", scope: "turn", before: "aaaaaaa1", after: "bbbbbbb2", commit: null }));
+  ok("diffArgs: the turn sends its two snapshots", JSON.stringify(diffArgs("/w", s, "turn", "")) === JSON.stringify({ cwd: "/w", scope: "turn", before: "aaaaaaa1", after: "bbbbbbb2", commit: null, session: null, turn: null }));
   ok("diffArgs: uncommitted and branch send only the scope", diffArgs("/w", s, "branch", "")?.before === null && diffArgs("/w", s, "uncommitted", "")?.scope === "uncommitted");
   ok("diffArgs: a commit scope waits for a commit", diffArgs("/w", s, "commit", "") === null && diffArgs("/w", s, "commit", "abc1234")?.commit === "abc1234");
   ok("diffArgs: no folder, nothing to ask", diffArgs("", s, "turn", "") === null);
@@ -145,6 +145,52 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ].join("\n"));
   ok("parsePatch: one name quoted, the other not", r.length === 2 && r[0].path === "tab\there.txt" && r[0].from === "plain.txt", r.map((x) => [x.from, x.path]));
   ok("parsePatch: a name holding ' b/' stays whole", r[1]?.path === "x b/y" && r[1].from === "", r[1]);
+}
+
+// ---- comments on lines, and the chips that carry them ----
+{
+  const [f] = parsePatch([
+    "diff --git a/src/coupons.ts b/src/coupons.ts",
+    "--- a/src/coupons.ts",
+    "+++ b/src/coupons.ts",
+    "@@ -12,3 +12,4 @@ export function applyCoupon() {",
+    "   const coupon = get(code);",
+    '-  if (!coupon) throw new Error("bad");',
+    "+  if (!coupon) {",
+    "+    return { ok: false };",
+    "   return ok;",
+  ].join("\n"));
+  const nums = f.lines.map((l) => `${l.t}:${l.o ?? ""}/${l.n ?? ""}`).join(" ");
+  ok("parsePatch: lines carry their old and new numbers", nums === "hunk:/ ctx:12/12 del:13/ add:/13 add:/14 ctx:14/15", nums);
+  const c = commentOn(f.path, f.lines, 4, 2, "  return a result instead  ");
+  ok("commentOn: either order, new numbers, the text trimmed", !!c && c.side === "new" && c.from === 13 && c.to === 14 && c.lines.length === 3 && c.text === "return a result instead", c);
+  const old = commentOn(f.path, f.lines, 2, 2, "why?");
+  ok("commentOn: a removed line counts by the old file", !!old && old.side === "old" && rangeText(old) === "13 (old)", old);
+  ok("commentOn: a hunk header alone is no range", commentOn(f.path, f.lines, 0, 0, "x") === null);
+  ok("rangeText: one line, or a span", rangeText({ ...c!, from: 5, to: 5 }) === "5" && rangeText(c!) === "13–14");
+  const chips: Chip[] = [
+    { id: "c0", k: "comment", c: c! },
+    { id: "r", k: "revert", files: ["a.txt", "b/new.txt"], removed: ["b/new.txt"], undone: false },
+  ];
+  ok("chipLabel: a comment names its file and lines", chipLabel(chips[0]) === "src/coupons.ts:13–14");
+  ok("chipLabel: a revert counts its files", chipLabel(chips[1]) === "Reverted 2 files" && chipLabel({ ...chips[1], undone: true } as Chip) === "Undid revert of 2 files");
+  const block = chipBlock(chips);
+  ok("chipBlock: path, lines, the selected code and the comment", block.includes("src/coupons.ts lines 13–14:\n```\n-  if (!coupon) throw new Error(\"bad\");\n+  if (!coupon) {\n+    return { ok: false };\n```\nreturn a result instead"), block);
+  ok("chipBlock: the revert names its files and what it removed", block.includes("back as they were before that turn") && block.includes(": a.txt, b/new.txt.") && block.includes("created are gone: b/new.txt"), block);
+  ok("withChips: the block, then the message", withChips(chips, "please fix").endsWith("\n\nplease fix") && withChips(chips, "please fix").startsWith("A comment on the changes:"));
+  ok("withChips: no chips, the message as typed", withChips([], "hi") === "hi" && chipBlock([]) === "");
+  const two = chipBlock([chips[0], { id: "c1", k: "comment", c: old! }]);
+  ok("chipBlock: two comments say so", two.startsWith("2 comments on the changes:") && two.includes("src/coupons.ts line 13 (old):"), two);
+  const s = snapOf([
+    { seq: 0, kind: "checkpoint", turn: "1700000000000-m1", sent_id: "m1", phase: "before", commit: "aaaaaaa1" },
+    { seq: 1, kind: "checkpoint", turn: "1700000000000-m1", sent_id: "m1", phase: "after", commit: "bbbbbbb2" },
+  ]);
+  const a = diffArgs("/w", s, "turn", "", "sess-1");
+  ok("diffArgs: the turn's scope names the session and turn, for its revert state", a?.session === "sess-1" && a?.turn === "1700000000000-m1");
+  const md = commentOn("README.md", [{ t: "add", s: "````js", n: 3 }, { t: "add", s: "x = `y`", n: 4 }], 0, 1, "fix the fence");
+  const fenced = chipBlock([{ id: "m", k: "comment", c: md! }]);
+  ok("chipBlock: lines holding backticks get a longer fence", fenced.includes("README.md lines 3–4:\n`````\n+````js\n+x = `y`\n`````\nfix the fence"), fenced);
+  ok("diffArgs: without a session, neither", diffArgs("/w", s, "turn", "")?.turn === null);
 }
 
 console.log(`chat-t3 probe: ${pass} passed, ${fail} failed`);

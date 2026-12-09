@@ -42,9 +42,10 @@ export const SCOPES: { id: Scope; label: string; title: string }[] = [
 
 /** chat_diff's arguments for a card, or null when it cannot ask (no
  *  folder, no snapshot, a commit scope with no commit picked). */
-export function diffArgs(cwd: string, s: Snap, scope: Scope, commit: string): Record<string, unknown> | null {
+export function diffArgs(cwd: string, s: Snap, scope: Scope, commit: string, session = ""): Record<string, unknown> | null {
   if (!cwd || !s.before) return null;
-  if (scope === "turn") return { cwd, scope, before: s.before, after: s.after || null, commit: null };
+  // The session and turn let the answer say whether the turn was reverted.
+  if (scope === "turn") return { cwd, scope, before: s.before, after: s.after || null, commit: null, session: session || null, turn: session ? s.turn : null };
   if (scope === "commit") return commit ? { cwd, scope, before: null, after: null, commit } : null;
   return { cwd, scope, before: null, after: null, commit: null };
 }
@@ -52,7 +53,7 @@ export function diffArgs(cwd: string, s: Snap, scope: Scope, commit: string): Re
 export type FileStat = { path: string; from?: string; add: number; del: number; binary: boolean };
 export type Commit = { sha: string; subject: string };
 /** chat_diff's answer. */
-export type DiffAnswer = { base: string; head: string; files: FileStat[]; patch: string; cut: boolean; commits: Commit[] };
+export type DiffAnswer = { base: string; head: string; files: FileStat[]; patch: string; cut: boolean; commits: Commit[]; reverted?: boolean };
 
 /** A card's files in a line: "3 files · +12 −4". */
 export function statLine(files: FileStat[]): string {
@@ -72,7 +73,9 @@ export function reviewTitle(scope: Scope, s: Snap, commit: Commit | undefined): 
   return scope === "uncommitted" ? "Uncommitted changes" : "This branch";
 }
 
-export type PatchLine = { t: "hunk" | "ctx" | "add" | "del" | "meta"; s: string };
+/** A line of a file's diff, with its numbers in the old file (o) and the
+ *  new one (n) where it has them. */
+export type PatchLine = { t: "hunk" | "ctx" | "add" | "del" | "meta"; s: string; o?: number; n?: number };
 /** One file's part of a unified diff. */
 export type FilePatch = { path: string; from: string; binary: boolean; lines: PatchLine[] };
 
@@ -122,6 +125,8 @@ export function parsePatch(patch: string): FilePatch[] {
   const out: FilePatch[] = [];
   let cur: FilePatch | null = null;
   let inHunk = false;
+  let o = 0;
+  let n = 0;
   for (const line of patch.replace(/\r\n?/g, "\n").split("\n")) {
     const m = headNames(line);
     if (m) {
@@ -133,6 +138,9 @@ export function parsePatch(patch: string): FilePatch[] {
     if (!cur) continue;
     if (line.startsWith("@@")) {
       inHunk = true;
+      const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      o = h ? Number(h[1]) : 0;
+      n = h ? Number(h[2]) : 0;
       cur.lines.push({ t: "hunk", s: line });
     } else if (!inHunk) {
       // The header: names, modes, index lines. Only a binary marker counts.
@@ -146,9 +154,9 @@ export function parsePatch(patch: string): FilePatch[] {
       }
       // git ends this line with a tab when the name has a space.
       if (to) cur.path = to[1] !== undefined ? to[1].replace(/\t$/, "") : unquote(`"${to[2]}"`);
-    } else if (line.startsWith("+")) cur.lines.push({ t: "add", s: line.slice(1) });
-    else if (line.startsWith("-")) cur.lines.push({ t: "del", s: line.slice(1) });
-    else if (line.startsWith(" ")) cur.lines.push({ t: "ctx", s: line.slice(1) });
+    } else if (line.startsWith("+")) cur.lines.push({ t: "add", s: line.slice(1), n: n++ });
+    else if (line.startsWith("-")) cur.lines.push({ t: "del", s: line.slice(1), o: o++ });
+    else if (line.startsWith(" ")) cur.lines.push({ t: "ctx", s: line.slice(1), o: o++, n: n++ });
     else if (line.startsWith("\\")) cur.lines.push({ t: "meta", s: line });
   }
   return out;
@@ -156,3 +164,73 @@ export function parsePatch(patch: string): FilePatch[] {
 
 /** The most lines of one file a card draws; the rest are in lookout. */
 export const FILE_LINES = 400;
+
+// ---- comments on diff lines, and the chips that carry them ----
+
+/** A comment on lines of a file's diff: the new file's line numbers when
+ *  the lines have them, else the old file's (removed lines). */
+export type Comment = { path: string; side: "new" | "old"; from: number; to: number; lines: PatchLine[]; text: string };
+
+/** What waits in the composer to go with the next message. */
+export type Chip =
+  | { id: string; k: "comment"; c: Comment }
+  | { id: string; k: "revert"; files: string[]; removed: string[]; undone: boolean };
+
+/** Lines i..j of a file's diff (either order) as a comment's range, or
+ *  null when they hold no code line (a hunk header alone). */
+export function commentOn(path: string, lines: PatchLine[], i: number, j: number, text: string): Comment | null {
+  const pick = lines.slice(Math.min(i, j), Math.max(i, j) + 1).filter((l) => l.t === "add" || l.t === "del" || l.t === "ctx");
+  if (!pick.length) return null;
+  const news = pick.map((l) => l.n).filter((x): x is number => typeof x === "number");
+  const olds = pick.map((l) => l.o).filter((x): x is number => typeof x === "number");
+  const side = news.length ? "new" : "old";
+  const nums = side === "new" ? news : olds;
+  return { path, side, from: Math.min(...nums), to: Math.max(...nums), lines: pick, text: text.trim() };
+}
+
+/** A range as people write it: "12" or "12–14", and "old" for removed
+ *  lines. */
+export function rangeText(c: Comment): string {
+  const r = c.from === c.to ? `${c.from}` : `${c.from}–${c.to}`;
+  return c.side === "old" ? `${r} (old)` : r;
+}
+
+/** A chip's words in the composer. */
+export function chipLabel(ch: Chip): string {
+  if (ch.k === "comment") return `${ch.c.path}:${rangeText(ch.c)}`;
+  const n = ch.files.length;
+  return `${ch.undone ? "Undid revert of" : "Reverted"} ${n} file${n === 1 ? "" : "s"}`;
+}
+
+/** The text the chips add before the person's message: each comment's
+ *  path, lines, the selected lines and the comment, then a revert's
+ *  files. Plain text, which Claude reads. Empty without chips. */
+export function chipBlock(chips: Chip[]): string {
+  const parts: string[] = [];
+  const comments = chips.filter((c): c is Extract<Chip, { k: "comment" }> => c.k === "comment");
+  if (comments.length) {
+    parts.push(comments.length === 1 ? "A comment on the changes:" : `${comments.length} comments on the changes:`);
+    for (const { c } of comments) {
+      const fence = "`".repeat(Math.max(3, ...c.lines.map((l) => Math.max(0, ...(l.s.match(/`+/g) ?? []).map((r) => r.length + 1)))));
+      const mark = (l: PatchLine) => (l.t === "add" ? "+" : l.t === "del" ? "-" : " ");
+      parts.push(`${c.path} line${c.from === c.to ? "" : "s"} ${rangeText(c)}:\n${fence}\n${c.lines.map((l) => mark(l) + l.s).join("\n")}\n${fence}\n${c.text}`);
+    }
+  }
+  for (const r of chips) {
+    if (r.k !== "revert") continue;
+    const list = r.files.join(", ");
+    parts.push(
+      r.undone
+        ? `I undid my revert: these files are as your turn left them again: ${list}.`
+        : `I reverted your changes to these files, which are back as they were before that turn (the conversation itself is not rewound): ${list}.` +
+            (r.removed.length ? ` The files your turn created are gone: ${r.removed.join(", ")}.` : ""),
+    );
+  }
+  return parts.join("\n\n");
+}
+
+/** The message as sent: the chips' block, then what the person wrote. */
+export function withChips(chips: Chip[], text: string): string {
+  const b = chipBlock(chips);
+  return b ? `${b}\n\n${text}` : text;
+}

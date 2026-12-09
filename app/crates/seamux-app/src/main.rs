@@ -76,7 +76,7 @@ macro_rules! handlers {
             crate::chat_app::chat_send_now,
             crate::chat_app::chat_interrupt,
             crate::chat_app::chat_set,
-            crate::chat_t3_app::chat_diff, crate::chat_t3_app::chat_review_turn,
+            crate::chat_t3_app::chat_diff, crate::chat_t3_app::chat_review_turn, crate::chat_t3_app::chat_revert,
             crate::pty_app::pty_native,
             crate::pty_app::pty_attach,
             crate::pty_app::pty_write,

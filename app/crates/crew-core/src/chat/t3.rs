@@ -159,7 +159,7 @@ fn rand_u32() -> u32 {
 
 /// The ref for one side of a turn.
 pub fn ref_name(session: &str, turn: &str, phase: &str) -> Result<String, String> {
-    if !part_ok(session) || !part_ok(turn) || !matches!(phase, "before" | "after") {
+    if !part_ok(session) || !part_ok(turn) || !matches!(phase, "before" | "after" | "undo") {
         return Err(format!("not a snapshot ref: {session}/{turn}-{phase}"));
     }
     Ok(format!("{REF_ROOT}/{session}/{turn}-{phase}"))
@@ -186,7 +186,7 @@ pub fn prune(cwd: &Path, session: &str, keep_turns: usize, idle_ms: u64, now_ms:
     for r in out.lines() {
         let Some(rest) = r.strip_prefix(REF_ROOT).and_then(|x| x.strip_prefix('/')) else { continue };
         let Some((s, leaf)) = rest.split_once('/') else { continue };
-        let Some(turn) = leaf.strip_suffix("-before").or_else(|| leaf.strip_suffix("-after")) else { continue };
+        let Some(turn) = leaf.strip_suffix("-before").or_else(|| leaf.strip_suffix("-after")).or_else(|| leaf.strip_suffix("-undo")) else { continue };
         let at = turn.split('-').next().and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
         by.entry(s.to_string()).or_default().entry((at, turn.to_string())).or_default().push(r.to_string());
     }
@@ -650,6 +650,181 @@ pub fn numstat(out: &str) -> Vec<FileStat> {
 pub fn commits(cwd: &Path, n: usize) -> Result<Vec<(String, String)>, String> {
     let out = git(cwd, &["log", &format!("-{n}"), "--format=%H%x00%s"], &[], DIFF_BUDGET).unwrap_or_default();
     Ok(out.lines().filter_map(|l| l.split_once('\0')).map(|(h, s)| (h.to_string(), s.to_string())).collect())
+}
+
+// ---- revert a turn's files, and undo it (plan chat-t3, increment 3) ----
+//
+// Only the paths the turn changed are written, from its snapshots, straight
+// to the worktree: never the index, HEAD or a branch. Each refuses, naming
+// the files, when one of them is not as the step before left it, so nobody's
+// later work is overwritten. Revert keeps the tree it replaced under the
+// turn's -undo ref first, untracked files included.
+
+/// What a revert or an undo wrote: files put back, and files taken away.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Restored {
+    pub restored: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// The repository's top folder.
+fn top(cwd: &Path) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"], &[], AFTER_BUDGET)?.trim()))
+}
+
+/// Of `paths`, those that differ between commits `x` and `y`.
+fn differing(cwd: &Path, x: &str, y: &str, paths: &[String]) -> Result<Vec<String>, String> {
+    let all = names(cwd, &["diff", "--name-only", "--no-renames", x, y])?;
+    Ok(paths.iter().filter(|p| all.contains(*p)).cloned().collect())
+}
+
+/// Each path's (mode, blob) in `commit`.
+fn entries(cwd: &Path, commit: &str) -> Result<std::collections::HashMap<String, (String, String)>, String> {
+    let out = git(cwd, &["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--full-tree", commit], &[], AFTER_BUDGET)?;
+    Ok(out
+        .split('\0')
+        .filter_map(|l| {
+            let (meta, path) = l.split_once('\t')?;
+            let mut m = meta.split(' ');
+            let (mode, _kind, blob) = (m.next()?, m.next()?, m.next()?);
+            Some((path.to_string(), (mode.to_string(), blob.to_string())))
+        })
+        .collect())
+}
+
+/// A blob's bytes.
+fn blob(cwd: &Path, id: &str) -> Result<Vec<u8>, String> {
+    let o = Command::new("git").args(["cat-file", "blob", id]).current_dir(cwd).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").output().map_err(|e| format!("git: {e}"))?;
+    if !o.status.success() {
+        return Err(format!("git cat-file: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(o.stdout)
+}
+
+/// Whether a path in the worktree is there at all (a broken link counts).
+fn on_disk(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+/// Of `paths` absent from `commit`, those the worktree has anyway: a file
+/// a snapshot leaves out (an untracked one that looks like a secret) still
+/// counts as a change.
+fn appeared(top: &Path, ents: &std::collections::HashMap<String, (String, String)>, paths: &[String]) -> Vec<String> {
+    paths.iter().filter(|p| !ents.contains_key(*p) && on_disk(&top.join(p))).cloned().collect()
+}
+
+/// Write `paths` into the worktree as `commit` has them; a path it lacks
+/// is deleted.
+fn put(cwd: &Path, top: &Path, commit: &str, paths: &[String]) -> Result<Restored, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let ents = entries(cwd, commit)?;
+    let mut done = Restored { restored: vec![], removed: vec![] };
+    for p in paths {
+        let dst = top.join(p);
+        // Never outside the repository.
+        if p.split('/').any(|c| c == ".." || c.is_empty()) {
+            return Err(format!("not a path in the repository: {p}"));
+        }
+        match ents.get(p) {
+            Some((mode, id)) if mode == "160000" => {
+                let _ = id; // a submodule: its folder is left alone
+            }
+            Some((mode, id)) => {
+                let bytes = blob(cwd, id)?;
+                if let Some(dir) = dst.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("{p}: {e}"))?;
+                }
+                if on_disk(&dst) && std::fs::symlink_metadata(&dst).map(|m| m.is_dir()).unwrap_or(false) {
+                    return Err(format!("{p} is a folder now"));
+                }
+                let tmp = dst.with_file_name(format!(".{}.regatta-{}", dst.file_name().and_then(|n| n.to_str()).unwrap_or("f"), rand_u32()));
+                if mode == "120000" {
+                    let target = String::from_utf8_lossy(&bytes).into_owned();
+                    std::os::unix::fs::symlink(&target, &tmp).map_err(|e| format!("{p}: {e}"))?;
+                } else {
+                    std::fs::write(&tmp, &bytes).map_err(|e| format!("{p}: {e}"))?;
+                    let perm = if mode == "100755" { 0o755 } else { 0o644 };
+                    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(perm)).map_err(|e| format!("{p}: {e}"))?;
+                }
+                std::fs::rename(&tmp, &dst).map_err(|e| {
+                    let _ = std::fs::remove_file(&tmp);
+                    format!("{p}: {e}")
+                })?;
+                done.restored.push(p.clone());
+            }
+            None => {
+                if on_disk(&dst) {
+                    std::fs::remove_file(&dst).map_err(|e| format!("{p}: {e}"))?;
+                    done.removed.push(p.clone());
+                }
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// Put a turn's files back as they were before it, for chat `session`'s
+/// turn `turn` with snapshots `before` and `after`. Refused, naming them,
+/// when any of its files is not as the turn left it.
+pub fn revert(cwd: &Path, session: &str, turn: &str, before: &str, after: &str) -> Result<Restored, String> {
+    let undo_ref = ref_name(session, turn, "undo")?;
+    if !hex_ok(before) || !hex_ok(after) {
+        return Err("a turn's snapshots are commit ids".into());
+    }
+    let (b, a) = (commit_of(cwd, before)?, commit_of(cwd, after)?);
+    let paths = turn_files(cwd, &b, &a)?;
+    if paths.is_empty() {
+        return Err("this turn changed no files".into());
+    }
+    let top = top(cwd)?;
+    let now = snapshot(cwd, AFTER_BUDGET)?;
+    let mut changed = differing(cwd, &a, &now, &paths)?;
+    changed.extend(appeared(&top, &entries(cwd, &a)?, &paths));
+    if !changed.is_empty() {
+        changed.sort();
+        changed.dedup();
+        return Err(format!("changed since this turn, so not reverted: {}", changed.join(", ")));
+    }
+    // What is there now, kept first: Undo puts it back.
+    git(cwd, &["update-ref", &undo_ref, &now], &[], AFTER_BUDGET)?;
+    put(cwd, &top, &b, &paths).map_err(|e| {
+        // Half a revert is worse than none: what was written goes back.
+        let back = put(cwd, &top, &now, &paths);
+        let _ = git(cwd, &["update-ref", "-d", &undo_ref], &[], AFTER_BUDGET);
+        match back {
+            Ok(_) => format!("not reverted, and left as it was: {e}"),
+            Err(b) => format!("the revert failed ({e}) and so did putting the files back ({b})"),
+        }
+    })
+}
+
+/// Undo a turn's revert: its files as they were when it was reverted.
+/// Refused, naming them, when any of them changed after the revert.
+pub fn undo_revert(cwd: &Path, session: &str, turn: &str, before: &str, after: &str) -> Result<Restored, String> {
+    let undo_ref = ref_name(session, turn, "undo")?;
+    if !hex_ok(before) || !hex_ok(after) {
+        return Err("a turn's snapshots are commit ids".into());
+    }
+    let undo = commit_of(cwd, &undo_ref).map_err(|_| "this turn has no revert to undo".to_string())?;
+    let (b, a) = (commit_of(cwd, before)?, commit_of(cwd, after)?);
+    let paths = turn_files(cwd, &b, &a)?;
+    let top = top(cwd)?;
+    let now = snapshot(cwd, AFTER_BUDGET)?;
+    let mut changed = differing(cwd, &b, &now, &paths)?;
+    changed.extend(appeared(&top, &entries(cwd, &b)?, &paths));
+    if !changed.is_empty() {
+        changed.sort();
+        changed.dedup();
+        return Err(format!("changed since the revert, so not undone: {}", changed.join(", ")));
+    }
+    let done = put(cwd, &top, &undo, &paths)?;
+    git(cwd, &["update-ref", "-d", &undo_ref], &[], AFTER_BUDGET)?;
+    Ok(done)
+}
+
+/// Whether a turn has a revert to undo.
+pub fn reverted(cwd: &Path, session: &str, turn: &str) -> bool {
+    ref_name(session, turn, "undo").is_ok_and(|r| commit_of(cwd, &r).is_ok())
 }
 
 #[cfg(test)]

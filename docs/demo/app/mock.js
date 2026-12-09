@@ -1795,6 +1795,8 @@ function chatStart(c, text, sender) {
 const chatHex = (n) => ((n * 2654435761) >>> 0).toString(16).padStart(8, "0") + "c0ffee".repeat(5) + "00";
 // Commits whose turn changed files: chat_diff answers them with a diff.
 const chatChanged = new Set();
+// Turns whose files are reverted (chat_revert), by turn key.
+const chatReverted = new Set();
 
 function chatSnapAfter(c) {
   if (!c.snap) return;
@@ -1921,17 +1923,31 @@ const chatHandlers = {
   },
   chat_set: () => ({}),
   // chat-t3 (chat_t3_app.rs): a card's diff, and its range as a review.
-  chat_diff: async ({ scope, before, after, commit }) => {
+  chat_diff: async ({ scope, before, after, commit, turn }) => {
     await wait(250);
     const files = scope === "turn" ? (chatChanged.has(after) ? MOCK_DIFF.turn : []) : MOCK_DIFF[scope];
     if (!files) throw `no such scope: ${scope}`;
     const base = scope === "turn" ? before : scope === "commit" ? MOCK_COMMITS[1].sha : MOCK_COMMITS[2].sha;
     const head = scope === "turn" ? after : scope === "commit" ? commit : chatHex(99);
     return {
-      base, head, cut: false, commits: MOCK_COMMITS,
+      base, head, cut: false, commits: MOCK_COMMITS, ...(scope === "turn" && turn ? { reverted: chatReverted.has(turn) } : {}),
       files: files.map((f) => ({ path: f.path, add: f.add, del: f.del, binary: false })),
       patch: files.length ? mockPatch(files) : "",
     };
+  },
+  // A turn's files back as they were before it, or that undone: refused,
+  // as chat_t3_app.rs does, while a turn runs or a card waits.
+  chat_revert: async ({ surfaceId, turn, undo }) => {
+    await wait(300);
+    const c = chatOf(surfaceId);
+    if (c.running) throw "Claude is working on a turn: revert once it ends";
+    if (c.pending.size) throw "a card waits for an answer: revert once it is answered";
+    if (undo !== chatReverted.has(turn)) throw undo ? "this turn has no revert to undo" : "changed since this turn, so not reverted: src/coupons.ts";
+    if (undo) chatReverted.delete(turn);
+    else chatReverted.add(turn);
+    const created = MOCK_DIFF.turn.filter((f) => f.isNew).map((f) => f.path);
+    const kept = MOCK_DIFF.turn.filter((f) => !f.isNew).map((f) => f.path);
+    return undo ? { restored: [...kept, ...created], removed: [] } : { restored: kept, removed: created };
   },
   chat_review_turn: async () => {
     await wait(600);

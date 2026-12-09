@@ -370,3 +370,82 @@ fn a_chat_in_a_subfolder_sees_its_turns_files() {
     assert_eq!(paths, ["a.txt", "app/ui/x.ts"], "named from the top, outside the folder too: {paths:?}");
     assert!(t.patch.contains("+++ b/app/ui/x.ts") && t.patch.contains("+two"), "{}", t.patch);
 }
+
+// ---- revert a turn's files, and undo it (increment 3) ----
+
+fn read(d: &Path, f: &str) -> Option<String> {
+    std::fs::read_to_string(d.join(f)).ok()
+}
+
+/// A turn that edits a.txt, deletes demo.pem and creates b/new.txt; the
+/// person's own untracked notes.txt is there all along.
+fn a_turn(name: &str) -> (PathBuf, String, String) {
+    let d = repo(name);
+    write(&d, "notes.txt", "mine\n");
+    let before = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    write(&d, "a.txt", "one\nturn\n");
+    std::fs::remove_file(d.join("demo.pem")).unwrap();
+    std::fs::create_dir_all(d.join("b")).unwrap();
+    write(&d, "b/new.txt", "made\n");
+    let after = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    (d, before, after)
+}
+
+#[test]
+fn revert_puts_back_only_the_turns_files_and_undo_restores_them() {
+    let (d, before, after) = a_turn("revert");
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    let status = git(&d, &["status", "--porcelain"]);
+    let r = t3::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
+    assert_eq!(read(&d, "a.txt").as_deref(), Some("one\n"), "an edited file is restored");
+    assert_eq!(read(&d, "demo.pem").as_deref(), Some("tracked\n"), "a deleted file comes back");
+    assert!(read(&d, "b/new.txt").is_none(), "a created file is removed");
+    assert_eq!(read(&d, "notes.txt").as_deref(), Some("mine\n"), "a file the turn did not touch is left");
+    assert_eq!((r.restored.len(), r.removed.clone()), (2, vec!["b/new.txt".to_string()]), "{r:?}");
+    assert_eq!(git(&d, &["rev-parse", "HEAD"]), head, "HEAD is untouched");
+    assert_eq!(git(&d, &["diff", "--cached", "--name-only"]), "", "the index is untouched");
+    assert!(t3::reverted(&d, "sess-1", "1700000000000-m1"));
+
+    let u = t3::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
+    assert_eq!(read(&d, "a.txt").as_deref(), Some("one\nturn\n"));
+    assert!(read(&d, "demo.pem").is_none());
+    assert_eq!(read(&d, "b/new.txt").as_deref(), Some("made\n"));
+    assert_eq!(git(&d, &["status", "--porcelain"]), status, "undo puts the tree back exactly");
+    assert_eq!(u.restored.len() + u.removed.len(), 3, "{u:?}");
+    assert!(!t3::reverted(&d, "sess-1", "1700000000000-m1"), "the undo ref goes");
+    assert!(t3::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).is_err(), "nothing left to undo");
+}
+
+#[test]
+fn revert_refuses_a_file_edited_after_the_turn() {
+    let (d, before, after) = a_turn("revert-later");
+    write(&d, "a.txt", "one\nturn\nand the person's line\n");
+    let e = t3::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap_err();
+    assert!(e.contains("a.txt") && !e.contains("b/new.txt"), "{e}");
+    assert_eq!(read(&d, "a.txt").as_deref(), Some("one\nturn\nand the person's line\n"), "nothing written");
+    assert_eq!(read(&d, "b/new.txt").as_deref(), Some("made\n"), "nothing written");
+    assert!(!t3::reverted(&d, "sess-1", "1700000000000-m1"), "no undo ref for a refused revert");
+    // A file the turn deleted, made again by the person (even one a
+    // snapshot leaves out), counts as an edit.
+    let (d2, b2, a2) = a_turn("revert-again");
+    std::fs::create_dir_all(d2.join("x")).unwrap();
+    write(&d2, "demo.pem", "the person's own\n");
+    let e = t3::revert(&d2, "sess-1", "1700000000000-m1", &b2, &a2).unwrap_err();
+    assert!(e.contains("demo.pem"), "{e}");
+    assert_eq!(read(&d2, "demo.pem").as_deref(), Some("the person's own\n"));
+}
+
+#[test]
+fn undo_refuses_a_file_edited_after_the_revert() {
+    let (d, before, after) = a_turn("undo-later");
+    t3::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
+    write(&d, "b/new.txt", "the person made this after\n");
+    let e = t3::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap_err();
+    assert!(e.contains("b/new.txt"), "{e}");
+    assert_eq!(read(&d, "a.txt").as_deref(), Some("one\n"), "nothing written");
+    assert!(t3::reverted(&d, "sess-1", "1700000000000-m1"), "the undo stays");
+    // Pruning a session's old turns takes their undo refs with them.
+    t3::keep(&d, "sess-1", "1700000000000-m1", "before", &before).unwrap();
+    assert_eq!(t3::prune(&d, "sess-1", 0, u64::MAX / 2, 1_700_000_000_001).unwrap(), 2);
+    assert!(!t3::reverted(&d, "sess-1", "1700000000000-m1"));
+}

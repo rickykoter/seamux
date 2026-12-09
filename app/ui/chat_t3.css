@@ -2,7 +2,7 @@
    turn that changed files, its picker and Review in lookout. Built from
    chat.css's own colors and sizes. */
 
-.t3-diff { border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
+.t3-diff { flex-shrink: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
 .t3-diff-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
 .t3-diff-t { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; }
 .t3-pick { font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 4px; max-width: 18em; }
@@ -32,4 +32,40 @@
 
 @media (prefers-reduced-motion: reduce) {
   .t3-file > summary::before { transition: none; }
+}
+
+/* Lines picked for a comment, and the comment's form below them. */
+.t3-lines:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
+.t3-lines > [data-i] { cursor: pointer; }
+.t3-lines > .t3-on { box-shadow: inset 3px 0 0 var(--role-link); background-image: linear-gradient(color-mix(in srgb, var(--role-link) 14%, transparent), color-mix(in srgb, var(--role-link) 14%, transparent)); }
+.t3-cbar { padding: 4px 10px 6px !important; white-space: normal !important; background: var(--ef-bg1); font-family: inherit; }
+.t3-cform { display: flex; align-items: flex-start; gap: 6px; }
+.t3-cin { flex: 1; min-width: 0; font-size: var(--fs-2); line-height: 1.4; font-family: inherit; color: var(--ef-text); background: var(--ef-bg2); border: 1px solid var(--ef-line2); border-radius: 6px; padding: 4px 6px; resize: vertical; }
+.t3-cin:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 0; }
+.t3-cbtn { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 5px; padding: 2px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
+.t3-cbtn.primary { background: var(--role-primary); border-color: var(--role-primary); color: var(--role-on-primary); }
+.t3-cbtn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.t3-cbtn:disabled { opacity: 0.55; cursor: default; }
+
+/* Chips in the composer: what goes with the next message. */
+.t3-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 6px; }
+.t3-chips[hidden] { display: none; }
+.t3-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 4px 2px 8px; border: 1px solid var(--ef-line2); border-radius: 999px; background: var(--ef-bg1); color: var(--ef-text); font: var(--fs-1)/1.4 var(--ef-mono); animation: t3-chip-in 140ms ease-out; }
+.t3-chip.revert { font-family: inherit; color: var(--role-attend-t, var(--ef-text)); }
+.t3-chip-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t3-chip-x { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; background: none; color: var(--ef-text-faint); cursor: pointer; padding: 0; }
+.t3-chip-x:hover { color: var(--ef-text); background: var(--ef-bg2); }
+.t3-chip-x:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 0; }
+@keyframes t3-chip-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+/* Revert: the card's tag, and the question asked before it writes. */
+.t3-tag { font-size: var(--fs-1); padding: 0 6px; border-radius: 999px; border: 1px solid var(--role-attend); color: var(--role-attend-t, var(--role-attend)); }
+.t3-diff.reverted .t3-diff-t { text-decoration: line-through; text-decoration-color: var(--ef-text-faint); }
+.t3-confirm { border-top: 1px solid var(--ef-line); padding: 8px 10px; background: var(--ef-bg2); font-size: var(--fs-2); }
+.t3-confirm-t { margin: 0 0 4px; color: var(--ef-text); }
+.t3-confirm-files { margin: 0 0 8px; padding-left: 18px; font: var(--fs-1)/1.5 var(--ef-mono); color: var(--ef-text-dim); max-height: 120px; overflow-y: auto; }
+.t3-confirm-btns { display: flex; gap: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .t3-chip { animation: none; }
 }
