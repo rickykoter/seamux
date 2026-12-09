@@ -191,10 +191,12 @@ window.addEventListener("seamux:land-open", (e) => {
 // A pull request (the Wake's Lookout button on its card): the change in the
 // Lookout tab, at the stage it has reached.
 window.addEventListener("seamux:pr-open", (e) => {
-  const d = (e as CustomEvent<{ cwd: string; url: string }>).detail;
+  // stage: where to open it (a chat's Ship surface asks for Merge), else at
+  // the stage the PR has reached.
+  const d = (e as CustomEvent<{ cwd: string; url: string; stage?: "merge" }>).detail;
   if (!d?.url) return;
   tabs.select("review");
-  void reviewView.focusPr(d.cwd ?? "", d.url);
+  void reviewView.focusPr(d.cwd ?? "", d.url, d.stage);
 });
 
 // ⌘. (a shell.rs shortcut, so it works in a framed page too): on to the next

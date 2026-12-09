@@ -59,6 +59,9 @@ const backend = "tmux";
 /** ?chat=plan: the chat workspace has no plan yet, and its first message
  *  starts one (chat_rail.ts's Plan step and the Plan draft tab). */
 const chatPlanning = params.get("chat") === "plan";
+// ?chat=spike, quick or ship: coupons-ui's chat as a read-only spike, a quick
+// fix without a plan, or a delivered plan with its PR (chat_phase.ts's surfaces).
+const chatMode = ["spike", "quick", "ship"].includes(params.get("chat") ?? "") ? params.get("chat") : "";
 /** Surfaces of the panes that are not native (?plain=<workspace keys>). */
 const plainPanes = new Set((params.get("plain") ?? "").split(",").filter(Boolean).map((k) => byKey[k]?.surface).filter(Boolean));
 const demoCfg = window.__SEAMUX_DEMO__ ?? { intentPort: 0 };
@@ -522,7 +525,12 @@ function wakeRows() {
 }
 const strip = ({ _ws, _at, ...r }) => r;
 
-const plans = () => ws.filter((w) => w.plan && !(chatPlanning && w.chat)).map((w) => ({ ws: w.id, ...w.plan, touched: ago(Math.min(w.sinceMin, 30)) }));
+// A chat that plans from scratch, or works without a plan, has none yet; one
+// at Ship has delivered its plan.
+const plans = () => ws.filter((w) => w.plan && !((chatPlanning || chatMode === "spike" || chatMode === "quick") && w.chat))
+  .map((w) => ({ ws: w.id, ...w.plan, ...(chatMode === "ship" && w.chat ? { phase: "delivery", done: 2, n: 2, open: false } : {}), touched: ago(Math.min(w.sinceMin, 30)) }));
+// The workspaces' PRs as views.rs briefs them: ?chat=ship's coupons-ui has one.
+const prBriefs = () => (chatMode === "ship" ? { [W.ui.id]: { n: "46", state: "open", ci: "pass" } } : {});
 const reviews = () =>
   [
     { ws: W.api.id, id: "rv-coupons-inc1", plan: "demo-coupons", inc: 1, open: 0, addressed: 1, closed: 3, since: ago(66) },
@@ -575,6 +583,7 @@ function viewsFrame() {
     history: history(),
     plans: plans(),
     reviews: reviews(),
+    pr: prBriefs(),
     tucked,
     families: families(),
     pages: pages(),
@@ -735,6 +744,23 @@ const SHIP = {
         last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products", refused: { count: 0, last: [] } } },
   },
 };
+// ?chat=ship: coupons-ui delivered its plan and opened #46, green, at
+// auto-pr; its watch is on round 1. The chat's Ship surface reads this, and
+// its Merge in Lookout opens #46 at the Merge stage.
+if (chatMode === "ship") {
+  PRS.push(prRow(W.ui, { n: 46, title: "Coupon field on the checkout form", state: "open", review: "APPROVED", checks: { fail: 0, run: 0, pass: 5, gate: 0, unseen: 0 } }));
+  SHIP[treeOf(W.ui)] = {
+    plan: "coupons-ui", level: "auto-pr", levelBy: "web/** (auto-pr)", policy: { source: "origin/main", ref: "origin/main", why: "" },
+    gates: [{ gate: "ci", ok: true, info: true, why: "5 passed, 0 running, 0 failed" }],
+    action: "none", waits: [], say: "at auto-pr, PR #46 is open for a person to merge: ship --merge on their word",
+    pr: { number: 46, url: prUrl(46), state: "OPEN", draft: false },
+    watch: { level: "fix", ask: "fix", cap: "fix", capBy: "web/** (fix)",
+      record: { status: "running", why: "", pr: 46, level: "fix", rounds: 1, maxRounds: 3, spend: "$0.80 of $5", startedAt: iso(ago(12)),
+        last: "retried the flaky e2e job once; it passed", refused: { count: 0, last: [] } } },
+  };
+  // The demo chat's folder is its fixtures' /work: the surface asks by it.
+  SHIP["/work"] = SHIP[treeOf(W.ui)];
+}
 // The held commands in the demo (held_app.rs). Claude's gh pr merge in the
 // docs pane: "Run and allow" adds its PR to the session's merge allow; an
 // approval would be copy only, with no allow. And in the coupons-ui pane,
@@ -1475,7 +1501,39 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
-const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART, CHAT_PEER_BOSUN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+const chatTurns = () =>
+  chatMode ? [{ spike: CHAT_SPIKE, quick: CHAT_QUICK, ship: CHAT_SHIP }[chatMode]]
+  : (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART, CHAT_PEER_BOSUN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+// ?chat=spike: reads, a search, a scratch file outside the repo, an answer.
+// The demo chat works in /work, as its recorded fixtures say (their init).
+const UI_TREE = "/work";
+const chatTurn = (id, calls, text) => [
+  { kind: "message_start", message_id: `${id}1` },
+  ...calls.flatMap(([cid, name, input, out]) => [
+    { kind: "tool_call", id: cid, name, input, message_id: `${id}1` },
+    { kind: "tool_result", tool_use_id: cid, content: out, ...(out.startsWith("FAIL") ? { is_error: true } : {}) },
+  ]),
+  { kind: "message_start", message_id: `${id}2` },
+  { kind: "text", message_id: `${id}2`, index: 0, text },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 800, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
+const CHAT_SPIKE = chatTurn("sp", [
+  ["sp-r1", "Read", { file_path: `${UI_TREE}/web/checkout/CouponField.js` }, "export function CouponField() {}"],
+  ["sp-r2", "Read", { file_path: `${UI_TREE}/web/checkout/route.js` }, "router.post('/coupon', lookup)"],
+  ["sp-g", "Grep", { pattern: "reason", path: `${UI_TREE}/web` }, "web/checkout/route.js:17"],
+  ["sp-w", "Write", { file_path: "/tmp/coupon-spike/notes.md", content: "422 carries {reason}" }, "File created"],
+], "The field already gets the server's 422, but **route.js** drops its `reason` and shows the status text. Passing `reason` through is a two-line change.");
+// ?chat=quick: an edit in the repo, a test that passed, a lint that failed.
+const CHAT_QUICK = chatTurn("qf", [
+  ["qf-e", "Edit", { file_path: `${UI_TREE}/web/checkout/route.js`, old_string: "res.statusText", new_string: "body.reason ??\n      res.statusText" }, "The file has been updated."],
+  ["qf-t", "Bash", { command: "npm test -- coupon" }, " ✓ test/coupon.test.js (4 tests)"],
+  ["qf-l", "Bash", { command: "npm run lint" }, "FAIL: route.js:18 prefer-const"],
+], "route.js now shows the server's reason. The tests pass; lint wants a const on line 18.");
+// ?chat=ship: the plan delivered, its PR opened; deep-plan ship's watch runs.
+const CHAT_SHIP = chatTurn("sh", [
+  ["sh-d", "Bash", { command: "deep-plan deliver coupons-ui" }, "delivered coupons-ui: 2 of 2 increments"],
+  ["sh-p", "Bash", { command: "gh pr create --fill" }, prUrl(46)],
+], "The plan is delivered and PR #46 is open; its watch is on it.");
 // ?chat=plan's fourth turn: a peer session's message arrives as a note, and
 // Claude asks the Bosun (its answer has sources in the Bosun's log, b1).
 const CHAT_PEER_BOSUN = [

@@ -11,8 +11,8 @@ import type { ChatView } from "./chat";
 import type { Sheet } from "./sheet";
 import type { Tile } from "./tiles";
 import type { FamilyBrief } from "./family";
-import { draftOf, flowOf, railNote, remember, targetFor, upcoming, type Flow, type Phase, type Target, type WsView } from "./chat_flow";
-import { DraftSurface } from "./chat_phase";
+import { draftOf, flowOf, quickOf, railNote, remember, spikeOf, targetFor, upcoming, type Flow, type Phase, type Target, type WsView } from "./chat_flow";
+import { DraftSurface, QuickSurface, ShipSurface, SpikeSurface } from "./chat_phase";
 import { ChatCards } from "./chat_cards";
 import "./chat_flow.css";
 
@@ -27,8 +27,15 @@ type PrBrief = { n: string; state: string; ci: string };
 type Views = { plans?: PlanBrief[]; reviews?: ReviewBrief[]; pr?: Record<string, PrBrief>; families?: FamilyBrief[] };
 
 const NAMES: Record<Phase, string> = { plan: "Plan", build: "Build", review: "Review", ship: "Ship" };
-/** The Sheet's tab for the plan before render. */
+/** The Sheet's tabs for the surfaces the app draws: the plan before render,
+ *  a spike, a quick fix, and Ship. */
 const DRAFT_KEY = "flow:draft";
+const KEYS = { draft: DRAFT_KEY, spike: "flow:spike", quick: "flow:quick", ship: "flow:ship" } as const;
+type Own = keyof typeof KEYS;
+/** Each surface's tab: its kind (the Sheet's group) and its label. */
+const TABS: Record<Own, [kind: string, label: string]> = {
+  draft: ["plan", "draft"], spike: ["flow", "spike"], quick: ["flow", "quick fix"], ship: ["flow", "ship"],
+};
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -41,8 +48,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: stri
 function keyOf(t: Target | null): string {
   if (!t) return "";
   if (t.kind === "page") return t.path;
-  if (t.kind === "draft") return DRAFT_KEY;
-  return "";
+  return KEYS[t.kind];
+}
+
+/** The surface a tab key names, or null for a page. */
+function ownOf(key: string | undefined): Own | null {
+  for (const k of Object.keys(KEYS) as Own[]) if (KEYS[k] === key) return k;
+  return null;
 }
 
 class ChatFlow {
@@ -59,6 +71,9 @@ class ChatFlow {
   /** The page each chat pane last followed to, by surface. */
   private went = new Map<string, string>();
   private draft = new DraftSurface();
+  private spike = new SpikeSurface((t) => this.view?.draft(t));
+  private quick = new QuickSurface((t) => this.view?.draft(t));
+  private ship = new ShipSurface();
   private started = false;
   /** The chat's last event seq the rail read, a pass waiting, and the pane it last drew. */
   private seq = "";
@@ -162,17 +177,39 @@ class ChatFlow {
     this.seen.set(this.surface, remember(this.seen.get(this.surface) ?? new Set(), f));
     const d = f.kind === "plan" ? draftOf(c) : null;
     this.drawRail(f, ws, d);
-    if (d && (f.target?.kind === "draft" || this.went.get(this.surface) === DRAFT_KEY)) this.draft.update(d);
+    // The surfaces this pane shows or is about to: drawn from the chat now.
+    // Only these: each reads the whole chat, and Ship runs deep-plan ship.
+    const now = new Set([ownOf(keyOf(f.target)), ownOf(this.went.get(this.surface))]);
+    for (const k of now) if (k) this.fill(k, c, ws, d);
     this.follow(f.target);
+  }
+
+  /** Draw surface `k` from the chat and the workspace. */
+  private fill(k: Own, c: Chat, ws: WsView, d: ReturnType<typeof draftOf> | null): void {
+    if (k === "draft") this.draft.update(d ?? draftOf(c));
+    else if (k === "spike") this.spike.update(spikeOf(c));
+    else if (k === "quick") this.quick.update(quickOf(c));
+    else this.ship.update(ws.pr, c.cwd);
+  }
+
+  private elOf(k: Own): HTMLElement {
+    return k === "draft" ? this.draft.el : k === "spike" ? this.spike.el : k === "quick" ? this.quick.el : this.ship.el;
+  }
+
+  /** The surface's tab in the Sheet, made once. */
+  private tab(sheet: Sheet, k: Own): void {
+    const [kind, label] = TABS[k];
+    sheet.surface(KEYS[k], kind, label, this.elOf(k));
   }
 
   /** Show the phase's page when the phase moved to another one. */
   private follow(target: Target | null): void {
     const sheet = this.sheet;
     const key = keyOf(target);
-    // Sheet.reset (forget) is the only way a followed draft tab goes.
+    // Sheet.reset (forget) is the only way a followed surface's tab goes.
     if (!sheet || !key || this.went.get(this.surface) === key) return;
-    if (key === DRAFT_KEY) sheet.surface(DRAFT_KEY, "plan", "draft", this.draft.el);
+    const own = ownOf(key);
+    if (own) this.tab(sheet, own);
     // No tab for it yet (views:frame has not brought the page): next time.
     if (sheet.follow(key)) this.went.set(this.surface, key);
   }
@@ -200,9 +237,7 @@ class ChatFlow {
       b.type = "button";
       b.append(el("i"), document.createTextNode(NAMES[p]));
       if (p === f.now) b.setAttribute("aria-current", "step");
-      // Only a target the app can show yet: a page or the draft.
-      const to = entered ? targetFor(p, f, ws) : null;
-      const target = to && (to.kind === "page" || to.kind === "draft") ? to : null;
+      const target = entered ? targetFor(p, f, ws) : null;
       b.disabled = !target;
       b.title = !entered ? `${NAMES[p]}: not yet` : target ? `Show ${NAMES[p]}'s page` : `${NAMES[p]} has no page yet`;
       b.addEventListener("click", () => target && this.open(target));
@@ -222,11 +257,9 @@ class ChatFlow {
       void sheet.open({ path: target.path, title: target.path.split("/").pop() ?? target.path, workspace: t.workspace });
       return;
     }
-    if (target.kind === "draft") {
-      if (this.chat) this.draft.update(draftOf(this.chat));
-      sheet.surface(DRAFT_KEY, "plan", "draft", this.draft.el);
-      sheet.follow(DRAFT_KEY, true);
-    }
+    if (this.chat) this.fill(target.kind, this.chat, this.ws(t), null);
+    this.tab(sheet, target.kind);
+    sheet.follow(KEYS[target.kind], true);
   }
 }
 
