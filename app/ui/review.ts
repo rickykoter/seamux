@@ -7,6 +7,7 @@ import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
 import { onShown } from "./seen";
+import { formatCommentPreview, formatReviewBodyPreview, type PostPreviewItem } from "./post_format";
 
 // A job as review_app.rs serves it.
 /** What review_app's orphan() refusal says: an agent from the last session still runs there. */
@@ -47,7 +48,21 @@ type GhSummary = { repo: string; pr: number; url: string; state: string; draft: 
 type Other = { id: string; title: string; root: string; branch: string; updated: number; open: Record<string, number>; gh: GhSummary | null };
 type Pick = { input: string; repo: string; title: string; updated: number };
 type Picks = { requested: Pick[]; mine: Pick[]; branches: Pick[]; problem: string };
-type Finding = { id: string; file: string; line: number; severity: string; summary: string; status?: string };
+type Finding = {
+  id: string;
+  file: string;
+  line: number;
+  side?: string;
+  severity: string;
+  category?: string;
+  verdict?: string;
+  summary: string;
+  short_summary?: string;
+  failure_scenario?: string;
+  status?: string;
+  github?: { postedAt?: string; url?: string; reviewUrl?: string };
+};
+type PageThread = { id: string; file: string; line: number; side: string; summary: string; posted?: boolean; stale?: boolean };
 type IntentServer = { origin: string | null; up: boolean; reason: string | null };
 /**
  * What the framed page's tools row shows, as the page posts it
@@ -67,6 +82,12 @@ type PageState = {
   ovRow?: boolean;
   /** Open findings by severity, the set the gate pill counts. */
   open?: Record<string, number>;
+  /** Open human comment threads on the review page. */
+  threads?: PageThread[];
+  /** Stale reasons keyed by item id. */
+  stale?: Record<string, string>;
+  /** Ids of findings and threads already posted to GitHub. */
+  postedIds?: string[];
 };
 /**
  * How the header row gives up width when it runs short, one step at a time:
@@ -188,6 +209,18 @@ function dots(): SVGSVGElement {
     c.setAttribute("r", "1.4");
     s.append(c);
   }
+  return s;
+}
+
+/** GitHub's mark, drawn as SVG (no emoji, no font). */
+function ghMark(): SVGSVGElement {
+  const s = document.createElementNS(SVG, "svg");
+  s.setAttribute("viewBox", "0 0 16 16");
+  s.setAttribute("class", "r-ghmark");
+  s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(SVG, "path");
+  p.setAttribute("d", "M8 1a7 7 0 0 0-2.2 13.6c.4.1.5-.2.5-.4v-1.3c-2 .4-2.4-.9-2.4-.9-.3-.8-.8-1.1-.8-1.1-.7-.5 0-.5 0-.5.7.1 1.1.8 1.1.8.6 1.1 1.7.8 2.1.6.1-.5.3-.8.5-1-1.6-.2-3.2-.8-3.2-3.5 0-.8.3-1.4.7-1.9 0-.2-.3-.9.1-1.9 0 0 .6-.2 1.9.7a6.6 6.6 0 0 1 3.5 0c1.3-.9 1.9-.7 1.9-.7.4 1 .1 1.7.1 1.9.4.5.7 1.1.7 1.9 0 2.7-1.6 3.3-3.2 3.5.3.2.5.7.5 1.3v2c0 .2.1.5.5.4A7 7 0 0 0 8 1Z");
+  s.append(p);
   return s;
 }
 
@@ -318,8 +351,17 @@ export class ReviewView {
    * error, and dropped when another review is picked.
    */
   private note: { sel: string; text: string; link?: string; code?: string } | null = null;
-  /** Per job: the ticked findings (the picks) and a pending confirm. */
+  /** Per review: the ticked findings/comments (the picks) and a pending confirm. */
   private ticked = new Map<string, Set<string>>();
+  /** Jobs whose default blocker/major picks have been applied once findings loaded. */
+  private defaultedTicks = new Set<string>();
+  /** Per review: top-level review commentary and per-item GitHub notes. */
+  private postIntro = new Map<string, string>();
+  private itemNotes = new Map<string, Map<string, string>>();
+  /** Pending job posts whose commentary/notes should clear only once j.posted updates. */
+  private pendingPostClear = new Map<string, { prevPosted: string; ids: string[] }>();
+  /** Open Post to GitHub modal dialog, if any. */
+  private postDialog: HTMLDialogElement | null = null;
   /** The job whose ⋯ menu is open, if any. */
   private moreOpen: string | null = null;
   /** Logs the reader opened or closed, so a redraw keeps them that way. */
@@ -466,6 +508,16 @@ export class ReviewView {
         f.contentWindow?.postMessage({ lookout: "host" }, this.pageOrigin);
       }
       else if (d.lookout === "rereview") this.rereview();
+      else if (d.lookout === "togglePick") {
+        const id = (d as { id?: unknown }).id;
+        if (typeof id === "string" && /^[ft]\d+$/.test(id)) this.togglePickFromPage(id);
+      }
+      else if (d.lookout === "itemNote") {
+        const id = (d as { id?: unknown }).id;
+        const text = (d as { text?: unknown }).text;
+        if (typeof id === "string" && /^[ft]\d+$/.test(id) && typeof text === "string") this.setItemNoteFromPage(id, text);
+      }
+      else if (d.lookout === "openPost") this.openPostForActive();
       // The page's GitHub links: the webview opens no windows, so the app's
       // open_url hands them to the browser. Only github.com, as the page sends.
       else if (d.lookout === "open") {
@@ -738,16 +790,108 @@ export class ReviewView {
       const was = this.runs.get(j.id);
       if (was !== undefined && was !== run) this.forget(j.id);
       this.runs.set(j.id, run);
+      const pending = this.pendingPostClear.get(j.id);
+      if (pending) {
+        if (j.posted && j.posted !== pending.prevPosted) {
+          this.postIntro.delete(j.id);
+          const m = this.itemNotes.get(j.id);
+          if (m) for (const id of pending.ids) m.delete(id);
+          this.pendingPostClear.delete(j.id);
+        } else if (!j.busy) {
+          // Post finished without updating j.posted (failed): keep commentary drafts.
+          this.pendingPostClear.delete(j.id);
+        }
+      }
     }
     this.render();
   }
 
-  /** Drops what the picker and confirms held for a job's last run. */
+  /** Drops what the picker, notes and confirms held for a job's last run. */
   private forget(id: string): void {
     this.ticked.delete(id);
+    this.defaultedTicks.delete(id);
+    this.postIntro.delete(id);
+    this.itemNotes.delete(id);
+    this.pendingPostClear.delete(id);
     this.findings.delete(id);
     this.confirm.delete(id);
     if (this.moreOpen === id || this.moreOpen === `find:${id}`) this.moreOpen = null;
+  }
+
+  /** Key in `ticked` / `itemNotes` / `postIntro` for the currently selected review. */
+  private activeKey(): string | null {
+    const sel = this.selected ?? "";
+    if (sel.startsWith("job:")) return sel.slice(4);
+    if (sel.startsWith("other:")) return sel;
+    return null;
+  }
+
+  /** Toggles one item's picked state when clicked directly on its card in the diff. */
+  private togglePickFromPage(id: string): void {
+    const key = this.activeKey();
+    if (!key) return;
+    const t = this.ticked.get(key) ?? new Set<string>();
+    if (t.has(id)) t.delete(id);
+    else t.add(id);
+    this.ticked.set(key, t);
+    this.render(true);
+  }
+
+  /** Saves or clears per-item GitHub commentary edited right on a card in the diff. */
+  private setItemNoteFromPage(id: string, text: string): void {
+    const key = this.activeKey();
+    if (!key) return;
+    const clean = text.trim();
+    const map = this.itemNotes.get(key) ?? new Map<string, string>();
+    if (clean) {
+      map.set(id, clean);
+      const t = this.ticked.get(key) ?? new Set<string>();
+      t.add(id);
+      this.ticked.set(key, t);
+    } else map.delete(id);
+    this.itemNotes.set(key, map);
+    this.render(true);
+  }
+
+  /** Opens the Post to GitHub modal for an app-run review job. */
+  private openPostForJob(job: Job, rows: Finding[]): void {
+    if (!job.pr) return;
+    this.openPostDialog({
+      key: job.id,
+      repo: job.repo,
+      pr: job.pr,
+      rows,
+      busy: !!job.busy,
+      onPost: (ids, intro, notes) => {
+        this.pendingPostClear.set(job.id, { prevPosted: job.posted, ids });
+        void this.run(job, "review_post", { ids, intro, notes }).then((ok) => {
+          if (!ok) this.pendingPostClear.delete(job.id);
+        });
+      },
+    });
+  }
+
+  /** Opens the Post to GitHub modal for the active review (from the PR strip or top bar). */
+  private openPostForActive(): void {
+    const sel = this.selected ?? "";
+    const job = sel.startsWith("job:") ? this.jobs.find((j) => `job:${j.id}` === sel) : undefined;
+    if (job && job.pr && job.status === "ready") {
+      this.openPostForJob(job, this.findings.get(job.id)?.rows ?? []);
+      return;
+    }
+    const other = sel.startsWith("other:") ? this.others.find((o) => `other:${o.id}` === sel) : undefined;
+    if (other?.gh && !["merged", "closed"].includes(other.gh.state.toLowerCase())) {
+      const key = `other:${other.id}`;
+      const rows = this.findings.get(key)?.rows ?? [];
+      this.openPostDialog({
+        key,
+        repo: other.gh.repo,
+        pr: other.gh.pr,
+        rows,
+        busy: this.posting === other.id,
+        onPost: (ids, intro, notes) => void this.postOther(other, ids, intro, notes),
+      });
+    }
   }
 
   private async loadOthers(): Promise<void> {
@@ -775,7 +919,8 @@ export class ReviewView {
     // the list reloads then, so the button and the gate pill say the same number.
     // Only the framed job's page posts counts; another job's key leaves them out.
     const pageOpen = j.review_id && j.review_id === this.framed ? this.pageState?.open ?? null : null;
-    const key = `${runOf(j)}|${JSON.stringify(j.open)}|${JSON.stringify(pageOpen)}|${j.busy}|${j.ahead}`;
+    const pagePosted = j.review_id && j.review_id === this.framed ? (this.pageState?.postedIds ?? []).join(",") : "";
+    const key = `${runOf(j)}|${JSON.stringify(j.open)}|${JSON.stringify(pageOpen)}|${pagePosted}|${j.busy}|${j.ahead}`;
     if (this.findings.get(j.id)?.key === key) return;
     this.findings.set(j.id, { key, rows: this.findings.get(j.id)?.rows ?? [] });
     try {
@@ -784,8 +929,14 @@ export class ReviewView {
       // A newer run, or a newer state of this one, asked since: its answer stands.
       if (this.findings.get(j.id)?.key !== key) return;
       this.findings.set(j.id, { key, rows });
-      // Blockers and majors start picked; Edit, Fix and Post act while anything is.
-      if (!this.ticked.has(j.id)) this.ticked.set(j.id, new Set(rows.filter((f) => f.severity === "blocker" || f.severity === "major").map((f) => f.id)));
+      // Blockers and majors start picked once findings load, even if the user
+      // toggled a thread or opened the Post dialog before review_findings answered.
+      if (!this.defaultedTicks.has(j.id)) {
+        this.defaultedTicks.add(j.id);
+        const t = this.ticked.get(j.id) ?? new Set<string>();
+        for (const f of rows) if (f.severity === "blocker" || f.severity === "major") t.add(f.id);
+        this.ticked.set(j.id, t);
+      }
       this.render();
     } catch (e) {
       this.err.textContent = String(e);
@@ -814,15 +965,18 @@ export class ReviewView {
     }
   }
 
-  private async run(j: Job, cmd: string, args: Record<string, unknown>): Promise<void> {
+  private async run(j: Job, cmd: string, args: Record<string, unknown>): Promise<boolean> {
     this.err.textContent = "";
+    let ok = true;
     try {
       await invoke(cmd, { id: j.id, ...args });
     } catch (e) {
+      ok = false;
       this.err.textContent = String(e);
       this.offerStop(j, e);
     }
     this.render(true);
+    return ok;
   }
 
   /** A refusal over an agent left running from the last session: offer to stop it. */
@@ -1054,7 +1208,9 @@ export class ReviewView {
     }
     this.tellLooking();
 
-    const key = JSON.stringify([sel, folded, this.frameDown, job, other, prRow, relPr, relLand, this.stageSel.get(sel ?? ""), this.note, this.confirm.get(job?.id ?? ""), [...(this.ticked.get(job?.id ?? "") ?? [])], this.moreOpen, this.findings.get(job?.id ?? "")?.rows.length, this.pageState, this.logOpen.get(job?.id ?? "")]);
+    const activeKey = job ? job.id : other ? `other:${other.id}` : "";
+    const activeNotes = activeKey ? [...(this.itemNotes.get(activeKey)?.entries() ?? [])] : [];
+    const key = JSON.stringify([sel, folded, this.frameDown, job, other, prRow, relPr, relLand, this.stageSel.get(sel ?? ""), this.note, this.confirm.get(job?.id ?? ""), [...(this.ticked.get(activeKey) ?? [])], activeNotes, this.moreOpen, this.findings.get(activeKey)?.rows.length, this.pageState, this.logOpen.get(job?.id ?? "")]);
     if (force || key !== this.drawn) {
       this.drawn = key;
       const draw = () => {
@@ -1080,7 +1236,7 @@ export class ReviewView {
       this.fitWidth = this.head.clientWidth;
     }
     if (job?.status === "ready") void this.loadFindings(job);
-    this.syncPicks(job);
+    this.syncPicks(job, other);
   }
 
   /** A PR no review covers: its name, its title, and the rail. */
@@ -1129,22 +1285,36 @@ export class ReviewView {
   }
 
   /**
-   * Tells the framed page which findings are picked (the Act set), so its
-   * cards can show a check; the page's own "current" card is a different
-   * thing. Only once the page has answered as hosted, and only on a change.
+   * Tells the framed page which findings and comments are picked (the Act /
+   * Post set), along with any per-item GitHub notes and capabilities, so
+   * cards can show interactive toggles and note editors. Works for both
+   * app-run reviews (`job`) and terminal reviews (`other`).
    */
-  private syncPicks(job: Job | undefined): void {
+  private syncPicks(job: Job | undefined, other?: Other | undefined): void {
     const f = this.frameBox.querySelector("iframe");
     if (!this.pageState || !f || !this.pageOrigin) {
       this.sentPicks = "";
       return;
     }
-    const rows = job ? (this.findings.get(job.id)?.rows ?? []) : [];
-    const ids = job ? [...(this.ticked.get(job.id) ?? [])].filter((id) => rows.some((r) => r.id === id)) : [];
-    const key = JSON.stringify(ids);
-    if (key === this.sentPicks) return;
-    this.sentPicks = key;
-    f.contentWindow?.postMessage({ lookout: "do", op: "picks", ids }, this.pageOrigin);
+    const key = job ? job.id : other ? `other:${other.id}` : "";
+    const rows = key ? (this.findings.get(key)?.rows ?? []) : [];
+    const threads = this.pageState.threads ?? [];
+    const valid = new Set([...rows.map((r) => r.id), ...threads.map((t) => t.id)]);
+    const ids = key ? [...(this.ticked.get(key) ?? [])].filter((id) => valid.has(id)) : [];
+    const notes: Record<string, string> = {};
+    if (key) {
+      for (const [id, text] of this.itemNotes.get(key) ?? []) {
+        if (text.trim() && valid.has(id)) notes[id] = text.trim();
+      }
+    }
+    const canEdit = !!job && job.status === "ready";
+    const canPost = job
+      ? !!job.pr && job.status === "ready"
+      : !!other?.gh && !["merged", "closed"].includes(other.gh.state.toLowerCase());
+    const sig = JSON.stringify([ids, notes, canPost, canEdit]);
+    if (sig === this.sentPicks) return;
+    this.sentPicks = sig;
+    f.contentWindow?.postMessage({ lookout: "do", op: "picks", ids, notes, canPost, canEdit }, this.pageOrigin);
   }
 
   /** Whether the header row has taken this step (FOLDS) to fit. */
@@ -1380,29 +1550,37 @@ export class ReviewView {
     const buttons: HTMLElement[] = [];
     const below: HTMLElement[] = [];
     const got = this.findings.get(key);
-    const rows = (got?.rows ?? []).filter((f) => !(f as Finding & { github?: { postedAt?: string } }).github?.postedAt);
+    const postedIds = new Set(this.framed === o.id ? (this.pageState?.postedIds ?? []) : []);
+    const rows = (got?.rows ?? []).filter((f) => !f.github?.postedAt && !postedIds.has(f.id));
+    const threads = this.framed === o.id ? (this.pageState?.threads ?? []).filter((t) => !t.posted && !postedIds.has(t.id)) : [];
+    const postableCount = rows.length + threads.length;
     // A linked review posts from here, as a pasted one does; edits and fixes
     // stay with the session that opened it. No Findings menu while none is
     // left to post, nor on a merged or closed PR: it takes nothing more.
     const ended = !!g && ["merged", "closed"].includes(g.state.toLowerCase());
-    if (g && rows.length && !ended) {
+    if (g && postableCount > 0 && !ended) {
+      const validIds = new Set([...rows.map((r) => r.id), ...threads.map((t) => t.id)]);
       const ticked = this.ticked.get(key) ?? new Set<string>();
-      const picked = [...ticked].filter((id) => rows.some((r) => r.id === id));
+      const picked = [...ticked].filter((id) => validIds.has(id));
       const n = picked.length;
       const busy = this.posting === o.id;
       const toggle = el("button", `r-btn pickbtn${n ? " primary" : ""}`, `Findings${n ? ` · ${n} picked` : ""} ▾`);
-      toggle.title = "Pick findings to post as one review on the pull request";
-      const post = btn(busy ? "Posting…" : "Post comments", () => {
-        this.confirm.set(key, "post");
-        this.render(true);
+      toggle.title = "Pick findings or comments to post as one review on the pull request";
+      const post = btn(busy ? "Posting…" : "Post comments…", () => {
+        this.openPostDialog({
+          key,
+          repo: g.repo,
+          pr: g.pr,
+          rows: got?.rows ?? [],
+          busy,
+          onPost: (ids, intro, notes) => void this.postOther(o, ids, intro, notes),
+        });
       }, "r-btn quiet");
-      post.disabled = busy || !n;
-      post.title = n ? `The ${n} picked as one review on PR #${g.pr}` : "Pick findings first";
+      post.disabled = busy;
+      post.title = n ? `Review and post ${n} picked on PR #${g.pr}` : `Choose comments and add commentary for PR #${g.pr}`;
       const sep = el("div", "r-menu-sep");
       sep.setAttribute("role", "separator");
-      buttons.push(this.menu(`find:${key}`, toggle, [post], "", [this.picker(key, rows, ticked, busy), sep], { role: "dialog", cls: "r-find-panel", label: "Findings" }));
-      if (this.confirm.get(key) === "post")
-        below.push(this.confirmBox(key, `Post ${n} finding${n === 1 ? "" : "s"} as one review on ${g.repo} PR #${g.pr}? Everyone watching the pull request is notified, and the text is the reviewer's, not yours.`, "Post", () => void this.postOther(o, picked)));
+      buttons.push(this.menu(`find:${key}`, toggle, [post], "", rows.length ? [this.picker(key, rows, ticked, busy), sep] : [], { role: "dialog", cls: "r-find-panel", label: "Findings" }));
     }
     const ask = this.askItem(() => reviewAsk({
       title: o.title, root: o.root, branch: o.branch, repo: g?.repo, pr: g?.pr, url: g?.url, state: g?.state, open: o.open,
@@ -1461,16 +1639,21 @@ export class ReviewView {
     }
   }
 
-  private async postOther(o: Other, ids: string[]): Promise<void> {
+  private async postOther(o: Other, ids: string[], intro = "", notes: Record<string, string> = {}): Promise<void> {
     this.err.textContent = "";
     this.posting = o.id;
     this.render(true);
     try {
-      const url = await invoke<string>("review_other_post", { id: o.id, ids });
-      this.ticked.delete(`other:${o.id}`);
-      this.findings.delete(`other:${o.id}`);
+      const res = await invoke<{ url: string; posted: number }>("review_other_post", { id: o.id, ids, intro, notes });
+      const key = `other:${o.id}`;
+      this.ticked.delete(key);
+      this.postIntro.delete(key);
+      this.itemNotes.delete(key);
+      this.findings.delete(key);
       const pr = o.gh ? ` to PR #${o.gh.pr}` : "";
-      this.note = { sel: `other:${o.id}`, text: `Posted ${ids.length} finding${ids.length === 1 ? "" : "s"}${pr}`, link: /^https:\/\/github\.com\//.test(url) ? url : undefined };
+      const n = typeof res?.posted === "number" ? res.posted : ids.length;
+      const url = typeof res?.url === "string" ? res.url : "";
+      this.note = { sel: key, text: `Posted ${n} comment${n === 1 ? "" : "s"}${pr}`, link: /^https:\/\/github\.com\//.test(url) ? url : undefined };
     } catch (e) {
       this.err.textContent = String(e);
     }
@@ -1639,8 +1822,12 @@ export class ReviewView {
   private actions(j: Job): { buttons: HTMLElement[]; below: HTMLElement[] } {
     const out: HTMLElement[] = [];
     const rows = this.findings.get(j.id)?.rows ?? [];
+    const postedIds = new Set(j.review_id && j.review_id === this.framed ? (this.pageState?.postedIds ?? []) : []);
+    const threads = (j.review_id && j.review_id === this.framed ? (this.pageState?.threads ?? []) : []).filter((t) => !t.posted && !postedIds.has(t.id));
+    const validIds = new Set([...rows.map((r) => r.id), ...threads.map((t) => t.id)]);
     const ticked = this.ticked.get(j.id) ?? new Set<string>();
-    const picked = [...ticked].filter((id) => rows.some((r) => r.id === id));
+    const picked = [...ticked].filter((id) => validIds.has(id));
+    const pickedFindings = picked.filter((id) => id.startsWith("f"));
     const n = picked.length;
     const total = rows.length;
     const busy = !!j.busy;
@@ -1659,23 +1846,21 @@ export class ReviewView {
       toggle.append(listIcon(), `${n ? `${n}/${total}` : total} ▾`);
       toggle.setAttribute("aria-label", words);
     } else toggle.textContent = `${words} ▾`;
-    toggle.disabled = !total && !canPush;
+    toggle.disabled = !total && !canPush && !threads.length;
     toggle.title = (total ? `${openSummary(bySev)}. ` : "") + (n ? `Edit, fix or post the ${n} picked, or pick others` : total ? "Pick findings to edit, fix or post" : "Push the fixes' commits");
 
     const acts: HTMLButtonElement[] = [];
     const none = "Pick findings first";
-    const edit = btn("Edit", () => void this.run(j, "review_fix", { ids: picked, commit: false }), "r-btn quiet");
-    edit.title = n ? `The reviewer's session changes files in the worktree for the ${n} picked. Nothing is committed.` : none;
-    const fix = btn("Fix with commits", () => void this.run(j, "review_fix", { ids: picked, commit: true }), "r-btn quiet");
-    fix.title = n ? "Same, one commit per fix. Nothing is pushed." : none;
-    const post = btn("Post comments", () => {
-      this.confirm.set(j.id, "post");
-      this.render(true);
-    }, "r-btn quiet");
-    post.title = !j.pr ? "This branch has no open pull request" : n ? `The ${n} picked as one review on PR #${j.pr}` : none;
-    edit.disabled = fix.disabled = busy || !n;
-    post.disabled = busy || !j.pr || !n;
+    const edit = btn("Edit", () => void this.run(j, "review_fix", { ids: pickedFindings, commit: false }), "r-btn quiet");
+    edit.title = pickedFindings.length ? `The reviewer's session changes files in the worktree for the ${pickedFindings.length} picked. Nothing is committed.` : none;
+    const fix = btn("Fix with commits", () => void this.run(j, "review_fix", { ids: pickedFindings, commit: true }), "r-btn quiet");
+    fix.title = pickedFindings.length ? "Same, one commit per fix. Nothing is pushed." : none;
+    const post = btn("Post comments", () => this.openPostForJob(j, rows), "r-btn quiet");
+    post.title = !j.pr ? "This branch has no open pull request" : n ? `Review commentary and post ${n} picked on PR #${j.pr}` : `Choose comments and add commentary for PR #${j.pr}`;
+    edit.disabled = fix.disabled = busy || !pickedFindings.length;
+    post.disabled = busy || !j.pr || (!total && !threads.length);
     if (total) acts.push(edit, fix, post);
+    else if (threads.length && j.pr) acts.push(post);
     if (canPush) {
       const push = btn(`Push ${j.ahead} commit${j.ahead === 1 ? "" : "s"}`, () => {
         this.confirm.set(j.id, "push");
@@ -1707,9 +1892,9 @@ export class ReviewView {
     }
 
     const pending = this.confirm.get(j.id);
-    if (pending === "post" || pending === "push") {
-      const say = pending === "post" ? `Post ${n} finding${n === 1 ? "" : "s"} as one review on ${j.repo} PR #${j.pr}? Everyone watching the pull request is notified, and the text is the reviewer's, not yours.` : `Push ${j.ahead} commit${j.ahead === 1 ? "" : "s"} to ${j.repo}:${j.branch}? It is never forced. Read the diff in the review first.`;
-      out.push(this.confirmBox(j.id, say, pending === "post" ? "Post" : "Push", () => void this.run(j, pending === "post" ? "review_post" : "review_push", pending === "post" ? { ids: picked } : {})));
+    if (pending === "push") {
+      const say = `Push ${j.ahead} commit${j.ahead === 1 ? "" : "s"} to ${j.repo}:${j.branch}? It is never forced. Read the diff in the review first.`;
+      out.push(this.confirmBox(j.id, say, "Push", () => void this.run(j, "review_push", {})));
     }
     return { buttons: bar, below: out };
   }
@@ -1769,6 +1954,326 @@ export class ReviewView {
     }
     box.append(ul);
     return box;
+  }
+
+  /**
+   * Native modal `<dialog>` for posting a review to GitHub: lets you add
+   * top-level review commentary, toggle which findings/comments are sent,
+   * add per-comment notes (synced live with the diff cards), and preview the
+   * exact GitHub Markdown before sending.
+   */
+  private openPostDialog(opts: {
+    key: string;
+    repo: string;
+    pr: number;
+    rows: Finding[];
+    busy: boolean;
+    onPost: (ids: string[], intro: string, notes: Record<string, string>) => void;
+  }): void {
+    this.postDialog?.close();
+    this.postDialog?.remove();
+    this.postDialog = null;
+
+    const { key, repo, pr, rows, busy, onPost } = opts;
+    const postedIds = new Set(this.pageState?.postedIds ?? []);
+    const staleMap = this.pageState?.stale ?? {};
+    const alreadyPosted = rows.filter((f) => !!f.github?.postedAt || postedIds.has(f.id)).length;
+    type PostCandidate = PostPreviewItem & { kind: "finding" | "comment"; stale: boolean };
+    const candidates: PostCandidate[] = [
+      ...rows
+        .filter((f) => !f.github?.postedAt && !postedIds.has(f.id))
+        .map((f) => ({
+          id: f.id,
+          kind: "finding" as const,
+          file: f.file,
+          line: f.line,
+          severity: f.severity,
+          category: f.category,
+          verdict: f.verdict,
+          summary: f.summary,
+          short_summary: f.short_summary,
+          failure_scenario: f.failure_scenario,
+          stale: !!staleMap[f.id],
+        })),
+      ...(this.pageState?.threads ?? [])
+        .filter((t) => !t.posted && !postedIds.has(t.id))
+        .map((t) => ({
+          id: t.id,
+          kind: "comment" as const,
+          file: t.file,
+          line: t.line,
+          severity: "comment",
+          summary: t.summary,
+          stale: !!t.stale || !!staleMap[t.id],
+        })),
+    ];
+
+    const dialog = document.createElement("dialog");
+    dialog.className = "r-post-dialog";
+    dialog.setAttribute("closedby", "any");
+    dialog.setAttribute("aria-labelledby", "r-post-title");
+    this.postDialog = dialog;
+
+    // Progressive-enhancement light dismiss where `closedby="any"` is unsupported.
+    if (!("closedBy" in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (e) => {
+        pressedOutside = outside(e);
+      });
+      dialog.addEventListener("pointerup", (e) => {
+        if (pressedOutside && outside(e)) dialog.close();
+      });
+    }
+    // Keep Escape inside the modal from triggering the window-level hide handler.
+    dialog.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") e.stopPropagation();
+    });
+    dialog.addEventListener("close", () => {
+      dialog.returnValue = "";
+      if (this.postDialog === dialog) this.postDialog = null;
+      dialog.remove();
+      this.render(true);
+    });
+
+    const expandedNotes = new Set<string>(
+      [...(this.itemNotes.get(key)?.entries() ?? [])].filter(([, v]) => !!v.trim()).map(([id]) => id),
+    );
+    const getTicked = () => {
+      let t = this.ticked.get(key);
+      if (!t) {
+        t = new Set<string>();
+        this.ticked.set(key, t);
+      }
+      return t;
+    };
+    const getNotes = () => {
+      let m = this.itemNotes.get(key);
+      if (!m) {
+        m = new Map<string, string>();
+        this.itemNotes.set(key, m);
+      }
+      return m;
+    };
+    const selectedItems = () => {
+      const t = getTicked();
+      return candidates.filter((c) => t.has(c.id));
+    };
+
+    const head = el("header", "r-post-head");
+    const titleWrap = el("div", "r-post-title-wrap");
+    const h1 = el("h1", "r-post-title", "Post review to GitHub");
+    h1.id = "r-post-title";
+    const prBadge = el("span", "r-post-pr", `${repo} #${pr}`);
+    titleWrap.append(ghMark(), h1, prBadge);
+    const closeBtn = btn("×", () => dialog.close(), "r-btn quiet r-post-close");
+    closeBtn.setAttribute("aria-label", "Close");
+    head.append(titleWrap, closeBtn);
+
+    const body = el("div", "r-post-body");
+
+    // 1. Top-level commentary
+    const introSec = el("div", "r-post-sec");
+    const introLabel = el("label", "r-post-label", "Review commentary ");
+    introLabel.htmlFor = "r-post-intro";
+    introLabel.append(el("span", "r-post-opt", "(optional — appears at the top of your GitHub review)"));
+    const introTa = el("textarea", "r-post-textarea");
+    introTa.id = "r-post-intro";
+    introTa.rows = 3;
+    introTa.autofocus = true;
+    introTa.placeholder = "Add an overall note for the pull request author…";
+    introTa.value = this.postIntro.get(key) ?? "";
+    introSec.append(introLabel, introTa);
+
+    // 2. Comments checklist + per-item notes
+    const itemsSec = el("div", "r-post-sec");
+    const itemsBar = el("div", "r-post-bar");
+    const itemsCount = el("span", "r-post-label");
+    const quickBar = el("div", "r-post-quick");
+    itemsBar.append(itemsCount, quickBar);
+    const listEl = el("ul", "r-post-list");
+    itemsSec.append(itemsBar, listEl);
+    if (alreadyPosted > 0) {
+      itemsSec.append(el("p", "r-post-sub", `${alreadyPosted} open finding${alreadyPosted === 1 ? "" : "s"} already posted to GitHub and excluded.`));
+    }
+
+    // 3. Collapsible Markdown preview
+    const previewDetails = el("details", "r-post-preview");
+    const previewSum = el("summary", "", "Preview GitHub Markdown");
+    const previewBody = el("div", "r-post-preview-body");
+    previewDetails.append(previewSum, previewBody);
+
+    body.append(introSec, itemsSec, previewDetails);
+
+    // 4. Footer
+    const foot = el("footer", "r-post-foot");
+    const footNote = el("span", "r-post-foot-note", `Posts as one review on PR #${pr} · notifies watchers`);
+    const footActs = el("div", "r-post-foot-acts");
+    const cancelBtn = btn("Cancel", () => dialog.close(), "r-btn quiet");
+    const sendBtn = btn("Post", () => {
+      const sel = selectedItems();
+      if (!sel.length) return;
+      const notesObj: Record<string, string> = {};
+      const m = getNotes();
+      for (const c of sel) {
+        const t = (m.get(c.id) ?? "").trim();
+        if (t) notesObj[c.id] = t;
+      }
+      const intro = (this.postIntro.get(key) ?? "").trim();
+      dialog.close("post");
+      onPost(sel.map((c) => c.id), intro, notesObj);
+    }, "r-btn primary");
+    footActs.append(cancelBtn, sendBtn);
+    foot.append(footNote, footActs);
+
+    dialog.append(head, body, foot);
+
+    const drawPreview = () => {
+      if (!previewDetails.open) return;
+      const sel = selectedItems();
+      if (!sel.length) {
+        previewBody.replaceChildren(el("p", "r-post-sub", "Select at least one comment above to preview what will be posted."));
+        return;
+      }
+      const intro = this.postIntro.get(key) ?? "";
+      const notes = getNotes();
+      const blocks: HTMLElement[] = [
+        el("div", "r-prev-head", "Top-level review comment"),
+        el("pre", "r-prev-md", formatReviewBodyPreview(sel, intro)),
+        el("div", "r-prev-head", `Inline comments (${sel.length})`),
+      ];
+      for (const c of sel) {
+        const card = el("div", "r-prev-card");
+        card.append(
+          el("div", "r-prev-loc", `${c.file}:${c.line}`),
+          el("pre", "r-prev-md", formatCommentPreview(c, notes.get(c.id) ?? "")),
+        );
+        blocks.push(card);
+      }
+      previewBody.replaceChildren(...blocks);
+    };
+
+    const drawFooter = () => {
+      const sel = selectedItems();
+      const n = sel.length;
+      itemsCount.textContent = candidates.length
+        ? `Comments to send (${n} of ${candidates.length})`
+        : "No unposted comments";
+      sendBtn.textContent = busy ? "Posting…" : n ? `Post ${n} comment${n === 1 ? "" : "s"}` : "Post";
+      sendBtn.disabled = busy || n === 0;
+      drawPreview();
+    };
+
+    const drawList = () => {
+      const t = getTicked();
+      const notes = getNotes();
+      if (!candidates.length) {
+        listEl.replaceChildren(el("li", "r-post-empty", "Everything open on this review is already posted to GitHub."));
+        drawFooter();
+        return;
+      }
+      const lis: HTMLElement[] = [];
+      for (const c of candidates) {
+        const on = t.has(c.id);
+        const noteVal = notes.get(c.id) ?? "";
+        const li = el("li", `r-post-item${on ? " on" : ""}`);
+        const row = el("div", "r-post-item-row");
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.checked = on;
+        cb.disabled = busy;
+        cb.setAttribute("aria-label", `${c.severity ?? "comment"}: ${c.summary}`);
+        cb.addEventListener("change", () => {
+          if (cb.checked) t.add(c.id);
+          else t.delete(c.id);
+          li.classList.toggle("on", cb.checked);
+          drawFooter();
+          this.render(true);
+        });
+        const label = el("label", "r-post-item-label");
+        label.title = `${c.file}:${c.line}: ${c.summary}`;
+        const text = el("span", "r-find-text");
+        const sevCls = c.kind === "comment" ? "comment" : (c.severity || "minor");
+        text.append(
+          el("span", `r-sev ${sevCls}`, c.kind === "comment" ? "comment" : (c.severity || "finding")),
+          " ",
+          el("span", "r-loc", `${c.file.split("/").pop()}:${c.line}`),
+          ...(c.stale ? [" ", el("span", "r-post-stale", "stale")] : []),
+          " ",
+          el("span", "r-sum", c.summary),
+        );
+        label.append(cb, text);
+        const noteOpen = expandedNotes.has(c.id);
+        const noteBtn = btn(noteVal.trim() ? "Note" : "+ Note", () => {
+          if (expandedNotes.has(c.id)) expandedNotes.delete(c.id);
+          else expandedNotes.add(c.id);
+          drawList();
+          if (expandedNotes.has(c.id)) listEl.querySelector<HTMLTextAreaElement>(`[data-note-for="${CSS.escape(c.id)}"]`)?.focus();
+        }, `r-btn quiet r-post-note-btn${noteVal.trim() ? " has" : ""}`);
+        noteBtn.setAttribute("aria-expanded", String(noteOpen));
+        noteBtn.title = noteVal.trim() ? "Edit your commentary for this comment" : "Add personal commentary to this comment";
+        row.append(label, noteBtn);
+        li.append(row);
+
+        if (noteOpen) {
+          const noteWrap = el("div", "r-post-note-wrap");
+          const ta = el("textarea", "r-post-note-input");
+          ta.dataset.noteFor = c.id;
+          ta.rows = 2;
+          ta.placeholder = "Add your commentary to appear with this comment on GitHub…";
+          ta.value = noteVal;
+          ta.addEventListener("input", () => {
+            const v = ta.value;
+            let autoPicked = false;
+            if (v.trim()) {
+              notes.set(c.id, v);
+              if (!t.has(c.id)) {
+                t.add(c.id);
+                cb.checked = true;
+                li.classList.add("on");
+                autoPicked = true;
+              }
+            } else notes.delete(c.id);
+            noteBtn.textContent = v.trim() ? "Note" : "+ Note";
+            noteBtn.classList.toggle("has", !!v.trim());
+            drawFooter();
+            if (autoPicked) this.render(true);
+          });
+          ta.addEventListener("change", () => this.render(true));
+          noteWrap.append(ta);
+          li.append(noteWrap);
+        }
+        lis.push(li);
+      }
+      listEl.replaceChildren(...lis);
+      drawFooter();
+    };
+
+    const setQuick = (ids: string[]) => {
+      const t = getTicked();
+      for (const c of candidates) t.delete(c.id);
+      for (const id of ids) t.add(id);
+      drawList();
+      this.render(true);
+    };
+    quickBar.append(
+      btn("All", () => setQuick(candidates.map((c) => c.id)), "r-btn quiet"),
+      btn("Blockers & majors", () => setQuick(candidates.filter((c) => c.severity === "blocker" || c.severity === "major").map((c) => c.id)), "r-btn quiet"),
+      btn("None", () => setQuick([]), "r-btn quiet"),
+    );
+
+    introTa.addEventListener("input", () => {
+      this.postIntro.set(key, introTa.value);
+      drawPreview();
+    });
+    previewDetails.addEventListener("toggle", drawPreview);
+
+    drawList();
+    this.root.append(dialog);
+    dialog.showModal();
   }
 
   /** A yes/cancel strip; yes clears the pending confirm, then acts. */

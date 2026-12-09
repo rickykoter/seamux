@@ -1438,7 +1438,7 @@ fn is_open(f: &Value) -> bool {
     )
 }
 
-fn findings_of(j: &Job) -> Result<Vec<Value>, String> {
+fn items_of(j: &Job) -> Result<(Vec<Value>, Vec<Value>), String> {
     let s = ok(
         Ok(lookout(
             Path::new(&j.wt),
@@ -1447,10 +1447,21 @@ fn findings_of(j: &Job) -> Result<Vec<Value>, String> {
         "lookout findings",
     )?;
     let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
-    Ok(v.get("findings")
+    let findings = v
+        .get("findings")
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default())
+        .unwrap_or_default();
+    let threads = v
+        .get("threads")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Ok((findings, threads))
+}
+
+fn findings_of(j: &Job) -> Result<Vec<Value>, String> {
+    Ok(items_of(j)?.0)
 }
 
 // ----------------------------------------------------------------- commands
@@ -1607,23 +1618,31 @@ pub fn review_fix(id: String, ids: Vec<String>, commit: bool) -> Result<(), Stri
     Ok(())
 }
 
-/// Post findings `ids` as one GitHub review on the pull request, through
-/// `lookout gh post`: pinned to the commit they were read on, a line GitHub
-/// won't take folded into one body, and each comment's id kept on its
-/// finding so the review page shows GitHub's replies under it.
+/// Post findings or comments `ids` as one GitHub review on the pull request,
+/// through `lookout gh post`: pinned to the commit they were read on, a line
+/// GitHub won't take folded into one body, and each comment's id kept on its
+/// item so the review page shows GitHub's replies under it. Optional `intro`
+/// and per-item `notes` carry the reviewer's own commentary.
 #[tauri::command]
-pub fn review_post(id: String, ids: Vec<String>) -> Result<(), String> {
+pub fn review_post(
+    id: String,
+    ids: Vec<String>,
+    intro: Option<String>,
+    notes: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<(), String> {
     let j = get(&id)?;
     if j.pr.is_none() {
         return Err("this branch has no open pull request to comment on".into());
     }
     if ids.is_empty() {
-        return Err("pick at least one finding".into());
+        return Err("pick at least one finding or comment".into());
     }
     // lookout refuses an item already posted, and a refusal would sink the
     // whole post: leave those out, and say so.
-    let posted: Vec<String> = findings_of(&j)?
+    let (findings, threads) = items_of(&j)?;
+    let posted: Vec<String> = findings
         .iter()
+        .chain(threads.iter())
         .filter(|f| f.get("github").and_then(|g| g.get("postedAt")).is_some())
         .filter_map(|f| f.get("id").and_then(Value::as_str).map(str::to_string))
         .collect();
@@ -1632,12 +1651,13 @@ pub fn review_post(id: String, ids: Vec<String>) -> Result<(), String> {
         return Err(format!("{} already posted: nothing new to post", skip.join(", ")));
     }
     let j = claim(&id, "commenting")?;
+    let intro = intro.unwrap_or_default();
+    let notes = notes.unwrap_or_default();
     std::thread::spawn(move || {
         if !skip.is_empty() {
             note(&j.id, &format!("left out, already posted: {}", skip.join(", ")));
         }
-        let intro = format!("Lookout review ({} depth): {} finding(s).", j.depth, ids.len());
-        match post_via_lookout(Path::new(&j.wt), &j.review_id, &ids, &intro) {
+        match post_via_lookout(Path::new(&j.wt), &j.review_id, &ids, &intro, &notes) {
             Ok(url) => {
                 note(&j.id, &format!("posted: {url}"));
                 update(&j.id, |x| x.posted = url);
@@ -1651,11 +1671,37 @@ pub fn review_post(id: String, ids: Vec<String>) -> Result<(), String> {
 }
 
 /// `lookout gh post <rid> <ids…>` in `dir`: the URL of the GitHub review it made.
-fn post_via_lookout(dir: &Path, rid: &str, ids: &[String], intro: &str) -> Result<String, String> {
+fn post_via_lookout(
+    dir: &Path,
+    rid: &str,
+    ids: &[String],
+    intro: &str,
+    notes: &std::collections::BTreeMap<String, String>,
+) -> Result<String, String> {
     let mut args: Vec<&str> = vec!["gh", "post", rid];
     args.extend(ids.iter().map(String::as_str));
-    args.extend(["--intro", intro, "--json"]);
-    let out = ok(Ok(exec("lookout", &args, Some(dir), None, QUICK)?), "lookout gh post")?;
+    let has_notes = notes.values().any(|v| !v.trim().is_empty());
+    let trim_intro = intro.trim();
+    let payload;
+    let stdin = if has_notes || trim_intro.starts_with("--") {
+        args.extend(["--post-json", "-", "--json"]);
+        payload = serde_json::json!({ "intro": intro, "notes": notes }).to_string();
+        Some(payload.as_str())
+    } else {
+        if !trim_intro.is_empty() {
+            args.extend(["--intro", trim_intro]);
+        }
+        args.push("--json");
+        None
+    };
+    let res = ok(Ok(exec("lookout", &args, Some(dir), stdin, QUICK)?), "lookout gh post");
+    let out = match res {
+        Ok(s) => s,
+        Err(e) if stdin.is_some() && e.contains("not a finding or comment id: -") => {
+            return Err("the installed `lookout` CLI is older than this app (does not support --post-json); run `lookout setup` from the updated checkout".into());
+        }
+        Err(e) => return Err(e),
+    };
     let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
     Ok(v.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()).unwrap_or("posted").to_string())
 }
@@ -2052,13 +2098,19 @@ pub async fn review_other_findings(id: String) -> Result<Vec<Value>, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Post a terminal review's findings `ids` to its pull request, from the
-/// checkout it was opened in. Returns the GitHub review's URL.
+/// Post a terminal review's findings or comments `ids` to its pull request,
+/// from the checkout it was opened in. Returns `{ url, posted }` with the
+/// GitHub review URL and the count actually posted.
 #[tauri::command]
-pub async fn review_other_post(id: String, ids: Vec<String>) -> Result<String, String> {
+pub async fn review_other_post(
+    id: String,
+    ids: Vec<String>,
+    intro: Option<String>,
+    notes: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if ids.is_empty() {
-            return Err("pick at least one finding".to_string());
+            return Err("pick at least one finding or comment".to_string());
         }
         let d = other_record(&id)?;
         if gh_summary(&d).is_none() {
@@ -2068,8 +2120,24 @@ pub async fn review_other_post(id: String, ids: Vec<String>) -> Result<String, S
         if root.is_empty() || !Path::new(root).is_dir() {
             return Err(format!("its checkout is gone: {root}"));
         }
-        let intro = format!("Lookout review: {} finding(s).", ids.len());
-        post_via_lookout(Path::new(root), &id, &ids, &intro)
+        let empty = Vec::new();
+        let posted: Vec<String> = d
+            .get("findings")
+            .and_then(Value::as_array)
+            .unwrap_or(&empty)
+            .iter()
+            .chain(d.get("threads").and_then(Value::as_array).unwrap_or(&empty).iter())
+            .filter(|f| f.get("github").and_then(|g| g.get("postedAt")).is_some())
+            .filter_map(|f| f.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let ids: Vec<String> = ids.into_iter().filter(|i| !posted.contains(i)).collect();
+        if ids.is_empty() {
+            return Err("everything picked is already posted".to_string());
+        }
+        let intro = intro.unwrap_or_default();
+        let notes = notes.unwrap_or_default();
+        let url = post_via_lookout(Path::new(root), &id, &ids, &intro, &notes)?;
+        Ok(serde_json::json!({ "url": url, "posted": ids.len() }))
     })
     .await
     .map_err(|e| e.to_string())?

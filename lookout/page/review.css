@@ -450,6 +450,13 @@ tr.thread-row > td { padding: 6px 12px 10px 60px; background: var(--side); borde
 .pickmark { flex: none; align-self: center; display: inline-grid; place-items: center; width: 15px; height: 15px;
   border-radius: 50%; background: var(--fg); color: var(--bg); }
 .pickmark svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.pickmark.off { background: none; border: 1.5px solid color-mix(in srgb, var(--muted) 55%, transparent); color: transparent; }
+.pick-toggle { flex: none; align-self: center; display: inline-grid; place-items: center; padding: 3px; margin: -3px -2px -3px -4px;
+  border: 0; border-radius: 6px; background: none; cursor: pointer; line-height: 0; }
+.pick-toggle:hover .pickmark.off, .pick-toggle:focus-visible .pickmark.off {
+  border-color: var(--accent-t); color: color-mix(in srgb, var(--accent-t) 45%, transparent); }
+.pick-toggle.on:hover .pickmark { background: var(--accent); color: var(--bg); }
+.pick-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 /* Current: the card the reader is on, where its actions appear: an accent
    edge on the left and an accent border, in both modes. Picked keeps only
    its check. */
@@ -623,6 +630,10 @@ button.chip:hover { color: var(--fg); border-color: var(--fg); }
 .pr-err-full { color: var(--fg); padding: 2px 0 2px 14px; white-space: pre-wrap; word-break: break-word; }
 .pr-btn, .pr-checks-btn { font: inherit; font-size: var(--fs-1); padding: 1px 8px; border-radius: 5px;
   border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
+.pr-post-btn { display: inline-flex; align-items: center; gap: 5px; font-weight: 550; }
+.pr-post-btn .ghmark { color: currentColor; vertical-align: 0; }
+.pr-post-btn.primary { background: var(--role-primary); border-color: var(--role-primary); color: var(--role-on-primary); }
+.pr-post-btn:hover { border-color: var(--accent); }
 /* Controls on the strip and a card's posted link stand at least 24px tall,
    the smallest target a pointer or a finger should have to hit. */
 .pr-btn, .pr-checks-btn, .pr-row button.chip, a.chip { min-height: 24px; }
@@ -655,6 +666,22 @@ button.chip:hover { color: var(--fg); border-color: var(--fg); }
 .chip.pending { color: var(--accent-t); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .chip.posted { color: var(--accent-t); border-color: var(--accent); }
 .chip.outdated { color: var(--muted); }
+.chip.gh-note-chip { color: var(--accent-t); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.gh-note-btn { display: inline-flex; align-items: center; gap: 4px; }
+.gh-note-btn .ghmark { width: 11px; height: 11px; color: currentColor; vertical-align: 0; }
+.gh-draft-note, .gh-note-edit { border-top: 1px solid var(--border); padding: 7px 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent); display: flex; flex-direction: column; gap: 6px; }
+.gh-note-head { display: flex; align-items: center; gap: 6px; font-size: var(--fs-1); font-weight: 600; color: var(--accent-t); }
+.gh-note-head .ghmark { color: currentColor; vertical-align: 0; }
+.gh-note-hint { font-weight: 400; color: var(--muted); }
+.gh-note-acts { margin-left: auto; display: inline-flex; gap: 6px; }
+.gh-note-acts button { background: none; border: 1px solid color-mix(in srgb, var(--border) 75%, transparent); border-radius: 5px;
+  padding: 0 7px; font-size: var(--fs-1); color: var(--muted); cursor: pointer; }
+.gh-note-acts button:hover { color: var(--accent-t); border-color: var(--accent-t); }
+.gh-draft-note .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-3); color: var(--fg); }
+.gh-note-input { width: 100%; height: auto; field-sizing: content; min-height: 52px; min-block-size: 2.5lh; max-block-size: 10lh;
+  font: var(--fs-3)/1.4 var(--sans); color: var(--fg); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; resize: vertical; }
 .card-head .chip { align-self: center; }
 .sev.sev-github { --sev: var(--fg); display: inline-flex; gap: 4px; align-items: center; }
 .sev.sev-github .ghmark { color: inherit; }
