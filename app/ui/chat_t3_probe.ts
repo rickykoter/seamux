@@ -7,6 +7,7 @@ import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts"
 import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_t3_model.ts";
 import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_t3_model.ts";
 import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_t3_model.ts";
+import { clampHeight, visualGone, visualHeight, visualOf, visualSlug, VISUAL_DEFAULT_H, VISUAL_MAX, VISUAL_TOOL } from "./chat_t3_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -305,6 +306,37 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   apply(c, { op: "event", event: { seq: 0, kind: "suggestion", text: "Run the tests" } as Ev });
   apply(c, { op: "event", event: { seq: 1, kind: "rate_limit", status: "allowed", info } as Ev });
   ok("chat_model: a suggestion and a rate_limit draw nothing", c.items.length === n && !c.items.some((i) => i.k === "raw"));
+}
+
+// ---- visual replies: a show call becomes a visual ----
+{
+  const html = "<!doctype html><svg width=60 height=20></svg>";
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, running: true });
+  ev(c, { kind: "tool_call", id: "tv1", name: VISUAL_TOOL, input: { html, title: "Bars", height: 140 }, message_id: "m1" });
+  const t = c.items.find((i) => i.k === "tool" && i.name === VISUAL_TOOL);
+  ok("visual: chat_model keeps the show call a tool entry", !!t && t.k === "tool", c.items.map((i) => i.k));
+  if (t && t.k === "tool") {
+    const v = visualOf(t);
+    ok("visual: a show call becomes a visual, drawing until its result", v?.state === "drawing" && v.html === html && v.title === "Bars" && v.height === 140, v);
+    ev(c, { kind: "tool_result", tool_use_id: "tv1", content: "shown", is_error: false });
+    ok("visual: shown once the tool answers", visualOf(t)?.state === "shown", visualOf(t));
+  }
+  ok("visual: any other tool is no visual", visualOf({ name: "Bash", input: { html }, result: null }) === null);
+  ok("visual: no title, 'Visual'", visualOf({ name: VISUAL_TOOL, input: { html }, result: null })?.title === "Visual");
+  ok("visual: the height is clamped to 80-2000", clampHeight(10) === 80 && clampHeight(5000) === 2000 && clampHeight(333.4) === 333, [clampHeight(10), clampHeight(5000)]);
+  ok("visual: no height, the default", clampHeight(undefined) === VISUAL_DEFAULT_H && clampHeight("200") === VISUAL_DEFAULT_H && clampHeight(NaN) === VISUAL_DEFAULT_H);
+  ok("visual: an asked height is clamped too", visualOf({ name: VISUAL_TOOL, input: { html, height: 9000 }, result: null })?.height === 2000);
+  const big = visualOf({ name: VISUAL_TOOL, input: { html: "x".repeat(VISUAL_MAX + 1) }, result: null });
+  ok("visual: an oversized one is refused, and its HTML dropped", big?.state === "refused" && big.html === "" && big.why.includes("512,000"), big && { ...big, html: big.html.length });
+  ok("visual: exactly the limit is drawn", visualOf({ name: VISUAL_TOOL, input: { html: "x".repeat(VISUAL_MAX) }, result: null })?.state === "drawing");
+  ok("visual: no HTML is refused", visualOf({ name: VISUAL_TOOL, input: { title: "t" }, result: null })?.state === "refused");
+  const err = visualOf({ name: VISUAL_TOOL, input: { html }, result: { text: "too big", error: true } });
+  ok("visual: the tool's refusal is the card's", err?.state === "refused" && err.why === "too big", err);
+  ok("visual: the frame's height message, clamped", visualHeight({ regattaVisual: 1, h: 412 }) === 412 && visualHeight({ regattaVisual: 1, h: 4 }) === 80 && visualHeight({ regattaVisual: 1, h: 1e6 }) === 2000);
+  ok("visual: the tab's name from the title", visualSlug("Checkout time, by step!") === "checkout-time-by-step" && visualSlug("??") === "visual" && visualSlug("x".repeat(80)).length === 48, visualSlug("Checkout time, by step!"));
+  ok("visual: a gone page's message", visualGone({ regattaVisual: 1, gone: true }) && !visualGone({ regattaVisual: 1, h: 3 }) && !visualGone({ gone: true }) && !visualGone(null));
+  ok("visual: any other message is no height", visualHeight({ h: 400 }) === null && visualHeight("x") === null && visualHeight(null) === null && visualHeight({ regattaVisual: 1, h: "9" }) === null);
 }
 
 console.log(`chat-t3 probe: ${pass} passed, ${fail} failed`);

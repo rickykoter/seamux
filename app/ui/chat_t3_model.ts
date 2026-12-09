@@ -401,3 +401,62 @@ export function usageText(u: Usage, nowS: number): string | null {
   const pct = Math.min(100, Math.max(0, Math.round(u.pct)));
   return `5h ${pct}% · resets in ${h ? `${h}h ${m}m` : `${m}m`}`;
 }
+
+// ---- visual replies (seamux chat-visual's show tool) ----
+
+/** The show tool, as a tool_use block names it. */
+export const VISUAL_TOOL = "mcp__regatta_visual__show";
+/** The most characters of HTML one visual takes (HTML_MAX in visual.rs). */
+export const VISUAL_MAX = 512_000;
+/** A visual's frame is kept between these heights, in pixels. */
+export const VISUAL_MIN_H = 80;
+export const VISUAL_MAX_H = 2000;
+/** The height before the visual says its own (and when it asks for none). */
+export const VISUAL_DEFAULT_H = 320;
+
+/** A show call as the card draws it: "drawing" until claude has the
+ *  tool's answer, "refused" when the tool or the page turned it down. */
+export type Visual = { html: string; title: string; height: number; state: "drawing" | "shown" | "refused"; why: string };
+
+/** A height kept between VISUAL_MIN_H and VISUAL_MAX_H; anything that is
+ *  not a number gets the default. */
+export function clampHeight(h: unknown): number {
+  if (typeof h !== "number" || !Number.isFinite(h)) return VISUAL_DEFAULT_H;
+  return Math.round(Math.min(VISUAL_MAX_H, Math.max(VISUAL_MIN_H, h)));
+}
+
+/** The visual a tool call is, or null for any other tool. */
+export function visualOf(t: { name: string; input: Record<string, unknown>; result: { text: string; error: boolean } | null }): Visual | null {
+  if (t.name !== VISUAL_TOOL) return null;
+  const html = str(t.input.html);
+  const title = str(t.input.title).trim().slice(0, 120) || "Visual";
+  const height = clampHeight(t.input.height);
+  const v: Visual = { html, title, height, state: "drawing", why: "" };
+  // The page refuses what the tool would: a replayed or forged call is
+  // checked here too, before anything is drawn.
+  if (!html.trim()) return { ...v, state: "refused", why: "The call carried no HTML." };
+  // UTF-16 units are never fewer than characters: count only a long one.
+  if (html.length > VISUAL_MAX && [...html].length > VISUAL_MAX) return { ...v, html: "", state: "refused", why: `The HTML is over ${VISUAL_MAX.toLocaleString("en-US")} characters, so it is not drawn.` };
+  if (t.result?.error) return { ...v, state: "refused", why: t.result.text.trim() || "The tool refused it." };
+  return t.result ? { ...v, state: "shown" } : v;
+}
+
+/** A title as a path segment, so the Sheet's tab for a visual is named:
+ *  lower case, words joined by "-", at most 48 characters. */
+export function visualSlug(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "") || "visual";
+}
+
+/** Whether a visual's frame said the app no longer keeps its page. */
+export function visualGone(data: unknown): boolean {
+  const d = data as { regattaVisual?: unknown; gone?: unknown } | null;
+  return !!d && typeof d === "object" && d.regattaVisual === 1 && d.gone === true;
+}
+
+/** The height a visual's frame posted ({regattaVisual: 1, h}), clamped, or
+ *  null for any other message. */
+export function visualHeight(data: unknown): number | null {
+  const d = data as { regattaVisual?: unknown; h?: unknown } | null;
+  if (!d || typeof d !== "object" || d.regattaVisual !== 1 || typeof d.h !== "number") return null;
+  return clampHeight(d.h);
+}

@@ -1789,9 +1789,11 @@ function chatStart(c, text, sender, images) {
   const at = (c.turns - 1) % turns.length;
   // chat-t3: the turn's snapshots, as the relay stamps them. The permission
   // turn (at 0) changed files; the others changed nothing.
-  c.snap = { turn: `${Date.now()}-${id}`, sent_id: id, changed: at === 0 };
+  const visual = /\bdraw (a|me a) (chart|graph|diagram)\b/i.test(text ?? "");
+  c.snap = { turn: `${Date.now()}-${id}`, sent_id: id, changed: at === 0 && !visual };
   chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: id, phase: "before", commit: chatHex(c.next) });
-  chatPlay(c, chatLines(turns[at]));
+  // chat-t3: a message asking to draw a chart gets a visual reply instead.
+  chatPlay(c, visual ? chatVisualTurn() : chatLines(turns[at]));
   // ?chat=plan: what views:frame sees moves with the story (deep-plan
   // started, rendered, a review opened), a moment after the turn's events.
   // Only coupons-ui's chat tells the story; another chat pane's turns don't.
@@ -1831,6 +1833,46 @@ const chatUsageInfo = (c) => ({
   status: "allowed", rateLimitType: "five_hour",
   unifiedWindows: { five_hour: { utilization: Math.min(0.99, 0.74 + 0.04 * c.turns), resetsAt: Math.floor(Date.now() / 1000) + 2 * 3600 + 15 * 60, status: "allowed" } },
 });
+// chat-t3's visual replies: a turn that calls chat-visual's show with a
+// small scripted bar chart, and the HTML chat_visual_put keeps, by id.
+const CHAT_VISUAL_HTML = `<!doctype html><html><head><style>
+body{margin:0;padding:12px 14px;font:12px system-ui,sans-serif;color:#334}
+h1{font-size:13px;margin:0 0 8px}.row{display:flex;align-items:center;gap:8px;margin:4px 0}
+.k{width:92px;color:#556}.bar{height:14px;border-radius:3px;background:#2f8f83}.v{color:#556}
+</style></head><body><h1>Checkout time by step (ms, median)</h1><div id=c></div><script>
+const d=[["Cart",120],["Coupons",340],["Shipping",210],["Payment",480],["Receipt",90]];
+const m=Math.max(...d.map(x=>x[1]));
+for(const [k,v] of d){const r=document.createElement("div");r.className="row";
+r.innerHTML='<span class=k>'+k+'</span><span class=bar style="width:'+Math.round(v/m*220)+'px"></span><span class=v>'+v+'</span>';
+document.getElementById("c").append(r);}
+</script></body></html>`;
+function chatVisualTurn() {
+  const tu = "toolu_visual";
+  return [
+    { kind: "status", status: "requesting" },
+    { kind: "message_start", message_id: "msg_visual_1" },
+    { kind: "tool_call", id: tu, name: "mcp__regatta_visual__show", input: { html: CHAT_VISUAL_HTML, title: "Checkout time by step", height: 200 }, message_id: "msg_visual_1" },
+    { kind: "tool_result", tool_use_id: tu, content: "shown", is_error: false },
+    { kind: "status", status: "requesting" },
+    { kind: "message_start", message_id: "msg_visual_2" },
+    { kind: "text", message_id: "msg_visual_2", index: 0, text: "Payment is the slowest step at 480 ms, then Coupons at 340 ms: the chart above shows each step's median." },
+    { kind: "usage", input_tokens: 4, output_tokens: 412, cache_read_tokens: 34839, cache_creation_tokens: 0, cost_usd: 0.0031 },
+    { kind: "turn_end", status: "completed", reason: "completed", result: "Payment is the slowest step.", duration_ms: 3120, num_turns: 2 },
+  ];
+}
+const chatVisuals = new Map();
+// What the app's regattavisual: scheme serves (chat_t3_app.rs visual_page):
+// the HTML with its own policy and the height reporter. A data: URL here,
+// whose frame has an origin of its own.
+const CHAT_VISUAL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+const CHAT_VISUAL_HEIGHT = `<script>(()=>{const size=()=>{const b=document.body;if(!b)return 0;const r=document.createRange();r.selectNodeContents(b);const s=getComputedStyle(b);return Math.ceil(r.getBoundingClientRect().bottom+scrollY+parseFloat(s.paddingBottom)+parseFloat(s.marginBottom))};const post=()=>parent.postMessage({regattaVisual:1,h:size()},"*");addEventListener("load",post);try{const o=new ResizeObserver(post);o.observe(document.documentElement);document.body&&o.observe(document.body)}catch(e){}post()})()</script>`;
+const chatVisualUrl = (id) => {
+  const html = chatVisuals.get(id);
+  if (html === undefined) return `data:text/html,${encodeURIComponent('<p>This visual is no longer kept.</p><script>parent.postMessage({regattaVisual:1,gone:true},"*")</script>')}`;
+  const doc = `<meta http-equiv="Content-Security-Policy" content="${CHAT_VISUAL_CSP}">${html}\n${CHAT_VISUAL_HEIGHT}`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(doc)}`;
+};
+
 // The @ menu's entries, as chat_refs gives them for the demo worktree.
 const CHAT_REFS = [
   { kind: "plan", id: "coupon-stacking", title: "Coupons stack with sales", detail: "implementing", text: "Plan coupon-stacking (Coupons stack with sales): read it with `deep-plan status coupon-stacking` and its spec with `deep-plan show coupon-stacking`." },
@@ -2024,6 +2066,15 @@ const chatHandlers = {
     return CHAT_REFS;
   },
   // crew's limits.json until the chat's first rate_limit: a little behind it.
+  chat_visual_put: async ({ html }) => {
+    if (typeof html !== "string" || !html.trim()) throw "show needs html: one HTML document";
+    if ([...html].length > 512000) throw `the HTML is ${[...html].length} characters; a visual takes at most 512000: make it smaller`;
+    let h = 0;
+    for (let i = 0; i < html.length; i++) h = (Math.imul(h, 31) + html.charCodeAt(i)) >>> 0;
+    const id = `${h.toString(16).padStart(8, "0")}${html.length.toString(16)}`;
+    chatVisuals.set(id, html);
+    return id;
+  },
   chat_usage: async () => ({ used_percentage: 70, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 + 20 * 60 }),
   chat_review_turn: async () => {
     await wait(600);
@@ -2648,6 +2699,7 @@ const kindOfRow = (id) => WAKE.find(([i]) => String(i) === id)?.[2];
 window.__TAURI_INTERNALS__.convertFileSrc = (id, protocol) =>
   protocol === "wakefile" && kindOfRow(id) === "image" ? demoShot(id)
   : protocol === "wakefile" && kindOfRow(id) === "video" && demoClip ? demoClip
+  : protocol === "regattavisual" ? chatVisualUrl(id.split(".")[0])
   : `${protocol}://localhost/${id}`;
 mockIPC(
   async (cmd, args) => {

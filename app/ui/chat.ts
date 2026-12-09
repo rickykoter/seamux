@@ -37,6 +37,9 @@ export interface ChatExt {
   draw?(it: ExtItem, c: Chat): HTMLElement;
   /** More nodes for an open tool card's body. */
   tool?(t: Tool, c: Chat): Node[];
+  /** A card of its own for a tool call (a visual reply), drawn in place of
+   *  the folded tool card; null for the usual card. */
+  toolCard?(t: Tool, c: Chat): HTMLElement | null;
   /** A key in the composer, before the view's own: true when taken. */
   key?(e: KeyboardEvent): boolean;
   /** The text about to be sent: what to send instead. */
@@ -622,6 +625,8 @@ export class ChatView {
 
   private tool(t: Tool): HTMLElement {
     if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return this.denied(t);
+    const own = this.ext.toolCard?.(t, this.c);
+    if (own) return own;
     const st = toolState(t);
     const head: Node[] = [
       icon(ICONS[t.name] ?? TOOL_ICON),

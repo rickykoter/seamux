@@ -105,3 +105,19 @@ form.t3-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border
 /* The five-hour usage, in the status line; amber from 80%. */
 .t3-usage { color: var(--ef-text-dim); }
 .t3-usage.warn { color: var(--ef-text-warn); font-weight: 600; }
+
+/* A visual reply (chat-visual's show): its own card, open in the feed, with
+   the page in a sandboxed frame on a white ground, as a page would be. */
+.t3-visual { flex-shrink: 0; margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
+.t3-visual-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.t3-visual-title { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t3-visual-st { font-size: var(--fs-1); color: var(--ef-text-faint); }
+.t3-visual.drawing .t3-visual-st { animation: t3-visual-pulse 1.2s ease-in-out infinite; }
+@keyframes t3-visual-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .t3-visual.drawing .t3-visual-st { animation: none; } }
+.t3-visual-body { border-top: 1px solid var(--ef-line); }
+.t3-visual-frame[hidden] { display: none; }
+.t3-visual-frame { display: block; width: 100%; border: 0; background: #fff; transition: height 160ms ease-out; }
+.t3-visual-code { margin: 0; padding: 8px 10px; max-height: 360px; overflow: auto; font: var(--fs-1)/1.5 var(--ef-mono); color: var(--ef-text); white-space: pre-wrap; word-break: break-word; }
+.t3-visual-why { margin: 0; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-red); }
+.t3-visual-src-btn[aria-pressed="true"] { background: var(--ef-bg2); }

@@ -327,6 +327,80 @@ pub async fn chat_usage() -> Result<Value, String> {
     .map_err(|e| format!("the usage did not finish: {e}"))?
 }
 
+// ---- visual replies (chat-visual's show) ----
+
+/// The scheme a visual is served from: its own origin, with its own CSP,
+/// because the app's CSP blocks inline scripts in a srcdoc or data: frame.
+pub const VISUAL_SCHEME: &str = "regattavisual";
+/// A visual's policy: its own inline scripts and styles, data: images and
+/// fonts, and nothing from the network.
+const VISUAL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+/// Visuals kept, the newest last: a long chat's replay puts each again.
+const VISUALS_KEPT: usize = 64;
+/// Appended to each visual: it tells the page its height as it changes.
+const VISUAL_HEIGHT: &str = r#"<script>(()=>{const size=()=>{const b=document.body;if(!b)return 0;const r=document.createRange();r.selectNodeContents(b);const s=getComputedStyle(b);return Math.ceil(r.getBoundingClientRect().bottom+scrollY+parseFloat(s.paddingBottom)+parseFloat(s.marginBottom))};const post=()=>parent.postMessage({regattaVisual:1,h:size()},"*");addEventListener("load",post);try{const o=new ResizeObserver(post);o.observe(document.documentElement);document.body&&o.observe(document.body)}catch(e){}post()})()</script>"#;
+
+static VISUALS: std::sync::Mutex<Vec<(String, std::sync::Arc<str>)>> = std::sync::Mutex::new(Vec::new());
+
+/// A visual's id: the same HTML is the same visual.
+fn visual_id(html: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    html.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// Keep `html` to be served; its id, or why it is refused.
+fn visual_put(html: &str) -> Result<String, String> {
+    if let Some(why) = crew_core::chat::visual::refusal(&json!({"html": html})) {
+        return Err(why);
+    }
+    let id = visual_id(html);
+    let mut v = VISUALS.lock().unwrap_or_else(|p| p.into_inner());
+    v.retain(|(k, _)| *k != id);
+    v.push((id.clone(), html.into()));
+    let over = v.len().saturating_sub(VISUALS_KEPT);
+    v.drain(..over);
+    Ok(id)
+}
+
+/// The page served for a visual: its HTML and the height reporter.
+fn visual_doc(id: &str) -> Option<String> {
+    let v = VISUALS.lock().unwrap_or_else(|p| p.into_inner());
+    v.iter().find(|(k, _)| k == id).map(|(_, h)| format!("{h}\n{VISUAL_HEIGHT}"))
+}
+
+/// The page for a visual no longer kept: it tells the card, which puts the
+/// HTML again and reloads.
+const VISUAL_GONE: &str = r#"<!doctype html><p>This visual is no longer kept.</p><script>parent.postMessage({regattaVisual:1,gone:true},"*")</script>"#;
+
+/// regattavisual://localhost/<id>.<title>: a visual kept by
+/// chat_visual_put (the title only names the Sheet's tab). The id is the
+/// path's first 16 hex digits, however what follows is spelled or encoded.
+pub fn visual_page(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let path = req.uri().path().trim_start_matches('/');
+    let id: String = path.chars().take(16).take_while(char::is_ascii_hexdigit).collect();
+    let id = if id.len() == 16 { id } else { String::new() };
+    let (status, body) = match visual_doc(&id) {
+        Some(doc) => (StatusCode::OK, doc),
+        None => (StatusCode::NOT_FOUND, VISUAL_GONE.to_string()),
+    };
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header("Content-Security-Policy", VISUAL_CSP)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(body.into_bytes())
+        .unwrap_or_default()
+}
+
+/// Keep a show call's HTML for the page's frame: its id.
+#[tauri::command]
+pub fn chat_visual_put(html: String) -> Result<String, String> {
+    visual_put(&html)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,7 +497,10 @@ mod tests {
 
     #[test]
     fn a_gone_relay_does_not_hold_a_revert() {
-        let dir = std::env::temp_dir().join(format!("t3b-{}", std::process::id()));
+        // A folder of its own: a pid alone can name another run's folder
+        // (and its listening socket) under load.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("t3b-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("r.sock");
         let _ = std::fs::remove_file(&sock);
@@ -431,7 +508,18 @@ mod tests {
         // A killed relay's file stays, and nobody listens on it.
         drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
         assert!(sock.exists());
-        assert_eq!(busy_at(&sock), None, "a stale socket is a gone relay");
+        // Another test forking a child (git, python) in this process can
+        // hold a copy of the dropped listener until its exec, so it may
+        // accept for a moment; stale it is once that child has exec'd.
+        let mut busy = busy_at(&sock);
+        for _ in 0..20 {
+            if busy.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            busy = busy_at(&sock);
+        }
+        assert_eq!(busy, None, "a stale socket is a gone relay");
         // One that listens but never says hello may be busy: refused.
         let l = std::os::unix::net::UnixListener::bind({
             let _ = std::fs::remove_file(&sock);
@@ -446,4 +534,30 @@ mod tests {
         let _ = held.join();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_visual_is_kept_by_its_html_and_served_with_its_own_policy() {
+        let html = "<!doctype html><svg width=40 height=20></svg><script>1</script>";
+        let id = visual_put(html).unwrap();
+        assert_eq!(visual_put(html).unwrap(), id, "the same HTML is the same visual");
+        let req = |p: &str| tauri::http::Request::builder().uri(format!("regattavisual://localhost/{p}")).body(Vec::new()).unwrap();
+        let r = visual_page(&req(&id));
+        assert_eq!(r.status(), 200);
+        let csp = r.headers().get("Content-Security-Policy").unwrap().to_str().unwrap();
+        assert!(csp.starts_with("default-src 'none'") && csp.contains("script-src 'unsafe-inline'") && !csp.contains("connect-src"), "{csp}");
+        let body = String::from_utf8(r.body().clone()).unwrap();
+        assert!(body.starts_with(html) && body.contains("regattaVisual"), "{body}");
+        assert_eq!(visual_page(&req(&format!("{id}.a-bar"))).status(), 200, "a title after the id only names the tab");
+        assert_eq!(visual_page(&req(&format!("{id}%2Fa-bar"))).status(), 200, "an encoded separator too");
+        assert_eq!(visual_page(&req(&id[..15])).status(), 404, "a short id is no id");
+        assert!(String::from_utf8(visual_page(&req("nope")).body().clone()).unwrap().contains("gone:true"), "a page gone tells the card");
+        assert_eq!(visual_page(&req("nope")).status(), 404);
+        assert!(visual_put(&"x".repeat(crew_core::chat::visual::HTML_MAX + 1)).unwrap_err().contains("512000"));
+        assert!(visual_put("  ").is_err());
+        for n in 0..VISUALS_KEPT {
+            visual_put(&format!("<p>{n}</p>")).unwrap();
+        }
+        assert_eq!(visual_page(&req(&id)).status(), 404, "the oldest goes once more are kept");
+    }
+
 }

@@ -8,5 +8,7 @@ pub mod model;
 pub mod relay;
 /// T3 Code's extras (plan chat-t3): turn snapshots.
 pub mod t3;
+/// `seamux chat-visual`: the MCP server a chat's visual replies come from.
+pub mod visual;
 
 pub use model::{Body, Event, Parser, TurnStatus, VERSION};

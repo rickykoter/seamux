@@ -76,7 +76,7 @@ macro_rules! handlers {
             crate::chat_app::chat_send_now,
             crate::chat_app::chat_interrupt,
             crate::chat_app::chat_set,
-            crate::chat_t3_app::chat_diff, crate::chat_t3_app::chat_review_turn, crate::chat_t3_app::chat_refs, crate::chat_t3_app::chat_usage, crate::chat_t3_app::chat_revert,
+            crate::chat_t3_app::chat_diff, crate::chat_t3_app::chat_review_turn, crate::chat_t3_app::chat_refs, crate::chat_t3_app::chat_usage, crate::chat_t3_app::chat_revert, crate::chat_t3_app::chat_visual_put,
             crate::pty_app::pty_native,
             crate::pty_app::pty_attach,
             crate::pty_app::pty_write,
@@ -351,6 +351,8 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol(wake_app::SCHEME, |_ctx, req, responder| {
             std::thread::spawn(move || responder.respond(wake_app::wakefile(&req)));
         })
+        // A chat's visual reply (chat-visual's show), on its own origin.
+        .register_uri_scheme_protocol(chat_t3_app::VISUAL_SCHEME, |_ctx, req| chat_t3_app::visual_page(&req))
         .setup(|app| {
             shell::install(app)?;
             // The build stamp at once, so a landing waiting on this app

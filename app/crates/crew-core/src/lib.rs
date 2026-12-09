@@ -61,6 +61,7 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("cachefacts", cachefacts::main),
     ("chat-model", chat::model::main),
     ("chat-relay", chat::relay::main),
+    ("chat-visual", chat::visual::main),
     ("chat-send", deliver::send_main),
     ("chat-tail", deliver::tail_main),
     ("costs", costs::main),

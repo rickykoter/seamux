@@ -4,14 +4,16 @@
 // a diff's lines, which wait in the composer as chips and go with the next
 // message; and Revert (with Undo) of a turn's files. The state is
 // chat_t3_model.ts; the git work is chat_t3_app.rs's.
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openPage } from "./panelinks";
+import { linkSheet } from "./sheet";
 import type { ChatExt, ChatHost } from "./chat";
-import type { Chat, ExtItem } from "./chat_model";
+import type { Chat, ExtItem, Tool } from "./chat_model";
 import {
   chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, rangeText, reviewTitle, sizeText, snapNote, snapOf,
   stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGE_TYPES, SCOPES, STASH_KEY,
   atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REF_KINDS, USAGE_WARN,
+  visualGone, visualHeight, visualOf, visualSlug, type Visual,
   type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_t3_model";
 import "./chat_t3.css";
@@ -86,8 +88,47 @@ const AT_ONCE = 2;
 
 const isCode = (t: string) => t === "add" || t === "del" || t === "ctx";
 
+const VISUAL_ICON = "M1.5 10.5h9M2.5 8.5v-2M5 8.5v-5M7.5 8.5v-3.5M10 8.5v-6";
+
+/** One visual card, kept across redraws so its frame is not rebuilt: what
+ *  it was drawn from, its parts, the served page's URL and its height. */
+type VisCard = {
+  sig: string; el: HTMLElement; word: HTMLElement; body: HTMLElement; frame: HTMLIFrameElement | null; src: HTMLElement | null;
+  srcBtn: HTMLButtonElement; fullBtn: HTMLButtonElement; url: string; h: number; source: boolean;
+  /** Keep the HTML in the app again and load it (the app's list is short). */
+  put: () => void;
+  /** Put again after a gone page once only, so a failing put cannot loop. */
+  again: boolean;
+};
+
+/** Visual cards kept while off screen; past this, the ones not shown go. */
+const VISUALS_KEPT = 200;
+
 export function chatT3(host: ChatHost): ChatExt {
   const cards = new Map<string, Card>();
+  /** Visual cards by tool entry key. */
+  const visuals = new Map<string, VisCard>();
+  // A visual's page says its height; the card whose frame sent it takes it.
+  // The app no longer keeps a page: the card puts it again.
+  window.addEventListener("message", (e) => {
+    const gone = visualGone(e.data);
+    const h = gone ? null : visualHeight(e.data);
+    if (!gone && h === null) return;
+    for (const v of visuals.values()) {
+      if (!v.frame || v.frame.contentWindow !== e.source) continue;
+      if (gone) {
+        if (!v.again) {
+          v.again = true;
+          v.put();
+        }
+      } else if (h !== null) {
+        v.h = h;
+        // Drawn: a later eviction may put it again.
+        v.again = false;
+        v.frame.style.height = `${h}px`;
+      }
+    }
+  });
   /** Files the person opened, as "entry key\npath". */
   const opened = new Set<string>();
   let surface = "";
@@ -976,7 +1017,103 @@ export function chatT3(host: ChatHost): ChatExt {
     return box;
   };
 
+  // ---- visual replies ----
+
+  const visualWord = (v: Visual) => (v.state === "drawing" ? "drawing" : v.state === "refused" ? "not drawn" : "");
+
+  /** The card for a show call: the visual in a sandboxed frame from the
+   *  app's regattavisual: scheme (its own CSP: scripts, no network), with
+   *  its source a toggle away and a way to open it full size. */
+  function visualCard(t: Tool): HTMLElement | null {
+    const v = visualOf(t);
+    if (!v) return null;
+    const sig = `${v.state === "refused"}\n${v.why}\n${v.title}\n${v.html.length}`;
+    const had = visuals.get(t.key);
+    if (had && had.sig === sig) {
+      had.word.textContent = visualWord(v);
+      had.el.classList.toggle("drawing", v.state === "drawing");
+      return had.el;
+    }
+    const card = el("figure", `t3-visual${v.state === "drawing" ? " drawing" : ""}${v.state === "refused" ? " refused" : ""}`);
+    const head = el("figcaption", "t3-visual-head");
+    const word = el("span", "t3-visual-st", visualWord(v));
+    const srcBtn = button("t3-review t3-visual-src-btn", "Source", `vis-src:${t.key}`, "Show the HTML Claude sent");
+    srcBtn.setAttribute("aria-pressed", "false");
+    const fullBtn = button("t3-review t3-visual-full", "Full size", `vis-full:${t.key}`, "Open the visual full size in the side column");
+    head.append(icon(VISUAL_ICON), el("span", "t3-visual-title", v.title), word, srcBtn, fullBtn);
+    const body = el("div", "t3-visual-body");
+    card.append(head, body);
+    const vc: VisCard = { sig, el: card, word, body, frame: null, src: null, srcBtn, fullBtn, url: "", h: had?.h ?? v.height, source: had?.source ?? false, put: () => {}, again: false };
+    if (visuals.size >= VISUALS_KEPT) for (const [k, x] of visuals) if (!x.el.isConnected) visuals.delete(k);
+    visuals.set(t.key, vc);
+    fullBtn.disabled = true;
+    srcBtn.disabled = !v.html;
+    if (v.state === "refused") body.append(el("p", "t3-visual-why", v.why));
+    else {
+      const f = el("iframe", "t3-visual-frame");
+      // Scripts run, but the page has an origin of its own: it cannot
+      // reach the app, and its CSP keeps it off the network.
+      f.setAttribute("sandbox", "allow-scripts");
+      f.setAttribute("referrerpolicy", "no-referrer");
+      f.title = v.title;
+      f.style.height = `${vc.h}px`;
+      vc.frame = f;
+      body.append(f);
+      // convertFileSrc encodes its argument whole: "." joins the id and
+      // the tab's name, as encoding leaves it.
+      vc.put = () =>
+        void invoke<string>("chat_visual_put", { html: v.html }).then(
+          (id) => {
+            vc.url = convertFileSrc(`${id}.${visualSlug(v.title)}`, "regattavisual");
+            f.src = vc.url;
+            fullBtn.disabled = false;
+          },
+          (e) => {
+            f.remove();
+            vc.frame = null;
+            body.prepend(el("p", "t3-visual-why", `Not drawn: ${String(e)}`));
+          },
+        );
+      vc.put();
+    }
+    const showSource = () => {
+      srcBtn.setAttribute("aria-pressed", String(vc.source));
+      srcBtn.textContent = vc.source ? "Visual" : "Source";
+      if (vc.source && !vc.src) {
+        vc.src = el("pre", "t3-visual-code", v.html);
+        body.append(vc.src);
+      }
+      if (vc.src) vc.src.hidden = !vc.source;
+      // Hidden, not removed: the frame keeps its page.
+      if (vc.frame) vc.frame.hidden = vc.source;
+    };
+    srcBtn.addEventListener("click", () => {
+      vc.source = !vc.source;
+      showSource();
+    });
+    // The tab has no card behind it to put the HTML again, so it is put
+    // now (the same HTML is the same id) and the tab opens on a kept page.
+    fullBtn.addEventListener("click", () => {
+      if (!vc.url) return;
+      const to = linkSheet({});
+      if (!to) {
+        host.note("Open the Dock to see the visual full size");
+        return;
+      }
+      void invoke<string>("chat_visual_put", { html: v.html }).then(
+        () => to.sheet.openWeb(vc.url, to.place),
+        (e) => host.note(`The visual could not open: ${String(e)}`),
+      );
+    });
+    if (vc.source) showSource();
+    return card;
+  }
+
   return {
+    toolCard(t) {
+      here();
+      return visualCard(t);
+    },
     line(l, c) {
       here();
       if (l.op === "hello") {
