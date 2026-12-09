@@ -525,16 +525,30 @@ function wakeRows() {
 }
 const strip = ({ _ws, _at, ...r }) => r;
 
-// A chat that plans from scratch, or works without a plan, has none yet; one
-// at Ship has delivered its plan.
-const plans = () => ws.filter((w) => w.plan && !((chatPlanning || chatMode === "spike" || chatMode === "quick") && w.chat))
-  .map((w) => ({ ws: w.id, ...w.plan, ...(chatMode === "ship" && w.chat ? { phase: "delivery", done: 2, n: 2, open: false } : {}), touched: ago(Math.min(w.sinceMin, 30)) }));
+// How far ?chat=plan's story has played, as views.rs would see it: 0 none,
+// 1 deep-plan started, 2 rendered (the plan at its alignment check), 3 its
+// first increment under a lookout review. chatStart moves it.
+let planStory = 0;
+// A chat that plans from scratch has no plan until it renders; one working
+// without a plan has none; one at Ship has delivered its plan.
+const chatPlan = (w) => {
+  if (!w.chat) return {};
+  if (chatMode === "ship") return { phase: "delivery", done: 2, n: 2, open: false };
+  if (chatPlanning && planStory === 2) return { phase: "review", done: 0, n: 0, open: false };
+  if (chatPlanning && planStory >= 3) return { phase: "working", done: 0, n: 1, open: true };
+  return {};
+};
+const planHidden = (w) => !!w.chat && ((chatPlanning && planStory < 2) || chatMode === "spike" || chatMode === "quick");
+const plans = () => ws.filter((w) => w.plan && !planHidden(w))
+  .map((w) => ({ ws: w.id, ...w.plan, ...chatPlan(w), touched: ago(Math.min(w.sinceMin, 30)) }));
 // The workspaces' PRs as views.rs briefs them: ?chat=ship's coupons-ui has one.
 const prBriefs = () => (chatMode === "ship" ? { [W.ui.id]: { n: "46", state: "open", ci: "pass" } } : {});
 const reviews = () =>
   [
     { ws: W.api.id, id: "rv-coupons-inc1", plan: "demo-coupons", inc: 1, open: 0, addressed: 1, closed: 3, since: ago(66) },
     { ws: W.search.id, id: "rv-search-41", plan: "search-index", inc: 3, open: 0, addressed: 0, closed: 4, since: ago(43) },
+    // ?chat=plan's lookout open, once its third turn has played.
+    ...(chatPlanning && planStory >= 3 ? [flowReviewBrief()] : []),
   ].filter((r) => ws.some((w) => w.id === r.ws));
 const inc = (n, title, status, checks, review, by) => ({ n, title, status, checks, review, by });
 const families = () => [
@@ -564,10 +578,16 @@ const PAGE_LIST = [
   ["ui", "plan", "/plan/coupons-ui", "coupons-ui", "working inc 1/2", false],
   ["search", "plan", "/plan/search-index", "search-index", "done", false],
 ];
+// The pages ?chat=plan's story opens as it plays: the plan's review page once
+// rendered, then the lookout review it opened.
+const storyPages = () => !chatPlanning ? [] : [
+  ...(planStory === 2 ? [["ui", "plan", "/plan/coupons-ui.review.html", "coupons-ui", "alignment check", true]] : []),
+  ...(planStory >= 3 ? [["ui", "review", "/review/coupons-ui-inc1", "coupons-ui inc 1", "1 open", true]] : []),
+];
 // Every workspace's open pages, as views.rs sends them: framed from the
 // stand-in's placeholder unless a real intent server is given (PAGES).
 const pages = () =>
-  PAGE_LIST.filter(([k]) => ws.some((w) => w.key === k)).map(([k, kind, path, label, state, waiting]) => ({ ws: byKey[k].id, kind, path, label, state, waiting, since: ago(10), root: treeOf(byKey[k]) }));
+  PAGE_LIST.concat(storyPages()).filter(([k]) => ws.some((w) => w.key === k)).map(([k, kind, path, label, state, waiting]) => ({ ws: byKey[k].id, kind, path, label, state, waiting, since: ago(10), root: treeOf(byKey[k]) }));
 let tucked = [
   { path: `${TREES}/legacy-cart`, level: "tuck", at: ago(60 * 26), name: "legacy-cart", branch: "sam/legacy-cart", workspaces: [], waiting: false, last: ago(60 * 26) },
   { path: `${TREES}/gift-cards`, level: "tuck", at: ago(60 * 50), name: "gift-cards", branch: "sam/gift-cards", workspaces: [], waiting: false, last: ago(60 * 49) },
@@ -910,9 +930,9 @@ const bgShells = new Map([
       tail: " ✓ test/coupons.test.js (9 tests) 41ms\n Test Files  1 passed (1)\n      Tests  9 passed (9)" },
   ]],
 ]);
-// ?chat=plan: the chat pane's Claude started its dev server in the background
-// (the tray under the composer shows it).
-if (chatPlanning) {
+// The chat pane's Claude started its dev server in the background (the tray
+// under the composer shows it), in every demo.
+{
   bgShells.set("7C2A3E99-85D4-4F2D-9A3C-2E5F7A9B1C34", [
     { id: "c1", command: "npm run dev -- --port 5174", label: "npm run dev", state: "running", exit: null, at: ago(4), ended: null,
       tail: "  VITE v5.4.2  ready in 380 ms\n  ➜  Local:   http://localhost:5174/" },
@@ -1730,7 +1750,14 @@ function chatStart(c, text, sender) {
   chatEmit(c, { kind: "sent", id: `m${c.next}`, text, ...(sender ? { sender } : {}) });
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
-  chatPlay(c, chatLines(turns[(c.turns - 1) % turns.length]));
+  const at = (c.turns - 1) % turns.length;
+  chatPlay(c, chatLines(turns[at]));
+  // ?chat=plan: what views:frame sees moves with the story (deep-plan
+  // started, rendered, a review opened), a moment after the turn's events.
+  if (chatPlanning && at < 3 && at + 1 > planStory) {
+    planStory = at + 1;
+    setTimeout(push, 1200);
+  }
 }
 
 const chatHandlers = {
@@ -1895,6 +1922,12 @@ function flowReviewOf(id) {
   }
   return r;
 }
+// That review as views.rs briefs it, counted from its findings as they stand.
+function flowReviewBrief() {
+  const f = flowReviewOf("coupons-ui-inc1").findings;
+  const n = (s) => f.filter((x) => x.status === s).length;
+  return { ws: W.ui.id, id: "coupons-ui-inc1", plan: "coupons-ui", inc: 1, open: n("open"), addressed: n("addressed"), closed: n("resolved") + n("dismissed"), since: ago(1) };
+}
 const flowHandlers = {
   flow_review: ({ id }) => structuredClone(flowReviewOf(id)),
   flow_finding_op: ({ id, item, op, text }) => {
@@ -1907,6 +1940,8 @@ const flowHandlers = {
       Object.assign(f, { status: to, statusBy: "human" });
     }
     void emit("hub:reviews", null);
+    // Its brief in views:frame (the rail's note) counts the change too.
+    setTimeout(push, 0);
     return { ok: true, status: f.status };
   },
   flow_chart: ({ id }) => {

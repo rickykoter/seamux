@@ -1063,10 +1063,10 @@ export class Sheet {
         this.followDir();
         // The sheet was entered before its pages were known: start on one now.
         if (!this.active) this.pickTab();
-        // A page that just opened comes forward over the Wake, and one that
-        // waits on you (an ask) over a tab the sheet picked by itself; never
-        // over a page the person picked.
-        else if (this.active === WAKE) this.raise(fresh);
+        // A page that just opened comes forward over a Wake the sheet picked,
+        // and one that waits on you (an ask) over a tab the sheet picked by
+        // itself; never over a tab the person picked, the Wake included.
+        else if (this.active === WAKE && !this.byHand) this.raise(fresh);
         else if (!this.byHand) this.raise(fresh.filter((p) => p.waiting));
       }
     });
