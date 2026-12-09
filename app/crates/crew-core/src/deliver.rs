@@ -16,6 +16,9 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How a delivery that waits behind a running turn begins.
+pub const QUEUED: &str = "queued in the chat";
+
 /// How long a chat relay has to answer.
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -74,7 +77,7 @@ pub fn to_chat(sock: &Path, msg: &Message) -> Result<String, String> {
             }
             let r = c.call("send", op)?;
             Ok(match r.get("queued").and_then(Value::as_str) {
-                Some(q) => format!("queued in the chat ({q}): it goes when the turn ends"),
+                Some(q) => format!("{QUEUED} ({q}): it goes when the turn ends"),
                 None => "sent to the chat".into(),
             })
         }
@@ -97,23 +100,29 @@ fn squash(s: &str) -> String {
 
 /// The waiting question card a pick answers, and the answer: the card's
 /// input with `answers` naming `label` for its question (the shape
-/// AskUserQuestion takes). Only a card with one question is answered here:
-/// several need every one answered, which only the chat can do.
+/// AskUserQuestion takes). With `question` given, the card is the one whose
+/// question it is and that offers `label`; without, the one card offering
+/// `label`. A card that could be meant is never guessed at: none, or two,
+/// is a refusal, and the person answers in the chat.
+/// Only a card with one question is answered here: several need every one
+/// answered, which only the chat can do.
 pub fn pick_answer(hello: &Value, label: &str, question: Option<&str>) -> Result<(String, Value), String> {
     let pending = hello.get("pending").and_then(Value::as_array).cloned().unwrap_or_default();
-    let fits = |q: &Value| {
-        let text_ok = question.is_none_or(|want| q.get("question").and_then(Value::as_str).is_some_and(|t| squash(t) == squash(want)));
-        let has = q.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.get("label").and_then(Value::as_str) == Some(label)));
-        text_ok && has
-    };
+    let has = |q: &Value| q.get("options").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.get("label").and_then(Value::as_str) == Some(label)));
+    let named = |q: &Value| question.is_some_and(|want| q.get("question").and_then(Value::as_str).is_some_and(|t| squash(t) == squash(want)));
+    let any_q = |e: &&&Value, f: &dyn Fn(&Value) -> bool| e.get("questions").and_then(Value::as_array).is_some_and(|qs| qs.iter().any(f));
     let cards: Vec<&Value> = pending.iter().filter(|e| e.get("kind").and_then(Value::as_str) == Some("question")).collect();
     if cards.is_empty() {
         return Err("the chat is not asking a question now".into());
     }
-    let card = cards
-        .iter()
-        .find(|e| e.get("questions").and_then(Value::as_array).is_some_and(|qs| qs.iter().any(fits)))
-        .ok_or("the chat is not asking this question")?;
+    let by_name: Vec<&&Value> = cards.iter().filter(|e| any_q(e, &|q| named(q) && has(q))).collect();
+    let by_label: Vec<&&Value> = cards.iter().filter(|e| any_q(e, &has)).collect();
+    let found = if question.is_some() { by_name } else { by_label };
+    let card = match found.as_slice() {
+        [one] => *one,
+        [] => return Err("the chat is not asking this question".into()),
+        more => return Err(format!("{} questions in the chat offer \"{label}\": answer it in the chat", more.len())),
+    };
     let qs = card.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
     if qs.len() != 1 {
         return Err(format!("the chat's question has {} parts: answer it in the chat", qs.len()));
@@ -136,19 +145,23 @@ pub struct Conn {
 impl Conn {
     /// Connect and say hello as a full client named `client`.
     pub fn open(sock: &Path, client: &str) -> Result<Conn, String> {
-        Self::open_after(sock, client, None, true)
+        Self::hello(sock, client, json!({"replay": false}), true)
     }
 
     /// `open`, saying what was seen (`after`) and whether to act (`full`).
     pub fn open_after(sock: &Path, client: &str, after: Option<u64>, full: bool) -> Result<Conn, String> {
+        Self::hello(sock, client, after.map_or(json!({}), |a| json!({"after": a})), full)
+    }
+
+    fn hello(sock: &Path, client: &str, extra: Value, full: bool) -> Result<Conn, String> {
         let w = UnixStream::connect(sock).map_err(|e| format!("the chat's relay does not answer ({}): {e}", sock.display()))?;
         w.set_read_timeout(Some(WAIT)).map_err(|e| e.to_string())?;
         w.set_write_timeout(Some(WAIT)).map_err(|e| e.to_string())?;
         let r = BufReader::new(w.try_clone().map_err(|e| e.to_string())?);
         let mut c = Conn { w, r, hello: Value::Null };
         let mut hi = json!({"op": "hello", "client": client, "role": if full { "full" } else { "read" }});
-        if let Some(a) = after {
-            hi["after"] = json!(a);
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            hi[k] = v.clone();
         }
         c.write(&hi)?;
         c.hello = c.until(|v| v.get("op").and_then(Value::as_str) == Some("hello"))?;
@@ -192,15 +205,26 @@ impl Conn {
     }
 }
 
+/// The value after flag `name`, or a usage error.
+fn value<'a>(it: &mut std::slice::Iter<'a, String>, name: &str) -> Result<&'a String, String> {
+    it.next().filter(|v| !v.is_empty()).ok_or(format!("{name} wants a value"))
+}
+
+/// The JSON value after flag `name`, or a usage error.
+fn json_value(it: &mut std::slice::Iter<'_, String>, name: &str) -> Result<Value, String> {
+    let v = value(it, name)?;
+    serde_json::from_str(v).map_err(|e| format!("{name} is not JSON ({e}): {v}"))
+}
+
 fn socket_arg(args: &[String]) -> Result<(PathBuf, Vec<String>), String> {
     let mut rest = Vec::new();
     let mut sock = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--socket" => sock = it.next().map(PathBuf::from),
+            "--socket" => sock = Some(PathBuf::from(value(&mut it, "--socket")?)),
             "--pane" => {
-                let p = it.next().ok_or("--pane wants an id")?;
+                let p = value(&mut it, "--pane")?;
                 sock = Some(chat_socket(p).ok_or(NOT_CHAT)?);
             }
             _ => rest.push(a.clone()),
@@ -243,18 +267,22 @@ pub fn send_main(args: &[String]) -> i32 {
     let mut it = rest.iter();
     let (mut text, mut sender, mut pick, mut question, mut answer, mut response, mut by) = (None, None, None, None, None, None, None);
     while let Some(a) = it.next() {
-        match a.as_str() {
-            "--sender" => sender = it.next().and_then(|s| serde_json::from_str::<Value>(s).ok()),
-            "--pick" => pick = it.next().cloned(),
-            "--question" => question = it.next().cloned(),
-            "--answer" => answer = it.next().cloned(),
-            "--response" => response = it.next().and_then(|s| serde_json::from_str::<Value>(s).ok()),
-            "--by" => by = it.next().cloned(),
-            t if text.is_none() && !t.starts_with("--") => text = Some(t.to_string()),
-            other => {
-                eprintln!("chat-send: unknown argument {other:?}");
-                return 2;
+        let got: Result<(), String> = (|| {
+            match a.as_str() {
+                "--sender" => sender = Some(json_value(&mut it, "--sender")?),
+                "--pick" => pick = Some(value(&mut it, "--pick")?.clone()),
+                "--question" => question = Some(value(&mut it, "--question")?.clone()),
+                "--answer" => answer = Some(value(&mut it, "--answer")?.clone()),
+                "--response" => response = Some(json_value(&mut it, "--response")?),
+                "--by" => by = Some(value(&mut it, "--by")?.clone()),
+                t if text.is_none() && !t.starts_with("--") => text = Some(t.to_string()),
+                other => return Err(format!("unknown argument {other:?}")),
             }
+            Ok(())
+        })();
+        if let Err(e) = got {
+            eprintln!("chat-send: {e}");
+            return 2;
         }
     }
     let msg = match (text, pick, answer) {
@@ -301,7 +329,13 @@ pub fn tail_main(args: &[String]) -> i32 {
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--after" => after = it.next().and_then(|n| n.parse().ok()),
+            "--after" => match value(&mut it, "--after").and_then(|n| n.parse::<u64>().map_err(|_| format!("--after wants a number, not {n:?}"))) {
+                Ok(n) => after = Some(n),
+                Err(e) => {
+                    eprintln!("chat-tail: {e}");
+                    return 2;
+                }
+            },
             "--follow" => follow = true,
             other => {
                 eprintln!("chat-tail: unknown argument {other:?}");
@@ -343,6 +377,46 @@ pub fn tail_main(args: &[String]) -> i32 {
     }
 }
 
+/// A fake chat pane for tests in any crate: a relay over crew-core's
+/// fake claude (tests/fixtures/chat/fake-claude.py), and a look at what it
+/// said. Not for use outside tests.
+#[doc(hidden)]
+pub mod testkit {
+    use super::Conn;
+    use crate::chat::relay::{Opts, Relay};
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    /// The relay and its socket, a short path under /tmp named by `tag`.
+    pub fn fake_chat(tag: &str) -> (Relay, PathBuf) {
+        let s = PathBuf::from(format!("/tmp/{tag}-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat/fake-claude.py");
+        let r = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, crew: None }).unwrap();
+        (r, s)
+    }
+
+    /// Whether the chat at `s` shows a text containing `want` within 5 s.
+    pub fn chat_says(s: &Path, want: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            let Ok(mut c) = Conn::open_after(s, "test", None, false) else { return false };
+            let last = c.hello["next_seq"].as_u64().unwrap_or(0);
+            while let Ok(v) = c.line() {
+                let e = &v["event"];
+                if e["kind"] == "text" && e["text"].as_str().is_some_and(|t| t.contains(want)) {
+                    return true;
+                }
+                if e["seq"].as_u64().is_some_and(|q| q + 1 >= last) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,6 +441,14 @@ mod tests {
         assert_eq!(pick_answer(&json!({"pending": []}), "Yes", None).unwrap_err(), "the chat is not asking a question now");
         let two = json!([{"question": "A?", "options": [{"label": "Yes"}]}, {"question": "B?", "options": [{"label": "No"}]}]);
         assert!(pick_answer(&json!({"pending": [card("q2", two)]}), "Yes", None).unwrap_err().contains("2 parts"));
+        // Two cards offer "Yes": the question names one, else nothing is guessed.
+        let a = json!([{"question": "Deploy?", "options": [{"label": "Yes"}]}]);
+        let b = json!([{"question": "Merge?", "options": [{"label": "Yes"}, {"label": "No"}]}]);
+        let both = json!({"pending": [card("qa", a), card("qb", b)]});
+        assert_eq!(pick_answer(&both, "Yes", Some("Merge?")).unwrap().0, "qb");
+        assert!(pick_answer(&both, "Yes", None).unwrap_err().contains("2 questions in the chat offer \"Yes\""));
+        assert_eq!(pick_answer(&both, "No", Some("Something else?")).unwrap_err(), "the chat is not asking this question", "a named question must match");
+        assert_eq!(pick_answer(&both, "No", None).unwrap().0, "qb", "unnamed, the one card that offers it");
     }
 
     #[test]

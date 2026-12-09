@@ -339,15 +339,31 @@ function chatSendBin() {
 
 // The pick through the pane's chat: [delivered, detail, typed] as deliver
 // gives it, or null when the pane is no chat (exit 3) or the seamux knows no
-// chat-send (any other exit but 0 and 4): the terminal path then runs as
+// chat-send (exit 1 or 2, or no binary): the terminal path then runs as
 // before. Exit 4 is the chat's refusal: nothing reached it, so the pick
-// stays open.
-export function chatPick(surface, label, bin = chatSendBin()) {
-  if (!bin || !surface || !label) return null;
-  const r = spawnSync(bin, ["chat-send", "--pane", surface, "--pick", label, "--by", "deep-plan"], { encoding: "utf8", timeout: 15000 });
-  if (r.status === 0) return [true, (r.stdout || "").trim() || `answered ${label} in the chat`, true];
-  if (r.status === 4) return [false, `${(r.stderr || "").trim().replace(/^chat-send: /, "").slice(0, 160)} — answer it in the chat`, false];
-  return null;
+// stays open. A chat-send that did not finish may have answered: it counts
+// as typed, so nothing is typed after it and the pick is not made twice.
+// Async, so the page server goes on serving while the relay answers.
+export function chatPick(surface, label, question = "", bin = chatSendBin()) {
+  if (!bin || !surface || !label) return Promise.resolve(null);
+  const args = ["chat-send", "--pane", surface, "--pick", label, "--by", "deep-plan", ...(question ? ["--question", question] : [])];
+  return new Promise(resolve => {
+    let out = "", err = "", done = false;
+    const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    let child;
+    try { child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] }); }
+    catch { return finish(null); }
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish([false, "chat-send did not finish in 15 s — check the chat; it may have the answer", true]); }, 15000);
+    child.stdout.on("data", d => { out += d; });
+    child.stderr.on("data", d => { err += d; });
+    child.on("error", () => finish(null));
+    child.on("close", (code, signal) => {
+      if (code === 0) return finish([true, out.trim() || `answered ${label} in the chat`, true]);
+      if (code === 4) return finish([false, `${err.trim().replace(/^chat-send: /, "").slice(0, 160)} — answer it in the chat`, false]);
+      if (signal) return finish([false, `chat-send was stopped (${signal}) — check the chat; it may have the answer`, true]);
+      finish(null);
+    });
+  });
 }
 
 function localTime() {
@@ -380,7 +396,7 @@ async function answerOne(id, nRaw, run) {
   // stays the answer of record.
   const tm = tmuxTarget(ask.tmux);
   // A chat pane first: it has no prompt to type a digit into.
-  const viaChat = ask.surface && !run ? chatPick(String(ask.surface), label) : null;
+  const viaChat = ask.surface && !run ? await chatPick(String(ask.surface), label, String(ask.question || "")) : null;
   const [delivered, detail, typed] = viaChat || (ask.surface
     ? await deliver(String(ask.surface), n, label, run || (tm ? tmuxRun(tm) : null))
     : [false, `answer ${n} in the chat prompt — this page shows the options but cannot type there`, false]);

@@ -198,7 +198,8 @@ pub fn answer_via(ask_id: &str, n_raw: &str, runner: &dyn Runner, chat: &dyn Fn(
     let label = options[n as usize - 1].get("label").map(crate::pyval::str_or_empty).unwrap_or_default();
     let surface = ask.get("surface").map(crate::pyval::str_or_empty).unwrap_or_default();
     let mut typed = None;
-    let pick = crew_core::deliver::Message::Pick { label: label.clone(), question: None, by: Some("board".into()) };
+    let question = ask.get("question").and_then(Value::as_str).filter(|q| !q.is_empty()).map(str::to_string);
+    let pick = crew_core::deliver::Message::Pick { label: label.clone(), question, by: Some("board".into()) };
     let chat_sock = if surface.is_empty() { None } else { chat(&surface) };
     let sent = crew_core::deliver::deliver_to(chat_sock, &pick, || {
         typed = Some(deliver(&surface, n as u32, &label, runner));

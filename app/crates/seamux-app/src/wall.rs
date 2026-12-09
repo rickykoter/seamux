@@ -879,36 +879,7 @@ mod tests {
 
     use super::*;
 
-    /// A fake chat pane: a relay over crew-core's fake claude, on a short socket.
-    fn fake_chat(tag: &str) -> (crew_core::chat::relay::Relay, std::path::PathBuf) {
-        let s = std::path::PathBuf::from(format!("/tmp/{tag}-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&s);
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../crew-core/tests/fixtures/chat/fake-claude.py");
-        let r = crew_core::chat::relay::Relay::start(crew_core::chat::relay::Opts {
-            socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, crew: None,
-        }).unwrap();
-        (r, s)
-    }
-
-    /// Whether the chat at `s` shows a text containing `want` within 5 s.
-    fn chat_says(s: &std::path::Path, want: &str) -> bool {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < end {
-            let mut c = crew_core::deliver::Conn::open_after(s, "test", None, false).unwrap();
-            let last = c.hello["next_seq"].as_u64().unwrap_or(0);
-            while let Ok(v) = c.line() {
-                let e = &v["event"];
-                if e["kind"] == "text" && e["text"].as_str().is_some_and(|t| t.contains(want)) {
-                    return true;
-                }
-                if e["seq"].as_u64().is_some_and(|q| q + 1 >= last) {
-                    break;
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        false
-    }
+    use crew_core::deliver::testkit::{chat_says, fake_chat};
 
     #[test]
     fn the_dock_s_reply_goes_to_a_chat_pane_s_relay_and_nothing_is_typed() {

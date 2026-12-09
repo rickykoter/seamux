@@ -97,3 +97,40 @@ fn chat_send_delivers_through_a_socket() {
     assert_eq!(deliver::send_main(&["--socket".into(), s.to_string_lossy().into()]), 2, "nothing to send is a usage error");
     relay.stop();
 }
+
+#[test]
+fn chat_send_refuses_a_flag_without_its_value_or_with_bad_json() {
+    let (relay, s) = start();
+    let sk = s.to_string_lossy().to_string();
+    assert_eq!(deliver::send_main(&["--socket".into()]), 2, "--socket with no path is a usage error, not the caller's own pane");
+    assert_eq!(deliver::send_main(&["--socket".into(), sk.clone(), "--sender".into(), "{name:x}".into(), "hi".into()]), 2);
+    assert_eq!(deliver::send_main(&["--socket".into(), sk.clone(), "--answer".into(), "r1".into(), "--response".into(), "{bad".into()]), 2);
+    assert_eq!(deliver::send_main(&["--socket".into(), sk.clone(), "--pick".into()]), 2);
+    assert_eq!(deliver::tail_main(&["--socket".into(), sk, "--after".into(), "abc".into()]), 2);
+    relay.stop();
+}
+
+#[test]
+fn a_delivery_s_hello_asks_for_no_replay() {
+    let (relay, s) = start();
+    deliver::to_chat(&s, &Message::Text { text: "one".into(), sender: None }).unwrap();
+    assert!(text_of(&s, "echo: one"));
+    let mut c = Conn::open(&s, "test").unwrap();
+    assert!(c.hello["next_seq"].as_u64().unwrap() > 3, "the chat has events kept");
+    c.call("set", json!({"op": "set", "nothing": true})).ok();
+    // Nothing but replies: had the hello replayed, events would come first.
+    let mut w = std::os::unix::net::UnixStream::connect(&s).unwrap();
+    use std::io::{BufRead, Write};
+    writeln!(w, "{}", json!({"op": "hello", "replay": false})).unwrap();
+    w.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+    let mut r = std::io::BufReader::new(w);
+    let mut lines = Vec::new();
+    let mut l = String::new();
+    while r.read_line(&mut l).is_ok_and(|n| n > 0) {
+        lines.push(serde_json::from_str::<Value>(&l).unwrap());
+        l.clear();
+    }
+    assert_eq!(lines.len(), 1, "only the hello: {lines:?}");
+    assert_eq!(lines[0]["op"], "hello");
+    relay.stop();
+}

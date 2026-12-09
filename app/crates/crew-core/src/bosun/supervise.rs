@@ -261,7 +261,13 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
         let typed = match action {
             // Marked once typed (a failed type is tried again next tick), so
             // a /clear that prime never hears of is not typed again on every one.
-            Action::Clear => deliver_line(crate::deliver::chat_socket_in(&files, &pane), &target, "/clear").inspect(|()| {
+            // A chat Bosun's /clear would reach claude -p as a prompt: no
+            // reset is marked, and the supervisor says why once in a while.
+            Action::Clear if crate::deliver::chat_socket_in(&files, &pane).is_some() => {
+                warn("chat-clear", "bosun: the Bosun runs as a chat, which /clear can't reset; start it in a terminal for the daily reset");
+                continue;
+            }
+            Action::Clear => type_line(&target, "/clear").inspect(|()| {
                 let _ = std::fs::write(dir.join(RESET_DAY), &today);
             }),
             // Out of the queue once the Bosun starts on it (above).
@@ -357,36 +363,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// A fake chat pane: a relay over crew-core's fake claude, on a short socket.
-    fn fake_chat(tag: &str) -> (crate::chat::relay::Relay, std::path::PathBuf) {
-        let s = std::path::PathBuf::from(format!("/tmp/{tag}-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&s);
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat/fake-claude.py");
-        let r = crate::chat::relay::Relay::start(crate::chat::relay::Opts {
-            socket: s.clone(), argv: vec!["python3".into(), fake.into()], cwd: None, log_to_stderr: true, quiet: true, crew: None,
-        }).unwrap();
-        (r, s)
-    }
-
-    /// Whether the chat at `s` shows a text containing `want` within 5 s.
-    fn chat_says(s: &std::path::Path, want: &str) -> bool {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < end {
-            let mut c = crate::deliver::Conn::open_after(s, "test", None, false).unwrap();
-            let last = c.hello["next_seq"].as_u64().unwrap_or(0);
-            while let Ok(v) = c.line() {
-                let e = &v["event"];
-                if e["kind"] == "text" && e["text"].as_str().is_some_and(|t| t.contains(want)) {
-                    return true;
-                }
-                if e["seq"].as_u64().is_some_and(|q| q + 1 >= last) {
-                    break;
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        false
-    }
+    use crate::deliver::testkit::{chat_says, fake_chat};
 
     #[test]
     fn the_bosun_s_line_goes_to_a_chat_pane_s_relay_and_nothing_is_typed() {

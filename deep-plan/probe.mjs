@@ -2208,7 +2208,7 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
     ok("serve (chat): a pick on a chat pane answers through seamux chat-send with its label, and is recorded",
       g.json.ok && g.json.delivered === true && g.json.detail === `answered "${label}" in the chat` &&
       askJson(ch.id).answer && askJson(ch.id).answer.delivered === true &&
-      fs.readFileSync(CHATLOG, "utf8").includes(`chat-send --pane pane-chat --pick ${label} --by deep-plan`), JSON.stringify(g.json));
+      fs.readFileSync(CHATLOG, "utf8").includes(`chat-send --pane pane-chat --pick ${label} --by deep-plan --question ${askJson(ch.id).question}`), JSON.stringify(g.json));
   }
   g = await get(`http://127.0.0.1:${R2.port}/review/x-inc1`);
   ok("serve: /review/ without lookout says so", g.status === 404 && /lookout is not installed/.test(g.json.error));

@@ -9,6 +9,7 @@
 //!
 //! ```text
 //! -> {"op":"hello","after":41,"role":"full"|"read","client":"dock"}
+//!    ("replay":false: no events replayed, for a client that only sends)
 //! <- {"op":"hello","protocol":1,"model":1,"next_seq":57,"session_id":..,"pending":[..],"queue":[..],"running":true}
 //! <- {"op":"event","event":{seq,kind,..}}   (the replay after `after`, then live)
 //! -> {"op":"send","text":"..","sender":{..}}  queued while a turn runs
@@ -380,7 +381,7 @@ impl State {
     /// The replay for a client that has seen up to `after`: finished events
     /// and the deltas still streaming, merged in seq order.
     fn replay(&self, after: Option<u64>) -> Vec<&Event> {
-        let from = after.map_or(0, |a| a + 1);
+        let from = after.map_or(0, |a| a.saturating_add(1));
         let start = self.log.partition_point(|e| e.seq < from);
         let mut out: Vec<&Event> = self.log.range(start..).collect();
         out.extend(self.streaming.iter().filter(|e| e.seq >= from));
@@ -725,6 +726,7 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
                 continue;
             }
             let after = v.get("after").and_then(Value::as_u64);
+            let replay = v.get("replay").and_then(Value::as_bool) != Some(false);
             let full = v.get("role").and_then(Value::as_str) != Some("read");
             let (tx, rx) = std::sync::mpsc::channel::<(String, bool)>();
             let backlog = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -744,7 +746,8 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
                 "replay_from": st.log_from, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string());
             // Replay and registration under one lock, so no event falls
             // between them; the lines only go into the client's channel here.
-            let lines: Vec<String> = st.replay(after).into_iter().map(|e| json!({"op": "event", "event": e}).to_string()).collect();
+            let kept = if replay { st.replay(after) } else { Vec::new() };
+            let lines: Vec<String> = kept.into_iter().map(|e| json!({"op": "event", "event": e}).to_string()).collect();
             for l in lines {
                 mine.push_replay(l);
             }
