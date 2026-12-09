@@ -41,3 +41,34 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-rail-st, .chat-rail-st i { transition: none; }
 }
+
+/* Workflow cards in the feed (chat_cards.ts), on chat.css's card parts. */
+.flow-wrap { display: flex; flex-direction: column; gap: 6px; }
+.flow-ic { flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.flow-acts { display: flex; flex-direction: column; gap: 4px; align-self: stretch; }
+.flow-acts .chat-card-st:empty, .flow-card .chat-card-st:empty { display: none; }
+.flow-card-t { display: flex; align-items: center; gap: 7px; }
+.flow-sum { font-weight: 400; color: var(--ef-text-faint); }
+.flow-card.passed { border-color: color-mix(in srgb, var(--ef-green) 55%, var(--ef-line2)); }
+.flow-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-2); }
+.flow-check { display: flex; align-items: center; gap: 8px; }
+.flow-check i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ef-line2); }
+.flow-check.ok i { background: var(--ef-green); }
+.flow-check.bad i { background: var(--ef-red); }
+.flow-check.run i { background: var(--role-attend); animation: flow-pulse 1.2s ease-in-out infinite; }
+.flow-check-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-check-v { color: var(--ef-text-faint); font-size: var(--fs-1); }
+.flow-check.ok .flow-check-v { color: var(--ef-text-green); }
+.flow-check.bad .flow-check-v { color: var(--ef-text-red); }
+@keyframes flow-pulse { 50% { opacity: 0.35; } }
+.flow-quiz-qs { display: flex; flex-direction: column; gap: 10px; }
+.flow-q-box { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.flow-q-p { padding: 0; font-size: var(--fs-2); font-weight: 600; color: var(--ef-text); }
+.flow-quiz .chat-opt { flex: 1 1 220px; }
+.flow-quiz-out { margin: 4px 0 0; padding: 6px 8px; border-radius: 5px; background: var(--term-bg); color: var(--term-text); font: var(--fs-1)/1.45 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.flow-note { display: flex; }
+.flow-note-chip { display: inline-flex; align-items: center; gap: 5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-check.run i { animation: none; }
+}

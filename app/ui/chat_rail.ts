@@ -13,7 +13,12 @@ import type { Tile } from "./tiles";
 import type { FamilyBrief } from "./family";
 import { draftOf, flowOf, railNote, remember, targetFor, upcoming, type Flow, type Phase, type Target, type WsView } from "./chat_flow";
 import { DraftSurface } from "./chat_phase";
+import { ChatCards } from "./chat_cards";
 import "./chat_flow.css";
+
+/** How long the rail waits after a chat change before it reads the chat
+ *  again, while events keep coming. */
+const SETTLE_MS = 250;
 
 /** views.rs's briefs, as views:frame carries them. */
 type PlanBrief = { ws: string; slug: string; phase: string; done: number; total: number; n: number; open: boolean; touched: number };
@@ -55,6 +60,10 @@ class ChatFlow {
   private went = new Map<string, string>();
   private draft = new DraftSurface();
   private started = false;
+  /** The chat's last event seq the rail read, a pass waiting, and the pane it last drew. */
+  private seq = "";
+  private later = 0;
+  private drawn = "";
 
   constructor() {
     this.rail.setAttribute("aria-label", "The session's phases");
@@ -65,10 +74,24 @@ class ChatFlow {
   attach(v: ChatView): void {
     this.view = v;
     v.top.append(this.rail);
+    const cards = new ChatCards((text) => v.draft(text));
+    v.decorate = (it, node) => cards.decorate(it, node);
     v.onState = (c, surface) => {
+      // It comes at the end of every flush (every 100 ms while text streams):
+      // nothing new, nothing to do; else at most one pass per SETTLE_MS.
+      // The rail reads the chat's items and its cwd (a hand-over or a hello
+      // can move state without an event, but nothing the rail reads).
+      const mark = `${c.last}\n${c.cwd}`;
+      const same = c === this.chat && surface === this.surface && mark === this.seq;
       this.chat = c;
       this.surface = surface;
-      this.update();
+      this.seq = mark;
+      if (same || this.later) return;
+      this.later = window.setTimeout(() => {
+        this.later = 0;
+        this.update();
+      }, this.drawn === surface ? SETTLE_MS : 0);
+      this.drawn = surface;
     };
     this.start();
   }

@@ -1467,7 +1467,24 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
-const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+// ?chat=plan's second turn: the plan renders (its quiz), the gate refuses
+// an edit, a note is filed and the checks run: chat_cards.ts's cards.
+const CHAT_DP_CARDS = [
+  { kind: "message_start", message_id: "dc1" },
+  { kind: "tool_call", id: "dc-render", name: "Bash", input: { command: "deep-plan render /tmp/coupons-ui.spec.json --root /work" }, message_id: "dc1" },
+  { kind: "tool_result", tool_use_id: "dc-render", content: "rendered coupons-ui: 2 increments, 2 quiz questions" },
+  { kind: "tool_call", id: "dc-gate", name: "Edit", input: { file_path: "/work/web/receipt.ts", old_string: "total", new_string: "total - discount" }, message_id: "dc1" },
+  { kind: "hook_outcome", tool_use_id: "dc-gate", decision: "deny", reason: "PreToolUse:Edit hook error: deep-plan gate [coupons-ui]: web/receipt.ts is not in increment 1" },
+  { kind: "tool_result", tool_use_id: "dc-gate", content: "deep-plan gate [coupons-ui]: web/receipt.ts is not in increment 1", is_error: true },
+  { kind: "tool_call", id: "dc-note", name: "Bash", input: { command: "deep-plan note \"the receipt rounds the discount twice\"" }, message_id: "dc1" },
+  { kind: "tool_result", tool_use_id: "dc-note", content: "noted n4b7e21 on coupons-ui increment 1" },
+  { kind: "tool_call", id: "dc-check", name: "Bash", input: { command: "deep-plan check run coupons-ui 1" }, message_id: "dc1" },
+  { kind: "tool_result", tool_use_id: "dc-check", content: "check run coupons-ui 1: unit pending; lint pending; form-e2e pending" },
+  { kind: "message_start", message_id: "dc2" },
+  { kind: "text", message_id: "dc2", index: 0, text: "The plan is rendered: its alignment check is above." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 900, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
 // ?chat=plan's first turn: deep-plan starts and reads the code, in
 // model.rs's event shapes.
 const CHAT_DEEP_PLAN = [
@@ -1748,8 +1765,60 @@ const chatHandlers = {
   chat_resume: () => { throw "the chat is still running"; },
 };
 
+// ---------------------------------------------------------------- chat workflow cards
+// chat_flow_app.rs's commands (the person's deep-plan levers) on one demo
+// plan: in review until graded (q1=b q2=a), then one increment whose checks
+// pass once Run checks has run.
+const flowPlans = new Map();
+function flowPlanOf(slug) {
+  let p = flowPlans.get(slug);
+  if (!p) {
+    const check = (id, name) => ({ id, kind: "test", name, status: "pending", note: "" });
+    p = {
+      slug, title: "Coupon field on the checkout form", phase: "review", gate: { allow: false, why: "no increment authorized" },
+      increments: [
+        { n: 1, title: "The coupon field and its server check", status: "working", checks: [check("unit", "coupon unit tests"), check("lint", "lint"), check("form-e2e", "checkout form e2e")] },
+        { n: 2, title: "The discount on the receipt", status: "pending", checks: [check("unit", "receipt unit tests")] },
+      ],
+      quiz: [
+        { id: "q1", prompt: "A shopper types an expired code. What does the field show?", options: [{ letter: "a", text: "Nothing until the order is placed" }, { letter: "b", text: "The server's reason, under the field" }, { letter: "c", text: "A generic error toast" }] },
+        { id: "q2", prompt: "Where is the discount worked out?", options: [{ letter: "a", text: "On the server, in the coupon lookup" }, { letter: "b", text: "In the form, from a cached table" }] },
+      ],
+    };
+    flowPlans.set(slug, p);
+  }
+  return p;
+}
+const flowHandlers = {
+  flow_plan: ({ slug }) => structuredClone(flowPlanOf(slug)),
+  flow_open_gate: ({ slug }) => {
+    const p = flowPlanOf(slug);
+    p.gate = { allow: true, why: "opened by hand" };
+    return `gate open for ${slug} (close it again with \`deep-plan shut-gate\`)`;
+  },
+  flow_check_run: async ({ slug, n }) => {
+    const inc = flowPlanOf(slug).increments.find((i) => i.n === n);
+    if (!inc) throw `${slug} has no increment ${n}`;
+    for (const c of inc.checks) c.status = "running";
+    await new Promise((r) => setTimeout(r, 1500));
+    for (const c of inc.checks) Object.assign(c, { status: "pass", note: "exit 0" });
+    return { ok: true, said: `check run ${slug} ${n}: ${inc.checks.map((c) => `${c.id} pass`).join("; ")}` };
+  },
+  flow_grade: ({ slug, answers }) => {
+    const p = flowPlanOf(slug);
+    const got = Object.fromEntries(answers.map((a) => a.split("=")));
+    const wrong = [["q1", "b"], ["q2", "a"]].filter(([q, l]) => got[q] !== l);
+    if (!wrong.length) {
+      p.phase = "implementing";
+      return { passed: true, lines: ["alignment check passed"] };
+    }
+    return { passed: false, lines: [`alignment check FAILED — ${wrong.length} of 2:`, ...wrong.map(([q]) => `  ✗ ${q}: the plan says otherwise\n    reopen the decision: the coupon's checks`)] };
+  },
+};
+
 const handlers = {
   ...chatHandlers,
+  ...flowHandlers,
   bosun_status: bosunStatus,
   bosun_ensure: () => bosunStatus(),
   bosun_log: ({ day } = {}) => {
