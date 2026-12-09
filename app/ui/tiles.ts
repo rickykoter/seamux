@@ -36,6 +36,9 @@ export type Tile = {
   profile?: string | null;
   slots?: string | null;
   ungated?: boolean;
+  /** "chat" for a chat pane (its launch marked it), absent for a terminal
+   *  (wall.rs Tile). */
+  view?: string | null;
 };
 export type Frame = { tiles: Tile[]; error: string | null };
 

@@ -65,6 +65,8 @@ pub struct Terminal {
     pub model: Option<String>,
     pub profile: Option<String>,
     pub ungated: bool,
+    /// "chat" for a chat pane (its launch marked it), None for a terminal.
+    pub view: Option<String>,
 }
 
 /// The running terminal panes in a current.list result. A pane's surface
@@ -92,6 +94,7 @@ pub fn terminals(current: &Value) -> Vec<Terminal> {
                 model: agent.map(|a| s(a, "model")).filter(|k| !k.is_empty()),
                 profile: agent.map(|a| s(a, "profile")).filter(|k| !k.is_empty()),
                 ungated: agent.and_then(|a| a.get("ungated")).and_then(Value::as_bool).unwrap_or(false),
+                view: agent.map(|a| s(a, "view")).filter(|k| !k.is_empty()),
             })
         })
         .collect()
@@ -353,6 +356,8 @@ pub struct Tile {
     pub slots: Option<String>,
     /// Started with --ungated in a plan's root.
     pub ungated: bool,
+    /// "chat" for a chat pane: the Dock shows its chat, not its terminal.
+    pub view: Option<String>,
 }
 
 /// Each pane file's task progress, by surface (upper case).
@@ -688,6 +693,7 @@ impl Wall {
                         crew_core::harness::slot_line(dir, p).filter(|s| !s.is_empty())
                     }),
                     ungated: t.ungated,
+                    view: t.view.clone(),
                 }
             })
             .collect();

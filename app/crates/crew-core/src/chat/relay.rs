@@ -61,6 +61,65 @@ pub struct Opts {
     pub log_to_stderr: bool,
     /// Turn off the readable log (tests).
     pub quiet: bool,
+    /// Where crew hears what a turn did, in a workspace's pane; None
+    /// outside one (tests, a relay run by hand).
+    pub crew: Option<Crew>,
+}
+
+/// How a relay in a pane tells crew what its turns do: `hook` is the
+/// command that takes `crew-hook chat`'s payload on stdin (seamux crew-hook
+/// chat), and a chat that ends on its own leaves a note in `notes` for the
+/// app to post.
+#[derive(Clone, Debug)]
+pub struct Crew {
+    pub hook: Vec<String>,
+    pub notes: PathBuf,
+    pub ws: String,
+    pub pane: String,
+}
+
+impl Crew {
+    /// In a pane: SEAMUX_WORKSPACE_ID and SEAMUX_PANE_ID set.
+    pub fn from_env() -> Option<Crew> {
+        let ws = crate::ident::workspace_id()?;
+        Some(Crew {
+            hook: vec![crate::bosun::launch::seamux_bin(), "crew-hook".into(), "chat".into()],
+            notes: crate::home::home_cache(),
+            ws,
+            pane: crate::ident::pane_id(),
+        })
+    }
+
+    /// `crew-hook chat` with `state`, off the caller's thread: a slow hook
+    /// never holds the relay's lock. One worker runs them in order, one at
+    /// a time: they arrive in the order the turns went, and no two hook
+    /// children are forked at once (macOS marks a pipe close-on-exec after
+    /// making it, so a child forked between the two would hold the other's
+    /// stdin open and neither would see its end).
+    fn tell(&self, session: &str, state: &str, detail: &str) {
+        use std::sync::mpsc::{channel, Sender};
+        use std::sync::OnceLock;
+        type Job = (Vec<String>, String);
+        static WORKER: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+        let tx = WORKER.get_or_init(|| {
+            let (tx, rx) = channel::<Job>();
+            std::thread::spawn(move || {
+                for (argv, payload) in rx {
+                    let Some((prog, args)) = argv.split_first() else { continue };
+                    let child = Command::new(prog).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+                    if let Ok(mut c) = child {
+                        if let Some(mut i) = c.stdin.take() {
+                            let _ = i.write_all(payload.as_bytes());
+                        }
+                        let _ = c.wait();
+                    }
+                }
+            });
+            Mutex::new(tx)
+        });
+        let payload = format!("{}\n", json!({"session_id": session, "state": state, "detail": detail}));
+        let _ = tx.lock().map(|t| t.send((self.hook.clone(), payload)));
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +204,7 @@ struct State {
     ended: bool,
     /// Control requests the relay sent claude, by id: what each was for.
     sent_requests: HashMap<String, String>,
+    crew: Option<Crew>,
 }
 
 /// A running relay: claude, its socket and the threads that serve them.
@@ -154,6 +214,8 @@ pub struct Relay {
     /// claude's pid, kept apart from the Child: the stdout thread holds the
     /// Child while it waits for claude to exit.
     pid: i32,
+    /// Set by stop(): claude's exit then is the relay's doing, not news.
+    stopping: Arc<std::sync::atomic::AtomicBool>,
     socket: PathBuf,
 }
 
@@ -335,19 +397,7 @@ impl Relay {
             }
             std::fs::remove_file(sock).map_err(|e| format!("chat-relay: stale socket {}: {e}", sock.display()))?;
         }
-        // Bound private (umask 177), so no other user can connect before
-        // the mode is checked.
-        let old = unsafe { libc::umask(0o177) };
-        let bound = UnixListener::bind(sock);
-        unsafe { libc::umask(old) };
-        let listener = bound.map_err(|e| format!("chat-relay: bind {}: {e}", sock.display()))?;
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Err(e) = std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o600)) {
-                let _ = std::fs::remove_file(sock);
-                return Err(format!("chat-relay: could not make {} private: {e}", sock.display()));
-            }
-        }
+        let listener = bind_private(sock)?;
 
         let mut cmd = Command::new(&opts.argv[0]);
         cmd.args(&opts.argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -366,7 +416,8 @@ impl Relay {
         let stderr = child.stderr.take().unwrap();
         let pid = child.id() as i32;
         let child = Arc::new(Mutex::new(child));
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), ..State::default() }));
+        let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
         let log: Arc<dyn Fn(&str) + Send + Sync> = {
             let (quiet, err) = (opts.quiet, opts.log_to_stderr);
@@ -405,7 +456,7 @@ impl Relay {
 
         // claude's stdout: events.
         {
-            let (state, stdin, ended, child, log, sock) = (state.clone(), stdin.clone(), ended.clone(), child.clone(), log.clone(), sock.clone());
+            let (state, stdin, ended, child, log, sock, stopping) = (state.clone(), stdin.clone(), ended.clone(), child.clone(), log.clone(), sock.clone(), stopping.clone());
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     let mut st = state.lock().unwrap();
@@ -417,7 +468,7 @@ impl Relay {
                         let unknown_request = matches!(&e.body, Body::Raw { .. })
                             && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
                         let turn_end = match &e.body {
-                            Body::TurnEnd { status, .. } => Some(*status),
+                            Body::TurnEnd { status, reason, result, .. } => Some((*status, result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| reason.clone()))),
                             _ => None,
                         };
                         st.record(e);
@@ -429,7 +480,8 @@ impl Relay {
                                 let _ = write_claude(&stdin, &json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "chat-relay does not serve this request"}}));
                             }
                         }
-                        if let Some(status) = turn_end {
+                        if let Some((status, detail)) = turn_end {
+                            tell_turn(&st, status, &detail);
                             after_turn(&mut st, status, &stdin, &*log);
                         }
                     }
@@ -445,6 +497,13 @@ impl Relay {
                     }
                 }
                 log(&format!("{} chat-relay: claude exited (code {code}); closing the socket", clock()));
+                // A chat that ended on its own is news: the app posts it, and
+                // the doctor offers to bring the chat back.
+                let crew = state.lock().unwrap().crew.clone();
+                if let Some(c) = crew.filter(|_| !stopping.load(std::sync::atomic::Ordering::SeqCst)) {
+                    let body = format!("claude exited (code {code}). Open the workspace to resume it as a chat or a terminal.");
+                    crate::notifications::write_note(&c.notes, "chat", "A chat ended", &body, &c.ws, &c.pane);
+                }
                 let _ = std::fs::remove_file(&sock);
                 let (m, cv) = &*ended;
                 *m.lock().unwrap() = Some(code);
@@ -467,7 +526,7 @@ impl Relay {
             });
         }
 
-        Ok(Relay { state, ended, pid, socket: sock.clone() })
+        Ok(Relay { state, ended, pid, stopping, socket: sock.clone() })
     }
 
     /// Wait for claude to exit; its exit code.
@@ -488,6 +547,7 @@ impl Relay {
     /// Stop claude (a hangup or kill of the relay): TERM, then KILL after a
     /// grace period; the socket goes once claude does.
     pub fn stop(&self) {
+        self.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
         let pid = self.pid;
         unsafe { libc::kill(pid, libc::SIGTERM) };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -505,6 +565,19 @@ impl Relay {
     pub fn next_seq(&self) -> u64 {
         self.state.lock().unwrap().parser.next_seq()
     }
+}
+
+/// Tell crew how a turn ended where Claude Code fires no hook: a stopped,
+/// failed or limited turn. A completed turn is the Stop hook's.
+fn tell_turn(st: &State, status: TurnStatus, detail: &str) {
+    let Some(c) = &st.crew else { return };
+    let state = match status {
+        TurnStatus::Completed => return,
+        TurnStatus::Interrupted => "idle",
+        TurnStatus::Failed => "failed",
+        TurnStatus::Limited => "limited",
+    };
+    c.tell(&st.session_id, state, detail);
 }
 
 /// After a turn ends: send the next queued message when it completed; hold
@@ -553,6 +626,9 @@ fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&
         log(&l);
     }
     st.running = true;
+    if let Some(c) = &st.crew {
+        c.tell(&st.session_id, "working", "");
+    }
     true
 }
 
@@ -801,7 +877,42 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("chat-relay: say --socket or --pane (or run in a pane, with SEAMUX_PANE_ID set)");
         return 2;
     };
-    run_cli(Opts { socket, argv, cwd, log_to_stderr, quiet })
+    run_cli(Opts { socket, argv, cwd, log_to_stderr, quiet, crew: Crew::from_env() })
+}
+
+/// Bind `sock` so no other user can connect before it is private: in a
+/// fresh 0700 folder beside it, made 0600 there, then renamed into place.
+/// Not by setting the umask, which is the whole process's and would change
+/// the mode of anything another thread creates meanwhile. When the folder's
+/// path would not fit a socket, bind in place: `sock`'s own folder is then
+/// the only guard, which `start` makes 0700 when it creates it.
+fn bind_private(sock: &Path) -> Result<UnixListener, String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let err = |e: std::io::Error| format!("chat-relay: bind {}: {e}", sock.display());
+    let private = |p: &Path| -> Result<(), String> {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600)).map_err(|e| format!("chat-relay: could not make {} private: {e}", p.display()))
+    };
+    let dir = sock.parent().unwrap_or(Path::new("."));
+    let tmp = dir.join(format!(".b{}{}", std::process::id(), &uuid()[..6]));
+    let at = tmp.join("s");
+    if !fits(&at) {
+        let l = UnixListener::bind(sock).map_err(err)?;
+        if let Err(e) = private(sock) {
+            let _ = std::fs::remove_file(sock);
+            return Err(e);
+        }
+        return Ok(l);
+    }
+    std::fs::DirBuilder::new().mode(0o700).create(&tmp).map_err(err)?;
+    let done = (|| {
+        let l = UnixListener::bind(&at).map_err(err)?;
+        private(&at)?;
+        std::fs::rename(&at, sock).map_err(err)?;
+        Ok(l)
+    })();
+    let _ = std::fs::remove_file(&at);
+    let _ = std::fs::remove_dir(&tmp);
+    done
 }
 
 /// A path's length check, for callers that build their own socket path.

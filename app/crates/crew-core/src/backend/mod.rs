@@ -66,6 +66,8 @@ pub struct Agent {
     pub profile: Option<String>,
     /// Started with --ungated in a plan's root.
     pub ungated: bool,
+    /// "chat" for a chat pane, None for a terminal.
+    pub view: Option<String>,
 }
 
 /// `current_list_of`, with each pane's agent as `agent(pane id)` says: its
@@ -84,6 +86,9 @@ pub fn current_list_with(panes: &[PaneRow], agent: &dyn Fn(&str) -> Agent) -> se
             }
             if a.ungated {
                 ag["ungated"] = serde_json::json!(true);
+            }
+            if let Some(v) = &a.view {
+                ag["view"] = serde_json::json!(v);
             }
             serde_json::json!({
                 "kind": "terminal",
@@ -108,6 +113,7 @@ pub fn pane_agent(state_dir: &Path, pane: &str) -> Agent {
         model: p.as_ref().and_then(|p| p.model.clone()),
         profile: p.as_ref().and_then(|p| p.profile.clone()),
         ungated: p.as_ref().is_some_and(|p| p.ungated),
+        view: p.as_ref().and_then(|p| p.view.clone()),
     }
 }
 

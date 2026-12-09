@@ -686,6 +686,48 @@ thook("permreq", stdin=payload(tool_name="Bash"))
 check("the main agent's own permission request is the Notification hook's, not marked here",
       "waiting" not in tpane()["background"][0], tpane())
 
+# A chat pane (models mark --view chat): its claude sends permission prompts
+# to the relay and fires no Notification, so the main agent's own request
+# marks the pane waiting, and a denial puts it back to work. The relay's
+# `crew-hook chat` says what a turn did where Claude Code fires no hook.
+treset()
+run(tool_argv("models", "mark", "--agent", "claude", "--harness", "claude", "--view", "chat"), "", tenv())
+check("a chat launch's mark records view chat", tpane().get("view") == "chat", tpane())
+thook("prompt")
+thook("permreq", stdin=payload(tool_name="Bash", tool_input={"command": "touch x"}))
+check("a chat pane's main-agent permission request marks it needs_input",
+      tstate() == "needs_input" and marker(f"hold-{P}"), tpane())
+thook("permdenied", stdin=payload(tool_name="Bash"))
+check("…and a denial puts it back to work", tstate() == "working" and not marker(f"hold-{P}"), tpane())
+
+
+def chat(state, **kw):
+    return run(tool_argv("crew-hook", "chat"), payload(state=state, **kw), tenv())
+
+
+chat("idle")
+check("a stopped chat turn goes idle (Claude Code fires no Stop)", tstate() == "idle", tpane())
+chat("working")
+check("a message sent to a chat pane's claude marks it working", tstate() == "working", tpane())
+chat("failed", detail="API Error: 500")
+check("a failed chat turn goes idle", tstate() == "idle" and "limited" not in tpane(), tpane())
+chat("working")
+chat("limited", detail="You've hit your limit")
+lim = tpane().get("limited") or {}
+check("a chat turn stopped by a usage limit goes idle with limited",
+      tstate() == "idle" and lim.get("error") == "rate_limit" and lim.get("session") == "s-1"
+      and lim.get("detail") == "You've hit your limit", tpane())
+check("…and it is a history line", any(
+    json.loads(l).get("detail") == "chat-limited" for f in os.listdir(HISTORY) for l in open(os.path.join(HISTORY, f))))
+before = dict(lim)
+chat("limited", detail="again")
+check("…a second limited note keeps the first record", (tpane().get("limited") or {}) == before, tpane())
+run(tool_argv("models", "mark", "--agent", "claude", "--harness", "claude"), "", tenv())
+check("a terminal mark (a handover) clears view", "view" not in tpane(), tpane())
+thook("prompt")
+thook("permreq", stdin=payload(tool_name="Bash"))
+check("…after which the main agent's request is the Notification hook's again", tstate() == "working", tpane())
+
 treset()
 thook("stop", stdin=payload(background_tasks=[
     {"id": "m1", "type": "monitor", "status": "running", "description": "tail -f log"}]))

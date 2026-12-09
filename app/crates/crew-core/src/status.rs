@@ -68,6 +68,9 @@ pub struct Pane {
     pub profile: Option<String>,
     /// Started with --ungated in a plan's root: no gate covers its edits.
     pub ungated: bool,
+    /// How the pane shows its agent, as its launch marked it: "chat" for a
+    /// chat pane (claude -p under seamux chat-relay), None for a terminal.
+    pub view: Option<String>,
 }
 
 /// The background task types that keep a pane working: agents, which
@@ -230,7 +233,14 @@ impl Pane {
             harness: None,
             profile: None,
             ungated: false,
+            view: None,
         }
+    }
+
+    /// A chat pane: its Claude runs under chat-relay, and its screen is the
+    /// relay's log, not Claude's TUI.
+    pub fn is_chat(&self) -> bool {
+        self.view.as_deref() == Some("chat")
     }
 
     /// The file's key: the surface, else the workspace.
@@ -304,7 +314,7 @@ impl Pane {
         if let Some(p) = &self.progress {
             v["progress"] = Value::String(p.clone());
         }
-        for (k, x) in [("agent", &self.agent), ("model", &self.model), ("harness", &self.harness), ("profile", &self.profile)] {
+        for (k, x) in [("agent", &self.agent), ("model", &self.model), ("harness", &self.harness), ("profile", &self.profile), ("view", &self.view)] {
             if let Some(x) = x {
                 v[k] = Value::String(x.clone());
             }
@@ -338,6 +348,7 @@ impl Pane {
             harness: s("harness").filter(|x| !x.is_empty()),
             profile: s("profile").filter(|x| !x.is_empty()),
             ungated: v.get("ungated").and_then(Value::as_bool).unwrap_or(false),
+            view: s("view").filter(|x| !x.is_empty()),
         })
     }
 }
@@ -738,8 +749,10 @@ pub fn screen_asks(screen: &str) -> bool {
 /// failed) proves nothing. `activity` is the pane's (tool start, tool end).
 pub fn interrupted(p: &Pane, activity: (u64, u64), screen: &str, now_ms: u64) -> bool {
     let last = p.at.max(activity.0).max(activity.1);
-    // Only Claude's screen is read this way: another agent draws no spinner.
-    p.agent.as_deref().unwrap_or("claude") == "claude"
+    // Only Claude's screen is read this way: another agent draws no spinner,
+    // and a chat pane's screen is its relay's log (the relay says when a
+    // turn ends).
+    p.agent.as_deref().unwrap_or("claude") == "claude" && !p.is_chat()
         && p.state == "working" && p.at > 0 && !p.bg_only && now_ms.saturating_sub(last) >= INTERRUPT_QUIET_MS
         && !screen.trim().is_empty() && !screen_busy(screen) && !screen_asks(screen)
 }
@@ -751,7 +764,7 @@ pub fn interrupted(p: &Pane, activity: (u64, u64), screen: &str, now_ms: u64) ->
 pub fn interrupt_suspects(dir: &Path, now_ms: u64) -> Vec<Pane> {
     all(dir).into_iter().filter(|p| {
         let a = activity(dir, p.key());
-        p.state == "working" && p.at > 0 && !p.bg_only && now_ms.saturating_sub(p.at.max(a.0).max(a.1)) >= INTERRUPT_QUIET_MS
+        p.state == "working" && p.at > 0 && !p.bg_only && !p.is_chat() && now_ms.saturating_sub(p.at.max(a.0).max(a.1)) >= INTERRUPT_QUIET_MS
     }).collect()
 }
 
@@ -766,7 +779,7 @@ pub const INTERRUPT_RECHECK_MS: u64 = 60_000;
 pub fn quiet_due(panes: &[Pane], activity: impl Fn(&str) -> (u64, u64), now_ms: u64) -> Option<u64> {
     panes
         .iter()
-        .filter(|p| p.state == "working" && p.at > 0 && !p.bg_only)
+        .filter(|p| p.state == "working" && p.at > 0 && !p.bg_only && !p.is_chat())
         .map(|p| {
             let a = activity(p.key());
             let due = p.at.max(a.0).max(a.1) + INTERRUPT_QUIET_MS;
@@ -1164,7 +1177,7 @@ mod tests {
     #[test]
     fn launch_fields_round_trip_and_stay_out_of_a_plain_pane() {
         let plain = Pane::new("W", "P").to_json();
-        for k in ["agent", "model", "harness", "profile", "ungated"] {
+        for k in ["agent", "model", "harness", "profile", "ungated", "view"] {
             assert!(plain.get(k).is_none(), "{k} written for a plain pane");
         }
         let p = Pane { agent: Some("agy".into()), model: Some("gemini-4-neon".into()), harness: Some("agy".into()), ungated: true, ..Pane::new("W", "P") };
@@ -1175,6 +1188,25 @@ mod tests {
         let (_, _, after) = update(&dir, "W", "P", "S1", 9, |q| q.state = "working".into());
         assert_eq!((after.agent.as_deref(), after.ungated, after.session.as_str()), (Some("agy"), true, "S1"), "a hook's update keeps what the launch marked");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chat_pane_round_trips_and_is_never_settled_from_its_screen() {
+        let mut p = Pane { view: Some("chat".into()), ..Pane::new("W", "C") };
+        assert!(p.is_chat());
+        assert_eq!(Pane::from_json(&p.to_json()).unwrap(), p);
+        p.state = "working".into();
+        p.at = 1;
+        // A quiet chat pane whose screen (the relay's log) shows no spinner.
+        assert!(!interrupted(&p, (0, 0), "21:04 #16 turn end Completed (completed)", INTERRUPT_QUIET_MS + 10));
+        let d = std::env::temp_dir().join(format!("sx-status-chat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        write(&d, &p);
+        assert!(interrupt_suspects(&d, INTERRUPT_QUIET_MS + 10).is_empty());
+        assert_eq!(quiet_due(&[p.clone()], |_| (0, 0), 5), None);
+        let term = Pane { view: None, ..p };
+        assert!(interrupted(&term, (0, 0), "> ", INTERRUPT_QUIET_MS + 10), "a terminal pane is still settled");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

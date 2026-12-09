@@ -23,7 +23,7 @@ fn sock() -> PathBuf {
 
 fn start(socket: &PathBuf) -> Relay {
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
-    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true }).unwrap()
+    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, crew: None }).unwrap()
 }
 
 struct Client {
@@ -266,7 +266,7 @@ fn a_stale_socket_is_replaced_and_a_live_one_refused() {
     let (_a, h) = Client::hello(&s, json!({}));
     assert_eq!(h["op"], "hello");
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
-    let second = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true });
+    let second = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, crew: None });
     assert!(second.err().unwrap().contains("another relay answers"));
     {
         use std::os::unix::fs::PermissionsExt;
@@ -291,7 +291,7 @@ fn a_read_only_client_watches_but_cannot_send() {
 #[test]
 fn a_socket_path_too_long_for_a_unix_socket_is_refused() {
     let long = PathBuf::from(format!("/tmp/{}.sock", "x".repeat(120)));
-    let e = Relay::start(Opts { socket: long, argv: vec!["true".into()], cwd: None, log_to_stderr: true, quiet: true }).err().unwrap();
+    let e = Relay::start(Opts { socket: long, argv: vec!["true".into()], cwd: None, log_to_stderr: true, quiet: true, crew: None }).err().unwrap();
     assert!(e.contains("past the 103"), "{e}");
 }
 
@@ -352,4 +352,76 @@ fn a_stopped_turn_s_partial_reply_moves_into_the_log_and_replays_once() {
     assert!(replay.iter().filter(|e| e["kind"] == "text_delta").count() >= 3);
     assert!(seqs.contains(&end));
     relay.stop();
+}
+
+/// A relay whose crew hook is a script that appends each payload to a file.
+fn start_with_crew(socket: &PathBuf, dir: &std::path::Path) -> Relay {
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    let log = dir.join("told.jsonl");
+    let crew = crew_core::chat::relay::Crew {
+        // One line, not to EOF: another test's child, forked while this
+        // pipe was being made, can hold its write end open.
+        hook: vec!["/bin/sh".into(), "-c".into(), format!("head -n 1 >> '{}'", log.display())],
+        notes: dir.join("notes"),
+        ws: "ws-1".into(),
+        pane: "P1".into(),
+    };
+    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, crew: Some(crew) }).unwrap()
+}
+
+fn told(dir: &std::path::Path, n: usize) -> Vec<Value> {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let v: Vec<Value> = std::fs::read_to_string(dir.join("told.jsonl")).unwrap_or_default().lines()
+            .filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect();
+        if v.len() >= n || Instant::now() > end {
+            return v;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn crew_hears_a_send_and_a_stopped_turn_but_not_a_completed_one() {
+    let dir = std::env::temp_dir().join(format!("crt-crew-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = sock();
+    let relay = start_with_crew(&s, &dir);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "hi"}));
+    a.event("turn_end", 5).unwrap();
+    let t = told(&dir, 1);
+    assert_eq!(t.len(), 1, "a completed turn is the Stop hook's: {t:?}");
+    // The first send goes before claude names its session: the hook keeps
+    // the pane's session when it is given none.
+    assert_eq!((t[0]["state"].as_str(), t[0]["session_id"].as_str()), (Some("working"), Some("")));
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    a.event("text_delta", 5).unwrap();
+    a.send(json!({"op": "interrupt"}));
+    a.event("turn_end", 5).unwrap();
+    let t = told(&dir, 3);
+    let states: Vec<&str> = t.iter().filter_map(|v| v["state"].as_str()).collect();
+    assert_eq!(states, ["working", "working", "idle"]);
+    assert_eq!(t[2]["session_id"], "sess-1", "once claude has said it, its session goes along");
+    // A hangup is the relay's doing: no note.
+    relay.stop();
+    assert!(std::fs::read_dir(dir.join("notes")).map(|d| d.count()).unwrap_or(0) == 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_chat_that_ends_on_its_own_leaves_a_note_for_the_app() {
+    let dir = std::env::temp_dir().join(format!("crt-note-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = sock();
+    let relay = start_with_crew(&s, &dir);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "DIE"}));
+    assert_eq!(relay.wait(), 3);
+    let files: Vec<_> = std::fs::read_dir(dir.join("notes")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let note: Value = serde_json::from_str(&std::fs::read_to_string(&files[0]).unwrap()).unwrap();
+    assert_eq!((note["kind"].as_str(), note["ws"].as_str(), note["pane"].as_str()), (Some("chat"), Some("ws-1"), Some("P1")));
+    assert!(note["body"].as_str().unwrap().contains("code 3"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -189,6 +189,9 @@ struct Seen {
     alive: bool,
     /// A claude process runs on its terminal; None when tmux or ps did not say.
     claude: Option<bool>,
+    /// A chat pane's relay (`seamux chat-relay`) runs on its terminal; None
+    /// for a terminal pane, or when tmux or ps did not say.
+    relay: Option<bool>,
     file: Option<status::Pane>,
 }
 
@@ -331,7 +334,10 @@ impl Doctor {
                 let cwd = s(&rec, "cwd");
                 let program = crate::harness::program_of(file.as_ref(), (!cwd.is_empty()).then(|| Path::new(cwd.as_str())));
                 let claude = if alive { program.and_then(|p| tmux::program_on(&t, &p)) } else { None };
-                Seen { file, ws: s(&rec, "ws"), id, alive, claude, rec }
+                // A chat pane runs claude under its relay, the seamux binary.
+                let chat = file.as_ref().is_some_and(|f| f.is_chat());
+                let relay = if alive && chat { tmux::program_on(&t, "seamux") } else { None };
+                Seen { file, ws: s(&rec, "ws"), id, alive, claude, relay, rec }
             })
             .collect();
         let gone = list(reg, "gone");
@@ -448,6 +454,31 @@ impl Doctor {
         let mut by_session: HashMap<String, Vec<&Seen>> = HashMap::new();
         for p in seen.iter().filter(|p| p.alive) {
             let sid = p.file.as_ref().map(|f| f.session.clone()).unwrap_or_default();
+            // A chat pane with half of itself gone: its relay without the
+            // claude it serves, or a claude its relay left behind (nothing
+            // can reach it). Either way the chat is restarted: both are
+            // stopped, then the chat line comes back on its session.
+            let half = match (p.relay, p.claude) {
+                (Some(true), Some(false)) => Some(("chat-relay-alone", "the chat's relay runs without its claude", "Its relay still runs, so the pane is no shell to type into, and nothing answers the chat.")),
+                (Some(false), Some(true)) => Some(("chat-claude-alone", "its claude runs without the chat's relay", "Its relay is gone, so the app can't reach the claude still running there.")),
+                _ => None,
+            };
+            if let Some((kind, summary, why)) = half {
+                let mut f = base(kind, &p.id, Class::Confirm, &p.ws);
+                f.pane = p.id.clone();
+                f.summary = summary.into();
+                let kept = !sid.is_empty() && self.kept(p.file.as_ref(), &sid, &s(&p.rec, "cwd"));
+                if kept {
+                    f.session = sid.clone();
+                    f.detail = format!("{why} Restarting stops what is left and reopens the chat on session {}.", short(&sid));
+                    f.fixes = vec![fix("restart", format!("Restart the chat on {}", short(&sid))), fix("fresh", "New chat")];
+                } else {
+                    f.detail = format!("{why} Restarting stops what is left and starts a new chat.");
+                    f.fixes = vec![fix("fresh", "New chat")];
+                }
+                out.push(f);
+                continue;
+            }
             if p.claude == Some(false) {
                 let mut f = base("claude-exited", &p.id, Class::Confirm, &p.ws);
                 f.pane = p.id.clone();
@@ -742,6 +773,15 @@ impl Doctor {
                 tmux::send_text(&target, &format!("{line}\r"))?;
                 Ok(format!("started {line} in {name}"))
             }
+            ("chat-relay-alone" | "chat-claude-alone", "restart" | "fresh") => {
+                use crate::backend::Backend;
+                let target = t.target(&f.pane)?.ok_or("its session is gone")?;
+                let line = crate::harness::resume_for(pane_file(&files, &f.pane).as_ref(), if verb == "restart" { Some(f.session.as_str()) } else { None }, cwd_of(f))?;
+                stop_non_shells(&target)?;
+                let _ = tmux::tmux(&target.socket, &["send-keys", "-t", &tmux::pane_of(&target), "C-u"]);
+                tmux::send_text(&target, &format!("{line}\r"))?;
+                Ok(format!("restarted the chat in {name}"))
+            }
             ("stuck-working", "end") => {
                 // The write the scan saw: a hook that wrote since wins.
                 if status::end_stale(&files, &f.pane, f.seen_at) {
@@ -872,6 +912,44 @@ fn non_shells(t: &crate::backend::Target) -> Option<Vec<String>> {
             .filter(|n| !n.is_empty() && !SHELLS.contains(&n.as_str()))
             .collect(),
     )
+}
+
+/// Stop every process on `t`'s terminal but its shell: TERM, then KILL
+/// what is left after a grace period. Err when ps can't say what runs, or
+/// something outlives the KILL.
+fn stop_non_shells(t: &crate::backend::Target) -> Result<(), String> {
+    let tty = tmux::pane_tty(t).ok_or("could not find the pane's terminal: nothing was stopped")?;
+    let ps = crate::py::env_or("CREW_PS").unwrap_or_else(|| "/bin/ps".into());
+    let pids = || -> Option<Vec<i32>> {
+        let out = std::process::Command::new(&ps).args(["-t", &tty, "-o", "pid=,comm="]).output().ok()?;
+        out.status.success().then(|| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|l| {
+                    let (pid, comm) = l.trim().split_once(char::is_whitespace)?;
+                    let name = comm.trim().trim_start_matches('-').rsplit('/').next().unwrap_or("");
+                    (!name.is_empty() && !SHELLS.contains(&name)).then(|| pid.parse().ok()).flatten()
+                })
+                .collect()
+        })
+    };
+    let first = pids().ok_or("could not tell what runs in the pane: nothing was stopped")?;
+    for p in &first {
+        unsafe { libc::kill(*p, libc::SIGTERM) };
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline && pids().is_some_and(|v| !v.is_empty()) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    for p in pids().unwrap_or_default() {
+        unsafe { libc::kill(p, libc::SIGKILL) };
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    match pids() {
+        Some(v) if v.is_empty() => Ok(()),
+        Some(v) => Err(format!("{} process(es) still run on the pane after a kill: nothing was typed", v.len())),
+        None => Err("could not tell what runs in the pane: nothing was typed".into()),
+    }
 }
 
 fn describe(f: &Finding) -> String {
@@ -1137,6 +1215,98 @@ mod tests {
         fs::remove_dir_all(&f.d.projects).unwrap();
         let ex = f.d.scan().findings.into_iter().find(|x| x.kind == "claude-exited").unwrap();
         assert_eq!(ex.fixes.iter().map(|x| x.verb).collect::<Vec<_>>(), vec!["fresh"]);
+    }
+
+    /// Panes whose shell only echoes what is typed into it, never running
+    /// it: a typed chat line would otherwise start a real relay and claude.
+    fn echo_shell(f: &Fx) {
+        let sh = f.root.join("login-sh");
+        fs::write(&sh, "#!/bin/sh\nif [ \"$1\" = -lc ]; then exec /bin/sh -c \"$2\"; fi\nwhile IFS= read -r l; do printf 'typed: %s\\n' \"$l\"; done\n").unwrap();
+    }
+
+    /// The scan once it holds finding `id`, polled up to 5s: a pane's
+    /// program takes a moment to start under a loaded test run.
+    fn scan_until(d: &Doctor, id: &str) -> Scan {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let s = d.scan();
+            if s.find(id).is_some() || std::time::Instant::now() > end {
+                return s;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// A program called `name` that sleeps: `ps -o comm=` names it so. A
+    /// link, not a copy: macOS kills a copied platform binary at launch.
+    fn named(f: &Fx, name: &str) -> String {
+        let dir = f.root.join("bin");
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        let _ = fs::remove_file(&p);
+        std::os::unix::fs::symlink("/bin/sleep", &p).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_chat_pane_missing_its_claude_or_its_relay_is_found_and_restarted() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fx::new("chat");
+        echo_shell(&f);
+        let wt = f.wt("c");
+        let sid = "cccccccc-2222-4333-8444-555555555555";
+        let relay = named(&f, "seamux");
+        let claude = named(&f, "claude");
+        // The relay alone: its claude died and it lingers.
+        let (ws, _) = f.d.tmux.open_workspace(&wt, &format!("{relay} 600")).unwrap();
+        let pane = f.d.tmux.panes(Some(&ws)).unwrap()[0].id.clone();
+        let chat = |state: &str| {
+            let p = status::Pane { session: sid.into(), state: state.into(), at: 1, view: Some("chat".into()), ..status::Pane::new(&ws, &pane) };
+            status::write(&f.d.tmux.pane_files(), &p);
+        };
+        chat("working");
+        f.transcript(&wt, sid);
+        let scan = scan_until(&f.d, &format!("chat-relay-alone:{}", pane.to_uppercase()));
+        let ra = scan.find(&format!("chat-relay-alone:{}", pane.to_uppercase())).unwrap_or_else(|| panic!("chat-relay-alone: {:?}", scan.findings));
+        assert_eq!((ra.class, ra.session.as_str()), (Class::Confirm, sid));
+        assert_eq!(ra.fixes.iter().map(|x| x.verb).collect::<Vec<_>>(), vec!["restart", "fresh"]);
+        assert!(scan.findings.iter().all(|x| x.kind != "claude-exited"), "not a bare shell: {:?}", scan.findings);
+        // A terminal pane running the same is no chat finding.
+        let term = status::Pane { session: sid.into(), state: "working".into(), at: 1, ..status::Pane::new(&ws, &pane) };
+        status::write(&f.d.tmux.pane_files(), &term);
+        assert!(f.d.scan().findings.iter().all(|x| !x.kind.starts_with("chat-")));
+        chat("working");
+        // The restart stops the relay and types the chat line back.
+        let done = f.d.fix(&ra.id, "restart", false);
+        assert!(done.is_ok(), "{done:?}");
+        let target = f.d.tmux.target(&pane).unwrap().unwrap();
+        assert_eq!(tmux::program_on(&target, "seamux"), Some(false), "the relay was stopped");
+        let mut shown = String::new();
+        for _ in 0..30 {
+            // Spaces out: tmux wraps the long line mid-word.
+            shown = screen(&target).split_whitespace().collect::<Vec<_>>().join("");
+            if shown.contains("typed:") && shown.contains(&format!("--resume{sid}")) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(shown.contains("typed:") && shown.contains("chat-relay--claude-p") && shown.contains("--viewchat") && shown.contains(&format!("--resume{sid}")), "{shown}");
+
+        // A claude its relay left behind.
+        let f2 = Fx::new("chat2");
+        echo_shell(&f2);
+        let wt2 = f2.wt("c");
+        let (ws2, _) = f2.d.tmux.open_workspace(&wt2, &format!("{} 600", named(&f2, "claude"))).unwrap();
+        let pane2 = f2.d.tmux.panes(Some(&ws2)).unwrap()[0].id.clone();
+        let p2 = status::Pane { session: sid.into(), state: "idle".into(), at: 1, view: Some("chat".into()), ..status::Pane::new(&ws2, &pane2) };
+        status::write(&f2.d.tmux.pane_files(), &p2);
+        let scan = scan_until(&f2.d, &format!("chat-claude-alone:{}", pane2.to_uppercase()));
+        let ca = scan.find(&format!("chat-claude-alone:{}", pane2.to_uppercase())).expect("chat-claude-alone");
+        // No transcript kept: only a new chat.
+        assert_eq!(ca.fixes.iter().map(|x| x.verb).collect::<Vec<_>>(), vec!["fresh"]);
+        let _ = claude;
     }
 
     #[test]
