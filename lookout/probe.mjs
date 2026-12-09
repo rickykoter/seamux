@@ -2169,7 +2169,7 @@ if (want("page script")) {
      app.includes('const bar = [this.menu(`find:${j.id}`, toggle, acts, "", top, { role: "dialog", cls: "r-find-panel", label: "Findings" })];') &&
      app.includes('top.push(this.picker(j.id, rows, ticked, busy), sep, el("p", "r-menu-meta", n ? `Acts on the ${n} picked` : "Pick findings to act on them"));') &&
      app.includes("if (total) acts.push(edit, fix, post);") && app.includes("acts.push(push);") &&
-     app.includes("edit.disabled = fix.disabled = busy || !n;") && app.includes("post.disabled = busy || !j.pr || !n;") &&
+     app.includes("edit.disabled = fix.disabled = busy || !pickedFindings.length;") && app.includes("post.disabled = busy || !j.pr || (!total && !threads.length);") &&
      ['q("Pick all", "all"', 'q("Blockers and majors", "bm"', 'q("Clear", "none"'].every(k => app.includes(k)) &&
      !app.includes("pickerOpen") && !app.includes("changePicks") && !app.includes("pickedList") && !app.includes("out.push(this.picker(") &&
      app.includes('private menu(key: string, b: HTMLButtonElement, items: HTMLElement[], meta = "", top: HTMLElement[] = [], opts: { role?: "menu" | "dialog"; cls?: string; label?: string } = {}): HTMLElement {') &&
@@ -2237,7 +2237,7 @@ if (want("page script")) {
      app.includes('const op = ({ o: "overview", m: "map", v: "layout", "?": "keys" } as Record<string, string>)[e.key];') &&
      app.includes('this.tell(op, op === "layout" ? { layout: p.layout === "split" ? "unified" : "split" } : {});'));
   ok("page+app: one Overview: the app drops its Overview button while the page's file list shows its own Overview row (o still opens it)",
-     js.includes('ovRow: !!document.querySelector("#tree .ov-row")?.getClientRects().length,') && js.includes("github: prSummary() }, hostOrigin);") &&
+     js.includes('ovRow: !!document.querySelector("#tree .ov-row")?.getClientRects().length,') && js.includes("github: prSummary(),") &&
      /function drawSide\(\) \{[\s\S]*?\$\("tree"\)\.prepend\(el\("div", \{ class: "row ov-row"[\s\S]*?postState\(\);\n  \}/.test(js) &&
      app.includes("ovRow?: boolean;") && app.includes('if (!p.ovRow) view.push(item("Overview", "o",') &&
      js.includes('else if (e.key === "o") { toggleOverview(); e.preventDefault(); }'));
@@ -2361,19 +2361,30 @@ if (want("page script")) {
      ["blocker", "major", "minor", "comment"].every(s => css.includes(`.gdot.sev-${s} { --gdot: var(--gdot-${s}); }`)) && css.includes(".gdot.sev-nit {"));
   ok("page: blocker and major cards stay open; a minor, nit or comment folds to one row (chip and short title) unless current or holding a draft, and opens on click, Enter or n/p",
      js.includes('const holdsOpen = x => x.severity === "blocker" || x.severity === "major";') &&
-     js.includes('const foldedCard = x => isOpen(x) && !holdsOpen(x) && x.id !== curFinding && !draftText("r:" + x.id).trim();') &&
+     js.includes('const foldedCard = x => isOpen(x) && !holdsOpen(x) && x.id !== curFinding && !draftText("r:" + x.id).trim() && !editingGhNote.has(x.id);') &&
      /if \(foldedCard\(x\)\) \{[\s\S]{0,300}class: "card folded"[\s\S]{0,300}tabindex: "0", role: "button", "aria-expanded": "false"[\s\S]{0,300}onclick: e => pickCard\(x\.id, e\),[\s\S]{0,200}e\.key === "Enter" \|\| e\.key === " "[\s\S]{0,100}openCard\(x\.id, true\);[\s\S]{0,100}el\("div", \{ class: "card-head" \}, mark, sev, chips, el\("span", \{ class: "title" \}, title\), ghMeta\(x\)\)\);/.test(js) &&
      /function goTo\(id\) \{[\s\S]{0,500}redrawCards\(\[prev, id\]\);/.test(js) &&
      /function stepFinding\(d\) \{\s*let list = \(R\.findings \|\| \[\]\)\.filter\(isOpen\);/.test(js) &&
      css.includes(".card.folded .card-head { padding: 3px 10px; flex-wrap: nowrap; }"));
-  ok("page+app: picked (the app's Act set, .picked, a custom SVG check at the card's left) is named apart from current (the card the reader is on, .cur); the app posts its picks to the page",
+  ok("page+app: picked (the app's Act set, .picked, a custom SVG check at the card's left) is named apart from current (the card the reader is on, .cur); the app and page sync picks and per-item GitHub notes bidirectionally",
      js.includes("let picked = new Set();") && js.includes('document.createElementNS(ns, "svg")') &&
-     js.includes('(x.id === curFinding ? " cur" : "") + (mark ? " picked" : "")') &&
-     js.includes('else if (d.op === "picks" && Array.isArray(d.ids)) setPicked(d.ids);') &&
-     /function setPicked\(ids\) \{[\s\S]{0,300}redrawCards\(changed\);/.test(js) &&
-     css.includes(".pickmark {") && !css.includes(".card.picked {") && !/picked by a click|focused or picked|or the picked finding/.test(js + css) &&
-     app.includes('f.contentWindow?.postMessage({ lookout: "do", op: "picks", ids }, this.pageOrigin);') &&
-     app.includes("this.syncPicks(job);") && app.includes("if (key === this.sentPicks) return;"));
+     js.includes('(x.id === curFinding ? " cur" : "") + (isPicked ? " picked" : "")') &&
+     js.includes('else if (d.op === "picks" && Array.isArray(d.ids)) setPicked(d.ids, d);') &&
+     js.includes('window.parent.postMessage({ lookout: "togglePick", id }, hostOrigin)') &&
+     js.includes('window.parent.postMessage({ lookout: "itemNote", id, text: clean }, hostOrigin)') &&
+     js.includes('window.parent.postMessage({ lookout: "openPost", id: R.id }, hostOrigin)') &&
+     /function setPicked\(ids, opts = \{\}\) \{[\s\S]{0,1200}redrawCards\(\[\.\.\.changed\]\);/.test(js) &&
+     css.includes(".pickmark {") && css.includes(".pick-toggle {") && !css.includes(".card.picked {") && !/picked by a click|focused or picked|or the picked finding/.test(js + css) &&
+     app.includes('f.contentWindow?.postMessage({ lookout: "do", op: "picks", ids, notes, canPost, canEdit }, this.pageOrigin);') &&
+     app.includes("this.syncPicks(job, other);") && app.includes("if (sig === this.sentPicks) return;") &&
+     app.includes('else if (d.lookout === "togglePick")') && app.includes('else if (d.lookout === "itemNote")') && app.includes('else if (d.lookout === "openPost")'));
+  ok("app: Post to GitHub uses a native modal <dialog> with commentary, item toggles, per-item notes and a Markdown preview",
+     app.includes('document.createElement("dialog")') && app.includes('dialog.className = "r-post-dialog"') &&
+     app.includes("dialog.showModal();") && !app.includes('dialog.setAttribute("role"') &&
+     app.includes("formatReviewBodyPreview") && app.includes("formatCommentPreview") &&
+     appCss.includes(".r-post-dialog[open] { display: flex;") &&
+     appCss.includes(".r-post-dialog:modal { overscroll-behavior: contain; }") &&
+     appCss.includes(".r-post-dialog::backdrop {") && appCss.includes("field-sizing: content;"));
   ok("page: the current card (.cur, where its actions show) has an accent left edge and border in both modes; picked keeps only its check",
      css.includes(".card.cur { border-color: color-mix(in srgb, var(--accent) 60%, var(--card-border)); box-shadow: inset 3px 0 0 var(--accent); }") &&
      !/\.card\.picked[^{]*\{[^}]*(border|box-shadow|background)/.test(css) && lookoutPageMd.includes("accent edge on its left"));
@@ -2527,7 +2538,7 @@ if (want("page script")) {
      js.includes('else if (isOpen(x) && !done) out.push(el("span", { class: "chip pending",'));
   ok("app: a merged or closed PR offers no Findings menu or Post, and the detail line says nothing more goes to GitHub",
      app.includes('const ended = !!g && ["merged", "closed"].includes(g.state.toLowerCase());') &&
-     app.includes("if (g && rows.length && !ended) {") &&
+     app.includes("if (g && postableCount > 0 && !ended) {") &&
      app.includes('else if (ended) say = `${parts.join(" · ")}. PR #${g.pr} is ${g.state.toLowerCase()}: nothing more goes to GitHub.'));
   ok("page: GitHub threads listed off their lines say why above the list",
      js.includes("ghOffLines(anch.outside),") && js.includes("if (!g || g.behind === 0 || !list.some(x => x.gh)) return null;") &&
@@ -2719,8 +2730,52 @@ if (want("github: link, sync, staleness, post")) {
   const payload = sent ? JSON.parse(sent.input) : {};
   ok("gh: the review is pinned to the commit the finding was read on", payload.commit_id === one && payload.comments[0].path === "a.txt" &&
      payload.comments[0].line === 3 && payload.comments[0].side === "RIGHT" && payload.body.startsWith("Lookout review (high"), JSON.stringify(payload));
+  ok("gh: inline finding comments use GitHub alert markdown with severity, category, summary and failure scenario",
+     body.startsWith("> [!WARNING]\n> **Major** · `correctness`") && body.includes("> near the change") &&
+     body.includes("**Failure scenario:** x"), body);
+  ok("gh: top-level review body has a markdown summary table and a disclaimer linking to Lookout",
+     payload.body.includes("### Lookout Review") && payload.body.includes("| Severity | Location | Summary |") &&
+     payload.body.includes("| **Major** | `a.txt:3` | near the change |") &&
+     payload.body.includes(`[Lookout](${GHL.LOOKOUT_URL})`) && payload.body.includes("AI-assisted findings"), payload.body);
+  {
+    // Severity alert mapping, per-item human commentary, large-table <details>, and human-only comment disclaimer.
+    const cBlocker = GHL.commentText({ id: "f1", severity: "blocker", category: "security", verdict: "CONFIRMED", summary: "auth bypass", failure_scenario: "missing check" }, "Please fix before merge.");
+    ok("gh: blocker uses CAUTION alert and puts human commentary above it",
+       cBlocker.startsWith("Please fix before merge.\n\n> [!CAUTION]\n> **Blocker** · `security` · *confirmed*\n>\n> auth bypass\n\n**Failure scenario:** missing check"), cBlocker);
+    ok("gh: minor uses NOTE alert and nit uses TIP alert",
+       GHL.commentText({ id: "f2", severity: "minor", summary: "m" }).startsWith("> [!NOTE]") &&
+       GHL.commentText({ id: "f3", severity: "nit", summary: "n" }).startsWith("> [!TIP]"));
+    const cThread = GHL.commentText({ id: "t1", messages: [{ text: "rename this?" }] }, "non-blocking");
+    ok("gh: human thread comment keeps clean prose and appends optional note", cThread === "rename this?\n\nnon-blocking", cThread);
+    const tOnly = GHL.reviewBody([{ id: "t1", file: "a.txt", line: 5, messages: [{ text: "looks | good" }] }]);
+    ok("gh: human-only review links to Lookout without AI-finding disclaimer and escapes table pipes",
+       tOnly.includes(`[Lookout](${GHL.LOOKOUT_URL})`) && !tOnly.includes("AI-assisted") && tOnly.includes("looks \\| good"), tOnly);
+    const many = Array.from({ length: 7 }, (_, i) => ({ id: "f" + (i + 1), file: "a.txt", line: i + 1, severity: "minor", summary: "s" + i }));
+    const bigBody = GHL.reviewBody(many);
+    ok("gh: reviews with more than six items fold the summary table inside <details>",
+       bigBody.includes("<details>\n<summary>7 items in this review (7 minor)</summary>") && bigBody.includes("</details>"), bigBody);
+  }
   const pf = S.read(id).findings[0].github || {};
   ok("gh: the posted finding keeps its comment id and links", pf.commentId === 901 && /discussion_r901/.test(pf.url) && /review-55/.test(pf.reviewUrl), JSON.stringify(pf));
+  // Posting with --post-json - carries multiline intro and per-item notes through CLI and matches returned comment id.
+  {
+    const notedBody = GHL.commentText(f2, "My note on f2");
+    setMap({ ...map, "api -X POST repos/o/r/pulls/7/reviews": { stdout: { id: 56, html_url: "https://github.com/o/r/pull/7#pullrequestreview-56" } },
+      "api repos/o/r/pulls/7/reviews/56/comments?per_page=100&page=1": { stdout: JSON.stringify([{ id: 902, path: "a.txt", line: 20, body: notedBody, html_url: "https://github.com/o/r/pull/7#discussion_r902" }]) } });
+    fs.rmSync(ENV.FAKE_GH_LOG, { force: true });
+    const pn = spawnSync(process.execPath, [path.join(HERE, "lookout.mjs"), "gh", "post", id, f2.id, "--post-json", "-"], {
+      cwd: d, env: ENV, encoding: "utf8",
+      input: JSON.stringify({ intro: "Overall LGTM — one small note.", notes: { [f2.id]: "My note on f2" } }),
+    });
+    ok("gh: --post-json - posts commentary and per-item notes and matches comment id",
+       pn.status === 0 && S.read(id).findings[1].github?.commentId === 902, pn.stderr + JSON.stringify(S.read(id).findings[1].github));
+    const sentN = fs.readFileSync(ENV.FAKE_GH_LOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).find(x => x.argv.includes("POST"));
+    const payN = sentN ? JSON.parse(sentN.input) : {};
+    ok("gh: --post-json payload carries intro and per-item note in formatted comment",
+       payN.body.startsWith("Overall LGTM — one small note.") && payN.comments[0].body === notedBody, JSON.stringify(payN));
+    // Reset f2's github state so the 422 test below still exercises posting f2 fresh.
+    S.update(id, cur => { delete cur.findings[1].github; return cur; });
+  }
   const twice = cli(d, "gh", "post", id, f1.id);
   ok("gh: posting it again is refused without --again", twice.status !== 0 && /already posted/.test(twice.stderr), twice.stderr);
   setMap({ ...map, "api -X POST repos/o/r/pulls/7/reviews": { status: 1, stderr: "gh: Unprocessable Entity (HTTP 422)" } });

@@ -392,30 +392,95 @@ function record(id, review, block) {
 
 // ---------------------------------------------------------------- posting
 
-// One item as a GitHub comment's text.
-export function commentText(x) {
-  if (!String(x.id || "").startsWith("f")) return clip(((x.messages || [])[0] || {}).text || "");
-  let t = `**${x.severity || "finding"}** · ${x.category || "correctness"} — ${x.summary || ""}`;
-  if (x.failure_scenario) t += "\n\n" + x.failure_scenario;
-  return clip(t);
+export const LOOKOUT_URL = "https://github.com/rickykoter/seamux/tree/main/lookout";
+
+const SEV_META = {
+  blocker: { alert: "CAUTION", label: "Blocker" },
+  major:   { alert: "WARNING", label: "Major" },
+  minor:   { alert: "NOTE",    label: "Minor" },
+  nit:     { alert: "TIP",     label: "Nit" },
+};
+const SEV_ORDER = ["blocker", "major", "minor", "nit"];
+const TABLE_FOLD_AT = 6;
+
+const quoteLines = s => String(s ?? "").trim().split("\n").map(l => (l ? "> " + l : ">")).join("\n");
+const tableCell = s => String(s ?? "").replace(/\r?\n+/g, " ").replace(/\|/g, "\\|").trim();
+
+// One item as a GitHub comment's Markdown text. Optional `note` is the
+// reviewer's own commentary to include with this item.
+export function commentText(x, note = "") {
+  const extra = String(note || "").trim();
+  if (!String(x.id || "").startsWith("f")) {
+    const base = String(((x.messages || [])[0] || {}).text || "").trim();
+    return clip(extra ? (base ? `${base}\n\n${extra}` : extra) : base);
+  }
+  const meta = SEV_META[x.severity] || { alert: "NOTE", label: x.severity ? x.severity[0].toUpperCase() + x.severity.slice(1) : "Finding" };
+  const cat = x.category || "correctness";
+  const verdict = x.verdict === "CONFIRMED" ? " · *confirmed*" : x.verdict === "PLAUSIBLE" ? " · *plausible*" : "";
+  const head = `**${meta.label}** · \`${cat}\`${verdict}`;
+  const summary = String(x.summary || "").trim();
+  const lines = [`> [!${meta.alert}]`, `> ${head}`];
+  if (summary) lines.push(">", quoteLines(summary));
+  let body = lines.join("\n");
+  if (x.failure_scenario) body += `\n\n**Failure scenario:** ${String(x.failure_scenario).trim()}`;
+  if (extra) body = `${extra}\n\n${body}`;
+  return clip(body);
+}
+
+// Top-level review body: optional human commentary first, then a clean GFM
+// overview (or folded item sections when GitHub refuses inline lines), and a
+// quiet disclaimer linking to Lookout.
+export function reviewBody(items, { intro = "", folded = false, notes = {} } = {}) {
+  const parts = [];
+  const lead = String(intro || "").trim();
+  if (lead) parts.push(lead);
+  const findings = items.filter(x => String(x.id || "").startsWith("f"));
+  const comments = items.filter(x => !String(x.id || "").startsWith("f"));
+  if (folded) {
+    const sections = items.map(x => `#### \`${x.file}:${x.line || 1}\`\n\n${commentText(x, notes[x.id])}`);
+    const note = "> *Included in the review body because GitHub could not attach one or more lines directly to the diff.*";
+    parts.push(`### Lookout Review\n\n${note}\n\n${sections.join("\n\n---\n\n")}`);
+  } else {
+    const counts = [
+      ...SEV_ORDER.map(s => [s, findings.filter(f => f.severity === s).length]).filter(([, n]) => n).map(([s, n]) => `${n} ${s}`),
+      comments.length ? `${comments.length} comment${comments.length === 1 ? "" : "s"}` : "",
+    ].filter(Boolean);
+    const rows = items.map(x => {
+      const isF = String(x.id || "").startsWith("f");
+      const meta = isF ? (SEV_META[x.severity] || { label: x.severity || "Finding" }) : { label: "Comment" };
+      const raw = isF ? (x.short_summary || x.summary || "") : (((x.messages || [])[0] || {}).text || "");
+      const brief = tableCell(raw);
+      const shown = brief.length > 90 ? brief.slice(0, 89) + "…" : brief;
+      return `| **${meta.label}** | \`${tableCell(x.file)}:${x.line || 1}\` | ${shown} |`;
+    });
+    const table = `| Severity | Location | Summary |\n| :--- | :--- | :--- |\n${rows.join("\n")}`;
+    const summaryLine = counts.length ? counts.join(" · ") : `${items.length} item${items.length === 1 ? "" : "s"}`;
+    const body = items.length > TABLE_FOLD_AT
+      ? `<details>\n<summary>${items.length} items in this review (${summaryLine})</summary>\n\n${table}\n\n</details>`
+      : `${summaryLine}\n\n${table}`;
+    parts.push(`### Lookout Review\n\n${body}`);
+  }
+  const disclaimer = findings.length
+    ? `<sub>Reviewed with [Lookout](${LOOKOUT_URL}) — AI-assisted findings were reviewed and curated before posting.</sub>`
+    : `<sub>Posted with [Lookout](${LOOKOUT_URL}).</sub>`;
+  parts.push(disclaimer);
+  return parts.join("\n\n---\n\n");
 }
 
 // The body of POST /repos/{o}/{r}/pulls/{n}/reviews, pinned to the commit
 // reviewed. `folded` puts every item in the body instead of on its line: the
 // retry when GitHub says a line is not in its diff.
-export function reviewPayload(items, sha, intro, folded) {
-  if (folded) {
-    const list = items.map(x => `- \`${x.file}:${x.line}\` ${commentText(x).replace(/\n/g, "\n  ")}`);
-    return { commit_id: sha, event: "COMMENT", body: `${intro}\n\n${list.join("\n")}` };
-  }
-  return { commit_id: sha, event: "COMMENT", body: intro,
-    comments: items.map(x => ({ path: x.file, line: x.line || 1, side: x.side === "old" ? "LEFT" : "RIGHT", body: commentText(x) })) };
+export function reviewPayload(items, sha, intro, folded, notes = {}) {
+  const body = reviewBody(items, { intro, folded, notes });
+  if (folded) return { commit_id: sha, event: "COMMENT", body };
+  return { commit_id: sha, event: "COMMENT", body,
+    comments: items.map(x => ({ path: x.file, line: x.line || 1, side: x.side === "old" ? "LEFT" : "RIGHT", body: commentText(x, notes[x.id]) })) };
 }
 
 // Post items `ids` (findings or comment threads) as one GitHub review and
 // save each comment's id on its item. Returns { url, posted, folded }.
 // Throws with the reason.
-export function post(id, ids, { intro = "", again = false } = {}) {
+export function post(id, ids, { intro = "", notes = {}, again = false } = {}) {
   let review = S.read(id);
   if (!review.github || !review.github.pr) {
     const r = sync(id, { force: true });
@@ -433,6 +498,13 @@ export function post(id, ids, { intro = "", again = false } = {}) {
     items.push(x);
   }
   if (!items.length) throw new Error("name at least one finding or comment to post");
+  const cleanNotes = {};
+  if (notes && typeof notes === "object" && !Array.isArray(notes)) {
+    for (const [k, v] of Object.entries(notes)) {
+      const t = String(v ?? "").trim();
+      if (t) cleanNotes[k] = t;
+    }
+  }
   // Each item's line is on the head it was read on, so the items go as one
   // GitHub review per head, pinned there.
   const root = (review.source || {}).root;
@@ -454,11 +526,10 @@ export function post(id, ids, { intro = "", again = false } = {}) {
     return cur;
   });
   for (const [sha, group] of heads) {
-    const words = intro || `Lookout review: ${group.length} item${group.length === 1 ? "" : "s"}.`;
     // The folded retry has no line comments, so it pins the PR's head: the
     // item's own commit may be gone from the PR after a force-push.
     const send = folded => gh(["api", "-X", "POST", path_, "--input", "-"], { cwd: root,
-      input: JSON.stringify(reviewPayload(group, folded ? review.github.head || sha : sha, words, folded)) });
+      input: JSON.stringify(reviewPayload(group, folded ? review.github.head || sha : sha, intro, folded, cleanNotes)) });
     let folded = false;
     let r = send(false);
     if (r.status !== 0 && /422|Unprocessable/i.test((r.err || "") + (r.out || ""))) { folded = true; r = send(true); }
@@ -482,7 +553,7 @@ export function post(id, ids, { intro = "", again = false } = {}) {
         const listed = c.status === 0 ? parse(c.out) : null;
         if (!Array.isArray(listed)) break;
         for (const m of listed) {
-          const x = group.find(y => !byItem[y.id].commentId && y.file === m.path && (m.line == null || m.line === y.line) && commentText(y) === m.body);
+          const x = group.find(y => !byItem[y.id].commentId && y.file === m.path && (m.line == null || m.line === y.line) && commentText(y, cleanNotes[y.id]) === m.body);
           if (x) byItem[x.id] = { ...byItem[x.id], commentId: m.id, url: m.html_url || "" };
         }
         if (listed.length < 100) break;

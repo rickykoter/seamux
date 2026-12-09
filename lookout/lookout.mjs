@@ -61,7 +61,7 @@ const CONTEXT_CAP = 8000;
 // The most BPMN XML one page carries, both sides of every diagram together
 // (each side is already capped by sideText). Past it, a diagram shows as XML.
 const BPMN_BUDGET = Number(process.env.LOOKOUT_BPMN_BUDGET) || 6_000_000;   // the override is for the probe
-const VALUED = new Set(["--base", "--range", "--patch", "--id", "--title", "--plan", "--inc", "--at", "--file", "--context-file", "--plan-map", "--url", "--root", "--session", "--turn", "--pr", "--intro", "--dimension", "--reviewer", "--cwd", "--timeout"]);
+const VALUED = new Set(["--base", "--range", "--patch", "--id", "--title", "--plan", "--inc", "--at", "--file", "--context-file", "--plan-map", "--url", "--root", "--session", "--turn", "--pr", "--intro", "--notes", "--post-json", "--dimension", "--reviewer", "--cwd", "--timeout"]);
 const positional = () => rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && VALUED.has(rest[i - 1])));
 
 const say = s => process.stdout.write(s + "\n");
@@ -777,7 +777,7 @@ function usage() {
                             4 assumptions wait on the claims check
   lookout gh link <id> [--pr REF]   find (or set) the review's pull request and sync it
   lookout gh sync <id> [--force]    read the PR's head, review threads and checks; mark stale items
-  lookout gh post <id> <f#|t#>… [--intro TEXT] [--again]
+  lookout gh post <id> <f#|t#>… [--intro TEXT] [--notes JSON] [--post-json FILE|-] [--again]
                             post those items as one GitHub review and keep each comment's id.
                             This sends text to GitHub: only when the person asks.
   lookout gh status <id> [--json]   what the last sync saw
@@ -916,13 +916,28 @@ function cmdGh() {
     return;
   }
   // Every word must name an item: a typo must not post less than was named.
-  // (positional() has already set aside --intro's text.)
+  // (positional() has already set aside --intro / --notes / --post-json.)
   const bad = more.filter(x => !/^[ft]\d+$/.test(x));
   if (bad.length) die(`gh post: not a finding or comment id: ${bad.join(", ")} (f1, t2, …)`);
   const ids = more;
   if (!ids.length) die("gh post <review-id> <f#|t#> … (the findings or comments to post)");
+  let intro = opt("intro") || "";
+  let notes = {};
+  if (opt("post-json")) {
+    let raw;
+    try { raw = JSON.parse(readInput(opt("post-json"))); } catch (e) { die(`gh post --post-json: ${e.message}`); }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) die("gh post --post-json: wants a JSON object { intro?, notes? }");
+    if (!intro && typeof raw.intro === "string") intro = raw.intro;
+    if (raw.notes && typeof raw.notes === "object" && !Array.isArray(raw.notes)) notes = { ...raw.notes };
+  }
+  if (opt("notes")) {
+    let parsed;
+    try { parsed = JSON.parse(opt("notes")); } catch (e) { die(`gh post --notes: ${e.message}`); }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) die("gh post --notes: wants a JSON object mapping item ids to text");
+    notes = { ...notes, ...parsed };
+  }
   try {
-    const r = GH.post(id, ids, { intro: opt("intro") || "", again: flag("again") });
+    const r = GH.post(id, ids, { intro, notes, again: flag("again") });
     renderPage(id);
     out(r);
     if (!json) say(`posted ${r.posted.join(", ")}${r.folded ? " (in one body: GitHub refused a line)" : ""}: ${r.url || "(no URL returned)"}`);

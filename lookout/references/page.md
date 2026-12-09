@@ -133,7 +133,12 @@ tree (single-child folders folded together), one file's diff on the right.
   a resolve on the page moves both. The button opens one panel: Pick all,
   Blockers and majors and Clear over the list of open findings (each row
   its severity, place and title, wrapped to two lines), then Edit, Fix
-  with commits and Post comments on the picks, and Push. A picked finding has a check at its card's left.
+  with commits and Post comments on the picks, and Push. You can also toggle
+  which findings and comments are picked right from each card's left check
+  toggle in the diff, add per-comment GitHub commentary on any unposted
+  card, and open the Post review dialog directly from the PR strip or the
+  header panel to write top-level commentary and preview the GitHub
+  Markdown before posting.
   Overview, Map, Split or Unified and the keys sit in one **View** menu,
   each with its key; when only one of them applies (a narrow window
   without a map), it sits in ⋯ instead.

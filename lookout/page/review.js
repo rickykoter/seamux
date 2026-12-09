@@ -316,6 +316,7 @@
     if (!unposted(x)) out.push(link && !folded ? el("a", { class: "chip posted", href: link, target: "_blank", rel: "noopener", title: "Open it on GitHub" }, "posted ↗")
                                     : el("span", { class: "chip posted" }, "posted"));
     else if (isOpen(x) && !done) out.push(el("span", { class: "chip pending", title: "Only in lookout: post it from the Lookout tab, or `lookout gh post`" }, "not on GitHub"));
+    if (folded && ghNotes[x.id]) out.push(el("span", { class: "chip gh-note-chip", title: "Your note for GitHub: " + ghNotes[x.id] }, "note"));
     return out;
   }
   // Whether the PR is merged or closed: it takes nothing more.
@@ -420,6 +421,13 @@
     const isStale = x => !!(g.stale || {})[x.id];
     const stale = own.filter(x => isStale(x) && isOpen(x)).length;
     const pending = done ? 0 : own.filter(x => unposted(x) && isOpen(x)).length;
+    const pickedUnposted = done ? 0 : own.filter(x => unposted(x) && isOpen(x) && picked.has(x.id)).length;
+    const postBtn = hosted && !done && hostCanPost && pending > 0
+      ? el("button", { type: "button", class: "pr-btn pr-post-btn" + (pickedUnposted ? " primary" : ""), "data-pr": "post",
+          title: "Review commentary, toggle comments, and post to GitHub",
+          onclick: () => window.parent.postMessage({ lookout: "openPost", id: R.id }, hostOrigin) },
+          ghMark(), pickedUnposted ? `Post ${pickedUnposted} to GitHub` : "Post to GitHub")
+      : null;
     const elsewhere = ghElsewhere();
     const link = ghUrl(g.url);
     const sha = s => String(s || "").slice(0, 7);
@@ -455,6 +463,7 @@
           title: "Open findings or comments whose code changed on the PR's head: click for the next one" }, `${stale} stale`) : null,
         pending ? el("button", { type: "button", class: "chip pending", "data-pr": "pending", onclick: () => stepWhere(unposted),
           title: "Open findings or comments of this review not posted to GitHub: click for the next one" }, `${pending} not on GitHub`) : null,
+        postBtn,
         elsewhere ? el("span", { class: "pr-quiet", title: "GitHub threads on files this review does not show" }, `${plural(elsewhere, "thread")} on other files`) : null,
         el("span", { class: "pr-gap" }),
         err,
@@ -557,10 +566,17 @@
   // Two words kept apart: the CURRENT card (curFinding, class "cur") is the
   // one the reader is on, by a click, Enter or n/p; PICKED cards (the set
   // `picked`, class "picked", a check mark at their left) are the findings
-  // the app's Act menu will edit, fix or post. Only the app knows the
-  // picked set; it posts it (op "picks") once it hosts the page.
+  // and comments the app's Act / Post menu acts on. Hosted by the app, each
+  // pickable card carries an interactive toggle so you can select items and
+  // add GitHub commentary right in the diff.
   let picked = new Set();
-  const checkIcon = () => {
+  let hostCanPost = false, hostCanEdit = false;
+  let ghNotes = {};
+  const editingGhNote = new Set();
+  const canPickItem = x => hosted && !x.gh && isOpen(x) &&
+    (x.id.startsWith("f") ? (hostCanEdit || (hostCanPost && unposted(x))) : (hostCanPost && unposted(x)));
+  const canNoteItem = x => hosted && !x.gh && isOpen(x) && hostCanPost && !prDone() && unposted(x);
+  const checkSvg = () => {
     const ns = "http://www.w3.org/2000/svg";
     const s = document.createElementNS(ns, "svg");
     s.setAttribute("viewBox", "0 0 12 12");
@@ -568,15 +584,79 @@
     const p = document.createElementNS(ns, "path");
     p.setAttribute("d", "M2.5 6.3 5 8.6 9.5 3.6");
     s.append(p);
-    return el("span", { class: "pickmark", title: "Picked: the app's Act menu acts on it" }, s);
+    return s;
   };
+  const checkIcon = () => el("span", { class: "pickmark", title: "Picked: the app's Act menu acts on it" }, checkSvg());
+  function togglePick(id) {
+    if (picked.has(id)) picked.delete(id); else picked.add(id);
+    redrawCards([id]);
+    drawPR();
+    if (hosted) window.parent.postMessage({ lookout: "togglePick", id }, hostOrigin);
+  }
+  function saveGhNote(id, text) {
+    const clean = String(text || "").trim();
+    if (clean) {
+      ghNotes[id] = clean;
+      if (!picked.has(id)) picked.add(id);
+    } else delete ghNotes[id];
+    editingGhNote.delete(id);
+    if (hosted) window.parent.postMessage({ lookout: "itemNote", id, text: clean }, hostOrigin);
+    redrawCards([id]);
+    drawPR();
+  }
+  function openGhNote(id) {
+    editingGhNote.add(id);
+    openCard(id);
+    const ta = document.querySelector(`[data-item="${CSS.escape(id)}"] .gh-note-input`);
+    if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* ignore */ } }
+  }
+  function pickControl(x) {
+    const on = picked.has(x.id);
+    if (!canPickItem(x)) return on ? checkIcon() : null;
+    const what = x.id.startsWith("f") ? "finding" : "comment";
+    const label = on ? `Remove ${what} ${x.id} from GitHub post selection` : `Include ${what} ${x.id} in GitHub post selection`;
+    return el("button", { type: "button", class: "pick-toggle" + (on ? " on" : ""), role: "checkbox",
+      "aria-checked": String(on), "aria-label": label,
+      title: on ? "Selected to post / act on — click to deselect" : "Click to include in Post / Act",
+      onclick: e => { e.stopPropagation(); togglePick(x.id); } },
+      el("span", { class: "pickmark" + (on ? "" : " off") }, checkSvg()));
+  }
+  function ghNoteBlock(x) {
+    if (!canNoteItem(x)) return null;
+    const saved = ghNotes[x.id] || "";
+    if (editingGhNote.has(x.id)) {
+      const ta = el("textarea", { class: "gh-note-input", rows: 2, placeholder: "Add your commentary to include with this comment on GitHub…" });
+      ta.value = saved;
+      const save = () => saveGhNote(x.id, ta.value);
+      const cancel = () => { editingGhNote.delete(x.id); redrawCards([x.id]); };
+      ta.addEventListener("keydown", e => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
+        else if (e.key === "Escape" && $("keys").hidden) { e.preventDefault(); cancel(); }
+      });
+      return el("div", { class: "gh-note-edit" },
+        el("div", { class: "gh-note-head" }, ghMark(), "Commentary for GitHub",
+          el("span", { class: "gh-note-hint" }, "Shown above the finding when posted")),
+        ta,
+        el("div", { class: "buttons" },
+          el("button", { type: "button", class: "primary", onclick: save }, "Save note"),
+          saved ? el("button", { type: "button", onclick: () => saveGhNote(x.id, "") }, "Remove") : null,
+          el("button", { type: "button", onclick: cancel }, "Cancel")));
+    }
+    if (!saved) return null;
+    return el("div", { class: "gh-draft-note" },
+      el("div", { class: "gh-note-head" }, ghMark(), "Your note for GitHub",
+        el("span", { class: "gh-note-acts" },
+          el("button", { type: "button", onclick: () => openGhNote(x.id) }, "Edit"),
+          el("button", { type: "button", onclick: () => saveGhNote(x.id, "") }, "Remove"))),
+      el("div", { class: "text" }, saved));
+  }
 
   // Blockers and majors keep their card open; a minor, a nit or a comment
   // folds to one row (its chip and short title) unless it is the current
   // card or has a reply draft in it. A click, Enter, or n/p landing on it
   // makes it current, which opens it.
   const holdsOpen = x => x.severity === "blocker" || x.severity === "major";
-  const foldedCard = x => isOpen(x) && !holdsOpen(x) && x.id !== curFinding && !draftText("r:" + x.id).trim();
+  const foldedCard = x => isOpen(x) && !holdsOpen(x) && x.id !== curFinding && !draftText("r:" + x.id).trim() && !editingGhNote.has(x.id);
 
   // One finding or comment thread, drawn under its line.
   const expandedClosed = new Set();
@@ -596,12 +676,13 @@
       : x.gh ? el("span", { class: "sev sev-github", title: "A thread on GitHub" }, ghMark(), "GitHub")
       : el("span", { class: "sev sev-comment" }, "comment");
     const chips = prChips(x, foldedClosed(x) || foldedCard(x));
-    const mark = picked.has(x.id) ? checkIcon() : null;
+    const isPicked = picked.has(x.id);
+    const mark = pickControl(x);
     const closedChip = closed ? el("span", { class: "status st-" + x.status }, x.status) : null;
     if (foldedClosed(x)) {
       const title = finding ? x.short_summary || x.summary : ((x.messages || [])[0] || {}).text || "";
       const open = () => { expandedClosed.add(x.id); openCard(x.id); };
-      return el("div", { class: "card folded closed" + (finding ? "" : " comment") + (mark ? " picked" : ""), "data-item": x.id,
+      return el("div", { class: "card folded closed" + (finding ? "" : " comment") + (isPicked ? " picked" : ""), "data-item": x.id,
         tabindex: "0", role: "button", "aria-expanded": "false",
         title: `${x.id} (${x.status}): open it to read its thread` + (finding ? "\n" + metaWords(x) : ""),
         onclick: e => { if (!e.target.closest("button, a, textarea, input") && !String(getSelection() || "")) open(); },
@@ -610,7 +691,7 @@
     }
     if (foldedCard(x)) {
       const title = finding ? x.short_summary || x.summary : ((x.messages || [])[0] || {}).text || "";
-      return el("div", { class: "card folded" + (finding ? "" : " comment") + (mark ? " picked" : ""), "data-item": x.id,
+      return el("div", { class: "card folded" + (finding ? "" : " comment") + (isPicked ? " picked" : ""), "data-item": x.id,
         tabindex: "0", role: "button", "aria-expanded": "false", title: x.id + ": open this " + (finding ? "finding" : "comment"),
         onclick: e => pickCard(x.id, e),
         onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); openCard(x.id, true); } } },
@@ -645,7 +726,7 @@
     // GitHub's own threads draw their comments as GitHub's (logins as they are, each linked).
     const local = x.gh ? x.gh.comments.slice(1).map(c => ghMessage(c)) : messages(thread, pill, folded).filter(Boolean);
     const posted = !x.gh && !unposted(x);
-    return el("div", { class: "card" + (closed ? " closed" : "") + (finding ? "" : " comment") + (x.id === curFinding ? " cur" : "") + (mark ? " picked" : ""), "data-item": x.id,
+    return el("div", { class: "card" + (closed ? " closed" : "") + (finding ? "" : " comment") + (x.id === curFinding ? " cur" : "") + (isPicked ? " picked" : ""), "data-item": x.id,
       onclick: e => pickCard(x.id, e) },
       head,
       // Open, a stale card says why under its title (the chip's tooltip says it too).
@@ -658,6 +739,7 @@
       // holds, under their own head.
       body && posted ? ghReplies(x) : null,
       body ? el("div", { class: "msgs" + (posted ? " local" : "") }, local.length && posted ? el("div", { class: "local-head" }, "In lookout only") : null, local) : null,
+      body ? ghNoteBlock(x) : null,
       // GitHub's threads are answered on GitHub.
       body ? (x.gh ? ghOpen(x) : actions(x)) : null);
   }
@@ -690,12 +772,27 @@
     c.classList.add("cur");
     if (focus) { c.tabIndex = -1; c.focus({ preventScroll: true }); }
   }
-  // The app's Act set changed: only the cards that joined or left it redraw.
-  function setPicked(ids) {
+  // The app's Act / Post set changed: only the cards that joined, left, or
+  // had their note or pickability change redraw.
+  function setPicked(ids, opts = {}) {
     const next = new Set(ids.filter(id => typeof id === "string"));
-    const changed = [...picked, ...next].filter(id => picked.has(id) !== next.has(id));
+    const nextCanPost = "canPost" in opts ? !!opts.canPost : hostCanPost;
+    const nextCanEdit = "canEdit" in opts ? !!opts.canEdit : hostCanEdit;
+    const capsChanged = nextCanPost !== hostCanPost || nextCanEdit !== hostCanEdit;
+    hostCanPost = nextCanPost;
+    hostCanEdit = nextCanEdit;
+    const nextNotes = opts.notes && typeof opts.notes === "object" ? opts.notes : ghNotes;
+    const changed = new Set([...picked, ...next].filter(id => picked.has(id) !== next.has(id)));
+    for (const id of new Set([...Object.keys(ghNotes), ...Object.keys(nextNotes)])) {
+      if ((ghNotes[id] || "") !== (nextNotes[id] || "") && !editingGhNote.has(id)) changed.add(id);
+    }
     picked = next;
-    redrawCards(changed);
+    ghNotes = { ...nextNotes };
+    if (capsChanged) {
+      for (const x of [...(R.findings || []), ...(R.threads || [])]) if (!editingGhNote.has(x.id)) changed.add(x.id);
+    }
+    redrawCards([...changed]);
+    drawPR();
   }
   // Draws these cards again in place (a fold, a pick): the diff around them,
   // and a box being typed in elsewhere, are left alone.
@@ -1675,6 +1772,14 @@
     // findings button counts the same set, and reloads its list when they move.
     const open = {};
     for (const x of (R.findings || []).filter(isOpen)) open[x.severity] = (open[x.severity] || 0) + 1;
+    const gh = GH();
+    const stale = (gh && gh.stale) || {};
+    const threads = (R.threads || []).filter(isOpen).map(t => ({
+      id: t.id, file: t.file, line: t.line || 1, side: t.side || "new",
+      summary: String(((t.messages || [])[0] || {}).text || "").trim(),
+      posted: !unposted(t), stale: !!stale[t.id],
+    }));
+    const postedIds = [...(R.findings || []), ...(R.threads || [])].filter(x => !unposted(x)).map(x => x.id);
     window.parent.postMessage({ lookout: "state", id: R.id,
       gate: { cls: g.cls, text: g.text, title: gt.title, go: gt.go }, open,
       mode: { cls: $("mode").className.replace("mode ", ""), text: $("mode").textContent, title: $("mode").title },
@@ -1682,7 +1787,8 @@
       // The list's own Overview row: while it shows, the app needs no Overview button.
       ovRow: !!document.querySelector("#tree .ov-row")?.getClientRects().length,
       // The PR as the strip shows it, for the app's header and list.
-      github: prSummary() }, hostOrigin);
+      github: prSummary(),
+      threads, stale, postedIds }, hostOrigin);
   }
   if (embedded && window.parent !== window) {
     window.addEventListener("message", e => {
@@ -1705,7 +1811,7 @@
         else if (d.op === "map" && R.planMap) toggleMap();
         else if (d.op === "layout" && (d.layout === "split" || d.layout === "unified")) setLayout(d.layout);
         else if (d.op === "keys") toggleKeys();
-        else if (d.op === "picks" && Array.isArray(d.ids)) setPicked(d.ids);
+        else if (d.op === "picks" && Array.isArray(d.ids)) setPicked(d.ids, d);
         else if (d.op === "focus" && typeof d.item === "string") focusItem(d.item);
       }
     });
@@ -1767,7 +1873,7 @@
     // Only words someone is working on count: a box in focus, or one typed
     // in since this page loaded. A restored draft (an unplaced one included)
     // stays on screen but would otherwise hold every fresher review back.
-    const busy = () => [...document.querySelectorAll("textarea")].some(t => t.value.trim() &&
+    const busy = () => editingGhNote.size > 0 || [...document.querySelectorAll("textarea")].some(t => t.value.trim() &&
       (t === document.activeElement || edited.has(t.dataset.draft)));
     const take = next => {
       if (next.patchHash !== R.patchHash) {
@@ -1881,6 +1987,10 @@
       const box = el("div", { class: "actions" });
       const unfold = () => { replying.add(key); folded.delete(key); draw(); ta.focus(); };
       const fold = () => { replying.delete(key); if (draftText(key).trim()) folded.add(key); draw(); };
+      const ghNoteBtn = () => canNoteItem(x) && !editingGhNote.has(x.id)
+        ? el("button", { type: "button", class: "gh-note-btn", title: "Add commentary to include when posting this item to GitHub",
+            onclick: () => openGhNote(x.id) }, ghMark(), ghNotes[x.id] ? "Edit GitHub note" : "Add GitHub note")
+        : null;
       const closers = [
         open ? el("button", { type: "button", onclick: go("resolve") }, "Resolve") : null,
         open && finding ? el("button", { type: "button", onclick: go("dismiss") }, "Dismiss") : null,
@@ -1895,6 +2005,7 @@
           ta = null;
           box.replaceChildren(el("div", { class: "buttons links" },
             el("button", { type: "button", onclick: unfold }, draftText(key).trim() ? reply + " (draft)" : reply),
+            ghNoteBtn(),
             ...closers, onGh(), status));
           return;
         }
@@ -1914,6 +2025,7 @@
         });
         box.replaceChildren(ta, el("div", { class: "buttons" },
           el("button", { type: "button", class: "primary", onclick: go("comment", true) }, reply),
+          ghNoteBtn(),
           ...closers, onGh(), status));
       }
       draw();
