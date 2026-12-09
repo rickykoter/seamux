@@ -9,8 +9,9 @@ import { openPage } from "./panelinks";
 import type { ChatExt, ChatHost } from "./chat";
 import type { Chat, ExtItem } from "./chat_model";
 import {
-  chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, FILE_LINES, SCOPES,
-  type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap,
+  chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, rangeText, reviewTitle, sizeText, snapNote, snapOf,
+  stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGE_TYPES, SCOPES, STASH_KEY,
+  type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_t3_model";
 import "./chat_t3.css";
 
@@ -52,6 +53,11 @@ const BACK_ICON = "M4 2.5 1.5 5 4 7.5M1.5 5h5.5a3 3 0 0 1 0 6H5";
 const NOTE_ICON = "M2 2.5h8v5.5H5.5L3 10V8H2z";
 /** A cross: take it out. */
 const X_ICON = "M3 3l6 6M9 3 3 9";
+/** A picture: a frame, a hill and a sun. */
+const IMG_ICON = "M1.5 2.5h9v7h-9zM1.5 8l3-3 2.5 2.5L8.5 6l2 2M8 4.2h.01";
+
+/** An image waiting to go with the next message. */
+type Img = { id: string; name: string; media_type: string; size: number; data: string };
 
 /** One diff card's state, kept across redraws. */
 type Card = {
@@ -94,6 +100,35 @@ export function chatT3(host: ChatHost): ChatExt {
   let sentChips: Chip[] = [];
   /** Whether a revert could go, as the cards last drew it. */
   let quiet = "";
+  /** Each chat's waiting images, kept while another chat shows. */
+  const imgsOf = new Map<string, Img[]>();
+  let imgs: Img[] = [];
+  /** The stash list under the box: open, and its picked row. */
+  let stashOpen = false;
+  let stashAt = 0;
+  const stashEl = el("div", "t3-stash");
+  stashEl.id = "t3-stash";
+  stashEl.hidden = true;
+  const toast = el("p", "t3-toast");
+  toast.setAttribute("role", "status");
+  toast.hidden = true;
+  let toastTimer = 0;
+  const effortSel = el("select", "chat-pill t3-effort");
+  effortSel.setAttribute("aria-label", "Effort");
+  effortSel.title = "How hard Claude thinks on the turns that follow";
+  effortSel.dataset.k = "t3-effort";
+  const attachBtn = button("chat-pill t3-attach", "", "t3-attach", "Attach images: PNG, JPEG, GIF or WebP (or paste or drop them on the box)");
+  attachBtn.append(icon(IMG_ICON), document.createTextNode("Image"));
+  const fileIn = el("input");
+  fileIn.type = "file";
+  fileIn.accept = IMAGE_TYPES.join(",");
+  fileIn.multiple = true;
+  fileIn.hidden = true;
+  let wired = false;
+  /** The images the send in flight carries, and its chat. */
+  let going: { from: string; imgs: Img[] } | null = null;
+  /** An effort change claude has not acknowledged: its request and level. */
+  let effortAsk: { from: string; id: string; level: string } | null = null;
   const chipsEl = el("div", "t3-chips");
   chipsEl.setAttribute("role", "list");
   chipsEl.setAttribute("aria-label", "Goes with your next message");
@@ -103,12 +138,227 @@ export function chatT3(host: ChatHost): ChatExt {
   const mount = () => {
     const row = host.box.parentElement;
     if (row && !chipsEl.isConnected) row.parentElement?.insertBefore(chipsEl, row);
+    if (row && !stashEl.isConnected) row.parentElement?.insertBefore(stashEl, chipsEl);
+    if (row && !toast.isConnected) row.parentElement?.insertBefore(toast, stashEl);
+    if (!fileIn.isConnected) attachBtn.after(fileIn);
+    if (wired) return;
+    wired = true;
+    // Images by paste, by drop on the composer, or from the Image pill.
+    host.box.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+      if (!files.length) return;
+      e.preventDefault();
+      void addFiles(files);
+    });
+    const form = host.box.closest("form");
+    form?.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      form.classList.add("t3-drop");
+    });
+    form?.addEventListener("dragleave", (e) => {
+      if (!form.contains(e.relatedTarget as Node | null)) form.classList.remove("t3-drop");
+    });
+    form?.addEventListener("drop", (e) => {
+      form.classList.remove("t3-drop");
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (!files.length) return;
+      e.preventDefault();
+      void addFiles(files);
+    });
+    attachBtn.addEventListener("click", () => fileIn.click());
+    fileIn.addEventListener("change", () => {
+      void addFiles([...(fileIn.files ?? [])]);
+      fileIn.value = "";
+    });
+    effortSel.addEventListener("change", () => void setEffort(effortSel.value));
+    // The stash list follows the box: typing or leaving it closes the list.
+    host.box.addEventListener("input", () => stashOpen && closeStash());
+    host.box.addEventListener("blur", () => stashOpen && closeStash());
+  };
+
+  const say = (m: string) => {
+    toast.textContent = m;
+    toast.hidden = false;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => (toast.hidden = true), 3000);
+  };
+
+  const addFiles = async (files: File[]) => {
+    const mine = surface;
+    for (const f of files) {
+      const why = imageWhyNot(f.type, f.size, imgs.length);
+      if (why) {
+        say(`${f.name ? `${f.name}: ` : ""}${why}`);
+        continue;
+      }
+      const url = await new Promise<string>((ok, no) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result));
+        r.onerror = () => no(r.error);
+        r.readAsDataURL(f);
+      }).catch(() => "");
+      const data = url.slice(url.indexOf(",") + 1);
+      if (!data || mine !== surface) continue;
+      imgs = [...imgs, { id: `i${serial++}`, name: f.name || `pasted image.${f.type.split("/")[1]}`, media_type: f.type, size: f.size, data }];
+    }
+    drawChips();
+  };
+
+  const payload = (list: Img[]) => list.map(({ media_type, data, name }) => ({ media_type, data, name }));
+
+  // ---- the stash: Cmd+S keeps the draft; on an empty box it lists them ----
+
+  const stashLoad = (): Stashed[] => stashRead(localStorage.getItem(STASH_KEY));
+  const stashSave = (l: Stashed[]) => localStorage.setItem(STASH_KEY, JSON.stringify(l));
+
+  const closeStash = () => {
+    stashOpen = false;
+    stashEl.hidden = true;
+    host.box.removeAttribute("aria-activedescendant");
+    host.box.removeAttribute("aria-controls");
+  };
+
+  const drawStash = () => {
+    const list = stashLoad();
+    if (!list.length) return closeStash();
+    stashAt = Math.min(stashAt, list.length - 1);
+    stashEl.hidden = false;
+    stashEl.setAttribute("role", "listbox");
+    stashEl.setAttribute("aria-label", "Stashed drafts: Enter brings one back, Delete drops it");
+    const now = Date.now();
+    stashEl.replaceChildren(
+      el("div", "t3-stash-h", "Stashed drafts · ↵ bring back · ⌫ drop · esc"),
+      ...list.map((s, i) => {
+        const { text, age } = stashLabel(s, now);
+        const row = el("div", `t3-stash-row${i === stashAt ? " on" : ""}`);
+        row.id = `t3-stash-${i}`;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === stashAt));
+        row.dataset.k = `t3-stash:${i}`;
+        row.append(el("span", "t3-stash-t", text), el("span", "t3-stash-age", age));
+        row.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          stashAt = i;
+          unstash();
+        });
+        return row;
+      }),
+    );
+    host.box.setAttribute("aria-controls", stashEl.id);
+    host.box.setAttribute("aria-activedescendant", `t3-stash-${stashAt}`);
+    stashEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  };
+
+  const unstash = () => {
+    const list = stashLoad();
+    const s = list[stashAt];
+    closeStash();
+    if (!s) return;
+    stashSave(list.filter((_, i) => i !== stashAt));
+    host.box.value = s.text;
+    host.box.dispatchEvent(new Event("input"));
+    host.box.focus();
+  };
+
+  const stashKeyDown = (e: KeyboardEvent): boolean => {
+    const n = stashLoad().length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      stashAt = (stashAt + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+      drawStash();
+    } else if (e.key === "Enter") unstash();
+    else if (e.key === "Escape") closeStash();
+    else if (e.key === "Delete" || e.key === "Backspace") {
+      stashSave(stashLoad().filter((_, i) => i !== stashAt));
+      drawStash();
+      if (!stashOpen || stashEl.hidden) say("Dropped the last stashed draft");
+    } else return false;
+    e.preventDefault();
+    return true;
+  };
+
+  // ---- steer: Cmd+Enter while a turn runs ----
+
+  const steer = async () => {
+    const text = host.box.value;
+    if (!text.trim() && !imgs.length) return;
+    const mine = surface;
+    const goingChips = [...chips];
+    const goingImgs = [...imgs];
+    try {
+      await invoke("chat_steer", { surfaceId: mine, text: goingChips.length ? withChips(goingChips, text) : text, sender: null, images: goingImgs.length ? payload(goingImgs) : null });
+      if (mine !== surface) return;
+      if (host.box.value === text) {
+        host.box.value = "";
+        host.box.dispatchEvent(new Event("input"));
+      }
+      chips = chips.filter((c) => !goingChips.includes(c));
+      imgs = imgs.filter((i) => !goingImgs.includes(i));
+      drawChips();
+    } catch (e) {
+      if (mine === surface) host.note(`Steer: ${e}`);
+    }
+  };
+
+  // ---- effort: a pill beside the model's ----
+
+  const drawEffort = (c: Chat) => {
+    const now = c.effort;
+    effortSel.replaceChildren(
+      ...(now ? [] : [""]).concat(EFFORTS).map((v) => {
+        const o = el("option", "", effortName(v));
+        o.value = v;
+        o.selected = v === now;
+        if (!v) o.disabled = true;
+        return o;
+      }),
+    );
+    effortSel.disabled = c.gone || !surface;
+  };
+
+  const setEffort = async (v: string) => {
+    const c = host.chat();
+    const mine = surface;
+    try {
+      const r = await invoke<{ request_id?: string } | null>("chat_set", { surfaceId: mine, effort: v });
+      // The pill shows the pick; the level holds once claude acknowledges it.
+      if (r?.request_id) effortAsk = { from: mine, id: r.request_id, level: v };
+      else if (mine === surface) c.effort = v;
+    } catch (e) {
+      if (mine === surface) {
+        host.note(`Effort: ${e}`);
+        drawEffort(host.chat());
+      }
+    }
+  };
+
+  const imgChip = (im: Img) => {
+    const chip = el("span", "t3-chip image");
+    chip.setAttribute("role", "listitem");
+    const th = el("img", "t3-thumb");
+    th.src = `data:${im.media_type};base64,${im.data}`;
+    th.alt = "";
+    chip.append(th, el("span", "t3-chip-l", `${im.name} · ${sizeText(im.size)}`));
+    chip.title = im.name;
+    const x = button("t3-chip-x", "", `t3-chip-x:${im.id}`, "Take this image out of the next message");
+    x.setAttribute("aria-label", `Take ${im.name} out of the next message`);
+    x.append(icon(X_ICON));
+    x.addEventListener("click", () => {
+      const at = imgs.indexOf(im);
+      imgs = imgs.filter((i) => i !== im);
+      drawChips();
+      const next = chipsEl.querySelectorAll<HTMLElement>(".t3-chip-x")[Math.min(at, chips.length + imgs.length - 1)];
+      (next ?? host.box).focus();
+    });
+    chip.append(x);
+    return chip;
   };
 
   const drawChips = () => {
     mount();
-    chipsEl.hidden = !chips.length;
+    chipsEl.hidden = !chips.length && !imgs.length;
     chipsEl.replaceChildren(
+      ...imgs.map(imgChip),
       ...chips.map((ch) => {
         const chip = el("span", `t3-chip ${ch.k}`);
         chip.setAttribute("role", "listitem");
@@ -118,11 +368,11 @@ export function chatT3(host: ChatHost): ChatExt {
         x.setAttribute("aria-label", `Take ${chipLabel(ch)} out of the next message`);
         x.append(icon(X_ICON));
         x.addEventListener("click", () => {
-          const at = chips.indexOf(ch);
+          const at = imgs.length + chips.indexOf(ch);
           chips = chips.filter((c) => c !== ch);
           drawChips();
           // Focus stays among the chips, or goes back to the box.
-          const next = chipsEl.querySelectorAll<HTMLElement>(".t3-chip-x")[Math.min(at, chips.length - 1)];
+          const next = chipsEl.querySelectorAll<HTMLElement>(".t3-chip-x")[Math.min(at, imgs.length + chips.length - 1)];
           (next ?? host.box).focus();
         });
         chip.append(x);
@@ -151,9 +401,14 @@ export function chatT3(host: ChatHost): ChatExt {
   /** Another chat shown: its cards and chips are its own. */
   const here = () => {
     if (host.surface() === surface) return;
-    if (surface) chipsOf.set(surface, chips);
+    if (surface) {
+      chipsOf.set(surface, chips);
+      imgsOf.set(surface, imgs);
+    }
     surface = host.surface();
     chips = chipsOf.get(surface) ?? [];
+    imgs = imgsOf.get(surface) ?? [];
+    closeStash();
     cards.clear();
     opened.clear();
     waiting.length = 0;
@@ -161,6 +416,7 @@ export function chatT3(host: ChatHost): ChatExt {
     sentWith = "";
     sentChips = [];
     quiet = "";
+    effortAsk = null;
     drawChips();
   };
 
@@ -562,6 +818,19 @@ export function chatT3(host: ChatHost): ChatExt {
   return {
     line(l, c) {
       here();
+      if (l.op === "hello") drawEffort(c);
+      if (effortAsk && l.op === "event") {
+        const e = (l as { event: { kind: string; request_id?: unknown; ok?: unknown; error?: unknown } }).event;
+        if (e.kind === "control_ack" && e.request_id === effortAsk.id) {
+          const ask = effortAsk;
+          effortAsk = null;
+          if (ask.from === surface) {
+            if (e.ok === true) c.effort = ask.level;
+            else host.note(`Effort: claude did not take it${e.error ? ` (${e.error})` : ""}`);
+            drawEffort(c);
+          }
+        }
+      }
       // A turn starts or ends, a card comes or goes: Revert follows.
       const now = notNow(c);
       if (now !== quiet) {
@@ -593,6 +862,67 @@ export function chatT3(host: ChatHost): ChatExt {
       sentWith = withChips(chips, text);
       sentChips = [...chips];
       return sentWith;
+    },
+    key(e) {
+      here();
+      if (stashOpen && stashKeyDown(e)) return true;
+      if (stashKey(e)) {
+        e.preventDefault();
+        const text = host.box.value;
+        if (text.trim()) {
+          stashSave(stashPush(stashLoad(), text, Date.now()));
+          host.box.value = "";
+          host.box.dispatchEvent(new Event("input"));
+          say("Draft stashed: ⌘S on an empty box brings it back");
+        } else if (stashLoad().length) {
+          stashOpen = true;
+          stashAt = 0;
+          drawStash();
+        } else say("Nothing stashed: ⌘S keeps the draft you are writing");
+        return true;
+      }
+      const k = steerKey(e, host.chat().running && !host.chat().gone);
+      if (k === "steer") {
+        e.preventDefault();
+        void steer();
+        return true;
+      }
+      if (k === "send") {
+        e.preventDefault();
+        host.box.form?.requestSubmit();
+        return true;
+      }
+      return false;
+    },
+    attachments() {
+      here();
+      going = imgs.length ? { from: surface, imgs: [...imgs] } : null;
+      return going ? { images: payload(going.imgs) } : null;
+    },
+    sent() {
+      // Only what went leaves: an image added meanwhile waits for the next.
+      const g = going;
+      going = null;
+      if (!g) return;
+      if (g.from === surface) {
+        imgs = imgs.filter((i) => !g.imgs.includes(i));
+        drawChips();
+      } else imgsOf.set(g.from, (imgsOf.get(g.from) ?? []).filter((i) => !g.imgs.includes(i)));
+    },
+    pills(c) {
+      here();
+      mount();
+      drawEffort(c);
+      return [effortSel, attachBtn];
+    },
+    hint(c) {
+      return c.running && !c.gone ? "⌘↵ steer · " : "";
+    },
+    user(it) {
+      const out: Node[] = [];
+      if (it.steer) out.push(el("span", "t3-steered", "Steered into the running turn"));
+      if (it.images?.length) out.push(el("span", "t3-imgs-line", imagesLine(it.images)));
+      return out;
     },
   };
 }

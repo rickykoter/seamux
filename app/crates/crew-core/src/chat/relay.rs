@@ -13,9 +13,12 @@
 //! <- {"op":"hello","protocol":2,"model":1,"next_seq":57,"session_id":..,"pending":[..],"queue":[..],"running":true}
 //! <- {"op":"event","event":{seq,kind,..}}   (the replay after `after`, then live)
 //! -> {"op":"send","text":"..","sender":{..}}  queued while a turn runs
+//!    (+ "images":[{"media_type":"image/png","data":"<base64>","name":".."}])
+//! -> {"op":"steer","text":"..","images":[..]}  into the running turn, now
 //! -> {"op":"answer","request_id":"..","response":{"behavior":"allow",..},"by":"board"}
 //! -> {"op":"cancel","id":"q3"} | {"op":"send_now","id":"q3"}
 //! -> {"op":"interrupt"} | {"op":"set","model":".."} | {"op":"set","permission_mode":".."}
+//!    | {"op":"set","effort":"high"}   (hello says "effort" once claude took one)
 //! -> {"op":"quit"}   stop claude and the relay (a hand-over to a terminal)
 //! <- {"op":"ok","ref":"answer"} | {"op":"error","ref":"answer","error":"already answered"}
 //! ```
@@ -175,6 +178,14 @@ struct Queued {
     text: String,
     sender: Option<Value>,
     held: bool,
+    /// chat-t3: images that go with it, in memory only.
+    images: Vec<super::t3::Image>,
+}
+
+impl Queued {
+    fn metas(&self) -> Vec<super::model::ImageMeta> {
+        self.images.iter().map(super::t3::Image::meta).collect()
+    }
 }
 
 /// The most lines a client may fall behind by before the relay drops it: a
@@ -346,6 +357,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Compact { trigger, pre_tokens, post_tokens } => format!("compact ({trigger}) {pre_tokens} -> {post_tokens} tokens"),
         Body::RateLimit { status, .. } => format!("rate limit {status}"),
         Body::ApiRetry { attempt, max_retries, error_status, .. } => format!("api retry {attempt}/{max_retries}{}", error_status.map(|s| format!(" after {s}")).unwrap_or_default()),
+        Body::Command { command_uuid, state } => format!("message {} {state}", clip(command_uuid, 8)),
         Body::Usage { input_tokens, output_tokens, cost_usd, .. } => format!("usage in={input_tokens} out={output_tokens} ${cost_usd:.4}"),
         Body::TurnEnd { status, reason, .. } => format!("turn end {status:?} ({reason})"),
         Body::Checkpoint { phase, commit, error, .. } => match (commit, error) {
@@ -443,10 +455,6 @@ fn write_claude(stdin: &Mutex<ChildStdin>, v: &Value) -> Result<(), String> {
     writeln!(w, "{v}").and_then(|_| w.flush()).map_err(|e| format!("claude's stdin: {e}"))
 }
 
-fn user_message(text: &str) -> Value {
-    json!({"type": "user", "message": {"role": "user", "content": text}})
-}
-
 impl Relay {
     /// Start claude and the socket. Refuses when another relay answers on
     /// the socket; removes a stale one.
@@ -515,9 +523,11 @@ impl Relay {
         let child = Arc::new(Mutex::new(child));
         let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         // chat-t3 hook: snapshots run in the chat's folder, when it has one
-        // (run_cli gives a pane's own); off otherwise (tests).
+        // (main gives a pane's own); off otherwise (tests).
         let snaps = opts.cwd.clone();
-        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, t3: super::t3::Turns::new(snaps), ..State::default() }));
+        let mut t3 = super::t3::Turns::new(snaps);
+        t3.effort = super::t3::effort_of(&opts.argv);
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, t3, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
         let log: Arc<dyn Fn(&str) + Send + Sync> = {
@@ -574,6 +584,20 @@ impl Relay {
                         }
                         let unknown_request = matches!(&e.body, Body::Raw { .. })
                             && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
+                        // chat-t3 hook: an effort change takes hold once acknowledged.
+                        if let Body::ControlAck { request_id, ok, .. } = &e.body {
+                            st.t3.acked(request_id, *ok);
+                        }
+                        // chat-t3 hook: a steer that came too late for its turn
+                        // starts the next one: a turn runs again.
+                        if let Body::Command { command_uuid, state } = &e.body {
+                            if st.t3.steer_state(command_uuid, state).is_some() && state == "started" && !st.running && !st.ended {
+                                st.running = true;
+                                if let Some(c) = &st.crew {
+                                    c.tell(&st.session_id, "working", "");
+                                }
+                            }
+                        }
                         let turn_end = match &e.body {
                             Body::TurnEnd { status, reason, result, .. } => Some((*status, result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| reason.clone()))),
                             _ => None,
@@ -738,6 +762,10 @@ fn tell_turn(st: &State, status: TurnStatus, detail: &str) {
 /// the queue when it was stopped.
 fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
     st.running = false;
+    if status != TurnStatus::Completed {
+        // A stopped or failed turn: claude's waiting steers hold nothing more.
+        st.t3.steers.clear();
+    }
     let open: Vec<String> = st.pending.keys().cloned().collect();
     for id in open {
         // A turn's end leaves no request waiting.
@@ -747,8 +775,10 @@ fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log
         return;
     }
     if status == TurnStatus::Completed {
-        // A turn being snapshotted sends its queue when the snapshot is done.
-        if !st.t3.settling {
+        // A turn being snapshotted sends its queue when the snapshot is done;
+        // a steer claude has not started yet runs as the next turn, so the
+        // queue waits for that one (chat-t3).
+        if !st.t3.settling && !st.t3.steer_waits() {
             send_next(st, stdin, log);
         }
     } else {
@@ -757,7 +787,7 @@ fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log
             q.clone()
         }).collect();
         for q in held {
-            let e = st.stamp(Body::Queued { id: q.id, text: q.text, held: true, sender: q.sender });
+            let e = st.stamp(Body::Queued { images: q.metas(), id: q.id, text: q.text, held: true, sender: q.sender });
             if let Some(l) = log_line(&e) {
                 log(&l);
             }
@@ -775,7 +805,7 @@ fn send_next(st: &mut State, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
     if !send_now(st, q.clone(), stdin, log) {
         let q = Queued { held: true, ..q };
         st.queue.insert(at, q.clone());
-        st.stamp(Body::Queued { id: q.id, text: q.text, held: true, sender: q.sender });
+        st.stamp(Body::Queued { images: q.metas(), id: q.id, text: q.text, held: true, sender: q.sender });
     }
 }
 
@@ -823,14 +853,14 @@ fn t3_settle(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<d
         let mut st = state.lock().unwrap();
         let b = st.t3.settled(&turn, &commit);
         st.stamp(b);
-        if completed && !st.running && !st.ended {
+        if completed && !st.running && !st.ended && !st.t3.steer_waits() {
             send_next(&mut st, &stdin, &*log);
         }
     });
 }
 
 fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) -> bool {
-    if write_claude(stdin, &user_message(&q.text)).is_err() {
+    if write_claude(stdin, &super::t3::user_line(&q.text, &q.images, None)).is_err() {
         log(&format!("{} chat-relay: could not write to claude", clock()));
         return false;
     }
@@ -838,7 +868,7 @@ fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&
         st.stamp(Body::Unqueued { id: q.id.clone(), sent: true });
     }
     let sent_id = q.id.clone();
-    let e = st.stamp(Body::Sent { id: q.id, text: q.text, sender: q.sender });
+    let e = st.stamp(Body::Sent { images: q.metas(), id: q.id, text: q.text, sender: q.sender, steer: false });
     if let Some(l) = log_line(&e) {
         log(&l);
     }
@@ -900,9 +930,10 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             st.client_next += 1;
             let mine = Client { id, tx: tx.clone(), backlog: backlog.clone(), conn: conn2 };
             let pending: Vec<Value> = st.pending_list().into_iter().map(|e| json!(e)).collect();
-            let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender})).collect();
+            let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender, "images": q.metas()})).collect();
             mine.push(json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
-                "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string().into());
+                "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running,
+                "effort": st.t3.effort}).to_string().into());
             // Replay and registration under one lock, so no event falls
             // between them; the lines only go into the client's channel here.
             // The lines were encoded when each event came: shared here.
@@ -959,21 +990,45 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     match op {
         "send" => {
-            let text = s("text").filter(|t| !t.trim().is_empty()).ok_or("send needs text")?;
+            let images = super::t3::images(v.get("images"))?;
+            let text = s("text").filter(|t| !t.trim().is_empty() || !images.is_empty()).ok_or("send needs text")?;
             let sender = v.get("sender").cloned();
             if st.running || st.queue.iter().any(|q| !q.held) {
+                let waiting: usize = st.queue.iter().flat_map(|q| &q.images).map(|i| i.size).sum::<usize>() + images.iter().map(|i| i.size).sum::<usize>();
+                if !images.is_empty() && waiting > super::t3::QUEUED_IMAGES_MAX {
+                    return Err("the queue already holds 100 MB of images: send this once the turn ends".into());
+                }
                 st.queue_next += 1;
-                let q = Queued { id: format!("q{}", st.queue_next), text, sender, held: false };
+                let q = Queued { id: format!("q{}", st.queue_next), text, sender, held: false, images };
                 st.queue.push(q.clone());
-                let e = st.stamp(Body::Queued { id: q.id.clone(), text: q.text, held: false, sender: q.sender });
+                let e = st.stamp(Body::Queued { images: q.metas(), id: q.id.clone(), text: q.text, held: false, sender: q.sender });
                 if let Some(l) = log_line(&e) {
                     log(&l);
                 }
                 return Ok(Some(json!({"queued": q.id})));
             }
             let id = format!("m{}", st.parser.next_seq());
-            if !send_now(&mut st, Queued { id: id.clone(), text, sender, held: false }, stdin, log) {
+            if !send_now(&mut st, Queued { id: id.clone(), text, sender, held: false, images }, stdin, log) {
                 return Err("could not write to claude".into());
+            }
+            Ok(Some(json!({"sent": id})))
+        }
+        // chat-t3: a message into the running turn, which claude takes at
+        // its next step; the queue and the turn's snapshots are untouched.
+        "steer" => {
+            let images = super::t3::images(v.get("images"))?;
+            let text = s("text").filter(|t| !t.trim().is_empty() || !images.is_empty()).ok_or("steer needs text")?;
+            if !st.running {
+                return Err("no turn is running: send it instead".into());
+            }
+            let id = format!("s{}", st.parser.next_seq());
+            let u = uuid();
+            write_claude(stdin, &super::t3::user_line(&text, &images, Some(&u)))?;
+            st.t3.steers.push((u, id.clone(), false));
+            let metas = images.iter().map(super::t3::Image::meta).collect();
+            let e = st.stamp(Body::Sent { id: id.clone(), text, sender: v.get("sender").cloned(), images: metas, steer: true });
+            if let Some(l) = log_line(&e) {
+                log(&format!("{l} (steer)"));
             }
             Ok(Some(json!({"sent": id})))
         }
@@ -988,9 +1043,9 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             if st.running {
                 return Err("a turn is running; it goes when the turn ends".into());
             }
-            if st.t3.settling {
-                return Err("the last turn is still being saved; send it again in a moment".into());
-            }
+            // chat-t3: serve waited out the last turn's after snapshot
+            // (t3_prepare, up to AFTER_BUDGET); past that it goes anyway, as
+            // a send does.
             let q = st.queue.remove(i);
             if !send_now(&mut st, q, stdin, log) {
                 return Err("could not write to claude".into());
@@ -1052,8 +1107,18 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
                 ("set_model", "model", m)
             } else if let Some(m) = s("permission_mode") {
                 ("set_permission_mode", "mode", m)
+            } else if let Some(level) = s("effort") {
+                // chat-t3: effort, through claude's apply_flag_settings.
+                let request = super::t3::effort_request(&level)?;
+                let id = uuid();
+                st.sent_requests.insert(id.clone(), "apply_flag_settings".into());
+                write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": request}))?;
+                st.t3.effort_asked = Some((id.clone(), level.clone()));
+                log(&format!("{} effort {level}", clock()));
+                // The level holds once claude acknowledges this request.
+                return Ok(Some(json!({"request_id": id})));
             } else {
-                return Err("set needs model or permission_mode".into());
+                return Err("set needs model, permission_mode or effort".into());
             };
             let id = uuid();
             st.sent_requests.insert(id.clone(), sub.into());

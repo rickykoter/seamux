@@ -69,3 +69,24 @@
 @media (prefers-reduced-motion: reduce) {
   .t3-chip { animation: none; }
 }
+
+/* Images waiting to go: a thumbnail on the chip. */
+.t3-chip.image { padding-left: 3px; font-family: inherit; }
+.t3-thumb { width: 22px; height: 22px; border-radius: 999px; object-fit: cover; flex: none; background: var(--ef-bg2); }
+form.t3-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border-radius: 10px; }
+.t3-attach { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+/* A sent message that steered a turn, or carried images. */
+.t3-steered, .t3-imgs-line { display: block; margin-top: 3px; font-size: var(--fs-1); color: var(--ef-text-faint); text-align: right; }
+.t3-steered::before { content: "↳ "; }
+
+/* The stash list, and the line that says what a key did. */
+.t3-stash { margin: 0 0 6px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 200px; overflow-y: auto; font-size: var(--fs-2); }
+.t3-stash[hidden] { display: none; }
+.t3-stash-h { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); border-bottom: 1px solid var(--ef-line); }
+.t3-stash-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 10px; cursor: pointer; color: var(--ef-text); }
+.t3-stash-row.on { background: color-mix(in srgb, var(--role-link) 16%, transparent); box-shadow: inset 3px 0 0 var(--role-link); }
+.t3-stash-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t3-stash-age { flex: none; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.t3-toast { margin: 0 0 6px; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.t3-toast[hidden] { display: none; }

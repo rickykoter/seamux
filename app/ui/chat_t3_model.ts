@@ -234,3 +234,79 @@ export function withChips(chips: Chip[], text: string): string {
   const b = chipBlock(chips);
   return b ? `${b}\n\n${text}` : text;
 }
+
+// ---- steer, the stash, images and effort (increment 4) ----
+
+/** What Cmd+Enter does: steer the running turn, or send as Enter does. */
+export function steerKey(e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean }, running: boolean): "steer" | "send" | null {
+  if (e.isComposing || e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return null;
+  return running ? "steer" : "send";
+}
+
+/** Cmd+S (Ctrl+S): stash the draft, or list the stash. */
+export function stashKey(e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean }): boolean {
+  return !e.isComposing && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s";
+}
+
+/** A stashed draft, newest first in the list. */
+export type Stashed = { text: string; at: number };
+/** The most drafts the stash keeps. */
+export const STASH_MAX = 20;
+export const STASH_KEY = "regatta.chat.stash";
+
+/** The stash with `text` on top: the same draft once, at most STASH_MAX. */
+export function stashPush(list: Stashed[], text: string, at: number): Stashed[] {
+  if (!text.trim()) return list;
+  return [{ text, at }, ...list.filter((s) => s.text !== text)].slice(0, STASH_MAX);
+}
+
+/** The stash read back from storage: anything else is an empty stash. */
+export function stashRead(raw: string | null): Stashed[] {
+  try {
+    const v = JSON.parse(raw ?? "[]");
+    return Array.isArray(v) ? v.filter((s) => s && typeof s.text === "string" && typeof s.at === "number").slice(0, STASH_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A stashed draft's line in the list: its first line, and how long ago. */
+export function stashLabel(s: Stashed, now: number): { text: string; age: string } {
+  const first = s.text.trim().split("\n")[0];
+  const text = first.length > 70 ? `${first.slice(0, 69)}…` : first;
+  const m = Math.max(0, Math.round((now - s.at) / 60000));
+  const age = m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 60 * 24 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  return { text, age };
+}
+
+/** The image types, size and count the relay takes (chat::t3). */
+export const IMAGE_TYPES = ["image/gif", "image/jpeg", "image/png", "image/webp"];
+export const IMAGE_MAX = 5 * 1024 * 1024;
+export const IMAGES_MAX = 20;
+
+/** Why an image cannot go, or "" when it can, `have` being how many wait. */
+export function imageWhyNot(type: string, size: number, have: number): string {
+  if (!IMAGE_TYPES.includes(type)) return `${type || "That file"} is not an image Claude takes: PNG, JPEG, GIF or WebP`;
+  if (size > IMAGE_MAX) return `${sizeText(size)}: an image is at most 5 MB`;
+  if (size === 0) return "That image is empty";
+  if (have >= IMAGES_MAX) return `At most ${IMAGES_MAX} images go with one message`;
+  return "";
+}
+
+/** A size as people read it. */
+export function sizeText(n: number): string {
+  return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** What a sent message's images say under it. */
+export function imagesLine(images: { name?: string; size: number }[]): string {
+  if (!images.length) return "";
+  const names = images.map((i) => i.name || "image");
+  return images.length === 1 ? `With ${names[0]}` : `With ${images.length} images: ${names.join(", ")}`;
+}
+
+/** The effort levels, and their words on the pill. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export function effortName(e: string): string {
+  return e === "xhigh" ? "Extra high effort" : e ? `${e[0].toUpperCase()}${e.slice(1)} effort` : "Default effort";
+}

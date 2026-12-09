@@ -24,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::model::Body;
+use serde_json::{json, Value};
 
 /// Where every chat's snapshot refs live.
 pub const REF_ROOT: &str = "refs/regatta/chat";
@@ -341,6 +342,15 @@ pub struct Turns {
     pub settling: bool,
     /// The folder for a chat whose session id is not known yet.
     pub stand_in: String,
+    /// The effort level claude runs at, when the relay knows it: from its
+    /// command line, then from each set it acknowledged (increment 4).
+    pub effort: Option<String>,
+    /// An effort change claude has not acknowledged yet: (request id, level).
+    pub effort_asked: Option<(String, String)>,
+    /// Steers written to claude that it has not started yet: (uuid, Sent id,
+    /// whether claude said it queued it). claude runs one that arrives too
+    /// late for its turn as the next turn.
+    pub steers: Vec<(String, String, bool)>,
 }
 
 impl Turns {
@@ -827,9 +837,242 @@ pub fn reverted(cwd: &Path, session: &str, turn: &str) -> bool {
     ref_name(session, turn, "undo").is_ok_and(|r| commit_of(cwd, &r).is_ok())
 }
 
+// ---- steer, images and effort, for the relay (plan chat-t3, increment 4) ----
+//
+// The relay keeps no image on disk: each one lives in memory, in the queue
+// at most, until it is written to claude. Events and hello name an image by
+// type, size and name, never its bytes.
+
+/// The image types claude takes.
+pub const IMAGE_TYPES: [&str; 4] = ["image/gif", "image/jpeg", "image/png", "image/webp"];
+/// The largest image, decoded, in bytes.
+pub const IMAGE_MAX: usize = 5 * 1024 * 1024;
+/// The most images one message carries.
+pub const IMAGES_MAX: usize = 20;
+/// The most image bytes the queue holds, all messages together: images wait
+/// in memory, so a long queue of them is refused.
+pub const QUEUED_IMAGES_MAX: usize = 100 * 1024 * 1024;
+/// The effort levels claude takes (claude --help: --effort).
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// An image to send: its type, base64 data, decoded size and a name. The
+/// data is shared, so a queued message's clone does not copy it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub media_type: String,
+    pub data: std::sync::Arc<str>,
+    pub size: usize,
+    pub name: String,
+}
+
+impl Image {
+    /// What events and hello say of it.
+    pub fn meta(&self) -> super::model::ImageMeta {
+        super::model::ImageMeta { media_type: self.media_type.clone(), size: self.size as u64, name: self.name.clone() }
+    }
+}
+
+fn b64(c: u8) -> Option<u8> {
+    match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Standard, padded base64: its decoded size and first bytes, or why not.
+fn b64_head(s: &str) -> Result<(usize, Vec<u8>), String> {
+    let b = s.as_bytes();
+    if b.is_empty() || b.len() % 4 != 0 {
+        return Err("its data is not base64".into());
+    }
+    let pad = b.iter().rev().take_while(|&&c| c == b'=').count();
+    if pad > 2 || b[..b.len() - pad].iter().any(|&c| b64(c).is_none()) {
+        return Err("its data is not base64".into());
+    }
+    let size = b.len() / 4 * 3 - pad;
+    let mut head = Vec::new();
+    for q in b.chunks(4).take(4) {
+        let v: Vec<u8> = q.iter().map(|&c| b64(c).unwrap_or(0)).collect();
+        head.extend([(v[0] << 2) | (v[1] >> 4), (v[1] << 4) | (v[2] >> 2), (v[2] << 6) | v[3]]);
+    }
+    head.truncate(size);
+    Ok((size, head))
+}
+
+/// The type an image's first bytes say it is.
+fn sniff(h: &[u8]) -> Option<&'static str> {
+    if h.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if h.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if h.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if h.len() >= 12 && &h[..4] == b"RIFF" && &h[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// A send's or steer's images, checked: absent is none. Each is
+/// {media_type, data, name?}; refused, naming it, when its type is not one
+/// claude takes, its bytes are another type, it is empty or over IMAGE_MAX,
+/// or there are more than IMAGES_MAX.
+pub fn images(v: Option<&Value>) -> Result<Vec<Image>, String> {
+    let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(vec![]) };
+    let list = v.as_array().ok_or("images is a list")?;
+    if list.len() > IMAGES_MAX {
+        return Err(format!("{} images: at most {IMAGES_MAX} go with one message", list.len()));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(i, im)| {
+            let name: String = im.get("name").and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control()).take(200).collect();
+            let label = if name.is_empty() { format!("image {}", i + 1) } else { name.clone() };
+            let media_type = im.get("media_type").and_then(Value::as_str).unwrap_or("");
+            if !IMAGE_TYPES.contains(&media_type) {
+                return Err(format!("{label}: {} is not an image type claude takes (gif, jpeg, png, webp)", if media_type.is_empty() { "no type" } else { media_type }));
+            }
+            let data = im.get("data").and_then(Value::as_str).unwrap_or("");
+            let (size, head) = b64_head(data).map_err(|e| format!("{label}: {e}"))?;
+            if size == 0 || size > IMAGE_MAX {
+                return Err(format!("{label}: {} bytes; an image is at most {} MB", size, IMAGE_MAX / (1024 * 1024)));
+            }
+            if sniff(&head) != Some(media_type) {
+                return Err(format!("{label}: its bytes are not a {media_type}"));
+            }
+            Ok(Image { media_type: media_type.to_string(), data: data.into(), size, name })
+        })
+        .collect()
+}
+
+/// The user line claude reads: the text alone as before, or the images'
+/// blocks first and then the text. A steer goes into the running turn:
+/// priority next, with its own uuid.
+pub fn user_line(text: &str, images: &[Image], steer: Option<&str>) -> Value {
+    let content = if images.is_empty() {
+        json!(text)
+    } else {
+        let mut c: Vec<Value> = images.iter().map(|i| json!({"type": "image", "source": {"type": "base64", "media_type": i.media_type, "data": &*i.data}})).collect();
+        if !text.trim().is_empty() {
+            c.push(json!({"type": "text", "text": text}));
+        }
+        Value::Array(c)
+    };
+    let mut v = json!({"type": "user", "message": {"role": "user", "content": content}});
+    if let Some(uuid) = steer {
+        v["priority"] = json!("next");
+        v["uuid"] = json!(uuid);
+    }
+    v
+}
+
+/// The control request that sets claude's effort: apply_flag_settings, as
+/// the real claude takes it (it accepts any level, so the relay checks).
+pub fn effort_request(level: &str) -> Result<Value, String> {
+    if !EFFORTS.contains(&level) {
+        return Err(format!("effort is one of {}", EFFORTS.join(", ")));
+    }
+    Ok(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": level}}))
+}
+
+/// The effort claude's command line sets, if any.
+pub fn effort_of(argv: &[String]) -> Option<String> {
+    argv.iter()
+        .enumerate()
+        .find_map(|(i, a)| a.strip_prefix("--effort=").map(str::to_string).or_else(|| (a == "--effort").then(|| argv.get(i + 1).cloned()).flatten()))
+        .filter(|e| EFFORTS.contains(&e.as_str()))
+}
+
+impl Turns {
+    /// claude says where it is with the message `uuid` (command_lifecycle).
+    /// Some(sent id) when that is a steer it started: if no turn runs, the
+    /// steer started one of its own.
+    pub fn steer_state(&mut self, uuid: &str, state: &str) -> Option<String> {
+        let i = self.steers.iter().position(|(u, _, _)| u == uuid)?;
+        if state == "queued" {
+            self.steers[i].2 = true;
+            return None;
+        }
+        matches!(state, "started" | "completed").then(|| self.steers.remove(i).1)
+    }
+
+    /// A steer claude queued and has not started: the queue waits for its
+    /// turn. One claude never reported queued holds nothing.
+    pub fn steer_waits(&self) -> bool {
+        self.steers.iter().any(|s| s.2)
+    }
+
+    /// claude acknowledged request `id`: an effort change takes hold.
+    pub fn acked(&mut self, id: &str, ok: bool) {
+        if self.effort_asked.as_ref().is_some_and(|(r, _)| r == id) {
+            let (_, level) = self.effort_asked.take().unwrap();
+            if ok {
+                self.effort = Some(level);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn images_are_checked_by_type_bytes_size_and_count() {
+        let ok = images(Some(&json!([{"media_type": "image/png", "data": PNG, "name": "dot.png"}]))).unwrap();
+        assert_eq!((ok[0].size, ok[0].name.as_str()), (70, "dot.png"));
+        assert_eq!(images(None).unwrap(), vec![]);
+        let bad = |v: Value| images(Some(&v)).unwrap_err();
+        assert!(bad(json!([{"media_type": "image/svg+xml", "data": PNG}])).contains("not an image type"));
+        assert!(bad(json!([{"media_type": "image/jpeg", "data": PNG, "name": "x.jpg"}])).contains("x.jpg: its bytes are not a image/jpeg"));
+        assert!(bad(json!([{"media_type": "image/png", "data": "not base64!"}])).contains("not base64"));
+        let big = format!("iVBORw0K{}", "A".repeat(IMAGE_MAX / 3 * 4 + 8));
+        assert!(bad(json!([{"media_type": "image/png", "data": big}])).contains("at most 5 MB"));
+        let many: Vec<Value> = (0..21).map(|_| json!({"media_type": "image/png", "data": PNG})).collect();
+        assert!(bad(Value::Array(many)).contains("at most 20"));
+    }
+
+    #[test]
+    fn a_user_line_puts_images_first_and_a_steer_goes_next() {
+        assert_eq!(user_line("hi", &[], None), json!({"type": "user", "message": {"role": "user", "content": "hi"}}), "no images: as before");
+        let im = images(Some(&json!([{"media_type": "image/png", "data": PNG}]))).unwrap();
+        let l = user_line("look", &im, Some("u-1"));
+        assert_eq!(l["message"]["content"][0]["type"], "image");
+        assert_eq!(l["message"]["content"][0]["source"]["media_type"], "image/png");
+        assert_eq!(l["message"]["content"][1], json!({"type": "text", "text": "look"}));
+        assert_eq!((l["priority"].as_str(), l["uuid"].as_str()), (Some("next"), Some("u-1")));
+        assert_eq!(im[0].meta().media_type, "image/png");
+    }
+
+    #[test]
+    fn effort_is_checked_and_read_from_the_command_line() {
+        assert_eq!(effort_request("high").unwrap()["settings"]["effortLevel"], "high");
+        assert!(effort_request("bogus").is_err());
+        let a = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(effort_of(&a("claude -p --effort xhigh")).as_deref(), Some("xhigh"));
+        assert_eq!(effort_of(&a("claude --effort=low")).as_deref(), Some("low"));
+        assert_eq!(effort_of(&a("claude -p")), None);
+        let mut t = Turns::default();
+        t.steers.push(("u1".into(), "s4".into(), false));
+        assert!(!t.steer_waits(), "unreported holds nothing");
+        assert_eq!(t.steer_state("u1", "queued"), None, "queued is not started");
+        assert!(t.steer_waits());
+        assert_eq!(t.steer_state("other", "started"), None);
+        assert_eq!(t.steer_state("u1", "started").as_deref(), Some("s4"));
+        assert!(t.steers.is_empty());
+        t.effort_asked = Some(("r1".into(), "max".into()));
+        t.acked("other", true);
+        assert_eq!(t.effort, None);
+        t.acked("r1", true);
+        assert_eq!(t.effort.as_deref(), Some("max"));
+    }
 
     #[test]
     fn numstat_reads_plain_renamed_and_binary_files() {

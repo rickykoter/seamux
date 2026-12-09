@@ -5,6 +5,7 @@
 // which Node runs as TypeScript.
 import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts";
 import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_t3_model.ts";
+import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_t3_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -191,6 +192,60 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   const fenced = chipBlock([{ id: "m", k: "comment", c: md! }]);
   ok("chipBlock: lines holding backticks get a longer fence", fenced.includes("README.md lines 3–4:\n`````\n+````js\n+x = `y`\n`````\nfix the fence"), fenced);
   ok("diffArgs: without a session, neither", diffArgs("/w", s, "turn", "")?.turn === null);
+}
+
+// ---- steer, the stash, images and effort (increment 4) ----
+{
+  const k = (key: string, m: Partial<{ metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean }> = {}) =>
+    ({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...m });
+  ok("steerKey: Cmd+Enter steers a running turn", steerKey(k("Enter", { metaKey: true }), true) === "steer");
+  ok("steerKey: Ctrl+Enter too", steerKey(k("Enter", { ctrlKey: true }), true) === "steer");
+  ok("steerKey: with no turn running it sends", steerKey(k("Enter", { metaKey: true }), false) === "send");
+  ok("steerKey: plain Enter, Shift or an IME is not a steer",
+    steerKey(k("Enter"), true) === null && steerKey(k("Enter", { metaKey: true, shiftKey: true }), true) === null && steerKey(k("Enter", { metaKey: true, isComposing: true }), true) === null);
+  ok("stashKey: Cmd+S and Ctrl+S, not Cmd+Shift+S or a plain s",
+    stashKey(k("s", { metaKey: true })) && stashKey(k("S", { ctrlKey: true })) && !stashKey(k("s", { metaKey: true, shiftKey: true })) && !stashKey(k("s")));
+
+  let st = stashPush([], "first draft", 1000);
+  st = stashPush(st, "second\nwith more", 2000);
+  st = stashPush(st, "first draft", 3000);
+  ok("stashPush: newest first, the same draft once", st.length === 2 && st[0].text === "first draft" && st[0].at === 3000 && st[1].text.startsWith("second"), st);
+  ok("stashPush: a blank draft is not kept", stashPush(st, "   ", 4000) === st);
+  let many = st;
+  for (let i = 0; i < 30; i++) many = stashPush(many, `d${i}`, 5000 + i);
+  ok("stashPush: at most STASH_MAX", many.length === STASH_MAX && many[0].text === "d29");
+  ok("stashRead: what was written comes back", JSON.stringify(stashRead(JSON.stringify(st))) === JSON.stringify(st));
+  ok("stashRead: junk is an empty stash", stashRead("{nope").length === 0 && stashRead(null).length === 0 && stashRead('[{"text":1}]').length === 0);
+  const l = stashLabel({ text: "  line one\nline two", at: 0 }, 90 * 60000);
+  ok("stashLabel: the first line and its age", l.text === "line one" && l.age === "2 h ago", l);
+  ok("stashLabel: just now, minutes, days",
+    stashLabel({ text: "x", at: 0 }, 20000).age === "just now" && stashLabel({ text: "x", at: 0 }, 5 * 60000).age === "5 min ago" && stashLabel({ text: "x", at: 0 }, 3 * 86400000).age === "3 d ago");
+
+  ok("imageWhyNot: a png under 5 MB goes", imageWhyNot("image/png", 70, 0) === "");
+  ok("imageWhyNot: an svg is refused, naming the types", imageWhyNot("image/svg+xml", 70, 0).includes("PNG, JPEG, GIF or WebP"));
+  ok("imageWhyNot: over 5 MB is refused", imageWhyNot("image/jpeg", IMAGE_MAX + 1, 0).includes("at most 5 MB"));
+  ok("imageWhyNot: the 21st is refused", imageWhyNot("image/png", 10, IMAGES_MAX).includes(`At most ${IMAGES_MAX}`));
+  ok("sizeText: bytes, KB, MB", sizeText(70) === "70 B" && sizeText(2048) === "2 KB" && sizeText(3 * 1024 * 1024) === "3.0 MB");
+  ok("imagesLine: one, or a count with names", imagesLine([{ name: "a.png", size: 1 }]) === "With a.png" && imagesLine([{ name: "a.png", size: 1 }, { size: 2 }]) === "With 2 images: a.png, image");
+  ok("effortName: each level has words", EFFORTS.map(effortName).join("|") === "Low effort|Medium effort|High effort|Extra high effort|Max effort" && effortName("") === "Default effort");
+
+  // The model keeps what the relay says of a steer, images and effort.
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, running: true, effort: "high", queue: [{ id: "q1", text: "later", held: false, images: [{ media_type: "image/png", size: 70, name: "q.png" }] }] });
+  ok("hello: the effort, and a queued message's images", c.effort === "high" && c.queue[0].images?.[0].name === "q.png", c.queue);
+  ev(c, { kind: "sent", id: "m1", text: "look", images: [{ media_type: "image/png", size: 70, name: "dot.png" }] });
+  ev(c, { kind: "sent", id: "s2", text: "go left", steer: true });
+  const users = c.items.filter((i) => i.k === "user") as Extract<typeof c.items[number], { k: "user" }>[];
+  ok("sent: a message's images and a steer are kept", users[0].images?.[0].name === "dot.png" && !users[0].steer && users[1].steer === true && !users[1].images, users);
+  apply(c, { op: "hello", next_seq: 5, running: false });
+  ok("hello: no effort said is unknown", c.effort === "");
+  ev(c, { kind: "turn_end", status: "completed" });
+  ok("turn_end: idle", !c.running);
+  const before = c.items.length;
+  ev(c, { kind: "command", command_uuid: "u1", state: "started" });
+  ok("command started with no turn running: a steer's own turn runs", c.running && c.items.length === before, c.items.length - before);
+  ev(c, { kind: "command", command_uuid: "u1", state: "completed" });
+  ok("command: draws nothing", c.items.length === before && !c.items.some((i) => i.k === "raw"));
 }
 
 console.log(`chat-t3 probe: ${pass} passed, ${fail} failed`);

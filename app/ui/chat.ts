@@ -45,6 +45,15 @@ export interface ChatExt {
   pills?(c: Chat): Node[];
   /** More of the status line below the feed. */
   status?(c: Chat): Node[];
+  /** What goes with the next send besides its text (images), or null. A
+   *  send with attachments may have no text. */
+  attachments?(): { images: unknown[] } | null;
+  /** The relay took the send. */
+  sent?(): void;
+  /** Words before the composer's hint. */
+  hint?(c: Chat): string;
+  /** More nodes for a message the person sent. */
+  user?(it: Extract<Item, { k: "user" }>): Node[];
 }
 
 // A page that starts (or reloads) owns no chat yet: attachments its last
@@ -510,7 +519,7 @@ export class ChatView {
       case "user": {
         const d = el("div", "chat-msg-u");
         if (it.sender !== "you") d.append(el("span", "chat-from", `from ${it.sender}`));
-        d.append(el("div", "chat-bubble", it.text));
+        d.append(el("div", "chat-bubble", it.text), ...(this.ext.user?.(it) ?? []));
         return d;
       }
       case "text": {
@@ -1045,7 +1054,7 @@ export class ChatView {
     const card = oldestWaiting(c);
     const keys = card && !this.box.value ? "1–9 answer the card · " : "";
     const stop = c.running ? "esc stops · " : "";
-    this.hint.textContent = off ? "" : `${keys}${stop}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
+    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
   }
 
   // ---- below the feed: gone, held, queue, status, composer ----
@@ -1136,11 +1145,14 @@ export class ChatView {
 
   private async send(): Promise<void> {
     const text = this.box.value;
-    if (!text.trim() || this.sending || this.box.disabled) return;
+    if (this.sending || this.box.disabled) return;
+    const more = this.ext.attachments?.() ?? null;
+    if (!text.trim() && !more) return;
     this.sending = true;
     this.drawDock();
     try {
-      await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null });
+      await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
+      this.ext.sent?.();
       // Cleared only once the relay took it: a refusal keeps the text.
       // What was typed meanwhile stays: only the sent text leaves the box.
       if (this.box.value === text) this.box.value = "";

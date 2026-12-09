@@ -449,3 +449,81 @@ fn undo_refuses_a_file_edited_after_the_revert() {
     assert_eq!(t3::prune(&d, "sess-1", 0, u64::MAX / 2, 1_700_000_000_001).unwrap(), 2);
     assert!(!t3::reverted(&d, "sess-1", "1700000000000-m1"));
 }
+
+// ---- send_now waits out the last turn's snapshot (increment 4, note nc644c928) ----
+
+static SLOW_GIT: Once = Once::new();
+
+/// A `git` ahead on PATH that takes 1.5 s over commit-tree in a repo whose
+/// .git holds `regatta-slow`, and is plain git everywhere else.
+fn slow_git() {
+    SLOW_GIT.call_once(|| {
+        let real = String::from_utf8(Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap();
+        let dir = std::env::temp_dir().join(format!("slow-git-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = commit-tree ] && [ -e .git/regatta-slow ] && sleep 1.5; done\nexec {} \"$@\"\n",
+            real.trim()
+        );
+        let w = dir.join("git");
+        std::fs::write(&w, script).unwrap();
+        std::fs::set_permissions(&w, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default());
+        std::env::set_var("PATH", path);
+    });
+}
+
+impl Client {
+    /// The reply to an op (ok or error); events read on the way are kept.
+    fn reply(&mut self, op: &str, secs: u64) -> Option<Value> {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            let mut line = String::new();
+            match self.r.read_line(&mut line) {
+                Ok(0) => return None,
+                Ok(_) => {
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if v["op"] == "event" {
+                        self.events.push(v["event"].clone());
+                    } else if (v["op"] == "ok" || v["op"] == "error") && v["ref"] == op {
+                        return Some(v);
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+        None
+    }
+}
+
+#[test]
+fn send_now_waits_out_the_last_turns_snapshot_and_then_sends() {
+    let d = repo("settle-wait");
+    slow_git();
+    std::fs::write(d.join(".git/regatta-slow"), "").unwrap();
+    let s = sock();
+    let relay = start(&s, &d);
+    let mut a = Client::new(&s);
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "before", 15).expect("the turn's before snapshot");
+    a.send(json!({"op": "send", "text": "two"}));
+    let q = a.until(kind("queued"), 10).expect("queued");
+    // A stop holds the queue; the after snapshot is now being taken, slowly.
+    a.send(json!({"op": "interrupt"}));
+    a.until(|e| e["kind"] == "queued" && e["held"] == true, 10).expect("held after the stop");
+    assert!(!a.events.iter().any(|e| e["kind"] == "checkpoint" && e["phase"] == "after"), "the after snapshot is still being taken");
+    let t0 = Instant::now();
+    a.send(json!({"op": "send_now", "id": q["id"]}));
+    let r = a.reply("send_now", 20).expect("a reply");
+    assert_eq!(r["op"], "ok", "send_now waits instead of refusing: {r}");
+    assert!(t0.elapsed() >= Duration::from_millis(500), "it waited for the snapshot ({:?})", t0.elapsed());
+    let sent = a.until(|e| e["kind"] == "sent" && e["text"] == "two", 10).expect("the held message went");
+    let after = a.events.iter().find(|e| e["kind"] == "checkpoint" && e["phase"] == "after").cloned().expect("the after snapshot");
+    assert!(after["seq"].as_u64() < sent["seq"].as_u64(), "it went after the snapshot");
+    let next = a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "before" && e["sent_id"] == sent["id"], 15).expect("its own before");
+    // Its before is a fresh snapshot of the same tree (a new commit id).
+    let tree = |c: &Value| git(&d, &["rev-parse", &format!("{}^{{tree}}", c.as_str().unwrap())]);
+    assert_eq!(tree(&next["commit"]), tree(&after["commit"]), "and starts from what the last turn left");
+    a.send(json!({"op": "interrupt"}));
+    relay.stop();
+}

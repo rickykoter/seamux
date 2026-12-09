@@ -1681,7 +1681,7 @@ function chatOf(surface, own) {
 function chatEmit(c, e) {
   const ev = { ...e, seq: c.next++ };
   for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent", "task_id"]) {
-    if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
+    if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled", "control_ack"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
   }
   if (ev.kind === "init") {
     if (c.own) ev.session_id = c.own;
@@ -1771,9 +1771,13 @@ function chatStep(c, delay, now) {
   else c.playing = step;
 }
 
-function chatStart(c, text, sender) {
+// chat-t3: images as the relay names them in events: never their bytes.
+const chatImgMeta = (images) => (images ?? []).map(({ media_type, data, name }) => ({ media_type, size: Math.floor((data.length * 3) / 4), ...(name ? { name } : {}) }));
+
+function chatStart(c, text, sender, images) {
   const id = `m${c.next}`;
-  chatEmit(c, { kind: "sent", id, text, ...(sender ? { sender } : {}) });
+  const metas = chatImgMeta(images);
+  chatEmit(c, { kind: "sent", id, text, ...(sender ? { sender } : {}), ...(metas.length ? { images: metas } : {}) });
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
   const at = (c.turns - 1) % turns.length;
@@ -1861,23 +1865,33 @@ const chatHandlers = {
     const id = chatNext++;
     const send = (m) => onEvent?.onmessage?.(m);
     send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
-           pending: [...c.pending.values()], queue: c.queue, running: c.running });
+           pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null });
     for (const e of c.log) if (after == null || e.seq > after) send({ op: "event", event: e });
     c.listeners.set(id, send);
     return id;
   },
   chat_reset: () => { for (const c of chats.values()) c.listeners.clear(); return null; },
   chat_detach: ({ id }) => { for (const c of chats.values()) c.listeners.delete(id); return null; },
-  chat_send: ({ surfaceId, text, sender }) => {
+  chat_send: ({ surfaceId, text, sender, images }) => {
     const c = chatOf(surfaceId);
+    const metas = chatImgMeta(images);
     if (c.running) {
-      const q = { id: `q${c.next}`, text, held: false, sender: sender ?? null };
+      const q = { id: `q${c.next}`, text, held: false, sender: sender ?? null, ...(metas.length ? { images: metas } : {}) };
       c.queue.push(q);
       chatEmit(c, { kind: "queued", ...q });
       return { queued: q.id };
     }
-    chatStart(c, text, sender);
+    chatStart(c, text, sender, images);
     return {};
+  },
+  // chat-t3: a steer goes into the running turn; refused when none runs.
+  chat_steer: ({ surfaceId, text, sender, images }) => {
+    const c = chatOf(surfaceId);
+    if (!c.running) throw "no turn is running: send it instead";
+    const metas = chatImgMeta(images);
+    const id = `s${c.next}`;
+    chatEmit(c, { kind: "sent", id, text, steer: true, ...(sender ? { sender } : {}), ...(metas.length ? { images: metas } : {}) });
+    return { sent: id };
   },
   chat_answer: ({ surfaceId, requestId, by }) => {
     const c = chatOf(surfaceId);
@@ -1921,7 +1935,21 @@ const chatHandlers = {
     chatStart(c, q.text, q.sender);
     return {};
   },
-  chat_set: () => ({}),
+  chat_set: ({ surfaceId, effort }) => {
+    // chat-t3: effort, as the relay checks it.
+    if (effort !== undefined) {
+      if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) throw "effort is one of low, medium, high, xhigh, max";
+      const c = chatOf(surfaceId);
+      const request_id = `effort-${c.next}`;
+      // As claude does: the level holds once it acknowledges the request.
+      setTimeout(() => {
+        c.effort = effort;
+        chatEmit(c, { kind: "control_ack", request_id, ok: true });
+      }, 80);
+      return { request_id };
+    }
+    return {};
+  },
   // chat-t3 (chat_t3_app.rs): a card's diff, and its range as a review.
   chat_diff: async ({ scope, before, after, commit, turn }) => {
     await wait(250);

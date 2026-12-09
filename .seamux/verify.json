@@ -117,6 +117,7 @@
     "run": "cargo build --manifest-path app/Cargo.toml -q -p seamux-cli && python3 app/crates/crew-core/tests/fixtures/chat/record.py --check",
     "match": ["app/crates/crew-core/src/chat/**", "app/crates/crew-core/tests/fixtures/chat/**"], "default": false,
     "note": "drives the installed claude headless on Haiku through each chat fixture scenario and checks that chat::model still knows every line it prints (no raw events, each scenario's events). A few Haiku turns of real spend, so name it on purpose; record.py --write re-records the fixtures" },
+  {"id": "chat-real-relay", "kind": "test", "tier": "expensive", "run": "cargo build --manifest-path app/Cargo.toml -q -p seamux-cli && python3 app/crates/crew-core/tests/fixtures/chat/record.py --check --through-relay", "match": ["app/crates/crew-core/src/chat/**", "app/crates/crew-core/tests/fixtures/chat/**"], "default": false, "note": "the chat-real scenarios through seamux chat-relay --stdio: the installed claude on Haiku takes the lines the relay writes (a steer, images, effort). Real model spend, a few Haiku turns: named on purpose."},
   { "id": "seamux-mods-tsc", "pack": "seamux@1.7.0", "kind": "test",
     "run": "cp -R \"$(ls -d ~/.claude/plugins/cache/seamux/seamux-mods/*/ | sort -V | tail -1).claude-plugin/types\" seamux-mods/.claude-plugin/ && npx -y -p typescript@5 tsc -p seamux-mods",
     "match": ["seamux-mods/**"], "default": true },

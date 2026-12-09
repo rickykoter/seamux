@@ -11,14 +11,16 @@ export type Ev = { seq: number; kind: string; [k: string]: unknown };
 
 /** A line from the relay. */
 export type Line =
-  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean }
+  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null }
   | { op: "event"; event: Ev }
   | { op: "relay_gone" }
   | { op: string; [k: string]: unknown };
 
 /** A message waiting for the running turn (held: a Stop holds it until
  *  the person sends or cancels it). */
-export type Queued = { id: string; text: string; held: boolean; sender?: unknown };
+/** An image that went with a message, as the relay names it (chat-t3). */
+export type ImageMeta = { media_type: string; size: number; name?: string };
+export type Queued = { id: string; text: string; held: boolean; sender?: unknown; images?: ImageMeta[] };
 
 /** A tool call's card: what it was asked, what came back, and what a hook
  *  or a subagent said about it. A subagent's own steps are its children. */
@@ -41,7 +43,7 @@ export type Tool = {
 /** One entry of the feed, in the order it came. `key` names it for the
  *  page, which redraws only the entries an event changed. */
 export type Item =
-  | { k: "user"; key: string; id: string; text: string; sender: string }
+  | { k: "user"; key: string; id: string; text: string; sender: string; images?: ImageMeta[]; steer?: boolean }
   | { k: "text"; key: string; text: string; done: boolean }
   | { k: "thinking"; key: string; text: string; done: boolean }
   | Tool
@@ -73,6 +75,8 @@ export type Chat = {
   mode: string;
   /** The mode Claude started in: the pill keeps auto when it was that. */
   firstMode: string;
+  /** The effort level claude runs at, from the relay's hello (chat-t3); "" unknown. */
+  effort: string;
   cwd: string;
   version: string;
   commands: Command[];
@@ -118,7 +122,7 @@ export type Chat = {
 
 export function fresh(): Chat {
   return {
-    items: [], last: -1, session: "", model: "", mode: "", firstMode: "", cwd: "", version: "",
+    items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
@@ -247,6 +251,7 @@ export function apply(c: Chat, line: Line): Change {
     }
     c.gone = false;
     c.running = !!h.running;
+    c.effort = typeof h.effort === "string" ? h.effort : "";
     c.queue = (h.queue ?? []).map((q) => ({ ...q }));
     c.pending = new Map((h.pending ?? []).map((e) => [str(e.request_id), e]));
     // A card still waiting whose event the replay no longer holds: draw it.
@@ -435,12 +440,13 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     }
     case "sent":
-      add({ k: "user", key: serial(`user:${str(e.id)}`), id: str(e.id), text: str(e.text), sender: senderName(e.sender) });
+      add({ k: "user", key: serial(`user:${str(e.id)}`), id: str(e.id), text: str(e.text), sender: senderName(e.sender),
+        ...(Array.isArray(e.images) && e.images.length ? { images: e.images as ImageMeta[] } : {}), ...(e.steer === true ? { steer: true } : {}) });
       c.running = true;
       ch.state = true;
       return;
     case "queued": {
-      const q: Queued = { id: str(e.id), text: str(e.text), held: !!e.held, sender: e.sender };
+      const q: Queued = { id: str(e.id), text: str(e.text), held: !!e.held, sender: e.sender, ...(Array.isArray(e.images) && e.images.length ? { images: e.images as ImageMeta[] } : {}) };
       const at = c.queue.findIndex((x) => x.id === q.id);
       if (at >= 0) c.queue[at] = q;
       else c.queue.push(q);
@@ -491,9 +497,18 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     }
     default:
-      // control_ack and rate_limit draw nothing; a kind this page does not
-      // know yet is kept as raw, so nothing Claude said is dropped.
+      // control_ack, rate_limit and command (where claude is with a steer)
+      // draw nothing; a kind this page does not know yet is kept as raw, so
+      // nothing Claude said is dropped.
       if (e.kind === "control_ack" || e.kind === "rate_limit") return;
+      if (e.kind === "command") {
+        // A steer that came too late for its turn starts the next one.
+        if (e.state === "started" && !c.running) {
+          c.running = true;
+          ch.state = true;
+        }
+        return;
+      }
       add({ k: "raw", key: serial("raw"), line: JSON.stringify(e) });
   }
 }
