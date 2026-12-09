@@ -141,6 +141,8 @@ pub fn resume_chat(sock: &Path, text: &str) -> Result<(), String> {
     let Some(q) = r.get("queued").and_then(serde_json::Value::as_str) else { return Ok(()) };
     let back = match c.call("cancel", serde_json::json!({"op": "cancel", "id": q})) {
         Ok(_) => "taken back",
+        // The turn ended between the send and the cancel: it went out.
+        Err(e) if e.contains("no such queued message") => return Ok(()),
         Err(_) => "left queued (it could not be taken back)",
     };
     Err(format!("the chat had a turn running or a message waiting, so the resume was {back}"))

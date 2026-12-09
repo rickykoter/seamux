@@ -194,14 +194,15 @@ struct Client {
     id: u64,
     /// A line, and whether it counts toward the backlog limit: hello's
     /// replay does not, so a long session can still be attached to.
-    tx: std::sync::mpsc::Sender<(String, bool)>,
+    /// Lines are shared, not copied: a replay only counts references.
+    tx: std::sync::mpsc::Sender<(Arc<str>, bool)>,
     backlog: Arc<std::sync::atomic::AtomicUsize>,
     conn: UnixStream,
 }
 
 impl Client {
     /// Queue a line; false when the client is gone or too far behind.
-    fn push(&self, line: String) -> bool {
+    fn push(&self, line: Arc<str>) -> bool {
         use std::sync::atomic::Ordering;
         if self.backlog.fetch_add(1, Ordering::SeqCst) >= CLIENT_BACKLOG {
             let _ = self.conn.shutdown(std::net::Shutdown::Both);
@@ -211,12 +212,12 @@ impl Client {
     }
 
     /// Queue a replay line: bounded by the replay log, not the backlog.
-    fn push_replay(&self, line: String) -> bool {
+    fn push_replay(&self, line: Arc<str>) -> bool {
         self.tx.send((line, false)).is_ok()
     }
 }
 
-fn writer(mut out: UnixStream, rx: std::sync::mpsc::Receiver<(String, bool)>, backlog: Arc<std::sync::atomic::AtomicUsize>) {
+fn writer(mut out: UnixStream, rx: std::sync::mpsc::Receiver<(Arc<str>, bool)>, backlog: Arc<std::sync::atomic::AtomicUsize>) {
     for (line, counted) in rx {
         if counted {
             backlog.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -390,7 +391,7 @@ impl State {
             _ => {}
         }
         let line: Arc<str> = json!({"op": "event", "event": e}).to_string().into();
-        self.clients.retain(|c| c.push(line.to_string()));
+        self.clients.retain(|c| c.push(line.clone()));
         if matches!(e.body, Body::TextDelta { .. } | Body::ThinkingDelta { .. }) {
             self.streaming.push((e, line));
             return;
@@ -762,7 +763,7 @@ fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&
 fn send(chan: &Option<Client>, out: &mut UnixStream, v: Value) {
     match chan {
         Some(c) => {
-            c.push(v.to_string());
+            c.push(v.to_string().into());
         }
         None => {
             let _ = writeln!(out, "{v}");
@@ -791,7 +792,7 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             let after = v.get("after").and_then(Value::as_u64);
             let replay = v.get("replay").and_then(Value::as_bool) != Some(false);
             let full = v.get("role").and_then(Value::as_str) != Some("read");
-            let (tx, rx) = std::sync::mpsc::channel::<(String, bool)>();
+            let (tx, rx) = std::sync::mpsc::channel::<(Arc<str>, bool)>();
             let backlog = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let Ok(w) = out.try_clone() else { return };
             let Ok(conn2) = out.try_clone() else { return };
@@ -806,13 +807,13 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             let pending: Vec<Value> = st.pending_list().into_iter().map(|e| json!(e)).collect();
             let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender})).collect();
             mine.push(json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
-                "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string());
+                "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string().into());
             // Replay and registration under one lock, so no event falls
             // between them; the lines only go into the client's channel here.
-            // The lines were encoded when each event came: only copied here.
+            // The lines were encoded when each event came: shared here.
             let kept = if replay { st.replay(after) } else { Vec::new() };
             for l in kept {
-                mine.push_replay(l.to_string());
+                mine.push_replay(l);
             }
             let Ok(conn3) = mine.conn.try_clone() else { return };
             st.clients.push(Client { id, tx, backlog, conn: conn3 });
