@@ -573,6 +573,7 @@
   let hostCanPost = false, hostCanEdit = false;
   let ghNotes = {};
   const editingGhNote = new Set();
+  const ghNoteDrafts = new Map();
   const canPickItem = x => hosted && !x.gh && isOpen(x) &&
     (x.id.startsWith("f") ? (hostCanEdit || (hostCanPost && unposted(x))) : (hostCanPost && unposted(x)));
   const canNoteItem = x => hosted && !x.gh && isOpen(x) && hostCanPost && !prDone() && unposted(x);
@@ -600,12 +601,14 @@
       if (!picked.has(id)) picked.add(id);
     } else delete ghNotes[id];
     editingGhNote.delete(id);
+    ghNoteDrafts.delete(id);
     if (hosted) window.parent.postMessage({ lookout: "itemNote", id, text: clean }, hostOrigin);
     redrawCards([id]);
     drawPR();
   }
   function openGhNote(id) {
     editingGhNote.add(id);
+    if (!ghNoteDrafts.has(id)) ghNoteDrafts.set(id, ghNotes[id] || "");
     openCard(id);
     const ta = document.querySelector(`[data-item="${CSS.escape(id)}"] .gh-note-input`);
     if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch { /* ignore */ } }
@@ -626,16 +629,18 @@
     const saved = ghNotes[x.id] || "";
     if (editingGhNote.has(x.id)) {
       const ta = el("textarea", { class: "gh-note-input", rows: 2, "data-note-for": x.id, placeholder: "Add your commentary to include with this comment on GitHub…" });
-      ta.value = saved;
+      ta.value = ghNoteDrafts.has(x.id) ? ghNoteDrafts.get(x.id) : saved;
+      ta.addEventListener("input", () => { ghNoteDrafts.set(x.id, ta.value); });
       const save = () => saveGhNote(x.id, ta.value);
-      const cancel = () => { editingGhNote.delete(x.id); redrawCards([x.id]); };
+      const cancel = () => { editingGhNote.delete(x.id); ghNoteDrafts.delete(x.id); redrawCards([x.id]); };
       ta.addEventListener("keydown", e => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
         else if (e.key === "Escape" && $("keys").hidden) { e.preventDefault(); cancel(); }
       });
+      const hint = x.id.startsWith("f") ? "Shown above the finding when posted" : "Appended below your comment when posted";
       return el("div", { class: "gh-note-edit" },
         el("div", { class: "gh-note-head" }, ghMark(), "Commentary for GitHub",
-          el("span", { class: "gh-note-hint" }, "Shown above the finding when posted")),
+          el("span", { class: "gh-note-hint" }, hint)),
         ta,
         el("div", { class: "buttons" },
           el("button", { type: "button", class: "primary", onclick: save }, "Save note"),
