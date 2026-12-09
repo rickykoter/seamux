@@ -141,7 +141,8 @@ pub fn resume_chat(sock: &Path, text: &str) -> Result<(), String> {
     let Some(q) = r.get("queued").and_then(serde_json::Value::as_str) else { return Ok(()) };
     let back = match c.call("cancel", serde_json::json!({"op": "cancel", "id": q})) {
         Ok(_) => "taken back",
-        // The turn ended between the send and the cancel: it went out.
+        // Gone before the cancel: the turn ended and it went out, or a
+        // person sent it (or cancelled it) by hand. Either way, not ours now.
         Err(e) if e.contains("no such queued message") => return Ok(()),
         Err(_) => "left queued (it could not be taken back)",
     };
