@@ -23,8 +23,10 @@ pub struct Event {
     pub seq: u64,
     #[serde(flatten)]
     pub body: Body,
-    /// The stream-json line this event was made from; None for events the
-    /// relay makes itself (answered, queued, sent).
+    /// The stream-json line this event was made from, on the first event a
+    /// line makes (the rest of that line's events follow it in seq). None for
+    /// later events of the same line, for a Raw event (its body holds the
+    /// line), and for events the relay makes itself (answered, queued, sent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
 }
@@ -103,12 +105,15 @@ pub enum Body {
     /// id and index.
     Text {
         message_id: String,
+        index: u64,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
     },
+    /// A finished thinking block; replaces its deltas as Text does.
     Thinking {
         message_id: String,
+        index: u64,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
@@ -166,6 +171,9 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_use_id: Option<String>,
     },
+    /// Claude withdrew a permission or question it had asked (an interrupt,
+    /// usually): its card closes unanswered.
+    Cancelled { request_id: String },
     /// A permission or question was answered (made by the relay; the first
     /// answer wins and every client hears it).
     Answered {
@@ -298,7 +306,10 @@ fn turn_status(v: &Value) -> TurnStatus {
         return TurnStatus::Completed;
     }
     let text = s(v, "result").to_lowercase();
-    if n(v, "api_error_status") == 429 || text.contains("usage limit") || text.contains("rate limit") {
+    // 429 is the API's own word for a limit; a usage-limit message is how
+    // Claude Code words the subscription's. A failure that only quotes
+    // "rate limit" is a failure.
+    if n(v, "api_error_status") == 429 || text.contains("usage limit") {
         return TurnStatus::Limited;
     }
     if s(v, "subtype") == "error_during_execution" && reason.is_empty() {
@@ -314,6 +325,9 @@ pub struct Parser {
     /// The message each stream_event belongs to, by its parent (subagents
     /// stream beside the main thread).
     current: std::collections::HashMap<Option<String>, String>,
+    /// The index of the block streaming now, by parent: the finished block
+    /// Claude Code prints next is that one.
+    block: std::collections::HashMap<Option<String>, u64>,
 }
 
 impl Parser {
@@ -346,10 +360,12 @@ impl Parser {
         };
         bodies
             .into_iter()
-            .map(|body| {
+            .enumerate()
+            .map(|(i, body)| {
                 let seq = self.next;
                 self.next += 1;
-                Event { seq, body, raw: Some(line.to_string()) }
+                let raw = (i == 0 && !matches!(body, Body::Raw { .. })).then(|| line.to_string());
+                Event { seq, body, raw }
             })
             .collect()
     }
@@ -360,11 +376,11 @@ impl Parser {
         match v.get("type")?.as_str()? {
             "system" => self.system(v),
             "stream_event" => self.stream(v.get("event")?, parent),
-            "assistant" => Some(assistant(v.get("message")?, parent)),
+            "assistant" => Some(self.assistant(v.get("message")?, parent)),
             "user" => Some(user(v, parent)),
             "control_request" => control_request(v),
             "control_response" => control_response(v.get("response")?),
-            "control_cancel_request" => Some(Vec::new()),
+            "control_cancel_request" => Some(vec![Body::Cancelled { request_id: s(v, "request_id") }]),
             "rate_limit_event" => {
                 let info = v.get("rate_limit_info")?.clone();
                 Some(vec![Body::RateLimit { status: s(&info, "status"), info }])
@@ -421,6 +437,33 @@ impl Parser {
         })
     }
 
+    /// A finished message, or with partial messages on, one finished block of
+    /// it: that block's index is the one streaming now. Without a stream
+    /// (partial messages off) blocks are numbered in order.
+    fn assistant(&mut self, m: &Value, parent: Option<String>) -> Vec<Body> {
+        let message_id = s(m, "id");
+        let blocks: Vec<&Value> = m.get("content").and_then(Value::as_array).into_iter().flatten().collect();
+        let streamed = blocks.len() == 1 && self.current.get(&parent) == Some(&message_id);
+        let mut out = Vec::new();
+        for (i, b) in blocks.into_iter().enumerate() {
+            let index = if streamed { self.block.get(&parent).copied().unwrap_or(0) } else { i as u64 };
+            match b.get("type").and_then(Value::as_str) {
+                Some("text") => out.push(Body::Text { message_id: message_id.clone(), index, text: s(b, "text"), parent: parent.clone() }),
+                Some("thinking") => out.push(Body::Thinking { message_id: message_id.clone(), index, text: s(b, "thinking"), parent: parent.clone() }),
+                Some("tool_use") => out.push(Body::ToolCall {
+                    id: s(b, "id"),
+                    name: s(b, "name"),
+                    input: b.get("input").cloned().unwrap_or(Value::Null),
+                    message_id: message_id.clone(),
+                    parent: parent.clone(),
+                }),
+                Some("redacted_thinking") => {}
+                _ => out.push(Body::Raw { line: b.to_string() }),
+            }
+        }
+        out
+    }
+
     fn stream(&mut self, e: &Value, parent: Option<String>) -> Option<Vec<Body>> {
         Some(match e.get("type")?.as_str()? {
             "message_start" => {
@@ -439,31 +482,23 @@ impl Parser {
                     _ => return None,
                 }
             }
-            "content_block_start" | "content_block_stop" | "message_delta" | "message_stop" | "ping" => Vec::new(),
+            "content_block_start" => {
+                self.block.insert(parent, n(e, "index"));
+                Vec::new()
+            }
+            "message_stop" => {
+                // A finished subagent message frees its entries, so the maps
+                // do not grow for the life of a long session.
+                if parent.is_some() {
+                    self.current.remove(&parent);
+                    self.block.remove(&parent);
+                }
+                Vec::new()
+            }
+            "content_block_stop" | "message_delta" | "ping" => Vec::new(),
             _ => return None,
         })
     }
-}
-
-fn assistant(m: &Value, parent: Option<String>) -> Vec<Body> {
-    let message_id = s(m, "id");
-    let mut out = Vec::new();
-    for b in m.get("content").and_then(Value::as_array).into_iter().flatten() {
-        match b.get("type").and_then(Value::as_str) {
-            Some("text") => out.push(Body::Text { message_id: message_id.clone(), text: s(b, "text"), parent: parent.clone() }),
-            Some("thinking") => out.push(Body::Thinking { message_id: message_id.clone(), text: s(b, "thinking"), parent: parent.clone() }),
-            Some("tool_use") => out.push(Body::ToolCall {
-                id: s(b, "id"),
-                name: s(b, "name"),
-                input: b.get("input").cloned().unwrap_or(Value::Null),
-                message_id: message_id.clone(),
-                parent: parent.clone(),
-            }),
-            Some("redacted_thinking") => {}
-            _ => out.push(Body::Raw { line: b.to_string() }),
-        }
-    }
-    out
 }
 
 fn user(v: &Value, parent: Option<String>) -> Vec<Body> {
@@ -599,8 +634,14 @@ pub fn main(args: &[String]) -> i32 {
     let mut raws = 0;
     let out = std::io::stdout();
     let mut out = out.lock();
-    for line in input.lines() {
-        let Ok(line) = line else { break };
+    for (i, line) in input.lines().enumerate() {
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("chat-model: line {}: {e}", i + 1);
+                return 2;
+            }
+        };
         for mut e in p.line(&line) {
             if matches!(e.body, Body::Raw { .. }) {
                 raws += 1;

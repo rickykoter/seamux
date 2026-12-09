@@ -72,13 +72,63 @@ fn no_fixture_line_becomes_raw() {
 }
 
 #[test]
-fn every_event_keeps_its_line_and_numbers_run_in_order() {
+fn each_line_s_first_event_keeps_the_line_and_numbers_run_in_order() {
     for name in FIXTURES {
-        let events = parse(name);
-        for (i, e) in events.iter().enumerate() {
-            assert_eq!(e.seq, i as u64, "{name}: seq");
-            let raw = e.raw.as_deref().unwrap_or_else(|| panic!("{name}: event {i} has no raw line"));
-            assert!(serde_json::from_str::<serde_json::Value>(raw).is_ok(), "{name}: raw is a stream-json line");
+        let text = std::fs::read_to_string(dir().join(format!("{name}.jsonl"))).unwrap();
+        let mut p = Parser::default();
+        let mut seq = 0;
+        for line in text.lines() {
+            for (i, e) in p.line(line).into_iter().enumerate() {
+                assert_eq!(e.seq, seq, "{name}: seq");
+                seq += 1;
+                let first_known = i == 0 && !matches!(e.body, Body::Raw { .. });
+                assert_eq!(e.raw.as_deref(), first_known.then_some(line.trim()), "{name}: raw on a line's first event only");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_withdrawn_request_closes_its_card() {
+    let events = parse("interrupt-permission");
+    let asked = events.iter().find_map(|e| match &e.body {
+        Body::Permission { request_id, .. } => Some(request_id.clone()),
+        _ => None,
+    });
+    let cancelled = events.iter().find_map(|e| match &e.body {
+        Body::Cancelled { request_id } => Some(request_id.clone()),
+        _ => None,
+    });
+    assert!(asked.is_some());
+    assert_eq!(cancelled, asked);
+}
+
+#[test]
+fn a_finished_block_names_the_index_its_deltas_streamed_at() {
+    // interrupt-stream's second turn thinks (block 0), then answers (block 1).
+    let events = parse("interrupt-stream");
+    let last_msg = events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.body {
+            Body::Text { message_id, .. } => Some(message_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let pairs: Vec<(String, u64)> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Thinking { message_id, index, .. } if *message_id == last_msg => Some(("thinking".into(), *index)),
+            Body::Text { message_id, index, .. } if *message_id == last_msg => Some(("text".into(), *index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pairs, [("thinking".to_string(), 0), ("text".to_string(), 1)]);
+    for e in &events {
+        if let Body::TextDelta { message_id, index, .. } = &e.body {
+            if *message_id == last_msg {
+                assert_eq!(*index, 1, "the text deltas stream at the index the finished Text names");
+            }
         }
     }
 }
@@ -184,6 +234,7 @@ fn unknown_and_broken_lines_survive_as_raw() {
     for (e, want) in [(&a, r#"{"type":"brand_new_thing","x":1}"#), (&b, "not json"), (&c, r#"{"type":"system","subtype":"brand_new_subtype"}"#)] {
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].body, Body::Raw { line: want.to_string() });
+        assert_eq!(e[0].raw, None, "a raw event holds its line once, in its body");
     }
     assert_eq!([a[0].seq, b[0].seq, c[0].seq], [0, 1, 2]);
     assert!(p.line("   ").is_empty());
@@ -208,10 +259,14 @@ fn a_limit_and_an_api_error_end_a_turn_differently() {
     };
     let limited = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429","duration_ms":1,"num_turns":1}"#;
     let failed = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"API Error: 529 overloaded","duration_ms":1,"num_turns":1}"#;
+    let quoted = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":500,"result":"upstream said: rate limit config missing","duration_ms":1,"num_turns":1}"#;
+    let usage = r#"{"type":"result","subtype":"success","is_error":true,"result":"Claude usage limit reached. Your limit will reset at 6pm","duration_ms":1,"num_turns":1}"#;
     let max = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"duration_ms":1,"num_turns":9}"#;
     assert_eq!(status(&mut p, limited), Some(TurnStatus::Limited));
     assert_eq!(status(&mut p, failed), Some(TurnStatus::Failed));
     assert_eq!(status(&mut p, max), Some(TurnStatus::Failed));
+    assert_eq!(status(&mut p, quoted), Some(TurnStatus::Failed));
+    assert_eq!(status(&mut p, usage), Some(TurnStatus::Limited));
 }
 
 #[test]

@@ -4,8 +4,9 @@
 {"seq":3,"kind":"tool_call","id":"toolu_017x54W31ro3j4ZUBRKbtPxN","name":"Bash","input":{"command":"touch waiting-on-you.txt","description":"Create empty file waiting-on-you.txt"},"message_id":"msg_011ChqGWqgjYBFm6VY6Svf8R"}
 {"seq":4,"kind":"rate_limit","status":"allowed","info":{"status":"allowed","resetsAt":0,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.18,"resetsAt":1796793600,"status":"allowed"},"seven_day":{"utilization":0.66,"resetsAt":1796983200,"status":"allowed"}}}}
 {"seq":5,"kind":"permission","request_id":"00000000-0000-4000-8000-000000000019","tool":"Bash","input":{"command":"touch waiting-on-you.txt","description":"Create empty file waiting-on-you.txt"},"description":"Create empty file waiting-on-you.txt","suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch waiting-on-you.txt"}],"behavior":"allow","destination":"localSettings"},{"type":"addDirectories","directories":["/work"],"destination":"session"},{"type":"setMode","mode":"acceptEdits","destination":"session"}],"blocked_path":"/work/waiting-on-you.txt","tool_use_id":"toolu_017x54W31ro3j4ZUBRKbtPxN"}
-{"seq":6,"kind":"control_ack","request_id":"00000000-0000-4000-8000-000000000020","ok":true}
-{"seq":7,"kind":"tool_result","tool_use_id":"toolu_017x54W31ro3j4ZUBRKbtPxN","content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.","is_error":true}
-{"seq":8,"kind":"note","text":"[Request interrupted by user for tool use]"}
-{"seq":9,"kind":"usage","input_tokens":2,"output_tokens":93,"cache_read_tokens":13500,"cache_creation_tokens":7831,"cost_usd":0.0017479}
-{"seq":10,"kind":"turn_end","status":"interrupted","reason":"aborted_tools","duration_ms":1687,"num_turns":3}
+{"seq":6,"kind":"cancelled","request_id":"00000000-0000-4000-8000-000000000019"}
+{"seq":7,"kind":"control_ack","request_id":"00000000-0000-4000-8000-000000000020","ok":true}
+{"seq":8,"kind":"tool_result","tool_use_id":"toolu_017x54W31ro3j4ZUBRKbtPxN","content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.","is_error":true}
+{"seq":9,"kind":"note","text":"[Request interrupted by user for tool use]"}
+{"seq":10,"kind":"usage","input_tokens":2,"output_tokens":93,"cache_read_tokens":13500,"cache_creation_tokens":7831,"cost_usd":0.0017479}
+{"seq":11,"kind":"turn_end","status":"interrupted","reason":"aborted_tools","duration_ms":1687,"num_turns":3}

@@ -18,6 +18,6 @@
 {"seq":17,"kind":"text_delta","message_id":"msg_011ChqGUEW6XRzwDZNDztDgT","index":0,"text":" so `"}
 {"seq":18,"kind":"text_delta","message_id":"msg_011ChqGUEW6XRzwDZNDztDgT","index":0,"text":"echo DENYME` did"}
 {"seq":19,"kind":"text_delta","message_id":"msg_011ChqGUEW6XRzwDZNDztDgT","index":0,"text":" not run."}
-{"seq":20,"kind":"text","message_id":"msg_011ChqGUEW6XRzwDZNDztDgT","text":"The bash command was refused: a `demo-guard` PreToolUse hook blocks any command that names DENYME, so `echo DENYME` did not run."}
+{"seq":20,"kind":"text","message_id":"msg_011ChqGUEW6XRzwDZNDztDgT","index":0,"text":"The bash command was refused: a `demo-guard` PreToolUse hook blocks any command that names DENYME, so `echo DENYME` did not run."}
 {"seq":21,"kind":"usage","input_tokens":4,"output_tokens":131,"cache_read_tokens":34839,"cache_creation_tokens":12147,"cost_usd":0.0028436900000000003}
 {"seq":22,"kind":"turn_end","status":"completed","reason":"completed","result":"The bash command was refused: a `demo-guard` PreToolUse hook blocks any command that names DENYME, so `echo DENYME` did not run.","duration_ms":2487,"num_turns":2}

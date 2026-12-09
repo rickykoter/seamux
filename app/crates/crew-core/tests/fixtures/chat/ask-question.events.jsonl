@@ -8,6 +8,6 @@
 {"seq":7,"kind":"status","status":"requesting"}
 {"seq":8,"kind":"message_start","message_id":"msg_011ChqGUWq7ZhV6cKPr5o245"}
 {"seq":9,"kind":"text_delta","message_id":"msg_011ChqGUWq7ZhV6cKPr5o245","index":0,"text":"Green."}
-{"seq":10,"kind":"text","message_id":"msg_011ChqGUWq7ZhV6cKPr5o245","text":"Green."}
+{"seq":10,"kind":"text","message_id":"msg_011ChqGUWq7ZhV6cKPr5o245","index":0,"text":"Green."}
 {"seq":11,"kind":"usage","input_tokens":4,"output_tokens":133,"cache_read_tokens":34859,"cache_creation_tokens":12231,"cost_usd":0.00286169}
 {"seq":12,"kind":"turn_end","status":"completed","reason":"completed","result":"Green.","duration_ms":2799,"num_turns":2}
