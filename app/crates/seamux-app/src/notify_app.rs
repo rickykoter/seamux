@@ -319,6 +319,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
                 NoteKind::Landing => format!("{count} merges landed or need you"),
                 NoteKind::Bosun => format!("{count} Bosun reports need you"),
                 NoteKind::Ship => format!("{count} PR watches need you"),
+                NoteKind::Chat => format!("{count} chats ended"),
             };
             // Each one's label is the part of its title before " · ".
             let mut names: Vec<&str> = Vec::new();
