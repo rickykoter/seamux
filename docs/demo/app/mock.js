@@ -1410,12 +1410,43 @@ let chatNext = 1;
 // A pane the world has as a chat that is still one (not handed over).
 const isChatPane = (surface) => WORKSPACES.some((w) => w.chat?.surface === surface) && !chatOf(surface).terminal;
 
+// A relay outlives a reload of the page; so does the demo's chat. Each is
+// kept in sessionStorage (this tab only) after every change, with the rest
+// of a turn that is playing, and comes back on the next load: the page
+// reattaches, replays, and a card still waits for its one answer.
+const CHAT_KEEP = "seamux-demo-chat:";
+
+function chatSave(c) {
+  try {
+    sessionStorage.setItem(CHAT_KEEP + c.surface, JSON.stringify({
+      log: c.log, next: c.next, turns: c.turns, pending: [...c.pending.entries()], queue: c.queue,
+      running: c.running, session: c.session, terminal: c.terminal, rest: c.rest,
+    }));
+  } catch {
+    // No storage (a private window): the chat lasts as long as the page.
+  }
+}
+
+function chatLoad(surface) {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(CHAT_KEEP + surface) ?? "null");
+    return s && Array.isArray(s.log) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
 function chatOf(surface) {
   let c = chats.get(surface);
   if (!c) {
-    c = { log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null, terminal: false };
+    c = { surface, log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null, terminal: false, rest: [] };
     chats.set(surface, c);
-    chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    const kept = chatLoad(surface);
+    if (kept) {
+      Object.assign(c, kept, { pending: new Map(kept.pending), rest: kept.rest ?? [] });
+      // A turn that was playing goes on: from its card once answered, or now.
+      if (c.running) chatStep(c, 60, c.pending.size === 0);
+    } else chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
   }
   return c;
 }
@@ -1430,6 +1461,7 @@ function chatEmit(c, e) {
   if (ev.kind === "init") c.session = ev.session_id;
   if (ev.kind === "permission" || ev.kind === "question") c.pending.set(ev.request_id, ev);
   c.log.push(ev);
+  chatSave(c);
   for (const on of c.listeners.values()) on({ op: "event", event: ev });
   return ev;
 }
@@ -1437,17 +1469,24 @@ function chatEmit(c, e) {
 // Play a recorded turn: at once (delay 0, the opening history), or paced.
 // A card pauses it until chat_answer; a stop ends it.
 function chatPlay(c, events, delay = 60) {
-  const rest = events.filter((e) => e.kind !== "control_ack" && e.kind !== "commands");
+  c.rest = events.filter((e) => e.kind !== "control_ack" && e.kind !== "commands");
   c.turns++;
   c.running = true;
+  chatStep(c, delay, true);
+}
+
+// Step through the playing turn's rest (kept on the chat, so a reload can
+// go on with it); `now` false waits for a card's answer before the next.
+function chatStep(c, delay, now) {
   const step = () => {
-    while (rest.length) {
-      const e = chatEmit(c, rest.shift());
+    while (c.rest.length) {
+      const e = chatEmit(c, c.rest.shift());
       if (e.kind === "permission" || e.kind === "question") { c.playing = step; return; }
       if (delay) { c.playing = step; setTimeout(() => c.playing === step && step(), delay); return; }
     }
     c.running = false;
     c.playing = null;
+    chatSave(c);
     const q = c.queue[0];
     if (q && !q.held) {
       c.queue.shift();
@@ -1455,7 +1494,8 @@ function chatPlay(c, events, delay = 60) {
       chatStart(c, q.text, q.sender);
     }
   };
-  step();
+  if (now) step();
+  else c.playing = step;
 }
 
 function chatStart(c, text, sender) {
@@ -1507,9 +1547,11 @@ const chatHandlers = {
     for (const id of c.pending.keys()) chatEmit(c, { kind: "cancelled", request_id: id });
     c.pending.clear();
     c.playing = null;
+    c.rest = [];
     c.running = false;
     chatEmit(c, { kind: "turn_end", status: "interrupted", reason: "aborted_streaming", duration_ms: 900, num_turns: 1 });
     for (const q of c.queue) q.held = true;
+    chatSave(c);
     return {};
   },
   chat_cancel: ({ surfaceId, id }) => {
@@ -1538,6 +1580,7 @@ const chatHandlers = {
     if (!force && c.running) throw "confirm: Claude is mid-turn: the turn stops, and the terminal picks up the session where it stopped.";
     if (c.running) chatHandlers.chat_interrupt({ surfaceId });
     c.terminal = true;
+    chatSave(c);
     for (const on of c.listeners.values()) on({ op: "relay_gone" });
     c.listeners.clear();
     return null;
@@ -1546,6 +1589,7 @@ const chatHandlers = {
     const c = chats.get(surfaceId);
     if (!c?.terminal) throw "this pane is already a chat";
     c.terminal = false;
+    chatSave(c);
     return null;
   },
   chat_restart: ({ surfaceId }) => {

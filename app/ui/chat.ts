@@ -58,7 +58,7 @@ const ICONS: Record<string, string> = {
 const TOOL_ICON = "M6.5 2.5 9.5 5.5 5 10 2 10 2 7zM5.5 3.5l3 3";
 
 /** Inline marks as elements (never as HTML). */
-function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
+export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
   for (const s of spans) {
     if (s.t === "text") into.append(s.s);
     else if (s.t === "code") into.append(el("code", "", s.s));
@@ -81,7 +81,7 @@ function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
 
 /** Claude's markdown as plain elements: headings, paragraphs, lists, code,
  *  tables. */
-function mdInto<T extends HTMLElement>(box: T, text: string): T {
+export function mdInto<T extends HTMLElement>(box: T, text: string): T {
   for (const b of mdBlocks(text)) {
     if (b.t === "h") box.append(spansInto(el(b.level <= 2 ? "h3" : "h4", "chat-md-h"), b.spans));
     else if (b.t === "p") box.append(spansInto(el("p"), b.spans));
