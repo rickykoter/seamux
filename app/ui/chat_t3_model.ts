@@ -174,7 +174,12 @@ export type Comment = { path: string; side: "new" | "old"; from: number; to: num
 /** What waits in the composer to go with the next message. */
 export type Chip =
   | { id: string; k: "comment"; c: Comment }
-  | { id: string; k: "revert"; files: string[]; removed: string[]; undone: boolean };
+  | { id: string; k: "revert"; files: string[]; removed: string[]; undone: boolean }
+  | { id: string; k: "ref"; r: Ref };
+
+/** An @ menu entry, as chat_refs gives it: text is the line that tells
+ *  Claude how to read it. */
+export type Ref = { kind: "plan" | "review" | "chart" | "pr" | "session"; id: string; title: string; detail: string; text: string };
 
 /** Lines i..j of a file's diff (either order) as a comment's range, or
  *  null when they hold no code line (a hunk header alone). */
@@ -198,6 +203,7 @@ export function rangeText(c: Comment): string {
 /** A chip's words in the composer. */
 export function chipLabel(ch: Chip): string {
   if (ch.k === "comment") return `${ch.c.path}:${rangeText(ch.c)}`;
+  if (ch.k === "ref") return `@${REF_KINDS[ch.r.kind] ?? ch.r.kind} ${ch.r.title}`;
   const n = ch.files.length;
   return `${ch.undone ? "Undid revert of" : "Reverted"} ${n} file${n === 1 ? "" : "s"}`;
 }
@@ -216,6 +222,8 @@ export function chipBlock(chips: Chip[]): string {
       parts.push(`${c.path} line${c.from === c.to ? "" : "s"} ${rangeText(c)}:\n${fence}\n${c.lines.map((l) => mark(l) + l.s).join("\n")}\n${fence}\n${c.text}`);
     }
   }
+  const refs = chips.filter((c): c is Extract<Chip, { k: "ref" }> => c.k === "ref");
+  if (refs.length) parts.push(refs.map((c) => c.r.text).join("\n"));
   for (const r of chips) {
     if (r.k !== "revert") continue;
     const list = r.files.join(", ");
@@ -309,4 +317,87 @@ export function imagesLine(images: { name?: string; size: number }[]): string {
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export function effortName(e: string): string {
   return e === "xhigh" ? "Extra high effort" : e ? `${e[0].toUpperCase()}${e.slice(1)} effort` : "Default effort";
+}
+
+// ---- the suggestion, the @ menu and the usage chip (increment 5) ----
+
+/** What a key does to claude's suggested next prompt: take it into the box
+ *  (Tab or the right arrow, on an empty box) or drop it (Escape). */
+export function suggestKey(e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean }, boxEmpty: boolean, shown: boolean): "take" | "drop" | null {
+  if (!shown || !boxEmpty || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
+  if (e.key === "Tab" || e.key === "ArrowRight") return "take";
+  if (e.key === "Escape") return "drop";
+  return null;
+}
+
+/** The kinds' names in the menu and on chips. */
+export const REF_KINDS: Record<string, string> = { plan: "plan", review: "review", chart: "chart", pr: "PR", session: "session" };
+
+/** The @ word the caret is in: "@" at the start or after a space, then no
+ *  space up to the caret. Its start and what follows the @, or null. */
+export function atQuery(value: string, caret: number): { from: number; q: string } | null {
+  const before = value.slice(0, caret);
+  const at = before.lastIndexOf("@");
+  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) return null;
+  const q = before.slice(at + 1);
+  return /\s/.test(q) ? null : { from: at, q };
+}
+
+/** The most rows the @ menu shows. */
+export const REFS_SHOWN = 8;
+
+/** The entries a query matches: each word of it in the kind, id or title
+ *  (case aside); an entry whose title or id starts with the query first. */
+export function refMatches(refs: Ref[], q: string): Ref[] {
+  const words = q.toLowerCase().split(/[\s/]+/).filter(Boolean);
+  const hay = (r: Ref) => `${REF_KINDS[r.kind] ?? r.kind} ${r.id} ${r.title}`.toLowerCase();
+  const lq = q.toLowerCase();
+  const lead = (r: Ref) => (lq && (r.title.toLowerCase().startsWith(lq) || r.id.toLowerCase().startsWith(lq)) ? 0 : 1);
+  return refs
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => words.every((w) => hay(r).includes(w)))
+    .sort((a, b) => lead(a.r) - lead(b.r) || a.i - b.i)
+    .map((x) => x.r)
+    .slice(0, REFS_SHOWN);
+}
+
+/** The box after a pick: the @ word gone, one space where it was after
+ *  text (so typing goes on), and the caret there. */
+export function dropAt(value: string, from: number, caret: number): { value: string; caret: number } {
+  const head = value.slice(0, from).replace(/\s+$/, "");
+  const tail = value.slice(caret).replace(/^\s+/, "");
+  const lead = head ? `${head} ` : "";
+  return { value: lead + tail, caret: lead.length };
+}
+
+/** The five-hour window: its used percent (0-100) and reset (s). */
+export type Usage = { pct: number; resets: number };
+
+/** The five-hour window from a rate_limit event's info, or null. */
+export function usageOfEvent(info: unknown): Usage | null {
+  const w = (info as { unifiedWindows?: { five_hour?: { utilization?: unknown; resetsAt?: unknown } } } | null)?.unifiedWindows?.five_hour;
+  if (!w || typeof w.utilization !== "number" || typeof w.resetsAt !== "number") return null;
+  return { pct: w.utilization * 100, resets: w.resetsAt };
+}
+
+/** The five-hour window from chat_usage (crew's limits.json), or null. */
+export function usageOfLimits(v: unknown): Usage | null {
+  const w = v as { used_percentage?: unknown; resets_at?: unknown } | null;
+  if (!w || typeof w.used_percentage !== "number" || typeof w.resets_at !== "number") return null;
+  return { pct: w.used_percentage, resets: w.resets_at };
+}
+
+/** At this share the chip turns amber. */
+export const USAGE_WARN = 80;
+
+/** The chip's words, "5h 42% · resets in 2h 10m", or null once the reset
+ *  has passed (the window started over and nothing newer is known). */
+export function usageText(u: Usage, nowS: number): string | null {
+  const left = Math.round(u.resets - nowS);
+  if (left <= 0) return null;
+  const mins = Math.max(1, Math.ceil(left / 60));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  const pct = Math.min(100, Math.max(0, Math.round(u.pct)));
+  return `5h ${pct}% · resets in ${h ? `${h}h ${m}m` : `${m}m`}`;
 }

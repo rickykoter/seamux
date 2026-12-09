@@ -6,6 +6,7 @@
 import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts";
 import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_t3_model.ts";
 import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_t3_model.ts";
+import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_t3_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -246,6 +247,64 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ok("command started with no turn running: a steer's own turn runs", c.running && c.items.length === before, c.items.length - before);
   ev(c, { kind: "command", command_uuid: "u1", state: "completed" });
   ok("command: draws nothing", c.items.length === before && !c.items.some((i) => i.k === "raw"));
+}
+
+// ---- increment 5: the suggestion's keys, the @ menu, the usage chip ----
+{
+  const k = (key: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean }> = {}) =>
+    ({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...mods });
+  ok("suggestion: Tab on an empty box takes it", suggestKey(k("Tab"), true, true) === "take");
+  ok("suggestion: the right arrow takes it", suggestKey(k("ArrowRight"), true, true) === "take");
+  ok("suggestion: Escape drops it", suggestKey(k("Escape"), true, true) === "drop");
+  ok("suggestion: a box with text keeps Tab, arrows and Escape their own", suggestKey(k("Tab"), false, true) === null && suggestKey(k("Escape"), false, true) === null);
+  ok("suggestion: none shown, no key is taken", suggestKey(k("Tab"), true, false) === null);
+  ok("suggestion: Shift+Tab and Cmd+arrow are not taken", suggestKey(k("Tab", { shiftKey: true }), true, true) === null && suggestKey(k("ArrowRight", { metaKey: true }), true, true) === null);
+  ok("suggestion: other keys pass", suggestKey(k("a"), true, true) === null && suggestKey(k("Enter"), true, true) === null);
+
+  ok("@: at the start", JSON.stringify(atQuery("@pla", 4)) === JSON.stringify({ from: 0, q: "pla" }));
+  ok("@: after a space, the caret's word", JSON.stringify(atQuery("look at @rev now", 12)) === JSON.stringify({ from: 8, q: "rev" }));
+  ok("@: a bare @ opens with an empty query", atQuery("hi @", 4)?.q === "");
+  ok("@: an email address is no @ word", atQuery("mail a@b.c", 10) === null);
+  ok("@: a space after it closes it", atQuery("@plan x", 7) === null);
+  const refs: Ref[] = [
+    { kind: "plan", id: "coupon-stacking", title: "Coupons stack with sales", detail: "implementing", text: "Plan coupon-stacking: read it with `deep-plan status coupon-stacking`." },
+    { kind: "review", id: "coupon-stacking-inc2", title: "Coupon rules, increment 2", detail: "2 open findings", text: "Lookout review coupon-stacking-inc2: `lookout findings list coupon-stacking-inc2`." },
+    { kind: "pr", id: "412", title: "#412 Coupons stack with sales", detail: "draft", text: "Pull request #412: `gh pr view 412`." },
+    { kind: "session", id: "ws-2", title: "payments-retry", detail: "~/x", text: "The session in workspace payments-retry." },
+  ];
+  ok("@: an empty query lists everything, in order", refMatches(refs, "").map((r) => r.id).join() === "coupon-stacking,coupon-stacking-inc2,412,ws-2");
+  ok("@: a kind's name matches (PR)", refMatches(refs, "pr").map((r) => r.id).join() === "412");
+  ok("@: a title's start comes first", refMatches(refs, "payments")[0]?.id === "ws-2");
+  ok("@: case aside, every word must match", refMatches(refs, "COUPON/rules").map((r) => r.id).join() === "coupon-stacking-inc2");
+  ok("@: an id's start leads", refMatches(refs, "412")[0]?.id === "412");
+  ok("@: no match, no rows", refMatches(refs, "zebra").length === 0);
+  const many = Array.from({ length: 20 }, (_, i) => ({ ...refs[0], id: `p${i}` }));
+  ok("@: at most REFS_SHOWN rows", refMatches(many, "").length === REFS_SHOWN);
+  const d = (v: string, f: number, c: number) => JSON.stringify(dropAt(v, f, c));
+  ok("@: the pick takes the @ word out, the caret where it was", d("see @cou and more", 4, 8) === JSON.stringify({ value: "see and more", caret: 4 }), d("see @cou and more", 4, 8));
+  ok("@: at the end, a space stays so typing goes on", d("fix @pl", 4, 7) === JSON.stringify({ value: "fix ", caret: 4 }) && d("@cou", 0, 4) === JSON.stringify({ value: "", caret: 0 }));
+  const refChip: Chip = { id: "c9", k: "ref", r: refs[2] };
+  ok("@: a ref chip's label", chipLabel(refChip) === "@PR #412 Coupons stack with sales", chipLabel(refChip));
+  ok("@: the message carries the line that says how to read it", withChips([refChip], "is it ready?") === "Pull request #412: `gh pr view 412`.\n\nis it ready?", withChips([refChip], "is it ready?"));
+
+  const info = { status: "allowed", unifiedWindows: { five_hour: { utilization: 0.18, resetsAt: 10_000 }, seven_day: { utilization: 0.66, resetsAt: 99_999 } } };
+  const u = usageOfEvent(info);
+  ok("usage: a rate_limit event's five-hour window, as a percent", u?.pct === 18 && u?.resets === 10_000, u);
+  ok("usage: no five-hour window, none", usageOfEvent({ status: "allowed" }) === null && usageOfEvent(null) === null);
+  ok("usage: limits.json's window", JSON.stringify(usageOfLimits({ used_percentage: 97, resets_at: 5000 })) === JSON.stringify({ pct: 97, resets: 5000 }));
+  ok("usage: no limits, none", usageOfLimits(null) === null && usageOfLimits({ used_percentage: "x" }) === null);
+  ok("usage: hours and minutes to the reset", usageText({ pct: 18, resets: 10_000 }, 10_000 - (2 * 3600 + 10 * 60)) === "5h 18% · resets in 2h 10m", usageText({ pct: 18, resets: 10_000 }, 10_000 - 7800));
+  ok("usage: under an hour, minutes (rounded up)", usageText({ pct: 80.4, resets: 1000 }, 1000 - 125) === "5h 80% · resets in 3m");
+  ok("usage: past the reset, nothing", usageText({ pct: 50, resets: 1000 }, 1000) === null);
+  ok("usage: amber from 80%", USAGE_WARN === 80);
+  ok("usage: a percent is kept within 0-100", usageText({ pct: 104, resets: 100 }, 0)?.startsWith("5h 100%") === true);
+
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, running: false });
+  const n = c.items.length;
+  apply(c, { op: "event", event: { seq: 0, kind: "suggestion", text: "Run the tests" } as Ev });
+  apply(c, { op: "event", event: { seq: 1, kind: "rate_limit", status: "allowed", info } as Ev });
+  ok("chat_model: a suggestion and a rate_limit draw nothing", c.items.length === n && !c.items.some((i) => i.k === "raw"));
 }
 
 console.log(`chat-t3 probe: ${pass} passed, ${fail} failed`);

@@ -1645,6 +1645,8 @@ function chatSave(c) {
     sessionStorage.setItem(CHAT_KEEP + c.surface, JSON.stringify({
       log: c.log, next: c.next, turns: c.turns, pending: [...c.pending.entries()], queue: c.queue,
       own: c.own, running: c.running, session: c.session, terminal: c.terminal, rest: c.rest, termAsk: c.termAsk ?? null,
+      // chat-t3: the turn being snapshotted and the effort level.
+      snap: c.snap ?? null, effort: c.effort ?? null,
     }));
   } catch {
     // No storage (a private window): the chat lasts as long as the page.
@@ -1756,9 +1758,13 @@ function chatStep(c, delay, now) {
       const wait = delay && e.kind === "status" ? Math.max(delay, 2500) : delay;
       if (wait) { c.playing = step; setTimeout(() => c.playing === step && step(), wait); return; }
     }
+    // chat-t3: the turn's rate_limit (the five-hour window fills a little
+    // each turn), then claude's suggested next prompt unless one is queued.
+    chatEmit(c, { kind: "rate_limit", status: "allowed", info: chatUsageInfo(c) });
     c.running = false;
     c.playing = null;
     chatSnapAfter(c);
+    if (!c.queue.some((q) => !q.held)) chatEmit(c, { kind: "suggestion", text: CHAT_SUGGESTIONS[c.turns % CHAT_SUGGESTIONS.length] });
     chatSave(c);
     const q = c.queue.find((x) => !x.held);
     if (q) {
@@ -1798,14 +1804,49 @@ function chatStart(c, text, sender, images) {
 // ---- chat-t3's diff card (chat_t3_app.rs): made-up diffs for the demo ----
 const chatHex = (n) => ((n * 2654435761) >>> 0).toString(16).padStart(8, "0") + "c0ffee".repeat(5) + "00";
 // Commits whose turn changed files: chat_diff answers them with a diff.
-const chatChanged = new Set();
-// Turns whose files are reverted (chat_revert), by turn key.
-const chatReverted = new Set();
+// Turns whose files are reverted (chat_revert), by turn key. Both outlive a
+// reload, as the repo's commits and files do.
+const CHAT_T3_KEEP = "seamux-demo-chat-t3";
+const chatT3Kept = (() => {
+  try {
+    return JSON.parse(sessionStorage.getItem(CHAT_T3_KEEP) ?? "null") ?? {};
+  } catch {
+    return {};
+  }
+})();
+const chatChanged = new Set(chatT3Kept.changed ?? []);
+const chatReverted = new Set(chatT3Kept.reverted ?? []);
+function chatT3Save() {
+  try {
+    sessionStorage.setItem(CHAT_T3_KEEP, JSON.stringify({ changed: [...chatChanged], reverted: [...chatReverted] }));
+  } catch {
+    // No storage: they last as long as the page.
+  }
+}
+
+// chat-t3's suggestion and usage: what claude might say next, and the
+// five-hour window, which starts at 74% so the chip turns amber in a turn.
+const CHAT_SUGGESTIONS = ["Run the coupon tests again", "Show me the diff for src/coupons.ts", "Open a draft PR for this"];
+const chatUsageInfo = (c) => ({
+  status: "allowed", rateLimitType: "five_hour",
+  unifiedWindows: { five_hour: { utilization: Math.min(0.99, 0.74 + 0.04 * c.turns), resetsAt: Math.floor(Date.now() / 1000) + 2 * 3600 + 15 * 60, status: "allowed" } },
+});
+// The @ menu's entries, as chat_refs gives them for the demo worktree.
+const CHAT_REFS = [
+  { kind: "plan", id: "coupon-stacking", title: "Coupons stack with sales", detail: "implementing", text: "Plan coupon-stacking (Coupons stack with sales): read it with `deep-plan status coupon-stacking` and its spec with `deep-plan show coupon-stacking`." },
+  { kind: "review", id: "coupon-stacking-inc2", title: "Coupon rules, increment 2", detail: "2 open findings", text: "Lookout review coupon-stacking-inc2 (Coupon rules, increment 2): read its findings with `lookout findings list coupon-stacking-inc2`." },
+  { kind: "chart", id: "checkout-flow", title: "Checkout flow", detail: "exploring", text: "Chart checkout-flow (Checkout flow): read it with `chartroom show checkout-flow` and its comments with `chartroom threads checkout-flow`." },
+  { kind: "pr", id: "412", title: "#412 Coupons stack with sales", detail: "draft", text: "Pull request #412 (Coupons stack with sales): read it with `gh pr view 412` and its diff with `gh pr diff 412`." },
+  { kind: "session", id: "ws-2", title: "payments-retry", detail: "~/code/shop.worktrees/payments-retry", text: "The session in workspace payments-retry (~/code/shop.worktrees/payments-retry): find it with ListAgents and ask it with SendMessage." },
+];
 
 function chatSnapAfter(c) {
   if (!c.snap) return;
   const commit = chatHex(c.next + 7);
-  if (c.snap.changed) chatChanged.add(commit);
+  if (c.snap.changed) {
+    chatChanged.add(commit);
+    chatT3Save();
+  }
   chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: c.snap.sent_id, phase: "after", commit });
   c.snap = null;
 }
@@ -1973,10 +2014,17 @@ const chatHandlers = {
     if (undo !== chatReverted.has(turn)) throw undo ? "this turn has no revert to undo" : "changed since this turn, so not reverted: src/coupons.ts";
     if (undo) chatReverted.delete(turn);
     else chatReverted.add(turn);
+    chatT3Save();
     const created = MOCK_DIFF.turn.filter((f) => f.isNew).map((f) => f.path);
     const kept = MOCK_DIFF.turn.filter((f) => !f.isNew).map((f) => f.path);
     return undo ? { restored: [...kept, ...created], removed: [] } : { restored: kept, removed: created };
   },
+  chat_refs: async () => {
+    await wait(120);
+    return CHAT_REFS;
+  },
+  // crew's limits.json until the chat's first rate_limit: a little behind it.
+  chat_usage: async () => ({ used_percentage: 70, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 + 20 * 60 }),
   chat_review_turn: async () => {
     await wait(600);
     // A review of its own: a fixed one belongs to another workspace's tree.

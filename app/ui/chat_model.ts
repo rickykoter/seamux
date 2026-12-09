@@ -500,7 +500,8 @@ function event(c: Chat, e: Ev, ch: Change): void {
       // control_ack, rate_limit and command (where claude is with a steer)
       // draw nothing; a kind this page does not know yet is kept as raw, so
       // nothing Claude said is dropped.
-      if (e.kind === "control_ack" || e.kind === "rate_limit") return;
+      // suggestion (claude's predicted next prompt) is chat-t3's to show.
+      if (e.kind === "control_ack" || e.kind === "rate_limit" || e.kind === "suggestion") return;
       if (e.kind === "command") {
         // A steer that came too late for its turn starts the next one.
         if (e.state === "started" && !c.running) {

@@ -55,10 +55,15 @@ class Session:
         self.work = work
         argv = ["claude", "-p", "--model", "haiku", "--input-format", "stream-json",
                 "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                "--include-hook-events", "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", str(settings)]
+                "--include-hook-events", "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", str(settings),
+                # As chat_line launches it: a predicted next prompt after each turn.
+                "--prompt-suggestions", "true"]
         if relay:
             argv = [relay, "chat-relay", "--stdio", "--"] + argv
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SEAMUX_", "CMUX_", "TMUX"))}
+        # As chat_line exports it: --prompt-suggestions alone is gated off
+        # for some accounts; this turns the suggestion on.
+        env["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"] = "true"
         self.p = subprocess.Popen(argv, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True, start_new_session=True)
         self.out, self.sent = [], []
@@ -272,6 +277,19 @@ def sc_effort(s):
     return ["control_ack", "turn_end", "effort:ok"]
 
 
+def sc_suggestion(s):
+    s.say("I am planning a small vegetable garden. Name three easy vegetables to start with, one line each. Use no tools.")
+    s.turn_end()
+    # claude skips a suggestion while its prompt cache is cold (a session's
+    # first turn), so a second turn; the suggestion follows a turn's result.
+    n = len(s.events())
+    s.say("Which of those grows fastest? One line. Use no tools.")
+    s.turn_end(after=n)
+    got = s.wait(lambda e: e.get("type") == "prompt_suggestion", timeout=60)
+    HOOKS_SEEN["suggestion"] = ["suggestion:text"] if got and str(got.get("suggestion", "")).strip() else []
+    return ["turn_end", "suggestion", "suggestion:text"]
+
+
 SCENARIOS = {
     "permission-turn": sc_permission_turn,
     "interrupt-stream": sc_interrupt_stream,
@@ -283,6 +301,7 @@ SCENARIOS = {
     "steer": sc_steer,
     "image": sc_image,
     "effort": sc_effort,
+    "suggestion": sc_suggestion,
 }
 
 UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")

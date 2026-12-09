@@ -11,7 +11,8 @@ import type { Chat, ExtItem } from "./chat_model";
 import {
   chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, rangeText, reviewTitle, sizeText, snapNote, snapOf,
   stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGE_TYPES, SCOPES, STASH_KEY,
-  type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
+  atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REF_KINDS, USAGE_WARN,
+  type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_t3_model";
 import "./chat_t3.css";
 
@@ -54,6 +55,9 @@ const NOTE_ICON = "M2 2.5h8v5.5H5.5L3 10V8H2z";
 /** A cross: take it out. */
 const X_ICON = "M3 3l6 6M9 3 3 9";
 /** A picture: a frame, a hill and a sun. */
+const AT_ICON = "M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM8 6v1a1.5 1.5 0 0 0 3 0V6a5 5 0 1 0-2 4";
+/** How long an @ menu's list is kept before chat_refs is asked again. */
+const REFS_FOR_MS = 30_000;
 const IMG_ICON = "M1.5 2.5h9v7h-9zM1.5 8l3-3 2.5 2.5L8.5 6l2 2M8 4.2h.01";
 
 /** An image waiting to go with the next message. */
@@ -129,6 +133,21 @@ export function chatT3(host: ChatHost): ChatExt {
   let going: { from: string; imgs: Img[] } | null = null;
   /** An effort change claude has not acknowledged: its request and level. */
   let effortAsk: { from: string; id: string; level: string } | null = null;
+  /** claude's suggested next prompt, per chat; shown as the placeholder. */
+  const suggOf = new Map<string, string>();
+  /** The five-hour window per chat, and whether a rate_limit event said it. */
+  const usageOf = new Map<string, { u: Usage | null; live: boolean }>();
+  /** chat_refs' answer per folder (the call itself while it runs), and when
+   *  it was asked. */
+  const refsOf = new Map<string, { at: number; refs: Promise<Ref[]> }>();
+  /** The @ menu: the word it is for, its rows and the picked one. */
+  let atMenu: { from: number; q: string; rows: Ref[]; at: number } | null = null;
+  const atEl = el("div", "t3-at");
+  atEl.id = "t3-at";
+  atEl.hidden = true;
+  atEl.setAttribute("role", "listbox");
+  atEl.setAttribute("aria-label", "Plans, reviews, charts, PRs and sessions: Enter or Tab adds one");
+  const usageEl = el("span", "t3-usage");
   const chipsEl = el("div", "t3-chips");
   chipsEl.setAttribute("role", "list");
   chipsEl.setAttribute("aria-label", "Goes with your next message");
@@ -140,6 +159,7 @@ export function chatT3(host: ChatHost): ChatExt {
     if (row && !chipsEl.isConnected) row.parentElement?.insertBefore(chipsEl, row);
     if (row && !stashEl.isConnected) row.parentElement?.insertBefore(stashEl, chipsEl);
     if (row && !toast.isConnected) row.parentElement?.insertBefore(toast, stashEl);
+    if (row && !atEl.isConnected) row.parentElement?.insertBefore(atEl, toast);
     if (!fileIn.isConnected) attachBtn.after(fileIn);
     if (wired) return;
     wired = true;
@@ -175,6 +195,145 @@ export function chatT3(host: ChatHost): ChatExt {
     // The stash list follows the box: typing or leaving it closes the list.
     host.box.addEventListener("input", () => stashOpen && closeStash());
     host.box.addEventListener("blur", () => stashOpen && closeStash());
+    // The @ menu follows the word the caret is in.
+    host.box.addEventListener("input", () => void drawAt());
+    host.box.addEventListener("blur", () => closeAt());
+    // A row takes a click without the box losing focus first.
+    atEl.addEventListener("mousedown", (e) => e.preventDefault());
+  };
+
+  // ---- the suggestion: claude's predicted next prompt, after a turn ----
+
+  const showSugg = () => {
+    const s = suggOf.get(surface) ?? "";
+    host.box.placeholder = s || "Message Claude";
+    host.box.dataset.suggestion = s ? "1" : "";
+  };
+
+  const setSugg = (s: string) => {
+    if (s) suggOf.set(surface, s);
+    else suggOf.delete(surface);
+    showSugg();
+    host.dock();
+  };
+
+  // ---- the @ menu: this worktree's plans, reviews, charts, PRs, sessions ----
+
+  const closeAt = () => {
+    if (!atMenu && atEl.hidden) return;
+    atMenu = null;
+    atEl.hidden = true;
+    atEl.replaceChildren();
+    host.box.removeAttribute("aria-activedescendant");
+    host.box.removeAttribute("aria-controls");
+  };
+
+  const refsFor = (cwd: string): Promise<Ref[]> => {
+    const kept = refsOf.get(cwd);
+    if (kept && Date.now() - kept.at < REFS_FOR_MS) return kept.refs;
+    // Kept from the moment it is asked: typing on while it runs asks once.
+    const refs = invoke<Ref[]>("chat_refs", { cwd }).catch((e) => {
+      say(`@ list: ${e}`);
+      refsOf.delete(cwd);
+      return [] as Ref[];
+    });
+    refsOf.set(cwd, { at: Date.now(), refs });
+    return refs;
+  };
+
+  const drawAt = async () => {
+    const box = host.box;
+    const w = document.activeElement === box ? atQuery(box.value, box.selectionStart ?? box.value.length) : null;
+    const c = host.chat();
+    if (!w || !c.cwd) return closeAt();
+    const mine = surface;
+    const refs = await refsFor(c.cwd);
+    // The box moved on while the list came: the newest input draws it.
+    const now = document.activeElement === box ? atQuery(box.value, box.selectionStart ?? box.value.length) : null;
+    if (mine !== surface || !now || now.from !== w.from || now.q !== w.q) return;
+    const rows = refMatches(refs, w.q);
+    const at = atMenu && atMenu.from === w.from ? Math.min(atMenu.at, Math.max(0, rows.length - 1)) : 0;
+    atMenu = { ...w, rows, at };
+    paintAt();
+  };
+
+  const paintAt = () => {
+    const m = atMenu;
+    if (!m) return;
+    atEl.hidden = false;
+    if (!m.rows.length) {
+      atEl.replaceChildren(el("div", "t3-at-none", m.q ? `Nothing here matches “${m.q}”` : "No plans, reviews, charts, PRs or other sessions for this worktree"));
+      host.box.removeAttribute("aria-activedescendant");
+      return;
+    }
+    atEl.replaceChildren(
+      el("div", "t3-at-h", "↑↓ pick · ↵ or ⇥ add · esc"),
+      ...m.rows.map((r, i) => {
+        const row = el("div", `t3-at-row${i === m.at ? " on" : ""}`);
+        row.id = `t3-at-${i}`;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === m.at));
+        row.dataset.k = `t3-at:${r.kind}:${r.id}`;
+        const kind = el("span", "t3-at-kind", REF_KINDS[r.kind] ?? r.kind);
+        kind.dataset.kind = r.kind;
+        row.append(kind, el("span", "t3-at-t", r.title));
+        if (r.detail) row.append(el("span", "t3-at-d", r.detail));
+        row.addEventListener("click", () => takeAt(i));
+        return row;
+      }),
+    );
+    host.box.setAttribute("aria-controls", "t3-at");
+    host.box.setAttribute("aria-activedescendant", `t3-at-${m.at}`);
+    atEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  };
+
+  const takeAt = (i: number) => {
+    const m = atMenu;
+    const r = m?.rows[i];
+    if (!m || !r) return;
+    const box = host.box;
+    const caret = box.selectionStart ?? box.value.length;
+    const after = dropAt(box.value, m.from, caret);
+    closeAt();
+    box.value = after.value;
+    box.dispatchEvent(new Event("input"));
+    box.setSelectionRange(after.caret, after.caret);
+    if (!chips.some((c) => c.k === "ref" && c.r.kind === r.kind && c.r.id === r.id)) addChip({ id: `c${serial++}`, k: "ref", r });
+    box.focus();
+  };
+
+  const atKeyDown = (e: KeyboardEvent): boolean => {
+    const m = atMenu;
+    if (!m || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return false;
+    const n = m.rows.length;
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n) {
+      m.at = (m.at + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+      paintAt();
+    } else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && n) takeAt(m.at);
+    else if (e.key === "Escape") closeAt();
+    else return false;
+    e.preventDefault();
+    return true;
+  };
+
+  // ---- the five-hour usage, in the status line ----
+
+  const usageFromLimits = async (mine: string) => {
+    const v = await invoke("chat_usage").catch(() => null);
+    const kept = usageOf.get(mine);
+    if (kept?.live) return;
+    usageOf.set(mine, { u: usageOfLimits(v), live: false });
+    if (mine === surface) host.dock();
+  };
+
+  const drawUsage = (): Node[] => {
+    const u = usageOf.get(surface)?.u;
+    const text = u ? usageText(u, Date.now() / 1000) : null;
+    if (!u || !text) return [];
+    usageEl.textContent = text;
+    usageEl.classList.toggle("warn", u.pct >= USAGE_WARN);
+    usageEl.title = `The five-hour usage window: ${Math.round(u.pct)}% used, resets at ${new Date(u.resets * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    return [usageEl];
   };
 
   const say = (m: string) => {
@@ -362,8 +521,8 @@ export function chatT3(host: ChatHost): ChatExt {
       ...chips.map((ch) => {
         const chip = el("span", `t3-chip ${ch.k}`);
         chip.setAttribute("role", "listitem");
-        chip.append(icon(ch.k === "comment" ? NOTE_ICON : BACK_ICON), el("span", "t3-chip-l", chipLabel(ch)));
-        chip.title = ch.k === "comment" ? ch.c.text : ch.files.join("\n");
+        chip.append(icon(ch.k === "comment" ? NOTE_ICON : ch.k === "ref" ? AT_ICON : BACK_ICON), el("span", "t3-chip-l", chipLabel(ch)));
+        chip.title = ch.k === "comment" ? ch.c.text : ch.k === "ref" ? ch.r.text : ch.files.join("\n");
         const x = button("t3-chip-x", "", `t3-chip-x:${ch.id}`, "Take this out of the next message");
         x.setAttribute("aria-label", `Take ${chipLabel(ch)} out of the next message`);
         x.append(icon(X_ICON));
@@ -409,6 +568,8 @@ export function chatT3(host: ChatHost): ChatExt {
     chips = chipsOf.get(surface) ?? [];
     imgs = imgsOf.get(surface) ?? [];
     closeStash();
+    closeAt();
+    showSugg();
     cards.clear();
     opened.clear();
     waiting.length = 0;
@@ -818,7 +979,26 @@ export function chatT3(host: ChatHost): ChatExt {
   return {
     line(l, c) {
       here();
-      if (l.op === "hello") drawEffort(c);
+      if (l.op === "hello") {
+        drawEffort(c);
+        if (!usageOf.has(surface)) {
+          usageOf.set(surface, { u: null, live: false });
+          void usageFromLimits(surface);
+        }
+      }
+      if (l.op === "event") {
+        const e = (l as { event: { kind: string; text?: unknown; info?: unknown } }).event;
+        if (e.kind === "suggestion" && typeof e.text === "string") setSugg(c.running ? "" : e.text.trim());
+        else if ((e.kind === "sent" || e.kind === "queued") && suggOf.has(surface)) setSugg("");
+        else if (e.kind === "rate_limit") {
+          const u = usageOfEvent(e.info);
+          // A replayed event whose reset has passed says nothing about now.
+          if (u && u.resets > Date.now() / 1000) {
+            usageOf.set(surface, { u, live: true });
+            host.dock();
+          }
+        }
+      }
       if (effortAsk && l.op === "event") {
         const e = (l as { event: { kind: string; request_id?: unknown; ok?: unknown; error?: unknown } }).event;
         if (e.kind === "control_ack" && e.request_id === effortAsk.id) {
@@ -865,7 +1045,20 @@ export function chatT3(host: ChatHost): ChatExt {
     },
     key(e) {
       here();
+      if (atMenu && atKeyDown(e)) return true;
       if (stashOpen && stashKeyDown(e)) return true;
+      const sugg = suggOf.get(surface) ?? "";
+      const sk = suggestKey(e, host.box.value === "", !!sugg && !host.chat().running);
+      if (sk) {
+        e.preventDefault();
+        if (sk === "take") {
+          host.box.value = sugg;
+          host.box.dispatchEvent(new Event("input"));
+          host.box.setSelectionRange(sugg.length, sugg.length);
+        }
+        setSugg("");
+        return true;
+      }
       if (stashKey(e)) {
         e.preventDefault();
         const text = host.box.value;
@@ -916,7 +1109,12 @@ export function chatT3(host: ChatHost): ChatExt {
       return [effortSel, attachBtn];
     },
     hint(c) {
-      return c.running && !c.gone ? "⌘↵ steer · " : "";
+      if (c.running && !c.gone) return "⌘↵ steer · ";
+      return suggOf.get(surface) && host.box.value === "" ? "⇥ take the suggestion · esc drop it · " : "";
+    },
+    status() {
+      here();
+      return drawUsage();
     },
     user(it) {
       const out: Node[] = [];

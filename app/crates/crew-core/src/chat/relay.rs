@@ -364,6 +364,7 @@ fn log_line(e: &Event) -> Option<String> {
             (Some(c), _) => format!("snapshot {phase} {}", clip(c, 12)),
             (None, e) => format!("no snapshot {phase}: {}", e.as_deref().unwrap_or("")),
         },
+        Body::Suggestion { text } => format!("suggestion {}", clip(text, 60)),
         Body::Raw { line } => format!("raw: {}", clip(line, 120)),
     };
     Some(format!("{} #{} {}", clock(), e.seq, printable(&s)))

@@ -14,6 +14,7 @@ each, recorded from claude 2.1.337 on Haiku by `record.py`. `chat::model`
 | `ask-question` | an AskUserQuestion, answered through the permission prompt |
 | `subagent` | an Agent call whose subagent runs a command in the background |
 | `compact` | one turn, then `/compact` |
+| `suggestion` | two turns, then the prompt_suggestion after the second (claude skips one while its prompt cache is cold) |
 
 Each fixture has three files:
 

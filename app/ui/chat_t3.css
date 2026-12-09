@@ -90,3 +90,18 @@ form.t3-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border
 .t3-stash-age { flex: none; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .t3-toast { margin: 0 0 6px; font-size: var(--fs-1); color: var(--ef-text-dim); }
 .t3-toast[hidden] { display: none; }
+
+/* The @ menu: this worktree's plans, reviews, charts, PRs and sessions. */
+.t3-at { margin: 0 0 6px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 240px; overflow-y: auto; font-size: var(--fs-2); }
+.t3-at[hidden] { display: none; }
+.t3-at-h, .t3-at-none { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.t3-at-h { border-bottom: 1px solid var(--ef-line); }
+.t3-at-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 10px; cursor: pointer; color: var(--ef-text); }
+.t3-at-row.on { background: color-mix(in srgb, var(--role-link) 16%, transparent); box-shadow: inset 3px 0 0 var(--role-link); }
+.t3-at-kind { flex: none; min-width: 4.5em; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.t3-at-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t3-at-d { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); color: var(--ef-text-faint); }
+
+/* The five-hour usage, in the status line; amber from 80%. */
+.t3-usage { color: var(--ef-text-dim); }
+.t3-usage.warn { color: var(--ef-text-warn); font-weight: 600; }

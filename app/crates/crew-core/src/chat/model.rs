@@ -286,6 +286,9 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// claude's predicted next prompt, after a turn's result
+    /// (--prompt-suggestions; plan chat-t3). Added within version 1.
+    Suggestion { text: String },
     /// A line this parser does not know.
     Raw { line: String },
 }
@@ -451,6 +454,7 @@ impl Parser {
                 Some(vec![Body::RateLimit { status: s(&info, "status"), info }])
             }
             "result" => Some(result(v)),
+            "prompt_suggestion" => Some(vec![Body::Suggestion { text: s(v, "suggestion") }]),
             "command_lifecycle" => Some(vec![Body::Command { command_uuid: s(v, "command_uuid"), state: s(v, "state") }]),
             _ => None,
         }

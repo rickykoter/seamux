@@ -745,7 +745,10 @@ impl Pick<'_> {
         if let Some(m) = model {
             cmd.push_str(&format!(" --model {}", sh_quote(m)));
         }
-        let mut l = self.launch(format!("{}{cmd}", self.exports()), self.model(model), vec![]);
+        // chat-t3: a predicted next prompt after each turn (prompt_suggestion).
+        // The flag alone is gated off for some accounts; the env turns it on.
+        cmd.push_str(" --prompt-suggestions true");
+        let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true; {cmd}", self.exports()), self.model(model), vec![]);
         l.view = Some("chat".into());
         Ok(l)
     }
@@ -2265,7 +2268,8 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert_eq!(l.view.as_deref(), Some("chat"));
         let line = l.marked_line(false);
         assert!(line.contains(" models mark --agent claude --harness claude --model haiku --view chat; "), "{line}");
-        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku"), "{line}");
+        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku --prompt-suggestions true"), "{line}");
+        assert!(line.contains("export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true; "), "{line}");
         // A chat pane's file brings it back as a chat, with its profile's env.
         let mut p = Pane { view: Some("chat".into()), ..Pane::new("W", "P") };
         p.harness = Some("claude".into());
