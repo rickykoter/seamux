@@ -273,6 +273,12 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.commands = Array.isArray(e.commands) ? (e.commands as Command[]) : [];
       ch.state = true;
       return;
+    case "api_retry":
+      // Claude retries a call mid-turn: a quiet status, not a feed entry.
+      c.status = `retrying · attempt ${Number(e.attempt) || 1} of ${Number(e.max_retries) || "?"}`;
+      c.running = true;
+      ch.state = true;
+      return;
     case "status":
       c.status = str(e.status);
       if (c.status) c.running = true;

@@ -227,6 +227,17 @@ pub enum Body {
         post_tokens: u64,
     },
     RateLimit { status: String, info: Value },
+    /// Claude retries an API call mid-turn (`system/api_retry`): which try,
+    /// of how many, after how long, and the error that made it retry.
+    ApiRetry {
+        attempt: u64,
+        max_retries: u64,
+        retry_delay_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_status: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     Usage {
         input_tokens: u64,
         output_tokens: u64,
@@ -427,6 +438,13 @@ impl Parser {
             "status" => vec![Body::Status { status: os(v, "status") }],
             "ui_status" => vec![Body::StatusLine { plugin: s(v, "plugin"), text: os(v, "text") }],
             "thinking_tokens" => Vec::new(),
+            "api_retry" => vec![Body::ApiRetry {
+                attempt: n(v, "attempt"),
+                max_retries: n(v, "max_retries"),
+                retry_delay_ms: n(v, "retry_delay_ms"),
+                error_status: v.get("error_status").and_then(Value::as_u64),
+                error: v.get("error").and_then(|e| e.as_str().map(str::to_string).or_else(|| (!e.is_null()).then(|| e.to_string()))),
+            }],
             "hook_started" | "hook_response" => vec![Body::Hook {
                 phase: if s(v, "subtype") == "hook_started" { "started" } else { "response" }.into(),
                 hook_id: s(v, "hook_id"),

@@ -153,6 +153,16 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("re-attach: no seam, the queue from the hello", c.items.length === n && c.queue[0]?.id === "q9" && c.queue[0].held);
 }
 
+// ---- an API retry is a quiet status, not a raw entry ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0 });
+  const ch = apply(c, { op: "event", event: { seq: 0, kind: "api_retry", attempt: 2, max_retries: 10, retry_delay_ms: 1200, error_status: 529 } } as Line);
+  ok("api_retry: no feed entry, the status says which try", ch.items.size === 0 && c.items.length === 0 && c.status === "retrying · attempt 2 of 10" && c.running);
+  apply(c, { op: "event", event: { seq: 1, kind: "status", status: "requesting" } } as Line);
+  ok("api_retry: the next status replaces it", c.status === "requesting");
+}
+
 // ---- a relay restarted while the page looked away: its start time says so ----
 {
   const c = fresh();

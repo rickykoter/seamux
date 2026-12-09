@@ -227,6 +227,19 @@ fn compaction_is_its_own_event() {
 }
 
 #[test]
+fn an_api_retry_is_its_own_event_not_raw() {
+    let mut p = Parser::default();
+    let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1200,"error_status":529,"error":"overloaded_error","session_id":"s"}"#);
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].body, Body::ApiRetry { attempt: 2, max_retries: 10, retry_delay_ms: 1200, error_status: Some(529), error: Some("overloaded_error".into()) });
+    let v = serde_json::to_value(&e[0]).unwrap();
+    assert_eq!(v["kind"], "api_retry");
+    // A retry without a status (a network error) keeps what it has.
+    let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":null,"error":{"message":"ECONNRESET"}}"#);
+    assert!(matches!(&e[0].body, Body::ApiRetry { error_status: None, error: Some(m), .. } if m.contains("ECONNRESET")));
+}
+
+#[test]
 fn unknown_and_broken_lines_survive_as_raw() {
     let mut p = Parser::default();
     let a = p.line(r#"{"type":"brand_new_thing","x":1}"#);

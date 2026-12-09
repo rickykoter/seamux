@@ -999,7 +999,7 @@ export class ChatView {
     );
     // What the session is doing, the plugins' lines, and the last turn's use.
     const parts: HTMLElement[] = [];
-    if (c.running) parts.push(el("span", "chat-busy", c.status === "compacting" ? "Compacting" : "Working"));
+    if (c.running) parts.push(el("span", "chat-busy", c.status === "compacting" ? "Compacting" : c.status.startsWith("retrying") ? `R${c.status.slice(1)}` : "Working"));
     for (const [p, t] of Object.entries(c.lines)) {
       const s = el("span", "chat-line", t);
       s.title = p;
