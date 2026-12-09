@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L30 -->
+<!-- next: L31 -->
 
 ## L1
 applies: **
@@ -14,9 +14,9 @@ Never edit a plan root while any check run, detached ones included, is still goi
 
 ## L2
 applies: **/probe.mjs, app/**
-from: seamux-additions inc 1 (retry c4fdba2a8), 2026-11-05
+from: seamux-additions inc 1 (retry c4fdba2a8), 2026-11-05; chat-pane inc 1 (retry c471173b1), 2026-12-09
 
-When a full probe or Rust suite fails, rerun the failing section alone and on main before counting it as yours; timing tests fail under load, and a run killed for a hang still counts toward the three-failure block.
+When a full probe or Rust suite fails, rerun the failing section alone and on main before counting it as yours; timing tests fail under load, and a run killed for a hang still counts toward the three-failure block. A test that fails only beside others may share a temp path with one of them: give each test its own.
 
 ## L3
 applies: **
@@ -110,9 +110,9 @@ A recipe in .seamux/verify.json with a pack mark is the pack's: change the pack'
 
 ## L19
 applies: **
-from: ship-and-land inc 7 (retry c8222cfe3), 2026-11-26; share-guest-pages inc 3 (retry c8293a381), 2026-12-05
+from: ship-and-land inc 7 (retry c8222cfe3), 2026-11-26; share-guest-pages inc 3 (retry c8293a381), 2026-12-05; chat-pane (correction cd5c00217), 2026-12-09
 
-When a scenarios check misses a scenario for a product cause and prints no hint, ask the person for the judge's reason before the next try, and check whether the scenario asks for more than the plan promises, which is the person's to edit. A fix that looks clean on your own data proves little: the judge builds its own world (a temp HOME, /private/var paths, system tools).
+When a scenarios check misses a scenario for a product cause and prints no hint, ask the person for the judge's reason before the next try, and check whether the scenario asks for more than the plan promises. If it does, amend the plan to state what it promises, then run deep-plan scenarios revise so the writer proposes the scenario edit for the person. A fix that looks clean on your own data proves little: the judge builds its own world (a temp HOME, /private/var paths, system tools).
 
 ## L20
 applies: **
@@ -173,3 +173,9 @@ applies: app/ui/**
 from: multiplayer-prompts inc 5 (retry c0c10604d), 2026-12-08
 
 A visual state on the xterm terminal (a dimmed cursor, a highlight) can't be styled with CSS, because WebGL draws it: set it through the theme, and check it by comparing pixels. 'Dimmer' means less contrast against the background, measured, not just a different colour.
+
+## L30
+applies: app/crates/**
+from: chat-pane inc 8 (retry c2add044a), 2026-12-09
+
+Test a long-running process through the path that starts it for real (its CLI main), not only its library entry: setup there, like a blocked signal mask that a child inherits, changes behavior library tests never see.
