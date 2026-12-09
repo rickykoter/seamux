@@ -12,6 +12,7 @@ pub mod backend;
 pub mod bgshells;
 pub mod bosun;
 pub mod cachefacts;
+pub mod chat;
 pub mod codeowners;
 pub mod colors;
 pub mod costs;
@@ -57,6 +58,7 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("asked", asked::main),
     ("bosun", bosun::main),
     ("cachefacts", cachefacts::main),
+    ("chat-model", chat::model::main),
     ("costs", costs::main),
     ("families", families::main),
     ("delegate", delegate::main),
