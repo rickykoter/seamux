@@ -1487,9 +1487,9 @@ function chatStep(c, delay, now) {
     c.running = false;
     c.playing = null;
     chatSave(c);
-    const q = c.queue[0];
-    if (q && !q.held) {
-      c.queue.shift();
+    const q = c.queue.find((x) => !x.held);
+    if (q) {
+      c.queue = c.queue.filter((x) => x !== q);
       chatEmit(c, { kind: "unqueued", id: q.id, sent: true });
       chatStart(c, q.text, q.sender);
     }
@@ -1511,7 +1511,7 @@ const chatHandlers = {
     const c = chatOf(surfaceId);
     const id = chatNext++;
     const send = (m) => onEvent?.onmessage?.(m);
-    send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, session_id: c.session,
+    send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
            pending: [...c.pending.values()], queue: c.queue, running: c.running });
     for (const e of c.log) if (after == null || e.seq > after) send({ op: "event", event: e });
     c.listeners.set(id, send);

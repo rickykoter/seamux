@@ -424,7 +424,8 @@ pub async fn chat_cancel(surface_id: String, id: String) -> Result<Value, String
     blocking(move || op(&surface_id, "cancel", json!({"op": "cancel", "id": id}))).await
 }
 
-/// Send queued message `id` now: the running turn is stopped first.
+/// Send queued message `id` now. The relay refuses while a turn runs
+/// (the message goes when it ends); a held one goes at once when idle.
 #[tauri::command]
 pub async fn chat_send_now(surface_id: String, id: String) -> Result<Value, String> {
     blocking(move || op(&surface_id, "send_now", json!({"op": "send_now", "id": id}))).await

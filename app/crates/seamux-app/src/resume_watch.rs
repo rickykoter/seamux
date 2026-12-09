@@ -132,14 +132,18 @@ const SCREEN_LINES: &str = "60";
 
 /// The resume into a chat pane: a message on its relay, from the watcher.
 /// The relay's ok is the proof; it goes when the chat is idle, and the pane
-/// was read idle just now.
+/// was read idle just now. One the relay queued instead (a turn runs, or a
+/// message waits) is taken back at once and reported, so the watcher's
+/// give-up is the whole story and no late "continue" reaches Claude.
 pub fn resume_chat(sock: &Path, text: &str) -> Result<(), String> {
-    let msg = crew_core::deliver::Message::Text { text: text.to_string(), sender: Some(serde_json::json!({"name": "limit-resume"})) };
-    let said = crew_core::deliver::to_chat(sock, &msg)?;
-    if said.starts_with(crew_core::deliver::QUEUED) {
-        return Err(format!("the chat had a turn running or a message waiting, so the resume was {said}"));
-    }
-    Ok(())
+    let mut c = crew_core::deliver::Conn::open(sock, "limit-resume")?;
+    let r = c.call("send", serde_json::json!({"op": "send", "text": text, "sender": {"name": "limit-resume"}}))?;
+    let Some(q) = r.get("queued").and_then(serde_json::Value::as_str) else { return Ok(()) };
+    let back = match c.call("cancel", serde_json::json!({"op": "cancel", "id": q})) {
+        Ok(_) => "taken back",
+        Err(_) => "left queued (it could not be taken back)",
+    };
+    Err(format!("the chat had a turn running or a message waiting, so the resume was {back}"))
 }
 
 /// Type the resume into `surface` and prove it landed: Ok when the pane's
@@ -312,6 +316,18 @@ mod tests {
         assert!(chat_says(&s, "echo: continue"));
         relay.stop();
         assert!(resume_chat(&s, "continue").unwrap_err().contains("does not answer"), "a gone relay is a failure the watcher reports");
+    }
+
+    #[test]
+    fn a_resume_the_chat_would_queue_is_taken_back_and_reported() {
+        let (relay, s) = fake_chat("resume-queued");
+        let slow = crew_core::deliver::Message::Text { text: "SLOW".into(), sender: None };
+        crew_core::deliver::to_chat(&s, &slow).unwrap();
+        let e = resume_chat(&s, "continue").unwrap_err();
+        assert!(e.contains("taken back"), "{e}");
+        let c = crew_core::deliver::Conn::open(&s, "test").unwrap();
+        assert_eq!(c.hello["queue"].as_array().map(Vec::len), Some(0), "nothing waits to reach Claude later");
+        relay.stop();
     }
 
     fn lim(window: Option<&str>, resets_at: Option<u64>) -> Limited {

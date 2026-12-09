@@ -265,9 +265,27 @@ fn strs(v: &Value, k: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A tool result's content as text: a string, or the text of its blocks.
+/// The most bytes of a tool result's text, or of an event's raw line, an
+/// event keeps: the relay holds its replay in memory, and every window gets
+/// each event. The session's transcript keeps the whole of both.
+pub const TEXT_MAX: usize = 64 * 1024;
+
+/// `s`, cut to TEXT_MAX bytes at a char boundary, saying how much went.
+pub fn clip_text(s: String) -> String {
+    if s.len() <= TEXT_MAX {
+        return s;
+    }
+    let mut end = TEXT_MAX;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… ({} more bytes left out here; the session's transcript has them)", &s[..end], s.len() - end)
+}
+
+/// A tool result's content as text: a string, or the text of its blocks;
+/// cut to TEXT_MAX.
 fn content_text(c: &Value) -> String {
-    match c {
+    clip_text(match c {
         Value::String(t) => t.clone(),
         Value::Array(a) => a
             .iter()
@@ -275,7 +293,7 @@ fn content_text(c: &Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),
-    }
+    })
 }
 
 fn commands(v: &Value) -> Vec<Command> {
@@ -367,7 +385,7 @@ impl Parser {
                 // A Raw event for the whole line already holds it; one for a
                 // single unknown block does not, so the line rides on it.
                 let whole = matches!(&body, Body::Raw { line: l } if l == line);
-                let raw = (i == 0 && !whole).then(|| line.to_string());
+                let raw = (i == 0 && !whole).then(|| clip_text(line.to_string()));
                 Event { seq, body, raw }
             })
             .collect()

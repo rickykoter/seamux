@@ -11,7 +11,7 @@ export type Ev = { seq: number; kind: string; [k: string]: unknown };
 
 /** A line from the relay. */
 export type Line =
-  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean }
+  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean }
   | { op: "event"; event: Ev }
   | { op: "relay_gone" }
   | { op: string; [k: string]: unknown };
@@ -83,6 +83,8 @@ export type Chat = {
   gone: boolean;
   /** The relay's socket protocol, from its hello (0 before one). */
   protocol: number;
+  /** The attached relay's start time, from its hello (0 before one). */
+  started: number;
   /** The last turn's usage, for the composer's line. */
   usage: { input: number; output: number; cost: number } | null;
   /** Background tasks still running. */
@@ -93,6 +95,9 @@ export type Chat = {
   /** Every entry by key, with the top-level entry it sits in: a lookup per
    *  event, not a walk of the feed. */
   index: Map<string, { it: Item; top: string }>;
+  /** Keys of the tool calls still waiting for a result: a turn's end reads
+   *  these, not the whole index. */
+  open: Set<string>;
   /** The hooks row each hook's chip sits in, by hook id. */
   hookRows: Map<string, string>;
   /** Numbers the entries that have no id of their own. A relay's seq would
@@ -104,8 +109,8 @@ export function fresh(): Chat {
   return {
     items: [], last: -1, session: "", model: "", mode: "", cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
-    pending: new Map(), queue: [], gone: false, protocol: 0, usage: null, background: 0, tasks: {},
-    index: new Map(), hookRows: new Map(), serial: 0,
+    pending: new Map(), queue: [], gone: false, protocol: 0, started: 0, usage: null, background: 0, tasks: {},
+    index: new Map(), open: new Set(), hookRows: new Map(), serial: 0,
   };
 }
 
@@ -166,12 +171,14 @@ function place(c: Chat, it: Item, parent?: unknown): string {
 /** The calls still waiting for a result never get one now (their turn
  *  ended, or the relay did): they read as stopped. */
 function endCalls(c: Chat, ch: Change): void {
-  for (const { it, top } of c.index.values()) {
-    if (it.k === "tool" && !it.result && !it.task && !it.ended) {
-      it.ended = true;
-      ch.items.add(top);
+  for (const key of c.open) {
+    const at = c.index.get(key);
+    if (at?.it.k === "tool" && !at.it.result && !at.it.task && !at.it.ended) {
+      at.it.ended = true;
+      ch.items.add(at.top);
     }
   }
+  c.open.clear();
 }
 
 /** What one line changed: the keys of the top-level entries to redraw,
@@ -189,7 +196,9 @@ export function apply(c: Chat, line: Line): Change {
     // A new relay (claude resumed, or the app attached to a restarted chat)
     // numbers from 0 again: keep the feed, mark the seam, and take its
     // events from the start.
-    if (c.gone || (c.last >= 0 && h.next_seq <= c.last)) {
+    const other = typeof h.started === "number" && c.started > 0 && h.started !== c.started;
+    if (typeof h.started === "number") c.started = h.started;
+    if (c.gone || other || (c.last >= 0 && h.next_seq <= c.last)) {
       c.last = -1;
       if (c.items.length) ch.items.add(place(c, { k: "resumed", key: `resumed:${c.serial++}` }));
     } else if (c.last >= 0 && typeof h.replay_from === "number" && h.replay_from > c.last + 1) {
@@ -297,11 +306,13 @@ function event(c: Chat, e: Ev, ch: Change): void {
     }
     case "tool_call":
       add({ k: "tool", key: `tool:${str(e.id)}`, id: str(e.id), name: str(e.name), input: obj(e.input), result: null, hook: null, task: null, children: [], ended: false }, e.parent);
+      c.open.add(`tool:${str(e.id)}`);
       return;
     case "tool_result": {
       const t = findTool(c, str(e.tool_use_id));
       if (!t) return;
       t.result = { text: str(e.content), error: !!e.is_error };
+      c.open.delete(t.key);
       touched(t.key);
       return;
     }

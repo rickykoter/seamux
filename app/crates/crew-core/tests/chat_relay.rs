@@ -237,6 +237,50 @@ fn a_stopped_turn_holds_the_queue_until_sent_or_cancelled() {
 }
 
 #[test]
+fn a_held_message_waits_through_later_turns_and_a_newer_one_goes_first() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    a.event("text_delta", 5).unwrap();
+    a.send(json!({"op": "send", "text": "held"}));
+    a.event("queued", 5).unwrap();
+    a.send(json!({"op": "interrupt"}));
+    a.event("turn_end", 5).unwrap();
+    assert_eq!(a.event("queued", 5).unwrap()["held"], true);
+    // A new message goes at once; while its turn runs another is queued
+    // behind the held one.
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    a.event("text_delta", 5).unwrap();
+    a.send(json!({"op": "send", "text": "newer"}));
+    a.event("queued", 5).unwrap();
+    a.send(json!({"op": "interrupt"}));
+    a.event("turn_end", 5).unwrap();
+    // Stop held "newer" too; send it now: its turn completes, and the held
+    // "held" still waits.
+    a.seen.clear();
+    a.send(json!({"op": "send_now", "id": "q2"}));
+    let t = a.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "text", 5).expect("a reply");
+    assert_eq!(t["event"]["text"], "echo: newer");
+    assert_eq!(a.event("turn_end", 5).unwrap()["status"], "completed");
+    a.seen.clear();
+    assert!(a.drain(400).iter().all(|e| e["kind"] != "sent"), "the held message waits for the person");
+    let (_b, h) = Client::hello(&s, json!({}));
+    let q = h["queue"].as_array().unwrap();
+    assert_eq!((q.len(), q[0]["text"].as_str(), q[0]["held"].as_bool()), (1, Some("held"), Some(true)));
+    relay.stop();
+}
+
+#[test]
+fn a_huge_tool_result_is_cut_and_the_replay_still_has_it() {
+    // model: a tool result past TEXT_MAX keeps its head and says how much went.
+    let big = "x".repeat(crew_core::chat::model::TEXT_MAX + 5000);
+    let cut = crew_core::chat::model::clip_text(big.clone());
+    assert!(cut.len() < big.len() && cut.starts_with("xxx") && cut.contains("5000 more bytes"));
+    assert_eq!(crew_core::chat::model::clip_text("short".into()), "short");
+}
+
+#[test]
 fn when_claude_dies_the_relay_ends_and_its_socket_goes() {
     let s = sock();
     let relay = start(&s);

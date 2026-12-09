@@ -153,6 +153,18 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("re-attach: no seam, the queue from the hello", c.items.length === n && c.queue[0]?.id === "q9" && c.queue[0].held);
 }
 
+// ---- a relay restarted while the page looked away: its start time says so ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, started: 111 });
+  apply(c, { op: "event", event: { seq: 0, kind: "sent", id: "m0", text: "one" } } as Line);
+  apply(c, { op: "event", event: { seq: 5, kind: "sent", id: "m1", text: "two" } } as Line);
+  const same = apply(c, { op: "hello", next_seq: 9, started: 111 });
+  ok("same start time: a re-attach, no seam", same.items.size === 0 && c.last === 5);
+  const other = apply(c, { op: "hello", next_seq: 9, started: 222 });
+  ok("another start time past the page's last seq: a new relay, seam and replay from 0", other.items.size === 1 && c.items.at(-1)?.k === "resumed" && c.last === -1);
+}
+
 // ---- a resumed relay numbers from 0: no entry's key repeats ----
 {
   const c = fresh();

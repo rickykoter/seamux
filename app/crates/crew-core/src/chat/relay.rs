@@ -183,6 +183,8 @@ const CLIENT_BACKLOG: usize = 20_000;
 /// The most finished events the replay keeps; older ones live in the
 /// session's transcript, and hello says where the replay starts.
 const LOG_MAX: usize = 50_000;
+/// The most bytes of event lines the replay keeps, whatever their count.
+const LOG_MAX_BYTES: usize = 256 * 1024 * 1024;
 /// How many answered or withdrawn request ids are remembered.
 const CLOSED_MAX: usize = 4_096;
 
@@ -229,12 +231,18 @@ fn writer(mut out: UnixStream, rx: std::sync::mpsc::Receiver<(String, bool)>, ba
 #[derive(Default)]
 struct State {
     parser: Parser,
-    /// Finished events, in seq order.
-    log: std::collections::VecDeque<Event>,
+    /// Finished events, in seq order, each with its line as sent: a replay
+    /// copies the lines, never encoding them again under the lock.
+    log: std::collections::VecDeque<(Event, Arc<str>)>,
+    /// The bytes of the log's lines.
+    log_bytes: usize,
     /// The deltas of blocks still streaming: a finished block drops its own.
-    streaming: Vec<Event>,
+    streaming: Vec<(Event, Arc<str>)>,
     /// The first seq the replay still holds (0 until the log is trimmed).
     log_from: u64,
+    /// When this relay started (ms since the epoch), in hello: a page that
+    /// sees another value knows it reached a new relay, whatever its seq.
+    started: u64,
     /// Requests waiting for an answer, by request id.
     pending: HashMap<String, Event>,
     /// Request ids already answered or withdrawn: a late answer is refused.
@@ -362,32 +370,36 @@ impl State {
             Body::TurnEnd { .. } if !self.streaming.is_empty() => {
                 // Blocks a stopped turn left unfinished: their deltas are
                 // all there is of them, so they join the log (and its cap).
-                let first = self.streaming.iter().map(|d| d.seq).min().unwrap_or(0);
-                let at = self.log.partition_point(|x| x.seq < first);
-                let mut tail: Vec<Event> = self.log.drain(at..).collect();
+                let first = self.streaming.iter().map(|d| d.0.seq).min().unwrap_or(0);
+                let at = self.log.partition_point(|x| x.0.seq < first);
+                let mut tail: Vec<(Event, Arc<str>)> = self.log.drain(at..).collect();
+                self.log_bytes -= tail.iter().map(|x| x.1.len()).sum::<usize>();
                 tail.append(&mut self.streaming);
-                tail.sort_by_key(|x| x.seq);
+                tail.sort_by_key(|x| x.0.seq);
+                self.log_bytes += tail.iter().map(|x| x.1.len()).sum::<usize>();
                 self.log.extend(tail);
             }
             Body::Text { message_id, index, .. } | Body::Thinking { message_id, index, .. } => {
                 // The finished block replaces its deltas.
                 let (m, i) = (message_id.clone(), *index);
-                self.streaming.retain(|x| match &x.body {
+                self.streaming.retain(|(x, _)| match &x.body {
                     Body::TextDelta { message_id, index, .. } | Body::ThinkingDelta { message_id, index, .. } => !(*message_id == m && *index == i),
                     _ => true,
                 });
             }
             _ => {}
         }
-        let line = json!({"op": "event", "event": e}).to_string();
-        self.clients.retain(|c| c.push(line.clone()));
+        let line: Arc<str> = json!({"op": "event", "event": e}).to_string().into();
+        self.clients.retain(|c| c.push(line.to_string()));
         if matches!(e.body, Body::TextDelta { .. } | Body::ThinkingDelta { .. }) {
-            self.streaming.push(e);
+            self.streaming.push((e, line));
             return;
         }
-        self.log.push_back(e);
-        while self.log.len() > LOG_MAX {
-            if let Some(old) = self.log.pop_front() {
+        self.log_bytes += line.len();
+        self.log.push_back((e, line));
+        while self.log.len() > 1 && (self.log.len() > LOG_MAX || self.log_bytes > LOG_MAX_BYTES) {
+            if let Some((old, l)) = self.log.pop_front() {
+                self.log_bytes -= l.len();
                 self.log_from = old.seq + 1;
             }
         }
@@ -395,13 +407,13 @@ impl State {
 
     /// The replay for a client that has seen up to `after`: finished events
     /// and the deltas still streaming, merged in seq order.
-    fn replay(&self, after: Option<u64>) -> Vec<&Event> {
+    fn replay(&self, after: Option<u64>) -> Vec<Arc<str>> {
         let from = after.map_or(0, |a| a.saturating_add(1));
-        let start = self.log.partition_point(|e| e.seq < from);
-        let mut out: Vec<&Event> = self.log.range(start..).collect();
-        out.extend(self.streaming.iter().filter(|e| e.seq >= from));
-        out.sort_by_key(|e| e.seq);
-        out
+        let start = self.log.partition_point(|e| e.0.seq < from);
+        let mut out: Vec<&(Event, Arc<str>)> = self.log.range(start..).collect();
+        out.extend(self.streaming.iter().filter(|e| e.0.seq >= from));
+        out.sort_by_key(|e| e.0.seq);
+        out.into_iter().map(|e| e.1.clone()).collect()
     }
 
     fn stamp(&mut self, body: Body) -> Event {
@@ -492,7 +504,8 @@ impl Relay {
         let stderr = child.stderr.take().unwrap();
         let pid = child.id() as i32;
         let child = Arc::new(Mutex::new(child));
-        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, ..State::default() }));
+        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
         let log: Arc<dyn Fn(&str) + Send + Sync> = {
@@ -703,10 +716,13 @@ fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log
         return;
     }
     if status == TurnStatus::Completed {
-        let q = st.queue.remove(0);
+        // The first message still waiting goes; held ones (a Stop held
+        // them) wait for the person, however many turns end meanwhile.
+        let Some(at) = st.queue.iter().position(|q| !q.held) else { return };
+        let q = st.queue.remove(at);
         if !send_now(st, q.clone(), stdin, log) {
             let q = Queued { held: true, ..q };
-            st.queue.insert(0, q.clone());
+            st.queue.insert(at, q.clone());
             st.stamp(Body::Queued { id: q.id, text: q.text, held: true, sender: q.sender });
         }
     } else {
@@ -790,13 +806,13 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             let pending: Vec<Value> = st.pending_list().into_iter().map(|e| json!(e)).collect();
             let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender})).collect();
             mine.push(json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
-                "replay_from": st.log_from, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string());
+                "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string());
             // Replay and registration under one lock, so no event falls
             // between them; the lines only go into the client's channel here.
+            // The lines were encoded when each event came: only copied here.
             let kept = if replay { st.replay(after) } else { Vec::new() };
-            let lines: Vec<String> = kept.into_iter().map(|e| json!({"op": "event", "event": e}).to_string()).collect();
-            for l in lines {
-                mine.push_replay(l);
+            for l in kept {
+                mine.push_replay(l.to_string());
             }
             let Ok(conn3) = mine.conn.try_clone() else { return };
             st.clients.push(Client { id, tx, backlog, conn: conn3 });
