@@ -133,6 +133,9 @@ macro_rules! handlers {
             crate::share_app::share_state,
             crate::share_app::share_answer,
             crate::share_app::share_kick,
+            crate::share_app::share_drop,
+            crate::share_app::share_channel_restart,
+            crate::share_app::share_turn_clear,
             crate::share_app::share_extras,
             crate::share_app::share_new_links
         ]

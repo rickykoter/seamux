@@ -8,6 +8,7 @@
 
 pub mod invite;
 pub mod pages;
+pub mod prompts;
 pub mod extras;
 pub mod server;
 pub mod transcript;

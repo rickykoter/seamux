@@ -99,3 +99,25 @@
 .share-pop .sp-toggle.on { background: var(--role-attend); }
 .share-pop .sp-toggle.on::after { transform: translateX(14px); }
 @media (prefers-reduced-motion: reduce) { .share-pop .sp-toggle::after { transition: none; } }
+
+/* Guests' prompts in the popover and the chip's count (plan
+   multiplayer-prompts). */
+.share-chip-count {
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; display: inline-grid; place-items: center;
+  font: 600 10px/1 -apple-system, system-ui, sans-serif; background: var(--role-attend); color: var(--role-on-primary, #1e2326);
+}
+.share-chip-count[hidden] { display: none; }
+.sp-prompts { display: flex; flex-direction: column; gap: 4px; }
+.sp-channel { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.sp-ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.sp-ask-row { display: flex; gap: 6px; }
+.sp-turn { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sp-prompt-note { font-size: var(--fs-1); }
+.sp-prompt-error { font-size: var(--fs-1); color: var(--role-attend-t); }
+.sp-prompt { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; min-height: 24px; }
+.sp-prompt.sp-done { grid-template-columns: auto 1fr auto; color: var(--muted); }
+.sp-prompt-name { font-weight: 600; }
+.sp-prompt-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-prompt-state { color: var(--muted); font-size: var(--fs-1); white-space: nowrap; }
+.sp-prompt[data-state="held"] .sp-prompt-state { color: var(--role-attend-t); }
+.sp-prompt[data-state="dropped"] .sp-prompt-text, .sp-prompt[data-state="failed"] .sp-prompt-text { text-decoration: line-through; }

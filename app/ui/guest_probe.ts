@@ -1,5 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
+import { canPrompt, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, turnLostText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
 import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
 
 let pass = 0;
@@ -161,6 +162,54 @@ ok("charts: the pane shown survives a refresh", pickChartPane(charts, "a2", "a")
 ok("charts: a gone pane falls back to its chart's opening pane", JSON.stringify(pickChartPane(charts, "gone", "b")) === JSON.stringify({ chart: "b", pane: "b1" }));
 ok("charts: nothing shown yet opens the first chart", pickChartPane(charts, "", "").pane === "a3" && pickChartPane([], "", "").pane === "");
 ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart", "x"), pg("chart", "y")]).length === 2);
+
+// Whole prompts (plan multiplayer-prompts).
+{
+  const rw: Screen = { s: "in", id: 3, level: "read-write", name: "Sam", title: "" };
+  const ro: Screen = { s: "in", id: 4, level: "read-only", name: "Ana", title: "" };
+  ok("prompts: a read-write guest gets the composer", canPrompt(rw));
+  ok("prompts: a read-only guest doesn't", !canPrompt(ro));
+  ok("prompts: nobody outside does", !canPrompt({ s: "waiting" }) && !canPrompt({ s: "out", why: "kicked" }));
+  ok("prompts: Enter sends", composerKey("Enter", false, false) === "send");
+  ok("prompts: Shift+Enter is a new line", composerKey("Enter", true, false) === "own");
+  ok("prompts: Enter while composing (an input method) is the method's", composerKey("Enter", false, true) === "own");
+  ok("prompts: Escape gives the keys back to the terminal", composerKey("Escape", false, false) === "terminal");
+  ok("prompts: other keys are the textarea's", composerKey("a", false, false) === "own");
+  const P = (id: number, guest: number, state: Prompt["state"], at: number, why = ""): Prompt => ({ id, guest, name: guest === 3 ? "Sam" : "Rin", text: `t${id}`, state, why, at });
+  ok("prompts: a held prompt says why", stateText(P(1, 3, "held", 0, "asking"), 3) === "held: Claude is asking something");
+  ok("prompts: every hold reason has words", ["asking", "host-typing", "not-claude"].every((w) => holdText(w) !== w) && holdText("") === "waiting" && holdText("odd") === "odd");
+  ok("prompts: dropped by the host or by you", stateText(P(1, 3, "dropped", 0, "host"), 3) === "dropped by the host" && stateText(P(1, 3, "dropped", 0, "sender"), 3) === "you dropped it" && stateText(P(1, 5, "dropped", 0, "sender"), 3) === "dropped");
+  ok("prompts: a kicked or departed guest's prompts say so", stateText(P(1, 5, "dropped", 0, "kicked"), 3) === "dropped: Rin was removed" && stateText(P(1, 5, "dropped", 0, "left"), 3) === "dropped: Rin left" && stateText(P(1, 3, "dropped", 0, "left"), 3) === "dropped: you left");
+  ok("prompts: waiting, sent and failed", stateText(P(1, 3, "queued", 0), 3) === "waiting" && stateText(P(1, 3, "sent", 0, "paste"), 3) === "sent" && stateText(P(1, 3, "failed", 0, "x"), 3) === "didn't send");
+  const now = 100000;
+  const items = [P(1, 3, "sent", now - CHIP_LINGER_MS - 1), P(2, 3, "sent", now - 100), P(3, 3, "queued", 0), P(4, 5, "queued", now), P(5, 3, "held", 0, "asking")];
+  ok("prompts: chips are your waiting ones and your just-finished ones", JSON.stringify(myChips(items, 3, now).map((p) => p.id)) === "[2,3,5]", myChips(items, 3, now));
+  ok("prompts: every refusal has words", ["read-only", "too-many", "too-long", "empty", "not yours", "already gone", "sending"].every((w) => !refusedText(w).startsWith("The share refused")));
+  ok("prompts: an unknown refusal is named", refusedText("odd").includes("odd"));
+  const tabs = tabsOf([pg("plan", "p")]);
+  ok("prompts: no Prompts tab before any prompt", withPrompts(tabs, 0).length === 1);
+  ok("prompts: the Prompts tab comes last, counted", withPrompts(tabs, 2).at(-1)?.kind === "prompts" && withPrompts(tabs, 2).at(-1)?.count === 2);
+  ok("prompts: Prompts alone when there are no pages", pickTab(withPrompts([], 1), "") === "prompts");
+  ok("prompts: a time is hours and minutes", /^\d\d:\d\d$/.test(hhmm(Date.UTC(2026, 11, 8, 9, 5))));
+}
+
+{
+  const rw: Screen = { s: "in", id: 3, level: "read-write", name: "Sam", title: "" };
+  const ro: Screen = { s: "in", id: 4, level: "read-only", name: "Ana", title: "" };
+  const mine = { id: 3, name: "Sam" };
+  const rins = { id: 9, name: "Rin" };
+  ok("long: a prompt at the limit fits", tooLongText("x".repeat(MAX_PROMPT_BYTES)) === "");
+  ok("long: one byte over says how long it is", tooLongText("x".repeat(MAX_PROMPT_BYTES + 1)).startsWith("That prompt is too long: 8 KB at most, and this is 8.0 KB"));
+  ok("long: bytes, not characters, as the server counts", tooLongText("\u00e9".repeat(5000)) !== "");
+  ok("turn: free keys offer Take", turnButton(rw, null).show && turnButton(rw, null).take && !turnButton(rw, null).disabled && turnButton(rw, null).text === "Take the keys");
+  ok("turn: holding them offers Release", turnButton(rw, mine).text === "Release" && !turnButton(rw, mine).take && hasTurn(rw, mine));
+  ok("turn: someone else's keys can't be taken", turnButton(rw, rins).disabled && turnButton(rw, rins).text === "Rin has the keys" && !hasTurn(rw, rins));
+  ok("turn: a read-only guest never gets the button", !turnButton(ro, null).show && !turnButton(ro, rins).show && !turnButton({ s: "joining" } as Screen, null).show);
+  ok("turn: nobody holding means no turn", !hasTurn(rw, null) && !hasTurn({ s: "joining" } as Screen, mine));
+  ok("turn: a key without the turn names the holder and keeps the box", turnNeededText(rins).startsWith("Rin has the keys") && turnNeededText(null).startsWith("Take the keys") && turnNeededText(null).includes("box below"));
+  ok("turn: losing the keys says why", turnLostText("cleared") === "The host took the keys back." && turnLostText("lapsed").includes("20 seconds") && turnLostText("released") === "");
+  ok("turn: a refused claim says why", turnRefusedText("held", rins) === "Rin took the keys first." && turnRefusedText("read-only", null).includes("watch"));
+}
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -15,6 +15,28 @@
 //! is what enforces read-only, since tmux's own read-only flag is off by
 //! default (Options::tmux_read_only says why).
 //!
+//! A read-write guest may also send a whole prompt ({t:"prompt", text}).
+//! It waits in the share's queue (prompts.rs), logged with who sent it, and
+//! a thread of its own delivers it to the pane, one at a time and in order,
+//! through `Options::deliver`: by default a bracketed paste of
+//! "[Name] text" and Enter. Every guest and the host see the queue.
+//!
+//! Raw keys (a permission prompt's digits, Esc, a menu) go one guest at a
+//! time: a read-write guest's keys reach their tmux client only while they
+//! hold the turn. {t:"turn", take:true} claims it only when it is free;
+//! it lapses after TURN_LAPSE without a key, on {t:"turn", release:true},
+//! when its holder leaves, or when the host clears it. Every guest hears
+//! {t:"turn", holder} on each change. The host's own keys never need it.
+//!
+//! When the pane's Claude runs with the share channel (crew-core's
+//! share_channel, `Options::channel` names its socket), a thread keeps a
+//! connection to it and sends a probe; once Claude's reply carries the
+//! probe's nonce back, the channel is live and prompts go through it, with
+//! the sender as meta, instead of the paste. Claude Code queues a channel
+//! message itself and leaves its dialogs alone, so a live channel holds
+//! nothing. Any error on the channel ends it, and that prompt and the rest
+//! go by paste again.
+//!
 //! Every guest has a queue its own writer thread drains, so a slow guest
 //! stalls nobody else; a full queue ends that guest. Presence (who is in,
 //! who is typing) goes to every guest and, through `on_change`, to the host.
@@ -22,7 +44,9 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::io::BufRead;
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -33,6 +57,7 @@ use serde_json::{json, Value};
 
 use super::invite::{clean_name, Invites, Level};
 use super::pages::{self, PageList};
+use super::prompts::{self, PromptView, Queue};
 use super::ws::{self, Message};
 use crate::pty::{Pty, Target};
 
@@ -55,6 +80,10 @@ const KNOCK_LOOK: Duration = Duration::from_millis(500);
 const QUEUE: usize = 256;
 /// A guest counts as typing for this long after a key.
 const TYPING_FOR: Duration = Duration::from_secs(2);
+/// The turn for raw keys lapses after this long without a key from its holder.
+pub const TURN_LAPSE: Duration = Duration::from_secs(20);
+/// A guest without the turn hears who holds it at most this often.
+const TURN_NEEDED_GAP: Duration = Duration::from_secs(2);
 /// How long one write to a peer may block: a peer that stops reading loses
 /// its connection, and its slot, after this.
 const WRITE_WAIT: Duration = Duration::from_secs(15);
@@ -143,6 +172,45 @@ pub struct Options {
     pub extra_pages: Option<PageList>,
     /// The host's switch, off for each new share (Share::set_extras).
     pub extras: Arc<std::sync::atomic::AtomicBool>,
+    /// The folder the share's prompt log goes in (crew's state folder).
+    /// None: the prompts are kept in memory only.
+    pub prompt_log: Option<std::path::PathBuf>,
+    /// The pane the log is named for (its surface id; the session's name
+    /// by default).
+    pub log_key: String,
+    /// How a prompt reaches the pane: given the sender and the text, it
+    /// returns the way it went ("paste") or why it could not.
+    pub deliver: Deliver,
+    /// Why prompts must wait right now, or "" (prompts::hold_reason). Asked
+    /// before each delivery, off the lock. None: they never wait.
+    pub hold: Option<Hold>,
+    /// The pane's share-channel socket (share_channel::sock_for). None: no
+    /// channel, prompts always go by `deliver`.
+    pub channel: Option<std::path::PathBuf>,
+    /// How long the turn for raw keys lasts without a key (TURN_LAPSE).
+    pub turn_lapse: Duration,
+}
+
+pub type Hold = Arc<dyn Fn() -> String + Send + Sync>;
+
+/// Who a prompt is from, as delivery sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sender {
+    pub id: u64,
+    pub name: String,
+    /// What sent it: "guest" for a share's guest.
+    pub kind: String,
+}
+
+pub type Deliver = Arc<dyn Fn(&Sender, &str) -> Result<String, String> + Send + Sync>;
+
+/// The default delivery: "[Name] text" pasted into the pane (a bracketed
+/// paste when it has a line break, so it stays one prompt), then Enter.
+pub fn paste_into(target: Target) -> Deliver {
+    Arc::new(move |from: &Sender, text: &str| {
+        crew_core::bosun::supervise::type_line(&target, &crew_core::share_log::labeled(&from.name, text))?;
+        Ok("paste".into())
+    })
 }
 
 /// Where the shared pane's Claude session keeps its transcript, if it has one.
@@ -157,6 +225,12 @@ impl Options {
             extra_pages: None,
             extras: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             title: target.session.clone(),
+            prompt_log: None,
+            log_key: target.session.clone(),
+            deliver: paste_into(target.clone()),
+            hold: None,
+            channel: None,
+            turn_lapse: TURN_LAPSE,
             target,
             ttl: Duration::from_secs(12 * 3600),
             knock_wait: Duration::from_secs(120),
@@ -211,6 +285,16 @@ struct State {
     answers: HashMap<u64, bool>,
     guests: Vec<Guest>,
     ended: Option<&'static str>,
+    prompts: Queue,
+    /// Who holds the turn for raw keys, and their last key (or the claim).
+    turn: Option<(TurnView, Instant)>,
+}
+
+/// The guest holding the turn for raw keys.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TurnView {
+    pub id: u64,
+    pub name: String,
 }
 
 struct Shared {
@@ -225,6 +309,21 @@ struct Shared {
     extras_cache: Mutex<Option<(Instant, Vec<pages::PageRef>)>>,
     /// Set while one request gathers the extras: the others use the last list.
     extras_gathering: AtomicBool,
+    /// Wakes the delivery thread when a prompt comes or is dropped.
+    wake: SyncSender<()>,
+    /// The connection to the pane's share channel, when there is one.
+    link: Mutex<Link>,
+}
+
+/// The share server's end of the pane's channel.
+#[derive(Default)]
+struct Link {
+    /// Where messages go; None while not connected.
+    conn: Option<UnixStream>,
+    /// The nonce of the probe sent on this connection.
+    nonce: String,
+    /// Claude answered the probe: messages reach it.
+    live: bool,
 }
 
 /// How long gathered extra pages are reused.
@@ -256,6 +355,14 @@ pub struct ShareState {
     pub expires_in_s: u64,
     pub knocks: Vec<KnockView>,
     pub guests: Vec<GuestView>,
+    /// Waiting prompts and the newest finished ones, oldest first.
+    pub prompts: Vec<PromptView>,
+    /// Why the prompt log could not be written, if a write failed.
+    pub prompt_log_error: Option<String>,
+    /// "live" when prompts go through the pane's channel, else "none".
+    pub channel: &'static str,
+    /// The guest holding the turn for raw keys, if one does.
+    pub turn: Option<TurnView>,
 }
 
 /// A running share. Dropping it stops it.
@@ -275,12 +382,21 @@ impl Share {
             answers: HashMap::new(),
             guests: Vec::new(),
             ended: None,
+            prompts: Queue::new(opts.prompt_log.as_ref().map(|d| crew_core::share_log::file_for(d, &opts.log_key, prompts::now_ms()))),
+            turn: None,
         };
-        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false) });
+        let (wake, woken) = sync_channel::<()>(1);
+        let sh = Arc::new(Shared { opts, port, st: Mutex::new(st), cv: Condvar::new(), conns: AtomicUsize::new(0), extras_cache: Mutex::new(None), extras_gathering: AtomicBool::new(false), wake, link: Mutex::default() });
         let a = sh.clone();
         std::thread::Builder::new().name("share-accept".into()).spawn(move || accept_loop(a, listener)).map_err(|e| e.to_string())?;
         let t = sh.clone();
         std::thread::Builder::new().name("share-tick".into()).spawn(move || tick_loop(t)).map_err(|e| e.to_string())?;
+        let d = sh.clone();
+        std::thread::Builder::new().name("share-deliver".into()).spawn(move || deliver_loop(d, woken)).map_err(|e| e.to_string())?;
+        if let Some(sock) = sh.opts.channel.clone() {
+            let c = sh.clone();
+            std::thread::Builder::new().name("share-channel".into()).spawn(move || channel_loop(c, sock)).map_err(|e| e.to_string())?;
+        }
         Ok(Share { sh })
     }
 
@@ -344,11 +460,37 @@ impl Share {
         Ok(())
     }
 
+    /// The host drops waiting prompt `id`: it is never delivered.
+    pub fn drop_prompt(&self, id: u64) -> Result<(), String> {
+        self.sh.st.lock().unwrap().prompts.drop_prompt(id, None, prompts::now_ms())?;
+        prompts_changed(&self.sh);
+        Ok(())
+    }
+
+    /// The host takes the turn for raw keys back from whoever holds it.
+    pub fn clear_turn(&self) {
+        let had = self.sh.st.lock().unwrap().turn.take().is_some();
+        if had {
+            turn_changed(&self.sh, "cleared");
+        }
+    }
+
+    /// The share's prompt log, when it keeps one.
+    pub fn prompt_log(&self) -> Option<std::path::PathBuf> {
+        self.sh.st.lock().unwrap().prompts.log_path().cloned()
+    }
+
     /// End guest `id`'s session: they are told, then their socket closes.
     pub fn kick(&self, id: u64) -> Result<(), String> {
-        let st = self.sh.st.lock().unwrap();
+        let mut st = self.sh.st.lock().unwrap();
         let g = st.guests.iter().find(|g| g.id == id).ok_or("no such guest")?;
         end_guest(g, why::KICKED);
+        // Their waiting prompts go with them.
+        let dropped = st.prompts.drop_guest(id, why::KICKED, prompts::now_ms());
+        drop(st);
+        if dropped {
+            prompts_changed(&self.sh);
+        }
         Ok(())
     }
 
@@ -379,6 +521,10 @@ fn state_of(sh: &Shared) -> ShareState {
         expires_in_s: st.invites.until().duration_since(SystemTime::now()).unwrap_or_default().as_secs(),
         knocks: st.knocks.iter().map(|k| KnockView { id: k.id, name: k.name.clone(), level: k.level, waited_s: now.duration_since(k.at).as_secs() }).collect(),
         guests: views(&st),
+        prompts: st.prompts.views(),
+        prompt_log_error: st.prompts.log_error.clone(),
+        channel: if sh.link.lock().unwrap().live { "live" } else { "none" },
+        turn: st.turn.as_ref().map(|(t, _)| t.clone()),
     }
 }
 
@@ -421,6 +567,257 @@ fn broadcast(sh: &Shared) {
 fn changed(sh: &Shared) {
     broadcast(sh);
     (sh.opts.on_change)();
+}
+
+/// The queue as every guest is sent it.
+fn prompts_msg(st: &State) -> String {
+    json!({"t": "prompts", "items": st.prompts.views(), "now": prompts::now_ms()}).to_string()
+}
+
+/// Who holds the turn, and why it changed ("" on a guest's admission).
+fn turn_msg(st: &State, why: &str) -> String {
+    json!({"t": "turn", "holder": st.turn.as_ref().map(|(t, _)| t), "why": why}).to_string()
+}
+
+/// Tell every guest, and the host, who holds the turn now, and why it
+/// changed: "taken", "released", "cleared" (the host), "lapsed" or "left".
+fn turn_changed(sh: &Shared, why: &str) {
+    let st = sh.st.lock().unwrap();
+    let msg = turn_msg(&st, why);
+    for g in &st.guests {
+        let _ = g.out.try_send(Out::Text(msg.clone()));
+    }
+    drop(st);
+    (sh.opts.on_change)();
+}
+
+/// Tell every guest and the host the queue changed.
+fn prompts_changed(sh: &Shared) {
+    let st = sh.st.lock().unwrap();
+    let msg = prompts_msg(&st);
+    for g in &st.guests {
+        let _ = g.out.try_send(Out::Text(msg.clone()));
+    }
+    drop(st);
+    (sh.opts.on_change)();
+}
+
+/// How often the delivery thread looks at the queue when nothing wakes it.
+const DELIVER_LOOK: Duration = Duration::from_millis(250);
+/// How often it asks the hold again while prompts are held: each ask runs
+/// tmux and ps.
+const HELD_LOOK: Duration = Duration::from_secs(1);
+
+/// Deliver waiting prompts, one at a time, in the order they came, while
+/// `Options::hold` names no reason to wait; while it does, every waiting
+/// prompt shows that reason, and the next look (DELIVER_LOOK) asks again.
+/// The hold and the delivery run off the lock: a slow tmux holds up no guest.
+fn deliver_loop(sh: Arc<Shared>, woken: Receiver<()>) {
+    let mut look = DELIVER_LOOK;
+    loop {
+        let _ = woken.recv_timeout(look);
+        look = DELIVER_LOOK;
+        // The share ended: stop, even with nothing waiting (the sender of
+        // `woken` lives in Shared, so the channel never disconnects).
+        if sh.st.lock().unwrap().ended.is_some() {
+            return;
+        }
+        loop {
+            if sh.st.lock().unwrap().prompts.next().is_none() {
+                break;
+            }
+            // A live channel waits for nothing: Claude Code queues its
+            // messages and leaves its dialogs alone.
+            let live = sh.link.lock().unwrap().live;
+            let why = if live { String::new() } else { sh.opts.hold.as_ref().map(|h| h()).unwrap_or_default() };
+            let held = {
+                let mut st = sh.st.lock().unwrap();
+                if st.ended.is_some() {
+                    return;
+                }
+                st.prompts.hold_all(&why, prompts::now_ms())
+            };
+            if held {
+                prompts_changed(&sh);
+            }
+            if !why.is_empty() {
+                look = HELD_LOOK;
+                break;
+            }
+            let next = {
+                let mut st = sh.st.lock().unwrap();
+                if st.ended.is_some() {
+                    return;
+                }
+                let p = st.prompts.next().cloned();
+                if let Some(p) = &p {
+                    // From here it can't be dropped: it is on its way.
+                    st.prompts.begin(p.id, prompts::now_ms());
+                }
+                p
+            };
+            let Some(p) = next else { break };
+            let from = Sender { id: p.guest, name: p.name.clone(), kind: "guest".into() };
+            let went = match send_channel(&sh, &from, &p.text) {
+                Channel::Sent => Ok("channel".to_string()),
+                Channel::Off if !live => (sh.opts.deliver)(&from, &p.text),
+                // The channel broke (Claude exited, say), or went down
+                // after it was read live: the hold was skipped for it, so
+                // the prompt waits and goes round again, where the hold is
+                // asked before any paste.
+                Channel::Off | Channel::Broke => {
+                    sh.st.lock().unwrap().prompts.release(p.id);
+                    continue;
+                }
+            };
+            {
+                let mut st = sh.st.lock().unwrap();
+                match &went {
+                    Ok(via) => st.prompts.sent(p.id, via, prompts::now_ms()),
+                    Err(e) => st.prompts.failed(p.id, &pages::scrub(e), prompts::now_ms()),
+                };
+            }
+            prompts_changed(&sh);
+        }
+    }
+}
+
+/// How often the channel thread tries the socket, and reads it.
+const CHANNEL_LOOK: Duration = Duration::from_secs(1);
+/// How long a probe waits for Claude's reply before another goes.
+const PROBE_AGAIN: Duration = Duration::from_secs(300);
+/// The first wait for a reply on a new connection; each probe that gets
+/// none triples it, up to PROBE_AGAIN.
+const PROBE_FIRST: Duration = Duration::from_secs(10);
+
+/// How a try at the channel went.
+enum Channel {
+    Sent,
+    /// No live channel: the prompt goes by `deliver`.
+    Off,
+    /// The write failed, which ended the link.
+    Broke,
+}
+
+/// How long a channel write may block: the link's lock is held for it.
+const CHANNEL_WRITE: Duration = Duration::from_secs(2);
+
+/// Send `text` from `from` through a live channel.
+fn send_channel(sh: &Shared, from: &Sender, text: &str) -> Channel {
+    let mut link = sh.link.lock().unwrap();
+    if !link.live {
+        return Channel::Off;
+    }
+    let line = format!("{}\n", json!({"t": "message", "text": text, "meta": {"sender": meta_safe(&from.name), "sender_id": from.id.to_string(), "sender_kind": meta_safe(&from.kind)}}));
+    let ok = link.conn.as_mut().is_some_and(|c| c.write_all(line.as_bytes()).is_ok());
+    if ok {
+        return Channel::Sent;
+    }
+    *link = Link::default();
+    drop(link);
+    (sh.opts.on_change)();
+    Channel::Broke
+}
+
+/// `s` without the characters that could end or open a tag's attribute
+/// where Claude Code shows a channel message's meta: quotes, angle
+/// brackets and ampersands.
+fn meta_safe(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '"' | '\'' | '<' | '>' | '&' | '`')).collect()
+}
+
+/// Keep a connection to the pane's channel at `sock`: connect when it is
+/// there, probe it, and mark it live when Claude's reply brings the
+/// probe's nonce back; a closed connection is not live.
+fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
+    let mut reader: Option<std::io::BufReader<UnixStream>> = None;
+    let mut probed = Instant::now();
+    // The wait before the next probe: short just after a connect, when
+    // Claude Code may not have the channel yet, then longer, since each
+    // probe Claude answers is a turn.
+    let mut wait = Duration::ZERO;
+    let mut partial = String::new();
+    loop {
+        if sh.st.lock().unwrap().ended.is_some() {
+            return;
+        }
+        // A send that failed reset the link: this connection is done too.
+        // Connect again, and probe at once, so a channel still up is live
+        // again in a turn rather than after PROBE_AGAIN.
+        if reader.is_some() && sh.link.lock().unwrap().conn.is_none() {
+            reader = None;
+        }
+        if reader.is_none() {
+            if let Ok(c) = UnixStream::connect(&sock) {
+                let _ = c.set_read_timeout(Some(CHANNEL_LOOK));
+                let _ = c.set_write_timeout(Some(CHANNEL_WRITE));
+                if let Ok(w) = c.try_clone() {
+                    sh.link.lock().unwrap().conn = Some(w);
+                    reader = Some(std::io::BufReader::new(c));
+                    partial.clear();
+                    probed = Instant::now();
+                    wait = Duration::ZERO;
+                }
+            }
+        }
+        let Some(r) = reader.as_mut() else {
+            std::thread::sleep(CHANNEL_LOOK);
+            continue;
+        };
+        // A probe on a new connection, and again while none came back.
+        if !sh.link.lock().unwrap().live && probed.elapsed() >= wait {
+            probed = Instant::now();
+            // At once on a connect, then after 10 s, 30 s, 90 s, 270 s, 300 s.
+            wait = if wait.is_zero() { PROBE_FIRST } else { (wait * 3).min(PROBE_AGAIN) };
+            let nonce = format!("share-{}-{}", std::process::id(), prompts::now_ms());
+            let mut link = sh.link.lock().unwrap();
+            link.nonce = nonce.clone();
+            let line = format!("{}\n", json!({"t": "probe", "nonce": nonce}));
+            if !link.conn.as_mut().is_some_and(|c| c.write_all(line.as_bytes()).is_ok()) {
+                *link = Link::default();
+                drop(link);
+                reader = None;
+                // A socket that takes a connection but not a write: wait
+                // before the next try rather than spin.
+                std::thread::sleep(CHANNEL_LOOK);
+                continue;
+            }
+        }
+        match r.read_line(&mut partial) {
+            Ok(0) => {
+                // The channel went (Claude exited): back to paste.
+                let was = std::mem::take(&mut *sh.link.lock().unwrap()).live;
+                reader = None;
+                if was {
+                    (sh.opts.on_change)();
+                }
+                std::thread::sleep(CHANNEL_LOOK);
+            }
+            Ok(_) if partial.ends_with('\n') => {
+                let line = std::mem::take(&mut partial);
+                let text = serde_json::from_str::<Value>(&line).ok().filter(|v| v["t"] == "reply").and_then(|v| v["text"].as_str().map(str::to_string));
+                let became = {
+                    let mut link = sh.link.lock().unwrap();
+                    let hit = !link.live && text.as_deref().is_some_and(|t| !link.nonce.is_empty() && t.trim() == link.nonce);
+                    link.live |= hit;
+                    hit
+                };
+                if became {
+                    (sh.opts.on_change)();
+                    let _ = sh.wake.try_send(());
+                }
+            }
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => {
+                let was = std::mem::take(&mut *sh.link.lock().unwrap()).live;
+                reader = None;
+                if was {
+                    (sh.opts.on_change)();
+                }
+            }
+        }
+    }
 }
 
 fn accept_loop(sh: Arc<Shared>, listener: TcpListener) {
@@ -475,6 +872,11 @@ fn tick_loop(sh: Arc<Shared>) {
                 let _ = g.out.try_send(Out::Ping);
             }
         }
+        // A turn no key has used for TURN_LAPSE is free again.
+        let lapsed = st.turn.as_ref().is_some_and(|(_, at)| now.duration_since(*at) >= sh.opts.turn_lapse);
+        if lapsed {
+            st.turn = None;
+        }
         let mut flipped = false;
         for g in st.guests.iter_mut() {
             let typing = g.last_key.is_some_and(|t| now.duration_since(t) < TYPING_FOR);
@@ -492,6 +894,9 @@ fn tick_loop(sh: Arc<Shared>) {
         }
         if flipped {
             changed(&sh);
+        }
+        if lapsed {
+            turn_changed(&sh, "lapsed");
         }
     }
 }
@@ -1061,6 +1466,7 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     std::thread::Builder::new().name("share-out".into()).spawn(move || drain(writer, rx))?;
     let page_key = crew_board::server::token_urlsafe(24);
     let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name, "title": sh.opts.title, "pageKey": page_key}).to_string()));
+    let me = name.clone();
     {
         let mut st = sh.st.lock().unwrap();
         if st.ended.is_some() {
@@ -1069,6 +1475,8 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
             return Ok(());
         }
         st.guests.push(Guest { id, name, level, last_key: None, typing: false, out: tx.clone(), sock: listed, page_key });
+        let _ = tx.try_send(Out::Text(prompts_msg(&st)));
+        let _ = tx.try_send(Out::Text(turn_msg(&st, "")));
     }
     changed(sh);
 
@@ -1099,12 +1507,32 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let mut last_history: Option<Instant> = None;
     // Whether a history read for this guest is still running.
     let history_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // When this guest was last told they lack the turn.
+    let mut told_turn: Option<Instant> = None;
     while pumped.is_ok() {
         match ws::read_message(&mut rd, true, &mut partial) {
             Ok(Message::Binary(b)) => {
                 let Some(k) = keys.as_mut().filter(|_| !b.is_empty()) else {
                     continue;
                 };
+                // Raw keys only with the turn, which each key keeps fresh.
+                let holder = {
+                    let mut st = sh.st.lock().unwrap();
+                    match st.turn.as_mut() {
+                        Some((t, at)) if t.id == id => {
+                            *at = Instant::now();
+                            None
+                        }
+                        other => Some(other.map(|(t, _)| t.clone())),
+                    }
+                };
+                if let Some(holder) = holder {
+                    if told_turn.is_none_or(|t| t.elapsed() >= TURN_NEEDED_GAP) {
+                        told_turn = Some(Instant::now());
+                        let _ = tx.try_send(Out::Text(json!({"t": "turn-needed", "holder": holder}).to_string()));
+                    }
+                    continue;
+                }
                 if k.write_all(&b).is_err() {
                     break;
                 }
@@ -1122,7 +1550,55 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
             }
             Ok(Message::Text(t)) => {
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
-                if v["t"] == "resize" {
+                if v["t"] == "prompt" || v["t"] == "drop" {
+                    // Echoes the page's own ref, so it can match the answer
+                    // to the box it sent from.
+                    let rf = v["ref"].clone();
+                    let now = prompts::now_ms();
+                    let answer = if !level.writes() {
+                        Err("read-only")
+                    } else if v["t"] == "prompt" {
+                        sh.st.lock().unwrap().prompts.add(id, &me, v["text"].as_str().unwrap_or(""), now)
+                    } else {
+                        let pid = v["id"].as_u64().unwrap_or(0);
+                        sh.st.lock().unwrap().prompts.drop_prompt(pid, Some(id), now).map(|_| pid)
+                    };
+                    let reply = match answer {
+                        Ok(pid) => json!({"t": "prompt-ok", "ref": rf, "id": pid}),
+                        Err(why) => json!({"t": "prompt-refused", "ref": rf, "why": why}),
+                    };
+                    let _ = tx.try_send(Out::Text(reply.to_string()));
+                    if answer.is_ok() {
+                        prompts_changed(sh);
+                        let _ = sh.wake.try_send(());
+                    }
+                } else if v["t"] == "turn" {
+                    let now = Instant::now();
+                    let release = v["release"] == true;
+                    let changed_turn = {
+                        let mut st = sh.st.lock().unwrap();
+                        let mine = st.turn.as_ref().is_some_and(|(t, _)| t.id == id);
+                        if release {
+                            if mine {
+                                st.turn = None;
+                            }
+                            mine
+                        } else if !level.writes() {
+                            let _ = tx.try_send(Out::Text(json!({"t": "turn-refused", "why": "read-only"}).to_string()));
+                            false
+                        } else if let Some((t, _)) = st.turn.as_ref().filter(|_| !mine) {
+                            // Held by someone else: a claim never takes it.
+                            let _ = tx.try_send(Out::Text(json!({"t": "turn-refused", "why": "held", "holder": t}).to_string()));
+                            false
+                        } else {
+                            st.turn = Some((TurnView { id, name: me.clone() }, now));
+                            !mine
+                        }
+                    };
+                    if changed_turn {
+                        turn_changed(sh, if release { "released" } else { "taken" });
+                    }
+                } else if v["t"] == "resize" {
                     let d = |k: &str| v[k].as_u64().unwrap_or(0).clamp(10, 500) as u16;
                     let _ = pty.resize(d("cols"), d("rows"));
                 } else if v["t"] == "history" {
@@ -1170,8 +1646,25 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     let _ = tx.try_send(Out::Close(1000));
     drop(pty);
     let _ = conn.shutdown(Shutdown::Both);
-    sh.st.lock().unwrap().guests.retain(|g| g.id != id);
+    let dropped = {
+        let mut st = sh.st.lock().unwrap();
+        st.guests.retain(|g| g.id != id);
+        // A guest who has gone can't see what becomes of their prompts.
+        let dropped = st.prompts.drop_guest(id, "left", prompts::now_ms());
+        let held = st.turn.as_ref().is_some_and(|(t, _)| t.id == id);
+        if held {
+            st.turn = None;
+        }
+        (dropped, held)
+    };
+    let (dropped, held) = dropped;
     changed(sh);
+    if dropped {
+        prompts_changed(sh);
+    }
+    if held {
+        turn_changed(sh, "left");
+    }
     Ok(())
 }
 

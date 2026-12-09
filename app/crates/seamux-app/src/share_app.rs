@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use seamux_app::share::prompts::PromptView;
 use seamux_app::share::server::{GuestView, KnockView};
 use seamux_app::share::{tunnel, Options, Share, Tunnel};
 use serde::Serialize;
@@ -37,6 +38,16 @@ pub struct ShareView {
     /// The host's switch: charts, pictures and recordings, evidence,
     /// scenarios and artifact links shown to guests (plan share-guest-pages).
     pub extras: bool,
+    /// Guests' prompts: those waiting and the newest finished ones (plan
+    /// multiplayer-prompts).
+    pub prompts: Vec<PromptView>,
+    /// Why the prompt log isn't being written, if a write failed.
+    pub prompt_log_error: String,
+    /// "live" when guests' prompts go through the pane's channel, "none"
+    /// while they go by paste.
+    pub channel: String,
+    /// The guest holding the turn for raw keys, if one does.
+    pub turn: Option<seamux_app::share::server::TurnView>,
 }
 
 /// The running share.
@@ -107,6 +118,10 @@ fn view_of(s: &Slot) -> ShareView {
         knocks: st.knocks,
         guests: st.guests,
         extras: l.share.extras(),
+        prompts: st.prompts,
+        prompt_log_error: st.prompt_log_error.unwrap_or_default(),
+        channel: st.channel.into(),
+        turn: st.turn,
     }
 }
 
@@ -160,8 +175,18 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
             }
         }
         let target = seamux_app::pty::target_for(&surface_id)?.ok_or("This pane is not a local tmux session, so it can't be shared.")?;
-        let mut opts = Options::new(target);
+        let mut opts = Options::new(target.clone());
         opts.on_change = Arc::new(changed);
+        // Each share's prompt log, in crew's state folder, named for the
+        // pane, where crew's UserPromptSubmit hook looks for it.
+        opts.prompt_log = Some(crew_core::status::pane_dir());
+        opts.log_key = surface_id.clone();
+        // Prompts wait while Claude asks something, while the host types,
+        // and while no Claude runs in the pane (prompts::hold_reason).
+        let (surface, t) = (surface_id.clone(), target.clone());
+        opts.hold = Some(Arc::new(move || hold_now(&surface, &t)));
+        // The pane's share channel, once the host restarts Claude with it.
+        opts.channel = Some(crew_core::share_channel::sock_for(&crew_core::status::pane_dir(), &surface_id));
         if let Some(t) = title_of(&surface_id) {
             opts.title = t;
         }
@@ -226,6 +251,29 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// How long after the host's last key a guest's prompt waits.
+const HOST_TYPING_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Why guests' prompts must wait for `surface` right now, or "".
+fn hold_now(surface: &str, t: &seamux_app::pty::Target) -> String {
+    let pane = crew_core::status::read(&crew_core::status::pane_dir(), surface);
+    let question = pane.as_ref().is_some_and(|p| p.state == "needs_input" && p.question.is_some());
+    // The terminal's processes first: a Claude started again in the pane
+    // runs before any hook rewrites an "ended" record. The record speaks
+    // only when ps or tmux can't.
+    let claude = crew_core::backend::tmux::claude_on(t).or_else(|| pane.as_ref().filter(|p| p.state == "ended").map(|_| false));
+    // The screen's last rows, where a permission prompt or a menu draws.
+    let screen = crew_core::tmuxutil::tmux_out(&t.socket, &["capture-pane", "-p", "-t", &format!("={}:", t.session)]).unwrap_or_default();
+    let tail: Vec<&str> = screen.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
+    // A draft the host left in Claude's input counts as typing, however
+    // long ago: a paste would land after it (supervise::input_text reads
+    // the dim placeholder as empty, so it wants the colours).
+    let coloured = crew_core::tmuxutil::tmux_out(&t.socket, &["capture-pane", "-e", "-p", "-t", &format!("={}:", t.session)]).unwrap_or_default();
+    let draft = crew_core::bosun::supervise::input_text(&coloured).is_some_and(|s| !s.trim().is_empty());
+    let host = draft || crate::pty_app::host_typed_within(&t.session, HOST_TYPING_FOR);
+    seamux_app::share::prompts::hold_reason(claude, question, &tail.join("\n"), host).to_string()
 }
 
 /// The workspace title guests see for `surface`, from the wall's last frame.
@@ -367,6 +415,77 @@ pub fn answer_from_banner(id: u64, allow: bool) {
     if let Err(e) = share_answer(id, allow) {
         eprintln!("seamux: share answer from a banner: {e}");
     }
+}
+
+/// How long the restart waits for Claude to exit after /exit.
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Restart the shared pane's Claude with the share channel (plan
+/// multiplayer-prompts): /exit once it's idle, then, in the bare shell the
+/// pane falls back to, the session's own resume line with the channel's
+/// flags, as the doctor brings a session back. The host accepts Claude
+/// Code's development-channels warning in the terminal; the share server
+/// counts the channel live once its probe comes back. The page asks the
+/// host first.
+#[tauri::command]
+pub async fn share_channel_restart() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let surface = lock().live.as_ref().map(|l| l.surface.clone()).ok_or("Nothing is shared.")?;
+        let t = seamux_app::pty::target_for(&surface)?.ok_or("This pane is not a local tmux session.")?;
+        let dir = crew_core::status::pane_dir();
+        let pane = crew_core::status::read(&dir, &surface).ok_or("crew has no record of this pane's Claude session.")?;
+        if pane.state == "working" {
+            return Err("Claude is mid-turn: restart it once it's idle.".into());
+        }
+        // /exit and Enter would answer an open question or permission
+        // prompt, or land on the end of what the host is writing.
+        match hold_now(&surface, &t).as_str() {
+            "asking" => return Err("Claude is asking something: answer it, then restart.".into()),
+            "host-typing" => return Err("You're typing in the pane, or Claude's input holds a draft: restart once it's clear.".into()),
+            _ => {}
+        }
+        if pane.session.trim().is_empty() {
+            return Err("crew has no session id for this pane, so it can't be resumed.".into());
+        }
+        if crew_core::backend::tmux::claude_on(&t) != Some(true) {
+            return Err("No Claude runs in this pane.".into());
+        }
+        let target = format!("={}:", t.session);
+        let cwd = crew_core::tmuxutil::tmux_out(&t.socket, &["display-message", "-p", "-t", &target, "#{pane_current_path}"])?;
+        let line = crew_core::harness::resume_session(Some(&pane.session), Some(std::path::Path::new(cwd.trim())))?;
+        let cfg = crew_core::share_channel::write_config(&dir, &surface, std::path::Path::new(&crew_core::bosun::launch::seamux_bin())).map_err(|e| e.to_string())?;
+        let line = crew_core::share_channel::with_channel(&line, &cfg)?;
+        let keys = |text: &str| -> Result<(), String> {
+            crew_core::tmuxutil::tmux_out(&t.socket, &["send-keys", "-t", &target, "-l", text])?;
+            crew_core::tmuxutil::tmux_out(&t.socket, &["send-keys", "-t", &target, "Enter"]).map(|_| ())
+        };
+        keys("/exit")?;
+        let end = std::time::Instant::now() + EXIT_WAIT;
+        while crew_core::backend::tmux::claude_on(&t) != Some(false) {
+            if std::time::Instant::now() > end {
+                return Err("Claude didn't exit after /exit; nothing else was typed.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        keys(&line)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Take the turn for raw keys back from the guest holding it.
+#[tauri::command]
+pub fn share_turn_clear() -> Result<(), String> {
+    with_share(|s| {
+        s.clear_turn();
+        Ok(())
+    })
+}
+
+/// Drop guest prompt `id` before it reaches the pane.
+#[tauri::command]
+pub fn share_drop(id: u64) -> Result<(), String> {
+    with_share(|s| s.drop_prompt(id))
 }
 
 #[tauri::command]

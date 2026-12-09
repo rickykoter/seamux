@@ -11,6 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
+import { canRestart, chipCount, deliveryNote, doneText, firstLine, heldText, recent, RESTART_ASK, turnText, waiting } from "./share_model";
 import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView, extrasSwitch } from "./share_model";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -62,10 +63,14 @@ export class ShareChip {
   readonly pop = el("div", "share-pop");
   readonly banner = el("div", "share-knock");
   private chipText = el("span", "share-chip-text", "Share");
+  /** How many guest prompts wait to reach this pane. */
+  private chipCount = el("span", "share-chip-count");
   private surface = "";
   private open = false;
   private busy = false;
   private note = "";
+  /** The host pressed "Restart with a channel": the ask is showing. */
+  private asking = false;
   /** The knock the banner was drawn for: an answer goes to it alone. */
   private knockId = -1;
   private ticker = 0;
@@ -73,7 +78,7 @@ export class ShareChip {
   constructor(private pane: HTMLElement) {
     this.chip = button("share-chip", "", "", () => this.toggle());
     this.chip.insertAdjacentHTML("afterbegin", PERSON);
-    this.chip.append(this.chipText);
+    this.chip.append(this.chipText, this.chipCount);
     this.bar.append(this.pill, this.chip);
     this.pill.hidden = true;
     this.pop.hidden = true;
@@ -169,6 +174,10 @@ export class ShareChip {
     const c = chip(view, s);
     this.bar.hidden = !s;
     this.chipText.textContent = c.text;
+    const n = chipCount(view, s);
+    this.chipCount.hidden = !n;
+    this.chipCount.textContent = String(n);
+    this.chipCount.title = n ? `${n} guest prompt${n === 1 ? "" : "s"} waiting` : "";
     this.chip.title = c.title;
     this.chip.disabled = c.disabled;
     this.chip.classList.toggle("on", here);
@@ -251,6 +260,9 @@ export class ShareChip {
         list.append(row);
       }
       this.pop.append(list);
+      this.drawChannel();
+      this.drawTurn();
+      this.drawPrompts();
       // The switch for the pages behind it (plan share-guest-pages).
       const sw = extrasSwitch(v, s);
       if (sw.show) {
@@ -274,5 +286,87 @@ export class ShareChip {
       this.pop.append(foot);
     }
     if (this.note) this.pop.append(el("div", "sp-note", this.note));
+  }
+
+  /** Who holds the turn for raw keys, with Clear to take it back. */
+  private drawTurn(): void {
+    const v = view;
+    const text = turnText(v);
+    if (!text || !v.turn) return;
+    const name = v.turn.name;
+    const row = el("div", "sp-turn");
+    const clear = button("sp-kick", "Clear", `Take the keys back: ${name}'s keys stop reaching the terminal`, () => void this.run(() => invoke("share_turn_clear")));
+    clear.disabled = this.busy;
+    row.append(el("span", "sp-say", text), clear);
+    this.pop.append(row);
+  }
+
+  /** How guests' prompts reach Claude, and the offer to restart the pane's
+   *  Claude with a channel, which asks before it does (plan
+   *  multiplayer-prompts). */
+  private drawChannel(): void {
+    const v = view;
+    // Whose plan the prompts run on shows on any running share; the restart
+    // needs a live one (canRestart).
+    if (v.status !== "live" && v.status !== "starting") return;
+    const box = el("div", "sp-channel");
+    box.append(el("div", "sp-say sp-prompt-note", deliveryNote(v)));
+    if (canRestart(v) && !this.asking) {
+      const b = button("sp-quiet", "Restart with a channel", "Prompts reach Claude tagged with the sender instead of pasted into the terminal", () => {
+        this.asking = true;
+        this.drawPop();
+      });
+      b.disabled = this.busy;
+      box.append(b);
+    }
+    if (canRestart(v) && this.asking) {
+      const ask = el("div", "sp-ask");
+      const go = button("sp-primary", "Restart", "Exit Claude and resume this conversation with a channel", () => {
+        this.asking = false;
+        void this.run(() => invoke("share_channel_restart"), "Restarting: accept the warning in the terminal");
+      });
+      go.disabled = this.busy;
+      const cancel = button("sp-quiet", "Cancel", "Keep pasting prompts", () => {
+        this.asking = false;
+        this.drawPop();
+      });
+      ask.append(el("div", "sp-say", RESTART_ASK), el("div", "sp-ask-row"));
+      ask.lastElementChild!.append(go, cancel);
+      box.append(ask);
+    }
+    this.pop.append(box);
+  }
+
+  /** Guests' prompts (plan multiplayer-prompts): those waiting, each with
+   *  Drop, then the last few finished. Shown once a guest has sent one. */
+  private drawPrompts(): void {
+    const v = view;
+    if (!v.prompts.length) return;
+    const box = el("div", "sp-prompts");
+    const wait = waiting(v);
+    box.append(el("div", "sp-sub", wait.length ? `Prompts waiting (${wait.length})` : "Prompts"));
+    if (v.promptLogError) box.append(el("div", "sp-say sp-prompt-error", `The prompt log isn't being written: ${v.promptLogError}`));
+    for (const p of wait) {
+      const row = el("div", "sp-prompt");
+      row.dataset.state = p.state;
+      const text = el("span", "sp-prompt-text", firstLine(p.text));
+      text.title = p.text;
+      row.append(
+        el("span", "sp-prompt-name", p.name),
+        text,
+        el("span", "sp-prompt-state", p.state === "held" ? heldText(p.why) : "next"),
+        button("sp-kick", "Drop", `Drop ${p.name}'s prompt: it never reaches Claude`, () => void this.run(() => invoke("share_drop", { id: p.id }))),
+      );
+      box.append(row);
+    }
+    for (const p of recent(v)) {
+      const row = el("div", "sp-prompt sp-done");
+      row.dataset.state = p.state;
+      const text = el("span", "sp-prompt-text", firstLine(p.text));
+      text.title = p.text;
+      row.append(el("span", "sp-prompt-name", p.name), text, el("span", "sp-prompt-state", doneText(p)));
+      box.append(row);
+    }
+    this.pop.append(box);
   }
 }

@@ -162,6 +162,18 @@ impl Client {
     }
 }
 
+/// Claim the turn for raw keys and wait until this guest holds it.
+fn take_turn(c: &mut Client, name: &str) {
+    c.text(json!({"t": "turn", "take": true}));
+    for _ in 0..20 {
+        let v = c.until("turn", &mut Vec::new()).expect("a turn message");
+        if v["holder"]["name"] == name {
+            return;
+        }
+    }
+    panic!("{name} never got the turn");
+}
+
 fn wait_knock(s: &Share) -> u64 {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
@@ -243,6 +255,7 @@ fn an_allowed_read_write_guest_types_into_the_pane_and_shows_as_typing() {
     assert_eq!(v["level"], "read-write");
     assert!(s.state().knocks.is_empty());
     assert_eq!(s.state().guests.len(), 1);
+    take_turn(&mut c, "Sam");
     c.keys(b"echo share-$((6*7))\r");
     assert!(t.wait_pane("share-42"), "the guest's keys never reached the pane");
     assert!(c.screen_until("share-42"), "the guest never saw its own output");
@@ -273,6 +286,413 @@ fn a_denied_or_unanswered_knock_never_gets_in() {
     assert_eq!(c.until("denied", &mut Vec::new()).unwrap()["why"], "timeout");
     assert!(s.state().guests.is_empty() && s.state().knocks.is_empty());
     assert!(s.answer(999, true).is_err(), "an answer to a knock that is gone");
+}
+
+/// A temp folder for a share's prompt log, removed when dropped (L10: no
+/// test writes to crew's real state folder).
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!("seamux-prompts-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&d);
+        TempDir(d)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The next {t:"prompts"} message whose list has an item with `id` in
+/// `state`.
+fn prompts_until(c: &mut Client, id: u64, state: &str) -> Option<Value> {
+    loop {
+        let v = c.until("prompts", &mut Vec::new())?;
+        if v["items"].as_array()?.iter().any(|p| p["id"] == id && p["state"] == state) {
+            return Some(v);
+        }
+    }
+}
+
+#[test]
+fn a_read_write_guests_prompt_reaches_the_pane_with_their_name_and_is_logged() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt");
+    let logs = TempDir::new("prompt");
+    let mut o = opts(&t);
+    o.prompt_log = Some(logs.0.clone());
+    o.log_key = "PANE-1".into();
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "  echo sent-$((6*7))  ", "ref": 9}));
+    let ok = c.until("prompt-ok", &mut Vec::new()).expect("the prompt was taken");
+    assert_eq!(ok["ref"], 9, "the page's ref comes back");
+    let id = ok["id"].as_u64().unwrap();
+    assert!(t.wait_pane("[Sam] echo sent-$((6*7))"), "the prompt never reached the pane with its name: {}", t.pane());
+    let v = prompts_until(&mut c, id, "sent").expect("the guest saw it sent");
+    let item = v["items"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone();
+    assert_eq!((item["name"].as_str(), item["text"].as_str(), item["why"].as_str()), (Some("Sam"), Some("echo sent-$((6*7))"), Some("paste")));
+    let st = s.state();
+    assert_eq!(st.prompts.len(), 1, "the host sees it too");
+    let path = s.prompt_log().expect("a log file");
+    assert!(path.starts_with(&logs.0) && path.file_name().unwrap().to_string_lossy().starts_with("share-prompts-PANE-1-"), "{path:?}");
+    let log = crew_core::share_log::read(&path);
+    let ev: Vec<&str> = log.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(ev, ["queued", "sending", "sent"], "on its way is logged before the paste, for crew's hook");
+    assert_eq!((log[2].name.as_str(), log[2].via.as_deref(), log[2].guest), ("Sam", Some("paste"), item["guest"].as_u64().unwrap()));
+}
+
+#[test]
+fn a_read_only_guests_prompt_is_refused_and_never_typed() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-ro");
+    let s = Share::start(opts(&t)).unwrap();
+    let (_, ro) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &ro, "Ana");
+    c.text(json!({"t": "prompt", "text": "echo ro-prompt", "ref": 1}));
+    let v = c.until("prompt-refused", &mut Vec::new()).expect("refused");
+    assert_eq!((v["why"].as_str(), v["ref"].as_u64()), (Some("read-only"), Some(1)));
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!t.pane().contains("ro-prompt"), "a read-only guest's prompt was typed");
+    assert!(s.state().prompts.is_empty());
+}
+
+#[test]
+fn prompts_go_one_at_a_time_in_order_and_a_dropped_one_never_goes() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-order");
+    let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut o = opts(&t);
+    let (rec, open) = (sent.clone(), gate.clone());
+    // A delivery that waits until the test opens the gate, so the queue
+    // behind the first prompt stays put while the host drops one.
+    o.deliver = Arc::new(move |from: &seamux_app::share::server::Sender, text: &str| {
+        while !open.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        rec.lock().unwrap().push(format!("{}: {text}", from.name));
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut sam, _) = admit(&s, s.port(), &rw, "Sam");
+    let (mut rin, _) = admit(&s, s.port(), &rw, "Rin");
+    sam.text(json!({"t": "prompt", "text": "one"}));
+    sam.until("prompt-ok", &mut Vec::new()).unwrap();
+    rin.text(json!({"t": "prompt", "text": "two"}));
+    let two = rin.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    sam.text(json!({"t": "prompt", "text": "three"}));
+    sam.until("prompt-ok", &mut Vec::new()).unwrap();
+    // Sam can't drop Rin's; the host can.
+    sam.text(json!({"t": "drop", "id": two}));
+    assert_eq!(sam.until("prompt-refused", &mut Vec::new()).unwrap()["why"], "not yours");
+    s.drop_prompt(two).unwrap();
+    assert!(s.drop_prompt(two).is_err(), "a drop of one already gone");
+    gate.store(true, Ordering::SeqCst);
+    let end = Instant::now() + Duration::from_secs(5);
+    while sent.lock().unwrap().len() < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(*sent.lock().unwrap(), ["Sam: one", "Sam: three"]);
+    let states: Vec<(String, String)> = s.state().prompts.iter().map(|p| (p.text.clone(), serde_json::to_value(&p.state).unwrap().as_str().unwrap().to_string())).collect();
+    assert_eq!(states, [("one".into(), "sent".into()), ("two".into(), "dropped".into()), ("three".into(), "sent".into())]);
+}
+
+/// Review f1: a prompt reaches delivery with no carriage return or escape:
+/// a CR would press Enter and an ESC could end the bracketed paste early.
+/// What's left of a line break goes in as a paste, where Claude Code keeps
+/// it inside the prompt (sh here doesn't ask for bracketed paste, so the
+/// pane itself can't show that).
+#[test]
+fn a_prompt_reaches_delivery_without_control_characters() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-cr");
+    let got = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    let rec = got.clone();
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "x\recho smuggled\u{1b}[201~\u{3} end"}));
+    let id = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    assert!(prompts_until(&mut c, id, "sent").is_some());
+    assert_eq!(*got.lock().unwrap(), ["x\necho smuggled[201~ end"]);
+    assert_eq!(s.state().prompts[0].text, "x\necho smuggled[201~ end", "the log keeps what was delivered");
+}
+
+/// Review f4: a kicked guest's waiting prompts are dropped, not delivered.
+#[test]
+fn a_kicked_guests_waiting_prompts_are_dropped() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-kick");
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    let (open, rec) = (gate.clone(), sent.clone());
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        while !open.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut sam, _) = admit(&s, s.port(), &rw, "Sam");
+    for text in ["one", "two", "three"] {
+        sam.text(json!({"t": "prompt", "text": text}));
+        sam.until("prompt-ok", &mut Vec::new()).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let gid = s.state().guests[0].id;
+    s.kick(gid).unwrap();
+    gate.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(*sent.lock().unwrap(), ["one"], "only the prompt already on its way went");
+    let st: Vec<(String, String)> = s.state().prompts.iter().map(|p| (serde_json::to_value(&p.state).unwrap().as_str().unwrap().to_string(), p.why.clone())).collect();
+    assert_eq!(st, [("sent".into(), "test".into()), ("dropped".into(), "kicked".into()), ("dropped".into(), "kicked".into())]);
+}
+
+/// Increment 2: while the hold names a reason, prompts wait, held with that
+/// reason for everyone to see; once it clears they go, in order.
+#[test]
+fn prompts_wait_while_the_hold_says_so_and_go_in_order_once_it_clears() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-hold");
+    let why = Arc::new(std::sync::Mutex::new(String::from("asking")));
+    let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    let w = why.clone();
+    o.hold = Some(Arc::new(move || w.lock().unwrap().clone()));
+    let rec = sent.clone();
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "one"}));
+    let one = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    let v = prompts_until(&mut c, one, "held").expect("the guest saw it held");
+    assert_eq!(v["items"][0]["why"], "asking");
+    c.text(json!({"t": "prompt", "text": "two"}));
+    let two = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    for reason in ["not-claude", "host-typing"] {
+        *why.lock().unwrap() = reason.into();
+        let end = Instant::now() + Duration::from_secs(3);
+        while !s.state().prompts.iter().all(|p| p.why == reason) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(s.state().prompts.iter().all(|p| p.why == reason), "every waiting prompt shows {reason}");
+    }
+    assert!(sent.lock().unwrap().is_empty(), "nothing went while held");
+    why.lock().unwrap().clear();
+    assert!(prompts_until(&mut c, two, "sent").is_some(), "both went once the hold cleared");
+    assert_eq!(*sent.lock().unwrap(), ["one", "two"]);
+}
+
+/// Increment 4: once the pane's channel answers the probe, prompts go
+/// through it with the sender as meta, ignoring the hold; when it closes,
+/// they go by paste again.
+#[test]
+fn a_live_channel_carries_prompts_and_a_closed_one_falls_back_to_paste() {
+    use std::io::{BufRead, BufReader, Write};
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-channel");
+    let dir = TempDir::new("chan");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let sock = dir.0.join("ch.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let pasted = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = opts(&t);
+    o.channel = Some(sock.clone());
+    // Claude is "asking": a paste would wait, a channel message doesn't.
+    o.hold = Some(Arc::new(|| "asking".to_string()));
+    let rec = pasted.clone();
+    o.deliver = Arc::new(move |_: &seamux_app::share::server::Sender, text: &str| {
+        rec.lock().unwrap().push(text.to_string());
+        Ok("test".into())
+    });
+    let s = Share::start(o).unwrap();
+    let (conn, _) = listener.accept().unwrap();
+    let mut w = conn.try_clone().unwrap();
+    let mut r = BufReader::new(conn);
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    let probe: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(probe["t"], "probe");
+    assert_eq!(s.state().channel, "none", "not live before the reply");
+    writeln!(w, "{}", json!({"t": "reply", "text": "something else"})).unwrap();
+    writeln!(w, "{}", json!({"t": "reply", "text": probe["nonce"]})).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while s.state().channel != "live" && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(s.state().channel, "live");
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "fix the header"}));
+    let one = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    let m: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!((m["t"].as_str(), m["text"].as_str(), m["meta"]["sender"].as_str()), (Some("message"), Some("fix the header"), Some("Sam")));
+    assert!(prompts_until(&mut c, one, "sent").is_some(), "sent by channel while the hold says asking");
+    assert!(pasted.lock().unwrap().is_empty());
+    // The channel closes (Claude exited) and a prompt comes at once: whether
+    // its write fails or the link noticed first, it goes back to the paste
+    // path and waits for the hold, never pasted into the bare shell.
+    drop((w, r));
+    c.text(json!({"t": "prompt", "text": "two"}));
+    let two = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    assert!(prompts_until(&mut c, two, "held").is_some(), "a paste waits for the hold");
+    assert!(pasted.lock().unwrap().is_empty());
+    assert_eq!(s.state().channel, "none");
+    // The channel is still there: the share connects again and probes at
+    // once, and the held prompt goes through it once Claude answers.
+    let (conn, _) = listener.accept().unwrap();
+    let mut w = conn.try_clone().unwrap();
+    let mut r = BufReader::new(conn);
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    let probe: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(probe["t"], "probe", "a new connection is probed at once");
+    writeln!(w, "{}", json!({"t": "reply", "text": probe["nonce"]})).unwrap();
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["text"], "two");
+    assert!(prompts_until(&mut c, two, "sent").is_some());
+    assert!(pasted.lock().unwrap().is_empty());
+}
+
+/// Increment 5: one guest at a time holds the raw keys.
+#[test]
+fn raw_keys_need_the_turn_which_is_claimed_free_only_lapses_and_the_host_clears() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("turns");
+    let s = Share::start(opts(&t)).unwrap();
+    let (rw, ro) = s.tokens();
+    let (mut a, _) = admit(&s, s.port(), &rw, "Sam");
+    let (mut b, _) = admit(&s, s.port(), &rw, "Rin");
+    // No turn: keys never reach the pane, and Sam hears nobody holds it.
+    a.keys(b"echo noturn-$((6*7))\r");
+    let v = a.until("turn-needed", &mut Vec::new()).expect("told they need the turn");
+    assert_eq!(v["holder"], Value::Null);
+    take_turn(&mut a, "Sam");
+    assert_eq!(s.state().turn.map(|t| t.name), Some("Sam".into()));
+    // Rin can't take a held turn, and Rin's keys don't land.
+    b.text(json!({"t": "turn", "take": true}));
+    let v = b.until("turn-refused", &mut Vec::new()).unwrap();
+    assert_eq!((v["why"].as_str(), v["holder"]["name"].as_str()), (Some("held"), Some("Sam")));
+    b.keys(b"echo rin-$((6*7))\r");
+    a.keys(b"echo sam-$((6*7))\r");
+    assert!(t.wait_pane("sam-42"), "the holder's keys land");
+    std::thread::sleep(Duration::from_millis(300));
+    let pane = t.pane();
+    assert!(!pane.contains("noturn-42") && !pane.contains("rin-42"), "keys without the turn reached the pane:\n{pane}");
+    // Release, then Rin takes it; the host clears it.
+    a.text(json!({"t": "turn", "release": true}));
+    let end = Instant::now() + Duration::from_secs(3);
+    while s.state().turn.is_some() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(s.state().turn.is_none(), "released");
+    take_turn(&mut b, "Rin");
+    s.clear_turn();
+    assert!(s.state().turn.is_none(), "the host cleared it");
+    let v = b.until("turn", &mut Vec::new()).unwrap();
+    assert_eq!((v["holder"].clone(), v["why"].as_str()), (Value::Null, Some("cleared")), "every guest hears the host took it back");
+    // A read-only guest never gets it.
+    let (mut r, _) = admit(&s, s.port(), &ro, "Lee");
+    r.text(json!({"t": "turn", "take": true}));
+    assert_eq!(r.until("turn-refused", &mut Vec::new()).unwrap()["why"], "read-only");
+    // The holder leaving frees it.
+    take_turn(&mut a, "Sam");
+    drop(a);
+    let end = Instant::now() + Duration::from_secs(5);
+    while s.state().turn.is_some() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(s.state().turn.is_none(), "a holder who left frees the turn");
+    assert_eq!(seamux_app::share::server::TURN_LAPSE, Duration::from_secs(20), "the lapse the plan names");
+}
+
+#[test]
+fn a_turn_lapses_without_keys_and_a_key_keeps_it() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("lapse");
+    let mut o = opts(&t);
+    o.turn_lapse = Duration::from_millis(1200);
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut a, _) = admit(&s, s.port(), &rw, "Sam");
+    take_turn(&mut a, "Sam");
+    // Keys every 400 ms keep it past the lapse.
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(400));
+        a.keys(b" ");
+    }
+    assert!(s.state().turn.is_some(), "a key keeps the turn");
+    let v = loop {
+        let v = a.until("turn", &mut Vec::new()).expect("told when it lapses");
+        if v["holder"].is_null() {
+            break v;
+        }
+    };
+    assert!(v["holder"].is_null());
+    assert_eq!(v["why"], "lapsed", "the guest hears why");
+    assert!(s.state().turn.is_none(), "no key for the lapse frees it");
+}
+
+#[test]
+fn a_failed_delivery_is_marked_and_the_next_prompt_still_goes() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("prompt-fail");
+    let mut o = opts(&t);
+    o.deliver = Arc::new(|_: &seamux_app::share::server::Sender, text: &str| if text == "bad" { Err("tmux said no".into()) } else { Ok("test".into()) });
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Sam");
+    c.text(json!({"t": "prompt", "text": "bad"}));
+    let bad = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    c.text(json!({"t": "prompt", "text": "good"}));
+    let good = c.until("prompt-ok", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    assert!(prompts_until(&mut c, good, "sent").is_some());
+    let p = s.state().prompts.into_iter().find(|p| p.id == bad).unwrap();
+    assert_eq!(serde_json::to_value(&p.state).unwrap(), "failed");
+    assert_eq!(p.why, "tmux said no");
 }
 
 /// The server's own layer, which is the only one by default (tmux's
@@ -317,6 +737,7 @@ fn a_small_guest_leaves_the_hosts_window_its_size() {
     let (rw, _) = s.tokens();
     let (mut c, _) = admit(&s, s.port(), &rw, "Phone");
     c.text(json!({"t": "resize", "cols": 30, "rows": 12}));
+    take_turn(&mut c, "Phone");
     c.keys(b"echo small-$((6*7))\r");
     assert!(t.wait_pane("small-42"));
     std::thread::sleep(Duration::from_millis(300));
@@ -601,6 +1022,7 @@ fn guest_page_host() {
         }
         let _ = std::fs::write(out.join("pane.txt"), t.pane());
         std::fs::write(out.join("guests.json"), serde_json::to_string(&st.guests.iter().map(|g| &g.name).collect::<Vec<_>>()).unwrap()).unwrap();
+        std::fs::write(out.join("prompts.json"), serde_json::to_string(&st.prompts).unwrap()).unwrap();
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -715,6 +1137,7 @@ fn history_requests_are_clamped_paced_and_never_break_the_session() {
     // A malformed request is ignored and the guest still types.
     a.c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     a.text(json!({"t": "history", "lines": "lots"}));
+    take_turn(&mut a, "Sam");
     a.keys(b"echo still-here\r");
     assert!(t.wait_pane("still-here"));
     assert!(s.state().guests.iter().any(|g| g.name == "Sam"));

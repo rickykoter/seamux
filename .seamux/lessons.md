@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L28 -->
+<!-- next: L30 -->
 
 ## L1
 applies: **
@@ -167,3 +167,9 @@ applies: **
 from: tmux-server-survival (correction cba01f5cf), 2026-12-07
 
 Before editing a file the increment did not list, run deep-plan policy show <file>; on an auto-go increment, a supervised path stops for the person's go first.
+
+## L29
+applies: app/ui/**
+from: multiplayer-prompts inc 5 (retry c0c10604d), 2026-12-08
+
+A visual state on the xterm terminal (a dimmed cursor, a highlight) can't be styled with CSS, because WebGL draws it: set it through the theme, and check it by comparing pixels. 'Dimmer' means less contrast against the background, measured, not just a different colour.
