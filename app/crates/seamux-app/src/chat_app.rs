@@ -102,7 +102,7 @@ pub async fn chat_resume(surface_id: String, cwd: String) -> Result<(), String> 
         let session = Some(pane.session.as_str()).filter(|s| !s.is_empty());
         let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
         let line = crew_core::harness::resume_for(Some(&pane), session, dir)?;
-        type_line(&surface_id, &line)
+        type_at_shell(&surface_id, &line)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -117,10 +117,14 @@ fn terminal_runs(session: &str) -> Result<(), String> {
         if p.is_chat() || p.session != session.trim() {
             continue;
         }
-        if let Ok(Some(t)) = be.target(&p.surface) {
-            if crew_core::backend::tmux::claude_on(&t) != Some(false) {
-                return Err("a terminal runs that session now: reopen that terminal as a chat instead".into());
-            }
+        let runs = match be.target(&p.surface) {
+            Ok(Some(t)) => crew_core::backend::tmux::claude_on(&t) != Some(false),
+            Ok(None) => false,
+            // Could not tell: counts as running.
+            Err(_) => true,
+        };
+        if runs {
+            return Err("a terminal runs that session now: reopen that terminal as a chat instead".into());
         }
     }
     Ok(())
@@ -178,6 +182,19 @@ fn type_line(surface: &str, line: &str) -> Result<(), String> {
     tmux::send_text(&t, &format!("{line}\r"))
 }
 
+/// Type a launch `line` only at a shell prompt: wait up to 3 seconds for
+/// the pane's foreground program to be a shell, and refuse otherwise (an
+/// editor or a long command would take the keys).
+fn type_at_shell(surface: &str, line: &str) -> Result<(), String> {
+    use crew_core::backend::tmux;
+    let t = seamux_app::backend::get()?.target(surface)?.ok_or("that pane's tmux session is gone")?;
+    let cmd = || crew_core::tmuxutil::tmux_out(&t.socket, &["display-message", "-p", "-t", &tmux::pane_of(&t), "#{pane_current_command}"]).unwrap_or_default();
+    if !wait_for(3, || seamux_app::pty::is_shell(&cmd())) {
+        return Err(format!("the pane runs {}, not a shell: leave it, then try again", cmd().trim()));
+    }
+    type_line(surface, line)
+}
+
 /// Wait up to `secs` for `gone`.
 fn wait_for(secs: u64, gone: impl Fn() -> bool) -> bool {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
@@ -185,7 +202,7 @@ fn wait_for(secs: u64, gone: impl Fn() -> bool) -> bool {
         if gone() {
             return true;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(250));
     }
     gone()
 }
@@ -255,7 +272,7 @@ pub async fn chat_to_terminal(surface_id: String, cwd: String, force: bool) -> R
         let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
         let line = crew_core::harness::resume_as(Some(&pane), session.as_deref(), dir, false)?;
         quit_relay(&surface_id, hello.as_ref())?;
-        type_line(&surface_id, &line)
+        type_at_shell(&surface_id, &line)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -293,7 +310,7 @@ pub async fn chat_from_terminal(surface_id: String, cwd: String) -> Result<(), S
             }
             Some(false) => {}
         }
-        type_line(&surface_id, &line)
+        type_at_shell(&surface_id, &line)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -314,7 +331,7 @@ pub async fn chat_restart(surface_id: String, cwd: String) -> Result<(), String>
         let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
         let line = crew_core::harness::resume_as(Some(&pane), session.as_deref(), dir, true)?;
         quit_relay(&surface_id, Some(&hello))?;
-        type_line(&surface_id, &line)
+        type_at_shell(&surface_id, &line)
     })
     .await
     .map_err(|e| e.to_string())?

@@ -203,6 +203,9 @@ class Chat {
     live(true);
     this.term.onTrouble = (bad) => live(!bad);
     this.term.onNote = (m) => (this.note.textContent = m);
+    this.term.onHandover = () => {
+      if (this.shown) void this.toTerminal(this.shown, false);
+    };
     this.term.onMode = () => {
       if (!this.shown) return;
       this.drawSessions(this.shown);

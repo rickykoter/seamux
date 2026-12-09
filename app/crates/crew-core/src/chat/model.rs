@@ -604,9 +604,10 @@ fn result(v: &Value) -> Vec<Body> {
     out
 }
 
-/// `seamux chat-model [--no-raw] [--strict] [FILE]`: the events a stream-json
-/// file (or stdin) makes, one JSON line each. --strict exits 1 when any line
-/// became a raw event.
+/// `seamux chat-model [--no-raw] [--strict] [--version] [FILE]`: the events a
+/// stream-json file (or stdin) makes, one JSON line each, in model VERSION
+/// (the relay's hello carries it as "model"). --strict exits 1 when any line
+/// became a raw event; --version prints {"model":VERSION}.
 pub fn main(args: &[String]) -> i32 {
     use std::io::{BufRead, Write};
     let mut keep_raw = true;
@@ -617,7 +618,13 @@ pub fn main(args: &[String]) -> i32 {
             "--no-raw" => keep_raw = false,
             "--strict" => strict = true,
             "-h" | "--help" => {
-                println!("usage: seamux chat-model [--no-raw] [--strict] [FILE]");
+                println!("usage: seamux chat-model [--no-raw] [--strict] [--version] [FILE]");
+                println!("  the chat events (model v{VERSION}) a stream-json file or stdin makes, one JSON line each;");
+                println!("  a line the model does not know stays as a raw event holding the line");
+                return 0;
+            }
+            "--version" => {
+                println!("{}", serde_json::json!({"model": VERSION}));
                 return 0;
             }
             f => file = Some(f.to_string()),

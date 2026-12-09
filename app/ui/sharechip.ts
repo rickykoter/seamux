@@ -54,6 +54,9 @@ function listenOnce(): void {
 
 const PERSON = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><circle cx="6" cy="4" r="2.2"/><path d="M1.8 11c.4-2.4 2.1-3.6 4.2-3.6s3.8 1.2 4.2 3.6"/></svg>';
 
+/** share_app.rs chat_refusal's words. */
+const CHAT_SHARE = "This pane is a chat, and sharing a chat isn't ready yet. Open it in a terminal, then share that pane.";
+
 export class ShareChip {
   /** The chip, the LIVE pill, the popover and the join banner: the pane appends these. */
   readonly chip: HTMLButtonElement;
@@ -66,6 +69,9 @@ export class ShareChip {
   /** How many guest prompts wait to reach this pane. */
   private chipCount = el("span", "share-chip-count");
   private surface = "";
+  /** Set while the pane is a chat: sharing waits for a terminal, which this
+   *  hands the chat over to (the Dock's Open in terminal). */
+  private handover: (() => void) | null = null;
   private open = false;
   private busy = false;
   private note = "";
@@ -104,6 +110,12 @@ export class ShareChip {
   /** The elements the pane appends, and its overlay hit-test checks. */
   get parts(): HTMLElement[] {
     return [this.bar, this.pop, this.banner];
+  }
+
+  /** The pane is a chat (`handover` opens it in a terminal), or not (null). */
+  chat(handover: (() => void) | null): void {
+    this.handover = handover;
+    this.drawPop();
   }
 
   /** Watch `surface` ("" for none). */
@@ -224,7 +236,17 @@ export class ShareChip {
     const head = el("div", "sp-head");
     head.append(el("span", "sp-title", "Share this pane"), el("span", `sp-status sp-${here ? v.status : v.status === "error" ? "error" : "off"}`, statusLine(v, s)));
     this.pop.append(head);
-    if (!here) {
+    if (!here && this.handover) {
+      // A chat can't be shared yet: its terminal can. Offered first, not
+      // after a refused Start.
+      const h = this.handover;
+      const what = el("p", "sp-say sp-chat", CHAT_SHARE);
+      const go = button("sp-primary sp-handover", "Open in terminal", "Hand this chat over to a terminal in the same pane, then share that", () => {
+        this.close();
+        h();
+      });
+      this.pop.append(what, go);
+    } else if (!here) {
       const what = el("p", "sp-say", "Guests open a link in their browser and see this pane live. Anyone with the read-write link can type here, which means running commands as you, so every join needs your Allow. Cloudflare carries the traffic.");
       const go = button("sp-primary", this.busy ? "Starting…" : "Start sharing", "Start a share and its Cloudflare tunnel", () => this.start());
       go.disabled = this.busy || chip(v, s).disabled;

@@ -10,7 +10,7 @@
 //! ```text
 //! -> {"op":"hello","after":41,"role":"full"|"read","client":"dock"}
 //!    ("replay":false: no events replayed, for a client that only sends)
-//! <- {"op":"hello","protocol":1,"model":1,"next_seq":57,"session_id":..,"pending":[..],"queue":[..],"running":true}
+//! <- {"op":"hello","protocol":2,"model":1,"next_seq":57,"session_id":..,"pending":[..],"queue":[..],"running":true}
 //! <- {"op":"event","event":{seq,kind,..}}   (the replay after `after`, then live)
 //! -> {"op":"send","text":"..","sender":{..}}  queued while a turn runs
 //! -> {"op":"answer","request_id":"..","response":{"behavior":"allow",..},"by":"board"}
@@ -456,6 +456,17 @@ impl Relay {
         // Its own process group: a hangup of the pane reaches the relay, which
         // stops claude itself (and knows it did), not claude behind its back.
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        // The relay blocks HUP, TERM and INT to take them on one thread
+        // (run), and a child inherits a blocked mask: claude starts with a
+        // clear one, or a TERM sent to it (quit, stop) never arrives.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
+                let mut none: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut none);
+                libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+                Ok(())
+            });
+        }
         if let Some(c) = &opts.cwd {
             cmd.current_dir(c);
         }
@@ -881,6 +892,15 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(150));
                     unsafe { libc::kill(-pid, libc::SIGTERM) };
+                    // As stop does: a claude that ignores TERM goes after
+                    // 3 seconds.
+                    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                    while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < end {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    if unsafe { libc::kill(pid, 0) } == 0 {
+                        unsafe { libc::kill(-pid, libc::SIGKILL) };
+                    }
                 });
             }
             log(&format!("{} chat-relay: asked to quit; stopping claude", clock()));
@@ -911,8 +931,9 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
     }
 }
 
-/// Run until claude exits or the relay is hung up, then clean up.
-fn run_cli(opts: Opts) -> i32 {
+/// Run until claude exits or the relay is hung up, then clean up: what
+/// `seamux chat-relay` does. Its exit code is claude's, or 0 after a quit.
+pub fn run(opts: Opts) -> i32 {
     let stdio = opts.stdio;
     // Hangups and kills go to one thread, so the relay stops claude and
     // removes its socket instead of dying mid-write.
@@ -960,7 +981,12 @@ fn run_cli(opts: Opts) -> i32 {
             relay.stop();
         });
     }
-    relay.wait()
+    let code = relay.wait();
+    if relay.state.lock().unwrap().quit {
+        0
+    } else {
+        code
+    }
 }
 
 /// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] -- claude ARGS..`
@@ -1011,7 +1037,7 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("chat-relay: say --socket or --pane (or run in a pane, with SEAMUX_PANE_ID set)");
         return 2;
     };
-    run_cli(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew: Crew::from_env() })
+    run(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew: Crew::from_env() })
 }
 
 /// Bind `sock` so no other user can connect before it is private: in a

@@ -477,6 +477,29 @@ fn a_quit_stops_claude_and_the_relay_and_is_no_news() {
 }
 
 #[test]
+fn a_quit_through_the_cli_stops_claude_at_once_and_exits_0() {
+    // run blocks HUP, TERM and INT for its signal thread; claude must not
+    // inherit that, or quit's TERM never reaches it and only the KILL
+    // fallback ends it. crew None: no store is touched.
+    let s = sock();
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    let opts = Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None };
+    let h = std::thread::spawn(move || crew_core::chat::relay::run(opts));
+    let end = Instant::now() + Duration::from_secs(5);
+    while !s.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (mut a, hello) = Client::hello(&s, json!({}));
+    assert_eq!(hello["protocol"], 2);
+    let t = Instant::now();
+    a.send(json!({"op": "quit"}));
+    assert!(a.next_where(|v| v["op"] == "ok" && v["ref"] == "quit", 5).is_some(), "the quit is answered");
+    assert_eq!(h.join().unwrap(), 0, "a quit relay exits 0");
+    assert!(t.elapsed() < Duration::from_millis(2500), "claude took the TERM ({:?}), not the KILL after 3 s", t.elapsed());
+    assert!(!s.exists(), "the socket goes");
+}
+
+#[test]
 fn a_read_only_client_cannot_quit() {
     let s = sock();
     let relay = start(&s);

@@ -953,6 +953,12 @@ export class NativeTerm {
     return false;
   }
 
+  /** Its pane is a chat (`handover` opens it in a terminal) or not (null):
+   *  the share chip offers the hand-over instead of a share. */
+  shareChat(handover: (() => void) | null): void {
+    this.share.chat(handover);
+  }
+
   show(surface: string): void {
     if (surface === this.surface) return;
     this.detach();
@@ -1275,6 +1281,10 @@ export class TermSlot {
     void isNative(surface).then((v) => g === this.gen && this.use(v ? "native" : "plain"));
   }
 
+  /** Asked to hand the shown chat over to a terminal (its share chip's
+   *  Open in terminal). */
+  onHandover: () => void = () => {};
+
   /** Whether a chat pane is shown. */
   isChat(): boolean {
     return this.mode === "chat";
@@ -1308,6 +1318,7 @@ export class TermSlot {
       this.chatView.onNote = (m) => this.onNote(m);
     }
     this.native.stop();
+    this.native.shareChat(() => this.onHandover());
     this.chatView.show(this.surface, cwd);
     this.el.classList.add("chat");
     this.el.replaceChildren(this.chatView.el, this.side);
@@ -1368,6 +1379,7 @@ export class TermSlot {
 
   private use(mode: "plain" | "native"): void {
     if (this.mode === "chat") {
+      this.native.shareChat(null);
       this.chatView?.stop();
       this.el.classList.remove("chat");
     }

@@ -1022,6 +1022,8 @@ function shareLinks() {
   share.linkRo = `${share.url}/#join=${shareToken()}`;
 }
 async function shareStart(surface) {
+  // share_app.rs chat_refusal: a chat's guests' view is still to come.
+  if (isChatPane(surface)) throw "This pane is a chat, and sharing a chat isn't ready yet. Open it in a terminal, then share that pane.";
   if (share.surface && share.surface !== surface && share.status !== "off" && share.status !== "error") throw "Another pane is already shared: stop that share first.";
   share = { ...SHARE_OFF, status: "starting", surface, expiresInS: 12 * 3600 };
   shareEmit();
@@ -1405,6 +1407,9 @@ const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse
 const chats = new Map();
 let chatNext = 1;
 
+// A pane the world has as a chat that is still one (not handed over).
+const isChatPane = (surface) => WORKSPACES.some((w) => w.chat?.surface === surface) && !chatOf(surface).terminal;
+
 function chatOf(surface) {
   let c = chats.get(surface);
   if (!c) {
@@ -1690,7 +1695,11 @@ const handlers = {
       { id: sid.replace(/^.{4}/, "9e2b"), cwd: treeOf(w), updated: secs(ago(60 * 20)), active: false, label: "earlier: read the checkout code" },
     ];
   },
-  session_resume: () => null,
+  // wall.rs resume: a chat resumes from its own menu, never by typing.
+  session_resume: ({ surfaceId }) => {
+    if (isChatPane(surfaceId)) throw `${surfaceId} is a chat: it resumes from its own menu`;
+    return null;
+  },
   native_session: () => {
     throw "native sessions need the real app";
   },
