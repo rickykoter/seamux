@@ -71,20 +71,60 @@ struct Queued {
     held: bool,
 }
 
+/// The most lines a client may fall behind by before the relay drops it: a
+/// window that stops reading must not stall claude.
+const CLIENT_BACKLOG: usize = 20_000;
+/// The most finished events the replay keeps; older ones live in the
+/// session's transcript, and hello says where the replay starts.
+const LOG_MAX: usize = 50_000;
+/// How many answered or withdrawn request ids are remembered.
+const CLOSED_MAX: usize = 4_096;
+
+/// A connected client. Lines go through a channel to its own writer thread,
+/// so a slow or stuck reader never holds the state lock.
 struct Client {
     id: u64,
-    out: UnixStream,
+    tx: std::sync::mpsc::Sender<String>,
+    backlog: Arc<std::sync::atomic::AtomicUsize>,
+    conn: UnixStream,
+}
+
+impl Client {
+    /// Queue a line; false when the client is gone or too far behind.
+    fn push(&self, line: String) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.backlog.fetch_add(1, Ordering::SeqCst) >= CLIENT_BACKLOG {
+            let _ = self.conn.shutdown(std::net::Shutdown::Both);
+            return false;
+        }
+        self.tx.send(line).is_ok()
+    }
+}
+
+fn writer(mut out: UnixStream, rx: std::sync::mpsc::Receiver<String>, backlog: Arc<std::sync::atomic::AtomicUsize>) {
+    for line in rx {
+        backlog.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if writeln!(out, "{line}").is_err() {
+            let _ = out.shutdown(std::net::Shutdown::Both);
+            break;
+        }
+    }
 }
 
 #[derive(Default)]
 struct State {
     parser: Parser,
-    /// Finished events, plus the deltas of blocks still streaming.
-    log: Vec<Event>,
+    /// Finished events, in seq order.
+    log: std::collections::VecDeque<Event>,
+    /// The deltas of blocks still streaming: a finished block drops its own.
+    streaming: Vec<Event>,
+    /// The first seq the replay still holds (0 until the log is trimmed).
+    log_from: u64,
     /// Requests waiting for an answer, by request id.
     pending: HashMap<String, Event>,
     /// Request ids already answered or withdrawn: a late answer is refused.
     closed: std::collections::HashSet<String>,
+    closed_order: std::collections::VecDeque<String>,
     queue: Vec<Queued>,
     queue_next: u64,
     /// A turn is running: a send is queued, not written.
@@ -127,7 +167,15 @@ fn clock() -> String {
     format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
+/// Text with no control characters, so tool output cannot drive the pane's
+/// terminal (an escape sequence would retitle it, write the clipboard or move
+/// the cursor over a PERMISSION line).
+fn printable(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() && c != ' ' { if c.is_whitespace() { ' ' } else { '?' } } else { c }).collect()
+}
+
 fn clip(s: &str, n: usize) -> String {
+    let s = printable(s);
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= n {
         one
@@ -166,7 +214,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::TurnEnd { status, reason, .. } => format!("turn end {status:?} ({reason})"),
         Body::Raw { line } => format!("raw: {}", clip(line, 120)),
     };
-    Some(format!("{} #{} {s}", clock(), e.seq))
+    Some(format!("{} #{} {}", clock(), e.seq, printable(&s)))
 }
 
 impl State {
@@ -178,13 +226,20 @@ impl State {
             }
             Body::Cancelled { request_id } | Body::Answered { request_id, .. } => {
                 self.pending.remove(request_id);
-                self.closed.insert(request_id.clone());
+                if self.closed.insert(request_id.clone()) {
+                    self.closed_order.push_back(request_id.clone());
+                    if self.closed_order.len() > CLOSED_MAX {
+                        if let Some(old) = self.closed_order.pop_front() {
+                            self.closed.remove(&old);
+                        }
+                    }
+                }
             }
             Body::Init { session_id, .. } => self.session_id = session_id.clone(),
             Body::Text { message_id, index, .. } | Body::Thinking { message_id, index, .. } => {
-                // The finished block replaces its deltas in the log.
+                // The finished block replaces its deltas.
                 let (m, i) = (message_id.clone(), *index);
-                self.log.retain(|x| match &x.body {
+                self.streaming.retain(|x| match &x.body {
                     Body::TextDelta { message_id, index, .. } | Body::ThinkingDelta { message_id, index, .. } => !(*message_id == m && *index == i),
                     _ => true,
                 });
@@ -192,8 +247,28 @@ impl State {
             _ => {}
         }
         let line = json!({"op": "event", "event": e}).to_string();
-        self.clients.retain_mut(|c| writeln!(c.out, "{line}").is_ok());
-        self.log.push(e);
+        self.clients.retain(|c| c.push(line.clone()));
+        if matches!(e.body, Body::TextDelta { .. } | Body::ThinkingDelta { .. }) {
+            self.streaming.push(e);
+            return;
+        }
+        self.log.push_back(e);
+        while self.log.len() > LOG_MAX {
+            if let Some(old) = self.log.pop_front() {
+                self.log_from = old.seq + 1;
+            }
+        }
+    }
+
+    /// The replay for a client that has seen up to `after`: finished events
+    /// and the deltas still streaming, merged in seq order.
+    fn replay(&self, after: Option<u64>) -> Vec<&Event> {
+        let from = after.map_or(0, |a| a + 1);
+        let start = self.log.partition_point(|e| e.seq < from);
+        let mut out: Vec<&Event> = self.log.range(start..).collect();
+        out.extend(self.streaming.iter().filter(|e| e.seq >= from));
+        out.sort_by_key(|e| e.seq);
+        out
     }
 
     fn stamp(&mut self, body: Body) -> Event {
@@ -230,7 +305,10 @@ impl Relay {
             return Err(format!("chat-relay: socket path is {} bytes, past the {SUN_PATH_MAX} a unix socket allows: {}", sock.as_os_str().len(), sock.display()));
         }
         if let Some(dir) = sock.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("chat-relay: {}: {e}", dir.display()))?;
+            if !dir.exists() {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| format!("chat-relay: {}: {e}", dir.display()))?;
+            }
         }
         if sock.exists() {
             if UnixStream::connect(sock).is_ok() {
@@ -238,10 +316,18 @@ impl Relay {
             }
             std::fs::remove_file(sock).map_err(|e| format!("chat-relay: stale socket {}: {e}", sock.display()))?;
         }
-        let listener = UnixListener::bind(sock).map_err(|e| format!("chat-relay: bind {}: {e}", sock.display()))?;
+        // Bound private (umask 177), so no other user can connect before
+        // the mode is checked.
+        let old = unsafe { libc::umask(0o177) };
+        let bound = UnixListener::bind(sock);
+        unsafe { libc::umask(old) };
+        let listener = bound.map_err(|e| format!("chat-relay: bind {}: {e}", sock.display()))?;
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o600));
+            if let Err(e) = std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o600)) {
+                let _ = std::fs::remove_file(sock);
+                return Err(format!("chat-relay: could not make {} private: {e}", sock.display()));
+            }
         }
 
         let mut cmd = Command::new(&opts.argv[0]);
@@ -283,7 +369,7 @@ impl Relay {
             let log = log.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    log(&format!("{} claude: {line}", clock()));
+                    log(&format!("{} claude: {}", clock(), printable(&line)));
                 }
             });
         }
@@ -291,7 +377,12 @@ impl Relay {
         // Ask claude for its setup; the answer lands as a control_ack.
         let init_id = uuid();
         state.lock().unwrap().sent_requests.insert(init_id.clone(), "initialize".into());
-        write_claude(&stdin, &json!({"type": "control_request", "request_id": init_id, "request": {"subtype": "initialize"}}))?;
+        if let Err(e) = write_claude(&stdin, &json!({"type": "control_request", "request_id": init_id, "request": {"subtype": "initialize"}})) {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = child.lock().unwrap().wait();
+            let _ = std::fs::remove_file(sock);
+            return Err(format!("chat-relay: claude did not take its first message ({e})"));
+        }
 
         // claude's stdout: events.
         {
@@ -304,7 +395,8 @@ impl Relay {
                         if let Some(l) = log_line(&e) {
                             log(&l);
                         }
-                        let unknown_request = matches!(&e.body, Body::Raw { .. }) && line.contains("\"control_request\"");
+                        let unknown_request = matches!(&e.body, Body::Raw { .. })
+                            && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
                         let turn_end = match &e.body {
                             Body::TurnEnd { status, .. } => Some(*status),
                             _ => None,
@@ -330,7 +422,7 @@ impl Relay {
                     st.ended = true;
                     st.running = false;
                     for c in st.clients.drain(..) {
-                        let _ = c.out.shutdown(std::net::Shutdown::Both);
+                        let _ = c.conn.shutdown(std::net::Shutdown::Both);
                     }
                 }
                 log(&format!("{} chat-relay: claude exited (code {code}); closing the socket", clock()));
@@ -410,7 +502,11 @@ fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log
     }
     if status == TurnStatus::Completed {
         let q = st.queue.remove(0);
-        send_now(st, q, stdin, log);
+        if !send_now(st, q.clone(), stdin, log) {
+            let q = Queued { held: true, ..q };
+            st.queue.insert(0, q.clone());
+            st.stamp(Body::Queued { id: q.id, text: q.text, held: true, sender: q.sender });
+        }
     } else {
         let held: Vec<Queued> = st.queue.iter_mut().filter(|q| !q.held).map(|q| {
             q.held = true;
@@ -441,46 +537,73 @@ fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&
     true
 }
 
-fn reply(out: &mut UnixStream, v: Value) {
-    let _ = writeln!(out, "{v}");
+/// A reply to one client: through its writer once it has said hello.
+fn send(chan: &Option<Client>, out: &mut UnixStream, v: Value) {
+    match chan {
+        Some(c) => {
+            c.push(v.to_string());
+        }
+        None => {
+            let _ = writeln!(out, "{v}");
+        }
+    }
 }
 
 /// One client: hello, then its requests.
 fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>) {
     let Ok(mut out) = conn.try_clone() else { return };
+    // Replies before hello are written here; after hello every line goes
+    // through the client's writer, so replies and events keep their order.
+    let mut chan: Option<Client> = None;
     let mut me: Option<(u64, bool)> = None;
     for line in BufReader::new(conn).lines().map_while(Result::ok) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            reply(&mut out, json!({"op": "error", "error": "not JSON"}));
+            send(&chan, &mut out, json!({"op": "error", "error": "not JSON"}));
             continue;
         };
         let op = v.get("op").and_then(Value::as_str).unwrap_or("").to_string();
         if op == "hello" {
+            if me.is_some() {
+                send(&chan, &mut out, json!({"op": "error", "ref": op, "error": "already said hello"}));
+                continue;
+            }
             let after = v.get("after").and_then(Value::as_u64);
             let full = v.get("role").and_then(Value::as_str) != Some("read");
-            let mut st = state.lock().unwrap();
-            let pending: Vec<Value> = st.pending_list().into_iter().map(|e| json!(e)).collect();
-            let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender})).collect();
-            reply(&mut out, json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
-                "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}));
-            // Replay and registration under one lock, so no event falls between.
-            for e in st.log.iter().filter(|e| after.is_none_or(|a| e.seq > a)) {
-                reply(&mut out, json!({"op": "event", "event": e}));
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            let backlog = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let Ok(w) = out.try_clone() else { return };
+            let Ok(conn2) = out.try_clone() else { return };
+            {
+                let backlog = backlog.clone();
+                std::thread::spawn(move || writer(w, rx, backlog));
             }
+            let mut st = state.lock().unwrap();
             let id = st.client_next;
             st.client_next += 1;
-            if let Ok(o) = out.try_clone() {
-                st.clients.push(Client { id, out: o });
+            let mine = Client { id, tx: tx.clone(), backlog: backlog.clone(), conn: conn2 };
+            let pending: Vec<Value> = st.pending_list().into_iter().map(|e| json!(e)).collect();
+            let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender})).collect();
+            mine.push(json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
+                "replay_from": st.log_from, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string());
+            // Replay and registration under one lock, so no event falls
+            // between them; the lines only go into the client's channel here.
+            let lines: Vec<String> = st.replay(after).into_iter().map(|e| json!({"op": "event", "event": e}).to_string()).collect();
+            for l in lines {
+                mine.push(l);
             }
+            let Ok(conn3) = mine.conn.try_clone() else { return };
+            st.clients.push(Client { id, tx, backlog, conn: conn3 });
+            drop(st);
+            chan = Some(mine);
             me = Some((id, full));
             continue;
         }
         let Some((_, full)) = me else {
-            reply(&mut out, json!({"op": "error", "ref": op, "error": "say hello first"}));
+            send(&chan, &mut out, json!({"op": "error", "ref": op, "error": "say hello first"}));
             continue;
         };
         if !full {
-            reply(&mut out, json!({"op": "error", "ref": op, "error": "this client is read-only"}));
+            send(&chan, &mut out, json!({"op": "error", "ref": op, "error": "this client is read-only"}));
             continue;
         }
         let r = handle(&op, &v, &state, &stdin, &*log);
@@ -490,9 +613,9 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
                 if let (Some(o), Some(e)) = (ok.as_object_mut(), extra) {
                     o.insert("result".into(), e);
                 }
-                reply(&mut out, ok)
+                send(&chan, &mut out, ok)
             }
-            Err(e) => reply(&mut out, json!({"op": "error", "ref": op, "error": e})),
+            Err(e) => send(&chan, &mut out, json!({"op": "error", "ref": op, "error": e})),
         }
     }
     if let Some((id, _)) = me {
@@ -665,4 +788,18 @@ pub fn main(args: &[String]) -> i32 {
 /// A path's length check, for callers that build their own socket path.
 pub fn fits(path: &Path) -> bool {
     path.as_os_str().len() <= SUN_PATH_MAX
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tty_log_shows_no_control_characters() {
+        let osc = "title \u{1b}]0;pwned\u{7}then \u{1b}[2Aup\r\nnext";
+        let s = clip(osc, 200);
+        assert!(!s.chars().any(|c| c.is_control()), "{s:?}");
+        assert!(s.contains("title") && s.contains("next"));
+        assert_eq!(printable("a\u{1b}b"), "a?b");
+    }
 }

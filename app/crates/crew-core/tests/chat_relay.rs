@@ -300,3 +300,36 @@ fn a_pane_s_socket_path_is_short() {
     let p = crew_core::chat::relay::socket_path("6f1c2d9e-4b7a-4c2e-9f3a-1b2c3d4e5f60");
     assert!(p.to_string_lossy().ends_with("chat/6f1c2d9e4b7a.sock"), "{}", p.display());
 }
+
+#[test]
+fn a_client_that_stops_reading_does_not_stall_the_others() {
+    let s = sock();
+    let relay = start(&s);
+    // Says hello and never reads again: its socket buffer fills.
+    let (_stuck, _) = Client::hello(&s, json!({}));
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    // 200 ticks of deltas overflow a socket buffer many times over; the turn
+    // still ends for the client that reads.
+    assert_eq!(a.event("turn_end", 30).unwrap()["status"], "completed");
+    a.send(json!({"op": "send", "text": "after"}));
+    let t = a.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "text" && v["event"]["text"] == "echo: after", 5);
+    assert!(t.is_some(), "the relay still serves");
+    relay.stop();
+}
+
+#[test]
+fn a_second_hello_on_one_connection_is_refused() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "hello"}));
+    assert_eq!(a.reply("hello")["error"], "already said hello");
+    a.send(json!({"op": "send", "text": "once"}));
+    a.event("text", 5).unwrap();
+    // Registered once: the text arrives once.
+    a.seen.clear();
+    let more = a.drain(300);
+    assert!(more.iter().all(|e| e["kind"] != "text"));
+    relay.stop();
+}
