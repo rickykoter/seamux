@@ -121,3 +121,6 @@ form.t3-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border
 .t3-visual-code { margin: 0; padding: 8px 10px; max-height: 360px; overflow: auto; font: var(--fs-1)/1.5 var(--ef-mono); color: var(--ef-text); white-space: pre-wrap; word-break: break-word; }
 .t3-visual-why { margin: 0; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-red); }
 .t3-visual-src-btn[aria-pressed="true"] { background: var(--ef-bg2); }
+
+/* An Agent card's way to its subagent's live transcript, in the Sheet. */
+.t3-agent-row { display: flex; padding: 4px 0 2px; }

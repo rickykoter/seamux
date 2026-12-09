@@ -111,18 +111,32 @@ impl Crew {
     /// making it, so a child forked between the two would hold the other's
     /// stdin open and neither would see its end).
     fn tell(&self, session: &str, state: &str, detail: &str) {
-        self.queue(session, state, detail, None);
+        self.queue(session, state, detail, None, None);
+    }
+
+    /// chat-t3: the background tasks running now, as crew-hook chat's
+    /// `background` state with a hook payload's background_tasks.
+    fn tell_background(&self, session: &str, tasks: Value) {
+        self.queue(session, "background", "", Some(tasks), None);
+    }
+
+    /// `tell_background`, waiting until the hook has run: an empty list,
+    /// for a chat that is ending.
+    fn clear_background_now(&self, session: &str) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.queue(session, "background", "", Some(Value::Array(Vec::new())), Some(tx));
+        let _ = rx.recv_timeout(HOOK_WAIT + std::time::Duration::from_secs(1));
     }
 
     /// `tell`, waiting until the hook has run (or HOOK_WAIT passes): for the
     /// relay's last word, which the process must not exit before.
     fn tell_now(&self, session: &str, state: &str, detail: &str) {
         let (tx, rx) = std::sync::mpsc::channel();
-        self.queue(session, state, detail, Some(tx));
+        self.queue(session, state, detail, None, Some(tx));
         let _ = rx.recv_timeout(HOOK_WAIT + std::time::Duration::from_secs(1));
     }
 
-    fn queue(&self, session: &str, state: &str, detail: &str, done: Option<std::sync::mpsc::Sender<()>>) {
+    fn queue(&self, session: &str, state: &str, detail: &str, tasks: Option<Value>, done: Option<std::sync::mpsc::Sender<()>>) {
         use std::sync::mpsc::{sync_channel, SyncSender};
         use std::sync::OnceLock;
         type Job = (Vec<String>, String, Option<std::sync::mpsc::Sender<()>>);
@@ -141,7 +155,11 @@ impl Crew {
             });
             Mutex::new(tx)
         });
-        let payload = format!("{}\n", json!({"session_id": session, "state": state, "detail": detail}));
+        let mut p = json!({"session_id": session, "state": state, "detail": detail});
+        if let Some(t) = tasks {
+            p["background_tasks"] = t;
+        }
+        let payload = format!("{p}\n");
         let _ = tx.lock().map(|t| t.try_send((self.hook.clone(), payload, done)));
     }
 }
@@ -599,6 +617,17 @@ impl Relay {
                                 }
                             }
                         }
+                        // chat-t3 hook: claude -p waits for its subagents, so
+                        // the Stop hook never lists them: crew hears the
+                        // background list from here, for the board's rows.
+                        // Only a changed list is told.
+                        if let Body::Background { tasks, .. } = &e.body {
+                            if let Some(list) = st.t3.background_news(tasks) {
+                                if let Some(c) = &st.crew {
+                                    c.tell_background(&st.session_id, list);
+                                }
+                            }
+                        }
                         let turn_end = match &e.body {
                             Body::TurnEnd { status, reason, result, .. } => Some((*status, result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| reason.clone()))),
                             _ => None,
@@ -614,6 +643,11 @@ impl Relay {
                         }
                         if let Some((status, detail)) = turn_end {
                             tell_turn(&st, status, &detail);
+                            // chat-t3 hook: a list still open at the turn's end
+                            // is told again, in case a hook run was dropped.
+                            if let (Some(list), Some(c)) = (st.t3.background_open(), &st.crew) {
+                                c.tell_background(&st.session_id, list);
+                            }
                             // chat-t3 hook: the turn's after snapshot, off the
                             // lock; a queued message waits for it.
                             let settle = st.t3.ended();
@@ -628,7 +662,7 @@ impl Relay {
                 let status = child.lock().unwrap().wait().ok();
                 let code = status.and_then(|s| s.code()).unwrap_or(1);
                 let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
-                let (crew, session, mid_turn, quit, settle) = {
+                let (crew, session, mid_turn, quit, settle, bg_open) = {
                     let mut st = state.lock().unwrap();
                     let mid_turn = st.running;
                     // chat-t3 hook: a turn claude died in keeps its snapshots.
@@ -638,7 +672,7 @@ impl Relay {
                     for c in st.clients.drain(..) {
                         let _ = c.conn.shutdown(std::net::Shutdown::Both);
                     }
-                    (st.crew.clone(), st.session_id.clone(), mid_turn, st.quit, settle)
+                    (st.crew.clone(), st.session_id.clone(), mid_turn, st.quit, settle, st.t3.background_open().is_some())
                 };
                 // Only its before ref, in one quick git call: the relay is
                 // going, and a stop or hangup must not wait on a snapshot.
@@ -652,6 +686,10 @@ impl Relay {
                     // not left working (crew never reads a chat's screen).
                     if mid_turn {
                         c.tell_now(&session, "idle", &format!("claude exited mid-turn ({how})"));
+                    }
+                    // chat-t3 hook: its subagents went with it.
+                    if bg_open {
+                        c.clear_background_now(&session);
                     }
                     // A chat that ended on its own is news: the app posts it,
                     // and the doctor offers to bring the chat back. Not when

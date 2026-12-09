@@ -94,6 +94,22 @@ def turn(text):
             emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": f"tick {i} "}}, "parent_tool_use_id": None})
         result()
         return
+    if text == "AGENT":
+        # chat-t3: a subagent, as claude -p runs one: a background task the
+        # turn waits for, listed while it runs and gone before the result.
+        tid = f"toolu_{ids()}"
+        task = {"task_id": "afake0000000001", "run_id": "r1", "task_type": "local_agent", "subagent_type": "general-purpose",
+                "description": "Run echo from-sub", "start_time": 1}
+        emit({"type": "assistant", "message": {"id": mid, "content": [{"type": "tool_use", "id": tid, "name": "Agent", "input": {"prompt": "echo from-sub"}}]}, "parent_tool_use_id": None})
+        emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [task], "session_id": "sess-1"})
+        emit({"type": "system", "subtype": "task_started", "task_id": task["task_id"], "tool_use_id": tid, "description": task["description"], "session_id": "sess-1"})
+        time.sleep(0.2)
+        emit({"type": "system", "subtype": "task_notification", "task_id": task["task_id"], "tool_use_id": tid, "status": "completed", "summary": "from-sub", "session_id": "sess-1"})
+        emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [], "session_id": "sess-1"})
+        emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": "from-sub"}]}, "parent_tool_use_id": None})
+        message(f"msg_{ids()}", ["It said from-sub."])
+        result()
+        return
     if text == "PERM":
         rid = f"req-{ids()}"
         tid = f"toolu_{ids()}"

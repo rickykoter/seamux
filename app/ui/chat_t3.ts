@@ -13,7 +13,7 @@ import {
   chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, rangeText, reviewTitle, sizeText, snapNote, snapOf,
   stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGE_TYPES, SCOPES, STASH_KEY,
   atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REF_KINDS, USAGE_WARN,
-  visualGone, visualHeight, visualOf, visualSlug, type Visual,
+  visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath,
   type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_t3_model";
 import "./chat_t3.css";
@@ -87,6 +87,8 @@ type Sel = { key: string; path: string; i: number; j: number; commenting: boolea
 const AT_ONCE = 2;
 
 const isCode = (t: string) => t === "add" || t === "del" || t === "ctx";
+
+const TAB_ICON = "M1.5 3.5h9v7h-9zM1.5 3.5V2h4v1.5M7 6.5h2M7 8.5h2";
 
 const VISUAL_ICON = "M1.5 10.5h9M2.5 8.5v-2M5 8.5v-5M7.5 8.5v-3.5M10 8.5v-6";
 
@@ -1110,6 +1112,22 @@ export function chatT3(host: ChatHost): ChatExt {
   }
 
   return {
+    tool(t, c) {
+      here();
+      // A subagent's live transcript, in the Sheet beside the chat: crew's
+      // /agent page, as a board row opens it.
+      const path = agentPath(c.session, c.tasks, t);
+      if (!path) return [];
+      const b = button("t3-review t3-agent-tab", "", `agent-tab:${t.key}`, "Open the subagent's live transcript beside the chat");
+      b.append(icon(TAB_ICON), document.createTextNode("Open as tab"));
+      // The call's own description, as the board's row names it; a task's
+      // description changes as it runs.
+      const title = String(t.input.description || t.task?.description || "Subagent").slice(0, 80);
+      b.addEventListener("click", () => void openPage(path, title));
+      const row = el("div", "t3-agent-row");
+      row.append(b);
+      return [row];
+    },
     toolCard(t) {
       here();
       return visualCard(t);

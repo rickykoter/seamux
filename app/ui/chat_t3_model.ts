@@ -447,6 +447,22 @@ export function visualSlug(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "") || "visual";
 }
 
+// ---- subagent tabs ----
+
+const SESSION_ID = /^[A-Za-z0-9_-]+$/;
+const AGENT_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+
+/** The page of the subagent an Agent (or Task) call started, as crew
+ *  serves it (/agent/<session>/<task id>), or "" while the chat has no
+ *  session or no task names this call. `tasks` maps task ids to the tool
+ *  calls that started them (the chat model's Chat.tasks). */
+export function agentPath(session: string, tasks: Record<string, string>, t: { name: string; id: string }): string {
+  if ((t.name !== "Agent" && t.name !== "Task") || !t.id || !SESSION_ID.test(session)) return "";
+  const tid = Object.keys(tasks).find((k) => tasks[k] === t.id) ?? "";
+  if (!tid || tid.length > 128 || !AGENT_ID.test(tid)) return "";
+  return `/agent/${session}/${tid}`;
+}
+
 /** Whether a visual's frame said the app no longer keeps its page. */
 export function visualGone(data: unknown): boolean {
   const d = data as { regattaVisual?: unknown; gone?: unknown } | null;

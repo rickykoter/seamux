@@ -351,6 +351,9 @@ pub struct Turns {
     /// whether claude said it queued it). claude runs one that arrives too
     /// late for its turn as the next turn.
     pub steers: Vec<(String, String, bool)>,
+    /// The background list last told to crew (increment 7), in its hook
+    /// shape: None until one is told.
+    pub bg_told: Option<Value>,
 }
 
 impl Turns {
@@ -988,7 +991,66 @@ pub fn effort_of(argv: &[String]) -> Option<String> {
         .filter(|e| EFFORTS.contains(&e.as_str()))
 }
 
+/// A Background event's tasks as a hook payload's background_tasks
+/// (status::Background::from_payload reads them): claude -p waits for its
+/// subagents, so the Stop hook never lists them, and the relay hands crew
+/// this list instead. A task type is named by what it runs; one that names
+/// none of agent, shell, workflow or teammate is left as it came, and
+/// crew keeps only the kinds that keep a pane working.
+pub fn background_tasks(tasks: &Value) -> Value {
+    let s = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let kind = |ty: &str| {
+        let t = ty.to_ascii_lowercase();
+        if t.contains("workflow") {
+            "workflow".to_string()
+        } else if t.contains("teammate") {
+            "teammate".to_string()
+        } else if t.contains("agent") {
+            "subagent".to_string()
+        } else if t.contains("bash") || t.contains("shell") {
+            "shell".to_string()
+        } else {
+            ty.to_string()
+        }
+    };
+    let list: Vec<Value> = tasks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| !s(t, "task_id").is_empty())
+        .map(|t| {
+            json!({
+                "id": s(t, "task_id"),
+                "type": kind(&s(t, "task_type")),
+                "status": "running",
+                "description": s(t, "description"),
+                "agent_type": s(t, "subagent_type"),
+                "name": s(t, "workflow_name"),
+            })
+        })
+        .collect();
+    Value::Array(list)
+}
+
 impl Turns {
+    /// A Background event's list for crew, or None when crew was last told
+    /// the same list: no hook runs for no news.
+    pub fn background_news(&mut self, tasks: &Value) -> Option<Value> {
+        let list = background_tasks(tasks);
+        if self.bg_told.as_ref() == Some(&list) {
+            return None;
+        }
+        self.bg_told = Some(list.clone());
+        Some(list)
+    }
+
+    /// The last list told, when it still names a task: a turn's end tells
+    /// it again (a dropped hook run leaves no stale rows past the turn), and
+    /// the chat's end clears it.
+    pub fn background_open(&self) -> Option<Value> {
+        self.bg_told.clone().filter(|l| l.as_array().is_some_and(|a| !a.is_empty()))
+    }
+
     /// claude says where it is with the message `uuid` (command_lifecycle).
     /// Some(sent id) when that is a steer it started: if no turn runs, the
     /// steer started one of its own.

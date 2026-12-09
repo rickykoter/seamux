@@ -527,3 +527,69 @@ fn send_now_waits_out_the_last_turns_snapshot_and_then_sends() {
     a.send(json!({"op": "interrupt"}));
     relay.stop();
 }
+
+// ---- chat-t3: a chat pane's subagents reach crew's background list ----
+
+#[test]
+fn a_background_event_becomes_the_hook_list_crew_keeps() {
+    use crew_core::status::Background;
+    let tasks = json!([
+        {"task_id": "ad8f0ab5bab474a5d", "task_type": "local_agent", "subagent_type": "general-purpose", "description": "Run echo from-sub"},
+        {"task_id": "b1", "task_type": "local_bash", "description": "npm run dev"},
+        {"task_id": "w1", "task_type": "local_workflow", "workflow_name": "review"},
+        {"task_id": "m1", "task_type": "monitor", "description": "watch"},
+        {"task_type": "local_agent", "description": "no id"}
+    ]);
+    let hook = t3::background_tasks(&tasks);
+    assert_eq!(hook.as_array().unwrap().len(), 4, "a task with no id is dropped: {hook}");
+    let bg = Background::from_payload(&json!({"background_tasks": hook}), "", &[], 7);
+    let got: Vec<(&str, &str, &str)> = bg.iter().map(|b| (b.kind.as_str(), b.id.as_str(), b.label.as_str())).collect();
+    assert_eq!(got, [("subagent", "ad8f0ab5bab474a5d", "Run echo from-sub"), ("shell", "b1", "npm run dev"), ("workflow", "w1", "review")],
+        "crew keeps the kinds that keep a pane working, labelled as its hooks label them");
+    assert!(bg.iter().all(|b| b.at == 7));
+    assert_eq!(t3::background_tasks(&json!([])), json!([]));
+    // Only news is told; an open list is told again at a turn's end.
+    let mut turns = t3::Turns::new(None);
+    assert!(turns.background_open().is_none());
+    assert!(turns.background_news(&tasks).is_some());
+    assert!(turns.background_news(&tasks).is_none(), "the same list again is no news");
+    assert_eq!(turns.background_open().unwrap().as_array().unwrap().len(), 4);
+    assert_eq!(turns.background_news(&json!([])), Some(json!([])));
+    assert!(turns.background_open().is_none(), "an empty list is closed");
+    assert_eq!(t3::background_tasks(&Value::Null), json!([]));
+}
+
+#[test]
+fn the_relay_tells_crew_a_chats_running_subagents() {
+    let dir = tmp("bg-crew");
+    let log = dir.join("told.jsonl");
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    let crew = crew_core::chat::relay::Crew {
+        // One line each, not to EOF: another test's child can hold the pipe.
+        hook: vec!["/bin/sh".into(), "-c".into(), format!("head -n 1 >> '{}'", log.display())],
+        notes: dir.join("notes"),
+        ws: "ws-1".into(),
+        pane: "P1".into(),
+    };
+    let s = sock();
+    let relay = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: Some(crew) }).unwrap();
+    let mut a = Client::new(&s);
+    a.send(json!({"op": "send", "text": "AGENT"}));
+    a.until(|e| e["kind"] == "turn_end", 15).expect("the turn ends");
+    let end = Instant::now() + Duration::from_secs(10);
+    let told = loop {
+        let v: Vec<Value> = std::fs::read_to_string(&log).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        if v.iter().filter(|x| x["state"] == "background").count() >= 2 || Instant::now() > end {
+            break v;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let bg: Vec<&Value> = told.iter().filter(|x| x["state"] == "background").collect();
+    assert_eq!(bg.len(), 2, "one for each change of the list: {told:?}");
+    assert_eq!(bg[0]["session_id"], "sess-1");
+    assert_eq!(bg[0]["background_tasks"], json!([{"id": "afake0000000001", "type": "subagent", "status": "running", "description": "Run echo from-sub", "agent_type": "general-purpose", "name": ""}]));
+    assert_eq!(bg[1]["background_tasks"], json!([]), "and the empty list once it ends");
+    assert!(told.iter().all(|x| x["state"] != "background" || x.get("background_tasks").is_some()));
+    relay.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}

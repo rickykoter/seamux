@@ -19,6 +19,7 @@ import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardPage } from "./board.mjs";
+import { CHAT_AGENT } from "./world.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..", "..");
@@ -85,6 +86,35 @@ function placeholder(path) {
 <p>${path.replace(/[<>&]/g, "")} comes from the intent server.<br>Open the demo with <code>?intent=http://127.0.0.1:PORT</code> to show it here.</p>${path.startsWith("/plan/") ? planLinks(path) : ""}`;
 }
 
+/** crew/board/agent.html for the demo chat's subagent, and its data as
+ *  crew-board's agent_page.rs answers it: a made-up transcript of the
+ *  fixture's subagent. Any other agent gets the placeholder. */
+function agentPage(path) {
+  const m = /^\/agent\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+)(\/data)?$/.exec(path);
+  if (!m || m[1] !== CHAT_AGENT.session || m[2] !== CHAT_AGENT.id) return null;
+  if (!m[3]) {
+    const boot = JSON.stringify({ t: "demo", session: m[1], id: m[2], title: CHAT_AGENT.label }).replace(/</g, "\\u003c");
+    const html = fs.readFileSync(join(HERE, "..", "..", "..", "crew", "board", "agent.html"), "utf8").replace("__BOOT__", () => boot);
+    return { type: "text/html; charset=utf-8", body: html };
+  }
+  const now = Date.now();
+  const data = {
+    format: "claude-jsonl",
+    prompt: "Run the bash command `echo from-sub` and report its output.",
+    steps: [
+      { n: 0, kind: "text", at: now - 6 * 60_000, text: "I'll run that command." },
+      { n: 1, kind: "tool", at: now - 6 * 60_000 + 900, name: "Bash", summary: "echo from-sub", input: "echo from-sub", result: "from-sub" },
+      { n: 2, kind: "text", at: now - 5 * 60_000, text: "The command printed: from-sub" },
+    ],
+    dropped: 0,
+    lastText: "from-sub",
+    agent: { id: CHAT_AGENT.id, label: CHAT_AGENT.label, phase: null, model: CHAT_AGENT.model, state: "done",
+      start: now - 6 * 60_000, end: now - 5 * 60_000, needsYou: false, tokens: 1840, transcript: null, result: null },
+    run: { id: CHAT_AGENT.id, kind: "agent", name: CHAT_AGENT.label, source: "claude", status: "done" },
+  };
+  return { type: "application/json", body: JSON.stringify(data) };
+}
+
 function startIntent() {
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
@@ -104,6 +134,13 @@ function startIntent() {
         res.end(`demo proxy: ${intent.target} did not answer (${e.message})`);
       });
       req.pipe(up);
+      return;
+    }
+    // chat-t3: the chat's subagent, on crew's own agent page.
+    const ag = agentPage(url.pathname);
+    if (ag) {
+      res.writeHead(200, { "content-type": ag.type, "cache-control": "no-store" });
+      res.end(ag.body);
       return;
     }
     // 200, so the frame loads quietly; intent_page asks status() for the truth.

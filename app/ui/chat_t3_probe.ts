@@ -7,6 +7,7 @@ import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts"
 import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_t3_model.ts";
 import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_t3_model.ts";
 import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_t3_model.ts";
+import { agentPath } from "./chat_t3_model.ts";
 import { clampHeight, visualGone, visualHeight, visualOf, visualSlug, VISUAL_DEFAULT_H, VISUAL_MAX, VISUAL_TOOL } from "./chat_t3_model.ts";
 
 let pass = 0;
@@ -337,6 +338,20 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ok("visual: the tab's name from the title", visualSlug("Checkout time, by step!") === "checkout-time-by-step" && visualSlug("??") === "visual" && visualSlug("x".repeat(80)).length === 48, visualSlug("Checkout time, by step!"));
   ok("visual: a gone page's message", visualGone({ regattaVisual: 1, gone: true }) && !visualGone({ regattaVisual: 1, h: 3 }) && !visualGone({ gone: true }) && !visualGone(null));
   ok("visual: any other message is no height", visualHeight({ h: 400 }) === null && visualHeight("x") === null && visualHeight(null) === null && visualHeight({ regattaVisual: 1, h: "9" }) === null);
+}
+
+// ---- subagent tabs: an Agent call's transcript page ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, running: true, session_id: "3f6c1e2a-8b4d" });
+  ev(c, { kind: "tool_call", id: "tu1", name: "Agent", input: { prompt: "p", description: "Run echo" }, message_id: "m1" });
+  ok("agent tab: no page until a task names the call", agentPath(c.session, c.tasks, { name: "Agent", id: "tu1" }) === "");
+  ev(c, { kind: "task", phase: "started", task_id: "ad8f0ab5bab474a5d", tool_use_id: "tu1", description: "Run echo" });
+  ok("agent tab: the task's page under the chat's session", agentPath(c.session, c.tasks, { name: "Agent", id: "tu1" }) === "/agent/3f6c1e2a-8b4d/ad8f0ab5bab474a5d", agentPath(c.session, c.tasks, { name: "Agent", id: "tu1" }));
+  ok("agent tab: Task, the old name, too", agentPath("s1", { t9: "tu9" }, { name: "Task", id: "tu9" }) === "/agent/s1/t9");
+  ok("agent tab: another tool gets none", agentPath(c.session, c.tasks, { name: "Bash", id: "tu1" }) === "");
+  ok("agent tab: no session, none", agentPath("", c.tasks, { name: "Agent", id: "tu1" }) === "");
+  ok("agent tab: an id a page cannot carry, none", agentPath("s1", { "../x": "tu2" }, { name: "Agent", id: "tu2" }) === "" && agentPath("s/1", { a: "tu3" }, { name: "Agent", id: "tu3" }) === "");
 }
 
 console.log(`chat-t3 probe: ${pass} passed, ${fail} failed`);
