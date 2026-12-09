@@ -108,14 +108,19 @@ pub async fn chat_resume(surface_id: String, cwd: String) -> Result<(), String> 
     .map_err(|e| e.to_string())?
 }
 
-/// Why `session` can't come back as a chat: a terminal pane runs it now
-/// (by its pane file, and claude on that pane's terminal; "could not tell"
-/// counts as running). One session runs in one place.
+/// Why `session` can't come back as a chat: a chat pane runs it now (by its
+/// pane file), or a terminal pane does (its pane file, and claude on that
+/// pane's terminal; "could not tell" counts as running). One session runs
+/// in one place.
 fn terminal_runs(session: &str) -> Result<(), String> {
     let be = seamux_app::backend::get()?;
     for p in crew_core::status::all(&crew_core::status::pane_dir()) {
-        if p.is_chat() || p.session != session.trim() {
+        if p.session != session.trim() {
             continue;
+        }
+        // One session, one place: a chat that runs it already is where it is.
+        if p.is_chat() {
+            return Err("a chat runs that session now: it is open in its own pane".into());
         }
         let runs = match be.target(&p.surface) {
             Ok(Some(t)) => crew_core::backend::tmux::claude_on(&t) != Some(false),

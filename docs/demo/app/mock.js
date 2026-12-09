@@ -1569,6 +1569,7 @@ const chatHandlers = {
   chat_start: ({ resume }) => {
     const live = WORKSPACES.some((w) => w.agent && SESS[w.key] === resume) || [...chats.values()].some((c) => c.terminal && c.session === resume);
     if (resume && live) throw "a terminal runs that session now: reopen that terminal as a chat instead";
+    if (resume && [...chats.values()].some((c) => !c.terminal && c.session === resume)) throw "a chat runs that session now: it is open in its own pane";
     return `CHAT-${chatNext++}`;
   },
   chat_attach: ({ surfaceId, after, onEvent }) => {
