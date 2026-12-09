@@ -934,13 +934,13 @@ const bgShells = new Map([
   ]],
 ]);
 // The chat pane's Claude started its dev server in the background (the tray
-// under the composer shows it), in every demo.
-{
-  bgShells.set("7C2A3E99-85D4-4F2D-9A3C-2E5F7A9B1C34", [
-    { id: "c1", command: "npm run dev -- --port 5174", label: "npm run dev", state: "running", exit: null, at: ago(4), ended: null,
-      tail: "  VITE v5.4.2  ready in 380 ms\n  ➜  Local:   http://localhost:5174/" },
-  ]);
-}
+// under the composer shows it). In ?chat=plan it starts it in the first turn
+// (chatEmit adds it as that Bash call plays); in every other demo it already
+// runs.
+const CHAT_SURFACE = "7C2A3E99-85D4-4F2D-9A3C-2E5F7A9B1C34";
+const chatDevShell = (at) => ({ id: "c1", command: "npm run dev -- --port 5174", label: "npm run dev", state: "running", exit: null, at, ended: null,
+  tail: "  VITE v5.4.2  ready in 380 ms\n  ➜  Local:   http://localhost:5174/" });
+if (!chatPlanning) bgShells.set(CHAT_SURFACE, [chatDevShell(ago(4))]);
 const shellsOf = (surface, tails) => (bgShells.get(surface) ?? []).map((s) => (tails ? s : { ...s, tail: undefined }));
 function stopShell(surface, id) {
   const s = (bgShells.get(surface) ?? []).find((x) => x.id === id);
@@ -1605,6 +1605,8 @@ const CHAT_DEEP_PLAN = [
   { kind: "tool_result", tool_use_id: "dp-skill", content: "Launching skill: deep-plan:deep-plan" },
   { kind: "tool_call", id: "dp-read", name: "Read", input: { file_path: "/work/web/checkout/form.ts" }, message_id: "dp1" },
   { kind: "tool_result", tool_use_id: "dp-read", content: "export function CheckoutForm() {}" },
+  { kind: "tool_call", id: "dp-dev", name: "Bash", input: { command: "npm run dev -- --port 5174", description: "Start the dev server", run_in_background: true }, message_id: "dp1" },
+  { kind: "tool_result", tool_use_id: "dp-dev", content: "Command running in background with ID: c1. Output is being written to: /tmp/claude/tasks/c1.output" },
   { kind: "message_start", message_id: "dp2" },
   { kind: "text", message_id: "dp2", index: 0, text: "Before I plan, one challenge to the goal." },
   { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 900, num_turns: 2 },
@@ -1613,6 +1615,13 @@ const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse
 const chats = new Map();
 let chatNext = 1;
 
+function bgStarted(c, command) {
+  const surface = [...chats].find(([, x]) => x === c)?.[0];
+  if (surface !== CHAT_SURFACE || command !== chatDevShell(0).command) return;
+  if ((bgShells.get(surface) ?? []).some((x) => x.id === "c1" && x.state === "running")) return;
+  bgShells.set(surface, [chatDevShell(Date.now())]);
+  void emit("hub:acts", null);
+}
 // A pane the world has as a chat that is still one (not handed over).
 const isChatPane = (surface) => (WORKSPACES.some((w) => w.chat?.surface === surface) || started.some((s) => s.surface === surface)) && !chatOf(surface).terminal;
 
@@ -1669,6 +1678,9 @@ function chatEmit(c, e) {
     if (c.own) ev.session_id = c.own;
     c.session = ev.session_id;
   }
+  // A background Bash call starts a shell the pane's tray then lists, as
+  // bg_app.rs finds it in the session's task files.
+  if (ev.kind === "tool_call" && ev.name === "Bash" && ev.input?.run_in_background) bgStarted(c, ev.input.command);
   if (ev.kind === "permission" || ev.kind === "question") c.pending.set(ev.request_id, ev);
   c.log.push(ev);
   chatSave(c);
