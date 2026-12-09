@@ -261,10 +261,12 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
         let typed = match action {
             // Marked once typed (a failed type is tried again next tick), so
             // a /clear that prime never hears of is not typed again on every one.
-            // A chat Bosun's /clear would reach claude -p as a prompt: no
-            // reset is marked, and the supervisor says why once in a while.
+            // A chat Bosun's /clear would reach claude -p as a prompt, so
+            // nothing is sent; the day is still marked, or every tick would
+            // pick the reset again and the queue behind it would never go.
             Action::Clear if crate::deliver::chat_socket_in(&files, &pane).is_some() => {
-                warn("chat-clear", "bosun: the Bosun runs as a chat, which /clear can't reset; start it in a terminal for the daily reset");
+                let _ = std::fs::write(dir.join(RESET_DAY), &today);
+                warn("chat-clear", "bosun: the Bosun runs as a chat, which /clear can't reset; today's reset is skipped (start it in a terminal for the daily reset)");
                 continue;
             }
             Action::Clear => type_line(&target, "/clear").inspect(|()| {
