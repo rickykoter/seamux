@@ -1,0 +1,302 @@
+//! chat-relay against fake-claude.py (tests/fixtures/chat), over its socket.
+//!
+//! The matrix the plan names: attach mid-message, two clients, a double
+//! answer, claude dies, the relay is stopped (a hangup), a stale socket;
+//! plus the queue, a read-only client and the socket path's length.
+
+use crew_core::chat::relay::{Opts, Relay};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+/// A short socket path under /tmp, so it fits sun_path wherever HOME is.
+fn sock() -> PathBuf {
+    let p = PathBuf::from(format!("/tmp/crt-{}-{}.sock", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+fn start(socket: &PathBuf) -> Relay {
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true }).unwrap()
+}
+
+struct Client {
+    w: UnixStream,
+    r: BufReader<UnixStream>,
+    seen: Vec<Value>,
+}
+
+impl Client {
+    fn hello(socket: &PathBuf, extra: Value) -> (Client, Value) {
+        let w = UnixStream::connect(socket).unwrap();
+        w.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let r = BufReader::new(w.try_clone().unwrap());
+        let mut c = Client { w, r, seen: Vec::new() };
+        let mut hello = json!({"op": "hello"});
+        for (k, v) in extra.as_object().unwrap() {
+            hello[k] = v.clone();
+        }
+        c.send(hello);
+        let h = c.next_where(|v| v["op"] == "hello", 5).expect("hello back");
+        (c, h)
+    }
+
+    fn send(&mut self, v: Value) {
+        writeln!(self.w, "{v}").unwrap();
+    }
+
+    /// Read lines until one matches, keeping every line in `seen`.
+    fn next_where(&mut self, f: impl Fn(&Value) -> bool, secs: u64) -> Option<Value> {
+        if let Some(v) = self.seen.iter().find(|v| f(v)) {
+            let v = v.clone();
+            self.seen.retain(|x| x != &v);
+            return Some(v);
+        }
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            let mut line = String::new();
+            match self.r.read_line(&mut line) {
+                Ok(0) => return None,
+                Ok(_) => {
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if f(&v) {
+                        return Some(v);
+                    }
+                    self.seen.push(v);
+                }
+                Err(_) => continue,
+            }
+        }
+        None
+    }
+
+    fn event(&mut self, kind: &str, secs: u64) -> Option<Value> {
+        self.next_where(|v| v["op"] == "event" && v["event"]["kind"] == kind, secs).map(|v| v["event"].clone())
+    }
+
+    fn reply(&mut self, op: &str) -> Value {
+        self.next_where(|v| (v["op"] == "ok" || v["op"] == "error") && v["ref"] == op, 5).expect("a reply")
+    }
+
+    /// Every event line read so far or still waiting, for a short while.
+    fn drain(&mut self, ms: u64) -> Vec<Value> {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            let mut line = String::new();
+            match self.r.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => self.seen.push(serde_json::from_str(&line).unwrap()),
+                Err(_) => {}
+            }
+        }
+        self.seen.iter().filter(|v| v["op"] == "event").map(|v| v["event"].clone()).collect()
+    }
+}
+
+#[test]
+fn a_send_reaches_claude_and_its_reply_comes_back_as_events() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut c, h) = Client::hello(&s, json!({}));
+    assert_eq!((h["protocol"].as_u64(), h["model"].as_u64()), (Some(1), Some(1)));
+    c.send(json!({"op": "send", "text": "hi", "sender": {"id": "me", "name": "Me", "kind": "host"}}));
+    assert_eq!(c.reply("send")["op"], "ok");
+    let sent = c.event("sent", 5).unwrap();
+    assert_eq!((sent["text"].as_str(), sent["sender"]["name"].as_str()), (Some("hi"), Some("Me")));
+    let text = c.event("text", 5).unwrap();
+    assert_eq!(text["text"], "echo: hi");
+    assert_eq!(c.event("turn_end", 5).unwrap()["status"], "completed");
+    relay.stop();
+}
+
+#[test]
+fn a_client_that_attaches_mid_message_gets_the_reply_so_far_then_live() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    for _ in 0..3 {
+        a.event("text_delta", 5).unwrap();
+    }
+    let (mut b, h) = Client::hello(&s, json!({}));
+    let replayed = b.drain(300);
+    let deltas: Vec<&Value> = replayed.iter().filter(|e| e["kind"] == "text_delta").collect();
+    assert!(deltas.len() >= 3, "the reply so far is in the replay");
+    assert!(replayed.iter().any(|e| e["kind"] == "sent"));
+    // Seq numbers run without gaps or repeats across replay and live.
+    let seqs: Vec<u64> = replayed.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+    assert!(seqs.windows(2).all(|w| w[1] > w[0]));
+    assert!(h["running"].as_bool().unwrap());
+    // A client that says what it has seen gets only what came after.
+    let last = *seqs.last().unwrap();
+    let (mut c, _) = Client::hello(&s, json!({"after": last}));
+    let later = c.drain(200);
+    assert!(later.iter().all(|e| e["seq"].as_u64().unwrap() > last));
+    a.send(json!({"op": "interrupt"}));
+    assert_eq!(b.event("turn_end", 5).unwrap()["status"], "interrupted");
+    relay.stop();
+}
+
+#[test]
+fn the_first_answer_wins_and_every_client_hears_it() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({"client": "dock"}));
+    let (mut b, _) = Client::hello(&s, json!({"client": "board"}));
+    a.send(json!({"op": "send", "text": "PERM"}));
+    let p = a.event("permission", 5).unwrap();
+    let rid = p["request_id"].as_str().unwrap().to_string();
+    assert_eq!(b.event("permission", 5).unwrap()["request_id"], rid.as_str());
+    // A client that attaches now sees the request waiting in hello.
+    let (_c, h) = Client::hello(&s, json!({}));
+    assert_eq!(h["pending"][0]["request_id"], rid.as_str());
+    let allow = json!({"behavior": "allow", "updatedInput": {"command": "touch x"}});
+    a.send(json!({"op": "answer", "request_id": rid, "response": allow, "by": "dock"}));
+    assert_eq!(a.reply("answer")["op"], "ok");
+    b.send(json!({"op": "answer", "request_id": rid, "response": allow, "by": "board"}));
+    let second = b.reply("answer");
+    assert_eq!((second["op"].as_str(), second["error"].as_str()), (Some("error"), Some("already answered")));
+    for c in [&mut a, &mut b] {
+        let ans = c.event("answered", 5).unwrap();
+        assert_eq!((ans["request_id"].as_str(), ans["by"].as_str()), (Some(rid.as_str()), Some("dock")));
+        assert_eq!(c.event("turn_end", 5).unwrap()["status"], "completed");
+    }
+    relay.stop();
+}
+
+#[test]
+fn an_interrupt_while_a_card_waits_withdraws_it() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "PERM"}));
+    let rid = a.event("permission", 5).unwrap()["request_id"].as_str().unwrap().to_string();
+    a.send(json!({"op": "interrupt"}));
+    assert_eq!(a.event("cancelled", 5).unwrap()["request_id"], rid.as_str());
+    assert_eq!(a.event("turn_end", 5).unwrap()["status"], "interrupted");
+    a.send(json!({"op": "answer", "request_id": rid, "response": {"behavior": "allow"}}));
+    assert_eq!(a.reply("answer")["error"], "already answered");
+    let (_b, h) = Client::hello(&s, json!({}));
+    assert_eq!(h["pending"], json!([]));
+    relay.stop();
+}
+
+#[test]
+fn a_message_sent_mid_turn_waits_and_goes_when_the_turn_completes() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "PERM"}));
+    assert!(a.reply("send")["result"]["sent"].is_string());
+    let rid = a.event("permission", 5).unwrap()["request_id"].as_str().unwrap().to_string();
+    a.send(json!({"op": "send", "text": "next"}));
+    assert_eq!(a.reply("send")["result"]["queued"], "q1");
+    let q = a.event("queued", 5).unwrap();
+    assert_eq!((q["id"].as_str(), q["held"].as_bool()), (Some("q1"), Some(false)));
+    a.send(json!({"op": "answer", "request_id": rid, "response": {"behavior": "allow", "updatedInput": {"command": "touch x"}}}));
+    assert_eq!(a.event("unqueued", 5).unwrap()["sent"], true);
+    let text = a.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "text" && v["event"]["text"] == "echo: next", 5);
+    assert!(text.is_some(), "the queued message went once the turn completed");
+    relay.stop();
+}
+
+#[test]
+fn a_stopped_turn_holds_the_queue_until_sent_or_cancelled() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    a.event("text_delta", 5).unwrap();
+    a.send(json!({"op": "send", "text": "one"}));
+    a.send(json!({"op": "send", "text": "two"}));
+    a.event("queued", 5).unwrap();
+    a.event("queued", 5).unwrap();
+    a.send(json!({"op": "interrupt"}));
+    assert_eq!(a.event("turn_end", 5).unwrap()["status"], "interrupted");
+    let held: Vec<Value> = (0..2).map(|_| a.event("queued", 5).unwrap()).collect();
+    assert!(held.iter().all(|q| q["held"] == true), "both held after Stop");
+    // Nothing goes on its own.
+    a.seen.clear();
+    assert!(a.drain(400).iter().all(|e| e["kind"] != "sent"));
+    let (_b, h) = Client::hello(&s, json!({}));
+    assert_eq!(h["queue"].as_array().unwrap().len(), 2);
+    a.send(json!({"op": "cancel", "id": "q2"}));
+    assert_eq!(a.reply("cancel")["op"], "ok");
+    assert_eq!(a.event("unqueued", 5).unwrap()["sent"], false);
+    a.send(json!({"op": "send_now", "id": "q1"}));
+    assert_eq!(a.reply("send_now")["op"], "ok");
+    let t = a.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "text" && v["event"]["text"] == "echo: one", 5);
+    assert!(t.is_some());
+    relay.stop();
+}
+
+#[test]
+fn when_claude_dies_the_relay_ends_and_its_socket_goes() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "DIE"}));
+    assert_eq!(relay.wait(), 3);
+    assert!(!s.exists(), "socket removed");
+    assert!(a.next_where(|_| false, 1).is_none(), "the client's stream closed");
+    assert!(UnixStream::connect(&s).is_err());
+}
+
+#[test]
+fn a_hangup_stops_claude_and_removes_the_socket() {
+    let s = sock();
+    let relay = start(&s);
+    let (_a, _) = Client::hello(&s, json!({}));
+    relay.stop();
+    assert!(relay.ended());
+    assert!(!s.exists());
+}
+
+#[test]
+fn a_stale_socket_is_replaced_and_a_live_one_refused() {
+    let s = sock();
+    std::fs::write(&s, b"left behind").unwrap();
+    let relay = start(&s);
+    let (_a, h) = Client::hello(&s, json!({}));
+    assert_eq!(h["op"], "hello");
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    let second = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true });
+    assert!(second.err().unwrap().contains("another relay answers"));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&s).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    relay.stop();
+}
+
+#[test]
+fn a_read_only_client_watches_but_cannot_send() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut r, _) = Client::hello(&s, json!({"role": "read"}));
+    r.send(json!({"op": "send", "text": "hi"}));
+    assert_eq!(r.reply("send")["error"], "this client is read-only");
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "hi"}));
+    assert_eq!(r.event("text", 5).unwrap()["text"], "echo: hi");
+    relay.stop();
+}
+
+#[test]
+fn a_socket_path_too_long_for_a_unix_socket_is_refused() {
+    let long = PathBuf::from(format!("/tmp/{}.sock", "x".repeat(120)));
+    let e = Relay::start(Opts { socket: long, argv: vec!["true".into()], cwd: None, log_to_stderr: true, quiet: true }).err().unwrap();
+    assert!(e.contains("past the 103"), "{e}");
+}
+
+#[test]
+fn a_pane_s_socket_path_is_short() {
+    let p = crew_core::chat::relay::socket_path("6f1c2d9e-4b7a-4c2e-9f3a-1b2c3d4e5f60");
+    assert!(p.to_string_lossy().ends_with("chat/6f1c2d9e4b7a.sock"), "{}", p.display());
+}

@@ -5,5 +5,6 @@
 //! reader uses.
 
 pub mod model;
+pub mod relay;
 
 pub use model::{Body, Event, Parser, TurnStatus, VERSION};
