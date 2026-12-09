@@ -81,7 +81,8 @@ fn each_line_s_first_event_keeps_the_line_and_numbers_run_in_order() {
             for (i, e) in p.line(line).into_iter().enumerate() {
                 assert_eq!(e.seq, seq, "{name}: seq");
                 seq += 1;
-                let first_known = i == 0 && !matches!(e.body, Body::Raw { .. });
+                let whole = matches!(&e.body, Body::Raw { line: l } if l == line.trim());
+                let first_known = i == 0 && !whole;
                 assert_eq!(e.raw.as_deref(), first_known.then_some(line.trim()), "{name}: raw on a line's first event only");
             }
         }
@@ -238,6 +239,16 @@ fn unknown_and_broken_lines_survive_as_raw() {
     }
     assert_eq!([a[0].seq, b[0].seq, c[0].seq], [0, 1, 2]);
     assert!(p.line("   ").is_empty());
+}
+
+#[test]
+fn a_line_whose_first_block_is_unknown_still_keeps_the_line() {
+    let line = r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"brand_new_block"},{"type":"text","text":"hi"}]}}"#;
+    let events = Parser::default().line(line);
+    assert!(matches!(&events[0].body, Body::Raw { line: l } if l == r#"{"type":"brand_new_block"}"#));
+    assert_eq!(events[0].raw.as_deref(), Some(line));
+    assert!(matches!(&events[1].body, Body::Text { text, .. } if text == "hi"));
+    assert_eq!(events[1].raw, None);
 }
 
 #[test]

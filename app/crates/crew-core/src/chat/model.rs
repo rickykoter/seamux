@@ -25,8 +25,8 @@ pub struct Event {
     pub body: Body,
     /// The stream-json line this event was made from, on the first event a
     /// line makes (the rest of that line's events follow it in seq). None for
-    /// later events of the same line, for a Raw event (its body holds the
-    /// line), and for events the relay makes itself (answered, queued, sent).
+    /// later events of the same line, for a Raw event that holds the whole
+    /// line in its body, and for events the relay makes itself (answered, queued, sent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
 }
@@ -364,7 +364,10 @@ impl Parser {
             .map(|(i, body)| {
                 let seq = self.next;
                 self.next += 1;
-                let raw = (i == 0 && !matches!(body, Body::Raw { .. })).then(|| line.to_string());
+                // A Raw event for the whole line already holds it; one for a
+                // single unknown block does not, so the line rides on it.
+                let whole = matches!(&body, Body::Raw { line: l } if l == line);
+                let raw = (i == 0 && !whole).then(|| line.to_string());
                 Event { seq, body, raw }
             })
             .collect()
