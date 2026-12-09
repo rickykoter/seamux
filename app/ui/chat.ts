@@ -9,8 +9,9 @@ import { mdBlocks, type Span } from "./bosun_model";
 import { follow } from "./panelinks";
 import "./chat.css";
 import {
-  apply, clipOutput, composerKey, endText, tokens, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
-  type Chat, type Item, type Line, type Tool,
+  apply, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
+  hookParts, slashMatches, modeName, PILL_MODES, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
+  type Chat, type Ev, type Item, type Line, type Tool,
 } from "./chat_model";
 
 // A page that starts (or reloads) owns no chat yet: attachments its last
@@ -111,6 +112,12 @@ function mdInto<T extends HTMLElement>(box: T, text: string): T {
 /** The least time between two redraws of one feed entry. */
 const REDRAW_MS = 100;
 
+/** A question card's answer in words: each question's pick. */
+function said(response: Record<string, unknown>): string {
+  const a = ((response.updatedInput ?? {}) as { answers?: Record<string, string> }).answers ?? {};
+  return Object.values(a).join("; ");
+}
+
 /** How long a relay that went away is tried again after a Resume. */
 const RETRY_MS = 1000;
 const RETRY_FOR_MS = 30000;
@@ -142,6 +149,25 @@ export class ChatView {
   private folds = new Map<string, Set<string>>();
   /** A Resume is under way: its button waits. */
   private resuming = false;
+  /** A question card's picks so far, by request id, then question. */
+  private picks = new Map<string, Record<string, string[]>>();
+  /** What this page answered each card with, for the card to say. */
+  private answeredWith = new Map<string, string>();
+  /** What is typed in an open Deny or Other box, kept across redraws. */
+  private typed = new Map<string, string>();
+  /** The permission card whose Deny asks for a reason now. */
+  private denying = "";
+  /** A question card's Other box that is open, as "request id\nquestion". */
+  private other = "";
+  /** The option whose preview a question card shows, by request id. */
+  private previewOf = new Map<string, string>();
+  /** Raw views the person opened, by entry key. */
+  private raw = new Set<string>();
+  /** The slash menu: what it lists and which one is picked. */
+  private slash: { items: SlashItem[]; at: number } | null = null;
+  private slashEl = el("div", "chat-slash");
+  private pills = el("div", "chat-pills");
+  private stopBtn = el("button", "chat-stop");
   /** Entries and state to redraw on the next frame. */
   private dirty = new Set<string>();
   private dirtyState = false;
@@ -164,19 +190,49 @@ export class ChatView {
     this.box.rows = 1;
     this.box.placeholder = "Message Claude";
     this.box.setAttribute("aria-label", "Message Claude");
-    this.box.addEventListener("input", () => this.grow());
+    this.box.addEventListener("input", () => {
+      this.grow();
+      this.drawSlash();
+      this.drawHint();
+    });
     this.box.addEventListener("keydown", (e) => {
+      if (this.slashKey(e)) return;
       const what = composerKey(e, this.box.value);
       if (what === "send") {
         e.preventDefault();
         void this.send();
       } else if (what === "blur") {
-        // The first Escape leaves the box; the next is the Dock's (it hides
-        // the window), as in the terminal.
         e.preventDefault();
-        this.box.blur();
+        // While a turn runs Escape stops it; otherwise the first Escape
+        // leaves the box and the next is the Dock's (it hides the window),
+        // as in the terminal.
+        if (this.c.running) void this.interrupt();
+        else this.box.blur();
       }
     });
+    this.box.addEventListener("blur", () => {
+      this.slash = null;
+      this.drawSlash();
+    });
+    // Number keys answer the oldest waiting card, from anywhere in the chat
+    // but a box with text in it; Escape in the feed stops a running turn.
+    this.el.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const tgt = e.target as HTMLElement;
+      const typing = tgt instanceof HTMLInputElement || tgt instanceof HTMLSelectElement || (tgt instanceof HTMLTextAreaElement && (tgt !== this.box || this.box.value !== ""));
+      if (/^[1-9]$/.test(e.key) && !typing && this.numberKey(Number(e.key))) e.preventDefault();
+      else if (e.key === "Escape" && tgt !== this.box && !(tgt instanceof HTMLInputElement) && this.c.running) {
+        e.preventDefault();
+        void this.interrupt();
+      }
+    });
+    this.slashEl.hidden = true;
+    this.slashEl.setAttribute("role", "listbox");
+    this.slashEl.setAttribute("aria-label", "Commands and skills");
+    this.stopBtn.type = "button";
+    this.stopBtn.append(icon("M3.5 3.5h5v5h-5z"), document.createTextNode("Stop"));
+    this.stopBtn.title = "Stop this turn (Esc)";
+    this.stopBtn.addEventListener("click", () => void this.interrupt());
     this.sendBtn.type = "submit";
     this.sendBtn.append(icon("M6 10V2.5M2.5 6 6 2.5 9.5 6"));
     form.addEventListener("submit", (e) => {
@@ -185,7 +241,9 @@ export class ChatView {
     });
     const row = el("div", "chat-compose-row");
     row.append(this.box, this.sendBtn);
-    form.append(row, this.hint);
+    const foot = el("div", "chat-compose-foot");
+    foot.append(this.pills, this.hint);
+    form.append(this.slashEl, row, foot);
     this.dock.append(this.gone, this.held, this.queueEl, this.statusEl, form);
     this.el.append(this.feed, this.dock);
     this.drawDock();
@@ -224,6 +282,15 @@ export class ChatView {
     this.surface = "";
     this.opened = new Set();
     this.resuming = false;
+    this.picks.clear();
+    this.answeredWith.clear();
+    this.typed.clear();
+    this.denying = "";
+    this.other = "";
+    this.previewOf.clear();
+    this.raw.clear();
+    this.slash = null;
+    this.drawSlash();
     this.dirty.clear();
     this.feed.replaceChildren();
     this.box.value = "";
@@ -310,9 +377,12 @@ export class ChatView {
         later = true;
         continue;
       }
+      // A control with focus keeps it across the redraw (a card's button).
+      const had = was?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
       const node = this.item(it);
       if (was) was.replaceWith(node);
       else f.append(node);
+      if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
       this.nodes.set(key, node);
       this.drawnAt.set(key, now);
       this.dirty.delete(key);
@@ -398,7 +468,44 @@ export class ChatView {
     return d;
   }
 
+  /** A "Show raw" fold: what the card was made from, as it came. */
+  private rawLink(key: string, what: () => unknown): HTMLElement {
+    const box = el("div", "chat-raw-box");
+    const b = el("button", "chat-raw-link", this.raw.has(key) ? "Hide raw" : "Show raw");
+    b.type = "button";
+    b.dataset.k = `raw:${key}`;
+    b.setAttribute("aria-expanded", String(this.raw.has(key)));
+    b.addEventListener("click", () => {
+      if (this.raw.has(key)) this.raw.delete(key);
+      else this.raw.add(key);
+      this.redraw(key);
+    });
+    box.append(b);
+    if (this.raw.has(key)) {
+      const v = what();
+      box.append(el("pre", "chat-raw", typeof v === "string" ? v : JSON.stringify(v, null, 2)));
+    }
+    return box;
+  }
+
+  /** A call a hook refused (the deep-plan gate, bash-guard): its own card,
+   *  with the hook's words and nothing to press. */
+  private denied(t: Tool): HTMLElement {
+    const d = el("div", "chat-deny");
+    const h = hookParts(t.hook!.reason);
+    const head = el("p", "chat-deny-t");
+    head.append(icon("M6 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3 3l6 6"), document.createTextNode(`A hook refused this ${t.name} call`));
+    d.append(head);
+    if (h.on) d.append(el("span", "chat-chip", h.on));
+    const arg = toolSummary(t.name, t.input);
+    if (arg) d.append(el("code", "chat-card-arg", arg));
+    d.append(el("p", "chat-deny-msg", h.message || `The hook said ${t.hook!.decision}.`));
+    d.append(this.rawLink(t.key, () => ({ tool: t.name, input: t.input, hook: t.hook, result: t.result?.text })));
+    return d;
+  }
+
   private tool(t: Tool): HTMLElement {
+    if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return this.denied(t);
     const st = toolState(t);
     const head: Node[] = [
       icon(ICONS[t.name] ?? TOOL_ICON),
@@ -406,7 +513,7 @@ export class ChatView {
       el("code", "chat-tool-arg", toolSummary(t.name, t.input)),
       el("span", `chat-tool-st ${st.cls}`, st.word),
     ];
-    return this.fold(t.key, `chat-tool ${st.cls}`, head, () => {
+    const f = this.fold(t.key, `chat-tool ${st.cls}`, head, () => {
       const out: Node[] = [];
       if (t.hook) out.push(el("p", "chat-tool-hook", t.hook.reason || `A hook said ${t.hook.decision}.`));
       const d = toolDiff(t.name, t.input);
@@ -431,33 +538,406 @@ export class ChatView {
         if (o.text) out.push(el("pre", `chat-tool-out${t.result.error ? " bad" : ""}`, o.text));
         if (o.more) out.push(el("p", "chat-tool-more", `${o.more} more lines`));
       }
+      if (t.result?.error) out.push(this.rawLink(t.key, () => ({ tool: t.name, input: t.input, result: t.result!.text })));
       return out;
     });
+    // A raw view the person opened keeps the card open across redraws.
+    if (this.raw.has(t.key) && !f.open) f.open = true;
+    return f;
   }
 
-  /** A permission or question card. Answering it from here comes with the
-   *  cards' own controls; until then it says what it waits on. */
+  /** A permission or question card: waiting, it offers its choices, each
+   *  with its number key; answered or withdrawn, it says so. */
   private card(it: Extract<Item, { k: "card" }>): HTMLElement {
     const e = it.ev;
+    const live = it.state === "waiting" && !this.c.gone;
     const d = el("div", `chat-card ${e.kind} ${it.state}`);
-    if (e.kind === "permission") {
-      const tool = String(e.tool ?? "");
-      const input = (e.input ?? {}) as Record<string, unknown>;
-      d.append(el("p", "chat-card-t", `Claude asks to use ${tool}`));
-      const arg = toolSummary(tool, input);
-      if (arg) d.append(el("code", "chat-card-arg", arg));
-    } else {
-      const qs = Array.isArray(e.questions) ? (e.questions as { question?: string; options?: { label?: string }[] }[]) : [];
-      for (const q of qs) {
-        d.append(el("p", "chat-card-t", q.question ?? "Claude asks a question"));
-        const opts = el("div", "chat-card-opts");
-        for (const o of q.options ?? []) opts.append(el("span", "chat-chip", o.label ?? ""));
-        d.append(opts);
+    d.dataset.request = it.request_id;
+    if (e.kind === "permission") this.permissionCard(d, it.request_id, e, live);
+    else this.questionCard(d, it.request_id, e, live);
+    const by = it.by && it.by !== "dock" ? ` by ${it.by}` : "";
+    const said = this.answeredWith.get(it.request_id);
+    if (!live) d.append(el("p", "chat-card-st", it.state === "answered" ? `Answered${by}${said ? `: ${said}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn"));
+    return d;
+  }
+
+  private permissionCard(d: HTMLElement, id: string, e: Ev, live: boolean): void {
+    const tool = String(e.tool ?? "");
+    const input = (e.input ?? {}) as Record<string, unknown>;
+    d.append(el("p", "chat-card-t", `Claude asks to use ${tool}`));
+    const what = String(e.description ?? "");
+    if (what) d.append(el("p", "chat-card-d", what));
+    const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
+    if (arg) d.append(el("code", "chat-card-arg", arg));
+    if (e.blocked_path) d.append(el("p", "chat-card-d", `It reaches outside the allowed folders: ${String(e.blocked_path)}`));
+    if (!live) return;
+    const choices = permissionChoices(e);
+    const btns = el("div", "chat-card-btns");
+    choices.forEach((ch, i) => {
+      const b = el("button", `chat-choice${i === 0 ? " primary" : ""}${ch.deny ? " deny" : ""}`);
+      b.type = "button";
+      b.dataset.k = `choice:${i}`;
+      b.append(el("kbd", "", String(i + 1)), el("span", "chat-choice-l", ch.label));
+      if (ch.detail) b.append(el("span", "chat-choice-d", ch.detail));
+      b.addEventListener("click", () => this.choose(id, ch));
+      btns.append(b);
+    });
+    d.append(btns);
+    if (this.denying === id) {
+      const f = el("form", "chat-deny-form");
+      const reason = el("input", "chat-deny-in");
+      reason.placeholder = "Why not? Claude reads this";
+      reason.setAttribute("aria-label", "Why you deny it");
+      reason.dataset.k = "reason";
+      reason.value = this.typed.get(`deny:${id}`) ?? "";
+      reason.addEventListener("input", () => this.typed.set(`deny:${id}`, reason.value));
+      reason.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.denying = "";
+          this.redraw(`card:${id}`, "choice:" + (choices.length - 1));
+        }
+      });
+      const go = el("button", "chat-choice deny", "Deny");
+      go.type = "submit";
+      f.append(reason, go);
+      f.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const why = reason.value.trim();
+        void this.answer(id, denyResponse(why), undefined, why ? `Denied, “${why}”` : "Denied");
+      });
+      d.append(f);
+      requestAnimationFrame(() => reason.isConnected && document.activeElement !== reason && reason.focus());
+    }
+  }
+
+  private questionCard(d: HTMLElement, id: string, e: Ev, live: boolean): void {
+    const picks = this.picks.get(id) ?? {};
+    const qs = questionsOf(e);
+    let n = 0;
+    for (const q of qs) {
+      const box = el("div", "chat-q-block");
+      if (q.header) box.append(el("span", "chat-chip", q.header));
+      box.append(el("p", "chat-card-t", q.question || "Claude asks a question"));
+      if (q.multi && live) box.append(el("p", "chat-card-d", "Pick any that apply, then Submit."));
+      const opts = el("div", "chat-card-opts");
+      opts.setAttribute("role", q.multi ? "group" : "radiogroup");
+      const mine = picks[q.question] ?? [];
+      const preview = this.previewOf.get(id);
+      for (const o of q.options) {
+        const on = mine.includes(o.label);
+        if (!live) {
+          opts.append(el("span", `chat-chip${on ? " on" : ""}`, o.label));
+          continue;
+        }
+        n++;
+        const b = el("button", `chat-opt${on ? " on" : ""}`);
+        b.type = "button";
+        b.dataset.k = `opt:${q.question}:${o.label}`;
+        b.setAttribute(q.multi ? "aria-pressed" : "aria-checked", String(on));
+        if (!q.multi) b.setAttribute("role", "radio");
+        b.append(el("kbd", "", String(n)), el("span", "chat-choice-l", o.label));
+        if (o.description) b.append(el("span", "chat-choice-d", o.description));
+        b.addEventListener("click", () => this.pick(id, q.question, o.label, q.multi));
+        if (o.preview) {
+          const show = () => {
+            if (this.previewOf.get(id) === o.label) return;
+            this.previewOf.set(id, o.label);
+            this.redraw(`card:${id}`);
+          };
+          b.addEventListener("mouseenter", show);
+          b.addEventListener("focus", show);
+        }
+        opts.append(b);
+      }
+      box.append(opts);
+      const shown = q.options.find((o) => o.label === preview && o.preview);
+      if (live && shown) box.append(mdInto(el("div", "chat-preview"), shown.preview));
+      if (live) {
+        const key = `${id}\n${q.question}`;
+        if (this.other === key) {
+          const f = el("form", "chat-other-form");
+          const words = el("input", "chat-other-in");
+          words.placeholder = "Your own answer";
+          words.setAttribute("aria-label", `Your own answer to: ${q.question}`);
+          words.dataset.k = "other";
+          words.value = this.typed.get(`other:${key}`) ?? "";
+          words.addEventListener("input", () => this.typed.set(`other:${key}`, words.value));
+          words.addEventListener("keydown", (ev) => {
+            if (ev.key === "Escape") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              this.other = "";
+              this.redraw(`card:${id}`, `other:${q.question}`);
+            }
+          });
+          const go = el("button", "chat-choice", "Answer");
+          go.type = "submit";
+          f.append(words, go);
+          f.addEventListener("submit", (ev) => {
+            ev.preventDefault();
+            if (!words.value.trim()) return;
+            this.other = "";
+            this.pick(id, q.question, words.value.trim(), false, true);
+          });
+          box.append(f);
+          requestAnimationFrame(() => words.isConnected && document.activeElement !== words && words.focus());
+        } else {
+          const o = el("button", "chat-other", "Other…");
+          o.type = "button";
+          o.dataset.k = `other:${q.question}`;
+          o.title = "Answer in your own words";
+          o.addEventListener("click", () => {
+            this.other = key;
+            this.redraw(`card:${id}`);
+          });
+          box.append(o);
+        }
+      }
+      d.append(box);
+    }
+    if (live && qs.some((q) => q.multi)) {
+      const ready = questionResponse(e, picks);
+      const s = el("button", "chat-choice primary", "Submit");
+      s.type = "button";
+      s.dataset.k = "submit";
+      s.disabled = !ready;
+      s.addEventListener("click", () => ready && void this.answer(id, ready, undefined, said(ready)));
+      d.append(s);
+    }
+  }
+
+  /** A permission choice: Deny asks for a reason first; the rest answer. */
+  private choose(id: string, ch: Choice): void {
+    if (ch.deny) {
+      this.denying = id;
+      this.redraw(`card:${id}`);
+      return;
+    }
+    void this.answer(id, ch.response!, ch.mode, ch.label);
+  }
+
+  /** A question's pick. A single choice answers the card once every
+   *  question has one; a multi-select toggles and waits for Submit. */
+  private pick(id: string, question: string, label: string, multi: boolean, own = false): void {
+    const card = this.c.pending.get(id);
+    if (!card) return;
+    const picks = { ...(this.picks.get(id) ?? {}) };
+    const had = picks[question] ?? [];
+    picks[question] = multi && !own ? (had.includes(label) ? had.filter((x) => x !== label) : [...had, label]) : [label];
+    this.picks.set(id, picks);
+    const done = questionResponse(card, picks);
+    const anyMulti = questionsOf(card).some((q) => q.multi);
+    if (done && !anyMulti) void this.answer(id, done, undefined, said(done));
+    else this.redraw(`card:${id}`, multi ? `opt:${question}:${label}` : undefined);
+  }
+
+  /** A number key: pick that choice on the oldest waiting card. */
+  private numberKey(n: number): boolean {
+    const id = oldestWaiting(this.c);
+    const card = id ? this.c.pending.get(id) : undefined;
+    if (!id || !card || this.c.gone) return false;
+    if (card.kind === "permission") {
+      const ch = permissionChoices(card)[n - 1];
+      if (!ch) return false;
+      this.choose(id, ch);
+      return true;
+    }
+    // A question: the nth option across its questions, in order.
+    let i = 0;
+    for (const q of questionsOf(card)) {
+      for (const o of q.options) {
+        if (++i === n) {
+          this.pick(id, q.question, o.label, q.multi);
+          return true;
+        }
       }
     }
-    const by = it.by ? ` by ${it.by}` : "";
-    d.append(el("p", "chat-card-st", it.state === "waiting" ? "Waiting for an answer" : it.state === "answered" ? `Answered${by}` : "Withdrawn"));
-    return d;
+    return false;
+  }
+
+  private async answer(id: string, response: Record<string, unknown>, mode?: string, words?: string): Promise<void> {
+    // Asked now: the card's redraw below takes its focused control away.
+    const here = this.el.contains(document.activeElement);
+    try {
+      await invoke("chat_answer", { surfaceId: this.surface, requestId: id, response, by: "dock" });
+      this.picks.delete(id);
+      // Cleared before the redraw, so no reason box comes back to take focus.
+      if (this.denying === id) this.denying = "";
+      for (const k of [...this.typed.keys()]) if (k === `deny:${id}` || k.startsWith(`other:${id}\n`)) this.typed.delete(k);
+      if (words) {
+        this.answeredWith.set(id, words);
+        this.redraw(`card:${id}`);
+      }
+      if (mode) {
+        // The relay's next init says the mode too; the pill shows it now.
+        this.c.mode = mode;
+        this.drawDock();
+      }
+      // Keys go back to the box, where the next message is written.
+      if (here && document.activeElement !== this.box) this.focus();
+    } catch (e) {
+      this.onNote(String(e));
+    }
+  }
+
+  private async interrupt(): Promise<void> {
+    if (!this.c.running) return;
+    try {
+      await invoke("chat_interrupt", { surfaceId: this.surface });
+    } catch (e) {
+      this.onNote(String(e));
+    }
+  }
+
+  /** Redraw one entry now (a person's click, not an event), and put focus
+   *  back on the control named `focusKey`, or on the one that had it. */
+  private redraw(entry: string, focusKey?: string): void {
+    // An entry inside a subagent's card redraws with that card.
+    const key = this.c.index.get(entry)?.top ?? entry;
+    const it = this.c.index.get(key)?.it;
+    const was = this.nodes.get(key);
+    if (!it || !was) return;
+    // Asked before the swap: after it, focus has left the old node.
+    const had = was.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
+    const node = this.item(it);
+    was.replaceWith(node);
+    this.nodes.set(key, node);
+    this.drawnAt.set(key, performance.now());
+    const k = focusKey ?? had;
+    if (k) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === k)?.focus();
+    this.drawHint();
+  }
+
+  // ---- the slash menu ----
+
+  private drawSlash(): void {
+    const items = document.activeElement === this.box || this.slash ? slashMatches(this.c, this.box.value) : null;
+    if (!items || !items.length) {
+      this.slash = null;
+      this.slashEl.hidden = true;
+      this.slashEl.replaceChildren();
+      this.box.removeAttribute("aria-activedescendant");
+      return;
+    }
+    const at = this.slash ? Math.min(this.slash.at, items.length - 1) : 0;
+    this.slash = { items, at };
+    this.slashEl.hidden = false;
+    this.slashEl.replaceChildren(
+      ...items.map((s, i) => {
+        const row = el("div", `chat-slash-row${i === at ? " on" : ""}${s.terminal ? " off" : ""}`);
+        row.id = `chat-slash-${i}`;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === at));
+        if (s.terminal) row.setAttribute("aria-disabled", "true");
+        row.append(el("b", "", `/${s.name}`));
+        if (s.hint) row.append(el("span", "chat-slash-hint", s.hint));
+        row.append(el("span", "chat-slash-d", s.terminal ? "needs a terminal: open this chat in one" : s.description));
+        // A press, not a click: the box keeps focus.
+        row.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          this.takeSlash(i);
+        });
+        return row;
+      }),
+    );
+    this.box.setAttribute("aria-activedescendant", `chat-slash-${at}`);
+    this.slashEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** The menu's keys: arrows move, Enter or Tab takes, Escape closes. */
+  private slashKey(e: KeyboardEvent): boolean {
+    if (!this.slash || e.isComposing) return false;
+    const n = this.slash.items.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      this.slash.at = (this.slash.at + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    } else if (e.key === "Enter" && !e.shiftKey && this.box.value === `/${this.slash.items[this.slash.at].name}` && !this.slash.items[this.slash.at].terminal) {
+      // The command is typed in full: Enter sends it, as with no menu.
+      this.slash = null;
+      this.slashEl.hidden = true;
+      this.slashEl.replaceChildren();
+      return false;
+    } else if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+      this.takeSlash(this.slash.at);
+    } else if (e.key === "Escape") {
+      this.slash = null;
+      this.slashEl.hidden = true;
+      this.slashEl.replaceChildren();
+      e.preventDefault();
+      return true;
+    } else return false;
+    e.preventDefault();
+    if (this.slash) this.drawSlash();
+    return true;
+  }
+
+  private takeSlash(i: number): void {
+    const s = this.slash?.items[i];
+    if (!s) return;
+    if (s.terminal) {
+      this.onNote(`/${s.name} needs a terminal: show the chat's Terminal, or open it in one.`);
+      return;
+    }
+    this.box.value = `/${s.name} `;
+    this.slash = null;
+    this.slashEl.hidden = true;
+    this.slashEl.replaceChildren();
+    this.grow();
+    this.box.focus();
+  }
+
+  // ---- the composer's pills and hint ----
+
+  /** The model and permission mode pills, and Stop while a turn runs. */
+  private pillSig = "";
+  private drawPills(): void {
+    const c = this.c;
+    const off = c.gone || !this.surface;
+    this.stopBtn.hidden = !c.running || off;
+    // Rebuilt only when what they show changed: an open dropdown stays open.
+    const sig = JSON.stringify([c.model, c.mode, off]);
+    if (sig === this.pillSig && this.pills.childElementCount) return;
+    this.pillSig = sig;
+    const pill = (label: string, title: string, now: string, values: string[], name: (v: string) => string, set: (v: string) => void) => {
+      const s = el("select", "chat-pill");
+      s.setAttribute("aria-label", label);
+      s.title = title;
+      s.disabled = off;
+      for (const v of now && !values.includes(now) ? [now, ...values] : values) {
+        const o = el("option", "", name(v));
+        o.value = v;
+        o.selected = v === now;
+        s.append(o);
+      }
+      s.addEventListener("change", () => set(s.value));
+      return s;
+    };
+    const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, (v) => v, (v) => void this.setting({ model: v }, () => (c.model = v)));
+    const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", PILL_MODES, modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
+    this.pills.replaceChildren(model, mode, this.stopBtn);
+  }
+
+  private async setting(args: Record<string, string>, then: () => void): Promise<void> {
+    try {
+      await invoke("chat_set", { surfaceId: this.surface, ...args });
+      then();
+    } catch (e) {
+      this.onNote(String(e));
+      // The pill shows what the person picked; the chat kept its own value:
+      // redraw the pills from it.
+      this.pillSig = "";
+    }
+    this.drawDock();
+  }
+
+  private drawHint(): void {
+    const c = this.c;
+    const off = c.gone || !this.surface;
+    const card = oldestWaiting(c);
+    const keys = card && !this.box.value ? "1–9 answer the card · " : "";
+    const stop = c.running ? "esc stops · " : "";
+    this.hint.textContent = off ? "" : `${keys}${stop}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
   }
 
   // ---- below the feed: gone, held, queue, status, composer ----
@@ -516,7 +996,6 @@ export class ChatView {
       u.title = `The last turn: ${c.usage.input.toLocaleString()} tokens in, ${c.usage.output.toLocaleString()} out`;
       parts.push(u);
     }
-    if (c.model) parts.push(el("span", "chat-line model", c.model));
     this.statusEl.replaceChildren(...parts);
     // The composer: off while the chat is gone; Enter queues while a turn runs.
     const off = c.gone || !this.surface;
@@ -525,7 +1004,8 @@ export class ChatView {
     const verb = c.running ? "Queue" : "Send";
     this.sendBtn.title = `${verb} (↵)`;
     this.sendBtn.setAttribute("aria-label", verb);
-    this.hint.textContent = off ? "" : c.running ? "↵ queue for after this turn · ⇧↵ new line" : "↵ send · ⇧↵ new line";
+    this.drawPills();
+    this.drawHint();
   }
 
   private grow(): void {

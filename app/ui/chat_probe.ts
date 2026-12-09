@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, clipOutput, composerKey, tokens, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
 
@@ -216,6 +216,62 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("stop: then it reads stopped, and its card redraws", toolState(tools(c)[0]).word === "stopped" && ch.items.has("tool:b1"), toolState(tools(c)[0]));
 }
 ok("tokens: short counts", tokens(950) === "950" && tokens(27_400) === "27k" && tokens(1_230_000) === "1.2M");
+
+// ---- a permission card's choices, from the recorded request ----
+{
+  const c = play(golden("permission-turn"));
+  const ev = [...c.pending.values()][0];
+  const ch = permissionChoices(ev);
+  ok("permission: Allow first, Deny last", ch[0].label === "Allow" && ch.at(-1)!.deny === true, ch.map((x) => x.label));
+  const rule = ch.find((x) => x.label.startsWith("Always allow Bash("));
+  ok("permission: a rule says the rule and where it is saved", rule?.label === "Always allow Bash(touch chat-fixture.txt)" && rule.detail === "saved in .claude/settings.local.json", rule);
+  ok("permission: Always allow sends that suggestion back", JSON.stringify((rule!.response as { updatedPermissions: unknown[] }).updatedPermissions[0]) === JSON.stringify((ev.suggestions as unknown[])[0]));
+  ok("permission: a directory is for this session", ch.some((x) => x.label === "Always allow in /work" && x.detail === "for this session"));
+  const mode = ch.find((x) => x.mode);
+  ok("permission: accept-edits sets the mode pill", mode?.mode === "acceptEdits" && mode.label === "Allow, then accept edits", mode);
+  ok("permission: Allow sends the input back unchanged", JSON.stringify(ch[0].response) === JSON.stringify({ behavior: "allow", updatedInput: ev.input }));
+  ok("deny: the reason goes to Claude", JSON.stringify(denyResponse(" not that file ")) === JSON.stringify({ behavior: "deny", message: "not that file" }));
+  ok("deny: a blank reason still says why", (denyResponse("").message as string).length > 0);
+  ok("number keys answer the oldest waiting card", oldestWaiting(c) === ev.request_id);
+}
+
+// ---- a question card's answer ----
+{
+  const c = play(golden("ask-question"));
+  const ev = c.items.find((i) => i.k === "card")!;
+  const e = ev.k === "card" ? ev.ev : ({} as Ev);
+  const qs = questionsOf(e);
+  ok("question: its options", qs[0].options.map((o) => o.label).join() === "Red,Green" && !qs[0].multi);
+  ok("question: no pick, no answer", questionResponse(e, {}) === null);
+  const r = questionResponse(e, { "Which colour do you want?": ["Green"] }) as { updatedInput: { answers: Record<string, string>; questions: unknown } };
+  ok("question: the answer names the pick, with the input back", r.updatedInput.answers["Which colour do you want?"] === "Green" && !!r.updatedInput.questions, r);
+  const multi = { seq: 0, kind: "question", request_id: "m", input: { questions: [] }, questions: [{ question: "Which?", header: "", multiSelect: true, options: [{ label: "A" }, { label: "B" }] }] };
+  const mr = questionResponse(multi, { "Which?": ["A", "B"] }) as { updatedInput: { answers: Record<string, string> } };
+  ok("question: a multi-select's picks are joined", mr.updatedInput.answers["Which?"] === "A, B");
+  const other = questionResponse(multi, { "Which?": ["  my own words "] }) as { updatedInput: { answers: Record<string, string> } };
+  ok("question: Other's own words are the answer", other.updatedInput.answers["Which?"] === "my own words");
+}
+
+// ---- a hook's refusal, split for its card ----
+{
+  const h = hookParts("PreToolUse:Bash hook error: demo-guard: commands that name DENYME are refused.");
+  ok("hook: the event and tool, then what it said", h.on === "PreToolUse:Bash" && h.message === "demo-guard: commands that name DENYME are refused.", h);
+  ok("hook: a reason in another shape stays whole", hookParts("blocked by policy").message === "blocked by policy" && hookParts("blocked by policy").on === "");
+}
+
+// ---- the slash menu ----
+{
+  const c = play(golden("permission-turn"));
+  const all = slashMatches(c, "/")!;
+  ok("slash: a bare / lists commands", all.length === 12, all.length);
+  const de = slashMatches(c, "/de")!;
+  ok("slash: names starting with the text come first", de[0].name.startsWith("de") && de.some((s) => s.name === "design"), de.map((s) => s.name));
+  ok("slash: an argument hint comes along", de.find((s) => s.name === "design")?.hint === "consent | revoke");
+  ok("slash: a terminal-only command says so", slashMatches(c, "/doctor")!.find((s) => s.name === "doctor")?.terminal === true);
+  ok("slash: past the name, or no slash, no menu", slashMatches(c, "/design consent") === null && slashMatches(c, "hello") === null);
+  ok("slash: names containing the text follow", slashMatches(c, "/sync")!.some((s) => s.name === "design-sync"));
+}
+ok("modes: the pill's words", modeName("acceptEdits") === "Accept edits" && modeName("plan") === "Plan only" && !PILL_MODES.includes("bypassPermissions"));
 
 // ---- small helpers ----
 ok("sender: a name, a string, or you", senderName({ name: "dock" }) === "dock" && senderName("bosun") === "bosun" && senderName(null) === "you");

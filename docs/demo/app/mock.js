@@ -41,6 +41,7 @@ import { FakeClaude } from "./scrollclaude.mjs";
 import CHAT_SUBAGENT from "../../../app/crates/crew-core/tests/fixtures/chat/subagent.events.jsonl?raw";
 import CHAT_PERMISSION from "../../../app/crates/crew-core/tests/fixtures/chat/permission-turn.events.jsonl?raw";
 import CHAT_QUESTION from "../../../app/crates/crew-core/tests/fixtures/chat/ask-question.events.jsonl?raw";
+import CHAT_HOOK from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.events.jsonl?raw";
 
 const T0 = Date.now();
 const MIN = 60_000;
@@ -1398,7 +1399,7 @@ const bosunStatus = () =>
 // turn (a subagent's), and each message plays the next recorded turn, which
 // stops at its permission or question card until it is answered. Lines go
 // to the page as the relay sends them: {op:"hello"}, {op:"event",event}.
-const chatTurns = () => [CHAT_PERMISSION, CHAT_QUESTION];
+const chatTurns = () => [CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK];
 const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const chats = new Map();
 let chatNext = 1;

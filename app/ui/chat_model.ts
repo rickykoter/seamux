@@ -544,3 +544,156 @@ export function heldLine(queue: Queued[]): string {
   if (!n) return "";
   return n === 1 ? "Stopped: this message waits until you send it or take it out." : `Stopped: these ${n} messages wait until you send them or take them out.`;
 }
+
+// ---- cards: what each offers and the answer it sends ----
+
+/** One choice on a permission card: its words, what it saves and where,
+ *  and the answer it sends. `deny` asks for a reason first; `mode` is the
+ *  permission mode it puts the chat in (the accept-edits suggestion). */
+export type Choice = { label: string; detail: string; response: Record<string, unknown> | null; deny?: boolean; mode?: string };
+
+/** Where a suggestion's rule is kept, as the person reads it. */
+export function savedWhere(dest: unknown): string {
+  switch (dest) {
+    case "localSettings":
+      return "saved in .claude/settings.local.json";
+    case "projectSettings":
+      return "saved in .claude/settings.json";
+    case "userSettings":
+      return "saved in ~/.claude/settings.json";
+    case "session":
+      return "for this session";
+    default:
+      return typeof dest === "string" && dest ? `kept in ${dest}` : "";
+  }
+}
+
+/** A rule as Claude Code writes it: Bash(touch x), or the bare tool. */
+export function ruleText(r: unknown): string {
+  const o = obj(r);
+  const tool = str(o.toolName);
+  const content = str(o.ruleContent);
+  return content ? `${tool}(${content})` : tool;
+}
+
+const MODES: Record<string, string> = {
+  default: "Ask before edits",
+  acceptEdits: "Accept edits",
+  plan: "Plan only",
+  bypassPermissions: "Ask for nothing",
+};
+
+/** A permission mode as the pill names it. */
+export function modeName(mode: string): string {
+  return MODES[mode] ?? mode;
+}
+
+/** The modes the pill offers. Asking for nothing stays out of the pill: it
+ *  is chosen where a session starts, on purpose. */
+export const PILL_MODES = ["default", "acceptEdits", "plan"];
+
+/** The models the pill offers, by Claude Code's aliases. */
+export const PILL_MODELS = ["opus", "sonnet", "haiku"];
+
+/** A permission card's choices, in the order its number keys pick them:
+ *  Allow, one Always allow per suggestion, then Deny. */
+export function permissionChoices(ev: Ev): Choice[] {
+  const input = obj(ev.input);
+  const allow = (extra: Record<string, unknown> = {}) => ({ behavior: "allow", updatedInput: input, ...extra });
+  const out: Choice[] = [{ label: "Allow", detail: "this once", response: allow() }];
+  for (const s of Array.isArray(ev.suggestions) ? ev.suggestions : []) {
+    const o = obj(s);
+    const where = savedWhere(o.destination);
+    const keep = allow({ updatedPermissions: [s] });
+    if (o.type === "addRules" && Array.isArray(o.rules)) {
+      const rules = o.rules.map(ruleText).filter(Boolean);
+      out.push({ label: `Always allow ${rules.join(", ")}`, detail: where, response: keep });
+    } else if (o.type === "addDirectories" && Array.isArray(o.directories)) {
+      out.push({ label: `Always allow in ${o.directories.join(", ")}`, detail: where, response: keep });
+    } else if (o.type === "setMode") {
+      out.push({ label: `Allow, then ${modeName(str(o.mode)).toLowerCase()}`, detail: `sets the mode ${where}`, response: keep, mode: str(o.mode) });
+    }
+  }
+  out.push({ label: "Deny", detail: "with a reason Claude reads", response: null, deny: true });
+  return out;
+}
+
+/** A denial's answer: Claude reads the reason. */
+export function denyResponse(reason: string): Record<string, unknown> {
+  return { behavior: "deny", message: reason.trim() || "The person denied this." };
+}
+
+/** One question of an AskUserQuestion card. */
+export type Question = { question: string; header: string; multi: boolean; options: { label: string; description: string; preview: string }[] };
+
+export function questionsOf(ev: Ev): Question[] {
+  const qs = Array.isArray(ev.questions) ? ev.questions : [];
+  return qs.map((q) => {
+    const o = obj(q);
+    return {
+      question: str(o.question),
+      header: str(o.header),
+      multi: !!o.multiSelect,
+      options: (Array.isArray(o.options) ? o.options : []).map((x) => {
+        const p = obj(x);
+        return { label: str(p.label), description: str(p.description), preview: str(p.preview) };
+      }),
+    };
+  });
+}
+
+/** An AskUserQuestion's answer: its input back, with each question's pick
+ *  (a multi-select's picks joined, as Claude Code's own answer does). Null
+ *  while a question has no pick. */
+export function questionResponse(ev: Ev, picks: Record<string, string[]>): Record<string, unknown> | null {
+  const answers: Record<string, string> = {};
+  for (const q of questionsOf(ev)) {
+    const p = (picks[q.question] ?? []).map((s) => s.trim()).filter(Boolean);
+    if (!p.length) return null;
+    answers[q.question] = p.join(", ");
+  }
+  return { behavior: "allow", updatedInput: { ...obj(ev.input), answers } };
+}
+
+/** The waiting card number keys answer: the oldest. */
+export function oldestWaiting(c: Chat): string | null {
+  for (const id of c.pending.keys()) return id;
+  return null;
+}
+
+/** A hook's refusal, split for its card: the hook event and tool it ran
+ *  on ("PreToolUse:Bash"), and what the hook said. */
+export function hookParts(reason: string): { on: string; message: string } {
+  const m = /^([A-Za-z]+(?::[^\s]+)?) hook (?:error|blocked|denied)?:?\s*([\s\S]*)$/.exec(reason.trim());
+  return m ? { on: m[1], message: m[2].trim() } : { on: "", message: reason.trim() };
+}
+
+// ---- the slash menu ----
+
+export type SlashItem = { name: string; description: string; hint: string; terminal: boolean };
+
+/** The commands and skills a box starting with "/" can mean: those whose
+ *  name starts with what follows the slash first, then those containing
+ *  it. Null when the box is not a bare command yet (no slash, or a space
+ *  after the name). Commands that work only in a terminal say so. */
+export function slashMatches(c: Chat, text: string, max = 12): SlashItem[] | null {
+  const m = /^\/([^\s]*)$/.exec(text);
+  if (!m) return null;
+  const q = m[1].toLowerCase();
+  const seen = new Set<string>();
+  const all: SlashItem[] = [];
+  const terminal = new Set(c.terminalOnly);
+  for (const cmd of c.commands) {
+    if (seen.has(cmd.name)) continue;
+    seen.add(cmd.name);
+    all.push({ name: cmd.name, description: cmd.description ?? "", hint: cmd.argument_hint ?? "", terminal: terminal.has(cmd.name) });
+  }
+  for (const name of [...c.slash, ...c.terminalOnly]) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    all.push({ name, description: "", hint: "", terminal: terminal.has(name) });
+  }
+  const starts = all.filter((s) => s.name.toLowerCase().startsWith(q));
+  const inside = all.filter((s) => !s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().includes(q));
+  return [...starts, ...inside].slice(0, max);
+}
