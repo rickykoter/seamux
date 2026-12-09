@@ -625,7 +625,7 @@
     if (!canNoteItem(x)) return null;
     const saved = ghNotes[x.id] || "";
     if (editingGhNote.has(x.id)) {
-      const ta = el("textarea", { class: "gh-note-input", rows: 2, placeholder: "Add your commentary to include with this comment on GitHub…" });
+      const ta = el("textarea", { class: "gh-note-input", rows: 2, "data-note-for": x.id, placeholder: "Add your commentary to include with this comment on GitHub…" });
       ta.value = saved;
       const save = () => saveGhNote(x.id, ta.value);
       const cancel = () => { editingGhNote.delete(x.id); redrawCards([x.id]); };
@@ -1845,6 +1845,10 @@
   function applyReview(next) {
     const y = $("main").scrollTop;
     R = next;
+    for (const id of [...editingGhNote]) {
+      const x = [...(R.findings || []), ...(R.threads || [])].find(y => y.id === id);
+      if (!x || !canNoteItem(x)) editingGhNote.delete(id);
+    }
     drawHeader();
     drawSide();
     drawMain();
@@ -1873,8 +1877,13 @@
     // Only words someone is working on count: a box in focus, or one typed
     // in since this page loaded. A restored draft (an unplaced one included)
     // stays on screen but would otherwise hold every fresher review back.
-    const busy = () => editingGhNote.size > 0 || [...document.querySelectorAll("textarea")].some(t => t.value.trim() &&
-      (t === document.activeElement || edited.has(t.dataset.draft)));
+    const busy = () => [...document.querySelectorAll("textarea")].some(t => {
+      if (t.classList.contains("gh-note-input")) {
+        const cur = t.value.trim(), saved = (ghNotes[t.dataset.noteFor] || "").trim();
+        return (t === document.activeElement && (!!cur || !!saved)) || (cur !== saved && !!cur);
+      }
+      return t.value.trim() && (t === document.activeElement || edited.has(t.dataset.draft));
+    });
     const take = next => {
       if (next.patchHash !== R.patchHash) {
         // A new diff means a new page; not under someone typing. The banner

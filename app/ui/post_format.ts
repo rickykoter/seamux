@@ -1,10 +1,12 @@
 /**
  * Preview formatting for GitHub PR reviews, matching lookout/lib/github.mjs
- * (commentText + reviewBody) so the Post dialog shows the exact Markdown
- * lookout will send.
+ * (commentText + reviewBody) for standard inline reviews. Multi-head splits
+ * and HTTP 422 folded retries are handled by lookout at post time.
  */
 
 export const LOOKOUT_URL = "https://github.com/rickykoter/seamux/tree/main/lookout";
+const MAX_BODY = 4000;
+const clip = (s: string): string => s.slice(0, MAX_BODY);
 
 export type PostPreviewItem = {
   id: string;
@@ -37,7 +39,7 @@ export function formatCommentPreview(item: PostPreviewItem, note = ""): string {
   const extra = note.trim();
   if (!item.id.startsWith("f")) {
     const base = item.summary.trim();
-    return extra ? (base ? `${base}\n\n${extra}` : extra) : base;
+    return clip(extra ? (base ? `${base}\n\n${extra}` : extra) : base);
   }
   const sev = item.severity ?? "";
   const meta = SEV_META[sev] ?? { alert: "NOTE", label: sev ? sev[0].toUpperCase() + sev.slice(1) : "Finding" };
@@ -50,7 +52,7 @@ export function formatCommentPreview(item: PostPreviewItem, note = ""): string {
   let body = lines.join("\n");
   if (item.failure_scenario) body += `\n\n**Failure scenario:** ${item.failure_scenario.trim()}`;
   if (extra) body = `${extra}\n\n${body}`;
-  return body;
+  return clip(body);
 }
 
 export function formatReviewBodyPreview(items: PostPreviewItem[], intro = ""): string {

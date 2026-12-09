@@ -2177,7 +2177,8 @@ if (want("page script")) {
      app.includes('this.head.querySelector<HTMLElement>(".r-menu :is(button, input, a):not(:disabled)")?.focus();') &&
      app.includes("if (this.moreOpen === id || this.moreOpen === `find:${id}`) this.moreOpen = null;") &&
      app.includes('btn("Edit", ') && app.includes('btn("Fix with commits", ') && app.includes('btn("Post comments", ') &&
-     app.includes('if (!this.ticked.has(j.id)) this.ticked.set(j.id, new Set(rows.filter((f) => f.severity === "blocker" || f.severity === "major").map((f) => f.id)));') &&
+     app.includes('if (!this.defaultedTicks.has(j.id)) {') &&
+     app.includes('for (const f of rows) if (f.severity === "blocker" || f.severity === "major") t.add(f.id);') &&
      appCss.includes(".r-menu.r-find-panel {"));
   ok("app: a pick in the panel keeps it open and gives the focus back to the box or quick pick clicked",
      app.includes('refocus(`input[data-fid="${CSS.escape(f.id)}"]`);') && app.includes('refocus(`[data-quick="${which}"]`);') &&

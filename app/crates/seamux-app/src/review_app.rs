@@ -2099,14 +2099,15 @@ pub async fn review_other_findings(id: String) -> Result<Vec<Value>, String> {
 }
 
 /// Post a terminal review's findings or comments `ids` to its pull request,
-/// from the checkout it was opened in. Returns the GitHub review's URL.
+/// from the checkout it was opened in. Returns `{ url, posted }` with the
+/// GitHub review URL and the count actually posted.
 #[tauri::command]
 pub async fn review_other_post(
     id: String,
     ids: Vec<String>,
     intro: Option<String>,
     notes: Option<std::collections::BTreeMap<String, String>>,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if ids.is_empty() {
             return Err("pick at least one finding or comment".to_string());
@@ -2135,7 +2136,8 @@ pub async fn review_other_post(
         }
         let intro = intro.unwrap_or_default();
         let notes = notes.unwrap_or_default();
-        post_via_lookout(Path::new(root), &id, &ids, &intro, &notes)
+        let url = post_via_lookout(Path::new(root), &id, &ids, &intro, &notes)?;
+        Ok(serde_json::json!({ "url": url, "posted": ids.len() }))
     })
     .await
     .map_err(|e| e.to_string())?

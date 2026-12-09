@@ -67,4 +67,23 @@ assert.equal(firstMessage(parseSource("https://github.com/o/r/issues/42")),
 assert.equal(firstMessage(parseSource("https://github.com/o/r/issues/42 only on Safari")),
   "/deep-plan Run deep-plan intake on https://github.com/o/r/issues/42 to gather the bug, then plan its fix in the bug lane.\n\nonly on Safari");
 
+// ui/post_format.ts preview matches lookout/lib/github.mjs byte-for-byte.
+{
+  const pfSrc = fs.readFileSync(new URL("../ui/post_format.ts", import.meta.url), "utf8");
+  const pfJs = ts.transpileModule(pfSrc, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const { formatCommentPreview, formatReviewBodyPreview, LOOKOUT_URL } = await import("data:text/javascript;base64," + Buffer.from(pfJs).toString("base64"));
+  const gh = await import("../../lookout/lib/github.mjs");
+  assert.equal(LOOKOUT_URL, gh.LOOKOUT_URL);
+  const f1 = { id: "f1", file: "a.ts", line: 3, severity: "blocker", category: "security", verdict: "CONFIRMED", summary: "auth bypass", short_summary: "auth bypass", failure_scenario: "missing check" };
+  const f2 = { id: "f2", file: "b.ts", line: 9, severity: "minor", category: "smell", verdict: "PLAUSIBLE", summary: "dup | pipe\nline2", failure_scenario: "drifts" };
+  const t1 = { id: "t1", file: "c.ts", line: 5, summary: "rename this?", messages: [{ text: "rename this?" }] };
+  assert.equal(formatCommentPreview(f1, "Fix before merge"), gh.commentText(f1, "Fix before merge"));
+  assert.equal(formatCommentPreview(f2, ""), gh.commentText(f2, ""));
+  assert.equal(formatCommentPreview(t1, "optional"), gh.commentText(t1, "optional"));
+  assert.equal(formatReviewBodyPreview([f1, f2, t1], "Looks good overall."), gh.reviewBody([f1, f2, t1], { intro: "Looks good overall." }));
+  assert.equal(formatReviewBodyPreview([t1], ""), gh.reviewBody([t1], {}));
+  const many = Array.from({ length: 7 }, (_, i) => ({ id: "f" + (i + 1), file: "a.ts", line: i + 1, severity: "nit", summary: "n" + i }));
+  assert.equal(formatReviewBodyPreview(many, ""), gh.reviewBody(many, {}));
+}
+
 console.log("source.check: ok");

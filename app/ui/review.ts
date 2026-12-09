@@ -353,9 +353,13 @@ export class ReviewView {
   private note: { sel: string; text: string; link?: string; code?: string } | null = null;
   /** Per review: the ticked findings/comments (the picks) and a pending confirm. */
   private ticked = new Map<string, Set<string>>();
+  /** Jobs whose default blocker/major picks have been applied once findings loaded. */
+  private defaultedTicks = new Set<string>();
   /** Per review: top-level review commentary and per-item GitHub notes. */
   private postIntro = new Map<string, string>();
   private itemNotes = new Map<string, Map<string, string>>();
+  /** Pending job posts whose commentary/notes should clear only once j.posted updates. */
+  private pendingPostClear = new Map<string, { prevPosted: string; ids: string[] }>();
   /** Open Post to GitHub modal dialog, if any. */
   private postDialog: HTMLDialogElement | null = null;
   /** The job whose ⋯ menu is open, if any. */
@@ -786,6 +790,18 @@ export class ReviewView {
       const was = this.runs.get(j.id);
       if (was !== undefined && was !== run) this.forget(j.id);
       this.runs.set(j.id, run);
+      const pending = this.pendingPostClear.get(j.id);
+      if (pending) {
+        if (j.posted && j.posted !== pending.prevPosted) {
+          this.postIntro.delete(j.id);
+          const m = this.itemNotes.get(j.id);
+          if (m) for (const id of pending.ids) m.delete(id);
+          this.pendingPostClear.delete(j.id);
+        } else if (!j.busy) {
+          // Post finished without updating j.posted (failed): keep commentary drafts.
+          this.pendingPostClear.delete(j.id);
+        }
+      }
     }
     this.render();
   }
@@ -793,8 +809,10 @@ export class ReviewView {
   /** Drops what the picker, notes and confirms held for a job's last run. */
   private forget(id: string): void {
     this.ticked.delete(id);
+    this.defaultedTicks.delete(id);
     this.postIntro.delete(id);
     this.itemNotes.delete(id);
+    this.pendingPostClear.delete(id);
     this.findings.delete(id);
     this.confirm.delete(id);
     if (this.moreOpen === id || this.moreOpen === `find:${id}`) this.moreOpen = null;
@@ -835,25 +853,30 @@ export class ReviewView {
     this.render(true);
   }
 
+  /** Opens the Post to GitHub modal for an app-run review job. */
+  private openPostForJob(job: Job, rows: Finding[]): void {
+    if (!job.pr) return;
+    this.openPostDialog({
+      key: job.id,
+      repo: job.repo,
+      pr: job.pr,
+      rows,
+      busy: !!job.busy,
+      onPost: (ids, intro, notes) => {
+        this.pendingPostClear.set(job.id, { prevPosted: job.posted, ids });
+        void this.run(job, "review_post", { ids, intro, notes }).then((ok) => {
+          if (!ok) this.pendingPostClear.delete(job.id);
+        });
+      },
+    });
+  }
+
   /** Opens the Post to GitHub modal for the active review (from the PR strip or top bar). */
   private openPostForActive(): void {
     const sel = this.selected ?? "";
     const job = sel.startsWith("job:") ? this.jobs.find((j) => `job:${j.id}` === sel) : undefined;
     if (job && job.pr && job.status === "ready") {
-      const rows = this.findings.get(job.id)?.rows ?? [];
-      this.openPostDialog({
-        key: job.id,
-        repo: job.repo,
-        pr: job.pr,
-        rows,
-        busy: !!job.busy,
-        onPost: (ids, intro, notes) => {
-          this.postIntro.delete(job.id);
-          const m = this.itemNotes.get(job.id);
-          if (m) for (const id of ids) m.delete(id);
-          void this.run(job, "review_post", { ids, intro, notes });
-        },
-      });
+      this.openPostForJob(job, this.findings.get(job.id)?.rows ?? []);
       return;
     }
     const other = sel.startsWith("other:") ? this.others.find((o) => `other:${o.id}` === sel) : undefined;
@@ -906,8 +929,14 @@ export class ReviewView {
       // A newer run, or a newer state of this one, asked since: its answer stands.
       if (this.findings.get(j.id)?.key !== key) return;
       this.findings.set(j.id, { key, rows });
-      // Blockers and majors start picked; Edit, Fix and Post act while anything is.
-      if (!this.ticked.has(j.id)) this.ticked.set(j.id, new Set(rows.filter((f) => f.severity === "blocker" || f.severity === "major").map((f) => f.id)));
+      // Blockers and majors start picked once findings load, even if the user
+      // toggled a thread or opened the Post dialog before review_findings answered.
+      if (!this.defaultedTicks.has(j.id)) {
+        this.defaultedTicks.add(j.id);
+        const t = this.ticked.get(j.id) ?? new Set<string>();
+        for (const f of rows) if (f.severity === "blocker" || f.severity === "major") t.add(f.id);
+        this.ticked.set(j.id, t);
+      }
       this.render();
     } catch (e) {
       this.err.textContent = String(e);
@@ -936,15 +965,18 @@ export class ReviewView {
     }
   }
 
-  private async run(j: Job, cmd: string, args: Record<string, unknown>): Promise<void> {
+  private async run(j: Job, cmd: string, args: Record<string, unknown>): Promise<boolean> {
     this.err.textContent = "";
+    let ok = true;
     try {
       await invoke(cmd, { id: j.id, ...args });
     } catch (e) {
+      ok = false;
       this.err.textContent = String(e);
       this.offerStop(j, e);
     }
     this.render(true);
+    return ok;
   }
 
   /** A refusal over an agent left running from the last session: offer to stop it. */
@@ -1612,14 +1644,16 @@ export class ReviewView {
     this.posting = o.id;
     this.render(true);
     try {
-      const url = await invoke<string>("review_other_post", { id: o.id, ids, intro, notes });
+      const res = await invoke<{ url: string; posted: number }>("review_other_post", { id: o.id, ids, intro, notes });
       const key = `other:${o.id}`;
       this.ticked.delete(key);
       this.postIntro.delete(key);
       this.itemNotes.delete(key);
       this.findings.delete(key);
       const pr = o.gh ? ` to PR #${o.gh.pr}` : "";
-      this.note = { sel: key, text: `Posted ${ids.length} comment${ids.length === 1 ? "" : "s"}${pr}`, link: /^https:\/\/github\.com\//.test(url) ? url : undefined };
+      const n = typeof res?.posted === "number" ? res.posted : ids.length;
+      const url = typeof res?.url === "string" ? res.url : "";
+      this.note = { sel: key, text: `Posted ${n} comment${n === 1 ? "" : "s"}${pr}`, link: /^https:\/\/github\.com\//.test(url) ? url : undefined };
     } catch (e) {
       this.err.textContent = String(e);
     }
@@ -1788,7 +1822,8 @@ export class ReviewView {
   private actions(j: Job): { buttons: HTMLElement[]; below: HTMLElement[] } {
     const out: HTMLElement[] = [];
     const rows = this.findings.get(j.id)?.rows ?? [];
-    const threads = j.review_id && j.review_id === this.framed ? (this.pageState?.threads ?? []) : [];
+    const postedIds = new Set(j.review_id && j.review_id === this.framed ? (this.pageState?.postedIds ?? []) : []);
+    const threads = (j.review_id && j.review_id === this.framed ? (this.pageState?.threads ?? []) : []).filter((t) => !t.posted && !postedIds.has(t.id));
     const validIds = new Set([...rows.map((r) => r.id), ...threads.map((t) => t.id)]);
     const ticked = this.ticked.get(j.id) ?? new Set<string>();
     const picked = [...ticked].filter((id) => validIds.has(id));
@@ -1820,22 +1855,7 @@ export class ReviewView {
     edit.title = pickedFindings.length ? `The reviewer's session changes files in the worktree for the ${pickedFindings.length} picked. Nothing is committed.` : none;
     const fix = btn("Fix with commits", () => void this.run(j, "review_fix", { ids: pickedFindings, commit: true }), "r-btn quiet");
     fix.title = pickedFindings.length ? "Same, one commit per fix. Nothing is pushed." : none;
-    const post = btn("Post comments", () => {
-      if (!j.pr) return;
-      this.openPostDialog({
-        key: j.id,
-        repo: j.repo,
-        pr: j.pr,
-        rows,
-        busy,
-        onPost: (ids, intro, notes) => {
-          this.postIntro.delete(j.id);
-          const m = this.itemNotes.get(j.id);
-          if (m) for (const id of ids) m.delete(id);
-          void this.run(j, "review_post", { ids, intro, notes });
-        },
-      });
-    }, "r-btn quiet");
+    const post = btn("Post comments", () => this.openPostForJob(j, rows), "r-btn quiet");
     post.title = !j.pr ? "This branch has no open pull request" : n ? `Review commentary and post ${n} picked on PR #${j.pr}` : `Choose comments and add commentary for PR #${j.pr}`;
     edit.disabled = fix.disabled = busy || !pickedFindings.length;
     post.disabled = busy || !j.pr || (!total && !threads.length);
@@ -2016,6 +2036,7 @@ export class ReviewView {
       dialog.returnValue = "";
       if (this.postDialog === dialog) this.postDialog = null;
       dialog.remove();
+      this.render(true);
     });
 
     const expandedNotes = new Set<string>(
@@ -2206,19 +2227,22 @@ export class ReviewView {
           ta.value = noteVal;
           ta.addEventListener("input", () => {
             const v = ta.value;
+            let autoPicked = false;
             if (v.trim()) {
               notes.set(c.id, v);
               if (!t.has(c.id)) {
                 t.add(c.id);
                 cb.checked = true;
                 li.classList.add("on");
+                autoPicked = true;
               }
             } else notes.delete(c.id);
             noteBtn.textContent = v.trim() ? "Note" : "+ Note";
             noteBtn.classList.toggle("has", !!v.trim());
             drawFooter();
-            this.render(true);
+            if (autoPicked) this.render(true);
           });
+          ta.addEventListener("change", () => this.render(true));
           noteWrap.append(ta);
           li.append(noteWrap);
         }
