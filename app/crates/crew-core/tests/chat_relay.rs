@@ -425,3 +425,34 @@ fn a_chat_that_ends_on_its_own_leaves_a_note_for_the_app() {
     assert!(note["body"].as_str().unwrap().contains("code 3"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn claude_runs_in_its_own_process_group() {
+    let s = sock();
+    let relay = start(&s);
+    let pid = relay.claude_pid();
+    let pgid = unsafe { libc::getpgid(pid) };
+    assert_eq!(pgid, pid, "claude leads its own group");
+    assert_ne!(pgid, unsafe { libc::getpgrp() }, "not the relay's, so a pane's hangup reaches the relay alone");
+    relay.stop();
+}
+
+#[test]
+fn a_claude_killed_mid_turn_is_marked_idle_and_a_term_is_no_news() {
+    let dir = std::env::temp_dir().join(format!("crt-kill-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = sock();
+    let relay = start_with_crew(&s, &dir);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "SLOW"}));
+    a.event("text_delta", 5).unwrap();
+    // A TERM by someone else (the doctor's restart, a kill by hand).
+    unsafe { libc::kill(relay.claude_pid(), libc::SIGTERM) };
+    relay.wait();
+    let t = told(&dir, 2);
+    let states: Vec<&str> = t.iter().filter_map(|v| v["state"].as_str()).collect();
+    assert_eq!(states, ["working", "idle"], "the turn it died in is not left working");
+    assert!(t[1]["detail"].as_str().unwrap().contains("mid-turn"));
+    assert_eq!(std::fs::read_dir(dir.join("notes")).map(|d| d.count()).unwrap_or(0), 0, "a TERM was asked for: no note");
+    let _ = std::fs::remove_dir_all(&dir);
+}

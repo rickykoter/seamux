@@ -5,8 +5,12 @@ Each scenario starts one headless session the way chat-relay does
 (claude -p, stream-json both ways, partial messages, stdio permission
 prompts), drives it, and keeps every line claude printed. The session runs in
 a throwaway folder with no setting sources, so the person's own plugins,
-hooks and skills stay out of the fixtures; the only hook is this script's
-demo guard, which denies a Bash command that names DENYME.
+hooks and skills stay out of the fixtures; the hooks are this script's demo
+guard, which denies a Bash command that names DENYME, and two markers that
+crew's chat panes rely on: a PermissionRequest hook fires for a prompt that
+goes to stdio (crew marks the pane waiting from it), and the Stop hook has
+run by the time the turn's result line is printed (so a queued message the
+relay sends next is not marked idle by the turn before it).
 
   record.py --write            re-record every fixture in this folder
   record.py --check            record into a temp folder and check that the
@@ -48,6 +52,7 @@ class Session:
     """One claude -p session: lines in, lines out, a log of both."""
 
     def __init__(self, work, settings, relay=None):
+        self.work = work
         argv = ["claude", "-p", "--model", "haiku", "--input-format", "stream-json",
                 "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                 "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", str(settings)]
@@ -141,7 +146,17 @@ def sc_permission_turn(s):
     s.control("initialize")
     s.say("Run this bash command and then say done: touch chat-fixture.txt")
     pump(s)
-    return ["init", "text_delta", "tool_call", "permission", "tool_result", "turn_end"]
+    # Read the moment pump saw the result line: each marker missing is a
+    # kind the check reports.
+    hooks = [k for k, m in (("hook:permission-request", ".permreq-hook"), ("hook:stop-before-result", ".stop-hook"))
+             if (Path(s.work) / m).exists()]
+    HOOKS_SEEN["permission-turn"] = hooks
+    return ["init", "text_delta", "tool_call", "permission", "tool_result", "turn_end",
+            "hook:permission-request", "hook:stop-before-result"]
+
+
+# The hook markers each scenario found, joined to the model's kinds.
+HOOKS_SEEN = {}
 
 
 def sc_interrupt_stream(s):
@@ -264,8 +279,11 @@ def record(name, dest, relay=None):
     guard = Path(work) / ".guard.py"
     guard.write_text(GUARD)
     settings = Path(work) / ".settings.json"
-    settings.write_text(json.dumps({"hooks": {"PreToolUse": [
-        {"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 {guard}"}]}]}}))
+    marker = lambda m: [{"hooks": [{"type": "command", "command": f"touch {Path(work) / m}"}]}]
+    settings.write_text(json.dumps({"hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 {guard}"}]}],
+        "PermissionRequest": marker(".permreq-hook"),
+        "Stop": marker(".stop-hook")}}))
     s = Session(work, settings, relay)
     try:
         expect = SCENARIOS[name](s)
@@ -325,7 +343,7 @@ def main():
         expect = record(name, dest, relay)
         print(f"recorded {name}: {sum(1 for _ in open(dest / f'{name}.jsonl'))} lines")
         if a.check:
-            got = kinds(bin_, dest / f"{name}.jsonl")
+            got = kinds(bin_, dest / f"{name}.jsonl") + HOOKS_SEEN.get(name, [])
             missing = [k for k in expect if k not in got]
             raw = got.count("raw")
             if missing or raw:

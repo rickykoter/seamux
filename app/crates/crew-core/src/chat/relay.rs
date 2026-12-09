@@ -97,28 +97,64 @@ impl Crew {
     /// making it, so a child forked between the two would hold the other's
     /// stdin open and neither would see its end).
     fn tell(&self, session: &str, state: &str, detail: &str) {
-        use std::sync::mpsc::{channel, Sender};
+        self.queue(session, state, detail, None);
+    }
+
+    /// `tell`, waiting until the hook has run (or HOOK_WAIT passes): for the
+    /// relay's last word, which the process must not exit before.
+    fn tell_now(&self, session: &str, state: &str, detail: &str) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.queue(session, state, detail, Some(tx));
+        let _ = rx.recv_timeout(HOOK_WAIT + std::time::Duration::from_secs(1));
+    }
+
+    fn queue(&self, session: &str, state: &str, detail: &str, done: Option<std::sync::mpsc::Sender<()>>) {
+        use std::sync::mpsc::{sync_channel, SyncSender};
         use std::sync::OnceLock;
-        type Job = (Vec<String>, String);
-        static WORKER: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+        type Job = (Vec<String>, String, Option<std::sync::mpsc::Sender<()>>);
+        static WORKER: OnceLock<Mutex<SyncSender<Job>>> = OnceLock::new();
         let tx = WORKER.get_or_init(|| {
-            let (tx, rx) = channel::<Job>();
+            // Bounded: a hook that hangs can hold HOOK_QUEUE turns' news, and
+            // newer news is dropped past that rather than kept forever.
+            let (tx, rx) = sync_channel::<Job>(HOOK_QUEUE);
             std::thread::spawn(move || {
-                for (argv, payload) in rx {
-                    let Some((prog, args)) = argv.split_first() else { continue };
-                    let child = Command::new(prog).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-                    if let Ok(mut c) = child {
-                        if let Some(mut i) = c.stdin.take() {
-                            let _ = i.write_all(payload.as_bytes());
-                        }
-                        let _ = c.wait();
+                for (argv, payload, done) in rx {
+                    run_hook(&argv, &payload);
+                    if let Some(d) = done {
+                        let _ = d.send(());
                     }
                 }
             });
             Mutex::new(tx)
         });
         let payload = format!("{}\n", json!({"session_id": session, "state": state, "detail": detail}));
-        let _ = tx.lock().map(|t| t.send((self.hook.clone(), payload)));
+        let _ = tx.lock().map(|t| t.try_send((self.hook.clone(), payload, done)));
+    }
+}
+
+/// How long one `crew-hook chat` may run before it is killed.
+const HOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How many hook runs may wait their turn.
+const HOOK_QUEUE: usize = 64;
+
+/// Run one hook with `payload` on its stdin, killed past HOOK_WAIT.
+fn run_hook(argv: &[String], payload: &str) {
+    let Some((prog, args)) = argv.split_first() else { return };
+    let Ok(mut c) = Command::new(prog).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    if let Some(mut i) = c.stdin.take() {
+        let _ = i.write_all(payload.as_bytes());
+    }
+    let end = std::time::Instant::now() + HOOK_WAIT;
+    loop {
+        match c.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if std::time::Instant::now() >= end => {
+                let _ = c.kill();
+                let _ = c.wait();
+                return;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
     }
 }
 
@@ -401,6 +437,9 @@ impl Relay {
 
         let mut cmd = Command::new(&opts.argv[0]);
         cmd.args(&opts.argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Its own process group: a hangup of the pane reaches the relay, which
+        // stops claude itself (and knows it did), not claude behind its back.
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         if let Some(c) = &opts.cwd {
             cmd.current_dir(c);
         }
@@ -487,22 +526,38 @@ impl Relay {
                     }
                 }
                 // claude closed its stdout: it is gone or going.
-                let code = child.lock().unwrap().wait().ok().and_then(|s| s.code()).unwrap_or(1);
-                {
+                let status = child.lock().unwrap().wait().ok();
+                let code = status.and_then(|s| s.code()).unwrap_or(1);
+                let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
+                let (crew, session, mid_turn) = {
                     let mut st = state.lock().unwrap();
+                    let mid_turn = st.running;
                     st.ended = true;
                     st.running = false;
                     for c in st.clients.drain(..) {
                         let _ = c.conn.shutdown(std::net::Shutdown::Both);
                     }
-                }
-                log(&format!("{} chat-relay: claude exited (code {code}); closing the socket", clock()));
-                // A chat that ended on its own is news: the app posts it, and
-                // the doctor offers to bring the chat back.
-                let crew = state.lock().unwrap().crew.clone();
-                if let Some(c) = crew.filter(|_| !stopping.load(std::sync::atomic::Ordering::SeqCst)) {
-                    let body = format!("claude exited (code {code}). Open the workspace to resume it as a chat or a terminal.");
-                    crate::notifications::write_note(&c.notes, "chat", "A chat ended", &body, &c.ws, &c.pane);
+                    (st.crew.clone(), st.session_id.clone(), mid_turn)
+                };
+                let how = signal.map_or(format!("code {code}"), |s| format!("signal {s}"));
+                log(&format!("{} chat-relay: claude exited ({how}); closing the socket", clock()));
+                if let Some(c) = crew {
+                    // A turn it died in has no end to say so: the pane is
+                    // not left working (crew never reads a chat's screen).
+                    if mid_turn {
+                        c.tell_now(&session, "idle", &format!("claude exited mid-turn ({how})"));
+                    }
+                    // A chat that ended on its own is news: the app posts it,
+                    // and the doctor offers to bring the chat back. Not when
+                    // someone stopped it: the relay's own stop (a closed
+                    // pane), or a TERM, HUP or INT sent to claude (the
+                    // doctor's restart, a kill by hand).
+                    let asked = stopping.load(std::sync::atomic::Ordering::SeqCst)
+                        || signal.is_some_and(|s| [libc::SIGTERM, libc::SIGHUP, libc::SIGINT].contains(&s));
+                    if !asked {
+                        let body = format!("claude exited ({how}). Open the workspace to resume it as a chat or a terminal.");
+                        crate::notifications::write_note(&c.notes, "chat", "A chat ended", &body, &c.ws, &c.pane);
+                    }
                 }
                 let _ = std::fs::remove_file(&sock);
                 let (m, cv) = &*ended;
@@ -549,16 +604,23 @@ impl Relay {
     pub fn stop(&self) {
         self.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
         let pid = self.pid;
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+        // The group: claude and the tools it started, which a pane's hangup
+        // no longer reaches now that claude has a group of its own.
+        unsafe { libc::kill(-pid, libc::SIGTERM) };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while !self.ended() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         if !self.ended() {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
         }
         self.wait();
         let _ = std::fs::remove_file(&self.socket);
+    }
+
+    /// claude's pid, which is also its process group's id.
+    pub fn claude_pid(&self) -> i32 {
+        self.pid
     }
 
     /// The number the next event will get.
@@ -896,6 +958,13 @@ fn bind_private(sock: &Path) -> Result<UnixListener, String> {
     let tmp = dir.join(format!(".b{}{}", std::process::id(), &uuid()[..6]));
     let at = tmp.join("s");
     if !fits(&at) {
+        // Only where no other user can reach the socket before its chmod:
+        // a folder of the relay's user that only that user can enter.
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(dir).map_err(err)?;
+        if meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::getuid() } {
+            return Err(format!("chat-relay: {} is long enough that the socket must be made in place, and {} is not private (0700): give a shorter --socket", sock.display(), dir.display()));
+        }
         let l = UnixListener::bind(sock).map_err(err)?;
         if let Err(e) = private(sock) {
             let _ = std::fs::remove_file(sock);

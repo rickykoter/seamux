@@ -1604,6 +1604,12 @@ const handlers = {
 
   radar_frame: radarFrame,
 
+  // Full Disk Access (disk_access.rs): the demo's Mac already has it, so the
+  // launch card stays away; its two buttons have nothing to do here.
+  disk_access: () => ({ granted: true, ask: false }),
+  disk_access_open: () => null,
+  disk_access_later: () => null,
+
   doctor_scan: doctorScan,
   doctor_rows: () => ({ rows: doctorRows, live_known: true }),
   doctor_fix: ({ id, verb }) => {

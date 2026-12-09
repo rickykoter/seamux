@@ -334,9 +334,10 @@ impl Doctor {
                 let cwd = s(&rec, "cwd");
                 let program = crate::harness::program_of(file.as_ref(), (!cwd.is_empty()).then(|| Path::new(cwd.as_str())));
                 let claude = if alive { program.and_then(|p| tmux::program_on(&t, &p)) } else { None };
-                // A chat pane runs claude under its relay, the seamux binary.
+                // A chat pane runs claude under its relay: the seamux binary,
+                // by the name the launch line called it.
                 let chat = file.as_ref().is_some_and(|f| f.is_chat());
-                let relay = if alive && chat { tmux::program_on(&t, "seamux") } else { None };
+                let relay = if alive && chat { relay_on(&t) } else { None };
                 Seen { file, ws: s(&rec, "ws"), id, alive, claude, relay, rec }
             })
             .collect();
@@ -458,7 +459,20 @@ impl Doctor {
             // claude it serves, or a claude its relay left behind (nothing
             // can reach it). Either way the chat is restarted: both are
             // stopped, then the chat line comes back on its session.
-            let half = match (p.relay, p.claude) {
+            // Seen twice, half a second apart: a chat starting (its relay
+            // before its claude) or ending (its relay after) is a moment's
+            // state, not a fault.
+            let settled = |p: &Seen| -> (Option<bool>, Option<bool>) {
+                if !matches!((p.relay, p.claude), (Some(true), Some(false)) | (Some(false), Some(true))) {
+                    return (p.relay, p.claude);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let t = self.tmux.target_of(&p.rec);
+                let cwd = s(&p.rec, "cwd");
+                let program = crate::harness::program_of(p.file.as_ref(), (!cwd.is_empty()).then(|| Path::new(cwd.as_str())));
+                (relay_on(&t), program.and_then(|x| tmux::program_on(&t, &x)))
+            };
+            let half = match settled(p) {
                 (Some(true), Some(false)) => Some(("chat-relay-alone", "the chat's relay runs without its claude", "Its relay still runs, so the pane is no shell to type into, and nothing answers the chat.")),
                 (Some(false), Some(true)) => Some(("chat-claude-alone", "its claude runs without the chat's relay", "Its relay is gone, so the app can't reach the claude still running there.")),
                 _ => None,
@@ -912,6 +926,19 @@ fn non_shells(t: &crate::backend::Target) -> Option<Vec<String>> {
             .filter(|n| !n.is_empty() && !SHELLS.contains(&n.as_str()))
             .collect(),
     )
+}
+
+/// Whether a chat's relay runs on `t`'s terminal: the seamux binary, by the
+/// name seamux_bin() gives it (a launch line calls it by that path), or
+/// plain seamux.
+fn relay_on(t: &crate::backend::Target) -> Option<bool> {
+    let bin = crate::bosun::launch::seamux_bin();
+    let name = Path::new(&bin).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "seamux".into());
+    let named = tmux::program_on(t, &name)?;
+    if named || name == "seamux" {
+        return Some(named);
+    }
+    tmux::program_on(t, "seamux")
 }
 
 /// Stop every process on `t`'s terminal but its shell: TERM, then KILL
