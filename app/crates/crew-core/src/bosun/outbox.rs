@@ -531,7 +531,9 @@ mod tests {
         let e = lock_within(&d, std::time::Duration::from_millis(100)).unwrap_err();
         assert!(e.contains("outbox is busy") && t.elapsed() < std::time::Duration::from_secs(5), "{e}");
         std::mem::drop(held);
-        assert!(lock_within(&d, std::time::Duration::ZERO).is_ok(), "free once the holder lets go");
+        // Not ZERO: a process another test is starting can hold a copy of
+        // the lock's descriptor for a moment before it runs its program.
+        assert!(lock_within(&d, std::time::Duration::from_secs(2)).is_ok(), "free once the holder lets go");
         let _ = fs::remove_dir_all(&d);
     }
 
