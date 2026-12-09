@@ -111,6 +111,21 @@ pub enum Server {
     Unknown,
 }
 
+/// For tests: kill the server on `socket` and wait until it says it is
+/// gone. `kill-server` returns before the server has exited, so a read
+/// straight after it can still find the server up, or its socket there.
+#[cfg(test)]
+pub(crate) fn kill_server_and_wait(socket: &str) {
+    let _ = tmux(socket, &["kill-server"]);
+    for _ in 0..200 {
+        if server_says(socket) == Server::Gone {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    panic!("the tmux server on {socket} still answers 5 s after kill-server");
+}
+
 /// Ask the server on `socket` for its sessions.
 pub fn server_says(socket: &str) -> Server {
     match tmux(socket, &["list-sessions"]) {
@@ -1243,7 +1258,7 @@ mod tests {
         assert!(b.gone().unwrap().is_empty(), "a session that ended is not offered a restart");
         let id = b.panes(None).unwrap()[0].id.clone();
         // The whole server goes (a reboot): its pane is kept as gone.
-        tmux(&b.socket(), &["kill-server"]).unwrap();
+        kill_server_and_wait(&b.socket());
         assert!(b.panes(None).unwrap().is_empty());
         let gone = b.gone().unwrap();
         assert_eq!(gone, vec![(id.clone(), ws.clone(), cwd.clone())]);
@@ -1251,7 +1266,7 @@ mod tests {
         assert_eq!(b.panes(None).unwrap().iter().map(|p| p.id.clone()).collect::<Vec<_>>(), vec![id.clone()], "same pane id");
         assert!(b.gone().unwrap().is_empty());
         assert!(b.restart(&id, "sleep 600").is_err(), "no longer gone");
-        tmux(&b.socket(), &["kill-server"]).unwrap();
+        kill_server_and_wait(&b.socket());
         let _ = b.panes(None);
         b.forget(&id).unwrap();
         assert!(b.gone().unwrap().is_empty(), "a declined restart is forgotten");
@@ -1639,7 +1654,7 @@ mod tests {
         let b = &f.0;
         b.open_workspace(&f.1, "sleep 600").unwrap();
         assert_eq!(server_says(&b.socket()), Server::Up);
-        tmux(&b.socket(), &["kill-server"]).unwrap();
+        kill_server_and_wait(&b.socket());
         assert_eq!(server_says(&b.socket()), Server::Gone);
         // A plain file where the socket was: tmux fails with "Socket
         // operation on non-socket", which says nothing about whether the
@@ -1690,7 +1705,7 @@ mod tests {
         let cwd = f.1.to_string_lossy().into_owned();
         let (ws, _) = b.open_workspace(&f.1, "sleep 600").unwrap();
         let gone = b.panes(Some(&ws)).unwrap()[0].id.clone();
-        tmux(&b.socket(), &["kill-server"]).unwrap();
+        kill_server_and_wait(&b.socket());
         assert_eq!(b.gone().unwrap().len(), 1);
         let sid = new_id();
         pane_file(b, &gone, &ws, &sid, "idle");
@@ -1723,7 +1738,7 @@ mod tests {
         b.restart(&gone, "sleep 600").unwrap();
         assert!(b.gone().unwrap().is_empty());
         // Forgetting a gone pane takes its crew files too.
-        tmux(&b.socket(), &["kill-server"]).unwrap();
+        kill_server_and_wait(&b.socket());
         let lost = b.gone().unwrap()[0].0.clone();
         pane_file(b, &lost, &ws, &sid, "working");
         b.forget(&lost).unwrap();

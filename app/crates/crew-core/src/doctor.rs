@@ -1154,7 +1154,7 @@ mod tests {
         let sid = "bbbbbbbb-2222-4333-8444-555555555555";
         f.pane_file(&a, &ws, sid, "idle");
         f.transcript(&wt, sid);
-        tmux::tmux(&t.socket(), &["kill-server"]).unwrap();
+        tmux::kill_server_and_wait(&t.socket());
         // Before any read moves them, the scan already counts them lost.
         let scan = f.d.scan();
         assert_eq!(scan.tmux, "gone");
@@ -1184,7 +1184,7 @@ mod tests {
         // agy keeps its own transcripts: none under Claude's projects.
         let p = status::Pane { session: "agy-ses-42".into(), state: "idle".into(), at: 1, harness: Some("agy".into()), ..status::Pane::new(&ws, &a) };
         status::write(&t.pane_files(), &p);
-        tmux::tmux(&t.socket(), &["kill-server"]).unwrap();
+        tmux::kill_server_and_wait(&t.socket());
         let scan = f.d.scan();
         let lost = scan.find(&format!("lost-pane:{}", a.to_uppercase())).expect("restartable, though Claude holds no transcript for it");
         assert_eq!(lost.session, "agy-ses-42", "the session id is the pane file's");
@@ -1456,7 +1456,7 @@ mod tests {
         let sid = "eeeeeeee-2222-4333-8444-555555555555";
         f.pane_file(&pane, &new, sid, "idle");
         f.transcript(&wt, sid);
-        tmux::tmux(&t.socket(), &["kill-server"]).unwrap();
+        tmux::kill_server_and_wait(&t.socket());
         // A server again (another workspace), the pane now in gone[].
         t.open_workspace(&f.wt("other"), "sleep 600").unwrap();
         let scan = f.d.scan();
