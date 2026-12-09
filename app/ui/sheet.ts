@@ -318,6 +318,14 @@ class Chat {
         go.className = "sheet-btn sheet-chat-handover-go";
         go.textContent = "Open anyway";
         go.addEventListener("click", () => void this.toTerminal(t, true));
+        // Escape takes the question back: nothing went, the chat stays.
+        go.addEventListener("keydown", (e) => {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          this.note.textContent = "";
+          this.bar.querySelector<HTMLButtonElement>(".sheet-chat-handover")?.focus();
+        });
         this.note.replaceChildren(document.createTextNode(m.slice(CONFIRM.length) + " "), go);
         this.starting = false;
         this.drawSessions(t);
