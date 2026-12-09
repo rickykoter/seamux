@@ -201,7 +201,7 @@ static DIFF_BUSY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 /// The diff chip: this branch against its base as lookout's review beside the
 /// row's terminal. One build per worktree at a time; a second press says so.
 pub fn lookout_diff(cwd: &str, wsid: &str) -> (bool, String) {
-    match lookout_open(cwd, wsid, false) {
+    match lookout_open(cwd, wsid, false, &[]) {
         Ok(_) => (true, format!("lookout {cwd}")),
         Err(Busy) => (true, format!("lookout already opening {cwd}")),
         Err(Failed(why)) => (false, why),
@@ -212,7 +212,28 @@ pub fn lookout_diff(cwd: &str, wsid: &str) -> (bool, String) {
 /// --json. The regatta app calls it for the board's diff chip on tmux, then
 /// opens /review/<id> in the Dock's side column (plan board-tmux-chips).
 pub fn lookout_review(cwd: &str, wsid: &str) -> Result<String, String> {
-    match lookout_open(cwd, wsid, true) {
+    match lookout_open(cwd, wsid, true, &[]) {
+        Ok(out) => review_id(&out).ok_or_else(|| "lookout did not name the review it made".to_string()),
+        Err(Busy) => Err("a review of this folder is already being made".into()),
+        Err(Failed(why)) => Err(why),
+    }
+}
+
+/// A review of the commits `base`..`head` in `cwd` (a chat turn's snapshots,
+/// or a scope the chat's diff card picked), titled `title`: its id, for the
+/// app to open as /review/<id> (plan chat-t3).
+pub fn lookout_review_range(cwd: &str, wsid: &str, base: &str, head: &str, title: &str) -> Result<String, String> {
+    let hex = |s: &str| (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if !hex(base) || !hex(head) {
+        return Err("a range is two commit ids".into());
+    }
+    let range = format!("{base}..{head}");
+    let title: String = title.chars().filter(|c| !c.is_control()).take(120).collect();
+    let mut extra = vec!["--range".to_string(), range];
+    if !title.trim().is_empty() {
+        extra.extend(["--title".to_string(), title]);
+    }
+    match lookout_open(cwd, wsid, true, &extra) {
         Ok(out) => review_id(&out).ok_or_else(|| "lookout did not name the review it made".to_string()),
         Err(Busy) => Err("a review of this folder is already being made".into()),
         Err(Failed(why)) => Err(why),
@@ -232,7 +253,7 @@ enum OpenErr {
 use OpenErr::{Busy, Failed};
 
 /// lookout open for `cwd`, one at a time per folder; its stdout on success.
-fn lookout_open(cwd: &str, wsid: &str, json: bool) -> Result<String, OpenErr> {
+fn lookout_open(cwd: &str, wsid: &str, json: bool, extra: &[String]) -> Result<String, OpenErr> {
     let Some((node, engine)) = lookout_engine() else { return Err(Failed("lookout is not installed".into())) };
     {
         let mut busy = DIFF_BUSY.lock().unwrap_or_else(|p| p.into_inner());
@@ -242,14 +263,14 @@ fn lookout_open(cwd: &str, wsid: &str, json: bool) -> Result<String, OpenErr> {
         }
         set.insert(cwd.to_string());
     }
-    let res = lookout_diff_run(&node, &engine, cwd, wsid, json);
+    let res = lookout_diff_run(&node, &engine, cwd, wsid, json, extra);
     DIFF_BUSY.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashSet::new).remove(cwd);
     res
 }
 
-fn lookout_diff_run(node: &str, engine: &str, cwd: &str, wsid: &str, json: bool) -> Result<String, OpenErr> {
+fn lookout_diff_run(node: &str, engine: &str, cwd: &str, wsid: &str, json: bool, extra: &[String]) -> Result<String, OpenErr> {
     let mut cmd = Command::new(node);
-    cmd.args([engine, "open", "--view-only", "--at", cwd]).current_dir(cwd).env_remove("CMUX_WORKSPACE_ID").env_remove("SEAMUX_WORKSPACE_ID");
+    cmd.args([engine, "open", "--view-only", "--at", cwd]).args(extra).current_dir(cwd).env_remove("CMUX_WORKSPACE_ID").env_remove("SEAMUX_WORKSPACE_ID");
     if json {
         // The caller shows the page itself (the app's Dock): lookout only
         // makes and stores the review, and names it.

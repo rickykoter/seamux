@@ -74,9 +74,11 @@ fn git(cwd: &Path, args: &[&str], env: &[(&str, &str)], budget: Duration) -> Res
     let mut out = child.stdout.take().unwrap();
     let mut err = child.stderr.take().unwrap();
     let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
+        // A diff of a file that is not UTF-8 still reads, its odd bytes
+        // replaced.
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
     });
     let ereader = std::thread::spawn(move || {
         let mut s = String::new();
@@ -230,6 +232,15 @@ fn commit_time(cwd: &Path, commit: &str) -> Result<u64, String> {
     git(cwd, &["show", "-s", "--format=%ct", commit], &[], AFTER_BUDGET)?.trim().parse::<u64>().map_err(|e| format!("commit time: {e}"))
 }
 
+/// File names from a git command given `-z` and core.quotePath off: each
+/// as it is on disk, whatever its bytes.
+fn names(cwd: &Path, args: &[&str]) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut all = vec!["-c", "core.quotePath=false"];
+    all.extend_from_slice(args);
+    all.push("-z");
+    Ok(git(cwd, &all, &[], AFTER_BUDGET)?.split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
+}
+
 fn lines(s: &str) -> std::collections::BTreeSet<String> {
     s.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
 }
@@ -270,7 +281,7 @@ fn fetched(cwd: &Path, from_s: u64, to_s: u64, start: &str) -> Result<std::colle
 /// touched (a pull or a rebase onto fresh work is not the turn's change).
 /// A merge counts only the files it resolved differently from both sides.
 pub fn turn_files(cwd: &Path, before: &str, after: &str) -> Result<Vec<String>, String> {
-    let changed = lines(&git(cwd, &["diff", "--name-only", "--no-renames", before, after, "--"], &[], AFTER_BUDGET)?);
+    let changed = names(cwd, &["diff", "--name-only", "--no-renames", before, after])?;
     let (Some(h0), Some(h1)) = (parent(cwd, before), parent(cwd, after)) else { return Ok(changed.into_iter().collect()) };
     if h0 == h1 {
         return Ok(changed.into_iter().collect());
@@ -281,14 +292,14 @@ pub fn turn_files(cwd: &Path, before: &str, after: &str) -> Result<Vec<String>, 
         return Ok(changed.into_iter().collect());
     }
     // Files the turn's own commits touched, and what it left uncommitted.
-    let mut own: std::collections::BTreeSet<String> = lines(&git(cwd, &["diff", "--name-only", "--no-renames", &h1, after, "--"], &[], AFTER_BUDGET)?);
+    let mut own: std::collections::BTreeSet<String> = names(cwd, &["diff", "--name-only", "--no-renames", &h1, after])?;
     let mut theirs = std::collections::BTreeSet::new();
     for c in lines(&git(cwd, &["rev-list", &format!("{h0}..{h1}"), "--"], &[], AFTER_BUDGET)?) {
         let merge = git(cwd, &["rev-list", "--parents", "-n", "1", &c], &[], AFTER_BUDGET)?.split_whitespace().count() > 2;
         let files = if merge {
-            lines(&git(cwd, &["diff-tree", "--no-commit-id", "--name-only", "-r", "--cc", &c], &[], AFTER_BUDGET)?)
+            names(cwd, &["diff-tree", "--no-commit-id", "--name-only", "-r", "--cc", &c])?
         } else {
-            lines(&git(cwd, &["diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", &c], &[], AFTER_BUDGET)?)
+            names(cwd, &["diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", &c])?
         };
         if imported.contains(&c) {
             theirs.extend(files);
@@ -415,9 +426,247 @@ pub fn finish(cwd: &Path, t: &Turn, session: &str) -> Result<String, String> {
     Ok(commit)
 }
 
+// ---- diffs for the chat page's diff card (plan chat-t3, increment 2) ----
+
+/// What a diff card shows: a turn's own changes, what is uncommitted, the
+/// branch against its base, or one commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    Turn { before: String, after: String },
+    Uncommitted,
+    Branch,
+    Commit(String),
+}
+
+/// One file of a diff: its path (the new one, for a rename), the old path
+/// when it moved, and its lines added and removed (none for a binary file).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileStat {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub add: u64,
+    pub del: u64,
+    pub binary: bool,
+}
+
+/// A diff between two commits, `base` and `head`, which lookout can open as
+/// a range. The worktree's own state is a snapshot commit (no ref).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Diff {
+    pub base: String,
+    pub head: String,
+    pub files: Vec<FileStat>,
+    /// The unified diff, cut at MAX_PATCH bytes (then `cut`).
+    pub patch: String,
+    pub cut: bool,
+}
+
+/// The most paths a turn's diff names to git; a bigger turn reads the whole
+/// range and picks its files.
+pub const PATHSPEC_MAX: usize = 500;
+/// The most of a unified diff a card gets.
+pub const MAX_PATCH: usize = 1_000_000;
+/// How long a diff may take.
+pub const DIFF_BUDGET: Duration = Duration::from_secs(20);
+
+/// Whether `s` is a commit id as git writes one (short or full hex).
+pub fn hex_ok(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn commit_of(cwd: &Path, rev: &str) -> Result<String, String> {
+    git(cwd, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")], &[], DIFF_BUDGET)
+        .map(|s| s.trim().to_string())
+        .map_err(|_| format!("{rev} is not a commit here"))
+}
+
+/// The branch the work started from: origin's default branch, else main,
+/// else master.
+fn default_branch(cwd: &Path) -> Option<String> {
+    if let Ok(s) = git(cwd, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], &[], DIFF_BUDGET) {
+        let s = s.trim().to_string();
+        if !s.is_empty() {
+            return Some(s);
+        }
+    }
+    ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]
+        .iter()
+        .find(|r| commit_of(cwd, r).is_ok())
+        .map(|r| r.to_string())
+}
+
+/// The two commits a scope compares, and for a turn the paths that are the
+/// turn's own (None: every path).
+pub fn range(cwd: &Path, scope: &Scope) -> Result<(String, String, Option<Vec<String>>), String> {
+    match scope {
+        Scope::Turn { before, after } => {
+            if !hex_ok(before) || !hex_ok(after) {
+                return Err("a turn's snapshots are commit ids".into());
+            }
+            let (b, a) = (commit_of(cwd, before)?, commit_of(cwd, after)?);
+            let own = turn_files(cwd, &b, &a)?;
+            Ok((b, a, Some(own)))
+        }
+        Scope::Uncommitted => {
+            let head = commit_of(cwd, "HEAD").map_err(|_| "this folder has no commit yet".to_string())?;
+            Ok((head, snapshot(cwd, DIFF_BUDGET)?, None))
+        }
+        Scope::Branch => {
+            let base_ref = default_branch(cwd).ok_or("this repository has no main or master branch to compare with")?;
+            let base = git(cwd, &["merge-base", "HEAD", &base_ref], &[], DIFF_BUDGET)
+                .map(|s| s.trim().to_string())
+                .map_err(|_| format!("this branch shares no history with {base_ref}"))?;
+            Ok((base, snapshot(cwd, DIFF_BUDGET)?, None))
+        }
+        Scope::Commit(c) => {
+            if !hex_ok(c) {
+                return Err("a commit is its id".into());
+            }
+            let head = commit_of(cwd, c)?;
+            // A first commit compares with the empty tree.
+            let base = commit_of(cwd, &format!("{head}^")).unwrap_or_else(|_| "4b825dc642cb6eb9a060e54bf8d69288fbee4904".into());
+            Ok((base, head, None))
+        }
+    }
+}
+
+/// The diff a scope names.
+pub fn diff(cwd: &Path, scope: &Scope) -> Result<Diff, String> {
+    let (base, head, own) = range(cwd, scope)?;
+    if own.as_ref().is_some_and(|p| p.is_empty()) {
+        return Ok(Diff { base, head, files: vec![], patch: String::new(), cut: false });
+    }
+    // A turn's own files go to git as paths, so the cap is spent on them;
+    // past PATHSPEC_MAX (the command line has a limit) the whole range is
+    // read and they are picked from it, where imported files may take some
+    // of the cap.
+    let paths: Vec<String> = match &own {
+        // From the repository's top: git names the turn's files from there,
+        // and the chat's folder may be below it.
+        Some(o) if o.len() <= PATHSPEC_MAX => o.iter().map(|p| format!(":(top,literal){p}")).collect(),
+        _ => vec![],
+    };
+    let mut stat_args: Vec<&str> = vec!["-c", "core.quotePath=false", "diff", "--numstat", "-z", "--find-renames", "--no-ext-diff", &base, &head, "--"];
+    let mut patch_args: Vec<&str> = vec!["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--find-renames", "-U3", &base, &head, "--"];
+    for p in &paths {
+        stat_args.push(p);
+        patch_args.push(p);
+    }
+    let files = numstat(&git(cwd, &stat_args, &[], DIFF_BUDGET)?);
+    let (patch, cut) = git_capped(cwd, &patch_args, MAX_PATCH, DIFF_BUDGET)?;
+    let Some(own) = own.filter(|_| paths.is_empty()) else { return Ok(Diff { base, head, files, patch, cut }) };
+    let own: std::collections::BTreeSet<String> = own.into_iter().collect();
+    let mine = |f: &FileStat| own.contains(&f.path) || f.from.as_ref().is_some_and(|o| own.contains(o));
+    // numstat and the patch come from the same diff, in the same order: the
+    // patch's nth file is numstat's nth.
+    let blocks = patch_blocks(&patch);
+    let patch = if blocks.len() == files.len() || (cut && blocks.len() <= files.len()) {
+        blocks.iter().zip(&files).filter(|(_, f)| mine(f)).map(|(b, _)| *b).collect::<String>()
+    } else {
+        patch
+    };
+    Ok(Diff { base, head, files: files.into_iter().filter(|f| mine(f)).collect(), patch, cut })
+}
+
+/// A patch cut at each "diff --git" line: one block per file.
+fn patch_blocks(patch: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = vec![];
+    let mut at = 0;
+    for line in patch.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            starts.push(at);
+        }
+        at += line.len();
+    }
+    starts.iter().enumerate().map(|(i, &s)| &patch[s..starts.get(i + 1).copied().unwrap_or(patch.len())]).collect()
+}
+
+/// git's output up to `cap` bytes, cut at the last whole line, and whether
+/// there was more: the rest is never read into memory (git is stopped).
+fn git_capped(cwd: &Path, args: &[&str], cap: usize, budget: Duration) -> Result<(String, bool), String> {
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    for k in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_PREFIX"] {
+        cmd.env_remove(k);
+    }
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0");
+    let mut child = cmd.spawn().map_err(|e| format!("git: {e}"))?;
+    let out = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.take(cap as u64 + 1).read_to_end(&mut b);
+        b
+    });
+    let end = Instant::now() + budget;
+    while !reader.is_finished() {
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("git {} took longer than {}s", args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).copied().unwrap_or(""), budget.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut b = reader.join().unwrap_or_default();
+    let cut = b.len() > cap;
+    // Read all it had, or stopped: either way git is done with.
+    let _ = child.kill();
+    let status = child.wait().map_err(|e| format!("git: {e}"))?;
+    if !cut && !status.success() {
+        return Err(format!("git {} failed", args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).copied().unwrap_or("")));
+    }
+    if cut {
+        b.truncate(cap);
+        let keep = b.iter().rposition(|&c| c == b'\n').map_or(0, |n| n + 1);
+        b.truncate(keep);
+    }
+    Ok((String::from_utf8_lossy(&b).into_owned(), cut))
+}
+
+/// `git diff --numstat -z`: "add\tdel\tpath\0", or for a rename
+/// "add\tdel\t\0old\0new\0"; a binary file counts "-".
+pub fn numstat(out: &str) -> Vec<FileStat> {
+    let mut parts = out.split('\0');
+    let mut files = vec![];
+    while let Some(head) = parts.next() {
+        let mut f = head.splitn(3, '\t');
+        let (Some(a), Some(d), Some(rest)) = (f.next(), f.next(), f.next()) else { continue };
+        let binary = a == "-" || d == "-";
+        let (path, from) = if rest.is_empty() {
+            let old = parts.next().unwrap_or("").to_string();
+            (parts.next().unwrap_or("").to_string(), Some(old))
+        } else {
+            (rest.to_string(), None)
+        };
+        if path.is_empty() {
+            continue;
+        }
+        files.push(FileStat { path, from, add: a.parse().unwrap_or(0), del: d.parse().unwrap_or(0), binary });
+    }
+    files
+}
+
+/// The last `n` commits on HEAD, newest first: (id, subject).
+pub fn commits(cwd: &Path, n: usize) -> Result<Vec<(String, String)>, String> {
+    let out = git(cwd, &["log", &format!("-{n}"), "--format=%H%x00%s"], &[], DIFF_BUDGET).unwrap_or_default();
+    Ok(out.lines().filter_map(|l| l.split_once('\0')).map(|(h, s)| (h.to_string(), s.to_string())).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numstat_reads_plain_renamed_and_binary_files() {
+        // Rust's \0 is a NUL; the 2 after the second one is the rename's count.
+        let out = "3\t1\ta.txt\0-\t-\tlogo.png\x002\t0\t\0old name.rs\0new name.rs\0";
+        let f = numstat(out);
+        assert_eq!(f.len(), 3, "{f:?}");
+        assert_eq!((f[0].path.as_str(), f[0].add, f[0].del, f[0].binary), ("a.txt", 3, 1, false));
+        assert!(f[1].binary);
+        assert_eq!((f[2].path.as_str(), f[2].from.as_deref()), ("new name.rs", Some("old name.rs")));
+        assert!(hex_ok("e1621cf7") && !hex_ok("HEAD") && !hex_ok("--output=x"));
+    }
 
     #[test]
     fn ref_parts_are_plain() {

@@ -54,7 +54,13 @@ export type Item =
   /** The relay no longer kept some events between this page's last one and
    *  its replay: the feed skips them. */
   | { k: "gap"; key: string }
-  | { k: "raw"; key: string; line: string };
+  | { k: "raw"; key: string; line: string }
+  | ExtItem;
+
+/** An entry an extension draws (chat.ts's ChatExt): its kind and the events
+ *  it was made from. A turn's snapshots (checkpoint) are one, placed when
+ *  the turn's after snapshot comes, so it sits below the turn. */
+export type ExtItem = { k: "ext"; key: string; kind: string; evs: Ev[] };
 
 export type Command = { name: string; description?: string; argument_hint?: string; kind?: string };
 
@@ -105,6 +111,9 @@ export type Chat = {
   /** Numbers the entries that have no id of their own. A relay's seq would
    *  not do: a resumed relay numbers from 0 again. */
   serial: number;
+  /** A turn's before snapshot, kept until its after one places the entry,
+   *  by turn. */
+  extHeld: Map<string, Ev>;
 };
 
 export function fresh(): Chat {
@@ -112,7 +121,7 @@ export function fresh(): Chat {
     items: [], last: -1, session: "", model: "", mode: "", firstMode: "", cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, started: 0, usage: null, background: 0, tasks: {},
-    index: new Map(), open: new Set(), hookRows: new Map(), serial: 0,
+    index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
   };
 }
 
@@ -259,6 +268,10 @@ export function apply(c: Chat, line: Line): Change {
     // Nothing from the old claude is live now: calls stop, streaming text
     // ends, waiting cards are withdrawn.
     endCalls(c, ch);
+    // A turn claude died in has only its before snapshot: its entry shows
+    // that against the worktree as it is now.
+    for (const [turn, e] of c.extHeld) ch.items.add(place(c, { k: "ext", key: `ext:checkpoint:${turn}`, kind: "checkpoint", evs: [e] }));
+    c.extHeld.clear();
     // Subagents and background tasks ran in that claude: they end with it.
     c.background = 0;
     for (const { it, top } of c.index.values()) {
@@ -462,11 +475,25 @@ function event(c: Chat, e: Ev, ch: Change): void {
     case "raw":
       add({ k: "raw", key: serial("raw"), line: str(e.line) });
       return;
+    case "checkpoint": {
+      const turn = str(e.turn);
+      const key = `ext:checkpoint:${turn}`;
+      const had = findKey(c, "ext", key);
+      if (had) {
+        had.evs.push(e);
+        touched(key);
+      } else if (str(e.phase) === "before") c.extHeld.set(turn, e);
+      else {
+        const before = c.extHeld.get(turn);
+        c.extHeld.delete(turn);
+        add({ k: "ext", key, kind: "checkpoint", evs: before ? [before, e] : [e] });
+      }
+      return;
+    }
     default:
-      // control_ack and rate_limit draw nothing, nor does a turn's snapshot
-      // (checkpoint: chat-t3's diff card reads it); a kind this page does
-      // not know yet is kept as raw, so nothing Claude said is dropped.
-      if (e.kind === "control_ack" || e.kind === "rate_limit" || e.kind === "checkpoint") return;
+      // control_ack and rate_limit draw nothing; a kind this page does not
+      // know yet is kept as raw, so nothing Claude said is dropped.
+      if (e.kind === "control_ack" || e.kind === "rate_limit") return;
       add({ k: "raw", key: serial("raw"), line: JSON.stringify(e) });
   }
 }

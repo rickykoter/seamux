@@ -283,3 +283,90 @@ fn a_turn_claude_dies_in_keeps_its_snapshots() {
     assert!(refs.contains(&format!("{turn}-before")), "{refs}");
     assert!(!refs.contains(&format!("{turn}-after")), "the relay takes no after snapshot as it goes: {refs}");
 }
+
+// ---- the diff card's scopes (increment 2) ----
+
+#[test]
+fn each_diff_scope_compares_what_it_names() {
+    let d = repo("diff-scopes");
+    git(&d, &["checkout", "-qb", "work"]);
+    write(&d, "b.txt", "two\n");
+    git(&d, &["add", "-A"]);
+    git(&d, &["commit", "-qm", "second"]);
+    let second = git(&d, &["rev-parse", "HEAD"]);
+    // A turn: a.txt edited and a new file, between two snapshots.
+    let before = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    write(&d, "a.txt", "one\nmore\n");
+    write(&d, "new name.txt", "fresh\n");
+    let after = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+
+    let turn = t3::diff(&d, &t3::Scope::Turn { before: before.clone(), after: after.clone() }).unwrap();
+    let paths: Vec<&str> = turn.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["a.txt", "new name.txt"], "{turn:?}");
+    assert_eq!((turn.files[0].add, turn.files[0].del), (1, 0));
+    assert!(turn.patch.contains("+more") && turn.patch.contains("+++ b/new name.txt"), "{}", turn.patch);
+    assert_eq!((turn.base.as_str(), turn.head.as_str()), (before.as_str(), after.as_str()));
+
+    // Uncommitted: HEAD against the worktree, untracked files included.
+    let unc = t3::diff(&d, &t3::Scope::Uncommitted).unwrap();
+    assert_eq!(unc.base, second);
+    assert_eq!(unc.files.len(), 2, "{unc:?}");
+
+    // The branch: from where it left main, so b.txt's commit counts too.
+    let br = t3::diff(&d, &t3::Scope::Branch).unwrap();
+    assert_eq!(br.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt", "new name.txt"]);
+
+    // One commit: its own change only.
+    let one = t3::diff(&d, &t3::Scope::Commit(second[..10].to_string())).unwrap();
+    assert_eq!(one.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.txt"]);
+    let first = t3::commits(&d, 5).unwrap();
+    assert_eq!(first.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["second", "first"]);
+    let root = t3::diff(&d, &t3::Scope::Commit(first[1].0.clone())).unwrap();
+    assert!(root.files.iter().any(|f| f.path == "a.txt"), "a first commit compares with the empty tree");
+
+    // Nothing but commit ids gets to git.
+    assert!(t3::diff(&d, &t3::Scope::Commit("--output=/tmp/x".into())).is_err());
+    assert!(t3::diff(&d, &t3::Scope::Turn { before: "HEAD".into(), after: after.clone() }).is_err());
+    // The person's index and status are as they were.
+    assert_eq!(git(&d, &["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn a_turn_that_changed_nothing_has_no_files() {
+    let d = repo("diff-none");
+    let a = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let b = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let t = t3::diff(&d, &t3::Scope::Turn { before: a, after: b }).unwrap();
+    assert!(t.files.is_empty() && t.patch.is_empty(), "{t:?}");
+}
+
+#[test]
+fn a_turn_with_an_odd_name_and_a_huge_file_still_shows() {
+    let d = repo("diff-odd");
+    let before = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    write(&d, "café.txt", "naïve\n");
+    // Over the 1 MB a card gets: the patch is cut, the file still listed.
+    let big: String = (0..40_000).map(|i| format!("line {i} of a generated file\n")).collect();
+    write(&d, "big.txt", &big);
+    let after = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let t = t3::diff(&d, &t3::Scope::Turn { before, after }).unwrap();
+    let paths: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["big.txt", "café.txt"], "{paths:?}");
+    assert!(t.cut && t.patch.len() <= t3::MAX_PATCH && t.patch.ends_with('\n'), "cut {} at {}", t.cut, t.patch.len());
+    assert_eq!(t.files[0].add, 40_000);
+}
+
+#[test]
+fn a_chat_in_a_subfolder_sees_its_turns_files() {
+    let d = repo("diff-sub");
+    std::fs::create_dir_all(d.join("app/ui")).unwrap();
+    let sub = d.join("app");
+    let before = t3::snapshot(&sub, Duration::from_secs(10)).unwrap();
+    write(&d, "app/ui/x.ts", "export const x = 1;\n");
+    write(&d, "a.txt", "one\ntwo\n");
+    let after = t3::snapshot(&sub, Duration::from_secs(10)).unwrap();
+    let t = t3::diff(&sub, &t3::Scope::Turn { before, after }).unwrap();
+    let paths: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["a.txt", "app/ui/x.ts"], "named from the top, outside the folder too: {paths:?}");
+    assert!(t.patch.contains("+++ b/app/ui/x.ts") && t.patch.contains("+two"), "{}", t.patch);
+}

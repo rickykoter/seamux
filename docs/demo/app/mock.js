@@ -1758,6 +1758,7 @@ function chatStep(c, delay, now) {
     }
     c.running = false;
     c.playing = null;
+    chatSnapAfter(c);
     chatSave(c);
     const q = c.queue.find((x) => !x.held);
     if (q) {
@@ -1771,10 +1772,15 @@ function chatStep(c, delay, now) {
 }
 
 function chatStart(c, text, sender) {
-  chatEmit(c, { kind: "sent", id: `m${c.next}`, text, ...(sender ? { sender } : {}) });
+  const id = `m${c.next}`;
+  chatEmit(c, { kind: "sent", id, text, ...(sender ? { sender } : {}) });
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
   const at = (c.turns - 1) % turns.length;
+  // chat-t3: the turn's snapshots, as the relay stamps them. The permission
+  // turn (at 0) changed files; the others changed nothing.
+  c.snap = { turn: `${Date.now()}-${id}`, sent_id: id, changed: at === 0 };
+  chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: id, phase: "before", commit: chatHex(c.next) });
   chatPlay(c, chatLines(turns[at]));
   // ?chat=plan: what views:frame sees moves with the story (deep-plan
   // started, rendered, a review opened), a moment after the turn's events.
@@ -1784,6 +1790,50 @@ function chatStart(c, text, sender) {
     setTimeout(push, 1200);
   }
 }
+
+// ---- chat-t3's diff card (chat_t3_app.rs): made-up diffs for the demo ----
+const chatHex = (n) => ((n * 2654435761) >>> 0).toString(16).padStart(8, "0") + "c0ffee".repeat(5) + "00";
+// Commits whose turn changed files: chat_diff answers them with a diff.
+const chatChanged = new Set();
+
+function chatSnapAfter(c) {
+  if (!c.snap) return;
+  const commit = chatHex(c.next + 7);
+  if (c.snap.changed) chatChanged.add(commit);
+  chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: c.snap.sent_id, phase: "after", commit });
+  c.snap = null;
+}
+
+const mockPatch = (files) => {
+  const out = [];
+  for (const f of files) {
+    out.push(`diff --git a/${f.path} b/${f.path}`, f.add && !f.del && f.isNew ? "new file mode 100644" : "index 1a2b3c4..5d6e7f8 100644", `--- ${f.isNew ? "/dev/null" : `a/${f.path}`}`, `+++ b/${f.path}`, ...f.hunk);
+  }
+  return out.join("\n") + "\n";
+};
+const MOCK_DIFF = {
+  turn: [
+    { path: "chat-fixture.txt", isNew: true, add: 1, del: 0, hunk: ["@@ -0,0 +1 @@", "+made by the chat"] },
+    { path: "src/coupons.ts", add: 3, del: 1, hunk: ["@@ -12,6 +12,8 @@ export function applyCoupon(cart: Cart, code: string) {", "   const coupon = coupons.get(code.trim().toUpperCase());", "-  if (!coupon) throw new Error(\"bad code\");", "+  if (!coupon) {", "+    return { ok: false, error: `No coupon called ${code}` };", "+  }", "   return { ok: true, cart: discount(cart, coupon) };", " }"] },
+  ],
+  uncommitted: [
+    { path: "src/coupons.ts", add: 3, del: 1, hunk: ["@@ -12,6 +12,8 @@", "-  if (!coupon) throw new Error(\"bad code\");", "+  if (!coupon) {", "+    return { ok: false, error: `No coupon called ${code}` };", "+  }"] },
+    { path: "chat-fixture.txt", isNew: true, add: 1, del: 0, hunk: ["@@ -0,0 +1 @@", "+made by the chat"] },
+  ],
+  branch: [
+    { path: "src/checkout.ts", add: 6, del: 2, hunk: ["@@ -40,7 +40,11 @@", "-  const total = cart.total;", "-  render(total);", "+  const res = applyCoupon(cart, form.code);", "+  if (!res.ok) {", "+    showError(res.error);", "+    return;", "+  }", "+  render(res.cart.total);"] },
+    { path: "src/coupons.ts", add: 3, del: 1, hunk: ["@@ -12,6 +12,8 @@", "-  if (!coupon) throw new Error(\"bad code\");", "+  if (!coupon) {", "+    return { ok: false, error: `No coupon called ${code}` };", "+  }"] },
+    { path: "test/coupons.test.ts", isNew: true, add: 4, del: 0, hunk: ["@@ -0,0 +1,4 @@", "+test(\"a bad code says so\", () => {", "+  const r = applyCoupon(cart(), \"NOPE\");", "+  expect(r.error).toMatch(/NOPE/);", "+});"] },
+  ],
+  commit: [
+    { path: "src/checkout.ts", add: 6, del: 2, hunk: ["@@ -40,7 +40,11 @@", "-  const total = cart.total;", "-  render(total);", "+  const res = applyCoupon(cart, form.code);", "+  if (!res.ok) {", "+    showError(res.error);", "+    return;", "+  }", "+  render(res.cart.total);"] },
+  ],
+};
+const MOCK_COMMITS = [
+  { sha: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", subject: "Checkout shows a bad coupon code's error" },
+  { sha: "8b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", subject: "Coupons: take codes in any case" },
+  { sha: "c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3", subject: "Start the coupons feature" },
+];
 
 const chatHandlers = {
   // chat_app.rs terminal_runs: a session a terminal runs is reopened there.
@@ -1847,6 +1897,7 @@ const chatHandlers = {
     c.rest = [];
     c.running = false;
     chatEmit(c, { kind: "turn_end", status: "interrupted", reason: "aborted_streaming", duration_ms: 900, num_turns: 1 });
+    chatSnapAfter(c);
     for (const q of c.queue) q.held = true;
     chatSave(c);
     return {};
@@ -1869,6 +1920,24 @@ const chatHandlers = {
     return {};
   },
   chat_set: () => ({}),
+  // chat-t3 (chat_t3_app.rs): a card's diff, and its range as a review.
+  chat_diff: async ({ scope, before, after, commit }) => {
+    await wait(250);
+    const files = scope === "turn" ? (chatChanged.has(after) ? MOCK_DIFF.turn : []) : MOCK_DIFF[scope];
+    if (!files) throw `no such scope: ${scope}`;
+    const base = scope === "turn" ? before : scope === "commit" ? MOCK_COMMITS[1].sha : MOCK_COMMITS[2].sha;
+    const head = scope === "turn" ? after : scope === "commit" ? commit : chatHex(99);
+    return {
+      base, head, cut: false, commits: MOCK_COMMITS,
+      files: files.map((f) => ({ path: f.path, add: f.add, del: f.del, binary: false })),
+      patch: files.length ? mockPatch(files) : "",
+    };
+  },
+  chat_review_turn: async () => {
+    await wait(600);
+    // A review of its own: a fixed one belongs to another workspace's tree.
+    return "rv-chat-turn";
+  },
   // A hand-over: a card that waits or a turn that runs is asked about
   // first, as chat_app.rs does; then the pane shows Claude's terminal.
   chat_to_terminal: ({ surfaceId, force }) => {

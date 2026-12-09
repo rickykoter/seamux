@@ -1,0 +1,35 @@
+/* chat-t3's extras in the chat view (chat_t3.ts): the diff card under a
+   turn that changed files, its picker and Review in lookout. Built from
+   chat.css's own colors and sizes. */
+
+.t3-diff { border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
+.t3-diff-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.t3-diff-t { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; }
+.t3-pick { font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 4px; max-width: 18em; }
+.t3-pick:focus-visible, .t3-review:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.t3-review { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
+.t3-review:disabled { color: var(--ef-text-faint); cursor: default; }
+
+.t3-files { border-top: 1px solid var(--ef-line); }
+.t3-file + .t3-file { border-top: 1px solid var(--ef-line); }
+.t3-file > summary { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font: var(--fs-1)/1.5 var(--ef-mono); color: var(--ef-text); cursor: pointer; list-style: none; }
+.t3-file > summary::-webkit-details-marker { display: none; }
+.t3-file > summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
+.t3-file[open] > summary::before { transform: rotate(90deg) translateX(2px); }
+.t3-file > summary:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
+.t3-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t3-n { flex: none; color: var(--ef-text-faint); }
+.t3-n.add { color: var(--ef-text-green); }
+.t3-n.del { color: var(--ef-text-red); }
+.t3-lines { border-top: 1px solid var(--ef-line); }
+.chat-diff .d-hunk { color: var(--role-link); background: var(--ef-bg2); }
+
+.t3-note { margin: 0; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.t3-note.bad { color: var(--ef-text-red); }
+.t3-again { font: inherit; color: var(--role-link); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.t3-again:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.t3-diff > .t3-note { border-top: 1px solid var(--ef-line); }
+
+@media (prefers-reduced-motion: reduce) {
+  .t3-file > summary::before { transition: none; }
+}

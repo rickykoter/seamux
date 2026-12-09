@@ -12,8 +12,40 @@ import {
   stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
   hookParts, slashMatches, modeName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
-  type Chat, type Ev, type Item, type Line, type Tool,
+  type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
+import { chatT3 } from "./chat_t3";
+
+/** What an extension of the chat view may reach: the chat, its pane, the
+ *  composer's box, and ways to redraw an entry or the dock and to say
+ *  something. */
+export type ChatHost = {
+  chat(): Chat;
+  surface(): string;
+  box: HTMLTextAreaElement;
+  redraw(key: string): void;
+  dock(): void;
+  note(m: string): void;
+};
+
+/** The chat view's one extension seam (plan chat-t3, ADR): each hook is
+ *  called at one point, and does nothing when unset. */
+export interface ChatExt {
+  /** Each relay line, once the model has applied it. */
+  line?(l: Line, c: Chat): void;
+  /** An ext entry's node (chat_model's ExtItem). */
+  draw?(it: ExtItem, c: Chat): HTMLElement;
+  /** More nodes for an open tool card's body. */
+  tool?(t: Tool, c: Chat): Node[];
+  /** A key in the composer, before the view's own: true when taken. */
+  key?(e: KeyboardEvent): boolean;
+  /** The text about to be sent: what to send instead. */
+  compose?(text: string): string;
+  /** Pills after the model and mode ones. */
+  pills?(c: Chat): Node[];
+  /** More of the status line below the feed. */
+  status?(c: Chat): Node[];
+}
 
 // A page that starts (or reloads) owns no chat yet: attachments its last
 // life left would keep streaming to a page that is gone. As pty_reset does,
@@ -190,6 +222,8 @@ export class ChatView {
   private drawnAt = new Map<string, number>();
   private retry = 0;
   private sending = false;
+  /** chat-t3's extras, through the seam. */
+  private ext: ChatExt;
 
   constructor() {
     this.feed.setAttribute("role", "log");
@@ -200,6 +234,14 @@ export class ChatView {
     this.held.hidden = true;
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
+    this.ext = chatT3({
+      chat: () => this.c,
+      surface: () => this.surface,
+      box: this.box,
+      redraw: (k) => this.redraw(k),
+      dock: () => this.drawDock(),
+      note: (m) => this.onNote(m),
+    });
     const form = el("form", "chat-compose");
     this.box.rows = 1;
     this.box.placeholder = "Message Claude";
@@ -210,6 +252,7 @@ export class ChatView {
       this.drawHint();
     });
     this.box.addEventListener("keydown", (e) => {
+      if (this.ext.key?.(e)) return;
       if (this.slashKey(e)) return;
       const what = composerKey(e, this.box.value);
       if (what === "send") {
@@ -370,6 +413,7 @@ export class ChatView {
     if (l.op === "relay_gone") this.id = null;
     if (l.op === "hello") this.resuming = false;
     const ch = apply(this.c, l);
+    this.ext.line?.(l, this.c);
     for (const k of ch.items) this.dirty.add(k);
     if (ch.state) this.dirtyState = true;
     if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
@@ -508,6 +552,8 @@ export class ChatView {
         return el("div", "chat-sep", "Some events in between are no longer kept");
       case "raw":
         return el("pre", "chat-raw", it.line);
+      case "ext":
+        return this.ext.draw?.(it, this.c) ?? el("div", "chat-ext-none");
     }
   }
 
@@ -592,6 +638,7 @@ export class ChatView {
         out.push(kids);
       }
       if (t.task?.summary) out.push(el("p", "chat-tool-sum", t.task.summary));
+      out.push(...(this.ext.tool?.(t, this.c) ?? []));
       // An edit's result says only that it was made; the diff said what. A
       // subagent's call returns a launch receipt; its summary says more.
       if (t.result && ((!d && !t.task) || t.result.error)) {
@@ -976,7 +1023,7 @@ export class ChatView {
     };
     const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, (v) => v, (v) => void this.setting({ model: v }, () => (c.model = v)));
     const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
-    this.pills.replaceChildren(model, mode, this.stopBtn);
+    this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.stopBtn);
   }
 
   private async setting(args: Record<string, string>, then: () => void): Promise<void> {
@@ -1056,7 +1103,7 @@ export class ChatView {
       }),
     );
     // What the session is doing, the plugins' lines, and the last turn's use.
-    const parts: HTMLElement[] = [];
+    const parts: Node[] = [];
     if (c.running) parts.push(el("span", "chat-busy", c.status === "compacting" ? "Compacting" : c.status.startsWith("retrying") ? `R${c.status.slice(1)}` : "Working"));
     for (const [p, t] of Object.entries(c.lines)) {
       const s = el("span", "chat-line", t);
@@ -1069,6 +1116,7 @@ export class ChatView {
       u.title = `The last turn: ${c.usage.input.toLocaleString()} tokens in, ${c.usage.output.toLocaleString()} out`;
       parts.push(u);
     }
+    parts.push(...(this.ext.status?.(c) ?? []));
     this.statusEl.replaceChildren(...parts);
     // The composer: off while the chat is gone; Enter queues while a turn runs.
     const off = c.gone || !this.surface;
@@ -1092,7 +1140,7 @@ export class ChatView {
     this.sending = true;
     this.drawDock();
     try {
-      await invoke("chat_send", { surfaceId: this.surface, text, sender: null });
+      await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null });
       // Cleared only once the relay took it: a refusal keeps the text.
       // What was typed meanwhile stays: only the sent text leaves the box.
       if (this.box.value === text) this.box.value = "";
