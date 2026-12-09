@@ -884,6 +884,14 @@ const bgShells = new Map([
       tail: " ✓ test/coupons.test.js (9 tests) 41ms\n Test Files  1 passed (1)\n      Tests  9 passed (9)" },
   ]],
 ]);
+// ?chat=plan: the chat pane's Claude started its dev server in the background
+// (the tray under the composer shows it).
+if (chatPlanning) {
+  bgShells.set("7C2A3E99-85D4-4F2D-9A3C-2E5F7A9B1C34", [
+    { id: "c1", command: "npm run dev -- --port 5174", label: "npm run dev", state: "running", exit: null, at: ago(4), ended: null,
+      tail: "  VITE v5.4.2  ready in 380 ms\n  ➜  Local:   http://localhost:5174/" },
+  ]);
+}
 const shellsOf = (surface, tails) => (bgShells.get(surface) ?? []).map((s) => (tails ? s : { ...s, tail: undefined }));
 function stopShell(surface, id) {
   const s = (bgShells.get(surface) ?? []).find((x) => x.id === id);
@@ -1467,7 +1475,18 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
-const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+const chatTurns = () => (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART, CHAT_PEER_BOSUN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+// ?chat=plan's fourth turn: a peer session's message arrives as a note, and
+// Claude asks the Bosun (its answer has sources in the Bosun's log, b1).
+const CHAT_PEER_BOSUN = [
+  { kind: "note", text: 'Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/cc-socks/41.sock" from-name="coupons-api">\nThe coupon lookup now returns 422 for an expired code, with {"reason": "expired"}. Show that reason under the field.\n</cross-session-message>' },
+  { kind: "message_start", message_id: "pb1" },
+  { kind: "tool_call", id: "pb-bosun", name: "Bash", input: { command: 'seamux bosun ask "Is PROJ-311 still blocked?"' }, message_id: "pb1" },
+  { kind: "tool_result", tool_use_id: "pb-bosun", content: "bosun ask b1: queued; waiting up to 120s for the answer\nYes. It waits on **#815**, whose CI is red on the payments contract test.\n\n- `contract/payments` fails on the refund shape\n- the fix is in review" },
+  { kind: "message_start", message_id: "pb2" },
+  { kind: "text", message_id: "pb2", index: 0, text: "coupons-api changed the 422's body; PROJ-311 is still blocked on #815." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 700, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
 // ?chat=plan's third turn: a lookout review opens (its findings as cards)
 // and a chart gets a new version (its card), as the CLIs print them.
 const CHAT_REVIEW_CHART = [

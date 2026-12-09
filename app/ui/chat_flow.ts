@@ -255,7 +255,19 @@ function bashMeaning(t: Tool): Meaning | null {
     }
     if (prog === "seamux" && verb === "bosun" && args[0] === "ask") {
       const question = positional(args.slice(1), ["--from", "--timeout", "--id"]).join(" ");
-      return { kind: "bosun", question, answer: t.result && !t.result.error ? out.trim() : "", waiting: !t.result && !t.ended };
+      // Its own lines on stderr (crew-core bosun/mod.rs: queued, no answer
+      // yet) come with the answer in the result: they are not the answer.
+      let answer = out.replace(/^bosun ask [A-Za-z0-9._-]+: (?:queued|no answer yet)[^\n]*\n?/gm, "").trim();
+      // --json prints {"id", "answer"}: the answer is its field.
+      if (args.includes("--json") && answer.startsWith("{")) {
+        try {
+          const j = JSON.parse(answer) as { answer?: unknown };
+          if (typeof j.answer === "string") answer = j.answer.trim();
+        } catch {
+          // Not the JSON it promised: shown as it came.
+        }
+      }
+      return { kind: "bosun", question, answer: t.result && !t.result.error ? answer : "", waiting: !t.result && !t.ended };
     }
   }
   return null;

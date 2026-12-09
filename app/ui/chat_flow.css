@@ -100,3 +100,22 @@
 
 /* A card waiting on its first read: .chat-card's display beats the hidden attribute. */
 .flow-card[hidden] { display: none; }
+
+/* Background shells under the chat's composer (native.ts mounts bgstrip.ts there). */
+.chat-view { position: relative; }
+.chat-view > .pane-bgstrip { margin: 0 14px 8px; }
+.chat-view > .pane-bglist { left: 14px; bottom: 40px; }
+
+/* A peer's message (chat_cards.ts PeerCard): apart from the person's, and plainly another session's. */
+.flow-peer { border-style: dashed; }
+.flow-peer-n { margin: 0; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.flow-peer-b { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-2); max-height: 240px; overflow-y: auto; }
+
+/* A question to the Bosun and its answer (chat_cards.ts BosunCard). */
+.flow-bosun-q { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.flow-bosun-q[hidden] { display: none; }
+.flow-bosun-a { font-size: var(--fs-2); overflow-wrap: anywhere; }
+.flow-bosun-a > :first-child { margin-top: 0; }
+.flow-bosun-a > :last-child { margin-bottom: 0; }
+.flow-bosun-src { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.flow-bosun-src[hidden] { display: none; }

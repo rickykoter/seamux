@@ -137,6 +137,20 @@ for (const [name, input] of [
   ok("an ordinary command means nothing", m("t11") === null);
 }
 
+// ---- a Bosun answer without the ask's own stderr lines ----
+{
+  const c = chat((_, call) => {
+    call("Bash", { command: 'seamux bosun ask "is PROJ-311 blocked?"' }, "bosun ask b1: queued; waiting up to 120s for the answer\nYes. It waits on #815.\n\n- red CI");
+  });
+  const b = classify(tool(c, "t0"));
+  ok("bosun: the queued line is not the answer", b?.kind === "bosun" && b.answer === "Yes. It waits on #815.\n\n- red CI", b);
+  const cj = chat((_, call) => {
+    call("Bash", { command: 'seamux bosun ask --json "is PROJ-311 blocked?"' }, 'bosun ask b1: queued; waiting up to 120s for the answer\n{"id":"b1","answer":"Yes, on #815."}\n');
+  });
+  const j = classify(tool(cj, "t0"));
+  ok("bosun --json: the answer field", j?.kind === "bosun" && j.answer === "Yes, on #815." && j.question === "is PROJ-311 blocked?", j);
+}
+
 // ---- review fixes: new lines, note close, failures, an ended ask ----
 {
   const c = chat((ev, call) => {

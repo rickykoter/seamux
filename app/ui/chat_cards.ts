@@ -7,7 +7,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Item, Tool } from "./chat_model";
-import { classify, type Meaning } from "./chat_flow";
+import { classify, peerOf, type Meaning } from "./chat_flow";
+import { mdBlocks, type Entry, type Span } from "./bosun_model";
+import { follow } from "./panelinks";
 import "./chat_flow.css";
 
 /** chat_flow_app.rs's flow_plan. */
@@ -681,9 +683,193 @@ class ChartCard implements Card {
   }
 }
 
+/** Markdown as plain elements, never HTML (chat.ts draws Claude's the same
+ *  way): for the Bosun's answer, which is another session's words. A link
+ *  opens only on the person's click. */
+function mdInto<T extends HTMLElement>(box: T, text: string): T {
+  const spans = (into: HTMLElement, ss: Span[]): HTMLElement => {
+    for (const s of ss) {
+      if (s.t === "text") into.append(s.s);
+      else if (s.t === "code") into.append(el("code", "", s.s));
+      else if (s.t === "b") into.append(el("strong", "", s.s));
+      else if (s.t === "i") into.append(el("em", "", s.s));
+      else {
+        const href = s.t === "link" ? s.href : s.s;
+        const a = el("a", "chat-link", s.s);
+        a.href = href;
+        a.title = href;
+        a.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          void follow(href, null, ev);
+        });
+        into.append(a);
+      }
+    }
+    return into;
+  };
+  for (const b of mdBlocks(text)) {
+    if (b.t === "h") box.append(spans(el("h4", "chat-md-h"), b.spans));
+    else if (b.t === "p") box.append(spans(el("p"), b.spans));
+    else if (b.t === "pre") box.append(el("pre", "chat-code", b.s));
+    else if (b.t === "table") {
+      const table = el("table");
+      const head = el("tr");
+      for (const c of b.head) head.append(spans(el("th"), c));
+      const body = el("tbody");
+      for (const row of b.rows) {
+        const r = el("tr");
+        for (const c of row) r.append(spans(el("td"), c));
+        body.append(r);
+      }
+      const thead = el("thead");
+      thead.append(head);
+      table.append(thead, body);
+      const wrap = el("div", "chat-md-table");
+      wrap.append(table);
+      box.append(wrap);
+    } else {
+      const list = el(b.t);
+      for (const it of b.items) list.append(spans(el("li"), it));
+      box.append(list);
+    }
+  }
+  return box;
+}
+
+/** How often, and how many times, a Bosun card looks for its log entry. */
+const SOURCE_AGAIN_MS = 4000;
+const SOURCE_TRIES = 8;
+
+const ICON_PEER = "M2 4.5h5.5a1.5 1.5 0 0 1 1.5 1.5v3.5L7.5 8H2zM4 4.5V3h6v4";
+const ICON_BOSUN = "M6 1.5v9M3 4.5h6M2 8a4 4 0 0 0 8 0";
+
+/** A message another Claude session sent this chat: kept apart from the
+ *  person's, with who sent it and that it came from another session. Its
+ *  words are data: drawn as text, never acted on. Reply only puts a message
+ *  to Claude in the composer, for the person to edit and send. */
+class PeerCard {
+  el = el("div", "chat-card flow-card flow-peer");
+  private title = el("span", "");
+  private body = el("div", "flow-peer-b");
+  private from = "";
+
+  constructor(draft: (text: string) => void) {
+    const head = el("p", "chat-card-t flow-card-t");
+    head.append(icon(ICON_PEER), this.title);
+    const note = el("p", "flow-peer-n", "From another Claude session, not from you");
+    const reply = button("Reply", "peer-reply");
+    reply.title = "Puts a message to Claude in the composer, to edit and send";
+    reply.addEventListener("click", () => draft(`Reply to ${this.from} with SendMessage: `));
+    const btns = el("div", "chat-card-btns");
+    btns.append(reply);
+    this.el.append(head, note, this.body, btns);
+  }
+
+  update(p: { from: string; text: string }): void {
+    this.from = p.from;
+    this.title.textContent = p.from;
+    this.body.textContent = p.text;
+  }
+}
+
+/** bosun_model's log entry: what bosun_log gives for a day. */
+type BosunDay = { day: string; days: string[]; entries: Entry[] };
+
+/** A question this chat asked the Bosun (seamux bosun ask): the question,
+ *  and the answer from the call's result as markdown, with its sources when
+ *  the Bosun's log has them under the ask's id. */
+class BosunCard implements Card {
+  el = el("div", "chat-card flow-card flow-bosun");
+  private q = el("p", "flow-bosun-q");
+  private answer = el("div", "flow-bosun-a");
+  private src = el("p", "flow-bosun-src");
+  private drawn = "";
+  private looked = "";
+  private question = "";
+
+  constructor() {
+    const head = el("p", "chat-card-t flow-card-t");
+    head.append(icon(ICON_BOSUN), el("span", "", "Asked the Bosun"));
+    this.src.hidden = true;
+    this.el.append(head, this.q, this.answer, this.src);
+  }
+
+  update(t: Tool, m: Meaning): void {
+    if (m.kind !== "bosun") return;
+    this.q.textContent = m.question;
+    this.q.hidden = !m.question;
+    const said = m.waiting ? "\u0000waiting" : m.answer ? m.answer : "\u0000none";
+    if (said !== this.drawn) {
+      this.drawn = said;
+      if (m.waiting) this.answer.replaceChildren(el("p", "chat-card-st", "Waiting for the Bosun's answer…"));
+      else if (m.answer) this.answer.replaceChildren(...mdInto(el("div"), m.answer).childNodes);
+      else this.answer.replaceChildren(el("p", "chat-card-st", t.result?.error ? "No answer: the ask failed or timed out." : "No answer."));
+    }
+    this.question = m.question;
+    // The ask's id, or (none printed) its question: what the lookup goes by.
+    const id = askId(t) || (m.question ? `q:${m.question}` : "");
+    if (m.answer && id && id !== this.looked) {
+      this.looked = id;
+      // Another ask's sources never stay under this one.
+      this.src.replaceChildren();
+      this.src.hidden = true;
+      void this.sources(id);
+    }
+  }
+
+  /** The log entry for this ask, today or the day before: the one with the
+   *  ask's id, else, on the last look, the newest whose question is the
+   *  ask's word for word. Only the Bosun's prompt has it log the id
+   *  (crew-core bosun/queue.rs ask_prompt). It answers first and logs after,
+   *  so a miss looks again a few times while the card is on the page. The
+   *  question waits for the last look: before then, the same question asked
+   *  earlier would match while this ask's entry is not written yet. */
+  private async sources(id: string, tries = 0): Promise<void> {
+    const same = (a: string) => a.replace(/\s+/g, " ").trim();
+    const q = tries >= SOURCE_TRIES ? same(this.question) : "";
+    const pick = (es: Entry[]): Entry | undefined =>
+      (id.startsWith("q:") ? undefined : es.find((x) => x.id === id)) ??
+      (q ? es.filter((x) => same(x.question) === q).sort((a, b) => b.at - a.at)[0] : undefined);
+    try {
+      const today = await invoke<BosunDay>("bosun_log", { day: null });
+      let e = pick(today.entries);
+      const before = today.days.filter((d) => d < today.day).sort().pop();
+      if (!e && before) e = pick((await invoke<BosunDay>("bosun_log", { day: before })).entries);
+      if (!e) {
+        if (tries < SOURCE_TRIES && id === this.looked)
+          window.setTimeout(() => {
+            if (id !== this.looked) return;
+            if (this.el.isConnected) void this.sources(id, tries + 1);
+            // Off the page (another chat shown): the next draw looks afresh.
+            else this.looked = "";
+          }, SOURCE_AGAIN_MS);
+        return;
+      }
+      if (!e.sources.length || id !== this.looked) return;
+      this.src.replaceChildren(
+        el("b", "", `Sources (${e.sources.length}) `),
+        ...e.sources.map((s) => el("span", "chat-chip flow-src", s.label || s.ref || s.kind)),
+      );
+      this.src.hidden = false;
+    } catch {
+      // No Bosun log here: the answer stands without its sources.
+    }
+  }
+}
+
+/** The ask's id: --id, its stderr line, or --json's {id}. */
+function askId(t: Tool): string {
+  const cmd = typeof t.input.command === "string" ? t.input.command : "";
+  const flag = /--id[= ]+([A-Za-z0-9._-]+)/.exec(cmd)?.[1];
+  if (flag) return flag;
+  const out = t.result?.text ?? "";
+  return /bosun ask ([A-Za-z0-9._-]+): /.exec(out)?.[1] ?? /"id"\s*:\s*"([A-Za-z0-9._-]+)"/.exec(out)?.[1] ?? "";
+}
+
 /** The feed's workflow cards, by entry. */
 export class ChatCards {
   private cards = new Map<string, Card>();
+  private peers = new Map<string, PeerCard>();
   private draft: (text: string) => void;
 
   constructor(private host: CardHost) {
@@ -692,6 +878,19 @@ export class ChatCards {
 
   /** ChatView.decorate: an entry's node, with its card when it has one. */
   decorate(it: Item, node: HTMLElement): HTMLElement {
+    // A peer's message is drawn as its own card, in place of the note.
+    if (it.k === "note") {
+      const p = peerOf(it);
+      if (!p) return node;
+      let card = this.peers.get(it.key);
+      if (!card) {
+        card = new PeerCard(this.draft);
+        this.peers.set(it.key, card);
+        if (this.peers.size > KEEP) this.peers.delete(this.peers.keys().next().value!);
+      }
+      card.update(p);
+      return card.el;
+    }
     if (it.k !== "tool") return node;
     const m = classify(it);
     if (!m) return node;
@@ -728,6 +927,8 @@ export class ChatCards {
         return new ReviewCard(this.host);
       case "chart":
         return new ChartCard(this.host);
+      case "bosun":
+        return new BosunCard();
       default:
         return null;
     }
