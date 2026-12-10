@@ -196,7 +196,8 @@ export function stableCut(text: string): number {
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    // The fence mdBlocks knows (bosun_model.ts): three backticks only.
+    if (/^\s*```/.test(l)) fence = !fence;
     at += l.length + 1;
     const next = lines[i + 1];
     if (!fence && l.trim() === "" && i > 0 && next !== undefined && i + 1 < lines.length - 1 && next.trim() !== "" && !/^\s*([-*+]|\d+[.)])\s|^\s{2,}|^\s*\|/.test(next)) cut = at;

@@ -263,7 +263,17 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
     }
   }
   ok("stream: every prefix splits where both halves draw as the whole", same, bad);
-  ok("stream: a code fence's blank line is no cut", !reply.slice(0, reply.indexOf("const b")).slice(stableCut(reply.slice(0, reply.indexOf("const b")))).startsWith("const b"));
+  // Inside a fence, a blank line is no cut, nor a ~~~ line a fence.
+  const inFence = reply.slice(0, reply.indexOf("const b") + 3);
+  ok("stream: no cut inside a code fence", stableCut(inFence) <= inFence.indexOf("```ts"), String(stableCut(inFence)));
+  const tilde = "Intro.\n\n```\n~~~\n\nx\n```\n\nAfter.";
+  let tildeSame = true;
+  for (let i = 0; i <= tilde.length; i++) {
+    const s = tilde.slice(0, i);
+    const k = stableCut(s);
+    if (JSON.stringify([...mdBlocks(s.slice(0, k)), ...mdBlocks(s.slice(k))]) !== JSON.stringify(mdBlocks(s))) tildeSame = false;
+  }
+  ok("stream: a ~~~ line inside a backtick fence is no fence", tildeSame);
   ok("stream: a finished reply has a cut", stableCut(reply) > 0);
 }
 
