@@ -11,7 +11,7 @@ import "./chat.css";
 import {
   stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
-  hookParts, slashMatches, modeName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, refusedHook, slashMatches, modeName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
@@ -234,6 +234,20 @@ export class ChatView {
   private drawnAt = new Map<string, number>();
   private retry = 0;
   private sending = false;
+  /** The feed follows its end: true until the person scrolls up, and
+   *  again once they scroll back down, press Latest or send. */
+  private pinned = true;
+  /** Entries drawn since the person scrolled up: Latest's count. */
+  private unseen = 0;
+  private latest = el("button", "chat-latest");
+  /** Where a press in the feed went down: its entry is not swapped for a
+   *  redraw until the press ends, so its click lands. */
+  private pressed: Node | null = null;
+  /** Something resized the feed or an entry outside a flush (the History
+   *  list, the composer growing, a fold, a visual frame): stay at the end. */
+  private sizes = new ResizeObserver(() => {
+    if (this.pinned) this.feed.scrollTop = this.feed.scrollHeight;
+  });
   /** a chat pane's turn extras, through the seam. */
   private ext: ChatExt;
 
@@ -313,9 +327,36 @@ export class ChatView {
     const foot = el("div", "chat-compose-foot");
     foot.append(this.pills, this.hint);
     form.append(this.slashEl, row, foot);
-    this.dock.append(this.gone, this.old, this.held, this.queueEl, this.statusEl, form);
+    this.latest.type = "button";
+    this.latest.hidden = true;
+    this.latest.addEventListener("click", () => this.toEnd());
+    this.dock.append(this.latest, this.gone, this.old, this.held, this.queueEl, this.statusEl, form);
     this.el.append(this.top, this.feed, this.dock);
+    this.feed.addEventListener("scroll", () => {
+      const f = this.feed;
+      this.pinned = f.scrollTop + f.clientHeight >= f.scrollHeight - 48;
+      if (this.pinned) this.unseen = 0;
+      this.drawLatest();
+    });
+    this.feed.addEventListener("pointerdown", (e) => (this.pressed = e.target as Node));
+    // Cleared after the click the press makes has run.
+    window.addEventListener("pointerup", () => setTimeout(() => (this.pressed = null)));
+    this.sizes.observe(this.feed);
     this.drawDock();
+  }
+
+  /** Back to the feed's end, following it again. */
+  private toEnd(): void {
+    this.pinned = true;
+    this.unseen = 0;
+    this.feed.scrollTop = this.feed.scrollHeight;
+    this.drawLatest();
+  }
+
+  private drawLatest(): void {
+    this.latest.hidden = this.pinned;
+    this.latest.textContent = this.unseen ? `↓ ${this.unseen} new` : "↓ Latest";
+    this.latest.title = "Jump to the latest message";
   }
 
   /** Show chat pane `surface` (its folder `cwd`, for a Resume). */
@@ -367,6 +408,12 @@ export class ChatView {
     this.drawSlash();
     this.dirty.clear();
     this.feed.replaceChildren();
+    this.sizes.disconnect();
+    this.sizes.observe(this.feed);
+    this.pressed = null;
+    this.pinned = true;
+    this.unseen = 0;
+    this.drawLatest();
     this.box.value = "";
     this.drawDock();
     this.onState(this.c, this.surface);
@@ -436,7 +483,6 @@ export class ChatView {
   private flush(): void {
     this.frame = 0;
     const f = this.feed;
-    const atEnd = f.scrollTop + f.clientHeight >= f.scrollHeight - 48;
     // An entry already drawn redraws at most every REDRAW_MS: a long reply
     // streaming, or an open subagent card taking events, would otherwise
     // rebuild on every frame. Its last state is always drawn.
@@ -449,7 +495,7 @@ export class ChatView {
         this.dirty.delete(key);
         continue;
       }
-      if (was && now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS) {
+      if (was && (now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS || (this.pressed && was.contains(this.pressed)))) {
         later = true;
         continue;
       }
@@ -458,8 +504,14 @@ export class ChatView {
       // A reply still streaming (or just finished) grows in place: its
       // finished blocks are kept, so a selection in them holds.
       const node = was && it.k === "text" && this.textInto(was, it) ? was : this.item(it);
-      if (!was) f.append(node);
-      else if (was !== node) was.replaceWith(node);
+      if (!was) {
+        f.append(node);
+        if (!this.pinned) this.unseen++;
+      } else if (was !== node) {
+        was.replaceWith(node);
+        this.sizes.unobserve(was);
+      }
+      if (was !== node) this.sizes.observe(node);
       if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
       this.nodes.set(key, node);
       this.drawnAt.set(key, now);
@@ -475,7 +527,8 @@ export class ChatView {
       this.dirtyState = false;
       this.drawDock();
     }
-    if (atEnd) f.scrollTop = f.scrollHeight;
+    if (this.pinned) f.scrollTop = f.scrollHeight;
+    this.drawLatest();
     this.onState(this.c, this.surface);
   }
 
@@ -536,14 +589,13 @@ export class ChatView {
         return this.tool(it);
       case "hooks": {
         const d = el("div", "chat-hooks");
-        for (const c of it.chips) {
-          const ok = !c.outcome || c.outcome === "success";
-          // Claude names a hook by its event (PreToolUse:Bash, Stop): say it once.
-          const label = c.name === c.event || c.name.startsWith(`${c.event}:`) ? c.name : `${c.event} · ${c.name}`;
-          const chip = el("span", `chat-chip${ok ? "" : " bad"}`, label);
-          chip.title = `Hook ${c.name} on ${c.event}${c.outcome ? `: ${c.outcome}` : ": running"}`;
+        for (const g of hookGroups(it.chips, refusedHook(this.c, it))) {
+          const many = g.n > 1 ? ` ×${g.n}` : "";
+          const chip = el("span", `chat-chip${g.bad ? " bad" : ""}`, g.bad ? `${g.label} hook failed${many}` : `${g.label} hook${g.n > 1 ? "s" : ""}${many}`);
+          chip.title = g.lines.join("\n");
           d.append(chip);
         }
+        d.hidden = !d.childElementCount;
         return d;
       }
       case "note": {
@@ -578,6 +630,12 @@ export class ChatView {
     d.append(s);
     d.open = this.opened.has(key);
     if (d.open) d.append(...body());
+    // Kept at once: the toggle event comes a task later, and a redraw in
+    // between would draw the fold closed again.
+    s.addEventListener("click", () => {
+      if (d.open) this.opened.delete(key);
+      else this.opened.add(key);
+    });
     d.addEventListener("toggle", () => {
       if (d.open) {
         this.opened.add(key);
@@ -1156,6 +1214,7 @@ export class ChatView {
     this.sending = true;
     this.drawDock();
     try {
+      this.toEnd();
       await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
       this.ext.sent?.();
       // Cleared only once the relay took it: a refusal keeps the text.

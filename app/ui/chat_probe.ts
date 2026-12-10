@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
 import { mdBlocks } from "./bosun_model.ts";
@@ -405,6 +405,31 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   s.running = false;
   s.pending.set("r1", { seq: 1, kind: "permission" } as Ev);
   ok("settled: not while a card waits", !settled(s));
+}
+
+{
+  // Every plugin hooked on one event reports on its own: one chip per
+  // event, with a count; a failure stands apart.
+  const ch = (id: string, name: string, event: string, outcome = "success") => ({ id, name, event, outcome });
+  const g = hookGroups([
+    ch("a", "PreToolUse:Bash", "PreToolUse"), ch("b", "PreToolUse:Bash", "PreToolUse"), ch("c", "PreToolUse:Bash", "PreToolUse"),
+    ch("d", "Stop", "Stop"), ch("e", "Stop", "Stop", "error"), ch("f", "Stop", "Stop"), ch("g", "Stop", "Stop", ""),
+  ]);
+  ok("hooks: three PreToolUse hooks are one chip of 3", g.some((x) => x.label === "PreToolUse:Bash" && x.n === 3 && !x.bad), g);
+  ok("hooks: ok and running Stop hooks are one chip of 3", g.some((x) => x.label === "Stop" && x.n === 3 && !x.bad), g);
+  ok("hooks: the failed Stop hook is its own chip", g.some((x) => x.label === "Stop" && x.n === 1 && x.bad), g);
+  ok("hooks: three chips in all", g.length === 3, g);
+  ok("hooks: the skipped label is left out", hookGroups([ch("a", "PreToolUse:Bash", "PreToolUse")], "PreToolUse:Bash").length === 0);
+  // The hooks row after a refused call does not repeat the card's hook,
+  // even when the refusal lands after the row.
+  const c = fresh();
+  apply(c, { op: "event", event: { seq: 1, kind: "tool_call", id: "t1", name: "Bash", input: { command: "echo DENYME" } } as Ev });
+  apply(c, { op: "event", event: { seq: 2, kind: "hook", hook_id: "h1", name: "PreToolUse:Bash", event: "PreToolUse", outcome: "success" } as Ev });
+  const row = c.items[c.items.length - 1];
+  ok("hooks: before the refusal nothing is skipped", row.k === "hooks" && refusedHook(c, row) === "");
+  const ch2 = apply(c, { op: "event", event: { seq: 3, kind: "hook_outcome", tool_use_id: "t1", decision: "block", reason: "PreToolUse:Bash hook error: demo-guard: no." } as Ev });
+  ok("hooks: the refusal redraws the row after the card", ch2.items.has(row.key), [...ch2.items]);
+  ok("hooks: the card's hook is skipped in that row", refusedHook(c, row) === "PreToolUse:Bash");
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

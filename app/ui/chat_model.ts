@@ -379,6 +379,8 @@ function event(c: Chat, e: Ev, ch: Change): void {
       if (!t) return;
       t.hook = { decision: str(e.decision), reason: str(e.reason), raw: rawOf(e) };
       touched(t.key);
+      const next = c.items[c.items.indexOf(t) + 1];
+      if (next?.k === "hooks" && c.items.indexOf(t) >= 0) touched(next.key);
       return;
     }
     case "hook": {
@@ -788,6 +790,42 @@ export function oldestWaiting(c: Chat): string | null {
 export function hookParts(reason: string): { on: string; message: string } {
   const m = /^([A-Za-z]+(?::[^\s]+)?) hook (?:error|blocked|denied)?:?\s*([\s\S]*)$/.exec(reason.trim());
   return m ? { on: m[1], message: m[2].trim() } : { on: "", message: reason.trim() };
+}
+
+type HookChip = Extract<Item, { k: "hooks" }>["chips"][number];
+
+/** A hook's label: Claude names one by its event (PreToolUse:Bash, Stop),
+ *  so the event is said once. */
+export function hookLabel(c: HookChip): string {
+  return c.name === c.event || c.name.startsWith(`${c.event}:`) ? c.name : `${c.event} · ${c.name}`;
+}
+
+/** A row of hooks as drawn: one chip per label, with how many ran, since
+ *  every plugin hooked on one event reports on its own (four plugins on
+ *  PreToolUse are four hook lines for one call). Failures are a chip of
+ *  their own. `skip` is a label a refused call's card already shows. */
+export function hookGroups(chips: HookChip[], skip = ""): { label: string; n: number; bad: boolean; lines: string[] }[] {
+  const out = new Map<string, { label: string; n: number; bad: boolean; lines: string[] }>();
+  for (const c of chips) {
+    const label = hookLabel(c);
+    if (label === skip) continue;
+    const bad = !!c.outcome && c.outcome !== "success";
+    const at = `${bad ? "!" : ""}${label}`;
+    const g = out.get(at) ?? { label, n: 0, bad, lines: [] };
+    g.n++;
+    g.lines.push(`Hook ${c.name} on ${c.event}: ${c.outcome || "running"}`);
+    out.set(at, g);
+  }
+  return [...out.values()];
+}
+
+/** The hook a refused call's card already names, when `row` is the hooks
+ *  row right after that call: its chip would say it twice. */
+export function refusedHook(c: Chat, row: Item): string {
+  const i = c.items.indexOf(row);
+  const t = i > 0 ? c.items[i - 1] : undefined;
+  if (t?.k !== "tool" || !t.hook || t.hook.decision === "allow" || t.hook.decision === "approve") return "";
+  return hookParts(t.hook.reason).on;
 }
 
 // ---- the slash menu ----
