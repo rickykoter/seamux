@@ -13,5 +13,5 @@ libc = "0.2"
 regex = "1"
 # Bundled: FTS5 is always there, whatever libsqlite3 the machine has. The file
 # it writes is the same SQLite 3 format Python's sqlite3 reads.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 sha1_smol = "1"

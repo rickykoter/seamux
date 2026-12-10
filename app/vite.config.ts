@@ -12,7 +12,7 @@ export default defineConfig({
     outDir: "../dist",
     emptyOutDir: true,
     target: "safari16",
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         main: "ui/index.html",
         guest: "ui/guest.html",

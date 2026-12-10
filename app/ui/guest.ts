@@ -110,7 +110,7 @@ function withWebgl(t: Terminal, lost?: () => void): void {
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (term.options.theme = colours(cursorDimmed)));
 
 const enc = new TextEncoder();
-const sendKeys = (b: Uint8Array) => {
+const sendKeys = (b: Uint8Array<ArrayBuffer>) => {
   if (!canType(screen) || ws?.readyState !== WebSocket.OPEN) return;
   // Raw keys only with the turn: without it, say who has the keys.
   if (!hasTurn(screen, holder)) {

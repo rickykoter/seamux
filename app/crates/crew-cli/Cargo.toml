@@ -13,6 +13,6 @@ crew-store = { path = "../crew-store" }
 serde_json.workspace = true
 libc = "0.2"
 # The two terminal UIs (crew-sweep's raw key, crew-resume's finder), drawn by hand (ADR: no widget framework).
-crossterm = { version = "0.28", default-features = false, features = ["events"] }
+crossterm = { version = "0.29", default-features = false, features = ["events"] }
 
 [dev-dependencies]

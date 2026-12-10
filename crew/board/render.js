@@ -1527,8 +1527,8 @@ function __boardRender(d, env) {
       lede.className = (notes.length && notes[0].shown === false ? "skip" : "") +
         (waving ? (notes[0].shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
     }
-    var body = $("news-body");
-    if (body) body.innerHTML = notes.map(function (n) {
+    var newsBody = $("news-body");
+    if (newsBody) newsBody.innerHTML = notes.map(function (n) {
       var tier = NOTE_TIER[n.kind] || "quiet";
       var skip = n.shown === false;
       // The clock time it came, not "2m ago": a quiet board is not pushed
