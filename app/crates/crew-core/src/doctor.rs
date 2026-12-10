@@ -1525,14 +1525,23 @@ mod tests {
         let sid = "cccccccc-2222-4333-8444-555555555555";
         f.pane_file(&shell, &ws, sid, "idle");
         f.transcript(&wt, sid);
-        std::thread::sleep(std::time::Duration::from_millis(1200));
+        // Wait for both panes' processes to start: under load, login-sh can
+        // take more than a fixed sleep to exec sleep, leaving only a shell on
+        // the busy pane's tty.
+        let busy_target = t.target(&busy).unwrap().unwrap();
+        let target = t.target(&shell).unwrap().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while tmux::program_on(&busy_target, "sleep") != Some(true) || tmux::program_on(&target, "claude") != Some(false) {
+            assert!(std::time::Instant::now() < end, "pane processes never started");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         // sleep is the foreground of the second pane: nothing is typed there.
         let e = f.d.fix(&format!("claude-exited:{}", busy.to_uppercase()), "fresh", false).unwrap_err();
         assert!(e.contains("sleep") && e.contains("nothing was typed"), "{e}");
         f.d.fix(&format!("claude-exited:{}", shell.to_uppercase()), "resume", false).unwrap();
-        let target = t.target(&shell).unwrap().unwrap();
         let mut seen = String::new();
-        for _ in 0..30 {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < end {
             seen = screen(&target);
             if seen.contains(&format!("claude --resume {sid}")) {
                 break;
