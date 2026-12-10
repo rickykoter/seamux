@@ -11,6 +11,10 @@
 .chat-view { display: flex; flex-direction: column; min-height: 0; background: var(--ef-bg); color: var(--ef-text); font-size: var(--fs-3); line-height: 1.45; }
 .chat-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 10px; outline: none; }
 .chat-feed:focus-visible { box-shadow: inset 0 0 0 2px var(--role-focus); }
+/* The feed scrolls; its entries never shrink to fit it (a tool card with
+   overflow: hidden would otherwise squash to its border once the feed
+   overflows, and an opened fold would be clipped). */
+.chat-feed > * { flex-shrink: 0; }
 
 /* Messages. */
 .chat-msg-u { align-self: flex-end; max-width: 78%; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
@@ -67,9 +71,10 @@ h4.chat-md-h { font-size: var(--fs-3); }
 
 /* Hook chips, separators, turn ends. */
 .chat-hooks, .chat-card-opts { display: flex; gap: 6px; flex-wrap: wrap; }
+.chat-hooks[hidden] { display: none; }
 .chat-chip { display: inline-flex; align-items: center; font-size: var(--fs-1); color: var(--ef-text-dim); border: 1px solid var(--ef-line2); border-radius: 20px; padding: 1px 8px; }
-.chat-hooks .chat-chip { color: var(--ef-text-green); }
-.chat-hooks .chat-chip.bad { color: var(--ef-text-red); }
+.chat-hooks .chat-chip { color: var(--ef-text-faint); border-color: transparent; background: var(--ef-bg1); }
+.chat-hooks .chat-chip.bad { color: var(--ef-text-red); border-color: var(--ef-text-red); background: none; }
 .chat-sep { display: flex; align-items: center; gap: 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .chat-sep::before, .chat-sep::after { content: ""; flex: 1; border-top: 1px solid var(--ef-line); }
 .chat-end { font-size: var(--fs-2); color: var(--ef-text-faint); }
@@ -84,7 +89,7 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-card-st { margin: 0; font-size: var(--fs-1); color: var(--ef-text-faint); }
 
 /* Below the feed. */
-.chat-dock { border-top: 1px solid var(--ef-line); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--ef-bg); }
+.chat-dock { position: relative; border-top: 1px solid var(--ef-line); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--ef-bg); }
 .chat-gone { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--ef-bg-red); color: var(--ef-text-red); font-size: var(--fs-2); }
 .chat-gone[hidden], .chat-held-line[hidden], .chat-queue[hidden] { display: none; }
 .chat-gone > span { flex: 1; }
@@ -173,8 +178,8 @@ h4.chat-md-h { font-size: var(--fs-3); }
 
 /* Under the box: the model and mode pills, Stop, and the keys. */
 .chat-compose-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chat-pills { display: flex; align-items: center; gap: 6px; }
-.chat-pill { font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 4px; }
+.chat-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.chat-pill { min-width: 0; max-width: 100%; font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 4px; }
 .chat-pill:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .chat-stop { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
 .chat-stop[hidden] { display: none; }
@@ -191,3 +196,8 @@ h4.chat-md-h { font-size: var(--fs-3); }
 /* An older relay: like the gone bar, quieter. */
 .chat-old { background: var(--ef-bg1); color: var(--ef-text-dim); }
 .chat-restart:disabled { opacity: 0.5; cursor: default; }
+
+/* Over the feed's foot while it is scrolled up: back to the latest. */
+.chat-latest { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); z-index: 2; }
+.chat-latest[hidden] { display: none; }
+.chat-latest:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
