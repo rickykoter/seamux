@@ -206,7 +206,7 @@ that host can show it.
 | host | detected by | pages | plan state |
 |---|---|---|---|
 | the regatta app's own tmux | `SEAMUX_PANE_ID` | crew's server; the app's Dock lists the plan, reviews and questions beside the terminal, so nothing opens, and a pick on a question page is typed into the pane through tmux | `~/.claude` |
-| an Orca terminal | `ORCA_WORKTREE_ID` | the plugin's own server; the page opens in an Orca browser tab beside the terminal, one tab each for plans, reviews, questions and charts, so a later page of the same kind loads in its tab | `~/.claude` |
+| an Orca terminal or agent pane | `ORCA_WORKTREE_ID` or `ORCA_AGENT_SESSION_ID` | the plugin's own server; the page opens in an Orca browser tab beside the terminal, one tab each for plans, reviews, questions and charts, so a later page of the same kind loads in its tab | `~/.claude` |
 | Claude desktop | `CLAUDE_CODE_ENTRYPOINT` | the plugin's own server; Claude opens it in the app's browser pane | `~/.claude` |
 | a terminal | none of the others | the plugin's own server; you open the printed link | `~/.claude` |
 | claude.ai/code cloud | `CLAUDE_CODE_REMOTE=true` | no live page; a review is shared as an Artifact | the repo, under `.seamux/state/` (kept out of git) |
@@ -824,7 +824,10 @@ runs `deep-plan install-repo` and `lookout install-repo` once and commits
 `.claude/`; [docs/ADOPTING.md](docs/ADOPTING.md) walks through it.
 
 [Orca](https://orca.dev) runs the real `claude` binary in each worktree's
-terminal, so it loads the plugins you installed with `./install.sh --no-crew`.
+terminal and in its agent panes, so it loads the plugins you installed with
+`./install.sh --no-crew`. An agent pane sets `ORCA_AGENT_SESSION_ID` but not
+`ORCA_WORKTREE_ID`, and counts as Orca too
+([ADR 0139](docs/adr/0139-an-orca-agent-pane-is-the-orca-host-detected-by-orca-agent-se.md)).
 Pages open through Orca's own `orca` CLI, which it puts on the terminal's
 `PATH`; `deep-plan doctor` names the copy it found. Orca starts Claude with
 `--dangerously-skip-permissions` by default, and the deep-plan gate and

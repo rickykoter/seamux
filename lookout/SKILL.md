@@ -48,8 +48,10 @@ It prints the review id, the page and the store, and shows the page where
 this session can. The page line says `served at <url>
 (host: …)`. In the regatta app crew serves it and the Dock shows it beside
 the terminal; elsewhere lookout's own server does. In Claude desktop open
-that URL in the browser pane with `preview_start`, and in a plain terminal give the
-person the link. A remote host has no live page. `--no-open` skips the
+that URL in the browser pane with `preview_start`. In Orca (a terminal or an
+agent pane) lookout opens it in the worktree's review tab itself, and the
+line says so; if it says `not opened in Orca`, give the link. In a plain
+terminal give the person the link. A remote host has no live page. `--no-open` skips the
 page, `--json` prints the same as JSON, `--id` names the review yourself.
 
 The working tree is read through a scratch git index, never the real one:

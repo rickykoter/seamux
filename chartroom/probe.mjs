@@ -306,7 +306,8 @@ if (want("host: the copy agrees with lookout's")) {
       { SEAMUX_BACKEND: "tmux", SEAMUX_WORKSPACE_ID: "s", CMUX_WORKSPACE_ID: "c", CMUX_SURFACE_ID: "x" },
       { CMUX_WORKSPACE_ID: "c", CMUX_SURFACE_ID: "x" },
       { ORCA_WORKTREE_ID: "R1::/w" }, { ORCA_WORKTREE_ID: "R1::/w", CLAUDE_CODE_REMOTE: "true" },
-      { ORCA_WORKTREE_ID: "R1::/w", SEAMUX_PANE_ID: "p" }, { SEAMUX_HOST: "orca" }, { TERM_PROGRAM: "Orca" }];
+      { ORCA_WORKTREE_ID: "R1::/w", SEAMUX_PANE_ID: "p" }, { SEAMUX_HOST: "orca" }, { TERM_PROGRAM: "Orca" },
+      { ORCA_AGENT_SESSION_ID: "S1" }, { ORCA_AGENT_SESSION_ID: "S1", CLAUDE_CODE_REMOTE: "true" }];
     for (const env of cases) {
       ok("host: detectHost agrees on " + JSON.stringify(env), JSON.stringify(H.detectHost(env)) === JSON.stringify(L.detectHost(env)));
       ok("host: sessionIds agrees on " + JSON.stringify(env), JSON.stringify(H.sessionIds(env)) === JSON.stringify(L.sessionIds(env)));

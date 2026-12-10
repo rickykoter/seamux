@@ -6496,6 +6496,11 @@ if (want("host detection")) {
     [{ SEAMUX_HOST: "orca" }, "orca"],
     [{ SEAMUX_HOST: "terminal", ORCA_WORKTREE_ID: "R1::/w" }, "terminal"],
     [{ TERM_PROGRAM: "Orca" }, "terminal"],
+    // An Orca agent pane (ADR 0139): ORCA_AGENT_SESSION_ID, same place in the order.
+    [{ ORCA_AGENT_SESSION_ID: "S1" }, "orca"],
+    [{ ORCA_AGENT_SESSION_ID: "S1", CLAUDE_CODE_REMOTE: "true" }, "remote"],
+    [{ ORCA_AGENT_SESSION_ID: "S1", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" }, "orca"],
+    [{ SEAMUX_HOST: "terminal", ORCA_AGENT_SESSION_ID: "S1" }, "terminal"],
   ];
   for (const [env, want] of HOST_TABLE) {
     const got = HOST.detectHost(env), twin = HOST_TWIN.detectHost(env);

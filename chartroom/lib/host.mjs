@@ -10,6 +10,7 @@
 //   SEAMUX_PANE_ID set                                seamux (the app's own tmux)
 //   CLAUDE_CODE_REMOTE=true                           remote (documented)
 //   ORCA_WORKTREE_ID set                              orca (a terminal Orca manages)
+//   ORCA_AGENT_SESSION_ID set                         orca (an Orca agent pane, ADR 0139)
 //   CLAUDE_CODE_ENTRYPOINT desktop values             desktop (undocumented; may move)
 //   anything else                                     terminal
 //
@@ -31,6 +32,8 @@ export function detectHost(env = process.env) {
   if (env.CLAUDE_CODE_REMOTE === "true") return { host: "remote", why: "CLAUDE_CODE_REMOTE=true" + note };
   // Orca sets ORCA_WORKTREE_ID only in a terminal it manages (ADR 0138).
   if (env.ORCA_WORKTREE_ID) return { host: "orca", why: "ORCA_WORKTREE_ID is set" + note };
+  // Orca's agent panes set ORCA_AGENT_SESSION_ID but not ORCA_WORKTREE_ID (ADR 0139).
+  if (env.ORCA_AGENT_SESSION_ID) return { host: "orca", why: "ORCA_AGENT_SESSION_ID is set" + note };
   const ep = env.CLAUDE_CODE_ENTRYPOINT || "";
   if (DESKTOP_ENTRYPOINTS.includes(ep)) return { host: "desktop", why: "CLAUDE_CODE_ENTRYPOINT=" + ep + note };
   return { host: "terminal", why: "no seamux, remote, orca or desktop signal" + note };
