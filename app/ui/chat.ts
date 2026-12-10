@@ -340,7 +340,7 @@ export class ChatView {
     });
     this.feed.addEventListener("pointerdown", (e) => (this.pressed = e.target as Node));
     // Cleared after the click the press makes has run.
-    window.addEventListener("pointerup", () => setTimeout(() => (this.pressed = null)));
+    for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => setTimeout(() => (this.pressed = null)));
     this.sizes.observe(this.feed);
     this.drawDock();
   }

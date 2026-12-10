@@ -379,8 +379,10 @@ function event(c: Chat, e: Ev, ch: Change): void {
       if (!t) return;
       t.hook = { decision: str(e.decision), reason: str(e.reason), raw: rawOf(e) };
       touched(t.key);
-      const next = c.items[c.items.indexOf(t) + 1];
-      if (next?.k === "hooks" && c.items.indexOf(t) >= 0) touched(next.key);
+      // A subagent's call is not a top-level entry: no row follows it there.
+      const at = c.items.indexOf(t);
+      const next = at >= 0 ? c.items[at + 1] : undefined;
+      if (next?.k === "hooks") touched(next.key);
       return;
     }
     case "hook": {

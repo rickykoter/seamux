@@ -71,6 +71,7 @@ h4.chat-md-h { font-size: var(--fs-3); }
 
 /* Hook chips, separators, turn ends. */
 .chat-hooks, .chat-card-opts { display: flex; gap: 6px; flex-wrap: wrap; }
+.chat-hooks[hidden] { display: none; }
 .chat-chip { display: inline-flex; align-items: center; font-size: var(--fs-1); color: var(--ef-text-dim); border: 1px solid var(--ef-line2); border-radius: 20px; padding: 1px 8px; }
 .chat-hooks .chat-chip { color: var(--ef-text-faint); border-color: transparent; background: var(--ef-bg1); }
 .chat-hooks .chat-chip.bad { color: var(--ef-text-red); border-color: var(--ef-text-red); background: none; }
