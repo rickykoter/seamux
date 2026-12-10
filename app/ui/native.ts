@@ -28,6 +28,7 @@ import { PaneCat } from "./panecat";
 import { LabPanel, labStore, ScrollStats, type LabStore } from "./scrolllab";
 import { onShown } from "./seen";
 import { ChatView } from "./chat";
+import { chatFlow } from "./chat_rail";
 
 // A page that starts (or reloads) owns no terminal yet: any its last life
 // left attached would keep its tmux client, and its size, for nothing.
@@ -1231,6 +1232,9 @@ export class TermSlot {
   private mode: "" | "plain" | "native" | "chat" = "";
   /** A chat pane's view, made the first time one is shown. */
   private chatView: ChatView | null = null;
+  /** Under the chat's composer: Claude's background shells there (the
+   *  terminal's own strip shows only with the Terminal toggle on). */
+  private chatBg: BgStrip | null = null;
   /** Beside the chat: its relay's terminal, while the toggle is on. */
   private side = document.createElement("div");
   private termOn = false;
@@ -1262,6 +1266,9 @@ export class TermSlot {
       if (this.mode === "chat" && this.termOn) {
         this.termOn = false;
         this.side.hidden = true;
+        // Its strip went with it: the chat's own tray shows the shells again.
+        this.chatBg?.watch(this.surface);
+        this.chatBg?.look();
         this.onMode();
       }
     };
@@ -1310,6 +1317,10 @@ export class TermSlot {
       this.native.show(this.surface);
       if (this.agent) this.native.agentState(this.agent.state, this.agent.since);
     } else this.native.stop();
+    // The chat's shells tray, unless the terminal beside it shows its own.
+    // Called once the chat is on the page, so its first read is not skipped.
+    this.chatBg?.watch(this.termOn ? "" : this.surface);
+    this.chatBg?.look();
   }
 
   /** The session the shown chat runs ("" when not a chat, or not known yet). */
@@ -1321,6 +1332,11 @@ export class TermSlot {
     if (!this.chatView) {
       this.chatView = new ChatView();
       this.chatView.onNote = (m) => this.onNote(m);
+      // Its phase rail, workflow cards and page follow.
+      chatFlow.attach(this.chatView);
+      // A shell stopped here leaves the tray; focus goes back to the composer.
+      this.chatBg = new BgStrip((t) => this.onNote(t), { dropStopped: true, refocus: () => this.chatView?.focus() });
+      this.chatView.el.append(this.chatBg.el, this.chatBg.list);
     }
     this.native.stop();
     this.native.shareChat(() => this.onHandover());
@@ -1348,6 +1364,7 @@ export class TermSlot {
     this.gen++;
     this.native.stop();
     this.chatView?.stop();
+    this.chatBg?.watch("");
     this.el.classList.remove("chat");
     this.mode = "";
     this.surface = "";
@@ -1386,6 +1403,7 @@ export class TermSlot {
     if (this.mode === "chat") {
       this.native.shareChat(null);
       this.chatView?.stop();
+      this.chatBg?.watch("");
       this.el.classList.remove("chat");
     }
     if (mode === "native") {

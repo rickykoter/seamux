@@ -60,6 +60,15 @@ function took(ms: number): string {
 
 const name = (s: Shell) => s.label || s.command;
 
+/** How a strip behaves where it is mounted. The chat's tray drops a shell
+ *  once stopped, and hands focus back to its composer. */
+export type BgOpts = {
+  /** Leave a cancelled shell out: the person stopped it, so it is done with. */
+  dropStopped?: boolean;
+  /** Where focus goes after a Stop, or when the person closes the list. */
+  refocus?: () => void;
+};
+
 export class BgStrip {
   /** The strip, under the terminal. */
   el = el("div", "pane-bgstrip");
@@ -76,11 +85,16 @@ export class BgStrip {
   private showing = new Set<string>();
   /** Shells sent a Stop, by id, and when: their button waits a moment for the end to show. */
   private stopping = new Map<string, number>();
+  /** Shells the person stopped here, with dropStopped: left out of every later read. */
+  private stopped = new Set<string>();
   /** What the list last drew: a poll that brings nothing new leaves it be. */
   private drawn = "";
   private gen = 0;
 
-  constructor(private say: (text: string) => void) {
+  constructor(
+    private say: (text: string) => void,
+    private opts: BgOpts = {},
+  ) {
     onShown(() => this.look());
     // A pane's record, or a tool use there, which can start a shell.
     void listen("hub:panes", () => this.look());
@@ -90,13 +104,17 @@ export class BgStrip {
     this.list.setAttribute("role", "dialog");
     this.list.setAttribute("aria-label", "Background shells");
     this.summary.type = "button";
-    this.summary.addEventListener("click", () => this.toggle());
+    this.summary.addEventListener("click", () => {
+      this.toggle();
+      if (!this.open) this.opts.refocus?.();
+    });
     this.el.append(this.summary);
     for (const e of [this.el, this.list]) e.addEventListener("mousedown", (ev) => ev.stopPropagation(), true);
     this.list.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         this.toggle(false);
+        this.opts.refocus?.();
       }
     });
   }
@@ -108,6 +126,9 @@ export class BgStrip {
     this.gen++;
     this.shells = [];
     this.showing.clear();
+    // Ids are the session's: another pane's may repeat them. A shell stopped
+    // here reads as cancelled when the pane comes back, and is left out then.
+    this.stopped.clear();
     this.toggle(false);
     this.draw();
     clearTimeout(this.timer);
@@ -128,7 +149,9 @@ export class BgStrip {
     const got = seen ? await invoke<Shell[]>("bg_shells", { surface, tails: this.open }).catch(() => null) : null;
     if (gen !== this.gen) return;
     if (got) {
-      this.shells = got;
+      // A shell stopped here stays gone, even from a read that was on its
+      // way before the stop landed.
+      this.shells = this.opts.dropStopped ? got.filter((s) => s.state !== "cancelled" && !this.stopped.has(s.id)) : got;
       this.draw();
     }
     clearTimeout(this.timer);
@@ -228,8 +251,18 @@ export class BgStrip {
           };
           void invoke<number>("bg_stop", { surface: this.surface, id: s.id }).then(
             (n) => {
-              if (n) this.say(`Sent stop to ${name(s)} (${n} process${n === 1 ? "" : "es"})`);
-              else {
+              if (n) {
+                this.say(`Sent stop to ${name(s)} (${n} process${n === 1 ? "" : "es"})`);
+                // Stopped by the person: it leaves this list now, and the
+                // strip with it once none is left; focus goes back.
+                if (this.opts.dropStopped) {
+                  this.stopping.delete(s.id);
+                  this.stopped.add(s.id);
+                  this.shells = this.shells.filter((x) => x.id !== s.id);
+                  this.draw();
+                  this.opts.refocus?.();
+                }
+              } else {
                 this.say("Found no process of it to stop");
                 again();
               }

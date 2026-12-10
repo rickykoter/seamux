@@ -16,6 +16,7 @@ import { placeFor } from "./linkroute";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
+import { chatFlow } from "./chat_rail";
 
 type IntentServer = { origin: string | null; up: boolean; reason: string | null };
 
@@ -707,6 +708,8 @@ type Tab = {
   shown?: Shown;
   /** A local web page's URL, framed as it is (openWeb). */
   web?: string;
+  /** An element the app draws (chat_phase.ts's phase surfaces), shown as it is. */
+  own?: HTMLElement;
   /** Where the side column's icon sends it (panelinks.ts openElsewhere). */
   away?: Away | null;
   /** Where its page says it is (inject/nav.js), and how far down to go once it loads. */
@@ -1029,7 +1032,7 @@ export class Sheet {
     }
     if (show === "wake") this.select(WAKE, true);
     else if (show === "plan") {
-      const plan = this.tabs.find((t) => t.kind === "plan");
+      const plan = planTab(this.tabs);
       if (plan) this.select(plan.key, true);
     }
   }
@@ -1060,10 +1063,10 @@ export class Sheet {
         this.followDir();
         // The sheet was entered before its pages were known: start on one now.
         if (!this.active) this.pickTab();
-        // A page that just opened comes forward over the Wake, and one that
-        // waits on you (an ask) over a tab the sheet picked by itself; never
-        // over a page the person picked.
-        else if (this.active === WAKE) this.raise(fresh);
+        // A page that just opened comes forward over a Wake the sheet picked,
+        // and one that waits on you (an ask) over a tab the sheet picked by
+        // itself; never over a tab the person picked, the Wake included.
+        else if (this.active === WAKE && !this.byHand) this.raise(fresh);
         else if (!this.byHand) this.raise(fresh.filter((p) => p.waiting));
       }
     });
@@ -1212,6 +1215,11 @@ export class Sheet {
     this.body.classList.toggle("with-chat", !!t);
     this.fold();
     if (t) this.chat.show(t, this.paneTiles());
+    // The chat's workflow views follow this pane, in this sheet. Read again:
+    // show() can take a chat just started and redraw for it (onPick), and
+    // placing `t` after that would put the rail back on the old pane.
+    const now = this.tile();
+    chatFlow.place(this, now?.view === "chat" ? now : undefined);
   }
 
   /** Show a file's content: images as an image, HTML with scripts off, PDFs framed. */
@@ -1266,6 +1274,36 @@ export class Sheet {
     this.select(key, true);
   }
 
+  // ---- hooks for the chat's workflow views (chat_rail.ts, chat_phase.ts) ----
+
+  /** Keep a tab `key` holding `el`, an element the app draws, under `kind`'s
+   *  group, without showing it. A second call updates its label. */
+  surface(key: string, kind: string, label: string, el: HTMLElement): void {
+    const t = this.tabs.find((x) => x.key === key);
+    if (t) {
+      if (t.label !== label) {
+        t.label = label;
+        this.drawTabs();
+      }
+      return;
+    }
+    this.addTab({ key, kind, label, state: "", waiting: false, now: false, el: null, own: el });
+    this.drawTabs();
+  }
+
+  /** Show tab `key` because the session's phase moved there: not over a tab
+   *  the person picked (`hand` is their own click on the rail), and never
+   *  moving focus. False while no such tab is open yet. */
+  follow(key: string, hand = false): boolean {
+    const t = this.tabs.find((x) => x.key === bareOf(key));
+    if (!t) return false;
+    if (this.active === t.key) return true;
+    if (this.byHand && !hand) return true;
+    if (hand) this.pageHidden = false;
+    this.select(t.key, hand);
+    return true;
+  }
+
   /** Open the sheet for a place: another place starts its tabs afresh. */
   private enter(place: { workspace?: string; dir?: string }, pick = true): void {
     // The same workspace is the same place, however a caller names it.
@@ -1308,7 +1346,7 @@ export class Sheet {
   private pickTab(): void {
     if (this.active && this.tabs.some((t) => t.key === this.active)) return;
     const pages = this.tabs.filter((t) => t.key !== WAKE);
-    const t = pages.find((x) => x.kind === "plan") ?? pages.find((x) => x.waiting) ?? pages[0];
+    const t = planTab(pages) ?? pages.find((x) => x.waiting) ?? pages[0];
     this.select((t ?? this.tabs.find((x) => x.key === WAKE))?.key ?? WAKE);
   }
 
@@ -1354,6 +1392,8 @@ export class Sheet {
     this.byHand = false;
     this.picked = "";
     this.pageHidden = false;
+    // The chat's phase pages went with the tabs: each pane follows its phase again.
+    chatFlow.forget();
   }
 
   /** The tabs: the Wake, this workspace's open pages, then the rest opened here. */
@@ -1959,6 +1999,11 @@ export class Sheet {
     box.className = "sheet-pane";
     t.el = box;
     this.stack.append(box);
+    if (t.own) {
+      box.classList.add("own");
+      box.append(t.own);
+      return;
+    }
     if (t.web) {
       const url = t.web;
       const bar = document.createElement("div");
@@ -2121,6 +2166,12 @@ function needsYou(n = 1): HTMLElement {
 function pageAway(p: { path: string; workspace?: string } | null): Away | null {
   if (!p || p.path.startsWith("/scenarios/")) return null;
   return { kind: "page", path: p.path, workspace: p.workspace };
+}
+
+/** The plan's tab: its page, over a chat's plan-before-render surface (a
+ *  "flow:" key, chat_rail.ts), which shares its group. */
+function planTab<T extends { kind: string; key: string }>(tabs: T[]): T | undefined {
+  return tabs.find((t) => t.kind === "plan" && !t.key.startsWith("flow:")) ?? tabs.find((t) => t.kind === "plan");
 }
 
 /** A page path without its query or fragment: the tab it is. */

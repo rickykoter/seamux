@@ -69,6 +69,7 @@ macro_rules! handlers {
             crate::chat_app::chat_detach,
             crate::chat_app::chat_reset,
             crate::chat_app::chat_resume, crate::chat_app::chat_to_terminal, crate::chat_app::chat_from_terminal, crate::chat_app::chat_restart,
+            crate::chat_flow_app::flow_plan, crate::chat_flow_app::flow_open_gate, crate::chat_flow_app::flow_check_run, crate::chat_flow_app::flow_grade, crate::chat_flow_app::flow_review, crate::chat_flow_app::flow_finding_op, crate::chat_flow_app::flow_chart,
             crate::chat_app::chat_send,
             crate::chat_app::chat_answer,
             crate::chat_app::chat_cancel,
@@ -154,6 +155,7 @@ macro_rules! handlers {
 }
 
 mod chat_app;
+mod chat_flow_app;
 mod bg_app;
 mod board_app;
 #[cfg(feature = "bridge")]

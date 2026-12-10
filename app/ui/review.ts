@@ -663,10 +663,11 @@ export class ReviewView {
   }
 
   /** A pull request, from the Wake's Lookout button on its card: its review
-   *  (or its PR row) picked, at the stage it has reached. */
-  async focusPr(cwd: string, url: string): Promise<void> {
+   *  (or its PR row) picked, at the stage it has reached, or at `stage`
+   *  (a chat's Ship surface opens Merge, where Ship it lives). */
+  async focusPr(cwd: string, url: string, stage?: Stage): Promise<void> {
     const u = url.toLowerCase();
-    await this.focusPrBy((p) => p.url.toLowerCase() === u, cwd);
+    await this.focusPrBy((p) => p.url.toLowerCase() === u, cwd, stage);
   }
 
   /** The PR row that matches, in cwd's workspace when there are two. A stage

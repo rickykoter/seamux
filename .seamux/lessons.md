@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L31 -->
+<!-- next: L32 -->
 
 ## L1
 applies: **
@@ -179,3 +179,9 @@ applies: app/crates/**
 from: chat-pane inc 8 (retry c2add044a), 2026-12-09
 
 Test a long-running process through the path that starts it for real (its CLI main), not only its library entry: setup there, like a blocked signal mask that a child inherits, changes behavior library tests never see.
+
+## L31
+applies: app/ui/**, docs/demo/**
+from: chat-workflow inc 6 (retry c1752d886), 2026-12-09
+
+Before a scenarios check, drive each scenario's promise on the demo as the person meets it: what is gone after an action, what covers what, where focus lands, and that the demo holds every case the promise names. Check what is drawn against the spec's words, not the design chart.

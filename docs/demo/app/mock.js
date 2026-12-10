@@ -56,6 +56,12 @@ const params = new URLSearchParams(location.search);
 const intentArg = params.get("intent") ?? "";
 const boardFromIntent = params.get("board") === "intent";
 const backend = "tmux";
+/** ?chat=plan: the chat workspace has no plan yet, and its first message
+ *  starts one (chat_rail.ts's Plan step and the Plan draft tab). */
+const chatPlanning = params.get("chat") === "plan";
+// ?chat=spike, quick or ship: coupons-ui's chat as a read-only spike, a quick
+// fix without a plan, or a delivered plan with its PR (chat_phase.ts's surfaces).
+const chatMode = ["spike", "quick", "ship"].includes(params.get("chat") ?? "") ? params.get("chat") : "";
 /** Surfaces of the panes that are not native (?plain=<workspace keys>). */
 const plainPanes = new Set((params.get("plain") ?? "").split(",").filter(Boolean).map((k) => byKey[k]?.surface).filter(Boolean));
 const demoCfg = window.__SEAMUX_DEMO__ ?? { intentPort: 0 };
@@ -149,6 +155,9 @@ function questionBox(sel) {
 }
 
 const W = byKey;
+// ?chat=plan: search-index has a chat pane too, one whose Claude started no
+// background shell, so its tray stays hidden while coupons-ui's shows.
+if (chatPlanning) W.search.chat = { surface: "8D3B4FAA-96E5-4A3E-8B4D-3F6A8B0C2D45" };
 pane(W.checkout.surface, {
   body: () => [
     ...welcome(W.checkout),
@@ -519,11 +528,31 @@ function wakeRows() {
 }
 const strip = ({ _ws, _at, ...r }) => r;
 
-const plans = () => ws.filter((w) => w.plan).map((w) => ({ ws: w.id, ...w.plan, touched: ago(Math.min(w.sinceMin, 30)) }));
+// How far ?chat=plan's story has played, as views.rs would see it: 0 none,
+// 1 deep-plan started, 2 rendered (the plan at its alignment check), 3 its
+// first increment under a lookout review. chatStart moves it.
+let planStory = 0;
+// A chat that plans from scratch has no plan until it renders; one working
+// without a plan has none; one at Ship has delivered its plan.
+// The demo's stories are coupons-ui's chat; another chat pane keeps its plan.
+const chatPlan = (w) => {
+  if (!w.chat || w.key !== "ui") return {};
+  if (chatMode === "ship") return { phase: "delivery", done: 2, n: 2, open: false };
+  if (chatPlanning && planStory === 2) return { phase: "review", done: 0, n: 0, open: false };
+  if (chatPlanning && planStory >= 3) return { phase: "working", done: 0, n: 1, open: true };
+  return {};
+};
+const planHidden = (w) => !!w.chat && w.key === "ui" && ((chatPlanning && planStory < 2) || chatMode === "spike" || chatMode === "quick");
+const plans = () => ws.filter((w) => w.plan && !planHidden(w))
+  .map((w) => ({ ws: w.id, ...w.plan, ...chatPlan(w), touched: ago(Math.min(w.sinceMin, 30)) }));
+// The workspaces' PRs as views.rs briefs them: ?chat=ship's coupons-ui has one.
+const prBriefs = () => (chatMode === "ship" ? { [W.ui.id]: { n: "46", state: "open", ci: "pass" } } : {});
 const reviews = () =>
   [
     { ws: W.api.id, id: "rv-coupons-inc1", plan: "demo-coupons", inc: 1, open: 0, addressed: 1, closed: 3, since: ago(66) },
     { ws: W.search.id, id: "rv-search-41", plan: "search-index", inc: 3, open: 0, addressed: 0, closed: 4, since: ago(43) },
+    // ?chat=plan's lookout open, once its third turn has played.
+    ...(chatPlanning && planStory >= 3 ? [flowReviewBrief()] : []),
   ].filter((r) => ws.some((w) => w.id === r.ws));
 const inc = (n, title, status, checks, review, by) => ({ n, title, status, checks, review, by });
 const families = () => [
@@ -553,10 +582,19 @@ const PAGE_LIST = [
   ["ui", "plan", "/plan/coupons-ui", "coupons-ui", "working inc 1/2", false],
   ["search", "plan", "/plan/search-index", "search-index", "done", false],
 ];
+// The pages ?chat=plan's story opens as it plays: the plan's review page once
+// rendered, then the lookout review it opened.
+const storyPages = () => !chatPlanning ? [] : [
+  ...(planStory === 2 ? [["ui", "plan", "/plan/coupons-ui.review.html", "coupons-ui", "alignment check", true]] : []),
+  ...(planStory >= 3 ? [["ui", "review", "/review/coupons-ui-inc1", "coupons-ui inc 1", "1 open", true]] : []),
+];
+// coupons-ui's working plan page, while its chat has no plan yet or shows
+// it at the alignment check (one plan tab at a time, as views.rs sends).
+const planPageHidden = () => (chatPlanning && planStory < 3) || chatMode === "spike" || chatMode === "quick";
 // Every workspace's open pages, as views.rs sends them: framed from the
 // stand-in's placeholder unless a real intent server is given (PAGES).
 const pages = () =>
-  PAGE_LIST.filter(([k]) => ws.some((w) => w.key === k)).map(([k, kind, path, label, state, waiting]) => ({ ws: byKey[k].id, kind, path, label, state, waiting, since: ago(10), root: treeOf(byKey[k]) }));
+  PAGE_LIST.filter(([k, kind]) => !(k === "ui" && kind === "plan" && planPageHidden())).concat(storyPages()).filter(([k]) => ws.some((w) => w.key === k)).map(([k, kind, path, label, state, waiting]) => ({ ws: byKey[k].id, kind, path, label, state, waiting, since: ago(10), root: treeOf(byKey[k]) }));
 let tucked = [
   { path: `${TREES}/legacy-cart`, level: "tuck", at: ago(60 * 26), name: "legacy-cart", branch: "sam/legacy-cart", workspaces: [], waiting: false, last: ago(60 * 26) },
   { path: `${TREES}/gift-cards`, level: "tuck", at: ago(60 * 50), name: "gift-cards", branch: "sam/gift-cards", workspaces: [], waiting: false, last: ago(60 * 49) },
@@ -572,6 +610,7 @@ function viewsFrame() {
     history: history(),
     plans: plans(),
     reviews: reviews(),
+    pr: prBriefs(),
     tucked,
     families: families(),
     pages: pages(),
@@ -732,6 +771,23 @@ const SHIP = {
         last: "pushed round 1 (3c8e1f0a): the rename handler skipped archived products", refused: { count: 0, last: [] } } },
   },
 };
+// ?chat=ship: coupons-ui delivered its plan and opened #46, green, at
+// auto-pr; its watch is on round 1. The chat's Ship surface reads this, and
+// its Merge in Lookout opens #46 at the Merge stage.
+if (chatMode === "ship") {
+  PRS.push(prRow(W.ui, { n: 46, title: "Coupon field on the checkout form", state: "open", review: "APPROVED", checks: { fail: 0, run: 0, pass: 5, gate: 0, unseen: 0 } }));
+  SHIP[treeOf(W.ui)] = {
+    plan: "coupons-ui", level: "auto-pr", levelBy: "web/** (auto-pr)", policy: { source: "origin/main", ref: "origin/main", why: "" },
+    gates: [{ gate: "ci", ok: true, info: true, why: "5 passed, 0 running, 0 failed" }],
+    action: "none", waits: [], say: "at auto-pr, PR #46 is open for a person to merge: ship --merge on their word",
+    pr: { number: 46, url: prUrl(46), state: "OPEN", draft: false },
+    watch: { level: "fix", ask: "fix", cap: "fix", capBy: "web/** (fix)",
+      record: { status: "running", why: "", pr: 46, level: "fix", rounds: 1, maxRounds: 3, spend: "$0.80 of $5", startedAt: iso(ago(12)),
+        last: "retried the flaky e2e job once; it passed", refused: { count: 0, last: [] } } },
+  };
+  // The demo chat's folder is its fixtures' /work: the surface asks by it.
+  SHIP["/work"] = SHIP[treeOf(W.ui)];
+}
 // The held commands in the demo (held_app.rs). Claude's gh pr merge in the
 // docs pane: "Run and allow" adds its PR to the session's merge allow; an
 // approval would be copy only, with no allow. And in the coupons-ui pane,
@@ -881,6 +937,14 @@ const bgShells = new Map([
       tail: " ✓ test/coupons.test.js (9 tests) 41ms\n Test Files  1 passed (1)\n      Tests  9 passed (9)" },
   ]],
 ]);
+// The chat pane's Claude started its dev server in the background (the tray
+// under the composer shows it). In ?chat=plan it starts it in the first turn
+// (chatEmit adds it as that Bash call plays); in every other demo it already
+// runs.
+const CHAT_SURFACE = "7C2A3E99-85D4-4F2D-9A3C-2E5F7A9B1C34";
+const chatDevShell = (at) => ({ id: "c1", command: "npm run dev -- --port 5174", label: "npm run dev", state: "running", exit: null, at, ended: null,
+  tail: "  VITE v5.4.2  ready in 380 ms\n  ➜  Local:   http://localhost:5174/" });
+if (!chatPlanning) bgShells.set(CHAT_SURFACE, [chatDevShell(ago(4))]);
 const shellsOf = (surface, tails) => (bgShells.get(surface) ?? []).map((s) => (tails ? s : { ...s, tail: undefined }));
 function stopShell(surface, id) {
   const s = (bgShells.get(surface) ?? []).find((x) => x.id === id);
@@ -1464,11 +1528,109 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
-const chatTurns = () => [CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI];
+const chatTurns = () =>
+  chatMode ? [{ spike: CHAT_SPIKE, quick: CHAT_QUICK, ship: CHAT_SHIP }[chatMode]]
+  : (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART, CHAT_PEER_BOSUN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
+// ?chat=spike: reads, a search, a scratch file outside the repo, an answer.
+// The demo chat works in /work, as its recorded fixtures say (their init).
+const UI_TREE = "/work";
+const chatTurn = (id, calls, text) => [
+  { kind: "message_start", message_id: `${id}1` },
+  ...calls.flatMap(([cid, name, input, out]) => [
+    { kind: "tool_call", id: cid, name, input, message_id: `${id}1` },
+    { kind: "tool_result", tool_use_id: cid, content: out, ...(out.startsWith("FAIL") ? { is_error: true } : {}) },
+  ]),
+  { kind: "message_start", message_id: `${id}2` },
+  { kind: "text", message_id: `${id}2`, index: 0, text },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 800, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
+const CHAT_SPIKE = chatTurn("sp", [
+  ["sp-r1", "Read", { file_path: `${UI_TREE}/web/checkout/CouponField.js` }, "export function CouponField() {}"],
+  ["sp-r2", "Read", { file_path: `${UI_TREE}/web/checkout/route.js` }, "router.post('/coupon', lookup)"],
+  ["sp-g", "Grep", { pattern: "reason", path: `${UI_TREE}/web` }, "web/checkout/route.js:17"],
+  ["sp-w", "Write", { file_path: "/tmp/coupon-spike/notes.md", content: "422 carries {reason}" }, "File created"],
+], "The field already gets the server's 422, but **route.js** drops its `reason` and shows the status text. Passing `reason` through is a two-line change.");
+// ?chat=quick: an edit in the repo, a test that passed, a lint that failed.
+const CHAT_QUICK = chatTurn("qf", [
+  ["qf-e", "Edit", { file_path: `${UI_TREE}/web/checkout/route.js`, old_string: "res.statusText", new_string: "body.reason ??\n      res.statusText" }, "The file has been updated."],
+  ["qf-t", "Bash", { command: "npm test -- coupon" }, " ✓ test/coupon.test.js (4 tests)"],
+  ["qf-l", "Bash", { command: "npm run lint" }, "FAIL: route.js:18 prefer-const"],
+], "route.js now shows the server's reason. The tests pass; lint wants a const on line 18.");
+// ?chat=ship: the plan delivered, its PR opened; deep-plan ship's watch runs.
+const CHAT_SHIP = chatTurn("sh", [
+  ["sh-d", "Bash", { command: "deep-plan deliver coupons-ui" }, "delivered coupons-ui: 2 of 2 increments"],
+  ["sh-p", "Bash", { command: "gh pr create --fill" }, prUrl(46)],
+], "The plan is delivered and PR #46 is open; its watch is on it.");
+// ?chat=plan's fourth turn: a peer session's message arrives as a note, and
+// Claude asks the Bosun (its answer has sources in the Bosun's log, b1).
+const CHAT_PEER_BOSUN = [
+  { kind: "note", text: 'Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/cc-socks/41.sock" from-name="coupons-api">\nThe coupon lookup now returns 422 for an expired code, with {"reason": "expired"}. Show that reason under the field.\n</cross-session-message>' },
+  { kind: "message_start", message_id: "pb1" },
+  { kind: "tool_call", id: "pb-bosun", name: "Bash", input: { command: 'seamux bosun ask "Is PROJ-311 still blocked?"' }, message_id: "pb1" },
+  { kind: "tool_result", tool_use_id: "pb-bosun", content: "bosun ask b1: queued; waiting up to 120s for the answer\nYes. It waits on **#815**, whose CI is red on the payments contract test.\n\n- `contract/payments` fails on the refund shape\n- the fix is in review" },
+  { kind: "message_start", message_id: "pb2" },
+  { kind: "text", message_id: "pb2", index: 0, text: "coupons-api changed the 422's body; PROJ-311 is still blocked on #815." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 700, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
+// ?chat=plan's third turn: a lookout review opens (its findings as cards)
+// and a chart gets a new version (its card), as the CLIs print them.
+const CHAT_REVIEW_CHART = [
+  { kind: "message_start", message_id: "rc1" },
+  { kind: "tool_call", id: "rc-review", name: "Bash", input: { command: "lookout open --plan coupons-ui --inc 1" }, message_id: "rc1" },
+  { kind: "tool_result", tool_use_id: "rc-review", content: "lookout coupons-ui-inc1: 6 files, 2 findings\n  page: http://127.0.0.1:7345/review/coupons-ui-inc1" },
+  { kind: "tool_call", id: "rc-chart", name: "Bash", input: { command: "chartroom add coupon-lookup v2/flow.html v2/sequence.html" }, message_id: "rc1" },
+  { kind: "tool_result", tool_use_id: "rc-chart", content: "coupon-lookup v2: 2 panes" },
+  { kind: "message_start", message_id: "rc2" },
+  { kind: "text", message_id: "rc2", index: 0, text: "The review is open, and the lookup chart has a second version." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 900, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
+// ?chat=plan's second turn: the plan renders (its quiz), the gate refuses
+// an edit, a note is filed and the checks run: chat_cards.ts's cards.
+const CHAT_DP_CARDS = [
+  { kind: "message_start", message_id: "dc1" },
+  { kind: "tool_call", id: "dc-render", name: "Bash", input: { command: "deep-plan render /tmp/coupons-ui.spec.json --root /work" }, message_id: "dc1" },
+  { kind: "tool_result", tool_use_id: "dc-render", content: "rendered coupons-ui: 2 increments, 2 quiz questions" },
+  { kind: "tool_call", id: "dc-gate", name: "Edit", input: { file_path: "/work/web/receipt.ts", old_string: "total", new_string: "total - discount" }, message_id: "dc1" },
+  { kind: "hook_outcome", tool_use_id: "dc-gate", decision: "deny", reason: "PreToolUse:Edit hook error: deep-plan gate [coupons-ui]: web/receipt.ts is not in increment 1" },
+  { kind: "tool_result", tool_use_id: "dc-gate", content: "deep-plan gate [coupons-ui]: web/receipt.ts is not in increment 1", is_error: true },
+  // bash-guard's block (guard_bash.sh's words): the chat's own refusal card,
+  // with no gate lever on it.
+  { kind: "tool_call", id: "dc-guard", name: "Bash", input: { command: "git checkout -- ." }, message_id: "dc1" },
+  { kind: "hook_outcome", tool_use_id: "dc-guard", decision: "deny", reason: "PreToolUse:Bash hook error: Blocked by bash-guard: git checkout/restore -- (discards uncommitted changes)\nCommand: git checkout -- ." },
+  { kind: "tool_result", tool_use_id: "dc-guard", content: "Blocked by bash-guard: git checkout/restore -- (discards uncommitted changes)\nCommand: git checkout -- .\nIf this is intentional, ask the user to run it manually.", is_error: true },
+  { kind: "tool_call", id: "dc-note", name: "Bash", input: { command: "deep-plan note \"the receipt rounds the discount twice\"" }, message_id: "dc1" },
+  { kind: "tool_result", tool_use_id: "dc-note", content: "noted n4b7e21 on coupons-ui increment 1" },
+  { kind: "tool_call", id: "dc-check", name: "Bash", input: { command: "deep-plan check run coupons-ui 1" }, message_id: "dc1" },
+  { kind: "tool_result", tool_use_id: "dc-check", content: "check run coupons-ui 1: unit pending; lint pending; form-e2e pending" },
+  { kind: "message_start", message_id: "dc2" },
+  { kind: "text", message_id: "dc2", index: 0, text: "The plan is rendered: its alignment check is above." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 900, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
+// ?chat=plan's first turn: deep-plan starts and reads the code, in
+// model.rs's event shapes.
+const CHAT_DEEP_PLAN = [
+  { kind: "message_start", message_id: "dp1" },
+  { kind: "tool_call", id: "dp-skill", name: "Skill", input: { skill: "deep-plan:deep-plan" }, message_id: "dp1" },
+  { kind: "tool_result", tool_use_id: "dp-skill", content: "Launching skill: deep-plan:deep-plan" },
+  { kind: "tool_call", id: "dp-read", name: "Read", input: { file_path: "/work/web/checkout/form.ts" }, message_id: "dp1" },
+  { kind: "tool_result", tool_use_id: "dp-read", content: "export function CheckoutForm() {}" },
+  { kind: "tool_call", id: "dp-dev", name: "Bash", input: { command: "npm run dev -- --port 5174", description: "Start the dev server", run_in_background: true }, message_id: "dp1" },
+  { kind: "tool_result", tool_use_id: "dp-dev", content: "Command running in background with ID: c1. Output is being written to: /tmp/claude/tasks/c1.output" },
+  { kind: "message_start", message_id: "dp2" },
+  { kind: "text", message_id: "dp2", index: 0, text: "Before I plan, one challenge to the goal." },
+  { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 900, num_turns: 2 },
+].map((e) => JSON.stringify(e)).join("\n");
 const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const chats = new Map();
 let chatNext = 1;
 
+function bgStarted(c, command) {
+  const surface = [...chats].find(([, x]) => x === c)?.[0];
+  if (surface !== CHAT_SURFACE || command !== chatDevShell(0).command) return;
+  if ((bgShells.get(surface) ?? []).some((x) => x.id === "c1" && x.state === "running")) return;
+  bgShells.set(surface, [chatDevShell(Date.now())]);
+  void emit("hub:acts", null);
+}
 // A pane the world has as a chat that is still one (not handed over).
 const isChatPane = (surface) => (WORKSPACES.some((w) => w.chat?.surface === surface) || started.some((s) => s.surface === surface)) && !chatOf(surface).terminal;
 
@@ -1525,6 +1687,9 @@ function chatEmit(c, e) {
     if (c.own) ev.session_id = c.own;
     c.session = ev.session_id;
   }
+  // A background Bash call starts a shell the pane's tray then lists, as
+  // bg_app.rs finds it in the session's task files.
+  if (ev.kind === "tool_call" && ev.name === "Bash" && ev.input?.run_in_background) bgStarted(c, ev.input.command);
   if (ev.kind === "permission" || ev.kind === "question") c.pending.set(ev.request_id, ev);
   c.log.push(ev);
   chatSave(c);
@@ -1609,7 +1774,15 @@ function chatStart(c, text, sender) {
   chatEmit(c, { kind: "sent", id: `m${c.next}`, text, ...(sender ? { sender } : {}) });
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
-  chatPlay(c, chatLines(turns[(c.turns - 1) % turns.length]));
+  const at = (c.turns - 1) % turns.length;
+  chatPlay(c, chatLines(turns[at]));
+  // ?chat=plan: what views:frame sees moves with the story (deep-plan
+  // started, rendered, a review opened), a moment after the turn's events.
+  // Only coupons-ui's chat tells the story; another chat pane's turns don't.
+  if (chatPlanning && c === chats.get(W.ui.chat.surface) && at < 3 && at + 1 > planStory) {
+    planStory = at + 1;
+    setTimeout(push, 1200);
+  }
 }
 
 const chatHandlers = {
@@ -1733,8 +1906,103 @@ const chatHandlers = {
   chat_resume: () => { throw "the chat is still running"; },
 };
 
+// ---------------------------------------------------------------- chat workflow cards
+// chat_flow_app.rs's commands (the person's deep-plan levers) on one demo
+// plan: in review until graded (q1=b q2=a), then one increment whose checks
+// pass once Run checks has run.
+const flowPlans = new Map();
+function flowPlanOf(slug) {
+  let p = flowPlans.get(slug);
+  if (!p) {
+    const check = (id, name) => ({ id, kind: "test", name, status: "pending", note: "" });
+    p = {
+      slug, title: "Coupon field on the checkout form", phase: "review", gate: { allow: false, why: "no increment authorized" },
+      increments: [
+        { n: 1, title: "The coupon field and its server check", status: "working", checks: [check("unit", "coupon unit tests"), check("lint", "lint"), check("form-e2e", "checkout form e2e")] },
+        { n: 2, title: "The discount on the receipt", status: "pending", checks: [check("unit", "receipt unit tests")] },
+      ],
+      quiz: [
+        { id: "q1", prompt: "A shopper types an expired code. What does the field show?", options: [{ letter: "a", text: "Nothing until the order is placed" }, { letter: "b", text: "The server's reason, under the field" }, { letter: "c", text: "A generic error toast" }] },
+        { id: "q2", prompt: "Where is the discount worked out?", options: [{ letter: "a", text: "On the server, in the coupon lookup" }, { letter: "b", text: "In the form, from a cached table" }] },
+      ],
+    };
+    flowPlans.set(slug, p);
+  }
+  return p;
+}
+// A lookout review the demo chat opens, and the ops a finding card posts.
+const flowReviews = new Map();
+function flowReviewOf(id) {
+  let r = flowReviews.get(id);
+  if (!r) {
+    const msg = (by, text) => ({ by, text, kind: "", to: "" });
+    r = {
+      id, title: "coupons-ui · increment 1",
+      findings: [
+        { id: "f1", severity: "major", file: "web/checkout/CouponField.js", line: 42, summary: "The field sends the code on every keystroke, so a slow server answer can land after a newer one and show the wrong discount.", short: "stale answers win", status: "open", statusBy: "", thread: [] },
+        { id: "f2", severity: "minor", file: "web/checkout/route.js", line: 17, summary: "A 404 from the lookup shows the raw status text, not the server's reason.", short: "raw 404 text", status: "addressed", statusBy: "agent", thread: [msg("agent", "Fixed: the route now passes the reason through.")] },
+      ],
+    };
+    flowReviews.set(id, r);
+  }
+  return r;
+}
+// That review as views.rs briefs it, counted from its findings as they stand.
+function flowReviewBrief() {
+  const f = flowReviewOf("coupons-ui-inc1").findings;
+  const n = (s) => f.filter((x) => x.status === s).length;
+  return { ws: W.ui.id, id: "coupons-ui-inc1", plan: "coupons-ui", inc: 1, open: n("open"), addressed: n("addressed"), closed: n("resolved") + n("dismissed"), since: ago(1) };
+}
+const flowHandlers = {
+  flow_review: ({ id }) => structuredClone(flowReviewOf(id)),
+  flow_finding_op: ({ id, item, op, text }) => {
+    const f = flowReviewOf(id).findings.find((x) => x.id === item);
+    if (!f) throw `lookout serve refused it (404): no finding or thread ${item}`;
+    if (op === "comment") f.thread.push({ by: "human", text, kind: "", to: "" });
+    else {
+      const to = op === "resolve" ? "resolved" : op === "dismiss" ? "dismissed" : "open";
+      f.thread.push({ by: "human", text, kind: "status", to });
+      Object.assign(f, { status: to, statusBy: "human" });
+    }
+    void emit("hub:reviews", null);
+    // Its brief in views:frame (the rail's note) counts the change too.
+    setTimeout(push, 0);
+    return { ok: true, status: f.status };
+  },
+  flow_chart: ({ id }) => {
+    if (!CHARTS[id]) throw `no chart ${id} in a room chartroom lists`;
+    const row = WAKE.find(([, , kind, , , x]) => kind === "chart" && x.locator === `r1/${id}`);
+    return { path: row?.[5].path ?? "", room: "r1", id, ...CHARTS[id], row: row?.[0] ?? 0 };
+  },
+  flow_plan: ({ slug }) => structuredClone(flowPlanOf(slug)),
+  flow_open_gate: ({ slug }) => {
+    const p = flowPlanOf(slug);
+    p.gate = { allow: true, why: "opened by hand" };
+    return `gate open for ${slug} (close it again with \`deep-plan shut-gate\`)`;
+  },
+  flow_check_run: async ({ slug, n }) => {
+    const inc = flowPlanOf(slug).increments.find((i) => i.n === n);
+    if (!inc) throw `${slug} has no increment ${n}`;
+    for (const c of inc.checks) c.status = "running";
+    await new Promise((r) => setTimeout(r, 1500));
+    for (const c of inc.checks) Object.assign(c, { status: "pass", note: "exit 0" });
+    return { ok: true, said: `check run ${slug} ${n}: ${inc.checks.map((c) => `${c.id} pass`).join("; ")}` };
+  },
+  flow_grade: ({ slug, answers }) => {
+    const p = flowPlanOf(slug);
+    const got = Object.fromEntries(answers.map((a) => a.split("=")));
+    const wrong = [["q1", "b"], ["q2", "a"]].filter(([q, l]) => got[q] !== l);
+    if (!wrong.length) {
+      p.phase = "implementing";
+      return { passed: true, lines: ["alignment check passed"] };
+    }
+    return { passed: false, lines: [`alignment check FAILED — ${wrong.length} of 2:`, ...wrong.map(([q]) => `  ✗ ${q}: the plan says otherwise\n    reopen the decision: the coupon's checks`)] };
+  },
+};
+
 const handlers = {
   ...chatHandlers,
+  ...flowHandlers,
   bosun_status: bosunStatus,
   bosun_ensure: () => bosunStatus(),
   bosun_log: ({ day } = {}) => {

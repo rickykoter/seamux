@@ -127,6 +127,13 @@ export class ChatView {
   el = el("div", "chat-view");
   /** Something to say outside the feed (a refusal, a failed send). */
   onNote: (m: string) => void = () => {};
+  // ---- hooks for the workflow views (chat_rail.ts, chat_cards.ts) ----
+  /** Above the feed: the phase rail goes here. */
+  readonly top = el("div", "chat-top");
+  /** The chat changed (a frame's redraw, another pane shown): its state and pane. */
+  onState: (c: Chat, surface: string) => void = () => {};
+  /** Each entry as drawn: the node to show for it (a workflow card), or the node itself. */
+  decorate: (it: Item, node: HTMLElement) => HTMLElement = (_, node) => node;
   private feed = el("div", "chat-feed");
   private dock = el("div", "chat-dock");
   private gone = el("div", "chat-gone");
@@ -252,7 +259,7 @@ export class ChatView {
     foot.append(this.pills, this.hint);
     form.append(this.slashEl, row, foot);
     this.dock.append(this.gone, this.old, this.held, this.queueEl, this.statusEl, form);
-    this.el.append(this.feed, this.dock);
+    this.el.append(this.top, this.feed, this.dock);
     this.drawDock();
   }
 
@@ -307,6 +314,7 @@ export class ChatView {
     this.feed.replaceChildren();
     this.box.value = "";
     this.drawDock();
+    this.onState(this.c, this.surface);
   }
 
   focus(): void {
@@ -412,6 +420,18 @@ export class ChatView {
       this.drawDock();
     }
     if (atEnd) f.scrollTop = f.scrollHeight;
+    this.onState(this.c, this.surface);
+  }
+
+  /** Put `text` in the composer, to edit and send: never sent from here. */
+  draft(text: string): void {
+    // The chat is gone (its relay ended): say so, so the card's button is not mute.
+    if (this.box.disabled) return this.onNote("This chat has ended, so nothing was put in its composer. Start a new chat to send it.");
+    this.box.value = this.box.value.trim() ? `${this.box.value.replace(/\s+$/, "")}\n\n${text}` : text;
+    this.grow();
+    this.drawHint();
+    this.box.focus();
+    this.box.setSelectionRange(this.box.value.length, this.box.value.length);
   }
 
   // ---- the feed ----
@@ -436,7 +456,12 @@ export class ChatView {
     return true;
   }
 
+  /** An entry's node, as the workflow views decorate it. */
   private item(it: Item): HTMLElement {
+    return this.decorate(it, this.drawItem(it));
+  }
+
+  private drawItem(it: Item): HTMLElement {
     switch (it.k) {
       case "user": {
         const d = el("div", "chat-msg-u");
