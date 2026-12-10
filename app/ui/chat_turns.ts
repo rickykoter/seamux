@@ -1140,6 +1140,9 @@ export function chatTurns(host: ChatHost): ChatExt {
       here();
       return visualCard(t);
     },
+    standalone(it) {
+      return it.k === "tool" && !!visualOf(it);
+    },
     line(l, c) {
       here();
       if (l.op === "hello") {

@@ -12,6 +12,7 @@ import {
   stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
+  groupTurns, activitySummary, isEmptyThinking, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
@@ -40,6 +41,8 @@ export interface ChatExt {
   /** A card of its own for a tool call (a visual reply), drawn in place of
    *  the folded tool card; null for the usual card. */
   toolCard?(t: Tool, c: Chat): HTMLElement | null;
+  /** Whether an entry must stay outside a turn's folded activity row. */
+  standalone?(it: Item): boolean;
   /** A key in the composer, before the view's own: true when taken. */
   key?(e: KeyboardEvent): boolean;
   /** The text about to be sent: what to send instead. */
@@ -174,6 +177,22 @@ function codeBox(code: string): HTMLElement {
   return box;
 }
 
+/** Reconcile `parent`'s children to match `want` without disturbing nodes
+ *  already in place (preserves focus, selection, iframe state and scroll). */
+function syncChildren(parent: HTMLElement, want: HTMLElement[]): void {
+  const wantSet = new Set<Node>(want);
+  for (let n = parent.firstChild; n; ) {
+    const next = n.nextSibling;
+    if (!wantSet.has(n)) parent.removeChild(n);
+    n = next;
+  }
+  for (let i = 0; i < want.length; i++) {
+    const w = want[i];
+    const cur = parent.childNodes[i];
+    if (cur !== w) parent.insertBefore(w, cur ?? null);
+  }
+}
+
 /** The least time between two redraws of one feed entry. */
 const REDRAW_MS = 100;
 
@@ -198,6 +217,12 @@ export class ChatView {
   onState: (c: Chat, surface: string) => void = () => {};
   /** Each entry as drawn: the node to show for it (a workflow card), or the node itself. */
   decorate: (it: Item, node: HTMLElement) => HTMLElement = (_, node) => node;
+  /** Whether an entry stays completely outside a turn's folded activity row. */
+  standalone: (it: Item) => boolean = () => false;
+  /** Whether an activity tool call also promotes a workflow card outside the fold. */
+  hasOutCard: (it: Item) => boolean = () => false;
+  /** The standalone workflow card element for a tool call where `hasOutCard` is true. */
+  outCard: (it: Item) => HTMLElement | null = () => null;
   private feed = el("div", "chat-feed");
   private dock = el("div", "chat-dock");
   private gone = el("div", "chat-gone");
@@ -214,8 +239,22 @@ export class ChatView {
   private cwd = "";
   private id: number | null = null;
   private gen = 0;
-  /** Each top-level entry's element, by its key. */
+  /** Each rendered entry's element, by its key. */
   private nodes = new Map<string, HTMLElement>();
+  /** Turn containers and folded activity elements, by turn key. */
+  private turnEls = new Map<string, HTMLElement>();
+  private actEls = new Map<string, HTMLElement>();
+  private actData = new Map<string, { items: Item[]; onlyThinking: boolean }>();
+  private actSigs = new Map<string, string>();
+  /** Where each entry was last drawn (its turn key, and whether it sat inside
+   *  the turn's activity fold). */
+  private itemTurn = new Map<string, string>();
+  private itemInAct = new Set<string>();
+  /** Last running/status state drawn on the active turn's activity row. */
+  private wasRunning = false;
+  private wasStatus = "";
+  private liveTurn = "";
+  private observedOut = new WeakSet<HTMLElement>();
   /** Folds the person opened (thinking, tool cards), by key. */
   private opened = new Set<string>();
   /** Each chat's unsent draft and open folds, kept while another pane shows. */
@@ -408,6 +447,16 @@ export class ChatView {
     this.drawnAt.clear();
     this.c = fresh();
     this.nodes.clear();
+    this.turnEls.clear();
+    this.actEls.clear();
+    this.actData.clear();
+    this.actSigs.clear();
+    this.itemTurn.clear();
+    this.itemInAct.clear();
+    this.wasRunning = false;
+    this.wasStatus = "";
+    this.liveTurn = "";
+    this.observedOut = new WeakSet();
     // What the person had going in this chat waits for its return.
     if (this.surface) {
       if (this.box.value) this.drafts.set(this.surface, this.box.value);
@@ -498,6 +547,11 @@ export class ChatView {
     if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
   }
 
+  /** Whether an entry stays outside a turn's folded activity row. */
+  private keepOut(it: Item): boolean {
+    return !!this.ext.standalone?.(it) || this.standalone(it);
+  }
+
   /** Draw what changed since the last frame, keeping the feed at its end
    *  when it was there. */
   private flush(): void {
@@ -508,35 +562,146 @@ export class ChatView {
     // rebuild on every frame. Its last state is always drawn.
     const now = performance.now();
     let later = false;
+    const ready = new Set<string>();
     for (const key of [...this.dirty]) {
-      const it = this.c.index.get(key)?.it;
-      const was = this.nodes.get(key);
-      if (!it) {
+      if (!this.c.index.has(key)) {
         this.dirty.delete(key);
         continue;
       }
-      if (was && (now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS || (this.pressed && was.contains(this.pressed)))) {
+      const tk = this.itemTurn.get(key);
+      const guard = this.nodes.get(key) ?? (tk ? this.actEls.get(tk) : undefined);
+      if (guard && (now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS || (this.pressed && guard.contains(this.pressed)))) {
         later = true;
         continue;
       }
-      // A control with focus keeps it across the redraw (a card's button).
-      const had = was?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
-      // A reply still streaming (or just finished) grows in place: its
-      // finished blocks are kept, so a selection in them holds.
-      const node = was && it.k === "text" && this.textInto(was, it) ? was : this.item(it);
-      if (!was) {
-        f.append(node);
-        if (!this.pinned) this.unseen++;
-      } else if (was !== node) {
-        was.replaceWith(node);
-        this.sizes.unobserve(was);
-      }
-      if (was !== node) this.sizes.observe(node);
-      if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
-      this.nodes.set(key, node);
-      this.drawnAt.set(key, now);
-      this.dirty.delete(key);
+      ready.add(key);
     }
+
+    const runChanged = this.dirtyState && (this.wasRunning !== this.c.running || this.wasStatus !== this.c.status);
+    if (ready.size || runChanged) {
+      const units = groupTurns(this.c.items, {
+        breaks: this.c.turnBreaks,
+        keepOut: (it) => this.keepOut(it),
+        outCard: (it) => this.hasOutCard(it),
+      });
+      let lastTurn: Turn | null = null;
+      for (let i = units.length - 1; i >= 0; i--) {
+        if (units[i].k === "turn") {
+          lastTurn = units[i] as Turn;
+          break;
+        }
+      }
+      // If the active turn's activity fold is being pressed right now, defer
+      // the running-state update so the click lands.
+      const lastAct = lastTurn ? this.actEls.get(lastTurn.key) : undefined;
+      const deferRun = runChanged && !!lastAct && !!this.pressed && lastAct.contains(this.pressed);
+      if (deferRun) later = true;
+      else if (runChanged) {
+        this.wasRunning = this.c.running;
+        this.wasStatus = this.c.status;
+      }
+
+      let nextLive = "";
+      const feedNodes: HTMLElement[] = [];
+      for (const u of units) {
+        if (u.k !== "turn") {
+          const node = this.syncNode(u, ready, now, f);
+          feedNodes.push(node);
+          this.itemTurn.set(u.key, "");
+          this.itemInAct.delete(u.key);
+          continue;
+        }
+        let turnEl = this.turnEls.get(u.key);
+        const turnNew = !turnEl;
+        const turnTouched =
+          turnNew ||
+          u.key === this.liveTurn ||
+          (runChanged && !deferRun && u === lastTurn) ||
+          (!!u.user && ready.has(u.user.key)) ||
+          u.body.some((x) => ready.has(x.k === "out" ? x.item.key : x.key)) ||
+          u.activity.some((x) => ready.has(x.key));
+        if (!turnEl) {
+          turnEl = el("div", `chat-turn${u.user ? " has-user" : ""}`);
+          this.turnEls.set(u.key, turnEl);
+        }
+        feedNodes.push(turnEl);
+        if (!turnTouched) continue;
+        turnEl.classList.toggle("has-user", !!u.user);
+
+        // If a running subagent the person opened just finished and moved into
+        // the activity fold, keep the activity fold open so it does not vanish.
+        const actKey = `act:${u.key}`;
+        for (const it of u.activity) {
+          if (this.itemTurn.get(it.key) === u.key && !this.itemInAct.has(it.key) && this.opened.has(it.key)) {
+            this.opened.add(actKey);
+          }
+        }
+
+        const waitingCard = u.body.some((x) => x.k === "card" && x.state === "waiting");
+        const turnRunning = u === lastTurn && this.c.running && !u.body.some((x) => x.k === "text" && !x.done);
+        if (turnRunning) nextLive = u.key;
+        const sum = activitySummary(u.activity, {
+          skippedHook: (row) => refusedHook(this.c, row),
+          turnRunning,
+          status: this.c.status,
+          waitingCard,
+          body: u.body,
+        });
+        let actEl: HTMLElement | null = null;
+        if (sum.visible) {
+          actEl = this.syncActivity(u, sum, ready, now);
+        } else {
+          const oldAct = this.actEls.get(u.key);
+          if (oldAct) {
+            this.sizes.unobserve(oldAct);
+            this.actEls.delete(u.key);
+            this.actData.delete(u.key);
+            this.actSigs.delete(u.key);
+          }
+          for (const it of u.activity) {
+            const old = this.nodes.get(it.key);
+            if (old) {
+              this.sizes.unobserve(old);
+              this.nodes.delete(it.key);
+            }
+            if (ready.has(it.key)) this.drawnAt.set(it.key, now);
+            this.itemTurn.set(it.key, u.key);
+            this.itemInAct.add(it.key);
+          }
+        }
+
+        const want: HTMLElement[] = [];
+        if (u.user) {
+          want.push(this.syncNode(u.user, ready, now, turnEl));
+          this.itemTurn.set(u.user.key, u.key);
+          this.itemInAct.delete(u.user.key);
+        }
+        for (let i = 0; i < u.body.length; i++) {
+          if (i === u.activityAt && actEl) want.push(actEl);
+          const entry = u.body[i];
+          if (entry.k === "out") {
+            const cardEl = this.outCard(entry.item);
+            if (cardEl) {
+              if (!this.observedOut.has(cardEl)) {
+                this.observedOut.add(cardEl);
+                this.sizes.observe(cardEl);
+              }
+              want.push(cardEl);
+            }
+          } else {
+            want.push(this.syncNode(entry, ready, now, turnEl));
+            this.itemTurn.set(entry.key, u.key);
+            this.itemInAct.delete(entry.key);
+          }
+        }
+        if (u.activityAt >= u.body.length && actEl) want.push(actEl);
+        syncChildren(turnEl, want);
+      }
+      if (!deferRun) this.liveTurn = nextLive;
+      syncChildren(f, feedNodes);
+      for (const k of ready) this.dirty.delete(k);
+    }
+
     if (later && !this.later) {
       this.later = window.setTimeout(() => {
         this.later = 0;
@@ -550,6 +715,237 @@ export class ChatView {
     if (this.pinned) f.scrollTop = f.scrollHeight;
     this.drawLatest();
     this.onState(this.c, this.surface);
+  }
+
+  /** Draw or update one non-activity entry node, keeping streaming text in
+   *  place and preserving focus across replacements. */
+  private syncNode(it: Item, ready: Set<string>, now: number, parent: HTMLElement): HTMLElement {
+    const was = this.nodes.get(it.key);
+    if (was && !ready.has(it.key) && !this.itemInAct.has(it.key)) return was;
+    const had = was?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
+    const node = was && it.k === "text" && this.textInto(was, it) ? was : this.item(it);
+    if (!was) {
+      if (!this.pinned) this.unseen++;
+    } else if (was !== node) {
+      if (was.parentElement === parent) was.replaceWith(node);
+      this.sizes.unobserve(was);
+    }
+    if (was !== node) this.sizes.observe(node);
+    if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
+    this.nodes.set(it.key, node);
+    this.drawnAt.set(it.key, now);
+    return node;
+  }
+
+  /** Create or update a turn's folded activity row in place. */
+  private syncActivity(u: Turn, sum: ActivitySummary, ready: Set<string>, now: number): HTMLElement {
+    const actKey = `act:${u.key}`;
+    // Redacted/empty thinking alone needs no fold.
+    if (sum.onlyThinking) {
+      const th = u.activity[0] as Extract<Item, { k: "thinking" }>;
+      if (!th.text.trim()) {
+        const prev = this.actEls.get(u.key);
+        const text = th.done ? "Thought, with no text kept" : "Thinking…";
+        if (prev && prev.tagName === "P") {
+          prev.textContent = text;
+          this.itemTurn.set(th.key, u.key);
+          this.itemInAct.add(th.key);
+          if (ready.has(th.key)) this.drawnAt.set(th.key, now);
+          return prev;
+        }
+        if (prev) this.sizes.unobserve(prev);
+        const p = el("p", "chat-think-none", text);
+        this.sizes.observe(p);
+        this.actEls.set(u.key, p);
+        this.actData.delete(u.key);
+        this.actSigs.delete(u.key);
+        this.itemTurn.set(th.key, u.key);
+        this.itemInAct.add(th.key);
+        if (ready.has(th.key)) this.drawnAt.set(th.key, now);
+        return p;
+      }
+    }
+
+    const prev = this.actEls.get(u.key);
+    let d: HTMLDetailsElement;
+    if (prev instanceof HTMLDetailsElement) {
+      d = prev;
+    } else {
+      if (prev) this.sizes.unobserve(prev);
+      const det = el("details", "chat-act");
+      const s = el("summary");
+      det.append(s);
+      det.open = this.opened.has(actKey);
+      s.addEventListener("click", () => {
+        if (det.open) this.opened.delete(actKey);
+        else this.opened.add(actKey);
+      });
+      det.addEventListener("toggle", () => {
+        if (det.open) {
+          this.opened.add(actKey);
+          // Auto-open failed steps so the person sees what broke in one click.
+          const data = this.actData.get(u.key);
+          if (data) {
+            for (const it of data.items) {
+              if (it.k === "tool" && (it.result?.error || it.task?.status === "failed")) this.opened.add(it.key);
+            }
+          }
+          this.fillActivityBody(u.key, det);
+        } else {
+          this.opened.delete(actKey);
+          this.clearActivityBody(u.key, det);
+        }
+      });
+      this.sizes.observe(det);
+      this.actEls.set(u.key, det);
+      if (!this.pinned) this.unseen++;
+      d = det;
+    }
+
+    // Keep the fold open if a raw view inside it is open.
+    if (u.activity.some((x) => this.raw.has(x.key)) && !d.open) {
+      d.open = true;
+      this.opened.add(actKey);
+    }
+
+    const prevOnly = this.actData.get(u.key)?.onlyThinking;
+    this.actData.set(u.key, { items: u.activity, onlyThinking: sum.onlyThinking });
+    d.classList.toggle("live", sum.running && !sum.waiting);
+    d.classList.toggle("waiting", sum.waiting);
+    d.classList.toggle("bad", sum.bad);
+    d.classList.toggle("think-only", sum.onlyThinking);
+
+    const sig = JSON.stringify([sum.head, sum.detail, sum.singleArg, sum.live, sum.statusWord, sum.waiting, sum.problem, sum.okNote, sum.running, sum.bad, sum.onlyThinking]);
+    if (this.actSigs.get(u.key) !== sig) {
+      this.actSigs.set(u.key, sig);
+      const s = d.firstElementChild as HTMLElement;
+      const parts: Node[] = [];
+      if (sum.running) {
+        const dot = el("span", "chat-act-dot");
+        dot.setAttribute("aria-hidden", "true");
+        parts.push(dot);
+      }
+      if (sum.onlyThinking) {
+        parts.push(el("span", "chat-think-t", sum.head));
+      } else {
+        parts.push(el("span", "chat-act-head", sum.head));
+        const sep = () => {
+          const x = el("span", "chat-act-sep", "·");
+          x.setAttribute("aria-hidden", "true");
+          return x;
+        };
+        if (sum.running && sum.live?.arg) {
+          parts.push(sep(), el("span", "chat-act-live", sum.live.label), el("code", "chat-act-arg", sum.live.arg));
+        } else if (!sum.running && sum.singleArg) {
+          parts.push(sep(), el("span", "chat-act-live", sum.detail), el("code", "chat-act-arg", sum.singleArg));
+        } else if (sum.detail) {
+          parts.push(sep(), el("span", "chat-act-detail", sum.detail));
+        }
+      }
+      if (sum.problem || sum.running || sum.okNote) {
+        const end = el("span", "chat-act-end");
+        if (sum.problem) end.append(el("span", "chat-act-st bad", sum.problem));
+        if (sum.running) end.append(el("span", `chat-act-st ${sum.waiting ? "wait" : "run"}`, sum.statusWord));
+        else if (sum.okNote) end.append(el("span", "chat-act-st ok", sum.okNote));
+        parts.push(end);
+      }
+      s.replaceChildren(...parts);
+    }
+
+    if (d.open) {
+      if (prevOnly !== undefined && prevOnly !== sum.onlyThinking) this.clearActivityBody(u.key, d);
+      this.fillActivityBody(u.key, d, ready, now);
+    } else {
+      for (const it of u.activity) {
+        const old = this.nodes.get(it.key);
+        if (old) {
+          this.sizes.unobserve(old);
+          this.nodes.delete(it.key);
+        }
+        if (ready.has(it.key)) this.drawnAt.set(it.key, now);
+        this.itemTurn.set(it.key, u.key);
+        this.itemInAct.add(it.key);
+      }
+    }
+    return d;
+  }
+
+  /** Populate or reconcile an open activity fold's body. */
+  private fillActivityBody(turnKey: string, d: HTMLDetailsElement, ready?: Set<string>, now = performance.now()): void {
+    const data = this.actData.get(turnKey);
+    if (!data) return;
+    let body = d.querySelector<HTMLElement>(":scope > .chat-act-body");
+    if (!body) {
+      body = el("div", "chat-act-body");
+      d.append(body);
+    }
+    if (data.onlyThinking) {
+      const th = data.items[0] as Extract<Item, { k: "thinking" }>;
+      let tb = body.querySelector<HTMLElement>(":scope > .chat-think-body");
+      if (!tb) {
+        tb = el("div", "chat-think-body", th.text);
+        body.replaceChildren(tb);
+      } else tb.textContent = th.text;
+      this.itemTurn.set(th.key, turnKey);
+      this.itemInAct.add(th.key);
+      if (ready?.has(th.key)) this.drawnAt.set(th.key, now);
+      return;
+    }
+    const hasRealContent = data.items.some((x) => x.k === "tool" || (x.k === "thinking" && (!x.done || !!x.text.trim())));
+    const want: HTMLElement[] = [];
+    for (const it of data.items) {
+      if ((hasRealContent && isEmptyThinking(it)) || (it.k === "hooks" && hookGroups(it.chips, refusedHook(this.c, it)).length === 0)) {
+        const old = this.nodes.get(it.key);
+        if (old) {
+          this.sizes.unobserve(old);
+          this.nodes.delete(it.key);
+        }
+        this.itemTurn.set(it.key, turnKey);
+        this.itemInAct.add(it.key);
+        if (ready?.has(it.key)) this.drawnAt.set(it.key, now);
+        continue;
+      }
+      const was = this.nodes.get(it.key);
+      const mustDraw = !was || !body.contains(was) || !!ready?.has(it.key);
+      if (!mustDraw && was) {
+        want.push(was);
+        this.itemTurn.set(it.key, turnKey);
+        this.itemInAct.add(it.key);
+        continue;
+      }
+      const had = was?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
+      // Workflow cards promoted out of this tool stay outside the fold; inside
+      // the fold, draw the raw tool row without duplicating its workflow card.
+      const node = this.hasOutCard(it) ? this.drawItem(it) : this.item(it);
+      if (was && was !== node) {
+        if (was.parentElement === body) was.replaceWith(node);
+        this.sizes.unobserve(was);
+      }
+      this.sizes.observe(node);
+      if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
+      this.nodes.set(it.key, node);
+      this.drawnAt.set(it.key, now);
+      this.itemTurn.set(it.key, turnKey);
+      this.itemInAct.add(it.key);
+      want.push(node);
+    }
+    syncChildren(body, want);
+  }
+
+  /** Remove a closed activity fold's body and release its inner node references. */
+  private clearActivityBody(turnKey: string, d: HTMLDetailsElement): void {
+    const data = this.actData.get(turnKey);
+    const body = d.querySelector<HTMLElement>(":scope > .chat-act-body");
+    if (data && body) {
+      for (const it of data.items) {
+        const n = this.nodes.get(it.key);
+        if (n && body.contains(n)) {
+          this.sizes.unobserve(n);
+          this.nodes.delete(it.key);
+        }
+      }
+    }
+    body?.remove();
   }
 
   /** Put `text` in the composer, to edit and send: never sent from here. */
@@ -1038,8 +1434,10 @@ export class ChatView {
     if (!it || !was) return;
     // Asked before the swap: after it, focus has left the old node.
     const had = was.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
-    const node = this.item(it);
+    const node = this.itemInAct.has(key) && this.hasOutCard(it) ? this.drawItem(it) : this.item(it);
     was.replaceWith(node);
+    this.sizes.unobserve(was);
+    this.sizes.observe(node);
     this.nodes.set(key, node);
     this.drawnAt.set(key, performance.now());
     const k = focusKey ?? had;

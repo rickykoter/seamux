@@ -9,12 +9,57 @@
 .term-slot.chat > .chat-side > .native-term { flex: 1; min-height: 0; }
 
 .chat-view { display: flex; flex-direction: column; min-height: 0; background: var(--ef-bg); color: var(--ef-text); font-size: var(--fs-3); line-height: 1.45; }
-.chat-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 10px; outline: none; }
+.chat-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 14px; outline: none; }
 .chat-feed:focus-visible { box-shadow: inset 0 0 0 2px var(--role-focus); }
 /* The feed scrolls; its entries never shrink to fit it (a tool card with
    overflow: hidden would otherwise squash to its border once the feed
    overflows, and an opened fold would be clipped). */
 .chat-feed > * { flex-shrink: 0; }
+
+/* Each turn as one visual unit: tighter internal rhythm, clear separation
+   between user-started turns without wrapping turns in nested boxes. */
+.chat-turn { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.chat-turn > * { flex-shrink: 0; }
+.chat-turn + .chat-turn.has-user { padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ef-line) 75%, transparent); }
+
+/* One folded activity row per turn (tool calls, hooks, thinking). */
+.chat-act { min-width: 0; }
+.chat-act[open] { margin-bottom: 4px; }
+.chat-act > summary { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--ef-line); border-radius: 7px; background: var(--ef-bg1); font-size: var(--fs-2); color: var(--ef-text-dim); cursor: pointer; list-style: none; min-width: 0; }
+.chat-act > summary::-webkit-details-marker { display: none; }
+.chat-act > summary:hover { border-color: var(--ef-line2); color: var(--ef-text); }
+.chat-act > summary:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
+.chat-act.bad > summary { border-color: color-mix(in srgb, var(--ef-red) 55%, var(--ef-line2)); border-left: 3px solid var(--ef-red); background: var(--ef-bg1); }
+.chat-act.live > summary { border-color: var(--ef-line2); }
+.chat-act.waiting > summary { border-color: color-mix(in srgb, var(--role-attend) 55%, var(--ef-line2)); }
+.chat-act.think-only > summary { width: fit-content; border-color: transparent; background: transparent; padding: 2px 4px; color: var(--ef-text-faint); }
+.chat-act.think-only > summary:hover { color: var(--ef-text-dim); }
+.chat-act-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ef-green); animation: chat-act-pulse 1.2s ease-in-out infinite; }
+.chat-act.waiting .chat-act-dot { background: var(--role-attend); }
+@keyframes chat-act-pulse { 50% { opacity: 0.35; } }
+.chat-act-head { flex: none; font-weight: 600; color: var(--ef-text); }
+.chat-act-sep { flex: none; color: var(--ef-text-faint); }
+.chat-act-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ef-text-dim); }
+.chat-act-live { flex: none; font-weight: 600; color: var(--ef-text); }
+.chat-act-arg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ef-mono); font-size: 0.92em; color: var(--ef-text-dim); }
+.chat-act-end { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.chat-act-st { flex: none; font-size: var(--fs-1); }
+.chat-act-st.ok { color: var(--ef-text-dim); }
+.chat-act-st.run { color: var(--ef-text-green); font-weight: 600; }
+.chat-act-st.wait { color: var(--role-attend-t, var(--ef-text-yellow)); font-weight: 600; }
+.chat-act-st.bad { color: var(--ef-text-red); font-weight: 600; }
+.chat-act-body { margin: 6px 0 0 6px; padding: 2px 0 2px 12px; border-left: 2px solid var(--ef-line2); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.chat-act.think-only > .chat-act-body { margin: 0; padding: 0; border-left: 0; }
+/* Tool rows inside an expanded activity group read as timeline steps rather
+   than nested bordered cards; opening one (or a failed step) restores its box. */
+.chat-act-body > .chat-tool:not([open]):not(.bad) { border-color: transparent; background: transparent; border-radius: 6px; }
+.chat-act-body > .chat-tool:not([open]):not(.bad) > summary { padding: 4px 6px; }
+.chat-act-body > .chat-tool:not([open]):not(.bad) > summary:hover { background: var(--ef-bg1); }
+.chat-act-body > .chat-card.settled { border-color: transparent; background: transparent; padding: 3px 6px; }
+.chat-act-body > .chat-think-none { padding: 2px 6px; color: var(--ef-text-dim); }
+@media (pointer: coarse) {
+  .chat-act > summary { min-height: 44px; }
+}
 
 /* Messages. */
 .chat-msg-u { align-self: flex-end; max-width: 78%; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
@@ -49,8 +94,8 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-think > summary, .chat-note-fold > summary { cursor: pointer; width: fit-content; list-style: none; display: flex; align-items: center; gap: 6px; }
 .chat-think > summary::-webkit-details-marker, .chat-note-fold > summary::-webkit-details-marker { display: none; }
 /* Every fold in the feed shows the same arrow as the diff card's files. */
-.chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
-.chat-think[open] > summary::before, .chat-note-fold[open] > summary::before, .chat-tool[open] > summary::before { transform: rotate(90deg) translateX(2px); }
+.chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-act > summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
+.chat-think[open] > summary::before, .chat-note-fold[open] > summary::before, .chat-tool[open] > summary::before, .chat-act[open] > summary::before { transform: rotate(90deg) translateX(2px); }
 .chat-think-none { margin: 0; color: var(--ef-text-faint); font-size: var(--fs-2); }
 .chat-think-body { margin: 4px 0 0 14px; padding-left: 10px; border-left: 2px solid var(--ef-line2); white-space: pre-wrap; }
 .chat-note { color: var(--ef-text-faint); font-size: var(--fs-2); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -65,7 +110,8 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-tool-st { flex: none; font-size: var(--fs-1); }
 .chat-tool-st.ok { color: var(--ef-text-green); }
 .chat-tool-st.bad { color: var(--ef-text-red); }
-.chat-tool-st.run { color: var(--ef-text-faint); }
+.chat-tool-st.run { color: var(--ef-text-green); display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.chat-tool-st.run::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ef-green); animation: chat-act-pulse 1.2s ease-in-out infinite; }
 .chat-tool.bad { border-color: color-mix(in srgb, var(--ef-red) 55%, var(--ef-line2)); }
 .chat-tool > :not(summary) { border-top: 1px solid var(--ef-line); }
 .chat-tool-hook { margin: 0; padding: 6px 10px; background: var(--ef-bg-red); color: var(--ef-text-red); font-size: var(--fs-2); }
@@ -143,7 +189,8 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-hint:empty { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before { transition: none; }
+  .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-act > summary::before { transition: none; }
+  .chat-act-dot, .chat-tool-st.run::before { animation: none; }
   .chat-q.held { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
   .chat-msg-a.streaming > :last-child::after, .chat-busy::after { animation: none; }
 }

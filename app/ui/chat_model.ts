@@ -118,6 +118,11 @@ export type Chat = {
   /** A turn's before snapshot, kept until its after one places the entry,
    *  by turn. */
   extHeld: Map<string, Ev>;
+  /** A turn ended: the next top-level turn entry starts a new turn unit even
+   *  without a user bubble (e.g. a subagent follow-up). */
+  turnClosed: boolean;
+  /** Keys of non-user entries that started a new turn after a turn_end. */
+  turnBreaks: Set<string>;
 };
 
 export function fresh(): Chat {
@@ -126,6 +131,7 @@ export function fresh(): Chat {
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
+    turnClosed: false, turnBreaks: new Set(),
   };
 }
 
@@ -177,7 +183,17 @@ function place(c: Chat, it: Item, parent?: unknown): string {
   const p = str(parent);
   const owner = p ? c.index.get(`tool:${p}`) : undefined;
   if (owner && owner.it.k === "tool") owner.it.children.push(it);
-  else c.items.push(it);
+  else {
+    // A new top-level turn entry after a completed turn starts a new turn unit
+    // even when no user message preceded it (a subagent follow-up, say).
+    // Checkpoints, end lines and feed separators stay outside that boundary.
+    if (it.k === "user" || it.k === "resumed" || it.k === "gap" || it.k === "compact") c.turnClosed = false;
+    else if (c.turnClosed && it.k !== "ext" && it.k !== "end") {
+      if (c.items.length) c.turnBreaks.add(it.key);
+      c.turnClosed = false;
+    }
+    c.items.push(it);
+  }
   const top = owner && owner.it.k === "tool" ? owner.top : it.key;
   c.index.set(it.key, { it, top });
   return top;
@@ -480,6 +496,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       if (str(e.status) === "interrupted") for (const q of c.queue) q.held = true;
       // A turn that did not complete says why; a completed one needs no line.
       if (str(e.status) !== "completed") add({ k: "end", key: serial("end"), status: str(e.status), reason: str(e.reason), result: str(e.result) });
+      c.turnClosed = true;
       ch.state = true;
       return;
     }
@@ -873,13 +890,346 @@ export function hookGroups(chips: HookChip[], skip = ""): { label: string; n: nu
   return [...out.values()];
 }
 
+/** The hook a refused call's card already names, when `items[i]` is the hooks
+ *  row right after that call: its chip would say it twice. */
+export function refusedHookAt(items: Item[], i: number): string {
+  const t = i > 0 ? items[i - 1] : undefined;
+  if (t?.k !== "tool" || !isRefusedTool(t)) return "";
+  return hookParts(t.hook!.reason).on;
+}
+
 /** The hook a refused call's card already names, when `row` is the hooks
  *  row right after that call: its chip would say it twice. */
 export function refusedHook(c: Chat, row: Item): string {
-  const i = c.items.indexOf(row);
-  const t = i > 0 ? c.items[i - 1] : undefined;
-  if (t?.k !== "tool" || !t.hook || t.hook.decision === "allow" || t.hook.decision === "approve") return "";
-  return hookParts(t.hook.reason).on;
+  return refusedHookAt(c.items, c.items.indexOf(row));
+}
+
+// ---- turns: group each turn as one unit ----
+
+const DONE_TASKS = new Set(["completed", "failed", "killed", "stopped"]);
+
+/** Whether a hook refused this tool call (it draws its own refusal card). */
+export function isRefusedTool(t: Tool): boolean {
+  return !!(t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve");
+}
+
+/** Whether this tool call is a subagent or background task that is still running. */
+export function isRunningTask(t: Tool): boolean {
+  return !!(t.task && !DONE_TASKS.has(t.task.status));
+}
+
+/** Whether a card is a settled, allowed permission notice (no longer asks for
+ *  an answer, and not a denial): it folds into the turn's activity row. */
+export function isSettledAllowedPermission(it: Item): boolean {
+  return it.k === "card" && it.ev.kind === "permission" && it.state === "answered" && it.answer?.behavior === "allow";
+}
+
+/** Whether an entry belongs inside a turn's folded activity row. Cards that
+ *  ask for an answer, denials, hook-deny cards, running subagents, replies,
+ *  diff cards and notes stay at top level outside the fold. */
+export function isActivityItem(it: Item, keepOut?: (it: Item) => boolean): boolean {
+  if (keepOut?.(it)) return false;
+  if (it.k === "thinking" || it.k === "hooks") return true;
+  if (isSettledAllowedPermission(it)) return true;
+  if (it.k === "tool") return !isRefusedTool(it) && !isRunningTask(it);
+  return false;
+}
+
+/** One entry in a turn's visible body: either a top-level Item, or a workflow
+ *  card promoted out of an activity tool call (while the raw tool row stays
+ *  folded inside `activity`). */
+export type TurnBodyEntry = Item | { k: "out"; key: string; item: Tool };
+
+/** One turn in the feed: the prompt (when one started it), one folded activity
+ *  group for everything Claude did along the way (tools, hooks, thinking), and
+ *  the entries that stay visible outside the fold. */
+export type Turn = {
+  k: "turn";
+  /** Stable key for the turn container and its activity fold. */
+  key: string;
+  user: Extract<Item, { k: "user" }> | null;
+  /** Tool calls, hooks, thinking and settled allowed permissions folded into
+   *  this turn's activity row. */
+  activity: Item[];
+  /** Top-level entries in this turn (replies, cards, refusals, running
+   *  subagents, promoted workflow cards, visual cards, notes, diff card, end). */
+  body: TurnBodyEntry[];
+  /** Index in `body` where the folded activity row sits: where the first
+   *  visible activity happened, never after the turn's diff card or end line. */
+  activityAt: number;
+};
+
+/** One top-level block of the feed: a turn unit, or a feed-level separator. */
+export type FeedUnit = Turn | Extract<Item, { k: "resumed" | "gap" | "compact" | "raw" }>;
+
+/** Group a flat feed into turn units. Pure: the caller may pass `breaks`
+ *  (keys where a new turn began after a turn_end with no user message),
+ *  `keepOut` (entries that stay completely outside the fold, like visuals),
+ *  and `outCard` (activity tools whose workflow card stays outside the fold
+ *  while the raw tool call folds into `activity`). */
+export function groupTurns(
+  items: Item[],
+  opts?: { breaks?: Set<string>; keepOut?: (it: Item) => boolean; outCard?: (it: Item) => boolean },
+): FeedUnit[] {
+  const breaks = opts?.breaks;
+  const keepOut = opts?.keepOut;
+  const outCard = opts?.outCard;
+  const out: FeedUnit[] = [];
+  let cur: Turn | null = null;
+  let hasActAt = false;
+
+  const finish = () => {
+    if (!cur) return;
+    // Never place the activity row below the turn's diff card or end line.
+    const tail = cur.body.findIndex((x) => x.k === "ext" || x.k === "end");
+    if (tail >= 0 && cur.activityAt > tail) cur.activityAt = tail;
+    out.push(cur);
+    cur = null;
+    hasActAt = false;
+  };
+
+  const open = (key: string, user: Extract<Item, { k: "user" }> | null) => {
+    finish();
+    cur = { k: "turn", key: `turn:${key}`, user, activity: [], body: [], activityAt: 0 };
+    hasActAt = false;
+  };
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.k === "resumed" || it.k === "gap" || it.k === "compact" || it.k === "raw") {
+      finish();
+      out.push(it);
+      continue;
+    }
+    if (it.k === "user") {
+      open(it.key, it);
+      continue;
+    }
+    if (!cur || breaks?.has(it.key)) open(it.key, null);
+    if (isActivityItem(it, keepOut)) {
+      if (!hasActAt) {
+        // Ignore a hooks row that only repeats a preceding refusal card when
+        // choosing where the activity row lands.
+        const emptySkipped = it.k === "hooks" && hookGroups(it.chips, refusedHookAt(items, i)).length === 0;
+        if (!emptySkipped) {
+          cur!.activityAt = cur!.body.length;
+          hasActAt = true;
+        }
+      }
+      cur!.activity.push(it);
+      if (it.k === "tool" && outCard?.(it)) {
+        cur!.body.push({ k: "out", key: `out:${it.key}`, item: it });
+      }
+    } else {
+      cur!.body.push(it);
+    }
+  }
+  finish();
+  return out;
+}
+
+/** Plain display name for a tool on the folded activity line. */
+function activityToolName(name: string): string {
+  if (name === "AskUserQuestion") return "Question";
+  return name;
+}
+
+/** Whether a thinking item is finished with no kept text (redacted/empty). */
+export function isEmptyThinking(it: Item): boolean {
+  return it.k === "thinking" && it.done && !it.text.trim();
+}
+
+/** What a turn's folded activity row shows without being opened. */
+export type ActivitySummary = {
+  /** Number of steps (tool calls and thinking blocks). */
+  steps: number;
+  /** Number of visible hook runs. */
+  hooks: number;
+  /** Primary count label, e.g. "6 steps" or "Thinking". */
+  head: string;
+  /** Tool and thinking breakdown, e.g. "Bash, Read ×3, Edit". */
+  detail: string;
+  /** Target/command preview when the activity has a single tool step. */
+  singleArg: string;
+  /** Step running right now, when the turn is active. */
+  live: { label: string; arg: string } | null;
+  /** Live status word ("running", "waiting", "thinking…", etc.). */
+  statusWord: string;
+  /** True when the live row is blocked waiting on a permission/question card. */
+  waiting: boolean;
+  /** Failure summary, e.g. "1 failed", "1 step failed · Stop hook failed". */
+  problem: string;
+  /** Quiet status when everything succeeded, e.g. "hooks ok". */
+  okNote: string;
+  /** False when there is nothing that needs an activity row. */
+  visible: boolean;
+  /** True while a step, hook or turn is actively running or waiting. */
+  running: boolean;
+  /** True when any tool failed/refused/stopped or any hook failed. */
+  bad: boolean;
+  /** True when the activity is a single thinking block with no tools or visible hooks. */
+  onlyThinking: boolean;
+};
+
+/** Summarize a turn's folded activity items for its collapsed row. */
+export function activitySummary(
+  activity: Item[],
+  opts?: {
+    skippedHook?: (row: Item) => string;
+    turnRunning?: boolean;
+    status?: string;
+    waitingCard?: boolean;
+    /** Turn body entries, used to suppress a redundant 1-step wrapper when
+     *  that single step is already shown as an outside card (Question, Bosun). */
+    body?: TurnBodyEntry[];
+  },
+): ActivitySummary {
+  const counts = new Map<string, number>();
+  const hasRealContent = activity.some((x) => x.k === "tool" || (x.k === "thinking" && (!x.done || !!x.text.trim())));
+  let steps = 0;
+  let tools = 0;
+  let singleTool: Tool | null = null;
+  let thinks = 0;
+  let failedTools = 0;
+  let refusedTools = 0;
+  let stoppedTools = 0;
+  let runningTool: Tool | null = null;
+  let runningThink = false;
+  let hooksTotal = 0;
+  let hooksFailed = 0;
+  const failedHookLabels = new Map<string, number>();
+  let runningHook = "";
+  let settledPerms = 0;
+
+  for (const it of activity) {
+    if (it.k === "tool") {
+      steps++;
+      tools++;
+      singleTool = tools === 1 ? it : null;
+      const disp = activityToolName(it.name);
+      counts.set(disp, (counts.get(disp) ?? 0) + 1);
+      if (isRefusedTool(it)) refusedTools++;
+      else if (it.task) {
+        const st = it.task.status;
+        if (st === "failed") failedTools++;
+        else if (st === "killed" || st === "stopped") stoppedTools++;
+        else if (st !== "completed") runningTool = it;
+      } else if (!it.result) {
+        if (it.ended) stoppedTools++;
+        else runningTool = it;
+      } else if (it.result.error) {
+        failedTools++;
+      }
+    } else if (it.k === "thinking") {
+      // Drop finished empty/redacted thinking when the turn has real steps.
+      if (hasRealContent && isEmptyThinking(it)) continue;
+      steps++;
+      thinks++;
+      if (!it.done) runningThink = true;
+    } else if (it.k === "hooks") {
+      const skip = opts?.skippedHook?.(it) ?? "";
+      for (const g of hookGroups(it.chips, skip)) {
+        hooksTotal += g.n;
+        if (g.bad) {
+          hooksFailed += g.n;
+          failedHookLabels.set(g.label, (failedHookLabels.get(g.label) ?? 0) + g.n);
+        }
+      }
+      for (const ch of it.chips) {
+        const lbl = hookLabel(ch);
+        if (lbl !== skip && !ch.outcome) runningHook = lbl;
+      }
+    } else if (it.k === "card") {
+      settledPerms++;
+    }
+  }
+
+  // Live step currently running (or waiting on a permission/question card).
+  let live: { label: string; arg: string } | null = null;
+  if (runningTool) {
+    live = { label: activityToolName(runningTool.name), arg: toolSummary(runningTool.name, runningTool.input) };
+  } else if (runningThink) {
+    live = { label: "Thinking…", arg: "" };
+  } else if (runningHook) {
+    live = { label: `Running ${runningHook}…`, arg: "" };
+  } else if (opts?.turnRunning) {
+    const st = opts.status ?? "";
+    const label = st === "compacting" ? "Compacting…" : st.startsWith("retrying") ? `R${st.slice(1)}…` : "Working…";
+    live = { label, arg: "" };
+  }
+  const running = live !== null;
+  const waiting = running && !!opts?.waitingCard;
+  const statusWord = !running
+    ? ""
+    : waiting
+      ? "waiting"
+      : live && !live.arg
+        ? live.label.toLowerCase()
+        : "running";
+
+  // Problems never go quiet; name the failing hook phase when one phase failed.
+  const probs: string[] = [];
+  if (failedTools) probs.push(hooksFailed ? `${failedTools} ${failedTools === 1 ? "step" : "steps"} failed` : `${failedTools} failed`);
+  if (refusedTools) probs.push(`${refusedTools} refused`);
+  if (hooksFailed) {
+    if (failedHookLabels.size === 1) {
+      const [lbl, n] = [...failedHookLabels.entries()][0];
+      probs.push(n === 1 ? `${lbl} hook failed` : `${lbl} hooks failed ×${n}`);
+    } else {
+      probs.push(`${hooksFailed} hooks failed`);
+    }
+  }
+  if (stoppedTools) probs.push(`${stoppedTools} stopped`);
+  const problem = probs.join(" · ");
+  const bad = probs.length > 0;
+
+  // Suppress a redundant 1-step bar when that single completed step is already
+  // shown as an outside card (a Question card or a promoted workflow card).
+  const body = opts?.body ?? [];
+  const redundantSingle =
+    !bad &&
+    !running &&
+    steps === 1 &&
+    tools === 1 &&
+    hooksTotal === 0 &&
+    settledPerms === 0 &&
+    !!singleTool &&
+    ((singleTool.name === "AskUserQuestion" && body.some((x) => x.k === "card" && x.ev.kind === "question")) ||
+      body.some((x) => x.k === "out" && x.item.key === singleTool!.key));
+
+  // Passing hooks alone (no steps, no failures, not running) need no standalone
+  // footer bar; hooks still show on any turn that has steps or failures.
+  const visible = !redundantSingle && (steps > 0 || hooksFailed > 0 || runningHook !== "" || settledPerms > 0);
+  const onlyThinking = tools === 0 && hooksTotal === 0 && settledPerms === 0 && thinks === 1;
+
+  // Build breakdown list (tools in first-seen order, plus thinking unless thinking-only).
+  const parts: string[] = [];
+  for (const [name, n] of counts) parts.push(n > 1 ? `${name} ×${n}` : name);
+  if (thinks > 0 && !onlyThinking) parts.push(thinks > 1 ? `thinking ×${thinks}` : "thinking");
+  const MAX_PARTS = 4;
+  const detail =
+    parts.length > MAX_PARTS
+      ? `${parts.slice(0, MAX_PARTS).join(", ")}, +${parts.length - MAX_PARTS} more`
+      : parts.join(", ");
+
+  // Single-step command/file preview when one tool ran (and no thinking mixed in).
+  const singleArg = tools === 1 && thinks === 0 && singleTool ? toolSummary(singleTool.name, singleTool.input) : "";
+
+  let head = "";
+  if (onlyThinking) {
+    const t = activity.find((x): x is Extract<Item, { k: "thinking" }> => x.k === "thinking")!;
+    head = t.done ? "Thinking" : "Thinking…";
+  } else if (steps > 0) {
+    head = steps === 1 ? "1 step" : `${steps} steps`;
+  } else if (hooksTotal > 0) {
+    head = hooksTotal === 1 ? "1 hook" : `${hooksTotal} hooks`;
+  } else if (settledPerms > 0) {
+    head = settledPerms === 1 ? "1 permission" : `${settledPerms} permissions`;
+  }
+
+  const okNote = !bad && !running && hooksTotal > 0 ? (steps > 0 ? "hooks ok" : "ok") : "";
+
+  return { steps, hooks: hooksTotal, head, detail, singleArg, live, statusWord, waiting, problem, okNote, visible, running, bad, onlyThinking };
 }
 
 // ---- the slash menu ----

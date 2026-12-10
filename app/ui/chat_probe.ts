@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
 import { mdBlocks } from "./bosun_model.ts";
@@ -459,6 +460,159 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("model: an alias is named", modelName("opus") === "Opus");
   ok("model: a dated id with 1M", modelName("claude-sonnet-4-5-20250929[1m]") === "Sonnet 4.5 (1M)", modelName("claude-sonnet-4-5-20250929[1m]"));
   ok("model: another shape stays", modelName("gpt-x/y") === "gpt-x/y");
+}
+
+// ---- turns: grouping items by turn and summarizing folded activity ----
+{
+  // A busy turn: prompt, tools + hooks + thinking folded into one activity
+  // group, reply text, and checkpoint diff card at the end.
+  const c = fresh();
+  const ev = (seq: number, kind: string, x: Record<string, unknown> = {}) => apply(c, { op: "event", event: { seq, kind, ...x } });
+  ev(0, "sent", { id: "u1", text: "Fix coupons" });
+  ev(1, "checkpoint", { turn: "t1", sent_id: "u1", phase: "before", commit: "aaa" });
+  ev(2, "thinking", { message_id: "m1", index: 0, text: "Check the route." });
+  ev(3, "tool_call", { id: "r1", name: "Read", input: { file_path: "a.ts" }, message_id: "m1" });
+  ev(4, "tool_result", { tool_use_id: "r1", content: "ok" });
+  ev(5, "tool_call", { id: "r2", name: "Read", input: { file_path: "b.ts" }, message_id: "m1" });
+  ev(6, "tool_result", { tool_use_id: "r2", content: "ok" });
+  ev(7, "tool_call", { id: "r3", name: "Read", input: { file_path: "c.ts" }, message_id: "m1" });
+  ev(8, "tool_result", { tool_use_id: "r3", content: "ok" });
+  ev(9, "tool_call", { id: "e1", name: "Edit", input: { file_path: "a.ts", old_string: "x", new_string: "y" }, message_id: "m1" });
+  ev(10, "tool_result", { tool_use_id: "e1", content: "ok" });
+  ev(11, "tool_call", { id: "b1", name: "Bash", input: { command: "npm test" }, message_id: "m1" });
+  ev(12, "hook", { phase: "started", hook_id: "h1", name: "PreToolUse:Bash", event: "PreToolUse" });
+  ev(13, "hook", { phase: "response", hook_id: "h1", name: "PreToolUse:Bash", event: "PreToolUse", outcome: "success" });
+  ev(14, "tool_result", { tool_use_id: "b1", content: "PASS" });
+  ev(15, "text", { message_id: "m2", index: 0, text: "Fixed the coupon route." });
+  ev(16, "hook", { phase: "started", hook_id: "h2", name: "Stop", event: "Stop" });
+  ev(17, "hook", { phase: "response", hook_id: "h2", name: "Stop", event: "Stop", outcome: "success" });
+  ev(18, "turn_end", { status: "completed", reason: "completed", duration_ms: 1000, num_turns: 2 });
+  ev(19, "checkpoint", { turn: "t1", sent_id: "u1", phase: "after", commit: "bbb" });
+
+  const units = groupTurns(c.items, { breaks: c.turnBreaks });
+  ok("turns: one turn unit holds prompt, activity, reply and checkpoint", units.length === 1 && units[0].k === "turn", units.length);
+  const t = units[0] as Turn;
+  ok("turns: user bubble opens the turn", t.user?.text === "Fix coupons");
+  ok("turns: body keeps reply then checkpoint outside the fold", t.body.map((x) => x.k).join() === "text,ext", t.body.map((x) => x.k));
+  ok("turns: activity lands before reply", t.activityAt === 0);
+  const s = activitySummary(t.activity, { skippedHook: (row) => refusedHook(c, row) });
+  ok("turns: activity summary counts steps, groups repeated tools and reports ok hooks",
+    s.visible && !s.bad && !s.running && s.head === "6 steps" && s.detail === "Read ×3, Edit, Bash, thinking" && s.okNote === "hooks ok", s);
+}
+
+{
+  // Failures never go quiet: failed tool, failed hook, stopped tool, refused tool.
+  const c = fresh();
+  const ev = (seq: number, kind: string, x: Record<string, unknown> = {}) => apply(c, { op: "event", event: { seq, kind, ...x } });
+  ev(0, "sent", { id: "u1", text: "run tests" });
+  ev(1, "tool_call", { id: "t1", name: "Bash", input: { command: "npm test" }, message_id: "m1" });
+  ev(2, "tool_result", { tool_use_id: "t1", content: "FAIL", is_error: true });
+  ev(3, "hook", { phase: "response", hook_id: "h1", name: "Stop", event: "Stop", outcome: "error" });
+  ev(4, "tool_call", { id: "t2", name: "Read", input: { file_path: "x.ts" }, message_id: "m1" });
+  ev(5, "turn_end", { status: "interrupted", reason: "", duration_ms: 100, num_turns: 1 });
+  const t = groupTurns(c.items, { breaks: c.turnBreaks })[0] as Turn;
+  const s = activitySummary(t.activity, { skippedHook: (row) => refusedHook(c, row) });
+  ok("turns: failed tool, failed hook (named phase) and stopped tool surface on folded row",
+    s.bad && s.problem === "1 step failed · Stop hook failed · 1 stopped" && s.okNote === "", s);
+  ok("turns: end line stays outside the fold", t.body.some((x) => x.k === "end"));
+  // Refused tool stays outside the fold; activitySummary also flags one if passed directly.
+  const refTool: Tool = { k: "tool", key: "tool:ref", id: "ref", name: "Bash", input: { command: "rm -rf" }, result: null, hook: { decision: "deny", reason: "PreToolUse:Bash hook error: blocked", raw: "{}" }, task: null, children: [], ended: false };
+  ok("turns: refused tool is not folded into activity", isRefusedTool(refTool) && !isActivityItem(refTool));
+  const rs = activitySummary([refTool]);
+  ok("turns: activitySummary surfaces refused tool", rs.bad && rs.problem === "1 refused", rs);
+}
+
+{
+  // Cards, hook-deny, and outCard / keepOut workflow/visual tools stay outside the fold.
+  const c = play(golden("permission-turn"));
+  const units = groupTurns(c.items, { breaks: c.turnBreaks });
+  const t = units[0] as Turn;
+  ok("turns: waiting permission card stays outside the fold", t.body.some((x) => x.k === "card") && t.activity.some((x) => x.k === "tool"));
+  const singleSum = activitySummary(t.activity);
+  ok("turns: single tool step shows its command preview", singleSum.singleArg === "touch chat-fixture.txt", singleSum);
+  // Once allowed, the settled permission card folds into the turn's activity; a denied one stays outside.
+  const reqId = (t.body.find((x) => x.k === "card") as Extract<Item, { k: "card" }>).request_id;
+  apply(c, { op: "event", event: { seq: 200, kind: "answered", request_id: reqId, by: "dock", answer: { behavior: "allow" } } });
+  const afterAllow = groupTurns(c.items, { breaks: c.turnBreaks })[0] as Turn;
+  ok("turns: settled allowed permission folds into activity", !afterAllow.body.some((x) => x.k === "card") && afterAllow.activity.some((x) => x.k === "card"));
+  const denyC = play(golden("permission-turn"));
+  const denyId = (denyC.items.find((x) => x.k === "card") as Extract<Item, { k: "card" }>).request_id;
+  apply(denyC, { op: "event", event: { seq: 200, kind: "answered", request_id: denyId, by: "dock", answer: { behavior: "deny", message: "no" } } });
+  const afterDeny = groupTurns(denyC.items, { breaks: denyC.turnBreaks })[0] as Turn;
+  ok("turns: denied permission stays outside the fold", afterDeny.body.some((x) => x.k === "card"));
+
+  const hc = play(golden("hook-deny"));
+  const ht = groupTurns(hc.items, { breaks: hc.turnBreaks })[0] as Turn;
+  ok("turns: hook-deny card stays outside the fold", ht.body.some((x) => x.k === "tool" && isRefusedTool(x)));
+  const hs = activitySummary(ht.activity, { skippedHook: (row) => refusedHook(hc, row) });
+  ok("turns: passing Stop hook alone needs no standalone footer bar", !hs.visible && !hs.bad && hs.hooks === 1, hs);
+
+  // keepOut keeps visual tools completely outside; outCard folds the tool and promotes its workflow card.
+  const wf = fresh();
+  apply(wf, { op: "event", event: { seq: 0, kind: "tool_call", id: "vis1", name: "mcp__regatta_visual__show", input: { html: "<p>hi</p>" }, message_id: "m1" } });
+  apply(wf, { op: "event", event: { seq: 1, kind: "tool_call", id: "chk1", name: "Bash", input: { command: "deep-plan check run p 1" }, message_id: "m1" } });
+  apply(wf, { op: "event", event: { seq: 2, kind: "tool_result", tool_use_id: "chk1", content: "ok" } });
+  const wt = groupTurns(wf.items, {
+    keepOut: (it) => it.k === "tool" && it.name === "mcp__regatta_visual__show",
+    outCard: (it) => it.k === "tool" && it.id === "chk1",
+  })[0] as Turn;
+  ok("turns: keepOut stays top-level; outCard folds tool and promotes card slot",
+    wt.body.length === 2 && wt.body[0].k === "tool" && wt.body[1].k === "out" && wt.activity.length === 1, wt.body.map((x) => x.k));
+  const wsum = activitySummary(wt.activity, { body: wt.body });
+  ok("turns: single out-promoted workflow card suppresses redundant 1-step bar", !wsum.visible, wsum);
+}
+
+{
+  // Live progress while running, waiting status on permission card, and running subagent staying outside the fold.
+  const evs = golden("subagent");
+  const c = fresh();
+  for (const e of evs) if (e.seq <= 12) apply(c, { op: "event", event: e });
+  const agent = tools(c).find((x) => x.name === "Agent")!;
+  ok("turns: running subagent stays outside the fold", isRunningTask(agent) && !isActivityItem(agent));
+  const mid = groupTurns(c.items, { breaks: c.turnBreaks });
+  ok("turns: running subagent sits in turn body", (mid[0] as Turn).body.some((x) => x.key === agent.key));
+  for (const e of evs) apply(c, { op: "event", event: e });
+  const done = groupTurns(c.items, { breaks: c.turnBreaks });
+  ok("turns: completed subagent folds into activity, follow-up reply is its own turn",
+    done.length === 2 && (done[0] as Turn).activity.some((x) => x.key === agent.key) && (done[1] as Turn).body.length === 1, done.map((u) => (u.k === "turn" ? [u.activity.length, u.body.length] : u.k)));
+  const doneSum = activitySummary((done[0] as Turn).activity);
+  ok("turns: finished empty thinking is dropped alongside real tool steps",
+    doneSum.steps === 1 && doneSum.head === "1 step" && doneSum.detail === "Agent" && doneSum.singleArg === "Run echo from-sub", doneSum);
+
+  // Live tool call shows current step without opening the fold, and "waiting" when blocked on a card.
+  const live = fresh();
+  apply(live, { op: "event", event: { seq: 0, kind: "sent", id: "m1", text: "check" } });
+  apply(live, { op: "event", event: { seq: 1, kind: "tool_call", id: "b1", name: "Bash", input: { command: "npm test -- coupons" }, message_id: "m" } });
+  const lt = groupTurns(live.items, { breaks: live.turnBreaks })[0] as Turn;
+  const ls = activitySummary(lt.activity, { turnRunning: live.running });
+  ok("turns: live tool shows running command on folded row", ls.running && !ls.waiting && ls.statusWord === "running" && ls.live?.label === "Bash" && ls.live.arg === "npm test -- coupons", ls);
+  const ws = activitySummary(lt.activity, { turnRunning: live.running, waitingCard: true });
+  ok("turns: waiting card switches live status word to waiting", ws.running && ws.waiting && ws.statusWord === "waiting", ws);
+
+  // AskUserQuestion displays as plain "Question", and hides redundant 1-step bar when its Question card is present.
+  const q = play(golden("ask-question"));
+  const qt = groupTurns(q.items)[0] as Turn;
+  const qs = activitySummary(qt.activity);
+  ok("turns: AskUserQuestion displays as Question", qs.detail === "Question", qs);
+  const qWithBody = activitySummary(qt.activity, { body: qt.body });
+  ok("turns: single AskUserQuestion with Question card suppresses redundant 1-step bar", !qWithBody.visible, qWithBody);
+
+  // Thinking-only turn sets onlyThinking so UI avoids a double fold.
+  const th = fresh();
+  apply(th, { op: "event", event: { seq: 0, kind: "sent", id: "m1", text: "explain" } });
+  apply(th, { op: "event", event: { seq: 1, kind: "thinking", message_id: "m", index: 0, text: "Let me think." } });
+  apply(th, { op: "event", event: { seq: 2, kind: "text", message_id: "m", index: 1, text: "Here it is." } });
+  const ts = activitySummary((groupTurns(th.items)[0] as Turn).activity);
+  ok("turns: thinking-only turn uses Thinking label without double fold", ts.onlyThinking && ts.head === "Thinking", ts);
+
+  // Feed separators (resumed, gap, compact) sit between turn units.
+  const sep = fresh();
+  apply(sep, { op: "hello", next_seq: 0 });
+  apply(sep, { op: "event", event: { seq: 0, kind: "sent", id: "m1", text: "hi" } });
+  apply(sep, { op: "event", event: { seq: 1, kind: "compact", trigger: "manual", pre_tokens: 1000, post_tokens: 200 } });
+  apply(sep, { op: "event", event: { seq: 2, kind: "sent", id: "m2", text: "next" } });
+  const su = groupTurns(sep.items, { breaks: sep.turnBreaks });
+  ok("turns: compact separator splits turns cleanly", su.map((u) => u.k).join() === "turn,compact,turn", su.map((u) => u.k));
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

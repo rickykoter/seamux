@@ -857,6 +857,40 @@ export class ChatCards {
     this.draft = host.draft;
   }
 
+  /** Whether an activity tool call produces a workflow card that stays outside
+   *  the turn's folded activity row while the raw tool row folds inside it. */
+  hasCard(it: Item): boolean {
+    if (it.k !== "tool") return false;
+    const m = classify(it);
+    if (!m || m.kind === "gate") return false;
+    return (
+      (m.kind === "dp-check" && !!m.slug && !!m.n) ||
+      (m.kind === "dp-render" && !!m.slug) ||
+      m.kind === "dp-note" ||
+      m.kind === "lookout-open" ||
+      m.kind === "chart" ||
+      m.kind === "bosun"
+    );
+  }
+
+  /** Return and update the standalone workflow card element for an activity
+   *  tool call, without wrapping the raw tool row above it. */
+  card(it: Item): HTMLElement | null {
+    if (it.k !== "tool") return null;
+    const m = classify(it);
+    if (!m || m.kind === "gate") return null;
+    let c = this.cards.get(it.id);
+    if (!c) {
+      c = this.make(m) ?? undefined;
+      if (!c) return null;
+      this.cards.set(it.id, c);
+      if (this.cards.size > KEEP) this.cards.delete(this.cards.keys().next().value!);
+    }
+    c.update(it, m);
+    if (c instanceof ReviewCard) hearReviews(c);
+    return c.el;
+  }
+
   /** ChatView.decorate: an entry's node, with its card when it has one. */
   decorate(it: Item, node: HTMLElement): HTMLElement {
     // A peer's message is drawn as its own card, in place of the note.
