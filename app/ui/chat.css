@@ -196,6 +196,7 @@ h4.chat-md-h { font-size: var(--fs-3); }
 }
 
 /* The Sheet header's Terminal toggle, pressed. */
+.sheet-chat-sessions .sheet-chat-tty[aria-pressed="true"],
 .sheet-chat-tty.on { background: var(--ef-bg2); color: var(--ef-text); border-color: var(--ef-line2); }
 
 /* Cards' choices: each with its number key. */
