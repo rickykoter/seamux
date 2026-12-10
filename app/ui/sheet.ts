@@ -147,9 +147,22 @@ class Chat {
     if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
   }
 
-  /** Redraw the overflow menu if it is open and Sheet changed its extra tools. */
+  /** Redraw the overflow menu if it is open and Sheet changed its extra tools,
+   *  keeping keyboard focus inside the menu or on its trigger. */
   syncExtra(): void {
-    if (this.openMenu === "more" && !this.bar.hidden && this.shown) this.drawSessions(this.shown);
+    if (this.openMenu !== "more" || this.bar.hidden || !this.shown) return;
+    const menu = this.bar.querySelector<HTMLElement>(".sheet-chat-more-menu");
+    const active = document.activeElement as HTMLElement | null;
+    const items = menu ? [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")] : [];
+    const idx = active ? items.indexOf(active as HTMLButtonElement) : -1;
+    const hadTrigger = !!active?.closest?.(".sheet-chat-more");
+    this.drawSessions(this.shown);
+    if (idx >= 0) {
+      const next = [...this.bar.querySelectorAll<HTMLButtonElement>(".sheet-chat-more-menu button:not(:disabled)")];
+      (next[Math.min(idx, next.length - 1)] ?? this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more"))?.focus();
+    } else if (hadTrigger) {
+      this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more")?.focus();
+    }
   }
 
   /** Update the workspace's plan family switcher in the toolbar. */
@@ -261,19 +274,36 @@ class Chat {
       this.openMenu = "none";
       this.drawSessions(this.shown);
     });
-    // Track pane width so controls move smoothly into the overflow menu and tab fades stay current.
+    // Escape closes an open toolbar popover even when focus sits on its trigger
+    // (for example when every menu item is disabled), before main.ts hides the window.
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || this.openMenu === "none" || !this.shown || !this.el.getClientRects().length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const trig = this.openMenu === "history" ? ".sheet-chat-hist" : this.openMenu === "more" ? ".sheet-chat-more" : ".sheet-kin-btn";
+      this.openMenu = "none";
+      this.drawSessions(this.shown);
+      this.bar.querySelector<HTMLButtonElement>(trig)?.focus();
+    }, true);
+    // Track pane and tab-strip width so controls move into the overflow menu and tab fades stay current.
     if (typeof ResizeObserver !== "undefined") {
-      new ResizeObserver((entries) => {
-        const w = entries[0]?.contentRect.width ?? this.el.clientWidth;
-        const next = tierOf(w, this.tier, !this.tierReady);
-        if (w > 0) this.tierReady = true;
-        if (next !== this.tier) {
-          this.tier = next;
-          this.bar.dataset.tier = next;
-          if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.target === this.el) {
+            const w = entry.contentRect.width || this.el.clientWidth;
+            const next = tierOf(w, this.tier, !this.tierReady);
+            if (w > 0) this.tierReady = true;
+            if (next !== this.tier) {
+              this.tier = next;
+              this.bar.dataset.tier = next;
+              if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
+            }
+          }
         }
         this.clip();
-      }).observe(this.el);
+      });
+      ro.observe(this.el);
+      ro.observe(this.tabsEl);
     }
     this.tabsEl.className = "sheet-chat-tabs";
     this.tabsEl.setAttribute("role", "tablist");
@@ -499,7 +529,11 @@ class Chat {
     const activeView = views.find((v) => v.p.surface === this.surface);
     const activeSig = activeView ? `${activeView.p.surface}|${activeView.name}|${activeView.state}` : this.surface;
     const sig = JSON.stringify([this.surface, views.map((v) => [v.p.surface, v.cls, v.name, v.state, v.tip, v.vendor, v.ungated])]);
-    if (sig === this.tabSig) return this.scrollShown(activeSig);
+    if (sig === this.tabSig) {
+      this.scrollShown(activeSig);
+      this.clip();
+      return;
+    }
     this.tabSig = sig;
     const focused = (document.activeElement as HTMLElement | null)?.closest?.(".sheet-chat-tab") as HTMLElement | null;
     const keep = focused && this.tabsEl.contains(focused) ? focused.dataset.surface : null;
@@ -589,20 +623,19 @@ class Chat {
     return changed;
   }
 
-  /** Keyboard handling shared by the History, More, and Family popovers. */
+  /** Keyboard handling shared by the History, More, and Family popovers
+   *  (Escape is handled at the document capture listener above so it also
+   *  closes a popover while focus sits on its trigger). */
   private bindMenuKeys(menu: HTMLElement, triggerSelector: string, t: Tile): void {
     menu.addEventListener("keydown", (e) => {
       const its = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
       const i = its.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
+      if (e.key === "Tab") {
+        // Restore focus to the trigger before default Tab traversal runs so focus
+        // advances cleanly from the toolbar instead of resetting to document.body.
         this.openMenu = "none";
         this.drawSessions(t);
         this.bar.querySelector<HTMLButtonElement>(triggerSelector)?.focus();
-      } else if (e.key === "Tab") {
-        this.openMenu = "none";
-        this.drawSessions(t);
       } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && its.length) {
         e.preventDefault();
         its[(i + (e.key === "ArrowDown" ? 1 : -1) + its.length) % its.length].focus();
@@ -867,7 +900,7 @@ class Chat {
       menuBtn("M5 2v6M2 5h6", "New terminal", "New native session: Claude in tmux, a real terminal here", () => void this.native(t), { disabled: this.starting }),
     );
     overflowWs.push(
-      menuBtn("M3.5 2.5 1 5l2.5 2.5M6.5 2.5 9 5 6.5 7.5", "Open in VS Code", "Open this worktree in VS Code",
+      menuBtn("M3.5 2.5 1 5l2.5 2.5M6.5 2.5 9 5 6.5 7.5", "Open worktree in VS Code", "Open this worktree in VS Code",
         () => void openInVSCode(this.shown?.cwd ?? "", (m) => (this.note.textContent = m))),
     );
     const sep = document.createElement("span");
@@ -1058,6 +1091,8 @@ class Chat {
       return;
     }
     if (t.surface === this.want) this.want = "";
+    const switched = t.surface !== this.surface;
+    if (switched && this.openMenu !== "none") this.openMenu = "none";
     this.shown = t;
     this.surface = t.surface;
     this.panes = panes.some((p) => p.surface === t.surface) ? panes : [t, ...panes];
@@ -2546,11 +2581,14 @@ export class Sheet {
    *  folded it is the pane, which has nowhere else to go, and the icon hides. */
   private drawAway(folded = this.body.classList.contains("page-folded")): void {
     const label = folded ? "" : awayLabel(this.away ?? pageAway(this.page));
-    this.awayBtn.hidden = !label;
-    this.lookoutBtn.hidden = folded || !this.page?.path.startsWith("/review/");
+    const hideAway = !label;
+    const hideLookout = folded || !this.page?.path.startsWith("/review/");
+    const changed = this.awayBtn.hidden !== hideAway || this.lookoutBtn.hidden !== hideLookout || this.awayBtn.title !== label;
+    this.awayBtn.hidden = hideAway;
+    this.lookoutBtn.hidden = hideLookout;
     this.awayBtn.title = label;
     this.awayBtn.setAttribute("aria-label", label);
-    this.chat.syncExtra();
+    if (changed) this.chat.syncExtra();
   }
 
   private async elsewhere(): Promise<void> {
