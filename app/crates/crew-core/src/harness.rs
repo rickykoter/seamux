@@ -726,7 +726,7 @@ impl Pick<'_> {
             return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
         }
         let mut cmd = format!(
-            "{} chat-relay -- {} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio",
+            "{} chat-relay -- {} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio",
             sh_quote(&crate::bosun::launch::seamux_bin()),
             sh_quote(&self.harness.command)
         );
@@ -2214,7 +2214,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert_eq!(l.view.as_deref(), Some("chat"));
         let line = l.marked_line(false);
         assert!(line.contains(" models mark --agent claude --harness claude --model haiku --view chat; "), "{line}");
-        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --model haiku"), "{line}");
+        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku"), "{line}");
         // A chat pane's file brings it back as a chat, with its profile's env.
         let mut p = Pane { view: Some("chat".into()), ..Pane::new("W", "P") };
         p.harness = Some("claude".into());

@@ -2,8 +2,8 @@
 """Record the chat fixtures from the installed claude, on Haiku.
 
 Each scenario starts one headless session the way chat-relay does
-(claude -p, stream-json both ways, partial messages, stdio permission
-prompts), drives it, and keeps every line claude printed. The session runs in
+(claude -p, stream-json both ways, partial messages, hook events, stdio
+permission prompts), drives it, and keeps every line claude printed. The session runs in
 a throwaway folder with no setting sources, so the person's own plugins,
 hooks and skills stay out of the fixtures; the hooks are this script's demo
 guard, which denies a Bash command that names DENYME, and two markers that
@@ -55,7 +55,7 @@ class Session:
         self.work = work
         argv = ["claude", "-p", "--model", "haiku", "--input-format", "stream-json",
                 "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", str(settings)]
+                "--include-hook-events", "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", str(settings)]
         if relay:
             argv = [relay, "chat-relay", "--stdio", "--"] + argv
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SEAMUX_", "CMUX_", "TMUX"))}

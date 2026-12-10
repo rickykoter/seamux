@@ -457,7 +457,9 @@ export class ChatView {
         const d = el("div", "chat-hooks");
         for (const c of it.chips) {
           const ok = !c.outcome || c.outcome === "success";
-          const chip = el("span", `chat-chip${ok ? "" : " bad"}`, `${c.event} · ${c.name}`);
+          // Claude names a hook by its event (PreToolUse:Bash, Stop): say it once.
+          const label = c.name === c.event || c.name.startsWith(`${c.event}:`) ? c.name : `${c.event} · ${c.name}`;
+          const chip = el("span", `chat-chip${ok ? "" : " bad"}`, label);
           chip.title = `Hook ${c.name} on ${c.event}${c.outcome ? `: ${c.outcome}` : ": running"}`;
           d.append(chip);
         }
