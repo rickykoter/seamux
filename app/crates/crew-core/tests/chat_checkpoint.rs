@@ -548,6 +548,18 @@ fn a_background_event_becomes_the_hook_list_crew_keeps() {
         "crew keeps the kinds that keep a pane working, labelled as its hooks label them");
     assert!(bg.iter().all(|b| b.at == 7));
     assert_eq!(t3::background_tasks(&json!([])), json!([]));
+    // A failed after snapshot leaves no older turn's after behind.
+    let turn = t3::Turn { key: "k".into(), sent_id: "s".into(), dir: "d".into(), before: None };
+    turns_after(&turn);
+    // A queued steer that never started stops holding after the grace.
+    let mut turns = t3::Turns::new(None);
+    turns.steers.push(("u1".into(), "s1".into(), true));
+    turns.steers.push(("u2".into(), "s2".into(), false));
+    assert!(turns.steer_waits());
+    assert!(turns.drop_waiting_steers());
+    assert!(!turns.steer_waits());
+    assert_eq!(turns.steers.len(), 1, "a steer not yet queued by claude stays");
+    assert!(!turns.drop_waiting_steers(), "nothing more to drop");
     // Only news is told; an open list is told again at a turn's end.
     let mut turns = t3::Turns::new(None);
     assert!(turns.background_open().is_none());
@@ -592,4 +604,12 @@ fn the_relay_tells_crew_a_chats_running_subagents() {
     assert!(told.iter().all(|x| x["state"] != "background" || x.get("background_tasks").is_some()));
     relay.stop();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn turns_after(turn: &t3::Turn) {
+    let mut turns = t3::Turns::new(None);
+    turns.settled(turn, &Ok("a".repeat(40)));
+    assert_eq!(turns.last_after.as_deref(), Some("a".repeat(40).as_str()));
+    turns.settled(turn, &Err("the snapshot failed".into()));
+    assert!(turns.last_after.is_none(), "a failed after keeps no older after");
 }

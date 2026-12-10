@@ -655,6 +655,11 @@ impl Relay {
                             if let Some((cwd, turn)) = settle {
                                 t3_settle(state.clone(), stdin.clone(), log.clone(), cwd, turn, status == TurnStatus::Completed);
                             }
+                            // chat-t3 hook: a steer claude queued holds the
+                            // queue for a grace period, not for good.
+                            if status == TurnStatus::Completed && st.t3.steer_waits() && !st.queue.is_empty() {
+                                steer_grace(state.clone(), stdin.clone(), log.clone());
+                            }
                         }
                     }
                 }
@@ -879,6 +884,20 @@ fn t3_prepare(state: &Mutex<State>) -> u64 {
 
 /// chat-t3 hook: a turn's after snapshot, on its own thread; then its
 /// Checkpoint, and the queued message a completed turn left waiting.
+/// After [`super::t3::STEER_GRACE`], a steer claude queued but did not
+/// start as its own turn stops holding the queue: the next message goes.
+fn steer_grace(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>) {
+    std::thread::spawn(move || {
+        std::thread::sleep(super::t3::STEER_GRACE);
+        let mut st = state.lock().unwrap();
+        if st.running || st.ended || st.t3.settling || !st.t3.drop_waiting_steers() {
+            return;
+        }
+        log(&format!("{} chat-relay: a queued steer never started; the queue goes on", clock()));
+        send_next(&mut st, &stdin, &*log);
+    });
+}
+
 fn t3_settle(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>, cwd: PathBuf, turn: super::t3::Turn, completed: bool) {
     std::thread::spawn(move || {
         let session = state.lock().unwrap().session_id.clone();

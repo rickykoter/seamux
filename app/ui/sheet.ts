@@ -749,6 +749,8 @@ type Tab = {
   web?: string;
   /** An element the app draws (chat_phase.ts's phase surfaces), shown as it is. */
   own?: HTMLElement;
+  /** The frame's sandbox when the opener sets one (a chat visual: scripts only). */
+  sandbox?: string;
   /** Where the side column's icon sends it (panelinks.ts openElsewhere). */
   away?: Away | null;
   /** Where its page says it is (inject/nav.js), and how far down to go once it loads. */
@@ -1274,7 +1276,7 @@ export class Sheet {
 
   /** A local web page (a dev server on localhost) framed as a tab, with a
    *  way out to the browser for one that will not be framed. */
-  openWeb(url: string, place: { workspace?: string; dir?: string } = {}, title = ""): void {
+  openWeb(url: string, place: { workspace?: string; dir?: string } = {}, title = "", sandbox?: string): void {
     this.enter(place, false);
     // Opened by a click: seen, even if the side column was folded away.
     this.pageHidden = false;
@@ -1290,7 +1292,7 @@ export class Sheet {
         /* shown as written */
       }
     }
-    this.addTab({ key, kind: "web", label, state: "", waiting: false, now: false, el: null, web: url, away: { kind: "web", url } });
+    this.addTab({ key, kind: "web", label, state: "", waiting: false, now: false, el: null, web: url, sandbox, away: { kind: "web", url } });
     this.select(key, true);
   }
 
@@ -2068,7 +2070,8 @@ export class Sheet {
       frame.title = t.label;
       // A dev server's page runs its scripts and forms in its own origin, but
       // never navigates the app's window or reaches past its frame.
-      frame.setAttribute("sandbox", "allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads");
+      // An opener's own sandbox (a chat visual's) is kept as it set it.
+      frame.setAttribute("sandbox", t.sandbox ?? "allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads");
       frame.setAttribute("referrerpolicy", "no-referrer");
       frame.src = url;
       reload.addEventListener("click", () => (frame.src = url));

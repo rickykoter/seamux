@@ -400,9 +400,9 @@ impl Turns {
     /// The after snapshot taken: note it and give the Checkpoint to stamp.
     pub fn settled(&mut self, t: &Turn, commit: &Result<String, String>) -> Body {
         self.settling = false;
-        if let Ok(c) = commit {
-            self.last_after = Some(c.clone());
-        }
+        // A failed snapshot leaves none: an older turn's after is not this
+        // turn's, so a queued message's turn takes its own before.
+        self.last_after = commit.as_ref().ok().cloned();
         Body::Checkpoint {
             turn: t.key.clone(),
             sent_id: t.sent_id.clone(),
@@ -846,6 +846,10 @@ pub fn reverted(cwd: &Path, session: &str, turn: &str) -> bool {
 // at most, until it is written to claude. Events and hello name an image by
 // type, size and name, never its bytes.
 
+/// How long a turn's end waits for a steer claude queued to start as the
+/// next turn before the message queue goes on without it.
+pub const STEER_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The image types claude takes.
 pub const IMAGE_TYPES: [&str; 4] = ["image/gif", "image/jpeg", "image/png", "image/webp"];
 /// The largest image, decoded, in bytes.
@@ -1067,6 +1071,14 @@ impl Turns {
     /// turn. One claude never reported queued holds nothing.
     pub fn steer_waits(&self) -> bool {
         self.steers.iter().any(|s| s.2)
+    }
+
+    /// Past [`STEER_GRACE`] with no turn started, a steer claude queued but
+    /// never ran holds nothing: forget the waiting ones. True when it did.
+    pub fn drop_waiting_steers(&mut self) -> bool {
+        let n = self.steers.len();
+        self.steers.retain(|s| !s.2);
+        self.steers.len() != n
     }
 
     /// claude acknowledged request `id`: an effort change takes hold.

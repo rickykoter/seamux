@@ -1110,7 +1110,8 @@ export function chatT3(host: ChatHost): ChatExt {
         return;
       }
       void invoke<string>("chat_visual_put", { html: v.html }).then(
-        () => to.sheet.openWeb(vc.url, to.place, v.title || "Visual"),
+        // Sandboxed as the card's frame is: scripts, nothing else.
+        () => to.sheet.openWeb(vc.url, to.place, v.title || "Visual", "allow-scripts"),
         (e) => host.note(`The visual could not open: ${String(e)}`),
       );
     });
