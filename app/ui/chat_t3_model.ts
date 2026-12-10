@@ -204,8 +204,10 @@ export function rangeText(c: Comment): string {
 export function chipLabel(ch: Chip): string {
   if (ch.k === "comment") return `${ch.c.path}:${rangeText(ch.c)}`;
   if (ch.k === "ref") return `@${REF_KINDS[ch.r.kind] ?? ch.r.kind} ${ch.r.title}`;
-  const n = ch.files.length;
-  return `${ch.undone ? "Undid revert of" : "Reverted"} ${n} file${n === 1 ? "" : "s"}`;
+  // Its files by name, two at most, so the chip says what was reverted.
+  const names = ch.files.map((f) => f.split("/").pop() || f);
+  const shown = names.length <= 2 ? names.join(", ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+  return `${ch.undone ? "Undid revert of" : "Reverted"} ${shown}`;
 }
 
 /** The text the chips add before the person's message: each comment's

@@ -1274,18 +1274,21 @@ export class Sheet {
 
   /** A local web page (a dev server on localhost) framed as a tab, with a
    *  way out to the browser for one that will not be framed. */
-  openWeb(url: string, place: { workspace?: string; dir?: string } = {}): void {
+  openWeb(url: string, place: { workspace?: string; dir?: string } = {}, title = ""): void {
     this.enter(place, false);
     // Opened by a click: seen, even if the side column was folded away.
     this.pageHidden = false;
     const key = `web:${url}`;
     this.drop(key);
-    let label = url;
-    try {
-      const u = new URL(url);
-      label = u.host + (u.pathname === "/" ? "" : u.pathname);
-    } catch {
-      /* shown as written */
+    // A caller's title (a chat visual's), else the page's host and path.
+    let label = title || url;
+    if (!title) {
+      try {
+        const u = new URL(url);
+        label = u.host + (u.pathname === "/" ? "" : u.pathname);
+      } catch {
+        /* shown as written */
+      }
     }
     this.addTab({ key, kind: "web", label, state: "", waiting: false, now: false, el: null, web: url, away: { kind: "web", url } });
     this.select(key, true);

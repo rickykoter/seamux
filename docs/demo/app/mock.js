@@ -1862,8 +1862,9 @@ function chatVisualTurn() {
 }
 const chatVisuals = new Map();
 // What the app's regattavisual: scheme serves (chat_t3_app.rs visual_page):
-// the HTML with its own policy and the height reporter. A data: URL here,
-// whose frame has an origin of its own.
+// the HTML with its own policy and the height reporter. The stand-in
+// intent server serves it (vite.config.mjs /visual/); a data: URL only
+// where there is none.
 const CHAT_VISUAL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 const CHAT_VISUAL_HEIGHT = `<script>(()=>{const size=()=>{const b=document.body;if(!b)return 0;const r=document.createRange();r.selectNodeContents(b);const s=getComputedStyle(b);return Math.ceil(r.getBoundingClientRect().bottom+scrollY+parseFloat(s.paddingBottom)+parseFloat(s.marginBottom))};const post=()=>parent.postMessage({regattaVisual:1,h:size()},"*");addEventListener("load",post);try{const o=new ResizeObserver(post);o.observe(document.documentElement);document.body&&o.observe(document.body)}catch(e){}post()})()</script>`;
 const chatVisualUrl = (id) => {
@@ -2073,6 +2074,11 @@ const chatHandlers = {
     for (let i = 0; i < html.length; i++) h = (Math.imul(h, 31) + html.charCodeAt(i)) >>> 0;
     const id = `${h.toString(16).padStart(8, "0")}${html.length.toString(16)}`;
     chatVisuals.set(id, html);
+    // The stand-in intent server serves it, as the app's regattavisual:
+    // scheme does: on its own origin, with its own policy header.
+    if (STUB) {
+      await fetch("/__demo/visual", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, doc: `${html}\n${CHAT_VISUAL_HEIGHT}` }) }).catch(() => {});
+    }
     return id;
   },
   chat_usage: async () => ({ used_percentage: 70, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 + 20 * 60 }),
@@ -2699,7 +2705,7 @@ const kindOfRow = (id) => WAKE.find(([i]) => String(i) === id)?.[2];
 window.__TAURI_INTERNALS__.convertFileSrc = (id, protocol) =>
   protocol === "wakefile" && kindOfRow(id) === "image" ? demoShot(id)
   : protocol === "wakefile" && kindOfRow(id) === "video" && demoClip ? demoClip
-  : protocol === "regattavisual" ? chatVisualUrl(id.split(".")[0])
+  : protocol === "regattavisual" ? (STUB ? `${STUB}/visual/${id}` : chatVisualUrl(id.split(".")[0]))
   : `${protocol}://localhost/${id}`;
 mockIPC(
   async (cmd, args) => {

@@ -935,6 +935,13 @@ export function chatT3(host: ChatHost): ChatExt {
         host.redraw(it.key);
       });
       head.append(back);
+      // The reason it is off, said on the card, not only on hover.
+      if (why) {
+        const said = el("span", "t3-revert-why", c.running ? "Revert waits for this turn to end" : "Revert waits for the card's answer");
+        said.id = `t3-why-${it.key}`.replace(/[^A-Za-z0-9_-]/g, "_");
+        back.setAttribute("aria-describedby", said.id);
+        head.append(said);
+      }
     }
     box.append(head);
 
@@ -1103,7 +1110,7 @@ export function chatT3(host: ChatHost): ChatExt {
         return;
       }
       void invoke<string>("chat_visual_put", { html: v.html }).then(
-        () => to.sheet.openWeb(vc.url, to.place),
+        () => to.sheet.openWeb(vc.url, to.place, v.title || "Visual"),
         (e) => host.note(`The visual could not open: ${String(e)}`),
       );
     });

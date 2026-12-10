@@ -115,6 +115,18 @@ function agentPage(path) {
   return { type: "application/json", body: JSON.stringify(data) };
 }
 
+/** chat-t3's visuals, as the app's regattavisual: scheme keeps and serves
+ *  them (chat_t3_app.rs): put by the page's chat_visual_put, served at
+ *  /visual/<id>[.slug] with their own policy. */
+const VISUALS = new Map();
+const VISUAL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+const VISUAL_GONE = '<!doctype html><p>This visual is no longer kept.</p><script>parent.postMessage({regattaVisual:1,gone:true},"*")</script>';
+function visualPage(path) {
+  const m = /^\/visual\/([0-9a-f]{6,24})(?:\.[^/]*)?$/.exec(path);
+  if (!m) return null;
+  return VISUALS.get(m[1]) ?? VISUAL_GONE;
+}
+
 function startIntent() {
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
@@ -134,6 +146,13 @@ function startIntent() {
         res.end(`demo proxy: ${intent.target} did not answer (${e.message})`);
       });
       req.pipe(up);
+      return;
+    }
+    // chat-t3: a chat visual, on this server's own origin.
+    const vis = visualPage(url.pathname);
+    if (vis) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": VISUAL_CSP, "cache-control": "no-store" });
+      res.end(vis);
       return;
     }
     // chat-t3: the chat's subagent, on crew's own agent page.
@@ -184,6 +203,24 @@ function demo() {
           // The page says which real intent server to proxy pages to ("" for none).
           intent.target = url.searchParams.get("target") ?? "";
           return json({ port: intent.port, target: intent.target });
+        }
+        if (url.pathname === "/visual" && req.method === "POST") {
+          let body = "";
+          req.on("data", (d) => (body += d));
+          req.on("end", () => {
+            try {
+              const { id, doc } = JSON.parse(body);
+              if (/^[0-9a-f]{6,24}$/.test(id) && typeof doc === "string") {
+                VISUALS.delete(id);
+                VISUALS.set(id, doc);
+                while (VISUALS.size > 64) VISUALS.delete(VISUALS.keys().next().value);
+              }
+            } catch {
+              /* not a visual */
+            }
+            json({ ok: true });
+          });
+          return;
         }
         if (url.pathname === "/page") return void status(url.searchParams.get("path") ?? "/").then((code) => json({ code }));
         if (url.pathname === "/poster") {

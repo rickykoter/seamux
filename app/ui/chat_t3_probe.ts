@@ -177,7 +177,8 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
     { id: "r", k: "revert", files: ["a.txt", "b/new.txt"], removed: ["b/new.txt"], undone: false },
   ];
   ok("chipLabel: a comment names its file and lines", chipLabel(chips[0]) === "src/coupons.ts:13–14");
-  ok("chipLabel: a revert counts its files", chipLabel(chips[1]) === "Reverted 2 files" && chipLabel({ ...chips[1], undone: true } as Chip) === "Undid revert of 2 files");
+  ok("chipLabel: a revert names its files", chipLabel(chips[1]) === "Reverted a.txt, new.txt" && chipLabel({ ...chips[1], undone: true } as Chip) === "Undid revert of a.txt, new.txt", chipLabel(chips[1]));
+  ok("chipLabel: past two files, the rest are counted", chipLabel({ id: "r4", k: "revert", files: ["a/x.ts", "b/y.ts", "c.ts", "d.ts"], removed: [], undone: false }) === "Reverted x.ts, y.ts and 2 more");
   const block = chipBlock(chips);
   ok("chipBlock: path, lines, the selected code and the comment", block.includes("src/coupons.ts lines 13–14:\n```\n-  if (!coupon) throw new Error(\"bad\");\n+  if (!coupon) {\n+    return { ok: false };\n```\nreturn a result instead"), block);
   ok("chipBlock: the revert names its files and what it removed", block.includes("back as they were before that turn") && block.includes(": a.txt, b/new.txt.") && block.includes("created are gone: b/new.txt"), block);
