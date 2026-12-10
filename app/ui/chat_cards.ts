@@ -8,8 +8,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Item, Tool } from "./chat_model";
 import { classify, peerOf, type Meaning } from "./chat_flow";
-import { mdBlocks, type Entry, type Span } from "./bosun_model";
-import { follow } from "./panelinks";
+import type { Entry } from "./bosun_model";
+import { mdInto } from "./chat";
 import "./chat_flow.css";
 
 /** chat_flow_app.rs's flow_plan. */
@@ -681,59 +681,6 @@ class ChartCard implements Card {
       this.say.textContent = String(e);
     }
   }
-}
-
-/** Markdown as plain elements, never HTML (chat.ts draws Claude's the same
- *  way): for the Bosun's answer, which is another session's words. A link
- *  opens only on the person's click. */
-function mdInto<T extends HTMLElement>(box: T, text: string): T {
-  const spans = (into: HTMLElement, ss: Span[]): HTMLElement => {
-    for (const s of ss) {
-      if (s.t === "text") into.append(s.s);
-      else if (s.t === "code") into.append(el("code", "", s.s));
-      else if (s.t === "b") into.append(el("strong", "", s.s));
-      else if (s.t === "i") into.append(el("em", "", s.s));
-      else {
-        const href = s.t === "link" ? s.href : s.s;
-        const a = el("a", "chat-link", s.s);
-        a.href = href;
-        a.title = href;
-        a.addEventListener("click", (ev) => {
-          ev.preventDefault();
-          void follow(href, null, ev);
-        });
-        into.append(a);
-      }
-    }
-    return into;
-  };
-  for (const b of mdBlocks(text)) {
-    if (b.t === "h") box.append(spans(el("h4", "chat-md-h"), b.spans));
-    else if (b.t === "p") box.append(spans(el("p"), b.spans));
-    else if (b.t === "pre") box.append(el("pre", "chat-code", b.s));
-    else if (b.t === "table") {
-      const table = el("table");
-      const head = el("tr");
-      for (const c of b.head) head.append(spans(el("th"), c));
-      const body = el("tbody");
-      for (const row of b.rows) {
-        const r = el("tr");
-        for (const c of row) r.append(spans(el("td"), c));
-        body.append(r);
-      }
-      const thead = el("thead");
-      thead.append(head);
-      table.append(thead, body);
-      const wrap = el("div", "chat-md-table");
-      wrap.append(table);
-      box.append(wrap);
-    } else {
-      const list = el(b.t);
-      for (const it of b.items) list.append(spans(el("li"), it));
-      box.append(list);
-    }
-  }
-  return box;
 }
 
 /** How often, and how many times, a Bosun card looks for its log entry. */
