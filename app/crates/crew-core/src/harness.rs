@@ -745,7 +745,13 @@ impl Pick<'_> {
         if let Some(m) = model {
             cmd.push_str(&format!(" --model {}", sh_quote(m)));
         }
-        let mut l = self.launch(format!("{}{cmd}", self.exports()), self.model(model), vec![]);
+        // chat turns: a predicted next prompt after each turn (prompt_suggestion).
+        // The flag alone is gated off for some accounts; the env turns it on.
+        cmd.push_str(" --prompt-suggestions true");
+        // chat turns: visual replies, from seamux chat-visual's one tool, allowed.
+        // Only a chat line has it: a terminal resume never does.
+        cmd.push_str(&crate::chat::visual::launch_flags(&crate::bosun::launch::seamux_bin()));
+        let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true; {cmd}", self.exports()), self.model(model), vec![]);
         l.view = Some("chat".into());
         Ok(l)
     }
@@ -2265,7 +2271,9 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert_eq!(l.view.as_deref(), Some("chat"));
         let line = l.marked_line(false);
         assert!(line.contains(" models mark --agent claude --harness claude --model haiku --view chat; "), "{line}");
-        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku"), "{line}");
+        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku --prompt-suggestions true"), "{line}");
+        assert!(line.contains("export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true; "), "{line}");
+        assert!(line.contains(" --mcp-config '{\"mcpServers\":{\"regatta_visual\":") && line.ends_with(" --allowedTools mcp__regatta_visual__show"), "{line}");
         // A chat pane's file brings it back as a chat, with its profile's env.
         let mut p = Pane { view: Some("chat".into()), ..Pane::new("W", "P") };
         p.harness = Some("claude".into());
@@ -2277,6 +2285,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         // A terminal pane's resume marks without view, so a handover clears it.
         let term = resume_in(&reg, None, Some(id)).unwrap();
         assert!(!term.contains("--view") && !term.contains("chat-relay"), "{term}");
+        assert!(!term.contains("--mcp-config") && !term.contains("regatta_visual"), "a terminal resume has no visual server: {term}");
         // Only Claude speaks the chat protocol.
         let agy = Registry::load_from(None, None).unwrap();
         assert!(agy.pick(Some("agy")).unwrap().chat_line(None, None).unwrap_err().contains("only Claude Code"));

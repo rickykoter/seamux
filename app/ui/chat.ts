@@ -12,8 +12,52 @@ import {
   stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
   hookParts, slashMatches, modeName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
-  type Chat, type Ev, type Item, type Line, type Tool,
+  type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
+import { chatTurns } from "./chat_turns";
+
+/** What an extension of the chat view may reach: the chat, its pane, the
+ *  composer's box, and ways to redraw an entry or the dock and to say
+ *  something. */
+export type ChatHost = {
+  chat(): Chat;
+  surface(): string;
+  box: HTMLTextAreaElement;
+  redraw(key: string): void;
+  dock(): void;
+  note(m: string): void;
+};
+
+/** The chat view's one extension seam (ADR): each hook is
+ *  called at one point, and does nothing when unset. */
+export interface ChatExt {
+  /** Each relay line, once the model has applied it. */
+  line?(l: Line, c: Chat): void;
+  /** An ext entry's node (chat_model's ExtItem). */
+  draw?(it: ExtItem, c: Chat): HTMLElement;
+  /** More nodes for an open tool card's body. */
+  tool?(t: Tool, c: Chat): Node[];
+  /** A card of its own for a tool call (a visual reply), drawn in place of
+   *  the folded tool card; null for the usual card. */
+  toolCard?(t: Tool, c: Chat): HTMLElement | null;
+  /** A key in the composer, before the view's own: true when taken. */
+  key?(e: KeyboardEvent): boolean;
+  /** The text about to be sent: what to send instead. */
+  compose?(text: string): string;
+  /** Pills after the model and mode ones. */
+  pills?(c: Chat): Node[];
+  /** More of the status line below the feed. */
+  status?(c: Chat): Node[];
+  /** What goes with the next send besides its text (images), or null. A
+   *  send with attachments may have no text. */
+  attachments?(): { images: unknown[] } | null;
+  /** The relay took the send. */
+  sent?(): void;
+  /** Words before the composer's hint. */
+  hint?(c: Chat): string;
+  /** More nodes for a message the person sent. */
+  user?(it: Extract<Item, { k: "user" }>): Node[];
+}
 
 // A page that starts (or reloads) owns no chat yet: attachments its last
 // life left would keep streaming to a page that is gone. As pty_reset does,
@@ -190,6 +234,8 @@ export class ChatView {
   private drawnAt = new Map<string, number>();
   private retry = 0;
   private sending = false;
+  /** a chat pane's turn extras, through the seam. */
+  private ext: ChatExt;
 
   constructor() {
     this.feed.setAttribute("role", "log");
@@ -200,6 +246,14 @@ export class ChatView {
     this.held.hidden = true;
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
+    this.ext = chatTurns({
+      chat: () => this.c,
+      surface: () => this.surface,
+      box: this.box,
+      redraw: (k) => this.redraw(k),
+      dock: () => this.drawDock(),
+      note: (m) => this.onNote(m),
+    });
     const form = el("form", "chat-compose");
     this.box.rows = 1;
     this.box.placeholder = "Message Claude";
@@ -210,6 +264,7 @@ export class ChatView {
       this.drawHint();
     });
     this.box.addEventListener("keydown", (e) => {
+      if (this.ext.key?.(e)) return;
       if (this.slashKey(e)) return;
       const what = composerKey(e, this.box.value);
       if (what === "send") {
@@ -370,6 +425,7 @@ export class ChatView {
     if (l.op === "relay_gone") this.id = null;
     if (l.op === "hello") this.resuming = false;
     const ch = apply(this.c, l);
+    this.ext.line?.(l, this.c);
     for (const k of ch.items) this.dirty.add(k);
     if (ch.state) this.dirtyState = true;
     if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
@@ -466,7 +522,7 @@ export class ChatView {
       case "user": {
         const d = el("div", "chat-msg-u");
         if (it.sender !== "you") d.append(el("span", "chat-from", `from ${it.sender}`));
-        d.append(el("div", "chat-bubble", it.text));
+        d.append(el("div", "chat-bubble", it.text), ...(this.ext.user?.(it) ?? []));
         return d;
       }
       case "text": {
@@ -508,6 +564,8 @@ export class ChatView {
         return el("div", "chat-sep", "Some events in between are no longer kept");
       case "raw":
         return el("pre", "chat-raw", it.line);
+      case "ext":
+        return this.ext.draw?.(it, this.c) ?? el("div", "chat-ext-none");
     }
   }
 
@@ -567,6 +625,8 @@ export class ChatView {
 
   private tool(t: Tool): HTMLElement {
     if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return this.denied(t);
+    const own = this.ext.toolCard?.(t, this.c);
+    if (own) return own;
     const st = toolState(t);
     const head: Node[] = [
       icon(ICONS[t.name] ?? TOOL_ICON),
@@ -592,6 +652,7 @@ export class ChatView {
         out.push(kids);
       }
       if (t.task?.summary) out.push(el("p", "chat-tool-sum", t.task.summary));
+      out.push(...(this.ext.tool?.(t, this.c) ?? []));
       // An edit's result says only that it was made; the diff said what. A
       // subagent's call returns a launch receipt; its summary says more.
       if (t.result && ((!d && !t.task) || t.result.error)) {
@@ -976,7 +1037,7 @@ export class ChatView {
     };
     const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, (v) => v, (v) => void this.setting({ model: v }, () => (c.model = v)));
     const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
-    this.pills.replaceChildren(model, mode, this.stopBtn);
+    this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.stopBtn);
   }
 
   private async setting(args: Record<string, string>, then: () => void): Promise<void> {
@@ -998,7 +1059,7 @@ export class ChatView {
     const card = oldestWaiting(c);
     const keys = card && !this.box.value ? "1–9 answer the card · " : "";
     const stop = c.running ? "esc stops · " : "";
-    this.hint.textContent = off ? "" : `${keys}${stop}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
+    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
   }
 
   // ---- below the feed: gone, held, queue, status, composer ----
@@ -1056,7 +1117,7 @@ export class ChatView {
       }),
     );
     // What the session is doing, the plugins' lines, and the last turn's use.
-    const parts: HTMLElement[] = [];
+    const parts: Node[] = [];
     if (c.running) parts.push(el("span", "chat-busy", c.status === "compacting" ? "Compacting" : c.status.startsWith("retrying") ? `R${c.status.slice(1)}` : "Working"));
     for (const [p, t] of Object.entries(c.lines)) {
       const s = el("span", "chat-line", t);
@@ -1069,6 +1130,7 @@ export class ChatView {
       u.title = `The last turn: ${c.usage.input.toLocaleString()} tokens in, ${c.usage.output.toLocaleString()} out`;
       parts.push(u);
     }
+    parts.push(...(this.ext.status?.(c) ?? []));
     this.statusEl.replaceChildren(...parts);
     // The composer: off while the chat is gone; Enter queues while a turn runs.
     const off = c.gone || !this.surface;
@@ -1088,11 +1150,14 @@ export class ChatView {
 
   private async send(): Promise<void> {
     const text = this.box.value;
-    if (!text.trim() || this.sending || this.box.disabled) return;
+    if (this.sending || this.box.disabled) return;
+    const more = this.ext.attachments?.() ?? null;
+    if (!text.trim() && !more) return;
     this.sending = true;
     this.drawDock();
     try {
-      await invoke("chat_send", { surfaceId: this.surface, text, sender: null });
+      await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
+      this.ext.sent?.();
       // Cleared only once the relay took it: a refusal keeps the text.
       // What was typed meanwhile stays: only the sent text leaves the box.
       if (this.box.value === text) this.box.value = "";

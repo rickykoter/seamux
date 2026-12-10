@@ -676,6 +676,14 @@ fn stopfail(h: &mut Hook) {
 /// hook's, which also judges whether the turn asked something.
 pub fn chat(h: &mut Hook) {
     let state = h.json("state");
+    // chat turns: the relay's background list (claude -p's Stop hook never
+    // has one: its turn waits for its subagents). Only the list changes.
+    if state == "background" {
+        let payload: Value = serde_json::from_str(&h.payload).unwrap_or(Value::Null);
+        let now = crew_core::history::now_ms();
+        h.settle(|p| p.background = status::Background::from_payload(&payload, "", &p.background, now));
+        return;
+    }
     let detail = Some(h.json("detail")).filter(|d| !d.is_empty())
         .map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect::<String>());
     let sid = h.json("session_id");

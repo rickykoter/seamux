@@ -13,9 +13,12 @@
 //! <- {"op":"hello","protocol":2,"model":1,"next_seq":57,"session_id":..,"pending":[..],"queue":[..],"running":true}
 //! <- {"op":"event","event":{seq,kind,..}}   (the replay after `after`, then live)
 //! -> {"op":"send","text":"..","sender":{..}}  queued while a turn runs
+//!    (+ "images":[{"media_type":"image/png","data":"<base64>","name":".."}])
+//! -> {"op":"steer","text":"..","images":[..]}  into the running turn, now
 //! -> {"op":"answer","request_id":"..","response":{"behavior":"allow",..},"by":"board"}
 //! -> {"op":"cancel","id":"q3"} | {"op":"send_now","id":"q3"}
 //! -> {"op":"interrupt"} | {"op":"set","model":".."} | {"op":"set","permission_mode":".."}
+//!    | {"op":"set","effort":"high"}   (hello says "effort" once claude took one)
 //! -> {"op":"quit"}   stop claude and the relay (a hand-over to a terminal)
 //! <- {"op":"ok","ref":"answer"} | {"op":"error","ref":"answer","error":"already answered"}
 //! ```
@@ -108,18 +111,32 @@ impl Crew {
     /// making it, so a child forked between the two would hold the other's
     /// stdin open and neither would see its end).
     fn tell(&self, session: &str, state: &str, detail: &str) {
-        self.queue(session, state, detail, None);
+        self.queue(session, state, detail, None, None);
+    }
+
+    /// chat turns: the background tasks running now, as crew-hook chat's
+    /// `background` state with a hook payload's background_tasks.
+    fn tell_background(&self, session: &str, tasks: Value) {
+        self.queue(session, "background", "", Some(tasks), None);
+    }
+
+    /// `tell_background`, waiting until the hook has run: an empty list,
+    /// for a chat that is ending.
+    fn clear_background_now(&self, session: &str) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.queue(session, "background", "", Some(Value::Array(Vec::new())), Some(tx));
+        let _ = rx.recv_timeout(HOOK_WAIT + std::time::Duration::from_secs(1));
     }
 
     /// `tell`, waiting until the hook has run (or HOOK_WAIT passes): for the
     /// relay's last word, which the process must not exit before.
     fn tell_now(&self, session: &str, state: &str, detail: &str) {
         let (tx, rx) = std::sync::mpsc::channel();
-        self.queue(session, state, detail, Some(tx));
+        self.queue(session, state, detail, None, Some(tx));
         let _ = rx.recv_timeout(HOOK_WAIT + std::time::Duration::from_secs(1));
     }
 
-    fn queue(&self, session: &str, state: &str, detail: &str, done: Option<std::sync::mpsc::Sender<()>>) {
+    fn queue(&self, session: &str, state: &str, detail: &str, tasks: Option<Value>, done: Option<std::sync::mpsc::Sender<()>>) {
         use std::sync::mpsc::{sync_channel, SyncSender};
         use std::sync::OnceLock;
         type Job = (Vec<String>, String, Option<std::sync::mpsc::Sender<()>>);
@@ -138,7 +155,11 @@ impl Crew {
             });
             Mutex::new(tx)
         });
-        let payload = format!("{}\n", json!({"session_id": session, "state": state, "detail": detail}));
+        let mut p = json!({"session_id": session, "state": state, "detail": detail});
+        if let Some(t) = tasks {
+            p["background_tasks"] = t;
+        }
+        let payload = format!("{p}\n");
         let _ = tx.lock().map(|t| t.try_send((self.hook.clone(), payload, done)));
     }
 }
@@ -175,6 +196,14 @@ struct Queued {
     text: String,
     sender: Option<Value>,
     held: bool,
+    /// chat turns: images that go with it, in memory only.
+    images: Vec<super::turns::Image>,
+}
+
+impl Queued {
+    fn metas(&self) -> Vec<super::model::ImageMeta> {
+        self.images.iter().map(super::turns::Image::meta).collect()
+    }
 }
 
 /// The most lines a client may fall behind by before the relay drops it: a
@@ -265,6 +294,8 @@ struct State {
     pid: i32,
     /// A client asked the relay to quit: claude's exit then is no news.
     quit: bool,
+    /// Turn snapshots (chat::turns): what the hooks below keep.
+    turns: super::turns::Turns,
 }
 
 /// A running relay: claude, its socket and the threads that serve them.
@@ -344,8 +375,14 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Compact { trigger, pre_tokens, post_tokens } => format!("compact ({trigger}) {pre_tokens} -> {post_tokens} tokens"),
         Body::RateLimit { status, .. } => format!("rate limit {status}"),
         Body::ApiRetry { attempt, max_retries, error_status, .. } => format!("api retry {attempt}/{max_retries}{}", error_status.map(|s| format!(" after {s}")).unwrap_or_default()),
+        Body::Command { command_uuid, state } => format!("message {} {state}", clip(command_uuid, 8)),
         Body::Usage { input_tokens, output_tokens, cost_usd, .. } => format!("usage in={input_tokens} out={output_tokens} ${cost_usd:.4}"),
         Body::TurnEnd { status, reason, .. } => format!("turn end {status:?} ({reason})"),
+        Body::Checkpoint { phase, commit, error, .. } => match (commit, error) {
+            (Some(c), _) => format!("snapshot {phase} {}", clip(c, 12)),
+            (None, e) => format!("no snapshot {phase}: {}", e.as_deref().unwrap_or("")),
+        },
+        Body::Suggestion { text } => format!("suggestion {}", clip(text, 60)),
         Body::Raw { line } => format!("raw: {}", clip(line, 120)),
     };
     Some(format!("{} #{} {}", clock(), e.seq, printable(&s)))
@@ -437,10 +474,6 @@ fn write_claude(stdin: &Mutex<ChildStdin>, v: &Value) -> Result<(), String> {
     writeln!(w, "{v}").and_then(|_| w.flush()).map_err(|e| format!("claude's stdin: {e}"))
 }
 
-fn user_message(text: &str) -> Value {
-    json!({"type": "user", "message": {"role": "user", "content": text}})
-}
-
 impl Relay {
     /// Start claude and the socket. Refuses when another relay answers on
     /// the socket; removes a stale one.
@@ -508,7 +541,12 @@ impl Relay {
         let pid = child.id() as i32;
         let child = Arc::new(Mutex::new(child));
         let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, ..State::default() }));
+        // turns hook: snapshots run in the chat's folder, when it has one
+        // (main gives a pane's own); off otherwise (tests).
+        let snaps = opts.cwd.clone();
+        let mut turns = super::turns::Turns::new(snaps);
+        turns.effort = super::turns::effort_of(&opts.argv);
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
         let log: Arc<dyn Fn(&str) + Send + Sync> = {
@@ -565,6 +603,31 @@ impl Relay {
                         }
                         let unknown_request = matches!(&e.body, Body::Raw { .. })
                             && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
+                        // turns hook: an effort change takes hold once acknowledged.
+                        if let Body::ControlAck { request_id, ok, .. } = &e.body {
+                            st.turns.acked(request_id, *ok);
+                        }
+                        // turns hook: a steer that came too late for its turn
+                        // starts the next one: a turn runs again.
+                        if let Body::Command { command_uuid, state } = &e.body {
+                            if st.turns.steer_state(command_uuid, state).is_some() && state == "started" && !st.running && !st.ended {
+                                st.running = true;
+                                if let Some(c) = &st.crew {
+                                    c.tell(&st.session_id, "working", "");
+                                }
+                            }
+                        }
+                        // turns hook: claude -p waits for its subagents, so
+                        // the Stop hook never lists them: crew hears the
+                        // background list from here, for the board's rows.
+                        // Only a changed list is told.
+                        if let Body::Background { tasks, .. } = &e.body {
+                            if let Some(list) = st.turns.background_news(tasks) {
+                                if let Some(c) = &st.crew {
+                                    c.tell_background(&st.session_id, list);
+                                }
+                            }
+                        }
                         let turn_end = match &e.body {
                             Body::TurnEnd { status, reason, result, .. } => Some((*status, result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| reason.clone()))),
                             _ => None,
@@ -580,7 +643,23 @@ impl Relay {
                         }
                         if let Some((status, detail)) = turn_end {
                             tell_turn(&st, status, &detail);
+                            // turns hook: a list still open at the turn's end
+                            // is told again, in case a hook run was dropped.
+                            if let (Some(list), Some(c)) = (st.turns.background_open(), &st.crew) {
+                                c.tell_background(&st.session_id, list);
+                            }
+                            // turns hook: the turn's after snapshot, off the
+                            // lock; a queued message waits for it.
+                            let settle = st.turns.ended();
                             after_turn(&mut st, status, &stdin, &*log);
+                            if let Some((cwd, turn)) = settle {
+                                turn_settle(state.clone(), stdin.clone(), log.clone(), cwd, turn, status == TurnStatus::Completed);
+                            }
+                            // turns hook: a steer claude queued holds the
+                            // queue for a grace period, not for good.
+                            if status == TurnStatus::Completed && !st.turns.settling && st.turns.steer_waits() && !st.queue.is_empty() {
+                                steer_grace(state.clone(), stdin.clone(), log.clone());
+                            }
                         }
                     }
                 }
@@ -588,16 +667,23 @@ impl Relay {
                 let status = child.lock().unwrap().wait().ok();
                 let code = status.and_then(|s| s.code()).unwrap_or(1);
                 let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
-                let (crew, session, mid_turn, quit) = {
+                let (crew, session, mid_turn, quit, settle, bg_open) = {
                     let mut st = state.lock().unwrap();
                     let mid_turn = st.running;
+                    // turns hook: a turn claude died in keeps its snapshots.
+                    let settle = st.turns.ended();
                     st.ended = true;
                     st.running = false;
                     for c in st.clients.drain(..) {
                         let _ = c.conn.shutdown(std::net::Shutdown::Both);
                     }
-                    (st.crew.clone(), st.session_id.clone(), mid_turn, st.quit)
+                    (st.crew.clone(), st.session_id.clone(), mid_turn, st.quit, settle, st.turns.background_open().is_some())
                 };
+                // Only its before ref, in one quick git call: the relay is
+                // going, and a stop or hangup must not wait on a snapshot.
+                if let Some((cwd, turn)) = settle {
+                    super::turns::keep_before(&cwd, &turn, &session);
+                }
                 let how = signal.map_or(format!("code {code}"), |s| format!("signal {s}"));
                 log(&format!("{} chat-relay: claude exited ({how}); closing the socket", clock()));
                 if let Some(c) = crew {
@@ -605,6 +691,10 @@ impl Relay {
                     // not left working (crew never reads a chat's screen).
                     if mid_turn {
                         c.tell_now(&session, "idle", &format!("claude exited mid-turn ({how})"));
+                    }
+                    // turns hook: its subagents went with it.
+                    if bg_open {
+                        c.clear_background_now(&session);
                     }
                     // A chat that ended on its own is news: the app posts it,
                     // and the doctor offers to bring the chat back. Not when
@@ -716,6 +806,10 @@ fn tell_turn(st: &State, status: TurnStatus, detail: &str) {
 /// the queue when it was stopped.
 fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
     st.running = false;
+    if status != TurnStatus::Completed {
+        // A stopped or failed turn: claude's waiting steers hold nothing more.
+        st.turns.steers.clear();
+    }
     let open: Vec<String> = st.pending.keys().cloned().collect();
     for id in open {
         // A turn's end leaves no request waiting.
@@ -725,14 +819,11 @@ fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log
         return;
     }
     if status == TurnStatus::Completed {
-        // The first message still waiting goes; held ones (a Stop held
-        // them) wait for the person, however many turns end meanwhile.
-        let Some(at) = st.queue.iter().position(|q| !q.held) else { return };
-        let q = st.queue.remove(at);
-        if !send_now(st, q.clone(), stdin, log) {
-            let q = Queued { held: true, ..q };
-            st.queue.insert(at, q.clone());
-            st.stamp(Body::Queued { id: q.id, text: q.text, held: true, sender: q.sender });
+        // A turn being snapshotted sends its queue when the snapshot is done;
+        // a steer claude has not started yet runs as the next turn, so the
+        // queue waits for that one (chat turns).
+        if !st.turns.settling && !st.turns.steer_waits() {
+            send_next(st, stdin, log);
         }
     } else {
         let held: Vec<Queued> = st.queue.iter_mut().filter(|q| !q.held).map(|q| {
@@ -740,7 +831,7 @@ fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log
             q.clone()
         }).collect();
         for q in held {
-            let e = st.stamp(Body::Queued { id: q.id, text: q.text, held: true, sender: q.sender });
+            let e = st.stamp(Body::Queued { images: q.metas(), id: q.id, text: q.text, held: true, sender: q.sender });
             if let Some(l) = log_line(&e) {
                 log(&l);
             }
@@ -748,17 +839,110 @@ fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log
     }
 }
 
+/// Send the first queued message, as a completed turn does; one that
+/// cannot be written is held.
+fn send_next(st: &mut State, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
+    // The first message still waiting goes; held ones (a Stop held them)
+    // wait for the person, however many turns end meanwhile.
+    let Some(at) = st.queue.iter().position(|q| !q.held) else { return };
+    let q = st.queue.remove(at);
+    if !send_now(st, q.clone(), stdin, log) {
+        let q = Queued { held: true, ..q };
+        st.queue.insert(at, q.clone());
+        st.stamp(Body::Queued { images: q.metas(), id: q.id, text: q.text, held: true, sender: q.sender });
+    }
+}
+
+/// turns hook: a send that will start a turn takes the before snapshot
+/// first, outside the lock and within its budget.
+fn turn_prepare(state: &Mutex<State>) -> u64 {
+    // The last turn's after snapshot comes first: a send that arrives while
+    // it is being taken waits for it, then goes as it would have.
+    // Past AFTER_BUDGET it goes anyway: a send is never stuck behind a
+    // snapshot.
+    let end = std::time::Instant::now() + super::turns::AFTER_BUDGET;
+    while state.lock().unwrap().turns.settling && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let cwd = {
+        let st = state.lock().unwrap();
+        if st.running || st.ended {
+            return 0;
+        }
+        match &st.turns.cwd {
+            Some(c) => c.clone(),
+            None => return 0,
+        }
+    };
+    let snap = super::turns::snapshot(&cwd, super::turns::BEFORE_BUDGET);
+    let mut st = state.lock().unwrap();
+    st.turns.prepared_next += 1;
+    let token = st.turns.prepared_next;
+    st.turns.prepared = Some((token, snap));
+    token
+}
+
+/// After [`super::turns::STEER_GRACE`], a steer claude queued but did not
+/// start as its own turn stops holding the queue: the next message goes.
+/// Started only once no after snapshot is being taken: from a turn's end
+/// when there is none, else from the snapshot's own end (turn_settle), so
+/// a slow snapshot never outlasts it.
+fn steer_grace(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>) {
+    std::thread::spawn(move || {
+        std::thread::sleep(super::turns::STEER_GRACE);
+        let mut st = state.lock().unwrap();
+        if st.running || st.ended || st.turns.settling || !st.turns.drop_waiting_steers() {
+            return;
+        }
+        log(&format!("{} chat-relay: a queued steer never started; the queue goes on", clock()));
+        send_next(&mut st, &stdin, &*log);
+    });
+}
+
+/// turns hook: a turn's after snapshot, on its own thread; then its
+/// Checkpoint, and the queued message a completed turn left waiting.
+fn turn_settle(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>, cwd: PathBuf, turn: super::turns::Turn, completed: bool) {
+    std::thread::spawn(move || {
+        let session = state.lock().unwrap().session_id.clone();
+        // A panic in the git work still settles the turn: a queued message
+        // never waits on a snapshot that will not come.
+        let commit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::turns::finish(&cwd, &turn, &session)))
+            .unwrap_or_else(|_| Err("the snapshot failed".into()));
+        if let Err(e) = &commit {
+            log(&format!("{} chat-relay: no snapshot after the turn: {e}", clock()));
+        }
+        let mut st = state.lock().unwrap();
+        let b = st.turns.settled(&turn, &commit);
+        st.stamp(b);
+        if completed && !st.running && !st.ended {
+            if !st.turns.steer_waits() {
+                send_next(&mut st, &stdin, &*log);
+            } else if !st.queue.is_empty() {
+                // The steer's grace starts now that no snapshot runs.
+                drop(st);
+                steer_grace(state.clone(), stdin.clone(), log.clone());
+            }
+        }
+    });
+}
+
 fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) -> bool {
-    if write_claude(stdin, &user_message(&q.text)).is_err() {
+    if write_claude(stdin, &super::turns::user_line(&q.text, &q.images, None)).is_err() {
         log(&format!("{} chat-relay: could not write to claude", clock()));
         return false;
     }
     if q.id.starts_with('q') {
         st.stamp(Body::Unqueued { id: q.id.clone(), sent: true });
     }
-    let e = st.stamp(Body::Sent { id: q.id, text: q.text, sender: q.sender });
+    let sent_id = q.id.clone();
+    let e = st.stamp(Body::Sent { images: q.metas(), id: q.id, text: q.text, sender: q.sender, steer: false });
     if let Some(l) = log_line(&e) {
         log(&l);
+    }
+    // turns hook: the turn's before snapshot, as a Checkpoint.
+    let session = st.session_id.clone();
+    if let Some(b) = st.turns.started(&sent_id, &session) {
+        st.stamp(b);
     }
     st.running = true;
     if let Some(c) = &st.crew {
@@ -813,9 +997,10 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             st.client_next += 1;
             let mine = Client { id, tx: tx.clone(), backlog: backlog.clone(), conn: conn2 };
             let pending: Vec<Value> = st.pending_list().into_iter().map(|e| json!(e)).collect();
-            let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender})).collect();
+            let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender, "images": q.metas()})).collect();
             mine.push(json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
-                "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running}).to_string().into());
+                "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running,
+                "effort": st.turns.effort}).to_string().into());
             // Replay and registration under one lock, so no event falls
             // between them; the lines only go into the client's channel here.
             // The lines were encoded when each event came: shared here.
@@ -838,7 +1023,16 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             send(&chan, &mut out, json!({"op": "error", "ref": op, "error": "this client is read-only"}));
             continue;
         }
+        // turns hook: the before snapshot for a send that starts a turn;
+        // one the send did not use (it was queued) is let go.
+        let token = if matches!(op.as_str(), "send" | "send_now") { turn_prepare(&state) } else { 0 };
         let r = handle(&op, &v, &state, &stdin, &*log);
+        if token != 0 {
+            let mut st = state.lock().unwrap();
+            if st.turns.prepared.as_ref().is_some_and(|(k, _)| *k == token) {
+                st.turns.prepared = None;
+            }
+        }
         match r {
             Ok(extra) => {
                 let mut ok = json!({"op": "ok", "ref": op});
@@ -863,21 +1057,45 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     match op {
         "send" => {
-            let text = s("text").filter(|t| !t.trim().is_empty()).ok_or("send needs text")?;
+            let images = super::turns::images(v.get("images"))?;
+            let text = s("text").filter(|t| !t.trim().is_empty() || !images.is_empty()).ok_or("send needs text")?;
             let sender = v.get("sender").cloned();
             if st.running || st.queue.iter().any(|q| !q.held) {
+                let waiting: usize = st.queue.iter().flat_map(|q| &q.images).map(|i| i.size).sum::<usize>() + images.iter().map(|i| i.size).sum::<usize>();
+                if !images.is_empty() && waiting > super::turns::QUEUED_IMAGES_MAX {
+                    return Err("the queue already holds 100 MB of images: send this once the turn ends".into());
+                }
                 st.queue_next += 1;
-                let q = Queued { id: format!("q{}", st.queue_next), text, sender, held: false };
+                let q = Queued { id: format!("q{}", st.queue_next), text, sender, held: false, images };
                 st.queue.push(q.clone());
-                let e = st.stamp(Body::Queued { id: q.id.clone(), text: q.text, held: false, sender: q.sender });
+                let e = st.stamp(Body::Queued { images: q.metas(), id: q.id.clone(), text: q.text, held: false, sender: q.sender });
                 if let Some(l) = log_line(&e) {
                     log(&l);
                 }
                 return Ok(Some(json!({"queued": q.id})));
             }
             let id = format!("m{}", st.parser.next_seq());
-            if !send_now(&mut st, Queued { id: id.clone(), text, sender, held: false }, stdin, log) {
+            if !send_now(&mut st, Queued { id: id.clone(), text, sender, held: false, images }, stdin, log) {
                 return Err("could not write to claude".into());
+            }
+            Ok(Some(json!({"sent": id})))
+        }
+        // chat turns: a message into the running turn, which claude takes at
+        // its next step; the queue and the turn's snapshots are untouched.
+        "steer" => {
+            let images = super::turns::images(v.get("images"))?;
+            let text = s("text").filter(|t| !t.trim().is_empty() || !images.is_empty()).ok_or("steer needs text")?;
+            if !st.running {
+                return Err("no turn is running: send it instead".into());
+            }
+            let id = format!("s{}", st.parser.next_seq());
+            let u = uuid();
+            write_claude(stdin, &super::turns::user_line(&text, &images, Some(&u)))?;
+            st.turns.steers.push((u, id.clone(), false));
+            let metas = images.iter().map(super::turns::Image::meta).collect();
+            let e = st.stamp(Body::Sent { id: id.clone(), text, sender: v.get("sender").cloned(), images: metas, steer: true });
+            if let Some(l) = log_line(&e) {
+                log(&format!("{l} (steer)"));
             }
             Ok(Some(json!({"sent": id})))
         }
@@ -892,6 +1110,9 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             if st.running {
                 return Err("a turn is running; it goes when the turn ends".into());
             }
+            // chat turns: serve waited out the last turn's after snapshot
+            // (turn_prepare, up to AFTER_BUDGET); past that it goes anyway, as
+            // a send does.
             let q = st.queue.remove(i);
             if !send_now(&mut st, q, stdin, log) {
                 return Err("could not write to claude".into());
@@ -953,8 +1174,18 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
                 ("set_model", "model", m)
             } else if let Some(m) = s("permission_mode") {
                 ("set_permission_mode", "mode", m)
+            } else if let Some(level) = s("effort") {
+                // chat turns: effort, through claude's apply_flag_settings.
+                let request = super::turns::effort_request(&level)?;
+                let id = uuid();
+                st.sent_requests.insert(id.clone(), "apply_flag_settings".into());
+                write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": request}))?;
+                st.turns.effort_asked = Some((id.clone(), level.clone()));
+                log(&format!("{} effort {level}", clock()));
+                // The level holds once claude acknowledges this request.
+                return Ok(Some(json!({"request_id": id})));
             } else {
-                return Err("set needs model or permission_mode".into());
+                return Err("set needs model, permission_mode or effort".into());
             };
             let id = uuid();
             st.sent_requests.insert(id.clone(), sub.into());
@@ -1107,7 +1338,10 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("chat-relay: say --socket or --pane (or run in a pane, with SEAMUX_PANE_ID set)");
         return 2;
     };
-    run_with(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew: Crew::from_env() }, prompt)
+    // chat turns: a relay in a pane snapshots its turns in the pane's folder.
+    let crew = Crew::from_env();
+    let cwd = cwd.or_else(|| crew.as_ref().and_then(|_| std::env::current_dir().ok()));
+    run_with(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew }, prompt)
 }
 
 /// Bind `sock` so no other user can connect before it is private: in a

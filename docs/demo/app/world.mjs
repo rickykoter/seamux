@@ -10,6 +10,17 @@ export const TREES = `${HOME}/code/shop.worktrees`;
 export const GH = "demo-shop/shop";
 export const USER = "Sam Rivera";
 
+/** The subagent the chat pane's opening turn ran (the chat fixture
+ *  subagent.events.jsonl, its task id as mock.js numbers it for turn 1):
+ *  a row on coupons-ui's card, and its transcript page on the stand-in
+ *  intent server (vite.config.mjs). */
+export const CHAT_AGENT = {
+  session: "00000000-0000-4000-8000-000000000001",
+  id: "ad8f0ab5bab474a5d-t1",
+  label: "Run echo from-sub",
+  model: "claude-haiku-5-5",
+};
+
 /** The five workspaces, in the Dock's order. */
 export const WORKSPACES = [
   {
@@ -146,6 +157,16 @@ export function boardCast(nowSec) {
         family: "demo-coupons", famrole: "child", famtier: "attend", famkid: true,
         held: { pane: u.surface, at: HELD_UI.at, reason: HELD_UI.reason, kind: "run", command: HELD_UI.command,
           clipped: false, lines: 1, run: true, chat: true, effect: HELD_UI.effect },
+        // Its terminal and its chat pane; under the chat, the subagent its
+        // opening turn ran, finished a few minutes ago (chat turns).
+        panes: [
+          { surface: u.surface, kind: "claude", state: "working", since: 0 },
+          { surface: u.chat.surface, kind: "claude", state: "idle", since: nowSec * 1000 - 4 * 60_000 },
+        ],
+        agents: [{
+          id: CHAT_AGENT.id, kind: "agent", surface: u.chat.surface, session: CHAT_AGENT.session, state: "done",
+          label: CHAT_AGENT.label, model: CHAT_AGENT.model, start: nowSec * 1000 - 6 * 60_000, end: nowSec * 1000 - 5 * 60_000,
+        }],
       }),
       row({
         id: s.id, kind: "done", name: s.title, badge: "merged", ref: s.ref, slug: s.plan.slug,

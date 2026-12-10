@@ -55,10 +55,15 @@ class Session:
         self.work = work
         argv = ["claude", "-p", "--model", "haiku", "--input-format", "stream-json",
                 "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                "--include-hook-events", "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", str(settings)]
+                "--include-hook-events", "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", str(settings),
+                # As chat_line launches it: a predicted next prompt after each turn.
+                "--prompt-suggestions", "true"]
         if relay:
             argv = [relay, "chat-relay", "--stdio", "--"] + argv
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SEAMUX_", "CMUX_", "TMUX"))}
+        # As chat_line exports it: --prompt-suggestions alone is gated off
+        # for some accounts; this turns the suggestion on.
+        env["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"] = "true"
         self.p = subprocess.Popen(argv, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True, start_new_session=True)
         self.out, self.sent = [], []
@@ -213,6 +218,78 @@ def sc_compact(s):
     return ["compact", "turn_end"]
 
 
+# chat turns: the lines the relay writes for a steer, images and
+# effort (chat::turns::user_line, effort_request), and what claude does with
+# each, as markers the check joins to the model's kinds.
+
+def red_png(n=16):
+    """A small solid red PNG, made here so no file is read."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * n for _ in range(n))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def texts(s, after=0):
+    return " ".join(b.get("text", "") for e in s.events()[after:] if e.get("type") == "assistant"
+                    for b in (e.get("message") or {}).get("content") or [] if b.get("type") == "text")
+
+
+def sc_steer(s):
+    s.say("Count from 1 to 60, one number per line, slowly. Use no tools.")
+    s.wait(first_delta)
+    n = len(s.events())
+    u = str(uuid.uuid4())
+    s.send({"type": "user", "message": {"role": "user", "content": "Stop counting now. Reply with just the word: steered"},
+            "priority": "next", "uuid": u})
+    s.wait(lambda e: e.get("type") == "result" and "steered" in texts(s, n).lower(), timeout=180)
+    seen = ["steer:taken"] if "steered" in texts(s, n).lower() else []
+    # The relay holds its queue on claude's word about this exact message:
+    # command_lifecycle names the steer's own uuid, queued before started.
+    states = [e.get("state") for e in s.events()[n:] if e.get("type") == "command_lifecycle" and e.get("command_uuid") == u]
+    if "queued" in states and "started" in states and states.index("queued") < states.index("started"):
+        seen.append("steer:lifecycle")
+    HOOKS_SEEN["steer"] = seen
+    return ["text_delta", "turn_end", "steer:taken", "steer:lifecycle"]
+
+
+def sc_image(s):
+    import base64
+    data = base64.b64encode(red_png()).decode()
+    s.send({"type": "user", "message": {"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
+        {"type": "text", "text": "What colour is this image? Reply with one word."}]}})
+    s.turn_end()
+    HOOKS_SEEN["image"] = ["image:seen"] if "red" in texts(s).lower() else []
+    return ["text_delta", "turn_end", "image:seen"]
+
+
+def sc_effort(s):
+    rid = s.control("apply_flag_settings", settings={"effortLevel": "low"})
+    ack = s.wait(lambda e: e.get("type") == "control_response" and (e.get("response") or {}).get("request_id") == rid, timeout=30)
+    s.say("Reply with just: ok")
+    s.turn_end()
+    HOOKS_SEEN["effort"] = ["effort:ok"] if ack and ack["response"].get("subtype") == "success" else []
+    return ["control_ack", "turn_end", "effort:ok"]
+
+
+def sc_suggestion(s):
+    s.say("I am planning a small vegetable garden. Name three easy vegetables to start with, one line each. Use no tools.")
+    s.turn_end()
+    # claude skips a suggestion while its prompt cache is cold (a session's
+    # first turn), so a second turn; the suggestion follows a turn's result.
+    n = len(s.events())
+    s.say("Which of those grows fastest? One line. Use no tools.")
+    s.turn_end(after=n)
+    got = s.wait(lambda e: e.get("type") == "prompt_suggestion", timeout=60)
+    HOOKS_SEEN["suggestion"] = ["suggestion:text"] if got and str(got.get("suggestion", "")).strip() else []
+    return ["turn_end", "suggestion", "suggestion:text"]
+
+
 SCENARIOS = {
     "permission-turn": sc_permission_turn,
     "interrupt-stream": sc_interrupt_stream,
@@ -221,6 +298,10 @@ SCENARIOS = {
     "ask-question": sc_ask_question,
     "subagent": sc_subagent,
     "compact": sc_compact,
+    "steer": sc_steer,
+    "image": sc_image,
+    "effort": sc_effort,
+    "suggestion": sc_suggestion,
 }
 
 UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")

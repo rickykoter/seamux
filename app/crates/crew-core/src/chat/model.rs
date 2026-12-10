@@ -18,6 +18,15 @@ use serde_json::Value;
 /// The model's version. A reader refuses a relay whose version differs.
 pub const VERSION: u32 = 1;
 
+/// An image that went with a message, as events name it: never its bytes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ImageMeta {
+    pub media_type: String,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Event {
     pub seq: u64,
@@ -182,11 +191,17 @@ pub enum Body {
         by: Option<String>,
     },
     /// A message the person sent (made by the relay), with who sent it.
+    /// `steer`: it went into the running turn. `images` name what went with
+    /// it, never their bytes.
     Sent {
         id: String,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sender: Option<Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageMeta>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steer: bool,
     },
     /// A message waiting for the turn to end (made by the relay). `held` is
     /// set after a Stop: it waits for the person to send or cancel it.
@@ -196,6 +211,8 @@ pub enum Body {
         held: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sender: Option<Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageMeta>,
     },
     /// A queued message left the queue: sent, or cancelled.
     Unqueued { id: String, sent: bool },
@@ -238,6 +255,9 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Where claude is with a user message that carried a uuid (a steer):
+    /// queued, started or completed (claude's command_lifecycle).
+    Command { command_uuid: String, state: String },
     Usage {
         input_tokens: u64,
         output_tokens: u64,
@@ -253,6 +273,22 @@ pub enum Body {
         duration_ms: u64,
         num_turns: u64,
     },
+    /// A snapshot of the worktree before or after a turn (made by the
+    /// relay; chat::turns). `commit` is the snapshot, kept under
+    /// refs/regatta/chat/<session>/<turn>-<phase>; `error` says why there is
+    /// none. Added within version 1: an older page shows it as raw.
+    Checkpoint {
+        turn: String,
+        sent_id: String,
+        phase: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// claude's predicted next prompt, after a turn's result
+    /// (--prompt-suggestions; chat turns). Added within version 1.
+    Suggestion { text: String },
     /// A line this parser does not know.
     Raw { line: String },
 }
@@ -418,6 +454,8 @@ impl Parser {
                 Some(vec![Body::RateLimit { status: s(&info, "status"), info }])
             }
             "result" => Some(result(v)),
+            "prompt_suggestion" => Some(vec![Body::Suggestion { text: s(v, "suggestion") }]),
+            "command_lifecycle" => Some(vec![Body::Command { command_uuid: s(v, "command_uuid"), state: s(v, "state") }]),
             _ => None,
         }
     }

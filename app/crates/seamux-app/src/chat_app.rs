@@ -403,15 +403,36 @@ async fn blocking(f: impl FnOnce() -> Result<Value, String> + Send + 'static) ->
 }
 
 /// A user message, with who sent it. Answers `{}` when it went, or
-/// `{"queued": id}` when it waits for the running turn.
+/// `{"queued": id}` when it waits for the running turn. `images` (chat turns):
+/// [{media_type, data (base64), name}], which the relay checks.
 #[tauri::command]
-pub async fn chat_send(surface_id: String, text: String, sender: Option<Value>) -> Result<Value, String> {
+pub async fn chat_send(surface_id: String, text: String, sender: Option<Value>, images: Option<Value>) -> Result<Value, String> {
     blocking(move || {
         let mut body = json!({"op": "send", "text": text});
         if let Some(s) = sender {
             body["sender"] = s;
         }
+        if let Some(i) = images.filter(|i| i.as_array().is_some_and(|a| !a.is_empty())) {
+            body["images"] = i;
+        }
         op(&surface_id, "send", body)
+    })
+    .await
+}
+
+/// chat turns: a message into the running turn, which claude takes at its next
+/// step (a steer). Refused when no turn runs.
+#[tauri::command]
+pub async fn chat_steer(surface_id: String, text: String, sender: Option<Value>, images: Option<Value>) -> Result<Value, String> {
+    blocking(move || {
+        let mut body = json!({"op": "steer", "text": text});
+        if let Some(s) = sender {
+            body["sender"] = s;
+        }
+        if let Some(i) = images.filter(|i| i.as_array().is_some_and(|a| !a.is_empty())) {
+            body["images"] = i;
+        }
+        op(&surface_id, "steer", body)
     })
     .await
 }
@@ -442,15 +463,17 @@ pub async fn chat_interrupt(surface_id: String) -> Result<Value, String> {
     blocking(move || op(&surface_id, "interrupt", json!({"op": "interrupt"}))).await
 }
 
-/// Change the model or the permission mode, for the turns that follow.
+/// Change the model, the permission mode or (chat turns) the effort, for the
+/// turns that follow.
 #[tauri::command]
-pub async fn chat_set(surface_id: String, model: Option<String>, permission_mode: Option<String>) -> Result<Value, String> {
+pub async fn chat_set(surface_id: String, model: Option<String>, permission_mode: Option<String>, effort: Option<String>) -> Result<Value, String> {
     blocking(move || {
         let mut body = json!({"op": "set"});
-        match (model, permission_mode) {
-            (Some(m), None) => body["model"] = json!(m),
-            (None, Some(p)) => body["permission_mode"] = json!(p),
-            _ => return Err("chat_set takes a model or a permission mode, one at a time".into()),
+        match (model, permission_mode, effort) {
+            (Some(m), None, None) => body["model"] = json!(m),
+            (None, Some(p), None) => body["permission_mode"] = json!(p),
+            (None, None, Some(e)) => body["effort"] = json!(e),
+            _ => return Err("chat_set takes a model, a permission mode or an effort, one at a time".into()),
         }
         op(&surface_id, "set", body)
     })

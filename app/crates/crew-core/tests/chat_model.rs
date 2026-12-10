@@ -16,6 +16,7 @@ const FIXTURES: &[&str] = &[
     "ask-question",
     "subagent",
     "compact",
+    "suggestion",
 ];
 
 fn dir() -> PathBuf {
@@ -310,4 +311,17 @@ fn events_round_trip_through_json() {
         }
     }
     assert_eq!(VERSION, 1);
+}
+
+#[test]
+fn a_prompt_suggestion_follows_the_turn_it_predicts_from() {
+    let ev = parse("suggestion");
+    let sug: Vec<(u64, String)> = ev.iter().filter_map(|e| match &e.body {
+        Body::Suggestion { text } => Some((e.seq, text.clone())),
+        _ => None,
+    }).collect();
+    assert_eq!(sug.len(), 1, "one suggestion: {sug:?}");
+    assert!(!sug[0].1.trim().is_empty());
+    let last_end = ev.iter().filter(|e| matches!(e.body, Body::TurnEnd { .. })).map(|e| e.seq).max().unwrap();
+    assert!(sug[0].0 > last_end, "after the turn's end");
 }

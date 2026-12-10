@@ -1645,6 +1645,8 @@ function chatSave(c) {
     sessionStorage.setItem(CHAT_KEEP + c.surface, JSON.stringify({
       log: c.log, next: c.next, turns: c.turns, pending: [...c.pending.entries()], queue: c.queue,
       own: c.own, running: c.running, session: c.session, terminal: c.terminal, rest: c.rest, termAsk: c.termAsk ?? null,
+      // chat turns: the turn being snapshotted and the effort level.
+      snap: c.snap ?? null, effort: c.effort ?? null,
     }));
   } catch {
     // No storage (a private window): the chat lasts as long as the page.
@@ -1681,7 +1683,7 @@ function chatOf(surface, own) {
 function chatEmit(c, e) {
   const ev = { ...e, seq: c.next++ };
   for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent", "task_id"]) {
-    if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
+    if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled", "control_ack"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
   }
   if (ev.kind === "init") {
     if (c.own) ev.session_id = c.own;
@@ -1756,8 +1758,13 @@ function chatStep(c, delay, now) {
       const wait = delay && e.kind === "status" ? Math.max(delay, 2500) : delay;
       if (wait) { c.playing = step; setTimeout(() => c.playing === step && step(), wait); return; }
     }
+    // chat turns: the turn's rate_limit (the five-hour window fills a little
+    // each turn), then claude's suggested next prompt unless one is queued.
+    chatEmit(c, { kind: "rate_limit", status: "allowed", info: chatUsageInfo(c) });
     c.running = false;
     c.playing = null;
+    chatSnapAfter(c);
+    if (!c.queue.some((q) => !q.held)) chatEmit(c, { kind: "suggestion", text: CHAT_SUGGESTIONS[c.turns % CHAT_SUGGESTIONS.length] });
     chatSave(c);
     const q = c.queue.find((x) => !x.held);
     if (q) {
@@ -1770,12 +1777,23 @@ function chatStep(c, delay, now) {
   else c.playing = step;
 }
 
-function chatStart(c, text, sender) {
-  chatEmit(c, { kind: "sent", id: `m${c.next}`, text, ...(sender ? { sender } : {}) });
+// chat turns: images as the relay names them in events: never their bytes.
+const chatImgMeta = (images) => (images ?? []).map(({ media_type, data, name }) => ({ media_type, size: Math.floor((data.length * 3) / 4), ...(name ? { name } : {}) }));
+
+function chatStart(c, text, sender, images) {
+  const id = `m${c.next}`;
+  const metas = chatImgMeta(images);
+  chatEmit(c, { kind: "sent", id, text, ...(sender ? { sender } : {}), ...(metas.length ? { images: metas } : {}) });
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
   const at = (c.turns - 1) % turns.length;
-  chatPlay(c, chatLines(turns[at]));
+  // chat turns: the turn's snapshots, as the relay stamps them. The permission
+  // turn (at 0) changed files; the others changed nothing.
+  const visual = /\bdraw (a|me a) (chart|graph|diagram)\b/i.test(text ?? "");
+  c.snap = { turn: `${Date.now()}-${id}`, sent_id: id, changed: at === 0 && !visual };
+  chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: id, phase: "before", commit: chatHex(c.next) });
+  // chat turns: a message asking to draw a chart gets a visual reply instead.
+  chatPlay(c, visual ? chatVisualTurn() : chatLines(turns[at]));
   // ?chat=plan: what views:frame sees moves with the story (deep-plan
   // started, rendered, a review opened), a moment after the turn's events.
   // Only coupons-ui's chat tells the story; another chat pane's turns don't.
@@ -1784,6 +1802,128 @@ function chatStart(c, text, sender) {
     setTimeout(push, 1200);
   }
 }
+
+// ---- the chat turns' diff card (chat_turns_app.rs): made-up diffs for the demo ----
+const chatHex = (n) => ((n * 2654435761) >>> 0).toString(16).padStart(8, "0") + "c0ffee".repeat(5) + "00";
+// Commits whose turn changed files: chat_diff answers them with a diff.
+// Turns whose files are reverted (chat_revert), by turn key. Both outlive a
+// reload, as the repo's commits and files do.
+const CHAT_TURNS_KEEP = "seamux-demo-chat-turns";
+const chatTurnsKept = (() => {
+  try {
+    return JSON.parse(sessionStorage.getItem(CHAT_TURNS_KEEP) ?? "null") ?? {};
+  } catch {
+    return {};
+  }
+})();
+const chatChanged = new Set(chatTurnsKept.changed ?? []);
+const chatReverted = new Set(chatTurnsKept.reverted ?? []);
+function chatTurnsSave() {
+  try {
+    sessionStorage.setItem(CHAT_TURNS_KEEP, JSON.stringify({ changed: [...chatChanged], reverted: [...chatReverted] }));
+  } catch {
+    // No storage: they last as long as the page.
+  }
+}
+
+// the chat turns' suggestion and usage: what claude might say next, and the
+// five-hour window, which starts at 74% so the chip turns amber in a turn.
+const CHAT_SUGGESTIONS = ["Run the coupon tests again", "Show me the diff for src/coupons.ts", "Open a draft PR for this"];
+const chatUsageInfo = (c) => ({
+  status: "allowed", rateLimitType: "five_hour",
+  unifiedWindows: { five_hour: { utilization: Math.min(0.99, 0.74 + 0.04 * c.turns), resetsAt: Math.floor(Date.now() / 1000) + 2 * 3600 + 15 * 60, status: "allowed" } },
+});
+// the chat turns' visual replies: a turn that calls chat-visual's show with a
+// small scripted bar chart, and the HTML chat_visual_put keeps, by id.
+const CHAT_VISUAL_HTML = `<!doctype html><html><head><style>
+body{margin:0;padding:12px 14px;font:12px system-ui,sans-serif;color:#334}
+h1{font-size:13px;margin:0 0 8px}.row{display:flex;align-items:center;gap:8px;margin:4px 0}
+.k{width:92px;color:#556}.bar{height:14px;border-radius:3px;background:#2f8f83}.v{color:#556}
+</style></head><body><h1>Checkout time by step (ms, median)</h1><div id=c></div><script>
+const d=[["Cart",120],["Coupons",340],["Shipping",210],["Payment",480],["Receipt",90]];
+const m=Math.max(...d.map(x=>x[1]));
+for(const [k,v] of d){const r=document.createElement("div");r.className="row";
+r.innerHTML='<span class=k>'+k+'</span><span class=bar style="width:'+Math.round(v/m*220)+'px"></span><span class=v>'+v+'</span>';
+document.getElementById("c").append(r);}
+</script></body></html>`;
+function chatVisualTurn() {
+  const tu = "toolu_visual";
+  return [
+    { kind: "status", status: "requesting" },
+    { kind: "message_start", message_id: "msg_visual_1" },
+    { kind: "tool_call", id: tu, name: "mcp__regatta_visual__show", input: { html: CHAT_VISUAL_HTML, title: "Checkout time by step", height: 200 }, message_id: "msg_visual_1" },
+    { kind: "tool_result", tool_use_id: tu, content: "shown", is_error: false },
+    { kind: "status", status: "requesting" },
+    { kind: "message_start", message_id: "msg_visual_2" },
+    { kind: "text", message_id: "msg_visual_2", index: 0, text: "Payment is the slowest step at 480 ms, then Coupons at 340 ms: the chart above shows each step's median." },
+    { kind: "usage", input_tokens: 4, output_tokens: 412, cache_read_tokens: 34839, cache_creation_tokens: 0, cost_usd: 0.0031 },
+    { kind: "turn_end", status: "completed", reason: "completed", result: "Payment is the slowest step.", duration_ms: 3120, num_turns: 2 },
+  ];
+}
+const chatVisuals = new Map();
+// What the app's regattavisual: scheme serves (chat_turns_app.rs visual_page):
+// the HTML with its own policy and the height reporter. The stand-in
+// intent server serves it (vite.config.mjs /visual/); a data: URL only
+// where there is none.
+const CHAT_VISUAL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+const CHAT_VISUAL_HEIGHT = `<script>(()=>{const size=()=>{const b=document.body;if(!b)return 0;const r=document.createRange();r.selectNodeContents(b);const s=getComputedStyle(b);return Math.ceil(r.getBoundingClientRect().bottom+scrollY+parseFloat(s.paddingBottom)+parseFloat(s.marginBottom))};const post=()=>parent.postMessage({regattaVisual:1,h:size()},"*");addEventListener("load",post);try{const o=new ResizeObserver(post);o.observe(document.documentElement);document.body&&o.observe(document.body)}catch(e){}post()})()</script>`;
+const chatVisualUrl = (id) => {
+  const html = chatVisuals.get(id);
+  if (html === undefined) return `data:text/html,${encodeURIComponent('<p>This visual is no longer kept.</p><script>parent.postMessage({regattaVisual:1,gone:true},"*")</script>')}`;
+  const doc = `<meta http-equiv="Content-Security-Policy" content="${CHAT_VISUAL_CSP}">${html}\n${CHAT_VISUAL_HEIGHT}`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(doc)}`;
+};
+
+// The @ menu's entries, as chat_refs gives them for the demo worktree.
+const CHAT_REFS = [
+  { kind: "plan", id: "coupon-stacking", title: "Coupons stack with sales", detail: "implementing", text: "Plan coupon-stacking (Coupons stack with sales): read it with `deep-plan status coupon-stacking` and its spec with `deep-plan show coupon-stacking`." },
+  { kind: "review", id: "coupon-stacking-inc2", title: "Coupon rules, increment 2", detail: "2 open findings", text: "Lookout review coupon-stacking-inc2 (Coupon rules, increment 2): read its findings with `lookout findings list coupon-stacking-inc2`." },
+  { kind: "chart", id: "checkout-flow", title: "Checkout flow", detail: "exploring", text: "Chart checkout-flow (Checkout flow): read it with `chartroom show checkout-flow` and its comments with `chartroom threads checkout-flow`." },
+  { kind: "pr", id: "412", title: "#412 Coupons stack with sales", detail: "draft", text: "Pull request #412 (Coupons stack with sales): read it with `gh pr view 412` and its diff with `gh pr diff 412`." },
+  { kind: "session", id: "ws-2", title: "payments-retry", detail: "~/code/shop.worktrees/payments-retry", text: "The session in workspace payments-retry (~/code/shop.worktrees/payments-retry): find it with ListAgents and ask it with SendMessage." },
+];
+
+function chatSnapAfter(c) {
+  if (!c.snap) return;
+  const commit = chatHex(c.next + 7);
+  if (c.snap.changed) {
+    chatChanged.add(commit);
+    chatTurnsSave();
+  }
+  chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: c.snap.sent_id, phase: "after", commit });
+  c.snap = null;
+}
+
+const mockPatch = (files) => {
+  const out = [];
+  for (const f of files) {
+    out.push(`diff --git a/${f.path} b/${f.path}`, f.add && !f.del && f.isNew ? "new file mode 100644" : "index 1a2b3c4..5d6e7f8 100644", `--- ${f.isNew ? "/dev/null" : `a/${f.path}`}`, `+++ b/${f.path}`, ...f.hunk);
+  }
+  return out.join("\n") + "\n";
+};
+const MOCK_DIFF = {
+  turn: [
+    { path: "chat-fixture.txt", isNew: true, add: 1, del: 0, hunk: ["@@ -0,0 +1 @@", "+made by the chat"] },
+    { path: "src/coupons.ts", add: 3, del: 1, hunk: ["@@ -12,6 +12,8 @@ export function applyCoupon(cart: Cart, code: string) {", "   const coupon = coupons.get(code.trim().toUpperCase());", "-  if (!coupon) throw new Error(\"bad code\");", "+  if (!coupon) {", "+    return { ok: false, error: `No coupon called ${code}` };", "+  }", "   return { ok: true, cart: discount(cart, coupon) };", " }"] },
+  ],
+  uncommitted: [
+    { path: "src/coupons.ts", add: 3, del: 1, hunk: ["@@ -12,6 +12,8 @@", "-  if (!coupon) throw new Error(\"bad code\");", "+  if (!coupon) {", "+    return { ok: false, error: `No coupon called ${code}` };", "+  }"] },
+    { path: "chat-fixture.txt", isNew: true, add: 1, del: 0, hunk: ["@@ -0,0 +1 @@", "+made by the chat"] },
+  ],
+  branch: [
+    { path: "src/checkout.ts", add: 6, del: 2, hunk: ["@@ -40,7 +40,11 @@", "-  const total = cart.total;", "-  render(total);", "+  const res = applyCoupon(cart, form.code);", "+  if (!res.ok) {", "+    showError(res.error);", "+    return;", "+  }", "+  render(res.cart.total);"] },
+    { path: "src/coupons.ts", add: 3, del: 1, hunk: ["@@ -12,6 +12,8 @@", "-  if (!coupon) throw new Error(\"bad code\");", "+  if (!coupon) {", "+    return { ok: false, error: `No coupon called ${code}` };", "+  }"] },
+    { path: "test/coupons.test.ts", isNew: true, add: 4, del: 0, hunk: ["@@ -0,0 +1,4 @@", "+test(\"a bad code says so\", () => {", "+  const r = applyCoupon(cart(), \"NOPE\");", "+  expect(r.error).toMatch(/NOPE/);", "+});"] },
+  ],
+  commit: [
+    { path: "src/checkout.ts", add: 6, del: 2, hunk: ["@@ -40,7 +40,11 @@", "-  const total = cart.total;", "-  render(total);", "+  const res = applyCoupon(cart, form.code);", "+  if (!res.ok) {", "+    showError(res.error);", "+    return;", "+  }", "+  render(res.cart.total);"] },
+  ],
+};
+const MOCK_COMMITS = [
+  { sha: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", subject: "Checkout shows a bad coupon code's error" },
+  { sha: "8b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", subject: "Coupons: take codes in any case" },
+  { sha: "c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3", subject: "Start the coupons feature" },
+];
 
 const chatHandlers = {
   // chat_app.rs terminal_runs: a session a terminal runs is reopened there.
@@ -1809,23 +1949,33 @@ const chatHandlers = {
     const id = chatNext++;
     const send = (m) => onEvent?.onmessage?.(m);
     send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
-           pending: [...c.pending.values()], queue: c.queue, running: c.running });
+           pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null });
     for (const e of c.log) if (after == null || e.seq > after) send({ op: "event", event: e });
     c.listeners.set(id, send);
     return id;
   },
   chat_reset: () => { for (const c of chats.values()) c.listeners.clear(); return null; },
   chat_detach: ({ id }) => { for (const c of chats.values()) c.listeners.delete(id); return null; },
-  chat_send: ({ surfaceId, text, sender }) => {
+  chat_send: ({ surfaceId, text, sender, images }) => {
     const c = chatOf(surfaceId);
+    const metas = chatImgMeta(images);
     if (c.running) {
-      const q = { id: `q${c.next}`, text, held: false, sender: sender ?? null };
+      const q = { id: `q${c.next}`, text, held: false, sender: sender ?? null, ...(metas.length ? { images: metas } : {}) };
       c.queue.push(q);
       chatEmit(c, { kind: "queued", ...q });
       return { queued: q.id };
     }
-    chatStart(c, text, sender);
+    chatStart(c, text, sender, images);
     return {};
+  },
+  // chat turns: a steer goes into the running turn; refused when none runs.
+  chat_steer: ({ surfaceId, text, sender, images }) => {
+    const c = chatOf(surfaceId);
+    if (!c.running) throw "no turn is running: send it instead";
+    const metas = chatImgMeta(images);
+    const id = `s${c.next}`;
+    chatEmit(c, { kind: "sent", id, text, steer: true, ...(sender ? { sender } : {}), ...(metas.length ? { images: metas } : {}) });
+    return { sent: id };
   },
   chat_answer: ({ surfaceId, requestId, by }) => {
     const c = chatOf(surfaceId);
@@ -1847,6 +1997,7 @@ const chatHandlers = {
     c.rest = [];
     c.running = false;
     chatEmit(c, { kind: "turn_end", status: "interrupted", reason: "aborted_streaming", duration_ms: 900, num_turns: 1 });
+    chatSnapAfter(c);
     for (const q of c.queue) q.held = true;
     chatSave(c);
     return {};
@@ -1868,7 +2019,74 @@ const chatHandlers = {
     chatStart(c, q.text, q.sender);
     return {};
   },
-  chat_set: () => ({}),
+  chat_set: ({ surfaceId, effort }) => {
+    // chat turns: effort, as the relay checks it.
+    if (effort !== undefined) {
+      if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) throw "effort is one of low, medium, high, xhigh, max";
+      const c = chatOf(surfaceId);
+      const request_id = `effort-${c.next}`;
+      // As claude does: the level holds once it acknowledges the request.
+      setTimeout(() => {
+        c.effort = effort;
+        chatEmit(c, { kind: "control_ack", request_id, ok: true });
+      }, 80);
+      return { request_id };
+    }
+    return {};
+  },
+  // chat turns (chat_turns_app.rs): a card's diff, and its range as a review.
+  chat_diff: async ({ scope, before, after, commit, turn }) => {
+    await wait(250);
+    const files = scope === "turn" ? (chatChanged.has(after) ? MOCK_DIFF.turn : []) : MOCK_DIFF[scope];
+    if (!files) throw `no such scope: ${scope}`;
+    const base = scope === "turn" ? before : scope === "commit" ? MOCK_COMMITS[1].sha : MOCK_COMMITS[2].sha;
+    const head = scope === "turn" ? after : scope === "commit" ? commit : chatHex(99);
+    return {
+      base, head, cut: false, commits: MOCK_COMMITS, ...(scope === "turn" && turn ? { reverted: chatReverted.has(turn) } : {}),
+      files: files.map((f) => ({ path: f.path, add: f.add, del: f.del, binary: false })),
+      patch: files.length ? mockPatch(files) : "",
+    };
+  },
+  // A turn's files back as they were before it, or that undone: refused,
+  // as chat_turns_app.rs does, while a turn runs or a card waits.
+  chat_revert: async ({ surfaceId, turn, undo }) => {
+    await wait(300);
+    const c = chatOf(surfaceId);
+    if (c.running) throw "Claude is working on a turn: revert once it ends";
+    if (c.pending.size) throw "a card waits for an answer: revert once it is answered";
+    if (undo !== chatReverted.has(turn)) throw undo ? "this turn has no revert to undo" : "changed since this turn, so not reverted: src/coupons.ts";
+    if (undo) chatReverted.delete(turn);
+    else chatReverted.add(turn);
+    chatTurnsSave();
+    const created = MOCK_DIFF.turn.filter((f) => f.isNew).map((f) => f.path);
+    const kept = MOCK_DIFF.turn.filter((f) => !f.isNew).map((f) => f.path);
+    return undo ? { restored: [...kept, ...created], removed: [] } : { restored: kept, removed: created };
+  },
+  chat_refs: async () => {
+    await wait(120);
+    return CHAT_REFS;
+  },
+  // crew's limits.json until the chat's first rate_limit: a little behind it.
+  chat_visual_put: async ({ html }) => {
+    if (typeof html !== "string" || !html.trim()) throw "show needs html: one HTML document";
+    if ([...html].length > 512000) throw `the HTML is ${[...html].length} characters; a visual takes at most 512000: make it smaller`;
+    let h = 0;
+    for (let i = 0; i < html.length; i++) h = (Math.imul(h, 31) + html.charCodeAt(i)) >>> 0;
+    const id = `${h.toString(16).padStart(8, "0")}${html.length.toString(16)}`;
+    chatVisuals.set(id, html);
+    // The stand-in intent server serves it, as the app's regattavisual:
+    // scheme does: on its own origin, with its own policy header.
+    if (STUB) {
+      await fetch("/__demo/visual", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, doc: `${html}\n${CHAT_VISUAL_HEIGHT}` }) }).catch(() => {});
+    }
+    return id;
+  },
+  chat_usage: async () => ({ used_percentage: 70, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 + 20 * 60 }),
+  chat_review_turn: async () => {
+    await wait(600);
+    // A review of its own: a fixed one belongs to another workspace's tree.
+    return "rv-chat-turn";
+  },
   // A hand-over: a card that waits or a turn that runs is asked about
   // first, as chat_app.rs does; then the pane shows Claude's terminal.
   chat_to_terminal: ({ surfaceId, force }) => {
@@ -2487,6 +2705,7 @@ const kindOfRow = (id) => WAKE.find(([i]) => String(i) === id)?.[2];
 window.__TAURI_INTERNALS__.convertFileSrc = (id, protocol) =>
   protocol === "wakefile" && kindOfRow(id) === "image" ? demoShot(id)
   : protocol === "wakefile" && kindOfRow(id) === "video" && demoClip ? demoClip
+  : protocol === "regattavisual" ? (STUB ? `${STUB}/visual/${id}` : chatVisualUrl(id.split(".")[0]))
   : `${protocol}://localhost/${id}`;
 mockIPC(
   async (cmd, args) => {
