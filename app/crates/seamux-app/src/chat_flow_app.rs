@@ -5,7 +5,7 @@
 //! (amend, note, done) never comes here: the cards put it in the composer.
 
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A plan's slug as deep-plan makes them; anything else (a flag) is refused.
@@ -23,7 +23,12 @@ fn slug_ok(slug: &str) -> Result<(), String> {
 /// shim would not start under. Some((code, stdout, stderr)).
 fn dp(args: &[&str], env: &[(&str, &str)], timeout: Duration) -> Result<(i32, String, String), String> {
     let path = format!("PATH={}", crate::shell::login_path());
-    let script = crew_core::dp_engine::script().to_string_lossy().into_owned();
+    // An engine named in `env` first (a test's own checkout copy), so no
+    // test leans on another's process-wide DEEP_PLAN_ENGINE.
+    let script = match env.iter().find(|(k, _)| *k == "DEEP_PLAN_ENGINE").map(|(_, v)| *v).filter(|v| !v.is_empty()) {
+        Some(root) => Path::new(root).join("deep_plan.mjs").to_string_lossy().into_owned(),
+        None => crew_core::dp_engine::script().to_string_lossy().into_owned(),
+    };
     let node = env.iter().find(|(k, _)| *k == "NODE").map(|(_, v)| *v).unwrap_or("node");
     let sets: Vec<String> = env.iter().filter(|(k, _)| *k != "NODE").map(|(k, v)| format!("{k}={v}")).collect();
     let mut argv: Vec<&str> = vec!["-u", "CLAUDECODE", path.as_str()];
@@ -35,13 +40,30 @@ fn dp(args: &[&str], env: &[(&str, &str)], timeout: Duration) -> Result<(i32, St
 
 /// The last line deep-plan wrote to stderr, else stdout: what to say.
 /// An uncaught error ends in its stack and node's version, not a message:
-/// those lines are skipped for the "Error: …" line above them.
+/// those lines are skipped for the "Error: …" line above them, and so is
+/// the `{ code: …, … }` block node prints after an error's stack when the
+/// error carries properties (MODULE_NOT_FOUND).
 fn last_line(out: &str, err: &str, or: &str) -> String {
-    let said = |l: &&str| {
-        let t = l.trim();
-        !t.is_empty() && !t.starts_with("at ") && !t.starts_with("Node.js v") && t != "^"
+    let said = |t: &str| !t.is_empty() && !t.starts_with("at ") && !t.starts_with("Node.js v") && t != "^";
+    let pick = |s: &str| {
+        let mut props = false;
+        for l in s.lines().rev() {
+            let mut t = l.trim();
+            if props {
+                // Inside the block: up to the line that opened it.
+                let Some(head) = t.strip_suffix('{') else { continue };
+                props = false;
+                t = head.trim_end();
+            } else if t == "}" {
+                props = true;
+                continue;
+            }
+            if said(t) {
+                return Some(t.to_string());
+            }
+        }
+        None
     };
-    let pick = |s: &str| s.lines().rev().find(said).map(|l| l.trim().to_string());
     pick(err).or_else(|| pick(out)).unwrap_or_else(|| or.to_string())
 }
 
@@ -489,6 +511,11 @@ mod tests {
         // deep_plan.mjs's own handler prints e.stack: the message, then frames.
         assert_eq!(last_line("", "Error: state lock is held\n    at lock (/x/lib/state.mjs:9:3)\n    at main (/x/deep_plan.mjs:8230:1)\n", "failed"), "Error: state lock is held");
         assert_eq!(last_line("", "deep-plan: no plan x\n", "failed"), "deep-plan: no plan x");
+        // An error with properties: node prints them in a block after the stack.
+        let missing = "node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '/h/.claude/skills/deep-plan/deep_plan.mjs'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)\n    at node:internal/main/run_main_module:28:49 {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v24.11.0\n";
+        assert_eq!(last_line("", missing, "failed"), "Error: Cannot find module '/h/.claude/skills/deep-plan/deep_plan.mjs'");
+        // A block opened on the error's own line (no stack) keeps that line.
+        assert_eq!(last_line("", "Error: busy {\n  code: 'EBUSY'\n}\n", "failed"), "Error: busy");
         assert_eq!(last_line("done\n", "", "failed"), "done");
         assert_eq!(last_line("", "", "failed"), "failed");
     }
@@ -528,7 +555,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flow-app-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let home = dir.to_string_lossy().into_owned();
-        let env = [("NODE", node.as_str()), ("HOME", home.as_str()), ("DEEP_PLAN_PLANS_DIR", ""), ("XDG_CACHE_HOME", home.as_str())];
+        // This checkout's engine and its own state, all through `env`: no
+        // engine under a CI runner's HOME, and another test's process-wide
+        // DEEP_PLAN_ENGINE (land_watch) is set only some of the time.
+        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../deep-plan").to_string_lossy().into_owned();
+        let state = dir.join("state").to_string_lossy().into_owned();
+        let pointer = dir.join("engine.json").to_string_lossy().into_owned();
+        let env = [
+            ("NODE", node.as_str()),
+            ("HOME", home.as_str()),
+            ("DEEP_PLAN_ENGINE", engine.as_str()),
+            ("DEEP_PLAN_STATE_DIR", state.as_str()),
+            ("DEEP_PLAN_ENGINE_FILE", pointer.as_str()),
+            ("DEEP_PLAN_PLANS_DIR", ""),
+            ("XDG_CACHE_HOME", home.as_str()),
+        ];
         let e = plan_of("nope", &env).unwrap_err();
         assert!(e.contains("no plan nope"), "{e}");
         assert!(open_gate_of("nope", &env).is_err());
