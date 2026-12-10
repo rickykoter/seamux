@@ -774,10 +774,25 @@ export function answerWords(ev: Ev, a: Record<string, unknown> | undefined): str
   return a.behavior === "allow" ? "Allowed" : "";
 }
 
-/** A question's picks in an answer's record, by question. */
-export function answerPicks(a: Record<string, unknown> | undefined): Record<string, string[]> {
+/** A question's picks in an answer's record, by question. A multi-select's
+ *  picks are joined with ", " and a label can hold a comma itself, so the
+ *  answer is read as a run of the question's own labels, longest first. */
+export function answerPicks(ev: Ev, a: Record<string, unknown> | undefined): Record<string, string[]> {
+  const answers = obj(a?.answers);
   const out: Record<string, string[]> = {};
-  for (const [q, v] of Object.entries(obj(a?.answers))) out[q] = str(v).split(", ").filter(Boolean);
+  for (const q of questionsOf(ev)) {
+    if (!(q.question in answers)) continue;
+    // Longest label first: "Yes, keep both" before "Yes".
+    const labels = q.options.map((o) => o.label).filter(Boolean).sort((x, y) => y.length - x.length);
+    const parts = str(answers[q.question]).split(", ");
+    const picks: string[] = [];
+    for (let i = 0; i < parts.length; ) {
+      const l = labels.find((l) => parts.slice(i, i + l.split(", ").length).join(", ") === l);
+      if (l) picks.push(l);
+      i += l ? l.split(", ").length : 1;
+    }
+    out[q.question] = picks;
+  }
   return out;
 }
 

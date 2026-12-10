@@ -444,7 +444,10 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("answer: no record, no words", answerWords(perm, undefined) === "");
   const q = { seq: 2, kind: "question", questions: [{ question: "Colour?", options: [{ label: "Red" }, { label: "Green" }] }] } as Ev;
   ok("answer: a question's picks", answerWords(q, { behavior: "allow", answers: { "Colour?": "Green" } }) === "Green");
-  ok("answer: picks by question, a multi-select split", JSON.stringify(answerPicks({ answers: { "Colour?": "Red, Green" } })) === JSON.stringify({ "Colour?": ["Red", "Green"] }));
+  ok("answer: picks by question, a multi-select split", JSON.stringify(answerPicks(q, { answers: { "Colour?": "Red, Green" } })) === JSON.stringify({ "Colour?": ["Red", "Green"] }));
+  const commas = { seq: 4, kind: "question", questions: [{ question: "Keep?", multiSelect: true, options: [{ label: "Yes, keep both" }, { label: "No" }, { label: "Yes" }] }] } as Ev;
+  ok("answer: a label with a comma is one pick", JSON.stringify(answerPicks(commas, { answers: { "Keep?": "Yes, keep both" } })) === JSON.stringify({ "Keep?": ["Yes, keep both"] }), answerPicks(commas, { answers: { "Keep?": "Yes, keep both" } }));
+  ok("answer: two picks, one with a comma", JSON.stringify(answerPicks(commas, { answers: { "Keep?": "Yes, keep both, No" } })) === JSON.stringify({ "Keep?": ["Yes, keep both", "No"] }));
   // The relay's answered event keeps it on the card, for a later draw.
   const c = fresh();
   apply(c, { op: "event", event: { ...perm, request_id: "r9" } as Ev });

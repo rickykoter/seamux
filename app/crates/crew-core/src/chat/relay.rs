@@ -348,7 +348,6 @@ fn clip(s: &str, n: usize) -> String {
     }
 }
 
-/// One readable line for an event, or None for one not worth a line (deltas).
 /// The part of an answer a card shows once it is answered: not the tool's
 /// input, which can be a whole file.
 fn answer_kept(r: &Value) -> Value {
@@ -364,6 +363,7 @@ fn answer_kept(r: &Value) -> Value {
     Value::Object(o)
 }
 
+/// One readable line for an event, or None for one not worth a line (deltas).
 fn log_line(e: &Event) -> Option<String> {
     let s = match &e.body {
         Body::TextDelta { .. } | Body::ThinkingDelta { .. } | Body::MessageStart { .. } | Body::Status { .. } => return None,

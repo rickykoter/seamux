@@ -754,7 +754,7 @@ export class ChatView {
       return d;
     }
     if (e.kind === "permission") this.permissionCard(d, it.request_id, e, live);
-    else this.questionCard(d, it.request_id, e, live, answerPicks(it.answer));
+    else this.questionCard(d, it.request_id, e, live, answerPicks(e, it.answer));
     if (!live) d.append(el("p", "chat-card-st", it.state === "answered" ? `Answered${by}${said ? `: ${said}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn"));
     return d;
   }
