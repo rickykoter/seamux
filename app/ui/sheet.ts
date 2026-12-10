@@ -1215,8 +1215,11 @@ export class Sheet {
     this.body.classList.toggle("with-chat", !!t);
     this.fold();
     if (t) this.chat.show(t, this.paneTiles());
-    // The chat's workflow views follow this pane, in this sheet.
-    chatFlow.place(this, t?.view === "chat" ? t : undefined);
+    // The chat's workflow views follow this pane, in this sheet. Read again:
+    // show() can take a chat just started and redraw for it (onPick), and
+    // placing `t` after that would put the rail back on the old pane.
+    const now = this.tile();
+    chatFlow.place(this, now?.view === "chat" ? now : undefined);
   }
 
   /** Show a file's content: images as an image, HTML with scripts off, PDFs framed. */
@@ -2165,13 +2168,13 @@ function pageAway(p: { path: string; workspace?: string } | null): Away | null {
   return { kind: "page", path: p.path, workspace: p.workspace };
 }
 
-/** A page path without its query or fragment: the tab it is. */
 /** The plan's tab: its page, over a chat's plan-before-render surface (a
  *  "flow:" key, chat_rail.ts), which shares its group. */
 function planTab<T extends { kind: string; key: string }>(tabs: T[]): T | undefined {
   return tabs.find((t) => t.kind === "plan" && !t.key.startsWith("flow:")) ?? tabs.find((t) => t.kind === "plan");
 }
 
+/** A page path without its query or fragment: the tab it is. */
 function bareOf(path: string): string {
   return path.split("#")[0].split("?")[0];
 }
