@@ -161,6 +161,10 @@ ok("a table keeps its head and rows, short rows padded", t0.t === "table" && t0.
 ok("a table cell keeps its inline marks", t0.t === "table" && t0.rows[0][0][0].t === "link" && t0.rows[0][2][0].t === "code");
 ok("an escaped pipe stays in its cell", (() => { const b = mdBlocks("| a | b |\n| --- | --- |\n| x \\| y | z |")[0]; return b.t === "table" && b.rows[0][0].map((x) => x.s).join("") === "x | y"; })());
 ok("a line of text with a pipe right after a piped table stays text", mdBlocks("| a | b |\n| --- | --- |\n| 1 | 2 |\nsee a | b here").map((b) => b.t).join() === "table,p");
+{
+  const q = mdBlocks("Before.\n> first line\n> second line\nAfter.");
+  ok("a run of > lines is one quote", q.map((b) => b.t).join() === "p,quote,p" && q[1].t === "quote" && q[1].spans.map((x) => x.s).join("") === "first line\nsecond line", q);
+}
 ok("pipes without a separator row are a paragraph", mdBlocks("a | b\nc | d")[0].t === "p");
 const ln = mdInline("see [PR 8](https://github.com/o/r/pull/8) and *soon*, not [x](javascript:alert(1)) or 2*3*4");
 ok("a markdown link to https is a link with its text", ln.some((x) => x.t === "link" && x.s === "PR 8" && x.href === "https://github.com/o/r/pull/8"), ln);

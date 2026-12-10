@@ -431,6 +431,7 @@ export type Block =
   | { t: "p"; spans: Span[] }
   | { t: "ul" | "ol"; items: Span[][] }
   | { t: "pre"; s: string }
+  | { t: "quote"; spans: Span[] }
   | { t: "table"; head: Span[][]; rows: Span[][][] };
 
 /** The inline marks the Bosun writes: code ticks, bold, italic, markdown
@@ -498,6 +499,14 @@ export function mdBlocks(text: string): Block[] {
       out.push({ t: "table", head, rows });
       continue;
     }
+    // A run of > lines is one quote.
+    if (/^\s*>/.test(l)) {
+      flush();
+      const q = [l.replace(/^\s*>\s?/, "")];
+      while (i + 1 < lines.length && /^\s*>/.test(lines[i + 1])) q.push(lines[++i].replace(/^\s*>\s?/, ""));
+      out.push({ t: "quote", spans: mdInline(q.join("\n")) });
+      continue;
+    }
     const h = /^(#{1,6})\s+(.*)$/.exec(l);
     const ul = /^\s*[-*+]\s+(.*)$/.exec(l);
     const ol = /^\s*\d+[.)]\s+(.*)$/.exec(l);
@@ -512,7 +521,7 @@ export function mdBlocks(text: string): Block[] {
       if (prev && prev.t === t) prev.items.push(item);
       else out.push({ t, items: [item] });
     } else if (!l.trim()) flush();
-    else para.push(l.replace(/^\s*>\s?/, ""));
+    else para.push(l);
   }
   flush();
   return out;

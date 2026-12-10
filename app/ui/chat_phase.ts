@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type Draft, type Fork, type Quick, type Spike } from "./chat_flow";
 import { watchCard, type ShipView } from "./release";
+import { mdInto } from "./chat";
 import "./chat_flow.css";
 
 /** Puts a message to Claude in the chat's composer, to edit and send. */
@@ -102,7 +103,8 @@ export class SpikeSurface {
     head.append(el("p", "flow-sub", s.ran
       ? `No file edits so far · ${s.ran} command${s.ran === 1 ? "" : "s"} run, which may have changed files.`
       : "Read-only so far: no file edits, no commands."));
-    const answer = s.answer ? el("div", "flow-answer", s.answer) : el("p", "flow-none", "No answer yet.");
+    // Claude's markdown, drawn as the feed draws it.
+    const answer = s.answer ? mdInto(el("div", "flow-answer chat-msg-a"), s.answer) : el("p", "flow-none", "No answer yet.");
     const next = asks(this.draft, [
       ["Plan it", "sp-plan", "deep plan: turn what this spike found into a plan."],
       ["File a note", "sp-note", "File what this spike found as a deep-plan note, in a sentence or two."],
