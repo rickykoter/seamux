@@ -1,5 +1,5 @@
 /* a chat pane's turn extras in the chat view (chat_turns.ts): the diff card under a
-   turn that changed files, its picker and Review in lookout. Built from
+   turn that changed files, its picker and Review in Lookout. Built from
    chat.css's own colors and sizes. */
 
 .turn-diff { flex-shrink: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }

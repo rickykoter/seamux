@@ -40,7 +40,12 @@ h4.chat-md-h { font-size: var(--fs-3); }
 
 /* Folds: thinking, long notes, tool cards. */
 .chat-think, .chat-note-fold { color: var(--ef-text-faint); font-size: var(--fs-2); }
-.chat-think > summary, .chat-note-fold > summary { cursor: pointer; width: fit-content; }
+.chat-think > summary, .chat-note-fold > summary { cursor: pointer; width: fit-content; list-style: none; display: flex; align-items: center; gap: 6px; }
+.chat-think > summary::-webkit-details-marker, .chat-note-fold > summary::-webkit-details-marker { display: none; }
+/* Every fold in the feed shows the same arrow as the diff card's files. */
+.chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
+.chat-think[open] > summary::before, .chat-note-fold[open] > summary::before, .chat-tool[open] > summary::before { transform: rotate(90deg) translateX(2px); }
+.chat-think-none { margin: 0; color: var(--ef-text-faint); font-size: var(--fs-2); }
 .chat-think-body { margin: 4px 0 0 14px; padding-left: 10px; border-left: 2px solid var(--ef-line2); white-space: pre-wrap; }
 .chat-note { color: var(--ef-text-faint); font-size: var(--fs-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-note-fold .chat-note { margin-top: 4px; }
@@ -87,6 +92,14 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-card:not(.waiting) .chat-card-t { color: var(--ef-text-dim); }
 .chat-card-arg { display: block; background: var(--term-bg); color: var(--term-text); padding: 5px 8px; border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-card-st { margin: 0; font-size: var(--fs-1); color: var(--ef-text-faint); }
+/* A settled permission: one line, the answer then what it was for. */
+.chat-card.settled { padding: 6px 10px; }
+.chat-card-sum { margin: 0; display: flex; align-items: baseline; gap: 7px; min-width: 0; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.chat-card-ans { flex: none; font-weight: 600; color: var(--ef-text-green); }
+.chat-card-ans.no { color: var(--ef-text-red); }
+.chat-card.withdrawn .chat-card-ans { color: var(--ef-text-faint); }
+.chat-card-tool { flex: none; font-weight: 600; color: var(--ef-text); }
+.chat-card-sumarg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ef-mono); font-size: 0.92em; }
 
 /* Below the feed. */
 .chat-dock { position: relative; border-top: 1px solid var(--ef-line); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--ef-bg); }
@@ -124,6 +137,7 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-hint:empty { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
+  .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before { transition: none; }
   .chat-q.held { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
   .chat-msg-a.streaming > :last-child::after, .chat-busy::after { animation: none; }
 }
@@ -144,6 +158,8 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-opt kbd { position: absolute; left: 8px; top: 5px; }
 .chat-opt.on { border-color: var(--role-attend); background: var(--ef-bg2); }
 .chat-other { background: none; border-style: dashed; color: var(--ef-text-dim); width: fit-content; }
+.chat-card.nudge { animation: chat-nudge 600ms ease-out; }
+@keyframes chat-nudge { from { box-shadow: 0 0 0 3px var(--role-attend); } to { box-shadow: 0 0 0 0 transparent; } }
 .chat-card kbd { font: var(--fs-1) var(--ef-mono); color: var(--ef-text-faint); border: 1px solid var(--ef-line2); border-radius: 3px; padding: 0 4px; line-height: 1.3; }
 .chat-choice.primary kbd { color: inherit; border-color: currentColor; opacity: 0.7; }
 .chat-choice:focus-visible, .chat-opt:focus-visible, .chat-other:focus-visible, .chat-raw-link:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }

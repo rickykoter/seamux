@@ -11,7 +11,7 @@ import "./chat.css";
 import {
   stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
-  hookParts, hookGroups, refusedHook, slashMatches, modeName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
@@ -584,6 +584,8 @@ export class ChatView {
         return d;
       }
       case "thinking":
+        // Claude kept no text (a redacted or empty block): say so, no fold.
+        if (!it.text.trim()) return el("p", "chat-think-none", it.done ? "Thought, with no text kept" : "Thinking…");
         return this.fold(it.key, "chat-think", [el("span", "chat-think-t", it.done ? "Thinking" : "Thinking…")], () => [el("div", "chat-think-body", it.text)]);
       case "tool":
         return this.tool(it);
@@ -733,10 +735,26 @@ export class ChatView {
     const live = it.state === "waiting" && !this.c.gone;
     const d = el("div", `chat-card ${e.kind} ${it.state}`);
     d.dataset.request = it.request_id;
-    if (e.kind === "permission") this.permissionCard(d, it.request_id, e, live);
-    else this.questionCard(d, it.request_id, e, live);
     const by = it.by && it.by !== "dock" ? ` by ${it.by}` : "";
-    const said = this.answeredWith.get(it.request_id);
+    // The relay's record first: it holds after a reload and for an answer
+    // given elsewhere. This page's own words only when it has none.
+    const said = answerWords(e, it.answer) || this.answeredWith.get(it.request_id) || "";
+    // A settled permission is one line: what was asked, and the answer.
+    if (!live && e.kind === "permission") {
+      d.classList.add("settled");
+      const tool = String(e.tool ?? "");
+      const input = (e.input ?? {}) as Record<string, unknown>;
+      const line = el("p", "chat-card-sum");
+      const word = it.state === "answered" ? said || "Answered" : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn";
+      line.append(el("span", `chat-card-ans${said.startsWith("Denied") ? " no" : ""}`, `${word}${it.state === "answered" ? by : ""}`), el("span", "chat-card-tool", tool));
+      const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
+      if (arg) line.append(el("code", "chat-card-sumarg", arg));
+      line.title = `${word}${by}: ${tool} ${arg}`.trim();
+      d.append(line);
+      return d;
+    }
+    if (e.kind === "permission") this.permissionCard(d, it.request_id, e, live);
+    else this.questionCard(d, it.request_id, e, live, answerPicks(e, it.answer));
     if (!live) d.append(el("p", "chat-card-st", it.state === "answered" ? `Answered${by}${said ? `: ${said}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn"));
     return d;
   }
@@ -792,8 +810,9 @@ export class ChatView {
     }
   }
 
-  private questionCard(d: HTMLElement, id: string, e: Ev, live: boolean): void {
-    const picks = this.picks.get(id) ?? {};
+  private questionCard(d: HTMLElement, id: string, e: Ev, live: boolean, answered: Record<string, string[]> = {}): void {
+    // Settled, the chips the answer picked are marked.
+    const picks = live ? this.picks.get(id) ?? {} : answered;
     const qs = questionsOf(e);
     let n = 0;
     for (const q of qs) {
@@ -913,11 +932,29 @@ export class ChatView {
     else this.redraw(`card:${id}`, multi ? `opt:${question}:${label}` : undefined);
   }
 
+  /** Whether `e` shows whole in the feed. */
+  private inView(e: HTMLElement): boolean {
+    const r = e.getBoundingClientRect();
+    const f = this.feed.getBoundingClientRect();
+    return r.height > 0 && r.top >= f.top && r.bottom <= f.bottom;
+  }
+
   /** A number key: pick that choice on the oldest waiting card. */
   private numberKey(n: number): boolean {
     const id = oldestWaiting(this.c);
     const card = id ? this.c.pending.get(id) : undefined;
     if (!id || !card || this.c.gone) return false;
+    // Off-screen, the key brings the card into view instead: nobody
+    // answers a card they cannot see. The next press answers it.
+    const node = this.nodes.get(`card:${id}`);
+    const btn = node?.querySelectorAll<HTMLElement>("button.chat-choice, button.chat-opt")[n - 1];
+    if (node && btn && !this.inView(btn)) {
+      btn.scrollIntoView({ block: "nearest" });
+      node.classList.remove("nudge");
+      void node.offsetWidth;
+      node.classList.add("nudge");
+      return true;
+    }
     if (card.kind === "permission") {
       const ch = permissionChoices(card)[n - 1];
       if (!ch) return false;
@@ -1093,7 +1130,7 @@ export class ChatView {
       s.addEventListener("change", () => set(s.value));
       return s;
     };
-    const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, (v) => v, (v) => void this.setting({ model: v }, () => (c.model = v)));
+    const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, modelName, (v) => void this.setting({ model: v }, () => (c.model = v)));
     const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
     this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.stopBtn);
   }

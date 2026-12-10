@@ -297,7 +297,7 @@ fn a_limit_and_an_api_error_end_a_turn_differently() {
 #[test]
 fn relay_events_are_numbered_with_the_rest_and_have_no_line() {
     let mut p = Parser::starting_at(41);
-    let e = p.stamp(Body::Answered { request_id: "r1".into(), by: Some("board".into()) });
+    let e = p.stamp(Body::Answered { request_id: "r1".into(), by: Some("board".into()), answer: None });
     assert_eq!((e.seq, e.raw.is_none()), (41, true));
     assert_eq!(p.line(r#"{"type":"system","subtype":"status","status":null}"#)[0].seq, 42);
 }

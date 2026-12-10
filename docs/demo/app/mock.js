@@ -1977,11 +1977,16 @@ const chatHandlers = {
     chatEmit(c, { kind: "sent", id, text, steer: true, ...(sender ? { sender } : {}), ...(metas.length ? { images: metas } : {}) });
     return { sent: id };
   },
-  chat_answer: ({ surfaceId, requestId, by }) => {
+  chat_answer: ({ surfaceId, requestId, response, by }) => {
     const c = chatOf(surfaceId);
     if (!c.pending.has(requestId)) throw "already answered";
     c.pending.delete(requestId);
-    chatEmit(c, { kind: "answered", request_id: requestId, ...(by ? { by } : {}) });
+    // As the relay keeps it: what the answer said, not the tool's input.
+    const r = response ?? {};
+    const answer = {};
+    for (const k of ["behavior", "message", "updatedPermissions"]) if (k in r) answer[k] = r[k];
+    if (r.updatedInput?.answers) answer.answers = r.updatedInput.answers;
+    chatEmit(c, { kind: "answered", request_id: requestId, answer, ...(by ? { by } : {}) });
     // A stop in the meantime ends the turn: the step runs only if it is
     // still the one playing.
     const go = c.playing;

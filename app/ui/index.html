@@ -318,7 +318,8 @@
       .sheet-kin-chip.here { background: var(--on); font-weight: 600; cursor: default; }
       .sheet-kin-chip.done { opacity: 0.6; }
       .sheet-kin-chip:disabled:not(.here) { opacity: 0.4; cursor: default; border-style: dashed; }
-      .sheet-chat-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); background: var(--head); }
+      .sheet-chat-sessions { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); background: var(--head); }
+      .sheet-chat-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
       /* The workspace's swatch leads the row (its name is in the window's
          bar, #here). A rounded square, not a dot: the dots on the tabs are states. */
       .sheet-ws {
@@ -371,7 +372,13 @@
       .sheet-chat-sess.act { color: var(--accent-t); }
       .sheet-chat-sess.act + .sheet-chat-sess:not(.act) { margin-top: 3px; border-top-color: var(--line); border-radius: 0 0 6px 6px; }
       .sheet-chat-sess-what { color: var(--muted, inherit); opacity: 0.75; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-      .sheet-chat-sess-list { flex-basis: 100%; display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
+      /* History opens over the pane, under its row: the feed or terminal
+         under it stays where it was. */
+      .sheet-chat-sess-list {
+        position: absolute; top: calc(100% + 4px); left: 10px; z-index: 30; width: min(520px, calc(100% - 20px));
+        display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto;
+        padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--head); box-shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+      }
       .sheet-chat-sess { text-align: left; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--fg); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .sheet-chat-sess:hover:not(:disabled) { background: var(--card); border-color: var(--line); }
       .sheet-chat-sess:disabled { opacity: 0.45; cursor: default; }

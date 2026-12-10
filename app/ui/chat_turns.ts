@@ -1,6 +1,6 @@
 // a chat pane's turn extras in the chat view, through chat.ts's ChatExt seam: the
 // diff card under each turn that changed files, its picker (the turn,
-// uncommitted, the branch, one commit) and Review in lookout; comments on
+// uncommitted, the branch, one commit) and Review in Lookout; comments on
 // a diff's lines, which wait in the composer as chips and go with the next
 // message; and Revert (with Undo) of a turn's files. The state is
 // chat_turns_model.ts; the git work is chat_turns_app.rs's.
@@ -751,7 +751,7 @@ export function chatTurns(host: ChatHost): ChatExt {
       pre.append(row);
       if (mine && i === hi) pre.append(commentBar(key, fp));
     });
-    if (fp.lines.length > FILE_LINES) pre.append(el("div", "d-more", `${fp.lines.length - FILE_LINES} more lines: Review in lookout shows them`));
+    if (fp.lines.length > FILE_LINES) pre.append(el("div", "d-more", `${fp.lines.length - FILE_LINES} more lines: Review in Lookout shows them`));
     // A press picks a line; with Shift it reaches from the line picked.
     pre.addEventListener("mousedown", (e) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
@@ -918,7 +918,7 @@ export function chatTurns(host: ChatHost): ChatExt {
       head.append(cm);
     }
     const rv = button("turn-review", "", "turn-review", "Open these changes as a lookout review beside the chat");
-    rv.append(icon(LOOK_ICON), document.createTextNode(st.reviewing ? "Opening…" : "Review in lookout"));
+    rv.append(icon(LOOK_ICON), document.createTextNode(st.reviewing ? "Opening…" : "Review in Lookout"));
     rv.disabled = !st.answer || !files.length || st.reviewing;
     rv.addEventListener("click", () => void review(it.key, s, st, c.cwd));
     head.append(rv);
@@ -1021,7 +1021,7 @@ export function chatTurns(host: ChatHost): ChatExt {
         list.append(d);
       }
       box.append(list);
-      if (st.answer.cut) box.append(el("p", "turn-note", "The diff is cut here: Review in lookout shows all of it."));
+      if (st.answer.cut) box.append(el("p", "turn-note", "The diff is cut here: Review in Lookout shows all of it."));
     }
     return box;
   };

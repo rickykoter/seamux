@@ -1289,7 +1289,7 @@ export class TermSlot {
   }
 
   /** Asked to hand the shown chat over to a terminal (its share chip's
-   *  Open in terminal). */
+   *  Switch to terminal). */
   onHandover: () => void = () => {};
 
   /** Whether a chat pane is shown. */

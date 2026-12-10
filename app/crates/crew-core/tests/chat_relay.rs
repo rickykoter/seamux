@@ -178,6 +178,8 @@ fn the_first_answer_wins_and_every_client_hears_it() {
     for c in [&mut a, &mut b] {
         let ans = c.event("answered", 5).unwrap();
         assert_eq!((ans["request_id"].as_str(), ans["by"].as_str()), (Some(rid.as_str()), Some("dock")));
+        // What it said, without the tool's input.
+        assert_eq!(ans["answer"], json!({"behavior": "allow"}));
         assert_eq!(c.event("turn_end", 5).unwrap()["status"], "completed");
     }
     relay.stop();
