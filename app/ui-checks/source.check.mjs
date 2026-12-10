@@ -1,13 +1,13 @@
 // Checks ui/source.ts, the New workspace card's source parser. Run by
-// `npm run build`. TypeScript's own transpiler strips the types, so this
-// works on any Node the build runs on.
+// `npm run build`. esbuild strips the types (TypeScript 7 has no JS API), so
+// this works on any Node the build runs on.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import ts from "typescript";
+import { transformSync } from "esbuild";
 import { parseLink } from "../../deep-plan/lib/intake.mjs";
 
 const src = fs.readFileSync(new URL("../ui/source.ts", import.meta.url), "utf8");
-const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const js = transformSync(src, { loader: "ts", format: "esm", target: "es2022" }).code;
 const { parseSource, firstMessage } = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
 
 const pick = s => s && { kind: s.kind, n: s.n, repo: s.repo, link: s.link, branch: s.branch, rest: s.rest };
@@ -70,7 +70,7 @@ assert.equal(firstMessage(parseSource("https://github.com/o/r/issues/42 only on 
 // ui/post_format.ts preview matches lookout/lib/github.mjs byte-for-byte.
 {
   const pfSrc = fs.readFileSync(new URL("../ui/post_format.ts", import.meta.url), "utf8");
-  const pfJs = ts.transpileModule(pfSrc, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const pfJs = transformSync(pfSrc, { loader: "ts", format: "esm", target: "es2022" }).code;
   const { formatCommentPreview, formatReviewBodyPreview, LOOKOUT_URL } = await import("data:text/javascript;base64," + Buffer.from(pfJs).toString("base64"));
   const gh = await import("../../lookout/lib/github.mjs");
   assert.equal(LOOKOUT_URL, gh.LOOKOUT_URL);

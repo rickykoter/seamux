@@ -81,27 +81,29 @@ pub fn threshold(name: &str, default: f64) -> f64 {
 pub fn ask(key: &str, state: &Value, questions: &Value) -> Result<Value, String> {
     let body = pyjson::dumps(&json!({"model": model(), "state": state, "questions": questions}));
     let url = format!("{}/v1/systemone", base_url());
-    // The proxy env vars apply (ureq's proxy-from-env), except where NO_PROXY
-    // says not to, which ureq 2 does not read and urllib does.
-    let agent = ureq::AgentBuilder::new()
-        .timeout(TIMEOUT)
-        .try_proxy_from_env(!no_proxy_for(&url))
-        .build();
+    // The proxy env vars apply (ureq reads them), except where NO_PROXY says
+    // not to, which urllib honors; the check is ours, as urllib reads it.
+    let proxy = if no_proxy_for(&url) { None } else { ureq::Proxy::try_from_env() };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .proxy(proxy)
+        .build()
+        .into();
     for attempt in 0..3 {
         let res = agent
             .post(&url)
-            .set("Authorization", &format!("Bearer {key}"))
-            .set("Content-Type", "application/json")
-            .send_string(&body);
+            .header("Authorization", &format!("Bearer {key}"))
+            .header("Content-Type", "application/json")
+            .send(&body);
         match res {
-            Ok(r) => {
-                let v: Value = serde_json::from_reader(r.into_reader()).map_err(|e| e.to_string())?;
+            Ok(mut r) => {
+                let v: Value = serde_json::from_reader(r.body_mut().as_reader()).map_err(|e| e.to_string())?;
                 return v.get("answers").cloned().ok_or_else(|| "no answers in the response".to_string());
             }
-            Err(ureq::Error::Status(code, _)) if (code == 429 || code == 529) && attempt < 2 => {
-                std::thread::sleep(Duration::from_millis(1500 * (attempt + 1)));
+            Err(ureq::Error::StatusCode(code)) if (code == 429 || code == 529) && attempt < 2 => {
+                std::thread::sleep(Duration::from_millis(1500 * (attempt as u64 + 1)));
             }
-            Err(ureq::Error::Status(code, _)) => return Err(format!("HTTP Error {code}")),
+            Err(ureq::Error::StatusCode(code)) => return Err(format!("HTTP Error {code}")),
             Err(e) => return Err(e.to_string()),
         }
     }

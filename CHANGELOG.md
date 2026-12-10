@@ -6,6 +6,14 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Dependencies upgraded.** CI runs on Node 24, and its actions moved to
+  the releases that run on Node 24 (checkout, setup-node, setup-python and
+  upload-artifact, all v7). The app's pages build with TypeScript 7 and
+  Vite 8, and bpmn-js is at 18.33.1 in the app and in lookout's vendored
+  viewer. The Rust crates take ureq 3, rusqlite 0.43, crossterm 0.29,
+  sha2 0.11, pulldown-cmark 0.13, base64 0.23 and tauri 2.13, with a fresh
+  lockfile. xterm.js stays on 5.5: 6.0 rewrote the viewport the panes
+  measure, so it gets a change of its own.
 - **seamux is now regatta.** The name changes in everything a person reads:
   the app installs as `~/Applications/Regatta.app` with a rowing-eight icon,
   its window, tray and banners say Regatta, and the docs, skills and

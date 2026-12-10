@@ -110,11 +110,11 @@ export function hljsMissing() { loadHljs(); return HL ? "" : HL_WHY; }
 // page, inlined only when the review has a diagram. The plugin ships it
 // (vendor/bpmn-js, the same build app/package.json pins), and every file must
 // match its pin or the page goes without.
-export const BPMN_VERSION = "18.31.1";
+export const BPMN_VERSION = "18.33.1";
 export const BPMN_DIR = process.env.LOOKOUT_BPMN_DIR ||
   path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "vendor", "bpmn-js");
 export const BPMN_FILES = {
-  "bpmn-navigated-viewer.production.min.js": "134280f49f2ca8bbc90797fa656177e2b787ae0a62249fe3dadb8038eb88e9db",
+  "bpmn-navigated-viewer.production.min.js": "906638724912858a3cca33ba81c6243dece74d7be136dad5685e626ada618d75",
   "diagram-js.css": "73f990dcd6cd2ed696aa63a3c73822a97f0ea69a221d76ebe6cf24b01111df21",
   "bpmn-js.css": "a1add5dca479c779a54adda507f26796f4d61a5ae15f6cc14a1b017ff65b4015",
 };
@@ -122,7 +122,7 @@ export const BPMN_FILES = {
 // usually): app/ui/bpmnlayout.ts with bpmn-auto-layout 1.3.0, bundled by
 // `npm run vendor:lookout` in app/ (the same bytes each build), as the
 // global SeamuxBpmnLayout. Licenses in LICENSE-layout.
-export const BPMN_LAYOUT = ["bpmn-layout.min.js", "454654fad921b34b4d1c1aa88c1dfda0a78ddc0c40327bd8df9f4ed607a8a8ef"];
+export const BPMN_LAYOUT = ["bpmn-layout.min.js", "b8639ab53856d8396b9dcf915b867779451003dd779d4f7b7633c2d213bad937"];
 // A .bpmn file, or a .bpmn20.xml as Flowable and Activiti name theirs.
 export const isBpmn = p => /\.(bpmn|bpmn20\.xml)$/i.test(p || "");
 // Whether the XML places any shape; one with none needs the layout to draw.
