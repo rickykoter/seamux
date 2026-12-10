@@ -657,7 +657,7 @@ impl Relay {
                             }
                             // turns hook: a steer claude queued holds the
                             // queue for a grace period, not for good.
-                            if status == TurnStatus::Completed && st.turns.steer_waits() && !st.queue.is_empty() {
+                            if status == TurnStatus::Completed && !st.turns.settling && st.turns.steer_waits() && !st.queue.is_empty() {
                                 steer_grace(state.clone(), stdin.clone(), log.clone());
                             }
                         }
@@ -884,16 +884,12 @@ fn turn_prepare(state: &Mutex<State>) -> u64 {
 
 /// After [`super::turns::STEER_GRACE`], a steer claude queued but did not
 /// start as its own turn stops holding the queue: the next message goes.
-/// A turn's after snapshot still being taken then is waited out first
-/// (it takes [`super::turns::AFTER_BUDGET`] at most), since its own end
-/// sends nothing while the steer waits.
+/// Started only once no after snapshot is being taken: from a turn's end
+/// when there is none, else from the snapshot's own end (turn_settle), so
+/// a slow snapshot never outlasts it.
 fn steer_grace(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>) {
     std::thread::spawn(move || {
         std::thread::sleep(super::turns::STEER_GRACE);
-        let end = std::time::Instant::now() + super::turns::AFTER_BUDGET + std::time::Duration::from_secs(1);
-        while state.lock().unwrap().turns.settling && std::time::Instant::now() < end {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
         let mut st = state.lock().unwrap();
         if st.running || st.ended || st.turns.settling || !st.turns.drop_waiting_steers() {
             return;
@@ -918,8 +914,14 @@ fn turn_settle(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc
         let mut st = state.lock().unwrap();
         let b = st.turns.settled(&turn, &commit);
         st.stamp(b);
-        if completed && !st.running && !st.ended && !st.turns.steer_waits() {
-            send_next(&mut st, &stdin, &*log);
+        if completed && !st.running && !st.ended {
+            if !st.turns.steer_waits() {
+                send_next(&mut st, &stdin, &*log);
+            } else if !st.queue.is_empty() {
+                // The steer's grace starts now that no snapshot runs.
+                drop(st);
+                steer_grace(state.clone(), stdin.clone(), log.clone());
+            }
         }
     });
 }

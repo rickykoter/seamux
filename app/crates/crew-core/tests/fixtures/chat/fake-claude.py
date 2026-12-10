@@ -186,6 +186,9 @@ def main():
             if m.get("priority") == "next" and state["turn"] and state["turn"].is_alive():
                 uid = m.get("uuid", "")
                 lifecycle(uid, "queued")
+                if text.startswith("LOST"):
+                    # A steer claude says it queued, then never runs.
+                    continue
                 if state["slow"]:
                     lifecycle(uid, "started")
                     state["steer"].append(text)

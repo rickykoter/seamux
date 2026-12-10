@@ -269,3 +269,22 @@ fn a_steer_too_late_for_its_turn_runs_next_and_the_queue_waits_for_it() {
     let users: Vec<String> = f.users_at_least(3).iter().map(|u| u["message"]["content"].as_str().unwrap_or("").to_string()).collect();
     assert_eq!(users, ["PERM", "late one", "three"], "claude got them in that order");
 }
+
+#[test]
+fn a_steer_claude_queues_but_never_starts_holds_the_queue_only_for_the_grace() {
+    let f = Fake::start(&[]);
+    let (mut c, _) = Client::new(&f);
+    c.send(json!({"op": "send", "text": "PERM"}));
+    let p = c.event(|e| e["kind"] == "permission", 10).expect("a card waits");
+    c.send(json!({"op": "steer", "text": "LOST in claude"}));
+    assert_eq!(c.reply("steer")["op"], "ok");
+    c.event(|e| e["kind"] == "command" && e["state"] == "queued", 5).expect("claude says it queued the steer");
+    c.send(json!({"op": "send", "text": "three"}));
+    c.event(|e| e["kind"] == "queued" && e["text"] == "three", 5).expect("queued behind the turn");
+    c.send(json!({"op": "answer", "request_id": p["request_id"], "response": {"behavior": "allow"}}));
+    let end = c.event(|e| e["kind"] == "turn_end", 10).expect("the turn ends");
+    let at = std::time::Instant::now();
+    let three = c.event(|e| e["kind"] == "sent" && e["text"] == "three", 15).expect("the queued message goes after the grace");
+    assert!(three["seq"].as_u64() > end["seq"].as_u64());
+    assert!(at.elapsed() >= std::time::Duration::from_secs(4), "it waited for the steer's grace first: {:?}", at.elapsed());
+}
