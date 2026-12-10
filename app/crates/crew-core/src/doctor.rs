@@ -1514,6 +1514,8 @@ mod tests {
             return;
         }
         let f = Fx::new("type");
+        // The resume line is only echoed: never the person's seamux or claude (L10).
+        echo_shell(&f);
         let t = &f.d.tmux;
         let wt = f.wt("t");
         let cwd = wt.to_string_lossy().into_owned();

@@ -9,6 +9,7 @@ import { mdBlocks, type Span } from "./bosun_model";
 import { follow } from "./panelinks";
 import "./chat.css";
 import {
+  stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
   hookParts, slashMatches, modeName, PILL_MODES, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Line, type Tool,
@@ -174,6 +175,9 @@ export class ChatView {
   private dirty = new Set<string>();
   private dirtyState = false;
   private frame = 0;
+  /** A streaming reply drawn in place: its finished text and how many of
+   *  the node's children draw it; the rest draw the block still coming. */
+  private streamed = new WeakMap<HTMLElement, { text: string; n: number }>();
   /** A redraw held back by REDRAW_MS, and when each entry last drew. */
   private later = 0;
   private drawnAt = new Map<string, number>();
@@ -387,9 +391,11 @@ export class ChatView {
       }
       // A control with focus keeps it across the redraw (a card's button).
       const had = was?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
-      const node = this.item(it);
-      if (was) was.replaceWith(node);
-      else f.append(node);
+      // A reply still streaming (or just finished) grows in place: its
+      // finished blocks are kept, so a selection in them holds.
+      const node = was && it.k === "text" && this.textInto(was, it) ? was : this.item(it);
+      if (!was) f.append(node);
+      else if (was !== node) was.replaceWith(node);
       if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
       this.nodes.set(key, node);
       this.drawnAt.set(key, now);
@@ -410,6 +416,26 @@ export class ChatView {
 
   // ---- the feed ----
 
+  /** Draw reply `it` into its node `d` in place: append the blocks finished
+   *  since the last draw, then redraw only the block still coming. False when
+   *  the text no longer starts with what was drawn: the caller rebuilds. */
+  private textInto(d: HTMLElement, it: Extract<Item, { k: "text" }>): boolean {
+    if (!d.classList.contains("chat-msg-a")) return false;
+    const was = this.streamed.get(d) ?? (d.childNodes.length === 0 ? { text: "", n: 0 } : null);
+    if (!was || !it.text.startsWith(was.text)) return false;
+    while (d.childNodes.length > was.n) d.lastChild!.remove();
+    const cut = it.done ? it.text.length : Math.max(was.text.length, stableCut(it.text));
+    if (cut > was.text.length) {
+      d.append(...mdInto(el("div"), it.text.slice(was.text.length, cut)).childNodes);
+      was.text = it.text.slice(0, cut);
+      was.n = d.childNodes.length;
+    }
+    if (cut < it.text.length) d.append(...mdInto(el("div"), it.text.slice(cut)).childNodes);
+    this.streamed.set(d, was);
+    d.classList.toggle("streaming", !it.done);
+    return true;
+  }
+
   private item(it: Item): HTMLElement {
     switch (it.k) {
       case "user": {
@@ -419,8 +445,8 @@ export class ChatView {
         return d;
       }
       case "text": {
-        const d = mdInto(el("div", "chat-msg-a"), it.text);
-        if (!it.done) d.classList.add("streaming");
+        const d = el("div", "chat-msg-a");
+        this.textInto(d, it);
         return d;
       }
       case "thinking":

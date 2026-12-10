@@ -185,6 +185,25 @@ function endCalls(c: Chat, ch: Change): void {
  *  and whether the chat's other state (queue, cards, status, settings) did. */
 export type Change = { items: Set<string>; state: boolean; reset: boolean };
 
+/** Where a streaming reply's finished blocks end: the last blank line
+ *  outside a code fence whose next line starts a new block (not a list item,
+ *  an indented line or a table row, which may still belong to the one
+ *  before). Text up to it draws the same whatever comes after. */
+export function stableCut(text: string): number {
+  let fence = false;
+  let cut = 0;
+  let at = 0;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    at += l.length + 1;
+    const next = lines[i + 1];
+    if (!fence && l.trim() === "" && i > 0 && next !== undefined && i + 1 < lines.length - 1 && next.trim() !== "" && !/^\s*([-*+]|\d+[.)])\s|^\s{2,}|^\s*\|/.test(next)) cut = at;
+  }
+  return Math.min(cut, text.length);
+}
+
 /** What an event came from: claude's stream-json line when the relay kept
  *  it, else the event as the relay sent it. */
 export function rawOf(e: Ev): string {

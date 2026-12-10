@@ -7,9 +7,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
+import { mdBlocks } from "./bosun_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -240,6 +241,30 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   apply(c, { op: "event", event: card } as Line);
   const ks = c.items.map((i) => i.k);
   ok("reload: the card comes after the message and the call, once", ks.join() === "user,tool,card", ks);
+}
+
+// ---- a streaming reply's finished part draws the same as the whole ----
+{
+  const reply = [
+    "Here is the plan.", "", "## Steps", "", "1. Read the file", "", "2. Change it", "   with care", "",
+    "```ts", "const a = 1;", "", "const b = 2;", "```", "", "| a | b |", "|---|---|", "| 1 | 2 |", "",
+    "Done, and **checked**.", "", "Last para",
+  ].join("\n");
+  let same = true;
+  let bad = "";
+  for (let i = 0; i <= reply.length; i++) {
+    const text = reply.slice(0, i);
+    const cut = stableCut(text);
+    const split = JSON.stringify([...mdBlocks(text.slice(0, cut)), ...mdBlocks(text.slice(cut))]);
+    if (cut > text.length || split !== JSON.stringify(mdBlocks(text))) {
+      same = false;
+      bad = JSON.stringify(text.slice(Math.max(0, cut - 20), cut + 20));
+      break;
+    }
+  }
+  ok("stream: every prefix splits where both halves draw as the whole", same, bad);
+  ok("stream: a code fence's blank line is no cut", !reply.slice(0, reply.indexOf("const b")).slice(stableCut(reply.slice(0, reply.indexOf("const b")))).startsWith("const b"));
+  ok("stream: a finished reply has a cut", stableCut(reply) > 0);
 }
 
 // ---- a stop ends the calls still waiting: they read as stopped ----
