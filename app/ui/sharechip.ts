@@ -70,7 +70,7 @@ export class ShareChip {
   private chipCount = el("span", "share-chip-count");
   private surface = "";
   /** Set while the pane is a chat: sharing waits for a terminal, which this
-   *  hands the chat over to (the Dock's Open in terminal). */
+   *  hands the chat over to (the Dock's Switch to terminal). */
   private handover: (() => void) | null = null;
   private open = false;
   private busy = false;
@@ -241,7 +241,7 @@ export class ShareChip {
       // after a refused Start.
       const h = this.handover;
       const what = el("p", "sp-say sp-chat", CHAT_SHARE);
-      const go = button("sp-primary sp-handover", "Open in terminal", "Hand this chat over to a terminal in the same pane, then share that", () => {
+      const go = button("sp-primary sp-handover", "Switch to terminal", "Hand this chat over to a terminal in the same pane, then share that", () => {
         this.close();
         h();
       });

@@ -50,7 +50,7 @@ export type Item =
   | { k: "hooks"; key: string; chips: { id: string; name: string; event: string; outcome: string }[] }
   | { k: "note"; key: string; text: string }
   | { k: "compact"; key: string; trigger: string; pre: number; post: number }
-  | { k: "card"; key: string; request_id: string; ev: Ev; state: "waiting" | "answered" | "withdrawn"; by: string }
+  | { k: "card"; key: string; request_id: string; ev: Ev; state: "waiting" | "answered" | "withdrawn"; by: string; answer?: Record<string, unknown> }
   | { k: "end"; key: string; status: string; reason: string; result: string }
   | { k: "resumed"; key: string }
   /** The relay no longer kept some events between this page's last one and
@@ -438,6 +438,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       if (it) {
         it.state = e.kind === "answered" ? "answered" : "withdrawn";
         it.by = str(e.by);
+        if (e.answer && typeof e.answer === "object") it.answer = obj(e.answer);
         touched(it.key);
       }
       ch.state = true;
@@ -721,6 +722,15 @@ export function pillModes(first: string): string[] {
 /** The models the pill offers, by Claude Code's aliases. */
 export const PILL_MODELS = ["opus", "sonnet", "haiku"];
 
+/** A model as the pill names it: "Haiku 5.5" for claude-haiku-5-5, "Opus"
+ *  for the alias. An id in another shape stays as it is. */
+export function modelName(id: string): string {
+  const m = /^(?:claude-)?([a-z]+)(?:-(\d+)-(\d+))?(?:-\d{8})?(\[1m\])?$/.exec(id);
+  if (!m) return id;
+  const name = m[1][0].toUpperCase() + m[1].slice(1);
+  return `${name}${m[2] ? ` ${m[2]}.${m[3]}` : ""}${m[4] ? " (1M)" : ""}`;
+}
+
 /** A permission card's choices, in the order its number keys pick them:
  *  Allow, one Always allow per suggestion, then Deny. */
 export function permissionChoices(ev: Ev): Choice[] {
@@ -741,6 +751,33 @@ export function permissionChoices(ev: Ev): Choice[] {
     }
   }
   out.push({ label: "Deny", detail: "with a reason Claude reads", response: null, deny: true });
+  return out;
+}
+
+/** What an answer said, in a few words, from the relay's record of it:
+ *  "Allowed", a kept rule's choice, "Denied, “why”", a question's picks.
+ *  "" when the record says nothing (a relay older than the field). */
+export function answerWords(ev: Ev, a: Record<string, unknown> | undefined): string {
+  if (!a) return "";
+  if (a.behavior === "deny") {
+    const why = str(a.message);
+    return why && why !== "The person denied this." ? `Denied, “${why}”` : "Denied";
+  }
+  const answers = obj(a.answers);
+  if (Object.keys(answers).length) return Object.values(answers).map(str).join("; ");
+  const kept = Array.isArray(a.updatedPermissions) ? a.updatedPermissions : [];
+  if (kept.length) {
+    const want = JSON.stringify(kept[0]);
+    const ch = permissionChoices(ev).find((c) => JSON.stringify((c.response?.updatedPermissions as unknown[] | undefined)?.[0]) === want);
+    return ch?.label ?? "Allowed, and the rule kept";
+  }
+  return a.behavior === "allow" ? "Allowed" : "";
+}
+
+/** A question's picks in an answer's record, by question. */
+export function answerPicks(a: Record<string, unknown> | undefined): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [q, v] of Object.entries(obj(a?.answers))) out[q] = str(v).split(", ").filter(Boolean);
   return out;
 }
 

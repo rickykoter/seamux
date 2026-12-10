@@ -189,6 +189,11 @@ pub enum Body {
         request_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
+        /// What the answer said, for a card drawn after it (a reload, a
+        /// late client): its behavior, a denial's message, a kept rule, a
+        /// question's answers. The tool's input is left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<Value>,
     },
     /// A message the person sent (made by the relay), with who sent it.
     /// `steer`: it went into the running turn. `images` name what went with

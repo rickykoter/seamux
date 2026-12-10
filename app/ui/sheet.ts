@@ -180,6 +180,12 @@ class Chat {
     this.wsEl.append(dot);
     this.bar.className = "sheet-chat-sessions";
     this.bar.hidden = true;
+    // History is a popover: a press anywhere else closes it.
+    document.addEventListener("pointerdown", (e) => {
+      if (!this.pickOpen || !this.shown || (e.target as Element | null)?.closest?.(".sheet-chat-sess-list, .sheet-chat-hist")) return;
+      this.pickOpen = false;
+      this.drawSessions(this.shown);
+    });
     this.tabsEl.className = "sheet-chat-tabs";
     this.tabsEl.setAttribute("role", "tablist");
     this.tabsEl.setAttribute("aria-label", "Panes in this workspace");
@@ -526,7 +532,7 @@ class Chat {
       tty.className = "sheet-btn sheet-chat-tty" + (on ? " on" : "");
       tty.setAttribute("aria-pressed", String(on));
       tty.title = on ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane";
-      tty.append(mark("M2 3l2.5 2L2 7M5.5 7.5H8"), document.createTextNode("Terminal"));
+      tty.append(mark("M2 3l2.5 2L2 7M5.5 7.5H8"), document.createTextNode(on ? "Hide terminal" : "Show terminal"));
       tty.addEventListener("click", () => {
         this.term.toggleTerm();
         this.bar.querySelector<HTMLButtonElement>(".sheet-chat-tty")?.focus();
@@ -537,7 +543,7 @@ class Chat {
       hand.type = "button";
       hand.className = "sheet-btn sheet-chat-handover";
       hand.title = "Open this chat as a terminal, in the same pane: Claude's own screen, the same session";
-      hand.append(mark("M2 2.5h6v5H2zM3.5 4.5l1 1-1 1"), document.createTextNode("Open in terminal"));
+      hand.append(mark("M2 2.5h6v5H2zM3.5 4.5l1 1-1 1"), document.createTextNode("Switch to terminal"));
       hand.disabled = this.starting;
       hand.addEventListener("click", () => void this.toTerminal(t, false));
       tools.push(hand);
@@ -547,7 +553,7 @@ class Chat {
       back.type = "button";
       back.className = "sheet-btn sheet-chat-reopen";
       back.title = t.state === "idle" ? "Reopen this session as a chat, in the same pane" : "Reopen as a chat once Claude is idle at its prompt";
-      back.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"), document.createTextNode("Reopen as chat"));
+      back.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"), document.createTextNode("Switch to chat"));
       back.disabled = this.starting || t.state === "working";
       back.addEventListener("click", () => void this.toChat(t));
       tools.push(back);
@@ -598,7 +604,12 @@ class Chat {
         this.bar.querySelector<HTMLButtonElement>(".sheet-chat-hist"))?.focus();
     });
     tools.push(hist);
-    const parts: HTMLElement[] = [...tools, ...this.icons, ...this.extra];
+    // The pane's tools wrap as one group: a tab label that grows (needs you
+    // · 4m) moves all of them to the next row, never one at a time.
+    const group = document.createElement("div");
+    group.className = "sheet-chat-tools";
+    group.append(...tools);
+    const parts: HTMLElement[] = [group, ...this.icons, ...this.extra];
     if (this.pickOpen && !hist.disabled) {
       const list = document.createElement("div");
       list.className = "sheet-chat-sess-list";
@@ -638,12 +649,12 @@ class Chat {
         alt.type = "button";
         alt.className = "sheet-chat-sess alt";
         alt.setAttribute("role", "menuitem");
-        alt.textContent = asChat ? "as terminal" : shellChat ? "in terminal" : "as chat";
+        alt.textContent = asChat ? "new terminal" : shellChat ? "in this shell" : "new chat";
         alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : shellChat ? `claude --resume ${r.id.slice(0, 8)}, typed into this shell` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
         alt.setAttribute("aria-label", `${name(r)}: ${alt.title}`);
         // This pane's own session runs here already: one session, one place.
         const here = mine(r) && (asChat || !inShell);
-        if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Reopen as chat moves it";
+        if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Switch to chat moves it";
         alt.disabled = here || this.starting;
         alt.addEventListener("click", () => void (asChat ? this.native(t, r) : shellChat ? this.resume(t, r) : this.chatResume(t, r)));
         row.append(b, alt);

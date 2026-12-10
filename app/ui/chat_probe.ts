@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
 import { mdBlocks } from "./bosun_model.ts";
@@ -430,6 +430,32 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   const ch2 = apply(c, { op: "event", event: { seq: 3, kind: "hook_outcome", tool_use_id: "t1", decision: "block", reason: "PreToolUse:Bash hook error: demo-guard: no." } as Ev });
   ok("hooks: the refusal redraws the row after the card", ch2.items.has(row.key), [...ch2.items]);
   ok("hooks: the card's hook is skipped in that row", refusedHook(c, row) === "PreToolUse:Bash");
+}
+
+{
+  // An answered card says what the answer was, from the relay's record.
+  const perm = { seq: 1, kind: "permission", tool: "Bash", input: { command: "ls" },
+    suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "ls" }], destination: "session" }] } as Ev;
+  ok("answer: allowed once", answerWords(perm, { behavior: "allow" }) === "Allowed");
+  const keep = permissionChoices(perm)[1];
+  ok("answer: a kept rule names its choice", answerWords(perm, { behavior: "allow", updatedPermissions: (keep.response as { updatedPermissions: unknown[] }).updatedPermissions }) === keep.label, keep.label);
+  ok("answer: a denial with its reason", answerWords(perm, { behavior: "deny", message: "not now" }) === "Denied, “not now”");
+  ok("answer: a denial with the default reason", answerWords(perm, { behavior: "deny", message: "The person denied this." }) === "Denied");
+  ok("answer: no record, no words", answerWords(perm, undefined) === "");
+  const q = { seq: 2, kind: "question", questions: [{ question: "Colour?", options: [{ label: "Red" }, { label: "Green" }] }] } as Ev;
+  ok("answer: a question's picks", answerWords(q, { behavior: "allow", answers: { "Colour?": "Green" } }) === "Green");
+  ok("answer: picks by question, a multi-select split", JSON.stringify(answerPicks({ answers: { "Colour?": "Red, Green" } })) === JSON.stringify({ "Colour?": ["Red", "Green"] }));
+  // The relay's answered event keeps it on the card, for a later draw.
+  const c = fresh();
+  apply(c, { op: "event", event: { ...perm, request_id: "r9" } as Ev });
+  apply(c, { op: "event", event: { seq: 3, kind: "answered", request_id: "r9", by: "dock", answer: { behavior: "deny", message: "no" } } as Ev });
+  const card = c.items.find((x) => x.k === "card");
+  ok("answer: the answered card keeps the record", card?.k === "card" && card.state === "answered" && card.answer?.message === "no");
+  // The model pill names a model, not its id.
+  ok("model: an id is named", modelName("claude-haiku-5-5") === "Haiku 5.5", modelName("claude-haiku-5-5"));
+  ok("model: an alias is named", modelName("opus") === "Opus");
+  ok("model: a dated id with 1M", modelName("claude-sonnet-4-5-20250929[1m]") === "Sonnet 4.5 (1M)", modelName("claude-sonnet-4-5-20250929[1m]"));
+  ok("model: another shape stays", modelName("gpt-x/y") === "gpt-x/y");
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

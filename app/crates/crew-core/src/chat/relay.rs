@@ -349,6 +349,21 @@ fn clip(s: &str, n: usize) -> String {
 }
 
 /// One readable line for an event, or None for one not worth a line (deltas).
+/// The part of an answer a card shows once it is answered: not the tool's
+/// input, which can be a whole file.
+fn answer_kept(r: &Value) -> Value {
+    let mut o = serde_json::Map::new();
+    for k in ["behavior", "message", "updatedPermissions"] {
+        if let Some(v) = r.get(k) {
+            o.insert(k.into(), v.clone());
+        }
+    }
+    if let Some(a) = r.get("updatedInput").and_then(|u| u.get("answers")) {
+        o.insert("answers".into(), a.clone());
+    }
+    Value::Object(o)
+}
+
 fn log_line(e: &Event) -> Option<String> {
     let s = match &e.body {
         Body::TextDelta { .. } | Body::ThinkingDelta { .. } | Body::MessageStart { .. } | Body::Status { .. } => return None,
@@ -365,7 +380,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Permission { request_id, tool, input, .. } => format!("PERMISSION {request_id} {tool} {}", clip(&input.to_string(), 100)),
         Body::Question { request_id, .. } => format!("QUESTION {request_id}"),
         Body::Cancelled { request_id } => format!("withdrawn {request_id}"),
-        Body::Answered { request_id, by } => format!("answered {request_id}{}", by.as_deref().map(|b| format!(" by {b}")).unwrap_or_default()),
+        Body::Answered { request_id, by, .. } => format!("answered {request_id}{}", by.as_deref().map(|b| format!(" by {b}")).unwrap_or_default()),
         Body::Sent { text, .. } => format!("sent: {}", clip(text, 100)),
         Body::Queued { id, text, held, .. } => format!("{} {id}: {}", if *held { "held" } else { "queued" }, clip(text, 80)),
         Body::Unqueued { id, sent } => format!("{} {id}", if *sent { "dequeued" } else { "cancelled" }),
@@ -1130,7 +1145,7 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             let response = v.get("response").cloned().ok_or("answer needs response")?;
             write_claude(stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}}))?;
             let by = s("by");
-            let e = st.stamp(Body::Answered { request_id: id, by });
+            let e = st.stamp(Body::Answered { request_id: id, by, answer: Some(answer_kept(&response)) });
             if let Some(l) = log_line(&e) {
                 log(&format!("{l} {}", response.get("behavior").and_then(Value::as_str).unwrap_or("")));
             }
