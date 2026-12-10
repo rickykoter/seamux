@@ -2000,6 +2000,9 @@ const flowHandlers = {
   },
 };
 
+// What a new session opens as: chat unless this tab set terminal.
+const newView = () => (sessionStorage.getItem("seamux-demo-new-view") === "terminal" ? "terminal" : "chat");
+
 const handlers = {
   ...chatHandlers,
   ...flowHandlers,
@@ -2373,7 +2376,15 @@ const handlers = {
     prefix: "sam/",
     remote: false,
     sandbox: true,
+    chat: newView() === "chat",
   }),
+  // What a new session opens as (crew's prefs.json): kept for the tab.
+  new_session_view_get: () => newView(),
+  new_session_view_set: ({ view }) => {
+    if (view !== "chat" && view !== "terminal") throw new Error(`a new session opens as chat or terminal, not ${view}`);
+    sessionStorage.setItem("seamux-demo-new-view", view);
+    return null;
+  },
   // The Model row: Claude, a router profile and OpenCode (newws_app.rs ModelRow).
   new_ws_models: () => [
     { value: "", label: "Claude (your login)", slots: null, claude: true, routed: false },

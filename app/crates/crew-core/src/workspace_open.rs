@@ -4,7 +4,7 @@
 //! open` calls it for each workstream, and anyone can from a shell.
 //!
 //! ```text
-//! seamux workspace-open <worktree> [--prompt TEXT] [--no-remote] [--if-missing] [--json]
+//! seamux workspace-open <worktree> [--prompt TEXT] [--chat | --terminal] [--no-remote] [--if-missing] [--json]
 //! seamux workspace-open <worktree> --command CMD [--if-missing] [--json]
 //! seamux workspace-open <worktree> --pane [--prompt TEXT] [--env K=V]... [--no-remote] [--json]
 //! seamux workspace-open <worktree> [--harness NAME | --profile NAME] [--ungated] [--prompt TEXT] …
@@ -15,6 +15,13 @@
 //! profile's env (`seamux models list`). A router profile turns Remote
 //! Control off and says so on stderr. A non-Claude harness is refused in a
 //! worktree a live deep-plan guards, unless `--ungated` is passed.
+//!
+//! The session opens as a chat pane or a terminal as the app's setting says
+//! (crew's prefs.json, newSessionView; chat when unset); `--chat` or
+//! `--terminal` picks for this one, and `--remote` means a terminal (a chat
+//! has no Remote Control). A chat needs Claude and no sandbox:
+//! otherwise it opens a terminal and says why on stderr. A chat's `--prompt`
+//! is its first message.
 //!
 //! `--command` runs CMD in the new session in place of Claude: crew-worktree
 //! opens a sandbox's `crew-sandbox attach` this way. It shapes nothing of
@@ -73,6 +80,12 @@ pub struct Args {
     pub harness: Option<String>,
     pub profile: Option<String>,
     pub ungated: bool,
+    /// --chat or --terminal: what the session opens as, over the app's
+    /// new-session setting.
+    pub view: Option<String>,
+    /// Open it as a chat pane (the view, else the setting; never with
+    /// --command).
+    pub chat: bool,
 }
 
 /// An environment name: a letter or underscore, then letters, digits and
@@ -98,6 +111,8 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--harness" => a.harness = Some(it.next().ok_or("--harness wants a name (seamux models list)")?.clone()),
             "--profile" => a.profile = Some(it.next().ok_or("--profile wants a name (seamux models list)")?.clone()),
             "--ungated" => a.ungated = true,
+            "--chat" => a.view = Some("chat".into()),
+            "--terminal" => a.view = Some("terminal".into()),
             "--env" => {
                 let kv = it.next().ok_or("--env wants K=V")?;
                 let (k, v) = kv.split_once('=').ok_or_else(|| format!("--env wants K=V, not {kv}"))?;
@@ -115,6 +130,9 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         }
     }
     a.path = path.ok_or("which worktree? workspace-open <path>")?;
+    if a.view.as_deref() == Some("chat") && a.remote == Some(true) {
+        return Err("a chat pane has no Remote Control: --chat takes no --remote".into());
+    }
     if a.pane && a.if_missing {
         return Err("--pane adds to the workspace already there, so it takes no --if-missing".into());
     }
@@ -122,8 +140,8 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         if c.trim().is_empty() {
             return Err("--command wants the command".into());
         }
-        if a.prompt.is_some() || a.remote.is_some() || a.harness.is_some() || a.profile.is_some() {
-            return Err("--command replaces the Claude command, so it takes no --prompt, --remote, --no-remote, --harness or --profile".into());
+        if a.prompt.is_some() || a.remote.is_some() || a.harness.is_some() || a.profile.is_some() || a.view.is_some() {
+            return Err("--command replaces the Claude command, so it takes no --prompt, --remote, --no-remote, --harness, --profile, --chat or --terminal".into());
         }
     }
     Ok(a)
@@ -147,6 +165,25 @@ pub fn session_command(a: &Args, remote_name: Option<&str>) -> String {
 /// `--profile` names one: the line, and what it left out and why. Refuses
 /// a non-Claude harness in a plan's root without --ungated (D2).
 pub fn launch_command(a: &Args, remote_name: Option<&str>, top: &Path) -> Result<(String, Vec<String>), String> {
+    let (line, mut notes) = terminal_command(a, remote_name, top)?;
+    if !a.chat || a.command.is_some() {
+        return Ok((line, notes));
+    }
+    // The terminal line's checks passed (D2, D8): the same harness as a chat.
+    match crate::harness::chat_for_new(top, a.harness.as_deref(), a.profile.as_deref(), a.prompt.as_deref()) {
+        Ok(chat) if a.env.is_empty() => Ok((chat, vec![])),
+        Ok(chat) => {
+            let exports: Vec<String> = a.env.iter().map(|(k, v)| format!("{k}={}", sh_quote(v))).collect();
+            Ok((format!("export {}; {chat}", exports.join(" ")), vec![]))
+        }
+        Err(e) => {
+            notes.push(format!("opened a terminal: {e}"));
+            Ok((line, notes))
+        }
+    }
+}
+
+fn terminal_command(a: &Args, remote_name: Option<&str>, top: &Path) -> Result<(String, Vec<String>), String> {
     if a.harness.is_none() && a.profile.is_none() {
         return Ok((session_command(a, remote_name), vec![]));
     }
@@ -225,7 +262,12 @@ enum Done {
 
 pub fn main(args: &[String]) -> i32 {
     let a = match parse(args) {
-        Ok(a) => a,
+        Ok(mut a) => {
+            // An explicit --remote wants a terminal: a chat has no Remote Control.
+            let view = a.view.clone().unwrap_or_else(|| if a.remote == Some(true) { "terminal".into() } else { crate::harness::new_session_view().to_string() });
+            a.chat = a.command.is_none() && view == "chat";
+            a
+        }
         Err(e) => {
             eprintln!("workspace-open: {e}");
             return 2;
@@ -315,6 +357,16 @@ mod tests {
         fn close_pane(&self, _: &str) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn chat_or_terminal_is_a_flag_and_a_command_takes_neither() {
+        assert_eq!(parse(&s(&["/w/x", "--chat"])).unwrap().view.as_deref(), Some("chat"));
+        assert_eq!(parse(&s(&["/w/x", "--terminal", "--prompt", "go"])).unwrap().view.as_deref(), Some("terminal"));
+        assert!(parse(&s(&["/w/x"])).unwrap().view.is_none());
+        let e = parse(&s(&["/w/x", "--command", "c", "--chat"])).unwrap_err();
+        assert!(e.contains("--chat or --terminal"), "{e}");
+        assert!(parse(&s(&["/w/x", "--chat", "--remote"])).unwrap_err().contains("no Remote Control"));
     }
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -438,7 +490,7 @@ mod tests {
         for extra in [&["--harness", "agy"][..], &["--profile", "p"][..]] {
             let mut v = s(&["/w/x", "--command", "c"]);
             v.extend(s(extra));
-            assert!(parse(&v).unwrap_err().contains("--harness or --profile"), "{extra:?}");
+            assert!(parse(&v).unwrap_err().contains("--harness, --profile"), "{extra:?}");
         }
         let plain = parse(&s(&["/w/x", "--prompt", "go"])).unwrap();
         assert_eq!(launch_command(&plain, None, Path::new("/nowhere")).unwrap(), (claude_command(None, Some("go")), vec![]), "no flags, no registry read");

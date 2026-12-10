@@ -5,7 +5,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { firstMessage, parseSource, type Source } from "./source";
 
 type Repo = { name: string; path: string; base: string };
-type Options = { repos: Repo[]; prefix: string; remote: boolean; sandbox: boolean };
+type Options = { repos: Repo[]; prefix: string; remote: boolean; sandbox: boolean; chat?: boolean };
 type StepMsg = { step: string; phase: "start" | "done" | "warn" | "failed"; detail: string };
 type Made = { path: string; branch: string; workspaceRef: string; workspaceId: string | null };
 /** One choice in the Model row (newws_app.rs ModelRow). */
@@ -162,6 +162,8 @@ export class NewWorkspace {
   /** Remote Control as the person last set it: a pick that greys it out
    *  unticks the box, and picking Claude again puts this back. */
   private remoteWanted = false;
+  /** Open the session as a chat: the setting, which a change here sets. */
+  private chat = el("input");
   private sandbox = el("select", "newws-sandbox");
   private sandboxRow = el("label", "newws-row");
   private steps = el("ol", "newws-steps");
@@ -234,6 +236,12 @@ export class NewWorkspace {
     this.base.spellcheck = false;
     this.base.setAttribute("aria-label", "Base branch");
     this.base.addEventListener("input", () => this.drawMore());
+    this.chat.type = "checkbox";
+    this.chat.title = "Open the session as a chat pane; untick for a terminal. New sessions remember it.";
+    this.chat.addEventListener("change", () => {
+      void invoke("new_session_view_set", { view: this.chat.checked ? "chat" : "terminal" }).catch(() => {});
+      this.drawMore();
+    });
     this.remote.type = "checkbox";
     this.remote.addEventListener("change", () => {
       this.remoteWanted = this.remote.checked;
@@ -253,6 +261,7 @@ export class NewWorkspace {
     this.more.append(
       this.moreSum,
       this.row("Base", this.base),
+      this.row("Open as chat", this.chat, "newws-check"),
       this.row("Remote Control", this.remote, "newws-check"),
       this.sandboxRow,
     );
@@ -418,6 +427,7 @@ export class NewWorkspace {
     this.pick(this.chosen ? this.repo.value : repo);
     this.prefix.textContent = this.opts.prefix;
     this.remote.checked = this.remoteWanted = this.opts.remote;
+    this.chat.checked = this.opts.chat !== false;
     this.sandboxRow.hidden = !this.opts.sandbox;
     this.sandbox.value = "";
     this.base.value = "";
@@ -468,7 +478,11 @@ export class NewWorkspace {
     // no Remote Control for a router or a non-Claude CLI. Greyed, with why.
     const m = this.picked();
     const noSandbox = m.value !== "";
-    const noRemote = !m.claude || m.routed;
+    // A chat runs Claude headless: no sandbox yet, and no Remote Control.
+    const sandboxedNow = this.sandbox.value !== "";
+    this.chat.disabled = !m.claude || sandboxedNow || this.busy;
+    const asChat = this.chat.checked && !this.chat.disabled;
+    const noRemote = !m.claude || m.routed || asChat;
     if (noSandbox) this.sandbox.value = "";
     this.sandbox.disabled = noSandbox || this.busy;
     this.remote.checked = noRemote ? false : this.remoteWanted;
@@ -484,7 +498,7 @@ export class NewWorkspace {
     this.remote.disabled = sandboxed || noRemote || this.busy;
     const bits = [`base ${this.base.value.trim() || this.base.placeholder}`];
     if (sandboxed) bits.push(`sandbox ${this.sandbox.value}`);
-    else bits.push(this.remote.checked ? "Remote Control on" : "Remote Control off");
+    else bits.push(asChat ? "chat" : this.remote.checked ? "terminal · Remote Control on" : "terminal · Remote Control off");
     this.moreSum.textContent = `More · ${bits.join(" · ")}`;
     this.drawBranch();
   }
@@ -527,6 +541,8 @@ export class NewWorkspace {
       return this.tell("Name the branch, or write a prompt to name it from.", true);
     }
     const sandbox = this.sandbox.value || null;
+    // Read before setBusy greys the box out.
+    const chat = this.chat.checked && !this.chat.disabled;
     const rows = this.drawSteps(!!sandbox);
     this.tell("");
     this.setBusy(true);
@@ -550,6 +566,7 @@ export class NewWorkspace {
           remote: this.remote.checked,
           harness: this.model.value.startsWith("harness:") ? this.model.value.slice(8) : null,
           profile: this.model.value.startsWith("profile:") ? this.model.value.slice(8) : null,
+          chat,
         },
         onStep: ch,
       });

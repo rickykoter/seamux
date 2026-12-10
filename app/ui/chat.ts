@@ -11,7 +11,7 @@ import "./chat.css";
 import {
   stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
-  hookParts, slashMatches, modeName, PILL_MODES, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
+  hookParts, slashMatches, modeName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Line, type Tool,
 } from "./chat_model";
 
@@ -975,7 +975,7 @@ export class ChatView {
       return s;
     };
     const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, (v) => v, (v) => void this.setting({ model: v }, () => (c.model = v)));
-    const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", PILL_MODES, modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
+    const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
     this.pills.replaceChildren(model, mode, this.stopBtn);
   }
 

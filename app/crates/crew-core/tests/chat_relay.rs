@@ -116,6 +116,19 @@ fn a_send_reaches_claude_and_its_reply_comes_back_as_events() {
 }
 
 #[test]
+fn a_chat_started_with_a_prompt_sends_it_as_the_first_message() {
+    // seamux chat-relay --prompt: a new session's first prompt, as a send.
+    let s = sock();
+    let relay = start(&s);
+    relay.send("first words").unwrap();
+    let (mut c, _) = Client::hello(&s, json!({}));
+    let sent = c.event("sent", 5).unwrap();
+    assert_eq!(sent["text"], "first words");
+    assert_eq!(c.event("text", 5).unwrap()["text"], "echo: first words");
+    relay.stop();
+}
+
+#[test]
 fn a_client_that_attaches_mid_message_gets_the_reply_so_far_then_live() {
     let s = sock();
     let relay = start(&s);

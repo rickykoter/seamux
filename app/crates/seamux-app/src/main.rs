@@ -130,6 +130,8 @@ macro_rules! handlers {
             crate::tuck_app::tuck_restore,
             crate::tuck_app::tuck_unmute_all,
             crate::newws_app::new_ws_options,
+            crate::newws_app::new_session_view_get,
+            crate::newws_app::new_session_view_set,
             crate::newws_app::new_ws_models,
             crate::newws_app::new_ws_create,
             crate::bosun_app::bosun_status,

@@ -278,6 +278,7 @@ pub struct Relay {
     stopping: Arc<std::sync::atomic::AtomicBool>,
     socket: PathBuf,
     stdin: Arc<Mutex<ChildStdin>>,
+    log: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
 fn uuid() -> String {
@@ -639,7 +640,7 @@ impl Relay {
             });
         }
 
-        Ok(Relay { state, ended, pid, stopping, socket: sock.clone(), stdin })
+        Ok(Relay { state, ended, pid, stopping, socket: sock.clone(), stdin, log })
     }
 
     /// Wait for claude to exit; its exit code.
@@ -674,6 +675,12 @@ impl Relay {
         }
         self.wait();
         let _ = std::fs::remove_file(&self.socket);
+    }
+
+    /// Send `text` as a person's message, as a client's send op does: the
+    /// first prompt a chat started with (--prompt).
+    pub fn send(&self, text: &str) -> Result<(), String> {
+        handle("send", &json!({"text": text}), &self.state, &self.stdin, &*self.log).map(|_| ())
     }
 
     /// Write one line the relay read on its stdin to claude (--stdio).
@@ -972,6 +979,11 @@ extern "C" fn note_signal(sig: libc::c_int) {
 /// Run until claude exits or the relay is hung up, then clean up: what
 /// `seamux chat-relay` does. Its exit code is claude's, or 0 after a quit.
 pub fn run(opts: Opts) -> i32 {
+    run_with(opts, None)
+}
+
+/// `run`, sending `prompt` first as the person's message when given.
+pub fn run_with(opts: Opts, prompt: Option<String>) -> i32 {
     let stdio = opts.stdio;
     // Hangups and kills go to one thread, so the relay stops claude and
     // removes its socket instead of dying mid-write.
@@ -996,6 +1008,11 @@ pub fn run(opts: Opts) -> i32 {
             return 1;
         }
     };
+    if let Some(p) = prompt.filter(|p| !p.trim().is_empty()) {
+        if let Err(e) = relay.send(&p) {
+            eprintln!("chat-relay: the first prompt was not sent: {e}");
+        }
+    }
     if stdio {
         // Lines in go to claude as they are; the end of stdin ends claude.
         let relay = relay.clone();
@@ -1037,9 +1054,10 @@ pub fn run(opts: Opts) -> i32 {
     }
 }
 
-/// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] -- claude ARGS..`
+/// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--prompt TEXT] -- claude ARGS..`
 pub fn main(args: &[String]) -> i32 {
     let mut socket = None;
+    let mut prompt = None;
     let mut cwd = None;
     let mut quiet = false;
     let mut log_to_stderr = false;
@@ -1059,11 +1077,15 @@ pub fn main(args: &[String]) -> i32 {
                 i += 1;
                 cwd = args.get(i).map(PathBuf::from);
             }
+            "--prompt" => {
+                i += 1;
+                prompt = args.get(i).cloned();
+            }
             "--quiet" => quiet = true,
             "--stdio" => stdio = true,
             "--log-stderr" => log_to_stderr = true,
             "-h" | "--help" => {
-                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] [--stdio] -- claude ARGS..");
+                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] [--stdio] [--prompt TEXT] -- claude ARGS..");
                 return 0;
             }
             "--" => {
@@ -1085,7 +1107,7 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("chat-relay: say --socket or --pane (or run in a pane, with SEAMUX_PANE_ID set)");
         return 2;
     };
-    run(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew: Crew::from_env() })
+    run_with(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew: Crew::from_env() }, prompt)
 }
 
 /// Bind `sock` so no other user can connect before it is private: in a

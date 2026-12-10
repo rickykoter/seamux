@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
 import { mdBlocks } from "./bosun_model.ts";
@@ -342,6 +342,14 @@ ok("tokens: short counts", tokens(950) === "950" && tokens(27_400) === "27k" && 
   ok("slash: names containing the text follow", slashMatches(c, "/sync")!.some((s) => s.name === "design-sync"));
 }
 ok("modes: the pill's words", modeName("acceptEdits") === "Accept edits" && modeName("plan") === "Plan only" && !PILL_MODES.includes("bypassPermissions"));
+// A session your settings start in auto mode keeps auto in the pill, named.
+ok("modes: auto stays offered once Claude started in it", pillModes("auto")[0] === "auto" && !pillModes("default").includes("auto") && modeName("auto").startsWith("Auto"));
+{
+  const c = fresh("p");
+  apply(c, { op: "event", event: { seq: 1, kind: "init", session_id: "s", model: "opus", permission_mode: "auto", cwd: "/w", slash_commands: [] } } as never);
+  apply(c, { op: "event", event: { seq: 2, kind: "init", session_id: "s", model: "opus", permission_mode: "plan", cwd: "/w", slash_commands: [] } } as never);
+  ok("modes: the first mode is kept when the mode changes", c.firstMode === "auto" && c.mode === "plan", c.firstMode);
+}
 
 // ---- small helpers ----
 ok("sender: a name, a string, or you", senderName({ name: "dock" }) === "dock" && senderName("bosun") === "bosun" && senderName(null) === "you");
