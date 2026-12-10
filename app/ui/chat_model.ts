@@ -219,8 +219,11 @@ export function apply(c: Chat, line: Line): Change {
     c.queue = (h.queue ?? []).map((q) => ({ ...q }));
     c.pending = new Map((h.pending ?? []).map((e) => [str(e.request_id), e]));
     // A card still waiting whose event the replay no longer holds: draw it.
+    // One the replay will bring is left to it, so it lands in its place.
+    const from = typeof h.replay_from === "number" ? h.replay_from : 0;
     for (const [id, e] of c.pending) {
-      if (!c.index.has(`card:${id}`)) ch.items.add(place(c, { k: "card", key: `card:${id}`, request_id: id, ev: e, state: "waiting", by: "" }));
+      const replayed = typeof e.seq === "number" && e.seq >= from && e.seq > c.last;
+      if (!replayed && !c.index.has(`card:${id}`)) ch.items.add(place(c, { k: "card", key: `card:${id}`, request_id: id, ev: e, state: "waiting", by: "" }));
     }
     if (h.session_id) c.session = h.session_id;
     ch.state = true;

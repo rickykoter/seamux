@@ -229,6 +229,19 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("gap: the replay's first event is taken", (c.items.at(-1) as { text?: string }).text === "after the gap");
 }
 
+// ---- a reload: a waiting card the replay brings lands in its place ----
+{
+  const c = fresh();
+  const card = { seq: 2, kind: "permission", request_id: "p2", tool: "Bash", input: { command: "touch x" } };
+  apply(c, { op: "hello", next_seq: 3, replay_from: 0, pending: [card] });
+  ok("reload: no card before the replay", !c.items.some((i) => i.k === "card"));
+  apply(c, { op: "event", event: { seq: 0, kind: "sent", id: "m0", text: "make the fixture" } } as Line);
+  apply(c, { op: "event", event: { seq: 1, kind: "tool_call", id: "b1", name: "Bash", input: { command: "touch x" }, message_id: "m" } } as Line);
+  apply(c, { op: "event", event: card } as Line);
+  const ks = c.items.map((i) => i.k);
+  ok("reload: the card comes after the message and the call, once", ks.join() === "user,tool,card", ks);
+}
+
 // ---- a stop ends the calls still waiting: they read as stopped ----
 {
   const c = fresh();

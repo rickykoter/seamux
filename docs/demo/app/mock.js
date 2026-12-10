@@ -1626,6 +1626,8 @@ const chatHandlers = {
     chatPane(w, surface);
     const c = chatOf(surface, resume ?? `5e55${String(chatNext).padStart(4, "0")}-0000-4000-8000-${String(Date.now()).slice(-12)}`);
     if (resume) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    // Counted as the opening turn, so its first message plays turns[0].
+    else c.turns = 1;
     push();
     return surface;
   },
