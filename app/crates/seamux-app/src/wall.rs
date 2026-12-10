@@ -65,6 +65,8 @@ pub struct Terminal {
     pub model: Option<String>,
     pub profile: Option<String>,
     pub ungated: bool,
+    /// "chat" for a chat pane (its launch marked it), None for a terminal.
+    pub view: Option<String>,
 }
 
 /// The running terminal panes in a current.list result. A pane's surface
@@ -92,6 +94,7 @@ pub fn terminals(current: &Value) -> Vec<Terminal> {
                 model: agent.map(|a| s(a, "model")).filter(|k| !k.is_empty()),
                 profile: agent.map(|a| s(a, "profile")).filter(|k| !k.is_empty()),
                 ungated: agent.and_then(|a| a.get("ungated")).and_then(Value::as_bool).unwrap_or(false),
+                view: agent.map(|a| s(a, "view")).filter(|k| !k.is_empty()),
             })
         })
         .collect()
@@ -353,6 +356,8 @@ pub struct Tile {
     pub slots: Option<String>,
     /// Started with --ungated in a plan's root.
     pub ungated: bool,
+    /// "chat" for a chat pane: the Dock shows its chat, not its terminal.
+    pub view: Option<String>,
 }
 
 /// Each pane file's task progress, by surface (upper case).
@@ -688,6 +693,7 @@ impl Wall {
                         crew_core::harness::slot_line(dir, p).filter(|s| !s.is_empty())
                     }),
                     ungated: t.ungated,
+                    view: t.view.clone(),
                 }
             })
             .collect();
@@ -730,7 +736,9 @@ impl Wall {
         if t.agent.is_none() || t.state == "ended" {
             return Err(format!("{} has no running agent to reply to", t.surface));
         }
-        self.actions.send_raw(&t.surface, &format!("{line}\r")).map_err(|e| e.to_string())
+        reply_to(crew_core::deliver::chat_socket(&t.surface), &line, || {
+            self.actions.send_raw(&t.surface, &format!("{line}\r")).map_err(|e| e.to_string())
+        })
     }
 
     /// Put Claude session `session` in the pane: where no Claude process
@@ -746,6 +754,9 @@ impl Wall {
         }
         if claude_alive && t.state == "working" {
             return Err("Claude is mid-turn here; swap when it is idle".into());
+        }
+        if t.view.as_deref() == Some("chat") {
+            return Err(format!("{} is a chat: it resumes from its own menu", t.surface));
         }
         let line = resume_line(session, cwd, claude_alive)?;
         self.actions.send_raw(&t.surface, &format!("{line}\r")).map_err(|e| e.to_string())
@@ -840,6 +851,13 @@ pub fn resume_line(session: &str, cwd: &str, in_agent: bool) -> Result<String, S
     Ok(format!("cd '{}' && {{ {resume}; }}", cwd.replace('\'', "'\\''")))
 }
 
+/// The Dock's reply: to a chat pane's relay (`chat`, its socket) as a
+/// message from the Dock, else by `typed`, which types it into the pane.
+pub fn reply_to(chat: Option<std::path::PathBuf>, line: &str, typed: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let msg = crew_core::deliver::Message::Text { text: line.to_string(), sender: Some(serde_json::json!({"name": "dock"})) };
+    crew_core::deliver::deliver_to(chat, &msg, || typed().map(|()| String::new())).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -860,6 +878,19 @@ mod tests {
     }
 
     use super::*;
+
+    use crew_core::deliver::testkit::{chat_says, fake_chat};
+
+    #[test]
+    fn the_dock_s_reply_goes_to_a_chat_pane_s_relay_and_nothing_is_typed() {
+        let (relay, s) = fake_chat("dock-chat");
+        reply_to(Some(s.clone()), "looks good, ship it", || panic!("typed into a chat pane")).unwrap();
+        assert!(chat_says(&s, "echo: looks good, ship it"));
+        let mut typed = false;
+        reply_to(None, "x", || { typed = true; Ok(()) }).unwrap();
+        assert!(typed, "a terminal pane is typed into as before");
+        relay.stop();
+    }
 
     #[test]
     fn a_workspace_wears_the_colour_crew_registered_for_its_root() {

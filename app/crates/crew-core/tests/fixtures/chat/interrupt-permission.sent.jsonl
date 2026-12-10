@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Run this bash command: touch waiting-on-you.txt"}}
+{"type":"control_request","request_id":"00000000-0000-4000-8000-000000000001","request":{"subtype":"interrupt"}}

@@ -71,6 +71,9 @@ pub enum NoteKind {
     /// a red signal after the landing, or replied to a design question, from
     /// a note file `seamux notify --kind ship` writes.
     Ship,
+    /// A chat pane's claude exited on its own, from a note file its relay
+    /// writes (crew_core::chat::relay).
+    Chat,
 }
 
 impl NoteKind {
@@ -89,6 +92,7 @@ impl NoteKind {
             NoteKind::Landing => "landing",
             NoteKind::Bosun => "bosun",
             NoteKind::Ship => "ship",
+            NoteKind::Chat => "chat",
         }
     }
 
@@ -106,6 +110,7 @@ impl NoteKind {
             NoteKind::Landing => "Hero",
             NoteKind::Bosun => "Blow",
             NoteKind::Ship => "Morse",
+            NoteKind::Chat => "Bottle",
         }
     }
 }
@@ -268,6 +273,7 @@ pub fn sent_note(v: &Value, pane: &dyn Fn(&str) -> Option<PaneView>) -> Option<N
         "stale" => NoteKind::Stale,
         "bosun" => NoteKind::Bosun,
         "ship" => NoteKind::Ship,
+        "chat" => NoteKind::Chat,
         _ => return None,
     };
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -313,6 +319,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
                 NoteKind::Landing => format!("{count} merges landed or need you"),
                 NoteKind::Bosun => format!("{count} Bosun reports need you"),
                 NoteKind::Ship => format!("{count} PR watches need you"),
+                NoteKind::Chat => format!("{count} chats ended"),
             };
             // Each one's label is the part of its title before " · ".
             let mut names: Vec<&str> = Vec::new();

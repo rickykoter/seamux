@@ -1,0 +1,706 @@
+//! The chat event model: what a chat pane's page reads, made from the lines
+//! `claude -p --output-format stream-json` prints.
+//!
+//! stream-json is Claude Code's wire format and moves between releases; this
+//! module is the one place that follows it (ADR: the chat UI reads our own
+//! versioned event model). Every page, the relay's replay log and the child
+//! plans read `Event`. A line this parser does not know becomes `Body::Raw`,
+//! shown plainly, never dropped. Lines it knows and has nothing to show for
+//! (a block's stop, signature deltas, thinking-token estimates) make no event.
+//!
+//! Each event has a sequence number, given by the `Parser` in the order the
+//! events were made, and the line it came from (`raw`), so a reader can dedupe
+//! after a reattach and a parser fix can be checked against the original.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The model's version. A reader refuses a relay whose version differs.
+pub const VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Event {
+    pub seq: u64,
+    #[serde(flatten)]
+    pub body: Body,
+    /// The stream-json line this event was made from, on the first event a
+    /// line makes (the rest of that line's events follow it in seq). None for
+    /// later events of the same line, for a Raw event that holds the whole
+    /// line in its body, and for events the relay makes itself (answered, queued, sent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
+}
+
+/// A slash command or skill, from initialize or commands_changed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Command {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub argument_hint: String,
+    #[serde(default)]
+    pub builtin: bool,
+}
+
+/// How a turn ended.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStatus {
+    Completed,
+    Interrupted,
+    Failed,
+    Limited,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Body {
+    /// The session's setup. Claude Code sends one at the start of every turn,
+    /// so a reader treats it as an update, not a new session.
+    Init {
+        session_id: String,
+        model: String,
+        cwd: String,
+        permission_mode: String,
+        claude_code_version: String,
+        tools: Vec<String>,
+        slash_commands: Vec<String>,
+        /// Commands that only work in a terminal: the slash menu marks them.
+        terminal_slash_commands: Vec<String>,
+    },
+    /// The full command and skill list (initialize, commands_changed).
+    Commands { commands: Vec<Command> },
+    /// Claude Code's answer to a control request the relay sent.
+    ControlAck {
+        request_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// What the session is doing ("requesting", "compacting"), or None when idle.
+    Status { status: Option<String> },
+    /// A plugin's status line (seamux-mods' cache and context line).
+    StatusLine { plugin: String, text: Option<String> },
+    MessageStart {
+        message_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    TextDelta {
+        message_id: String,
+        index: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    ThinkingDelta {
+        message_id: String,
+        index: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// A finished text block. It replaces the deltas with the same message
+    /// id and index.
+    Text {
+        message_id: String,
+        index: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// A finished thinking block; replaces its deltas as Text does.
+    Thinking {
+        message_id: String,
+        index: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    ToolCall {
+        id: String,
+        name: String,
+        input: Value,
+        message_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// A hook (PreToolUse and kin) refused a tool call: its own card.
+    HookOutcome {
+        tool_use_id: String,
+        decision: String,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// A hook started or finished (SessionStart and the other lifecycle hooks
+    /// Claude Code reports).
+    Hook {
+        phase: String,
+        hook_id: String,
+        name: String,
+        event: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
+    },
+    /// Claude asks to use a tool: a permission card.
+    Permission {
+        request_id: String,
+        tool: String,
+        input: Value,
+        description: String,
+        suggestions: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocked_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+    },
+    /// Claude asks the person a question (AskUserQuestion): a question card.
+    Question {
+        request_id: String,
+        questions: Value,
+        input: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+    },
+    /// Claude withdrew a permission or question it had asked (an interrupt,
+    /// usually): its card closes unanswered.
+    Cancelled { request_id: String },
+    /// A permission or question was answered (made by the relay; the first
+    /// answer wins and every client hears it).
+    Answered {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
+    /// A message the person sent (made by the relay), with who sent it.
+    Sent {
+        id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender: Option<Value>,
+    },
+    /// A message waiting for the turn to end (made by the relay). `held` is
+    /// set after a Stop: it waits for the person to send or cancel it.
+    Queued {
+        id: String,
+        text: String,
+        held: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender: Option<Value>,
+    },
+    /// A queued message left the queue: sent, or cancelled.
+    Unqueued { id: String, sent: bool },
+    /// Text the session itself put in the conversation: a compaction summary,
+    /// a local command's output, an interrupt marker.
+    Note {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// A subagent or background task changed.
+    Task {
+        phase: String,
+        task_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
+    /// The background tasks still running, after any change.
+    Background { count: u64, tasks: Value },
+    Compact {
+        trigger: String,
+        pre_tokens: u64,
+        post_tokens: u64,
+    },
+    RateLimit { status: String, info: Value },
+    /// Claude retries an API call mid-turn (`system/api_retry`): which try,
+    /// of how many, after how long, and the error that made it retry.
+    ApiRetry {
+        attempt: u64,
+        max_retries: u64,
+        retry_delay_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_status: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: u64,
+        cache_creation_tokens: u64,
+        cost_usd: f64,
+    },
+    TurnEnd {
+        status: TurnStatus,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
+        duration_ms: u64,
+        num_turns: u64,
+    },
+    /// A line this parser does not know.
+    Raw { line: String },
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn os(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(Value::as_str).map(str::to_string)
+}
+
+fn n(v: &Value, k: &str) -> u64 {
+    v.get(k).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn strs(v: &Value, k: &str) -> Vec<String> {
+    v.get(k)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// The most bytes of a tool result's text, or of an event's raw line, an
+/// event keeps: the relay holds its replay in memory, and every window gets
+/// each event. The session's transcript keeps the whole of both.
+pub const TEXT_MAX: usize = 64 * 1024;
+
+/// `s`, cut to TEXT_MAX bytes at a char boundary, saying how much went.
+pub fn clip_text(s: String) -> String {
+    if s.len() <= TEXT_MAX {
+        return s;
+    }
+    let mut end = TEXT_MAX;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… ({} more bytes left out here; the session's transcript has them)", &s[..end], s.len() - end)
+}
+
+/// A tool result's content as text: a string, or the text of its blocks;
+/// cut to TEXT_MAX.
+fn content_text(c: &Value) -> String {
+    clip_text(match c {
+        Value::String(t) => t.clone(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    })
+}
+
+fn commands(v: &Value) -> Vec<Command> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| Command {
+                    name: s(c, "name"),
+                    description: s(c, "description"),
+                    argument_hint: s(c, "argumentHint"),
+                    builtin: c.get("builtin").and_then(Value::as_bool).unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// How a `result` line's turn ended. Claude Code marks an abort with
+/// error_during_execution and a terminal_reason of aborted_*; a usage limit
+/// comes as an error with status 429 or a limit message.
+fn turn_status(v: &Value) -> TurnStatus {
+    let reason = s(v, "terminal_reason");
+    let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+    if reason.starts_with("aborted") {
+        return TurnStatus::Interrupted;
+    }
+    if !is_error && s(v, "subtype") == "success" {
+        return TurnStatus::Completed;
+    }
+    let text = s(v, "result").to_lowercase();
+    // 429 is the API's own word for a limit; a usage-limit message is how
+    // Claude Code words the subscription's. A failure that only quotes
+    // "rate limit" is a failure.
+    if n(v, "api_error_status") == 429 || text.contains("usage limit") {
+        return TurnStatus::Limited;
+    }
+    if s(v, "subtype") == "error_during_execution" && reason.is_empty() {
+        return TurnStatus::Interrupted;
+    }
+    TurnStatus::Failed
+}
+
+/// Turns stream-json lines into events, numbering them.
+#[derive(Default)]
+pub struct Parser {
+    next: u64,
+    /// The message each stream_event belongs to, by its parent (subagents
+    /// stream beside the main thread).
+    current: std::collections::HashMap<Option<String>, String>,
+    /// The index of the block streaming now, by parent: the finished block
+    /// Claude Code prints next is that one.
+    block: std::collections::HashMap<Option<String>, u64>,
+}
+
+impl Parser {
+    /// A parser whose first event is numbered `next`.
+    pub fn starting_at(next: u64) -> Self {
+        Self { next, ..Default::default() }
+    }
+
+    /// The number the next event will get.
+    pub fn next_seq(&self) -> u64 {
+        self.next
+    }
+
+    /// Number an event the relay makes itself.
+    pub fn stamp(&mut self, body: Body) -> Event {
+        let seq = self.next;
+        self.next += 1;
+        Event { seq, body, raw: None }
+    }
+
+    /// The events one line makes (none for a line with nothing to show).
+    pub fn line(&mut self, line: &str) -> Vec<Event> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Vec::new();
+        }
+        let bodies = match serde_json::from_str::<Value>(line) {
+            Ok(v) => self.bodies(&v).unwrap_or_else(|| vec![Body::Raw { line: line.to_string() }]),
+            Err(_) => vec![Body::Raw { line: line.to_string() }],
+        };
+        bodies
+            .into_iter()
+            .enumerate()
+            .map(|(i, body)| {
+                let seq = self.next;
+                self.next += 1;
+                // A Raw event for the whole line already holds it; one for a
+                // single unknown block does not, so the line rides on it.
+                let whole = matches!(&body, Body::Raw { line: l } if l == line);
+                let raw = (i == 0 && !whole).then(|| clip_text(line.to_string()));
+                Event { seq, body, raw }
+            })
+            .collect()
+    }
+
+    /// None: a line this parser does not know.
+    fn bodies(&mut self, v: &Value) -> Option<Vec<Body>> {
+        let parent = os(v, "parent_tool_use_id");
+        match v.get("type")?.as_str()? {
+            "system" => self.system(v),
+            "stream_event" => self.stream(v.get("event")?, parent),
+            "assistant" => Some(self.assistant(v.get("message")?, parent)),
+            "user" => Some(user(v, parent)),
+            "control_request" => control_request(v),
+            "control_response" => control_response(v.get("response")?),
+            "control_cancel_request" => Some(vec![Body::Cancelled { request_id: s(v, "request_id") }]),
+            "rate_limit_event" => {
+                let info = v.get("rate_limit_info")?.clone();
+                Some(vec![Body::RateLimit { status: s(&info, "status"), info }])
+            }
+            "result" => Some(result(v)),
+            _ => None,
+        }
+    }
+
+    fn system(&mut self, v: &Value) -> Option<Vec<Body>> {
+        Some(match v.get("subtype")?.as_str()? {
+            "init" => vec![Body::Init {
+                session_id: s(v, "session_id"),
+                model: s(v, "model"),
+                cwd: s(v, "cwd"),
+                permission_mode: s(v, "permissionMode"),
+                claude_code_version: s(v, "claude_code_version"),
+                tools: strs(v, "tools"),
+                slash_commands: strs(v, "slash_commands"),
+                terminal_slash_commands: strs(v, "terminal_slash_commands"),
+            }],
+            "commands_changed" => vec![Body::Commands { commands: commands(v.get("commands")?) }],
+            "status" => vec![Body::Status { status: os(v, "status") }],
+            "ui_status" => vec![Body::StatusLine { plugin: s(v, "plugin"), text: os(v, "text") }],
+            "thinking_tokens" => Vec::new(),
+            "api_retry" => vec![Body::ApiRetry {
+                attempt: n(v, "attempt"),
+                max_retries: n(v, "max_retries"),
+                retry_delay_ms: n(v, "retry_delay_ms"),
+                error_status: v.get("error_status").and_then(Value::as_u64),
+                error: v.get("error").and_then(|e| e.as_str().map(str::to_string).or_else(|| (!e.is_null()).then(|| e.to_string()))),
+            }],
+            "hook_started" | "hook_response" => vec![Body::Hook {
+                phase: if s(v, "subtype") == "hook_started" { "started" } else { "response" }.into(),
+                hook_id: s(v, "hook_id"),
+                name: s(v, "hook_name"),
+                event: s(v, "hook_event"),
+                outcome: os(v, "outcome"),
+            }],
+            "compact_boundary" => {
+                let m = v.get("compact_metadata").cloned().unwrap_or(Value::Null);
+                vec![Body::Compact { trigger: s(&m, "trigger"), pre_tokens: n(&m, "pre_tokens"), post_tokens: n(&m, "post_tokens") }]
+            }
+            "background_tasks_changed" => {
+                let tasks = v.get("tasks").cloned().unwrap_or(Value::Array(Vec::new()));
+                let count = tasks.as_array().map_or(0, |a| a.len() as u64);
+                vec![Body::Background { count, tasks }]
+            }
+            sub @ ("task_started" | "task_progress" | "task_updated" | "task_notification") => {
+                let patch = v.get("patch");
+                vec![Body::Task {
+                    phase: sub.trim_start_matches("task_").to_string(),
+                    task_id: s(v, "task_id"),
+                    tool_use_id: os(v, "tool_use_id"),
+                    description: s(v, "description"),
+                    status: os(v, "status").or_else(|| patch.and_then(|p| os(p, "status"))),
+                    summary: os(v, "summary"),
+                }]
+            }
+            _ => return None,
+        })
+    }
+
+    /// A finished message, or with partial messages on, one finished block of
+    /// it: that block's index is the one streaming now. Without a stream
+    /// (partial messages off) blocks are numbered in order.
+    fn assistant(&mut self, m: &Value, parent: Option<String>) -> Vec<Body> {
+        let message_id = s(m, "id");
+        let blocks: Vec<&Value> = m.get("content").and_then(Value::as_array).into_iter().flatten().collect();
+        let streamed = blocks.len() == 1 && self.current.get(&parent) == Some(&message_id);
+        let mut out = Vec::new();
+        for (i, b) in blocks.into_iter().enumerate() {
+            let index = if streamed { self.block.get(&parent).copied().unwrap_or(0) } else { i as u64 };
+            match b.get("type").and_then(Value::as_str) {
+                Some("text") => out.push(Body::Text { message_id: message_id.clone(), index, text: s(b, "text"), parent: parent.clone() }),
+                Some("thinking") => out.push(Body::Thinking { message_id: message_id.clone(), index, text: s(b, "thinking"), parent: parent.clone() }),
+                Some("tool_use") => out.push(Body::ToolCall {
+                    id: s(b, "id"),
+                    name: s(b, "name"),
+                    input: b.get("input").cloned().unwrap_or(Value::Null),
+                    message_id: message_id.clone(),
+                    parent: parent.clone(),
+                }),
+                Some("redacted_thinking") => {}
+                _ => out.push(Body::Raw { line: b.to_string() }),
+            }
+        }
+        out
+    }
+
+    fn stream(&mut self, e: &Value, parent: Option<String>) -> Option<Vec<Body>> {
+        Some(match e.get("type")?.as_str()? {
+            "message_start" => {
+                let id = s(e.get("message")?, "id");
+                self.current.insert(parent.clone(), id.clone());
+                vec![Body::MessageStart { message_id: id, parent }]
+            }
+            "content_block_delta" => {
+                let d = e.get("delta")?;
+                let message_id = self.current.get(&parent).cloned().unwrap_or_default();
+                let index = n(e, "index");
+                match d.get("type")?.as_str()? {
+                    "text_delta" => vec![Body::TextDelta { message_id, index, text: s(d, "text"), parent }],
+                    "thinking_delta" => vec![Body::ThinkingDelta { message_id, index, text: s(d, "thinking"), parent }],
+                    "input_json_delta" | "signature_delta" | "citations_delta" => Vec::new(),
+                    _ => return None,
+                }
+            }
+            "content_block_start" => {
+                self.block.insert(parent, n(e, "index"));
+                Vec::new()
+            }
+            "message_stop" => {
+                // A finished subagent message frees its entries, so the maps
+                // do not grow for the life of a long session.
+                if parent.is_some() {
+                    self.current.remove(&parent);
+                    self.block.remove(&parent);
+                }
+                Vec::new()
+            }
+            "content_block_stop" | "message_delta" | "ping" => Vec::new(),
+            _ => return None,
+        })
+    }
+}
+
+fn user(v: &Value, parent: Option<String>) -> Vec<Body> {
+    let Some(m) = v.get("message") else { return Vec::new() };
+    let refused: std::collections::HashMap<String, &Value> = v
+        .get("tool_result_meta")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|r| s(r, "refused_by") == "hook")
+        .map(|r| (s(r, "id"), r))
+        .collect();
+    let mut out = Vec::new();
+    match m.get("content") {
+        Some(Value::String(t)) => out.push(Body::Note { text: t.clone(), parent: parent.clone() }),
+        Some(Value::Array(blocks)) => {
+            for b in blocks {
+                match b.get("type").and_then(Value::as_str) {
+                    Some("tool_result") => {
+                        let id = s(b, "tool_use_id");
+                        let content = content_text(b.get("content").unwrap_or(&Value::Null));
+                        let is_error = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                        if let Some(meta) = refused.get(&id) {
+                            let decision = meta.pointer("/permission_decision/decision").and_then(Value::as_str).unwrap_or("deny");
+                            out.push(Body::HookOutcome {
+                                tool_use_id: id.clone(),
+                                decision: if decision == "reject" { "deny".into() } else { decision.to_string() },
+                                reason: content.clone(),
+                                parent: parent.clone(),
+                            });
+                        }
+                        out.push(Body::ToolResult { tool_use_id: id, content, is_error, parent: parent.clone() });
+                    }
+                    Some("text") => out.push(Body::Note { text: s(b, "text"), parent: parent.clone() }),
+                    _ => out.push(Body::Raw { line: b.to_string() }),
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn control_request(v: &Value) -> Option<Vec<Body>> {
+    let r = v.get("request")?;
+    if s(r, "subtype") != "can_use_tool" {
+        return None;
+    }
+    let request_id = s(v, "request_id");
+    let input = r.get("input").cloned().unwrap_or(Value::Null);
+    let tool = s(r, "tool_name");
+    if tool == "AskUserQuestion" {
+        return Some(vec![Body::Question {
+            request_id,
+            questions: input.get("questions").cloned().unwrap_or(Value::Array(Vec::new())),
+            input,
+            tool_use_id: os(r, "tool_use_id"),
+        }]);
+    }
+    Some(vec![Body::Permission {
+        request_id,
+        tool,
+        input,
+        description: s(r, "description"),
+        suggestions: r.get("permission_suggestions").cloned().unwrap_or(Value::Array(Vec::new())),
+        blocked_path: os(r, "blocked_path"),
+        tool_use_id: os(r, "tool_use_id"),
+    }])
+}
+
+fn control_response(r: &Value) -> Option<Vec<Body>> {
+    let ok = s(r, "subtype") == "success";
+    let mut out = vec![Body::ControlAck { request_id: s(r, "request_id"), ok, error: os(r, "error") }];
+    if let Some(c) = r.pointer("/response/commands") {
+        out.push(Body::Commands { commands: commands(c) });
+    }
+    Some(out)
+}
+
+fn result(v: &Value) -> Vec<Body> {
+    let u = v.get("usage").cloned().unwrap_or(Value::Null);
+    let mut out = Vec::new();
+    if v.get("local_command").is_none() {
+        out.push(Body::Usage {
+            input_tokens: n(&u, "input_tokens"),
+            output_tokens: n(&u, "output_tokens"),
+            cache_read_tokens: n(&u, "cache_read_input_tokens"),
+            cache_creation_tokens: n(&u, "cache_creation_input_tokens"),
+            cost_usd: v.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
+        });
+    }
+    let reason = os(v, "terminal_reason").or_else(|| os(v, "local_command").map(|c| format!("local:{c}"))).unwrap_or_else(|| s(v, "subtype"));
+    out.push(Body::TurnEnd {
+        status: turn_status(v),
+        reason,
+        result: os(v, "result").filter(|t| !t.is_empty()),
+        duration_ms: n(v, "duration_ms"),
+        num_turns: n(v, "num_turns"),
+    });
+    out
+}
+
+/// `seamux chat-model [--no-raw] [--strict] [--version] [FILE]`: the events a
+/// stream-json file (or stdin) makes, one JSON line each, in model VERSION
+/// (the relay's hello carries it as "model"). --strict exits 1 when any line
+/// became a raw event; --version prints {"model":VERSION}.
+pub fn main(args: &[String]) -> i32 {
+    use std::io::{BufRead, Write};
+    let mut keep_raw = true;
+    let mut strict = false;
+    let mut file = None;
+    for a in args {
+        match a.as_str() {
+            "--no-raw" => keep_raw = false,
+            "--strict" => strict = true,
+            "-h" | "--help" => {
+                println!("usage: seamux chat-model [--no-raw] [--strict] [--version] [FILE]");
+                println!("  the chat events (model v{VERSION}) a stream-json file or stdin makes, one JSON line each;");
+                println!("  a line the model does not know stays as a raw event holding the line");
+                return 0;
+            }
+            "--version" => {
+                println!("{}", serde_json::json!({"model": VERSION}));
+                return 0;
+            }
+            f => file = Some(f.to_string()),
+        }
+    }
+    let input: Box<dyn BufRead> = match &file {
+        Some(f) => match std::fs::File::open(f) {
+            Ok(h) => Box::new(std::io::BufReader::new(h)),
+            Err(e) => {
+                eprintln!("chat-model: {f}: {e}");
+                return 2;
+            }
+        },
+        None => Box::new(std::io::stdin().lock()),
+    };
+    let mut p = Parser::default();
+    let mut raws = 0;
+    let out = std::io::stdout();
+    let mut out = out.lock();
+    for (i, line) in input.lines().enumerate() {
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("chat-model: line {}: {e}", i + 1);
+                return 2;
+            }
+        };
+        for mut e in p.line(&line) {
+            if matches!(e.body, Body::Raw { .. }) {
+                raws += 1;
+            }
+            if !keep_raw {
+                e.raw = None;
+            }
+            let _ = writeln!(out, "{}", serde_json::to_string(&e).unwrap_or_default());
+        }
+    }
+    if strict && raws > 0 {
+        eprintln!("chat-model: {raws} line(s) became raw events");
+        return 1;
+    }
+    0
+}

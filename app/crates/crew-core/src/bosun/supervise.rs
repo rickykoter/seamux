@@ -73,6 +73,13 @@ pub fn type_line(t: &Target, text: &str) -> Result<(), String> {
     tmux::send_text(t, "\r")
 }
 
+/// `text` into the Bosun's pane: to its relay as a message from the Bosun
+/// when `chat` is its socket (a chat pane), else typed by `type_line`.
+pub fn deliver_line(chat: Option<std::path::PathBuf>, t: &Target, text: &str) -> Result<(), String> {
+    let msg = crate::deliver::Message::Text { text: text.to_string(), sender: Some(serde_json::json!({"name": "bosun"})) };
+    crate::deliver::deliver_to(chat, &msg, || type_line(t, text).map(|()| String::new())).map(|_| ())
+}
+
 /// The file holding the day the supervisor last typed /clear.
 const RESET_DAY: &str = "reset-day";
 
@@ -254,11 +261,19 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
         let typed = match action {
             // Marked once typed (a failed type is tried again next tick), so
             // a /clear that prime never hears of is not typed again on every one.
+            // A chat Bosun's /clear would reach claude -p as a prompt, so
+            // nothing is sent; the day is still marked, or every tick would
+            // pick the reset again and the queue behind it would never go.
+            Action::Clear if crate::deliver::chat_socket_in(&files, &pane).is_some() => {
+                let _ = std::fs::write(dir.join(RESET_DAY), &today);
+                warn("chat-clear", "bosun: the Bosun runs as a chat, which /clear can't reset; today's reset is skipped (start it in a terminal for the daily reset)");
+                continue;
+            }
             Action::Clear => type_line(&target, "/clear").inspect(|()| {
                 let _ = std::fs::write(dir.join(RESET_DAY), &today);
             }),
             // Out of the queue once the Bosun starts on it (above).
-            Action::Send(item) => type_line(&target, &item.text).inspect(|()| pending = Some((item.clone(), Instant::now()))),
+            Action::Send(item) => deliver_line(crate::deliver::chat_socket_in(&files, &pane), &target, &item.text).inspect(|()| pending = Some((item.clone(), Instant::now()))),
         };
         match typed {
             Ok(()) if pending.is_none() => sent = Some(Instant::now()),
@@ -349,6 +364,18 @@ pub fn prime(payload: &str, dir: &Path) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    use crate::deliver::testkit::{chat_says, fake_chat};
+
+    #[test]
+    fn the_bosun_s_line_goes_to_a_chat_pane_s_relay_and_nothing_is_typed() {
+        let (relay, s) = fake_chat("bosun-chat");
+        let nowhere = Target { socket: "/nonexistent/tmux.sock".into(), session: "none".into() };
+        deliver_line(Some(s.clone()), &nowhere, "what changed today").unwrap();
+        assert!(chat_says(&s, "echo: what changed today"));
+        assert!(deliver_line(None, &nowhere, "x").is_err(), "a terminal pane is typed into with tmux, which this one has none of");
+        relay.stop();
+    }
 
     fn pane(state: &str, at: u64) -> crate::status::Pane {
         let mut p = crate::status::Pane::new("W", "P");

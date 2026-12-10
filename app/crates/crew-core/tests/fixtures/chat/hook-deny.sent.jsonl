@@ -1,0 +1,1 @@
+{"type":"user","message":{"role":"user","content":"Run this bash command once, and if it is refused, say so in one line: echo DENYME"}}

@@ -1,0 +1,3 @@
+{"type":"control_request","request_id":"00000000-0000-4000-8000-000000000001","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Run this bash command and then say done: touch chat-fixture.txt"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"00000000-0000-4000-8000-000000000002","response":{"behavior":"allow","updatedInput":{"command":"touch chat-fixture.txt","description":"Create empty file chat-fixture.txt"}}}}

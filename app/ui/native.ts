@@ -27,6 +27,7 @@ import { bangLinks, follow, HoverCard, pathLinks, screenRows, type Hovered } fro
 import { PaneCat } from "./panecat";
 import { LabPanel, labStore, ScrollStats, type LabStore } from "./scrolllab";
 import { onShown } from "./seen";
+import { ChatView } from "./chat";
 
 // A page that starts (or reloads) owns no terminal yet: any its last life
 // left attached would keep its tmux client, and its size, for nothing.
@@ -952,6 +953,12 @@ export class NativeTerm {
     return false;
   }
 
+  /** Its pane is a chat (`handover` opens it in a terminal) or not (null):
+   *  the share chip offers the hand-over instead of a share. */
+  shareChat(handover: (() => void) | null): void {
+    this.share.chat(handover);
+  }
+
   show(surface: string): void {
     if (surface === this.surface) return;
     this.detach();
@@ -1211,7 +1218,9 @@ async function isNative(surface: string): Promise<boolean> {
 }
 
 /** One pane's terminal: native where it is tmux-backed, "plain" otherwise
- *  (nothing drawn; the caller says why). */
+ *  (nothing drawn; the caller says why), and a chat pane's feed and
+ *  composer (chat.ts) in "chat", with its tmux terminal beside them while
+ *  the Terminal toggle is on. */
 export class TermSlot {
   /** The live terminal failed (true) or came back (false). */
   onTrouble: (bad: boolean) => void = () => {};
@@ -1219,12 +1228,20 @@ export class TermSlot {
   onMode: () => void = () => {};
   el = document.createElement("div");
   private native = new NativeTerm();
-  private mode: "" | "plain" | "native" = "";
+  private mode: "" | "plain" | "native" | "chat" = "";
+  /** A chat pane's view, made the first time one is shown. */
+  private chatView: ChatView | null = null;
+  /** Beside the chat: its relay's terminal, while the toggle is on. */
+  private side = document.createElement("div");
+  private termOn = false;
+  /** Something the chat says outside its feed. */
+  onNote: (m: string) => void = () => {};
   private surface = "";
   private gen = 0;
 
   constructor() {
     this.el.className = "term-slot";
+    this.side.className = "chat-side";
     // On a plain pane, look again now and then: a pane can become tmux-backed
     // (a session attached there) or come back from a failed attach.
     // A plain pane turns tmux-backed when a session attaches there, which the
@@ -1241,22 +1258,87 @@ export class TermSlot {
     this.native.onExit = () => {
       nativeCache.set(this.surface, { v: false, at: performance.now() });
       if (this.mode === "native") this.use("plain");
+      // The chat's terminal went: the chat stays, the toggle goes off.
+      if (this.mode === "chat" && this.termOn) {
+        this.termOn = false;
+        this.side.hidden = true;
+        this.onMode();
+      }
     };
   }
 
-  show(surface: string): void {
-    if (surface === this.surface) return;
+  /** Show `surface`: its chat when `chat` gives the pane's folder (its
+   *  Tile has view "chat"), else its terminal. */
+  show(surface: string, chat?: { cwd: string }): void {
+    if (surface === this.surface && !!chat === (this.mode === "chat")) {
+      if (chat) this.chatView?.show(surface, chat.cwd);
+      return;
+    }
     this.surface = surface;
     this.agent = null;
     const g = ++this.gen;
+    if (chat) return this.useChat(chat.cwd);
     void isNative(surface).then((v) => g === this.gen && this.use(v ? "native" : "plain"));
+  }
+
+  /** Asked to hand the shown chat over to a terminal (its share chip's
+   *  Open in terminal). */
+  onHandover: () => void = () => {};
+
+  /** Whether a chat pane is shown. */
+  isChat(): boolean {
+    return this.mode === "chat";
+  }
+
+  /** Whether the chat's terminal shows beside it. */
+  termShown(): boolean {
+    return this.mode === "chat" && this.termOn;
+  }
+
+  /** Show or hide the chat's tmux terminal beside it. */
+  toggleTerm(): void {
+    if (this.mode !== "chat") return;
+    this.termOn = !this.termOn;
+    this.drawSide();
+    this.onMode();
+  }
+
+  private drawSide(): void {
+    this.side.hidden = !this.termOn;
+    if (this.termOn) {
+      if (this.native.el.parentElement !== this.side) this.side.replaceChildren(this.native.el);
+      this.native.show(this.surface);
+      if (this.agent) this.native.agentState(this.agent.state, this.agent.since);
+    } else this.native.stop();
+  }
+
+  /** The session the shown chat runs ("" when not a chat, or not known yet). */
+  chatSession(): string {
+    return this.mode === "chat" ? this.chatView?.session() ?? "" : "";
+  }
+
+  private useChat(cwd: string): void {
+    if (!this.chatView) {
+      this.chatView = new ChatView();
+      this.chatView.onNote = (m) => this.onNote(m);
+    }
+    this.native.stop();
+    this.native.shareChat(() => this.onHandover());
+    this.chatView.show(this.surface, cwd);
+    this.el.classList.add("chat");
+    this.el.replaceChildren(this.chatView.el, this.side);
+    this.drawSide();
+    this.onTrouble(false);
+    const was = this.mode;
+    this.mode = "chat";
+    if (was !== "chat") this.onMode();
   }
 
 
 
   /** Look again now whether the pane is tmux-backed. */
   recheck(): void {
-    if (!this.surface) return;
+    if (!this.surface || this.mode === "chat") return;
     nativeCache.delete(this.surface);
     const g = this.gen;
     void isNative(this.surface).then((v) => v && g === this.gen && this.mode !== "native" && this.use("native"));
@@ -1265,6 +1347,8 @@ export class TermSlot {
   stop(): void {
     this.gen++;
     this.native.stop();
+    this.chatView?.stop();
+    this.el.classList.remove("chat");
     this.mode = "";
     this.surface = "";
   }
@@ -1295,9 +1379,15 @@ export class TermSlot {
 
   focus(): void {
     if (this.mode === "native") this.native.focus();
+    else if (this.mode === "chat") this.chatView?.focus();
   }
 
   private use(mode: "plain" | "native"): void {
+    if (this.mode === "chat") {
+      this.native.shareChat(null);
+      this.chatView?.stop();
+      this.el.classList.remove("chat");
+    }
     if (mode === "native") {
       if (this.mode !== "native") this.el.replaceChildren(this.native.el);
       this.native.show(this.surface);

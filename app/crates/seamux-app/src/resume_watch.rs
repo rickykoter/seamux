@@ -130,6 +130,25 @@ fn typed(text: &str, screen: &str) -> bool {
 
 const SCREEN_LINES: &str = "60";
 
+/// The resume into a chat pane: a message on its relay, from the watcher.
+/// The relay's ok is the proof; it goes when the chat is idle, and the pane
+/// was read idle just now. One the relay queued instead (a turn runs, or a
+/// message waits) is taken back at once and reported, so the watcher's
+/// give-up is the whole story and no late "continue" reaches Claude.
+pub fn resume_chat(sock: &Path, text: &str) -> Result<(), String> {
+    let mut c = crew_core::deliver::Conn::open(sock, "limit-resume")?;
+    let r = c.call("send", serde_json::json!({"op": "send", "text": text, "sender": {"name": "limit-resume"}}))?;
+    let Some(q) = r.get("queued").and_then(serde_json::Value::as_str) else { return Ok(()) };
+    let back = match c.call("cancel", serde_json::json!({"op": "cancel", "id": q})) {
+        Ok(_) => "taken back",
+        // Gone before the cancel: the turn ended and it went out, or a
+        // person sent it (or cancelled it) by hand. Either way, not ours now.
+        Err(e) if e.contains("no such queued message") => return Ok(()),
+        Err(_) => "left queued (it could not be taken back)",
+    };
+    Err(format!("the chat had a turn running or a message waiting, so the resume was {back}"))
+}
+
 /// Type the resume into `surface` and prove it landed: Ok when the pane's
 /// hook wrote working after Enter. `working` reads whether it has, since a
 /// time (ms). Never sends Enter unless the text is on screen.
@@ -253,11 +272,16 @@ fn tick(app: &AppHandle, dir: &Path, resumed: &mut HashMap<String, (u32, u64)>) 
                 if !still {
                     continue;
                 }
-                // A pane tmux cannot find this tick is tried again on the next.
-                let Some(runner) = runner_for(&p.surface) else { continue };
                 let text = resume_text(&crew_board::usage::crew_local());
-                let res = resume(&p.surface, &text, runner.as_ref(), &|since| worked_since(dir, &key, since),
-                                 &crew_core::history::now_ms, CONFIRM_MS, crew_board::ask::CONFIRM_GAP);
+                // A chat pane takes the resume as a message on its relay.
+                let res = if let Some(sock) = crew_core::deliver::chat_socket_in(dir, &key) {
+                    resume_chat(&sock, &text)
+                } else {
+                    // A pane tmux cannot find this tick is tried again on the next.
+                    let Some(runner) = runner_for(&p.surface) else { continue };
+                    resume(&p.surface, &text, runner.as_ref(), &|since| worked_since(dir, &key, since),
+                           &crew_core::history::now_ms, CONFIRM_MS, crew_board::ask::CONFIRM_GAP)
+                };
                 match res {
                     Ok(()) => {
                         resumed.insert(l.session.clone(), (before + 1, crew_core::history::now_ms()));
@@ -285,6 +309,29 @@ pub fn start(app: AppHandle) {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    use crew_core::deliver::testkit::{chat_says, fake_chat};
+
+    #[test]
+    fn a_limited_chat_pane_is_resumed_through_its_relay() {
+        let (relay, s) = fake_chat("resume-chat");
+        resume_chat(&s, "continue").unwrap();
+        assert!(chat_says(&s, "echo: continue"));
+        relay.stop();
+        assert!(resume_chat(&s, "continue").unwrap_err().contains("does not answer"), "a gone relay is a failure the watcher reports");
+    }
+
+    #[test]
+    fn a_resume_the_chat_would_queue_is_taken_back_and_reported() {
+        let (relay, s) = fake_chat("resume-queued");
+        let slow = crew_core::deliver::Message::Text { text: "SLOW".into(), sender: None };
+        crew_core::deliver::to_chat(&s, &slow).unwrap();
+        let e = resume_chat(&s, "continue").unwrap_err();
+        assert!(e.contains("taken back"), "{e}");
+        let c = crew_core::deliver::Conn::open(&s, "test").unwrap();
+        assert_eq!(c.hello["queue"].as_array().map(Vec::len), Some(0), "nothing waits to reach Claude later");
+        relay.stop();
+    }
 
     fn lim(window: Option<&str>, resets_at: Option<u64>) -> Limited {
         Limited { error: "rate_limit".into(), session: "s".into(), at: 1_000, window: window.map(String::from),

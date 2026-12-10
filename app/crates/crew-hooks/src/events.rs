@@ -581,12 +581,21 @@ fn subagent_stop(h: &mut Hook) {
 }
 
 /// PermissionRequest (`on`) and PermissionDenied: a background agent
-/// stopped on a permission prompt, and the answer it got. Only a sub-agent's
-/// (a payload with agent_id) is marked here; the main agent's own prompt is
-/// the Notification hook's. A mark makes the card say it needs you.
+/// stopped on a permission prompt, and the answer it got. A sub-agent's (a
+/// payload with agent_id) is marked on its task. The main agent's own prompt
+/// is the Notification hook's in a terminal; a chat pane's claude sends its
+/// prompts to the relay and fires no Notification, so there the main agent
+/// is marked here: waiting on you, and back at work once denied (an allow
+/// goes on to the tool, whose pretool marks it working).
 fn permission(h: &mut Hook, on: bool) {
     let agent = h.json("agent_id");
     if agent.is_empty() {
+        let k = status::key(&h.ws, &surface()).to_string();
+        if status::read(&h.state, &k).is_some_and(|p| p.is_chat()) {
+            let state = if on { "needs_input" } else { "working" };
+            h.history(state, if on { "chat-permission" } else { "chat-denied" });
+            h.settle(|p| p.state = state.into());
+        }
         return;
     }
     let k = status::key(&h.ws, &surface()).to_string();
@@ -656,6 +665,68 @@ fn stopfail(h: &mut Hook) {
     });
     h.lane_to(&after);
     h.history("idle", "stopfail");
+}
+
+/// `crew-hook chat`: a chat pane's relay saying what its turn did, where
+/// no hook of Claude Code's says it. The payload is
+/// `{"session_id", "state": working|idle|failed|limited, "detail"}`:
+/// working when a message goes to claude, idle when a turn was stopped
+/// (Claude Code fires no Stop then), failed when it ended on an error, and
+/// limited when a usage limit stopped it. A completed turn is the Stop
+/// hook's, which also judges whether the turn asked something.
+pub fn chat(h: &mut Hook) {
+    let state = h.json("state");
+    let detail = Some(h.json("detail")).filter(|d| !d.is_empty())
+        .map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect::<String>());
+    let sid = h.json("session_id");
+    let now = crew_core::history::now_ms();
+    match state.as_str() {
+        "working" => {
+            h.history("working", "chat-sent");
+            h.settle(|p| {
+                p.state = "working".into();
+                p.question = None;
+                p.asked = None;
+                p.review = false;
+                p.limited = None;
+                p.bg_only = false;
+            });
+        }
+        "idle" | "failed" => {
+            h.history("idle", if state == "idle" { "chat-stopped" } else { "chat-failed" });
+            h.settle(|p| {
+                p.state = "idle".into();
+                p.question = None;
+                p.asked = None;
+            });
+        }
+        "limited" => {
+            // StopFailure may have said it first, with the window and reset
+            // the status line's limits give: that record stays.
+            let cache = crew_core::limits::read(&h.state);
+            let (window, resets) = crew_core::limits::stopped_by(cache.as_ref(), "rate_limit", now / 1000);
+            h.history("idle", "chat-limited");
+            h.settle(|p| {
+                p.state = "idle".into();
+                p.question = None;
+                p.asked = None;
+                if p.limited.as_ref().is_none_or(|l| l.session != sid) {
+                    p.limited = Some(status::Limited {
+                        error: "rate_limit".into(),
+                        session: sid.clone(),
+                        at: now,
+                        window: window.map(String::from),
+                        resets_at: resets.map(|r| r * 1000),
+                        tries: 0,
+                        next_try: None,
+                        gave_up: None,
+                        detail,
+                    });
+                }
+            });
+        }
+        _ => {}
+    }
 }
 
 /// pretool, past seamux-hook.sh's hold test: this pane is at work again, so
@@ -806,6 +877,10 @@ pub fn main(args: &[String]) -> i32 {
         }
         "stopfail" => {
             stopfail(&mut h);
+            String::new()
+        }
+        "chat" => {
+            chat(&mut h);
             String::new()
         }
         "end" => {

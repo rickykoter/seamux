@@ -58,6 +58,9 @@ const ENV = {
   // Authoritative and empty: no lookout, so `diff` falls back to the patch and
   // nothing reaches the machine's real reviews. The review block sets its own.
   LOOKOUT_ENGINE: "",
+  // Authoritative and empty: an ask's pick never runs the machine's seamux
+  // chat-send. The serve section brings a fake one.
+  DEEP_PLAN_CHAT_SEND: "",
   // Every review deep-plan opens asks lookout to link it to its PR in the
   // background (lookout open --link). Here gh is lookout's fake with no map,
   // so it answers nothing, and its sync state and the engine pointer stay
@@ -1935,7 +1938,18 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
 {
   const SV = path.join(TMP, "serve");
   fs.mkdirSync(SV, { recursive: true });
-  const SENV = { ...ENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "4000",
+  // A fake `seamux chat-send`: pane-chat is a chat that takes the pick,
+  // pane-chat-no one that refuses it (exit 4), any other pane no chat (3).
+  const CHATSEND = path.join(SV, "fake-chat-send"), CHATLOG = path.join(SV, "chat-send.log");
+  fs.writeFileSync(CHATSEND, [
+    "#!/bin/sh",
+    `printf '%s\\n' "$*" >> '${CHATLOG}'`,
+    'case "$3" in',
+    "  pane-chat) printf 'answered \"%s\" in the chat\\n' \"$5\"; exit 0 ;;",
+    "  pane-chat-no) echo 'chat-send: the chat is not asking a question now' >&2; exit 4 ;;",
+    "  *) echo 'chat-send: not a chat pane' >&2; exit 3 ;;",
+    "esac", ""].join("\n"), { mode: 0o755 });
+  const SENV = { ...ENV, DEEP_PLAN_CHAT_SEND: CHATSEND, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "4000",
     LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk-serve.json"),
     DEEP_PLAN_CONFIRM_GAP_MS: "20",
     DEEP_PLAN_OPENER: "true" };
@@ -2178,6 +2192,23 @@ ok("all increments done: Edit allowed, gate retired", edit(path.join(REPO, "a.tx
         await until(() => /→ Day-of planner only/.test(cap())) && /^typed 2$/m.test(cap()), cap());
       tm("kill-server");
     }
+  }
+  {
+    // A chat pane (crew-core deliver.rs): the pick goes through chat-send,
+    // nothing is typed, and a chat's refusal leaves the pick open.
+    const cenv = Object.fromEntries(Object.entries(SENV).filter(([k]) => !/^(TMUX|TMUX_PANE|SEAMUX_.*)$/.test(k)));
+    const ch = mk({ ...cenv, SEAMUX_PANE_ID: "pane-chat", SEAMUX_WORKSPACE_ID: "ws-chat" });
+    const no = mk({ ...cenv, SEAMUX_PANE_ID: "pane-chat-no", SEAMUX_WORKSPACE_ID: "ws-chat" });
+    g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${no.id}&n=1`);
+    ok("serve (chat): a chat that refuses the pick leaves it open and says to answer in the chat",
+      g.json.ok === false && g.json.delivered === false && /not asking a question now — answer it in the chat/.test(g.json.detail) &&
+      askJson(no.id).answer === null, JSON.stringify(g.json));
+    g = await get(`http://127.0.0.1:${R2.port}/answer?t=${R2.token}&id=${ch.id}&n=2`);
+    const label = askJson(ch.id).options[1].label;
+    ok("serve (chat): a pick on a chat pane answers through seamux chat-send with its label, and is recorded",
+      g.json.ok && g.json.delivered === true && g.json.detail === `answered "${label}" in the chat` &&
+      askJson(ch.id).answer && askJson(ch.id).answer.delivered === true &&
+      fs.readFileSync(CHATLOG, "utf8").includes(`chat-send --pane pane-chat --pick ${label} --by deep-plan --question ${askJson(ch.id).question}`), JSON.stringify(g.json));
   }
   g = await get(`http://127.0.0.1:${R2.port}/review/x-inc1`);
   ok("serve: /review/ without lookout says so", g.status === 404 && /lookout is not installed/.test(g.json.error));

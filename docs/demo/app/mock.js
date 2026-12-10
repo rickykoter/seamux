@@ -35,6 +35,14 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
+// A chat pane's events, as crew-core's chat::model made them from recorded
+// claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
+// commands below play them back.
+import CHAT_SUBAGENT from "../../../app/crates/crew-core/tests/fixtures/chat/subagent.events.jsonl?raw";
+import CHAT_PERMISSION from "../../../app/crates/crew-core/tests/fixtures/chat/permission-turn.events.jsonl?raw";
+import CHAT_QUESTION from "../../../app/crates/crew-core/tests/fixtures/chat/ask-question.events.jsonl?raw";
+import CHAT_HOOK_EVENTS from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.events.jsonl?raw";
+import CHAT_HOOK_STREAM from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.jsonl?raw";
 
 const T0 = Date.now();
 const MIN = 60_000;
@@ -261,9 +269,59 @@ pane(W.api.shell.surface, {
   prompt: () => null,
 });
 
+// A chat pane's own terminal (the Sheet's Terminal toggle): the relay's
+// tmux pane, which shows only what the relay logs.
+// Chats started in the demo (chat_start): the workspace and the pane, kept
+// for the tab's life as the chats themselves are.
+const started = [];
+const STARTED_KEEP = "seamux-demo-chats-started";
+function startedSave() {
+  try {
+    sessionStorage.setItem(STARTED_KEEP, JSON.stringify(started));
+  } catch {
+    // No storage: they last as long as the page.
+  }
+}
+function chatPane(w, surface) {
+  pane(surface, {
+    shell: true,
+    body: () => [
+      zsh(w.title, "seamux chat-relay --pane " + surface.slice(0, 8).toLowerCase() + " -- claude -p --input-format stream-json …"),
+      C.dim("relay: claude started, listening for the app"),
+      C.dim("relay: app attached (full)"),
+    ],
+    prompt: () => null,
+  });
+}
+try {
+  for (const s of JSON.parse(sessionStorage.getItem(STARTED_KEEP) ?? "[]")) {
+    const w = WORKSPACES.find((x) => x.id === s.ws);
+    if (w) {
+      started.push(s);
+      chatPane(w, s.surface);
+    }
+  }
+} catch {
+  // Nothing kept.
+}
+for (const w of WORKSPACES) {
+  if (!w.chat) continue;
+  pane(w.chat.surface, {
+    shell: true,
+    body: () => [
+      zsh(w.title, "seamux chat-relay --pane " + w.chat.surface.slice(0, 8).toLowerCase() + " -- claude -p --input-format stream-json …"),
+      C.dim("relay: claude started, listening for the app"),
+      C.dim("relay: app attached (full)"),
+    ],
+    prompt: () => null,
+  });
+}
+
 const THEME = { background: "#17181b", foreground: "#d8d8dc", cursor: "#d8d8dc" };
 
 function screenLines(p) {
+  // A chat handed to its terminal: Claude's own screen, not the relay's.
+  if (chats.get(p.surface)?.terminal) return [...p.extra, ...(p.spin ? p.spin() : []), ...footer(p.input, "? for shortcuts")];
   if (p.shell) {
     const pr = p.prompt();
     return [...p.body(), ...p.extra, ...(pr === null ? [] : [pr + p.input])];
@@ -275,6 +333,7 @@ function screenLines(p) {
 const plain = (l) => l.replace(/\x1b\[[0-9;]*m/g, "");
 /** wall.rs's clean(): the agent's words, without the prompt box and footer. */
 function tileLines(p) {
+  if (chats.get(p.surface)?.terminal) return [...p.extra, ...(p.spin ? p.spin() : [])].filter((l) => l !== RULE).map(plain).slice(-80);
   const body = [...p.body(), ...p.extra];
   if (p.shell) {
     const pr = p.prompt();
@@ -314,6 +373,29 @@ function tiles() {
       owner: w.agent && w.plan ? w.plan.slug : null,
       outside: false,
     });
+    for (const surface of [...(w.chat ? [w.chat.surface] : []), ...started.filter((s) => s.ws === w.id).map((s) => s.surface)]) {
+      const c = chatOf(surface);
+      out.push({
+        surface,
+        workspace: w.id,
+        workspace_title: w.title,
+        // Handed over to a terminal: the same pane, Claude's own screen.
+        label: c.terminal ? "Claude" : "Chat",
+        cwd: treeOf(w),
+        agent: "claude",
+        state: c.terminal ? (c.termAsk ? "needs_input" : termBusy(c) ? "working" : "idle") : c.pending.size ? "needs_input" : c.running ? "working" : "idle",
+        lines: c.terminal ? tileLines(panes.get(surface)) : [],
+        error: null,
+        color: w.color,
+        since: ago(3),
+        running: null,
+        bell: false,
+        root: treeOf(w),
+        owner: null,
+        outside: false,
+        view: c.terminal ? null : "chat",
+      });
+    }
     if (w.shell) {
       out.push({
         surface: w.shell.surface,
@@ -977,6 +1059,8 @@ function shareLinks() {
   share.linkRo = `${share.url}/#join=${shareToken()}`;
 }
 async function shareStart(surface) {
+  // share_app.rs chat_refusal: a chat's guests' view is still to come.
+  if (isChatPane(surface)) throw "This pane is a chat, and sharing a chat isn't ready yet. Open it in a terminal, then share that pane.";
   if (share.surface && share.surface !== surface && share.status !== "off" && share.status !== "error") throw "Another pane is already shared: stop that share first.";
   share = { ...SHARE_OFF, status: "starting", surface, expiresInS: 12 * 3600 };
   shareEmit();
@@ -1087,6 +1171,7 @@ function reply(surface, text) {
 function key(surface, k) {
   const p = panes.get(surface);
   if (!p) throw "no such surface";
+  if (chats.get(surface)?.terminal) return termKey(chats.get(surface), p, k);
   if (p.question !== undefined && p.question !== null) {
     if (k === "up") p.question = Math.max(0, p.question - 1);
     else if (k === "down") p.question = Math.min(QUESTION.options.length - 1, p.question + 1);
@@ -1105,6 +1190,8 @@ function key(surface, k) {
 function input(surface, text) {
   const p = panes.get(surface);
   if (!p) throw "no such surface";
+  const tc = chats.get(surface);
+  if (tc?.terminal && tc.termAsk && /^[1-9]$/.test(text) && !p.input) return termAnswer(tc, p, Number(text));
   // A digit picks an answer, as Claude's question box takes it, but only
   // before anything is typed: a message's own digits (a port) stay in it.
   if (p.question !== undefined && p.question !== null && /^[1-9]$/.test(text) && !p.input) {
@@ -1145,7 +1232,7 @@ const ptys = new Map();
 /** The workspace a pane's terminal (by pty id) is in. */
 function wsOfPty(id) {
   const t = ptys.get(id);
-  return t ? ws.find((w) => w.surface === t.surface || w.shell?.surface === t.surface) : undefined;
+  return t ? ws.find((w) => w.surface === t.surface || w.shell?.surface === t.surface || w.chat?.surface === t.surface) : undefined;
 }
 let nextPty = 1;
 const enc = new TextEncoder();
@@ -1350,7 +1437,304 @@ const obView = (i) => ({ id: i.id, repo: i.repo, branch: i.branch, brief: i.brie
 const bosunStatus = () =>
   ({ backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: [...panes.keys()][0], state: "idle", session: "bosun", day: bosunDay(0), root: `${HOME}/code` });
 
+// ---------------------------------------------------------------- chat panes
+// chat_app.rs's commands against a fake relay: a chat opens on one finished
+// turn (a subagent's), and each message plays the next recorded turn, which
+// stops at its permission or question card until it is answered. Lines go
+// to the page as the relay sends them: {op:"hello"}, {op:"event",event}.
+const MULTI_Q = { question: "Which checks should run?", header: "Checks", multiSelect: true,
+  options: [{ label: "Unit tests", description: "npm test" }, { label: "Lint", description: "npm run lint" }, { label: "Types", description: "tsc --noEmit" }] };
+// The recorded question turn, asking for any number of picks instead.
+const CHAT_MULTI = CHAT_QUESTION.split("\n").filter(Boolean).map((l) => {
+  const e = JSON.parse(l);
+  if (e.kind === "tool_call" && e.name === "AskUserQuestion") e.input = { questions: [MULTI_Q] };
+  if (e.kind === "question") { e.questions = [MULTI_Q]; e.input = { questions: [MULTI_Q] }; }
+  if (e.kind === "tool_result") e.content = 'The user answered: "Which checks should run?"="Unit tests, Lint".';
+  if (e.kind === "text" || e.kind === "text_delta") e.text = "Running the unit tests and lint.";
+  if (e.kind === "turn_end") e.result = "Running the unit tests and lint.";
+  return JSON.stringify(e);
+}).join("\n");
+// The golden events leave out each one's stream-json line; the relay keeps
+// it on a refusal, so Show raw has it: put it back from the recording.
+const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
+  const e = JSON.parse(l);
+  if (e.kind === "hook_outcome") {
+    const line = CHAT_HOOK_STREAM.split("\n").find((s) => s.includes('"tool_result"') && s.includes(e.tool_use_id));
+    if (line) e.raw = line;
+  }
+  return JSON.stringify(e);
+}).join("\n");
+const chatTurns = () => [CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI];
+const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const chats = new Map();
+let chatNext = 1;
+
+// A pane the world has as a chat that is still one (not handed over).
+const isChatPane = (surface) => (WORKSPACES.some((w) => w.chat?.surface === surface) || started.some((s) => s.surface === surface)) && !chatOf(surface).terminal;
+
+// A relay outlives a reload of the page; so does the demo's chat. Each is
+// kept in sessionStorage (this tab only) after every change, with the rest
+// of a turn that is playing, and comes back on the next load: the page
+// reattaches, replays, and a card still waits for its one answer.
+const CHAT_KEEP = "seamux-demo-chat:";
+
+function chatSave(c) {
+  try {
+    sessionStorage.setItem(CHAT_KEEP + c.surface, JSON.stringify({
+      log: c.log, next: c.next, turns: c.turns, pending: [...c.pending.entries()], queue: c.queue,
+      own: c.own, running: c.running, session: c.session, terminal: c.terminal, rest: c.rest, termAsk: c.termAsk ?? null,
+    }));
+  } catch {
+    // No storage (a private window): the chat lasts as long as the page.
+  }
+}
+
+function chatLoad(surface) {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(CHAT_KEEP + surface) ?? "null");
+    return s && Array.isArray(s.log) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+function chatOf(surface, own) {
+  let c = chats.get(surface);
+  if (!c) {
+    c = { own: own ?? null, surface, log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null, terminal: false, rest: [] };
+    chats.set(surface, c);
+    const kept = chatLoad(surface);
+    if (kept) {
+      Object.assign(c, kept, { pending: new Map(kept.pending), rest: kept.rest ?? [] });
+      // A turn that was playing goes on: from its card once answered, or now.
+      if (c.running) chatStep(c, 60, c.pending.size === 0);
+    } else if (!own) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    else c.session = own;
+  }
+  return c;
+}
+
+// An event into the chat: numbered, kept, and sent to every attached page.
+// Ids get the turn's number, so a turn played twice never repeats one.
+function chatEmit(c, e) {
+  const ev = { ...e, seq: c.next++ };
+  for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent", "task_id"]) {
+    if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
+  }
+  if (ev.kind === "init") {
+    if (c.own) ev.session_id = c.own;
+    c.session = ev.session_id;
+  }
+  if (ev.kind === "permission" || ev.kind === "question") c.pending.set(ev.request_id, ev);
+  c.log.push(ev);
+  chatSave(c);
+  for (const on of c.listeners.values()) on({ op: "event", event: ev });
+  return ev;
+}
+
+// Play a recorded turn: at once (delay 0, the opening history), or paced.
+// A card pauses it until chat_answer; a stop ends it.
+// A chat handed to its terminal: Claude's screen there, driven by keys.
+const termBusy = (c) => (c.termBusyUntil ?? 0) > Date.now();
+function termShow(c, asked, midTurn) {
+  const p = panes.get(c.surface);
+  p.extra = [`$ claude --resume ${c.session ?? ""}`, "", ...say("Picked up the session where the chat left it.")];
+  // The terminal asks again what the withdrawn card asked.
+  c.termAsk = !asked ? null : asked.kind === "question" ? asked.questions?.[0] ?? null
+    : { question: `Allow ${asked.tool ?? "this tool"}: ${asked.input?.command ?? asked.input?.file_path ?? ""}?`, options: [{ label: "Yes" }, { label: "No" }] };
+  if (c.termAsk) {
+    p.extra.push("", `  ${c.termAsk.question}`, ...c.termAsk.options.map((o, i) => `  ${i + 1}. ${o.label}`), "  Type a number to answer.");
+  }
+  if (midTurn && !c.termAsk) termWork(c, p);
+  chatSave(c);
+  push();
+}
+function termWork(c, p) {
+  const started = Date.now();
+  c.termBusyUntil = started + 8000;
+  p.spin = () => (termBusy(c) ? spinner("Working", started, 0.2) : []);
+  push();
+  setTimeout(() => { if (!termBusy(c)) { p.extra.push(...say("Done.")); p.spin = null; push(); } }, 8100);
+}
+function termAnswer(c, p, n) {
+  const o = c.termAsk?.options[n - 1];
+  if (!o) return;
+  p.extra.push(...you(o.label));
+  c.termAsk = null;
+  termWork(c, p);
+}
+function termKey(c, p, k) {
+  if (k === "backspace") p.input = [...p.input].slice(0, -1).join("");
+  else if (k === "enter" && p.input.trim()) {
+    const text = p.input;
+    p.input = "";
+    if (c.termAsk && Number(text) >= 1) return termAnswer(c, p, Number(text));
+    p.extra.push(...you(text));
+    termWork(c, p);
+  }
+}
+
+function chatPlay(c, events, delay = 60) {
+  c.rest = events.filter((e) => e.kind !== "control_ack" && e.kind !== "commands");
+  c.turns++;
+  c.running = true;
+  chatStep(c, delay, true);
+}
+
+// Step through the playing turn's rest (kept on the chat, so a reload can
+// go on with it); `now` false waits for a card's answer before the next.
+function chatStep(c, delay, now) {
+  const step = () => {
+    while (c.rest.length) {
+      const e = chatEmit(c, c.rest.shift());
+      if (e.kind === "permission" || e.kind === "question") { c.playing = step; return; }
+      const wait = delay && e.kind === "status" ? Math.max(delay, 2500) : delay;
+      if (wait) { c.playing = step; setTimeout(() => c.playing === step && step(), wait); return; }
+    }
+    c.running = false;
+    c.playing = null;
+    chatSave(c);
+    const q = c.queue.find((x) => !x.held);
+    if (q) {
+      c.queue = c.queue.filter((x) => x !== q);
+      chatEmit(c, { kind: "unqueued", id: q.id, sent: true });
+      chatStart(c, q.text, q.sender);
+    }
+  };
+  if (now) step();
+  else c.playing = step;
+}
+
+function chatStart(c, text, sender) {
+  chatEmit(c, { kind: "sent", id: `m${c.next}`, text, ...(sender ? { sender } : {}) });
+  const turns = chatTurns();
+  // The opening history was turn 1: the first message plays turns[0].
+  chatPlay(c, chatLines(turns[(c.turns - 1) % turns.length]));
+}
+
+const chatHandlers = {
+  // chat_app.rs terminal_runs: a session a terminal runs is reopened there.
+  chat_start: ({ workspaceId, resume }) => {
+    const live = WORKSPACES.some((w) => w.agent && SESS[w.key] === resume) || [...chats.values()].some((c) => c.terminal && c.session === resume);
+    if (resume && live) throw "a terminal runs that session now: reopen that terminal as a chat instead";
+    if (resume && [...chats.values()].some((c) => !c.terminal && c.session === resume)) throw "a chat runs that session now: it is open in its own pane";
+    const w = ws.find((x) => x.id === workspaceId);
+    if (!w) throw "no such workspace";
+    const surface = `C0FFEE${String(chatNext++).padStart(2, "0")}-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, "0")}`;
+    started.push({ ws: w.id, surface });
+    startedSave();
+    chatPane(w, surface);
+    const c = chatOf(surface, resume ?? `5e55${String(chatNext).padStart(4, "0")}-0000-4000-8000-${String(Date.now()).slice(-12)}`);
+    if (resume) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    // Counted as the opening turn, so its first message plays turns[0].
+    else c.turns = 1;
+    push();
+    return surface;
+  },
+  chat_attach: ({ surfaceId, after, onEvent }) => {
+    const c = chatOf(surfaceId);
+    const id = chatNext++;
+    const send = (m) => onEvent?.onmessage?.(m);
+    send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
+           pending: [...c.pending.values()], queue: c.queue, running: c.running });
+    for (const e of c.log) if (after == null || e.seq > after) send({ op: "event", event: e });
+    c.listeners.set(id, send);
+    return id;
+  },
+  chat_reset: () => { for (const c of chats.values()) c.listeners.clear(); return null; },
+  chat_detach: ({ id }) => { for (const c of chats.values()) c.listeners.delete(id); return null; },
+  chat_send: ({ surfaceId, text, sender }) => {
+    const c = chatOf(surfaceId);
+    if (c.running) {
+      const q = { id: `q${c.next}`, text, held: false, sender: sender ?? null };
+      c.queue.push(q);
+      chatEmit(c, { kind: "queued", ...q });
+      return { queued: q.id };
+    }
+    chatStart(c, text, sender);
+    return {};
+  },
+  chat_answer: ({ surfaceId, requestId, by }) => {
+    const c = chatOf(surfaceId);
+    if (!c.pending.has(requestId)) throw "already answered";
+    c.pending.delete(requestId);
+    chatEmit(c, { kind: "answered", request_id: requestId, ...(by ? { by } : {}) });
+    // A stop in the meantime ends the turn: the step runs only if it is
+    // still the one playing.
+    const go = c.playing;
+    if (go) setTimeout(() => c.playing === go && go(), 60);
+    return {};
+  },
+  chat_interrupt: ({ surfaceId }) => {
+    const c = chatOf(surfaceId);
+    if (!c.running) return {};
+    for (const id of c.pending.keys()) chatEmit(c, { kind: "cancelled", request_id: id });
+    c.pending.clear();
+    c.playing = null;
+    c.rest = [];
+    c.running = false;
+    chatEmit(c, { kind: "turn_end", status: "interrupted", reason: "aborted_streaming", duration_ms: 900, num_turns: 1 });
+    for (const q of c.queue) q.held = true;
+    chatSave(c);
+    return {};
+  },
+  chat_cancel: ({ surfaceId, id }) => {
+    const c = chatOf(surfaceId);
+    if (!c.queue.some((q) => q.id === id)) throw `no queued message ${id}`;
+    c.queue = c.queue.filter((q) => q.id !== id);
+    chatEmit(c, { kind: "unqueued", id, sent: false });
+    return {};
+  },
+  chat_send_now: ({ surfaceId, id }) => {
+    const c = chatOf(surfaceId);
+    const q = c.queue.find((x) => x.id === id);
+    if (!q) throw `no queued message ${id}`;
+    c.queue = c.queue.filter((x) => x !== q);
+    if (c.running) chatHandlers.chat_interrupt({ surfaceId });
+    chatEmit(c, { kind: "unqueued", id, sent: true });
+    chatStart(c, q.text, q.sender);
+    return {};
+  },
+  chat_set: () => ({}),
+  // A hand-over: a card that waits or a turn that runs is asked about
+  // first, as chat_app.rs does; then the pane shows Claude's terminal.
+  chat_to_terminal: ({ surfaceId, force }) => {
+    const c = chatOf(surfaceId);
+    if (!force && c.pending.size) throw `confirm: ${c.pending.size === 1 ? "A card waits" : `${c.pending.size} cards wait`} for an answer: the terminal asks again, and the card is withdrawn here.`;
+    if (!force && c.running) throw "confirm: Claude is mid-turn: the turn stops, and the terminal picks up the session where it stopped.";
+    const asked = [...c.pending.values()][0];
+    const midTurn = c.running;
+    if (c.running) chatHandlers.chat_interrupt({ surfaceId });
+    c.pending.clear();
+    c.terminal = true;
+    termShow(c, asked, midTurn);
+    chatSave(c);
+    for (const on of c.listeners.values()) on({ op: "relay_gone" });
+    c.listeners.clear();
+    return null;
+  },
+  chat_from_terminal: ({ surfaceId }) => {
+    const c = chats.get(surfaceId);
+    if (!c?.terminal) throw "this pane is already a chat";
+    // chat_app.rs reopen_refusal, from what the terminal shows.
+    if (c.termAsk) throw "Claude is asking something in the terminal: answer it there first";
+    if (termBusy(c)) throw "Claude is mid-turn: reopen as chat once it is idle";
+    panes.get(surfaceId).extra = [];
+    c.terminal = false;
+    chatSave(c);
+    return null;
+  },
+  chat_restart: ({ surfaceId }) => {
+    const c = chatOf(surfaceId);
+    if (c.running || c.pending.size) throw "restart once Claude is idle and no card waits";
+    return null;
+  },
+  // The demo's relays never go away: a Resume finds one running.
+  chat_resume: () => { throw "the chat is still running"; },
+};
+
 const handlers = {
+  ...chatHandlers,
   bosun_status: bosunStatus,
   bosun_ensure: () => bosunStatus(),
   bosun_log: ({ day } = {}) => {
@@ -1485,9 +1869,15 @@ const handlers = {
     return [
       { id: sid, cwd: treeOf(w), updated: secs(w.since), active: true, label: LABELS[w.key] },
       { id: sid.replace(/^.{4}/, "9e2b"), cwd: treeOf(w), updated: secs(ago(60 * 20)), active: false, label: "earlier: read the checkout code" },
+      // The chat pane's session: the chat runs it, or its terminal does.
+      ...(w.chat && chatOf(w.chat.surface).session ? [{ id: chatOf(w.chat.surface).session, cwd: treeOf(w), updated: secs(ago(3)), active: false, label: "the chat's session" }] : []),
     ];
   },
-  session_resume: () => null,
+  // wall.rs resume: a chat resumes from its own menu, never by typing.
+  session_resume: ({ surfaceId }) => {
+    if (isChatPane(surfaceId)) throw `${surfaceId} is a chat: it resumes from its own menu`;
+    return null;
+  },
   native_session: () => {
     throw "native sessions need the real app";
   },
@@ -1603,6 +1993,12 @@ const handlers = {
   ship_watch_stop: ({ cwd }) => shipWatchStop(cwd),
 
   radar_frame: radarFrame,
+
+  // Full Disk Access (disk_access.rs): the demo's Mac already has it, so the
+  // launch card stays away; its two buttons have nothing to do here.
+  disk_access: () => ({ granted: true, ask: false }),
+  disk_access_open: () => null,
+  disk_access_later: () => null,
 
   doctor_scan: doctorScan,
   doctor_rows: () => ({ rows: doctorRows, live_known: true }),

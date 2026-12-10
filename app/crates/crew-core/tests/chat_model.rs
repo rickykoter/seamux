@@ -1,0 +1,313 @@
+//! chat::model against the fixtures recorded from claude 2.1.337 on Haiku
+//! (tests/fixtures/chat, re-recorded by record.py --write).
+//!
+//! Each fixture has a golden file of the events it makes, without raw lines.
+//! UPDATE_GOLDEN=1 rewrites them; a diff in review then shows exactly what a
+//! parser change moved.
+
+use crew_core::chat::model::{Body, Event, Parser, TurnStatus, VERSION};
+use std::path::PathBuf;
+
+const FIXTURES: &[&str] = &[
+    "permission-turn",
+    "interrupt-stream",
+    "interrupt-permission",
+    "hook-deny",
+    "ask-question",
+    "subagent",
+    "compact",
+];
+
+fn dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat")
+}
+
+fn parse(name: &str) -> Vec<Event> {
+    let text = std::fs::read_to_string(dir().join(format!("{name}.jsonl"))).unwrap();
+    let mut p = Parser::default();
+    text.lines().flat_map(|l| p.line(l)).collect()
+}
+
+fn golden(events: &[Event]) -> String {
+    events
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            e.raw = None;
+            serde_json::to_string(&e).unwrap()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+fn kinds(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| serde_json::to_value(e).unwrap()["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn fixtures_match_their_golden_events() {
+    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    for name in FIXTURES {
+        let got = golden(&parse(name));
+        let path = dir().join(format!("{name}.events.jsonl"));
+        if update {
+            std::fs::write(&path, &got).unwrap();
+            continue;
+        }
+        let want = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{} missing; run with UPDATE_GOLDEN=1", path.display()));
+        assert!(got == want, "{name}: events differ from {} (UPDATE_GOLDEN=1 rewrites it)", path.display());
+    }
+}
+
+#[test]
+fn no_fixture_line_becomes_raw() {
+    for name in FIXTURES {
+        let raws: Vec<_> = parse(name).into_iter().filter(|e| matches!(e.body, Body::Raw { .. })).collect();
+        assert!(raws.is_empty(), "{name}: {} raw event(s), first: {:?}", raws.len(), raws.first().and_then(|e| e.raw.clone()));
+    }
+}
+
+#[test]
+fn each_line_s_first_event_keeps_the_line_and_numbers_run_in_order() {
+    for name in FIXTURES {
+        let text = std::fs::read_to_string(dir().join(format!("{name}.jsonl"))).unwrap();
+        let mut p = Parser::default();
+        let mut seq = 0;
+        for line in text.lines() {
+            for (i, e) in p.line(line).into_iter().enumerate() {
+                assert_eq!(e.seq, seq, "{name}: seq");
+                seq += 1;
+                let whole = matches!(&e.body, Body::Raw { line: l } if l == line.trim());
+                let first_known = i == 0 && !whole;
+                assert_eq!(e.raw.as_deref(), first_known.then_some(line.trim()), "{name}: raw on a line's first event only");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_withdrawn_request_closes_its_card() {
+    let events = parse("interrupt-permission");
+    let asked = events.iter().find_map(|e| match &e.body {
+        Body::Permission { request_id, .. } => Some(request_id.clone()),
+        _ => None,
+    });
+    let cancelled = events.iter().find_map(|e| match &e.body {
+        Body::Cancelled { request_id } => Some(request_id.clone()),
+        _ => None,
+    });
+    assert!(asked.is_some());
+    assert_eq!(cancelled, asked);
+}
+
+#[test]
+fn a_finished_block_names_the_index_its_deltas_streamed_at() {
+    // interrupt-stream's second turn thinks (block 0), then answers (block 1).
+    let events = parse("interrupt-stream");
+    let last_msg = events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.body {
+            Body::Text { message_id, .. } => Some(message_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let pairs: Vec<(String, u64)> = events
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Thinking { message_id, index, .. } if *message_id == last_msg => Some(("thinking".into(), *index)),
+            Body::Text { message_id, index, .. } if *message_id == last_msg => Some(("text".into(), *index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pairs, [("thinking".to_string(), 0), ("text".to_string(), 1)]);
+    for e in &events {
+        if let Body::TextDelta { message_id, index, .. } = &e.body {
+            if *message_id == last_msg {
+                assert_eq!(*index, 1, "the text deltas stream at the index the finished Text names");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_turn_end_says_how_the_turn_ended() {
+    let ends = |name| {
+        parse(name)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Body::TurnEnd { status, .. } => Some(status),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ends("interrupt-stream"), vec![TurnStatus::Interrupted, TurnStatus::Completed]);
+    assert_eq!(ends("interrupt-permission"), vec![TurnStatus::Interrupted]);
+    assert_eq!(ends("hook-deny"), vec![TurnStatus::Completed]);
+}
+
+#[test]
+fn a_permission_request_becomes_a_card_with_its_suggestions() {
+    let e = parse("permission-turn").into_iter().find(|e| matches!(e.body, Body::Permission { .. })).unwrap();
+    let Body::Permission { tool, input, suggestions, blocked_path, tool_use_id, .. } = e.body else { unreachable!() };
+    assert_eq!(tool, "Bash");
+    assert_eq!(input["command"], "touch chat-fixture.txt");
+    assert_eq!(blocked_path.as_deref(), Some("/work/chat-fixture.txt"));
+    assert!(tool_use_id.is_some());
+    let kinds: Vec<_> = suggestions.as_array().unwrap().iter().map(|s| s["type"].as_str().unwrap().to_string()).collect();
+    assert_eq!(kinds, ["addRules", "addDirectories", "setMode"]);
+}
+
+#[test]
+fn ask_user_question_becomes_a_question_not_a_permission() {
+    let events = parse("ask-question");
+    assert!(!events.iter().any(|e| matches!(e.body, Body::Permission { .. })));
+    let q = events.iter().find_map(|e| match &e.body {
+        Body::Question { questions, .. } => Some(questions.clone()),
+        _ => None,
+    });
+    assert!(q.unwrap().as_array().is_some_and(|a| !a.is_empty()));
+}
+
+#[test]
+fn a_hook_deny_comes_before_its_tool_result_with_the_hook_message() {
+    let events = parse("hook-deny");
+    let k = kinds(&events);
+    let deny = k.iter().position(|x| x == "hook_outcome").unwrap();
+    assert_eq!(k[deny + 1], "tool_result");
+    let Body::HookOutcome { decision, reason, .. } = &events[deny].body else { unreachable!() };
+    assert_eq!(decision, "deny");
+    assert!(reason.contains("demo-guard"), "{reason}");
+}
+
+#[test]
+fn subagent_events_carry_their_parent_tool_call() {
+    let events = parse("subagent");
+    let agent_call = events
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::ToolCall { id, name, parent: None, .. } if name == "Agent" || name == "Task" => Some(id.clone()),
+            _ => None,
+        })
+        .expect("the main thread's Agent call");
+    let inside = events.iter().filter(|e| match &e.body {
+        Body::ToolCall { parent, .. } | Body::ToolResult { parent, .. } => parent.as_deref() == Some(agent_call.as_str()),
+        _ => false,
+    });
+    assert!(inside.count() >= 2, "the subagent's own tool call and result name the Agent call as parent");
+    assert!(events.iter().any(|e| matches!(&e.body, Body::Task { phase, .. } if phase == "started")));
+    assert!(events.iter().any(|e| matches!(&e.body, Body::Background { count: 1, .. })));
+}
+
+#[test]
+fn init_arrives_each_turn_and_initialize_lists_commands() {
+    let events = parse("interrupt-stream");
+    assert_eq!(kinds(&events).iter().filter(|k| *k == "init").count(), 2);
+    let events = parse("permission-turn");
+    let cmds = events.iter().find_map(|e| match &e.body {
+        Body::Commands { commands } => Some(commands.clone()),
+        _ => None,
+    });
+    assert!(cmds.unwrap().iter().any(|c| c.name == "compact"));
+    let terminal = events.iter().find_map(|e| match &e.body {
+        Body::Init { terminal_slash_commands, .. } => Some(terminal_slash_commands.clone()),
+        _ => None,
+    });
+    assert!(!terminal.unwrap().is_empty());
+}
+
+#[test]
+fn compaction_is_its_own_event() {
+    let events = parse("compact");
+    assert!(events.iter().any(|e| matches!(&e.body, Body::Compact { trigger, pre_tokens, .. } if trigger == "manual" && *pre_tokens > 0)));
+}
+
+#[test]
+fn an_api_retry_is_its_own_event_not_raw() {
+    let mut p = Parser::default();
+    let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1200,"error_status":529,"error":"overloaded_error","session_id":"s"}"#);
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].body, Body::ApiRetry { attempt: 2, max_retries: 10, retry_delay_ms: 1200, error_status: Some(529), error: Some("overloaded_error".into()) });
+    let v = serde_json::to_value(&e[0]).unwrap();
+    assert_eq!(v["kind"], "api_retry");
+    // A retry without a status (a network error) keeps what it has.
+    let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":null,"error":{"message":"ECONNRESET"}}"#);
+    assert!(matches!(&e[0].body, Body::ApiRetry { error_status: None, error: Some(m), .. } if m.contains("ECONNRESET")));
+}
+
+#[test]
+fn unknown_and_broken_lines_survive_as_raw() {
+    let mut p = Parser::default();
+    let a = p.line(r#"{"type":"brand_new_thing","x":1}"#);
+    let b = p.line("not json");
+    let c = p.line(r#"{"type":"system","subtype":"brand_new_subtype"}"#);
+    for (e, want) in [(&a, r#"{"type":"brand_new_thing","x":1}"#), (&b, "not json"), (&c, r#"{"type":"system","subtype":"brand_new_subtype"}"#)] {
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].body, Body::Raw { line: want.to_string() });
+        assert_eq!(e[0].raw, None, "a raw event holds its line once, in its body");
+    }
+    assert_eq!([a[0].seq, b[0].seq, c[0].seq], [0, 1, 2]);
+    assert!(p.line("   ").is_empty());
+}
+
+#[test]
+fn a_line_whose_first_block_is_unknown_still_keeps_the_line() {
+    let line = r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"brand_new_block"},{"type":"text","text":"hi"}]}}"#;
+    let events = Parser::default().line(line);
+    assert!(matches!(&events[0].body, Body::Raw { line: l } if l == r#"{"type":"brand_new_block"}"#));
+    assert_eq!(events[0].raw.as_deref(), Some(line));
+    assert!(matches!(&events[1].body, Body::Text { text, .. } if text == "hi"));
+    assert_eq!(events[1].raw, None);
+}
+
+#[test]
+fn known_lines_with_nothing_to_show_make_no_event() {
+    let mut p = Parser::default();
+    assert!(p.line(r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#).is_empty());
+    assert!(p.line(r#"{"type":"system","subtype":"thinking_tokens","estimated_tokens":5}"#).is_empty());
+    assert_eq!(p.next_seq(), 0);
+}
+
+#[test]
+fn a_limit_and_an_api_error_end_a_turn_differently() {
+    let mut p = Parser::default();
+    let status = |p: &mut Parser, line: &str| {
+        p.line(line).into_iter().find_map(|e| match e.body {
+            Body::TurnEnd { status, .. } => Some(status),
+            _ => None,
+        })
+    };
+    let limited = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429","duration_ms":1,"num_turns":1}"#;
+    let failed = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"API Error: 529 overloaded","duration_ms":1,"num_turns":1}"#;
+    let quoted = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":500,"result":"upstream said: rate limit config missing","duration_ms":1,"num_turns":1}"#;
+    let usage = r#"{"type":"result","subtype":"success","is_error":true,"result":"Claude usage limit reached. Your limit will reset at 6pm","duration_ms":1,"num_turns":1}"#;
+    let max = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"duration_ms":1,"num_turns":9}"#;
+    assert_eq!(status(&mut p, limited), Some(TurnStatus::Limited));
+    assert_eq!(status(&mut p, failed), Some(TurnStatus::Failed));
+    assert_eq!(status(&mut p, max), Some(TurnStatus::Failed));
+    assert_eq!(status(&mut p, quoted), Some(TurnStatus::Failed));
+    assert_eq!(status(&mut p, usage), Some(TurnStatus::Limited));
+}
+
+#[test]
+fn relay_events_are_numbered_with_the_rest_and_have_no_line() {
+    let mut p = Parser::starting_at(41);
+    let e = p.stamp(Body::Answered { request_id: "r1".into(), by: Some("board".into()) });
+    assert_eq!((e.seq, e.raw.is_none()), (41, true));
+    assert_eq!(p.line(r#"{"type":"system","subtype":"status","status":null}"#)[0].seq, 42);
+}
+
+#[test]
+fn events_round_trip_through_json() {
+    for name in FIXTURES {
+        for e in parse(name) {
+            let back: Event = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+            assert_eq!(back, e, "{name}");
+        }
+    }
+    assert_eq!(VERSION, 1);
+}

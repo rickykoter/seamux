@@ -528,6 +528,8 @@ pub struct Launch {
     pub model: Option<String>,
     /// What the launch left out, and why, for the person to read.
     pub notes: Vec<String>,
+    /// How the pane shows its agent: "chat" for chat_line's launch.
+    pub view: Option<String>,
 }
 
 impl Pick<'_> {
@@ -638,7 +640,7 @@ impl Pick<'_> {
     }
 
     fn launch(&self, line: String, model: Option<String>, notes: Vec<String>) -> Launch {
-        Launch { line, agent: self.agent(), harness: self.harness.name.clone(), profile: self.profile.map(|p| p.name.clone()), model, notes }
+        Launch { line, agent: self.agent(), harness: self.harness.name.clone(), profile: self.profile.map(|p| p.name.clone()), model, notes, view: None }
     }
 
     /// The line a new pane runs.
@@ -713,6 +715,33 @@ impl Pick<'_> {
             cmd.push_str(&format!(" -- {}", sh_quote(t)));
         }
         format!("{}{cmd}", self.exports())
+    }
+
+    /// A chat pane's line: the profile's exports, then `seamux chat-relay`
+    /// running `claude -p` with stream-json both ways, partial messages and
+    /// permission prompts on stdio. `resume` brings a session back. Only
+    /// Claude has the stream-json protocol, so another harness is refused.
+    pub fn chat_line(&self, resume: Option<&str>, model: Option<&str>) -> Result<Launch, String> {
+        if self.harness.kind != Kind::Claude {
+            return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
+        }
+        let mut cmd = format!(
+            "{} chat-relay -- {} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio",
+            sh_quote(&crate::bosun::launch::seamux_bin()),
+            sh_quote(&self.harness.command)
+        );
+        if let Some(id) = resume.map(str::trim).filter(|s| !s.is_empty()) {
+            if !session_ok(Kind::Claude, id) {
+                return Err(format!("not a session id: {id:?}"));
+            }
+            cmd.push_str(&format!(" --resume {}", sh_quote(id)));
+        }
+        if let Some(m) = model {
+            cmd.push_str(&format!(" --model {}", sh_quote(m)));
+        }
+        let mut l = self.launch(format!("{}{cmd}", self.exports()), self.model(model), vec![]);
+        l.view = Some("chat".into());
+        Ok(l)
     }
 
     /// The line that brings a session back, by the id its pane file
@@ -929,7 +958,7 @@ pub fn refusal(pick: &Pick, sandbox: bool, dir: &Path, plan: Option<&str>, ungat
 impl Launch {
     /// Whether the board needs telling: anything but plain Claude.
     pub fn marks(&self, ungated: bool) -> bool {
-        self.agent != "claude" || self.profile.is_some() || ungated
+        self.agent != "claude" || self.profile.is_some() || ungated || self.view.is_some()
     }
 
     /// The line with `seamux models mark …` first, so the pane file names
@@ -955,6 +984,9 @@ impl Launch {
         if ungated {
             m.push_str(" --ungated");
         }
+        if let Some(v) = &self.view {
+            m.push_str(&format!(" --view {}", sh_quote(v)));
+        }
         format!("{m}; {}", self.line)
     }
 }
@@ -973,6 +1005,11 @@ fn session_ok(kind: Kind, id: &str) -> bool {
 /// No file, or one that names neither, is plain Claude, and then the
 /// registry is not read. `dir` places the repo's models file.
 pub fn resume_for(pane: Option<&crate::status::Pane>, session: Option<&str>, dir: Option<&Path>) -> Result<String, String> {
+    if pane.is_some_and(|p| p.is_chat()) {
+        if let Some(e) = dir.and_then(chat_refusal) {
+            return Err(e);
+        }
+    }
     let plain = ran(pane).0.as_deref().unwrap_or("claude") == "claude" && ran(pane).1.is_none();
     let reg = if plain { Registry::load_from(None, None)? } else { Registry::load(dir)? };
     // A sandboxed worktree runs only Claude on Anthropic (D8): a session
@@ -985,6 +1022,71 @@ pub fn resume_for(pane: Option<&crate::status::Pane>, session: Option<&str>, dir
         }
     }
     resume_in(&reg, pane, session)
+}
+
+/// `resume_for`, brought back as a chat (`chat`) or a terminal, whatever
+/// the pane was: a hand-over between the two. The pane's harness and
+/// profile stay; the launch's mark sets the pane's view again.
+pub fn resume_as(pane: Option<&crate::status::Pane>, session: Option<&str>, dir: Option<&Path>, chat: bool) -> Result<String, String> {
+    let mut p = pane.cloned().unwrap_or_else(|| crate::status::Pane::new("", ""));
+    p.view = chat.then(|| "chat".to_string());
+    resume_for(Some(&p), session, dir)
+}
+
+/// The chat pane whose relay runs `session` now, among the pane files in
+/// `dir`: its id. A chat whose relay is gone runs nothing.
+pub fn live_chat_of(dir: &Path, session: &str) -> Option<String> {
+    live_chat_in(dir, session, crate::chat::relay::socket_path)
+}
+
+/// `live_chat_of`, with where each pane's relay listens given (tests).
+fn live_chat_in(dir: &Path, session: &str, socket: impl Fn(&str) -> std::path::PathBuf) -> Option<String> {
+    let session = session.trim();
+    if session.is_empty() {
+        return None;
+    }
+    crate::status::all(dir).into_iter()
+        .filter(|p| p.is_chat() && p.session == session)
+        .find(|p| std::os::unix::net::UnixStream::connect(socket(&p.surface)).is_ok())
+        .map(|p| p.surface)
+}
+
+/// Why `session` can't be brought back elsewhere: a chat runs it now.
+fn running_chat(session: Option<&str>) -> Result<(), String> {
+    match session.and_then(|s| live_chat_of(&crate::status::pane_dir(), s)) {
+        Some(pane) => Err(format!("a chat runs that session now (pane {}): open it there, or open that chat in a terminal", &pane[..pane.len().min(8)])),
+        None => Ok(()),
+    }
+}
+
+/// Why a chat pane can't start in `top`, if it can't: a sandboxed
+/// worktree's panes attach into the sandbox, where the relay's socket on the
+/// host and the app would not meet.
+pub fn chat_refusal(top: &Path) -> Option<String> {
+    chat_refusal_if(sandboxed(top), top)
+}
+
+fn chat_refusal_if(sandboxed: bool, top: &Path) -> Option<String> {
+    sandboxed.then(|| format!("{} runs in a sandbox, and chat panes don't run in one yet: open a terminal pane instead", top.display()))
+}
+
+/// The marked line a new chat pane runs in `dir`, on the harness or profile
+/// named (plain Claude when neither): refused in a sandboxed worktree and
+/// for a harness that isn't Claude. `model` is the model to ask for.
+pub fn chat_launch(dir: &Path, harness: Option<&str>, profile: Option<&str>, model: Option<&str>, resume: Option<&str>) -> Result<String, String> {
+    if let Some(e) = chat_refusal(dir) {
+        return Err(e);
+    }
+    running_chat(resume)?;
+    let reg = Registry::load(Some(dir))?;
+    // A session brought back as a chat keeps the harness and profile it ran
+    // on, unless others are named.
+    let was = resume.filter(|_| harness.is_none() && profile.is_none()).and_then(|id| pane_of_session(&crate::status::pane_dir(), id));
+    let (h, p) = ran(was.as_ref());
+    let pick = pick_for(&reg, harness.or(h.as_deref()), profile.or(p.as_deref()))?;
+    // The mark links a configDir profile's settings in, and marks the pane
+    // ungated when it can't, as for a terminal launch.
+    Ok(pick.chat_line(resume, model)?.mark_first(false))
 }
 
 /// The harness and profile a pane file names, blanks as none.
@@ -1003,6 +1105,10 @@ pub fn resume_in(reg: &Registry, pane: Option<&crate::status::Pane>, session: Op
         if !session_ok(pick.harness.kind, id) {
             return Err(format!("not a session id: {id:?}"));
         }
+    }
+    // A chat pane comes back as a chat, on the same profile.
+    if pane.is_some_and(|p| p.is_chat()) {
+        return Ok(pick.chat_line(session, None)?.mark_first(ungated));
     }
     Ok(pick.resume_line(session, None).mark_first(ungated))
 }
@@ -1168,6 +1274,8 @@ pub fn pane_of_session(dir: &Path, session: &str) -> Option<crate::status::Pane>
 /// the app's native session): its harness comes from the pane file that
 /// recorded it, if one still does.
 pub fn resume_session(session: Option<&str>, dir: Option<&Path>) -> Result<String, String> {
+    // One session runs in one place: not beside a live chat of it.
+    running_chat(session)?;
     let pane = session.and_then(|id| pane_of_session(&crate::status::pane_dir(), id));
     resume_for(pane.as_ref(), session, dir)
 }
@@ -1178,7 +1286,7 @@ pub fn resume_session(session: Option<&str>, dir: Option<&Path>) -> Result<Strin
 /// the launch line and must never stop it.
 fn mark(args: &[&str]) -> i32 {
     let mut it = args.iter();
-    let (mut agent, mut model, mut harness, mut profile, mut ungated) = (None, None, None, None, false);
+    let (mut agent, mut model, mut harness, mut profile, mut ungated, mut view) = (None, None, None, None, false, None);
     while let Some(a) = it.next() {
         match *a {
             "--agent" => agent = it.next().map(|s| s.to_string()),
@@ -1186,6 +1294,7 @@ fn mark(args: &[&str]) -> i32 {
             "--harness" => harness = it.next().map(|s| s.to_string()),
             "--profile" => profile = it.next().map(|s| s.to_string()),
             "--ungated" => ungated = true,
+            "--view" => view = it.next().map(|s| s.to_string()),
             _ => {}
         }
     }
@@ -1229,6 +1338,8 @@ fn mark(args: &[&str]) -> i32 {
         p.harness = harness;
         p.profile = profile;
         p.ungated = ungated;
+        // Every mark sets it again: a handover to a terminal marks without it.
+        p.view = view;
     });
     0
 }
@@ -1849,7 +1960,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
 
     #[test]
     fn a_profile_resumes_with_its_env() {
-        let d = dir("resume");
+        let d = dir("profile-resume");
         let r = Registry::load_from(Some(&write(&d.0, "u.json", router())), None).unwrap();
         let l = r.pick(Some("local")).unwrap().resume_line(Some("abc"), None);
         assert!(l.line.starts_with("export ANTHROPIC_BASE_URL="), "{}", l.line);
@@ -2089,6 +2200,87 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         // A profile the file no longer has is an error, not plain Claude.
         p.profile = Some("gone".into());
         assert!(resume_in(&reg, Some(&p), Some(id)).unwrap_err().contains("no profile named \"gone\""));
+    }
+
+    #[test]
+    fn a_chat_pane_starts_and_comes_back_as_a_chat_under_its_profile() {
+        use crate::status::Pane;
+        let d = dir("chat");
+        let user = d.0.join("models.json");
+        std::fs::write(&user, json!({"schema": SCHEMA, "profiles": {"local": {"harness": "claude", "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000"}, "model": "qwen3:8b"}}}).to_string()).unwrap();
+        let reg = Registry::load_from(Some(&user), None).unwrap();
+        let id = "21b4ad73-7b2a-4926-a7dc-33f10ebfac32";
+        let l = reg.pick(None).unwrap().chat_line(None, Some("haiku")).unwrap();
+        assert_eq!(l.view.as_deref(), Some("chat"));
+        let line = l.marked_line(false);
+        assert!(line.contains(" models mark --agent claude --harness claude --model haiku --view chat; "), "{line}");
+        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku"), "{line}");
+        // A chat pane's file brings it back as a chat, with its profile's env.
+        let mut p = Pane { view: Some("chat".into()), ..Pane::new("W", "P") };
+        p.harness = Some("claude".into());
+        p.profile = Some("local".into());
+        let back = resume_in(&reg, Some(&p), Some(id)).unwrap();
+        assert!(back.contains("--profile local") && back.contains("--view chat") && back.contains("export ANTHROPIC_BASE_URL="), "{back}");
+        assert!(back.contains(&format!("--permission-prompt-tool stdio --resume {id}")), "{back}");
+        assert!(resume_in(&reg, Some(&p), Some("x; rm")).is_err());
+        // A terminal pane's resume marks without view, so a handover clears it.
+        let term = resume_in(&reg, None, Some(id)).unwrap();
+        assert!(!term.contains("--view") && !term.contains("chat-relay"), "{term}");
+        // Only Claude speaks the chat protocol.
+        let agy = Registry::load_from(None, None).unwrap();
+        assert!(agy.pick(Some("agy")).unwrap().chat_line(None, None).unwrap_err().contains("only Claude Code"));
+    }
+
+    #[test]
+    fn a_chat_pane_is_refused_in_a_sandboxed_worktree() {
+        let d = dir("chatsbx");
+        let top = d.0.join("wt");
+        std::fs::create_dir_all(&top).unwrap();
+        let reg = d.0.join("roots");
+        assert!(!sandboxed_in(&reg, &top));
+        std::fs::create_dir_all(&reg).unwrap();
+        std::fs::write(reg.join("x"), format!("ROOT={}\n", top.display())).unwrap();
+        assert!(sandboxed_in(&reg, &top));
+        let e = chat_refusal_if(sandboxed_in(&reg, &top), &top).unwrap();
+        assert!(e.contains("runs in a sandbox") && e.contains("terminal pane"), "{e}");
+        assert!(chat_refusal_if(false, &top).is_none());
+    }
+
+    #[test]
+    fn resume_as_turns_a_chat_into_a_terminal_and_back_on_its_profile() {
+        let reg = Registry::load_from(None, None).unwrap();
+        let id = "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6b";
+        let chat = crate::status::Pane { view: Some("chat".into()), ..crate::status::Pane::new("W", "P") };
+        let mut term = chat.clone();
+        term.view = None;
+        let to_term = resume_in(&reg, Some(&term), Some(id)).unwrap();
+        assert!(!to_term.contains("chat-relay") && !to_term.contains("--view"), "a terminal, its mark clears the view: {to_term}");
+        let to_chat = resume_as(Some(&term), Some(id), None, true).unwrap();
+        assert!(to_chat.contains(" chat-relay -- ") && to_chat.contains("--view chat") && to_chat.contains(id), "{to_chat}");
+        let back = resume_as(Some(&chat), Some(id), None, false).unwrap();
+        assert!(!back.contains("chat-relay") && back.contains(id), "{back}");
+    }
+
+    #[test]
+    fn a_live_chat_is_found_by_its_session_and_a_gone_one_is_not() {
+        let d = dir("livechat");
+        let id = "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6c";
+        let chat = crate::status::Pane { view: Some("chat".into()), session: id.into(), ..crate::status::Pane::new("W", "LIVECHAT1") };
+        crate::status::write(&d.0, &chat);
+        let s = std::path::PathBuf::from(format!("/tmp/livechat-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let at = |_: &str| s.clone();
+        assert_eq!(live_chat_in(&d.0, id, at), None, "no relay answers: not live");
+        let (relay, sock) = crate::deliver::testkit::fake_chat("livechat");
+        let at = |_: &str| sock.clone();
+        assert_eq!(live_chat_in(&d.0, id, at).as_deref(), Some("LIVECHAT1"));
+        assert_eq!(live_chat_in(&d.0, "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6d", at), None, "another session");
+        assert_eq!(live_chat_in(&d.0, "", at), None);
+        let mut term = chat.clone();
+        term.view = None;
+        crate::status::write(&d.0, &term);
+        assert_eq!(live_chat_in(&d.0, id, at), None, "a terminal pane is not a chat");
+        relay.stop();
     }
 
     #[test]

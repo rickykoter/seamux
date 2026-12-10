@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { reflow } from "./reflow";
+
+/** What a refusal the person can override starts with (chat_app.rs CONFIRM). */
+const CONFIRM = "confirm: ";
 import { nearAttend, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
@@ -75,7 +78,8 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
   if (p.agent && p.state !== "ended") {
     const vendor = vendorOf(p.agent, p.model, p.profile);
     const v = vendorTip(p.model, p.profile, p.slots, p.ungated);
-    const who = p.agent === "claude" ? "Claude" : p.agent;
+    // A chat pane says so: beside Claude's terminal it would read the same.
+    const who = p.view === "chat" ? "Chat" : p.agent === "claude" ? "Claude" : p.agent;
     const waiting = p.state === "needs_input";
     const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
     // A working Claude with a task list says how far it is ("3/5").
@@ -119,7 +123,7 @@ class Chat {
 
   /** Keys to the pane: its live terminal. False while it is not up yet. */
   focusTerm(): boolean {
-    if (this.term.isNative()) {
+    if (this.term.isNative() || this.term.isChat()) {
       this.term.focus();
       return this.term.el.contains(document.activeElement);
     }
@@ -136,6 +140,8 @@ class Chat {
   /** For a pane the app cannot draw (not tmux-backed): why. */
   private plain = document.createElement("div");
   private note = document.createElement("span");
+  /** The pane of a chat this sheet just started: shown once it appears. */
+  private want = "";
   surface = "";
   private last = "";
   /** Claude sessions of the shown workspace: resume the newest in a shell, swap to another in Claude. */
@@ -198,6 +204,10 @@ class Chat {
     };
     live(true);
     this.term.onTrouble = (bad) => live(!bad);
+    this.term.onNote = (m) => (this.note.textContent = m);
+    this.term.onHandover = () => {
+      if (this.shown) void this.toTerminal(this.shown, false);
+    };
     this.term.onMode = () => {
       if (!this.shown) return;
       this.drawSessions(this.shown);
@@ -210,7 +220,7 @@ class Chat {
 
   /** A pane that is not tmux-backed has no live terminal here: say so. */
   private drawPlain(_t: Tile): void {
-    const on = this.term.ready() && !this.term.isNative();
+    const on = this.term.ready() && !this.term.isNative() && !this.term.isChat();
     this.plain.hidden = !on;
     if (!on) return;
     const say = document.createElement("p");
@@ -266,6 +276,99 @@ class Chat {
       this.note.textContent = r ? `Resumed ${r.id.slice(0, 8)} as a native session` : "Started a native session";
       this.pickOpen = false;
       this.sessAt = 0;
+    } catch (e) {
+      this.note.textContent = String(e);
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
+  /** Resume `r` as a new chat pane in this workspace, on the profile it ran
+   *  on. Refused while a chat already runs it. */
+  private async chatResume(t: Tile, r: SessionRow): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = `Resuming ${r.id.slice(0, 8)} as a chat…`;
+    try {
+      this.want = await invoke<string>("chat_start", { workspaceId: t.workspace, cwd: r.cwd || t.cwd, harness: null, profile: null, model: null, resume: r.id });
+      this.note.textContent = `Resumed ${r.id.slice(0, 8)} as a chat`;
+      this.takeWant();
+      this.pickOpen = false;
+      this.sessAt = 0;
+    } catch (e) {
+      this.note.textContent = String(e);
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
+  /** Hand chat pane `t` over to a terminal in the same pane. A waiting card
+   *  or a running turn is asked about first (the command's "confirm: "). */
+  private async toTerminal(t: Tile, force: boolean): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = "Opening the chat in a terminal…";
+    try {
+      await invoke("chat_to_terminal", { surfaceId: t.surface, cwd: t.cwd, force });
+      this.note.textContent = "Opened in a terminal";
+    } catch (e) {
+      const m = String(e);
+      if (m.startsWith(CONFIRM)) {
+        const go = document.createElement("button");
+        go.type = "button";
+        go.className = "sheet-btn sheet-chat-handover-go";
+        go.textContent = "Open anyway";
+        go.addEventListener("click", () => void this.toTerminal(t, true));
+        // Escape takes the question back: nothing went, the chat stays.
+        go.addEventListener("keydown", (e) => {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          this.note.textContent = "";
+          this.bar.querySelector<HTMLButtonElement>(".sheet-chat-handover")?.focus();
+        });
+        this.note.replaceChildren(document.createTextNode(m.slice(CONFIRM.length) + " "), go);
+        this.starting = false;
+        this.drawSessions(t);
+        go.focus();
+        return;
+      }
+      this.note.textContent = m;
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
+  /** Reopen terminal pane `t` as a chat in the same pane, at Claude's idle
+   *  prompt. */
+  private async toChat(t: Tile): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = "Reopening as a chat…";
+    try {
+      await invoke("chat_from_terminal", { surfaceId: t.surface, cwd: t.cwd });
+      this.note.textContent = "Reopened as a chat";
+    } catch (e) {
+      this.note.textContent = String(e);
+    }
+    this.starting = false;
+    this.drawSessions(t);
+  }
+
+  /** Start a chat (Claude headless, drawn as a feed here) in this
+   *  workspace. */
+  private async chat(t: Tile): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.drawSessions(t);
+    this.note.textContent = "Starting a chat…";
+    try {
+      this.want = await invoke<string>("chat_start", { workspaceId: t.workspace, cwd: t.cwd, harness: null, profile: null, model: null, resume: null });
+      this.note.textContent = "Started a chat";
+      this.takeWant();
     } catch (e) {
       this.note.textContent = String(e);
     }
@@ -376,7 +479,50 @@ class Chat {
     fresh.addEventListener("click", () => void this.native(t));
     // A start takes seconds: one at a time.
     fresh.disabled = this.starting;
-    const tools: HTMLElement[] = [fresh];
+    // A chat: Claude headless, its feed and composer here.
+    const talk = document.createElement("button");
+    talk.type = "button";
+    talk.className = "sheet-btn icon sheet-chat-talk";
+    talk.title = "New chat: Claude as a conversation, with a composer";
+    talk.setAttribute("aria-label", talk.title);
+    talk.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"));
+    talk.addEventListener("click", () => void this.chat(t));
+    talk.disabled = this.starting;
+    const tools: HTMLElement[] = [fresh, talk];
+    // A chat pane: its relay's terminal beside the feed, on and off.
+    if (t.view === "chat") {
+      const on = this.term.termShown();
+      const tty = document.createElement("button");
+      tty.type = "button";
+      tty.className = "sheet-btn sheet-chat-tty" + (on ? " on" : "");
+      tty.setAttribute("aria-pressed", String(on));
+      tty.title = on ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane";
+      tty.append(mark("M2 3l2.5 2L2 7M5.5 7.5H8"), document.createTextNode("Terminal"));
+      tty.addEventListener("click", () => {
+        this.term.toggleTerm();
+        this.bar.querySelector<HTMLButtonElement>(".sheet-chat-tty")?.focus();
+      });
+      tools.push(tty);
+      // The same session as claude's own terminal, in this pane.
+      const hand = document.createElement("button");
+      hand.type = "button";
+      hand.className = "sheet-btn sheet-chat-handover";
+      hand.title = "Open this chat as a terminal, in the same pane: Claude's own screen, the same session";
+      hand.append(mark("M2 2.5h6v5H2zM3.5 4.5l1 1-1 1"), document.createTextNode("Open in terminal"));
+      hand.disabled = this.starting;
+      hand.addEventListener("click", () => void this.toTerminal(t, false));
+      tools.push(hand);
+    } else if (!inShell && /^claude$/i.test(t.agent ?? "")) {
+      // A terminal Claude: the same session as a chat, at its idle prompt.
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "sheet-btn sheet-chat-reopen";
+      back.title = t.state === "idle" ? "Reopen this session as a chat, in the same pane" : "Reopen as a chat once Claude is idle at its prompt";
+      back.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"), document.createTextNode("Reopen as chat"));
+      back.disabled = this.starting || t.state === "working";
+      back.addEventListener("click", () => void this.toChat(t));
+      tools.push(back);
+    }
     // What the history menu holds besides the conversations.
     const items: HTMLButtonElement[] = [];
     const item = (label: string, title: string, run: () => void, off = false) => {
@@ -425,16 +571,43 @@ class Chat {
       list.setAttribute("role", "menu");
       list.append(...items);
       const busy = !inShell && t.state === "working";
+      const asChat = t.view === "chat";
+      const own = asChat ? this.term.chatSession() : "";
+      const mine = (r: SessionRow): boolean => (asChat && own ? r.id === own : r.active);
       for (const r of rows) {
+        const row = document.createElement("div");
+        row.className = "sheet-chat-sess-row";
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "sheet-chat-sess" + (r.active ? " active" : "");
+        b.className = "sheet-chat-sess" + (mine(r) ? " active" : "");
         b.setAttribute("role", "menuitem");
-        b.textContent = (r.active ? "● " : "") + name(r);
-        b.title = busy ? "Claude is mid-turn in this pane: resume another when it is idle" : `${r.id}\n${r.cwd}`;
-        b.disabled = busy;
-        b.addEventListener("click", () => void this.resume(t, r));
-        list.append(b);
+        b.textContent = (mine(r) ? "● " : "") + name(r);
+        if (asChat) {
+          // A chat pane's own session runs here already; another comes back
+          // as a new chat beside it.
+          b.title = mine(r) ? "This chat runs it" : `Resume as a new chat\n${r.id}\n${r.cwd}`;
+          b.disabled = mine(r) || this.starting;
+          b.addEventListener("click", () => void this.chatResume(t, r));
+        } else {
+          b.title = busy ? "Claude is mid-turn in this pane: resume another when it is idle" : `${r.id}\n${r.cwd}`;
+          b.disabled = busy;
+          b.addEventListener("click", () => void this.resume(t, r));
+        }
+        // The other kind: a terminal from a chat pane, a chat from a terminal.
+        const alt = document.createElement("button");
+        alt.type = "button";
+        alt.className = "sheet-chat-sess alt";
+        alt.setAttribute("role", "menuitem");
+        alt.textContent = asChat ? "as terminal" : "as chat";
+        alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
+        alt.setAttribute("aria-label", `${name(r)}: ${alt.title}`);
+        // This pane's own session runs here already: one session, one place.
+        const here = mine(r) && (asChat || !inShell);
+        if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Reopen as chat moves it";
+        alt.disabled = here || this.starting;
+        alt.addEventListener("click", () => void (asChat ? this.native(t, r) : this.chatResume(t, r)));
+        row.append(b, alt);
+        list.append(row);
       }
       // Escape closes the menu and goes back to its button; arrows walk it.
       list.addEventListener("keydown", (e) => {
@@ -461,7 +634,25 @@ class Chat {
   }
 
   /** Show `t`, with a tab for each of `panes`, the workspace's live panes. */
+  /** Show the chat just started if its pane came before chat_start's
+   *  answer did; else the frame that brings it shows it (show()). */
+  private takeWant(): void {
+    if (!this.want || !this.panes.some((p) => p.surface === this.want)) return;
+    const s = this.want;
+    this.want = "";
+    if (s !== this.surface) this.onPick(s);
+  }
+
   show(t: Tile, panes: Tile[] = [t]): void {
+    // A chat this sheet just started takes the shown pane's place once its
+    // tab exists.
+    if (this.want && panes.some((p) => p.surface === this.want) && t.surface !== this.want) {
+      const s = this.want;
+      this.want = "";
+      this.onPick(s);
+      return;
+    }
+    if (t.surface === this.want) this.want = "";
     this.shown = t;
     this.surface = t.surface;
     this.panes = panes.some((p) => p.surface === t.surface) ? panes : [t, ...panes];
@@ -471,7 +662,7 @@ class Chat {
     // The workspace's swatch leads the row, whatever redrew the rest of it.
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
     if (this.bar.firstChild !== this.wsEl) this.bar.prepend(this.wsEl);
-    this.term.show(t.surface);
+    this.term.show(t.surface, t.view === "chat" ? { cwd: t.cwd } : undefined);
     this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
     this.term.agentState(t.state, t.since);
     this.drawPlain(t);
