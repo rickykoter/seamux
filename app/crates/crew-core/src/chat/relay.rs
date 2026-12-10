@@ -882,13 +882,18 @@ fn turn_prepare(state: &Mutex<State>) -> u64 {
     token
 }
 
-/// turns hook: a turn's after snapshot, on its own thread; then its
-/// Checkpoint, and the queued message a completed turn left waiting.
 /// After [`super::turns::STEER_GRACE`], a steer claude queued but did not
 /// start as its own turn stops holding the queue: the next message goes.
+/// A turn's after snapshot still being taken then is waited out first
+/// (it takes [`super::turns::AFTER_BUDGET`] at most), since its own end
+/// sends nothing while the steer waits.
 fn steer_grace(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>) {
     std::thread::spawn(move || {
         std::thread::sleep(super::turns::STEER_GRACE);
+        let end = std::time::Instant::now() + super::turns::AFTER_BUDGET + std::time::Duration::from_secs(1);
+        while state.lock().unwrap().turns.settling && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let mut st = state.lock().unwrap();
         if st.running || st.ended || st.turns.settling || !st.turns.drop_waiting_steers() {
             return;
@@ -898,6 +903,8 @@ fn steer_grace(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc
     });
 }
 
+/// turns hook: a turn's after snapshot, on its own thread; then its
+/// Checkpoint, and the queued message a completed turn left waiting.
 fn turn_settle(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>, cwd: PathBuf, turn: super::turns::Turn, completed: bool) {
     std::thread::spawn(move || {
         let session = state.lock().unwrap().session_id.clone();
