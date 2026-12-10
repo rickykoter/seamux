@@ -22,6 +22,8 @@ pub struct Options {
     remote: bool,
     /// crew-sandbox is installed.
     sandbox: bool,
+    /// A new session opens as a chat (the setting), not a terminal.
+    chat: bool,
 }
 
 /// One choice in the form's Model row.
@@ -73,6 +75,18 @@ pub async fn new_ws_models(path: String) -> Result<Vec<ModelRow>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// What a new session opens as: "chat" or "terminal" (crew's prefs.json).
+#[tauri::command]
+pub fn new_session_view_get() -> String {
+    crew_core::harness::new_session_view().to_string()
+}
+
+/// Set what a new session opens as, for the app and seamux workspace-open.
+#[tauri::command]
+pub fn new_session_view_set(view: String) -> Result<(), String> {
+    crew_core::harness::set_new_session_view(&view)
+}
+
 /// The repos to offer and the defaults the form starts from.
 #[tauri::command]
 pub async fn new_ws_options() -> Result<Options, String> {
@@ -82,7 +96,7 @@ pub async fn new_ws_options() -> Result<Options, String> {
             .into_iter()
             .map(|r| RepoRow { name: r.name, path: r.path.to_string_lossy().into_owned(), base: r.base })
             .collect();
-        Options { repos, prefix: s.prefix.clone(), remote: s.remote, sandbox: s.bin.join("crew-sandbox").is_file() }
+        Options { repos, prefix: s.prefix.clone(), remote: s.remote, sandbox: s.bin.join("crew-sandbox").is_file(), chat: crew_core::harness::new_session_view() == "chat" }
     })
     .await
     .map_err(|e| e.to_string())
@@ -101,6 +115,9 @@ pub struct Form {
     /// The Model row's pick: a harness or a profile, neither for Claude.
     harness: Option<String>,
     profile: Option<String>,
+    /// Open the session as a chat; the setting when not given.
+    #[serde(default)]
+    chat: Option<bool>,
 }
 
 /// One step's news, as the form draws it.
@@ -139,6 +156,7 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
         remote: form.remote,
         harness: some(form.harness),
         profile: some(form.profile),
+        chat: form.chat.unwrap_or_else(|| crew_core::harness::new_session_view() == "chat"),
         ..Default::default()
     };
     tauri::async_runtime::spawn_blocking(move || {

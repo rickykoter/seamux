@@ -65,6 +65,8 @@ export type Chat = {
   session: string;
   model: string;
   mode: string;
+  /** The mode Claude started in: the pill keeps auto when it was that. */
+  firstMode: string;
   cwd: string;
   version: string;
   commands: Command[];
@@ -107,7 +109,7 @@ export type Chat = {
 
 export function fresh(): Chat {
   return {
-    items: [], last: -1, session: "", model: "", mode: "", cwd: "", version: "",
+    items: [], last: -1, session: "", model: "", mode: "", firstMode: "", cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0,
@@ -294,6 +296,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.session = str(e.session_id) || c.session;
       c.model = str(e.model);
       c.mode = str(e.permission_mode);
+      c.firstMode ||= c.mode;
       c.cwd = str(e.cwd);
       c.version = str(e.claude_code_version);
       c.slash = Array.isArray(e.slash_commands) ? (e.slash_commands as string[]) : c.slash;
@@ -646,6 +649,9 @@ const MODES: Record<string, string> = {
   default: "Ask before edits",
   acceptEdits: "Accept edits",
   plan: "Plan only",
+  auto: "Auto: a classifier decides",
+  manual: "Ask for everything",
+  dontAsk: "Deny what isn't allowed",
   bypassPermissions: "Ask for nothing",
 };
 
@@ -657,6 +663,12 @@ export function modeName(mode: string): string {
 /** The modes the pill offers. Asking for nothing stays out of the pill: it
  *  is chosen where a session starts, on purpose. */
 export const PILL_MODES = ["default", "acceptEdits", "plan"];
+
+/** The pill's modes for a chat that started in `first`: auto stays offered
+ *  once Claude started there (your settings' auto mode), so it can come back. */
+export function pillModes(first: string): string[] {
+  return first === "auto" ? ["auto", ...PILL_MODES] : PILL_MODES;
+}
 
 /** The models the pill offers, by Claude Code's aliases. */
 export const PILL_MODELS = ["opus", "sonnet", "haiku"];

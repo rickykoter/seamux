@@ -13,6 +13,12 @@ import { face, GROUPS, groupOf, jump, ordered, round, WAKE, type GroupId } from 
 import { drawBpmn, xmlOf } from "./bpmnview";
 import { GLYPH, glyphSvg, UNGATED, vendorOf, vendorTip, type Vendor } from "./glyphs";
 import { placeFor } from "./linkroute";
+
+/** What a new session opens as (crew's prefs.json): read again each time
+ *  the History menu opens, so the New workspace form's pick shows here. */
+let newView = "chat";
+const readView = (): Promise<void> => invoke<string>("new_session_view_get").then((v) => void (newView = v), () => {});
+void readView();
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
@@ -467,6 +473,8 @@ class Chat {
    *  stored conversations), and Resume Claude on a shell with one to resume. */
   private drawSessions(t: Tile): void {
     const inShell = !t.agent || t.state === "ended";
+    // A bare shell's resume opens what new sessions open as.
+    const shellChat = inShell && newView === "chat";
     const rows = this.sessions;
     const name = (r: SessionRow) => `${r.label || r.id.slice(0, 8)} · ${ageOf(r.updated)}`;
     this.bar.hidden = false;
@@ -542,10 +550,14 @@ class Chat {
       const go = document.createElement("button");
       go.type = "button";
       go.className = "sheet-btn primary sheet-chat-resume";
-      go.textContent = "Resume Claude";
-      go.title = `claude --resume ${rows[0].id} (${name(rows[0])})`;
-      go.addEventListener("click", () => void this.resume(t, rows[0]));
+      go.textContent = shellChat ? "Resume as chat" : "Resume Claude";
+      go.title = shellChat ? `Resume ${name(rows[0])} as a new chat pane` : `claude --resume ${rows[0].id} (${name(rows[0])})`;
+      go.addEventListener("click", () => void (shellChat ? this.chatResume(t, rows[0]) : this.resume(t, rows[0])));
       tools.push(go);
+      if (shellChat) {
+        item(`Resume in this terminal · ${name(rows[0])}`, `claude --resume ${rows[0].id}, typed into this shell`,
+          () => void this.resume(t, rows[0]), this.starting);
+      }
       item(`Resume natively · ${name(rows[0])}`, `claude --resume ${rows[0].id}, in a tmux session: a real terminal here`,
         () => void this.native(t, rows[0]), this.starting);
     }
@@ -558,6 +570,7 @@ class Chat {
     hist.title = rows.length ? "This workspace's Claude conversations: resume one in the shown pane" : "No stored conversations in this workspace yet";
     hist.disabled = !rows.length && !items.length;
     hist.addEventListener("click", () => {
+      if (!this.pickOpen) void readView().then(() => this.pickOpen && this.drawSessions(t));
       this.pickOpen = !this.pickOpen;
       this.drawSessions(t);
       // The redraw replaced this button: focus goes to the menu, or back to History.
@@ -589,6 +602,12 @@ class Chat {
           b.title = mine(r) ? "This chat runs it" : `Resume as a new chat\n${r.id}\n${r.cwd}`;
           b.disabled = mine(r) || this.starting;
           b.addEventListener("click", () => void this.chatResume(t, r));
+        } else if (shellChat) {
+          // A bare shell, and new sessions open as chats: a row comes back
+          // as a chat; "in terminal" types it into this shell.
+          b.title = `Resume as a new chat\n${r.id}\n${r.cwd}`;
+          b.disabled = this.starting;
+          b.addEventListener("click", () => void this.chatResume(t, r));
         } else {
           b.title = busy ? "Claude is mid-turn in this pane: resume another when it is idle" : `${r.id}\n${r.cwd}`;
           b.disabled = busy;
@@ -599,14 +618,14 @@ class Chat {
         alt.type = "button";
         alt.className = "sheet-chat-sess alt";
         alt.setAttribute("role", "menuitem");
-        alt.textContent = asChat ? "as terminal" : "as chat";
-        alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
+        alt.textContent = asChat ? "as terminal" : shellChat ? "in terminal" : "as chat";
+        alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : shellChat ? `claude --resume ${r.id.slice(0, 8)}, typed into this shell` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
         alt.setAttribute("aria-label", `${name(r)}: ${alt.title}`);
         // This pane's own session runs here already: one session, one place.
         const here = mine(r) && (asChat || !inShell);
         if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Reopen as chat moves it";
         alt.disabled = here || this.starting;
-        alt.addEventListener("click", () => void (asChat ? this.native(t, r) : this.chatResume(t, r)));
+        alt.addEventListener("click", () => void (asChat ? this.native(t, r) : shellChat ? this.resume(t, r) : this.chatResume(t, r)));
         row.append(b, alt);
         list.append(row);
       }

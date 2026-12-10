@@ -722,11 +722,17 @@ impl Pick<'_> {
     /// permission prompts on stdio. `resume` brings a session back. Only
     /// Claude has the stream-json protocol, so another harness is refused.
     pub fn chat_line(&self, resume: Option<&str>, model: Option<&str>) -> Result<Launch, String> {
+        self.chat_line_with(resume, model, None)
+    }
+
+    /// `chat_line`, the relay sending `prompt` as the chat's first message.
+    pub fn chat_line_with(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>) -> Result<Launch, String> {
         if self.harness.kind != Kind::Claude {
             return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
         }
+        let first = prompt.map(str::trim).filter(|p| !p.is_empty()).map(|p| format!(" --prompt {}", sh_quote(p))).unwrap_or_default();
         let mut cmd = format!(
-            "{} chat-relay -- {} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio",
+            "{} chat-relay{first} -- {} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio",
             sh_quote(&crate::bosun::launch::seamux_bin()),
             sh_quote(&self.harness.command)
         );
@@ -1074,6 +1080,11 @@ fn chat_refusal_if(sandboxed: bool, top: &Path) -> Option<String> {
 /// named (plain Claude when neither): refused in a sandboxed worktree and
 /// for a harness that isn't Claude. `model` is the model to ask for.
 pub fn chat_launch(dir: &Path, harness: Option<&str>, profile: Option<&str>, model: Option<&str>, resume: Option<&str>) -> Result<String, String> {
+    chat_launch_with(dir, harness, profile, model, resume, None)
+}
+
+/// `chat_launch`, the chat's first message being `prompt`.
+pub fn chat_launch_with(dir: &Path, harness: Option<&str>, profile: Option<&str>, model: Option<&str>, resume: Option<&str>, prompt: Option<&str>) -> Result<String, String> {
     if let Some(e) = chat_refusal(dir) {
         return Err(e);
     }
@@ -1086,7 +1097,43 @@ pub fn chat_launch(dir: &Path, harness: Option<&str>, profile: Option<&str>, mod
     let pick = pick_for(&reg, harness.or(h.as_deref()), profile.or(p.as_deref()))?;
     // The mark links a configDir profile's settings in, and marks the pane
     // ungated when it can't, as for a terminal launch.
-    Ok(pick.chat_line(resume, model)?.mark_first(false))
+    Ok(pick.chat_line_with(resume, model, prompt)?.mark_first(false))
+}
+
+/// What a new session opens as: "chat" or "terminal", from `view` in
+/// crew's prefs.json (the app's setting); chat when unset or unreadable.
+pub fn new_session_view() -> &'static str {
+    new_session_view_in(&crate::home::crew_home().join("prefs.json"))
+}
+
+pub fn new_session_view_in(prefs: &Path) -> &'static str {
+    let v = std::fs::read_to_string(prefs).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    match v.as_ref().and_then(|v| v.get("newSessionView")).and_then(|v| v.as_str()) {
+        Some("terminal") => "terminal",
+        _ => "chat",
+    }
+}
+
+/// Write the setting `new_session_view` reads, keeping prefs.json's other keys.
+pub fn set_new_session_view(view: &str) -> Result<(), String> {
+    if view != "chat" && view != "terminal" {
+        return Err(format!("a new session opens as chat or terminal, not {view:?}"));
+    }
+    let p = crate::home::crew_home().join("prefs.json");
+    let mut v = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+    v["newSessionView"] = serde_json::json!(view);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// A new session's line in `dir` as a chat (Claude, not in a sandbox); Err
+/// says why a chat can't run there, and the caller starts a terminal.
+pub fn chat_for_new(dir: &Path, harness: Option<&str>, profile: Option<&str>, prompt: Option<&str>) -> Result<String, String> {
+    chat_launch_with(dir, harness, profile, None, None, prompt)
 }
 
 /// The harness and profile a pane file names, blanks as none.
@@ -2229,6 +2276,29 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         // Only Claude speaks the chat protocol.
         let agy = Registry::load_from(None, None).unwrap();
         assert!(agy.pick(Some("agy")).unwrap().chat_line(None, None).unwrap_err().contains("only Claude Code"));
+    }
+
+    #[test]
+    fn a_new_session_opens_as_a_chat_unless_the_setting_says_terminal() {
+        let d = dir("view");
+        let p = d.0.join("prefs.json");
+        assert_eq!(new_session_view_in(&p), "chat", "unset");
+        std::fs::write(&p, "not json").unwrap();
+        assert_eq!(new_session_view_in(&p), "chat", "unreadable");
+        std::fs::write(&p, json!({"newSessionView": "terminal", "other": 1}).to_string()).unwrap();
+        assert_eq!(new_session_view_in(&p), "terminal");
+        std::fs::write(&p, json!({"newSessionView": "chat"}).to_string()).unwrap();
+        assert_eq!(new_session_view_in(&p), "chat");
+    }
+
+    #[test]
+    fn a_chat_line_carries_its_first_prompt_to_the_relay() {
+        let reg = Registry::load_from(None, None).unwrap();
+        let l = reg.pick(None).unwrap().chat_line_with(None, None, Some("fix the -flag, it's broken")).unwrap();
+        let line = l.marked_line(false);
+        assert!(line.contains(r" chat-relay --prompt 'fix the -flag, it'\''s broken' -- claude -p "), "{line}");
+        let blank = reg.pick(None).unwrap().chat_line_with(None, None, Some("  ")).unwrap().marked_line(false);
+        assert!(blank.contains(" chat-relay -- claude -p "), "{blank}");
     }
 
     #[test]
