@@ -66,6 +66,8 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 /** The opening deep-plan's gate writes on every refusal: a contract
  *  (deep-plan/hooks/decide.mjs, "the opening ... is a contract"). */
 const GATE = /deep-plan gate \[([^\]]*)\]: ([^\n]*)/;
+/** How Claude Code opens a tool result a PreToolUse hook refused. */
+const HOOK_ERROR = /^PreToolUse:\w+ hook error:/;
 /** bash-guard's block (bash-guard/hooks/guard_bash.sh). */
 const GUARD = /Blocked by bash-guard: ([^\n]*)(?:\nCommand: ([^\n]*))?/;
 /** What Claude Code writes before a peer's message. */
@@ -296,7 +298,10 @@ export function classify(it: Item): Meaning | null {
   if (it.k !== "tool") return null;
   const refused = it.hook && it.hook.decision !== "allow" && it.hook.decision !== "approve";
   if (refused || it.result?.error) {
-    const words = `${it.hook?.reason ?? ""}\n${it.result?.text ?? ""}`;
+    // Only a hook's words: its reason, or a result Claude Code wrote for a
+    // hook's refusal. A failed command's own output could print a gate line.
+    const out = it.result?.text ?? "";
+    const words = `${it.hook?.reason ?? ""}\n${HOOK_ERROR.test(out) ? out : ""}`;
     const g = GATE.exec(words);
     if (g) {
       const target = str(it.input.file_path) || str(it.input.notebook_path) || str(it.input.command).split("\n")[0];
@@ -390,6 +395,8 @@ export function flowOf(c: Chat, ws: WsView, seen: Set<Phase> = new Set()): Flow 
   const planning = meanings.some((m) => m?.kind === "dp-skill" || m?.kind === "dp-render");
   const edited = tools.some((t) => repoEdit(t, c.cwd));
   const plan = ws.plan && ws.plan.phase !== "closed" ? ws.plan : null;
+  // A plan closed with no PR: past its draft, its page shows how it ended.
+  const closed = ws.plan && ws.plan.phase === "closed" ? ws.plan : null;
   const review = liveReview(ws);
   const pr = ws.pr && ws.pr.n && ws.pr.state !== "closed" ? ws.pr : null;
   const kind: Flow["kind"] = plan || planning ? "plan" : edited ? "quick" : tools.length || all.some((i) => i.k === "text") ? "spike" : "none";
@@ -405,7 +412,7 @@ export function flowOf(c: Chat, ws: WsView, seen: Set<Phase> = new Set()): Flow 
   const delivered = !!plan && (plan.phase === "delivery" || plan.phase === "done");
   // A review with findings open comes first, even on a delivered plan (the
   // delivery review); a plan not known yet drafts only while nothing else is.
-  if (kind === "plan" && !plan && !review && !pr) {
+  if (kind === "plan" && !plan && !closed && !review && !pr) {
     now = "plan";
     target = { kind: "draft" };
   } else if (plan && plan.phase === "review") {
@@ -419,12 +426,13 @@ export function flowOf(c: Chat, ws: WsView, seen: Set<Phase> = new Set()): Flow 
     target = { kind: "ship" };
   } else {
     now = "build";
-    target = plan ? { kind: "page", path: `/plan/${plan.slug}` } : { kind: "quick" };
+    const p = plan ?? closed;
+    target = p ? { kind: "page", path: `/plan/${p.slug}` } : { kind: "quick" };
   }
   const on = new Set<Phase>(seen);
   on.add(now);
   if (kind === "plan") on.add("plan");
-  if (plan && plan.phase !== "review") on.add("build");
+  if ((plan && plan.phase !== "review") || closed) on.add("build");
   if (kind === "quick") on.add("build");
   if (review) on.add("review");
   if (pr || delivered) on.add("ship");

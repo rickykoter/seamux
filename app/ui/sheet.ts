@@ -1032,7 +1032,7 @@ export class Sheet {
     }
     if (show === "wake") this.select(WAKE, true);
     else if (show === "plan") {
-      const plan = this.tabs.find((t) => t.kind === "plan");
+      const plan = planTab(this.tabs);
       if (plan) this.select(plan.key, true);
     }
   }
@@ -1343,7 +1343,7 @@ export class Sheet {
   private pickTab(): void {
     if (this.active && this.tabs.some((t) => t.key === this.active)) return;
     const pages = this.tabs.filter((t) => t.key !== WAKE);
-    const t = pages.find((x) => x.kind === "plan") ?? pages.find((x) => x.waiting) ?? pages[0];
+    const t = planTab(pages) ?? pages.find((x) => x.waiting) ?? pages[0];
     this.select((t ?? this.tabs.find((x) => x.key === WAKE))?.key ?? WAKE);
   }
 
@@ -2166,6 +2166,12 @@ function pageAway(p: { path: string; workspace?: string } | null): Away | null {
 }
 
 /** A page path without its query or fragment: the tab it is. */
+/** The plan's tab: its page, over a chat's plan-before-render surface (a
+ *  "flow:" key, chat_rail.ts), which shares its group. */
+function planTab<T extends { kind: string; key: string }>(tabs: T[]): T | undefined {
+  return tabs.find((t) => t.kind === "plan" && !t.key.startsWith("flow:")) ?? tabs.find((t) => t.kind === "plan");
+}
+
 function bareOf(path: string): string {
   return path.split("#")[0].split("?")[0];
 }

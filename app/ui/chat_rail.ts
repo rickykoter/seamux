@@ -66,10 +66,15 @@ class ChatFlow {
   private views: Views = {};
   private rail = el("nav", "chat-rail");
   private railSig = "";
-  /** The phases each chat pane's rail has shown, by surface. */
+  /** The phases each chat pane's rail has shown, by surface and session. */
   private seen = new Map<string, Set<Phase>>();
-  /** The page each chat pane last followed to, by surface. */
+  /** The page each chat pane last followed to, by surface and session. */
   private went = new Map<string, string>();
+  /** The key both remember by: a new conversation in the same pane (another
+   *  session id) starts its rail and its follow afresh. */
+  private mem(): string {
+    return `${this.surface}\n${this.chat?.session ?? ""}`;
+  }
   private draft = new DraftSurface();
   private spike = new SpikeSurface((t) => this.view?.draft(t));
   private quick = new QuickSurface((t) => this.view?.draft(t));
@@ -173,13 +178,13 @@ class ChatFlow {
       return;
     }
     const ws = this.ws(t);
-    const f = flowOf(c, ws, this.seen.get(this.surface));
-    this.seen.set(this.surface, remember(this.seen.get(this.surface) ?? new Set(), f));
+    const f = flowOf(c, ws, this.seen.get(this.mem()));
+    this.seen.set(this.mem(), remember(this.seen.get(this.mem()) ?? new Set(), f));
     const d = f.kind === "plan" ? draftOf(c) : null;
     this.drawRail(f, ws, d);
     // The surfaces this pane shows or is about to: drawn from the chat now.
     // Only these: each reads the whole chat, and Ship runs deep-plan ship.
-    const now = new Set([ownOf(keyOf(f.target)), ownOf(this.went.get(this.surface))]);
+    const now = new Set([ownOf(keyOf(f.target)), ownOf(this.went.get(this.mem()))]);
     for (const k of now) if (k) this.fill(k, c, ws, d);
     this.follow(f.target);
   }
@@ -207,11 +212,11 @@ class ChatFlow {
     const sheet = this.sheet;
     const key = keyOf(target);
     // Sheet.reset (forget) is the only way a followed surface's tab goes.
-    if (!sheet || !key || this.went.get(this.surface) === key) return;
+    if (!sheet || !key || this.went.get(this.mem()) === key) return;
     const own = ownOf(key);
     if (own) this.tab(sheet, own);
     // No tab for it yet (views:frame has not brought the page): next time.
-    if (sheet.follow(key)) this.went.set(this.surface, key);
+    if (sheet.follow(key)) this.went.set(this.mem(), key);
   }
 
   private drawRail(f: Flow, ws: WsView, d: ReturnType<typeof draftOf> | null): void {

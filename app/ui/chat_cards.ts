@@ -230,6 +230,9 @@ class CheckCard implements Card {
 }
 
 /** The quiz a render left, as cards answered by clicks, with Grade. */
+const quizSig = (quiz: PlanView["quiz"]): string =>
+  JSON.stringify(quiz.map((q) => [q.id, q.prompt, q.options.map((o) => [o.letter, o.text])]));
+
 class QuizCard implements Card {
   el = el("div", "chat-card flow-card flow-quiz");
   private body = el("div", "flow-quiz-qs");
@@ -270,14 +273,24 @@ class QuizCard implements Card {
     }
     if (!p.quiz.length) return;
     this.el.hidden = false;
-    this.ids = p.quiz.map((q) => q.id);
     if (!this.loaded) {
       this.loaded = true;
-      this.body.replaceChildren(...p.quiz.map((q, i) => this.question(q, i)));
+      this.draw(p.quiz);
     }
-    // Past review, the grade passed; a plan closed before it never was.
-    if (p.phase === "closed") this.lock("This plan was closed.");
-    else if (p.phase !== "review") this.lock("Graded: the plan is approved.");
+    // Past review, the grade passed. (A closed plan is not read: flow_plan
+    // refuses it, and the card says so above.)
+    if (p.phase !== "review") this.lock("Graded: the plan is approved.");
+  }
+
+  /** The quiz as drawn: its questions and each option's letter and words.
+   *  An amend can re-render it, with other letters. */
+  private sig = "";
+  private draw(quiz: PlanView["quiz"]): void {
+    this.ids = quiz.map((q) => q.id);
+    this.sig = quizSig(quiz);
+    this.picked.clear();
+    this.grade.disabled = true;
+    this.body.replaceChildren(...quiz.map((q, i) => this.question(q, i)));
   }
 
   private question(q: PlanView["quiz"][number], i: number): HTMLElement {
@@ -312,6 +325,14 @@ class QuizCard implements Card {
     this.grade.disabled = true;
     this.say.textContent = "Grading…";
     try {
+      // The quiz as it stands now: an amend since this card drew it can have
+      // moved the letters, so the picks would grade other answers.
+      const now = await readPlan(this.m.slug, true);
+      if (quizSig(now.quiz) !== this.sig) {
+        this.draw(now.quiz);
+        this.say.textContent = "The plan changed since this card read its quiz: pick your answers again.";
+        return;
+      }
       const answers = this.ids.map((id) => `${id}=${this.picked.get(id)}`);
       const r = await invoke<{ passed: boolean; lines: string[] }>("flow_grade", { slug: this.m.slug, answers });
       if (r.passed) return this.lock("The alignment check passed: the plan is approved.");

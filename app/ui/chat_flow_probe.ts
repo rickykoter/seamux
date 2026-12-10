@@ -45,7 +45,8 @@ const GATE_TEXT =
   "Ask the human. Only once they answer go: deep-plan go coupons next   (or they press the board's \"go\" chip).\n";
 const GATE_UNKNOWN = "deep-plan gate [?]: this command writes into deep-plan's own state; it changes only through the deep-plan CLI, the board or the plan pane. Ask the human.";
 // bash-guard/hooks/guard_bash.sh: a block.
-const GUARD_TEXT = "Blocked by bash-guard: git push --force\nCommand: git push --force origin main\nIf this is intentional, ask the user to run it manually.\n";
+// As Claude Code writes a PreToolUse hook's refusal (fixtures/chat/hook-deny).
+const GUARD_TEXT = "PreToolUse:Bash hook error: Blocked by bash-guard: git push --force\nCommand: git push --force origin main\nIf this is intentional, ask the user to run it manually.\n";
 // crew-core/src/runs/launches.rs's transcript line for a peer's message.
 const PEER_TEXT = 'Another Claude session sent a message:\n<agent-message from="a1">\nrebase onto my branch first\n</agent-message>';
 const PEER_CROSS = '<cross-session-message from="uds:/tmp/cc-socks/1.sock" from-name="claude-chat-ui-b0" from-mode="prompting">\nquiz passed\n</cross-session-message>';
@@ -86,6 +87,11 @@ for (const [name, input] of [
   const b = classify(tool(c, "t2"));
   ok("guard: its reasons and command", b?.kind === "guard" && b.reasons === "git push --force" && b.command === "git push --force origin main", b);
   ok("another hook's refusal means nothing to us", classify(tool(c, "t3")) === null);
+  // A command that fails after printing a gate line is not a refusal.
+  const fake = chat((_, call) => {
+    call("Bash", { command: "cat log.txt; false" }, "deep-plan gate [coupons]: No increment is authorized\n", { error: true });
+  });
+  ok("a failed command's own output that names the gate is not a gate card", classify(tool(fake, "t0")) === null, classify(tool(fake, "t0")));
 }
 
 // ---- classify: peers ----
@@ -254,6 +260,8 @@ for (const [name, input] of [
   ok("a delivered plan whose delivery review has findings open: Review", deliveryReview.now === "review" && sameTarget(deliveryReview.target, { kind: "page", path: "/review/coupons" }) && deliveryReview.entered.includes("ship"), deliveryReview);
   const closedPr = flowOf(c, { ...NONE, plan: plan("implementing", true), pr: { n: "9", state: "closed", ci: "" } });
   ok("a closed PR does not ship", closedPr.now === "build" && !closedPr.entered.includes("ship"), closedPr);
+  const closedPlan = flowOf(c, { ...NONE, plan: plan("closed") });
+  ok("a plan closed with no PR: its page, not the draft", closedPlan.now === "build" && sameTarget(closedPlan.target, { kind: "page", path: "/plan/coupons" }), closedPlan);
 }
 
 // ---- the rail: the phases entered, a step's page, its words ----

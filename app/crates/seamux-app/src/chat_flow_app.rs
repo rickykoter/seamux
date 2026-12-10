@@ -302,6 +302,10 @@ pub async fn flow_finding_op(id: String, item: String, op: String, text: String)
 /// The folder of chart `id`: in the room opened from the worktree `cwd`
 /// sits in, else the only room that has it.
 fn chart_folder(home: &str, id: &str, cwd: &str) -> Option<String> {
+    // An id is one folder's name, never a path: the same rule as a review id.
+    if review_id_ok(id).is_err() {
+        return None;
+    }
     let rooms = crew_store::stores::chart_rooms(home);
     let has = |dir: &str| std::path::Path::new(dir).join(id).join("chart.json").is_file();
     let here = rooms.iter().filter(|(_, d, t)| has(d) && !cwd.is_empty() && (cwd == t || cwd.starts_with(&format!("{}/", t.trim_end_matches('/'))))).max_by_key(|(_, _, t)| t.len());
@@ -436,6 +440,10 @@ mod tests {
         assert_eq!(chart_folder(&h, "flow", "/elsewhere"), None, "two rooms have it and the cwd is in neither");
         assert_eq!(chart_folder(&h, "only-a", "/elsewhere"), Some(format!("{}/only-a", s(&a))));
         assert_eq!(chart_folder(&h, "none", ""), None);
+        // A path is never a chart id, even one that leads to a chart.json.
+        assert_eq!(chart_folder(&h, "../a/only-a", "/elsewhere"), None);
+        assert_eq!(chart_folder(&h, "only-a/..", "/elsewhere"), None);
+        assert_eq!(chart_folder(&h, ".", "/elsewhere"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -425,7 +425,8 @@ export class ChatView {
 
   /** Put `text` in the composer, to edit and send: never sent from here. */
   draft(text: string): void {
-    if (this.box.disabled) return;
+    // The chat is gone (its relay ended): say so, so the card's button is not mute.
+    if (this.box.disabled) return this.onNote("This chat has ended, so nothing was put in its composer. Start a new chat to send it.");
     this.box.value = this.box.value.trim() ? `${this.box.value.replace(/\s+$/, "")}\n\n${text}` : text;
     this.grow();
     this.drawHint();
