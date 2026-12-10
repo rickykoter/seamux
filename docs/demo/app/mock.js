@@ -41,7 +41,8 @@ import { FakeClaude } from "./scrollclaude.mjs";
 import CHAT_SUBAGENT from "../../../app/crates/crew-core/tests/fixtures/chat/subagent.events.jsonl?raw";
 import CHAT_PERMISSION from "../../../app/crates/crew-core/tests/fixtures/chat/permission-turn.events.jsonl?raw";
 import CHAT_QUESTION from "../../../app/crates/crew-core/tests/fixtures/chat/ask-question.events.jsonl?raw";
-import CHAT_HOOK from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.events.jsonl?raw";
+import CHAT_HOOK_EVENTS from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.events.jsonl?raw";
+import CHAT_HOOK_STREAM from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.jsonl?raw";
 
 const T0 = Date.now();
 const MIN = 60_000;
@@ -270,6 +271,39 @@ pane(W.api.shell.surface, {
 
 // A chat pane's own terminal (the Sheet's Terminal toggle): the relay's
 // tmux pane, which shows only what the relay logs.
+// Chats started in the demo (chat_start): the workspace and the pane, kept
+// for the tab's life as the chats themselves are.
+const started = [];
+const STARTED_KEEP = "seamux-demo-chats-started";
+function startedSave() {
+  try {
+    sessionStorage.setItem(STARTED_KEEP, JSON.stringify(started));
+  } catch {
+    // No storage: they last as long as the page.
+  }
+}
+function chatPane(w, surface) {
+  pane(surface, {
+    shell: true,
+    body: () => [
+      zsh(w.title, "seamux chat-relay --pane " + surface.slice(0, 8).toLowerCase() + " -- claude -p --input-format stream-json …"),
+      C.dim("relay: claude started, listening for the app"),
+      C.dim("relay: app attached (full)"),
+    ],
+    prompt: () => null,
+  });
+}
+try {
+  for (const s of JSON.parse(sessionStorage.getItem(STARTED_KEEP) ?? "[]")) {
+    const w = WORKSPACES.find((x) => x.id === s.ws);
+    if (w) {
+      started.push(s);
+      chatPane(w, s.surface);
+    }
+  }
+} catch {
+  // Nothing kept.
+}
 for (const w of WORKSPACES) {
   if (!w.chat) continue;
   pane(w.chat.surface, {
@@ -339,10 +373,10 @@ function tiles() {
       owner: w.agent && w.plan ? w.plan.slug : null,
       outside: false,
     });
-    if (w.chat) {
-      const c = chatOf(w.chat.surface);
+    for (const surface of [...(w.chat ? [w.chat.surface] : []), ...started.filter((s) => s.ws === w.id).map((s) => s.surface)]) {
+      const c = chatOf(surface);
       out.push({
-        surface: w.chat.surface,
+        surface,
         workspace: w.id,
         workspace_title: w.title,
         // Handed over to a terminal: the same pane, Claude's own screen.
@@ -350,7 +384,7 @@ function tiles() {
         cwd: treeOf(w),
         agent: "claude",
         state: c.terminal ? (c.termAsk ? "needs_input" : termBusy(c) ? "working" : "idle") : c.pending.size ? "needs_input" : c.running ? "working" : "idle",
-        lines: c.terminal ? tileLines(panes.get(w.chat.surface)) : [],
+        lines: c.terminal ? tileLines(panes.get(surface)) : [],
         error: null,
         color: w.color,
         since: ago(3),
@@ -1420,13 +1454,23 @@ const CHAT_MULTI = CHAT_QUESTION.split("\n").filter(Boolean).map((l) => {
   if (e.kind === "turn_end") e.result = "Running the unit tests and lint.";
   return JSON.stringify(e);
 }).join("\n");
+// The golden events leave out each one's stream-json line; the relay keeps
+// it on a refusal, so Show raw has it: put it back from the recording.
+const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
+  const e = JSON.parse(l);
+  if (e.kind === "hook_outcome") {
+    const line = CHAT_HOOK_STREAM.split("\n").find((s) => s.includes('"tool_result"') && s.includes(e.tool_use_id));
+    if (line) e.raw = line;
+  }
+  return JSON.stringify(e);
+}).join("\n");
 const chatTurns = () => [CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI];
 const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const chats = new Map();
 let chatNext = 1;
 
 // A pane the world has as a chat that is still one (not handed over).
-const isChatPane = (surface) => WORKSPACES.some((w) => w.chat?.surface === surface) && !chatOf(surface).terminal;
+const isChatPane = (surface) => (WORKSPACES.some((w) => w.chat?.surface === surface) || started.some((s) => s.surface === surface)) && !chatOf(surface).terminal;
 
 // A relay outlives a reload of the page; so does the demo's chat. Each is
 // kept in sessionStorage (this tab only) after every change, with the rest
@@ -1438,7 +1482,7 @@ function chatSave(c) {
   try {
     sessionStorage.setItem(CHAT_KEEP + c.surface, JSON.stringify({
       log: c.log, next: c.next, turns: c.turns, pending: [...c.pending.entries()], queue: c.queue,
-      running: c.running, session: c.session, terminal: c.terminal, rest: c.rest, termAsk: c.termAsk ?? null,
+      own: c.own, running: c.running, session: c.session, terminal: c.terminal, rest: c.rest, termAsk: c.termAsk ?? null,
     }));
   } catch {
     // No storage (a private window): the chat lasts as long as the page.
@@ -1454,17 +1498,18 @@ function chatLoad(surface) {
   }
 }
 
-function chatOf(surface) {
+function chatOf(surface, own) {
   let c = chats.get(surface);
   if (!c) {
-    c = { surface, log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null, terminal: false, rest: [] };
+    c = { own: own ?? null, surface, log: [], next: 0, turns: 0, pending: new Map(), queue: [], running: false, playing: null, listeners: new Map(), session: null, terminal: false, rest: [] };
     chats.set(surface, c);
     const kept = chatLoad(surface);
     if (kept) {
       Object.assign(c, kept, { pending: new Map(kept.pending), rest: kept.rest ?? [] });
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
-    } else chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    } else if (!own) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    else c.session = own;
   }
   return c;
 }
@@ -1476,7 +1521,10 @@ function chatEmit(c, e) {
   for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent", "task_id"]) {
     if (typeof ev[k] === "string" && !["sent", "queued", "unqueued", "answered", "cancelled"].includes(e.kind)) ev[k] = `${ev[k]}-t${c.turns}`;
   }
-  if (ev.kind === "init") c.session = ev.session_id;
+  if (ev.kind === "init") {
+    if (c.own) ev.session_id = c.own;
+    c.session = ev.session_id;
+  }
   if (ev.kind === "permission" || ev.kind === "question") c.pending.set(ev.request_id, ev);
   c.log.push(ev);
   chatSave(c);
@@ -1566,11 +1614,20 @@ function chatStart(c, text, sender) {
 
 const chatHandlers = {
   // chat_app.rs terminal_runs: a session a terminal runs is reopened there.
-  chat_start: ({ resume }) => {
+  chat_start: ({ workspaceId, resume }) => {
     const live = WORKSPACES.some((w) => w.agent && SESS[w.key] === resume) || [...chats.values()].some((c) => c.terminal && c.session === resume);
     if (resume && live) throw "a terminal runs that session now: reopen that terminal as a chat instead";
     if (resume && [...chats.values()].some((c) => !c.terminal && c.session === resume)) throw "a chat runs that session now: it is open in its own pane";
-    return `CHAT-${chatNext++}`;
+    const w = ws.find((x) => x.id === workspaceId);
+    if (!w) throw "no such workspace";
+    const surface = `C0FFEE${String(chatNext++).padStart(2, "0")}-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, "0")}`;
+    started.push({ ws: w.id, surface });
+    startedSave();
+    chatPane(w, surface);
+    const c = chatOf(surface, resume ?? `5e55${String(chatNext).padStart(4, "0")}-0000-4000-8000-${String(Date.now()).slice(-12)}`);
+    if (resume) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    push();
+    return surface;
   },
   chat_attach: ({ surfaceId, after, onEvent }) => {
     const c = chatOf(surfaceId);

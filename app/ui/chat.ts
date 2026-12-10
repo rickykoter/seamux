@@ -253,6 +253,11 @@ export class ChatView {
   }
 
   /** Show chat pane `surface` (its folder `cwd`, for a Resume). */
+  /** The session this chat runs, once its relay said (else ""). */
+  session(): string {
+    return this.c.session ?? "";
+  }
+
   show(surface: string, cwd: string): void {
     this.cwd = cwd;
     if (surface === this.surface) return;
@@ -503,7 +508,7 @@ export class ChatView {
     const arg = toolSummary(t.name, t.input);
     if (arg) d.append(el("code", "chat-card-arg", arg));
     d.append(el("p", "chat-deny-msg", h.message || `The hook said ${t.hook!.decision}.`));
-    d.append(this.rawLink(t.key, () => ({ tool: t.name, input: t.input, hook: t.hook, result: t.result?.text })));
+    d.append(this.rawLink(t.key, () => t.hook!.raw));
     return d;
   }
 

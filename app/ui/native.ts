@@ -1312,6 +1312,11 @@ export class TermSlot {
     } else this.native.stop();
   }
 
+  /** The session the shown chat runs ("" when not a chat, or not known yet). */
+  chatSession(): string {
+    return this.mode === "chat" ? this.chatView?.session() ?? "" : "";
+  }
+
   private useChat(cwd: string): void {
     if (!this.chatView) {
       this.chatView = new ChatView();

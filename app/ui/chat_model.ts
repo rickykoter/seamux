@@ -30,7 +30,7 @@ export type Tool = {
   input: Record<string, unknown>;
   result: { text: string; error: boolean } | null;
   /** A hook refused it (PreToolUse and kin). */
-  hook: { decision: string; reason: string } | null;
+  hook: { decision: string; reason: string; raw: string } | null;
   /** A subagent's or background task's state, from its task events. */
   task: { status: string; description: string; summary: string } | null;
   children: Item[];
@@ -185,6 +185,14 @@ function endCalls(c: Chat, ch: Change): void {
  *  and whether the chat's other state (queue, cards, status, settings) did. */
 export type Change = { items: Set<string>; state: boolean; reset: boolean };
 
+/** What an event came from: claude's stream-json line when the relay kept
+ *  it, else the event as the relay sent it. */
+export function rawOf(e: Ev): string {
+  if (typeof e.raw === "string" && e.raw) return e.raw;
+  const { raw: _, ...ev } = e;
+  return JSON.stringify(ev);
+}
+
 /** Apply one relay line. A line already seen (its seq at or below `last`)
  *  changes nothing. */
 export function apply(c: Chat, line: Line): Change {
@@ -325,7 +333,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
     case "hook_outcome": {
       const t = findTool(c, str(e.tool_use_id));
       if (!t) return;
-      t.hook = { decision: str(e.decision), reason: str(e.reason) };
+      t.hook = { decision: str(e.decision), reason: str(e.reason), raw: rawOf(e) };
       touched(t.key);
       return;
     }
