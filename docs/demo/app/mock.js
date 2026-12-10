@@ -1593,6 +1593,11 @@ const CHAT_DP_CARDS = [
   { kind: "tool_call", id: "dc-gate", name: "Edit", input: { file_path: "/work/web/receipt.ts", old_string: "total", new_string: "total - discount" }, message_id: "dc1" },
   { kind: "hook_outcome", tool_use_id: "dc-gate", decision: "deny", reason: "PreToolUse:Edit hook error: deep-plan gate [coupons-ui]: web/receipt.ts is not in increment 1" },
   { kind: "tool_result", tool_use_id: "dc-gate", content: "deep-plan gate [coupons-ui]: web/receipt.ts is not in increment 1", is_error: true },
+  // bash-guard's block (guard_bash.sh's words): the chat's own refusal card,
+  // with no gate lever on it.
+  { kind: "tool_call", id: "dc-guard", name: "Bash", input: { command: "git checkout -- ." }, message_id: "dc1" },
+  { kind: "hook_outcome", tool_use_id: "dc-guard", decision: "deny", reason: "PreToolUse:Bash hook error: Blocked by bash-guard: git checkout/restore -- (discards uncommitted changes)\nCommand: git checkout -- ." },
+  { kind: "tool_result", tool_use_id: "dc-guard", content: "Blocked by bash-guard: git checkout/restore -- (discards uncommitted changes)\nCommand: git checkout -- .\nIf this is intentional, ask the user to run it manually.", is_error: true },
   { kind: "tool_call", id: "dc-note", name: "Bash", input: { command: "deep-plan note \"the receipt rounds the discount twice\"" }, message_id: "dc1" },
   { kind: "tool_result", tool_use_id: "dc-note", content: "noted n4b7e21 on coupons-ui increment 1" },
   { kind: "tool_call", id: "dc-check", name: "Bash", input: { command: "deep-plan check run coupons-ui 1" }, message_id: "dc1" },

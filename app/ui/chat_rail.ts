@@ -11,7 +11,7 @@ import type { ChatView } from "./chat";
 import type { Sheet } from "./sheet";
 import type { Tile } from "./tiles";
 import type { FamilyBrief } from "./family";
-import { draftOf, flowOf, quickOf, railNote, remember, spikeOf, targetFor, upcoming, type Flow, type Phase, type Target, type WsView } from "./chat_flow";
+import { draftOf, flowOf, quickOf, railNote, remember, spikeOf, targetFor, type Flow, type Phase, type Target, type WsView } from "./chat_flow";
 import { DraftSurface, QuickSurface, ShipSurface, SpikeSurface } from "./chat_phase";
 import { ChatCards } from "./chat_cards";
 import "./chat_flow.css";
@@ -215,12 +215,11 @@ class ChatFlow {
   }
 
   private drawRail(f: Flow, ws: WsView, d: ReturnType<typeof draftOf> | null): void {
-    const next = upcoming(f);
     const note = railNote(f, ws, d);
     // The steps' targets are in it: one rail serves every chat pane, and
     // two panes at the same phase open different pages.
     const targets = f.entered.map((p) => targetFor(p, f, ws));
-    const sig = JSON.stringify([this.surface, f.entered, f.now, next, note, targets]);
+    const sig = JSON.stringify([this.surface, f.entered, f.now, note, targets]);
     if (sig === this.railSig) return;
     this.railSig = sig;
     this.rail.hidden = !f.entered.length;
@@ -229,17 +228,17 @@ class ChatFlow {
       return;
     }
     const steps: Node[] = [];
-    for (const p of [...f.entered, ...next]) {
+    // Only the phases this session entered: a step ahead is not drawn.
+    for (const p of f.entered) {
       if (steps.length) steps.push(el("span", "chat-rail-ln"));
-      const entered = f.entered.includes(p);
-      const cls = p === f.now ? "now" : entered ? "done" : "next";
+      const cls = p === f.now ? "now" : "done";
       const b = el("button", `chat-rail-st ${cls}`);
       b.type = "button";
       b.append(el("i"), document.createTextNode(NAMES[p]));
       if (p === f.now) b.setAttribute("aria-current", "step");
-      const target = entered ? targetFor(p, f, ws) : null;
+      const target = targetFor(p, f, ws);
       b.disabled = !target;
-      b.title = !entered ? `${NAMES[p]}: not yet` : target ? `Show ${NAMES[p]}'s page` : `${NAMES[p]} has no page yet`;
+      b.title = target ? `Show ${NAMES[p]}'s page` : `${NAMES[p]} has no page yet`;
       b.addEventListener("click", () => target && this.open(target));
       steps.push(b);
     }

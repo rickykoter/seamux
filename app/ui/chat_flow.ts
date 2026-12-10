@@ -433,14 +433,6 @@ export function flowOf(c: Chat, ws: WsView, seen: Set<Phase> = new Set()): Flow 
   return { kind, entered: PHASES.filter((p) => on.has(p)), now, target, tags };
 }
 
-/** The steps a plan's rail shows after the ones entered, dimmed, as the
- *  chart drew them: a plan goes on to Ship. A quick fix shows none: Review
- *  and Ship join only if it takes them. */
-export function upcoming(f: Flow): Phase[] {
-  if (f.kind !== "plan") return [];
-  const last = Math.max(...f.entered.map((p) => PHASES.indexOf(p)));
-  return PHASES.slice(last + 1);
-}
 
 /** The page a rail step opens when the person clicks it: the phase's page
  *  as it stands now, or null when that phase has none yet. */

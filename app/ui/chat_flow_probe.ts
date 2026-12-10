@@ -4,7 +4,7 @@
 // spike or a quick fix did. Each tell-tale string is a golden case copied
 // from the tool that prints it. A pure module, which Node runs as TypeScript.
 import { apply, fresh, toolDiff, type Chat, type Item, type Tool } from "./chat_model.ts";
-import { classify, draftOf, editCounts, railNote, targetFor, upcoming, flowOf, peerOf, quickOf, remember, sameTarget, shellWords, spikeOf, type Phase, type WsView } from "./chat_flow.ts";
+import { classify, draftOf, editCounts, railNote, targetFor, flowOf, peerOf, quickOf, remember, sameTarget, shellWords, spikeOf, type Phase, type WsView } from "./chat_flow.ts";
 
 let pass = 0;
 let fail = 0;
@@ -256,15 +256,15 @@ for (const [name, input] of [
   ok("a closed PR does not ship", closedPr.now === "build" && !closedPr.entered.includes("ship"), closedPr);
 }
 
-// ---- the rail: upcoming steps, a step's page, its words ----
+// ---- the rail: the phases entered, a step's page, its words ----
 {
   const c = chat((_, call) => call("Skill", { skill: "deep-plan" }));
   const plan = (phase: string, open = false, n = 2) => ({ slug: "coupons", phase, n, open, done: 1, total: 3 });
   const ws: WsView = { ...NONE, plan: plan("implementing", true) };
   const f = flowOf(c, ws);
-  ok("upcoming: a plan building shows Review and Ship ahead", upcoming(f).join() === "review,ship", upcoming(f));
+  ok("the rail's phases: a plan building has entered Plan and Build, nothing ahead", f.entered.join() === "plan,build", f.entered);
   const q = flowOf(chat((_, call) => call("Edit", { file_path: `${CWD}/a.ts`, old_string: "a", new_string: "b" })), NONE);
-  ok("upcoming: a quick fix shows nothing ahead", upcoming(q).length === 0);
+  ok("the rail's phases: a quick fix has entered Build only", q.entered.join() === "build", q.entered);
   ok("a step's page: Plan opens the plan page, Build too", sameTarget(targetFor("plan", f, ws), { kind: "page", path: "/plan/coupons" }) && sameTarget(targetFor("build", f, ws), { kind: "page", path: "/plan/coupons" }));
   ok("a step's page: Review with no review yet has none", targetFor("review", f, ws) === null);
   const ws2: WsView = { ...ws, reviews: [{ id: "coupons-inc1", open: 0, addressed: 0, since: 4 }] };
