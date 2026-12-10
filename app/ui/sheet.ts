@@ -292,8 +292,23 @@ class Chat {
 
   /** Resume `r` as a new chat pane in this workspace, on the profile it ran
    *  on. Refused while a chat already runs it. */
-  private async chatResume(t: Tile, r: SessionRow): Promise<void> {
-    if (this.starting) return;
+  /** Folders where a chat was refused for running in a sandbox: a bare
+   *  shell there resumes in the terminal. */
+  private noChat = new Set<string>();
+
+  /** A bare shell's resume as a chat; where chats are refused for a
+   *  sandbox, the terminal resume instead, and the shell's buttons say so. */
+  private async shellResume(t: Tile, r: SessionRow): Promise<void> {
+    const e = await this.chatResume(t, r);
+    if (e && /runs in a sandbox/.test(e)) {
+      this.noChat.add(t.cwd);
+      await this.resume(t, r);
+      this.note.textContent = `${this.note.textContent} (chats don't run in a sandbox yet)`;
+    }
+  }
+
+  private async chatResume(t: Tile, r: SessionRow): Promise<string | null> {
+    if (this.starting) return null;
     this.starting = true;
     this.drawSessions(t);
     this.note.textContent = `Resuming ${r.id.slice(0, 8)} as a chat…`;
@@ -305,9 +320,13 @@ class Chat {
       this.sessAt = 0;
     } catch (e) {
       this.note.textContent = String(e);
+      this.starting = false;
+      this.drawSessions(t);
+      return String(e);
     }
     this.starting = false;
     this.drawSessions(t);
+    return null;
   }
 
   /** Hand chat pane `t` over to a terminal in the same pane. A waiting card
@@ -473,8 +492,9 @@ class Chat {
    *  stored conversations), and Resume Claude on a shell with one to resume. */
   private drawSessions(t: Tile): void {
     const inShell = !t.agent || t.state === "ended";
-    // A bare shell's resume opens what new sessions open as.
-    const shellChat = inShell && newView === "chat";
+    // A bare shell's resume opens what new sessions open as, except where a
+    // chat was refused for a sandbox (no tile field says so before).
+    const shellChat = inShell && newView === "chat" && !this.noChat.has(t.cwd);
     const rows = this.sessions;
     const name = (r: SessionRow) => `${r.label || r.id.slice(0, 8)} · ${ageOf(r.updated)}`;
     this.bar.hidden = false;
@@ -552,7 +572,7 @@ class Chat {
       go.className = "sheet-btn primary sheet-chat-resume";
       go.textContent = shellChat ? "Resume as chat" : "Resume Claude";
       go.title = shellChat ? `Resume ${name(rows[0])} as a new chat pane` : `claude --resume ${rows[0].id} (${name(rows[0])})`;
-      go.addEventListener("click", () => void (shellChat ? this.chatResume(t, rows[0]) : this.resume(t, rows[0])));
+      go.addEventListener("click", () => void (shellChat ? this.shellResume(t, rows[0]) : this.resume(t, rows[0])));
       tools.push(go);
       if (shellChat) {
         item(`Resume in this terminal · ${name(rows[0])}`, `claude --resume ${rows[0].id}, typed into this shell`,
@@ -607,7 +627,7 @@ class Chat {
           // as a chat; "in terminal" types it into this shell.
           b.title = `Resume as a new chat\n${r.id}\n${r.cwd}`;
           b.disabled = this.starting;
-          b.addEventListener("click", () => void this.chatResume(t, r));
+          b.addEventListener("click", () => void this.shellResume(t, r));
         } else {
           b.title = busy ? "Claude is mid-turn in this pane: resume another when it is idle" : `${r.id}\n${r.cwd}`;
           b.disabled = busy;

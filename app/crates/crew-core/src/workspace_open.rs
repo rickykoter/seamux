@@ -18,7 +18,8 @@
 //!
 //! The session opens as a chat pane or a terminal as the app's setting says
 //! (crew's prefs.json, newSessionView; chat when unset); `--chat` or
-//! `--terminal` picks for this one. A chat needs Claude and no sandbox:
+//! `--terminal` picks for this one, and `--remote` means a terminal (a chat
+//! has no Remote Control). A chat needs Claude and no sandbox:
 //! otherwise it opens a terminal and says why on stderr. A chat's `--prompt`
 //! is its first message.
 //!
@@ -129,6 +130,9 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         }
     }
     a.path = path.ok_or("which worktree? workspace-open <path>")?;
+    if a.view.as_deref() == Some("chat") && a.remote == Some(true) {
+        return Err("a chat pane has no Remote Control: --chat takes no --remote".into());
+    }
     if a.pane && a.if_missing {
         return Err("--pane adds to the workspace already there, so it takes no --if-missing".into());
     }
@@ -259,7 +263,8 @@ enum Done {
 pub fn main(args: &[String]) -> i32 {
     let a = match parse(args) {
         Ok(mut a) => {
-            let view = a.view.clone().unwrap_or_else(|| crate::harness::new_session_view().to_string());
+            // An explicit --remote wants a terminal: a chat has no Remote Control.
+            let view = a.view.clone().unwrap_or_else(|| if a.remote == Some(true) { "terminal".into() } else { crate::harness::new_session_view().to_string() });
             a.chat = a.command.is_none() && view == "chat";
             a
         }
@@ -361,6 +366,7 @@ mod tests {
         assert!(parse(&s(&["/w/x"])).unwrap().view.is_none());
         let e = parse(&s(&["/w/x", "--command", "c", "--chat"])).unwrap_err();
         assert!(e.contains("--chat or --terminal"), "{e}");
+        assert!(parse(&s(&["/w/x", "--chat", "--remote"])).unwrap_err().contains("no Remote Control"));
     }
 
     fn s(v: &[&str]) -> Vec<String> {

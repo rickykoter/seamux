@@ -235,7 +235,8 @@ pub fn command(s: &Settings, p: &Plan, r: &Request) -> Result<String, String> {
 /// a router profile). Refuses what the harness rules refuse (D2, D8).
 pub fn launch(s: &Settings, p: &Plan, r: &Request) -> Result<(String, Vec<String>), String> {
     let (line, mut notes) = terminal_launch(s, p, r)?;
-    if !r.chat || r.sandbox.is_some() {
+    // An explicit Remote Control wants a terminal: a chat has none.
+    if !r.chat || r.sandbox.is_some() || r.remote == Some(true) {
         return Ok((line, notes));
     }
     // The terminal line's checks passed (D2, D8): the same harness as a chat.
@@ -563,6 +564,9 @@ mod tests {
         let (line, notes) = launch(&s, &p, &r).unwrap();
         assert!(line.contains("--view chat") && line.contains(" chat-relay --prompt 'go on' -- "), "{line}");
         assert!(!line.contains("--remote-control") && notes.is_empty(), "{line} {notes:?}");
+        // Remote Control asked for: a terminal, which has it.
+        let remote = launch(&s, &p, &Request { remote: Some(true), ..r.clone() }).unwrap().0;
+        assert!(remote.contains("--remote-control") && !remote.contains("chat-relay"), "{remote}");
         r.sandbox = Some(SandboxMode::Link);
         assert!(command(&s, &p, &r).unwrap().ends_with(&format!("crew-sandbox attach {}", p.path.display())));
         let _ = std::fs::remove_dir_all(root);
