@@ -161,12 +161,14 @@ function codeBox(code: string): HTMLElement {
   const copy = el("button", "chat-copy", "Copy");
   copy.type = "button";
   copy.title = "Copy this code";
+  let back = 0;
+  const say = (t: string) => {
+    copy.textContent = t;
+    clearTimeout(back);
+    back = window.setTimeout(() => (copy.textContent = "Copy"), 1500);
+  };
   copy.addEventListener("click", () => {
-    void navigator.clipboard.writeText(code).then(
-      () => (copy.textContent = "Copied"),
-      () => (copy.textContent = "Copy failed"),
-    );
-    setTimeout(() => (copy.textContent = "Copy"), 1500);
+    void navigator.clipboard.writeText(code).then(() => say("Copied"), () => say("Copy failed"));
   });
   box.append(el("pre", "chat-code", code), copy);
   return box;

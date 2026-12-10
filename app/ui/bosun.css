@@ -151,8 +151,8 @@
 /* A detail that opens with the line stands in for it: the cut line hides while open. */
 .bosun-rep-fold.repeats[open] > summary .bosun-rep-item-t { display: none; }
 .bosun-rep-fold.repeats > .bosun-rep-detail { margin-top: 0; padding-top: 0; border-top: 0; font-size: inherit; }
-/* A table scrolls sideways in its own box, never the pane. */
 .bosun-md blockquote { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); white-space: pre-wrap; }
+/* A table scrolls sideways in its own box, never the pane. */
 .bosun-md-table { margin: 0 0 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; }
 .bosun-md-table table { border-collapse: collapse; width: 100%; font-size: var(--fs-2); }
 .bosun-md-table th, .bosun-md-table td { padding: 5px 9px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
