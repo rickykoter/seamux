@@ -1,10 +1,10 @@
-//! A chat pane's extras (plan chat-t3): the turn's diff card and Review in
-//! lookout. The git work is crew-core's chat::t3; these commands check what
+//! A chat pane's extras (chat turns): the turn's diff card and Review in
+//! lookout. The git work is crew-core's chat::turns; these commands check what
 //! the page sends and run it off the async runtime.
 
 use std::path::{Path, PathBuf};
 
-use crew_core::chat::t3::{self, Scope};
+use crew_core::chat::turns::{self, Scope};
 use serde_json::{json, Value};
 
 /// The chat's folder, as its init event gave it: an absolute directory.
@@ -40,16 +40,16 @@ pub async fn chat_diff(cwd: String, scope: String, before: Option<String>, after
         // A turn claude died in has no after snapshot: it compares with the
         // worktree as it is now.
         let after = match (scope.as_str(), &before, after) {
-            ("turn", Some(_), None) => Some(t3::snapshot(&dir, t3::DIFF_BUDGET)?),
+            ("turn", Some(_), None) => Some(turns::snapshot(&dir, turns::DIFF_BUDGET)?),
             (_, _, a) => a,
         };
-        let d = t3::diff(&dir, &scope_of(&scope, before, after, commit)?)?;
-        let commits: Vec<Value> = t3::commits(&dir, 20)?.into_iter().map(|(sha, subject)| json!({"sha": sha, "subject": subject})).collect();
+        let d = turns::diff(&dir, &scope_of(&scope, before, after, commit)?)?;
+        let commits: Vec<Value> = turns::commits(&dir, 20)?.into_iter().map(|(sha, subject)| json!({"sha": sha, "subject": subject})).collect();
         let mut v = serde_json::to_value(&d).map_err(|e| e.to_string())?;
         v["commits"] = Value::Array(commits);
         // A turn reverted earlier keeps its Undo on the card.
         if let (Some(s), Some(t)) = (&session, &turn) {
-            v["reverted"] = json!(t3::reverted(&dir, s, t));
+            v["reverted"] = json!(turns::reverted(&dir, s, t));
         }
         Ok(v)
     })
@@ -96,7 +96,7 @@ fn busy_in(h: &Value) -> Option<&'static str> {
 /// Revert chat turn `turn`'s files (`undo`: undo that revert), in session
 /// `session`'s refs, the turn's snapshots being `before` and `after`.
 /// Refused while the chat in pane `surface_id` runs a turn or waits on a
-/// card, and when a file changed since (crew-core chat::t3 names them).
+/// card, and when a file changed since (crew-core chat::turns names them).
 /// Answers {restored, removed}.
 #[tauri::command]
 pub async fn chat_revert(surface_id: String, cwd: String, session: String, turn: String, before: String, after: String, undo: bool) -> Result<Value, String> {
@@ -105,7 +105,7 @@ pub async fn chat_revert(surface_id: String, cwd: String, session: String, turn:
             return Err(why);
         }
         let dir = folder(&cwd)?;
-        let r = if undo { t3::undo_revert(&dir, &session, &turn, &before, &after)? } else { t3::revert(&dir, &session, &turn, &before, &after)? };
+        let r = if undo { turns::undo_revert(&dir, &session, &turn, &before, &after)? } else { turns::revert(&dir, &session, &turn, &before, &after)? };
         serde_json::to_value(&r).map_err(|e| e.to_string())
     })
     .await
@@ -500,7 +500,7 @@ mod tests {
         // A folder of its own: a pid alone can name another run's folder
         // (and its listening socket) under load.
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("t3b-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tub-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("r.sock");
         let _ = std::fs::remove_file(&sock);

@@ -1,9 +1,9 @@
-// chat-t3's extras in the chat view, through chat.ts's ChatExt seam: the
+// a chat pane's turn extras in the chat view, through chat.ts's ChatExt seam: the
 // diff card under each turn that changed files, its picker (the turn,
 // uncommitted, the branch, one commit) and Review in lookout; comments on
 // a diff's lines, which wait in the composer as chips and go with the next
 // message; and Revert (with Undo) of a turn's files. The state is
-// chat_t3_model.ts; the git work is chat_t3_app.rs's.
+// chat_turns_model.ts; the git work is chat_turns_app.rs's.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openPage } from "./panelinks";
 import { linkSheet } from "./sheet";
@@ -15,8 +15,8 @@ import {
   atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REF_KINDS, USAGE_WARN,
   visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath,
   type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
-} from "./chat_t3_model";
-import "./chat_t3.css";
+} from "./chat_turns_model";
+import "./chat_turns.css";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -106,7 +106,7 @@ type VisCard = {
 /** Visual cards kept while off screen; past this, the ones not shown go. */
 const VISUALS_KEPT = 200;
 
-export function chatT3(host: ChatHost): ChatExt {
+export function chatTurns(host: ChatHost): ChatExt {
   const cards = new Map<string, Card>();
   /** Visual cards by tool entry key. */
   const visuals = new Map<string, VisCard>();
@@ -153,18 +153,18 @@ export function chatT3(host: ChatHost): ChatExt {
   /** The stash list under the box: open, and its picked row. */
   let stashOpen = false;
   let stashAt = 0;
-  const stashEl = el("div", "t3-stash");
-  stashEl.id = "t3-stash";
+  const stashEl = el("div", "turn-stash");
+  stashEl.id = "turn-stash";
   stashEl.hidden = true;
-  const toast = el("p", "t3-toast");
+  const toast = el("p", "turn-toast");
   toast.setAttribute("role", "status");
   toast.hidden = true;
   let toastTimer = 0;
-  const effortSel = el("select", "chat-pill t3-effort");
+  const effortSel = el("select", "chat-pill turn-effort");
   effortSel.setAttribute("aria-label", "Effort");
   effortSel.title = "How hard Claude thinks on the turns that follow";
-  effortSel.dataset.k = "t3-effort";
-  const attachBtn = button("chat-pill t3-attach", "", "t3-attach", "Attach images: PNG, JPEG, GIF or WebP (or paste or drop them on the box)");
+  effortSel.dataset.k = "turn-effort";
+  const attachBtn = button("chat-pill turn-attach", "", "turn-attach", "Attach images: PNG, JPEG, GIF or WebP (or paste or drop them on the box)");
   attachBtn.append(icon(IMG_ICON), document.createTextNode("Image"));
   const fileIn = el("input");
   fileIn.type = "file";
@@ -185,13 +185,13 @@ export function chatT3(host: ChatHost): ChatExt {
   const refsOf = new Map<string, { at: number; refs: Promise<Ref[]> }>();
   /** The @ menu: the word it is for, its rows and the picked one. */
   let atMenu: { from: number; q: string; rows: Ref[]; at: number } | null = null;
-  const atEl = el("div", "t3-at");
-  atEl.id = "t3-at";
+  const atEl = el("div", "turn-at");
+  atEl.id = "turn-at";
   atEl.hidden = true;
   atEl.setAttribute("role", "listbox");
   atEl.setAttribute("aria-label", "Plans, reviews, charts, PRs and sessions: Enter or Tab adds one");
-  const usageEl = el("span", "t3-usage");
-  const chipsEl = el("div", "t3-chips");
+  const usageEl = el("span", "turn-usage");
+  const chipsEl = el("div", "turn-chips");
   chipsEl.setAttribute("role", "list");
   chipsEl.setAttribute("aria-label", "Goes with your next message");
   chipsEl.hidden = true;
@@ -217,13 +217,13 @@ export function chatT3(host: ChatHost): ChatExt {
     form?.addEventListener("dragover", (e) => {
       if (!e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
-      form.classList.add("t3-drop");
+      form.classList.add("turn-drop");
     });
     form?.addEventListener("dragleave", (e) => {
-      if (!form.contains(e.relatedTarget as Node | null)) form.classList.remove("t3-drop");
+      if (!form.contains(e.relatedTarget as Node | null)) form.classList.remove("turn-drop");
     });
     form?.addEventListener("drop", (e) => {
-      form.classList.remove("t3-drop");
+      form.classList.remove("turn-drop");
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
@@ -305,28 +305,28 @@ export function chatT3(host: ChatHost): ChatExt {
     if (!m) return;
     atEl.hidden = false;
     if (!m.rows.length) {
-      atEl.replaceChildren(el("div", "t3-at-none", m.q ? `Nothing here matches “${m.q}”` : "No plans, reviews, charts, PRs or other sessions for this worktree"));
+      atEl.replaceChildren(el("div", "turn-at-none", m.q ? `Nothing here matches “${m.q}”` : "No plans, reviews, charts, PRs or other sessions for this worktree"));
       host.box.removeAttribute("aria-activedescendant");
       return;
     }
     atEl.replaceChildren(
-      el("div", "t3-at-h", "↑↓ pick · ↵ or ⇥ add · esc"),
+      el("div", "turn-at-h", "↑↓ pick · ↵ or ⇥ add · esc"),
       ...m.rows.map((r, i) => {
-        const row = el("div", `t3-at-row${i === m.at ? " on" : ""}`);
-        row.id = `t3-at-${i}`;
+        const row = el("div", `turn-at-row${i === m.at ? " on" : ""}`);
+        row.id = `turn-at-${i}`;
         row.setAttribute("role", "option");
         row.setAttribute("aria-selected", String(i === m.at));
-        row.dataset.k = `t3-at:${r.kind}:${r.id}`;
-        const kind = el("span", "t3-at-kind", REF_KINDS[r.kind] ?? r.kind);
+        row.dataset.k = `turn-at:${r.kind}:${r.id}`;
+        const kind = el("span", "turn-at-kind", REF_KINDS[r.kind] ?? r.kind);
         kind.dataset.kind = r.kind;
-        row.append(kind, el("span", "t3-at-t", r.title));
-        if (r.detail) row.append(el("span", "t3-at-d", r.detail));
+        row.append(kind, el("span", "turn-at-t", r.title));
+        if (r.detail) row.append(el("span", "turn-at-d", r.detail));
         row.addEventListener("click", () => takeAt(i));
         return row;
       }),
     );
-    host.box.setAttribute("aria-controls", "t3-at");
-    host.box.setAttribute("aria-activedescendant", `t3-at-${m.at}`);
+    host.box.setAttribute("aria-controls", "turn-at");
+    host.box.setAttribute("aria-activedescendant", `turn-at-${m.at}`);
     atEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   };
 
@@ -430,15 +430,15 @@ export function chatT3(host: ChatHost): ChatExt {
     stashEl.setAttribute("aria-label", "Stashed drafts: Enter brings one back, Delete drops it");
     const now = Date.now();
     stashEl.replaceChildren(
-      el("div", "t3-stash-h", "Stashed drafts · ↵ bring back · ⌫ drop · esc"),
+      el("div", "turn-stash-h", "Stashed drafts · ↵ bring back · ⌫ drop · esc"),
       ...list.map((s, i) => {
         const { text, age } = stashLabel(s, now);
-        const row = el("div", `t3-stash-row${i === stashAt ? " on" : ""}`);
-        row.id = `t3-stash-${i}`;
+        const row = el("div", `turn-stash-row${i === stashAt ? " on" : ""}`);
+        row.id = `turn-stash-${i}`;
         row.setAttribute("role", "option");
         row.setAttribute("aria-selected", String(i === stashAt));
-        row.dataset.k = `t3-stash:${i}`;
-        row.append(el("span", "t3-stash-t", text), el("span", "t3-stash-age", age));
+        row.dataset.k = `turn-stash:${i}`;
+        row.append(el("span", "turn-stash-t", text), el("span", "turn-stash-age", age));
         row.addEventListener("mousedown", (e) => {
           e.preventDefault();
           stashAt = i;
@@ -448,7 +448,7 @@ export function chatT3(host: ChatHost): ChatExt {
       }),
     );
     host.box.setAttribute("aria-controls", stashEl.id);
-    host.box.setAttribute("aria-activedescendant", `t3-stash-${stashAt}`);
+    host.box.setAttribute("aria-activedescendant", `turn-stash-${stashAt}`);
     stashEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   };
 
@@ -535,21 +535,21 @@ export function chatT3(host: ChatHost): ChatExt {
   };
 
   const imgChip = (im: Img) => {
-    const chip = el("span", "t3-chip image");
+    const chip = el("span", "turn-chip image");
     chip.setAttribute("role", "listitem");
-    const th = el("img", "t3-thumb");
+    const th = el("img", "turn-thumb");
     th.src = `data:${im.media_type};base64,${im.data}`;
     th.alt = "";
-    chip.append(th, el("span", "t3-chip-l", `${im.name} · ${sizeText(im.size)}`));
+    chip.append(th, el("span", "turn-chip-l", `${im.name} · ${sizeText(im.size)}`));
     chip.title = im.name;
-    const x = button("t3-chip-x", "", `t3-chip-x:${im.id}`, "Take this image out of the next message");
+    const x = button("turn-chip-x", "", `turn-chip-x:${im.id}`, "Take this image out of the next message");
     x.setAttribute("aria-label", `Take ${im.name} out of the next message`);
     x.append(icon(X_ICON));
     x.addEventListener("click", () => {
       const at = imgs.indexOf(im);
       imgs = imgs.filter((i) => i !== im);
       drawChips();
-      const next = chipsEl.querySelectorAll<HTMLElement>(".t3-chip-x")[Math.min(at, chips.length + imgs.length - 1)];
+      const next = chipsEl.querySelectorAll<HTMLElement>(".turn-chip-x")[Math.min(at, chips.length + imgs.length - 1)];
       (next ?? host.box).focus();
     });
     chip.append(x);
@@ -562,11 +562,11 @@ export function chatT3(host: ChatHost): ChatExt {
     chipsEl.replaceChildren(
       ...imgs.map(imgChip),
       ...chips.map((ch) => {
-        const chip = el("span", `t3-chip ${ch.k}`);
+        const chip = el("span", `turn-chip ${ch.k}`);
         chip.setAttribute("role", "listitem");
-        chip.append(icon(ch.k === "comment" ? NOTE_ICON : ch.k === "ref" ? AT_ICON : BACK_ICON), el("span", "t3-chip-l", chipLabel(ch)));
+        chip.append(icon(ch.k === "comment" ? NOTE_ICON : ch.k === "ref" ? AT_ICON : BACK_ICON), el("span", "turn-chip-l", chipLabel(ch)));
         chip.title = ch.k === "comment" ? ch.c.text : ch.k === "ref" ? ch.r.text : ch.files.join("\n");
-        const x = button("t3-chip-x", "", `t3-chip-x:${ch.id}`, "Take this out of the next message");
+        const x = button("turn-chip-x", "", `turn-chip-x:${ch.id}`, "Take this out of the next message");
         x.setAttribute("aria-label", `Take ${chipLabel(ch)} out of the next message`);
         x.append(icon(X_ICON));
         x.addEventListener("click", () => {
@@ -574,7 +574,7 @@ export function chatT3(host: ChatHost): ChatExt {
           chips = chips.filter((c) => c !== ch);
           drawChips();
           // Focus stays among the chips, or goes back to the box.
-          const next = chipsEl.querySelectorAll<HTMLElement>(".t3-chip-x")[Math.min(at, imgs.length + chips.length - 1)];
+          const next = chipsEl.querySelectorAll<HTMLElement>(".turn-chip-x")[Math.min(at, imgs.length + chips.length - 1)];
           (next ?? host.box).focus();
         });
         chip.append(x);
@@ -725,12 +725,12 @@ export function chatT3(host: ChatHost): ChatExt {
   };
 
   const focusLines = (path: string) =>
-    requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(".t3-lines")].find((x) => x.dataset.k === `t3-lines:${path}`)?.focus());
+    requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(".turn-lines")].find((x) => x.dataset.k === `turn-lines:${path}`)?.focus());
 
   const fileBody = (key: string, fp: FilePatch): HTMLElement => {
-    const pre = el("div", "chat-diff t3-lines");
+    const pre = el("div", "chat-diff turn-lines");
     pre.tabIndex = 0;
-    pre.dataset.k = `t3-lines:${fp.path}`;
+    pre.dataset.k = `turn-lines:${fp.path}`;
     pre.setAttribute("role", "listbox");
     pre.setAttribute("aria-multiselectable", "true");
     pre.setAttribute("aria-label", `${fp.path}: pick lines with the arrows (Shift for more), then Enter to comment`);
@@ -740,7 +740,7 @@ export function chatT3(host: ChatHost): ChatExt {
     const shown = fp.lines.slice(0, FILE_LINES);
     shown.forEach((l, i) => {
       const cls = l.t === "hunk" ? "d-hunk" : l.t === "meta" ? "d-more" : `d-${l.t}`;
-      const row = el("div", `${cls}${i >= lo && i <= hi ? " t3-on" : ""}`, l.t === "hunk" || l.t === "meta" ? l.s : `${l.t === "add" ? "+" : l.t === "del" ? "−" : " "} ${l.s}`);
+      const row = el("div", `${cls}${i >= lo && i <= hi ? " turn-on" : ""}`, l.t === "hunk" || l.t === "meta" ? l.s : `${l.t === "add" ? "+" : l.t === "del" ? "−" : " "} ${l.s}`);
       if (isCode(l.t)) {
         row.dataset.i = String(i);
         row.setAttribute("role", "option");
@@ -790,11 +790,11 @@ export function chatT3(host: ChatHost): ChatExt {
   };
 
   const commentBar = (key: string, fp: FilePatch): HTMLElement => {
-    const bar = el("div", "t3-cbar");
+    const bar = el("div", "turn-cbar");
     const s = sel!;
     const range = commentOn(fp.path, fp.lines, s.i, s.j, "x");
     if (!s.commenting) {
-      const b = button("t3-cbtn", "", "t3-comment", "Comment on these lines (Enter)");
+      const b = button("turn-cbtn", "", "turn-comment", "Comment on these lines (Enter)");
       b.append(icon(NOTE_ICON), document.createTextNode(range ? `Comment on line${range.from === range.to ? "" : "s"} ${rangeText(range)}` : "Comment"));
       b.addEventListener("mousedown", (e) => e.stopPropagation());
       b.addEventListener("click", () => {
@@ -804,13 +804,13 @@ export function chatT3(host: ChatHost): ChatExt {
       bar.append(b);
       return bar;
     }
-    const f = el("form", "t3-cform");
+    const f = el("form", "turn-cform");
     f.addEventListener("mousedown", (e) => e.stopPropagation());
-    const box = el("textarea", "t3-cin");
+    const box = el("textarea", "turn-cin");
     box.rows = 2;
     box.placeholder = "Your comment: it goes with your next message";
     box.setAttribute("aria-label", `Comment on ${fp.path} ${range ? rangeText(range) : ""}`);
-    box.dataset.k = "t3-comment-in";
+    box.dataset.k = "turn-comment-in";
     box.value = s.text;
     box.addEventListener("input", () => sel && (sel.text = box.value));
     box.addEventListener("keydown", (e) => {
@@ -826,9 +826,9 @@ export function chatT3(host: ChatHost): ChatExt {
         focusLines(fp.path);
       }
     });
-    const add = button("t3-cbtn primary", "Add", "t3-comment-add", "Add it to your next message (Enter)");
+    const add = button("turn-cbtn primary", "Add", "turn-comment-add", "Add it to your next message (Enter)");
     add.type = "submit";
-    const no = button("t3-cbtn", "Cancel", "t3-comment-no", "Esc");
+    const no = button("turn-cbtn", "Cancel", "turn-comment-no", "Esc");
     no.addEventListener("click", () => {
       sel = null;
       host.redraw(key);
@@ -855,7 +855,7 @@ export function chatT3(host: ChatHost): ChatExt {
     };
     if (!s.before) {
       const note = snapNote(s);
-      return note ? el("p", "t3-note", note) : none();
+      return note ? el("p", "turn-note", note) : none();
     }
     let card = cards.get(it.key);
     if (!card) {
@@ -869,15 +869,15 @@ export function chatT3(host: ChatHost): ChatExt {
     if (!st.shown && !st.error && (!st.answer || !st.answer.files.length)) return none();
     st.shown = true;
 
-    const box = el("section", `t3-diff${st.reverted ? " reverted" : ""}`);
+    const box = el("section", `turn-diff${st.reverted ? " reverted" : ""}`);
     box.setAttribute("aria-label", "Changes");
-    const head = el("div", "t3-diff-head");
+    const head = el("div", "turn-diff-head");
     const files = st.answer?.files ?? [];
-    head.append(icon(DIFF_ICON), el("span", "t3-diff-t", st.answer ? statLine(files) : st.loading ? "Reading the changes…" : "Changes"));
-    if (st.reverted) head.append(el("span", "t3-tag", "Reverted"));
+    head.append(icon(DIFF_ICON), el("span", "turn-diff-t", st.answer ? statLine(files) : st.loading ? "Reading the changes…" : "Changes"));
+    if (st.reverted) head.append(el("span", "turn-tag", "Reverted"));
 
-    const pick = el("select", "t3-pick");
-    pick.dataset.k = "t3-scope";
+    const pick = el("select", "turn-pick");
+    pick.dataset.k = "turn-scope";
     pick.setAttribute("aria-label", "Show changes from");
     for (const sc of SCOPES) {
       const o = el("option", "", sc.label);
@@ -898,8 +898,8 @@ export function chatT3(host: ChatHost): ChatExt {
     });
     head.append(pick);
     if (st.scope === "commit") {
-      const cm = el("select", "t3-pick t3-commit");
-      cm.dataset.k = "t3-commit";
+      const cm = el("select", "turn-pick turn-commit");
+      cm.dataset.k = "turn-commit";
       cm.setAttribute("aria-label", "Which commit");
       for (const k of st.commits) {
         const o = el("option", "", `${k.sha.slice(0, 7)} ${k.subject}`.slice(0, 72));
@@ -917,7 +917,7 @@ export function chatT3(host: ChatHost): ChatExt {
       });
       head.append(cm);
     }
-    const rv = button("t3-review", "", "t3-review", "Open these changes as a lookout review beside the chat");
+    const rv = button("turn-review", "", "turn-review", "Open these changes as a lookout review beside the chat");
     rv.append(icon(LOOK_ICON), document.createTextNode(st.reviewing ? "Opening…" : "Review in lookout"));
     rv.disabled = !st.answer || !files.length || st.reviewing;
     rv.addEventListener("click", () => void review(it.key, s, st, c.cwd));
@@ -925,7 +925,7 @@ export function chatT3(host: ChatHost): ChatExt {
     // Revert works on the turn's own files: offered on the turn's scope.
     if (st.scope === "turn" && s.after && files.length && c.cwd) {
       const why = notNow(c);
-      const back = button("t3-review t3-revert", "", st.reverted ? "t3-undo" : "t3-revert");
+      const back = button("turn-review turn-revert", "", st.reverted ? "turn-undo" : "turn-revert");
       back.append(icon(BACK_ICON), document.createTextNode(st.busy ? (st.reverted ? "Undoing…" : "Reverting…") : st.reverted ? "Undo revert" : "Revert"));
       back.title = why || (st.reverted ? "Put this turn's changes back" : "Put this turn's files back as they were before it");
       back.disabled = !!why || st.busy;
@@ -937,8 +937,8 @@ export function chatT3(host: ChatHost): ChatExt {
       head.append(back);
       // The reason it is off, said on the card, not only on hover.
       if (why) {
-        const said = el("span", "t3-revert-why", c.running ? "Revert waits for this turn to end" : "Revert waits for the card's answer");
-        said.id = `t3-why-${it.key}`.replace(/[^A-Za-z0-9_-]/g, "_");
+        const said = el("span", "turn-revert-why", c.running ? "Revert waits for this turn to end" : "Revert waits for the card's answer");
+        said.id = `turn-why-${it.key}`.replace(/[^A-Za-z0-9_-]/g, "_");
         back.setAttribute("aria-describedby", said.id);
         head.append(said);
       }
@@ -948,25 +948,25 @@ export function chatT3(host: ChatHost): ChatExt {
     if (st.confirm && st.scope === "turn") {
       const undo = st.confirm === "undo";
       const names = files.map((f) => f.path);
-      const ask = el("div", "t3-confirm");
+      const ask = el("div", "turn-confirm");
       ask.setAttribute("role", "group");
       ask.setAttribute("aria-label", undo ? "Undo the revert?" : "Revert this turn's files?");
       ask.append(
-        el("p", "t3-confirm-t", undo
+        el("p", "turn-confirm-t", undo
           ? `Undo the revert? These ${names.length} file${names.length === 1 ? "" : "s"} go back to how this turn left them:`
           : `Revert ${names.length} file${names.length === 1 ? "" : "s"} to how ${names.length === 1 ? "it was" : "they were"} before this turn? ${names.length === 1 ? "It is" : "They are"} written on disk now; Undo revert puts ${names.length === 1 ? "it" : "them"} back.`),
       );
-      const list = el("ul", "t3-confirm-files");
+      const list = el("ul", "turn-confirm-files");
       for (const n of names) list.append(el("li", "", n));
       ask.append(list);
-      const go = button("t3-cbtn primary", undo ? "Undo revert" : "Revert files", "t3-confirm-go");
-      const no = button("t3-cbtn", "Cancel", "t3-confirm-no", "Esc");
+      const go = button("turn-cbtn primary", undo ? "Undo revert" : "Revert files", "turn-confirm-go");
+      const no = button("turn-cbtn", "Cancel", "turn-confirm-no", "Esc");
       go.disabled = !!notNow(c);
       go.addEventListener("click", () => (notNow(c) ? host.redraw(it.key) : void revert(it.key, s, st, c, undo)));
       const cancel = () => {
         st.confirm = "";
         host.redraw(it.key);
-        requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(".t3-revert")].find((x) => x.closest("section") && x.isConnected)?.focus());
+        requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(".turn-revert")].find((x) => x.closest("section") && x.isConnected)?.focus());
       };
       no.addEventListener("click", cancel);
       ask.addEventListener("keydown", (e) => {
@@ -976,15 +976,15 @@ export function chatT3(host: ChatHost): ChatExt {
           cancel();
         }
       });
-      ask.append(el("div", "t3-confirm-btns"));
+      ask.append(el("div", "turn-confirm-btns"));
       ask.lastElementChild!.append(go, no);
       box.append(ask);
       requestAnimationFrame(() => go.isConnected && !ask.contains(document.activeElement) && go.focus());
     }
 
     if (st.error) {
-      const p = el("p", "t3-note bad", `Couldn't read the changes: ${st.error} `);
-      const again = button("t3-again", "Try again", "t3-again");
+      const p = el("p", "turn-note bad", `Couldn't read the changes: ${st.error} `);
+      const again = button("turn-again", "Try again", "turn-again");
       again.addEventListener("click", () => {
         st.error = "";
         load(it.key, s, st, c);
@@ -992,21 +992,21 @@ export function chatT3(host: ChatHost): ChatExt {
       });
       p.append(again);
       box.append(p);
-    } else if (st.loading && !st.answer) box.append(el("p", "t3-note", "Reading the changes…"));
-    else if (st.answer && !files.length) box.append(el("p", "t3-note", "No changes here."));
+    } else if (st.loading && !st.answer) box.append(el("p", "turn-note", "Reading the changes…"));
+    else if (st.answer && !files.length) box.append(el("p", "turn-note", "No changes here."));
     else if (st.answer) {
       const stats = new Map(files.map((f) => [f.path, f]));
-      const list = el("div", "t3-files");
+      const list = el("div", "turn-files");
       for (const fp of parsePatch(st.answer.patch)) {
         const f = stats.get(fp.path);
         const ok = `${it.key}\n${fp.path}`;
-        const d = el("details", "t3-file");
+        const d = el("details", "turn-file");
         d.open = opened.has(ok);
         const sum = el("summary");
-        sum.dataset.k = `t3-file:${fp.path}`;
-        sum.append(el("span", "t3-path", fp.from ? `${fp.from} → ${fp.path}` : fp.path));
-        if (fp.binary || f?.binary) sum.append(el("span", "t3-n", "binary"));
-        else if (f) sum.append(el("span", "t3-n add", `+${f.add}`), el("span", "t3-n del", `−${f.del}`));
+        sum.dataset.k = `turn-file:${fp.path}`;
+        sum.append(el("span", "turn-path", fp.from ? `${fp.from} → ${fp.path}` : fp.path));
+        if (fp.binary || f?.binary) sum.append(el("span", "turn-n", "binary"));
+        else if (f) sum.append(el("span", "turn-n add", `+${f.add}`), el("span", "turn-n del", `−${f.del}`));
         d.append(sum);
         if (d.open) d.append(fileBody(it.key, fp));
         d.addEventListener("toggle", () => {
@@ -1021,7 +1021,7 @@ export function chatT3(host: ChatHost): ChatExt {
         list.append(d);
       }
       box.append(list);
-      if (st.answer.cut) box.append(el("p", "t3-note", "The diff is cut here: Review in lookout shows all of it."));
+      if (st.answer.cut) box.append(el("p", "turn-note", "The diff is cut here: Review in lookout shows all of it."));
     }
     return box;
   };
@@ -1043,23 +1043,23 @@ export function chatT3(host: ChatHost): ChatExt {
       had.el.classList.toggle("drawing", v.state === "drawing");
       return had.el;
     }
-    const card = el("figure", `t3-visual${v.state === "drawing" ? " drawing" : ""}${v.state === "refused" ? " refused" : ""}`);
-    const head = el("figcaption", "t3-visual-head");
-    const word = el("span", "t3-visual-st", visualWord(v));
-    const srcBtn = button("t3-review t3-visual-src-btn", "Source", `vis-src:${t.key}`, "Show the HTML Claude sent");
+    const card = el("figure", `turn-visual${v.state === "drawing" ? " drawing" : ""}${v.state === "refused" ? " refused" : ""}`);
+    const head = el("figcaption", "turn-visual-head");
+    const word = el("span", "turn-visual-st", visualWord(v));
+    const srcBtn = button("turn-review turn-visual-src-btn", "Source", `vis-src:${t.key}`, "Show the HTML Claude sent");
     srcBtn.setAttribute("aria-pressed", "false");
-    const fullBtn = button("t3-review t3-visual-full", "Full size", `vis-full:${t.key}`, "Open the visual full size in the side column");
-    head.append(icon(VISUAL_ICON), el("span", "t3-visual-title", v.title), word, srcBtn, fullBtn);
-    const body = el("div", "t3-visual-body");
+    const fullBtn = button("turn-review turn-visual-full", "Full size", `vis-full:${t.key}`, "Open the visual full size in the side column");
+    head.append(icon(VISUAL_ICON), el("span", "turn-visual-title", v.title), word, srcBtn, fullBtn);
+    const body = el("div", "turn-visual-body");
     card.append(head, body);
     const vc: VisCard = { sig, el: card, word, body, frame: null, src: null, srcBtn, fullBtn, url: "", h: had?.h ?? v.height, source: had?.source ?? false, put: () => {}, again: false };
     if (visuals.size >= VISUALS_KEPT) for (const [k, x] of visuals) if (!x.el.isConnected) visuals.delete(k);
     visuals.set(t.key, vc);
     fullBtn.disabled = true;
     srcBtn.disabled = !v.html;
-    if (v.state === "refused") body.append(el("p", "t3-visual-why", v.why));
+    if (v.state === "refused") body.append(el("p", "turn-visual-why", v.why));
     else {
-      const f = el("iframe", "t3-visual-frame");
+      const f = el("iframe", "turn-visual-frame");
       // Scripts run, but the page has an origin of its own: it cannot
       // reach the app, and its CSP keeps it off the network.
       f.setAttribute("sandbox", "allow-scripts");
@@ -1080,7 +1080,7 @@ export function chatT3(host: ChatHost): ChatExt {
           (e) => {
             f.remove();
             vc.frame = null;
-            body.prepend(el("p", "t3-visual-why", `Not drawn: ${String(e)}`));
+            body.prepend(el("p", "turn-visual-why", `Not drawn: ${String(e)}`));
           },
         );
       vc.put();
@@ -1089,7 +1089,7 @@ export function chatT3(host: ChatHost): ChatExt {
       srcBtn.setAttribute("aria-pressed", String(vc.source));
       srcBtn.textContent = vc.source ? "Visual" : "Source";
       if (vc.source && !vc.src) {
-        vc.src = el("pre", "t3-visual-code", v.html);
+        vc.src = el("pre", "turn-visual-code", v.html);
         body.append(vc.src);
       }
       if (vc.src) vc.src.hidden = !vc.source;
@@ -1126,13 +1126,13 @@ export function chatT3(host: ChatHost): ChatExt {
       // /agent page, as a board row opens it.
       const path = agentPath(c.session, c.tasks, t);
       if (!path) return [];
-      const b = button("t3-review t3-agent-tab", "", `agent-tab:${t.key}`, "Open the subagent's live transcript beside the chat");
+      const b = button("turn-review turn-agent-tab", "", `agent-tab:${t.key}`, "Open the subagent's live transcript beside the chat");
       b.append(icon(TAB_ICON), document.createTextNode("Open as tab"));
       // The call's own description, as the board's row names it; a task's
       // description changes as it runs.
       const title = String(t.input.description || t.task?.description || "Subagent").slice(0, 80);
       b.addEventListener("click", () => void openPage(path, title));
-      const row = el("div", "t3-agent-row");
+      const row = el("div", "turn-agent-row");
       row.append(b);
       return [row];
     },
@@ -1281,8 +1281,8 @@ export function chatT3(host: ChatHost): ChatExt {
     },
     user(it) {
       const out: Node[] = [];
-      if (it.steer) out.push(el("span", "t3-steered", "Steered into the running turn"));
-      if (it.images?.length) out.push(el("span", "t3-imgs-line", imagesLine(it.images)));
+      if (it.steer) out.push(el("span", "turn-steered", "Steered into the running turn"));
+      if (it.images?.length) out.push(el("span", "turn-imgs-line", imagesLine(it.images)));
       return out;
     },
   };

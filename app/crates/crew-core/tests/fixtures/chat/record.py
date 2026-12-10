@@ -218,8 +218,8 @@ def sc_compact(s):
     return ["compact", "turn_end"]
 
 
-# chat-t3 (increment 4): the lines the relay writes for a steer, images and
-# effort (chat::t3::user_line, effort_request), and what claude does with
+# chat turns: the lines the relay writes for a steer, images and
+# effort (chat::turns::user_line, effort_request), and what claude does with
 # each, as markers the check joins to the model's kinds.
 
 def red_png(n=16):

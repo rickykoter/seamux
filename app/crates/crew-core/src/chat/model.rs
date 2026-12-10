@@ -274,7 +274,7 @@ pub enum Body {
         num_turns: u64,
     },
     /// A snapshot of the worktree before or after a turn (made by the
-    /// relay; plan chat-t3, chat::t3). `commit` is the snapshot, kept under
+    /// relay; chat::turns). `commit` is the snapshot, kept under
     /// refs/regatta/chat/<session>/<turn>-<phase>; `error` says why there is
     /// none. Added within version 1: an older page shows it as raw.
     Checkpoint {
@@ -287,7 +287,7 @@ pub enum Body {
         error: Option<String>,
     },
     /// claude's predicted next prompt, after a turn's result
-    /// (--prompt-suggestions; plan chat-t3). Added within version 1.
+    /// (--prompt-suggestions; chat turns). Added within version 1.
     Suggestion { text: String },
     /// A line this parser does not know.
     Raw { line: String },

@@ -115,8 +115,8 @@ function agentPage(path) {
   return { type: "application/json", body: JSON.stringify(data) };
 }
 
-/** chat-t3's visuals, as the app's regattavisual: scheme keeps and serves
- *  them (chat_t3_app.rs): put by the page's chat_visual_put, served at
+/** chat visuals, as the app's regattavisual: scheme keeps and serves
+ *  them (chat_turns_app.rs): put by the page's chat_visual_put, served at
  *  /visual/<id>[.slug] with their own policy. */
 const VISUALS = new Map();
 const VISUAL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
@@ -148,14 +148,14 @@ function startIntent() {
       req.pipe(up);
       return;
     }
-    // chat-t3: a chat visual, on this server's own origin.
+    // chat turns: a chat visual, on this server's own origin.
     const vis = visualPage(url.pathname);
     if (vis) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": VISUAL_CSP, "cache-control": "no-store" });
       res.end(vis);
       return;
     }
-    // chat-t3: the chat's subagent, on crew's own agent page.
+    // chat turns: the chat's subagent, on crew's own agent page.
     const ag = agentPage(url.pathname);
     if (ag) {
       res.writeHead(200, { "content-type": ag.type, "cache-control": "no-store" });

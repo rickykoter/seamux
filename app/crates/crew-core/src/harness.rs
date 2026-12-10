@@ -745,10 +745,10 @@ impl Pick<'_> {
         if let Some(m) = model {
             cmd.push_str(&format!(" --model {}", sh_quote(m)));
         }
-        // chat-t3: a predicted next prompt after each turn (prompt_suggestion).
+        // chat turns: a predicted next prompt after each turn (prompt_suggestion).
         // The flag alone is gated off for some accounts; the env turns it on.
         cmd.push_str(" --prompt-suggestions true");
-        // chat-t3: visual replies, from seamux chat-visual's one tool, allowed.
+        // chat turns: visual replies, from seamux chat-visual's one tool, allowed.
         // Only a chat line has it: a terminal resume never does.
         cmd.push_str(&crate::chat::visual::launch_flags(&crate::bosun::launch::seamux_bin()));
         let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true; {cmd}", self.exports()), self.model(model), vec![]);

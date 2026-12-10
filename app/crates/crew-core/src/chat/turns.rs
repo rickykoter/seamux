@@ -1,4 +1,4 @@
-//! T3 Code's extras on a chat pane (plan chat-t3): the snapshots each chat
+//! What a chat pane adds per turn: the snapshots each chat
 //! turn takes of its worktree, and the files a turn changed.
 //!
 //! A snapshot is a git commit of the whole worktree, made from a temporary
@@ -439,7 +439,7 @@ pub fn finish(cwd: &Path, t: &Turn, session: &str) -> Result<String, String> {
     Ok(commit)
 }
 
-// ---- diffs for the chat page's diff card (plan chat-t3, increment 2) ----
+// ---- diffs for the chat page's diff card (increment 2) ----
 
 /// What a diff card shows: a turn's own changes, what is uncommitted, the
 /// branch against its base, or one commit.
@@ -665,7 +665,7 @@ pub fn commits(cwd: &Path, n: usize) -> Result<Vec<(String, String)>, String> {
     Ok(out.lines().filter_map(|l| l.split_once('\0')).map(|(h, s)| (h.to_string(), s.to_string())).collect())
 }
 
-// ---- revert a turn's files, and undo it (plan chat-t3, increment 3) ----
+// ---- revert a turn's files, and undo it (increment 3) ----
 //
 // Only the paths the turn changed are written, from its snapshots, straight
 // to the worktree: never the index, HEAD or a branch. Each refuses, naming
@@ -840,7 +840,7 @@ pub fn reverted(cwd: &Path, session: &str, turn: &str) -> bool {
     ref_name(session, turn, "undo").is_ok_and(|r| commit_of(cwd, &r).is_ok())
 }
 
-// ---- steer, images and effort, for the relay (plan chat-t3, increment 4) ----
+// ---- steer, images and effort, for the relay (increment 4) ----
 //
 // The relay keeps no image on disk: each one lives in memory, in the queue
 // at most, until it is written to claude. Events and hello name an image by

@@ -403,7 +403,7 @@ async fn blocking(f: impl FnOnce() -> Result<Value, String> + Send + 'static) ->
 }
 
 /// A user message, with who sent it. Answers `{}` when it went, or
-/// `{"queued": id}` when it waits for the running turn. `images` (chat-t3):
+/// `{"queued": id}` when it waits for the running turn. `images` (chat turns):
 /// [{media_type, data (base64), name}], which the relay checks.
 #[tauri::command]
 pub async fn chat_send(surface_id: String, text: String, sender: Option<Value>, images: Option<Value>) -> Result<Value, String> {
@@ -420,7 +420,7 @@ pub async fn chat_send(surface_id: String, text: String, sender: Option<Value>, 
     .await
 }
 
-/// chat-t3: a message into the running turn, which claude takes at its next
+/// chat turns: a message into the running turn, which claude takes at its next
 /// step (a steer). Refused when no turn runs.
 #[tauri::command]
 pub async fn chat_steer(surface_id: String, text: String, sender: Option<Value>, images: Option<Value>) -> Result<Value, String> {
@@ -463,7 +463,7 @@ pub async fn chat_interrupt(surface_id: String) -> Result<Value, String> {
     blocking(move || op(&surface_id, "interrupt", json!({"op": "interrupt"}))).await
 }
 
-/// Change the model, the permission mode or (chat-t3) the effort, for the
+/// Change the model, the permission mode or (chat turns) the effort, for the
 /// turns that follow.
 #[tauri::command]
 pub async fn chat_set(surface_id: String, model: Option<String>, permission_mode: Option<String>, effort: Option<String>) -> Result<Value, String> {

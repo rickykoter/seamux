@@ -6,8 +6,8 @@
 
 pub mod model;
 pub mod relay;
-/// T3 Code's extras (plan chat-t3): turn snapshots.
-pub mod t3;
+/// What a chat pane adds per turn: snapshots, diffs, revert and steering.
+pub mod turns;
 /// `seamux chat-visual`: the MCP server a chat's visual replies come from.
 pub mod visual;
 

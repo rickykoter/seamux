@@ -1,4 +1,4 @@
-//! seamux chat-visual (plan chat-t3): the MCP server a chat's visual
+//! seamux chat-visual (chat turns): the MCP server a chat's visual
 //! replies come from, spoken to over its stdio loop as Claude Code does.
 
 use crew_core::chat::visual::{self, HTML_MAX};

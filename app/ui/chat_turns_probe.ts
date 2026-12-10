@@ -1,14 +1,14 @@
-// node app/ui/chat_t3_probe.ts — chat-t3's extras as pure state
-// (chat_t3_model.ts), and where chat_model.ts places a turn's snapshots: the
+// node app/ui/chat_turns_probe.ts — a chat pane's turn extras as pure state
+// (chat_turns_model.ts), and where chat_model.ts places a turn's snapshots: the
 // turns from their checkpoint events, the diff card's picker and the
 // arguments it sends, and git's unified diff split by file. A pure module,
 // which Node runs as TypeScript.
 import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts";
-import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_t3_model.ts";
-import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_t3_model.ts";
-import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_t3_model.ts";
-import { agentPath } from "./chat_t3_model.ts";
-import { clampHeight, visualGone, visualHeight, visualOf, visualSlug, VISUAL_DEFAULT_H, VISUAL_MAX, VISUAL_TOOL } from "./chat_t3_model.ts";
+import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_turns_model.ts";
+import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_turns_model.ts";
+import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_turns_model.ts";
+import { agentPath } from "./chat_turns_model.ts";
+import { clampHeight, visualGone, visualHeight, visualOf, visualSlug, VISUAL_DEFAULT_H, VISUAL_MAX, VISUAL_TOOL } from "./chat_turns_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -355,5 +355,5 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ok("agent tab: an id a page cannot carry, none", agentPath("s1", { "../x": "tu2" }, { name: "Agent", id: "tu2" }) === "" && agentPath("s/1", { a: "tu3" }, { name: "Agent", id: "tu3" }) === "");
 }
 
-console.log(`chat-t3 probe: ${pass} passed, ${fail} failed`);
+console.log(`chat turns probe: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

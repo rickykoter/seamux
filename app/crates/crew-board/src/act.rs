@@ -221,7 +221,7 @@ pub fn lookout_review(cwd: &str, wsid: &str) -> Result<String, String> {
 
 /// A review of the commits `base`..`head` in `cwd` (a chat turn's snapshots,
 /// or a scope the chat's diff card picked), titled `title`: its id, for the
-/// app to open as /review/<id> (plan chat-t3).
+/// app to open as /review/<id> (chat turns).
 pub fn lookout_review_range(cwd: &str, wsid: &str, base: &str, head: &str, title: &str) -> Result<String, String> {
     let hex = |s: &str| (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit());
     if !hex(base) || !hex(head) {

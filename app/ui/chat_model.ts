@@ -18,7 +18,7 @@ export type Line =
 
 /** A message waiting for the running turn (held: a Stop holds it until
  *  the person sends or cancels it). */
-/** An image that went with a message, as the relay names it (chat-t3). */
+/** An image that went with a message, as the relay names it (chat turns). */
 export type ImageMeta = { media_type: string; size: number; name?: string };
 export type Queued = { id: string; text: string; held: boolean; sender?: unknown; images?: ImageMeta[] };
 
@@ -75,7 +75,7 @@ export type Chat = {
   mode: string;
   /** The mode Claude started in: the pill keeps auto when it was that. */
   firstMode: string;
-  /** The effort level claude runs at, from the relay's hello (chat-t3); "" unknown. */
+  /** The effort level claude runs at, from the relay's hello (chat turns); "" unknown. */
   effort: string;
   cwd: string;
   version: string;
@@ -500,7 +500,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       // control_ack, rate_limit and command (where claude is with a steer)
       // draw nothing; a kind this page does not know yet is kept as raw, so
       // nothing Claude said is dropped.
-      // suggestion (claude's predicted next prompt) is chat-t3's to show.
+      // suggestion (claude's predicted next prompt) is chat_turns.ts's to show.
       if (e.kind === "control_ack" || e.kind === "rate_limit" || e.kind === "suggestion") return;
       if (e.kind === "command") {
         // A steer that came too late for its turn starts the next one.

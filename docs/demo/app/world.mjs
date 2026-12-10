@@ -158,7 +158,7 @@ export function boardCast(nowSec) {
         held: { pane: u.surface, at: HELD_UI.at, reason: HELD_UI.reason, kind: "run", command: HELD_UI.command,
           clipped: false, lines: 1, run: true, chat: true, effect: HELD_UI.effect },
         // Its terminal and its chat pane; under the chat, the subagent its
-        // opening turn ran, finished a few minutes ago (chat-t3).
+        // opening turn ran, finished a few minutes ago (chat turns).
         panes: [
           { surface: u.surface, kind: "claude", state: "working", since: 0 },
           { surface: u.chat.surface, kind: "claude", state: "idle", since: nowSec * 1000 - 4 * 60_000 },

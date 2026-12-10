@@ -1,4 +1,4 @@
-//! `seamux chat-visual`: a stdio MCP server for a chat pane (plan chat-t3),
+//! `seamux chat-visual`: a stdio MCP server for a chat pane (chat turns),
 //! named regatta_visual, with one tool, `show { html, title, height }`. A
 //! chat session starts it through chat_line's flags (`launch_flags`), which
 //! also allow the tool, so a visual never stops on a permission card.

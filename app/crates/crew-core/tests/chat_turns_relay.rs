@@ -1,4 +1,4 @@
-//! chat-t3 increment 4's relay ops against fake-claude.py, over the socket:
+//! The relay's steer, image and effort ops against fake-claude.py, over the socket:
 //! a steer mid-turn, images in order (and their bytes kept out of events),
 //! a bad image refused before anything reaches claude, and effort's control
 //! request. The fake logs every line it reads (--log), so each test checks
@@ -28,9 +28,9 @@ struct Fake {
 impl Fake {
     fn start(extra: &[&str]) -> Fake {
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let socket = PathBuf::from(format!("/tmp/ct3-{}-{n}.sock", std::process::id()));
+        let socket = PathBuf::from(format!("/tmp/ctu-{}-{n}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
-        let log = std::env::temp_dir().join(format!("ct3-{}-{n}.log", std::process::id()));
+        let log = std::env::temp_dir().join(format!("ctu-{}-{n}.log", std::process::id()));
         let _ = std::fs::remove_file(&log);
         let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
         let mut argv: Vec<String> = vec!["python3".into(), fake.to_string_lossy().into()];

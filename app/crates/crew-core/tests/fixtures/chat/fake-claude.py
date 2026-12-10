@@ -95,7 +95,7 @@ def turn(text):
         result()
         return
     if text == "AGENT":
-        # chat-t3: a subagent, as claude -p runs one: a background task the
+        # chat turns: a subagent, as claude -p runs one: a background task the
         # turn waits for, listed while it runs and gone before the result.
         tid = f"toolu_{ids()}"
         task = {"task_id": "afake0000000001", "run_id": "r1", "task_type": "local_agent", "subagent_type": "general-purpose",

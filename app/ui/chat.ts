@@ -14,7 +14,7 @@ import {
   hookParts, slashMatches, modeName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
-import { chatT3 } from "./chat_t3";
+import { chatTurns } from "./chat_turns";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
  *  composer's box, and ways to redraw an entry or the dock and to say
@@ -28,7 +28,7 @@ export type ChatHost = {
   note(m: string): void;
 };
 
-/** The chat view's one extension seam (plan chat-t3, ADR): each hook is
+/** The chat view's one extension seam (ADR): each hook is
  *  called at one point, and does nothing when unset. */
 export interface ChatExt {
   /** Each relay line, once the model has applied it. */
@@ -234,7 +234,7 @@ export class ChatView {
   private drawnAt = new Map<string, number>();
   private retry = 0;
   private sending = false;
-  /** chat-t3's extras, through the seam. */
+  /** a chat pane's turn extras, through the seam. */
   private ext: ChatExt;
 
   constructor() {
@@ -246,7 +246,7 @@ export class ChatView {
     this.held.hidden = true;
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
-    this.ext = chatT3({
+    this.ext = chatTurns({
       chat: () => this.c,
       surface: () => this.surface,
       box: this.box,

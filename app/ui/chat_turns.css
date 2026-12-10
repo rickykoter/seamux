@@ -1,0 +1,129 @@
+/* a chat pane's turn extras in the chat view (chat_turns.ts): the diff card under a
+   turn that changed files, its picker and Review in lookout. Built from
+   chat.css's own colors and sizes. */
+
+.turn-diff { flex-shrink: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
+.turn-diff-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.turn-diff-t { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; }
+.turn-pick { font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 4px; max-width: 18em; }
+.turn-pick:focus-visible, .turn-review:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.turn-review { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
+.turn-review:disabled { color: var(--ef-text-faint); cursor: default; }
+
+.turn-files { border-top: 1px solid var(--ef-line); }
+.turn-file + .turn-file { border-top: 1px solid var(--ef-line); }
+.turn-file > summary { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font: var(--fs-1)/1.5 var(--ef-mono); color: var(--ef-text); cursor: pointer; list-style: none; }
+.turn-file > summary::-webkit-details-marker { display: none; }
+.turn-file > summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
+.turn-file[open] > summary::before { transform: rotate(90deg) translateX(2px); }
+.turn-file > summary:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
+.turn-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-n { flex: none; color: var(--ef-text-faint); }
+.turn-n.add { color: var(--ef-text-green); }
+.turn-n.del { color: var(--ef-text-red); }
+.turn-lines { border-top: 1px solid var(--ef-line); }
+.chat-diff .d-hunk { color: var(--role-link); background: var(--ef-bg2); }
+
+.turn-note { margin: 0; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.turn-note.bad { color: var(--ef-text-red); }
+.turn-again { font: inherit; color: var(--role-link); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.turn-again:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.turn-diff > .turn-note { border-top: 1px solid var(--ef-line); }
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-file > summary::before { transition: none; }
+}
+
+/* Lines picked for a comment, and the comment's form below them. */
+.turn-lines:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
+.turn-lines > [data-i] { cursor: pointer; }
+.turn-lines > .turn-on { box-shadow: inset 3px 0 0 var(--role-link); background-image: linear-gradient(color-mix(in srgb, var(--role-link) 14%, transparent), color-mix(in srgb, var(--role-link) 14%, transparent)); }
+.turn-cbar { padding: 4px 10px 6px !important; white-space: normal !important; background: var(--ef-bg1); font-family: inherit; }
+.turn-cform { display: flex; align-items: flex-start; gap: 6px; }
+.turn-cin { flex: 1; min-width: 0; font-size: var(--fs-2); line-height: 1.4; font-family: inherit; color: var(--ef-text); background: var(--ef-bg2); border: 1px solid var(--ef-line2); border-radius: 6px; padding: 4px 6px; resize: vertical; }
+.turn-cin:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 0; }
+.turn-cbtn { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 5px; padding: 2px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
+.turn-cbtn.primary { background: var(--role-primary); border-color: var(--role-primary); color: var(--role-on-primary); }
+.turn-cbtn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.turn-cbtn:disabled { opacity: 0.55; cursor: default; }
+
+/* Chips in the composer: what goes with the next message. */
+.turn-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 6px; }
+.turn-chips[hidden] { display: none; }
+.turn-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 4px 2px 8px; border: 1px solid var(--ef-line2); border-radius: 999px; background: var(--ef-bg1); color: var(--ef-text); font: var(--fs-1)/1.4 var(--ef-mono); animation: turn-chip-in 140ms ease-out; }
+.turn-chip.revert { font-family: inherit; color: var(--role-attend-t, var(--ef-text)); }
+.turn-chip-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-chip-x { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; background: none; color: var(--ef-text-faint); cursor: pointer; padding: 0; }
+.turn-chip-x:hover { color: var(--ef-text); background: var(--ef-bg2); }
+.turn-chip-x:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 0; }
+@keyframes turn-chip-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+/* Revert: the card's tag, and the question asked before it writes. */
+.turn-tag { font-size: var(--fs-1); padding: 0 6px; border-radius: 999px; border: 1px solid var(--role-attend); color: var(--role-attend-t, var(--role-attend)); }
+.turn-diff.reverted .turn-diff-t { text-decoration: line-through; text-decoration-color: var(--ef-text-faint); }
+.turn-confirm { border-top: 1px solid var(--ef-line); padding: 8px 10px; background: var(--ef-bg2); font-size: var(--fs-2); }
+.turn-confirm-t { margin: 0 0 4px; color: var(--ef-text); }
+.turn-confirm-files { margin: 0 0 8px; padding-left: 18px; font: var(--fs-1)/1.5 var(--ef-mono); color: var(--ef-text-dim); max-height: 120px; overflow-y: auto; }
+.turn-confirm-btns { display: flex; gap: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-chip { animation: none; }
+}
+
+/* Images waiting to go: a thumbnail on the chip. */
+.turn-chip.image { padding-left: 3px; font-family: inherit; }
+.turn-thumb { width: 22px; height: 22px; border-radius: 999px; object-fit: cover; flex: none; background: var(--ef-bg2); }
+form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border-radius: 10px; }
+.turn-attach { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+/* A sent message that steered a turn, or carried images. */
+.turn-steered, .turn-imgs-line { display: block; margin-top: 3px; font-size: var(--fs-1); color: var(--ef-text-faint); text-align: right; }
+.turn-steered::before { content: "↳ "; }
+
+/* The stash list, and the line that says what a key did. */
+.turn-stash { margin: 0 0 6px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 200px; overflow-y: auto; font-size: var(--fs-2); }
+.turn-stash[hidden] { display: none; }
+.turn-stash-h { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); border-bottom: 1px solid var(--ef-line); }
+.turn-stash-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 10px; cursor: pointer; color: var(--ef-text); }
+.turn-stash-row.on { background: color-mix(in srgb, var(--role-link) 16%, transparent); box-shadow: inset 3px 0 0 var(--role-link); }
+.turn-stash-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-stash-age { flex: none; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.turn-toast { margin: 0 0 6px; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.turn-toast[hidden] { display: none; }
+
+/* The @ menu: this worktree's plans, reviews, charts, PRs and sessions. */
+.turn-at { margin: 0 0 6px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 240px; overflow-y: auto; font-size: var(--fs-2); }
+.turn-at[hidden] { display: none; }
+.turn-at-h, .turn-at-none { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.turn-at-h { border-bottom: 1px solid var(--ef-line); }
+.turn-at-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 10px; cursor: pointer; color: var(--ef-text); }
+.turn-at-row.on { background: color-mix(in srgb, var(--role-link) 16%, transparent); box-shadow: inset 3px 0 0 var(--role-link); }
+.turn-at-kind { flex: none; min-width: 4.5em; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.turn-at-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-at-d { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); color: var(--ef-text-faint); }
+
+/* The five-hour usage, in the status line; amber from 80%. */
+.turn-usage { color: var(--ef-text-dim); }
+.turn-usage.warn { color: var(--ef-text-warn); font-weight: 600; }
+
+/* A visual reply (chat-visual's show): its own card, open in the feed, with
+   the page in a sandboxed frame on a white ground, as a page would be. */
+.turn-visual { flex-shrink: 0; margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
+.turn-visual-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.turn-visual-title { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-visual-st { font-size: var(--fs-1); color: var(--ef-text-faint); }
+.turn-visual.drawing .turn-visual-st { animation: turn-visual-pulse 1.2s ease-in-out infinite; }
+@keyframes turn-visual-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .turn-visual.drawing .turn-visual-st { animation: none; } }
+.turn-visual-body { border-top: 1px solid var(--ef-line); }
+.turn-visual-frame[hidden] { display: none; }
+.turn-visual-frame { display: block; width: 100%; border: 0; background: #fff; transition: height 160ms ease-out; }
+.turn-visual-code { margin: 0; padding: 8px 10px; max-height: 360px; overflow: auto; font: var(--fs-1)/1.5 var(--ef-mono); color: var(--ef-text); white-space: pre-wrap; word-break: break-word; }
+.turn-visual-why { margin: 0; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-red); }
+.turn-visual-src-btn[aria-pressed="true"] { background: var(--ef-bg2); }
+
+/* Why Revert is off, said beside it. */
+.turn-revert-why { font-size: var(--fs-1); color: var(--ef-text-dim); white-space: nowrap; }
+
+/* An Agent card's way to its subagent's live transcript, in the Sheet. */
+.turn-agent-row { display: flex; padding: 4px 0 2px; }

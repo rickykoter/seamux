@@ -1645,7 +1645,7 @@ function chatSave(c) {
     sessionStorage.setItem(CHAT_KEEP + c.surface, JSON.stringify({
       log: c.log, next: c.next, turns: c.turns, pending: [...c.pending.entries()], queue: c.queue,
       own: c.own, running: c.running, session: c.session, terminal: c.terminal, rest: c.rest, termAsk: c.termAsk ?? null,
-      // chat-t3: the turn being snapshotted and the effort level.
+      // chat turns: the turn being snapshotted and the effort level.
       snap: c.snap ?? null, effort: c.effort ?? null,
     }));
   } catch {
@@ -1758,7 +1758,7 @@ function chatStep(c, delay, now) {
       const wait = delay && e.kind === "status" ? Math.max(delay, 2500) : delay;
       if (wait) { c.playing = step; setTimeout(() => c.playing === step && step(), wait); return; }
     }
-    // chat-t3: the turn's rate_limit (the five-hour window fills a little
+    // chat turns: the turn's rate_limit (the five-hour window fills a little
     // each turn), then claude's suggested next prompt unless one is queued.
     chatEmit(c, { kind: "rate_limit", status: "allowed", info: chatUsageInfo(c) });
     c.running = false;
@@ -1777,7 +1777,7 @@ function chatStep(c, delay, now) {
   else c.playing = step;
 }
 
-// chat-t3: images as the relay names them in events: never their bytes.
+// chat turns: images as the relay names them in events: never their bytes.
 const chatImgMeta = (images) => (images ?? []).map(({ media_type, data, name }) => ({ media_type, size: Math.floor((data.length * 3) / 4), ...(name ? { name } : {}) }));
 
 function chatStart(c, text, sender, images) {
@@ -1787,12 +1787,12 @@ function chatStart(c, text, sender, images) {
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
   const at = (c.turns - 1) % turns.length;
-  // chat-t3: the turn's snapshots, as the relay stamps them. The permission
+  // chat turns: the turn's snapshots, as the relay stamps them. The permission
   // turn (at 0) changed files; the others changed nothing.
   const visual = /\bdraw (a|me a) (chart|graph|diagram)\b/i.test(text ?? "");
   c.snap = { turn: `${Date.now()}-${id}`, sent_id: id, changed: at === 0 && !visual };
   chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: id, phase: "before", commit: chatHex(c.next) });
-  // chat-t3: a message asking to draw a chart gets a visual reply instead.
+  // chat turns: a message asking to draw a chart gets a visual reply instead.
   chatPlay(c, visual ? chatVisualTurn() : chatLines(turns[at]));
   // ?chat=plan: what views:frame sees moves with the story (deep-plan
   // started, rendered, a review opened), a moment after the turn's events.
@@ -1803,37 +1803,37 @@ function chatStart(c, text, sender, images) {
   }
 }
 
-// ---- chat-t3's diff card (chat_t3_app.rs): made-up diffs for the demo ----
+// ---- the chat turns' diff card (chat_turns_app.rs): made-up diffs for the demo ----
 const chatHex = (n) => ((n * 2654435761) >>> 0).toString(16).padStart(8, "0") + "c0ffee".repeat(5) + "00";
 // Commits whose turn changed files: chat_diff answers them with a diff.
 // Turns whose files are reverted (chat_revert), by turn key. Both outlive a
 // reload, as the repo's commits and files do.
-const CHAT_T3_KEEP = "seamux-demo-chat-t3";
-const chatT3Kept = (() => {
+const CHAT_TURNS_KEEP = "seamux-demo-chat-turns";
+const chatTurnsKept = (() => {
   try {
-    return JSON.parse(sessionStorage.getItem(CHAT_T3_KEEP) ?? "null") ?? {};
+    return JSON.parse(sessionStorage.getItem(CHAT_TURNS_KEEP) ?? "null") ?? {};
   } catch {
     return {};
   }
 })();
-const chatChanged = new Set(chatT3Kept.changed ?? []);
-const chatReverted = new Set(chatT3Kept.reverted ?? []);
-function chatT3Save() {
+const chatChanged = new Set(chatTurnsKept.changed ?? []);
+const chatReverted = new Set(chatTurnsKept.reverted ?? []);
+function chatTurnsSave() {
   try {
-    sessionStorage.setItem(CHAT_T3_KEEP, JSON.stringify({ changed: [...chatChanged], reverted: [...chatReverted] }));
+    sessionStorage.setItem(CHAT_TURNS_KEEP, JSON.stringify({ changed: [...chatChanged], reverted: [...chatReverted] }));
   } catch {
     // No storage: they last as long as the page.
   }
 }
 
-// chat-t3's suggestion and usage: what claude might say next, and the
+// the chat turns' suggestion and usage: what claude might say next, and the
 // five-hour window, which starts at 74% so the chip turns amber in a turn.
 const CHAT_SUGGESTIONS = ["Run the coupon tests again", "Show me the diff for src/coupons.ts", "Open a draft PR for this"];
 const chatUsageInfo = (c) => ({
   status: "allowed", rateLimitType: "five_hour",
   unifiedWindows: { five_hour: { utilization: Math.min(0.99, 0.74 + 0.04 * c.turns), resetsAt: Math.floor(Date.now() / 1000) + 2 * 3600 + 15 * 60, status: "allowed" } },
 });
-// chat-t3's visual replies: a turn that calls chat-visual's show with a
+// the chat turns' visual replies: a turn that calls chat-visual's show with a
 // small scripted bar chart, and the HTML chat_visual_put keeps, by id.
 const CHAT_VISUAL_HTML = `<!doctype html><html><head><style>
 body{margin:0;padding:12px 14px;font:12px system-ui,sans-serif;color:#334}
@@ -1861,7 +1861,7 @@ function chatVisualTurn() {
   ];
 }
 const chatVisuals = new Map();
-// What the app's regattavisual: scheme serves (chat_t3_app.rs visual_page):
+// What the app's regattavisual: scheme serves (chat_turns_app.rs visual_page):
 // the HTML with its own policy and the height reporter. The stand-in
 // intent server serves it (vite.config.mjs /visual/); a data: URL only
 // where there is none.
@@ -1888,7 +1888,7 @@ function chatSnapAfter(c) {
   const commit = chatHex(c.next + 7);
   if (c.snap.changed) {
     chatChanged.add(commit);
-    chatT3Save();
+    chatTurnsSave();
   }
   chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: c.snap.sent_id, phase: "after", commit });
   c.snap = null;
@@ -1968,7 +1968,7 @@ const chatHandlers = {
     chatStart(c, text, sender, images);
     return {};
   },
-  // chat-t3: a steer goes into the running turn; refused when none runs.
+  // chat turns: a steer goes into the running turn; refused when none runs.
   chat_steer: ({ surfaceId, text, sender, images }) => {
     const c = chatOf(surfaceId);
     if (!c.running) throw "no turn is running: send it instead";
@@ -2020,7 +2020,7 @@ const chatHandlers = {
     return {};
   },
   chat_set: ({ surfaceId, effort }) => {
-    // chat-t3: effort, as the relay checks it.
+    // chat turns: effort, as the relay checks it.
     if (effort !== undefined) {
       if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) throw "effort is one of low, medium, high, xhigh, max";
       const c = chatOf(surfaceId);
@@ -2034,7 +2034,7 @@ const chatHandlers = {
     }
     return {};
   },
-  // chat-t3 (chat_t3_app.rs): a card's diff, and its range as a review.
+  // chat turns (chat_turns_app.rs): a card's diff, and its range as a review.
   chat_diff: async ({ scope, before, after, commit, turn }) => {
     await wait(250);
     const files = scope === "turn" ? (chatChanged.has(after) ? MOCK_DIFF.turn : []) : MOCK_DIFF[scope];
@@ -2048,7 +2048,7 @@ const chatHandlers = {
     };
   },
   // A turn's files back as they were before it, or that undone: refused,
-  // as chat_t3_app.rs does, while a turn runs or a card waits.
+  // as chat_turns_app.rs does, while a turn runs or a card waits.
   chat_revert: async ({ surfaceId, turn, undo }) => {
     await wait(300);
     const c = chatOf(surfaceId);
@@ -2057,7 +2057,7 @@ const chatHandlers = {
     if (undo !== chatReverted.has(turn)) throw undo ? "this turn has no revert to undo" : "changed since this turn, so not reverted: src/coupons.ts";
     if (undo) chatReverted.delete(turn);
     else chatReverted.add(turn);
-    chatT3Save();
+    chatTurnsSave();
     const created = MOCK_DIFF.turn.filter((f) => f.isNew).map((f) => f.path);
     const kept = MOCK_DIFF.turn.filter((f) => !f.isNew).map((f) => f.path);
     return undo ? { restored: [...kept, ...created], removed: [] } : { restored: kept, removed: created };

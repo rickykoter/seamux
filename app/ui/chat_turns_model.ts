@@ -1,6 +1,6 @@
-// chat-t3's extras as pure state: a turn's snapshots from its checkpoint
-// events, the diff card's picker and the diffs it reads. chat_t3.ts draws
-// them; chat_t3_probe.ts tests this module.
+// a chat pane's turn extras as pure state: a turn's snapshots from its checkpoint
+// events, the diff card's picker and the diffs it reads. chat_turns.ts draws
+// them; chat_turns_probe.ts tests this module.
 
 import type { Ev } from "./chat_model";
 
@@ -289,7 +289,7 @@ export function stashLabel(s: Stashed, now: number): { text: string; age: string
   return { text, age };
 }
 
-/** The image types, size and count the relay takes (chat::t3). */
+/** The image types, size and count the relay takes (chat::turns). */
 export const IMAGE_TYPES = ["image/gif", "image/jpeg", "image/png", "image/webp"];
 export const IMAGE_MAX = 5 * 1024 * 1024;
 export const IMAGES_MAX = 20;

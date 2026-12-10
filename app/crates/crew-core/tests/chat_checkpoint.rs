@@ -1,10 +1,10 @@
-//! Turn snapshots (crew-core chat::t3, plan chat-t3) on throwaway git
+//! Turn snapshots (crew-core chat::turns) on throwaway git
 //! repositories, and the relay's hooks that take them, against
 //! fake-claude.py. HOME and git's config point at a temp folder (L10): no
 //! test reads or writes the person's own.
 
 use crew_core::chat::relay::{Opts, Relay};
-use crew_core::chat::t3;
+use crew_core::chat::turns;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -72,7 +72,7 @@ fn a_snapshot_holds_every_edit_and_touches_nothing_of_the_persons() {
     let index = std::fs::read(d.join(".git/index")).unwrap();
     let (head, status) = (git(&d, &["rev-parse", "HEAD"]), git(&d, &["status", "--porcelain"]));
 
-    let c = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let c = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
     assert_eq!(git(&d, &["show", &format!("{c}:a.txt")]), "two");
     assert_eq!(git(&d, &["show", &format!("{c}:b.txt")]), "new");
     assert_eq!(git(&d, &["show", &format!("{c}:s.txt")]), "staged");
@@ -86,14 +86,14 @@ fn a_snapshot_holds_every_edit_and_touches_nothing_of_the_persons() {
     assert_eq!(git(&d, &["status", "--porcelain"]), status, "git status says the same");
     assert_eq!(git(&d, &["branch", "--list"]).lines().count(), 1, "no branch made");
 
-    t3::keep(&d, "sess-1", "1-m0", "after", &c).unwrap();
+    turns::keep(&d, "sess-1", "1-m0", "after", &c).unwrap();
     assert_eq!(git(&d, &["for-each-ref", "--format=%(refname)", "refs/regatta/chat"]), "refs/regatta/chat/sess-1/1-m0-after");
 }
 
 #[test]
 fn a_folder_outside_git_says_so() {
     let d = tmp("nogit");
-    let e = t3::snapshot(&d, Duration::from_secs(5)).unwrap_err();
+    let e = turns::snapshot(&d, Duration::from_secs(5)).unwrap_err();
     assert!(e.contains("not a git repository"), "{e}");
 }
 
@@ -110,7 +110,7 @@ fn a_turn_counts_its_own_work_and_leaves_out_a_pull() {
     let w = tmp("w");
     git(&w, &["clone", "-q", up.to_str().unwrap(), "."]);
 
-    let before = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
+    let before = turns::snapshot(&w, Duration::from_secs(10)).unwrap();
     // While the turn runs: the teammate pushes x.txt; the turn commits
     // y.txt, pulls (a merge), and leaves w.txt uncommitted.
     write(&mate, "x.txt", "theirs\n");
@@ -122,30 +122,30 @@ fn a_turn_counts_its_own_work_and_leaves_out_a_pull() {
     git(&w, &["commit", "-qm", "mine"]);
     git(&w, &["pull", "-q", "--no-rebase", "--no-edit", "origin", "main"]);
     write(&w, "w.txt", "draft\n");
-    let after = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
+    let after = turns::snapshot(&w, Duration::from_secs(10)).unwrap();
 
-    let files = t3::turn_files(&w, &before, &after).unwrap();
+    let files = turns::turn_files(&w, &before, &after).unwrap();
     assert_eq!(files, vec!["w.txt".to_string(), "y.txt".to_string()], "x.txt came by the pull");
     // Without a fetch in the turn, every changed file counts.
-    let again = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
+    let again = turns::snapshot(&w, Duration::from_secs(10)).unwrap();
     write(&w, "x.txt", "edited here\n");
-    let last = t3::snapshot(&w, Duration::from_secs(10)).unwrap();
-    assert_eq!(t3::turn_files(&w, &again, &last).unwrap(), vec!["x.txt".to_string()]);
+    let last = turns::snapshot(&w, Duration::from_secs(10)).unwrap();
+    assert_eq!(turns::turn_files(&w, &again, &last).unwrap(), vec!["x.txt".to_string()]);
 }
 
 #[test]
 fn pruning_keeps_the_last_turns_and_drops_idle_sessions() {
     let d = repo("prune");
-    let c = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let c = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
     let now = 10_000_000u64;
     for i in 0..55u64 {
-        let key = t3::turn_key(now - 1000 + i, &format!("m{i}"));
-        t3::keep(&d, "s", &key, "before", &c).unwrap();
-        t3::keep(&d, "s", &key, "after", &c).unwrap();
+        let key = turns::turn_key(now - 1000 + i, &format!("m{i}"));
+        turns::keep(&d, "s", &key, "before", &c).unwrap();
+        turns::keep(&d, "s", &key, "after", &c).unwrap();
     }
-    t3::keep(&d, "old", &t3::turn_key(5, "m1"), "after", &c).unwrap();
-    t3::keep(&d, "other", &t3::turn_key(now - 10, "m1"), "after", &c).unwrap();
-    let dropped = t3::prune(&d, "s", 50, 1_000_000, now).unwrap();
+    turns::keep(&d, "old", &turns::turn_key(5, "m1"), "after", &c).unwrap();
+    turns::keep(&d, "other", &turns::turn_key(now - 10, "m1"), "after", &c).unwrap();
+    let dropped = turns::prune(&d, "s", 50, 1_000_000, now).unwrap();
     assert_eq!(dropped, 11, "5 turns of two refs, and the idle session's one");
     let left = git(&d, &["for-each-ref", "--format=%(refname)", "refs/regatta/chat"]);
     let s: Vec<&str> = left.lines().filter(|l| l.starts_with("refs/regatta/chat/s/")).collect();
@@ -245,7 +245,7 @@ fn each_turn_is_snapshotted_and_a_queued_message_waits_for_the_after() {
     assert_eq!(git(&d, &["show", &format!("{c}:a.txt")]), "changed in the turn");
     let next = a.until(|e| e["kind"] == "checkpoint" && e["phase"] == "before" && e["sent_id"] == second["id"], 10).expect("the next turn's before");
     assert_eq!(next["commit"], after["commit"], "a queued turn starts from the last turn's after");
-    let files = t3::turn_files(&d, before["commit"].as_str().unwrap(), c).unwrap();
+    let files = turns::turn_files(&d, before["commit"].as_str().unwrap(), c).unwrap();
     assert_eq!(files, vec!["a.txt".to_string()]);
     let refs = git(&d, &["for-each-ref", "--format=%(refname)", "refs/regatta/chat/sess-1"]);
     assert!(refs.contains(&format!("{}-before", before["turn"].as_str().unwrap())), "{refs}");
@@ -295,12 +295,12 @@ fn each_diff_scope_compares_what_it_names() {
     git(&d, &["commit", "-qm", "second"]);
     let second = git(&d, &["rev-parse", "HEAD"]);
     // A turn: a.txt edited and a new file, between two snapshots.
-    let before = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let before = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
     write(&d, "a.txt", "one\nmore\n");
     write(&d, "new name.txt", "fresh\n");
-    let after = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let after = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
 
-    let turn = t3::diff(&d, &t3::Scope::Turn { before: before.clone(), after: after.clone() }).unwrap();
+    let turn = turns::diff(&d, &turns::Scope::Turn { before: before.clone(), after: after.clone() }).unwrap();
     let paths: Vec<&str> = turn.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a.txt", "new name.txt"], "{turn:?}");
     assert_eq!((turn.files[0].add, turn.files[0].del), (1, 0));
@@ -308,25 +308,25 @@ fn each_diff_scope_compares_what_it_names() {
     assert_eq!((turn.base.as_str(), turn.head.as_str()), (before.as_str(), after.as_str()));
 
     // Uncommitted: HEAD against the worktree, untracked files included.
-    let unc = t3::diff(&d, &t3::Scope::Uncommitted).unwrap();
+    let unc = turns::diff(&d, &turns::Scope::Uncommitted).unwrap();
     assert_eq!(unc.base, second);
     assert_eq!(unc.files.len(), 2, "{unc:?}");
 
     // The branch: from where it left main, so b.txt's commit counts too.
-    let br = t3::diff(&d, &t3::Scope::Branch).unwrap();
+    let br = turns::diff(&d, &turns::Scope::Branch).unwrap();
     assert_eq!(br.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt", "new name.txt"]);
 
     // One commit: its own change only.
-    let one = t3::diff(&d, &t3::Scope::Commit(second[..10].to_string())).unwrap();
+    let one = turns::diff(&d, &turns::Scope::Commit(second[..10].to_string())).unwrap();
     assert_eq!(one.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.txt"]);
-    let first = t3::commits(&d, 5).unwrap();
+    let first = turns::commits(&d, 5).unwrap();
     assert_eq!(first.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["second", "first"]);
-    let root = t3::diff(&d, &t3::Scope::Commit(first[1].0.clone())).unwrap();
+    let root = turns::diff(&d, &turns::Scope::Commit(first[1].0.clone())).unwrap();
     assert!(root.files.iter().any(|f| f.path == "a.txt"), "a first commit compares with the empty tree");
 
     // Nothing but commit ids gets to git.
-    assert!(t3::diff(&d, &t3::Scope::Commit("--output=/tmp/x".into())).is_err());
-    assert!(t3::diff(&d, &t3::Scope::Turn { before: "HEAD".into(), after: after.clone() }).is_err());
+    assert!(turns::diff(&d, &turns::Scope::Commit("--output=/tmp/x".into())).is_err());
+    assert!(turns::diff(&d, &turns::Scope::Turn { before: "HEAD".into(), after: after.clone() }).is_err());
     // The person's index and status are as they were.
     assert_eq!(git(&d, &["diff", "--cached", "--name-only"]), "");
 }
@@ -334,25 +334,25 @@ fn each_diff_scope_compares_what_it_names() {
 #[test]
 fn a_turn_that_changed_nothing_has_no_files() {
     let d = repo("diff-none");
-    let a = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
-    let b = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
-    let t = t3::diff(&d, &t3::Scope::Turn { before: a, after: b }).unwrap();
+    let a = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let b = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let t = turns::diff(&d, &turns::Scope::Turn { before: a, after: b }).unwrap();
     assert!(t.files.is_empty() && t.patch.is_empty(), "{t:?}");
 }
 
 #[test]
 fn a_turn_with_an_odd_name_and_a_huge_file_still_shows() {
     let d = repo("diff-odd");
-    let before = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let before = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
     write(&d, "café.txt", "naïve\n");
     // Over the 1 MB a card gets: the patch is cut, the file still listed.
     let big: String = (0..40_000).map(|i| format!("line {i} of a generated file\n")).collect();
     write(&d, "big.txt", &big);
-    let after = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
-    let t = t3::diff(&d, &t3::Scope::Turn { before, after }).unwrap();
+    let after = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let t = turns::diff(&d, &turns::Scope::Turn { before, after }).unwrap();
     let paths: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["big.txt", "café.txt"], "{paths:?}");
-    assert!(t.cut && t.patch.len() <= t3::MAX_PATCH && t.patch.ends_with('\n'), "cut {} at {}", t.cut, t.patch.len());
+    assert!(t.cut && t.patch.len() <= turns::MAX_PATCH && t.patch.ends_with('\n'), "cut {} at {}", t.cut, t.patch.len());
     assert_eq!(t.files[0].add, 40_000);
 }
 
@@ -361,11 +361,11 @@ fn a_chat_in_a_subfolder_sees_its_turns_files() {
     let d = repo("diff-sub");
     std::fs::create_dir_all(d.join("app/ui")).unwrap();
     let sub = d.join("app");
-    let before = t3::snapshot(&sub, Duration::from_secs(10)).unwrap();
+    let before = turns::snapshot(&sub, Duration::from_secs(10)).unwrap();
     write(&d, "app/ui/x.ts", "export const x = 1;\n");
     write(&d, "a.txt", "one\ntwo\n");
-    let after = t3::snapshot(&sub, Duration::from_secs(10)).unwrap();
-    let t = t3::diff(&sub, &t3::Scope::Turn { before, after }).unwrap();
+    let after = turns::snapshot(&sub, Duration::from_secs(10)).unwrap();
+    let t = turns::diff(&sub, &turns::Scope::Turn { before, after }).unwrap();
     let paths: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a.txt", "app/ui/x.ts"], "named from the top, outside the folder too: {paths:?}");
     assert!(t.patch.contains("+++ b/app/ui/x.ts") && t.patch.contains("+two"), "{}", t.patch);
@@ -382,12 +382,12 @@ fn read(d: &Path, f: &str) -> Option<String> {
 fn a_turn(name: &str) -> (PathBuf, String, String) {
     let d = repo(name);
     write(&d, "notes.txt", "mine\n");
-    let before = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let before = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
     write(&d, "a.txt", "one\nturn\n");
     std::fs::remove_file(d.join("demo.pem")).unwrap();
     std::fs::create_dir_all(d.join("b")).unwrap();
     write(&d, "b/new.txt", "made\n");
-    let after = t3::snapshot(&d, Duration::from_secs(10)).unwrap();
+    let after = turns::snapshot(&d, Duration::from_secs(10)).unwrap();
     (d, before, after)
 }
 
@@ -396,7 +396,7 @@ fn revert_puts_back_only_the_turns_files_and_undo_restores_them() {
     let (d, before, after) = a_turn("revert");
     let head = git(&d, &["rev-parse", "HEAD"]);
     let status = git(&d, &["status", "--porcelain"]);
-    let r = t3::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
+    let r = turns::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
     assert_eq!(read(&d, "a.txt").as_deref(), Some("one\n"), "an edited file is restored");
     assert_eq!(read(&d, "demo.pem").as_deref(), Some("tracked\n"), "a deleted file comes back");
     assert!(read(&d, "b/new.txt").is_none(), "a created file is removed");
@@ -404,33 +404,33 @@ fn revert_puts_back_only_the_turns_files_and_undo_restores_them() {
     assert_eq!((r.restored.len(), r.removed.clone()), (2, vec!["b/new.txt".to_string()]), "{r:?}");
     assert_eq!(git(&d, &["rev-parse", "HEAD"]), head, "HEAD is untouched");
     assert_eq!(git(&d, &["diff", "--cached", "--name-only"]), "", "the index is untouched");
-    assert!(t3::reverted(&d, "sess-1", "1700000000000-m1"));
+    assert!(turns::reverted(&d, "sess-1", "1700000000000-m1"));
 
-    let u = t3::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
+    let u = turns::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
     assert_eq!(read(&d, "a.txt").as_deref(), Some("one\nturn\n"));
     assert!(read(&d, "demo.pem").is_none());
     assert_eq!(read(&d, "b/new.txt").as_deref(), Some("made\n"));
     assert_eq!(git(&d, &["status", "--porcelain"]), status, "undo puts the tree back exactly");
     assert_eq!(u.restored.len() + u.removed.len(), 3, "{u:?}");
-    assert!(!t3::reverted(&d, "sess-1", "1700000000000-m1"), "the undo ref goes");
-    assert!(t3::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).is_err(), "nothing left to undo");
+    assert!(!turns::reverted(&d, "sess-1", "1700000000000-m1"), "the undo ref goes");
+    assert!(turns::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).is_err(), "nothing left to undo");
 }
 
 #[test]
 fn revert_refuses_a_file_edited_after_the_turn() {
     let (d, before, after) = a_turn("revert-later");
     write(&d, "a.txt", "one\nturn\nand the person's line\n");
-    let e = t3::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap_err();
+    let e = turns::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap_err();
     assert!(e.contains("a.txt") && !e.contains("b/new.txt"), "{e}");
     assert_eq!(read(&d, "a.txt").as_deref(), Some("one\nturn\nand the person's line\n"), "nothing written");
     assert_eq!(read(&d, "b/new.txt").as_deref(), Some("made\n"), "nothing written");
-    assert!(!t3::reverted(&d, "sess-1", "1700000000000-m1"), "no undo ref for a refused revert");
+    assert!(!turns::reverted(&d, "sess-1", "1700000000000-m1"), "no undo ref for a refused revert");
     // A file the turn deleted, made again by the person (even one a
     // snapshot leaves out), counts as an edit.
     let (d2, b2, a2) = a_turn("revert-again");
     std::fs::create_dir_all(d2.join("x")).unwrap();
     write(&d2, "demo.pem", "the person's own\n");
-    let e = t3::revert(&d2, "sess-1", "1700000000000-m1", &b2, &a2).unwrap_err();
+    let e = turns::revert(&d2, "sess-1", "1700000000000-m1", &b2, &a2).unwrap_err();
     assert!(e.contains("demo.pem"), "{e}");
     assert_eq!(read(&d2, "demo.pem").as_deref(), Some("the person's own\n"));
 }
@@ -438,16 +438,16 @@ fn revert_refuses_a_file_edited_after_the_turn() {
 #[test]
 fn undo_refuses_a_file_edited_after_the_revert() {
     let (d, before, after) = a_turn("undo-later");
-    t3::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
+    turns::revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap();
     write(&d, "b/new.txt", "the person made this after\n");
-    let e = t3::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap_err();
+    let e = turns::undo_revert(&d, "sess-1", "1700000000000-m1", &before, &after).unwrap_err();
     assert!(e.contains("b/new.txt"), "{e}");
     assert_eq!(read(&d, "a.txt").as_deref(), Some("one\n"), "nothing written");
-    assert!(t3::reverted(&d, "sess-1", "1700000000000-m1"), "the undo stays");
+    assert!(turns::reverted(&d, "sess-1", "1700000000000-m1"), "the undo stays");
     // Pruning a session's old turns takes their undo refs with them.
-    t3::keep(&d, "sess-1", "1700000000000-m1", "before", &before).unwrap();
-    assert_eq!(t3::prune(&d, "sess-1", 0, u64::MAX / 2, 1_700_000_000_001).unwrap(), 2);
-    assert!(!t3::reverted(&d, "sess-1", "1700000000000-m1"));
+    turns::keep(&d, "sess-1", "1700000000000-m1", "before", &before).unwrap();
+    assert_eq!(turns::prune(&d, "sess-1", 0, u64::MAX / 2, 1_700_000_000_001).unwrap(), 2);
+    assert!(!turns::reverted(&d, "sess-1", "1700000000000-m1"));
 }
 
 // ---- send_now waits out the last turn's snapshot (increment 4, note nc644c928) ----
@@ -528,7 +528,7 @@ fn send_now_waits_out_the_last_turns_snapshot_and_then_sends() {
     relay.stop();
 }
 
-// ---- chat-t3: a chat pane's subagents reach crew's background list ----
+// ---- chat turns: a chat pane's subagents reach crew's background list ----
 
 #[test]
 fn a_background_event_becomes_the_hook_list_crew_keeps() {
@@ -540,19 +540,19 @@ fn a_background_event_becomes_the_hook_list_crew_keeps() {
         {"task_id": "m1", "task_type": "monitor", "description": "watch"},
         {"task_type": "local_agent", "description": "no id"}
     ]);
-    let hook = t3::background_tasks(&tasks);
+    let hook = turns::background_tasks(&tasks);
     assert_eq!(hook.as_array().unwrap().len(), 4, "a task with no id is dropped: {hook}");
     let bg = Background::from_payload(&json!({"background_tasks": hook}), "", &[], 7);
     let got: Vec<(&str, &str, &str)> = bg.iter().map(|b| (b.kind.as_str(), b.id.as_str(), b.label.as_str())).collect();
     assert_eq!(got, [("subagent", "ad8f0ab5bab474a5d", "Run echo from-sub"), ("shell", "b1", "npm run dev"), ("workflow", "w1", "review")],
         "crew keeps the kinds that keep a pane working, labelled as its hooks label them");
     assert!(bg.iter().all(|b| b.at == 7));
-    assert_eq!(t3::background_tasks(&json!([])), json!([]));
+    assert_eq!(turns::background_tasks(&json!([])), json!([]));
     // A failed after snapshot leaves no older turn's after behind.
-    let turn = t3::Turn { key: "k".into(), sent_id: "s".into(), dir: "d".into(), before: None };
+    let turn = turns::Turn { key: "k".into(), sent_id: "s".into(), dir: "d".into(), before: None };
     turns_after(&turn);
     // A queued steer that never started stops holding after the grace.
-    let mut turns = t3::Turns::new(None);
+    let mut turns = turns::Turns::new(None);
     turns.steers.push(("u1".into(), "s1".into(), true));
     turns.steers.push(("u2".into(), "s2".into(), false));
     assert!(turns.steer_waits());
@@ -561,14 +561,14 @@ fn a_background_event_becomes_the_hook_list_crew_keeps() {
     assert_eq!(turns.steers.len(), 1, "a steer not yet queued by claude stays");
     assert!(!turns.drop_waiting_steers(), "nothing more to drop");
     // Only news is told; an open list is told again at a turn's end.
-    let mut turns = t3::Turns::new(None);
+    let mut turns = turns::Turns::new(None);
     assert!(turns.background_open().is_none());
     assert!(turns.background_news(&tasks).is_some());
     assert!(turns.background_news(&tasks).is_none(), "the same list again is no news");
     assert_eq!(turns.background_open().unwrap().as_array().unwrap().len(), 4);
     assert_eq!(turns.background_news(&json!([])), Some(json!([])));
     assert!(turns.background_open().is_none(), "an empty list is closed");
-    assert_eq!(t3::background_tasks(&Value::Null), json!([]));
+    assert_eq!(turns::background_tasks(&Value::Null), json!([]));
 }
 
 #[test]
@@ -606,8 +606,8 @@ fn the_relay_tells_crew_a_chats_running_subagents() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn turns_after(turn: &t3::Turn) {
-    let mut turns = t3::Turns::new(None);
+fn turns_after(turn: &turns::Turn) {
+    let mut turns = turns::Turns::new(None);
     turns.settled(turn, &Ok("a".repeat(40)));
     assert_eq!(turns.last_after.as_deref(), Some("a".repeat(40).as_str()));
     turns.settled(turn, &Err("the snapshot failed".into()));
