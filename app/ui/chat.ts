@@ -130,7 +130,8 @@ export function mdInto<T extends HTMLElement>(box: T, text: string): T {
   for (const b of mdBlocks(text)) {
     if (b.t === "h") box.append(spansInto(el(b.level <= 2 ? "h3" : "h4", "chat-md-h"), b.spans));
     else if (b.t === "p") box.append(spansInto(el("p"), b.spans));
-    else if (b.t === "pre") box.append(el("pre", "chat-code", b.s));
+    else if (b.t === "pre") box.append(codeBox(b.s));
+    else if (b.t === "quote") box.append(spansInto(el("blockquote", "chat-md-quote"), b.spans));
     else if (b.t === "table") {
       const wrap = el("div", "chat-md-table");
       const table = el("table");
@@ -151,6 +152,23 @@ export function mdInto<T extends HTMLElement>(box: T, text: string): T {
       box.append(list);
     }
   }
+  return box;
+}
+
+/** A code block: capped in height (it scrolls), with a Copy button. */
+function codeBox(code: string): HTMLElement {
+  const box = el("div", "chat-code-box");
+  const copy = el("button", "chat-copy", "Copy");
+  copy.type = "button";
+  copy.title = "Copy this code";
+  copy.addEventListener("click", () => {
+    void navigator.clipboard.writeText(code).then(
+      () => (copy.textContent = "Copied"),
+      () => (copy.textContent = "Copy failed"),
+    );
+    setTimeout(() => (copy.textContent = "Copy"), 1500);
+  });
+  box.append(el("pre", "chat-code", code), copy);
   return box;
 }
 

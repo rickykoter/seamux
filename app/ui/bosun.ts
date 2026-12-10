@@ -1289,6 +1289,7 @@ export class BosunView {
       if (b.t === "h") box.append(this.spans(el(b.level <= 2 ? "h3" : "h4", "bosun-md-h"), b.spans));
       else if (b.t === "p") box.append(this.spans(el("p"), b.spans));
       else if (b.t === "pre") box.append(el("pre", "", b.s));
+      else if (b.t === "quote") box.append(this.spans(el("blockquote"), b.spans));
       else if (b.t === "table") {
         const wrap = el("div", "bosun-md-table");
         const table = el("table");

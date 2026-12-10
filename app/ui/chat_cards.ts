@@ -238,6 +238,8 @@ class QuizCard implements Card {
   private body = el("div", "flow-quiz-qs");
   private say = el("div", "chat-card-st flow-quiz-said");
   private grade = button("Grade", "quiz-grade", "chat-choice primary");
+  /** How many questions have a pick, beside Grade. */
+  private count = el("span", "flow-quiz-count");
   private picked = new Map<string, string>();
   private ids: string[] = [];
   private resultSeen = false;
@@ -249,8 +251,9 @@ class QuizCard implements Card {
     this.grade.title = `deep-plan grade ${m.slug}, as you`;
     this.grade.disabled = true;
     this.grade.addEventListener("click", () => void this.send());
-    const btns = el("div", "chat-card-btns");
-    btns.append(this.grade);
+    // Grade stays at the feed's foot while the questions scroll past it.
+    const btns = el("div", "chat-card-btns flow-quiz-foot");
+    btns.append(this.grade, this.count);
     this.el.append(head, this.body, btns, this.say);
     this.el.hidden = true;
   }
@@ -273,6 +276,8 @@ class QuizCard implements Card {
     }
     if (!p.quiz.length) return;
     this.el.hidden = false;
+    // Waiting on the person, as a permission card does, until it is graded.
+    this.el.classList.add("waiting");
     if (!this.loaded) {
       this.loaded = true;
       this.draw(p.quiz);
@@ -290,6 +295,7 @@ class QuizCard implements Card {
     this.sig = quizSig(quiz);
     this.picked.clear();
     this.grade.disabled = true;
+    this.counted();
     this.body.replaceChildren(...quiz.map((q, i) => this.question(q, i)));
   }
 
@@ -309,6 +315,7 @@ class QuizCard implements Card {
           x.setAttribute("aria-pressed", String(on));
         }
         this.grade.disabled = this.picked.size < this.ids.length;
+        this.counted();
       });
       opts.append(b);
     }
@@ -316,7 +323,13 @@ class QuizCard implements Card {
     return box;
   }
 
+  private counted(): void {
+    this.count.textContent = `${this.picked.size} of ${this.ids.length} answered`;
+  }
+
   private lock(said: string): void {
+    this.el.classList.remove("waiting");
+    this.count.textContent = "";
     for (const b of this.el.querySelectorAll<HTMLButtonElement>("button")) b.disabled = true;
     this.say.textContent = said;
   }
