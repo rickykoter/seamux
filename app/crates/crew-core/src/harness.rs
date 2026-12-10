@@ -1125,8 +1125,11 @@ pub fn set_new_session_view(view: &str) -> Result<(), String> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    // One temp file per writer, renamed over the file in one step.
-    let tmp = p.with_extension(format!("json.{}.tmp", std::process::id()));
+    // One temp file per write (process and a count, so threads differ too),
+    // renamed over the file in one step.
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = p.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
