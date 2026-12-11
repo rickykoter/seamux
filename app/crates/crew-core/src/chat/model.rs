@@ -516,7 +516,9 @@ impl Parser {
                 detail: os(v, "detail").or_else(|| os(v, "failure_kind")),
             }],
             "ui_status" => vec![Body::StatusLine { plugin: s(v, "plugin"), text: os(v, "text") }],
-            "thinking_tokens" => Vec::new(),
+            // Bookkeeping lines with nothing for the person to read: a
+            // push or PR the session noticed, and its own turn summaries.
+            "thinking_tokens" | "vcs_state_changed" | "code_change_published" | "post_turn_summary" | "task_summary" => Vec::new(),
             "api_retry" => vec![Body::ApiRetry {
                 attempt: n(v, "attempt"),
                 max_retries: n(v, "max_retries"),

@@ -12,7 +12,7 @@ import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
-  groupTurns, activitySummary, isEmptyThinking, busyWord, type ActivitySummary, type Turn,
+  groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
@@ -1436,8 +1436,14 @@ export class ChatView {
         return el("div", "chat-sep", it.text ?? "Resumed");
       case "gap":
         return el("div", "chat-sep", "Some events in between are no longer kept");
-      case "raw":
-        return el("pre", "chat-raw", it.line);
+      case "raw": {
+        // A line the relay could not read: one quiet row, its text folded,
+        // so a long line neither fills the feed nor takes the scroll.
+        const d = el("div", "chat-unknown");
+        const name = rawName(it.line);
+        d.append(el("span", "chat-unknown-l", name ? `Unknown event · ${name}` : "Unknown event"), this.patchRawLink(null, it.key, () => it.line).box);
+        return d;
+      }
       case "ext":
         return this.ext.draw?.(it, this.c) ?? el("div", "chat-ext-none");
     }

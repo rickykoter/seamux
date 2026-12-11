@@ -259,6 +259,15 @@ fn unknown_and_broken_lines_survive_as_raw() {
 }
 
 #[test]
+fn bookkeeping_system_lines_draw_nothing() {
+    let mut p = Parser::default();
+    for sub in ["vcs_state_changed", "code_change_published", "post_turn_summary", "task_summary"] {
+        let line = format!(r#"{{"type":"system","subtype":"{sub}","uuid":"u1"}}"#);
+        assert!(p.line(&line).is_empty(), "{sub} draws nothing");
+    }
+}
+
+#[test]
 fn a_line_whose_first_block_is_unknown_still_keeps_the_line() {
     let line = r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"brand_new_block"},{"type":"text","text":"hi"}]}}"#;
     let events = Parser::default().line(line);
