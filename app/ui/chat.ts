@@ -9,7 +9,7 @@ import { mdBlocks, type Span } from "./bosun_model";
 import { follow } from "./panelinks";
 import "./chat.css";
 import {
-  stableCut, textEdit, keyedDiff, toolShape, cardShape, type CardShape, type Question,
+  stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, type ActivitySummary, type Turn,
@@ -165,6 +165,25 @@ function syncChildren(parent: HTMLElement, want: Node[], after?: Node): void {
     if (cur === node) cur = cur.nextSibling;
     else moveOrInsert(parent, node, cur);
   }
+}
+
+/** Whether `target` sits inside a vertically scrollable child of `stopAt`
+ *  that absorbs vertical scroll in `dir` (-1 up, 1 down): either it still has
+ *  room to scroll in `dir`, or its overscroll-behavior-y blocks chaining. */
+function innerHandlesScroll(target: EventTarget | null, stopAt: HTMLElement, dir: -1 | 1): boolean {
+  let node = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  while (node && node !== stopAt) {
+    if (node.scrollHeight > node.clientHeight + 1) {
+      const st = getComputedStyle(node);
+      const ov = st.overflowY;
+      if (ov === "auto" || ov === "scroll" || ov === "overlay") {
+        if (st.overscrollBehaviorY === "none" || st.overscrollBehaviorY === "contain") return true;
+        if (dir < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1) return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
 }
 
 /** Swap `was` for `node` when an update could not keep the same root node,
@@ -467,6 +486,9 @@ export class ChatView {
   /** The feed follows its end: true until the person scrolls up, and
    *  again once they scroll back down, press Latest or send. */
   private pinned = true;
+  /** Feed scroll position as last seen, and active touch Y for upward drag. */
+  private lastScrollTop = 0;
+  private touchY: number | null = null;
   /** Entries drawn since the person scrolled up: Latest's count. */
   private unseen = 0;
   private latest = el("button", "chat-latest");
@@ -476,7 +498,7 @@ export class ChatView {
   /** Something resized the feed or an entry outside a flush (the History
    *  list, the composer growing, a fold, a visual frame): stay at the end. */
   private sizes = new ResizeObserver(() => {
-    if (this.pinned) this.feed.scrollTop = this.feed.scrollHeight;
+    if (this.pinned) this.stickToEnd();
   });
   /** Tracks whether a capped pinned card overflows vertically. */
   private pinSizes = new ResizeObserver(() => this.syncPinOverflow());
@@ -569,9 +591,57 @@ export class ChatView {
     this.el.append(this.top, this.feed, this.dock);
     this.feed.addEventListener("scroll", () => {
       const f = this.feed;
-      this.pinned = f.scrollTop + f.clientHeight >= f.scrollHeight - 48;
-      if (this.pinned) this.unseen = 0;
-      this.drawLatest();
+      const next = nextPinned({
+        pinned: this.pinned,
+        prevTop: this.lastScrollTop,
+        top: f.scrollTop,
+        client: f.clientHeight,
+        height: f.scrollHeight,
+      });
+      this.lastScrollTop = f.scrollTop;
+      if (next !== this.pinned || (next && this.unseen)) {
+        this.pinned = next;
+        if (this.pinned) this.unseen = 0;
+        this.drawLatest();
+      }
+    }, { passive: true });
+    // Unpin at once on upward wheel or touch intent, before a flush or
+    // ResizeObserver can snap scrollTop back and kill trackpad momentum.
+    this.feed.addEventListener("wheel", (e) => {
+      const f = this.feed;
+      if (f.scrollHeight <= f.clientHeight + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      if (e.deltaY < 0 && this.pinned && !innerHandlesScroll(e.target, f, -1)) {
+        this.unpin();
+      } else if (e.deltaY > 0 && !this.pinned && !innerHandlesScroll(e.target, f, 1)) {
+        const gap = f.scrollHeight - (f.scrollTop + f.clientHeight);
+        if (gap <= REPIN_GAP) {
+          this.pinned = true;
+          this.unseen = 0;
+          this.drawLatest();
+        }
+      }
+    }, { passive: true });
+    this.feed.addEventListener("touchstart", (e) => {
+      this.touchY = e.touches[0]?.clientY ?? null;
+    }, { passive: true });
+    this.feed.addEventListener("touchmove", (e) => {
+      const y = e.touches[0]?.clientY;
+      if (y === undefined) return;
+      if (this.touchY === null || y < this.touchY) {
+        this.touchY = y;
+      } else if (y > this.touchY + 2 && this.pinned && this.feed.scrollHeight > this.feed.clientHeight + 1 && !innerHandlesScroll(e.target, this.feed, -1)) {
+        this.unpin();
+        this.touchY = y;
+      }
+    }, { passive: true });
+    for (const end of ["touchend", "touchcancel"]) this.feed.addEventListener(end, () => (this.touchY = null), { passive: true });
+    this.feed.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !this.pinned) return;
+      const t = e.target;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+      if ((e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home") && this.feed.scrollHeight > this.feed.clientHeight + 1 && !innerHandlesScroll(t, this.feed, -1)) {
+        this.unpin();
+      }
     });
     this.feed.addEventListener("pointerdown", (e) => (this.pressed = e.target as Node));
     // Cleared after the click the press makes has run.
@@ -581,11 +651,30 @@ export class ChatView {
     this.drawDock();
   }
 
+  /** Stop auto-following the feed's end without waiting for the scroll event. */
+  private unpin(): void {
+    if (!this.pinned) return;
+    this.pinned = false;
+    this.drawLatest();
+  }
+
+  /** Scroll the feed to its end without redundant scrollTop commits. */
+  private stickToEnd(): void {
+    const f = this.feed;
+    const target = Math.max(0, f.scrollHeight - f.clientHeight);
+    if (Math.abs(target - f.scrollTop) <= 1) {
+      this.lastScrollTop = f.scrollTop;
+      return;
+    }
+    f.scrollTop = target;
+    this.lastScrollTop = f.scrollTop;
+  }
+
   /** Back to the feed's end, following it again. */
   private toEnd(): void {
     this.pinned = true;
     this.unseen = 0;
-    this.feed.scrollTop = this.feed.scrollHeight;
+    this.stickToEnd();
     this.drawLatest();
   }
 
@@ -661,6 +750,8 @@ export class ChatView {
     this.sizes.disconnect();
     this.sizes.observe(this.feed);
     this.pressed = null;
+    this.touchY = null;
+    this.lastScrollTop = 0;
     this.pinned = true;
     this.unseen = 0;
     this.drawLatest();
@@ -928,7 +1019,7 @@ export class ChatView {
       this.dirtyState = false;
       this.drawDock();
     }
-    if (this.pinned) f.scrollTop = f.scrollHeight;
+    if (this.pinned) this.stickToEnd();
     this.drawLatest();
     this.onState(this.c, this.surface);
   }
