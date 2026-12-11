@@ -228,6 +228,57 @@ function endCalls(c: Chat, ch: Change): void {
  *  and whether the chat's other state (queue, cards, status, settings) did. */
 export type Change = { items: Set<string>; state: boolean; reset: boolean };
 
+/** Minimal single-span edit to turn `was` into `next`, or null when equal.
+ *  Used to patch a Text node in place (appendData / replaceData) so inner
+ *  scroll and selections before the changed tail hold. */
+export type TextEdit = { at: number; drop: number; add: string };
+
+export function textEdit(was: string, next: string): TextEdit | null {
+  if (was === next) return null;
+  let at = 0;
+  const lim = Math.min(was.length, next.length);
+  while (at < lim && was.charCodeAt(at) === next.charCodeAt(at)) at++;
+  // Never split a UTF-16 surrogate pair at the boundary.
+  if (at > 0 && was.charCodeAt(at - 1) >= 0xd800 && was.charCodeAt(at - 1) <= 0xdbff) at--;
+  let tail = 0;
+  while (tail < was.length - at && tail < next.length - at && was.charCodeAt(was.length - 1 - tail) === next.charCodeAt(next.length - 1 - tail)) tail++;
+  if (tail > 0 && was.charCodeAt(was.length - tail) >= 0xdc00 && was.charCodeAt(was.length - tail) <= 0xdfff) tail--;
+  return { at, drop: was.length - at - tail, add: next.slice(at, next.length - tail) };
+}
+
+/** Diff of an ordered list of unique keys (a subagent's child rows): keys to
+ *  drop, keys to add, and whether `was` is already a prefix of `want` (so
+ *  existing nodes need no moves). */
+export type KeyDiff = { drop: string[]; add: string[]; prefix: boolean };
+
+export function keyedDiff(was: readonly string[], want: readonly string[]): KeyDiff {
+  const wantSet = new Set(want);
+  const wasSet = new Set(was);
+  const drop = was.filter((k) => !wantSet.has(k));
+  const add = want.filter((k) => !wasSet.has(k));
+  const prefix = was.length <= want.length && was.every((k, i) => want[i] === k);
+  return { drop, add, prefix };
+}
+
+/** Which root DOM shape a tool entry uses: a hook refusal card, a custom
+ *  extension card (visual reply), or a folded tool row. */
+export type ToolShape = "deny" | "ext" | "fold";
+
+export function toolShape(t: Tool, hasExtCard: boolean): ToolShape {
+  if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return "deny";
+  if (hasExtCard) return "ext";
+  return "fold";
+}
+
+/** Which layout shape a permission or question card uses. */
+export type CardShape = "permission-live" | "permission-settled" | "question-live" | "question-settled";
+
+export function cardShape(it: Extract<Item, { k: "card" }>, gone: boolean): CardShape {
+  const live = it.state === "waiting" && !gone;
+  if (it.ev.kind === "permission") return live ? "permission-live" : "permission-settled";
+  return live ? "question-live" : "question-settled";
+}
+
 /** Where a streaming reply's finished blocks end: the last blank line
  *  outside a code fence whose next line starts a new block (not a list item,
  *  an indented line or a table row, which may still belong to the one

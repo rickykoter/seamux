@@ -9,7 +9,7 @@ import { mdBlocks, type Span } from "./bosun_model";
 import { follow } from "./panelinks";
 import "./chat.css";
 import {
-  stableCut,
+  stableCut, textEdit, keyedDiff, toolShape, cardShape, type CardShape, type Question,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, type ActivitySummary, type Turn,
@@ -76,6 +76,175 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: stri
   if (text !== undefined) e.textContent = text;
   return e;
 }
+
+/** Update an element's plain text in place, keeping its Text node so inner
+ *  scroll and any selection before the changed tail hold. */
+function patchText(node: HTMLElement, next: string): void {
+  const first = node.firstChild;
+  if (node.childNodes.length === 1 && first instanceof Text) {
+    const ed = textEdit(first.data, next);
+    if (!ed) return;
+    if (ed.drop === 0 && ed.at === first.data.length) first.appendData(ed.add);
+    else first.replaceData(ed.at, ed.drop, ed.add);
+    return;
+  }
+  if (node.textContent !== next) node.textContent = next;
+}
+
+/** Place `node` inside `parent` before `before`. Uses moveBefore when moving
+ *  an already-connected node so scroll, focus and frames stay intact; keeps
+ *  any text selection and focus inside `node` across cross-parent moves, and
+ *  restores inner scroll offsets when falling back to insertBefore. */
+function moveOrInsert(parent: ParentNode, node: Node, before: ChildNode | null): void {
+  if (node.parentNode === parent && node.nextSibling === before) return;
+  const active = node.isConnected && document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement : null;
+  const caret =
+    active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+      ? { start: active.selectionStart, end: active.selectionEnd, dir: active.selectionDirection ?? undefined }
+      : null;
+  const sel = node.isConnected ? window.getSelection() : null;
+  const savedSel =
+    sel && sel.rangeCount > 0 && !sel.isCollapsed && sel.anchorNode && sel.focusNode && node.contains(sel.anchorNode) && node.contains(sel.focusNode)
+      ? { an: sel.anchorNode, ao: sel.anchorOffset, fn: sel.focusNode, fo: sel.focusOffset }
+      : null;
+  let moved = false;
+  if (node.isConnected && parent instanceof Element && parent.isConnected && "moveBefore" in parent) {
+    try {
+      (parent as Element & { moveBefore(n: Node, ref: Node | null): void }).moveBefore(node, before);
+      moved = true;
+    } catch {
+      // Fall through to insertBefore when the browser rejects the move.
+    }
+  }
+  if (!moved) {
+    const scrolls: [HTMLElement, number, number][] = [];
+    if (node.isConnected && node instanceof HTMLElement) {
+      const scan = (e: HTMLElement) => {
+        if (e.scrollTop || e.scrollLeft) scrolls.push([e, e.scrollTop, e.scrollLeft]);
+      };
+      scan(node);
+      for (const e of node.querySelectorAll<HTMLElement>("*")) scan(e);
+    }
+    parent.insertBefore(node, before);
+    for (const [e, top, left] of scrolls) {
+      e.scrollTop = top;
+      e.scrollLeft = left;
+    }
+  }
+  if (active && active.isConnected && document.activeElement !== active) {
+    active.focus({ preventScroll: true });
+    if (caret && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && caret.start !== null && caret.end !== null) {
+      try {
+        active.setSelectionRange(caret.start, caret.end, caret.dir);
+      } catch {
+        // Ignore inputs whose type does not support selection ranges.
+      }
+    }
+  }
+  if (savedSel && sel && savedSel.an.isConnected && savedSel.fn.isConnected && (sel.isCollapsed || sel.anchorNode !== savedSel.an || sel.focusNode !== savedSel.fn)) {
+    try {
+      sel.setBaseAndExtent(savedSel.an, savedSel.ao, savedSel.fn, savedSel.fo);
+    } catch {
+      // Ignore if the browser refuses to re-apply the selection.
+    }
+  }
+}
+
+/** Reconcile `parent`'s children (after `after`, if given) to match `want`
+ *  without touching nodes that are already in place. */
+function syncChildren(parent: HTMLElement, want: Node[], after?: Node): void {
+  const keep = new Set(want);
+  let cur = after ? after.nextSibling : parent.firstChild;
+  while (cur) {
+    const nxt = cur.nextSibling;
+    if (!keep.has(cur)) cur.remove();
+    cur = nxt;
+  }
+  cur = after ? after.nextSibling : parent.firstChild;
+  for (const node of want) {
+    if (cur === node) cur = cur.nextSibling;
+    else moveOrInsert(parent, node, cur);
+  }
+}
+
+/** Swap `was` for `node` when an update could not keep the same root node,
+ *  handling decorate() wrapping or unwrapping `was` in place. */
+function replaceEntry(was: HTMLElement, node: HTMLElement, parent: ParentNode | null, next: ChildNode | null): void {
+  if (node === was) return;
+  if (node.contains(was)) {
+    // decorate() wrapped `was` inside a new container (moving `was` out of `parent`).
+    if (parent) parent.insertBefore(node, next);
+  } else if (was.contains(node)) {
+    // decorate() unwrapped `node` from `was`.
+    if (parent) {
+      moveOrInsert(parent, node, was);
+      was.remove();
+    }
+  } else {
+    was.replaceWith(node);
+  }
+}
+
+type RawSlots = { box: HTMLElement; btn: HTMLButtonElement; pre: HTMLPreElement | null; what: () => unknown };
+
+type ToolSlots = {
+  tool: Tool;
+  sum: HTMLElement;
+  arg: HTMLElement;
+  st: HTMLElement;
+  built: boolean;
+  stale: boolean;
+  hook: HTMLParagraphElement | null;
+  diff: HTMLElement | null;
+  cmd: HTMLPreElement | null;
+  kidsBox: HTMLElement | null;
+  kids: Map<string, HTMLElement>;
+  taskSum: HTMLParagraphElement | null;
+  out: HTMLPreElement | null;
+  more: HTMLParagraphElement | null;
+  raw: RawSlots | null;
+  /** Body nodes owned by patchToolBody; any other child in the fold was added by decorate(). */
+  owned: Set<Node>;
+};
+
+type DenySlots = { msg: HTMLParagraphElement; raw: RawSlots };
+
+type ThinkSlots = {
+  item: Extract<Item, { k: "thinking" }>;
+  title: HTMLElement;
+  body: HTMLElement | null;
+  built: boolean;
+  stale: boolean;
+};
+
+type QuestionBlockSlots = {
+  q: Question;
+  box: HTMLElement;
+  optsDiv: HTMLElement;
+  opts: { label: string; el: HTMLElement }[];
+  preview: HTMLElement | null;
+  previewLabel: string;
+  otherBtn: HTMLButtonElement | null;
+  otherForm: HTMLFormElement | null;
+};
+
+type CardSlots = {
+  shape: CardShape;
+  stubLine?: HTMLParagraphElement;
+  stubWait?: HTMLSpanElement;
+  stubSuffix?: string;
+  sumLine?: HTMLParagraphElement;
+  sumAns?: HTMLSpanElement;
+  body?: HTMLElement;
+  foot?: HTMLElement;
+  pinBadge?: HTMLElement;
+  pinDenyBtn?: HTMLButtonElement | null;
+  denyForm?: HTMLFormElement | null;
+  qBlocks?: QuestionBlockSlots[];
+  submitBtn?: HTMLButtonElement | null;
+  progEl?: HTMLSpanElement | null;
+  stLine?: HTMLParagraphElement | null;
+};
 
 /** A small line icon, drawn in a 12×12 box. */
 function icon(d: string): SVGSVGElement {
@@ -175,22 +344,6 @@ function codeBox(code: string): HTMLElement {
   });
   box.append(el("pre", "chat-code", code), copy);
   return box;
-}
-
-/** Reconcile `parent`'s children to match `want` without disturbing nodes
- *  already in place (preserves focus, selection, iframe state and scroll). */
-function syncChildren(parent: HTMLElement, want: HTMLElement[]): void {
-  const wantSet = new Set<Node>(want);
-  for (let n = parent.firstChild; n; ) {
-    const next = n.nextSibling;
-    if (!wantSet.has(n)) parent.removeChild(n);
-    n = next;
-  }
-  for (let i = 0; i < want.length; i++) {
-    const w = want[i];
-    const cur = parent.childNodes[i];
-    if (cur !== w) parent.insertBefore(w, cur ?? null);
-  }
 }
 
 /** The least time between two redraws of one feed entry. */
@@ -299,6 +452,13 @@ export class ChatView {
   /** A streaming reply drawn in place: its finished text and how many of
    *  the node's children draw it; the rest draw the block still coming. */
   private streamed = new WeakMap<HTMLElement, { text: string; n: number }>();
+  /** Maps a decorate() wrapper back to the entry node inside it. */
+  private inner = new WeakMap<HTMLElement, HTMLElement>();
+  /** Per-node slot refs so entries patch in place instead of swapping. */
+  private toolSlots = new WeakMap<HTMLElement, ToolSlots>();
+  private denySlots = new WeakMap<HTMLElement, DenySlots>();
+  private thinkSlots = new WeakMap<HTMLElement, ThinkSlots>();
+  private cardSlots = new WeakMap<HTMLElement, CardSlots>();
   /** A redraw held back by REDRAW_MS, and when each entry last drew. */
   private later = 0;
   private drawnAt = new Map<string, number>();
@@ -705,7 +865,7 @@ export class ChatView {
         });
         let actEl: HTMLElement | null = null;
         if (sum.visible) {
-          actEl = this.syncActivity(u, sum, ready, now);
+          actEl = this.syncActivity(u, sum, ready, now, turnEl);
         } else {
           const oldAct = this.actEls.get(u.key);
           if (oldAct) {
@@ -773,28 +933,31 @@ export class ChatView {
     this.onState(this.c, this.surface);
   }
 
-  /** Draw or update one non-activity entry node, keeping streaming text in
-   *  place and preserving focus across replacements. */
+  /** Draw or update one non-activity entry node, patching it in place when
+   *  possible and preserving focus across fallback replacements. */
   private syncNode(it: Item, ready: Set<string>, now: number, parent: HTMLElement): HTMLElement {
     const was = this.nodes.get(it.key);
     if (was && !ready.has(it.key) && !this.itemInAct.has(it.key)) return was;
     const had = was?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
-    const node = was && it.k === "text" && this.textInto(was, it) ? was : this.item(it);
+    const parentNode = was?.parentNode ?? null;
+    const next = was?.nextSibling ?? null;
+    const node = was ? this.updateNode(was, it) : this.item(it);
     if (!was) {
       if (!this.pinned) this.unseen++;
+      this.sizes.observe(node);
     } else if (was !== node) {
-      if (was.parentElement === parent) was.replaceWith(node);
+      if (parentNode === parent) replaceEntry(was, node, parentNode, next);
       this.sizes.unobserve(was);
+      this.sizes.observe(node);
     }
-    if (was !== node) this.sizes.observe(node);
-    if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
+    if (had && !node.contains(document.activeElement)) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
     this.nodes.set(it.key, node);
     this.drawnAt.set(it.key, now);
     return node;
   }
 
   /** Create or update a turn's folded activity row in place. */
-  private syncActivity(u: Turn, sum: ActivitySummary, ready: Set<string>, now: number): HTMLElement {
+  private syncActivity(u: Turn, sum: ActivitySummary, ready: Set<string>, now: number, turnEl: HTMLElement): HTMLElement {
     const actKey = `act:${u.key}`;
     // Redacted/empty thinking alone needs no fold.
     if (sum.onlyThinking && sum.onlyThinkingItem) {
@@ -808,7 +971,7 @@ export class ChatView {
           if (ready.has(it.key)) this.drawnAt.set(it.key, now);
         }
         if (prev && prev.tagName === "P") {
-          prev.textContent = text;
+          patchText(prev, text);
           return prev;
         }
         if (prev) this.sizes.unobserve(prev);
@@ -856,6 +1019,9 @@ export class ChatView {
       this.sizes.observe(det);
       this.actEls.set(u.key, det);
       if (!this.pinned) this.unseen++;
+      // Attach to turnEl now so moving an open subagent into det uses moveBefore
+      // on a connected parent, keeping its inner scroll and selection intact.
+      if (turnEl.isConnected) turnEl.append(det);
       d = det;
     }
 
@@ -944,7 +1110,7 @@ export class ChatView {
       if (!tb) {
         tb = el("div", "chat-think-body", th.text);
         body.replaceChildren(tb);
-      } else tb.textContent = th.text;
+      } else patchText(tb, th.text);
       for (const it of data.items) {
         this.itemTurn.set(it.key, turnKey);
         this.itemInAct.add(it.key);
@@ -976,14 +1142,17 @@ export class ChatView {
       }
       const had = was?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
       // Workflow cards promoted out of this tool stay outside the fold; inside
-      // the fold, draw the raw tool row without duplicating its workflow card.
-      const node = this.hasOutCard(it) ? this.drawItem(it) : this.item(it);
+      // the fold, patch or draw the raw tool row without duplicating its card.
+      const rawOnly = this.hasOutCard(it);
+      const wasParent: ParentNode | null = was?.parentNode ?? null;
+      const next: ChildNode | null = was?.nextSibling ?? null;
+      const node = was ? this.updateNode(was, it, rawOnly) : rawOnly ? this.drawItem(it) : this.item(it);
       if (was && was !== node) {
-        if (was.parentElement === body) was.replaceWith(node);
+        if (wasParent === body) replaceEntry(was, node, wasParent, next);
         this.sizes.unobserve(was);
       }
-      this.sizes.observe(node);
-      if (had) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
+      if (was !== node) this.sizes.observe(node);
+      if (had && !node.contains(document.activeElement)) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
       this.nodes.set(it.key, node);
       this.drawnAt.set(it.key, now);
       this.itemTurn.set(it.key, turnKey);
@@ -1044,7 +1213,42 @@ export class ChatView {
 
   /** An entry's node, as the workflow views decorate it. */
   private item(it: Item): HTMLElement {
-    return this.decorate(it, this.drawItem(it));
+    const raw = this.drawItem(it);
+    const outer = this.decorate(it, raw);
+    if (outer !== raw && outer.contains(raw)) this.inner.set(outer, raw);
+    return outer;
+  }
+
+  /** Patch an existing entry node in place when its kind supports it, else
+   *  fall back to drawing a fresh node. Keeps decorate() wrappers in place
+   *  unless `rawOnly` asks for the undecorated node (activity fold whose
+   *  workflow card is promoted outside). */
+  private updateNode(was: HTMLElement, it: Item, rawOnly = false): HTMLElement {
+    const raw = this.inner.get(was) ?? was;
+    if (!this.patchItem(raw, it)) return rawOnly ? this.drawItem(it) : this.item(it);
+    if (rawOnly) return raw;
+    const outer = this.decorate(it, raw);
+    if (outer !== raw && outer.contains(raw)) this.inner.set(outer, raw);
+    return outer;
+  }
+
+  private patchItem(raw: HTMLElement, it: Item): boolean {
+    switch (it.k) {
+      case "text":
+        return this.textInto(raw, it);
+      case "thinking":
+        return this.patchThinking(raw, it);
+      case "tool":
+        return this.patchTool(raw, it);
+      case "hooks":
+        return this.patchHooks(raw, it);
+      case "note":
+        return raw.classList.contains("chat-note") || raw.classList.contains("chat-note-fold");
+      case "card":
+        return this.patchCard(raw, it);
+      default:
+        return false;
+    }
   }
 
   private drawItem(it: Item): HTMLElement {
@@ -1061,20 +1265,12 @@ export class ChatView {
         return d;
       }
       case "thinking":
-        // Claude kept no text (a redacted or empty block): say so, no fold.
-        if (!it.text.trim()) return el("p", "chat-think-none", it.done ? "Thought, with no text kept" : "Thinking…");
-        return this.fold(it.key, "chat-think", [el("span", "chat-think-t", it.done ? "Thinking" : "Thinking…")], () => [el("div", "chat-think-body", it.text)]);
+        return this.thinking(it);
       case "tool":
         return this.tool(it);
       case "hooks": {
         const d = el("div", "chat-hooks");
-        for (const g of hookGroups(it.chips, refusedHook(this.c, it))) {
-          const many = g.n > 1 ? ` ×${g.n}` : "";
-          const chip = el("span", `chat-chip${g.bad ? " bad" : ""}`, g.bad ? `${g.label} hook failed${many}` : `${g.label} hook${g.n > 1 ? "s" : ""}${many}`);
-          chip.title = g.lines.join("\n");
-          d.append(chip);
-        }
-        d.hidden = !d.childElementCount;
+        this.patchHooks(d, it);
         return d;
       }
       case "note": {
@@ -1098,6 +1294,72 @@ export class ChatView {
       case "ext":
         return this.ext.draw?.(it, this.c) ?? el("div", "chat-ext-none");
     }
+  }
+
+  private thinking(it: Extract<Item, { k: "thinking" }>): HTMLElement {
+    // Claude kept no text (a redacted or empty block): say so, no fold.
+    if (!it.text.trim()) return el("p", "chat-think-none", it.done ? "Thought, with no text kept" : "Thinking…");
+    const title = el("span", "chat-think-t", it.done ? "Thinking" : "Thinking…");
+    const d = this.fold(it.key, "chat-think", [title], () => []);
+    const slots: ThinkSlots = { item: it, title, body: null, built: false, stale: false };
+    this.thinkSlots.set(d, slots);
+    const fill = () => {
+      if (!slots.body) {
+        slots.body = el("div", "chat-think-body", slots.item.text);
+        d.append(slots.body);
+      } else patchText(slots.body, slots.item.text);
+      slots.built = true;
+      slots.stale = false;
+    };
+    if (d.open) fill();
+    d.addEventListener("toggle", () => {
+      if (d.open && (!slots.built || slots.stale)) fill();
+    });
+    return d;
+  }
+
+  private patchThinking(raw: HTMLElement, it: Extract<Item, { k: "thinking" }>): boolean {
+    if (!it.text.trim()) {
+      if (!raw.classList.contains("chat-think-none")) return false;
+      patchText(raw, it.done ? "Thought, with no text kept" : "Thinking…");
+      return true;
+    }
+    const slots = this.thinkSlots.get(raw);
+    if (!slots || !(raw instanceof HTMLDetailsElement)) return false;
+    slots.item = it;
+    patchText(slots.title, it.done ? "Thinking" : "Thinking…");
+    if (raw.open) {
+      if (!slots.body) {
+        slots.body = el("div", "chat-think-body", it.text);
+        raw.append(slots.body);
+      } else patchText(slots.body, it.text);
+      slots.built = true;
+      slots.stale = false;
+    } else slots.stale = true;
+    return true;
+  }
+
+  private patchHooks(d: HTMLElement, it: Extract<Item, { k: "hooks" }>): boolean {
+    if (!d.classList.contains("chat-hooks")) return false;
+    const groups = hookGroups(it.chips, refusedHook(this.c, it));
+    while (d.children.length > groups.length) d.lastElementChild!.remove();
+    groups.forEach((g, i) => {
+      const many = g.n > 1 ? ` ×${g.n}` : "";
+      const txt = g.bad ? `${g.label} hook failed${many}` : `${g.label} hook${g.n > 1 ? "s" : ""}${many}`;
+      const cls = `chat-chip${g.bad ? " bad" : ""}`;
+      const title = g.lines.join("\n");
+      let chip = d.children[i] as HTMLElement | undefined;
+      if (!chip) {
+        chip = el("span", cls, txt);
+        d.append(chip);
+      } else {
+        if (chip.className !== cls) chip.className = cls;
+        patchText(chip, txt);
+      }
+      if (chip.title !== title) chip.title = title;
+    });
+    d.hidden = !d.childElementCount;
+    return true;
   }
 
   /** A fold that keeps whether the person opened it across redraws; its
@@ -1124,24 +1386,37 @@ export class ChatView {
     return d;
   }
 
-  /** A "Show raw" fold: what the card was made from, as it came. */
-  private rawLink(key: string, what: () => unknown): HTMLElement {
-    const box = el("div", "chat-raw-box");
-    const b = el("button", "chat-raw-link", this.raw.has(key) ? "Hide raw" : "Show raw");
-    b.type = "button";
-    b.dataset.k = `raw:${key}`;
-    b.setAttribute("aria-expanded", String(this.raw.has(key)));
-    b.addEventListener("click", () => {
-      if (this.raw.has(key)) this.raw.delete(key);
-      else this.raw.add(key);
-      this.redraw(key);
-    });
-    box.append(b);
-    if (this.raw.has(key)) {
-      const v = what();
-      box.append(el("pre", "chat-raw", typeof v === "string" ? v : JSON.stringify(v, null, 2)));
+  /** A "Show raw" fold: what the card was made from, patched in place. */
+  private patchRawLink(had: RawSlots | null, key: string, what: () => unknown): RawSlots {
+    let slots = had;
+    if (!slots) {
+      const box = el("div", "chat-raw-box");
+      const btn = el("button", "chat-raw-link", this.raw.has(key) ? "Hide raw" : "Show raw");
+      btn.type = "button";
+      btn.dataset.k = `raw:${key}`;
+      btn.addEventListener("click", () => {
+        if (this.raw.has(key)) this.raw.delete(key);
+        else this.raw.add(key);
+        this.redraw(key);
+      });
+      box.append(btn);
+      slots = { box, btn, pre: null, what };
+    } else slots.what = what;
+    const open = this.raw.has(key);
+    patchText(slots.btn, open ? "Hide raw" : "Show raw");
+    slots.btn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const v = slots.what();
+      const txt = typeof v === "string" ? v : JSON.stringify(v, null, 2);
+      if (!slots.pre) {
+        slots.pre = el("pre", "chat-raw", txt);
+        slots.box.append(slots.pre);
+      } else patchText(slots.pre, txt);
+    } else if (slots.pre) {
+      slots.pre.remove();
+      slots.pre = null;
     }
-    return box;
+    return slots;
   }
 
   /** A call a hook refused (the deep-plan gate, bash-guard): its own card,
@@ -1155,116 +1430,304 @@ export class ChatView {
     if (h.on) d.append(el("span", "chat-chip", h.on));
     const arg = toolSummary(t.name, t.input);
     if (arg) d.append(el("code", "chat-card-arg", arg));
-    d.append(el("p", "chat-deny-msg", h.message || `The hook said ${t.hook!.decision}.`));
-    d.append(this.rawLink(t.key, () => t.hook!.raw));
+    const msg = el("p", "chat-deny-msg", h.message || `The hook said ${t.hook!.decision}.`);
+    d.append(msg);
+    const raw = this.patchRawLink(null, t.key, () => t.hook!.raw);
+    d.append(raw.box);
+    this.denySlots.set(d, { msg, raw });
     return d;
   }
 
+  private patchDeny(d: HTMLElement, t: Tool): boolean {
+    const slots = this.denySlots.get(d);
+    if (!slots || !t.hook) return false;
+    const h = hookParts(t.hook.reason);
+    patchText(slots.msg, h.message || `The hook said ${t.hook.decision}.`);
+    this.patchRawLink(slots.raw, t.key, () => t.hook!.raw);
+    return true;
+  }
+
   private tool(t: Tool): HTMLElement {
-    if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return this.denied(t);
-    const own = this.ext.toolCard?.(t, this.c);
-    if (own) return own;
+    const own = toolShape(t, false) === "deny" ? null : this.ext.toolCard?.(t, this.c) ?? null;
+    const shape = toolShape(t, !!own);
+    if (shape === "deny") return this.denied(t);
+    if (shape === "ext" && own) return own;
     const st = toolState(t);
+    const arg = el("code", "chat-tool-arg", toolSummary(t.name, t.input));
+    const stEl = el("span", `chat-tool-st ${st.cls}`, st.word);
     const head: Node[] = [
       icon(ICONS[t.name] ?? TOOL_ICON),
       el("span", "chat-tool-name", t.name),
-      el("code", "chat-tool-arg", toolSummary(t.name, t.input)),
-      el("span", `chat-tool-st ${st.cls}`, st.word),
+      arg,
+      stEl,
     ];
-    const f = this.fold(t.key, `chat-tool ${st.cls}`, head, () => {
-      const out: Node[] = [];
-      if (t.hook) out.push(el("p", "chat-tool-hook", t.hook.reason || `A hook said ${t.hook.decision}.`));
-      const d = toolDiff(t.name, t.input);
-      if (d) {
-        const pre = el("div", "chat-diff");
-        for (const l of d.lines) pre.append(el("div", `d-${l.t}`, `${l.t === "add" ? "+" : l.t === "del" ? "−" : " "} ${l.s}`));
-        if (d.more) pre.append(el("div", "d-more", `${d.more} more lines`));
-        out.push(pre);
-      } else if (t.name === "Bash") {
-        out.push(el("pre", "chat-tool-cmd", String(t.input.command ?? "")));
-      }
-      if (t.children.length) {
-        const kids = el("div", "chat-tool-kids");
-        for (const k of t.children) kids.append(this.item(k));
-        out.push(kids);
-      }
-      if (t.task?.summary) out.push(el("p", "chat-tool-sum", t.task.summary));
-      out.push(...(this.ext.tool?.(t, this.c) ?? []));
-      // An edit's result says only that it was made; the diff said what. A
-      // subagent's call returns a launch receipt; its summary says more.
-      if (t.result && ((!d && !t.task) || t.result.error)) {
-        const o = clipOutput(t.result.text);
-        if (o.text) out.push(el("pre", `chat-tool-out${t.result.error ? " bad" : ""}`, o.text));
-        if (o.more) out.push(el("p", "chat-tool-more", `${o.more} more lines`));
-      }
-      if (t.result?.error) out.push(this.rawLink(t.key, () => ({ tool: t.name, input: t.input, result: t.result!.text })));
-      return out;
-    });
+    const f = this.fold(t.key, `chat-tool ${st.cls}`, head, () => []);
+    const slots: ToolSlots = {
+      tool: t, sum: f.firstElementChild as HTMLElement, arg, st: stEl,
+      built: false, stale: false,
+      hook: null, diff: null, cmd: null, kidsBox: null, kids: new Map(),
+      taskSum: null, out: null, more: null, raw: null, owned: new Set(),
+    };
+    this.toolSlots.set(f, slots);
     // A raw view the person opened keeps the card open across redraws.
     if (this.raw.has(t.key) && !f.open) f.open = true;
+    if (f.open) this.patchToolBody(f, slots);
+    f.addEventListener("toggle", () => {
+      if (f.open && (!slots.built || slots.stale)) this.patchToolBody(f, slots);
+    });
     return f;
+  }
+
+  private patchTool(raw: HTMLElement, t: Tool): boolean {
+    const own = toolShape(t, false) === "deny" ? null : this.ext.toolCard?.(t, this.c) ?? null;
+    const shape = toolShape(t, !!own);
+    if (shape === "deny") return this.patchDeny(raw, t);
+    if (shape === "ext") return own === raw;
+    const slots = this.toolSlots.get(raw);
+    if (!slots || !(raw instanceof HTMLDetailsElement)) return false;
+    slots.tool = t;
+    const st = toolState(t);
+    for (const c of ["run", "ok", "bad"] as const) raw.classList.toggle(c, c === st.cls);
+    const stCls = `chat-tool-st ${st.cls}`;
+    if (slots.st.className !== stCls) slots.st.className = stCls;
+    patchText(slots.st, st.word);
+    patchText(slots.arg, toolSummary(t.name, t.input));
+    if (this.raw.has(t.key) && !raw.open) raw.open = true;
+    if (raw.open) this.patchToolBody(raw, slots);
+    else slots.stale = true;
+    return true;
+  }
+
+  /** Patch the body of an open tool fold in place: diff, command, subagent
+   *  children (keyed), summary, extension rows, output text, and raw view. */
+  private patchToolBody(d: HTMLDetailsElement, slots: ToolSlots): void {
+    const t = slots.tool;
+    const want: Node[] = [];
+    if (t.hook) {
+      const txt = t.hook.reason || `A hook said ${t.hook.decision}.`;
+      if (!slots.hook) slots.hook = el("p", "chat-tool-hook", txt);
+      else patchText(slots.hook, txt);
+      want.push(slots.hook);
+    } else slots.hook = null;
+
+    const diff = toolDiff(t.name, t.input);
+    if (diff) {
+      if (!slots.diff) {
+        const pre = el("div", "chat-diff");
+        for (const l of diff.lines) pre.append(el("div", `d-${l.t}`, `${l.t === "add" ? "+" : l.t === "del" ? "−" : " "} ${l.s}`));
+        if (diff.more) pre.append(el("div", "d-more", `${diff.more} more lines`));
+        slots.diff = pre;
+      }
+      slots.cmd = null;
+      want.push(slots.diff);
+    } else if (t.name === "Bash") {
+      const cmd = String(t.input.command ?? "");
+      if (!slots.cmd) slots.cmd = el("pre", "chat-tool-cmd", cmd);
+      else patchText(slots.cmd, cmd);
+      slots.diff = null;
+      want.push(slots.cmd);
+    } else {
+      slots.diff = null;
+      slots.cmd = null;
+    }
+
+    if (t.children.length) {
+      if (!slots.kidsBox) slots.kidsBox = el("div", "chat-tool-kids");
+      const wasKeys = [...slots.kids.keys()];
+      const wantKeys = t.children.map((x) => x.key);
+      const kd = keyedDiff(wasKeys, wantKeys);
+      for (const k of kd.drop) {
+        slots.kids.get(k)?.remove();
+        slots.kids.delete(k);
+      }
+      const nextNodes: HTMLElement[] = [];
+      for (const child of t.children) {
+        const prev = slots.kids.get(child.key);
+        if (prev) {
+          const parent = prev.parentNode;
+          const next = prev.nextSibling;
+          const active = document.activeElement;
+          const had = prev.contains(active) ? (active as HTMLElement).dataset?.k : undefined;
+          const updated = this.updateNode(prev, child);
+          if (updated !== prev) {
+            replaceEntry(prev, updated, parent, next);
+            slots.kids.set(child.key, updated);
+          }
+          if (had && !updated.contains(document.activeElement)) [...updated.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
+          nextNodes.push(updated);
+        } else {
+          const made = this.item(child);
+          slots.kids.set(child.key, made);
+          nextNodes.push(made);
+        }
+      }
+      if (kd.prefix) {
+        for (let i = wasKeys.length; i < nextNodes.length; i++) slots.kidsBox.append(nextNodes[i]);
+      } else {
+        syncChildren(slots.kidsBox, nextNodes);
+      }
+      want.push(slots.kidsBox);
+    } else {
+      slots.kidsBox = null;
+      slots.kids.clear();
+    }
+
+    if (t.task?.summary) {
+      if (!slots.taskSum) slots.taskSum = el("p", "chat-tool-sum", t.task.summary);
+      else patchText(slots.taskSum, t.task.summary);
+      want.push(slots.taskSum);
+    } else slots.taskSum = null;
+
+    want.push(...(this.ext.tool?.(t, this.c) ?? []));
+
+    // An edit's result says only that it was made; the diff said what. A
+    // subagent's call returns a launch receipt; its summary says more.
+    if (t.result && ((!diff && !t.task) || t.result.error)) {
+      const o = clipOutput(t.result.text);
+      if (o.text) {
+        if (!slots.out) slots.out = el("pre", `chat-tool-out${t.result.error ? " bad" : ""}`, o.text);
+        else {
+          slots.out.classList.toggle("bad", t.result.error);
+          patchText(slots.out, o.text);
+        }
+        want.push(slots.out);
+      } else slots.out = null;
+      if (o.more) {
+        const moreTxt = `${o.more} more lines`;
+        if (!slots.more) slots.more = el("p", "chat-tool-more", moreTxt);
+        else patchText(slots.more, moreTxt);
+        want.push(slots.more);
+      } else slots.more = null;
+    } else {
+      slots.out = null;
+      slots.more = null;
+    }
+
+    if (t.result?.error) {
+      slots.raw = this.patchRawLink(slots.raw, t.key, () => ({ tool: t.name, input: t.input, result: t.result!.text }));
+      want.push(slots.raw.box);
+    } else slots.raw = null;
+
+    // Keep any children decorate() appended directly into this fold (not owned by patchToolBody).
+    const wantSet = new Set(want);
+    const extra: Node[] = [];
+    for (let cur = slots.sum.nextSibling; cur; cur = cur.nextSibling) {
+      if (!slots.owned.has(cur) && !wantSet.has(cur)) extra.push(cur);
+    }
+    slots.owned = wantSet;
+
+    syncChildren(d, [...want, ...extra], slots.sum);
+    slots.built = true;
+    slots.stale = false;
   }
 
   /** A permission or question card in the feed: while waiting, a slim
    *  placeholder pointing to the pinned card below; once settled, the
    *  answered or withdrawn record. */
   private card(it: Extract<Item, { k: "card" }>): HTMLElement {
+    const d = el("div", `chat-card ${it.ev.kind}`);
+    d.dataset.request = it.request_id;
+    this.patchCard(d, it);
+    return d;
+  }
+
+  private patchCard(d: HTMLElement, it: Extract<Item, { k: "card" }>): boolean {
+    if (!d.classList.contains("chat-card") || d.dataset.request !== it.request_id) return false;
     const e = it.ev;
-    const live = it.state === "waiting" && !this.c.gone;
-    if (live) {
-      const pos = waitingPosition(this.c, it.request_id);
-      const queued = !!pos && pos.index > 0;
-      const d = el("div", `chat-card ${e.kind} stub${queued ? " queued" : ""}`);
-      d.dataset.request = it.request_id;
-      const line = el("p", "chat-card-sum");
-      const label = queued ? "Waiting for your answer: queued" : "Waiting for your answer: below";
-      const sep = () => {
-        const s = el("span", "chat-card-sep", "·");
-        s.setAttribute("aria-hidden", "true");
-        return s;
-      };
-      line.append(el("span", "chat-card-wait", label));
-      if (e.kind === "permission") {
+    const shape = cardShape(it, this.c.gone);
+    const live = shape === "permission-live" || shape === "question-live";
+    const pos = live ? waitingPosition(this.c, it.request_id) : null;
+    const queued = !!pos && pos.index > 0;
+    d.classList.toggle("stub", live);
+    d.classList.toggle("queued", live && queued);
+    for (const s of ["waiting", "answered", "withdrawn"] as const) d.classList.toggle(s, !live && s === it.state);
+    d.classList.toggle("settled", shape === "permission-settled");
+
+    let slots = this.cardSlots.get(d);
+    if (!slots || slots.shape !== shape) {
+      // First draw, or transitioning between stub and settled: keep the card
+      // node itself in place and build the skeleton for its new shape.
+      d.replaceChildren();
+      slots = { shape };
+      this.cardSlots.set(d, slots);
+      if (live) {
+        const line = el("p", "chat-card-sum");
+        const sep = () => {
+          const s = el("span", "chat-card-sep", "·");
+          s.setAttribute("aria-hidden", "true");
+          return s;
+        };
+        const wait = el("span", "chat-card-wait", "");
+        line.append(wait);
+        let suffix = "";
+        if (e.kind === "permission") {
+          const tool = String(e.tool ?? "");
+          const input = (e.input ?? {}) as Record<string, unknown>;
+          const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
+          if (tool || arg) line.append(sep());
+          if (tool) line.append(el("span", "chat-card-tool", tool));
+          if (arg) line.append(el("code", "chat-card-sumarg", arg));
+          suffix = `${tool} ${arg}`.trim();
+        } else {
+          const qs = questionsOf(e);
+          const first = qs[0]?.question || "Question";
+          suffix = qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first;
+          line.append(sep(), el("span", "chat-card-sumarg", suffix));
+        }
+        d.append(line);
+        slots.stubLine = line;
+        slots.stubWait = wait;
+        slots.stubSuffix = suffix;
+      } else if (shape === "permission-settled") {
         const tool = String(e.tool ?? "");
         const input = (e.input ?? {}) as Record<string, unknown>;
+        const line = el("p", "chat-card-sum");
+        const ans = el("span", "chat-card-ans", "");
+        line.append(ans, el("span", "chat-card-tool", tool));
         const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
-        if (tool || arg) line.append(sep());
-        if (tool) line.append(el("span", "chat-card-tool", tool));
         if (arg) line.append(el("code", "chat-card-sumarg", arg));
-        line.title = `${label} · ${tool} ${arg}`.trim();
+        d.append(line);
+        slots.sumLine = line;
+        slots.sumAns = ans;
       } else {
-        const qs = questionsOf(e);
-        const first = qs[0]?.question || "Question";
-        const summary = qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first;
-        line.append(sep(), el("span", "chat-card-sumarg", summary));
-        line.title = `${label} · ${summary}`;
+        this.buildQuestionSettled(d, slots, e, {});
+        const stLine = el("p", "chat-card-st", "");
+        d.append(stLine);
+        slots.stLine = stLine;
       }
-      d.append(line);
-      return d;
     }
-    const d = el("div", `chat-card ${e.kind} ${it.state}`);
-    d.dataset.request = it.request_id;
+
     const by = it.by && it.by !== "dock" ? ` by ${it.by}` : "";
     // The relay's record first: it holds after a reload and for an answer
     // given elsewhere. This page's own words only when it has none.
-    const said = answerWords(e, it.answer) || this.answeredWith.get(it.request_id) || "";
-    // A settled permission is one line: what was asked, and the answer.
-    if (e.kind === "permission") {
-      d.classList.add("settled");
+    const saidWords = answerWords(e, it.answer) || this.answeredWith.get(it.request_id) || "";
+    if (live) {
+      const label = queued ? "Waiting for your answer: queued" : "Waiting for your answer: below";
+      if (slots.stubWait) patchText(slots.stubWait, label);
+      if (slots.stubLine) slots.stubLine.title = slots.stubSuffix ? `${label} · ${slots.stubSuffix}` : label;
+      return true;
+    }
+    if (shape === "permission-settled") {
       const tool = String(e.tool ?? "");
       const input = (e.input ?? {}) as Record<string, unknown>;
-      const line = el("p", "chat-card-sum");
-      const word = it.state === "answered" ? said || "Answered" : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn";
-      line.append(el("span", `chat-card-ans${said.startsWith("Denied") ? " no" : ""}`, `${word}${it.state === "answered" ? by : ""}`), el("span", "chat-card-tool", tool));
+      const word = it.state === "answered" ? saidWords || "Answered" : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn";
       const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
-      if (arg) line.append(el("code", "chat-card-sumarg", arg));
-      line.title = `${word}${by}: ${tool} ${arg}`.trim();
-      d.append(line);
-      return d;
+      if (slots.sumAns) {
+        slots.sumAns.className = `chat-card-ans${saidWords.startsWith("Denied") ? " no" : ""}`;
+        patchText(slots.sumAns, `${word}${it.state === "answered" ? by : ""}`);
+      }
+      if (slots.sumLine) slots.sumLine.title = `${word}${by}: ${tool} ${arg}`.trim();
+      return true;
     }
-    this.questionCard(d, it.request_id, e, false, answerPicks(e, it.answer));
-    d.append(el("p", "chat-card-st", it.state === "answered" ? `Answered${by}${said ? `: ${said}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn"));
-    return d;
+    const answered = answerPicks(e, it.answer);
+    for (const qb of slots.qBlocks ?? []) {
+      const mine = answered[qb.q.question] ?? [];
+      for (const opt of qb.opts) opt.el.classList.toggle("on", mine.includes(opt.label));
+    }
+    if (slots.stLine) {
+      patchText(slots.stLine, it.state === "answered" ? `Answered${by}${saidWords ? `: ${saidWords}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn");
+    }
+    return true;
   }
 
   /** The "n waiting" badge for a pinned card when more than one waits. */
@@ -1295,7 +1758,7 @@ export class ChatView {
     if (hidingFocus) this.focus();
   }
 
-  /** Draw or update the oldest waiting card pinned above the composer. */
+  /** Draw or patch the oldest waiting card pinned above the composer. */
   private drawPin(focusKey?: string, force = false): void {
     const pin = pinnedWaiting(this.c);
     if (!pin) {
@@ -1314,39 +1777,67 @@ export class ChatView {
       this.picks.get(pin.id) ?? null,
       this.previewOf.get(pin.id) ?? "",
     ]);
-    if (!force && bodySig === this.pinSig && !this.pinEl.hidden) {
-      const badge = this.pinEl.querySelector<HTMLElement>(".chat-pin-count");
-      if (badge) {
-        badge.textContent = `${pin.count} waiting`;
-        badge.hidden = pin.count <= 1;
-        requestAnimationFrame(() => this.syncPinOverflow());
+    const existing = this.pinEl.firstElementChild as HTMLElement | null;
+    const existingSlots = existing ? this.cardSlots.get(existing) : undefined;
+    if (!force && bodySig === this.pinSig && !this.pinEl.hidden && existing && existingSlots) {
+      if (existingSlots.pinBadge) {
+        patchText(existingSlots.pinBadge, `${pin.count} waiting`);
+        existingSlots.pinBadge.hidden = pin.count <= 1;
+        requestAnimationFrame(() => existing.isConnected && this.syncPinOverflow(existing));
       }
       return;
     }
-    const same = pin.id === this.pinId;
-    const prevScroll = same ? (this.pinEl.querySelector<HTMLElement>(".chat-card-scroll")?.scrollTop ?? 0) : 0;
+    const same = pin.id === this.pinId && !!existing && !!existingSlots && existing.dataset.request === pin.id;
     const had = same && this.pinEl.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
+    if (same && existing && existingSlots) {
+      existing.classList.toggle("denying", this.denying === pin.id);
+      if (existingSlots.pinBadge) {
+        patchText(existingSlots.pinBadge, `${pin.count} waiting`);
+        existingSlots.pinBadge.hidden = pin.count <= 1;
+      }
+      if (pin.ev.kind === "permission" && existingSlots.body) {
+        this.syncDenyForm(existingSlots.body, existingSlots, pin.id, permissionChoices(pin.ev).length);
+        if (existingSlots.pinDenyBtn) {
+          if (this.denying === pin.id) existingSlots.pinDenyBtn.remove();
+          else if (!existingSlots.pinDenyBtn.isConnected && existingSlots.foot) existingSlots.foot.insertBefore(existingSlots.pinDenyBtn, existingSlots.foot.firstChild);
+        }
+      } else if (pin.ev.kind !== "permission") {
+        this.syncQuestionLive(existingSlots, pin.id, pin.ev);
+      }
+      this.pinEl.hidden = false;
+      this.pinSig = bodySig;
+      this.syncPinOverflow(existing);
+      requestAnimationFrame(() => existing.isConnected && this.syncPinOverflow(existing));
+      if (focusKey) [...existing.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === focusKey)?.focus();
+      else if (had && !existing.contains(document.activeElement)) [...existing.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
+      return;
+    }
+
     const card = el("div", `chat-card ${pin.ev.kind} waiting pinned${this.denying === pin.id ? " denying" : ""}`);
     card.dataset.request = pin.id;
     const scroller = el("div", "chat-card-scroll");
     const body = el("div", "chat-card-body");
     const foot = el("div", "chat-pin-foot");
+    const shape: CardShape = pin.ev.kind === "permission" ? "permission-live" : "question-live";
+    const slots: CardSlots = { shape, body, foot };
+    this.cardSlots.set(card, slots);
     if (pin.ev.kind === "permission") {
-      this.permissionCard(body, pin.id, pin.ev, pin.count);
+      this.buildPermissionLive(body, slots, pin.id, pin.ev, pin.count);
       foot.classList.add("only-more");
       // Keep Deny one tap away even when a short window scrolls choices below the fold.
       const choices = permissionChoices(pin.ev);
       const denyIdx = choices.findIndex((c) => c.deny);
-      if (denyIdx >= 0 && this.denying !== pin.id) {
+      if (denyIdx >= 0) {
         const denyCh = choices[denyIdx];
         const db = el("button", "chat-pin-deny");
         db.type = "button";
         db.append(el("kbd", "", String(denyIdx + 1)), el("span", "chat-choice-l", denyCh.label));
         db.addEventListener("click", () => this.choose(pin.id, denyCh));
-        foot.append(db);
+        slots.pinDenyBtn = db;
+        if (this.denying !== pin.id) foot.append(db);
       }
     } else {
-      const hasSticky = this.questionCard(body, pin.id, pin.ev, true, {}, pin.count, foot);
+      const hasSticky = this.buildQuestionLive(body, slots, pin.id, pin.ev, pin.count, foot);
       if (!hasSticky) foot.classList.add("only-more");
     }
     const more = el("button", "chat-pin-more");
@@ -1364,18 +1855,19 @@ export class ChatView {
     this.pinEl.hidden = false;
     this.pinId = pin.id;
     this.pinSig = bodySig;
-    if (prevScroll > 0) scroller.scrollTop = prevScroll;
     this.syncPinOverflow(card);
     requestAnimationFrame(() => card.isConnected && this.syncPinOverflow(card));
     const k = focusKey ?? had;
     if (k) [...card.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === k)?.focus();
   }
 
-  private permissionCard(d: HTMLElement, id: string, e: Ev, count = 0): void {
+  private buildPermissionLive(d: HTMLElement, slots: CardSlots, id: string, e: Ev, count = 0): void {
     const tool = String(e.tool ?? "");
     const input = (e.input ?? {}) as Record<string, unknown>;
     const head = el("div", "chat-card-head");
-    head.append(el("p", "chat-card-t", `Claude asks to use ${tool}`), this.pinBadge(count));
+    const badge = this.pinBadge(count);
+    slots.pinBadge = badge;
+    head.append(el("p", "chat-card-t", `Claude asks to use ${tool}`), badge);
     d.append(head);
     const what = String(e.description ?? "");
     if (what) d.append(el("p", "chat-card-d", what));
@@ -1394,7 +1886,13 @@ export class ChatView {
       btns.append(b);
     });
     d.append(btns);
+    slots.denyForm = null;
+    this.syncDenyForm(d, slots, id, choices.length);
+  }
+
+  private syncDenyForm(d: HTMLElement, slots: CardSlots, id: string, choiceCount: number): void {
     if (this.denying === id) {
+      if (slots.denyForm) return;
       const f = el("form", "chat-deny-form");
       const reason = el("input", "chat-deny-in");
       reason.placeholder = "Why not? Claude reads this";
@@ -1407,7 +1905,7 @@ export class ChatView {
           ev.preventDefault();
           ev.stopPropagation();
           this.denying = "";
-          this.redraw(`card:${id}`, "choice:" + (choices.length - 1));
+          this.redraw(`card:${id}`, "choice:" + (choiceCount - 1));
         }
       });
       const go = el("button", "chat-choice deny", "Deny");
@@ -1418,50 +1916,49 @@ export class ChatView {
         const why = reason.value.trim();
         void this.answer(id, denyResponse(why), undefined, why ? `Denied, “${why}”` : "Denied");
       });
+      slots.denyForm = f;
       d.append(f);
       requestAnimationFrame(() => reason.isConnected && document.activeElement !== reason && reason.focus());
+    } else if (slots.denyForm) {
+      slots.denyForm.remove();
+      slots.denyForm = null;
     }
   }
 
-  private questionCard(d: HTMLElement, id: string, e: Ev, live: boolean, answered: Record<string, string[]> = {}, count = 0, foot?: HTMLElement): boolean {
-    // Settled, the chips the answer picked are marked.
-    const picks = live ? this.picks.get(id) ?? {} : answered;
+  private buildQuestionLive(d: HTMLElement, slots: CardSlots, id: string, e: Ev, count = 0, foot?: HTMLElement): boolean {
     const qs = questionsOf(e);
+    slots.qBlocks = [];
     let n = 0;
+    const badge = this.pinBadge(count);
+    slots.pinBadge = badge;
     let badged = false;
     for (const q of qs) {
       const box = el("div", "chat-q-block");
       if (q.header) {
-        if (live && !badged) {
+        if (!badged) {
           badged = true;
           const head = el("div", "chat-card-head");
-          head.append(el("span", "chat-chip", q.header), this.pinBadge(count));
+          head.append(el("span", "chat-chip", q.header), badge);
           box.append(head);
         } else box.append(el("span", "chat-chip", q.header));
       }
       const title = el("p", "chat-card-t", q.question || "Claude asks a question");
-      if (live && !badged) {
+      if (!badged) {
         badged = true;
         const head = el("div", "chat-card-head");
-        head.append(title, this.pinBadge(count));
+        head.append(title, badge);
         box.append(head);
       } else box.append(title);
-      if (q.multi && live) box.append(el("p", "chat-card-d", "Pick any that apply, then Submit."));
-      const opts = el("div", "chat-card-opts");
-      opts.setAttribute("role", q.multi ? "group" : "radiogroup");
-      const mine = picks[q.question] ?? [];
-      const preview = this.previewOf.get(id);
+      if (q.multi) box.append(el("p", "chat-card-d", "Pick any that apply, then Submit."));
+      const optsDiv = el("div", "chat-card-opts");
+      optsDiv.setAttribute("role", q.multi ? "group" : "radiogroup");
+      const opts: { label: string; el: HTMLElement }[] = [];
       for (const o of q.options) {
-        const on = mine.includes(o.label);
-        if (!live) {
-          opts.append(el("span", `chat-chip${on ? " on" : ""}`, o.label));
-          continue;
-        }
         n++;
-        const b = el("button", `chat-opt${on ? " on" : ""}`);
+        const b = el("button", "chat-opt");
         b.type = "button";
         b.dataset.k = `opt:${q.question}:${o.label}`;
-        b.setAttribute(q.multi ? "aria-pressed" : "aria-checked", String(on));
+        b.setAttribute(q.multi ? "aria-pressed" : "aria-checked", "false");
         if (!q.multi) b.setAttribute("role", "radio");
         b.append(el("kbd", "", String(n)), el("span", "chat-choice-l", o.label));
         if (o.description) b.append(el("span", "chat-choice-d", o.description));
@@ -1475,18 +1972,72 @@ export class ChatView {
           b.addEventListener("mouseenter", show);
           b.addEventListener("focus", show);
         }
-        opts.append(b);
+        optsDiv.append(b);
+        opts.push({ label: o.label, el: b });
       }
-      box.append(opts);
-      const shown = q.options.find((o) => o.label === preview && o.preview);
-      if (live && shown) box.append(mdInto(el("div", "chat-preview"), shown.preview));
-      if (live) {
-        const key = `${id}\n${q.question}`;
-        if (this.other === key) {
+      box.append(optsDiv);
+      d.append(box);
+      slots.qBlocks.push({ q, box, optsDiv, opts, preview: null, previewLabel: "", otherBtn: null, otherForm: null });
+    }
+    if (!badged) d.append(badge);
+    let hasFoot = false;
+    if (qs.some((q) => q.multi)) {
+      const s = el("button", "chat-choice primary", "Submit");
+      s.type = "button";
+      s.dataset.k = "submit";
+      s.addEventListener("click", () => {
+        const ready = questionResponse(e, this.picks.get(id) ?? {});
+        if (ready) void this.answer(id, ready, undefined, said(ready));
+      });
+      (foot ?? d).append(s);
+      slots.submitBtn = s;
+      hasFoot = true;
+    } else slots.submitBtn = null;
+    if (qs.length > 1) {
+      const prog = el("span", "chat-pin-prog", "");
+      (foot ?? d).append(prog);
+      slots.progEl = prog;
+      hasFoot = true;
+    } else slots.progEl = null;
+    this.syncQuestionLive(slots, id, e);
+    return hasFoot;
+  }
+
+  private syncQuestionLive(slots: CardSlots, id: string, e: Ev): void {
+    const picks = this.picks.get(id) ?? {};
+    const preview = this.previewOf.get(id);
+    for (const qb of slots.qBlocks ?? []) {
+      const mine = picks[qb.q.question] ?? [];
+      for (const opt of qb.opts) {
+        const on = mine.includes(opt.label);
+        opt.el.classList.toggle("on", on);
+        opt.el.setAttribute(qb.q.multi ? "aria-pressed" : "aria-checked", String(on));
+      }
+      const shown = qb.q.options.find((o) => o.label === preview && o.preview);
+      if (shown) {
+        if (!qb.preview || qb.previewLabel !== shown.label) {
+          const nextPrev = mdInto(el("div", "chat-preview"), shown.preview);
+          if (qb.preview) qb.preview.replaceWith(nextPrev);
+          else qb.box.insertBefore(nextPrev, qb.otherForm ?? qb.otherBtn ?? null);
+          qb.preview = nextPrev;
+          qb.previewLabel = shown.label;
+        }
+      } else if (qb.preview) {
+        qb.preview.remove();
+        qb.preview = null;
+        qb.previewLabel = "";
+      }
+      const key = `${id}\n${qb.q.question}`;
+      if (this.other === key) {
+        if (qb.otherBtn) {
+          qb.otherBtn.remove();
+          qb.otherBtn = null;
+        }
+        if (!qb.otherForm) {
           const f = el("form", "chat-other-form");
           const words = el("input", "chat-other-in");
           words.placeholder = "Your own answer";
-          words.setAttribute("aria-label", `Your own answer to: ${q.question}`);
+          words.setAttribute("aria-label", `Your own answer to: ${qb.q.question}`);
           words.dataset.k = "other";
           words.value = this.typed.get(`other:${key}`) ?? "";
           words.addEventListener("input", () => this.typed.set(`other:${key}`, words.value));
@@ -1495,7 +2046,7 @@ export class ChatView {
               ev.preventDefault();
               ev.stopPropagation();
               this.other = "";
-              this.redraw(`card:${id}`, `other:${q.question}`);
+              this.redraw(`card:${id}`, `other:${qb.q.question}`);
             }
           });
           const go = el("button", "chat-choice", "Answer");
@@ -1505,42 +2056,58 @@ export class ChatView {
             ev.preventDefault();
             if (!words.value.trim()) return;
             this.other = "";
-            this.pick(id, q.question, words.value.trim(), false, true);
+            this.pick(id, qb.q.question, words.value.trim(), false, true);
           });
-          box.append(f);
+          qb.otherForm = f;
+          qb.box.append(f);
           requestAnimationFrame(() => words.isConnected && document.activeElement !== words && words.focus());
-        } else {
+        }
+      } else {
+        if (qb.otherForm) {
+          qb.otherForm.remove();
+          qb.otherForm = null;
+        }
+        if (!qb.otherBtn) {
           const o = el("button", "chat-other", "Other…");
           o.type = "button";
-          o.dataset.k = `other:${q.question}`;
+          o.dataset.k = `other:${qb.q.question}`;
           o.title = "Answer in your own words";
           o.addEventListener("click", () => {
             this.other = key;
             this.redraw(`card:${id}`);
           });
-          box.append(o);
+          qb.otherBtn = o;
+          qb.box.append(o);
         }
       }
-      d.append(box);
     }
-    if (live && !badged) d.append(this.pinBadge(count));
-    let hasFoot = false;
-    if (live && qs.some((q) => q.multi)) {
-      const ready = questionResponse(e, picks);
-      const s = el("button", "chat-choice primary", "Submit");
-      s.type = "button";
-      s.dataset.k = "submit";
-      s.disabled = !ready;
-      s.addEventListener("click", () => ready && void this.answer(id, ready, undefined, said(ready)));
-      (foot ?? d).append(s);
-      hasFoot = true;
-    }
-    if (live && qs.length > 1) {
+    if (slots.submitBtn) slots.submitBtn.disabled = !questionResponse(e, picks);
+    if (slots.progEl) {
       const prog = answeredCount(e, picks);
-      (foot ?? d).append(el("span", "chat-pin-prog", `${prog.done} of ${prog.total} answered`));
-      hasFoot = true;
+      patchText(slots.progEl, `${prog.done} of ${prog.total} answered`);
     }
-    return hasFoot;
+  }
+
+  private buildQuestionSettled(d: HTMLElement, slots: CardSlots, e: Ev, answered: Record<string, string[]>): void {
+    const qs = questionsOf(e);
+    slots.qBlocks = [];
+    for (const q of qs) {
+      const box = el("div", "chat-q-block");
+      if (q.header) box.append(el("span", "chat-chip", q.header));
+      box.append(el("p", "chat-card-t", q.question || "Claude asks a question"));
+      const optsDiv = el("div", "chat-card-opts");
+      optsDiv.setAttribute("role", q.multi ? "group" : "radiogroup");
+      const mine = answered[q.question] ?? [];
+      const opts: { label: string; el: HTMLElement }[] = [];
+      for (const o of q.options) {
+        const chip = el("span", `chat-chip${mine.includes(o.label) ? " on" : ""}`, o.label);
+        optsDiv.append(chip);
+        opts.push({ label: o.label, el: chip });
+      }
+      box.append(optsDiv);
+      d.append(box);
+      slots.qBlocks.push({ q, box, optsDiv, opts, preview: null, previewLabel: "", otherBtn: null, otherForm: null });
+    }
   }
 
   /** A permission choice: Deny asks for a reason first; the rest answer. */
@@ -1664,8 +2231,9 @@ export class ChatView {
     }
   }
 
-  /** Redraw one entry now (a person's click, not an event), and put focus
-   *  back on the control named `focusKey`, or on the one that had it. */
+  /** Redraw one entry now (a person's click, not an event), patching it in
+   *  place when possible, and put focus back on `focusKey` or the control
+   *  that had it if focus left the node. */
   private redraw(entry: string, focusKey?: string): void {
     // A pinned card lives in the dock, not the feed.
     if (this.pinId && entry === `card:${this.pinId}`) {
@@ -1678,16 +2246,21 @@ export class ChatView {
     const it = this.c.index.get(key)?.it;
     const was = this.nodes.get(key);
     if (!it || !was) return;
-    // Asked before the swap: after it, focus has left the old node.
+    // Asked before the patch: after a fallback swap, focus has left the old node.
     const had = was.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
-    const node = this.itemInAct.has(key) && this.hasOutCard(it) ? this.drawItem(it) : this.item(it);
-    was.replaceWith(node);
-    this.sizes.unobserve(was);
-    this.sizes.observe(node);
-    this.nodes.set(key, node);
+    const rawOnly = this.itemInAct.has(key) && this.hasOutCard(it);
+    const parent = was.parentNode;
+    const next = was.nextSibling;
+    const node = this.updateNode(was, it, rawOnly);
+    if (was !== node) {
+      replaceEntry(was, node, parent, next);
+      this.sizes.unobserve(was);
+      this.sizes.observe(node);
+      this.nodes.set(key, node);
+    }
     this.drawnAt.set(key, performance.now());
-    const k = focusKey ?? had;
-    if (k) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === k)?.focus();
+    if (focusKey) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === focusKey)?.focus();
+    else if (had && !node.contains(document.activeElement)) [...node.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === had)?.focus();
     this.drawHint();
   }
 
