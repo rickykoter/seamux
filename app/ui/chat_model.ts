@@ -1339,8 +1339,8 @@ export function needsTerminal(c: Chat, name: string): boolean {
 
 /** What sending `text` does when it is a slash command: "terminal" (the
  *  pane swaps to a terminal that runs it), "color" (it passes through and
- *  the workspace wears the color too), "pill" (a bare /model, /effort or
- *  /permissions, whose picker is the composer's pill), or "send". */
+ *  the workspace wears the color too), "pill" (a bare /model or /effort,
+ *  whose picker is the composer's pill), or "send". */
 export type SlashRoute = { kind: "send" | "terminal" | "color" | "pill"; name: string; args: string };
 export function slashRoute(c: Chat, text: string): SlashRoute {
   const m = /^\/([^\s]+)\s*([\s\S]*)$/.exec(text.trim());
@@ -1348,7 +1348,7 @@ export function slashRoute(c: Chat, text: string): SlashRoute {
   const [name, args] = [m[1], m[2].trim()];
   if (needsTerminal(c, name)) return { kind: "terminal", name, args };
   if (name === "color" && args) return { kind: "color", name, args };
-  if (!args && (name === "model" || name === "effort" || name === "permissions")) return { kind: "pill", name, args };
+  if (!args && (name === "model" || name === "effort")) return { kind: "pill", name, args };
   return { kind: "send", name, args };
 }
 

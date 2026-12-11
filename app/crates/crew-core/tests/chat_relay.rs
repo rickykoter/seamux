@@ -610,3 +610,19 @@ fn a_permission_mode_claude_refuses_leaves_a_note_saying_why() {
     let later = c.drain(600);
     assert!(!later.iter().any(|e| e["kind"] == "note" && e["text"].as_str().is_some_and(|t| t.contains("plan"))), "{later:?}");
 }
+
+#[test]
+fn a_refused_turn_off_leaves_remote_control_on_and_says_so() {
+    let s = sock();
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    let argv = vec!["env".into(), "FAKE_REMOTE_STAYS=1".into(), "python3".into(), fake.to_string_lossy().into()];
+    let _r = Relay::start(Opts { socket: s.clone(), argv, cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap();
+    let (mut c, _) = Client::hello(&s, json!({}));
+    c.send(json!({"op": "remote", "enabled": true, "name": "app/dev/x"}));
+    assert!(c.next_where(|v| v["op"] == "event" && v["event"]["state"] == "connected", 5).is_some());
+    c.send(json!({"op": "remote", "enabled": false}));
+    let note = c.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "note", 5).expect("a note");
+    assert!(note["event"]["text"].as_str().unwrap().starts_with("Remote Control stays on"), "{note}");
+    let (_late, h) = Client::hello(&s, json!({"replay": false}));
+    assert_eq!(h["remote"]["state"], "connected", "still on, not failed");
+}

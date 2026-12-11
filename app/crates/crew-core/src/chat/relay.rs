@@ -760,7 +760,9 @@ impl Relay {
                             if st.remote_asked.as_ref().is_some_and(|(id, _)| id == request_id) {
                                 let (_, on) = st.remote_asked.take().unwrap();
                                 remote_after = match (*ok, on) {
-                                    (false, _) => Some(Body::Remote { state: "failed".into(), url: None, detail: error.clone() }),
+                                    (false, true) => Some(Body::Remote { state: "failed".into(), url: None, detail: error.clone() }),
+                                    // A refused turn-off leaves it as it was: say so.
+                                    (false, false) => Some(Body::Note { text: format!("Remote Control stays on: {}", error.clone().unwrap_or_else(|| "Claude Code refused to turn it off".into())), parent: None }),
                                     (true, false) => Some(Body::Remote { state: "off".into(), url: None, detail: None }),
                                     (true, true) => None,
                                 };
@@ -1440,7 +1442,7 @@ pub fn run_first(opts: Opts, prompt: Option<String>, remote: Option<String>, mod
             return 1;
         }
     };
-    if let Some(m) = mode.filter(|m| !m.trim().is_empty() && m != "default") {
+    if let Some(m) = mode.filter(|m| !m.trim().is_empty()) {
         if let Err(e) = relay.mode(&m) {
             eprintln!("chat-relay: permission mode {m} was not asked for: {e}");
         }

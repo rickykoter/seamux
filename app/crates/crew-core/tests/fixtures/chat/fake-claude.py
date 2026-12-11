@@ -175,7 +175,8 @@ def main():
             req = m["request"]
             # Remote Control: a link and a connected bridge; the name REFUSE
             # is refused. A permission mode "nope" is refused too.
-            if (sub == "remote_control" and req.get("name") == "REFUSE") or (sub == "set_permission_mode" and req.get("mode") == "nope"):
+            if (sub == "remote_control" and req.get("name") == "REFUSE") or (sub == "set_permission_mode" and req.get("mode") == "nope") \
+                    or (sub == "remote_control" and not req.get("enabled") and os.environ.get("FAKE_REMOTE_STAYS")):
                 emit({"type": "control_response", "response": {"subtype": "error", "request_id": m["request_id"], "error": "not for this account"}})
                 continue
             if sub == "remote_control" and req.get("enabled"):

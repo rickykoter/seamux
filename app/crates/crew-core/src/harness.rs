@@ -732,14 +732,19 @@ impl Pick<'_> {
 
     /// `chat_line_with`, Remote Control turned on as `remote` when given (a
     /// routed profile drops it and says why), starting in permission mode
-    /// `mode`: auto when not given. The relay asks for both once claude
-    /// runs, so a refusal is a note in the chat, not a chat that won't start.
+    /// `mode`. Not given, a new chat starts in auto, and a resumed one (a
+    /// restart, a hand-back from a terminal) in whatever claude resumes it
+    /// in: forcing auto there would widen a chat the person had narrowed.
+    /// The relay asks for both once claude runs, so a refusal is a note in
+    /// the chat, not a chat that won't start.
     pub fn chat_line_full(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<Launch, String> {
         if self.harness.kind != Kind::Claude {
             return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
         }
         let mut notes = Vec::new();
-        let mut first = format!(" --mode {}", sh_quote(mode.map(str::trim).filter(|m| !m.is_empty()).unwrap_or("auto")));
+        let resuming = resume.map(str::trim).is_some_and(|r| !r.is_empty());
+        let mode = mode.map(str::trim).filter(|m| !m.is_empty()).or((!resuming).then_some("auto"));
+        let mut first = mode.map(|m| format!(" --mode {}", sh_quote(m))).unwrap_or_default();
         match remote.map(str::trim).filter(|n| !n.is_empty()) {
             Some(_) if self.routed() => notes.push("Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's".into()),
             Some(n) => first.push_str(&format!(" --remote {}", sh_quote(n))),
@@ -2381,6 +2386,12 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         // Remote Control rides the relay; a routed profile drops it and says why.
         let rc = reg.pick(None).unwrap().chat_line_full(None, None, None, Some("app/dev/x"), Some("plan")).unwrap();
         assert!(rc.line.contains(" chat-relay --mode plan --remote app/dev/x -- claude -p ") && rc.notes.is_empty(), "{}", rc.line);
+        // A resumed chat keeps the mode claude resumes it in; one named still goes.
+        let id = "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6b";
+        let back = reg.pick(None).unwrap().chat_line_full(Some(id), None, None, None, None).unwrap();
+        assert!(back.line.contains(" chat-relay -- claude -p ") && !back.line.contains("--mode"), "{}", back.line);
+        let named = reg.pick(None).unwrap().chat_line_full(Some(id), None, None, None, Some("plan")).unwrap();
+        assert!(named.line.contains(" chat-relay --mode plan -- "), "{}", named.line);
     }
 
     #[test]
@@ -2408,7 +2419,8 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let to_term = resume_in(&reg, Some(&term), Some(id)).unwrap();
         assert!(!to_term.contains("chat-relay") && !to_term.contains("--view"), "a terminal, its mark clears the view: {to_term}");
         let to_chat = resume_as(Some(&term), Some(id), None, true).unwrap();
-        assert!(to_chat.contains(" chat-relay --mode auto -- ") && to_chat.contains("--view chat") && to_chat.contains(id), "{to_chat}");
+        // A resumed chat is not forced into auto: claude resumes it in its own mode.
+        assert!(to_chat.contains(" chat-relay -- ") && to_chat.contains("--view chat") && to_chat.contains(id), "{to_chat}");
         let back = resume_as(Some(&chat), Some(id), None, false).unwrap();
         assert!(!back.contains("chat-relay") && back.contains(id), "{back}");
     }

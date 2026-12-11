@@ -1,0 +1,4 @@
+{"seq":0,"kind":"remote","state":"ready"}
+{"seq":1,"kind":"control_ack","request_id":"r2","ok":true}
+{"seq":2,"kind":"remote","state":"","url":"https://claude.ai/code/session_0000FIXTURE"}
+{"seq":3,"kind":"remote","state":"connected"}

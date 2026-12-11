@@ -390,7 +390,7 @@ ok("tokens: short counts", tokens(950) === "950" && tokens(27_400) === "27k" && 
   // What sending a command does.
   ok("slash route: a terminal command swaps the pane", slashRoute(c, "/fast on").kind === "terminal" && slashRoute(c, "/fast on").args === "on");
   ok("slash route: /color with a name also colors the workspace", slashRoute(c, "/color red").kind === "color" && slashRoute(c, "/color red").args === "red" && slashRoute(c, "/color").kind === "send");
-  ok("slash route: a bare picker goes to its pill", slashRoute(c, "/model").kind === "pill" && slashRoute(c, "/model sonnet").kind === "send" && slashRoute(c, "/effort").kind === "pill");
+  ok("slash route: a bare picker goes to its pill", slashRoute(c, "/model").kind === "pill" && slashRoute(c, "/model sonnet").kind === "send" && slashRoute(c, "/effort").kind === "pill" && slashRoute(c, "/permissions").kind === "send");
   ok("slash route: plain text and other commands are sent", slashRoute(c, "hello /fast").kind === "send" && slashRoute(c, "/compact").kind === "send" && slashRoute(c, "/clear").kind === "send");
   ok("slash: past the name, or no slash, no menu", slashMatches(c, "/design consent") === null && slashMatches(c, "hello") === null);
   ok("slash: names containing the text follow", slashMatches(c, "/sync")!.some((s) => s.name === "design-sync"));

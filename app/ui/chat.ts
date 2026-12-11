@@ -1793,7 +1793,14 @@ export class ChatView {
     const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, modelName, (v) => void this.setting({ model: v }, () => (c.model = v)));
     const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
     this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.remoteBtn(off), this.stopBtn);
-    if (this.remotePop) this.pills.append(this.remotePop);
+    // An open popover is drawn again from the state now: a link that came
+    // since enables Copy and Open, and a new link replaces the old one.
+    if (this.remotePop) {
+      const had = this.remotePop.contains(document.activeElement) ? (document.activeElement as HTMLElement).textContent : null;
+      this.remotePop = this.remotePopover();
+      this.pills.append(this.remotePop);
+      if (had) [...this.remotePop.querySelectorAll<HTMLButtonElement>(".chat-remote-act")].find((x) => x.textContent === had && !x.disabled)?.focus();
+    }
   }
 
   /** Remote Control's button: off, connecting (it pulses), connected (lit)
@@ -1826,6 +1833,23 @@ export class ChatView {
   }
 
   private openRemote(_from: HTMLElement): void {
+    this.remotePop = this.remotePopover();
+    this.pillSig = "";
+    this.drawPills();
+    this.remotePop.querySelector<HTMLButtonElement>(".chat-remote-act:not(:disabled)")?.focus();
+    // A click anywhere else closes it.
+    const away = (e: MouseEvent) => {
+      if (!this.remotePop) return document.removeEventListener("mousedown", away, true);
+      const t = e.target as Node;
+      if (this.remotePop.contains(t) || (t instanceof Element && t.closest(".chat-remote"))) return;
+      document.removeEventListener("mousedown", away, true);
+      this.closeRemote(false);
+    };
+    document.addEventListener("mousedown", away, true);
+  }
+
+  /** The popover's content, from Remote Control's state now. */
+  private remotePopover(): HTMLElement {
     const r = this.c.remote;
     const pop = el("div", "chat-remote-pop");
     pop.setAttribute("role", "dialog");
@@ -1870,19 +1894,7 @@ export class ChatView {
       e.stopPropagation();
       this.closeRemote(true);
     });
-    this.remotePop = pop;
-    this.pillSig = "";
-    this.drawPills();
-    pop.querySelector<HTMLButtonElement>(".chat-remote-act:not(:disabled)")?.focus();
-    // A click anywhere else closes it.
-    const away = (e: MouseEvent) => {
-      if (!this.remotePop) return document.removeEventListener("mousedown", away, true);
-      const t = e.target as Node;
-      if (this.remotePop.contains(t) || (t instanceof Element && t.closest(".chat-remote"))) return;
-      document.removeEventListener("mousedown", away, true);
-      this.closeRemote(false);
-    };
-    document.addEventListener("mousedown", away, true);
+    return pop;
   }
 
   private closeRemote(refocus: boolean): void {
@@ -2033,7 +2045,7 @@ export class ChatView {
     }
     if (route.kind === "pill") {
       // A bare picker command: its picker is the composer's pill.
-      const label = route.name === "model" ? "Model" : route.name === "permissions" ? "Permission mode" : "Effort";
+      const label = route.name === "model" ? "Model" : "Effort";
       const pill = this.pills.querySelector<HTMLElement>(`[aria-label="${label}"]`);
       this.box.value = "";
       this.grow();
@@ -2047,13 +2059,13 @@ export class ChatView {
     this.drawDock();
     try {
       this.toEnd();
-      // /color also gives the workspace that color: the Dock, the board
-      // and VS Code wear it.
+      await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
+      this.ext.sent?.();
+      // /color also gives the workspace that color, once claude has it: the
+      // Dock, the board and VS Code wear it.
       if (route.kind === "color") {
         void invoke("chat_color", { cwd: this.cwd, name: route.args.split(/\s+/)[0] }).catch((e) => this.onNote(`The workspace kept its color: ${String(e)}`));
       }
-      await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
-      this.ext.sent?.();
       // Cleared only once the relay took it: a refusal keeps the text.
       // What was typed meanwhile stays: only the sent text leaves the box.
       if (this.box.value === text) this.box.value = "";

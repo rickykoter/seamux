@@ -17,6 +17,9 @@ const FIXTURES: &[&str] = &[
     "subagent",
     "compact",
     "suggestion",
+    // Remote Control turned on in a real claude 2.1.337 -p session (its
+    // bridge_state lines and the remote_control answer), ids made generic.
+    "remote-control",
 ];
 
 fn dir() -> PathBuf {
@@ -324,4 +327,16 @@ fn a_prompt_suggestion_follows_the_turn_it_predicts_from() {
     assert!(!sug[0].1.trim().is_empty());
     let last_end = ev.iter().filter(|e| matches!(e.body, Body::TurnEnd { .. })).map(|e| e.seq).max().unwrap();
     assert!(sug[0].0 > last_end, "after the turn's end");
+}
+
+#[test]
+fn a_real_remote_control_answer_brings_its_state_and_link() {
+    let remotes: Vec<serde_json::Value> = parse("remote-control")
+        .into_iter()
+        .filter(|e| matches!(e.body, Body::Remote { .. }))
+        .map(|e| serde_json::to_value(&e).unwrap())
+        .collect();
+    let states: Vec<&str> = remotes.iter().map(|r| r["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["ready", "", "connected"]);
+    assert_eq!(remotes[1]["url"], "https://claude.ai/code/session_0000FIXTURE");
 }
