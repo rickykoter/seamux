@@ -751,7 +751,10 @@ impl Pick<'_> {
         // chat turns: visual replies, from seamux chat-visual's one tool, allowed.
         // Only a chat line has it: a terminal resume never does.
         cmd.push_str(&crate::chat::visual::launch_flags(&crate::bosun::launch::seamux_bin()));
-        let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true; {cmd}", self.exports()), self.model(model), vec![]);
+        // The Artifacts MCP server, which an interactive claude adds for
+        // itself: headless claude leaves it out unless asked
+        // (artifact_tool_off, sdk_default_off), so a chat asks.
+        let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true CLAUDE_CODE_ARTIFACT=1; {cmd}", self.exports()), self.model(model), vec![]);
         l.view = Some("chat".into());
         Ok(l)
     }
@@ -2303,7 +2306,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let line = l.marked_line(false);
         assert!(line.contains(" models mark --agent claude --harness claude --model haiku --view chat; "), "{line}");
         assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku --prompt-suggestions true"), "{line}");
-        assert!(line.contains("export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true; "), "{line}");
+        assert!(line.contains("export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true CLAUDE_CODE_ARTIFACT=1; "), "{line}");
         assert!(line.contains(" --mcp-config '{\"mcpServers\":{\"regatta_visual\":") && line.ends_with(" --allowedTools mcp__regatta_visual__show"), "{line}");
         // A chat pane's file brings it back as a chat, with its profile's env.
         let mut p = Pane { view: Some("chat".into()), ..Pane::new("W", "P") };
