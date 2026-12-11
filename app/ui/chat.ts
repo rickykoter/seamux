@@ -203,6 +203,8 @@ type ToolSlots = {
   out: HTMLPreElement | null;
   more: HTMLParagraphElement | null;
   raw: RawSlots | null;
+  /** Body nodes owned by patchToolBody; any other child in the fold was added by decorate(). */
+  owned: Set<Node>;
 };
 
 type DenySlots = { msg: HTMLParagraphElement; raw: RawSlots };
@@ -1464,7 +1466,7 @@ export class ChatView {
       tool: t, sum: f.firstElementChild as HTMLElement, arg, st: stEl,
       built: false, stale: false,
       hook: null, diff: null, cmd: null, kidsBox: null, kids: new Map(),
-      taskSum: null, out: null, more: null, raw: null,
+      taskSum: null, out: null, more: null, raw: null, owned: new Set(),
     };
     this.toolSlots.set(f, slots);
     // A raw view the person opened keeps the card open across redraws.
@@ -1606,11 +1608,15 @@ export class ChatView {
       want.push(slots.raw.box);
     } else slots.raw = null;
 
-    // Keep any GateCard action row that decorate() appended inside this fold.
-    const gateActs = d.querySelector<HTMLElement>(":scope > .flow-acts");
-    if (gateActs) want.push(gateActs);
+    // Keep any children decorate() appended directly into this fold (not owned by patchToolBody).
+    const wantSet = new Set(want);
+    const extra: Node[] = [];
+    for (let cur = slots.sum.nextSibling; cur; cur = cur.nextSibling) {
+      if (!slots.owned.has(cur) && !wantSet.has(cur)) extra.push(cur);
+    }
+    slots.owned = wantSet;
 
-    syncChildren(d, want, slots.sum);
+    syncChildren(d, [...want, ...extra], slots.sum);
     slots.built = true;
     slots.stale = false;
   }
