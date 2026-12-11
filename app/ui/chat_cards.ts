@@ -898,6 +898,18 @@ export class ChatCards {
     return !!c && !c.el.hidden;
   }
 
+  private keepCard(id: string, card: Card): void {
+    if (this.cards.size >= KEEP) {
+      for (const [k, c] of this.cards) {
+        if (!c.el.isConnected) {
+          this.cards.delete(k);
+          if (this.cards.size < KEEP) break;
+        }
+      }
+    }
+    this.cards.set(id, card);
+  }
+
   /** Return and update the standalone workflow card element for an activity
    *  tool call, without wrapping the raw tool row above it. */
   card(it: Item): HTMLElement | null {
@@ -908,8 +920,7 @@ export class ChatCards {
     if (!c) {
       c = this.make(m) ?? undefined;
       if (!c) return null;
-      this.cards.set(it.id, c);
-      if (this.cards.size > KEEP) this.cards.delete(this.cards.keys().next().value!);
+      this.keepCard(it.id, c);
     }
     c.update(it, m);
     if (c instanceof ReviewCard) hearReviews(c);
@@ -938,14 +949,17 @@ export class ChatCards {
     if (!card) {
       card = this.make(m) ?? undefined;
       if (!card) return node;
-      this.cards.set(it.id, card);
-      if (this.cards.size > KEEP) this.cards.delete(this.cards.keys().next().value!);
+      this.keepCard(it.id, card);
     }
     card.update(it, m);
     if (card instanceof ReviewCard) hearReviews(card);
     // A gate refusal's buttons go inside the chat's own refusal card.
     if (m.kind === "gate") {
-      if (card.el.parentElement !== node) node.append(card.el);
+      if (card.el.parentElement !== node) {
+        const prev = node.querySelector<HTMLElement>(":scope > .flow-acts");
+        if (prev) prev.replaceWith(card.el);
+        else node.append(card.el);
+      }
       return node;
     }
     // Patched in place: keep the existing wrapper so node and card stay put.
