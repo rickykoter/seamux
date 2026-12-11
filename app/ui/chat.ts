@@ -1071,7 +1071,7 @@ export class ChatView {
       case "end":
         return el("div", `chat-end ${it.status === "interrupted" ? "stopped" : "bad"}`, endText(it.status, it.reason, it.result));
       case "resumed":
-        return el("div", "chat-sep", "Resumed");
+        return el("div", "chat-sep", it.text ?? "Resumed");
       case "gap":
         return el("div", "chat-sep", "Some events in between are no longer kept");
       case "raw":

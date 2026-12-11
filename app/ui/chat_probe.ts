@@ -155,6 +155,51 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("re-attach: no seam, the queue from the hello", c.items.length === n && c.queue[0]?.id === "q9" && c.queue[0].held);
 }
 
+// ---- a resumed session's earlier turns, from its transcript ----
+{
+  const earlier = (from: number): Ev[] => [
+    { seq: from, kind: "history", phase: "start", session_id: "s1", turns: 1, earlier: 3 },
+    { seq: from + 1, kind: "sent", id: "h1", text: "an old prompt" },
+    { seq: from + 2, kind: "text", message_id: "m1", index: 0, text: "an old reply" },
+    { seq: from + 3, kind: "turn_end", status: "completed", reason: "history", duration_ms: 0, num_turns: 0 },
+    { seq: from + 4, kind: "history", phase: "end", session_id: "s1", turns: 1 },
+  ];
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 5, running: false, queue: [], pending: [] });
+  for (const e of earlier(0)) apply(c, { op: "event", event: e });
+  const ks = c.items.map((i) => i.k).join();
+  ok("history: an empty page draws the earlier turns between two seams", ks === "resumed,user,text,resumed", ks);
+  const first = c.items[0] as { text?: string };
+  ok("history: the first seam says they are earlier, and how many are left out", first.text === "Earlier in this session · 3 older turns not shown", first.text);
+  ok("history: the earlier turn is closed, nothing runs", !c.running && !c.skipping);
+  // The relay restarts on the same session: the page has the feed already.
+  apply(c, { op: "relay_gone" });
+  apply(c, { op: "hello", next_seq: 0, running: false, queue: [], pending: [] });
+  const n = c.items.length;
+  for (const e of earlier(0)) apply(c, { op: "event", event: e });
+  ok("history: a page that has the feed skips them, no duplicate turns", c.items.length === n && !c.skipping, c.items.map((i) => i.k));
+  apply(c, { op: "event", event: { seq: 5, kind: "sent", id: "m1", text: "new" } });
+  ok("history: events after the end bound draw again", c.items.at(-1)?.k === "user");
+  // A replay cut between the bounds: the next hello stops the skipping.
+  apply(c, { op: "event", event: { seq: 6, kind: "history", phase: "start", session_id: "s1", turns: 1 } });
+  apply(c, { op: "hello", next_seq: 9, running: false, queue: [], pending: [] });
+  const m = c.items.length;
+  apply(c, { op: "event", event: { seq: 7, kind: "sent", id: "h1", text: "old" } });
+  apply(c, { op: "event", event: { seq: 8, kind: "history", phase: "end", session_id: "s1", turns: 1 } });
+  ok("history: the same relay re-attached mid-skip goes on skipping to the end bound", c.items.length === m && !c.skipping, c.items.map((i) => i.k));
+  apply(c, { op: "event", event: { seq: 9, kind: "history", phase: "start", session_id: "s1", turns: 1 } });
+  apply(c, { op: "relay_gone" });
+  apply(c, { op: "hello", next_seq: 0, running: false, queue: [], pending: [] });
+  ok("history: a new relay clears a skip the end bound never closed", !c.skipping, c.skipping);
+  apply(c, { op: "event", event: { seq: 0, kind: "history", phase: "start", session_id: "s1", turns: 1 } });
+  apply(c, { op: "hello", next_seq: 50, replay_from: 40, running: false, queue: [], pending: [] });
+  ok("history: a gap in the replay (the end bound may be in it) clears the skip", !c.skipping && c.items.at(-1)?.k === "gap", c.skipping);
+  const d = fresh();
+  apply(d, { op: "hello", next_seq: 2, running: false, queue: [], pending: [] });
+  apply(d, { op: "event", event: { seq: 0, kind: "history", phase: "start", session_id: "s1", turns: 1, partial: true } });
+  ok("history: a cut read says older turns exist, uncounted", (d.items[0] as { text?: string }).text === "Earlier in this session · older turns not shown", d.items[0]);
+}
+
 // ---- an API retry is a quiet status, not a raw entry ----
 {
   const c = fresh();
