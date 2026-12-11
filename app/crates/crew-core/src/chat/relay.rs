@@ -398,6 +398,7 @@ fn log_line(e: &Event) -> Option<String> {
             (None, e) => format!("no snapshot {phase}: {}", e.as_deref().unwrap_or("")),
         },
         Body::Suggestion { text } => format!("suggestion {}", clip(text, 60)),
+        Body::History { phase, turns, earlier, .. } => format!("history {phase}: {turns} turns from the transcript ({earlier} older left out)"),
         Body::Raw { line } => format!("raw: {}", clip(line, 120)),
     };
     Some(format!("{} #{} {}", clock(), e.seq, printable(&s)))
@@ -578,6 +579,25 @@ impl Relay {
             })
         };
         log(&format!("{} chat-relay: this pane is a chat; open it in the Dock. socket {}", clock(), sock.display()));
+
+        // A resumed session: its earlier turns, from its transcript, before
+        // claude's first line, so every window's replay starts with them.
+        {
+            let earlier = super::history::for_argv(&opts.argv, opts.cwd.as_deref());
+            if !earlier.is_empty() {
+                let mut st = state.lock().unwrap();
+                let mut said = None;
+                for b in earlier {
+                    let e = st.stamp(b);
+                    if said.is_none() && matches!(e.body, Body::History { .. }) {
+                        said = log_line(&e);
+                    }
+                }
+                if let Some(l) = said {
+                    log(&l);
+                }
+            }
+        }
 
         // claude's stderr: onto the readable log, as it comes.
         {

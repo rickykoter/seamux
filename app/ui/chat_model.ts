@@ -52,7 +52,9 @@ export type Item =
   | { k: "compact"; key: string; trigger: string; pre: number; post: number }
   | { k: "card"; key: string; request_id: string; ev: Ev; state: "waiting" | "answered" | "withdrawn"; by: string; answer?: Record<string, unknown> }
   | { k: "end"; key: string; status: string; reason: string; result: string }
-  | { k: "resumed"; key: string }
+  /** A seam in the feed: a new relay took the session up ("Resumed"), or
+   *  `text` for the start of a resumed session's earlier turns. */
+  | { k: "resumed"; key: string; text?: string }
   /** The relay no longer kept some events between this page's last one and
    *  its replay: the feed skips them. */
   | { k: "gap"; key: string }
@@ -123,6 +125,9 @@ export type Chat = {
   turnClosed: boolean;
   /** Keys of non-user entries that started a new turn after a turn_end. */
   turnBreaks: Set<string>;
+  /** Inside a resumed session's earlier turns (history bounds) that this
+   *  page already shows: they are skipped. */
+  skipping: boolean;
 };
 
 export function fresh(): Chat {
@@ -131,7 +136,7 @@ export function fresh(): Chat {
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
-    turnClosed: false, turnBreaks: new Set(),
+    turnClosed: false, turnBreaks: new Set(), skipping: false,
   };
 }
 
@@ -317,6 +322,8 @@ export function apply(c: Chat, line: Line): Change {
   const e = (line as { event: Ev }).event;
   if (typeof e?.seq !== "number" || e.seq <= c.last) return ch;
   c.last = e.seq;
+  // A resumed session's earlier turns this page already shows: skipped.
+  if (c.skipping && e.kind !== "history") return ch;
   event(c, e, ch);
   return ch;
 }
@@ -503,6 +510,21 @@ function event(c: Chat, e: Ev, ch: Change): void {
     case "raw":
       add({ k: "raw", key: serial("raw"), line: str(e.line) });
       return;
+    case "history": {
+      // A resumed session's earlier turns, from its transcript. A page with
+      // a feed already has them (its relay restarted): it skips to the end
+      // bound. An empty one draws them, then the seam where the session
+      // went on.
+      if (str(e.phase) === "start") {
+        if (c.items.length) c.skipping = true;
+        else {
+          const older = num(e.earlier);
+          add({ k: "resumed", key: serial("resumed"), text: `Earlier in this session${older ? ` · ${older} older turn${older === 1 ? "" : "s"} not shown` : ""}` });
+        }
+      } else if (c.skipping) c.skipping = false;
+      else add({ k: "resumed", key: serial("resumed") });
+      return;
+    }
     case "checkpoint": {
       const turn = str(e.turn);
       const key = `ext:checkpoint:${turn}`;

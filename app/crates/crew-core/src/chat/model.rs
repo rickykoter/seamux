@@ -294,8 +294,25 @@ pub enum Body {
     /// claude's predicted next prompt, after a turn's result
     /// (--prompt-suggestions; chat turns). Added within version 1.
     Suggestion { text: String },
+    /// The bounds of a resumed session's earlier turns, read from its
+    /// transcript by the relay before claude starts (chat::history).
+    /// `phase` is "start" or "end"; `turns` is how many follow, `earlier`
+    /// how many older ones were left out. A page that already holds the
+    /// feed skips what lies between. Added within version 1: an older page
+    /// shows the bounds as raw.
+    History {
+        phase: String,
+        session_id: String,
+        turns: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        earlier: u64,
+    },
     /// A line this parser does not know.
     Raw { line: String },
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -583,7 +600,7 @@ impl Parser {
     }
 }
 
-fn user(v: &Value, parent: Option<String>) -> Vec<Body> {
+pub(crate) fn user(v: &Value, parent: Option<String>) -> Vec<Body> {
     let Some(m) = v.get("message") else { return Vec::new() };
     let refused: std::collections::HashMap<String, &Value> = v
         .get("tool_result_meta")

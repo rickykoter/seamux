@@ -1741,6 +1741,23 @@ function termKey(c, p, k) {
   }
 }
 
+// chat::history: a resumed session's earlier turns, from its transcript,
+// between two history bounds, as the relay records them before claude starts.
+function chatHistory(c) {
+  const turns = [
+    ["Where does the coupon code get checked?", "In `web/checkout/route.js`: it calls the pricing service's `/coupons/:code` and passes the discount on."],
+    ["Add a field for it at checkout", "Added **CouponField** under the total, with a test for an expired code."],
+  ];
+  const at = { session_id: c.session, turns: turns.length, earlier: 2 };
+  chatEmit(c, { kind: "history", phase: "start", ...at });
+  turns.forEach(([ask, said], i) => {
+    chatEmit(c, { kind: "sent", id: `h${i + 1}`, text: ask });
+    chatEmit(c, { kind: "text", message_id: `hm${i + 1}`, index: 0, text: said });
+    chatEmit(c, { kind: "turn_end", status: "completed", reason: "history", duration_ms: 0, num_turns: 0 });
+  });
+  chatEmit(c, { kind: "history", phase: "end", ...at });
+}
+
 function chatPlay(c, events, delay = 60) {
   c.rest = events.filter((e) => e.kind !== "control_ack" && e.kind !== "commands");
   c.turns++;
@@ -1938,7 +1955,10 @@ const chatHandlers = {
     startedSave();
     chatPane(w, surface);
     const c = chatOf(surface, resume ?? `5e55${String(chatNext).padStart(4, "0")}-0000-4000-8000-${String(Date.now()).slice(-12)}`);
-    if (resume) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    if (resume) {
+      chatHistory(c);
+      chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    }
     // Counted as the opening turn, so its first message plays turns[0].
     else c.turns = 1;
     push();
@@ -2117,6 +2137,7 @@ const chatHandlers = {
     if (termBusy(c)) throw "Claude is mid-turn: reopen as chat once it is idle";
     panes.get(surfaceId).extra = [];
     c.terminal = false;
+    chatHistory(c);
     chatSave(c);
     return null;
   },

@@ -4,6 +4,8 @@
 //! `model` turns claude's stream-json into the versioned events every chat
 //! reader uses.
 
+/// A resumed session's earlier turns, read from its transcript.
+pub mod history;
 pub mod model;
 pub mod relay;
 /// What a chat pane adds per turn: snapshots, diffs, revert and steering.
