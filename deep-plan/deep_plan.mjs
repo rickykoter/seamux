@@ -526,7 +526,10 @@ function ownEngine(root) {
     return { error: `engine root: ${root || "the plan"} has no deep-plan/lib/judge.mjs and deep-plan/deep_plan.mjs, so it has no deep-plan of its own to judge with; leave engine out to judge with this one (${HERE})` };
   return { dir, judge, cli };
 }
-function scenariosExec(cur, slug, root) {
+// n: the increment the check runs at. Below the plan's last increment the
+// judge is told it, so scenarios whose from is later wait; on the last one
+// (or with no n) every scenario is judged.
+function scenariosExec(cur, slug, root, n, last) {
   const t = cur.timeout || JUDGE_TIMEOUT_S;
   let judge = path.join(HERE, "lib", "judge.mjs");
   if (cur.engine === "root") {
@@ -535,7 +538,8 @@ function scenariosExec(cur, slug, root) {
     judge = own.judge;
   }
   const command = `${shq(process.execPath)} ${shq(judge)} run ${shq(slug)} --timeout ${Number(t)}${cur.engine === "root" ? " --engine root" : ""}` +
-    (typeof cur.threshold === "number" ? ` --threshold ${Number(cur.threshold)}` : "");
+    (typeof cur.threshold === "number" ? ` --threshold ${Number(cur.threshold)}` : "") +
+    (Number.isInteger(n) && Number.isInteger(last) && n < last ? ` --increment ${n}` : "");
   return { ...cur.exec, steps: [{ kind: "run", command }] };
 }
 function ciExec(cur) {
@@ -6490,7 +6494,8 @@ function scenariosCmd(args, flags) {
     for (const x of t.titles) {
       const s = scores.find(y => y.id === x.id);
       const before = s ? s.before : [];
-      say(`  ${s ? s.score.toFixed(2) : "  - "}  ${x.id}  ${x.title}${s && s.cause && s.score < v.threshold ? `  [${s.cause}]` : ""}` +
+      const waits = !s && v && (v.waiting || []).includes(x.id);
+      say(`  ${s ? s.score.toFixed(2) : waits ? "wait" : "  - "}  ${x.id}  ${x.title}  (from increment ${x.from || 1})${s && s.cause && s.score < v.threshold ? `  [${s.cause}]` : ""}` +
         (before.length ? `  (before: ${before.map(n => n.toFixed(2)).join(" ")})` : "") +
         (s && s.evidence ? `  (${s.evidence} evidence file${s.evidence === 1 ? "" : "s"})` : ""));
     }
@@ -7252,7 +7257,7 @@ function checkRun(slug, n, ids, opts) {
     // what passed) from an edit to a file the check covers made while it ran.
     const before = treeOf(st.root, scopeOf(cur));
     const exec = cur.synth === "review" ? reviewExec(cur, slug, n) : cur.synth === "ci" ? ciExec(cur)
-      : cur.synth === "scenarios" ? scenariosExec(cur, slug, st.root) : cur.exec;
+      : cur.synth === "scenarios" ? scenariosExec(cur, slug, st.root, Number(n), (st.increments || []).length) : cur.exec;
     const res = runExec(exec, { root: st.root, from: opts.from || "", log,
       env: { DEEP_PLAN_SLUG: slug, DEEP_PLAN_INCREMENT: String(n), DEEP_PLAN_CHECK: id,
              DEEP_PLAN_ROOT: st.root || "", DEEP_PLAN_START_SHA: findInc(st, n).startSha || "" },

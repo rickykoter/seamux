@@ -47,6 +47,25 @@ moves the shared engine pointer, and a root with no deep-plan of its own is
 refused with why. The verdict records which deep-plan judged and at what
 commit; `scenarios list` and the page say when it was the branch's own.
 
+### Which increment a scenario belongs to
+
+Each scenario carries `from`: the first increment of the plan it can be
+judged at. The writer sets it from the plan's increments, taking the last
+one a scenario needs. The person can change it on the scenarios page,
+within the plan's range, and after an amend the writer may propose a new
+one. A scenario without it counts as increment 1, so scenarios written
+before it existed are judged at every increment. It is not part of the
+scenario's text, so changing it keeps its verdicts.
+
+A scenarios check on increment n judges, or carries, only the scenarios
+whose `from` is n or lower. Each of the others prints as `wait` with the
+increment it waits for. It gets no score and counts neither toward the
+pass nor toward the retry cap. When none is due, the check passes with
+nothing judged and saves no verdict. A check on the plan's last
+increment, and `scenarios judge` by hand, judge every scenario. A run
+that left some waiting is not a full run, so it never stands in for the
+full run before merge.
+
 ## Writing them
 
 Once the grade passes, run:
@@ -64,7 +83,8 @@ edited them, writing them again is theirs.
 
 ## What the building session sees
 
-`deep-plan scenarios list <slug>` gives the count, the titles, the last
+`deep-plan scenarios list <slug>` gives the count, the titles and each
+one's `from` increment, the last
 scores with each failing one's cause, each scenario's two scores before
 those (of its current wording only), how many evidence files back each
 score, and how long the last run took. That is all. A score that moved on runs where nothing the scenario tests

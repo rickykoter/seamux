@@ -323,7 +323,10 @@ session sees only their titles. The run makes a throwaway worktree at HEAD
 folder, starts the repo's harness from `.seamux/scenarios.json`, and has a
 different model score each scenario from 0 to 1. It passes when every one
 meets the threshold, and prints titles, scores and the hints the person
-allowed; the reasons stay sealed. It runs detached (`check wait` follows
+allowed; the reasons stay sealed. Below the plan's last increment it
+judges only the scenarios whose `from` increment is reached, and prints
+the rest as waiting (scenarios.md, "Which increment a scenario belongs
+to"). It runs detached (`check wait` follows
 it). No scenarios yet, a bad harness file or a judge that did not answer is
 exit 3: it fails without counting toward the retry cap. A hand pass needs
 `--force`. Both the writer and the judge spend real tokens.

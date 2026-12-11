@@ -9881,7 +9881,7 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     lj.count === 2 && lj.last && lj.last.pass === true && lj.last.scores[1].score === 0.75 && lj.access >= 12 && !/reason|SECRET/.test(r.stdout));
   ok("scenarios: list shows each scenario's earlier scores, skipping a run with no verdict, and the run's time",
     JSON.stringify(lj.last.scores[1].before) === "[0.3,0.3]" && typeof lj.last.took.total === "number" &&
-    /0\.75 {2}s2 {2}A dead letter is kept {2}\(before: 0\.30 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
+    /0\.75 {2}s2 {2}A dead letter is kept {2}\(from increment 1\) {2}\(before: 0\.30 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
     /last judged [^\n]*, in \d+s/.test(sc("scenarios", "list", "scn-a").stdout), r.stdout);
 
   scores([{ id: "s1", score: 1, reason: "ok" }]);
@@ -10726,6 +10726,120 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   ok("judge cleanup: when its temp folder cannot be removed the run still prints its summary and exit code, and says so on stderr",
     r5.status === 0 && /1 of 1 met the threshold/.test(r5.stdout) && !!stuck, r5.stdout + r5.stderr);
   if (stuck && /dp-judge-/.test(stuck)) { try { fs.chmodSync(path.join(stuck, "home", "stuck"), 0o755); fs.rmSync(stuck, { recursive: true, force: true }); } catch { /* left for the OS */ } }
+}
+
+// A scenario's from: the first increment it can be judged at. A check below
+// the plan's last increment judges only what is due; the rest wait.
+if (want("scenarios: from, the increment a scenario waits for")) {
+  const R = path.join(TMP, "fr-root"), SEALED = path.join(TMP, "fr-sealed"), OUT = path.join(TMP, "fr-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const JUDGED = path.join(OUT, "judged.jsonl"), FREV = path.join(OUT, "revise.json");
+  const FAKE = path.join(TMP, "fr-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+const tools = args[args.indexOf("--tools") + 1];
+let out;
+if (tools === "" && /You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREV)}, "utf8"));
+else if (tools === "") out = { scenarios: [
+  { id: "s1", title: "Built first", body: "b1", expect: "e1", from: 1 },
+  { id: "s2", title: "Built second", body: "b2", expect: "e2", from: 2 },
+  { id: "s3", title: "Past the end", body: "b3", expect: "e3", from: 9 }] };
+else {
+  let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+  const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+  const ids = [...new Set([...(input.split("The scenarios:")[1] || "").matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+  fs.appendFileSync(${JSON.stringify(JUDGED)}, JSON.stringify(ids) + "\\n");
+  out = { scores: ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "ok\\n");
+    return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; }) };
+}
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const FENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_SANDBOX_EXEC: "", DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "fr-cache") };
+  delete FENV.CLAUDECODE;
+  const sc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: FENV, cwd: R });
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: FENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  // What a check run printed: its run log (the summary names it).
+  const logOf = r => { const m = /\(log: ([^)]+)\)/.exec(r.stdout || ""); try { return m ? fs.readFileSync(m[1], "utf8") : ""; } catch { return ""; } };
+  const judged = () => { try { return fs.readFileSync(JUDGED, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "fr-a", review: { increments: "none", delivery: false } });
+  for (const d of s.deliverables) { d.checks = [{ kind: "scenarios", threshold: 0.7 }]; d.files = []; }
+  sc("render", tmpSpec(s), "--root", R);
+  const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "fr-a.key.json"), "utf8"));
+  sc("grade", "fr-a", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  sc("go", "fr-a", "1");
+  let r = sc("scenarios", "write", "fr-a");
+  const doc = lib(`console.log(JSON.stringify(S.readScenarios("fr-a").scenarios.map(x => x.from ?? null)))`);
+  ok("from: the writer's from is kept, held to the plan's increments, and left out at 1",
+    r.status === 0 && JSON.stringify(doc) === "[null,2,2]", JSON.stringify(doc) + r.stderr);
+  r = sc("scenarios", "list", "fr-a");
+  const j = JSON.parse(sc("scenarios", "list", "fr-a", "--json").stdout || "{}");
+  ok("from: scenarios list shows each one's increment beside its title, in text and JSON",
+    /s1 {2}Built first {2}\(from increment 1\)/.test(r.stdout) && /s2 {2}Built second {2}\(from increment 2\)/.test(r.stdout) &&
+    JSON.stringify((j.titles || []).map(t => t.from)) === "[1,2,2]", r.stdout);
+
+  r = sc("check", "run", "fr-a", "1", "--inline");
+  r = { status: r.status, stdout: logOf(r) || r.stdout, stderr: r.stderr };
+  const v1 = lib(`console.log(JSON.stringify(S.lastVerdict("fr-a")))`);
+  ok("from: a check at increment 1 judges only what is due there, and prints the rest as waiting for theirs",
+    r.status === 0 && JSON.stringify(judged().pop()) === '["s1"]' && /1 of 1 met the threshold/.test(r.stdout) &&
+    /2 wait for later increments and do not count/.test(r.stdout) && /wait {2}s2 {2}Built second {2}\(waits for increment 2\)/.test(r.stdout), r.stdout + r.stderr);
+  ok("from: that run is saved as not full, naming the increment and what waits, and is not trusted to merge",
+    v1 && v1.full === false && v1.increment === 1 && JSON.stringify(v1.waiting) === '["s2","s3"]' && /a pass with scenarios waiting is not trusted to merge/.test(r.stdout), JSON.stringify(v1));
+  r = sc("scenarios", "list", "fr-a");
+  ok("from: scenarios list marks the waiting ones as wait, not as unjudged", /wait {2}s2 /.test(r.stdout) && / 0\.90 {2}s1 /.test(r.stdout), r.stdout);
+  const page = lib(`console.log(JSON.stringify(S.scenariosPage("fr-a", "k")))`);
+  ok("from: the scenarios page shows each one's increment, an input to change it, and a waiting pill",
+    typeof page === "string" && /<dt>From increment<\/dt><dd>2 <span class="dim">of 2<\/span>/.test(page) && /name="from" type="number" min="1" max="2"/.test(page) && /waits for increment 2/.test(page),
+    typeof page === "string" ? page.slice(0, 200) : JSON.stringify(page));
+
+  // Nothing due: the check passes with nothing judged and saves nothing.
+  const sha1 = lib(`console.log(JSON.stringify(S.scenarioSha(S.readScenarios("fr-a").scenarios[0])))`);
+  lib(`S.editScenario("fr-a", "s1", { from: "2" }); console.log("1")`);
+  const sha2 = lib(`console.log(JSON.stringify(S.scenarioSha(S.readScenarios("fr-a").scenarios[0])))`);
+  ok("from: changing it leaves the scenario's text hash alone, so its verdicts still hold", sha1 === sha2 && typeof sha1 === "string", `${sha1} ${sha2}`);
+  const before = judged().length, at = v1 && v1.at;
+  r = sc("check", "run", "fr-a", "1", "scenarios-scenarios", "--inline");
+  r = { status: r.status, stdout: logOf(r) || r.stdout, stderr: r.stderr };
+  const v2 = lib(`console.log(JSON.stringify(S.lastVerdict("fr-a")))`);
+  ok("from: with none due, the check passes with nothing judged and saves no verdict",
+    r.status === 0 && judged().length === before && /none is due at increment 1/.test(r.stdout) && v2 && v2.at === at, r.stdout + r.stderr);
+  const bad = ["3", "0", "1.5", "two"].map(f => lib(`try { S.editScenario("fr-a", "s1", { from: ${JSON.stringify(f)} }); console.log(JSON.stringify("saved")); } catch (e) { console.log(JSON.stringify(e.message)); }`));
+  ok("from: a value past the plan's last increment, or not a whole number from 1, is refused with a message",
+    /past the plan's last increment \(2\)/.test(bad[0]) && bad.slice(1).every(m => /from is a whole number from 1/.test(m)), JSON.stringify(bad));
+  // A from left past the end (an amend dropped an increment) does not block other edits.
+  const past = lib(`const d = S.readScenarios("fr-a"); d.scenarios[1].from = 7; S.saveScenarios("fr-a", d); try { S.editScenario("fr-a", "s2", { title: "Built second, renamed" }); S.editScenario("fr-a", "s2", { title: "Built second, again", from: "7" }); console.log(JSON.stringify("saved")); } catch (e) { console.log(JSON.stringify(e.message)); }`);
+  ok("from: a from past the plan's end does not block an edit to another field of that scenario, with or without the page sending from back unchanged", past === "saved", JSON.stringify(past));
+  lib(`S.editScenario("fr-a", "s2", { from: "2", title: "Built second" }); console.log("1")`);
+  lib(`S.editScenario("fr-a", "s1", { from: "" }); console.log("1")`);
+  ok("from: an empty value clears it back to increment 1", lib(`console.log(JSON.stringify(S.readScenarios("fr-a").scenarios[0].from ?? null))`) === null);
+
+  // The last increment, and a judge by hand, judge every scenario.
+  sc("check", "pass", "fr-a", "1", "scenarios-scenarios", "--force", "probe");
+  sc("done", "fr-a", "1", "--force"); sc("go", "fr-a", "2");
+  r = sc("check", "run", "fr-a", "2", "--inline");
+  const v3 = lib(`console.log(JSON.stringify(S.lastVerdict("fr-a")))`);
+  ok("from: a check on the plan's last increment judges every scenario, as a full run",
+    r.status === 0 && JSON.stringify(judged().pop()) === '["s1","s2","s3"]' && v3 && v3.full === true && !v3.waiting, r.stdout + r.stderr);
+  const jr = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "fr-a", "--increment", "x"], { encoding: "utf8", env: FENV, cwd: R });
+  ok("from: judge.mjs refuses an --increment that is not a whole number from 1", jr.status === 2 && /--increment is a whole number from 1/.test(jr.stderr), jr.stderr);
+
+  // After an amend, the reviser can move a scenario's from; accepting applies it.
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s2", from: 1, why: "the amend moved it" }] }));
+  const rv = lib(`S.markStale("fr-a", { why: "moved" }); const x = S.reviseScenarios("fr-a", { root: ${JSON.stringify(R)} }); const p = S.readRevisions("fr-a").proposals; console.log(JSON.stringify({ x, p }))`);
+  const pid = rv && rv.p && rv.p[0] && rv.p[0].pid;
+  ok("from: the reviser may propose a new from, and a revise prompt shows each scenario's current one",
+    rv.x && rv.x.changes === 1 && rv.p[0].from === 1, JSON.stringify(rv));
+  const after = lib(`S.resolveProposal("fr-a", ${JSON.stringify(pid || "")}, true); console.log(JSON.stringify(S.readScenarios("fr-a").scenarios[1].from ?? null))`);
+  ok("from: accepting that proposal applies it", after === 1, JSON.stringify(after));
 }
 
 // The judge keeps the scripts it drove with; the person promotes a passing
