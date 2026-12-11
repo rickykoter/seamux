@@ -726,6 +726,8 @@ impl Pick<'_> {
     }
 
     /// `chat_line`, the relay sending `prompt` as the chat's first message.
+    /// `chat_args` is the same set as argv, for a caller that runs claude
+    /// itself (the Bosun's supervisor).
     pub fn chat_line_with(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>) -> Result<Launch, String> {
         if self.harness.kind != Kind::Claude {
             return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
@@ -1104,6 +1106,22 @@ pub fn chat_launch_with(dir: &Path, harness: Option<&str>, profile: Option<&str>
     // The mark links a configDir profile's settings in, and marks the pane
     // ungated when it can't, as for a terminal launch.
     Ok(pick.chat_line_with(resume, model, prompt)?.mark_first(false))
+}
+
+/// The arguments that make claude a chat pane's (headless, stream-json both
+/// ways, permission prompts to the relay, prompt suggestions, visual
+/// replies): `chat_line_with`'s flags, as argv. The caller adds its own
+/// session flags and sets CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true.
+pub fn chat_args(bin: &str) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        "--include-hook-events", "--permission-prompt-tool", "stdio", "--prompt-suggestions", "true",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    a.extend(["--mcp-config".to_string(), crate::chat::visual::config(bin), "--allowedTools".to_string(), crate::chat::visual::tool_name()]);
+    a
 }
 
 /// What a new session opens as: "chat" or "terminal", from `view` in
@@ -1749,6 +1767,20 @@ pub fn main(args: &[String]) -> i32 {
         _ => {
             eprintln!("{USAGE}");
             2
+        }
+    }
+}
+
+#[cfg(test)]
+mod chat_args_tests {
+    /// chat_args is chat_line_with's flag set, so a Bosun chat and a pane
+    /// chat run claude alike.
+    #[test]
+    fn chat_args_are_the_chat_lines_flags() {
+        let line = super::Registry::load_from(None, None).unwrap().pick(None).unwrap().chat_line(None, None).unwrap().line;
+        for a in super::chat_args(&crate::bosun::launch::seamux_bin()) {
+            let bare = a.trim_matches('\'');
+            assert!(line.contains(&a) || line.contains(bare), "{a} is not on the chat line: {line}");
         }
     }
 }

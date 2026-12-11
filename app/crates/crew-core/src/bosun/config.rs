@@ -31,6 +31,9 @@ pub struct Config {
     pub allow_write: Vec<String>,
     /// Hosts a sandboxed command may reach without asking.
     pub allowed_domains: Vec<String>,
+    /// "chat" or "terminal": what the Bosun's Claude runs as. None follows
+    /// the app's new-session setting (`view()`).
+    pub view: Option<String>,
 }
 
 /// The Bosun's folder: CREW_DURABLE_DIR/bosun, else ~/.claude/crew/bosun.
@@ -65,7 +68,14 @@ impl Config {
             reset_hour,
             allow_write: strings(sandbox.and_then(|s| s.get("allowWrite"))),
             allowed_domains: strings(sandbox.and_then(|s| s.get("allowedDomains"))),
+            view: v.get("view").and_then(Value::as_str).filter(|s| *s == "chat" || *s == "terminal").map(str::to_string),
         }
+    }
+
+    /// What the Bosun's Claude runs as: bosun.json's view, else what a new
+    /// session opens as (the app's setting).
+    pub fn view(&self) -> String {
+        self.view.clone().unwrap_or_else(|| crate::harness::new_session_view().to_string())
     }
 
     /// bosun.json in `dir`, or the defaults when it is missing or unreadable.
@@ -79,9 +89,41 @@ impl Config {
     }
 }
 
+/// Set bosun.json's view in `dir` ("chat" or "terminal"), keeping its other
+/// keys. The supervisor reads it when it next starts Claude.
+pub fn set_view(dir: &Path, view: &str) -> Result<(), String> {
+    if view != "chat" && view != "terminal" {
+        return Err(format!("the Bosun runs as a chat or a terminal, not {view:?}"));
+    }
+    let p = dir.join("bosun.json");
+    let mut v = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    v["view"] = json!(view);
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let body = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
+    let tmp = dir.join(format!("bosun.json.{}", std::process::id()));
+    fs::write(&tmp, body).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_view_is_chat_or_terminal_and_set_view_keeps_the_other_keys() {
+        let c = Config::from_value(&json!({"view": "chat"}), Path::new("/c"));
+        assert_eq!((c.view.as_deref(), c.view()), (Some("chat"), "chat".to_string()));
+        assert_eq!(Config::from_value(&json!({"view": "split"}), Path::new("/c")).view, None, "only chat or terminal");
+        let d = std::env::temp_dir().join(format!("bosun-view-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("bosun.json"), r#"{"resetHour": 6}"#).unwrap();
+        set_view(&d, "terminal").unwrap();
+        let c = Config::load_from(&d);
+        assert_eq!((c.view.as_deref(), c.reset_hour), (Some("terminal"), 6));
+        assert!(set_view(&d, "split").is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn defaults_fill_an_empty_config() {

@@ -1498,8 +1498,25 @@ const bosunOutbox = [
 // A file the Bosun left broken: it can't be sent, only dropped.
 const bosunOutboxBad = [{ id: "beef01", sha: obSha("d"), why: "beef01: not JSON (expected value at line 1 column 3)" }];
 const obView = (i) => ({ id: i.id, repo: i.repo, branch: i.branch, brief: i.brief, logId: i.id, at: i.at, sha: i.sha });
+// The Bosun runs in its terminal pane, or as a chat on its own relay
+// (bosun_view_set; crew-core bosun::supervise restarts its Claude to match).
+const BOSUN_CHAT = "B05C0000-0000-4000-8000-000000000001";
+let bosunView = "terminal";
 const bosunStatus = () =>
-  ({ backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: [...panes.keys()][0], state: "idle", session: "bosun", day: bosunDay(0), root: `${HOME}/code` });
+  ({ backend, tmux: true, known: true, live: true, ws: "WBOSUN", pane: bosunView === "chat" ? BOSUN_CHAT : [...panes.keys()][0], state: "idle",
+     view: bosunView, want: bosunView, session: "bosun", day: bosunDay(0), root: `${HOME}/code` });
+// The chat Bosun: its earlier turns from the transcript (#373), then live.
+function bosunChat() {
+  const c = chatOf(BOSUN_CHAT, "b05c5e55-0000-4000-8000-000000000001");
+  if (!c.log.length) {
+    chatEmit(c, { kind: "history", phase: "start", session_id: c.session, turns: 1 });
+    chatEmit(c, { kind: "sent", id: "h1", text: "What merged in shop yesterday?", sender: { name: "dock" } });
+    chatEmit(c, { kind: "text", message_id: "bh1", index: 0, text: "Two PRs merged in **shop**: #212 (coupon field) and #214 (pricing retries). Sources: `gh pr list --state merged`." });
+    chatEmit(c, { kind: "turn_end", status: "completed", reason: "history", duration_ms: 0, num_turns: 0 });
+    chatEmit(c, { kind: "history", phase: "end", session_id: c.session, turns: 1 });
+  }
+  return c;
+}
 
 // ---------------------------------------------------------------- chat panes
 // chat_app.rs's commands against a fake relay: a chat opens on one finished
@@ -2252,6 +2269,12 @@ const handlers = {
   ...flowHandlers,
   bosun_status: bosunStatus,
   bosun_ensure: () => bosunStatus(),
+  bosun_view_set: ({ view }) => {
+    if (view !== "chat" && view !== "terminal") throw `the Bosun runs as a chat or a terminal, not "${view}"`;
+    bosunView = view;
+    if (view === "chat") bosunChat();
+    return bosunStatus();
+  },
   bosun_log: ({ day } = {}) => {
     const today = bosunDay(0);
     const d = day ?? today;

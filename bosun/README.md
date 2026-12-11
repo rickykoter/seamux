@@ -163,6 +163,19 @@ and `crew doctor` also flag an ask that names a date, and a fixed window
 shorter than the longest gap between runs: a weekday report that asks for
 "the last 24 hours" never reads the weekend.
 
+## Chat or terminal
+
+The Bosun's Claude runs as a chat (a feed and a composer, like a chat pane
+in the Dock) or in a terminal. `view` in `~/.claude/crew/bosun/bosun.json`
+says which (`"chat"` or `"terminal"`); without it, the Bosun does what new
+sessions open as in the app. The Bosun tab's Switch to chat or Switch to
+terminal sets `view` and, while the Bosun is idle, restarts its Claude on
+the same conversation. A chat opens on its earlier turns.
+
+Each morning after `resetHour` the Bosun starts a fresh conversation. In a
+terminal it types `/clear`. A chat has no `/clear`, so the Bosun restarts its
+Claude on a new session instead.
+
 ## The sandbox
 
 The Bosun's sandbox lets out only the hosts and folders listed in

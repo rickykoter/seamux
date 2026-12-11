@@ -1344,9 +1344,11 @@ export class TermSlot {
     this.el.classList.add("chat");
     this.el.replaceChildren(this.chatView.el, this.side);
     this.drawSide();
-    this.onTrouble(false);
+    // The mode before the callbacks: one that shows this pane again (the
+    // Bosun redraws on onTrouble) must find it already a chat.
     const was = this.mode;
     this.mode = "chat";
+    this.onTrouble(false);
     if (was !== "chat") this.onMode();
   }
 
