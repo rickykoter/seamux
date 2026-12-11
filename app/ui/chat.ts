@@ -1563,11 +1563,16 @@ export class ChatView {
     else this.redraw(`card:${id}`, multi ? `opt:${question}:${label}` : undefined);
   }
 
-  /** Whether `e` shows whole inside `box`, clear of `insetBottom` pixels. */
+  /** Whether `e` shows whole inside `box`, clear of `insetBottom` pixels.
+   *  A button taller than the clear scrollport counts as in view once its top
+   *  edge is visible at the top. */
   private inView(e: HTMLElement, box: HTMLElement = this.feed, insetBottom = 0): boolean {
     const r = e.getBoundingClientRect();
     const b = box.getBoundingClientRect();
-    return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom - insetBottom + 1;
+    const avail = Math.max(0, b.height - insetBottom);
+    if (r.height <= 0 || avail <= 0) return false;
+    if (r.height > avail) return r.top >= b.top - 1 && r.top < b.bottom - insetBottom;
+    return r.top >= b.top - 1 && r.bottom <= b.bottom - insetBottom + 1;
   }
 
   /** A number key: pick that choice on the oldest waiting card (pinned in the dock). */
@@ -1587,8 +1592,14 @@ export class ChatView {
     if (btn && !stickyDeny && !this.inView(btn, scroller, inset)) {
       const r = btn.getBoundingClientRect();
       const b = scroller.getBoundingClientRect();
-      if (r.top < b.top) scroller.scrollTop += r.top - b.top - 8;
-      else if (r.bottom > b.bottom - inset) scroller.scrollTop += r.bottom - (b.bottom - inset) + 8;
+      const avail = Math.max(0, b.height - inset);
+      if (r.height > avail) {
+        scroller.scrollTop += r.top - b.top;
+      } else {
+        const pad = Math.min(8, Math.max(0, Math.floor((avail - r.height) / 2)));
+        if (r.top < b.top) scroller.scrollTop += r.top - b.top - pad;
+        else if (r.bottom > b.bottom - inset) scroller.scrollTop += r.bottom - (b.bottom - inset) + pad;
+      }
       this.syncPinOverflow(node);
       node.classList.remove("nudge");
       void node.offsetWidth;
