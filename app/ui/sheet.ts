@@ -360,8 +360,8 @@ class Chat {
     live(true);
     this.term.onTrouble = (bad) => live(!bad);
     this.term.onNote = (m) => (this.note.textContent = m);
-    this.term.onHandover = () => {
-      if (this.shown) void this.toTerminal(this.shown, false);
+    this.term.onHandover = (command) => {
+      if (this.shown) void this.toTerminal(this.shown, false, command);
     };
     this.term.onMode = () => {
       if (!this.shown) return;
@@ -484,16 +484,26 @@ class Chat {
     return null;
   }
 
-  /** Hand chat pane `t` over to a terminal in the same pane. A waiting card
-   *  or a running turn is asked about first (the command's "confirm: "). */
-  private async toTerminal(t: Tile, force: boolean): Promise<void> {
+  /** Hand chat pane `t` over to a terminal in the same pane, running slash
+   *  `command` there first when given. A waiting card or a running turn is
+   *  asked about first (the command's "confirm: "). */
+  private async toTerminal(t: Tile, force: boolean, command?: string): Promise<void> {
     if (this.starting) return;
     this.starting = true;
     this.drawSessions(t);
-    this.note.textContent = "Opening the chat in a terminal…";
+    this.note.textContent = command ? `Running ${command} in a terminal…` : "Opening the chat in a terminal…";
     try {
-      await invoke("chat_to_terminal", { surfaceId: t.surface, cwd: t.cwd, force });
-      this.note.textContent = "Opened in a terminal";
+      await invoke("chat_to_terminal", { surfaceId: t.surface, cwd: t.cwd, force, command: command ?? null });
+      if (command) {
+        // The way back: Back to chat reopens the same session as a chat.
+        const back = document.createElement("button");
+        back.type = "button";
+        back.className = "sheet-btn sheet-chat-back";
+        back.textContent = "Back to chat";
+        back.title = "Reopen this session as a chat, once Claude is idle at its prompt";
+        back.addEventListener("click", () => void this.toChat(t));
+        this.note.replaceChildren(document.createTextNode(`Running ${command} in a terminal · `), back);
+      } else this.note.textContent = "Opened in a terminal";
     } catch (e) {
       const m = String(e);
       if (m.startsWith(CONFIRM)) {
@@ -501,7 +511,7 @@ class Chat {
         go.type = "button";
         go.className = "sheet-btn sheet-chat-handover-go";
         go.textContent = "Open anyway";
-        go.addEventListener("click", () => void this.toTerminal(t, true));
+        go.addEventListener("click", () => void this.toTerminal(t, true, command));
         // Escape takes the question back: nothing went, the chat stays.
         go.addEventListener("keydown", (e) => {
           if (e.key !== "Escape") return;

@@ -11,7 +11,7 @@ export type Ev = { seq: number; kind: string; [k: string]: unknown };
 
 /** A line from the relay. */
 export type Line =
-  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null }
+  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null; remote?: Partial<Remote> | null }
   | { op: "event"; event: Ev }
   | { op: "relay_gone" }
   | { op: string; [k: string]: unknown };
@@ -68,6 +68,11 @@ export type ExtItem = { k: "ext"; key: string; kind: string; evs: Ev[] };
 
 export type Command = { name: string; description?: string; argument_hint?: string; kind?: string };
 
+/** Remote Control: "off", "connecting", "connected" or "failed" (claude's
+ *  "ready" counts as connecting, "policy_disabled" as failed), the
+ *  claude.ai link once known, and why it failed. */
+export type Remote = { state: string; url: string; detail: string };
+
 export type Chat = {
   items: Item[];
   /** The highest seq applied: a replay or a second attach skips the rest. */
@@ -97,6 +102,8 @@ export type Chat = {
   gone: boolean;
   /** The relay's socket protocol, from its hello (0 before one). */
   protocol: number;
+  /** Remote Control, from the hello and remote events. */
+  remote: Remote;
   /** The attached relay's start time, from its hello (0 before one). */
   started: number;
   /** The last turn's usage, for the composer's line. */
@@ -134,14 +141,14 @@ export function fresh(): Chat {
   return {
     items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
-    pending: new Map(), queue: [], gone: false, protocol: 0, started: 0, usage: null, background: 0, tasks: {},
+    pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
     turnClosed: false, turnBreaks: new Set(), skipping: false,
   };
 }
 
 /** The relay protocol this page speaks (crew-core chat::relay::PROTOCOL). */
-export const RELAY_PROTOCOL = 2;
+export const RELAY_PROTOCOL = 3;
 
 /** Whether the chat's relay is older than this page: it is offered a
  *  restart, once Claude is idle and no card waits. */
@@ -289,6 +296,7 @@ export function apply(c: Chat, line: Line): Change {
       if (!replayed && !c.index.has(`card:${id}`)) ch.items.add(place(c, { k: "card", key: `card:${id}`, request_id: id, ev: e, state: "waiting", by: "" }));
     }
     if (h.session_id) c.session = h.session_id;
+    c.remote = remoteFrom(h.remote ?? null, { state: "off", url: "", detail: "" });
     ch.state = true;
     return ch;
   }
@@ -339,8 +347,11 @@ function event(c: Chat, e: Ev, ch: Change): void {
   const serial = (k: string) => `${k}:${c.serial++}`;
   const touched = (key: string) => ch.items.add(topOf(c, key));
   switch (e.kind) {
-    case "init":
-      c.session = str(e.session_id) || c.session;
+    case "init": {
+      // A new session id mid-chat: /clear started a fresh session.
+      const id = str(e.session_id);
+      if (id && c.session && id !== c.session && c.items.length) add({ k: "resumed", key: serial("resumed"), text: "New session · Claude no longer sees the turns above" });
+      c.session = id || c.session;
       c.model = str(e.model);
       c.mode = str(e.permission_mode);
       c.firstMode ||= c.mode;
@@ -348,6 +359,11 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.version = str(e.claude_code_version);
       c.slash = Array.isArray(e.slash_commands) ? (e.slash_commands as string[]) : c.slash;
       c.terminalOnly = Array.isArray(e.terminal_slash_commands) ? (e.terminal_slash_commands as string[]) : c.terminalOnly;
+      ch.state = true;
+      return;
+    }
+    case "remote":
+      c.remote = remoteFrom(e, c.remote);
       ch.state = true;
       return;
     case "commands":
@@ -762,10 +778,11 @@ export function modeName(mode: string): string {
  *  is chosen where a session starts, on purpose. */
 export const PILL_MODES = ["default", "acceptEdits", "plan"];
 
-/** The pill's modes for a chat that started in `first`: auto stays offered
- *  once Claude started there (your settings' auto mode), so it can come back. */
-export function pillModes(first: string): string[] {
-  return first === "auto" ? ["auto", ...PILL_MODES] : PILL_MODES;
+/** The pill's modes: auto first, always (a chat starts there; where auto
+ *  isn't set up, the chat says why when it is picked). `_first` is the mode
+ *  Claude started in. */
+export function pillModes(_first: string): string[] {
+  return ["auto", ...PILL_MODES];
 }
 
 /** The models the pill offers, by Claude Code's aliases. */
@@ -1307,6 +1324,34 @@ export function activitySummary(
 
 export type SlashItem = { name: string; description: string; hint: string; terminal: boolean };
 
+/** Commands Claude lists as terminal-only that answer headless all the
+ *  same (a sweep of claude 2.1.337's built-ins). */
+const HEADLESS_OK = new Set(["color", "reload-plugins", "doctor"]);
+/** Commands headless claude lists but can't run: fast mode is off in the
+ *  Agent SDK, and focus view is a terminal's. */
+const TERMINAL_TOO = ["fast", "focus"];
+
+/** Whether `name` runs only in a terminal: the chat swaps its pane to one
+ *  for it, and back. */
+export function needsTerminal(c: Chat, name: string): boolean {
+  return !HEADLESS_OK.has(name) && (c.terminalOnly.includes(name) || TERMINAL_TOO.includes(name));
+}
+
+/** What sending `text` does when it is a slash command: "terminal" (the
+ *  pane swaps to a terminal that runs it), "color" (it passes through and
+ *  the workspace wears the color too), "pill" (a bare /model or /effort,
+ *  whose picker is the composer's pill), or "send". */
+export type SlashRoute = { kind: "send" | "terminal" | "color" | "pill"; name: string; args: string };
+export function slashRoute(c: Chat, text: string): SlashRoute {
+  const m = /^\/([^\s]+)\s*([\s\S]*)$/.exec(text.trim());
+  if (!m) return { kind: "send", name: "", args: "" };
+  const [name, args] = [m[1], m[2].trim()];
+  if (needsTerminal(c, name)) return { kind: "terminal", name, args };
+  if (name === "color" && args) return { kind: "color", name, args };
+  if (!args && (name === "model" || name === "effort")) return { kind: "pill", name, args };
+  return { kind: "send", name, args };
+}
+
 /** The commands and skills a box starting with "/" can mean: those whose
  *  name starts with what follows the slash first, then those containing
  *  it. Null when the box is not a bare command yet (no slash, or a space
@@ -1317,18 +1362,29 @@ export function slashMatches(c: Chat, text: string, max = 12): SlashItem[] | nul
   const q = m[1].toLowerCase();
   const seen = new Set<string>();
   const all: SlashItem[] = [];
-  const terminal = new Set(c.terminalOnly);
   for (const cmd of c.commands) {
     if (seen.has(cmd.name)) continue;
     seen.add(cmd.name);
-    all.push({ name: cmd.name, description: cmd.description ?? "", hint: cmd.argument_hint ?? "", terminal: terminal.has(cmd.name) });
+    all.push({ name: cmd.name, description: cmd.description ?? "", hint: cmd.argument_hint ?? "", terminal: needsTerminal(c, cmd.name) });
   }
   for (const name of [...c.slash, ...c.terminalOnly]) {
     if (seen.has(name)) continue;
     seen.add(name);
-    all.push({ name, description: "", hint: "", terminal: terminal.has(name) });
+    all.push({ name, description: "", hint: "", terminal: needsTerminal(c, name) });
   }
   const starts = all.filter((s) => s.name.toLowerCase().startsWith(q));
   const inside = all.filter((s) => !s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().includes(q));
   return [...starts, ...inside].slice(0, max);
+}
+
+/** Remote Control after a remote event or a hello's remote field, from
+ *  `was`: an empty state keeps the one before (an answer bringing only the
+ *  link), and off drops the link. */
+export function remoteFrom(e: Record<string, unknown> | null, was: Remote): Remote {
+  if (!e) return was;
+  const raw = typeof e.state === "string" ? e.state : "";
+  const state = !raw ? was.state : raw === "ready" ? "connecting" : raw === "policy_disabled" ? "failed" : raw;
+  const url = state === "off" ? "" : typeof e.url === "string" && e.url ? e.url : was.url;
+  const detail = raw ? (typeof e.detail === "string" ? e.detail : raw === "policy_disabled" ? "your organization's policy turns Remote Control off" : "") : was.detail;
+  return { state, url, detail };
 }

@@ -1136,6 +1136,11 @@ What you get, with zero custom code:
   `inputNeededNotifEnabled` (permission prompts / questions), both wired by
   `seamux merge_settings`. Pushes are skipped while you are at the terminal.
 - Sessions started before this change: type `/remote-control` in them.
+- **Chat panes** have it too. A new chat's relay turns it on when the
+  session would have had it (`seamux chat-relay --remote <repo>/<branch>`,
+  through claude's `remote_control` control request, since `--remote-control`
+  does nothing in `claude -p`). The Remote button among the chat's pills turns
+  it on or off at any time and holds the claude.ai link (Copy link, Open).
 - On another machine, `claude --teleport` resumes one of your remote sessions.
 
 Limits, measured against the docs rather than hoped: there is **no API** for

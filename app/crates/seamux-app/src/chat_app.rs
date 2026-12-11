@@ -261,9 +261,10 @@ fn session_of(pane: &crew_core::status::Pane, hello: Option<&Value>) -> Option<S
 /// Open chat pane `surface_id` as a terminal, in the same pane: its relay
 /// stops, and the session resumes in claude's own terminal there. A card
 /// that waits or a turn that runs is refused with CONFIRM first, unless
-/// `force`.
+/// `force`. `command`, a slash command only a terminal runs (/fast), is
+/// typed as the terminal's first prompt.
 #[tauri::command]
-pub async fn chat_to_terminal(surface_id: String, cwd: String, force: bool) -> Result<(), String> {
+pub async fn chat_to_terminal(surface_id: String, cwd: String, force: bool, command: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let pane = chat_pane(&crew_core::status::pane_dir(), &surface_id)?;
         let hello = Conn::open(&socket(&surface_id)?, "app").ok().map(|c| c.hello);
@@ -276,11 +277,28 @@ pub async fn chat_to_terminal(surface_id: String, cwd: String, force: bool) -> R
         // The line first: a refusal leaves the chat running.
         let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
         let line = crew_core::harness::resume_as(Some(&pane), session.as_deref(), dir, false)?;
+        let line = match command.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            Some(c) => with_first_command(&line, c)?,
+            None => line,
+        };
         quit_relay(&surface_id, hello.as_ref())?;
         type_at_shell(&surface_id, &line)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// A terminal resume `line` that runs slash command `command` first: the
+/// command as claude's first prompt, which claude runs as a command. Only a
+/// one-line slash command, on a line that ends with claude's own command.
+fn with_first_command(line: &str, command: &str) -> Result<String, String> {
+    if !command.starts_with('/') || command.contains(['\n', '\r']) {
+        return Err(format!("not a slash command: {command:?}"));
+    }
+    if line.contains(" -- ") {
+        return Err("that terminal line already has a first prompt".into());
+    }
+    Ok(format!("{line} -- {}", crew_core::tmuxutil::sh_quote(command)))
 }
 
 /// Reopen terminal pane `surface_id` as a chat, in the same pane: at
@@ -480,9 +498,61 @@ pub async fn chat_set(surface_id: String, model: Option<String>, permission_mode
     .await
 }
 
+/// Remote Control on or off for chat pane `surface_id`, named as a
+/// terminal's would be (repo/branch of `cwd`). A relay from before the
+/// remote op is asked to restart first.
+#[tauri::command]
+pub async fn chat_remote(surface_id: String, cwd: String, enabled: bool) -> Result<Value, String> {
+    blocking(move || {
+        let mut body = json!({"op": "remote", "enabled": enabled});
+        if enabled {
+            if let Ok((top, repo, branch)) = crew_core::workspace_open::worktree_facts(Path::new(&cwd)) {
+                let leaf = if branch.is_empty() { crew_core::worktree::name_of(&top) } else { branch };
+                body["name"] = json!(format!("{}/{leaf}", crew_core::worktree::name_of(&repo)));
+            }
+        }
+        op(&surface_id, "remote", body).map_err(|e| {
+            if e.starts_with("unknown op") { "this chat's relay is older than Remote Control: restart the chat first".into() } else { e }
+        })
+    })
+    .await
+}
+
+/// /color in a chat: the workspace at `cwd` wears palette color `name`
+/// (crew-color set), on the Dock, the board and VS Code. Answers
+/// {"hex","name"}.
+#[tauri::command]
+pub async fn chat_color(cwd: String, name: String) -> Result<Value, String> {
+    blocking(move || {
+        let out = std::process::Command::new(crate::pane_app::seamux_cli())
+            .args(["crew-color", "set", name.trim(), &cwd])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let why = err.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("crew-color refused");
+            return Err(why.trim_start_matches(|c: char| !c.is_alphanumeric()).to_string());
+        }
+        let (hex, n) = text.split_once('\t').unwrap_or((text.as_str(), ""));
+        Ok(json!({"hex": hex, "name": n}))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminal_command_rides_the_resume_line_as_its_first_prompt() {
+        let line = "seamux models mark --agent claude; claude --resume abc";
+        assert_eq!(with_first_command(line, "/fast").unwrap(), "seamux models mark --agent claude; claude --resume abc -- /fast");
+        assert_eq!(with_first_command(line, "/fast on; rm x").unwrap(), "seamux models mark --agent claude; claude --resume abc -- '/fast on; rm x'");
+        assert!(with_first_command(line, "fast").is_err());
+        assert!(with_first_command(line, "/fast\nrm -rf x").is_err());
+        assert!(with_first_command("claude -- hi", "/fast").is_err());
+    }
     use crew_core::deliver::testkit::fake_chat;
 
     #[test]

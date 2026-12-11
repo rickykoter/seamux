@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -383,13 +383,63 @@ ok("tokens: short counts", tokens(950) === "950" && tokens(27_400) === "27k" && 
   const de = slashMatches(c, "/de")!;
   ok("slash: names starting with the text come first", de[0].name.startsWith("de") && de.some((s) => s.name === "design"), de.map((s) => s.name));
   ok("slash: an argument hint comes along", de.find((s) => s.name === "design")?.hint === "consent | revoke");
-  ok("slash: a terminal-only command says so", slashMatches(c, "/doctor")!.find((s) => s.name === "doctor")?.terminal === true);
+  // doctor, color and reload-plugins answer headless though Claude lists
+  // them as terminal-only; send-to-project and fast don't.
+  ok("slash: a command that answers headless is not sent to a terminal", slashMatches(c, "/doctor")!.find((s) => s.name === "doctor")?.terminal === false);
+  ok("slash: a terminal-only command says so", slashMatches(c, "/send-to")!.find((s) => s.name === "send-to-project")?.terminal === true && needsTerminal(c, "fast") && needsTerminal(c, "focus"));
+  // What sending a command does.
+  ok("slash route: a terminal command swaps the pane", slashRoute(c, "/fast on").kind === "terminal" && slashRoute(c, "/fast on").args === "on");
+  ok("slash route: /color with a name also colors the workspace", slashRoute(c, "/color red").kind === "color" && slashRoute(c, "/color red").args === "red" && slashRoute(c, "/color").kind === "send");
+  ok("slash route: a bare picker goes to its pill", slashRoute(c, "/model").kind === "pill" && slashRoute(c, "/model sonnet").kind === "send" && slashRoute(c, "/effort").kind === "pill" && slashRoute(c, "/permissions").kind === "send");
+  ok("slash route: plain text and other commands are sent", slashRoute(c, "hello /fast").kind === "send" && slashRoute(c, "/compact").kind === "send" && slashRoute(c, "/clear").kind === "send");
   ok("slash: past the name, or no slash, no menu", slashMatches(c, "/design consent") === null && slashMatches(c, "hello") === null);
   ok("slash: names containing the text follow", slashMatches(c, "/sync")!.some((s) => s.name === "design-sync"));
 }
 ok("modes: the pill's words", modeName("acceptEdits") === "Accept edits" && modeName("plan") === "Plan only" && !PILL_MODES.includes("bypassPermissions"));
-// A session your settings start in auto mode keeps auto in the pill, named.
-ok("modes: auto stays offered once Claude started in it", pillModes("auto")[0] === "auto" && !pillModes("default").includes("auto") && modeName("auto").startsWith("Auto"));
+// Auto is always offered, first: chats start there.
+ok("modes: auto is always offered, first", pillModes("auto")[0] === "auto" && pillModes("default")[0] === "auto" && pillModes("default").length === PILL_MODES.length + 1 && modeName("auto").startsWith("Auto"));
+
+// ---- Remote Control ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL });
+  ok("remote: off before anything", c.remote.state === "off" && c.remote.url === "");
+  let seq = 0;
+  const ev = (e: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, ...e } } as never);
+  ev({ kind: "remote", state: "connecting" });
+  ok("remote: connecting", c.remote.state === "connecting");
+  ev({ kind: "remote", state: "ready" });
+  ok("remote: claude's ready counts as connecting", c.remote.state === "connecting");
+  ev({ kind: "remote", state: "", url: "https://claude.ai/code/session_x" });
+  ok("remote: an answer with only the link keeps the state", c.remote.state === "connecting" && c.remote.url === "https://claude.ai/code/session_x");
+  ev({ kind: "remote", state: "connected" });
+  ok("remote: connected keeps the link", c.remote.state === "connected" && c.remote.url === "https://claude.ai/code/session_x");
+  ev({ kind: "remote", state: "off" });
+  ok("remote: off drops the link", c.remote.state === "off" && c.remote.url === "");
+  ev({ kind: "remote", state: "policy_disabled" });
+  ok("remote: a policy refusal is a failure that says why", c.remote.state === "failed" && /policy/.test(c.remote.detail));
+  // A page that attaches later reads it from the hello.
+  const d = fresh();
+  apply(d, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL, remote: { state: "connected", url: "https://claude.ai/code/session_y" } });
+  ok("remote: the hello carries it", d.remote.state === "connected" && d.remote.url === "https://claude.ai/code/session_y");
+  ok("remote: an older relay is offered a restart", (() => { const o = fresh(); apply(o, { op: "hello", next_seq: 0, protocol: 2 }); return oldRelay(o); })());
+}
+
+// ---- /clear: a new session id mid-chat ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL });
+  let seq = 0;
+  const ev = (e: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, ...e } } as never);
+  ev({ kind: "init", session_id: "s1", model: "m", permission_mode: "auto" });
+  ev({ kind: "sent", id: "u1", text: "hi" });
+  ev({ kind: "init", session_id: "s1", model: "m", permission_mode: "auto" });
+  const before = c.items.filter((i) => i.k === "resumed").length;
+  ev({ kind: "init", session_id: "s2", model: "m", permission_mode: "auto" });
+  const seps = c.items.filter((i) => i.k === "resumed");
+  ok("clear: the same session's init marks nothing", before === 0);
+  ok("clear: a new session id marks a new session", seps.length === 1 && /New session/.test(String((seps[0] as { text?: string }).text)) && c.session === "s2", seps);
+}
 {
   const c = fresh("p");
   apply(c, { op: "event", event: { seq: 1, kind: "init", session_id: "s", model: "opus", permission_mode: "auto", cwd: "/w", slash_commands: [] } } as never);

@@ -1289,8 +1289,9 @@ export class TermSlot {
   }
 
   /** Asked to hand the shown chat over to a terminal (its share chip's
-   *  Switch to terminal). */
-  onHandover: () => void = () => {};
+   *  Switch to terminal), running slash `command` there first when given
+   *  (one only a terminal runs). */
+  onHandover: (command?: string) => void = () => {};
 
   /** Whether a chat pane is shown. */
   isChat(): boolean {
@@ -1332,6 +1333,7 @@ export class TermSlot {
     if (!this.chatView) {
       this.chatView = new ChatView();
       this.chatView.onNote = (m) => this.onNote(m);
+      this.chatView.onTerminal = (command) => this.onHandover(command);
       // Its phase rail, workflow cards and page follow.
       chatFlow.attach(this.chatView);
       // A shell stopped here leaves the tray; focus goes back to the composer.

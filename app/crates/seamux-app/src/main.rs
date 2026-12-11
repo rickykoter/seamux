@@ -76,6 +76,8 @@ macro_rules! handlers {
             crate::chat_app::chat_send_now,
             crate::chat_app::chat_interrupt,
             crate::chat_app::chat_set,
+            crate::chat_app::chat_remote,
+            crate::chat_app::chat_color,
             crate::chat_turns_app::chat_diff, crate::chat_turns_app::chat_review_turn, crate::chat_turns_app::chat_refs, crate::chat_turns_app::chat_usage, crate::chat_turns_app::chat_revert, crate::chat_turns_app::chat_visual_put,
             crate::pty_app::pty_native,
             crate::pty_app::pty_attach,

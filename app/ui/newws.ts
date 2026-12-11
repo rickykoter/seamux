@@ -164,6 +164,9 @@ export class NewWorkspace {
   private remoteWanted = false;
   /** Open the session as a chat: the setting, which a change here sets. */
   private chat = el("input");
+  /** A chat's first permission mode: auto unless picked. */
+  private mode = el("select", "newws-mode");
+  private modeRow = el("label", "newws-row");
   private sandbox = el("select", "newws-sandbox");
   private sandboxRow = el("label", "newws-row");
   private steps = el("ol", "newws-steps");
@@ -242,6 +245,21 @@ export class NewWorkspace {
       void invoke("new_session_view_set", { view: this.chat.checked ? "chat" : "terminal" }).catch(() => {});
       this.drawMore();
     });
+    for (const [v, t] of [
+      ["auto", "Auto: a classifier decides"],
+      ["default", "Ask before edits"],
+      ["acceptEdits", "Accept edits"],
+      ["plan", "Plan only"],
+    ]) {
+      const o = el("option", "", t);
+      o.value = v;
+      this.mode.append(o);
+    }
+    this.mode.value = "auto";
+    this.mode.setAttribute("aria-label", "Permission mode");
+    this.mode.title = "What the chat's Claude may do without asking, from its first turn; the chat's pill changes it later";
+    this.mode.addEventListener("change", () => this.drawMore());
+    this.modeRow.append(el("span", "newws-label", "Mode"), this.mode);
     this.remote.type = "checkbox";
     this.remote.addEventListener("change", () => {
       this.remoteWanted = this.remote.checked;
@@ -262,6 +280,7 @@ export class NewWorkspace {
       this.moreSum,
       this.row("Base", this.base),
       this.row("Open as chat", this.chat, "newws-check"),
+      this.modeRow,
       this.row("Remote Control", this.remote, "newws-check"),
       this.sandboxRow,
     );
@@ -478,11 +497,14 @@ export class NewWorkspace {
     // no Remote Control for a router or a non-Claude CLI. Greyed, with why.
     const m = this.picked();
     const noSandbox = m.value !== "";
-    // A chat runs Claude headless: no sandbox yet, and no Remote Control.
+    // A chat runs Claude headless: no sandbox yet. Its relay turns Remote
+    // Control on as a terminal's flag does.
     const sandboxedNow = this.sandbox.value !== "";
     this.chat.disabled = !m.claude || sandboxedNow || this.busy;
     const asChat = this.chat.checked && !this.chat.disabled;
-    const noRemote = !m.claude || m.routed || asChat;
+    this.modeRow.hidden = !asChat;
+    this.mode.disabled = this.busy;
+    const noRemote = !m.claude || m.routed;
     if (noSandbox) this.sandbox.value = "";
     this.sandbox.disabled = noSandbox || this.busy;
     this.remote.checked = noRemote ? false : this.remoteWanted;
@@ -498,7 +520,7 @@ export class NewWorkspace {
     this.remote.disabled = sandboxed || noRemote || this.busy;
     const bits = [`base ${this.base.value.trim() || this.base.placeholder}`];
     if (sandboxed) bits.push(`sandbox ${this.sandbox.value}`);
-    else bits.push(asChat ? "chat" : this.remote.checked ? "terminal · Remote Control on" : "terminal · Remote Control off");
+    else bits.push(`${asChat ? `chat · ${this.mode.selectedOptions[0]?.textContent?.split(":")[0].toLowerCase() ?? "auto"}` : "terminal"} · Remote Control ${this.remote.checked ? "on" : "off"}`);
     this.moreSum.textContent = `More · ${bits.join(" · ")}`;
     this.drawBranch();
   }
@@ -567,6 +589,7 @@ export class NewWorkspace {
           harness: this.model.value.startsWith("harness:") ? this.model.value.slice(8) : null,
           profile: this.model.value.startsWith("profile:") ? this.model.value.slice(8) : null,
           chat,
+          mode: chat ? this.mode.value : null,
         },
         onStep: ch,
       });
