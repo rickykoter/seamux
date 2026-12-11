@@ -1571,7 +1571,7 @@ export class ChatView {
     const b = box.getBoundingClientRect();
     const avail = Math.max(0, b.height - insetBottom);
     if (r.height <= 0 || avail <= 0) return false;
-    if (r.height > avail) return r.top >= b.top - 1 && r.top < b.bottom - insetBottom;
+    if (r.height > avail) return r.top >= b.top - 1 && r.top <= b.top + 1;
     return r.top >= b.top - 1 && r.bottom <= b.bottom - insetBottom + 1;
   }
 
