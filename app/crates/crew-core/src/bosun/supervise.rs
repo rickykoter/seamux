@@ -267,13 +267,23 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
             // A chat has no /clear: the new day's conversation is a restart
             // on a fresh session. The kept session is dropped, then the
             // relay quits; run() starts claude again with a new id.
+            // The state is saved before the quit (run() reads it as soon as
+            // claude exits); a quit that fails puts it back and leaves the
+            // day unmarked, so the next tick tries again.
             Action::Clear if crate::deliver::chat_socket_in(&files, &pane).is_some() => {
-                let mut st = State::load(&dir);
-                st.session = String::new();
-                st.day = today.clone();
-                let _ = st.save(&dir);
-                let _ = std::fs::write(dir.join(RESET_DAY), &today);
-                restart(&pane).inspect_err(|e| warn("chat-reset", &format!("bosun: the new day's restart failed: {e}")))
+                let was = State::load(&dir);
+                let _ = State { session: String::new(), day: today.clone() }.save(&dir);
+                match restart(&pane) {
+                    Ok(()) => {
+                        let _ = std::fs::write(dir.join(RESET_DAY), &today);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        let _ = was.save(&dir);
+                        warn("chat-reset", &format!("bosun: the new day's restart failed, tried again next tick: {e}"));
+                        continue;
+                    }
+                }
             }
             Action::Clear => type_line(&target, "/clear").inspect(|()| {
                 let _ = std::fs::write(dir.join(RESET_DAY), &today);
@@ -302,6 +312,10 @@ pub fn restart(pane: &str) -> Result<(), String> {
         }
         None => {
             let t = tmux::TmuxBackend::default().target(pane)?.ok_or("the Bosun's pane is gone")?;
+            // A person's half-typed prompt is never typed after, as for the queue.
+            if screen(&t).as_deref().and_then(input_empty) == Some(false) {
+                return Err("something is typed in the Bosun's prompt: send it or clear it, then switch".into());
+            }
             type_line(&t, "/exit")
         }
     }

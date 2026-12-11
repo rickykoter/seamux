@@ -726,8 +726,6 @@ impl Pick<'_> {
     }
 
     /// `chat_line`, the relay sending `prompt` as the chat's first message.
-    /// `chat_args` is the same set as argv, for a caller that runs claude
-    /// itself (the Bosun's supervisor).
     pub fn chat_line_with(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>) -> Result<Launch, String> {
         if self.harness.kind != Kind::Claude {
             return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
@@ -1111,7 +1109,8 @@ pub fn chat_launch_with(dir: &Path, harness: Option<&str>, profile: Option<&str>
 /// The arguments that make claude a chat pane's (headless, stream-json both
 /// ways, permission prompts to the relay, prompt suggestions, visual
 /// replies): `chat_line_with`'s flags, as argv. The caller adds its own
-/// session flags and sets CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true.
+/// session flags and sets CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true. For a
+/// caller that runs claude itself (the Bosun's supervisor).
 pub fn chat_args(bin: &str) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
