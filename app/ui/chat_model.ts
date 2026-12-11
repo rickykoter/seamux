@@ -964,8 +964,6 @@ export function oldestWaiting(c: Chat): string | null {
   return null;
 }
 
-/** The oldest waiting card (pinned above the composer) and how many wait
- *  in total, or null when nothing waits or the relay is gone. */
 /** A sailor's word for each tool Claude may be running. */
 export const BUSY_WORDS: Record<string, string> = {
   Grep: "Taking soundings", Glob: "Taking soundings",
@@ -998,6 +996,8 @@ export function busyWord(c: Chat): string {
   return "Under way";
 }
 
+/** The oldest waiting card (pinned above the composer) and how many wait
+ *  in total, or null when nothing waits or the relay is gone. */
 export function pinnedWaiting(c: Chat): { id: string; ev: Ev; count: number } | null {
   if (c.gone) return null;
   const id = oldestWaiting(c);

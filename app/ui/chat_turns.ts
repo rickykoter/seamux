@@ -583,6 +583,8 @@ export function chatTurns(host: ChatHost): ChatExt {
         return chip;
       }),
     );
+    // The view dims Send while nothing would go; an image counts.
+    host.box.dispatchEvent(new Event("chips"));
   };
 
   const addChip = (ch: Chip) => {

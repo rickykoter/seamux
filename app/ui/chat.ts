@@ -553,6 +553,7 @@ export class ChatView {
     this.box.rows = 1;
     this.box.placeholder = "Message Claude";
     this.box.setAttribute("aria-label", "Message Claude");
+    this.box.addEventListener("chips", () => this.drawSend());
     this.box.addEventListener("input", () => {
       this.drawSend();
       this.grow();
