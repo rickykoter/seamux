@@ -383,7 +383,11 @@ pub fn run() -> i32 {
             let err = std::os::unix::process::CommandExt::exec(Command::new(e).args(std::env::args_os().skip(1)));
             eprintln!("bosun: could not start the new seamux ({err}); going on with this one");
             // Not tried again for this file: a later install stamps it anew.
-            built = stamp(e);
+            // A file missing just now keeps the old stamp, so the next
+            // install is still seen.
+            if let Some(now) = stamp(e) {
+                built = Some(now);
+            }
         }
         let cfg = Config::load_from(&dir);
         let (settings, brief) = match launch::write_files(&cfg, &dir, &seamux) {
