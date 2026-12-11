@@ -93,10 +93,15 @@ function patchText(node: HTMLElement, next: string): void {
 
 /** Place `node` inside `parent` before `before`. Uses moveBefore when moving
  *  an already-connected node so scroll, focus and frames stay intact; keeps
- *  any text selection inside `node` across cross-parent moves, and restores
- *  inner scroll offsets when falling back to insertBefore. */
+ *  any text selection and focus inside `node` across cross-parent moves, and
+ *  restores inner scroll offsets when falling back to insertBefore. */
 function moveOrInsert(parent: ParentNode, node: Node, before: ChildNode | null): void {
   if (node.parentNode === parent && node.nextSibling === before) return;
+  const active = node.isConnected && document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement : null;
+  const caret =
+    active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+      ? { start: active.selectionStart, end: active.selectionEnd, dir: active.selectionDirection ?? undefined }
+      : null;
   const sel = node.isConnected ? window.getSelection() : null;
   const savedSel =
     sel && sel.rangeCount > 0 && !sel.isCollapsed && sel.anchorNode && sel.focusNode && node.contains(sel.anchorNode) && node.contains(sel.focusNode)
@@ -124,6 +129,16 @@ function moveOrInsert(parent: ParentNode, node: Node, before: ChildNode | null):
     for (const [e, top, left] of scrolls) {
       e.scrollTop = top;
       e.scrollLeft = left;
+    }
+  }
+  if (active && active.isConnected && document.activeElement !== active) {
+    active.focus({ preventScroll: true });
+    if (caret && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && caret.start !== null && caret.end !== null) {
+      try {
+        active.setSelectionRange(caret.start, caret.end, caret.dir);
+      } catch {
+        // Ignore inputs whose type does not support selection ranges.
+      }
     }
   }
   if (savedSel && sel && savedSel.an.isConnected && savedSel.fn.isConnected && (sel.isCollapsed || sel.anchorNode !== savedSel.an || sel.focusNode !== savedSel.fn)) {
@@ -185,8 +200,6 @@ type ToolSlots = {
   kidsBox: HTMLElement | null;
   kids: Map<string, HTMLElement>;
   taskSum: HTMLParagraphElement | null;
-  extSig: string;
-  extNodes: Node[];
   out: HTMLPreElement | null;
   more: HTMLParagraphElement | null;
   raw: RawSlots | null;
@@ -1227,6 +1240,8 @@ export class ChatView {
         return this.patchTool(raw, it);
       case "hooks":
         return this.patchHooks(raw, it);
+      case "note":
+        return raw.classList.contains("chat-note") || raw.classList.contains("chat-note-fold");
       case "card":
         return this.patchCard(raw, it);
       default:
@@ -1449,7 +1464,7 @@ export class ChatView {
       tool: t, sum: f.firstElementChild as HTMLElement, arg, st: stEl,
       built: false, stale: false,
       hook: null, diff: null, cmd: null, kidsBox: null, kids: new Map(),
-      taskSum: null, extSig: "", extNodes: [], out: null, more: null, raw: null,
+      taskSum: null, out: null, more: null, raw: null,
     };
     this.toolSlots.set(f, slots);
     // A raw view the person opened keeps the card open across redraws.
@@ -1561,13 +1576,7 @@ export class ChatView {
       want.push(slots.taskSum);
     } else slots.taskSum = null;
 
-    const tid = Object.keys(this.c.tasks).find((k) => this.c.tasks[k] === t.id) ?? "";
-    const extSig = `${this.c.session}\n${tid}\n${t.task?.description ?? ""}`;
-    if (!slots.built || extSig !== slots.extSig) {
-      slots.extSig = extSig;
-      slots.extNodes = this.ext.tool?.(t, this.c) ?? [];
-    }
-    want.push(...slots.extNodes);
+    want.push(...(this.ext.tool?.(t, this.c) ?? []));
 
     // An edit's result says only that it was made; the diff said what. A
     // subagent's call returns a launch receipt; its summary says more.
@@ -1597,6 +1606,10 @@ export class ChatView {
       want.push(slots.raw.box);
     } else slots.raw = null;
 
+    // Keep any GateCard action row that decorate() appended inside this fold.
+    const gateActs = d.querySelector<HTMLElement>(":scope > .flow-acts");
+    if (gateActs) want.push(gateActs);
+
     syncChildren(d, want, slots.sum);
     slots.built = true;
     slots.stale = false;
@@ -1624,100 +1637,90 @@ export class ChatView {
     for (const s of ["waiting", "answered", "withdrawn"] as const) d.classList.toggle(s, !live && s === it.state);
     d.classList.toggle("settled", shape === "permission-settled");
 
+    let slots = this.cardSlots.get(d);
+    if (!slots || slots.shape !== shape) {
+      // First draw, or transitioning between stub and settled: keep the card
+      // node itself in place and build the skeleton for its new shape.
+      d.replaceChildren();
+      slots = { shape };
+      this.cardSlots.set(d, slots);
+      if (live) {
+        const line = el("p", "chat-card-sum");
+        const sep = () => {
+          const s = el("span", "chat-card-sep", "·");
+          s.setAttribute("aria-hidden", "true");
+          return s;
+        };
+        const wait = el("span", "chat-card-wait", "");
+        line.append(wait);
+        let suffix = "";
+        if (e.kind === "permission") {
+          const tool = String(e.tool ?? "");
+          const input = (e.input ?? {}) as Record<string, unknown>;
+          const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
+          if (tool || arg) line.append(sep());
+          if (tool) line.append(el("span", "chat-card-tool", tool));
+          if (arg) line.append(el("code", "chat-card-sumarg", arg));
+          suffix = `${tool} ${arg}`.trim();
+        } else {
+          const qs = questionsOf(e);
+          const first = qs[0]?.question || "Question";
+          suffix = qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first;
+          line.append(sep(), el("span", "chat-card-sumarg", suffix));
+        }
+        d.append(line);
+        slots.stubLine = line;
+        slots.stubWait = wait;
+        slots.stubSuffix = suffix;
+      } else if (shape === "permission-settled") {
+        const tool = String(e.tool ?? "");
+        const input = (e.input ?? {}) as Record<string, unknown>;
+        const line = el("p", "chat-card-sum");
+        const ans = el("span", "chat-card-ans", "");
+        line.append(ans, el("span", "chat-card-tool", tool));
+        const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
+        if (arg) line.append(el("code", "chat-card-sumarg", arg));
+        d.append(line);
+        slots.sumLine = line;
+        slots.sumAns = ans;
+      } else {
+        this.buildQuestionSettled(d, slots, e, {});
+        const stLine = el("p", "chat-card-st", "");
+        d.append(stLine);
+        slots.stLine = stLine;
+      }
+    }
+
     const by = it.by && it.by !== "dock" ? ` by ${it.by}` : "";
     // The relay's record first: it holds after a reload and for an answer
     // given elsewhere. This page's own words only when it has none.
     const saidWords = answerWords(e, it.answer) || this.answeredWith.get(it.request_id) || "";
-    const cur = this.cardSlots.get(d);
-
-    if (cur && cur.shape === shape) {
-      if (live) {
-        const label = queued ? "Waiting for your answer: queued" : "Waiting for your answer: below";
-        if (cur.stubWait) patchText(cur.stubWait, label);
-        if (cur.stubLine) cur.stubLine.title = cur.stubSuffix ? `${label} · ${cur.stubSuffix}` : label;
-        return true;
-      }
-      if (shape === "permission-settled") {
-        const tool = String(e.tool ?? "");
-        const input = (e.input ?? {}) as Record<string, unknown>;
-        const word = it.state === "answered" ? saidWords || "Answered" : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn";
-        const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
-        if (cur.sumAns) {
-          cur.sumAns.className = `chat-card-ans${saidWords.startsWith("Denied") ? " no" : ""}`;
-          patchText(cur.sumAns, `${word}${it.state === "answered" ? by : ""}`);
-        }
-        if (cur.sumLine) cur.sumLine.title = `${word}${by}: ${tool} ${arg}`.trim();
-        return true;
-      }
-      if (shape === "question-settled") {
-        const answered = answerPicks(e, it.answer);
-        for (const qb of cur.qBlocks ?? []) {
-          const mine = answered[qb.q.question] ?? [];
-          for (const opt of qb.opts) opt.el.classList.toggle("on", mine.includes(opt.label));
-        }
-        if (cur.stLine) {
-          patchText(cur.stLine, it.state === "answered" ? `Answered${by}${saidWords ? `: ${saidWords}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn");
-        }
-        return true;
-      }
-    }
-
-    // First draw, or transitioning between stub and settled: keep the card
-    // node itself in place and populate its new shape inside it.
-    d.replaceChildren();
-    const slots: CardSlots = { shape };
-    this.cardSlots.set(d, slots);
     if (live) {
-      const line = el("p", "chat-card-sum");
       const label = queued ? "Waiting for your answer: queued" : "Waiting for your answer: below";
-      const sep = () => {
-        const s = el("span", "chat-card-sep", "·");
-        s.setAttribute("aria-hidden", "true");
-        return s;
-      };
-      const wait = el("span", "chat-card-wait", label);
-      line.append(wait);
-      let suffix = "";
-      if (e.kind === "permission") {
-        const tool = String(e.tool ?? "");
-        const input = (e.input ?? {}) as Record<string, unknown>;
-        const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
-        if (tool || arg) line.append(sep());
-        if (tool) line.append(el("span", "chat-card-tool", tool));
-        if (arg) line.append(el("code", "chat-card-sumarg", arg));
-        suffix = `${tool} ${arg}`.trim();
-      } else {
-        const qs = questionsOf(e);
-        const first = qs[0]?.question || "Question";
-        suffix = qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first;
-        line.append(sep(), el("span", "chat-card-sumarg", suffix));
-      }
-      line.title = suffix ? `${label} · ${suffix}` : label;
-      d.append(line);
-      slots.stubLine = line;
-      slots.stubWait = wait;
-      slots.stubSuffix = suffix;
+      if (slots.stubWait) patchText(slots.stubWait, label);
+      if (slots.stubLine) slots.stubLine.title = slots.stubSuffix ? `${label} · ${slots.stubSuffix}` : label;
       return true;
     }
     if (shape === "permission-settled") {
       const tool = String(e.tool ?? "");
       const input = (e.input ?? {}) as Record<string, unknown>;
-      const line = el("p", "chat-card-sum");
       const word = it.state === "answered" ? saidWords || "Answered" : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn";
-      const ans = el("span", `chat-card-ans${saidWords.startsWith("Denied") ? " no" : ""}`, `${word}${it.state === "answered" ? by : ""}`);
-      line.append(ans, el("span", "chat-card-tool", tool));
       const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
-      if (arg) line.append(el("code", "chat-card-sumarg", arg));
-      line.title = `${word}${by}: ${tool} ${arg}`.trim();
-      d.append(line);
-      slots.sumLine = line;
-      slots.sumAns = ans;
+      if (slots.sumAns) {
+        slots.sumAns.className = `chat-card-ans${saidWords.startsWith("Denied") ? " no" : ""}`;
+        patchText(slots.sumAns, `${word}${it.state === "answered" ? by : ""}`);
+      }
+      if (slots.sumLine) slots.sumLine.title = `${word}${by}: ${tool} ${arg}`.trim();
       return true;
     }
-    this.buildQuestionSettled(d, slots, e, answerPicks(e, it.answer));
-    const stLine = el("p", "chat-card-st", it.state === "answered" ? `Answered${by}${saidWords ? `: ${saidWords}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn");
-    d.append(stLine);
-    slots.stLine = stLine;
+    const answered = answerPicks(e, it.answer);
+    for (const qb of slots.qBlocks ?? []) {
+      const mine = answered[qb.q.question] ?? [];
+      for (const opt of qb.opts) opt.el.classList.toggle("on", mine.includes(opt.label));
+    }
+    if (slots.stLine) {
+      patchText(slots.stLine, it.state === "answered" ? `Answered${by}${saidWords ? `: ${saidWords}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn");
+    }
     return true;
   }
 
