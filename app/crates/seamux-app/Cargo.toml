@@ -21,6 +21,10 @@ custom-protocol = ["tauri/custom-protocol"]
 # answering a browser over 127.0.0.1 (src/bridge.rs) for the scenarios
 # judge's app-real harness. Build with --no-default-features --features bridge.
 bridge = ["tauri/test"]
+# Safari's Web Inspector on a release build, to profile a page in the real
+# app (./install.sh --app --inspector). Off by default: on macOS it calls
+# WebKit's private API.
+inspector = ["tauri/devtools"]
 
 [build-dependencies]
 tauri-build = { version = "2.6", features = [] }

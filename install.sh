@@ -16,6 +16,10 @@
 #                               the same, built from a worktree or any commit
 #                               (a branch, origin/<branch>, a sha), to try a
 #                               change before it merges; a running app restarts
+#   ./install.sh --app --inspector
+#                               the same, with Safari's Web Inspector on
+#                               (Develop > the Mac > Regatta), to profile a page;
+#                               --app alone builds it off again
 #
 # A thin bootstrap over `claude plugin`. It adds this checkout as the `seamux`
 # marketplace (a folder marketplace: the plugins run from the checkout itself,
@@ -45,7 +49,7 @@ APP_BUNDLE_ID="dev.seamux.app"
 # its own (never the login keychain), made on the first --app install.
 SIGN_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/seamux/signing"
 SIGN_CN="Regatta Local Signing"
-DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 APPLY=1 MIGRATE=1 MAIN="" FROM=""
+DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 APPLY=1 MIGRATE=1 MAIN="" FROM="" INSPECTOR=0
 WITH_JIRA="" JIRA_SITE="" WITH_GHI="" OBS_STACK=""
 
 while [ $# -gt 0 ]; do
@@ -54,6 +58,7 @@ while [ $# -gt 0 ]; do
     --check) CHECK=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --app) APP=1; shift ;;
+    --inspector) INSPECTOR=1; shift ;;
     --from)
       case "${2:-}" in ""|-*) echo "install.sh: --from needs a WORKTREE or a COMMIT (--help lists the options)" >&2; exit 2 ;; esac
       FROM="$2"; shift 2 ;;
@@ -75,7 +80,7 @@ while [ $# -gt 0 ]; do
     --with-jira=*) WITH_JIRA=1; JIRA_SITE="${1#--with-jira=}"; shift ;;
     --with-github-issues) WITH_GHI=1; shift ;;
     --with-observability=*) OBS_STACK="${1#--with-observability=}"; shift ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install.sh: unknown option $1 (--help lists them)" >&2; exit 2 ;;
   esac
 done
@@ -391,10 +396,17 @@ install_app() {
   run "(cd $(q "$SRC/app") && npm ci --silent && npm run build --silent >/dev/null)" \
     || die "the pages did not build (npm run build in $SRC/app); the installed app is unchanged"
   did "pages built (app/dist)"
+  local features="" built="release"
+  if [ "$INSPECTOR" = 1 ]; then
+    built="release, Web Inspector on"
+    grep -q '^inspector = ' "$SRC/app/crates/seamux-app/Cargo.toml" \
+      || die "--inspector: the app at $SRC has no inspector feature (it came after this commit); the installed app is unchanged"
+    features=" --features seamux-app/inspector"
+  fi
   # An exported commit has no .git: name it, so the build stamps the commit.
-  run "${FROM_SHA:+SEAMUX_BUILD_SHA=$(q "$FROM_SHA") }CARGO_TARGET_DIR=$(q "$target") cargo build --release --quiet --manifest-path $(q "$SRC/app/Cargo.toml") -p seamux-app -p seamux-cli" \
+  run "${FROM_SHA:+SEAMUX_BUILD_SHA=$(q "$FROM_SHA") }CARGO_TARGET_DIR=$(q "$target") cargo build --release --quiet --manifest-path $(q "$SRC/app/Cargo.toml") -p seamux-app -p seamux-cli$features" \
     || die "the app did not build (cargo build in $SRC/app); the installed app is unchanged"
-  did "seamux-app and seamux built (release)"
+  did "seamux-app and seamux built ($built)"
   # Assemble the bundle in a fresh folder under the build output.
   if [ "$DRY" = 1 ]; then
     stage="$build/bundle.XXXXXX"
@@ -516,6 +528,7 @@ PLIST
 }
 
 [ -n "$FROM" ] && [ "$APP" != 1 ] && die "--from goes with --app: the plugins run from the folder install.sh is in (docs/SYNCING.md)"
+[ "$INSPECTOR" = 1 ] && [ "$APP" != 1 ] && die "--inspector goes with --app: it turns on the app's Web Inspector"
 if [ "$APP" = 1 ]; then
   printf '\n\033[1mregatta app install\033[0m  %s\n' "$([ "$DRY" = 1 ] && echo '(dry run: nothing changes)')"
   install_app
