@@ -289,28 +289,21 @@ export type ScrollSample = {
   top: number;
   client: number;
   height: number;
-  programmatic: boolean;
 };
 
 /** Next auto-follow state for the chat feed after a scroll event:
  *  - Fits in viewport: always pinned.
- *  - Any upward movement away from the bottom unpins immediately.
- *  - While pinned, non-upward events (including programmatic follow events
- *    that land after new content grew scrollHeight) keep pinned true.
- *  - While unpinned, scrolling down into REPIN_GAP of the bottom resumes
- *    following; upward motion never re-pins. */
+ *  - While pinned, any upward scroll away from the bottom unpins immediately,
+ *    including small <= 1px cumulative steps; non-upward events (content
+ *    growth or shrinking to gap <= 2) stay pinned.
+ *  - While unpinned, only downward movement into REPIN_GAP re-pins, so a
+ *    queued scroll event from stickToEnd() at top === prevTop never re-pins
+ *    after wheel, touch or keydown unpinned. */
 export function nextPinned(s: ScrollSample): boolean {
   if (s.height <= s.client + 1) return true;
   const gap = Math.max(0, s.height - (s.top + s.client));
-  if (s.top < s.prevTop - 1 && gap > 2) return false;
-  if (s.pinned) {
-    if (s.programmatic || s.top >= s.prevTop - 1 || gap <= 2) return true;
-    return false;
-  }
-  if (s.top < s.prevTop) return false;
-  if (gap <= 2) return true;
-  if (s.top > s.prevTop + 1 && gap <= REPIN_GAP) return true;
-  return false;
+  if (s.pinned) return !(s.top < s.prevTop && gap > 2);
+  return s.top > s.prevTop && gap <= REPIN_GAP;
 }
 
 /** Where a streaming reply's finished blocks end: the last blank line

@@ -815,14 +815,16 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
 // ---- scroll-follow state machine: no 48px tug-of-war while streaming ----
 {
   const s = (over: Partial<Parameters<typeof nextPinned>[0]> = {}) =>
-    nextPinned({ pinned: true, prevTop: 1000, top: 1000, client: 600, height: 1600, programmatic: false, ...over });
+    nextPinned({ pinned: true, prevTop: 1000, top: 1000, client: 600, height: 1600, ...over });
   ok("scroll: fits in viewport stays pinned", s({ pinned: false, prevTop: 0, top: 0, client: 600, height: 400 }) === true);
   // Gentle 3px upward scroll immediately unpins (previously stayed pinned within 48px).
   ok("scroll: small 3px upward scroll unpins immediately", s({ pinned: true, prevTop: 1000, top: 997 }) === false);
-  ok("scroll: 20px upward scroll unpins even during programmatic window", s({ pinned: true, prevTop: 1000, top: 980, programmatic: true }) === false);
+  // Cumulative <= 1px upward steps still unpin once gap > 2.
+  ok("scroll: 1px upward step past 2px gap unpins", s({ pinned: true, prevTop: 998, top: 997 }) === false);
+  // Queued scroll event from stickToEnd at gap 0 never re-pins right after unpin().
+  ok("scroll: queued stationary scroll at bottom after unpin stays unpinned", s({ pinned: false, prevTop: 1000, top: 1000 }) === false);
   // Streaming growth before an async scroll event lands never falsely unpins.
-  ok("scroll: streaming growth while pinned stays pinned", s({ pinned: true, prevTop: 1000, top: 1000, height: 1750, programmatic: true }) === true);
-  ok("scroll: content growth after programmatic window stays pinned", s({ pinned: true, prevTop: 1000, top: 1000, height: 1750, programmatic: false }) === true);
+  ok("scroll: streaming growth while pinned stays pinned", s({ pinned: true, prevTop: 1000, top: 1000, height: 1750 }) === true);
   // Collapsing content above while pinned clamps top down with gap 0: stays pinned.
   ok("scroll: content shrinking while pinned stays pinned at gap 0", s({ pinned: true, prevTop: 1000, top: 800, height: 1400 }) === true);
   // After wheel unpinned at the bottom, the first 1-2px upward tick never re-pins.
@@ -832,8 +834,8 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   // Scrolling down into REPIN_GAP re-pins; stopping above REPIN_GAP stays unpinned.
   ok("scroll: scrolling down into REPIN_GAP re-pins", s({ pinned: false, prevTop: 900, top: 1000 - REPIN_GAP }) === true);
   ok("scroll: scrolling down above REPIN_GAP stays unpinned", s({ pinned: false, prevTop: 900, top: 1000 - REPIN_GAP - 5 }) === false);
-  // Landing right at the bottom re-pins.
-  ok("scroll: landing at the bottom re-pins", s({ pinned: false, prevTop: 980, top: 1000 }) === true);
+  // Scrolling down all the way to the bottom re-pins.
+  ok("scroll: scrolling down to the bottom re-pins", s({ pinned: false, prevTop: 980, top: 1000 }) === true);
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);
