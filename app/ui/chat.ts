@@ -10,7 +10,7 @@ import { follow } from "./panelinks";
 import "./chat.css";
 import {
   stableCut,
-  apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse,
+  apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
@@ -227,6 +227,10 @@ export class ChatView {
   outCardVisible: (it: Tool) => boolean = () => false;
   private feed = el("div", "chat-feed");
   private dock = el("div", "chat-dock");
+  /** The oldest waiting card, pinned above the composer while it waits. */
+  private pinEl = el("div", "chat-pin");
+  private pinId = "";
+  private pinSig = "";
   private gone = el("div", "chat-gone");
   /** A relay older than this page: a restart, once Claude is idle. */
   private old = el("div", "chat-gone chat-old");
@@ -309,6 +313,8 @@ export class ChatView {
   private sizes = new ResizeObserver(() => {
     if (this.pinned) this.feed.scrollTop = this.feed.scrollHeight;
   });
+  /** Tracks whether a capped pinned card overflows vertically. */
+  private pinSizes = new ResizeObserver(() => this.syncPinOverflow());
   /** a chat pane's turn extras, through the seam. */
   private ext: ChatExt;
 
@@ -316,6 +322,7 @@ export class ChatView {
     this.feed.setAttribute("role", "log");
     this.feed.setAttribute("aria-label", "Chat");
     this.feed.tabIndex = 0;
+    this.pinEl.hidden = true;
     this.gone.hidden = true;
     this.old.hidden = true;
     this.held.hidden = true;
@@ -391,7 +398,7 @@ export class ChatView {
     this.latest.type = "button";
     this.latest.hidden = true;
     this.latest.addEventListener("click", () => this.toEnd());
-    this.dock.append(this.latest, this.gone, this.old, this.held, this.queueEl, this.statusEl, form);
+    this.dock.append(this.latest, this.pinEl, this.gone, this.old, this.held, this.queueEl, this.statusEl, form);
     this.el.append(this.top, this.feed, this.dock);
     this.feed.addEventListener("scroll", () => {
       const f = this.feed;
@@ -403,6 +410,7 @@ export class ChatView {
     // Cleared after the click the press makes has run.
     for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => setTimeout(() => (this.pressed = null)));
     this.sizes.observe(this.feed);
+    this.pinSizes.observe(this.pinEl);
     this.drawDock();
   }
 
@@ -478,6 +486,10 @@ export class ChatView {
     this.slash = null;
     this.drawSlash();
     this.dirty.clear();
+    this.pinId = "";
+    this.pinSig = "";
+    this.pinEl.hidden = true;
+    this.pinEl.replaceChildren();
     this.feed.replaceChildren();
     this.sizes.disconnect();
     this.sizes.observe(this.feed);
@@ -1186,11 +1198,43 @@ export class ChatView {
     return f;
   }
 
-  /** A permission or question card: waiting, it offers its choices, each
-   *  with its number key; answered or withdrawn, it says so. */
+  /** A permission or question card in the feed: while waiting, a slim
+   *  placeholder pointing to the pinned card below; once settled, the
+   *  answered or withdrawn record. */
   private card(it: Extract<Item, { k: "card" }>): HTMLElement {
     const e = it.ev;
     const live = it.state === "waiting" && !this.c.gone;
+    if (live) {
+      const pos = waitingPosition(this.c, it.request_id);
+      const queued = !!pos && pos.index > 0;
+      const d = el("div", `chat-card ${e.kind} stub${queued ? " queued" : ""}`);
+      d.dataset.request = it.request_id;
+      const line = el("p", "chat-card-sum");
+      const label = queued ? "Waiting for your answer: queued" : "Waiting for your answer: below";
+      const sep = () => {
+        const s = el("span", "chat-card-sep", "·");
+        s.setAttribute("aria-hidden", "true");
+        return s;
+      };
+      line.append(el("span", "chat-card-wait", label));
+      if (e.kind === "permission") {
+        const tool = String(e.tool ?? "");
+        const input = (e.input ?? {}) as Record<string, unknown>;
+        const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
+        if (tool || arg) line.append(sep());
+        if (tool) line.append(el("span", "chat-card-tool", tool));
+        if (arg) line.append(el("code", "chat-card-sumarg", arg));
+        line.title = `${label} · ${tool} ${arg}`.trim();
+      } else {
+        const qs = questionsOf(e);
+        const first = qs[0]?.question || "Question";
+        const summary = qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first;
+        line.append(sep(), el("span", "chat-card-sumarg", summary));
+        line.title = `${label} · ${summary}`;
+      }
+      d.append(line);
+      return d;
+    }
     const d = el("div", `chat-card ${e.kind} ${it.state}`);
     d.dataset.request = it.request_id;
     const by = it.by && it.by !== "dock" ? ` by ${it.by}` : "";
@@ -1198,7 +1242,7 @@ export class ChatView {
     // given elsewhere. This page's own words only when it has none.
     const said = answerWords(e, it.answer) || this.answeredWith.get(it.request_id) || "";
     // A settled permission is one line: what was asked, and the answer.
-    if (!live && e.kind === "permission") {
+    if (e.kind === "permission") {
       d.classList.add("settled");
       const tool = String(e.tool ?? "");
       const input = (e.input ?? {}) as Record<string, unknown>;
@@ -1211,16 +1255,108 @@ export class ChatView {
       d.append(line);
       return d;
     }
-    if (e.kind === "permission") this.permissionCard(d, it.request_id, e, live);
-    else this.questionCard(d, it.request_id, e, live, answerPicks(e, it.answer));
-    if (!live) d.append(el("p", "chat-card-st", it.state === "answered" ? `Answered${by}${said ? `: ${said}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn"));
+    this.questionCard(d, it.request_id, e, false, answerPicks(e, it.answer));
+    d.append(el("p", "chat-card-st", it.state === "answered" ? `Answered${by}${said ? `: ${said}` : ""}` : it.state === "waiting" ? "Waiting for an answer" : "Withdrawn"));
     return d;
   }
 
-  private permissionCard(d: HTMLElement, id: string, e: Ev, live: boolean): void {
+  /** The "n waiting" badge for a pinned card when more than one waits. */
+  private pinBadge(count: number): HTMLElement {
+    const b = el("span", "chat-pin-count", `${count} waiting`);
+    b.hidden = count <= 1;
+    return b;
+  }
+
+  /** Mark whether the pinned card has hidden content above or below its
+   *  scrollport, so edge shadows and the scroll cue appear only when needed. */
+  private syncPinOverflow(card?: HTMLElement | null): void {
+    const c = card ?? this.pinEl.querySelector<HTMLElement>(".chat-card.pinned");
+    if (!c || this.pinEl.hidden) return;
+    const moreTop = c.scrollTop > 2;
+    const moreBottom = c.scrollTop + c.clientHeight < c.scrollHeight - 2;
+    c.classList.toggle("more-top", moreTop);
+    c.classList.toggle("more-bottom", moreBottom);
+  }
+
+  /** Draw or update the oldest waiting card pinned above the composer. */
+  private drawPin(focusKey?: string, force = false): void {
+    const pin = pinnedWaiting(this.c);
+    if (!pin) {
+      if (!this.pinEl.hidden || this.pinId) {
+        this.pinId = "";
+        this.pinSig = "";
+        this.pinEl.hidden = true;
+        this.pinEl.replaceChildren();
+      }
+      return;
+    }
+    const bodySig = JSON.stringify([
+      pin.id,
+      this.denying === pin.id,
+      this.other.startsWith(`${pin.id}\n`) ? this.other : "",
+      this.picks.get(pin.id) ?? null,
+      this.previewOf.get(pin.id) ?? "",
+    ]);
+    if (!force && bodySig === this.pinSig && !this.pinEl.hidden) {
+      const badge = this.pinEl.querySelector<HTMLElement>(".chat-pin-count");
+      if (badge) {
+        badge.textContent = `${pin.count} waiting`;
+        badge.hidden = pin.count <= 1;
+      }
+      return;
+    }
+    const same = pin.id === this.pinId;
+    const prevScroll = same ? (this.pinEl.querySelector<HTMLElement>(".chat-card")?.scrollTop ?? 0) : 0;
+    const had = same && this.pinEl.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
+    const card = el("div", `chat-card ${pin.ev.kind} waiting pinned${this.denying === pin.id ? " denying" : ""}`);
+    card.dataset.request = pin.id;
+    const body = el("div", "chat-card-body");
+    const foot = el("div", "chat-pin-foot");
+    if (pin.ev.kind === "permission") {
+      this.permissionCard(body, pin.id, pin.ev, true, pin.count);
+      foot.classList.add("only-more");
+      // Keep Deny one tap away even when a short window scrolls choices below the fold.
+      const choices = permissionChoices(pin.ev);
+      const denyIdx = choices.findIndex((c) => c.deny);
+      if (denyIdx >= 0 && this.denying !== pin.id) {
+        const denyCh = choices[denyIdx];
+        const db = el("button", "chat-pin-deny");
+        db.type = "button";
+        db.append(el("kbd", "", String(denyIdx + 1)), el("span", "chat-choice-l", denyCh.label));
+        db.addEventListener("click", () => this.choose(pin.id, denyCh));
+        foot.append(db);
+      }
+    } else {
+      const hasSticky = this.questionCard(body, pin.id, pin.ev, true, {}, pin.count, foot);
+      if (!hasSticky) foot.classList.add("only-more");
+    }
+    const more = el("button", "chat-pin-more");
+    more.type = "button";
+    const moreLabel = pin.ev.kind === "permission" ? "More choices" : questionsOf(pin.ev).length > 1 ? "More questions" : "More options";
+    more.append(icon("M3 4.5 6 7.5 9 4.5"), document.createTextNode(moreLabel));
+    more.addEventListener("click", () => {
+      card.scrollBy({ top: Math.max(100, Math.round(card.clientHeight * 0.7)), behavior: "smooth" });
+    });
+    foot.append(more);
+    card.append(body, foot);
+    card.addEventListener("scroll", () => this.syncPinOverflow(card));
+    this.pinEl.replaceChildren(card);
+    this.pinEl.hidden = false;
+    this.pinId = pin.id;
+    this.pinSig = bodySig;
+    if (prevScroll > 0) card.scrollTop = prevScroll;
+    this.syncPinOverflow(card);
+    requestAnimationFrame(() => card.isConnected && this.syncPinOverflow(card));
+    const k = focusKey ?? had;
+    if (k) [...card.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === k)?.focus();
+  }
+
+  private permissionCard(d: HTMLElement, id: string, e: Ev, live: boolean, count = 0): void {
     const tool = String(e.tool ?? "");
     const input = (e.input ?? {}) as Record<string, unknown>;
-    d.append(el("p", "chat-card-t", `Claude asks to use ${tool}`));
+    const head = el("div", "chat-card-head");
+    head.append(el("p", "chat-card-t", `Claude asks to use ${tool}`), this.pinBadge(count));
+    d.append(head);
     const what = String(e.description ?? "");
     if (what) d.append(el("p", "chat-card-d", what));
     const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
@@ -1247,7 +1383,7 @@ export class ChatView {
       reason.dataset.k = "reason";
       reason.value = this.typed.get(`deny:${id}`) ?? "";
       reason.addEventListener("input", () => this.typed.set(`deny:${id}`, reason.value));
-      reason.addEventListener("keydown", (ev) => {
+      f.addEventListener("keydown", (ev) => {
         if (ev.key === "Escape") {
           ev.preventDefault();
           ev.stopPropagation();
@@ -1268,15 +1404,29 @@ export class ChatView {
     }
   }
 
-  private questionCard(d: HTMLElement, id: string, e: Ev, live: boolean, answered: Record<string, string[]> = {}): void {
+  private questionCard(d: HTMLElement, id: string, e: Ev, live: boolean, answered: Record<string, string[]> = {}, count = 0, foot?: HTMLElement): boolean {
     // Settled, the chips the answer picked are marked.
     const picks = live ? this.picks.get(id) ?? {} : answered;
     const qs = questionsOf(e);
     let n = 0;
+    let badged = false;
     for (const q of qs) {
       const box = el("div", "chat-q-block");
-      if (q.header) box.append(el("span", "chat-chip", q.header));
-      box.append(el("p", "chat-card-t", q.question || "Claude asks a question"));
+      if (q.header) {
+        if (live && !badged) {
+          badged = true;
+          const head = el("div", "chat-card-head");
+          head.append(el("span", "chat-chip", q.header), this.pinBadge(count));
+          box.append(head);
+        } else box.append(el("span", "chat-chip", q.header));
+      }
+      const title = el("p", "chat-card-t", q.question || "Claude asks a question");
+      if (live && !badged) {
+        badged = true;
+        const head = el("div", "chat-card-head");
+        head.append(title, this.pinBadge(count));
+        box.append(head);
+      } else box.append(title);
       if (q.multi && live) box.append(el("p", "chat-card-d", "Pick any that apply, then Submit."));
       const opts = el("div", "chat-card-opts");
       opts.setAttribute("role", q.multi ? "group" : "radiogroup");
@@ -1321,7 +1471,7 @@ export class ChatView {
           words.dataset.k = "other";
           words.value = this.typed.get(`other:${key}`) ?? "";
           words.addEventListener("input", () => this.typed.set(`other:${key}`, words.value));
-          words.addEventListener("keydown", (ev) => {
+          f.addEventListener("keydown", (ev) => {
             if (ev.key === "Escape") {
               ev.preventDefault();
               ev.stopPropagation();
@@ -1354,6 +1504,8 @@ export class ChatView {
       }
       d.append(box);
     }
+    if (live && !badged) d.append(this.pinBadge(count));
+    let hasFoot = false;
     if (live && qs.some((q) => q.multi)) {
       const ready = questionResponse(e, picks);
       const s = el("button", "chat-choice primary", "Submit");
@@ -1361,8 +1513,15 @@ export class ChatView {
       s.dataset.k = "submit";
       s.disabled = !ready;
       s.addEventListener("click", () => ready && void this.answer(id, ready, undefined, said(ready)));
-      d.append(s);
+      (foot ?? d).append(s);
+      hasFoot = true;
     }
+    if (live && qs.length > 1) {
+      const prog = answeredCount(e, picks);
+      (foot ?? d).append(el("span", "chat-pin-prog", `${prog.done} of ${prog.total} answered`));
+      hasFoot = true;
+    }
+    return hasFoot;
   }
 
   /** A permission choice: Deny asks for a reason first; the rest answer. */
@@ -1390,23 +1549,27 @@ export class ChatView {
     else this.redraw(`card:${id}`, multi ? `opt:${question}:${label}` : undefined);
   }
 
-  /** Whether `e` shows whole in the feed. */
-  private inView(e: HTMLElement): boolean {
+  /** Whether `e` shows whole inside `box`, clear of any sticky footer. */
+  private inView(e: HTMLElement, box: HTMLElement = this.feed): boolean {
     const r = e.getBoundingClientRect();
-    const f = this.feed.getBoundingClientRect();
-    return r.height > 0 && r.top >= f.top && r.bottom <= f.bottom;
+    const b = box.getBoundingClientRect();
+    const foot = box.querySelector<HTMLElement>(".chat-pin-foot");
+    const footH = foot && foot.offsetHeight > 0 ? foot.offsetHeight : 0;
+    return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom - footH + 1;
   }
 
-  /** A number key: pick that choice on the oldest waiting card. */
+  /** A number key: pick that choice on the oldest waiting card (pinned in the dock). */
   private numberKey(n: number): boolean {
     const id = oldestWaiting(this.c);
     const card = id ? this.c.pending.get(id) : undefined;
     if (!id || !card || this.c.gone) return false;
-    // Off-screen, the key brings the card into view instead: nobody
-    // answers a card they cannot see. The next press answers it.
-    const node = this.nodes.get(`card:${id}`);
-    const btn = node?.querySelectorAll<HTMLElement>("button.chat-choice, button.chat-opt")[n - 1];
-    if (node && btn && !this.inView(btn)) {
+    const node = this.pinEl.hidden ? null : this.pinEl.querySelector<HTMLElement>(".chat-card");
+    if (!node || node.dataset.request !== id) return false;
+    // In a tall pinned card, scroll an off-screen choice into view first:
+    // nobody answers a choice they cannot see. The next press answers it.
+    const btn = node.querySelectorAll<HTMLElement>(".chat-card-body button.chat-choice, .chat-card-body button.chat-opt")[n - 1];
+    const stickyDeny = card.kind === "permission" && !!permissionChoices(card)[n - 1]?.deny && (node.querySelector<HTMLElement>(".chat-pin-deny")?.offsetHeight ?? 0) > 0;
+    if (btn && !stickyDeny && !this.inView(btn, node)) {
       btn.scrollIntoView({ block: "nearest" });
       node.classList.remove("nudge");
       void node.offsetWidth;
@@ -1469,6 +1632,12 @@ export class ChatView {
   /** Redraw one entry now (a person's click, not an event), and put focus
    *  back on the control named `focusKey`, or on the one that had it. */
   private redraw(entry: string, focusKey?: string): void {
+    // A pinned card lives in the dock, not the feed.
+    if (this.pinId && entry === `card:${this.pinId}`) {
+      this.drawPin(focusKey, true);
+      this.drawHint();
+      return;
+    }
     // An entry inside a subagent's card redraws with that card.
     const key = this.c.index.get(entry)?.top ?? entry;
     const it = this.c.index.get(key)?.it;
@@ -1612,6 +1781,10 @@ export class ChatView {
     const c = this.c;
     const off = c.gone || !this.surface;
     const card = oldestWaiting(c);
+    if (!off && card && (this.denying === card || this.other.startsWith(`${card}\n`))) {
+      this.hint.textContent = `↵ ${this.denying === card ? "send reason" : "answer"} · esc cancel`;
+      return;
+    }
     const keys = card && !this.box.value ? "1–9 answer the card · " : "";
     const stop = c.running ? "esc stops · " : "";
     this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
@@ -1621,6 +1794,7 @@ export class ChatView {
 
   private drawDock(): void {
     const c = this.c;
+    this.drawPin();
     // Gone: the chat has no claude until it is resumed.
     this.gone.hidden = !c.gone || !this.surface;
     if (!this.gone.hidden) {
@@ -1673,7 +1847,8 @@ export class ChatView {
     );
     // What the session is doing, the plugins' lines, and the last turn's use.
     const parts: Node[] = [];
-    if (c.running) parts.push(el("span", "chat-busy", c.status === "compacting" ? "Compacting" : c.status.startsWith("retrying") ? `R${c.status.slice(1)}` : "Working"));
+    if (pinnedWaiting(c)) parts.push(el("span", "chat-wait-st", "Waiting for you"));
+    else if (c.running) parts.push(el("span", "chat-busy", c.status === "compacting" ? "Compacting" : c.status.startsWith("retrying") ? `R${c.status.slice(1)}` : "Working"));
     for (const [p, t] of Object.entries(c.lines)) {
       const s = el("span", "chat-line", t);
       s.title = p;
