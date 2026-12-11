@@ -109,7 +109,9 @@
 /* The fence's language, faint in the corner; Copy takes its place on hover. */
 .chat-code-lang { position: absolute; top: 7px; right: 10px; font: var(--fs-1) var(--ef-mono); color: var(--ef-text-faint); pointer-events: none; transition: opacity 120ms ease-out; }
 .chat-code-box:hover > .chat-code-lang, .chat-code-box:focus-within > .chat-code-lang { opacity: 0; }
-.chat-code-box > .chat-code { margin: 0; max-height: 360px; overflow: auto; }
+/* A reply's code shows whole, wrapped: a box that scrolls inside the feed
+   takes a swipe that starts over it, and a long chat holds dozens. */
+.chat-code-box > .chat-code { margin: 0; }
 .chat-code-box:has(> .chat-code-lang) > .chat-code { padding-right: 44px; }
 .chat-copy { position: absolute; top: 6px; right: 6px; font: inherit; font-size: var(--fs-1); min-height: 24px; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text-dim); cursor: pointer; opacity: 0; transition: opacity 120ms ease-out; }
 .chat-code-box:hover > .chat-copy, .chat-code-box:focus-within > .chat-copy { opacity: 1; }
@@ -117,7 +119,7 @@
 .chat-copy:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 /* Code on its own ground in every theme (the terminal's is the page's own
    white in light), with an edge. */
-.chat-code, .chat-raw { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--ef-line); border-radius: 8px; background: var(--ef-bg-dim); color: var(--ef-text); font: var(--fs-2)/1.55 var(--ef-mono); overflow-x: auto; white-space: pre; }
+.chat-code, .chat-raw { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--ef-line); border-radius: 8px; background: var(--ef-bg-dim); color: var(--ef-text); font: var(--fs-2)/1.55 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Tables: rules between rows only, a header band, room in each cell, and
    paths kept whole (the box scrolls sideways when it must). */
 .chat-md-table { width: fit-content; max-width: 100%; overflow-x: auto; margin: 14px 0; border: 1px solid var(--ef-line2); border-radius: 8px;
@@ -193,10 +195,10 @@
 .chat-sep { display: flex; align-items: center; gap: 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .chat-sep::before, .chat-sep::after { content: ""; flex: 1; border-top: 1px solid var(--ef-line); }
 /* A line the relay could not read: one quiet row; its text, once shown,
-   wraps on the row below instead of scrolling sideways. */
+   wraps on the row below. */
 .chat-unknown { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 4px; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .chat-unknown .chat-raw-box { display: contents; }
-.chat-unknown .chat-raw { flex: 1 1 100%; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
+.chat-unknown .chat-raw { flex: 1 1 100%; }
 .chat-end { font-size: var(--fs-2); color: var(--ef-text-faint); }
 .chat-end.bad { color: var(--ef-text-red); }
 
