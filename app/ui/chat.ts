@@ -286,7 +286,9 @@ function codeSpan(s: string): HTMLElement {
   const parts = s.split(/(?<=\/|::)(?=.)/);
   parts.forEach((p, k) => {
     if (k) code.append(el("wbr"));
-    code.append(p);
+    // A part stays whole (no break at a hyphen in `seamux-app/`) unless it
+    // is too long to fit a narrow cell.
+    code.append(p.length <= 24 ? el("span", "chat-seg", p) : p);
   });
   return code;
 }
@@ -385,6 +387,9 @@ function codeBox(code: string, lang = ""): HTMLElement {
   box.append(el("pre", "chat-code", code), copy);
   return box;
 }
+
+/** The composer's placeholder while a turn runs: Enter queues. */
+const QUEUE_PH = "Queue a message for after this turn";
 
 /** The least time between two redraws of one feed entry. */
 const REDRAW_MS = 100;
@@ -549,6 +554,7 @@ export class ChatView {
     this.box.placeholder = "Message Claude";
     this.box.setAttribute("aria-label", "Message Claude");
     this.box.addEventListener("input", () => {
+      this.drawSend();
       this.grow();
       this.drawSlash();
       this.drawHint();
@@ -2593,7 +2599,7 @@ export class ChatView {
         hull.append(p);
       }
       const wave = document.createElementNS(SVG, "path");
-      wave.setAttribute("d", "M0 12.5q2.75-1.5 5.5 0t5.5 0 5.5 0 5.5 0 5.5 0");
+      wave.setAttribute("d", "M0 12.5q2.75-1.5 5.5 0t5.5 0 5.5 0 5.5 0 5.5 0 5.5 0");
       wave.classList.add("chat-boat-wave");
       svg.append(hull, wave);
       this.boat = svg;
@@ -2684,8 +2690,19 @@ export class ChatView {
     const verb = c.running ? "Queue" : "Send";
     this.sendBtn.title = `${verb} (↵)`;
     this.sendBtn.setAttribute("aria-label", verb);
+    // While a turn runs, the box says what Enter does with its text. The
+    // rest of the time the placeholder is chat_turns' (a suggestion).
+    if (c.running && this.box.placeholder !== QUEUE_PH) this.box.placeholder = QUEUE_PH;
+    else if (!c.running && this.box.placeholder === QUEUE_PH) this.box.placeholder = "Message Claude";
+    this.drawSend();
     this.drawPills();
     this.drawHint();
+  }
+
+  /** Send quiets while there is nothing to send (no text, no image); it
+   *  stays enabled, so a press still lands on the button and does nothing. */
+  private drawSend(): void {
+    this.sendBtn.classList.toggle("empty", !this.box.value.trim() && !this.el.querySelector(".turn-chip.image"));
   }
 
   private grow(): void {
