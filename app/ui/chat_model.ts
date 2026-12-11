@@ -279,6 +279,33 @@ export function cardShape(it: Extract<Item, { k: "card" }>, gone: boolean): Card
   return live ? "question-live" : "question-settled";
 }
 
+/** How close to the feed's end a downward scroll must come to resume
+ *  following new messages. Small so a gentle upward nudge never re-pins. */
+export const REPIN_GAP = 16;
+
+export type ScrollSample = {
+  pinned: boolean;
+  prevTop: number;
+  top: number;
+  client: number;
+  height: number;
+};
+
+/** Next auto-follow state for the chat feed after a scroll event:
+ *  - Fits in viewport: always pinned.
+ *  - While pinned, any upward scroll away from the bottom unpins immediately,
+ *    including small <= 1px cumulative steps; non-upward events (content
+ *    growth or shrinking to gap <= 2) stay pinned.
+ *  - While unpinned, only downward movement into REPIN_GAP re-pins, so a
+ *    queued scroll event from stickToEnd() at top === prevTop never re-pins
+ *    after wheel, touch or keydown unpinned. */
+export function nextPinned(s: ScrollSample): boolean {
+  if (s.height <= s.client + 1) return true;
+  const gap = Math.max(0, s.height - (s.top + s.client));
+  if (s.pinned) return !(s.top < s.prevTop && gap > 2);
+  return s.top > s.prevTop && gap <= REPIN_GAP;
+}
+
 /** Where a streaming reply's finished blocks end: the last blank line
  *  outside a code fence whose next line starts a new block (not a list item,
  *  an indented line or a table row, which may still belong to the one
