@@ -1319,7 +1319,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        assert!(shown.contains("typed:") && shown.contains("chat-relay--claude-p") && shown.contains("--viewchat") && shown.contains(&format!("--resume{sid}")), "{shown}");
+        assert!(shown.contains("typed:") && shown.contains("chat-relay--modeauto--claude-p") && shown.contains("--viewchat") && shown.contains(&format!("--resume{sid}")), "{shown}");
 
         // A claude its relay left behind.
         let f2 = Fx::new("chat2");

@@ -172,6 +172,18 @@ def main():
         t = m.get("type")
         if t == "control_request":
             sub = m["request"]["subtype"]
+            req = m["request"]
+            # Remote Control: a link and a connected bridge; the name REFUSE
+            # is refused. A permission mode "nope" is refused too.
+            if (sub == "remote_control" and req.get("name") == "REFUSE") or (sub == "set_permission_mode" and req.get("mode") == "nope"):
+                emit({"type": "control_response", "response": {"subtype": "error", "request_id": m["request_id"], "error": "not for this account"}})
+                continue
+            if sub == "remote_control" and req.get("enabled"):
+                emit({"type": "system", "subtype": "bridge_state", "state": "ready", "session_id": "sess-1"})
+                emit({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"],
+                      "response": {"session_url": "https://claude.ai/code/session_fake"}}})
+                emit({"type": "system", "subtype": "bridge_state", "state": "connected", "session_id": "sess-1"})
+                continue
             emit({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"],
                   "response": {"commands": [{"name": "compact"}]} if sub == "initialize" else {}}})
             if sub == "interrupt":

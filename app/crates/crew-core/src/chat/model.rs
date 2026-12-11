@@ -89,6 +89,17 @@ pub enum Body {
     },
     /// What the session is doing ("requesting", "compacting"), or None when idle.
     Status { status: Option<String> },
+    /// Remote Control: claude's bridge state ("ready", "connected",
+    /// "failed", "policy_disabled"; the relay adds "connecting" and "off"),
+    /// and the claude.ai link once one is known. An empty state keeps the
+    /// one before (an answer that only brings the link).
+    Remote {
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
     /// A plugin's status line (seamux-mods' cache and context line).
     StatusLine { plugin: String, text: Option<String> },
     MessageStart {
@@ -499,6 +510,11 @@ impl Parser {
             }],
             "commands_changed" => vec![Body::Commands { commands: commands(v.get("commands")?) }],
             "status" => vec![Body::Status { status: os(v, "status") }],
+            "bridge_state" => vec![Body::Remote {
+                state: s(v, "state"),
+                url: None,
+                detail: os(v, "detail").or_else(|| os(v, "failure_kind")),
+            }],
             "ui_status" => vec![Body::StatusLine { plugin: s(v, "plugin"), text: os(v, "text") }],
             "thinking_tokens" => Vec::new(),
             "api_retry" => vec![Body::ApiRetry {
@@ -676,6 +692,10 @@ fn control_response(r: &Value) -> Option<Vec<Body>> {
     let mut out = vec![Body::ControlAck { request_id: s(r, "request_id"), ok, error: os(r, "error") }];
     if let Some(c) = r.pointer("/response/commands") {
         out.push(Body::Commands { commands: commands(c) });
+    }
+    // Remote Control's answer: the session's claude.ai link.
+    if let Some(url) = r.pointer("/response/session_url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+        out.push(Body::Remote { state: String::new(), url: Some(url.to_string()), detail: None });
     }
     Some(out)
 }

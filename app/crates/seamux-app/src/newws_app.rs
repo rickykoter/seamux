@@ -118,6 +118,9 @@ pub struct Form {
     /// Open the session as a chat; the setting when not given.
     #[serde(default)]
     chat: Option<bool>,
+    /// A chat's first permission mode; auto when not given.
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 /// One step's news, as the form draws it.
@@ -157,6 +160,7 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
         harness: some(form.harness),
         profile: some(form.profile),
         chat: form.chat.unwrap_or_else(|| crew_core::harness::new_session_view() == "chat"),
+        mode: some(form.mode),
         ..Default::default()
     };
     tauri::async_runtime::spawn_blocking(move || {

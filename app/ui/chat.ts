@@ -11,7 +11,7 @@ import "./chat.css";
 import {
   stableCut,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -210,6 +210,9 @@ export class ChatView {
   el = el("div", "chat-view");
   /** Something to say outside the feed (a refusal, a failed send). */
   onNote: (m: string) => void = () => {};
+  /** Asked to run slash command `command` in a terminal: the pane swaps to
+   *  one on this session, which runs it, and comes back on Back to chat. */
+  onTerminal: (command: string) => void = () => {};
   // ---- hooks for the workflow views (chat_rail.ts, chat_cards.ts) ----
   /** Above the feed: the phase rail goes here. */
   readonly top = el("div", "chat-top");
@@ -286,6 +289,8 @@ export class ChatView {
   private slash: { items: SlashItem[]; at: number } | null = null;
   private slashEl = el("div", "chat-slash");
   private pills = el("div", "chat-pills");
+  /** Remote Control's popover, while open. */
+  private remotePop: HTMLElement | null = null;
   private stopBtn = el("button", "chat-stop");
   /** Entries and state to redraw on the next frame. */
   private dirty = new Set<string>();
@@ -1709,7 +1714,7 @@ export class ChatView {
         if (s.terminal) row.setAttribute("aria-disabled", "true");
         row.append(el("b", "", `/${s.name}`));
         if (s.hint) row.append(el("span", "chat-slash-hint", s.hint));
-        row.append(el("span", "chat-slash-d", s.terminal ? "needs a terminal: open this chat in one" : s.description));
+        row.append(el("span", "chat-slash-d", s.terminal ? `runs in a terminal, then back to the chat${s.description ? ` · ${s.description}` : ""}` : s.description));
         // A press, not a click: the box keeps focus.
         row.addEventListener("mousedown", (e) => {
           e.preventDefault();
@@ -1728,7 +1733,7 @@ export class ChatView {
     const n = this.slash.items.length;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       this.slash.at = (this.slash.at + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
-    } else if (e.key === "Enter" && !e.shiftKey && this.box.value === `/${this.slash.items[this.slash.at].name}` && !this.slash.items[this.slash.at].terminal) {
+    } else if (e.key === "Enter" && !e.shiftKey && this.box.value === `/${this.slash.items[this.slash.at].name}`) {
       // The command is typed in full: Enter sends it, as with no menu.
       this.slash = null;
       this.slashEl.hidden = true;
@@ -1751,10 +1756,6 @@ export class ChatView {
   private takeSlash(i: number): void {
     const s = this.slash?.items[i];
     if (!s) return;
-    if (s.terminal) {
-      this.onNote(`/${s.name} needs a terminal: show the chat's Terminal, or open it in one.`);
-      return;
-    }
     this.box.value = `/${s.name} `;
     this.slash = null;
     this.slashEl.hidden = true;
@@ -1772,7 +1773,7 @@ export class ChatView {
     const off = c.gone || !this.surface;
     this.stopBtn.hidden = !c.running || off;
     // Rebuilt only when what they show changed: an open dropdown stays open.
-    const sig = JSON.stringify([c.model, c.mode, off]);
+    const sig = JSON.stringify([c.model, c.mode, off, c.remote, !!this.remotePop]);
     if (sig === this.pillSig && this.pills.childElementCount) return;
     this.pillSig = sig;
     const pill = (label: string, title: string, now: string, values: string[], name: (v: string) => string, set: (v: string) => void) => {
@@ -1791,7 +1792,113 @@ export class ChatView {
     };
     const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, modelName, (v) => void this.setting({ model: v }, () => (c.model = v)));
     const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
-    this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.stopBtn);
+    this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.remoteBtn(off), this.stopBtn);
+    if (this.remotePop) this.pills.append(this.remotePop);
+  }
+
+  /** Remote Control's button: off, connecting (it pulses), connected (lit)
+   *  or failed. Off, a click turns it on; otherwise it opens the popover. */
+  private remoteBtn(off: boolean): HTMLButtonElement {
+    const r = this.c.remote;
+    const b = el("button", `chat-remote ${r.state}`);
+    b.type = "button";
+    b.disabled = off;
+    b.setAttribute("aria-label", "Remote Control");
+    b.setAttribute("aria-haspopup", "dialog");
+    b.setAttribute("aria-expanded", String(!!this.remotePop));
+    const words: Record<string, string> = { off: "Remote", connecting: "Remote…", connected: "Remote", failed: "Remote" };
+    b.title = r.state === "off" ? "Turn on Remote Control: drive this chat from claude.ai or the Claude app"
+      : r.state === "connected" ? "Remote Control is on: link, copy, turn off"
+      : r.state === "failed" ? `Remote Control failed${r.detail ? `: ${r.detail}` : ""}`
+      : "Remote Control is connecting";
+    // A broadcast mark: a dot with two arcs.
+    b.append(icon("M6 7.2a1 1 0 1 1 0-.01zM3.9 4.6a3 3 0 0 0 0 4.2M8.1 4.6a3 3 0 0 1 0 4.2M2.4 3.1a5.2 5.2 0 0 0 0 7.2M9.6 3.1a5.2 5.2 0 0 1 0 7.2"), el("span", "", words[r.state] ?? "Remote"));
+    b.addEventListener("click", () => {
+      if (r.state === "off" || r.state === "failed") {
+        if (r.state === "failed" && !this.remotePop) return this.openRemote(b);
+        void this.remote(true);
+        return;
+      }
+      if (this.remotePop) this.closeRemote(true);
+      else this.openRemote(b);
+    });
+    return b;
+  }
+
+  private openRemote(_from: HTMLElement): void {
+    const r = this.c.remote;
+    const pop = el("div", "chat-remote-pop");
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Remote Control");
+    const head = el("div", "chat-remote-head");
+    head.append(el("span", "", "Remote Control"), el("span", `chat-remote-state ${r.state}`, r.state === "connected" ? "on" : r.state === "failed" ? "failed" : "connecting"));
+    pop.append(head);
+    if (r.state === "failed") pop.append(el("div", "chat-remote-why", r.detail || "Claude Code refused it"));
+    if (r.url) {
+      const link = el("div", "chat-remote-url", r.url.replace(/^https:\/\//, ""));
+      link.title = r.url;
+      pop.append(link);
+    }
+    const row = el("div", "chat-remote-row");
+    const btn = (label: string, go: () => void, disabled = false) => {
+      const x = el("button", "chat-remote-act", label);
+      x.type = "button";
+      x.disabled = disabled;
+      x.addEventListener("click", go);
+      row.append(x);
+      return x;
+    };
+    btn("Copy link", () => {
+      void navigator.clipboard.writeText(r.url).then(() => this.onNote("Remote Control link copied"), () => this.onNote("Could not copy the link"));
+      this.closeRemote(true);
+    }, !r.url);
+    btn("Open", () => {
+      void invoke("open_url", { url: r.url }).catch(() => window.open(r.url, "_blank"));
+      this.closeRemote(true);
+    }, !r.url);
+    if (r.state === "failed") btn("Try again", () => {
+      this.closeRemote(false);
+      void this.remote(true);
+    });
+    else btn("Turn off", () => {
+      this.closeRemote(false);
+      void this.remote(false);
+    });
+    pop.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeRemote(true);
+    });
+    this.remotePop = pop;
+    this.pillSig = "";
+    this.drawPills();
+    pop.querySelector<HTMLButtonElement>(".chat-remote-act:not(:disabled)")?.focus();
+    // A click anywhere else closes it.
+    const away = (e: MouseEvent) => {
+      if (!this.remotePop) return document.removeEventListener("mousedown", away, true);
+      const t = e.target as Node;
+      if (this.remotePop.contains(t) || (t instanceof Element && t.closest(".chat-remote"))) return;
+      document.removeEventListener("mousedown", away, true);
+      this.closeRemote(false);
+    };
+    document.addEventListener("mousedown", away, true);
+  }
+
+  private closeRemote(refocus: boolean): void {
+    if (!this.remotePop) return;
+    this.remotePop = null;
+    this.pillSig = "";
+    this.drawPills();
+    if (refocus) this.pills.querySelector<HTMLButtonElement>(".chat-remote")?.focus();
+  }
+
+  private async remote(enabled: boolean): Promise<void> {
+    try {
+      await invoke("chat_remote", { surfaceId: this.surface, cwd: this.cwd, enabled });
+    } catch (e) {
+      this.onNote(String(e));
+    }
   }
 
   private async setting(args: Record<string, string>, then: () => void): Promise<void> {
@@ -1913,10 +2020,38 @@ export class ChatView {
     if (this.sending || this.box.disabled) return;
     const more = this.ext.attachments?.() ?? null;
     if (!text.trim() && !more) return;
+    const route = more ? { kind: "send" as const, name: "", args: "" } : slashRoute(this.c, text);
+    if (route.kind === "terminal") {
+      if (this.c.running || this.c.pending.size) {
+        this.onNote(`/${route.name} runs in a terminal: send it once Claude is idle and no card waits.`);
+        return;
+      }
+      this.box.value = "";
+      this.grow();
+      this.onTerminal(text.trim());
+      return;
+    }
+    if (route.kind === "pill") {
+      // A bare picker command: its picker is the composer's pill.
+      const label = route.name === "model" ? "Model" : route.name === "permissions" ? "Permission mode" : "Effort";
+      const pill = this.pills.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+      this.box.value = "";
+      this.grow();
+      if (pill) {
+        pill.focus();
+        this.onNote(`/${route.name}: pick it in the ${label.toLowerCase()} pill below the box`);
+        return;
+      }
+    }
     this.sending = true;
     this.drawDock();
     try {
       this.toEnd();
+      // /color also gives the workspace that color: the Dock, the board
+      // and VS Code wear it.
+      if (route.kind === "color") {
+        void invoke("chat_color", { cwd: this.cwd, name: route.args.split(/\s+/)[0] }).catch((e) => this.onNote(`The workspace kept its color: ${String(e)}`));
+      }
       await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
       this.ext.sent?.();
       // Cleared only once the relay took it: a refusal keeps the text.

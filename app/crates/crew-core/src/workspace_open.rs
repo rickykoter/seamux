@@ -18,8 +18,8 @@
 //!
 //! The session opens as a chat pane or a terminal as the app's setting says
 //! (crew's prefs.json, newSessionView; chat when unset); `--chat` or
-//! `--terminal` picks for this one, and `--remote` means a terminal (a chat
-//! has no Remote Control). A chat needs Claude and no sandbox:
+//! `--terminal` picks for this one; a chat's relay turns Remote Control on
+//! as a terminal's flag does. A chat needs Claude and no sandbox:
 //! otherwise it opens a terminal and says why on stderr. A chat's `--prompt`
 //! is its first message.
 //!
@@ -130,9 +130,6 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         }
     }
     a.path = path.ok_or("which worktree? workspace-open <path>")?;
-    if a.view.as_deref() == Some("chat") && a.remote == Some(true) {
-        return Err("a chat pane has no Remote Control: --chat takes no --remote".into());
-    }
     if a.pane && a.if_missing {
         return Err("--pane adds to the workspace already there, so it takes no --if-missing".into());
     }
@@ -169,12 +166,13 @@ pub fn launch_command(a: &Args, remote_name: Option<&str>, top: &Path) -> Result
     if !a.chat || a.command.is_some() {
         return Ok((line, notes));
     }
-    // The terminal line's checks passed (D2, D8): the same harness as a chat.
-    match crate::harness::chat_for_new(top, a.harness.as_deref(), a.profile.as_deref(), a.prompt.as_deref()) {
-        Ok(chat) if a.env.is_empty() => Ok((chat, vec![])),
-        Ok(chat) => {
+    // The terminal line's checks passed (D2, D8): the same harness as a
+    // chat, with Remote Control turned on by its relay when asked for.
+    match crate::harness::chat_for_new_full(top, a.harness.as_deref(), a.profile.as_deref(), a.prompt.as_deref(), remote_name, None) {
+        Ok((chat, notes)) if a.env.is_empty() => Ok((chat, notes)),
+        Ok((chat, notes)) => {
             let exports: Vec<String> = a.env.iter().map(|(k, v)| format!("{k}={}", sh_quote(v))).collect();
-            Ok((format!("export {}; {chat}", exports.join(" ")), vec![]))
+            Ok((format!("export {}; {chat}", exports.join(" ")), notes))
         }
         Err(e) => {
             notes.push(format!("opened a terminal: {e}"));
@@ -263,8 +261,7 @@ enum Done {
 pub fn main(args: &[String]) -> i32 {
     let a = match parse(args) {
         Ok(mut a) => {
-            // An explicit --remote wants a terminal: a chat has no Remote Control.
-            let view = a.view.clone().unwrap_or_else(|| if a.remote == Some(true) { "terminal".into() } else { crate::harness::new_session_view().to_string() });
+            let view = a.view.clone().unwrap_or_else(|| crate::harness::new_session_view().to_string());
             a.chat = a.command.is_none() && view == "chat";
             a
         }
@@ -366,7 +363,8 @@ mod tests {
         assert!(parse(&s(&["/w/x"])).unwrap().view.is_none());
         let e = parse(&s(&["/w/x", "--command", "c", "--chat"])).unwrap_err();
         assert!(e.contains("--chat or --terminal"), "{e}");
-        assert!(parse(&s(&["/w/x", "--chat", "--remote"])).unwrap_err().contains("no Remote Control"));
+        // A chat takes Remote Control too: its relay turns it on.
+        assert_eq!(parse(&s(&["/w/x", "--chat", "--remote"])).unwrap().remote, Some(true));
     }
 
     fn s(v: &[&str]) -> Vec<String> {

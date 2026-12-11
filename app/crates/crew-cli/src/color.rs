@@ -676,6 +676,50 @@ fn cmd_assign(path: Option<&str>) -> R<()> {
     Ok(())
 }
 
+/// A palette color by its name, or by the names Claude Code's /color takes
+/// (red, blue, green, yellow, purple, orange, pink, cyan), any case.
+pub fn by_name(name: &str) -> Option<(&'static str, &'static str)> {
+    let n = name.trim().to_lowercase();
+    let alias = match n.as_str() {
+        "yellow" => "amber",
+        "pink" => "magenta",
+        "cyan" => "aqua",
+        x => x,
+    };
+    PALETTE.iter().find(|(p, _)| p.to_lowercase() == alias).copied()
+}
+
+/// Give `root` the palette color `name` (the person's pick, as /color in a
+/// chat makes it), or with "default" the one allocation prefers. The
+/// entry's other keys (FAMILY, PREV) stay; VS Code follows where Peacock
+/// already colors it.
+pub fn set(root: &str, name: &str) -> R<(String, String)> {
+    let (name, hexv) = if name.trim().eq_ignore_ascii_case("default") {
+        let path = entry_path(root);
+        if Path::new(&path).exists() {
+            remove(&path)?;
+        }
+        pick(root)?
+    } else {
+        by_name(name).ok_or_else(|| die(&format!("no color named {name:?}: {}", PALETTE.iter().map(|(n, _)| n.to_lowercase()).collect::<Vec<_>>().join(", "))))?
+    };
+    let kept: Vec<(String, String)> = read_entry(&entry_path(root))
+        .map(|e| e.kv.into_iter().filter(|(k, _)| !["ROOT", "COLOR", "NAME", "CREATED"].contains(&k.as_str())).collect())
+        .unwrap_or_default();
+    let extra: Vec<(&str, &str)> = kept.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    write_entry(root, name, hexv, &extra)?;
+    peacock_follow(root, hexv)?;
+    Ok((name.to_string(), hexv.to_string()))
+}
+
+fn cmd_set(args: &[String]) -> R<()> {
+    let name = args.first().ok_or_else(|| die("which color? crew-color set <name> [path]"))?;
+    let root = resolve_root(args.get(1).map(String::as_str))?;
+    let (name, hexv) = set(&root, name)?;
+    println!("{hexv}\t{name}");
+    Ok(())
+}
+
 fn cmd_peek(path: Option<&str>) -> R<()> {
     if let Some(c) = peek(&resolve_root(path)?) {
         println!("{c}");
@@ -941,6 +985,10 @@ Usage:
   crew-color list              the map: every color and what holds it
   crew-color apply  [path]     write Peacock settings into <root>/.vscode
   crew-color free   [path]     release the color and remove Peacock settings
+  crew-color set <name> [path] give it the palette color <name> (or /color's
+                               red, blue, green, yellow, purple, orange,
+                               pink, cyan; default for the preferred one).
+                               Prints "hex<TAB>name".
   crew-color prune             drop entries whose worktree is gone
   crew-color family <parent-root> <child-root>...
                                a deep-plan family: the parent keeps its color,
@@ -976,6 +1024,7 @@ pub fn main(args: &[String]) -> i32 {
         "list" => cmd_list(),
         "apply" => cmd_apply(arg),
         "free" => cmd_free(arg),
+        "set" => cmd_set(&args[1..]),
         "prune" => cmd_prune(),
         "family" => cmd_family(&args[1..]),
         "unfamily" => cmd_unfamily(&args[1..]),
@@ -991,6 +1040,16 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_takes_palette_names_and_claudes_color_names() {
+        assert_eq!(by_name("red"), Some(("Red", "#C0392B")));
+        assert_eq!(by_name("Yellow").unwrap().0, "Amber");
+        assert_eq!(by_name("pink").unwrap().0, "Magenta");
+        assert_eq!(by_name("cyan").unwrap().0, "Aqua");
+        assert_eq!(by_name(" navy ").unwrap().0, "Navy");
+        assert!(by_name("chartreuse").is_none());
+    }
 
     #[test]
     fn hash_index_matches_the_python() {

@@ -727,10 +727,27 @@ impl Pick<'_> {
 
     /// `chat_line`, the relay sending `prompt` as the chat's first message.
     pub fn chat_line_with(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>) -> Result<Launch, String> {
+        self.chat_line_full(resume, model, prompt, None, None)
+    }
+
+    /// `chat_line_with`, Remote Control turned on as `remote` when given (a
+    /// routed profile drops it and says why), starting in permission mode
+    /// `mode`: auto when not given. The relay asks for both once claude
+    /// runs, so a refusal is a note in the chat, not a chat that won't start.
+    pub fn chat_line_full(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<Launch, String> {
         if self.harness.kind != Kind::Claude {
             return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
         }
-        let first = prompt.map(str::trim).filter(|p| !p.is_empty()).map(|p| format!(" --prompt {}", sh_quote(p))).unwrap_or_default();
+        let mut notes = Vec::new();
+        let mut first = format!(" --mode {}", sh_quote(mode.map(str::trim).filter(|m| !m.is_empty()).unwrap_or("auto")));
+        match remote.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(_) if self.routed() => notes.push("Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's".into()),
+            Some(n) => first.push_str(&format!(" --remote {}", sh_quote(n))),
+            None => {}
+        }
+        if let Some(p) = prompt.map(str::trim).filter(|p| !p.is_empty()) {
+            first.push_str(&format!(" --prompt {}", sh_quote(p)));
+        }
         let mut cmd = format!(
             "{} chat-relay{first} -- {} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio",
             sh_quote(&crate::bosun::launch::seamux_bin()),
@@ -754,7 +771,7 @@ impl Pick<'_> {
         // The Artifacts MCP server, which an interactive claude adds for
         // itself: headless claude leaves it out unless asked
         // (artifact_tool_off, sdk_default_off), so a chat asks.
-        let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true CLAUDE_CODE_ARTIFACT=1; {cmd}", self.exports()), self.model(model), vec![]);
+        let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true CLAUDE_CODE_ARTIFACT=1; {cmd}", self.exports()), self.model(model), notes);
         l.view = Some("chat".into());
         Ok(l)
     }
@@ -1094,6 +1111,14 @@ pub fn chat_launch(dir: &Path, harness: Option<&str>, profile: Option<&str>, mod
 
 /// `chat_launch`, the chat's first message being `prompt`.
 pub fn chat_launch_with(dir: &Path, harness: Option<&str>, profile: Option<&str>, model: Option<&str>, resume: Option<&str>, prompt: Option<&str>) -> Result<String, String> {
+    chat_launch_full(dir, harness, profile, model, resume, prompt, None, None).map(|l| l.0)
+}
+
+/// `chat_launch_with`, with Remote Control as `remote` and the first
+/// permission mode (see `Pick::chat_line_full`); also what the launch left
+/// out and why.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_launch_full(dir: &Path, harness: Option<&str>, profile: Option<&str>, model: Option<&str>, resume: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<(String, Vec<String>), String> {
     if let Some(e) = chat_refusal(dir) {
         return Err(e);
     }
@@ -1106,7 +1131,8 @@ pub fn chat_launch_with(dir: &Path, harness: Option<&str>, profile: Option<&str>
     let pick = pick_for(&reg, harness.or(h.as_deref()), profile.or(p.as_deref()))?;
     // The mark links a configDir profile's settings in, and marks the pane
     // ungated when it can't, as for a terminal launch.
-    Ok(pick.chat_line_with(resume, model, prompt)?.mark_first(false))
+    let l = pick.chat_line_full(resume, model, prompt, remote, mode)?;
+    Ok((l.mark_first(false), l.notes))
 }
 
 /// The arguments that make claude a chat pane's (headless, stream-json both
@@ -1164,6 +1190,12 @@ pub fn set_new_session_view(view: &str) -> Result<(), String> {
 /// says why a chat can't run there, and the caller starts a terminal.
 pub fn chat_for_new(dir: &Path, harness: Option<&str>, profile: Option<&str>, prompt: Option<&str>) -> Result<String, String> {
     chat_launch_with(dir, harness, profile, None, None, prompt)
+}
+
+/// `chat_for_new`, with Remote Control as `remote` and the first
+/// permission mode; also what the launch left out and why.
+pub fn chat_for_new_full(dir: &Path, harness: Option<&str>, profile: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<(String, Vec<String>), String> {
+    chat_launch_full(dir, harness, profile, None, None, prompt, remote, mode)
 }
 
 /// The harness and profile a pane file names, blanks as none.
@@ -2305,7 +2337,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert_eq!(l.view.as_deref(), Some("chat"));
         let line = l.marked_line(false);
         assert!(line.contains(" models mark --agent claude --harness claude --model haiku --view chat; "), "{line}");
-        assert!(line.contains(" chat-relay -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku --prompt-suggestions true"), "{line}");
+        assert!(line.contains(" chat-relay --mode auto -- claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool stdio --model haiku --prompt-suggestions true"), "{line}");
         assert!(line.contains("export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true CLAUDE_CODE_ARTIFACT=1; "), "{line}");
         assert!(line.contains(" --mcp-config '{\"mcpServers\":{\"regatta_visual\":") && line.ends_with(" --allowedTools mcp__regatta_visual__show"), "{line}");
         // A chat pane's file brings it back as a chat, with its profile's env.
@@ -2343,9 +2375,12 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let reg = Registry::load_from(None, None).unwrap();
         let l = reg.pick(None).unwrap().chat_line_with(None, None, Some("fix the -flag, it's broken")).unwrap();
         let line = l.marked_line(false);
-        assert!(line.contains(r" chat-relay --prompt 'fix the -flag, it'\''s broken' -- claude -p "), "{line}");
+        assert!(line.contains(r" chat-relay --mode auto --prompt 'fix the -flag, it'\''s broken' -- claude -p "), "{line}");
         let blank = reg.pick(None).unwrap().chat_line_with(None, None, Some("  ")).unwrap().marked_line(false);
-        assert!(blank.contains(" chat-relay -- claude -p "), "{blank}");
+        assert!(blank.contains(" chat-relay --mode auto -- claude -p "), "{blank}");
+        // Remote Control rides the relay; a routed profile drops it and says why.
+        let rc = reg.pick(None).unwrap().chat_line_full(None, None, None, Some("app/dev/x"), Some("plan")).unwrap();
+        assert!(rc.line.contains(" chat-relay --mode plan --remote app/dev/x -- claude -p ") && rc.notes.is_empty(), "{}", rc.line);
     }
 
     #[test]
@@ -2373,7 +2408,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let to_term = resume_in(&reg, Some(&term), Some(id)).unwrap();
         assert!(!to_term.contains("chat-relay") && !to_term.contains("--view"), "a terminal, its mark clears the view: {to_term}");
         let to_chat = resume_as(Some(&term), Some(id), None, true).unwrap();
-        assert!(to_chat.contains(" chat-relay -- ") && to_chat.contains("--view chat") && to_chat.contains(id), "{to_chat}");
+        assert!(to_chat.contains(" chat-relay --mode auto -- ") && to_chat.contains("--view chat") && to_chat.contains(id), "{to_chat}");
         let back = resume_as(Some(&chat), Some(id), None, false).unwrap();
         assert!(!back.contains("chat-relay") && back.contains(id), "{back}");
     }

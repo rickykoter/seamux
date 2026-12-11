@@ -160,6 +160,8 @@ pub struct Request {
     /// Open the session as a chat pane where one can run (the app's
     /// new-session setting); a terminal otherwise.
     pub chat: bool,
+    /// A chat's first permission mode; auto when not given.
+    pub mode: Option<String>,
 }
 
 /// Where it goes, worked out before anything is made.
@@ -235,13 +237,14 @@ pub fn command(s: &Settings, p: &Plan, r: &Request) -> Result<String, String> {
 /// a router profile). Refuses what the harness rules refuse (D2, D8).
 pub fn launch(s: &Settings, p: &Plan, r: &Request) -> Result<(String, Vec<String>), String> {
     let (line, mut notes) = terminal_launch(s, p, r)?;
-    // An explicit Remote Control wants a terminal: a chat has none.
-    if !r.chat || r.sandbox.is_some() || r.remote == Some(true) {
+    if !r.chat || r.sandbox.is_some() {
         return Ok((line, notes));
     }
-    // The terminal line's checks passed (D2, D8): the same harness as a chat.
-    match crate::harness::chat_for_new(&p.path, r.harness.as_deref(), r.profile.as_deref(), r.prompt.as_deref()) {
-        Ok(chat) => Ok((chat, vec![])),
+    // The terminal line's checks passed (D2, D8): the same harness as a
+    // chat, with Remote Control turned on by its relay when asked for.
+    let name = r.remote.unwrap_or(s.remote).then(|| format!("{}/{}", name_of(&p.repo), p.branch));
+    match crate::harness::chat_for_new_full(&p.path, r.harness.as_deref(), r.profile.as_deref(), r.prompt.as_deref(), name.as_deref(), r.mode.as_deref()) {
+        Ok(chat) => Ok(chat),
         Err(e) => {
             notes.push(format!("opened a terminal: {e}"));
             Ok((line, notes))
@@ -561,12 +564,15 @@ mod tests {
         let (root, s) = fixture("chatcmd");
         let p = plan(&s, &Request { repo: "app".into(), branch: "x".into(), ..Default::default() }).unwrap();
         let mut r = Request { prompt: Some("go on".into()), chat: true, ..Default::default() };
-        let (line, notes) = launch(&s, &p, &r).unwrap();
-        assert!(line.contains("--view chat") && line.contains(" chat-relay --prompt 'go on' -- "), "{line}");
-        assert!(!line.contains("--remote-control") && notes.is_empty(), "{line} {notes:?}");
-        // Remote Control asked for: a terminal, which has it.
+        let (line, notes) = launch(&s, &p, &Request { remote: Some(false), ..r.clone() }).unwrap();
+        assert!(line.contains("--view chat") && line.contains(" chat-relay --mode auto --prompt 'go on' -- "), "{line}");
+        assert!(!line.contains("--remote") && notes.is_empty(), "{line} {notes:?}");
+        // Remote Control asked for: still a chat, whose relay turns it on.
         let remote = launch(&s, &p, &Request { remote: Some(true), ..r.clone() }).unwrap().0;
-        assert!(remote.contains("--remote-control") && !remote.contains("chat-relay"), "{remote}");
+        assert!(remote.contains(" chat-relay --mode auto --remote app/dev/x --prompt 'go on' -- ") && !remote.contains("--remote-control"), "{remote}");
+        // A starting mode the form picked.
+        let plan_mode = launch(&s, &p, &Request { mode: Some("plan".into()), remote: Some(false), ..r.clone() }).unwrap().0;
+        assert!(plan_mode.contains(" chat-relay --mode plan --prompt"), "{plan_mode}");
         r.sandbox = Some(SandboxMode::Link);
         assert!(command(&s, &p, &r).unwrap().ends_with(&format!("crew-sandbox attach {}", p.path.display())));
         let _ = std::fs::remove_dir_all(root);

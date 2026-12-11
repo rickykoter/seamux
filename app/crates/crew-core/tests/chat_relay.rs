@@ -549,7 +549,7 @@ fn a_quit_through_the_cli_stops_claude_at_once_and_exits_0() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let (mut a, hello) = Client::hello(&s, json!({}));
-    assert_eq!(hello["protocol"], 2);
+    assert_eq!(hello["protocol"], 3);
     let t = Instant::now();
     a.send(json!({"op": "quit"}));
     assert!(a.next_where(|v| v["op"] == "ok" && v["ref"] == "quit", 5).is_some(), "the quit is answered");
@@ -568,4 +568,45 @@ fn a_read_only_client_cannot_quit() {
     assert_eq!(e["error"], "this client is read-only");
     assert!(!relay.ended());
     relay.stop();
+}
+
+#[test]
+fn remote_control_turns_on_with_its_link_and_off_and_hello_says_where_it_is() {
+    let s = sock();
+    let _r = start(&s);
+    let (mut c, h) = Client::hello(&s, json!({}));
+    assert_eq!(h["remote"]["state"], "off");
+    c.send(json!({"op": "remote", "enabled": true, "name": "app/dev/x"}));
+    assert!(c.reply("remote")["op"] == "ok");
+    assert_eq!(c.event("remote", 5).unwrap()["state"], "connecting");
+    let linked = c.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "remote" && v["event"]["url"].is_string(), 5).expect("the link");
+    assert_eq!(linked["event"]["url"], "https://claude.ai/code/session_fake");
+    assert!(c.next_where(|v| v["op"] == "event" && v["event"]["state"] == "connected", 5).is_some());
+    // A client that comes later hears the state and the link in its hello.
+    let (_late, h2) = Client::hello(&s, json!({"replay": false}));
+    assert_eq!(h2["remote"]["state"], "connected");
+    assert_eq!(h2["remote"]["url"], "https://claude.ai/code/session_fake");
+    c.send(json!({"op": "remote", "enabled": false}));
+    assert!(c.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "remote" && v["event"]["state"] == "off", 5).is_some());
+    let (_after, h3) = Client::hello(&s, json!({"replay": false}));
+    assert_eq!(h3["remote"]["state"], "off");
+    assert!(h3["remote"]["url"].is_null());
+    // A refusal says why.
+    c.send(json!({"op": "remote", "enabled": true, "name": "REFUSE"}));
+    let failed = c.next_where(|v| v["op"] == "event" && v["event"]["state"] == "failed", 5).expect("failed");
+    assert_eq!(failed["event"]["detail"], "not for this account");
+}
+
+#[test]
+fn a_permission_mode_claude_refuses_leaves_a_note_saying_why() {
+    let s = sock();
+    let _r = start(&s);
+    let (mut c, _) = Client::hello(&s, json!({}));
+    c.send(json!({"op": "set", "permission_mode": "nope"}));
+    let note = c.next_where(|v| v["op"] == "event" && v["event"]["kind"] == "note" && v["event"]["text"].as_str().is_some_and(|t| t.contains("nope")), 5).expect("a note");
+    assert!(note["event"]["text"].as_str().unwrap().contains("not for this account"), "{note}");
+    // An accepted one leaves none.
+    c.send(json!({"op": "set", "permission_mode": "plan"}));
+    let later = c.drain(600);
+    assert!(!later.iter().any(|e| e["kind"] == "note" && e["text"].as_str().is_some_and(|t| t.contains("plan"))), "{later:?}");
 }

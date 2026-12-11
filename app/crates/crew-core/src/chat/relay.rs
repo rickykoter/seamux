@@ -19,6 +19,8 @@
 //! -> {"op":"cancel","id":"q3"} | {"op":"send_now","id":"q3"}
 //! -> {"op":"interrupt"} | {"op":"set","model":".."} | {"op":"set","permission_mode":".."}
 //!    | {"op":"set","effort":"high"}   (hello says "effort" once claude took one)
+//! -> {"op":"remote","enabled":true,"name":".."}  Remote Control on or off;
+//!    remote events follow, and hello says "remote":{state,url,detail}
 //! -> {"op":"quit"}   stop claude and the relay (a hand-over to a terminal)
 //! <- {"op":"ok","ref":"answer"} | {"op":"error","ref":"answer","error":"already answered"}
 //! ```
@@ -49,9 +51,9 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// The socket protocol's version, sent in hello beside the model's.
-/// 2 added the quit op. A client takes an older relay (it reads the same
+/// 2 added the quit op; 3 the remote op. A client takes an older relay (it reads the same
 /// lines) and offers to restart it; it refuses a newer one.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// macOS caps a unix socket path at 104 bytes (sun_path), Linux at 108.
 const SUN_PATH_MAX: usize = 103;
@@ -296,6 +298,27 @@ struct State {
     quit: bool,
     /// Turn snapshots (chat::turns): what the hooks below keep.
     turns: super::turns::Turns,
+    /// Remote Control as the last remote event left it.
+    remote: Remote,
+    /// The remote request still unanswered: its id, and whether it turns
+    /// Remote Control on.
+    remote_asked: Option<(String, bool)>,
+    /// The permission-mode change still unanswered: its id and the mode.
+    mode_asked: Option<(String, String)>,
+}
+
+/// Remote Control's state, for hello: "off" until asked.
+#[derive(Clone, Debug)]
+struct Remote {
+    state: String,
+    url: Option<String>,
+    detail: Option<String>,
+}
+
+impl Default for Remote {
+    fn default() -> Remote {
+        Remote { state: "off".into(), url: None, detail: None }
+    }
 }
 
 /// A running relay: claude, its socket and the threads that serve them.
@@ -449,6 +472,7 @@ fn log_line(e: &Event) -> Option<String> {
             (None, e) => format!("no snapshot {phase}: {}", e.as_deref().unwrap_or("")),
         },
         Body::Suggestion { text } => format!("suggestion {}", clip(text, 60)),
+        Body::Remote { state, url, detail } => format!("remote control {state}{}{}", url.as_deref().map(|u| format!(" {u}")).unwrap_or_default(), detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()),
         Body::History { phase, turns, earlier, .. } => format!("history {phase}: {turns} turns from the transcript ({earlier} older left out)"),
         Body::Raw { line } => format!("raw: {}", clip(line, 120)),
     };
@@ -474,6 +498,17 @@ impl State {
                 }
             }
             Body::Init { session_id, .. } => self.session_id = session_id.clone(),
+            Body::Remote { state, url, detail } => {
+                if !state.is_empty() {
+                    self.remote.state = state.clone();
+                    self.remote.detail = detail.clone();
+                }
+                if state == "off" {
+                    self.remote.url = None;
+                } else if url.is_some() {
+                    self.remote.url = url.clone();
+                }
+            }
             Body::TurnEnd { .. } if !self.streaming.is_empty() => {
                 // Blocks a stopped turn left unfinished: their deltas are
                 // all there is of them, so they join the log (and its cap).
@@ -708,8 +743,28 @@ impl Relay {
                         let unknown_request = matches!(&e.body, Body::Raw { .. })
                             && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
                         // turns hook: an effort change takes hold once acknowledged.
-                        if let Body::ControlAck { request_id, ok, .. } = &e.body {
+                        let mut remote_after = None;
+                        if let Body::ControlAck { request_id, ok, error } = &e.body {
                             st.turns.acked(request_id, *ok);
+                            // Remote Control's answer: a refusal says why;
+                            // turning it off has no event of claude's own.
+                            // A mode claude refused (auto where it isn't
+                            // set up): the chat says why.
+                            if st.mode_asked.as_ref().is_some_and(|(id, _)| id == request_id) {
+                                let (_, mode) = st.mode_asked.take().unwrap();
+                                if !*ok {
+                                    let why = error.clone().unwrap_or_else(|| "Claude Code refused it".into());
+                                    remote_after = Some(Body::Note { text: format!("Permission mode {mode} is not available here: {why}. The chat stays in the mode it had."), parent: None });
+                                }
+                            }
+                            if st.remote_asked.as_ref().is_some_and(|(id, _)| id == request_id) {
+                                let (_, on) = st.remote_asked.take().unwrap();
+                                remote_after = match (*ok, on) {
+                                    (false, _) => Some(Body::Remote { state: "failed".into(), url: None, detail: error.clone() }),
+                                    (true, false) => Some(Body::Remote { state: "off".into(), url: None, detail: None }),
+                                    (true, true) => None,
+                                };
+                            }
                         }
                         // turns hook: a steer that came too late for its turn
                         // starts the next one: a turn runs again.
@@ -737,6 +792,12 @@ impl Relay {
                             _ => None,
                         };
                         st.record(e);
+                        if let Some(b) = remote_after {
+                            let e = st.stamp(b);
+                            if let Some(l) = log_line(&e) {
+                                log(&l);
+                            }
+                        }
                         if unknown_request {
                             // A request the relay cannot serve: say so, so
                             // claude does not wait on it.
@@ -875,6 +936,16 @@ impl Relay {
     /// first prompt a chat started with (--prompt).
     pub fn send(&self, text: &str) -> Result<(), String> {
         handle("send", &json!({"text": text}), &self.state, &self.stdin, &*self.log).map(|_| ())
+    }
+
+    /// Change the permission mode, as the set op does.
+    pub fn mode(&self, mode: &str) -> Result<(), String> {
+        handle("set", &json!({"permission_mode": mode}), &self.state, &self.stdin, &*self.log).map(|_| ())
+    }
+
+    /// Turn Remote Control on, named `name`, as the remote op does.
+    pub fn remote(&self, name: &str) -> Result<(), String> {
+        handle("remote", &json!({"enabled": true, "name": name}), &self.state, &self.stdin, &*self.log).map(|_| ())
     }
 
     /// Write one line the relay read on its stdin to claude (--stdio).
@@ -1104,7 +1175,8 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender, "images": q.metas()})).collect();
             mine.push(json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
                 "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running,
-                "effort": st.turns.effort}).to_string().into());
+                "effort": st.turns.effort,
+                "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail}}).to_string().into());
             // Replay and registration under one lock, so no event falls
             // between them; the lines only go into the client's channel here.
             // The lines were encoded when each event came: shared here.
@@ -1266,6 +1338,22 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             log(&format!("{} chat-relay: asked to quit; stopping claude", clock()));
             Ok(None)
         }
+        "remote" => {
+            let on = v.get("enabled").and_then(Value::as_bool).ok_or("remote needs enabled: true or false")?;
+            let mut request = json!({"subtype": "remote_control", "enabled": on});
+            if let Some(n) = s("name").filter(|n| !n.trim().is_empty()) {
+                request["name"] = json!(n);
+            }
+            let id = uuid();
+            st.sent_requests.insert(id.clone(), "remote_control".into());
+            write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": request}))?;
+            st.remote_asked = Some((id.clone(), on));
+            if on && st.remote.state != "connected" {
+                st.stamp(Body::Remote { state: "connecting".into(), url: None, detail: None });
+            }
+            log(&format!("{} remote control {}", clock(), if on { "on" } else { "off" }));
+            Ok(Some(json!({"request_id": id})))
+        }
         "interrupt" => {
             let id = uuid();
             st.sent_requests.insert(id.clone(), "interrupt".into());
@@ -1294,6 +1382,9 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             let id = uuid();
             st.sent_requests.insert(id.clone(), sub.into());
             write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": {"subtype": sub, key: val}}))?;
+            if sub == "set_permission_mode" {
+                st.mode_asked = Some((id.clone(), val.clone()));
+            }
             log(&format!("{} {sub} {val}", clock()));
             Ok(None)
         }
@@ -1319,6 +1410,12 @@ pub fn run(opts: Opts) -> i32 {
 
 /// `run`, sending `prompt` first as the person's message when given.
 pub fn run_with(opts: Opts, prompt: Option<String>) -> i32 {
+    run_first(opts, prompt, None, None)
+}
+
+/// `run_with`, first asking for permission mode `mode` (none for claude's
+/// own) and turning Remote Control on, named `remote`, when given.
+pub fn run_first(opts: Opts, prompt: Option<String>, remote: Option<String>, mode: Option<String>) -> i32 {
     let stdio = opts.stdio;
     // Hangups and kills go to one thread, so the relay stops claude and
     // removes its socket instead of dying mid-write.
@@ -1343,6 +1440,16 @@ pub fn run_with(opts: Opts, prompt: Option<String>) -> i32 {
             return 1;
         }
     };
+    if let Some(m) = mode.filter(|m| !m.trim().is_empty() && m != "default") {
+        if let Err(e) = relay.mode(&m) {
+            eprintln!("chat-relay: permission mode {m} was not asked for: {e}");
+        }
+    }
+    if let Some(name) = remote.filter(|n| !n.trim().is_empty()) {
+        if let Err(e) = relay.remote(&name) {
+            eprintln!("chat-relay: Remote Control was not turned on: {e}");
+        }
+    }
     if let Some(p) = prompt.filter(|p| !p.trim().is_empty()) {
         if let Err(e) = relay.send(&p) {
             eprintln!("chat-relay: the first prompt was not sent: {e}");
@@ -1389,10 +1496,12 @@ pub fn run_with(opts: Opts, prompt: Option<String>) -> i32 {
     }
 }
 
-/// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--prompt TEXT] -- claude ARGS..`
+/// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--prompt TEXT] [--remote NAME] [--mode MODE] -- claude ARGS..`
 pub fn main(args: &[String]) -> i32 {
     let mut socket = None;
     let mut prompt = None;
+    let mut remote = None;
+    let mut mode = None;
     let mut cwd = None;
     let mut quiet = false;
     let mut log_to_stderr = false;
@@ -1416,11 +1525,19 @@ pub fn main(args: &[String]) -> i32 {
                 i += 1;
                 prompt = args.get(i).cloned();
             }
+            "--remote" => {
+                i += 1;
+                remote = args.get(i).cloned();
+            }
+            "--mode" => {
+                i += 1;
+                mode = args.get(i).cloned();
+            }
             "--quiet" => quiet = true,
             "--stdio" => stdio = true,
             "--log-stderr" => log_to_stderr = true,
             "-h" | "--help" => {
-                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] [--stdio] [--prompt TEXT] -- claude ARGS..");
+                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] [--stdio] [--prompt TEXT] [--remote NAME] [--mode MODE] -- claude ARGS..");
                 return 0;
             }
             "--" => {
@@ -1445,7 +1562,7 @@ pub fn main(args: &[String]) -> i32 {
     // chat turns: a relay in a pane snapshots its turns in the pane's folder.
     let crew = Crew::from_env();
     let cwd = cwd.or_else(|| crew.as_ref().and_then(|_| std::env::current_dir().ok()));
-    run_with(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew }, prompt)
+    run_first(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew }, prompt, remote, mode)
 }
 
 /// Bind `sock` so no other user can connect before it is private: in a
