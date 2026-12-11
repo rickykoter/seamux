@@ -988,7 +988,7 @@ export function busyWord(c: Chat): string {
     const e = c.index.get(key);
     if (e?.it.k === "tool" && !e.it.result && !e.it.ended) tool = e.it.name;
   }
-  if (tool) return BUSY_WORDS[tool] ?? (tool.startsWith("mcp__") ? "Signalling another ship" : "Working the deck");
+  if (tool) return BUSY_WORDS[tool] ?? (tool.startsWith("mcp__") ? "Signalling another ship" : "Under way");
   for (let i = c.items.length - 1; i >= 0; i--) {
     const it = c.items[i];
     if (it.k === "user") break;

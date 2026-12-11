@@ -274,11 +274,28 @@ const ICONS: Record<string, string> = {
 };
 const TOOL_ICON = "M6.5 2.5 9.5 5.5 5 10 2 10 2 7zM5.5 3.5l3 3";
 
+/** Inline code. A long path or name may break after a / or :: (a <wbr>
+ *  there), so a narrow table wraps a path at its folders rather than
+ *  mid-name or off the edge. */
+function codeSpan(s: string): HTMLElement {
+  const code = el("code");
+  if (s.length < 16) {
+    code.textContent = s;
+    return code;
+  }
+  const parts = s.split(/(?<=\/|::)(?=.)/);
+  parts.forEach((p, k) => {
+    if (k) code.append(el("wbr"));
+    code.append(p);
+  });
+  return code;
+}
+
 /** Inline marks as elements (never as HTML). */
 export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
   for (const s of spans) {
     if (s.t === "text") into.append(s.s);
-    else if (s.t === "code") into.append(el("code", "", s.s));
+    else if (s.t === "code") into.append(codeSpan(s.s));
     else if (s.t === "b") into.append(el("strong", "", s.s));
     else if (s.t === "i") into.append(el("em", "", s.s));
     else {
@@ -301,9 +318,9 @@ export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
  *  item's own). */
 export function mdInto<T extends HTMLElement>(box: T, text: string, blocks?: Block[]): T {
   for (const b of blocks ?? mdBlocks(text)) {
-    if (b.t === "h") box.append(spansInto(el(b.level <= 2 ? "h3" : "h4", "chat-md-h"), b.spans));
+    if (b.t === "h") box.append(spansInto(el(b.level <= 2 ? "h3" : "h4", `chat-md-h l${Math.min(b.level, 4)}`), b.spans));
     else if (b.t === "p") box.append(spansInto(el("p"), b.spans));
-    else if (b.t === "pre") box.append(codeBox(b.s));
+    else if (b.t === "pre") box.append(codeBox(b.s, b.lang));
     else if (b.t === "quote") box.append(spansInto(el("blockquote", "chat-md-quote"), b.spans));
     else if (b.t === "table") {
       const wrap = el("div", "chat-md-table");
@@ -312,6 +329,8 @@ export function mdInto<T extends HTMLElement>(box: T, text: string, blocks?: Blo
       const cell = <K extends "th" | "td">(tag: K, spans: Span[], k: number) => {
         const c = spansInto(el(tag), spans);
         if (b.align[k]) c.style.textAlign = b.align[k];
+        // A right-aligned column is figures: as narrow as they are.
+        if (b.align[k] === "right") c.classList.add("num");
         if (tag === "th") c.setAttribute("scope", "col");
         return c;
       };
@@ -325,6 +344,11 @@ export function mdInto<T extends HTMLElement>(box: T, text: string, blocks?: Blo
         table.tBodies[0].append(r);
       }
       wrap.append(table);
+      // A table wider than the column scrolls (its edges shade, chat.css):
+      // the keyboard can reach it to scroll it.
+      wrap.tabIndex = 0;
+      wrap.setAttribute("role", "region");
+      wrap.setAttribute("aria-label", "Table");
       box.append(wrap);
     } else {
       // An item's first paragraph, then what is indented under it.
@@ -341,9 +365,11 @@ export function mdInto<T extends HTMLElement>(box: T, text: string, blocks?: Blo
   return box;
 }
 
-/** A code block: capped in height (it scrolls), with a Copy button. */
-function codeBox(code: string): HTMLElement {
+/** A code block: capped in height (it scrolls), with a Copy button and,
+ *  when the fence named one, its language in the corner. */
+function codeBox(code: string, lang = ""): HTMLElement {
   const box = el("div", "chat-code-box");
+  if (lang) box.append(el("span", "chat-code-lang", lang));
   const copy = el("button", "chat-copy", "Copy");
   copy.type = "button";
   copy.title = "Copy this code";
@@ -529,7 +555,10 @@ export class ChatView {
     });
     this.box.addEventListener("keydown", (e) => {
       if (this.ext.key?.(e)) return;
-      if (this.slashKey(e)) return;
+      if (this.slashKey(e)) {
+        this.drawHint();
+        return;
+      }
       const what = composerKey(e, this.box.value);
       if (what === "send") {
         e.preventDefault();
@@ -2355,6 +2384,7 @@ export class ChatView {
     this.slashEl.replaceChildren();
     this.grow();
     this.box.focus();
+    this.drawHint();
   }
 
   // ---- the composer's pills and hint ----
@@ -2528,9 +2558,15 @@ export class ChatView {
       this.hint.title = this.hint.textContent;
       return;
     }
-    const keys = card && !this.box.value ? "1–9 answer the card · " : "";
-    const stop = c.running ? "esc stops · " : "";
-    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
+    // The slash menu open: its own keys (↵ picks the row, not send).
+    if (!off && !this.slashEl.hidden) {
+      this.hint.textContent = "↑↓ choose · ⇥ or ↵ pick · esc close";
+      this.hint.title = this.hint.textContent;
+      return;
+    }
+    const keys = card && !this.box.value ? "1–9 answer · " : "";
+    const stop = c.running ? "esc stop · " : "";
+    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue" : "↵ send"} · ⇧↵ new line`;
     // One line that may end in an ellipsis: the whole of it on hover.
     this.hint.title = this.hint.textContent;
   }

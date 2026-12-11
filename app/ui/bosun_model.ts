@@ -451,7 +451,7 @@ export type Block =
   | { t: "h"; level: number; spans: Span[] }
   | { t: "p"; spans: Span[] }
   | { t: "ul" | "ol"; items: ListItem[]; start: number }
-  | { t: "pre"; s: string }
+  | { t: "pre"; s: string; lang: string }
   | { t: "quote"; spans: Span[] }
   | { t: "table"; head: Span[][]; rows: Span[][][]; align: Align[] };
 
@@ -514,8 +514,10 @@ export function mdBlocks(text: string): Block[] {
     if (/^\s*```/.test(l)) {
       flush();
       const code: string[] = [];
+      // The fence's language, when it names one (```ts): a word, no spaces.
+      const lang = /^\s*```\s*([\w+#.-]{1,20})\s*$/.exec(l)?.[1] ?? "";
       while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]);
-      out.push({ t: "pre", s: code.join("\n") });
+      out.push({ t: "pre", s: code.join("\n"), lang });
       continue;
     }
     if (l.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
