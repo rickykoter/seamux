@@ -47,10 +47,52 @@ export const JUDGE_TOOLS = ["Bash", "Read", "Grep", "Glob"];
 // ends a tmux server or session. Its shell sees the person's process table:
 // a broad pkill there can end the person's own tmux server, whose command
 // line may name seamux. These catch the plain case only (sh -c or a script
-// gets past a prefix rule); the judge's env carrying none of the person's
-// terminal ids (TERMINAL_IDS) is what keeps a bare tmux off their server.
+// gets past a prefix rule). What holds whatever the shell runs is the
+// sandbox profile below, where the machine has sandbox-exec; and the judge's
+// env carrying none of the person's terminal ids (TERMINAL_IDS) keeps a bare
+// tmux off their server.
 export const JUDGE_DENIED = ["Bash(git push:*)", "Bash(gh:*)", "Bash(git remote:*)",
   "Bash(pkill:*)", "Bash(killall:*)", "Bash(kill:*)", "Bash(*kill-server*)", "Bash(*kill-session*)"];
+
+// The judge's claude runs under this macOS sandbox profile: everything it
+// starts inherits it, and none of it can signal a process outside it, so
+// no kill, pkill or script of the judge's ends the person's programs. It
+// can still stop what it started itself. DEEP_PLAN_SANDBOX_EXEC names
+// another sandbox-exec (the probe's), or "" for none.
+export const JUDGE_PROFILE = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))";
+export function judgeSandbox() {
+  const bin = process.env.DEEP_PLAN_SANDBOX_EXEC ?? "/usr/bin/sandbox-exec";
+  if (!bin || !fs.existsSync(bin)) return { wrap: [], why: "this machine has no sandbox-exec" };
+  // A sandbox cannot be started from inside another one: try it first.
+  const t = spawnSync(bin, ["-p", JUDGE_PROFILE, "true"], { timeout: 10000, stdio: "ignore" });
+  if (t.status !== 0) return { wrap: [], why: "sandbox-exec could not apply the profile here" };
+  return { wrap: [bin, "-p", JUDGE_PROFILE] };
+}
+
+// The pids in a process group whose leader was started detached (so its
+// session and group share its pid).
+function groupMembers(pid) {
+  const r = spawnSync("ps", ["-o", "pid=", "-g", String(pid)], { encoding: "utf8", timeout: 10000 });
+  return (r.stdout || "").split("\n").map(l => Number(l.trim())).filter(Boolean);
+}
+// What a finished harness step left running in its group, or null.
+function leftBy(pid) {
+  if (!pid) return null;
+  const kept = groupMembers(pid).filter(p => p !== pid);
+  return kept.length ? { pid, kept } : null;
+}
+// End what a step left. Its leader has exited, so its pid can be given to
+// another program once the group empties: the group is signalled only while
+// it has no leader and still holds a process seen when the step returned.
+function endLeft(left) {
+  for (const { pid, kept } of left.splice(0)) {
+    const cur = groupMembers(pid);
+    if (cur.includes(pid) || !cur.some(p => kept.includes(p))) continue;
+    try { process.kill(-pid, "SIGTERM"); } catch { continue; }
+    sleepMs(300);
+    try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
+  }
+}
 
 // Why a scenario fell short, as the judge saw it. The builder sees the word
 // (never the reason), and every failure counts toward the retry cap whatever
@@ -307,6 +349,8 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   if (!head) return { code: NO_VERDICT, lines: [`${root} has no commit to judge`] };
   const dirty = (git(root, "status", "--porcelain", "--untracked-files=no").stdout || "").trim();
   if (dirty) lines.push(`judging HEAD ${head.slice(0, 8)}: uncommitted changes are not in it, so commit first`);
+  const box = judgeSandbox();
+  if (box.why) lines.push(`the judge runs without its signal sandbox (${box.why}): only the denied commands keep its shell from ending other programs`);
   // What this run judges, and what it carries.
   const prior = full ? null : priorVerdict(slug);
   const carry = new Map();
@@ -353,6 +397,14 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     }
     server = null;
   };
+  // What setup and teardown steps left running, ended after the teardown.
+  const left = [];
+  const ranStep = r => { const l = leftBy(r.pid); if (l) left.push(l); };
+  // A long run is not cut short by the machine going to sleep.
+  let awake = null;
+  if (fs.existsSync("/usr/bin/caffeinate")) {
+    try { awake = spawn("/usr/bin/caffeinate", ["-is", "-w", String(process.pid)], { stdio: "ignore" }); awake.on("error", () => {}); awake.unref(); } catch { awake = null; }
+  }
   try {
     const add = git(root, "worktree", "add", "--detach", "--quiet", wt, head);
     if (add.status !== 0) return { code: NO_VERDICT, lines: [...lines, `could not make the judge's worktree: ${(add.stderr || "").trim().split("\n").pop()}`] };
@@ -392,7 +444,8 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       try {
         if (setup) {
           fs.appendFileSync(hlog, `$ ${setup.label}\n`);
-          const r = spawnSync("sh", ["-c", `(\n${setup.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(setup), timeout: limitOf(setup), killSignal: "SIGKILL" });
+          const r = spawnSync("sh", ["-c", `(\n${setup.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(setup), timeout: limitOf(setup), killSignal: "SIGKILL", detached: true });
+          ranStep(r);
           if (r.status !== 0) broke = harnessFail(`the harness setup exited ${r.status === null ? "on its timeout" : r.status}`);
           lap("setup");
         }
@@ -433,7 +486,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         const home = path.join(tmp, "judge");
         fs.mkdirSync(home, { recursive: true });
         const r = runClaude({ prompt: judgePrompt({ scenarios: g.scenarios, exports, worktree: wt, evidenceDir: evDir, threshold: th }), model: m, tools: JUDGE_TOOLS,
-          denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: withoutTerminal(headlessEnv({ ...pe.env, CLAUDE_ENV_FILE: envFile, TMUX_TMPDIR: env.TMUX_TMPDIR })), schema: JUDGE_SCHEMA, timeoutS, stream: true });
+          denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: withoutTerminal(headlessEnv({ ...pe.env, CLAUDE_ENV_FILE: envFile, TMUX_TMPDIR: env.TMUX_TMPDIR })), schema: JUDGE_SCHEMA, timeoutS, stream: true, wrap: box.wrap, group: true });
         lap("judge");
         raws[g.name] = r.raw;
         for (const c of r.calls || []) calls.push(multi ? { harness: g.name, ...c } : c);
@@ -450,10 +503,12 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         // start that never got ready, or a judging (a QA undeploy).
         if (teardown) {
           fs.appendFileSync(hlog, `$ ${teardown.label}\n`);
-          const r = spawnSync("sh", ["-c", `(\n${teardown.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(teardown), timeout: limitOf(teardown), killSignal: "SIGKILL" });
+          const r = spawnSync("sh", ["-c", `(\n${teardown.command}\n) >> ${q(hlog)} 2>&1`], { cwd: wt, env: envOf(teardown), timeout: limitOf(teardown), killSignal: "SIGKILL", detached: true });
+          ranStep(r);
           if (r.status !== 0) fs.appendFileSync(hlog, `teardown exited ${r.status === null ? "on its timeout" : r.status}\n`);
           lap("teardown");
         }
+        endLeft(left);
       }
     }
     const transcript = multi ? raws : raws[groups[0] && groups[0].name];
@@ -536,10 +591,13 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     if (access) lines.push(`  the access log holds ${access} refused attempt(s) to read the sealed scenarios`);
     return { code: pass ? 0 : 1, lines };
   } finally {
-    stop();
-    git(root, "worktree", "remove", "--force", wt);
-    fs.rmSync(tmp, { recursive: true, force: true });
-    git(root, "worktree", "prune");
+    // Cleanup never replaces the run's answer: an error here is said on
+    // stderr, and the summary still prints.
+    try { stop(); endLeft(left); if (awake) awake.kill(); } catch { /* best effort */ }
+    try { git(root, "worktree", "remove", "--force", wt); } catch { /* pruned below */ }
+    try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+    catch (e) { process.stderr.write(`judge: could not remove its temp folder ${tmp} (${e.code || e.message}); the verdict stands\n`); }
+    try { git(root, "worktree", "prune"); } catch { /* next run prunes */ }
   }
 }
 

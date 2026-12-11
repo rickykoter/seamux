@@ -887,7 +887,11 @@ export function fence(name, text) {
 // With `stream`, the run's events come as stream-json: the result is its last
 // result line (raw holds that line alone, as without it), and `calls` holds
 // each tool call the run made, {tool, input}, in order.
-export function runClaude({ prompt, model, tools = [], denied = [], addDirs = [], cwd, env, schema, timeoutS = 900, budget, stream = false }) {
+// `wrap` is a command put in front of claude (the judge's sandbox-exec and
+// its profile); it must exec what follows, so the timeout's kill reaches
+// claude. With `group`, claude leads a process group of its own, and whatever
+// it left running there is ended when it returns.
+export function runClaude({ prompt, model, tools = [], denied = [], addDirs = [], cwd, env, schema, timeoutS = 900, budget, stream = false, wrap = [], group = false }) {
   const args = ["-p", "--output-format", stream ? "stream-json" : "json", "--setting-sources", "", "--strict-mcp-config",
     "--no-session-persistence", "--tools", tools.join(",")];
   if (stream) args.push("--verbose");
@@ -897,10 +901,19 @@ export function runClaude({ prompt, model, tools = [], denied = [], addDirs = []
   if (model) args.push("--model", model);
   if (schema) args.push("--json-schema", JSON.stringify(schema));
   if (budget) args.push("--max-budget-usd", String(budget));
-  const r = spawnSync(claudeBin(), args, { cwd, env: env || headlessEnv(), input: prompt, encoding: "utf8",
+  const r = spawnSync(wrap.length ? wrap[0] : claudeBin(), wrap.length ? [...wrap.slice(1), claudeBin(), ...args] : args, { cwd, env: env || headlessEnv(), input: prompt, encoding: "utf8",
+    ...(group ? { detached: true } : {}),
     // A stream carries every tool result too (build logs, test output), not
     // only the answer: it gets more room.
     timeout: timeoutS * 1000, killSignal: "SIGKILL", maxBuffer: (stream ? 512 : 64) * 1024 * 1024 });
+  // claude has exited, so its pid can be given to another program once the
+  // group empties: the group is signalled only while it still holds
+  // processes and none of them is its leader.
+  if (group && r.pid) {
+    const ps = spawnSync("ps", ["-o", "pid=", "-g", String(r.pid)], { encoding: "utf8", timeout: 10000 });
+    const cur = (ps.stdout || "").split("\n").map(l => Number(l.trim())).filter(Boolean);
+    if (cur.length && !cur.includes(r.pid)) { try { process.kill(-r.pid, "SIGKILL"); } catch { /* gone */ } }
+  }
   const all = r.stdout || "";
   let raw = all, out = null, calls;
   if (stream) {

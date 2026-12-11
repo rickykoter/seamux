@@ -10654,6 +10654,80 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     r2.status === 3 && /names recipe nope/.test(r2.stdout + r2.stderr), r2.stdout + r2.stderr);
 }
 
+// The judge's claude runs under a sandbox profile that refuses signals to
+// outside processes; what a harness step left running is ended; and a
+// cleanup that fails never takes the run's summary with it.
+if (want("scenarios: the judge's sandbox and cleanup")) {
+  const R = path.join(TMP, "sb-root"), SEALED = path.join(TMP, "sb-sealed"), OUT = path.join(TMP, "sb-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const cfg = harness => fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness }));
+  cfg({});
+  fs.writeFileSync(path.join(R, "keep"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  // The fake judge passes every scenario, and first tries to signal the pid in sb-out/outside.pid.
+  const FAKE = path.join(TMP, "sb-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+try { const pid = Number(fs.readFileSync(${JSON.stringify(path.join(OUT, "outside.pid"))}, "utf8"));
+  try { process.kill(pid, "SIGTERM"); fs.writeFileSync(${JSON.stringify(path.join(OUT, "kill.txt"))}, "sent"); }
+  catch (e) { fs.writeFileSync(${JSON.stringify(path.join(OUT, "kill.txt"))}, e.code); } } catch {}
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const ids = [...new Set([...(input.split("The scenarios:")[1] || "").matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+const scores = ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "$ curl\\nok\\n");
+  return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  // A stand-in sandbox-exec: it logs the profile it was given and execs the rest.
+  const BOX = path.join(TMP, "sb-exec"), BOXLOG = path.join(OUT, "box.log");
+  fs.writeFileSync(BOX, `#!/bin/sh\nprintf '%s|%s\\n' "$2" "$3" >> '${BOXLOG}'\nshift 2\nexec "$@"\n`, { mode: 0o755 });
+  const BENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "sb-cache"), DEEP_PLAN_SANDBOX_EXEC: BOX };
+  delete BENV.CLAUDECODE;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; S.saveScenarios("sb", { slug: "sb", version: 1, scenarios: [{ id: "s1", title: "One", body: "b" }] }, { by: "writer" });`], { encoding: "utf8", env: BENV });
+  const run = env => spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "sb", "--full"], { encoding: "utf8", env, cwd: R });
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+  const r1 = run(BENV);
+  const boxed = (() => { try { return fs.readFileSync(BOXLOG, "utf8").trim().split("\n"); } catch { return []; } })();
+  ok("judge sandbox: the judge's claude is started through sandbox-exec with the profile that denies signals outside it",
+    r1.status === 0 && boxed.length === 2 && boxed[1].startsWith("(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))|" + FAKE) && !/without its signal sandbox/.test(r1.stdout), r1.stdout + r1.stderr + boxed.join("\n"));
+  const r2 = run({ ...BENV, DEEP_PLAN_SANDBOX_EXEC: "" });
+  ok("judge sandbox: with no sandbox-exec the judge still runs, and the run says its shell is not held",
+    r2.status === 0 && /the judge runs without its signal sandbox \(this machine has no sandbox-exec\)/.test(r2.stdout) && /1 of 1 met the threshold/.test(r2.stdout), r2.stdout + r2.stderr);
+  // The real thing, where the machine has it and this probe is not itself sandboxed.
+  const REAL = "/usr/bin/sandbox-exec";
+  if (fs.existsSync(REAL) && spawnSync(REAL, ["-p", "(version 1)(allow default)", "true"]).status === 0) {
+    const outside = spawn("sleep", ["300"], { stdio: "ignore" });
+    fs.writeFileSync(path.join(OUT, "outside.pid"), String(outside.pid));
+    const r3 = run({ ...BENV, DEEP_PLAN_SANDBOX_EXEC: REAL });
+    const said = (() => { try { return fs.readFileSync(path.join(OUT, "kill.txt"), "utf8"); } catch { return ""; } })();
+    ok("judge sandbox: under the real profile the judge's process is refused when it signals a process it did not start, and still answers",
+      r3.status === 0 && said === "EPERM" && alive(outside.pid), `${said}\n${r3.stdout}${r3.stderr}`);
+    outside.kill("SIGKILL");
+    fs.rmSync(path.join(OUT, "outside.pid"), { force: true });
+  } else ok("judge sandbox: the real profile (skipped: no usable sandbox-exec here)", true, "");
+
+  // A setup step that leaves a server behind: ended once the teardown ran.
+  cfg({ setup: `sleep 300 & echo $! > '${OUT}/left.pid'`, teardown: `kill -0 $(cat '${OUT}/left.pid') && echo up > '${OUT}/at-teardown.txt'` });
+  const r4 = run(BENV);
+  const leftPid = Number((() => { try { return fs.readFileSync(path.join(OUT, "left.pid"), "utf8"); } catch { return "0"; } })());
+  ok("judge cleanup: a process a setup step left running lasts through the teardown and is ended after it",
+    r4.status === 0 && leftPid > 0 && fs.existsSync(path.join(OUT, "at-teardown.txt")) && !alive(leftPid), `${leftPid}\n${r4.stdout}${r4.stderr}`);
+  if (leftPid > 0 && alive(leftPid)) { try { process.kill(leftPid, "SIGKILL"); } catch { /* gone */ } }
+
+  // A temp folder that cannot be removed: the summary still prints.
+  cfg({ teardown: `mkdir -p "$HOME/stuck/x" && chmod 000 "$HOME/stuck"` });
+  const r5 = run(BENV);
+  const stuck = (r5.stderr.match(/could not remove its temp folder (\S+)/) || [])[1];
+  ok("judge cleanup: when its temp folder cannot be removed the run still prints its summary and exit code, and says so on stderr",
+    r5.status === 0 && /1 of 1 met the threshold/.test(r5.stdout) && !!stuck, r5.stdout + r5.stderr);
+  if (stuck && /dp-judge-/.test(stuck)) { try { fs.chmodSync(path.join(stuck, "home", "stuck"), 0o755); fs.rmSync(stuck, { recursive: true, force: true }); } catch { /* left for the OS */ } }
+}
+
 // The judge keeps the scripts it drove with; the person promotes a passing
 // run's scripts into the repo as a test.
 if (want("scenarios: kept scripts and promote")) {

@@ -108,7 +108,9 @@ is expensive, so it runs detached; `check wait` follows it. It:
    on the scenarios this run judges (all of them, or on a retry only the
    failing ones; see below), with Bash, Read, Grep and Glob only, from an
    empty folder beside the checkout, with no settings loaded; its shell
-   cannot push, run gh or change remotes;
+   cannot push, run gh or change remotes. On macOS it runs under a
+   sandbox profile, so nothing it starts can signal a process outside it
+   ([What a run cannot touch](#what-a-run-cannot-touch));
 5. scores each scenario from 0 to 1, tags it `ui` or `cli`, and lists the
    evidence it kept for it ([Evidence](#evidence)); the check passes when
    every one meets the threshold.
@@ -118,6 +120,30 @@ title and score, a failing one's cause, how long each phase took (setup,
 ready, judge, teardown, summed over the harnesses) and what the judge cost, and a hint under a failing one only
 when the person allowed that hint. The judge's reasons and transcript stay
 sealed.
+
+### What a run cannot touch
+
+The judge's shell sees the person's process table, so a `pkill` there
+could end their own programs. Three things stop that:
+
+- On macOS the judge's claude is started through `sandbox-exec` with a
+  profile that denies every signal to a process outside the sandbox. It
+  holds for `sh -c`, a script the judge writes, and anything else its
+  shell starts. The judge can still stop what it started itself. The
+  harness's own setup, start and teardown steps run outside the profile.
+- Where `sandbox-exec` is missing, or cannot apply the profile, the judge
+  runs without it and the run says so in a line of its own. There the
+  denied commands (`kill`, `pkill`, `killall`, tmux's `kill-server` and
+  `kill-session`) catch only the plain case.
+- The judge's env carries none of the person's terminal ids, so a bare
+  `tmux` reaches the run's temp server, never theirs.
+
+When a run ends, the judge ends what it left running: the server it
+started, the judge's own process group, and anything a setup or teardown
+step left in the background. A process that moved itself to a new session
+is not found this way. The temp folder is removed after that, and an
+error there is printed on stderr without replacing the run's summary. On
+macOS the run holds the machine awake with `caffeinate` until it ends.
 
 The cause is the judge's word for why a scenario fell short:
 
