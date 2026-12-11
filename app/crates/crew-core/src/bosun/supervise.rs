@@ -299,6 +299,22 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
     }
 }
 
+/// What tells one build of a file from the next: its inode (a copy over
+/// it may make a new one), size and modified time.
+pub type Stamp = (u64, u64, std::time::SystemTime);
+
+fn stamp(p: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.ino(), m.len(), m.modified().ok()?))
+}
+
+/// Whether the binary changed since `was`: an unreadable stamp on either
+/// side is no change, so a missing file never loops the supervisor.
+pub fn replaced(was: Option<Stamp>, now: Option<Stamp>) -> bool {
+    matches!((was, now), (Some(a), Some(b)) if a != b)
+}
+
 /// Stop the Bosun's Claude so `run` starts it again, as bosun.json and
 /// state.json now say: the relay's quit for a chat, /exit typed for a
 /// terminal. Only while Claude is idle (the caller checks).
@@ -354,8 +370,25 @@ pub fn run() -> i32 {
     };
     let dir = config::dir();
     let seamux = launch::seamux_bin();
+    // The binary this supervisor runs from, as it was when it started: an
+    // install replaces the file, not the code running here, so a check
+    // before each start of Claude hands over to the new one.
+    let exe = std::env::current_exe().ok();
+    let mut built = exe.as_deref().and_then(stamp);
     let mut quick = 0;
     loop {
+        if let Some(e) = exe.as_deref().filter(|e| replaced(built, stamp(e))) {
+            eprintln!("bosun: seamux was updated; the supervisor starts again as the new one");
+            // Only returns on failure: then this one goes on as it is.
+            let err = std::os::unix::process::CommandExt::exec(Command::new(e).args(std::env::args_os().skip(1)));
+            eprintln!("bosun: could not start the new seamux ({err}); going on with this one");
+            // Not tried again for this file: a later install stamps it anew.
+            // A file missing just now keeps the old stamp, so the next
+            // install is still seen.
+            if let Some(now) = stamp(e) {
+                built = Some(now);
+            }
+        }
         let cfg = Config::load_from(&dir);
         let (settings, brief) = match launch::write_files(&cfg, &dir, &seamux) {
             Ok(x) => x,
@@ -446,6 +479,21 @@ mod tests {
         p.state = state.into();
         p.at = at;
         p
+    }
+
+    #[test]
+    fn only_a_new_stamp_on_the_binary_is_a_replacement() {
+        let t = std::time::SystemTime::UNIX_EPOCH;
+        let a = (1, 100, t);
+        assert!(replaced(Some(a), Some((1, 100, t + Duration::from_secs(5)))), "a new time");
+        assert!(replaced(Some(a), Some((2, 100, t))), "a new inode, the time kept");
+        assert!(replaced(Some(a), Some((1, 120, t))), "a new size, the time kept");
+        assert!(!replaced(Some(a), Some(a)));
+        assert!(!replaced(None, Some(a)), "no stamp at start: never re-exec");
+        assert!(!replaced(Some(a), None), "the file gone mid-install: wait, not exec");
+        // The real file: its own stamp is no change.
+        let me = std::env::current_exe().unwrap();
+        assert!(!replaced(stamp(&me), stamp(&me)));
     }
 
     #[test]
