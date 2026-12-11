@@ -312,6 +312,57 @@ pub struct Relay {
     log: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
+/// Keeps the Mac awake while a chat turn (or a background task it started)
+/// runs, as an interactive claude's own keep-awake plugin does: headless
+/// claude leaves that plugin out. One `caffeinate -i -w <relay pid>` while
+/// wanted, so it also ends with the relay, however the relay ends.
+pub struct KeepAwake {
+    cmd: Vec<String>,
+    child: Option<std::process::Child>,
+}
+
+impl KeepAwake {
+    /// `caffeinate -i -w <this process>`, or None where there is no
+    /// caffeinate (not macOS).
+    pub fn caffeinate() -> Option<KeepAwake> {
+        let bin = Path::new("/usr/bin/caffeinate");
+        bin.exists().then(|| KeepAwake::with(vec![bin.display().to_string(), "-i".into(), "-w".into(), std::process::id().to_string()]))
+    }
+
+    /// Holding `cmd` while wanted (tests give their own).
+    pub fn with(cmd: Vec<String>) -> KeepAwake {
+        KeepAwake { cmd, child: None }
+    }
+
+    /// Hold or let go: starts the command when wanted and not held (or when
+    /// the held one has exited), stops it when not wanted.
+    pub fn set(&mut self, want: bool) {
+        if let Some(c) = self.child.as_mut() {
+            if !want || !matches!(c.try_wait(), Ok(None)) {
+                let _ = c.kill();
+                let _ = c.wait();
+                self.child = None;
+            }
+        }
+        if want && self.child.is_none() {
+            if let Some((prog, args)) = self.cmd.split_first() {
+                self.child = Command::new(prog).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+            }
+        }
+    }
+
+    /// The held command's pid, if one runs.
+    pub fn held(&self) -> Option<u32> {
+        self.child.as_ref().map(|c| c.id())
+    }
+}
+
+impl Drop for KeepAwake {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
 fn uuid() -> String {
     let mut b = [0u8; 16];
     if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
@@ -565,6 +616,24 @@ impl Relay {
         let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
+        // A chat in a workspace pane keeps the Mac awake while it works.
+        if opts.crew.is_some() {
+            if let Some(mut awake) = KeepAwake::caffeinate() {
+                let state = state.clone();
+                std::thread::spawn(move || loop {
+                    let (want, done) = {
+                        let st = state.lock().unwrap();
+                        (st.running || st.turns.background_open().is_some(), st.ended || st.quit)
+                    };
+                    awake.set(want && !done);
+                    if done {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                });
+            }
+        }
+
         let log: Arc<dyn Fn(&str) + Send + Sync> = {
             let (quiet, err) = (opts.quiet, opts.log_to_stderr);
             Arc::new(move |s: &str| {
@@ -1437,5 +1506,33 @@ mod tests {
         assert!(!s.chars().any(|c| c.is_control()), "{s:?}");
         assert!(s.contains("title") && s.contains("next"));
         assert_eq!(printable("a\u{1b}b"), "a?b");
+    }
+
+    #[test]
+    fn keep_awake_holds_one_command_while_wanted_and_lets_go_after() {
+        let alive = |pid: u32| unsafe { libc::kill(pid as i32, 0) } == 0;
+        let mut k = KeepAwake::with(vec!["sleep".into(), "30".into()]);
+        k.set(false);
+        assert_eq!(k.held(), None);
+        k.set(true);
+        let pid = k.held().expect("held while wanted");
+        k.set(true);
+        assert_eq!(k.held(), Some(pid), "one command, not a new one each poll");
+        k.set(false);
+        assert_eq!(k.held(), None);
+        assert!(!alive(pid), "stopped once not wanted");
+        // A held command that exits on its own is started again.
+        let mut short = KeepAwake::with(vec!["true".into()]);
+        short.set(true);
+        let first = short.held().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        short.set(true);
+        assert!(short.held().is_some_and(|p| p != first));
+        // Dropping it lets go too.
+        let mut d = KeepAwake::with(vec!["sleep".into(), "30".into()]);
+        d.set(true);
+        let pid = d.held().unwrap();
+        drop(d);
+        assert!(!alive(pid));
     }
 }
