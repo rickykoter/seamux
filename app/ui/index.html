@@ -412,8 +412,9 @@
       .sheet-chat-more-menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 4px; }
       .sheet-chat-more-item {
         display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: var(--fs-2); color: var(--fg);
-        background: none; border: 0; border-radius: 6px; padding: 6px 8px; min-height: 28px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        background: none; border: 0; border-radius: 6px; padding: 6px 8px; min-height: 28px; cursor: pointer;
       }
+      .sheet-chat-more-lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .sheet-chat-more-item svg { flex: none; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
       .sheet-chat-more-item .sheet-chat-more-chk { margin-left: auto; color: var(--accent-t); }
       .sheet-chat-more-item:hover:not(:disabled), .sheet-chat-more-item:focus-visible { background: var(--on); }

@@ -147,22 +147,41 @@ class Chat {
     if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
   }
 
+  /** Redraw the toolbar while keeping keyboard focus inside an open popover or on a toolbar button. */
+  private redrawKeepingFocus(t: Tile): void {
+    const active = document.activeElement as HTMLElement | null;
+    const inBar = !!active && this.bar.contains(active) && !this.tabsEl.contains(active);
+    let menuSel = "";
+    let itemIdx = -1;
+    let btnSel = "";
+    if (inBar && active) {
+      const menu = active.closest<HTMLElement>(".sheet-chat-sess-list, .sheet-chat-more-menu, .sheet-kin-menu");
+      if (menu) {
+        menuSel = menu.classList.contains("sheet-chat-sess-list") ? ".sheet-chat-sess-list"
+          : menu.classList.contains("sheet-chat-more-menu") ? ".sheet-chat-more-menu" : ".sheet-kin-menu";
+        const items = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        itemIdx = items.indexOf(active as HTMLButtonElement);
+      } else {
+        for (const cls of [".sheet-kin-btn", ".sheet-chat-resume", ".sheet-chat-tty", ".sheet-chat-handover",
+          ".sheet-chat-reopen", ".sheet-chat-hist", ".sheet-wake-btn", ".sheet-chat-more"]) {
+          if (active.closest(cls)) { btnSel = cls; break; }
+        }
+      }
+    }
+    this.drawSessions(t);
+    if (menuSel && itemIdx >= 0) {
+      const next = [...this.bar.querySelectorAll<HTMLButtonElement>(`${menuSel} button:not(:disabled)`)];
+      const trig = menuSel === ".sheet-chat-sess-list" ? ".sheet-chat-hist" : menuSel === ".sheet-chat-more-menu" ? ".sheet-chat-more" : ".sheet-kin-btn";
+      (next[Math.min(itemIdx, next.length - 1)] ?? this.bar.querySelector<HTMLButtonElement>(trig))?.focus();
+    } else if (btnSel) {
+      this.bar.querySelector<HTMLButtonElement>(btnSel)?.focus();
+    }
+  }
+
   /** Redraw the overflow menu if it is open and Sheet changed its extra tools,
    *  keeping keyboard focus inside the menu or on its trigger. */
   syncExtra(): void {
-    if (this.openMenu !== "more" || this.bar.hidden || !this.shown) return;
-    const menu = this.bar.querySelector<HTMLElement>(".sheet-chat-more-menu");
-    const active = document.activeElement as HTMLElement | null;
-    const items = menu ? [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")] : [];
-    const idx = active ? items.indexOf(active as HTMLButtonElement) : -1;
-    const hadTrigger = !!active?.closest?.(".sheet-chat-more");
-    this.drawSessions(this.shown);
-    if (idx >= 0) {
-      const next = [...this.bar.querySelectorAll<HTMLButtonElement>(".sheet-chat-more-menu button:not(:disabled)")];
-      (next[Math.min(idx, next.length - 1)] ?? this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more"))?.focus();
-    } else if (hadTrigger) {
-      this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more")?.focus();
-    }
+    if (this.openMenu === "more" && !this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
   }
 
   /** Update the workspace's plan family switcher in the toolbar. */
@@ -175,7 +194,7 @@ class Chat {
     this.kinSig = sig;
     this.kin = kin;
     if (!kin && this.openMenu === "kin") this.openMenu = "none";
-    if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
+    if (!this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
   }
 
   /** Keys to the pane: its live terminal. False while it is not up yet. */
@@ -204,6 +223,7 @@ class Chat {
   /** Claude sessions of the shown workspace: resume the newest in a shell, swap to another in Claude. */
   private bar = document.createElement("div");
   private sessions: SessionRow[] = [];
+  private sessSig = "";
   private sessKey = "";
   private sessAt = 0;
   /** Which toolbar popover is currently open (at most one at a time). */
@@ -266,7 +286,8 @@ class Chat {
     this.bar.dataset.tier = this.tier;
     this.bar.hidden = true;
     this.bar.append(this.wsEl, this.kinWrap, this.tabsWrap);
-    // Any toolbar popover closes on an outside press.
+    // Any toolbar popover closes on an outside press, outside focus (such as Cmd+K Palette
+    // or Cmd+B Bosun opening), or window blur.
     document.addEventListener("pointerdown", (e) => {
       if (this.openMenu === "none" || !this.shown) return;
       const target = e.target as Element | null;
@@ -274,17 +295,29 @@ class Chat {
       this.openMenu = "none";
       this.drawSessions(this.shown);
     });
-    // Escape closes an open toolbar popover even when focus sits on its trigger
-    // (for example when every menu item is disabled), before main.ts hides the window.
-    document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || this.openMenu === "none" || !this.shown || !this.el.getClientRects().length) return;
+    document.addEventListener("focusin", (e) => {
+      if (this.openMenu === "none" || !this.shown) return;
+      if (this.bar.contains(e.target as Node | null)) return;
+      this.openMenu = "none";
+      this.drawSessions(this.shown);
+    });
+    window.addEventListener("blur", () => {
+      if (this.openMenu === "none" || !this.shown) return;
+      this.openMenu = "none";
+      this.drawSessions(this.shown);
+    });
+    // Escape inside the toolbar (trigger or popover, including menus whose items are all
+    // disabled) closes the popover before main.ts hides the window, without intercepting
+    // overlays outside the toolbar (Palette, Bosun, New Workspace).
+    this.bar.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || this.openMenu === "none" || !this.shown) return;
       e.preventDefault();
       e.stopPropagation();
       const trig = this.openMenu === "history" ? ".sheet-chat-hist" : this.openMenu === "more" ? ".sheet-chat-more" : ".sheet-kin-btn";
       this.openMenu = "none";
       this.drawSessions(this.shown);
       this.bar.querySelector<HTMLButtonElement>(trig)?.focus();
-    }, true);
+    });
     // Track pane and tab-strip width so controls move into the overflow menu and tab fades stay current.
     if (typeof ResizeObserver !== "undefined") {
       const ro = new ResizeObserver((entries) => {
@@ -357,19 +390,26 @@ class Chat {
   /** Load the workspace's sessions when the pane or what it runs changes, and now and then. */
   private loadSessions(t: Tile): void {
     const key = `${t.workspace}|${t.surface}|${t.agent && t.state !== "ended" ? (t.state === "working" ? "busy" : "agent") : "shell"}`;
-    if (key === this.sessKey && Date.now() - this.sessAt < 15000) return;
+    const keyChanged = key !== this.sessKey;
+    if (!keyChanged && Date.now() - this.sessAt < 15000) return;
     this.sessKey = key;
     this.sessAt = Date.now();
-    if (this.openMenu === "history") this.openMenu = "none";
+    if (keyChanged && this.openMenu === "history") this.openMenu = "none";
     void invoke<SessionRow[]>("workspace_sessions", { workspace: t.workspace }).then(
       (rows) => {
         if (this.sessKey !== key) return;
+        const sig = JSON.stringify(rows);
+        if (!keyChanged && sig === this.sessSig) return;
+        this.sessSig = sig;
         this.sessions = rows;
-        this.drawSessions(t);
+        this.redrawKeepingFocus(t);
       },
       () => {
+        if (this.sessKey !== key) return;
+        if (!keyChanged && this.sessSig === "[]") return;
+        this.sessSig = "[]";
         this.sessions = [];
-        this.drawSessions(t);
+        this.redrawKeepingFocus(t);
       },
     );
   }
@@ -624,9 +664,13 @@ class Chat {
   }
 
   /** Keyboard handling shared by the History, More, and Family popovers
-   *  (Escape is handled at the document capture listener above so it also
-   *  closes a popover while focus sits on its trigger). */
+   *  (Escape is handled on this.bar so it also closes a popover while focus sits on its trigger). */
   private bindMenuKeys(menu: HTMLElement, triggerSelector: string, t: Tile): void {
+    // Keep focus inside this.bar when clicking non-interactive areas (headers, dividers,
+    // padding, disabled rows) so Escape continues to close the popover instead of bubbling to main.ts.
+    menu.addEventListener("mousedown", (e) => {
+      if (!(e.target as Element | null)?.closest?.("button:not(:disabled)")) e.preventDefault();
+    });
     menu.addEventListener("keydown", (e) => {
       const its = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
       const i = its.indexOf(document.activeElement as HTMLButtonElement);
@@ -759,7 +803,10 @@ class Chat {
       }
       b.title = title;
       b.disabled = !!opts.disabled;
-      b.append(mark(iconD), document.createTextNode(label));
+      const lbl = document.createElement("span");
+      lbl.className = "sheet-chat-more-lbl";
+      lbl.textContent = label;
+      b.append(mark(iconD), lbl);
       if (opts.checked) {
         const chk = mark("M2 5.5 4.2 7.5 8 3");
         chk.classList.add("sheet-chat-more-chk");
