@@ -144,7 +144,7 @@ class Chat {
   /** Take the sheet's own tools into the toolbar. */
   adopt(tools: { say: HTMLElement; wake: HTMLButtonElement; lookout: HTMLButtonElement; away: HTMLButtonElement }): void {
     this.extra = tools;
-    if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
+    if (!this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
   }
 
   /** Redraw the toolbar while keeping keyboard focus inside an open popover or on a toolbar button. */
@@ -329,7 +329,7 @@ class Chat {
             if (next !== this.tier) {
               this.tier = next;
               this.bar.dataset.tier = next;
-              if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
+              if (!this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
             }
           }
         }
@@ -365,7 +365,7 @@ class Chat {
     };
     this.term.onMode = () => {
       if (!this.shown) return;
-      this.drawSessions(this.shown);
+      this.redrawKeepingFocus(this.shown);
       this.drawPlain(this.shown);
     };
     this.plain.className = "sheet-chat-plain";
@@ -666,11 +666,9 @@ class Chat {
   /** Keyboard handling shared by the History, More, and Family popovers
    *  (Escape is handled on this.bar so it also closes a popover while focus sits on its trigger). */
   private bindMenuKeys(menu: HTMLElement, triggerSelector: string, t: Tile): void {
-    // Keep focus inside this.bar when clicking non-interactive areas (headers, dividers,
-    // padding, disabled rows) so Escape continues to close the popover instead of bubbling to main.ts.
-    menu.addEventListener("mousedown", (e) => {
-      if (!(e.target as Element | null)?.closest?.("button:not(:disabled)")) e.preventDefault();
-    });
+    // Keep focus inside this.bar on any mousedown in the menu (matching Sheet.groupMenu),
+    // because macOS WebKit blurs buttons on press and would otherwise let Escape bubble to main.ts.
+    menu.addEventListener("mousedown", (e) => e.preventDefault());
     menu.addEventListener("keydown", (e) => {
       const its = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
       const i = its.indexOf(document.activeElement as HTMLButtonElement);
@@ -925,7 +923,12 @@ class Chat {
     hist.title = rows.length ? "This workspace's Claude conversations: resume one in the shown pane" : "No stored conversations in this workspace yet";
     hist.disabled = !rows.length && !items.length;
     const toggleHist = () => {
-      if (this.openMenu !== "history") void readView().then(() => this.openMenu === "history" && this.drawSessions(t));
+      if (this.openMenu !== "history") {
+        const before = newView;
+        void readView().then(() => {
+          if (this.openMenu === "history" && newView !== before) this.redrawKeepingFocus(t);
+        });
+      }
       this.openMenu = this.openMenu === "history" ? "none" : "history";
       this.drawSessions(t);
       (this.openMenu === "history" && this.bar.querySelector<HTMLButtonElement>(".sheet-chat-sess-list button:not(:disabled)") ||
@@ -1152,7 +1155,7 @@ class Chat {
     const barKey = `${t.surface}|${t.view ?? ""}|${t.view === "chat" ? "" : t.state === "working" ? "w" : !t.agent || t.state === "ended" ? "s" : "a"}`;
     const modeChanged = barKey !== this.barKey;
     if (modeChanged) this.barKey = barKey;
-    if (this.bar.hidden || tierChanged || modeChanged) this.drawSessions(t);
+    if (this.bar.hidden || tierChanged || modeChanged) this.redrawKeepingFocus(t);
     else this.drawTabs();
     // The workspace's swatch leads the row, whatever redrew the rest of it.
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
