@@ -270,7 +270,9 @@ export function apply(c: Chat, line: Line): Change {
       c.skipping = false;
       if (c.items.length) ch.items.add(place(c, { k: "resumed", key: `resumed:${c.serial++}` }));
     } else if (c.last >= 0 && typeof h.replay_from === "number" && h.replay_from > c.last + 1) {
-      // The same relay, but it dropped events this page never saw.
+      // The same relay, but it dropped events this page never saw: a
+      // history end bound may be among them, so a skip ends here too.
+      c.skipping = false;
       ch.items.add(place(c, { k: "gap", key: `gap:${c.serial++}` }));
       c.last = h.replay_from - 1;
     }

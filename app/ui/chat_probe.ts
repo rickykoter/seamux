@@ -191,6 +191,9 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   apply(c, { op: "relay_gone" });
   apply(c, { op: "hello", next_seq: 0, running: false, queue: [], pending: [] });
   ok("history: a new relay clears a skip the end bound never closed", !c.skipping, c.skipping);
+  apply(c, { op: "event", event: { seq: 0, kind: "history", phase: "start", session_id: "s1", turns: 1 } });
+  apply(c, { op: "hello", next_seq: 50, replay_from: 40, running: false, queue: [], pending: [] });
+  ok("history: a gap in the replay (the end bound may be in it) clears the skip", !c.skipping && c.items.at(-1)?.k === "gap", c.skipping);
   const d = fresh();
   apply(d, { op: "hello", next_seq: 2, running: false, queue: [], pending: [] });
   apply(d, { op: "event", event: { seq: 0, kind: "history", phase: "start", session_id: "s1", turns: 1, partial: true } });
