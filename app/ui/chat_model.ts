@@ -271,6 +271,8 @@ export function apply(c: Chat, line: Line): Change {
       c.last = h.replay_from - 1;
     }
     c.gone = false;
+    // A replay cut off between the history bounds: this hello starts anew.
+    c.skipping = false;
     c.running = !!h.running;
     c.effort = typeof h.effort === "string" ? h.effort : "";
     c.queue = (h.queue ?? []).map((q) => ({ ...q }));
@@ -519,7 +521,8 @@ function event(c: Chat, e: Ev, ch: Change): void {
         if (c.items.length) c.skipping = true;
         else {
           const older = num(e.earlier);
-          add({ k: "resumed", key: serial("resumed"), text: `Earlier in this session${older ? ` · ${older} older turn${older === 1 ? "" : "s"} not shown` : ""}` });
+          const left = e.partial === true ? " · older turns not shown" : older ? ` · ${older} older turn${older === 1 ? "" : "s"} not shown` : "";
+          add({ k: "resumed", key: serial("resumed"), text: `Earlier in this session${left}` });
         }
       } else if (c.skipping) c.skipping = false;
       else add({ k: "resumed", key: serial("resumed") });

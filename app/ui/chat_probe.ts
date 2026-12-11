@@ -180,6 +180,14 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("history: a page that has the feed skips them, no duplicate turns", c.items.length === n && !c.skipping, c.items.map((i) => i.k));
   apply(c, { op: "event", event: { seq: 5, kind: "sent", id: "m1", text: "new" } });
   ok("history: events after the end bound draw again", c.items.at(-1)?.k === "user");
+  // A replay cut between the bounds: the next hello stops the skipping.
+  apply(c, { op: "event", event: { seq: 6, kind: "history", phase: "start", session_id: "s1", turns: 1 } });
+  apply(c, { op: "hello", next_seq: 7, running: false, queue: [], pending: [] });
+  ok("history: a hello clears a skip the end bound never closed", !c.skipping, c.skipping);
+  const d = fresh();
+  apply(d, { op: "hello", next_seq: 2, running: false, queue: [], pending: [] });
+  apply(d, { op: "event", event: { seq: 0, kind: "history", phase: "start", session_id: "s1", turns: 1, partial: true } });
+  ok("history: a cut read says older turns exist, uncounted", (d.items[0] as { text?: string }).text === "Earlier in this session · older turns not shown", d.items[0]);
 }
 
 // ---- an API retry is a quiet status, not a raw entry ----

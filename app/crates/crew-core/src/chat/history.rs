@@ -77,16 +77,17 @@ pub fn for_argv(argv: &[String], cwd: Option<&Path>) -> Vec<Body> {
 pub fn for_argv_in(projects: &Path, argv: &[String], cwd: Option<&Path>) -> Vec<Body> {
     let Some(id) = resumed_id(argv) else { return Vec::new() };
     let Some(path) = transcript_in(projects, cwd, &id) else { return Vec::new() };
-    let Some(text) = tail(&path, READ_MAX) else { return Vec::new() };
-    bodies(&id, text.lines(), TURNS_MAX)
+    let Some((text, cut)) = tail(&path, READ_MAX) else { return Vec::new() };
+    bodies_of(&id, text.lines(), TURNS_MAX, cut)
 }
 
 /// The most bytes of a transcript read, from its end: a long session's file
 /// runs to tens of MB, and only its last turns are shown.
 pub const READ_MAX: u64 = 16 * 1024 * 1024;
 
-/// The last `max` bytes of `path`, from the first whole line in them.
-fn tail(path: &Path, max: u64) -> Option<String> {
+/// The last `max` bytes of `path`, from the first whole line in them, and
+/// whether the file went further back.
+fn tail(path: &Path, max: u64) -> Option<(String, bool)> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -96,7 +97,7 @@ fn tail(path: &Path, max: u64) -> Option<String> {
     f.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf).into_owned();
     // Cut mid-file: the first line is a piece of one.
-    Some(if from > 0 { text.split_once('\n').map(|x| x.1.to_string()).unwrap_or_default() } else { text })
+    Some(if from > 0 { (text.split_once('\n').map(|x| x.1.to_string()).unwrap_or_default(), true) } else { (text, false) })
 }
 
 /// One turn: the person's prompt and what came of it.
@@ -106,6 +107,13 @@ type Turn = Vec<Body>;
 /// ones, between History bounds, each turn closed with a TurnEnd. Nothing
 /// when the transcript holds no turn.
 pub fn bodies<'a>(session: &str, lines: impl Iterator<Item = &'a str>, keep: usize) -> Vec<Body> {
+    bodies_of(session, lines, keep, false)
+}
+
+/// `bodies`, for lines that may start partway through the transcript
+/// (`cut`): the first turn may then be a piece of one (a tool result with no
+/// call), so it is dropped, and how many older turns there are is unknown.
+pub fn bodies_of<'a>(session: &str, lines: impl Iterator<Item = &'a str>, keep: usize, cut: bool) -> Vec<Body> {
     let mut turns: Vec<Turn> = Vec::new();
     // Before the first prompt (a resumed fork's tail): its own turn.
     let mut cur: Option<Turn> = None;
@@ -169,12 +177,15 @@ pub fn bodies<'a>(session: &str, lines: impl Iterator<Item = &'a str>, keep: usi
         turns.push(t);
     }
     turns.retain(|t| !t.is_empty());
+    if cut && !turns.is_empty() {
+        turns.remove(0);
+    }
     if turns.is_empty() {
         return Vec::new();
     }
     let earlier = turns.len().saturating_sub(keep);
     let kept: Vec<Turn> = turns.into_iter().skip(earlier).collect();
-    let bound = |phase: &str| Body::History { phase: phase.into(), session_id: session.into(), turns: kept.len() as u64, earlier: earlier as u64 };
+    let bound = |phase: &str| Body::History { phase: phase.into(), session_id: session.into(), turns: kept.len() as u64, earlier: earlier as u64, partial: cut };
     let mut out = vec![bound("start")];
     for t in &kept {
         out.extend(t.iter().cloned());
@@ -289,7 +300,7 @@ mod tests {
             ["history", "sent", "thinking", "tool_call", "tool_result", "text", "turn_end", "sent", "note", "turn_end", "history"],
         );
         match &b[0] {
-            Body::History { phase, turns, earlier, session_id } => {
+            Body::History { phase, turns, earlier, session_id, .. } => {
                 assert_eq!((phase.as_str(), *turns, *earlier, session_id.as_str()), ("start", 2, 0, "s1"));
             }
             x => panic!("{x:?}"),
@@ -359,7 +370,13 @@ mod tests {
         assert!(matches!(&b[0], Body::History { turns: 2, .. }), "{b:?}");
         assert!(for_argv_in(d.path(), &a(&["claude", "-p"]), Some(Path::new("/w/x"))).is_empty());
         // Only a tail is read: the line cut in two is dropped, not misread.
-        let t = tail(&mine.join("abc-1.jsonl"), (rec("two").len() + 5) as u64).unwrap();
-        assert_eq!(t.trim(), rec("two"));
+        let (t, cut) = tail(&mine.join("abc-1.jsonl"), (rec("two").len() + 5) as u64).unwrap();
+        assert_eq!((t.trim(), cut), (rec("two").as_str(), true));
+        // A cut read drops its first turn, which may be a piece of one, and
+        // says older turns exist without counting them.
+        let l = [rec("one"), rec("two"), rec("three")];
+        let b = bodies_of("s", l.iter().map(String::as_str), 40, true);
+        assert!(matches!(&b[0], Body::History { turns: 2, partial: true, .. }), "{b:?}");
+        assert!(matches!(&b[1], Body::Sent { text, .. } if text == "two"));
     }
 }

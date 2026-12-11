@@ -306,6 +306,9 @@ pub enum Body {
         turns: u64,
         #[serde(default, skip_serializing_if = "is_zero")]
         earlier: u64,
+        /// Only the transcript's tail was read: older turns exist, uncounted.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        partial: bool,
     },
     /// A line this parser does not know.
     Raw { line: String },
