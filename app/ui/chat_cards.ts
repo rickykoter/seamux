@@ -945,9 +945,12 @@ export class ChatCards {
     if (card instanceof ReviewCard) hearReviews(card);
     // A gate refusal's buttons go inside the chat's own refusal card.
     if (m.kind === "gate") {
-      node.append(card.el);
+      if (card.el.parentElement !== node) node.append(card.el);
       return node;
     }
+    // Patched in place: keep the existing wrapper so node and card stay put.
+    const parent = node.parentElement;
+    if (parent?.classList.contains("flow-wrap") && card.el.parentElement === parent) return parent;
     const wrap = el("div", "flow-wrap");
     wrap.append(node, card.el);
     return wrap;

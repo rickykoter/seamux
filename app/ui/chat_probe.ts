@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -753,6 +753,63 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   const mq = { seq: 1, kind: "question", questions: [{ question: "Q1?", options: [{ label: "A" }] }, { question: "Q2?", options: [{ label: "B" }] }, { question: "Q3?", options: [{ label: "C" }] }] } as Ev;
   ok("pin: answeredCount starts at 0 of 3", JSON.stringify(answeredCount(mq, {})) === JSON.stringify({ done: 0, total: 3 }));
   ok("pin: answeredCount ignores blank picks and counts filled", JSON.stringify(answeredCount(mq, { "Q1?": ["A"], "Q2?": ["  "], "Q3?": ["C"] })) === JSON.stringify({ done: 2, total: 3 }));
+}
+
+// ---- in-place patching: textEdit, keyedDiff, toolShape, cardShape ----
+{
+  const applyEdit = (s: string, ed: ReturnType<typeof textEdit>) =>
+    ed ? s.slice(0, ed.at) + ed.add + s.slice(ed.at + ed.drop) : s;
+  ok("textEdit: equal strings need no edit", textEdit("abc", "abc") === null);
+  const app = textEdit("line 1\nline 2", "line 1\nline 2\nline 3");
+  ok("textEdit: append touches only the tail", app?.at === 13 && app.drop === 0 && app.add === "\nline 3", app);
+  const tail = textEdit("line 1\nstatus: 1", "line 1\nstatus: 2");
+  ok("textEdit: tail edit preserves prefix", tail?.at === 15 && tail.drop === 1 && tail.add === "2", tail);
+  const mid = textEdit("alpha beta gamma", "alpha BETA gamma");
+  ok("textEdit: middle edit keeps prefix and suffix", mid?.at === 6 && mid.drop === 4 && mid.add === "BETA", mid);
+  const del = textEdit("hello world", "hello");
+  ok("textEdit: deletion drops suffix cleanly", del?.at === 5 && del.drop === 6 && del.add === "", del);
+  // Two astral chars sharing the same high surrogate (0xD83D) must never split.
+  const sur = textEdit("\u{1F600}a", "\u{1F601}a");
+  ok("textEdit: surrogate pair is never split at prefix", sur?.at === 0 && sur.drop === 2 && sur.add === "\u{1F601}", sur);
+  const surTail = textEdit("x\u{1F600}", "y\u{1F600}");
+  ok("textEdit: surrogate pair is never split at suffix", applyEdit("x\u{1F600}", surTail) === "y\u{1F600}", surTail);
+  // Every pair round-trips back to `next`.
+  const samples = ["", "a", "abc", "abXcd", "abYc", "line 1\nline 2", "line 1\nline 2\nline 3", "\u{1F600}\u{1F601}"];
+  let roundTrip = true;
+  for (const a of samples) {
+    for (const b of samples) {
+      if (applyEdit(a, textEdit(a, b)) !== b) roundTrip = false;
+    }
+  }
+  ok("textEdit: every pair round-trips", roundTrip);
+
+  const kdSame = keyedDiff(["a", "b"], ["a", "b"]);
+  ok("keyedDiff: same keys are a prefix with no drop or add", kdSame.prefix && kdSame.drop.length === 0 && kdSame.add.length === 0, kdSame);
+  const kdApp = keyedDiff(["a", "b"], ["a", "b", "c", "d"]);
+  ok("keyedDiff: append-only is a prefix", kdApp.prefix && kdApp.drop.length === 0 && kdApp.add.join() === "c,d", kdApp);
+  const kdEmpty = keyedDiff([], ["a"]);
+  ok("keyedDiff: empty to non-empty is a prefix", kdEmpty.prefix && kdEmpty.add.join() === "a", kdEmpty);
+  const kdDrop = keyedDiff(["a", "b", "c"], ["a", "c"]);
+  ok("keyedDiff: removal names dropped key and is not a prefix", !kdDrop.prefix && kdDrop.drop.join() === "b" && kdDrop.add.length === 0, kdDrop);
+  const kdReord = keyedDiff(["a", "b"], ["b", "a"]);
+  ok("keyedDiff: reorder is not a prefix", !kdReord.prefix && kdReord.drop.length === 0 && kdReord.add.length === 0, kdReord);
+  const kdMid = keyedDiff(["a", "c"], ["a", "b", "c"]);
+  ok("keyedDiff: middle insert is not a prefix", !kdMid.prefix && kdMid.add.join() === "b", kdMid);
+
+  const baseTool: Tool = { k: "tool", key: "tool:1", id: "1", name: "Bash", input: { command: "ls" }, result: null, hook: null, task: null, children: [], ended: false };
+  ok("toolShape: normal tool is fold", toolShape(baseTool, false) === "fold");
+  ok("toolShape: custom ext card is ext", toolShape(baseTool, true) === "ext");
+  ok("toolShape: allowed hook stays fold", toolShape({ ...baseTool, hook: { decision: "allow", reason: "", raw: "" } }, false) === "fold");
+  ok("toolShape: refused hook is deny even with ext card", toolShape({ ...baseTool, hook: { decision: "deny", reason: "no", raw: "" } }, true) === "deny");
+
+  const permItem: Extract<Item, { k: "card" }> = { k: "card", key: "card:p1", request_id: "p1", ev: { seq: 1, kind: "permission" }, state: "waiting", by: "" };
+  const qItem: Extract<Item, { k: "card" }> = { k: "card", key: "card:q1", request_id: "q1", ev: { seq: 2, kind: "question" }, state: "waiting", by: "" };
+  ok("cardShape: waiting permission is permission-live", cardShape(permItem, false) === "permission-live");
+  ok("cardShape: waiting permission when gone is permission-settled", cardShape(permItem, true) === "permission-settled");
+  ok("cardShape: answered permission is permission-settled", cardShape({ ...permItem, state: "answered" }, false) === "permission-settled");
+  ok("cardShape: waiting question is question-live", cardShape(qItem, false) === "question-live");
+  ok("cardShape: waiting question when gone is question-settled", cardShape(qItem, true) === "question-settled");
+  ok("cardShape: withdrawn question is question-settled", cardShape({ ...qItem, state: "withdrawn" }, false) === "question-settled");
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);
