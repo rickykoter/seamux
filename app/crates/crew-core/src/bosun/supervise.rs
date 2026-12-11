@@ -299,14 +299,19 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
     }
 }
 
-/// A file's modified time, as what tells one build of it from the next.
-fn stamp(p: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+/// What tells one build of a file from the next: its inode (a copy over
+/// it may make a new one), size and modified time.
+pub type Stamp = (u64, u64, std::time::SystemTime);
+
+fn stamp(p: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.ino(), m.len(), m.modified().ok()?))
 }
 
 /// Whether the binary changed since `was`: an unreadable stamp on either
 /// side is no change, so a missing file never loops the supervisor.
-pub fn replaced(was: Option<std::time::SystemTime>, now: Option<std::time::SystemTime>) -> bool {
+pub fn replaced(was: Option<Stamp>, now: Option<Stamp>) -> bool {
     matches!((was, now), (Some(a), Some(b)) if a != b)
 }
 
@@ -369,7 +374,7 @@ pub fn run() -> i32 {
     // install replaces the file, not the code running here, so a check
     // before each start of Claude hands over to the new one.
     let exe = std::env::current_exe().ok();
-    let built = exe.as_deref().and_then(stamp);
+    let mut built = exe.as_deref().and_then(stamp);
     let mut quick = 0;
     loop {
         if let Some(e) = exe.as_deref().filter(|e| replaced(built, stamp(e))) {
@@ -377,6 +382,8 @@ pub fn run() -> i32 {
             // Only returns on failure: then this one goes on as it is.
             let err = std::os::unix::process::CommandExt::exec(Command::new(e).args(std::env::args_os().skip(1)));
             eprintln!("bosun: could not start the new seamux ({err}); going on with this one");
+            // Not tried again for this file: a later install stamps it anew.
+            built = stamp(e);
         }
         let cfg = Config::load_from(&dir);
         let (settings, brief) = match launch::write_files(&cfg, &dir, &seamux) {
@@ -473,11 +480,16 @@ mod tests {
     #[test]
     fn only_a_new_stamp_on_the_binary_is_a_replacement() {
         let t = std::time::SystemTime::UNIX_EPOCH;
-        let later = t + Duration::from_secs(5);
-        assert!(replaced(Some(t), Some(later)));
-        assert!(!replaced(Some(t), Some(t)));
-        assert!(!replaced(None, Some(later)), "no stamp at start: never re-exec");
-        assert!(!replaced(Some(t), None), "the file gone mid-install: wait, not exec");
+        let a = (1, 100, t);
+        assert!(replaced(Some(a), Some((1, 100, t + Duration::from_secs(5)))), "a new time");
+        assert!(replaced(Some(a), Some((2, 100, t))), "a new inode, the time kept");
+        assert!(replaced(Some(a), Some((1, 120, t))), "a new size, the time kept");
+        assert!(!replaced(Some(a), Some(a)));
+        assert!(!replaced(None, Some(a)), "no stamp at start: never re-exec");
+        assert!(!replaced(Some(a), None), "the file gone mid-install: wait, not exec");
+        // The real file: its own stamp is no change.
+        let me = std::env::current_exe().unwrap();
+        assert!(!replaced(stamp(&me), stamp(&me)));
     }
 
     #[test]
