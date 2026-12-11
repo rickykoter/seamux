@@ -6,7 +6,7 @@ import { follow, openFile } from "./panelinks";
 import {
   ago, askAgain, card as toCard, chipTitle, daysToLoad, dayLabel, dropAct, filterRail, freshIds, hits, kindLabel, landed, matchedWhere, mdBlocks, mdInline, detailRepeatsLine, mood, newerAnswers, olderDays,
   clock, needsCount, outboxBad, outboxError, outboxItems, pendingNote, rail, reportExtra, sourceRow, sourceTarget, statusLabel, tilde,
-  type Card, type Chip, type Entry, type LogPage, type Mood, type OutboxBad, type OutboxItem, type ReportRun, type SectionStatus, type Span, type Status,
+  type Block, type Card, type Chip, type Entry, type LogPage, type Mood, type OutboxBad, type OutboxItem, type ReportRun, type SectionStatus, type Span, type Status,
   viewSwitch,
 } from "./bosun_model";
 
@@ -1325,8 +1325,8 @@ export class BosunView {
 
   /** Markdown drawn into `box` as plain elements: headings, paragraphs,
    *  lists, fenced code, and tables (in a box that scrolls sideways). */
-  private mdInto<T extends HTMLElement>(box: T, text: string): T {
-    for (const b of mdBlocks(text)) {
+  private mdInto<T extends HTMLElement>(box: T, text: string, blocks?: Block[]): T {
+    for (const b of blocks ?? mdBlocks(text)) {
       if (b.t === "h") box.append(this.spans(el(b.level <= 2 ? "h3" : "h4", "bosun-md-h"), b.spans));
       else if (b.t === "p") box.append(this.spans(el("p"), b.spans));
       else if (b.t === "pre") box.append(el("pre", "", b.s));
@@ -1335,19 +1335,33 @@ export class BosunView {
         const wrap = el("div", "bosun-md-table");
         const table = el("table");
         const tr = el("tr");
-        for (const c of b.head) tr.append(this.spans(el("th"), c));
+        b.head.forEach((c, k) => {
+          const th = this.spans(el("th"), c);
+          th.setAttribute("scope", "col");
+          if (b.align[k]) th.style.textAlign = b.align[k];
+          tr.append(th);
+        });
         table.append(el("thead"), el("tbody"));
         table.tHead!.append(tr);
         for (const row of b.rows) {
           const r = el("tr");
-          for (const c of row) r.append(this.spans(el("td"), c));
+          row.forEach((c, k) => {
+            const td = this.spans(el("td"), c);
+            if (b.align[k]) td.style.textAlign = b.align[k];
+            r.append(td);
+          });
           table.tBodies[0].append(r);
         }
         wrap.append(table);
         box.append(wrap);
       } else {
         const list = el(b.t);
-        for (const it of b.items) list.append(this.spans(el("li"), it));
+        if (b.t === "ol" && b.start !== 1) (list as HTMLOListElement).start = b.start;
+        for (const it of b.items) {
+          const li = this.spans(el("li"), it.spans);
+          if (it.kids.length) this.mdInto(li, "", it.kids);
+          list.append(li);
+        }
         box.append(list);
       }
     }

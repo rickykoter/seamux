@@ -440,14 +440,20 @@ export function askAgain(e: Entry): { cmd: "bosun_report_run"; args: { id: strin
 /** A run of text inside a line: plain, `code`, **bold**, *italic*, a bare
  *  URL, or a markdown link (`s` its text, `href` its https or http target). */
 export type Span = { t: "text" | "code" | "b" | "i" | "url"; s: string } | { t: "link"; s: string; href: string };
-/** A block of an answer: a heading, a paragraph, a list, or fenced code. */
+/** A list item: its first paragraph, then what is indented under it (more
+ *  paragraphs, a nested list, code). */
+export type ListItem = { spans: Span[]; kids: Block[] };
+/** A table column's alignment, from its separator cell (`:-`, `-:`, `:-:`). */
+export type Align = "left" | "right" | "center" | "";
+/** A block of an answer: a heading, a paragraph, a list, or fenced code. An
+ *  ordered list keeps the number it starts at. */
 export type Block =
   | { t: "h"; level: number; spans: Span[] }
   | { t: "p"; spans: Span[] }
-  | { t: "ul" | "ol"; items: Span[][] }
-  | { t: "pre"; s: string }
+  | { t: "ul" | "ol"; items: ListItem[]; start: number }
+  | { t: "pre"; s: string; lang: string }
   | { t: "quote"; spans: Span[] }
-  | { t: "table"; head: Span[][]; rows: Span[][][] };
+  | { t: "table"; head: Span[][]; rows: Span[][][]; align: Align[] };
 
 /** The inline marks the Bosun writes: code ticks, bold, italic, markdown
  *  links to http(s), and bare links. A link to anything else stays text. */
@@ -476,9 +482,25 @@ function cells(l: string): string[] {
 /** A table's separator row: `| --- | :-: |`. It needs a pipe, so a `---` rule under a line is not one. */
 const TABLE_SEP = /^(?=.*\|)\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
+/** A list item's line: its indent, its marker, and its text. */
+const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+/** How far a line is indented, a tab as four spaces. */
+const indentOf = (l: string): number => /^\s*/.exec(l)![0].replace(/\t/g, "    ").length;
+/** A line with up to `n` columns of its indent taken off. */
+const dedent = (l: string, n: number): string => {
+  const w = /^\s*/.exec(l)![0];
+  return " ".repeat(Math.max(0, w.replace(/\t/g, "    ").length - n)) + l.slice(w.length);
+};
+
 /** An answer's markdown as blocks, for the reading pane to draw as plain
  *  elements (never as HTML): headings, paragraphs, lists, fenced code, and
- *  tables (a row with pipes, then a separator row, then rows). */
+ *  tables (a row with pipes, then a separator row, then rows).
+ *
+ *  A list item owns the lines indented under it: a line right after it goes
+ *  on its first paragraph, and the rest (a nested list, more paragraphs,
+ *  code) are its own blocks. After a blank line, a line belongs to the item
+ *  only when indented two columns past the item's marker, the rule
+ *  chat_model's stableCut uses, so a streaming reply never splits a list. */
 export function mdBlocks(text: string): Block[] {
   const out: Block[] = [];
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -492,8 +514,10 @@ export function mdBlocks(text: string): Block[] {
     if (/^\s*```/.test(l)) {
       flush();
       const code: string[] = [];
+      // The fence's language, when it names one (```ts): a word, no spaces.
+      const lang = /^\s*```\s*([\w+#.-]{1,20})\s*$/.exec(l)?.[1] ?? "";
       while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]);
-      out.push({ t: "pre", s: code.join("\n") });
+      out.push({ t: "pre", s: code.join("\n"), lang });
       continue;
     }
     if (l.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
@@ -504,6 +528,11 @@ export function mdBlocks(text: string): Block[] {
       // line of text with a pipe in it, right after the table, stays text.
       const piped = l.trim().startsWith("|");
       const isRow = (x: string) => x.trim() !== "" && x.includes("|") && (!piped || x.trim().startsWith("|"));
+      const sep = cells(lines[i + 1]);
+      const align = head.map((_, k): Align => {
+        const c = sep[k] ?? "";
+        return /^:-+:$/.test(c) ? "center" : /^-+:$/.test(c) ? "right" : /^:-+$/.test(c) ? "left" : "";
+      });
       i += 1;
       while (i + 1 < lines.length && isRow(lines[i + 1])) {
         i += 1;
@@ -511,7 +540,7 @@ export function mdBlocks(text: string): Block[] {
         // Every row as wide as the head: short ones padded, long ones cut.
         rows.push(head.map((_, k) => r[k] ?? []));
       }
-      out.push({ t: "table", head, rows });
+      out.push({ t: "table", head, rows, align });
       continue;
     }
     // A run of > lines is one quote.
@@ -523,18 +552,63 @@ export function mdBlocks(text: string): Block[] {
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(l);
-    const ul = /^\s*[-*+]\s+(.*)$/.exec(l);
-    const ol = /^\s*\d+[.)]\s+(.*)$/.exec(l);
+    let li = LI.exec(l);
     if (h) {
       flush();
       out.push({ t: "h", level: h[1].length, spans: mdInline(h[2].trim()) });
-    } else if (ul || ol) {
+    } else if (li) {
       flush();
-      const t = ul ? "ul" : "ol";
-      const prev = out[out.length - 1];
-      const item = mdInline((ul ?? ol)![1]);
-      if (prev && prev.t === t) prev.items.push(item);
-      else out.push({ t, items: [item] });
+      const t = /\d/.test(li[2]) ? "ol" : "ul";
+      const i0 = indentOf(li[1]);
+      const first = /^(\d+)/.exec(li[2]);
+      const items: ListItem[] = [];
+      while (li) {
+        // Where the item's text starts: lines under it lose that much indent.
+        const at = i0 + li[2].length + 1;
+        const head = [li[3]];
+        const body: string[] = [];
+        let para = true;
+        let fence = false;
+        let j = i + 1;
+        for (; j < lines.length; j++) {
+          const x = lines[j];
+          if (fence) {
+            body.push(dedent(x, at));
+            if (/^\s*```/.test(x)) fence = false;
+            continue;
+          }
+          if (!x.trim()) {
+            let k = j + 1;
+            while (k < lines.length && !lines[k].trim()) k++;
+            if (k < lines.length && indentOf(lines[k]) >= i0 + 2) {
+              body.push("");
+              para = false;
+              continue;
+            }
+            break;
+          }
+          if (indentOf(x) <= i0) break;
+          if (/^\s*```/.test(x)) fence = true;
+          if (para && !fence && !LI.test(x) && !/^\s*(#{1,6}\s|>|\|)/.test(x)) {
+            head.push(x.trim());
+            continue;
+          }
+          para = false;
+          body.push(dedent(x, at));
+        }
+        items.push({ spans: mdInline(head.join("\n")), kids: body.length ? mdBlocks(body.join("\n")) : [] });
+        i = j - 1;
+        // The next item: the same kind of marker at the same indent, maybe
+        // after blank lines.
+        let k = j;
+        while (k < lines.length && !lines[k].trim()) k++;
+        const nx = k < lines.length ? LI.exec(lines[k]) : null;
+        if (nx && indentOf(nx[1]) === i0 && /\d/.test(nx[2]) === (t === "ol")) {
+          i = k;
+          li = nx;
+        } else li = null;
+      }
+      out.push({ t, items, start: first ? Number(first[1]) : 1 });
     } else if (!l.trim()) flush();
     else para.push(l);
   }

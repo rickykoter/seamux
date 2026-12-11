@@ -5,14 +5,14 @@
 // draws it. The Sheet mounts it in the pane's TermSlot (native.ts) when the
 // pane's Tile has view "chat".
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { mdBlocks, type Span } from "./bosun_model";
+import { mdBlocks, type Block, type Span } from "./bosun_model";
 import { follow } from "./panelinks";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
-  groupTurns, activitySummary, isEmptyThinking, type ActivitySummary, type Turn,
+  groupTurns, activitySummary, isEmptyThinking, busyWord, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
@@ -293,11 +293,30 @@ const ICONS: Record<string, string> = {
 };
 const TOOL_ICON = "M6.5 2.5 9.5 5.5 5 10 2 10 2 7zM5.5 3.5l3 3";
 
+/** Inline code. A long path or name may break after a / or :: (a <wbr>
+ *  there), so a narrow table wraps a path at its folders rather than
+ *  mid-name or off the edge. */
+function codeSpan(s: string): HTMLElement {
+  const code = el("code");
+  if (s.length < 16) {
+    code.textContent = s;
+    return code;
+  }
+  const parts = s.split(/(?<=\/|::)(?=.)/);
+  parts.forEach((p, k) => {
+    if (k) code.append(el("wbr"));
+    // A part stays whole (no break at a hyphen in `seamux-app/`) unless it
+    // is too long to fit a narrow cell.
+    code.append(p.length <= 24 ? el("span", "chat-seg", p) : p);
+  });
+  return code;
+}
+
 /** Inline marks as elements (never as HTML). */
 export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
   for (const s of spans) {
     if (s.t === "text") into.append(s.s);
-    else if (s.t === "code") into.append(el("code", "", s.s));
+    else if (s.t === "code") into.append(codeSpan(s.s));
     else if (s.t === "b") into.append(el("strong", "", s.s));
     else if (s.t === "i") into.append(el("em", "", s.s));
     else {
@@ -316,39 +335,62 @@ export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
 }
 
 /** Claude's markdown as plain elements: headings, paragraphs, lists, code,
- *  tables. */
-export function mdInto<T extends HTMLElement>(box: T, text: string): T {
-  for (const b of mdBlocks(text)) {
-    if (b.t === "h") box.append(spansInto(el(b.level <= 2 ? "h3" : "h4", "chat-md-h"), b.spans));
+ *  tables. `blocks`, when given, are drawn in place of `text`'s (a list
+ *  item's own). */
+export function mdInto<T extends HTMLElement>(box: T, text: string, blocks?: Block[]): T {
+  for (const b of blocks ?? mdBlocks(text)) {
+    if (b.t === "h") box.append(spansInto(el(b.level <= 2 ? "h3" : "h4", `chat-md-h l${Math.min(b.level, 4)}`), b.spans));
     else if (b.t === "p") box.append(spansInto(el("p"), b.spans));
-    else if (b.t === "pre") box.append(codeBox(b.s));
+    else if (b.t === "pre") box.append(codeBox(b.s, b.lang));
     else if (b.t === "quote") box.append(spansInto(el("blockquote", "chat-md-quote"), b.spans));
     else if (b.t === "table") {
       const wrap = el("div", "chat-md-table");
       const table = el("table");
+      // A column the markdown aligns (`-:`, `:-:`) is drawn so: numbers line up.
+      const cell = <K extends "th" | "td">(tag: K, spans: Span[], k: number) => {
+        const c = spansInto(el(tag), spans);
+        if (b.align[k]) c.style.textAlign = b.align[k];
+        // A right-aligned column is figures: as narrow as they are.
+        if (b.align[k] === "right") c.classList.add("num");
+        if (tag === "th") c.setAttribute("scope", "col");
+        return c;
+      };
       const tr = el("tr");
-      for (const c of b.head) tr.append(spansInto(el("th"), c));
+      b.head.forEach((c, k) => tr.append(cell("th", c, k)));
       table.append(el("thead"), el("tbody"));
       table.tHead!.append(tr);
       for (const row of b.rows) {
         const r = el("tr");
-        for (const c of row) r.append(spansInto(el("td"), c));
+        row.forEach((c, k) => r.append(cell("td", c, k)));
         table.tBodies[0].append(r);
       }
       wrap.append(table);
+      // A table wider than the column scrolls (its edges shade, chat.css):
+      // the keyboard can reach it to scroll it.
+      wrap.tabIndex = 0;
+      wrap.setAttribute("role", "region");
+      wrap.setAttribute("aria-label", "Table");
       box.append(wrap);
     } else {
+      // An item's first paragraph, then what is indented under it.
       const list = el(b.t);
-      for (const it of b.items) list.append(spansInto(el("li"), it));
+      if (b.t === "ol" && b.start !== 1) (list as HTMLOListElement).start = b.start;
+      for (const it of b.items) {
+        const li = spansInto(el("li"), it.spans);
+        if (it.kids.length) mdInto(li, "", it.kids);
+        list.append(li);
+      }
       box.append(list);
     }
   }
   return box;
 }
 
-/** A code block: capped in height (it scrolls), with a Copy button. */
-function codeBox(code: string): HTMLElement {
+/** A code block: capped in height (it scrolls), with a Copy button and,
+ *  when the fence named one, its language in the corner. */
+function codeBox(code: string, lang = ""): HTMLElement {
   const box = el("div", "chat-code-box");
+  if (lang) box.append(el("span", "chat-code-lang", lang));
   const copy = el("button", "chat-copy", "Copy");
   copy.type = "button";
   copy.title = "Copy this code";
@@ -364,6 +406,9 @@ function codeBox(code: string): HTMLElement {
   box.append(el("pre", "chat-code", code), copy);
   return box;
 }
+
+/** The composer's placeholder while a turn runs: Enter queues. */
+const QUEUE_PH = "Queue a message for after this turn";
 
 /** The least time between two redraws of one feed entry. */
 const REDRAW_MS = 100;
@@ -467,6 +512,9 @@ export class ChatView {
   /** Entries and state to redraw on the next frame. */
   private dirty = new Set<string>();
   private dirtyState = false;
+  /** The status line's running word as last drawn, and its boat. */
+  private busy = "";
+  private boat: SVGSVGElement | null = null;
   private frame = 0;
   /** A streaming reply drawn in place: its finished text and how many of
    *  the node's children draw it; the rest draw the block still coming. */
@@ -527,14 +575,19 @@ export class ChatView {
     this.box.rows = 1;
     this.box.placeholder = "Message Claude";
     this.box.setAttribute("aria-label", "Message Claude");
+    this.box.addEventListener("chips", () => this.drawSend());
     this.box.addEventListener("input", () => {
+      this.drawSend();
       this.grow();
       this.drawSlash();
       this.drawHint();
     });
     this.box.addEventListener("keydown", (e) => {
       if (this.ext.key?.(e)) return;
-      if (this.slashKey(e)) return;
+      if (this.slashKey(e)) {
+        this.drawHint();
+        return;
+      }
       const what = composerKey(e, this.box.value);
       if (what === "send") {
         e.preventDefault();
@@ -580,7 +633,7 @@ export class ChatView {
       void this.send();
     });
     const row = el("div", "chat-compose-row");
-    row.append(this.box, this.sendBtn);
+    row.append(this.box, this.stopBtn, this.sendBtn);
     const foot = el("div", "chat-compose-foot");
     foot.append(this.pills, this.hint);
     form.append(this.slashEl, row, foot);
@@ -1015,7 +1068,10 @@ export class ChatView {
         if (!this.frame) this.frame = requestAnimationFrame(() => this.flush());
       }, REDRAW_MS);
     }
-    if (this.dirtyState) {
+    // The status line's word follows the running tool, which a tool call or
+    // result changes without changing the chat's state.
+    const busy = this.c.running && !pinnedWaiting(this.c) ? busyWord(this.c) : "";
+    if (this.dirtyState || busy !== this.busy) {
       this.dirtyState = false;
       this.drawDock();
     }
@@ -2426,6 +2482,7 @@ export class ChatView {
     this.slashEl.replaceChildren();
     this.grow();
     this.box.focus();
+    this.drawHint();
   }
 
   // ---- the composer's pills and hint ----
@@ -2456,7 +2513,7 @@ export class ChatView {
     };
     const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, modelName, (v) => void this.setting({ model: v }, () => (c.model = v)));
     const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
-    this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.remoteBtn(off), this.stopBtn);
+    this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.remoteBtn(off));
     // An open popover is drawn again from the state now: a link that came
     // since enables Copy and Open, and a new link replaces the old one.
     if (this.remotePop) {
@@ -2596,14 +2653,56 @@ export class ChatView {
     const card = oldestWaiting(c);
     if (!off && card && (this.denying === card || this.other.startsWith(`${card}\n`)) && document.activeElement !== this.box) {
       this.hint.textContent = `↵ ${this.denying === card ? "send reason" : "answer"} · esc cancel`;
+      this.hint.title = this.hint.textContent;
       return;
     }
-    const keys = card && !this.box.value ? "1–9 answer the card · " : "";
-    const stop = c.running ? "esc stops · " : "";
-    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue for after this turn" : "↵ send"} · ⇧↵ new line`;
+    // The slash menu open: its own keys (↵ picks the row, not send).
+    if (!off && !this.slashEl.hidden) {
+      this.hint.textContent = "↑↓ choose · ⇥ or ↵ pick · esc close";
+      this.hint.title = this.hint.textContent;
+      return;
+    }
+    const keys = card && !this.box.value ? "1–9 answer · " : "";
+    const stop = c.running ? "esc stop · " : "";
+    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue" : "↵ send"} · ⇧↵ new line`;
+    // One line that may end in an ellipsis: the whole of it on hover.
+    this.hint.title = this.hint.textContent;
   }
 
   // ---- below the feed: gone, held, queue, status, composer ----
+
+  /** While a turn runs: a small boat rocking on a wave line and a sailor's
+   *  word for what Claude is doing. A screen reader hears "Working" once,
+   *  not every change of word. The boat is kept between redraws, so its
+   *  rocking never restarts. */
+  private busyEl(c: Chat): HTMLElement {
+    const word = busyWord(c);
+    if (!this.boat) {
+      const svg = document.createElementNS(SVG, "svg");
+      svg.setAttribute("viewBox", "0 0 22 14");
+      svg.setAttribute("aria-hidden", "true");
+      svg.classList.add("chat-boat");
+      const hull = document.createElementNS(SVG, "g");
+      hull.classList.add("chat-boat-hull");
+      for (const [d, cls] of [["M11 1.5v7.5", "mast"], ["M11 2 16 8h-5z", "sail"], ["M10.4 3.5 6.5 8h3.9z", "jib"], ["M5 9.5h12l-2 2.5H7z", "body"]] as const) {
+        const p = document.createElementNS(SVG, "path");
+        p.setAttribute("d", d);
+        p.classList.add(`chat-boat-${cls}`);
+        hull.append(p);
+      }
+      const wave = document.createElementNS(SVG, "path");
+      wave.setAttribute("d", "M0 12.5q2.75-1.5 5.5 0t5.5 0 5.5 0 5.5 0 5.5 0 5.5 0");
+      wave.classList.add("chat-boat-wave");
+      svg.append(hull, wave);
+      this.boat = svg;
+    }
+    const w = el("span", "chat-busy-w", word);
+    w.setAttribute("aria-hidden", "true");
+    const s = el("span", "chat-busy");
+    s.title = word === "Compacting" || word.startsWith("Retrying") ? word : `Working: ${word.toLowerCase()}`;
+    s.append(this.boat, w, el("span", "chat-sr", "Working"));
+    return s;
+  }
 
   private drawDock(): void {
     const c = this.c;
@@ -2661,7 +2760,8 @@ export class ChatView {
     // What the session is doing, the plugins' lines, and the last turn's use.
     const parts: Node[] = [];
     if (pinnedWaiting(c)) parts.push(el("span", "chat-wait-st", "Waiting for you"));
-    else if (c.running) parts.push(el("span", "chat-busy", c.status === "compacting" ? "Compacting" : c.status.startsWith("retrying") ? `R${c.status.slice(1)}` : "Working"));
+    else if (c.running) parts.push(this.busyEl(c));
+    this.busy = c.running && !pinnedWaiting(c) ? busyWord(c) : "";
     for (const [p, t] of Object.entries(c.lines)) {
       const s = el("span", "chat-line", t);
       s.title = p;
@@ -2682,8 +2782,19 @@ export class ChatView {
     const verb = c.running ? "Queue" : "Send";
     this.sendBtn.title = `${verb} (↵)`;
     this.sendBtn.setAttribute("aria-label", verb);
+    // While a turn runs, the box says what Enter does with its text. The
+    // rest of the time the placeholder is chat_turns' (a suggestion).
+    if (c.running && this.box.placeholder !== QUEUE_PH) this.box.placeholder = QUEUE_PH;
+    else if (!c.running && this.box.placeholder === QUEUE_PH) this.box.placeholder = "Message Claude";
+    this.drawSend();
     this.drawPills();
     this.drawHint();
+  }
+
+  /** Send quiets while there is nothing to send (no text, no image); it
+   *  stays enabled, so a press still lands on the button and does nothing. */
+  private drawSend(): void {
+    this.sendBtn.classList.toggle("empty", !this.box.value.trim() && !this.el.querySelector(".turn-chip.image"));
   }
 
   private grow(): void {

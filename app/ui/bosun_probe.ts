@@ -166,6 +166,24 @@ ok("a line of text with a pipe right after a piped table stays text", mdBlocks("
   ok("a run of > lines is one quote", q.map((b) => b.t).join() === "p,quote,p" && q[1].t === "quote" && q[1].spans.map((x) => x.s).join("") === "first line\nsecond line", q);
 }
 ok("pipes without a separator row are a paragraph", mdBlocks("a | b\nc | d")[0].t === "p");
+{
+  // A numbered list with a continued line and nested bullets stays one list.
+  const nl = mdBlocks("Options:\n\n1. **Do nothing.** Keep it.\n   This is what the terminal does.\n2. **Restart idle chats:**\n   - safe when idle\n   - needs a toast\n3. Ask per pane.\n\nAfter.");
+  ok("a list with nested bullets is one list", nl.map((b) => b.t).join() === "p,ol,p", nl.map((b) => b.t));
+  const ol = nl[1];
+  ok("a continued line joins its item's first paragraph", ol.t === "ol" && ol.items.length === 3 && ol.items[0].spans.map((x) => x.s).join("").endsWith("Keep it.\nThis is what the terminal does.") && ol.items[0].kids.length === 0, ol);
+  ok("nested bullets are the item's own list", ol.t === "ol" && ol.items[1].kids.length === 1 && ol.items[1].kids[0].t === "ul" && ol.items[1].kids[0].items.length === 2, ol.t === "ol" && ol.items[1]);
+  const loose = mdBlocks("1. one\n\n   more about one\n\n2. two\n\nnot in the list");
+  ok("a paragraph indented after a blank stays in its item", loose.map((b) => b.t).join() === "ol,p" && loose[0].t === "ol" && loose[0].items.length === 2 && loose[0].items[0].kids[0]?.t === "p", loose);
+  const st = mdBlocks("3. three\n4. four");
+  ok("an ordered list keeps its first number", st[0].t === "ol" && st[0].start === 3);
+  const code = mdBlocks("- run it:\n  ```\n  make\n\n  make test\n  ```\n- done");
+  ok("fenced code under an item stays in it", code.length === 1 && code[0].t === "ul" && code[0].items.length === 2 && code[0].items[0].kids[0]?.t === "pre" && (code[0].items[0].kids[0] as { s: string }).s === "make\n\nmake test", code);
+  const mixed = mdBlocks("- a\n1. b");
+  ok("a bullet then a number are two lists", mixed.map((b) => b.t).join() === "ul,ol");
+  const al = mdBlocks("| a | b | c | d |\n| :-- | --: | :-: | --- |\n| 1 | 2 | 3 | 4 |")[0];
+  ok("a table keeps each column's alignment", al.t === "table" && al.align.join() === "left,right,center,", al);
+}
 const ln = mdInline("see [PR 8](https://github.com/o/r/pull/8) and *soon*, not [x](javascript:alert(1)) or 2*3*4");
 ok("a markdown link to https is a link with its text", ln.some((x) => x.t === "link" && x.s === "PR 8" && x.href === "https://github.com/o/r/pull/8"), ln);
 ok("a markdown link to anything but http(s) stays text", !ln.some((x) => x.t === "link" && x.href.startsWith("javascript")));
