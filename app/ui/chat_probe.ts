@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   apply, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
-  groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, type Turn,
+  groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
 import { mdBlocks } from "./bosun_model.ts";
@@ -289,10 +289,31 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("reload: the card comes after the message and the call, once", ks.join() === "user,tool,card", ks);
 }
 
+// ---- the status line's running word follows what Claude is doing ----
+{
+  const c = fresh();
+  const ev = (seq: number, e: Record<string, unknown>) => apply(c, { op: "event", event: { seq, ...e } } as Line);
+  ev(0, { kind: "sent", id: "u", text: "go" });
+  ok("busy: a turn with nothing running yet is under way", busyWord(c) === "Under way", busyWord(c));
+  ev(1, { kind: "thinking_delta", message_id: "m", index: 0, text: "hm" });
+  ok("busy: a thought still coming plots a course", busyWord(c) === "Plotting a course", busyWord(c));
+  ev(2, { kind: "thinking", message_id: "m", index: 0, text: "hm" });
+  ev(3, { kind: "tool_call", id: "g", name: "Grep", input: { pattern: "x" }, message_id: "m" });
+  ok("busy: a running search takes soundings", busyWord(c) === "Taking soundings", busyWord(c));
+  ev(4, { kind: "tool_result", tool_use_id: "g", content: "", is_error: false });
+  ev(5, { kind: "tool_call", id: "w", name: "mcp__x__y", input: {}, message_id: "m" });
+  ok("busy: an MCP tool signals another ship", busyWord(c) === "Signalling another ship", busyWord(c));
+  ev(6, { kind: "tool_result", tool_use_id: "w", content: "", is_error: false });
+  ok("busy: a finished tool no longer names the word", busyWord(c) === "Under way", busyWord(c));
+  ev(7, { kind: "status", status: "compacting" });
+  ok("busy: compacting says so plainly", busyWord(c) === "Compacting");
+}
+
 // ---- a streaming reply's finished part draws the same as the whole ----
 {
   const reply = [
     "Here is the plan.", "", "## Steps", "", "1. Read the file", "", "2. Change it", "   with care", "",
+    "3. Then:", "   - nested one", "", "     more under it", "   - nested two", "", "   back in three", "",
     "```ts", "const a = 1;", "", "const b = 2;", "```", "", "| a | b |", "|---|---|", "| 1 | 2 |", "",
     "Done, and **checked**.", "", "Last para",
   ].join("\n");

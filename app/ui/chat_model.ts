@@ -966,6 +966,38 @@ export function oldestWaiting(c: Chat): string | null {
 
 /** The oldest waiting card (pinned above the composer) and how many wait
  *  in total, or null when nothing waits or the relay is gone. */
+/** A sailor's word for each tool Claude may be running. */
+export const BUSY_WORDS: Record<string, string> = {
+  Grep: "Taking soundings", Glob: "Taking soundings",
+  Read: "Reading the charts",
+  Edit: "Splicing", MultiEdit: "Splicing", Write: "Splicing", NotebookEdit: "Splicing",
+  Bash: "Hauling lines",
+  WebFetch: "Hailing the shore", WebSearch: "Scanning the horizon",
+  Agent: "Sending a crew ashore", Task: "Sending a crew ashore",
+  TodoWrite: "Checking the manifest",
+};
+
+/** The status line's word while a turn runs. Compacting and a retry say so
+ *  plainly; otherwise the newest tool still running names it, then a
+ *  thought still coming ("Plotting a course"), then "Under way". */
+export function busyWord(c: Chat): string {
+  if (c.status === "compacting") return "Compacting";
+  if (c.status.startsWith("retrying")) return `R${c.status.slice(1)}`;
+  let tool = "";
+  for (const key of c.open) {
+    const e = c.index.get(key);
+    if (e?.it.k === "tool" && !e.it.result && !e.it.ended) tool = e.it.name;
+  }
+  if (tool) return BUSY_WORDS[tool] ?? (tool.startsWith("mcp__") ? "Signalling another ship" : "Working the deck");
+  for (let i = c.items.length - 1; i >= 0; i--) {
+    const it = c.items[i];
+    if (it.k === "user") break;
+    if (it.k === "thinking" && !it.done) return "Plotting a course";
+    if (it.k === "text" && !it.done) return "Writing the log";
+  }
+  return "Under way";
+}
+
 export function pinnedWaiting(c: Chat): { id: string; ev: Ev; count: number } | null {
   if (c.gone) return null;
   const id = oldestWaiting(c);

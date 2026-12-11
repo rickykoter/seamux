@@ -114,7 +114,7 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 .turn-visual-st { font-size: var(--fs-1); color: var(--ef-text-faint); }
 .turn-visual.drawing .turn-visual-st { animation: turn-visual-pulse 1.2s ease-in-out infinite; }
 @keyframes turn-visual-pulse { 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) { .turn-visual.drawing .turn-visual-st { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .turn-visual.drawing .turn-visual-st { animation: none; } .turn-visual-frame { transition: none; } }
 .turn-visual-body { border-top: 1px solid var(--ef-line); }
 .turn-visual-frame[hidden] { display: none; }
 .turn-visual-frame { display: block; width: 100%; border: 0; background: #fff; transition: height 160ms ease-out; }
