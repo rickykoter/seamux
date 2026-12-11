@@ -462,6 +462,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
     case "answered":
     case "cancelled": {
       const id = str(e.request_id);
+      const was = oldestWaiting(c);
       c.pending.delete(id);
       const it = findKey(c, "card", `card:${id}`);
       if (it) {
@@ -470,6 +471,8 @@ function event(c: Chat, e: Ev, ch: Change): void {
         if (e.answer && typeof e.answer === "object") it.answer = obj(e.answer);
         touched(it.key);
       }
+      const next = oldestWaiting(c);
+      if (next && next !== was && c.index.has(`card:${next}`)) touched(`card:${next}`);
       ch.state = true;
       return;
     }
@@ -879,9 +882,39 @@ export function questionResponse(ev: Ev, picks: Record<string, string[]>): Recor
   return { behavior: "allow", updatedInput: { ...obj(ev.input), answers } };
 }
 
+/** How many questions on a question card have at least one pick so far. */
+export function answeredCount(ev: Ev, picks: Record<string, string[]>): { done: number; total: number } {
+  const qs = questionsOf(ev);
+  let done = 0;
+  for (const q of qs) if ((picks[q.question] ?? []).some((s) => s.trim())) done++;
+  return { done, total: qs.length };
+}
+
 /** The waiting card number keys answer: the oldest. */
 export function oldestWaiting(c: Chat): string | null {
   for (const id of c.pending.keys()) return id;
+  return null;
+}
+
+/** The oldest waiting card (pinned above the composer) and how many wait
+ *  in total, or null when nothing waits or the relay is gone. */
+export function pinnedWaiting(c: Chat): { id: string; ev: Ev; count: number } | null {
+  if (c.gone) return null;
+  const id = oldestWaiting(c);
+  if (!id) return null;
+  const ev = c.pending.get(id);
+  return ev ? { id, ev, count: c.pending.size } : null;
+}
+
+/** Where a waiting card sits in the pending queue (0 = pinned now), or null
+ *  when it is not waiting or the relay is gone. */
+export function waitingPosition(c: Chat, id: string): { index: number; total: number } | null {
+  if (c.gone || !c.pending.has(id)) return null;
+  let index = 0;
+  for (const k of c.pending.keys()) {
+    if (k === id) return { index, total: c.pending.size };
+    index++;
+  }
   return null;
 }
 

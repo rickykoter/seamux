@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -676,6 +676,33 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   apply(sep, { op: "event", event: { seq: 2, kind: "sent", id: "m2", text: "next" } });
   const su = groupTurns(sep.items, { breaks: sep.turnBreaks });
   ok("turns: compact separator splits turns cleanly", su.map((u) => u.k).join() === "turn,compact,turn", su.map((u) => u.k));
+}
+
+// ---- pinned waiting card: oldest pinned, count, queue order and hand-off ----
+{
+  const c = fresh();
+  ok("pin: nothing waits in a fresh chat", pinnedWaiting(c) === null && waitingPosition(c, "r1") === null);
+  apply(c, { op: "event", event: { seq: 1, kind: "permission", request_id: "r1", tool: "Bash", input: { command: "ls" } } as Ev });
+  const p1 = pinnedWaiting(c);
+  ok("pin: single waiting card is pinned with count 1", p1?.id === "r1" && p1.count === 1, p1);
+  ok("pin: single card is at position 0 of 1", JSON.stringify(waitingPosition(c, "r1")) === JSON.stringify({ index: 0, total: 1 }));
+  apply(c, { op: "event", event: { seq: 2, kind: "question", request_id: "r2", questions: [{ question: "Keep?", options: [{ label: "Yes" }] }], input: {} } as Ev });
+  const p2 = pinnedWaiting(c);
+  ok("pin: two waiting cards keep oldest pinned with count 2", p2?.id === "r1" && p2.count === 2, p2);
+  ok("pin: positions reflect queue order", waitingPosition(c, "r1")?.index === 0 && waitingPosition(c, "r2")?.index === 1 && waitingPosition(c, "r2")?.total === 2);
+  // Answering the oldest promotes the second and marks the second's feed placeholder dirty.
+  const ch = apply(c, { op: "event", event: { seq: 3, kind: "answered", request_id: "r1", by: "dock", answer: { behavior: "allow" } } as Ev });
+  ok("pin: answering oldest touches both cards so the next placeholder updates", ch.items.has("card:r1") && ch.items.has("card:r2") && ch.state, [...ch.items]);
+  const p3 = pinnedWaiting(c);
+  ok("pin: second card becomes pinned with count 1", p3?.id === "r2" && p3.count === 1 && waitingPosition(c, "r2")?.index === 0, p3);
+  ok("pin: answered card is no longer waiting", waitingPosition(c, "r1") === null);
+  // Relay gone clears the pin.
+  apply(c, { op: "relay_gone" });
+  ok("pin: relay_gone clears pinned card", pinnedWaiting(c) === null && waitingPosition(c, "r2") === null);
+  // Multi-question progress counts questions with a non-blank pick.
+  const mq = { seq: 1, kind: "question", questions: [{ question: "Q1?", options: [{ label: "A" }] }, { question: "Q2?", options: [{ label: "B" }] }, { question: "Q3?", options: [{ label: "C" }] }] } as Ev;
+  ok("pin: answeredCount starts at 0 of 3", JSON.stringify(answeredCount(mq, {})) === JSON.stringify({ done: 0, total: 3 }));
+  ok("pin: answeredCount ignores blank picks and counts filled", JSON.stringify(answeredCount(mq, { "Q1?": ["A"], "Q2?": ["  "], "Q3?": ["C"] })) === JSON.stringify({ done: 2, total: 3 }));
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

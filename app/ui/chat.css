@@ -151,10 +151,73 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-card-ans.no { color: var(--ef-text-red); }
 .chat-card.withdrawn .chat-card-ans { color: var(--ef-text-faint); }
 .chat-card-tool { flex: none; font-weight: 600; color: var(--ef-text); }
-.chat-card-sumarg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ef-mono); font-size: 0.92em; }
+.chat-card-sumarg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
+/* A slim placeholder in the feed while its card is pinned below. */
+.chat-card.stub { padding: 4px 10px; border-color: var(--ef-line2); background: var(--ef-bg1); }
+.chat-card-wait { flex: none; font-weight: 600; color: var(--role-attend-t); }
+.chat-card.stub.queued .chat-card-wait { color: var(--ef-text-dim); font-weight: 500; }
+.chat-card-sep { flex: none; color: var(--ef-text-faint); }
+
+/* Keep readable feed context above a pinned card even in short windows. */
+.chat-view:has(.chat-pin:not([hidden])) > .chat-feed { min-height: 76px; box-sizing: border-box; }
+
+/* The oldest waiting card, pinned above the composer. */
+.chat-pin { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.chat-pin[hidden] { display: none; }
+.chat-card.pinned {
+  position: relative; display: flex; flex-direction: column; gap: 0; padding: 0;
+  max-height: min(40vh, 340px); min-height: 0; overflow: hidden;
+}
+.chat-card-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--role-attend) 65%, transparent) transparent;
+}
+.chat-card-scroll::-webkit-scrollbar { width: 6px; }
+.chat-card-scroll::-webkit-scrollbar-track { background: transparent; }
+.chat-card-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--role-attend) 65%, transparent); border-radius: 3px; }
+.chat-card-body { display: flex; flex-direction: column; gap: 5px; padding: 8px 12px; }
+.chat-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.chat-pin-count { flex: none; font-size: var(--fs-1); font-weight: 600; line-height: 1.4; padding: 1px 7px; border-radius: 999px; background: var(--role-attend); color: var(--role-on-primary); }
+.chat-pin-count[hidden] { display: none; }
+.chat-pin-foot {
+  flex: none; position: relative; z-index: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 5px 12px; background: var(--ef-bg-yellow);
+  border-top: 1px solid color-mix(in srgb, var(--role-attend) 35%, transparent);
+}
+/* Overlay footer for overflow-only cues so hiding it never shifts scrollHeight. */
+.chat-pin-foot.only-more { position: absolute; left: 0; right: 0; bottom: 0; }
+.chat-pin-foot::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 10px;
+  pointer-events: none; opacity: 0; transition: opacity 160ms;
+  background: linear-gradient(to bottom, transparent, var(--ef-bg-yellow));
+}
+.chat-card.pinned.more-bottom .chat-pin-foot::before { opacity: 1; }
+.chat-card.pinned:not(.more-bottom) .chat-pin-foot.only-more { display: none; }
+.chat-card.pinned:not(.more-bottom) .chat-pin-more { display: none; }
+.chat-pin-prog { font-size: var(--fs-1); color: var(--ef-text-dim); }
+.chat-pin-deny {
+  font: inherit; font-size: var(--fs-2); display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 2px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--ef-red) 55%, var(--ef-line2));
+  background: var(--ef-bg1); color: var(--ef-text-red); cursor: pointer;
+}
+.chat-pin-deny:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.chat-pin-more {
+  margin-left: auto; font: inherit; font-size: var(--fs-1); font-weight: 600;
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--role-attend); background: var(--ef-bg1); color: var(--role-attend-t); cursor: pointer;
+}
+.chat-pin-more:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+/* Top edge shadow when scrolled down inside a long pinned card. */
+.chat-card.pinned::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 14px; z-index: 1; pointer-events: none; opacity: 0; transition: opacity 160ms; background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.36), transparent); }
+.chat-card.pinned.more-top::before { opacity: 1; }
 
 /* Below the feed. */
-.chat-dock { position: relative; border-top: 1px solid var(--ef-line); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--ef-bg); }
+.chat-dock { position: relative; flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--ef-line); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--ef-bg); }
+.chat-dock > :not(.chat-pin):not(.chat-latest) { flex: none; }
+.chat-dock:has(> .chat-pin:not([hidden])) { box-shadow: 0 -6px 16px rgb(0 0 0 / 0.22); }
+.chat-dock:has(> .chat-pin:not([hidden])) > .chat-latest { left: auto; right: 16px; transform: none; }
 .chat-gone { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--ef-bg-red); color: var(--ef-text-red); font-size: var(--fs-2); }
 .chat-gone[hidden], .chat-held-line[hidden], .chat-queue[hidden] { display: none; }
 .chat-gone > span { flex: 1; }
@@ -175,6 +238,7 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-status:empty { display: none; }
 .chat-busy { color: var(--ef-text); }
 .chat-busy::after { content: "…"; animation: chat-caret 1.2s steps(2) infinite; }
+.chat-wait-st { color: var(--role-attend-t); font-weight: 600; }
 .chat-line.model { margin-left: auto; }
 .chat-compose { display: flex; flex-direction: column; gap: 4px; }
 .chat-compose-row { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--ef-line2); border-radius: 10px; background: var(--ef-bg1); padding: 6px 6px 6px 10px; }
@@ -191,6 +255,7 @@ h4.chat-md-h { font-size: var(--fs-3); }
 @media (prefers-reduced-motion: reduce) {
   .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-act > summary::before { transition: none; }
   .chat-act-dot, .chat-tool-st.run::before { animation: none; }
+  .chat-card.pinned::before, .chat-pin-foot::before { transition: none; }
   .chat-q.held { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
   .chat-msg-a.streaming > :last-child::after, .chat-busy::after { animation: none; }
 }
@@ -199,10 +264,14 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-card-d { margin: 0; font-size: var(--fs-2); color: var(--ef-text-dim); }
 .chat-card-btns, .chat-card-opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .chat-choice, .chat-opt, .chat-other { font: inherit; font-size: var(--fs-2); display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; text-align: left; }
+.chat-choice { flex-wrap: wrap; row-gap: 1px; }
 .chat-choice.primary { background: var(--role-primary); color: var(--role-on-primary); border-color: var(--role-primary); font-weight: 600; }
+.chat-choice.primary:disabled { background: var(--ef-bg1); color: var(--ef-text-faint); border-color: var(--ef-line2); opacity: 0.75; font-weight: 500; }
+.chat-card.denying .chat-choice.primary { opacity: 0.65; }
 .chat-choice.deny { color: var(--ef-text-red); }
+.chat-deny-form .chat-choice.deny { background: var(--ef-bg-red); border-color: var(--ef-red); font-weight: 600; }
 .chat-choice:disabled { opacity: 0.5; cursor: default; }
-.chat-choice-d { font-size: var(--fs-1); color: var(--ef-text-faint); font-weight: 400; }
+.chat-choice-d { font-size: var(--fs-1); color: var(--ef-text-dim); font-weight: 400; }
 .chat-choice.primary .chat-choice-d { color: inherit; opacity: 0.75; }
 .chat-opt { flex-direction: column; align-items: flex-start; gap: 1px; min-width: 120px; position: relative; padding-left: 28px; }
 .chat-opt kbd { position: absolute; left: 8px; top: 5px; }
@@ -210,7 +279,7 @@ h4.chat-md-h { font-size: var(--fs-3); }
 .chat-other { background: none; border-style: dashed; color: var(--ef-text-dim); width: fit-content; }
 .chat-card.nudge { animation: chat-nudge 600ms ease-out; }
 @keyframes chat-nudge { from { box-shadow: 0 0 0 3px var(--role-attend); } to { box-shadow: 0 0 0 0 transparent; } }
-.chat-card kbd { font: var(--fs-1) var(--ef-mono); color: var(--ef-text-faint); border: 1px solid var(--ef-line2); border-radius: 3px; padding: 0 4px; line-height: 1.3; }
+.chat-card kbd { font: var(--fs-1) var(--ef-mono); color: var(--ef-text-dim); border: 1px solid var(--ef-line2); border-radius: 3px; padding: 0 4px; line-height: 1.3; }
 .chat-choice.primary kbd { color: inherit; border-color: currentColor; opacity: 0.7; }
 .chat-choice:focus-visible, .chat-opt:focus-visible, .chat-other:focus-visible, .chat-raw-link:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .chat-q-block { display: flex; flex-direction: column; gap: 6px; }
