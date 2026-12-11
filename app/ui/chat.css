@@ -195,9 +195,6 @@ h4.chat-md-h { font-size: var(--fs-3); }
   .chat-msg-a.streaming > :last-child::after, .chat-busy::after { animation: none; }
 }
 
-/* The Sheet header's Terminal toggle, pressed. */
-.sheet-chat-tty.on { background: var(--ef-bg2); color: var(--ef-text); border-color: var(--ef-line2); }
-
 /* Cards' choices: each with its number key. */
 .chat-card-d { margin: 0; font-size: var(--fs-2); color: var(--ef-text-dim); }
 .chat-card-btns, .chat-card-opts { display: flex; flex-wrap: wrap; gap: 6px; }

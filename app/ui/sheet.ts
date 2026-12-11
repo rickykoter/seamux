@@ -108,24 +108,93 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
   return { cls: `term${p.bell ? " bell" : ""}`, name: runs, state: "", tip: `Terminal · ${runs}${p.cwd ? " · " + p.cwd : ""}` };
 }
 
+/** A workspace's family context, passed from Sheet to Chat's toolbar. */
+type KinState = { fam: FamilyBrief; member: FamilyBrief["members"][number] };
+
+/** Toolbar width tiers: controls move into the overflow menu as space narrows. */
+type BarTier = "narrow" | "medium" | "wide";
+
+function tierOf(w: number, current: BarTier, init = false): BarTier {
+  if (w <= 0) return current;
+  if (init) return w < 500 ? "narrow" : w < 780 ? "medium" : "wide";
+  // 16px hysteresis band prevents boundary flicker while dragging the splitter.
+  if (current === "narrow") return w >= 788 ? "wide" : w >= 508 ? "medium" : "narrow";
+  if (current === "wide") return w < 492 ? "narrow" : w < 772 ? "medium" : "wide";
+  return w < 492 ? "narrow" : w >= 788 ? "wide" : "medium";
+}
+
 /** The agent's chat beside a page: its pane, live, with Jump (and a reply
  *  box when the live pane fails). */
 class Chat {
   el = document.createElement("section");
-  /** Its worktree in VS Code: the end of the tab row. */
-  private icons: HTMLElement[] = [];
-  /** The Dock's sheet header, moved into this row (sheet.ts Sheet): one row of tools. */
-  private extra: HTMLElement[] = [];
+  /** The Dock's sheet tools adopted into this toolbar (sheet.ts Sheet). */
+  private extra: { say: HTMLElement; wake: HTMLButtonElement; lookout: HTMLButtonElement; away: HTMLButtonElement } | null = null;
   /** Where you are: a swatch of the workspace's colour at the head of the
    *  tab row (the sheet's --ws, Sheet.paintWs). The window's bar names it
    *  (index.html #here); here the swatch ties the row to that name and
    *  costs the crowded row no width. Its tooltip names it too. */
   private wsEl = document.createElement("span");
+  /** Plan family switcher chip, kept in place before the tabs. */
+  private kinWrap = document.createElement("span");
+  private kin: KinState | null = null;
+  private kinSig = "";
+  /** A family member was picked: the sheet moves to that workspace. */
+  onKinPick: (ws: string) => void = () => {};
 
-  /** Take the sheet's own tools into the tab row. */
-  adopt(tools: HTMLElement[]): void {
+  /** Take the sheet's own tools into the toolbar. */
+  adopt(tools: { say: HTMLElement; wake: HTMLButtonElement; lookout: HTMLButtonElement; away: HTMLButtonElement }): void {
     this.extra = tools;
-    if (!this.bar.hidden && this.shown) this.drawSessions(this.shown);
+    if (!this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
+  }
+
+  /** Redraw the toolbar while keeping keyboard focus inside an open popover or on a toolbar button. */
+  private redrawKeepingFocus(t: Tile): void {
+    const active = document.activeElement as HTMLElement | null;
+    const inBar = !!active && this.bar.contains(active) && !this.tabsEl.contains(active);
+    let menuSel = "";
+    let itemIdx = -1;
+    let btnSel = "";
+    if (inBar && active) {
+      const menu = active.closest<HTMLElement>(".sheet-chat-sess-list, .sheet-chat-more-menu, .sheet-kin-menu");
+      if (menu) {
+        menuSel = menu.classList.contains("sheet-chat-sess-list") ? ".sheet-chat-sess-list"
+          : menu.classList.contains("sheet-chat-more-menu") ? ".sheet-chat-more-menu" : ".sheet-kin-menu";
+        const items = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        itemIdx = items.indexOf(active as HTMLButtonElement);
+      } else {
+        for (const cls of [".sheet-kin-btn", ".sheet-chat-resume", ".sheet-chat-tty", ".sheet-chat-handover",
+          ".sheet-chat-reopen", ".sheet-chat-hist", ".sheet-wake-btn", ".sheet-chat-more"]) {
+          if (active.closest(cls)) { btnSel = cls; break; }
+        }
+      }
+    }
+    this.drawSessions(t);
+    if (menuSel && itemIdx >= 0) {
+      const next = [...this.bar.querySelectorAll<HTMLButtonElement>(`${menuSel} button:not(:disabled)`)];
+      const trig = menuSel === ".sheet-chat-sess-list" ? ".sheet-chat-hist" : menuSel === ".sheet-chat-more-menu" ? ".sheet-chat-more" : ".sheet-kin-btn";
+      (next[Math.min(itemIdx, next.length - 1)] ?? this.bar.querySelector<HTMLButtonElement>(trig))?.focus();
+    } else if (btnSel) {
+      this.bar.querySelector<HTMLButtonElement>(btnSel)?.focus();
+    }
+  }
+
+  /** Redraw the overflow menu if it is open and Sheet changed its extra tools,
+   *  keeping keyboard focus inside the menu or on its trigger. */
+  syncExtra(): void {
+    if (this.openMenu === "more" && !this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
+  }
+
+  /** Update the workspace's plan family switcher in the toolbar. */
+  setKin(kin: KinState | null): void {
+    const sig = kin
+      ? JSON.stringify([kin.fam.parent, kin.fam.done, kin.fam.total, kin.member.slug,
+        kin.fam.members.map((m) => [m.slug, m.role, m.phase, m.n, m.total, m.open, m.ready, m.go, m.ws, m.waits])])
+      : "";
+    if (sig === this.kinSig) return;
+    this.kinSig = sig;
+    this.kin = kin;
+    if (!kin && this.openMenu === "kin") this.openMenu = "none";
+    if (!this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
   }
 
   /** Keys to the pane: its live terminal. False while it is not up yet. */
@@ -154,20 +223,31 @@ class Chat {
   /** Claude sessions of the shown workspace: resume the newest in a shell, swap to another in Claude. */
   private bar = document.createElement("div");
   private sessions: SessionRow[] = [];
+  private sessSig = "";
   private sessKey = "";
   private sessAt = 0;
-  private pickOpen = false;
+  /** Which toolbar popover is currently open (at most one at a time). */
+  private openMenu: "none" | "history" | "more" | "kin" = "none";
+  /** Width tier of the toolbar, updated by ResizeObserver. */
+  private tier: BarTier = "medium";
+  private tierReady = false;
+  /** Last pane mode signature drawn in the toolbar. */
+  private barKey = "";
   /** A native session is starting: its buttons wait. */
   private starting = false;
   /** The tile last shown, to redraw the session bar when the pane's kind is known. */
   private shown: Tile | null = null;
   /** One tab per live pane in the workspace, in the order they first showed up. */
+  private tabsWrap = document.createElement("div");
   private tabsEl = document.createElement("div");
+  private tabsPrev = document.createElement("button");
+  private tabsNext = document.createElement("button");
   private panes: Tile[] = [];
   private order: string[] = [];
   private tabSig = "";
-  /** The pane the row last scrolled to, so a redraw for another pane's state leaves the scroll alone. */
-  private scrolledTo = "";
+  /** The pane and state the row last scrolled to, so a redraw for another pane's
+   *  state leaves the scroll alone, while the active tab growing brings it into view. */
+  private scrolledSig = "";
   /** A tab was opened: the sheet shows that pane. */
   onPick: (surface: string) => void = () => {};
 
@@ -178,14 +258,86 @@ class Chat {
     dot.className = "sheet-ws-dot";
     dot.setAttribute("aria-hidden", "true");
     this.wsEl.append(dot);
+    this.kinWrap.className = "sheet-kin-wrap";
+    this.kinWrap.hidden = true;
+    this.tabsWrap.className = "sheet-chat-tabs-wrap";
+    this.tabsPrev.type = "button";
+    this.tabsPrev.className = "sheet-chat-tabs-nav prev";
+    this.tabsPrev.title = "Show earlier tabs";
+    this.tabsPrev.setAttribute("aria-label", this.tabsPrev.title);
+    this.tabsPrev.hidden = true;
+    this.tabsPrev.append(mark("M6.5 2.5 3.5 5l3 2.5"));
+    this.tabsPrev.addEventListener("click", () => {
+      this.tabsEl.scrollBy({ left: -140, behavior: "smooth" });
+      window.setTimeout(() => this.clip(), 180);
+    });
+    this.tabsNext.type = "button";
+    this.tabsNext.className = "sheet-chat-tabs-nav next";
+    this.tabsNext.title = "Show later tabs";
+    this.tabsNext.setAttribute("aria-label", this.tabsNext.title);
+    this.tabsNext.hidden = true;
+    this.tabsNext.append(mark("M3.5 2.5 6.5 5l-3 2.5"));
+    this.tabsNext.addEventListener("click", () => {
+      this.tabsEl.scrollBy({ left: 140, behavior: "smooth" });
+      window.setTimeout(() => this.clip(), 180);
+    });
+    this.tabsWrap.append(this.tabsPrev, this.tabsEl, this.tabsNext);
     this.bar.className = "sheet-chat-sessions";
+    this.bar.dataset.tier = this.tier;
     this.bar.hidden = true;
-    // History is a popover: a press anywhere else closes it.
+    this.bar.append(this.wsEl, this.kinWrap, this.tabsWrap);
+    // Any toolbar popover closes on an outside press, outside focus (such as Cmd+K Palette
+    // or Cmd+B Bosun opening), or window blur.
     document.addEventListener("pointerdown", (e) => {
-      if (!this.pickOpen || !this.shown || (e.target as Element | null)?.closest?.(".sheet-chat-sess-list, .sheet-chat-hist")) return;
-      this.pickOpen = false;
+      if (this.openMenu === "none" || !this.shown) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.(".sheet-chat-sess-list, .sheet-chat-hist, .sheet-chat-more-menu, .sheet-chat-more, .sheet-kin-menu, .sheet-kin-btn")) return;
+      this.openMenu = "none";
       this.drawSessions(this.shown);
     });
+    document.addEventListener("focusin", (e) => {
+      if (this.openMenu === "none" || !this.shown) return;
+      if (this.bar.contains(e.target as Node | null)) return;
+      this.openMenu = "none";
+      this.drawSessions(this.shown);
+    });
+    window.addEventListener("blur", () => {
+      if (this.openMenu === "none" || !this.shown) return;
+      this.openMenu = "none";
+      this.drawSessions(this.shown);
+    });
+    // Escape inside the toolbar (trigger or popover, including menus whose items are all
+    // disabled) closes the popover before main.ts hides the window, without intercepting
+    // overlays outside the toolbar (Palette, Bosun, New Workspace).
+    this.bar.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || this.openMenu === "none" || !this.shown) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const trig = this.openMenu === "history" ? ".sheet-chat-hist" : this.openMenu === "more" ? ".sheet-chat-more" : ".sheet-kin-btn";
+      this.openMenu = "none";
+      this.drawSessions(this.shown);
+      this.bar.querySelector<HTMLButtonElement>(trig)?.focus();
+    });
+    // Track pane and tab-strip width so controls move into the overflow menu and tab fades stay current.
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.target === this.el) {
+            const w = entry.contentRect.width || this.el.clientWidth;
+            const next = tierOf(w, this.tier, !this.tierReady);
+            if (w > 0) this.tierReady = true;
+            if (next !== this.tier) {
+              this.tier = next;
+              this.bar.dataset.tier = next;
+              if (!this.bar.hidden && this.shown) this.redrawKeepingFocus(this.shown);
+            }
+          }
+        }
+        this.clip();
+      });
+      ro.observe(this.el);
+      ro.observe(this.tabsEl);
+    }
     this.tabsEl.className = "sheet-chat-tabs";
     this.tabsEl.setAttribute("role", "tablist");
     this.tabsEl.setAttribute("aria-label", "Panes in this workspace");
@@ -199,16 +351,6 @@ class Chat {
     });
     this.body.className = "sheet-chat-body";
     this.note.className = "sheet-chat-note";
-    // Its worktree in VS Code.
-    const code = document.createElement("button");
-    code.type = "button";
-    code.className = "sheet-btn icon sheet-chat-code";
-    code.title = "Open this worktree in VS Code";
-    code.setAttribute("aria-label", code.title);
-    code.append(mark("M3.5 2.5 1 5l2.5 2.5M6.5 2.5 9 5 6.5 7.5"));
-    code.addEventListener("click", () => void openInVSCode(this.shown?.cwd ?? "", (m) => (this.note.textContent = m)));
-    // No header of its own: the pane tab says the state, the sheet the workspace.
-    this.icons = [code];
     // Live by default; the plain text only when frames fail.
     const live = (on: boolean) => {
       this.term.el.hidden = !on;
@@ -223,7 +365,7 @@ class Chat {
     };
     this.term.onMode = () => {
       if (!this.shown) return;
-      this.drawSessions(this.shown);
+      this.redrawKeepingFocus(this.shown);
       this.drawPlain(this.shown);
     };
     this.plain.className = "sheet-chat-plain";
@@ -248,19 +390,26 @@ class Chat {
   /** Load the workspace's sessions when the pane or what it runs changes, and now and then. */
   private loadSessions(t: Tile): void {
     const key = `${t.workspace}|${t.surface}|${t.agent && t.state !== "ended" ? (t.state === "working" ? "busy" : "agent") : "shell"}`;
-    if (key === this.sessKey && Date.now() - this.sessAt < 15000) return;
+    const keyChanged = key !== this.sessKey;
+    if (!keyChanged && Date.now() - this.sessAt < 15000) return;
     this.sessKey = key;
     this.sessAt = Date.now();
-    this.pickOpen = false;
+    if (keyChanged && this.openMenu === "history") this.openMenu = "none";
     void invoke<SessionRow[]>("workspace_sessions", { workspace: t.workspace }).then(
       (rows) => {
         if (this.sessKey !== key) return;
+        const sig = JSON.stringify(rows);
+        if (!keyChanged && sig === this.sessSig) return;
+        this.sessSig = sig;
         this.sessions = rows;
-        this.drawSessions(t);
+        this.redrawKeepingFocus(t);
       },
       () => {
+        if (this.sessKey !== key) return;
+        if (!keyChanged && this.sessSig === "[]") return;
+        this.sessSig = "[]";
         this.sessions = [];
-        this.drawSessions(t);
+        this.redrawKeepingFocus(t);
       },
     );
   }
@@ -269,7 +418,7 @@ class Chat {
     try {
       await invoke("session_resume", { surfaceId: t.surface, sessionId: r.id, cwd: r.cwd });
       this.note.textContent = `Resuming ${r.id.slice(0, 8)}…`;
-      this.pickOpen = false;
+      this.openMenu = "none";
       this.sessAt = 0;
     } catch (e) {
       this.note.textContent = String(e);
@@ -287,7 +436,7 @@ class Chat {
     try {
       await invoke<string>("native_session", { workspaceId: t.workspace, cwd: r?.cwd || t.cwd, resume: r?.id ?? null });
       this.note.textContent = r ? `Resumed ${r.id.slice(0, 8)} as a native session` : "Started a native session";
-      this.pickOpen = false;
+      this.openMenu = "none";
       this.sessAt = 0;
     } catch (e) {
       this.note.textContent = String(e);
@@ -322,7 +471,7 @@ class Chat {
       this.want = await invoke<string>("chat_start", { workspaceId: t.workspace, cwd: r.cwd || t.cwd, harness: null, profile: null, model: null, resume: r.id });
       this.note.textContent = `Resumed ${r.id.slice(0, 8)} as a chat`;
       this.takeWant();
-      this.pickOpen = false;
+      this.openMenu = "none";
       this.sessAt = 0;
     } catch (e) {
       this.note.textContent = String(e);
@@ -359,7 +508,7 @@ class Chat {
           e.preventDefault();
           e.stopPropagation();
           this.note.textContent = "";
-          this.bar.querySelector<HTMLButtonElement>(".sheet-chat-handover")?.focus();
+          this.bar.querySelector<HTMLButtonElement>(".sheet-chat-handover, .sheet-chat-more")?.focus();
         });
         this.note.replaceChildren(document.createTextNode(m.slice(CONFIRM.length) + " "), go);
         this.starting = false;
@@ -417,8 +566,14 @@ class Chat {
     this.order = this.order.filter((s) => live.has(s));
     const panes = [...this.panes].sort((a, b) => this.order.indexOf(a.surface) - this.order.indexOf(b.surface));
     const views = panes.map((p) => ({ p, ...tabView(p) }));
+    const activeView = views.find((v) => v.p.surface === this.surface);
+    const activeSig = activeView ? `${activeView.p.surface}|${activeView.name}|${activeView.state}` : this.surface;
     const sig = JSON.stringify([this.surface, views.map((v) => [v.p.surface, v.cls, v.name, v.state, v.tip, v.vendor, v.ungated])]);
-    if (sig === this.tabSig) return this.scrollShown();
+    if (sig === this.tabSig) {
+      this.scrollShown(activeSig);
+      this.clip();
+      return;
+    }
     this.tabSig = sig;
     const focused = (document.activeElement as HTMLElement | null)?.closest?.(".sheet-chat-tab") as HTMLElement | null;
     const keep = focused && this.tabsEl.contains(focused) ? focused.dataset.surface : null;
@@ -456,18 +611,24 @@ class Chat {
       }),
     );
     if (keep) this.tabsEl.querySelector<HTMLElement>(`[data-surface="${CSS.escape(keep)}"]`)?.focus();
-    this.scrollShown();
+    this.scrollShown(activeSig);
+    if (this.clip()) this.tabsEl.querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
     this.clip();
+    requestAnimationFrame(() => {
+      this.scrollShown(activeSig);
+      if (this.clip()) this.tabsEl.querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+      this.clip();
+    });
   }
 
   /** Many panes scroll rather than crush. The shown tab is brought into view
-   *  once when it changes, not on every redraw (a row scrolled sideways by
-   *  hand stays put), and only once it exists in a row that is laid out. */
-  private scrollShown(): void {
-    if (this.scrolledTo === this.surface) return;
+   *  when it changes or its own status text grows, not on every redraw for
+   *  another pane, and only once it exists in a row that is laid out. */
+  private scrollShown(sig = this.surface): void {
+    if (this.scrolledSig === sig) return;
     const on = this.tabsEl.querySelector(".on");
     if (!on || this.tabsEl.clientWidth === 0) return;
-    this.scrolledTo = this.surface;
+    this.scrolledSig = sig;
     on.scrollIntoView({ inline: "nearest", block: "nearest" });
   }
 
@@ -487,15 +648,123 @@ class Chat {
     tabs[to].scrollIntoView({ inline: "nearest", block: "nearest" });
   }
 
-  /** Fade the edge the row runs past, so a clipped tab reads as more to scroll to. */
-  private clip(): void {
+  /** Fade the edge the row runs past and show a clickable chevron so hidden
+   *  sibling tabs remain discoverable at narrow widths. Returns true when a
+   *  chevron's visibility changed (narrowing or widening the scroll box). */
+  private clip(): boolean {
     const el = this.tabsEl;
-    el.classList.toggle("clip-l", el.scrollLeft > 1);
-    el.classList.toggle("clip-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    el.classList.toggle("clip-l", left);
+    el.classList.toggle("clip-r", right);
+    const changed = this.tabsPrev.hidden !== !left || this.tabsNext.hidden !== !right;
+    this.tabsPrev.hidden = !left;
+    this.tabsNext.hidden = !right;
+    return changed;
   }
 
-  /** The tab row's tools: + (a new native session), History ▾ (the workspace's
-   *  stored conversations), and Resume Claude on a shell with one to resume. */
+  /** Keyboard handling shared by the History, More, and Family popovers
+   *  (Escape is handled on this.bar so it also closes a popover while focus sits on its trigger). */
+  private bindMenuKeys(menu: HTMLElement, triggerSelector: string, t: Tile): void {
+    // Keep focus inside this.bar on any mousedown in the menu (matching Sheet.groupMenu),
+    // because macOS WebKit blurs buttons on press and would otherwise let Escape bubble to main.ts.
+    menu.addEventListener("mousedown", (e) => e.preventDefault());
+    menu.addEventListener("keydown", (e) => {
+      const its = [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+      const i = its.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === "Tab") {
+        // Restore focus to the trigger before default Tab traversal runs so focus
+        // advances cleanly from the toolbar instead of resetting to document.body.
+        this.openMenu = "none";
+        this.drawSessions(t);
+        this.bar.querySelector<HTMLButtonElement>(triggerSelector)?.focus();
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && its.length) {
+        e.preventDefault();
+        its[(i + (e.key === "ArrowDown" ? 1 : -1) + its.length) % its.length].focus();
+      } else if ((e.key === "Home" || e.key === "End") && its.length) {
+        e.preventDefault();
+        its[e.key === "Home" ? 0 : its.length - 1].focus();
+      }
+    });
+  }
+
+  /** Roving tabindex fallback for the right-side toolbar when native focusgroup is unavailable. */
+  private bindToolbarKeys(group: HTMLElement): void {
+    if ("focusGroup" in HTMLElement.prototype) return;
+    const btns = () => [...group.querySelectorAll<HTMLButtonElement>("button:not([hidden]):not(:disabled)")];
+    const items = btns();
+    items.forEach((b, i) => (b.tabIndex = i === 0 ? 0 : -1));
+    group.addEventListener("focusin", (e) => {
+      const target = (e.target as HTMLElement | null)?.closest?.("button") as HTMLButtonElement | null;
+      const cur = btns();
+      if (!target || !cur.includes(target)) return;
+      cur.forEach((b) => (b.tabIndex = b === target ? 0 : -1));
+    });
+    group.addEventListener("keydown", (e) => {
+      const cur = btns();
+      const i = cur.indexOf(document.activeElement as HTMLButtonElement);
+      if (i < 0 || !cur.length) return;
+      const rtl = getComputedStyle(group).direction === "rtl";
+      const step = e.key === "ArrowRight" ? (rtl ? -1 : 1) : e.key === "ArrowLeft" ? (rtl ? 1 : -1) : 0;
+      const to = step ? (i + step + cur.length) % cur.length : e.key === "Home" ? 0 : e.key === "End" ? cur.length - 1 : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cur.forEach((b, idx) => (b.tabIndex = idx === to ? 0 : -1));
+      cur[to].focus();
+    });
+  }
+
+  /** Draw the compact Family switcher button before the tabs when the workspace belongs to a plan family. */
+  private drawKinButton(t: Tile): void {
+    if (!this.kin) {
+      this.kinWrap.hidden = true;
+      this.kinWrap.replaceChildren();
+      return;
+    }
+    const { fam } = this.kin;
+    this.kinWrap.hidden = false;
+    const hadFocus = this.kinWrap.contains(document.activeElement);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sheet-btn sheet-kin-btn";
+    btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("aria-expanded", String(this.openMenu === "kin"));
+    btn.title = `Family: ${fam.parent} · ${fam.done}/${fam.total} done`;
+    btn.setAttribute("aria-label", `${btn.title}. Switch workspace`);
+    // Parent node connected down to two child nodes.
+    btn.append(mark("M3.8 1.4h2.4v2H3.8zM5 3.4v2M2.4 5.4h5.2M2.4 5.4v1.4M7.6 5.4v1.4M1.3 6.8h2.2v1.8H1.3zM6.5 6.8h2.2v1.8H6.5z"));
+    if (this.tier === "wide") {
+      const lbl = document.createElement("span");
+      lbl.className = "sheet-kin-btn-t";
+      lbl.textContent = `${fam.parent} · ${fam.done}/${fam.total}`;
+      btn.append(lbl);
+    } else if (this.tier === "medium") {
+      const lbl = document.createElement("span");
+      lbl.className = "sheet-kin-btn-t";
+      lbl.textContent = `${fam.done}/${fam.total}`;
+      btn.append(lbl);
+    }
+    btn.append(mark("M2.5 4 5 6.5 7.5 4"));
+    const openKin = () => {
+      this.openMenu = this.openMenu === "kin" ? "none" : "kin";
+      this.drawSessions(t);
+      (this.openMenu === "kin" && this.bar.querySelector<HTMLButtonElement>(".sheet-kin-menu button:not(:disabled)") ||
+        this.bar.querySelector<HTMLButtonElement>(".sheet-kin-btn"))?.focus();
+    };
+    btn.addEventListener("click", openKin);
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown") return;
+      e.preventDefault();
+      if (this.openMenu !== "kin") openKin();
+      else this.bar.querySelector<HTMLButtonElement>(".sheet-kin-menu button:not(:disabled)")?.focus();
+    });
+    this.kinWrap.replaceChildren(btn);
+    if (hadFocus && this.openMenu !== "kin") btn.focus();
+  }
+
+  /** One-row pane toolbar: swatch, optional family switcher, pane tabs on the
+   *  left; primary tools, History, side column, and overflow menu on the right. */
   private drawSessions(t: Tile): void {
     const inShell = !t.agent || t.state === "ended";
     // A bare shell's resume opens what new sessions open as, except where a
@@ -503,62 +772,53 @@ class Chat {
     const shellChat = inShell && newView === "chat" && !this.noChat.has(t.cwd);
     const rows = this.sessions;
     const name = (r: SessionRow) => `${r.label || r.id.slice(0, 8)} · ${ageOf(r.updated)}`;
+    const wide = this.tier === "wide";
+    const narrow = this.tier === "narrow";
     this.bar.hidden = false;
-    // A native session (a real terminal here, in tmux) can always be started.
-    const fresh = document.createElement("button");
-    fresh.type = "button";
-    fresh.className = "sheet-btn icon sheet-chat-new";
-    fresh.title = "New native session: Claude in tmux, a real terminal here";
-    fresh.setAttribute("aria-label", fresh.title);
-    fresh.append(mark("M5 2v6M2 5h6"));
-    fresh.addEventListener("click", () => void this.native(t));
-    // A start takes seconds: one at a time.
-    fresh.disabled = this.starting;
-    // A chat: Claude headless, its feed and composer here.
-    const talk = document.createElement("button");
-    talk.type = "button";
-    talk.className = "sheet-btn icon sheet-chat-talk";
-    talk.title = "New chat: Claude as a conversation, with a composer";
-    talk.setAttribute("aria-label", talk.title);
-    talk.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"));
-    talk.addEventListener("click", () => void this.chat(t));
-    talk.disabled = this.starting;
-    const tools: HTMLElement[] = [fresh, talk];
-    // A chat pane: its relay's terminal beside the feed, on and off.
-    if (t.view === "chat") {
-      const on = this.term.termShown();
-      const tty = document.createElement("button");
-      tty.type = "button";
-      tty.className = "sheet-btn sheet-chat-tty" + (on ? " on" : "");
-      tty.setAttribute("aria-pressed", String(on));
-      tty.title = on ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane";
-      tty.append(mark("M2 3l2.5 2L2 7M5.5 7.5H8"), document.createTextNode(on ? "Hide terminal" : "Show terminal"));
-      tty.addEventListener("click", () => {
-        this.term.toggleTerm();
-        this.bar.querySelector<HTMLButtonElement>(".sheet-chat-tty")?.focus();
+    this.bar.dataset.tier = this.tier;
+    this.drawKinButton(t);
+
+    const tools: HTMLElement[] = [];
+    const overflowPane: HTMLButtonElement[] = [];
+    const overflowNew: HTMLButtonElement[] = [];
+    const overflowWs: HTMLButtonElement[] = [];
+
+    const menuBtn = (
+      iconD: string,
+      label: string,
+      title: string,
+      run: () => void,
+      opts: { disabled?: boolean; checked?: boolean } = {},
+    ): HTMLButtonElement => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "sheet-chat-more-item";
+      if (opts.checked !== undefined) {
+        b.setAttribute("role", "menuitemcheckbox");
+        b.setAttribute("aria-checked", String(opts.checked));
+      } else {
+        b.setAttribute("role", "menuitem");
+      }
+      b.title = title;
+      b.disabled = !!opts.disabled;
+      const lbl = document.createElement("span");
+      lbl.className = "sheet-chat-more-lbl";
+      lbl.textContent = label;
+      b.append(mark(iconD), lbl);
+      if (opts.checked) {
+        const chk = mark("M2 5.5 4.2 7.5 8 3");
+        chk.classList.add("sheet-chat-more-chk");
+        b.append(chk);
+      }
+      b.addEventListener("click", () => {
+        this.openMenu = "none";
+        this.drawSessions(t);
+        run();
       });
-      tools.push(tty);
-      // The same session as claude's own terminal, in this pane.
-      const hand = document.createElement("button");
-      hand.type = "button";
-      hand.className = "sheet-btn sheet-chat-handover";
-      hand.title = "Open this chat as a terminal, in the same pane: Claude's own screen, the same session";
-      hand.append(mark("M2 2.5h6v5H2zM3.5 4.5l1 1-1 1"), document.createTextNode("Switch to terminal"));
-      hand.disabled = this.starting;
-      hand.addEventListener("click", () => void this.toTerminal(t, false));
-      tools.push(hand);
-    } else if (!inShell && /^claude$/i.test(t.agent ?? "")) {
-      // A terminal Claude: the same session as a chat, at its idle prompt.
-      const back = document.createElement("button");
-      back.type = "button";
-      back.className = "sheet-btn sheet-chat-reopen";
-      back.title = t.state === "idle" ? "Reopen this session as a chat, in the same pane" : "Reopen as a chat once Claude is idle at its prompt";
-      back.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"), document.createTextNode("Switch to chat"));
-      back.disabled = this.starting || t.state === "working";
-      back.addEventListener("click", () => void this.toChat(t));
-      tools.push(back);
-    }
-    // What the history menu holds besides the conversations.
+      return b;
+    };
+
+    // Bare shell primary action: Resume Claude / Resume as chat.
     const items: HTMLButtonElement[] = [];
     const item = (label: string, title: string, run: () => void, off = false) => {
       const b = document.createElement("button");
@@ -571,12 +831,11 @@ class Chat {
       b.addEventListener("click", run);
       items.push(b);
     };
-
     if (inShell && rows.length) {
       const go = document.createElement("button");
       go.type = "button";
       go.className = "sheet-btn primary sheet-chat-resume";
-      go.textContent = shellChat ? "Resume as chat" : "Resume Claude";
+      go.textContent = narrow ? "Resume" : shellChat ? "Resume as chat" : "Resume Claude";
       go.title = shellChat ? `Resume ${name(rows[0])} as a new chat pane` : `claude --resume ${rows[0].id} (${name(rows[0])})`;
       go.addEventListener("click", () => void (shellChat ? this.shellResume(t, rows[0]) : this.resume(t, rows[0])));
       tools.push(go);
@@ -587,33 +846,171 @@ class Chat {
       item(`Resume natively · ${name(rows[0])}`, `claude --resume ${rows[0].id}, in a tmux session: a real terminal here`,
         () => void this.native(t, rows[0]), this.starting);
     }
+
+    // Pane view controls: Split terminal toggle (chat) or Switch to chat (terminal Claude).
+    const termOn = t.view === "chat" && this.term.termShown();
+    if (t.view === "chat") {
+      if (!narrow) {
+        const tty = document.createElement("button");
+        tty.type = "button";
+        tty.className = "sheet-btn sheet-chat-tty" + (termOn ? " on" : "");
+        tty.setAttribute("aria-pressed", String(termOn));
+        tty.title = termOn ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane";
+        tty.append(mark("M2 3l2.5 2L2 7M5.5 7.5H8"), document.createTextNode("Split terminal"));
+        tty.addEventListener("click", () => {
+          this.term.toggleTerm();
+          this.bar.querySelector<HTMLButtonElement>(".sheet-chat-tty, .sheet-chat-more")?.focus();
+        });
+        tools.push(tty);
+      } else {
+        overflowPane.push(
+          menuBtn(
+            "M2 3l2.5 2L2 7M5.5 7.5H8",
+            "Split terminal",
+            termOn ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane",
+            () => {
+              this.term.toggleTerm();
+              this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more")?.focus();
+            },
+            { checked: termOn },
+          ),
+        );
+      }
+      if (wide) {
+        const hand = document.createElement("button");
+        hand.type = "button";
+        hand.className = "sheet-btn sheet-chat-handover";
+        hand.title = "Open this chat as a terminal, in the same pane: Claude's own screen, the same session";
+        hand.append(mark("M2 2.5h6v5H2zM3.5 4.5l1 1-1 1"), document.createTextNode("Switch to terminal"));
+        hand.disabled = this.starting;
+        hand.addEventListener("click", () => void this.toTerminal(t, false));
+        tools.push(hand);
+      } else {
+        overflowPane.push(
+          menuBtn(
+            "M2 2.5h6v5H2zM3.5 4.5l1 1-1 1",
+            "Switch to terminal",
+            "Open this chat as a terminal, in the same pane: Claude's own screen, the same session",
+            () => void this.toTerminal(t, false),
+            { disabled: this.starting },
+          ),
+        );
+      }
+    } else if (!inShell && /^claude$/i.test(t.agent ?? "")) {
+      const tip = t.state === "idle" ? "Reopen this session as a chat, in the same pane" : "Reopen as a chat once Claude is idle at its prompt";
+      const off = this.starting || t.state === "working";
+      if (!narrow) {
+        const back = document.createElement("button");
+        back.type = "button";
+        back.className = "sheet-btn sheet-chat-reopen";
+        back.title = tip;
+        back.append(mark("M2 2.5h6v4H5L3 8V6.5H2z"), document.createTextNode("Switch to chat"));
+        back.disabled = off;
+        back.addEventListener("click", () => void this.toChat(t));
+        tools.push(back);
+      } else {
+        overflowPane.push(menuBtn("M2 2.5h6v4H5L3 8V6.5H2z", "Switch to chat", tip, () => void this.toChat(t), { disabled: off }));
+      }
+    }
+
+    // History button: always directly reachable on the toolbar.
     const hist = document.createElement("button");
     hist.type = "button";
     hist.className = "sheet-btn sheet-chat-hist";
     hist.setAttribute("aria-haspopup", "menu");
-    hist.setAttribute("aria-expanded", String(this.pickOpen));
+    hist.setAttribute("aria-expanded", String(this.openMenu === "history"));
     hist.append(document.createTextNode(rows.length ? `History (${rows.length})` : "History"), mark("M2.5 4 5 6.5 7.5 4"));
     hist.title = rows.length ? "This workspace's Claude conversations: resume one in the shown pane" : "No stored conversations in this workspace yet";
     hist.disabled = !rows.length && !items.length;
-    hist.addEventListener("click", () => {
-      if (!this.pickOpen) void readView().then(() => this.pickOpen && this.drawSessions(t));
-      this.pickOpen = !this.pickOpen;
+    const toggleHist = () => {
+      if (this.openMenu !== "history") {
+        const before = newView;
+        void readView().then(() => {
+          if (this.openMenu === "history" && newView !== before) this.redrawKeepingFocus(t);
+        });
+      }
+      this.openMenu = this.openMenu === "history" ? "none" : "history";
       this.drawSessions(t);
-      // The redraw replaced this button: focus goes to the menu, or back to History.
-      (this.pickOpen && this.bar.querySelector<HTMLButtonElement>(".sheet-chat-sess-list button:not(:disabled)") ||
+      (this.openMenu === "history" && this.bar.querySelector<HTMLButtonElement>(".sheet-chat-sess-list button:not(:disabled)") ||
         this.bar.querySelector<HTMLButtonElement>(".sheet-chat-hist"))?.focus();
+    };
+    hist.addEventListener("click", toggleHist);
+    hist.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" || hist.disabled) return;
+      e.preventDefault();
+      if (this.openMenu !== "history") toggleHist();
+      else this.bar.querySelector<HTMLButtonElement>(".sheet-chat-sess-list button:not(:disabled)")?.focus();
     });
     tools.push(hist);
-    // The pane's tools wrap as one group: a tab label that grows (needs you
-    // · 4m) moves all of them to the next row, never one at a time.
+
+    // Secondary creation and workspace tools stay labeled inside the overflow menu
+    // across all widths so the toolbar stays calm and consistent.
+    overflowNew.push(
+      menuBtn("M2 2.5h6v4H5L3 8V6.5H2z", "New chat", "New chat: Claude as a conversation, with a composer", () => void this.chat(t), { disabled: this.starting }),
+      menuBtn("M5 2v6M2 5h6", "New terminal", "New native session: Claude in tmux, a real terminal here", () => void this.native(t), { disabled: this.starting }),
+    );
+    overflowWs.push(
+      menuBtn("M3.5 2.5 1 5l2.5 2.5M6.5 2.5 9 5 6.5 7.5", "Open worktree in VS Code", "Open this worktree in VS Code",
+        () => void openInVSCode(this.shown?.cwd ?? "", (m) => (this.note.textContent = m))),
+    );
+    const sep = document.createElement("span");
+    sep.className = "sheet-chat-sep";
+    sep.setAttribute("role", "separator");
+    sep.setAttribute("aria-orientation", "vertical");
+    tools.push(sep);
+    if (this.extra) {
+      tools.push(this.extra.wake);
+      if (!this.extra.lookout.hidden) {
+        const lk = this.extra.lookout;
+        overflowWs.push(menuBtn("M2 2.5h6v5H2zM3.5 5h3", lk.textContent || "Show in Lookout", lk.title, () => lk.click()));
+      }
+      if (!this.extra.away.hidden) {
+        const aw = this.extra.away;
+        overflowWs.push(menuBtn("M3 7 7 3M4 3h3v3", aw.title || "Open elsewhere", aw.title, () => aw.click()));
+      }
+    }
+    // Overflow trigger button (trailing item in toolbar).
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "sheet-btn icon sheet-chat-more" + (narrow && termOn ? " has-active" : "");
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", String(this.openMenu === "more"));
+    more.title = narrow && termOn ? "More pane actions (terminal is open)" : "More pane actions";
+    more.setAttribute("aria-label", more.title);
+    more.append(mark("M2.2 5h.1M5 5h.1M7.8 5h.1"));
+    const toggleMore = () => {
+      this.openMenu = this.openMenu === "more" ? "none" : "more";
+      this.drawSessions(t);
+      (this.openMenu === "more" && this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more-menu button:not(:disabled)") ||
+        this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more"))?.focus();
+    };
+    more.addEventListener("click", toggleMore);
+    more.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown") return;
+      e.preventDefault();
+      if (this.openMenu !== "more") toggleMore();
+      else this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more-menu button:not(:disabled)")?.focus();
+    });
+    tools.push(more);
+
     const group = document.createElement("div");
     group.className = "sheet-chat-tools";
+    group.setAttribute("role", "toolbar");
+    group.setAttribute("aria-label", "Pane tools");
+    group.setAttribute("focusgroup", "toolbar wrap");
     group.append(...tools);
-    const parts: HTMLElement[] = [group, ...this.icons, ...this.extra];
-    if (this.pickOpen && !hist.disabled) {
+    this.bindToolbarKeys(group);
+
+    const parts: HTMLElement[] = [];
+    if (this.extra) parts.push(this.extra.say);
+    parts.push(group);
+
+    // History popover.
+    if (this.openMenu === "history" && !hist.disabled) {
       const list = document.createElement("div");
       list.className = "sheet-chat-sess-list";
       list.setAttribute("role", "menu");
+      list.setAttribute("aria-label", "Conversation history");
       list.append(...items);
       const busy = !inShell && t.state === "working";
       const asChat = t.view === "chat";
@@ -628,14 +1025,10 @@ class Chat {
         b.setAttribute("role", "menuitem");
         b.textContent = (mine(r) ? "● " : "") + name(r);
         if (asChat) {
-          // A chat pane's own session runs here already; another comes back
-          // as a new chat beside it.
           b.title = mine(r) ? "This chat runs it" : `Resume as a new chat\n${r.id}\n${r.cwd}`;
           b.disabled = mine(r) || this.starting;
           b.addEventListener("click", () => void this.chatResume(t, r));
         } else if (shellChat) {
-          // A bare shell, and new sessions open as chats: a row comes back
-          // as a chat; "in terminal" types it into this shell.
           b.title = `Resume as a new chat\n${r.id}\n${r.cwd}`;
           b.disabled = this.starting;
           b.addEventListener("click", () => void this.shellResume(t, r));
@@ -644,7 +1037,6 @@ class Chat {
           b.disabled = busy;
           b.addEventListener("click", () => void this.resume(t, r));
         }
-        // The other kind: a terminal from a chat pane, a chat from a terminal.
         const alt = document.createElement("button");
         alt.type = "button";
         alt.className = "sheet-chat-sess alt";
@@ -652,7 +1044,6 @@ class Chat {
         alt.textContent = asChat ? "new terminal" : shellChat ? "in this shell" : "new chat";
         alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : shellChat ? `claude --resume ${r.id.slice(0, 8)}, typed into this shell` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
         alt.setAttribute("aria-label", `${name(r)}: ${alt.title}`);
-        // This pane's own session runs here already: one session, one place.
         const here = mine(r) && (asChat || !inShell);
         if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Switch to chat moves it";
         alt.disabled = here || this.starting;
@@ -660,26 +1051,72 @@ class Chat {
         row.append(b, alt);
         list.append(row);
       }
-      // Escape closes the menu and goes back to its button; arrows walk it.
-      list.addEventListener("keydown", (e) => {
-        const its = [...list.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-        const i = its.indexOf(document.activeElement as HTMLButtonElement);
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          this.pickOpen = false;
-          this.drawSessions(t);
-          this.bar.querySelector<HTMLButtonElement>(".sheet-chat-hist")?.focus();
-        } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && its.length) {
-          e.preventDefault();
-          its[(i + (e.key === "ArrowDown" ? 1 : -1) + its.length) % its.length].focus();
-        }
-      });
+      this.bindMenuKeys(list, ".sheet-chat-hist", t);
       parts.push(list);
     }
-    // The tab row stays attached: moving it would drop a tab's focus and scroll.
-    if (this.tabsEl.parentElement !== this.bar) this.bar.prepend(this.tabsEl);
-    while (this.tabsEl.nextSibling) this.tabsEl.nextSibling.remove();
+
+    // Overflow popover.
+    if (this.openMenu === "more") {
+      const menu = document.createElement("div");
+      menu.className = "sheet-chat-more-menu";
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", "More pane actions");
+      const groups = [overflowPane, overflowNew, overflowWs].filter((g) => g.length > 0);
+      groups.forEach((g, idx) => {
+        if (idx > 0) {
+          const hr = document.createElement("hr");
+          hr.setAttribute("aria-hidden", "true");
+          menu.append(hr);
+        }
+        menu.append(...g);
+      });
+      this.bindMenuKeys(menu, ".sheet-chat-more", t);
+      parts.push(menu);
+    }
+
+    // Family switcher popover.
+    if (this.openMenu === "kin" && this.kin) {
+      const { fam, member } = this.kin;
+      const menu = document.createElement("div");
+      menu.className = "sheet-kin-menu";
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", `Plan family ${fam.parent}`);
+      const head = document.createElement("div");
+      head.className = "sheet-kin-menu-h";
+      head.textContent = `Family · ${fam.parent} · ${fam.done}/${fam.total} done`;
+      menu.append(head);
+      for (const m of fam.members) {
+        const here = m === member || m.slug === member.slug;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `sheet-kin-menu-item${here ? " here" : ""}${m.phase === "done" ? " done" : ""}`;
+        b.setAttribute("role", "menuitem");
+        const st = memberState(fam, m);
+        const nm = document.createElement("span");
+        nm.className = "sheet-kin-menu-name";
+        nm.textContent = (here ? "● " : "") + (m.role === "parent" ? `${m.slug} (parent)` : m.slug);
+        const sub = document.createElement("span");
+        sub.className = "sheet-kin-menu-st";
+        sub.textContent = st;
+        b.append(nm, sub);
+        b.title = m.ws ? `${m.slug} · ${st}` : `${m.slug} has no open workspace`;
+        b.disabled = !m.ws || here;
+        if (here) b.setAttribute("aria-current", "true");
+        b.addEventListener("click", () => {
+          if (!m.ws) return;
+          this.openMenu = "none";
+          this.drawSessions(t);
+          this.onKinPick(m.ws);
+        });
+        menu.append(b);
+      }
+      this.bindMenuKeys(menu, ".sheet-kin-btn", t);
+      parts.push(menu);
+    }
+
+    // Keep wsEl, kinWrap, and tabsWrap attached so a focused tab never loses focus or scroll.
+    if (this.tabsWrap.parentElement !== this.bar) this.bar.prepend(this.wsEl, this.kinWrap, this.tabsWrap);
+    while (this.tabsWrap.nextSibling) this.tabsWrap.nextSibling.remove();
     this.bar.append(...parts);
     this.drawTabs();
   }
@@ -704,15 +1141,24 @@ class Chat {
       return;
     }
     if (t.surface === this.want) this.want = "";
+    const switched = t.surface !== this.surface;
+    if (switched && this.openMenu !== "none") this.openMenu = "none";
     this.shown = t;
     this.surface = t.surface;
     this.panes = panes.some((p) => p.surface === t.surface) ? panes : [t, ...panes];
-    // The row carries the tabs and icons: draw it now, sessions fill in when they load.
-    if (this.bar.hidden) this.drawSessions(t);
+    // The row carries the tabs and tools: draw it now, sessions fill in when they load.
+    const w = this.el.clientWidth;
+    const tier = tierOf(w, this.tier, !this.tierReady);
+    if (w > 0) this.tierReady = true;
+    const tierChanged = tier !== this.tier;
+    if (tierChanged) this.tier = tier;
+    const barKey = `${t.surface}|${t.view ?? ""}|${t.view === "chat" ? "" : t.state === "working" ? "w" : !t.agent || t.state === "ended" ? "s" : "a"}`;
+    const modeChanged = barKey !== this.barKey;
+    if (modeChanged) this.barKey = barKey;
+    if (this.bar.hidden || tierChanged || modeChanged) this.redrawKeepingFocus(t);
     else this.drawTabs();
     // The workspace's swatch leads the row, whatever redrew the rest of it.
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
-    if (this.bar.firstChild !== this.wsEl) this.bar.prepend(this.wsEl);
     this.term.show(t.surface, t.view === "chat" ? { cwd: t.cwd } : undefined);
     this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
     this.term.agentState(t.state, t.since);
@@ -919,7 +1365,11 @@ export class Sheet {
       const id = this.page?.path.startsWith("/review/") ? this.page.path.slice("/review/".length).split(/[?#]/)[0] : "";
       if (id) window.dispatchEvent(new CustomEvent("seamux:review-in-lookout", { detail: { id } }));
     });
-    this.chat.adopt([this.say, this.wakeBtn, inLookout, toAway]);
+    this.chat.adopt({ say: this.say, wake: this.wakeBtn, lookout: inLookout, away: toAway });
+    this.chat.onKinPick = (ws) => {
+      this.enter({ workspace: ws });
+      this.onPlace(ws);
+    };
     this.body.className = "sheet-body";
     this.pageEl.className = "sheet-page";
     this.tabsEl.className = "sheet-tabs";
@@ -1141,6 +1591,7 @@ export class Sheet {
     if (v?.families) this.families = v.families;
     if (!this.el.hidden) {
       this.drawChat();
+      this.drawKin();
       this.syncTabs();
     }
   }
@@ -1173,12 +1624,14 @@ export class Sheet {
     return this.place.dir ?? this.tile()?.cwd ?? "";
   }
 
-  /** The family strip: the parent and every child, each a click to its workspace. */
+  /** The family strip: folded into the pane toolbar when a pane is shown,
+   *  or drawn across the top when no pane is shown yet. */
   private drawKin(): void {
     const ws = this.workspace();
     const kin = ws ? familyOf(this.families, ws) : undefined;
-    this.kin.hidden = !kin;
-    if (!kin) return;
+    this.chat.setKin(kin ?? null);
+    this.kin.hidden = !kin || this.body.classList.contains("with-chat");
+    if (this.kin.hidden || !kin) return;
     const { fam, member } = kin;
     const label = document.createElement("span");
     label.className = "sheet-kin-label";
@@ -1264,7 +1717,9 @@ export class Sheet {
   private drawChat(): void {
     const t = this.tile();
     this.paintWs();
+    const hadChat = this.body.classList.contains("with-chat");
     this.body.classList.toggle("with-chat", !!t);
+    if (hadChat !== !!t) this.drawKin();
     this.fold();
     if (t) this.chat.show(t, this.paneTiles());
     // The chat's workflow views follow this pane, in this sheet. Read again:
@@ -1791,6 +2246,7 @@ export class Sheet {
     if (waits) this.wakeBtn.title += ` · ${waits} waiting on you`;
     this.wakeBtn.classList.toggle("waiting", waits > 0);
     this.wakeBtn.setAttribute("aria-label", this.wakeBtn.title);
+    this.wakeBtn.setAttribute("aria-pressed", String(!folded));
     this.wakeBtn.classList.toggle("on", !folded);
     this.wakeBtn.hidden = !this.body.classList.contains("with-chat");
   }
@@ -2176,10 +2632,14 @@ export class Sheet {
    *  folded it is the pane, which has nowhere else to go, and the icon hides. */
   private drawAway(folded = this.body.classList.contains("page-folded")): void {
     const label = folded ? "" : awayLabel(this.away ?? pageAway(this.page));
-    this.awayBtn.hidden = !label;
-    this.lookoutBtn.hidden = folded || !this.page?.path.startsWith("/review/");
+    const hideAway = !label;
+    const hideLookout = folded || !this.page?.path.startsWith("/review/");
+    const changed = this.awayBtn.hidden !== hideAway || this.lookoutBtn.hidden !== hideLookout || this.awayBtn.title !== label;
+    this.awayBtn.hidden = hideAway;
+    this.lookoutBtn.hidden = hideLookout;
     this.awayBtn.title = label;
     this.awayBtn.setAttribute("aria-label", label);
+    if (changed) this.chat.syncExtra();
   }
 
   private async elsewhere(): Promise<void> {
