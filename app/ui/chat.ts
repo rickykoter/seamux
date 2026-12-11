@@ -626,10 +626,13 @@ export class ChatView {
     }, { passive: true });
     this.feed.addEventListener("touchmove", (e) => {
       const y = e.touches[0]?.clientY;
-      if (this.touchY !== null && y !== undefined && y > this.touchY + 2 && this.pinned && this.feed.scrollHeight > this.feed.clientHeight + 1 && !innerHandlesScroll(e.target, this.feed, -1)) {
+      if (y === undefined) return;
+      if (this.touchY === null || y < this.touchY) {
+        this.touchY = y;
+      } else if (y > this.touchY + 2 && this.pinned && this.feed.scrollHeight > this.feed.clientHeight + 1 && !innerHandlesScroll(e.target, this.feed, -1)) {
         this.unpin();
+        this.touchY = y;
       }
-      if (y !== undefined) this.touchY = y;
     }, { passive: true });
     for (const end of ["touchend", "touchcancel"]) this.feed.addEventListener(end, () => (this.touchY = null), { passive: true });
     this.feed.addEventListener("keydown", (e) => {
