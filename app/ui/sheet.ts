@@ -1591,6 +1591,7 @@ export class Sheet {
     if (v?.families) this.families = v.families;
     if (!this.el.hidden) {
       this.drawChat();
+      this.drawKin();
       this.syncTabs();
     }
   }
