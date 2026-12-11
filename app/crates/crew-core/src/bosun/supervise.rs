@@ -264,10 +264,26 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
             // A chat Bosun's /clear would reach claude -p as a prompt, so
             // nothing is sent; the day is still marked, or every tick would
             // pick the reset again and the queue behind it would never go.
+            // A chat has no /clear: the new day's conversation is a restart
+            // on a fresh session. The kept session is dropped, then the
+            // relay quits; run() starts claude again with a new id.
+            // The state is saved before the quit (run() reads it as soon as
+            // claude exits); a quit that fails puts it back and leaves the
+            // day unmarked, so the next tick tries again.
             Action::Clear if crate::deliver::chat_socket_in(&files, &pane).is_some() => {
-                let _ = std::fs::write(dir.join(RESET_DAY), &today);
-                warn("chat-clear", "bosun: the Bosun runs as a chat, which /clear can't reset; today's reset is skipped (start it in a terminal for the daily reset)");
-                continue;
+                let was = State::load(&dir);
+                let _ = State { session: String::new(), day: today.clone() }.save(&dir);
+                match restart(&pane) {
+                    Ok(()) => {
+                        let _ = std::fs::write(dir.join(RESET_DAY), &today);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        let _ = was.save(&dir);
+                        warn("chat-reset", &format!("bosun: the new day's restart failed, tried again next tick: {e}"));
+                        continue;
+                    }
+                }
             }
             Action::Clear => type_line(&target, "/clear").inspect(|()| {
                 let _ = std::fs::write(dir.join(RESET_DAY), &today);
@@ -283,8 +299,54 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
     }
 }
 
+/// Stop the Bosun's Claude so `run` starts it again, as bosun.json and
+/// state.json now say: the relay's quit for a chat, /exit typed for a
+/// terminal. Only while Claude is idle (the caller checks).
+pub fn restart(pane: &str) -> Result<(), String> {
+    match crate::deliver::chat_socket_in(&crate::status::pane_dir(), pane) {
+        Some(sock) => {
+            let mut c = crate::deliver::Conn::open(&sock, "bosun")?;
+            // The ok can lose the race with claude's exit closing the socket.
+            let _ = c.call("quit", serde_json::json!({"op": "quit"}));
+            Ok(())
+        }
+        None => {
+            let t = tmux::TmuxBackend::default().target(pane)?.ok_or("the Bosun's pane is gone")?;
+            // A person's half-typed prompt is never typed after, as for the queue.
+            if screen(&t).as_deref().and_then(input_empty) == Some(false) {
+                return Err("something is typed in the Bosun's prompt: send it or clear it, then switch".into());
+            }
+            type_line(&t, "/exit")
+        }
+    }
+}
+
+/// Record in the Bosun pane's file whether it runs as a chat, so the app
+/// and deliver_line treat it as one (a chat pane's mark does the same).
+fn mark_view(pane: &str, chat: bool) {
+    let Some(ws) = crate::ident::workspace_id() else { return };
+    crate::status::update(&crate::status::pane_dir(), &ws, pane, "", now_ms(), |p| p.view = chat.then(|| "chat".to_string()));
+}
+
+/// The Bosun's command for one run of Claude with `args` in `root`: claude
+/// itself in the terminal, or claude behind a chat relay for `pane`.
+pub fn claude_command(seamux: &str, pane: &str, root: &Path, args: &[String], chat: bool) -> Command {
+    if !chat {
+        let mut c = Command::new("claude");
+        c.args(args).current_dir(root);
+        return c;
+    }
+    let mut c = Command::new(seamux);
+    c.args(["chat-relay", "--pane", pane, "--cwd"]).arg(root).args(["--", "claude"]);
+    c.args(crate::harness::chat_args(seamux)).args(args);
+    c.env("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "true").current_dir(root);
+    c
+}
+
 /// Run Claude in the pane until `seamux bosun stop` ends it: start it,
-/// and start it again on the same conversation whenever it exits.
+/// and start it again on the same conversation whenever it exits. It runs
+/// as a chat or in the terminal as bosun.json's view says, read anew each
+/// start, so a switch is a restart.
 pub fn run() -> i32 {
     let Some(pane) = crate::py::env_or("SEAMUX_PANE_ID") else {
         eprintln!("bosun run: no SEAMUX_PANE_ID: this runs in the Bosun's pane (seamux bosun ensure starts it)");
@@ -317,8 +379,10 @@ pub fn run() -> i32 {
             let (pane, dir, running) = (pane.clone(), dir.clone(), running.clone());
             thread::spawn(move || tick_loop(pane, dir, running))
         };
+        let chat = cfg.view() == "chat";
+        mark_view(&pane, chat);
         let started = Instant::now();
-        let status = Command::new("claude").args(&args).current_dir(&cfg.root).status();
+        let status = claude_command(&seamux, &pane, &cfg.root, &args, chat).status();
         running.store(false, Ordering::SeqCst);
         let _ = ticker.join();
         if let Err(e) = status {
@@ -384,8 +448,23 @@ mod tests {
         p
     }
 
+    #[test]
+    fn a_chat_bosun_runs_claude_behind_a_relay_with_its_own_args() {
+        let args = vec!["--resume".to_string(), "S1".to_string(), "--settings".to_string(), "/b/settings.json".to_string()];
+        let c = claude_command("/bin/seamux", "P1", Path::new("/u/code"), &args, true);
+        let argv: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(c.get_program(), "/bin/seamux");
+        assert_eq!(argv[..6], ["chat-relay", "--pane", "P1", "--cwd", "/u/code", "--"]);
+        assert_eq!(argv[6], "claude");
+        assert!(argv.windows(2).any(|w| w == ["--permission-prompt-tool", "stdio"]), "{argv:?}");
+        assert!(argv.ends_with(&args), "the Bosun's own args last: {argv:?}");
+        let t = claude_command("/bin/seamux", "P1", Path::new("/u/code"), &args, false);
+        assert_eq!(t.get_program(), "claude");
+        assert_eq!(t.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), args);
+    }
+
     fn cfg() -> Config {
-        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![] }
+        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], view: None }
     }
 
     #[test]

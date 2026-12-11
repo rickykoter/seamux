@@ -2,7 +2,7 @@
 // rail's days and cards, the whistle's mood and what ⌘B does. A pure
 // module, which Node runs as TypeScript.
 import {
-  ago, askAgain, askText, card, detailRepeatsLine, needsCount, reportExtra, reportOf, statusLabel, chipTitle, chips, hits, dayBefore, dayLabel, daysToLoad, dropAct, filterRail, firstLine, freshIds, fromLabel, kindLabel, landed, matchedWhere, matches,
+  viewSwitch, ago, askAgain, askText, card, detailRepeatsLine, needsCount, reportExtra, reportOf, statusLabel, chipTitle, chips, hits, dayBefore, dayLabel, daysToLoad, dropAct, filterRail, firstLine, freshIds, fromLabel, kindLabel, landed, matchedWhere, matches,
   mdBlocks, mdInline, mood, newerAnswers, olderDays, outboxBad, outboxError, outboxItems, pendingNote, rail, recheck, reviewAsk, sameQuestion, sourceRow, sourceTarget, tilde, workspaceAsk,
   type Entry, type LogPage,
 } from "./bosun_model.ts";
@@ -239,6 +239,20 @@ const bad = outboxBad({ items: [], bad: [{ id: "beef01", sha, why: "beef01: not 
 ok("a broken outbox file reads with the sha a drop needs", bad.length === 1 && bad[0].id === "beef01" && bad[0].why.includes("not JSON"), bad);
 ok("a send for an item already gone says so", outboxError("no outbox item 3fa9c1 (seamux bosun outbox list)").includes("no longer waiting"));
 ok("any other error is shown as it is", outboxError("no repo shop") === "no repo shop");
+
+// The view switch: the other way from what runs; only an idle Bosun switches.
+{
+  const base = { backend: "tmux", tmux: true, known: true, live: true, pane: "P" };
+  const t = viewSwitch({ ...base, state: "idle", view: "terminal", want: "terminal" }, false);
+  ok("a terminal Bosun offers chat", t.label === "Switch to chat" && t.to === "chat" && t.off === "", t);
+  const c = viewSwitch({ ...base, state: "idle", view: "chat", want: "chat" }, false);
+  ok("a chat Bosun offers the terminal", c.label === "Switch to terminal" && c.to === "terminal" && c.off === "", c);
+  ok("a working Bosun can't switch, and says when it can", viewSwitch({ ...base, state: "working", view: "chat" }, false).off.startsWith("Switch once the Bosun is idle"));
+  ok("a switch under way greys the button", viewSwitch({ ...base, state: "idle", view: "chat" }, true).off === "Switching…");
+  const stopped = viewSwitch({ ...base, live: false, want: "chat" }, false);
+  ok("a stopped Bosun shows what its setting wants, and can still be set", stopped.to === "terminal" && stopped.off === "", stopped);
+  ok("no tmux: no switch", viewSwitch({ ...base, tmux: false }, false).off !== "");
+}
 
 console.log(`bosun_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

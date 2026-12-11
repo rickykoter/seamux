@@ -138,10 +138,13 @@ pub fn status_at(t: &TmuxBackend, dir: &Path) -> Result<Value, String> {
     // Live means the supervisor still runs: a pane whose `bosun run` returned
     // is only a shell, and the app's keep-alive should ensure (replace) it.
     let live = row.as_ref().and_then(|r| r.live.as_deref()).is_some_and(|p| supervised(t, p) != Some(false));
-    let state = if live { crate::status::read(&crate::status::pane_dir(), &pane).map(|p| p.state).unwrap_or_default() } else { String::new() };
+    let file = if live { crate::status::read(&crate::status::pane_dir(), &pane) } else { None };
+    let state = file.as_ref().map(|p| p.state.clone()).unwrap_or_default();
+    // What it runs as now (its pane file), and what bosun.json wants next.
+    let view = if file.as_ref().is_some_and(|p| p.is_chat()) { "chat" } else { "terminal" };
     Ok(json!({
         "ws": row.as_ref().map(|r| r.ws.clone()).unwrap_or_default(),
-        "pane": pane, "live": live, "state": state,
+        "pane": pane, "live": live, "state": state, "view": view, "want": cfg.view(),
         "session": st.session, "day": st.day, "root": cfg.root.to_string_lossy(),
     }))
 }
@@ -449,7 +452,7 @@ mod tests {
 
     #[test]
     fn the_note_names_the_day_and_the_root() {
-        let cfg = Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![] };
+        let cfg = Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], view: None };
         let n = prime_note(&cfg, "2026-11-22", "clear");
         assert!(n.contains("2026-11-22") && n.contains("/u/code") && n.contains("new day"));
     }

@@ -20,7 +20,22 @@ export type LogPage = { day: string; today: string; days: string[]; entries: Ent
 export type Status = {
   backend: string; tmux: boolean; known: boolean; live: boolean;
   ws?: string; pane?: string; state?: string; session?: string; day?: string; root?: string; why?: string;
+  /** What its Claude runs as now ("chat" or "terminal"), and what bosun.json
+   *  wants at its next start. */
+  view?: string; want?: string;
 };
+
+/** The Bosun's view switch: its label, the view it asks for, and why it is
+ *  off ("" when it can be pressed). A switch restarts Claude on the same
+ *  conversation, so only an idle Bosun switches; a stopped one just keeps
+ *  the setting for its next start. */
+export function viewSwitch(s: Status | null, busy: boolean): { label: string; to: string; off: string } {
+  const chat = (s?.live ? s.view : s?.want) === "chat";
+  const to = chat ? "terminal" : "chat";
+  const label = chat ? "Switch to terminal" : "Switch to chat";
+  const off = !s || !s.tmux ? "The Bosun can't run here" : busy ? "Switching…" : s.live && s.state !== "idle" ? "Switch once the Bosun is idle: its Claude restarts on the same conversation" : "";
+  return { label, to, off };
+}
 
 /** One dispatch waiting in the Bosun's outbox (crew_core::bosun::outbox):
  *  what a send would hand dispatch, and the sha of the file as read. `at`

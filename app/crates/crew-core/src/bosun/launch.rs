@@ -235,7 +235,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> Config {
-        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec!["/u/.cache/gh".into()], allowed_domains: vec!["github.com".into()] }
+        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec!["/u/.cache/gh".into()], allowed_domains: vec!["github.com".into()], view: None }
     }
 
     #[test]

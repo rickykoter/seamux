@@ -81,6 +81,28 @@ pub async fn bosun_status() -> Result<Value, String> {
     blocking(status_now).await
 }
 
+/// Run the Bosun as a chat or in a terminal (`view`): bosun.json keeps it,
+/// and a running Bosun's Claude is restarted on the same conversation to
+/// match, only while it is idle. Its status after.
+#[tauri::command]
+pub async fn bosun_view_set(view: String) -> Result<Value, String> {
+    blocking(move || {
+        let dir = bosun::config::dir();
+        let s = status_now()?;
+        let live = s["live"].as_bool() == Some(true);
+        let differs = s["view"].as_str() != Some(view.as_str());
+        if live && differs && s["state"].as_str() != Some("idle") {
+            return Err("switch once the Bosun is idle: its Claude restarts on the same conversation".into());
+        }
+        bosun::config::set_view(&dir, &view)?;
+        if live && differs {
+            bosun::supervise::restart(s["pane"].as_str().unwrap_or_default())?;
+        }
+        status_now()
+    })
+    .await
+}
+
 /// Start the Bosun if it is not running, then its status.
 #[tauri::command]
 pub async fn bosun_ensure() -> Result<Value, String> {

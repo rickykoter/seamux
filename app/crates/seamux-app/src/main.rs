@@ -136,6 +136,7 @@ macro_rules! handlers {
             crate::newws_app::new_ws_models,
             crate::newws_app::new_ws_create,
             crate::bosun_app::bosun_status,
+            crate::bosun_app::bosun_view_set,
             crate::bosun_app::bosun_ensure,
             crate::bosun_app::bosun_log,
             crate::bosun_app::bosun_send,

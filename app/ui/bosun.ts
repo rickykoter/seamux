@@ -7,6 +7,7 @@ import {
   ago, askAgain, card as toCard, chipTitle, daysToLoad, dayLabel, dropAct, filterRail, freshIds, hits, kindLabel, landed, matchedWhere, mdBlocks, mdInline, detailRepeatsLine, mood, newerAnswers, olderDays,
   clock, needsCount, outboxBad, outboxError, outboxItems, pendingNote, rail, reportExtra, sourceRow, sourceTarget, statusLabel, tilde,
   type Card, type Chip, type Entry, type LogPage, type Mood, type OutboxBad, type OutboxItem, type ReportRun, type SectionStatus, type Span, type Status,
+  viewSwitch,
 } from "./bosun_model";
 
 // The Bosun (crates/crew-core/src/bosun): one long-running, read-only
@@ -140,6 +141,9 @@ export class BosunView {
   private note = el("div", "bosun-note");
 
   private status: Status | null = null;
+  /** The view switches, one per header, and whether a switch is under way. */
+  private viewBtns: HTMLButtonElement[] = [];
+  private switching = false;
   /** Each logged day read so far. Today is read on every tick; an older day once. */
   private pages = new Map<string, LogPage>();
   private today = "";
@@ -240,7 +244,7 @@ export class BosunView {
     const hint = el("span", "bosun-hint");
     hint.append(el("kbd", "", "⌘B"), document.createTextNode(" from any tab"));
     hint.title = "⌘B drops the Bosun down over any tab";
-    this.tabHead.append(this.mark(), el("span", "bosun-name", "Bosun"), this.stateEl(), el("span", "bosun-root"), hint);
+    this.tabHead.append(this.mark(), el("span", "bosun-name", "Bosun"), this.stateEl(), el("span", "bosun-root"), this.viewBtn(), hint);
     this.reader.hidden = true;
     this.reader.setAttribute("role", "region");
     this.reader.setAttribute("aria-label", "The answer");
@@ -274,7 +278,7 @@ export class BosunView {
     const close = button("bosun-drop-btn bosun-drop-x", "", "Put the Bosun away (Esc or ⌘B). ⇧Esc sends Esc to the Bosun");
     close.append(el("kbd", "", "Esc"), icon("x"));
     close.addEventListener("click", () => this.setDrop(false));
-    this.dropHead.append(this.mark(), el("span", "bosun-name", "Bosun"), this.stateEl(), el("span", "bosun-root"), answers, close);
+    this.dropHead.append(this.mark(), el("span", "bosun-name", "Bosun"), this.stateEl(), el("span", "bosun-root"), this.viewBtn(), answers, close);
     this.drop.append(this.dropHead, this.dropHost);
     // Esc puts the drop-down away before the terminal sees it: a glance
     // should never cancel the Bosun's turn. On the ⌘4 tab Esc stays the Bosun's.
@@ -310,6 +314,34 @@ export class BosunView {
     const w = whistle();
     this.whistles.push(w);
     return w;
+  }
+
+  /** A header's Switch to chat or terminal (drawn in draw). */
+  private viewBtn(): HTMLButtonElement {
+    const b = button("bosun-drop-btn bosun-view");
+    b.addEventListener("click", () => void this.switchView());
+    this.viewBtns.push(b);
+    return b;
+  }
+
+  /** Run the Bosun the other way: bosun.json keeps it, and an idle Bosun's
+   *  Claude restarts on the same conversation to match. */
+  private async switchView(): Promise<void> {
+    const v = viewSwitch(this.status, this.switching);
+    if (v.off) return;
+    this.switching = true;
+    this.draw();
+    try {
+      this.status = await invoke<Status>("bosun_view_set", { view: v.to });
+      this.live.textContent = `The Bosun ${this.status.live ? "restarts" : "will start"} as a ${v.to}.`;
+    } catch (e) {
+      this.live.textContent = String(e);
+    } finally {
+      this.switching = false;
+      this.draw();
+      // The restart lands over the next seconds: look again soon.
+      window.setTimeout(() => this.tick(), 1500);
+    }
   }
 
   private stateEl(): HTMLElement {
@@ -558,6 +590,12 @@ export class BosunView {
       st.hidden = !said;
       st.dataset.state = s?.live ? s.state ?? "" : this.ensuring ? "starting" : "off";
     }
+    const v = viewSwitch(s, this.switching);
+    for (const b of this.viewBtns) {
+      b.textContent = v.label;
+      b.disabled = !!v.off;
+      b.title = v.off || `${v.label}: Claude restarts on the same conversation`;
+    }
     const state = s?.live ? s.state ?? "" : "";
     if (state !== this.lastState) {
       this.lastState = state;
@@ -573,7 +611,8 @@ export class BosunView {
 
     // The terminal, or why there is none.
     if (s && s.tmux && s.live && s.pane) {
-      this.term.show(s.pane);
+      // A chat Bosun shows its feed and composer; a terminal one its screen.
+      this.term.show(s.pane, s.view === "chat" ? { cwd: s.root ?? "" } : undefined);
       this.term.agentState(state, this.stateSince);
       this.term.el.hidden = false;
       this.note.hidden = true;
@@ -1098,7 +1137,7 @@ export class BosunView {
     const newer = e ? this.newer().get(e.id) : undefined;
     const key = JSON.stringify([
       e?.id ?? "", e?.answer.length ?? 0, e ? this.pending.get(e.id) ?? null : null, newer ?? "",
-      this.status?.tmux ?? null, this.status?.live ?? null, this.status?.state ?? "", this.ensureErr,
+      this.status?.tmux ?? null, this.status?.live ?? null, this.status?.state ?? "", this.ensureErr, this.status?.view ?? "",
     ]);
     if (key === this.readerKey) return;
     this.readerKey = key;
@@ -1113,8 +1152,10 @@ export class BosunView {
     this.reader.dataset.id = e.id;
 
     const bar = el("div", "bosun-reader-bar");
-    const back = button("bosun-back", "", "Back to the terminal (Esc)");
-    back.append(icon("left"), document.createTextNode("Terminal"), el("kbd", "", "Esc"));
+    // Back to what the Bosun runs in: its chat, or its terminal.
+    const where = this.status?.view === "chat" ? "chat" : "terminal";
+    const back = button("bosun-back", "", `Back to the ${where} (Esc)`);
+    back.append(icon("left"), document.createTextNode(where === "chat" ? "Chat" : "Terminal"), el("kbd", "", "Esc"));
     back.addEventListener("click", () => this.closeReader(true));
     bar.append(back, el("span", "bosun-bar-gap"));
     // Nothing to copy, nothing offered.
