@@ -361,9 +361,11 @@ export class ChatView {
         else this.box.blur();
       }
     });
+    this.box.addEventListener("focus", () => this.drawHint());
     this.box.addEventListener("blur", () => {
       this.slash = null;
       this.drawSlash();
+      this.drawHint();
     });
     // Number keys answer the oldest waiting card, from anywhere in the chat
     // but a box with text in it; Escape in the feed stops a running turn.
@@ -1267,15 +1269,25 @@ export class ChatView {
     return b;
   }
 
-  /** Mark whether the pinned card has hidden content above or below its
-   *  scrollport, so edge shadows and the scroll cue appear only when needed. */
+  /** Mark whether the pinned card's scrollport has hidden content above or
+   *  below, moving focus back into the chat if hiding the scroll cue would
+   *  drop focus to document.body. */
   private syncPinOverflow(card?: HTMLElement | null): void {
     const c = card ?? this.pinEl.querySelector<HTMLElement>(".chat-card.pinned");
     if (!c || this.pinEl.hidden) return;
-    const moreTop = c.scrollTop > 2;
-    const moreBottom = c.scrollTop + c.clientHeight < c.scrollHeight - 2;
+    const sc = c.querySelector<HTMLElement>(".chat-card-scroll");
+    if (!sc) return;
+    const moreTop = sc.scrollTop > 2;
+    const below = sc.scrollHeight - (sc.scrollTop + sc.clientHeight);
+    // Small hysteresis prevents a slight upward nudge from popping an overlay
+    // footer back over the bottom choices.
+    const wasBottom = c.classList.contains("more-bottom");
+    const moreBottom = wasBottom ? below > 2 : below > 12;
+    const active = document.activeElement as HTMLElement | null;
+    const hidingFocus = !moreBottom && !!active && (!!active.closest(".chat-pin-more") || !!active.closest(".chat-pin-foot.only-more"));
     c.classList.toggle("more-top", moreTop);
     c.classList.toggle("more-bottom", moreBottom);
+    if (hidingFocus) this.focus();
   }
 
   /** Draw or update the oldest waiting card pinned above the composer. */
@@ -1302,18 +1314,20 @@ export class ChatView {
       if (badge) {
         badge.textContent = `${pin.count} waiting`;
         badge.hidden = pin.count <= 1;
+        requestAnimationFrame(() => this.syncPinOverflow());
       }
       return;
     }
     const same = pin.id === this.pinId;
-    const prevScroll = same ? (this.pinEl.querySelector<HTMLElement>(".chat-card")?.scrollTop ?? 0) : 0;
+    const prevScroll = same ? (this.pinEl.querySelector<HTMLElement>(".chat-card-scroll")?.scrollTop ?? 0) : 0;
     const had = same && this.pinEl.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset?.k : undefined;
     const card = el("div", `chat-card ${pin.ev.kind} waiting pinned${this.denying === pin.id ? " denying" : ""}`);
     card.dataset.request = pin.id;
+    const scroller = el("div", "chat-card-scroll");
     const body = el("div", "chat-card-body");
     const foot = el("div", "chat-pin-foot");
     if (pin.ev.kind === "permission") {
-      this.permissionCard(body, pin.id, pin.ev, true, pin.count);
+      this.permissionCard(body, pin.id, pin.ev, pin.count);
       foot.classList.add("only-more");
       // Keep Deny one tap away even when a short window scrolls choices below the fold.
       const choices = permissionChoices(pin.ev);
@@ -1335,23 +1349,24 @@ export class ChatView {
     const moreLabel = pin.ev.kind === "permission" ? "More choices" : questionsOf(pin.ev).length > 1 ? "More questions" : "More options";
     more.append(icon("M3 4.5 6 7.5 9 4.5"), document.createTextNode(moreLabel));
     more.addEventListener("click", () => {
-      card.scrollBy({ top: Math.max(100, Math.round(card.clientHeight * 0.7)), behavior: "smooth" });
+      scroller.scrollBy({ top: Math.max(100, Math.round(scroller.clientHeight * 0.7)), behavior: "smooth" });
     });
     foot.append(more);
-    card.append(body, foot);
-    card.addEventListener("scroll", () => this.syncPinOverflow(card));
+    scroller.append(body);
+    card.append(scroller, foot);
+    scroller.addEventListener("scroll", () => this.syncPinOverflow(card));
     this.pinEl.replaceChildren(card);
     this.pinEl.hidden = false;
     this.pinId = pin.id;
     this.pinSig = bodySig;
-    if (prevScroll > 0) card.scrollTop = prevScroll;
+    if (prevScroll > 0) scroller.scrollTop = prevScroll;
     this.syncPinOverflow(card);
     requestAnimationFrame(() => card.isConnected && this.syncPinOverflow(card));
     const k = focusKey ?? had;
     if (k) [...card.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === k)?.focus();
   }
 
-  private permissionCard(d: HTMLElement, id: string, e: Ev, live: boolean, count = 0): void {
+  private permissionCard(d: HTMLElement, id: string, e: Ev, count = 0): void {
     const tool = String(e.tool ?? "");
     const input = (e.input ?? {}) as Record<string, unknown>;
     const head = el("div", "chat-card-head");
@@ -1362,7 +1377,6 @@ export class ChatView {
     const arg = tool === "Bash" ? String(input.command ?? "") : toolSummary(tool, input);
     if (arg) d.append(el("code", "chat-card-arg", arg));
     if (e.blocked_path) d.append(el("p", "chat-card-d", `It reaches outside the allowed folders: ${String(e.blocked_path)}`));
-    if (!live) return;
     const choices = permissionChoices(e);
     const btns = el("div", "chat-card-btns");
     choices.forEach((ch, i) => {
@@ -1549,13 +1563,11 @@ export class ChatView {
     else this.redraw(`card:${id}`, multi ? `opt:${question}:${label}` : undefined);
   }
 
-  /** Whether `e` shows whole inside `box`, clear of any sticky footer. */
-  private inView(e: HTMLElement, box: HTMLElement = this.feed): boolean {
+  /** Whether `e` shows whole inside `box`, clear of `insetBottom` pixels. */
+  private inView(e: HTMLElement, box: HTMLElement = this.feed, insetBottom = 0): boolean {
     const r = e.getBoundingClientRect();
     const b = box.getBoundingClientRect();
-    const foot = box.querySelector<HTMLElement>(".chat-pin-foot");
-    const footH = foot && foot.offsetHeight > 0 ? foot.offsetHeight : 0;
-    return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom - footH + 1;
+    return r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom - insetBottom + 1;
   }
 
   /** A number key: pick that choice on the oldest waiting card (pinned in the dock). */
@@ -1564,13 +1576,20 @@ export class ChatView {
     const card = id ? this.c.pending.get(id) : undefined;
     if (!id || !card || this.c.gone) return false;
     const node = this.pinEl.hidden ? null : this.pinEl.querySelector<HTMLElement>(".chat-card");
-    if (!node || node.dataset.request !== id) return false;
+    const scroller = node?.querySelector<HTMLElement>(".chat-card-scroll");
+    if (!node || !scroller || node.dataset.request !== id) return false;
     // In a tall pinned card, scroll an off-screen choice into view first:
     // nobody answers a choice they cannot see. The next press answers it.
     const btn = node.querySelectorAll<HTMLElement>(".chat-card-body button.chat-choice, .chat-card-body button.chat-opt")[n - 1];
+    const overlay = node.querySelector<HTMLElement>(".chat-pin-foot.only-more");
+    const inset = overlay && overlay.offsetHeight > 0 ? overlay.offsetHeight : 0;
     const stickyDeny = card.kind === "permission" && !!permissionChoices(card)[n - 1]?.deny && (node.querySelector<HTMLElement>(".chat-pin-deny")?.offsetHeight ?? 0) > 0;
-    if (btn && !stickyDeny && !this.inView(btn, node)) {
-      btn.scrollIntoView({ block: "nearest" });
+    if (btn && !stickyDeny && !this.inView(btn, scroller, inset)) {
+      const r = btn.getBoundingClientRect();
+      const b = scroller.getBoundingClientRect();
+      if (r.top < b.top) scroller.scrollTop += r.top - b.top - 8;
+      else if (r.bottom > b.bottom - inset) scroller.scrollTop += r.bottom - (b.bottom - inset) + 8;
+      this.syncPinOverflow(node);
       node.classList.remove("nudge");
       void node.offsetWidth;
       node.classList.add("nudge");
@@ -1781,7 +1800,7 @@ export class ChatView {
     const c = this.c;
     const off = c.gone || !this.surface;
     const card = oldestWaiting(c);
-    if (!off && card && (this.denying === card || this.other.startsWith(`${card}\n`))) {
+    if (!off && card && (this.denying === card || this.other.startsWith(`${card}\n`)) && document.activeElement !== this.box) {
       this.hint.textContent = `↵ ${this.denying === card ? "send reason" : "answer"} · esc cancel`;
       return;
     }
