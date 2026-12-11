@@ -223,6 +223,8 @@ export class ChatView {
   hasOutCard: (it: Item) => boolean = () => false;
   /** The standalone workflow card element for a tool call where `hasOutCard` is true. */
   outCard: (it: Item) => HTMLElement | null = () => null;
+  /** Whether a promoted workflow card is actually visible on screen. */
+  outCardVisible: (it: Tool) => boolean = () => false;
   private feed = el("div", "chat-feed");
   private dock = el("div", "chat-dock");
   private gone = el("div", "chat-gone");
@@ -244,7 +246,7 @@ export class ChatView {
   /** Turn containers and folded activity elements, by turn key. */
   private turnEls = new Map<string, HTMLElement>();
   private actEls = new Map<string, HTMLElement>();
-  private actData = new Map<string, { items: Item[]; onlyThinking: boolean }>();
+  private actData = new Map<string, { items: Item[]; onlyThinking: boolean; thinkingItem: Extract<Item, { k: "thinking" }> | null }>();
   private actSigs = new Map<string, string>();
   /** Where each entry was last drawn (its turn key, and whether it sat inside
    *  the turn's activity fold). */
@@ -568,17 +570,51 @@ export class ChatView {
         this.dirty.delete(key);
         continue;
       }
+      const was = this.nodes.get(key);
       const tk = this.itemTurn.get(key);
-      const guard = this.nodes.get(key) ?? (tk ? this.actEls.get(tk) : undefined);
-      if (guard && (now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS || (this.pressed && guard.contains(this.pressed)))) {
+      const act = tk && this.itemInAct.has(key) ? this.actEls.get(tk) : undefined;
+      const guard = was ?? act;
+      const pressedIn = !!this.pressed && ((!!was && was.contains(this.pressed)) || (!!act && act.contains(this.pressed)));
+      if ((guard && now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS) || pressedIn) {
         later = true;
         continue;
       }
       ready.add(key);
     }
 
-    const runChanged = this.dirtyState && (this.wasRunning !== this.c.running || this.wasStatus !== this.c.status);
-    if (ready.size || runChanged) {
+    // Do not gate on this.dirtyState: a deferred running-state change still
+    // needs to apply on the retry frame after dirtyState was cleared.
+    const runChanged = this.wasRunning !== this.c.running || this.wasStatus !== this.c.status;
+
+    // Fast path: pure streaming text_delta updates to existing reply nodes
+    // update in place without walking history or re-grouping turns.
+    let fastDone = false;
+    if (!runChanged && !this.liveTurn && ready.size > 0) {
+      let allText = true;
+      for (const key of ready) {
+        const it = this.c.index.get(key)?.it;
+        const was = this.nodes.get(key);
+        if (!it || it.k !== "text" || !was || this.itemInAct.has(key) || !was.classList.contains("chat-msg-a")) {
+          allText = false;
+          break;
+        }
+      }
+      if (allText) {
+        fastDone = true;
+        for (const key of ready) {
+          const it = this.c.index.get(key)!.it as Extract<Item, { k: "text" }>;
+          const was = this.nodes.get(key)!;
+          if (!this.textInto(was, it)) {
+            fastDone = false;
+            break;
+          }
+          this.drawnAt.set(key, now);
+          this.dirty.delete(key);
+        }
+      }
+    }
+
+    if (!fastDone && (ready.size || runChanged)) {
       const units = groupTurns(this.c.items, {
         breaks: this.c.turnBreaks,
         keepOut: (it) => this.keepOut(it),
@@ -615,7 +651,7 @@ export class ChatView {
         const turnNew = !turnEl;
         const turnTouched =
           turnNew ||
-          u.key === this.liveTurn ||
+          (u.key === this.liveTurn && !(deferRun && u === lastTurn)) ||
           (runChanged && !deferRun && u === lastTurn) ||
           (!!u.user && ready.has(u.user.key)) ||
           u.body.some((x) => ready.has(x.k === "out" ? x.item.key : x.key)) ||
@@ -646,6 +682,7 @@ export class ChatView {
           status: this.c.status,
           waitingCard,
           body: u.body,
+          outCardVisible: (t) => this.outCardVisible(t),
         });
         let actEl: HTMLElement | null = null;
         if (sum.visible) {
@@ -741,16 +778,18 @@ export class ChatView {
   private syncActivity(u: Turn, sum: ActivitySummary, ready: Set<string>, now: number): HTMLElement {
     const actKey = `act:${u.key}`;
     // Redacted/empty thinking alone needs no fold.
-    if (sum.onlyThinking) {
-      const th = u.activity[0] as Extract<Item, { k: "thinking" }>;
+    if (sum.onlyThinking && sum.onlyThinkingItem) {
+      const th = sum.onlyThinkingItem;
       if (!th.text.trim()) {
         const prev = this.actEls.get(u.key);
         const text = th.done ? "Thought, with no text kept" : "Thinking…";
+        for (const it of u.activity) {
+          this.itemTurn.set(it.key, u.key);
+          this.itemInAct.add(it.key);
+          if (ready.has(it.key)) this.drawnAt.set(it.key, now);
+        }
         if (prev && prev.tagName === "P") {
           prev.textContent = text;
-          this.itemTurn.set(th.key, u.key);
-          this.itemInAct.add(th.key);
-          if (ready.has(th.key)) this.drawnAt.set(th.key, now);
           return prev;
         }
         if (prev) this.sizes.unobserve(prev);
@@ -759,9 +798,6 @@ export class ChatView {
         this.actEls.set(u.key, p);
         this.actData.delete(u.key);
         this.actSigs.delete(u.key);
-        this.itemTurn.set(th.key, u.key);
-        this.itemInAct.add(th.key);
-        if (ready.has(th.key)) this.drawnAt.set(th.key, now);
         return p;
       }
     }
@@ -770,6 +806,8 @@ export class ChatView {
     let d: HTMLDetailsElement;
     if (prev instanceof HTMLDetailsElement) {
       d = prev;
+      // Sync programmatic opens (e.g. an opened subagent moving into this fold).
+      if (this.opened.has(actKey) && !d.open) d.open = true;
     } else {
       if (prev) this.sizes.unobserve(prev);
       const det = el("details", "chat-act");
@@ -809,7 +847,7 @@ export class ChatView {
     }
 
     const prevOnly = this.actData.get(u.key)?.onlyThinking;
-    this.actData.set(u.key, { items: u.activity, onlyThinking: sum.onlyThinking });
+    this.actData.set(u.key, { items: u.activity, onlyThinking: sum.onlyThinking, thinkingItem: sum.onlyThinkingItem });
     d.classList.toggle("live", sum.running && !sum.waiting);
     d.classList.toggle("waiting", sum.waiting);
     d.classList.toggle("bad", sum.bad);
@@ -842,10 +880,12 @@ export class ChatView {
           parts.push(sep(), el("span", "chat-act-detail", sum.detail));
         }
       }
-      if (sum.problem || sum.running || sum.okNote) {
+      // For a streaming thinking-only row, head already says "Thinking…".
+      const showStatus = sum.running && !(sum.onlyThinking && !sum.waiting);
+      if (sum.problem || showStatus || sum.okNote) {
         const end = el("span", "chat-act-end");
         if (sum.problem) end.append(el("span", "chat-act-st bad", sum.problem));
-        if (sum.running) end.append(el("span", `chat-act-st ${sum.waiting ? "wait" : "run"}`, sum.statusWord));
+        if (showStatus) end.append(el("span", `chat-act-st ${sum.waiting ? "wait" : "run"}`, sum.statusWord));
         else if (sum.okNote) end.append(el("span", "chat-act-st ok", sum.okNote));
         parts.push(end);
       }
@@ -879,16 +919,18 @@ export class ChatView {
       body = el("div", "chat-act-body");
       d.append(body);
     }
-    if (data.onlyThinking) {
-      const th = data.items[0] as Extract<Item, { k: "thinking" }>;
+    if (data.onlyThinking && data.thinkingItem) {
+      const th = data.thinkingItem;
       let tb = body.querySelector<HTMLElement>(":scope > .chat-think-body");
       if (!tb) {
         tb = el("div", "chat-think-body", th.text);
         body.replaceChildren(tb);
       } else tb.textContent = th.text;
-      this.itemTurn.set(th.key, turnKey);
-      this.itemInAct.add(th.key);
-      if (ready?.has(th.key)) this.drawnAt.set(th.key, now);
+      for (const it of data.items) {
+        this.itemTurn.set(it.key, turnKey);
+        this.itemInAct.add(it.key);
+        if (ready?.has(it.key)) this.drawnAt.set(it.key, now);
+      }
       return;
     }
     const hasRealContent = data.items.some((x) => x.k === "tool" || (x.k === "thinking" && (!x.done || !!x.text.trim())));

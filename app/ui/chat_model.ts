@@ -1069,6 +1069,8 @@ export type ActivitySummary = {
   bad: boolean;
   /** True when the activity is a single thinking block with no tools or visible hooks. */
   onlyThinking: boolean;
+  /** The single active thinking item when `onlyThinking` is true, else null. */
+  onlyThinkingItem: Extract<Item, { k: "thinking" }> | null;
 };
 
 /** Summarize a turn's folded activity items for its collapsed row. */
@@ -1082,6 +1084,8 @@ export function activitySummary(
     /** Turn body entries, used to suppress a redundant 1-step wrapper when
      *  that single step is already shown as an outside card (Question, Bosun). */
     body?: TurnBodyEntry[];
+    /** Whether a promoted workflow card for `t` is actually visible on screen. */
+    outCardVisible?: (t: Tool) => boolean;
   },
 ): ActivitySummary {
   const counts = new Map<string, number>();
@@ -1090,6 +1094,7 @@ export function activitySummary(
   let tools = 0;
   let singleTool: Tool | null = null;
   let thinks = 0;
+  let lastThink: Extract<Item, { k: "thinking" }> | null = null;
   let failedTools = 0;
   let refusedTools = 0;
   let stoppedTools = 0;
@@ -1125,6 +1130,7 @@ export function activitySummary(
       if (hasRealContent && isEmptyThinking(it)) continue;
       steps++;
       thinks++;
+      lastThink = it;
       if (!it.done) runningThink = true;
     } else if (it.k === "hooks") {
       const skip = opts?.skippedHook?.(it) ?? "";
@@ -1163,9 +1169,11 @@ export function activitySummary(
     ? ""
     : waiting
       ? "waiting"
-      : live && !live.arg
-        ? live.label.toLowerCase()
-        : "running";
+      : runningTool
+        ? "running"
+        : live
+          ? live.label.toLowerCase()
+          : "running";
 
   // Problems never go quiet; name the failing hook phase when one phase failed.
   const probs: string[] = [];
@@ -1184,8 +1192,9 @@ export function activitySummary(
   const bad = probs.length > 0;
 
   // Suppress a redundant 1-step bar when that single completed step is already
-  // shown as an outside card (a Question card or a promoted workflow card).
+  // shown as a visible outside card (a Question card or a visible workflow card).
   const body = opts?.body ?? [];
+  const outVisible = opts?.outCardVisible ?? (() => true);
   const redundantSingle =
     !bad &&
     !running &&
@@ -1195,12 +1204,13 @@ export function activitySummary(
     settledPerms === 0 &&
     !!singleTool &&
     ((singleTool.name === "AskUserQuestion" && body.some((x) => x.k === "card" && x.ev.kind === "question")) ||
-      body.some((x) => x.k === "out" && x.item.key === singleTool!.key));
+      (body.some((x) => x.k === "out" && x.item.key === singleTool!.key) && outVisible(singleTool)));
 
   // Passing hooks alone (no steps, no failures, not running) need no standalone
   // footer bar; hooks still show on any turn that has steps or failures.
   const visible = !redundantSingle && (steps > 0 || hooksFailed > 0 || runningHook !== "" || settledPerms > 0);
-  const onlyThinking = tools === 0 && hooksTotal === 0 && settledPerms === 0 && thinks === 1;
+  const onlyThinking = tools === 0 && hooksTotal === 0 && settledPerms === 0 && thinks === 1 && lastThink !== null;
+  const onlyThinkingItem = onlyThinking ? lastThink : null;
 
   // Build breakdown list (tools in first-seen order, plus thinking unless thinking-only).
   const parts: string[] = [];
@@ -1216,9 +1226,8 @@ export function activitySummary(
   const singleArg = tools === 1 && thinks === 0 && singleTool ? toolSummary(singleTool.name, singleTool.input) : "";
 
   let head = "";
-  if (onlyThinking) {
-    const t = activity.find((x): x is Extract<Item, { k: "thinking" }> => x.k === "thinking")!;
-    head = t.done ? "Thinking" : "Thinking…";
+  if (onlyThinkingItem) {
+    head = onlyThinkingItem.done ? "Thinking" : "Thinking…";
   } else if (steps > 0) {
     head = steps === 1 ? "1 step" : `${steps} steps`;
   } else if (hooksTotal > 0) {
@@ -1229,7 +1238,7 @@ export function activitySummary(
 
   const okNote = !bad && !running && hooksTotal > 0 ? (steps > 0 ? "hooks ok" : "ok") : "";
 
-  return { steps, hooks: hooksTotal, head, detail, singleArg, live, statusWord, waiting, problem, okNote, visible, running, bad, onlyThinking };
+  return { steps, hooks: hooksTotal, head, detail, singleArg, live, statusWord, waiting, problem, okNote, visible, running, bad, onlyThinking, onlyThinkingItem };
 }
 
 // ---- the slash menu ----

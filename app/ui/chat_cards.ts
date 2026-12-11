@@ -851,26 +851,51 @@ function askId(t: Tool): string {
 export class ChatCards {
   private cards = new Map<string, Card>();
   private peers = new Map<string, PeerCard>();
+  /** Cached hasCard/syncVisible classification per tool snapshot, so streaming
+   *  flushes do not re-parse historical Bash commands on every frame. */
+  private classified = new WeakMap<Tool, { r: Tool["result"]; h: Tool["hook"]; e: boolean; has: boolean; syncVis: boolean }>();
   private draft: (text: string) => void;
 
   constructor(private host: CardHost) {
     this.draft = host.draft;
   }
 
+  private info(t: Tool): { has: boolean; syncVis: boolean } {
+    const prev = this.classified.get(t);
+    if (prev && prev.r === t.result && prev.h === t.hook && prev.e === t.ended) {
+      return { has: prev.has, syncVis: prev.syncVis };
+    }
+    const m = classify(t);
+    let has = false;
+    let syncVis = false;
+    if (m && m.kind !== "gate") {
+      if ((m.kind === "dp-check" && !!m.slug && !!m.n) || m.kind === "dp-note" || m.kind === "bosun") {
+        has = true;
+        syncVis = true;
+      } else if ((m.kind === "dp-render" && !!m.slug) || m.kind === "lookout-open" || m.kind === "chart") {
+        has = true;
+      }
+    }
+    this.classified.set(t, { r: t.result, h: t.hook, e: t.ended, has, syncVis });
+    return { has, syncVis };
+  }
+
   /** Whether an activity tool call produces a workflow card that stays outside
    *  the turn's folded activity row while the raw tool row folds inside it. */
   hasCard(it: Item): boolean {
     if (it.k !== "tool") return false;
-    const m = classify(it);
-    if (!m || m.kind === "gate") return false;
-    return (
-      (m.kind === "dp-check" && !!m.slug && !!m.n) ||
-      (m.kind === "dp-render" && !!m.slug) ||
-      m.kind === "dp-note" ||
-      m.kind === "lookout-open" ||
-      m.kind === "chart" ||
-      m.kind === "bosun"
-    );
+    return this.info(it).has;
+  }
+
+  /** Whether the promoted workflow card for `it` is visible (not hidden waiting
+   *  on an async load or an empty quiz/id). Used to avoid suppressing a single
+   *  activity row when the card itself stays hidden. */
+  cardVisible(it: Tool): boolean {
+    const inf = this.info(it);
+    if (!inf.has) return false;
+    if (inf.syncVis) return true;
+    const c = this.cards.get(it.id);
+    return !!c && !c.el.hidden;
   }
 
   /** Return and update the standalone workflow card element for an activity

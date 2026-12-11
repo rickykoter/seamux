@@ -558,8 +558,10 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   })[0] as Turn;
   ok("turns: keepOut stays top-level; outCard folds tool and promotes card slot",
     wt.body.length === 2 && wt.body[0].k === "tool" && wt.body[1].k === "out" && wt.activity.length === 1, wt.body.map((x) => x.k));
-  const wsum = activitySummary(wt.activity, { body: wt.body });
-  ok("turns: single out-promoted workflow card suppresses redundant 1-step bar", !wsum.visible, wsum);
+  const wsum = activitySummary(wt.activity, { body: wt.body, outCardVisible: () => true });
+  ok("turns: single visible out-promoted workflow card suppresses redundant 1-step bar", !wsum.visible, wsum);
+  const wsumHidden = activitySummary(wt.activity, { body: wt.body, outCardVisible: () => false });
+  ok("turns: hidden workflow card keeps its single-step activity bar visible", wsumHidden.visible, wsumHidden);
 }
 
 {
@@ -589,6 +591,12 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   const ws = activitySummary(lt.activity, { turnRunning: live.running, waitingCard: true });
   ok("turns: waiting card switches live status word to waiting", ws.running && ws.waiting && ws.statusWord === "waiting", ws);
 
+  // Zero-arg running tool uses "running" as statusWord, not the lowercased tool name.
+  const zeroArg = fresh();
+  apply(zeroArg, { op: "event", event: { seq: 0, kind: "tool_call", id: "z1", name: "EnterPlanMode", input: {}, message_id: "m" } });
+  const zs = activitySummary((groupTurns(zeroArg.items)[0] as Turn).activity);
+  ok("turns: zero-arg running tool reports running statusWord", zs.running && zs.statusWord === "running", zs);
+
   // AskUserQuestion displays as plain "Question", and hides redundant 1-step bar when its Question card is present.
   const q = play(golden("ask-question"));
   const qt = groupTurns(q.items)[0] as Turn;
@@ -597,13 +605,23 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   const qWithBody = activitySummary(qt.activity, { body: qt.body });
   ok("turns: single AskUserQuestion with Question card suppresses redundant 1-step bar", !qWithBody.visible, qWithBody);
 
-  // Thinking-only turn sets onlyThinking so UI avoids a double fold.
+  // Thinking-only turn exposes the actual active thinking item even after a skipped hook or dropped empty thinking block.
   const th = fresh();
   apply(th, { op: "event", event: { seq: 0, kind: "sent", id: "m1", text: "explain" } });
-  apply(th, { op: "event", event: { seq: 1, kind: "thinking", message_id: "m", index: 0, text: "Let me think." } });
-  apply(th, { op: "event", event: { seq: 2, kind: "text", message_id: "m", index: 1, text: "Here it is." } });
+  apply(th, { op: "event", event: { seq: 1, kind: "thinking", message_id: "m", index: 0, text: "" } });
+  apply(th, { op: "event", event: { seq: 2, kind: "thinking_delta", message_id: "m", index: 1, text: "Checking..." } });
   const ts = activitySummary((groupTurns(th.items)[0] as Turn).activity);
-  ok("turns: thinking-only turn uses Thinking label without double fold", ts.onlyThinking && ts.head === "Thinking", ts);
+  ok("turns: onlyThinking picks active thinking item over dropped empty block",
+    ts.onlyThinking && ts.head === "Thinking…" && ts.onlyThinkingItem?.text === "Checking...", ts);
+
+  const refTh = fresh();
+  apply(refTh, { op: "event", event: { seq: 0, kind: "tool_call", id: "b1", name: "Bash", input: { command: "echo DENYME" }, message_id: "m" } });
+  apply(refTh, { op: "event", event: { seq: 1, kind: "hook", phase: "response", hook_id: "h1", name: "PreToolUse:Bash", event: "PreToolUse", outcome: "success" } });
+  apply(refTh, { op: "event", event: { seq: 2, kind: "hook_outcome", tool_use_id: "b1", decision: "deny", reason: "PreToolUse:Bash hook error: blocked" } });
+  apply(refTh, { op: "event", event: { seq: 3, kind: "thinking", message_id: "m2", index: 0, text: "Adjusting approach." } });
+  const rts = activitySummary((groupTurns(refTh.items)[0] as Turn).activity, { skippedHook: (row) => refusedHook(refTh, row) });
+  ok("turns: onlyThinking picks thinking item even when a skipped hooks row precedes it",
+    rts.onlyThinking && rts.head === "Thinking" && rts.onlyThinkingItem?.text === "Adjusting approach.", rts);
 
   // Feed separators (resumed, gap, compact) sit between turn units.
   const sep = fresh();
