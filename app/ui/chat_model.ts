@@ -264,6 +264,10 @@ export function apply(c: Chat, line: Line): Change {
     if (typeof h.started === "number") c.started = h.started;
     if (c.gone || other || (c.last >= 0 && h.next_seq <= c.last)) {
       c.last = -1;
+      // A skip a cut replay left open: the new relay replays from its start.
+      // The same relay re-attached goes on after c.last, so a skip it was in
+      // carries on to its end bound.
+      c.skipping = false;
       if (c.items.length) ch.items.add(place(c, { k: "resumed", key: `resumed:${c.serial++}` }));
     } else if (c.last >= 0 && typeof h.replay_from === "number" && h.replay_from > c.last + 1) {
       // The same relay, but it dropped events this page never saw.
@@ -271,8 +275,6 @@ export function apply(c: Chat, line: Line): Change {
       c.last = h.replay_from - 1;
     }
     c.gone = false;
-    // A replay cut off between the history bounds: this hello starts anew.
-    c.skipping = false;
     c.running = !!h.running;
     c.effort = typeof h.effort === "string" ? h.effort : "";
     c.queue = (h.queue ?? []).map((q) => ({ ...q }));

@@ -182,8 +182,15 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("history: events after the end bound draw again", c.items.at(-1)?.k === "user");
   // A replay cut between the bounds: the next hello stops the skipping.
   apply(c, { op: "event", event: { seq: 6, kind: "history", phase: "start", session_id: "s1", turns: 1 } });
-  apply(c, { op: "hello", next_seq: 7, running: false, queue: [], pending: [] });
-  ok("history: a hello clears a skip the end bound never closed", !c.skipping, c.skipping);
+  apply(c, { op: "hello", next_seq: 9, running: false, queue: [], pending: [] });
+  const m = c.items.length;
+  apply(c, { op: "event", event: { seq: 7, kind: "sent", id: "h1", text: "old" } });
+  apply(c, { op: "event", event: { seq: 8, kind: "history", phase: "end", session_id: "s1", turns: 1 } });
+  ok("history: the same relay re-attached mid-skip goes on skipping to the end bound", c.items.length === m && !c.skipping, c.items.map((i) => i.k));
+  apply(c, { op: "event", event: { seq: 9, kind: "history", phase: "start", session_id: "s1", turns: 1 } });
+  apply(c, { op: "relay_gone" });
+  apply(c, { op: "hello", next_seq: 0, running: false, queue: [], pending: [] });
+  ok("history: a new relay clears a skip the end bound never closed", !c.skipping, c.skipping);
   const d = fresh();
   apply(d, { op: "hello", next_seq: 2, running: false, queue: [], pending: [] });
   apply(d, { op: "event", event: { seq: 0, kind: "history", phase: "start", session_id: "s1", turns: 1, partial: true } });
