@@ -334,6 +334,19 @@ export function rawOf(e: Ev): string {
   return JSON.stringify(ev);
 }
 
+/** What a line the relay could not read calls itself: its subtype or type
+ *  when it is JSON, for the folded entry's label. */
+export function rawName(line: string): string {
+  try {
+    const v = JSON.parse(line) as unknown;
+    if (v && typeof v === "object") {
+      const o = v as Record<string, unknown>;
+      for (const k of ["subtype", "type"]) if (typeof o[k] === "string" && o[k]) return (o[k] as string).slice(0, 40);
+    }
+  } catch { /* not JSON */ }
+  return "";
+}
+
 /** Apply one relay line. A line already seen (its seq at or below `last`)
  *  changes nothing. */
 export function apply(c: Chat, line: Line): Change {

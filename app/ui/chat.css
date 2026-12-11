@@ -192,6 +192,11 @@
 .chat-hooks .chat-chip.bad { color: var(--ef-text-red); border-color: var(--ef-text-red); background: none; }
 .chat-sep { display: flex; align-items: center; gap: 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .chat-sep::before, .chat-sep::after { content: ""; flex: 1; border-top: 1px solid var(--ef-line); }
+/* A line the relay could not read: one quiet row; its text, once shown,
+   wraps on the row below instead of scrolling sideways. */
+.chat-unknown { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 4px; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.chat-unknown .chat-raw-box { display: contents; }
+.chat-unknown .chat-raw { flex: 1 1 100%; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
 .chat-end { font-size: var(--fs-2); color: var(--ef-text-faint); }
 .chat-end.bad { color: var(--ef-text-red); }
 
