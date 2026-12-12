@@ -2218,6 +2218,18 @@ const chatHandlers = {
     return id;
   },
   chat_usage: async () => ({ used_percentage: 70, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 + 20 * 60 }),
+  // Remote Control on or off: the demo has no relay to ask, so it says no.
+  chat_remote: async ({ enabled }) => {
+    await wait(200);
+    if (enabled) throw "Remote Control needs a real relay; the demo has none";
+    return { ok: true };
+  },
+  // /color <name>: the demo keeps its workspaces' colours as they are.
+  chat_color: async ({ name }) => {
+    await wait(80);
+    if (!String(name || "").trim()) throw "say a colour, like /color teal";
+    return { ok: true };
+  },
   chat_review_turn: async () => {
     await wait(600);
     // A review of its own: a fixed one belongs to another workspace's tree.

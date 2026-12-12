@@ -34,10 +34,42 @@ export type Tool = {
   /** A hook refused it (PreToolUse and kin). */
   hook: { decision: string; reason: string; raw: string } | null;
   /** A subagent's or background task's state, from its task events. */
-  task: { status: string; description: string; summary: string } | null;
+  task: Task | null;
   children: Item[];
   /** Its turn ended before a result came (a Stop, a failed turn). */
   ended: boolean;
+  /** When Claude wrote the call, and its result (ms since the epoch), from
+   *  the events' `at`; absent on an older relay. */
+  at?: number;
+  doneAt?: number;
+  /** The assistant message the call was in: calls Claude made together. */
+  message?: string;
+};
+
+/** A Workflow run's agent, from task events' workflow progress. */
+export type WorkflowAgent = {
+  index: number; id: string; label: string; phase: number; phaseTitle: string;
+  /** Claude's word: start, progress, done, error. */
+  state: string;
+  model: string; startedAt?: number; lastAt?: number; durationMs?: number;
+  tokens: number; toolCalls: number; lastTool: string; lastSummary: string; result: string; error: string;
+};
+
+/** A subagent's or background task's state, from its task events. */
+export type Task = {
+  status: string;
+  description: string;
+  summary: string;
+  /** local_agent, local_workflow, and kin. */
+  type?: string;
+  workflowName?: string;
+  usage?: { tokens: number; toolUses: number; durationMs: number };
+  /** A subagent's last tool; a workflow names its newest agent here. */
+  lastTool?: string;
+  /** When the task started and ended (ms since the epoch). */
+  startedAt?: number;
+  end?: number;
+  workflow?: { phases: { index: number; title: string }[]; agents: WorkflowAgent[] };
 };
 
 /** One entry of the feed, in the order it came. `key` names it for the
@@ -582,13 +614,17 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     }
     case "tool_call":
-      add({ k: "tool", key: `tool:${str(e.id)}`, id: str(e.id), name: str(e.name), input: obj(e.input), result: null, hook: null, task: null, children: [], ended: false }, e.parent);
+      add({
+        k: "tool", key: `tool:${str(e.id)}`, id: str(e.id), name: str(e.name), input: obj(e.input), result: null, hook: null, task: null, children: [], ended: false,
+        ...(num(e.at) ? { at: num(e.at) } : {}), ...(str(e.message_id) ? { message: str(e.message_id) } : {}),
+      }, e.parent);
       c.open.add(`tool:${str(e.id)}`);
       return;
     case "tool_result": {
       const t = findTool(c, str(e.tool_use_id));
       if (!t) return;
       t.result = { text: str(e.content), error: !!e.is_error };
+      if (num(e.at)) t.doneAt = num(e.at);
       c.open.delete(t.key);
       touched(t.key);
       return;
@@ -633,7 +669,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       if (tid && use) c.tasks[tid] = use;
       const t = findTool(c, use);
       if (!t) return;
-      t.task = { status: str(e.status) || str(e.phase), description: str(e.description) || t.task?.description || "", summary: str(e.summary) || t.task?.summary || "" };
+      t.task = taskFrom(e, t.task);
       touched(t.key);
       return;
     }
@@ -776,6 +812,49 @@ function event(c: Chat, e: Ev, ch: Change): void {
       }
       add({ k: "raw", key: serial("raw"), line: JSON.stringify(e) });
   }
+}
+
+/** A task's state after one task event: what the event says over what was
+ *  known. A workflow's full list replaces the last; between lists, only its
+ *  agents' tool-call counts move. */
+function taskFrom(e: Ev, was: Task | null): Task {
+  const t: Task = { ...(was ?? { status: "", description: "", summary: "" }) };
+  t.status = str(e.status) || str(e.phase);
+  t.description = str(e.description) || t.description;
+  t.summary = str(e.summary) || t.summary;
+  if (str(e.task_type)) t.type = str(e.task_type);
+  if (str(e.workflow_name)) t.workflowName = str(e.workflow_name);
+  if (str(e.last_tool)) t.lastTool = str(e.last_tool);
+  if (num(e.end)) t.end = num(e.end);
+  // The event that ended it says when, if nothing else did (a background
+  // agent's call returned at its launch, so its result's time will not do).
+  else if (!t.end && num(e.at) && ["completed", "failed", "killed", "stopped"].includes(t.status)) t.end = num(e.at);
+  if (str(e.phase) === "started" && num(e.at) && !t.startedAt) t.startedAt = num(e.at);
+  const u = obj(e.usage);
+  if (e.usage) t.usage = { tokens: num(u.tokens), toolUses: num(u.tool_uses), durationMs: num(u.duration_ms) };
+  const w = obj(e.workflow);
+  if (e.workflow) {
+    const list = (v: unknown) => (Array.isArray(v) ? v.map(obj) : []);
+    t.workflow = {
+      phases: list(w.phases).map((p) => ({ index: num(p.index), title: str(p.title) })),
+      agents: list(w.agents).map((a) => ({
+        index: num(a.index), id: str(a.id), label: str(a.label), phase: num(a.phase), phaseTitle: str(a.phase_title), state: str(a.state),
+        model: str(a.model), ...(num(a.started_at) ? { startedAt: num(a.started_at) } : {}), ...(num(a.last_at) ? { lastAt: num(a.last_at) } : {}),
+        ...(typeof a.duration_ms === "number" ? { durationMs: num(a.duration_ms) } : {}),
+        tokens: num(a.tokens), toolCalls: num(a.tool_calls), lastTool: str(a.last_tool), lastSummary: str(a.last_summary), result: str(a.result), error: str(a.error),
+      })),
+    };
+  } else if (Array.isArray(e.agent_calls) && t.workflow) {
+    // [index, count] pairs: a count only grows.
+    const agents = t.workflow.agents.map((a) => ({ ...a }));
+    for (const pair of e.agent_calls) {
+      if (!Array.isArray(pair)) continue;
+      const a = agents.find((x) => x.index === num(pair[0]));
+      if (a) a.toolCalls = Math.max(a.toolCalls, num(pair[1]));
+    }
+    t.workflow = { ...t.workflow, agents };
+  }
+  return t;
 }
 
 /** A tool call's one-line summary, for its card's header: the file, the

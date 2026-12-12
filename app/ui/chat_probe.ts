@@ -36,7 +36,7 @@ const tools = (c: Chat): Tool[] => all(c.items).filter((i): i is Tool => i.k ===
 const texts = (c: Chat): string[] => c.items.filter((i) => i.k === "text").map((i) => (i as { text: string }).text);
 
 // ---- every recorded session plays without a raw entry or a stray delta ----
-for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission", "hook-deny", "ask-question", "subagent", "compact"]) {
+for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission", "hook-deny", "ask-question", "subagent", "workflow", "compact"]) {
   const c = play(golden(name));
   ok(`${name}: nothing falls through as raw`, !all(c.items).some((i) => i.k === "raw"), all(c.items).filter((i) => i.k === "raw"));
   ok(`${name}: every text and thinking block finished`, all(c.items).every((i) => (i.k !== "text" && i.k !== "thinking") || i.done));
