@@ -1006,8 +1006,6 @@ fn tell_turn(st: &State, status: TurnStatus, detail: &str) {
     c.tell(&st.session_id, state, detail);
 }
 
-/// After a turn ends: send the next queued message when it completed; hold
-/// the queue when it was stopped.
 /// Ask claude for its settings; the answer's applied effort lands as an
 /// effort event when it changed. Not when claude has gone.
 fn ask_settings(st: &mut State, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
@@ -1031,7 +1029,9 @@ fn applied_effort(line: &str) -> Option<String> {
     super::turns::EFFORTS.contains(&level).then(|| level.to_string())
 }
 
-fn after_turn(st: &mut State,status: TurnStatus, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
+/// After a turn ends: send the next queued message when it completed; hold
+/// the queue when it was stopped.
+fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
     st.running = false;
     if status != TurnStatus::Completed {
         // A stopped or failed turn: claude's waiting steers hold nothing more.
