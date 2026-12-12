@@ -315,7 +315,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
    width. The plugins' lines have a row of their own under the composer. */
 .chat-status { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; height: 18px; overflow: hidden; white-space: nowrap; font: var(--fs-2)/18px var(--ef-mono); color: var(--ef-text-faint); }
 .chat-status > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chat-status > .chat-busy, .chat-status > .chat-wait-st { flex: none; }
+.chat-status > .chat-lead { flex: 0 1 auto; display: inline-flex; overflow: visible; }
 /* The gauges, pinned to the row's right end; their numbers keep one width
    per digit so a count ticking up does not nudge its neighbours. */
 .chat-status > .chat-gauges { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 12px; overflow: visible; font-variant-numeric: tabular-nums; }
@@ -338,15 +338,28 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 /* Working: a small boat rocks on a drifting wave (the working blue) beside
    a sailor's word for what Claude is doing (chat_model busyWord). */
 .chat-busy { display: inline-flex; align-items: center; gap: 6px; color: var(--ef-text); }
-.chat-busy-w::after { content: "…"; }
+/* One sea for the boat, the water and the word: --sea-t a swell, and --sea
+   (set from the page clock, chat.ts seaPhase) the phase each starts at. */
+.chat-busy { --sea-t: 3.2s; }
+.chat-busy-w { display: inline-flex; white-space: pre; }
+.chat-busy-c { display: inline-block; animation: chat-busy-wave var(--sea-t) ease-in-out infinite; animation-delay: calc(var(--sea, 0s) - var(--i) * 0.4s); }
+@keyframes chat-busy-wave { 0%, 100% { translate: 0 1px; } 50% { translate: 0 -1px; } }
 .chat-boat { width: 22px; height: 14px; flex: none; overflow: hidden; }
-.chat-boat-hull { transform-box: view-box; transform-origin: 11px 12px; animation: chat-boat-rock 3s ease-in-out infinite; }
+/* The hull tilts with the slope under it and rises on the crest: the crest
+   reaches its middle (x 11) a quarter swell in, so the bob runs a quarter
+   behind the tilt. */
+.chat-boat-hull {
+  transform-box: view-box; transform-origin: 11px 12px;
+  animation: chat-boat-tilt var(--sea-t) ease-in-out infinite, chat-boat-bob var(--sea-t) ease-in-out infinite;
+  animation-delay: var(--sea, 0s), calc(var(--sea, 0s) - var(--sea-t) * 0.75);
+}
 .chat-boat-mast { fill: none; stroke: var(--ef-text-dim); stroke-width: 1.1; stroke-linecap: round; }
 .chat-boat-sail { fill: var(--ef-text); }
 .chat-boat-jib { fill: var(--ef-text-dim); }
 .chat-boat-body { fill: var(--ef-text-dim); }
-.chat-boat-wave { fill: none; stroke: var(--role-working); stroke-width: 1.2; stroke-linecap: round; animation: chat-boat-drift 6s linear infinite; }
-@keyframes chat-boat-rock { 0%, 100% { transform: rotate(-7deg) translateY(0); } 50% { transform: rotate(7deg) translateY(-0.8px); } }
+.chat-boat-wave { fill: none; stroke: var(--role-working); stroke-width: 1.2; stroke-linecap: round; animation: chat-boat-drift var(--sea-t) linear var(--sea, 0s) infinite; }
+@keyframes chat-boat-tilt { 0%, 100% { rotate: -6deg; } 50% { rotate: 6deg; } }
+@keyframes chat-boat-bob { 0%, 100% { translate: 0 -0.9px; } 50% { translate: 0 0.9px; } }
 /* One whole wave (a crest and a trough, 11px) a loop, so it never jumps. */
 @keyframes chat-boat-drift { from { transform: translateX(0); } to { transform: translateX(-11px); } }
 .chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -390,7 +403,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
   .chat-q.held { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
   .chat-msg-a.streaming > :last-child::after { animation: none; }
   .chat-copy, .chat-code-lang, .chat-compose-row { transition: none; }
-  .chat-boat-hull, .chat-boat-wave { animation: none; }
+  .chat-boat-hull, .chat-boat-wave, .chat-busy-c { animation: none; }
   .chat-card.nudge { animation: none; }
 }
 

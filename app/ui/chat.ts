@@ -32,6 +32,15 @@ export type ChatHost = {
 
 /** The chat view's one extension seam (ADR): each hook is
  *  called at one point, and does nothing when unset. */
+/** One swell of the Working sea, in seconds (chat.css --sea-t). */
+const SEA_S = 3.2;
+/** A negative animation delay that puts a new animation at the phase the
+ *  page clock is at, so a word drawn now moves in step with the boat drawn
+ *  earlier. */
+function seaPhase(): string {
+  return `${(-((performance.now() / 1000) % SEA_S)).toFixed(3)}s`;
+}
+
 export interface ChatExt {
   /** Each relay line, once the model has applied it. */
   line?(l: Line, c: Chat): void;
@@ -522,7 +531,15 @@ export class ChatView {
   private dirtyState = false;
   /** The status line's running word as last drawn, and its boat. */
   private busy = "";
-  private boat: SVGSVGElement | null = null;
+  /** Working's boat and word, made once and kept in the page: taking an
+   *  animated node out and putting it back restarts its animation, so the
+   *  status row changes their contents, never them. */
+  private busyS: HTMLElement | null = null;
+  private busyW = el("span", "chat-busy-w");
+  /** The status row's two slots: what the session is doing, and the gauges. */
+  private leadEl = el("span", "chat-lead");
+  private gaugesEl = el("span", "chat-gauges");
+  private waitEl = el("span", "chat-wait-st", "Waiting for you");
   private frame = 0;
   /** A streaming reply drawn in place: its finished text and how many of
    *  the node's children draw it; the rest draw the block still coming. */
@@ -571,6 +588,7 @@ export class ChatView {
     this.held.hidden = true;
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
+    this.statusEl.append(this.leadEl, this.gaugesEl);
     this.ext = chatTurns({
       chat: () => this.c,
       surface: () => this.surface,
@@ -2698,11 +2716,12 @@ export class ChatView {
    *  rocking never restarts. */
   private busyEl(c: Chat): HTMLElement {
     const word = busyWord(c);
-    if (!this.boat) {
+    if (!this.busyS) {
       const svg = document.createElementNS(SVG, "svg");
       svg.setAttribute("viewBox", "0 0 22 14");
       svg.setAttribute("aria-hidden", "true");
       svg.classList.add("chat-boat");
+      svg.style.setProperty("--sea", seaPhase());
       const hull = document.createElementNS(SVG, "g");
       hull.classList.add("chat-boat-hull");
       for (const [d, cls] of [["M11 1.5v7.5", "mast"], ["M11 2 16 8h-5z", "sail"], ["M10.4 3.5 6.5 8h3.9z", "jib"], ["M5 9.5h12l-2 2.5H7z", "body"]] as const) {
@@ -2711,18 +2730,31 @@ export class ChatView {
         p.classList.add(`chat-boat-${cls}`);
         hull.append(p);
       }
+      // A crest every 11px (q then t: up, then the mirror down); it drifts
+      // one crest left a swell, so the loop has no seam.
       const wave = document.createElementNS(SVG, "path");
       wave.setAttribute("d", "M0 12.5q2.75-1.5 5.5 0t5.5 0 5.5 0 5.5 0 5.5 0 5.5 0");
       wave.classList.add("chat-boat-wave");
       svg.append(hull, wave);
-      this.boat = svg;
+      this.busyW.setAttribute("aria-hidden", "true");
+      this.busyS = el("span", "chat-busy");
+      this.busyS.append(svg, this.busyW, el("span", "chat-sr", "Working"));
     }
-    const w = el("span", "chat-busy-w", word);
-    w.setAttribute("aria-hidden", "true");
-    const s = el("span", "chat-busy");
-    s.title = word === "Compacting" || c.status.startsWith("retrying") ? word : `Working: ${word.toLowerCase()}`;
-    s.append(this.boat, w, el("span", "chat-sr", "Working"));
-    return s;
+    // The word's letters ride the same swell, its crest running left as the
+    // water does; rebuilt only when the word changes, in phase with the boat.
+    if (this.busyW.dataset.w !== word) {
+      this.busyW.dataset.w = word;
+      this.busyW.style.setProperty("--sea", seaPhase());
+      this.busyW.replaceChildren(
+        ...[...`${word}…`].map((ch, i) => {
+          const l = el("span", "chat-busy-c", ch);
+          l.style.setProperty("--i", String(i));
+          return l;
+        }),
+      );
+    }
+    this.busyS.title = word === "Compacting" || c.status.startsWith("retrying") ? word : `Working: ${word.toLowerCase()}`;
+    return this.busyS;
   }
 
   private drawDock(): void {
@@ -2779,9 +2811,10 @@ export class ChatView {
       }),
     );
     // What the session is doing, the plugins' lines, and the last turn's use.
-    const parts: Node[] = [];
-    if (pinnedWaiting(c)) parts.push(el("span", "chat-wait-st", "Waiting for you"));
-    else if (c.running) parts.push(this.busyEl(c));
+    const lead = pinnedWaiting(c) ? this.waitEl : c.running ? this.busyEl(c) : null;
+    if (lead ? this.leadEl.firstChild !== lead || this.leadEl.childNodes.length !== 1 : this.leadEl.firstChild) {
+      this.leadEl.replaceChildren(...(lead ? [lead] : []));
+    }
     this.busy = c.running && !pinnedWaiting(c) ? busyWord(c) : "";
     this.plugsEl.replaceChildren(
       ...Object.entries(c.lines).map(([p, t]) => {
@@ -2802,12 +2835,7 @@ export class ChatView {
       gauges.push(u);
     }
     gauges.push(...(this.ext.status?.(c) ?? []));
-    if (gauges.length) {
-      const g = el("span", "chat-gauges");
-      g.append(...gauges);
-      parts.push(g);
-    }
-    this.statusEl.replaceChildren(...parts);
+    this.gaugesEl.replaceChildren(...gauges);
     // The composer: off while the chat is gone; Enter queues while a turn runs.
     const off = c.gone || !this.surface;
     this.box.disabled = off;
