@@ -6,10 +6,11 @@
 // finished block folds to a summary line with small tracks. The state is
 // chat_lanes_model.ts; the chat view (chat.ts) places the block and hands it
 // its own item drawing for the transcripts.
+import { invoke } from "@tauri-apps/api/core";
 import type { Chat, Item, Tool } from "./chat_model";
 import { toolSummary } from "./chat_model";
 import {
-  elapsed, lanesOf, took,
+  elapsed, isWorkflow, lanesOf, runningWorkflows, took,
   type Block, type Lane, type LanesEntry, type Mark, type Step,
 } from "./chat_lanes_model";
 import "./chat_lanes.css";
@@ -106,6 +107,9 @@ const STEP = 13;
 const TRACK_H = 16;
 /** The most marks a track draws: more than its widest box shows. */
 const TRACK_MAX = 60;
+/** How often a running Workflow's steps are read from disk. */
+const RUN_POLL_MS = 2000;
+const ENDED_LANE = new Set<Lane["state"]>(["done", "failed", "stopped"]);
 
 /** A lane's track: a faint line with its marks, newest at the right; the
  *  track's box clips the oldest when they do not fit. */
@@ -180,6 +184,23 @@ export class LanesView {
   private shutBlocks = new Set<string>();
   /** A Workflow agent's steps, by agent id, once read (the app's chat_run). */
   steps = new Map<string, Step[]>();
+  /** Workflow agents whose transcript could not be read. */
+  private unread = new Set<string>();
+  /** Workflow calls read from disk: polled every RUN_POLL_MS while their
+   *  run goes and their block is on screen. Once a run is over it owes one
+   *  read after its end, made the next time its block is on screen or one
+   *  of its rows opens; `final` holds the runs that had it. */
+  private polls = new Map<string, number>();
+  private final = new Set<string>();
+  private reading = new Set<string>();
+  private seen = new Set<Element>();
+  private sight = new IntersectionObserver((es) => {
+    for (const e of es) {
+      if (e.isIntersecting) this.seen.add(e.target);
+      else this.seen.delete(e.target);
+    }
+    for (const b of this.blocks.values()) this.pollRuns(b);
+  });
   private timer = 0;
   private c: Chat | null = null;
 
@@ -196,7 +217,62 @@ export class LanesView {
     b.entry = entry;
     this.draw(b, Date.now());
     this.tickOn();
+    this.pollRuns(b);
     return b.el;
+  }
+
+  /** Start, keep or stop reading each Workflow call's run from disk. */
+  private pollRuns(b: BlockSlots): void {
+    if (!b.block) return;
+    const live = new Set(runningWorkflows(b.block).map((t) => t.key));
+    const shown = this.seen.has(b.el) && !this.folded(b) && !document.hidden;
+    for (const t of b.entry.tools) {
+      if (!isWorkflow(t)) continue;
+      const polling = this.polls.get(t.key);
+      if (live.has(t.key) && shown) {
+        if (polling === undefined) {
+          void this.readRun(t, b.entry.key);
+          this.polls.set(t.key, window.setInterval(() => void this.readRun(t, b.entry.key), RUN_POLL_MS));
+        }
+      } else if (polling !== undefined) {
+        window.clearInterval(polling);
+        this.polls.delete(t.key);
+      }
+      // The run is over: its last steps, once, when it can be seen.
+      if (!live.has(t.key) && shown && !this.final.has(t.key)) void this.readRun(t, b.entry.key, true);
+    }
+  }
+
+  /** One read of a Workflow call's run: its agents' steps, by agent id. */
+  private async readRun(t: Tool, block: string, ended = false): Promise<void> {
+    const c = this.c;
+    if (!c?.session || this.reading.has(t.key)) return;
+    const task = Object.entries(c.tasks).find(([, use]) => use === t.id)?.[0] ?? "";
+    const name = t.task?.workflowName ?? "";
+    if (!task && !name) return;
+    this.reading.add(t.key);
+    const ids = (t.task?.workflow?.agents ?? []).map((a) => a.id).filter(Boolean);
+    try {
+      const v = await invoke<{ run: string | null; agents: { id: string; steps: Step[] | null }[] }>("chat_run", { session: c.session, task, name: name || null });
+      // No run on disk matches (yet): its agents' steps cannot be read.
+      if (!v.run) for (const id of ids) if (!this.steps.has(id)) this.unread.add(id);
+      for (const a of v.run ? v.agents : []) {
+        if (Array.isArray(a.steps)) {
+          this.steps.set(a.id, a.steps);
+          this.unread.delete(a.id);
+        } else if (!this.steps.has(a.id)) this.unread.add(a.id);
+      }
+    } catch {
+      for (const id of ids) if (!this.steps.has(id)) this.unread.add(id);
+      if (ended) this.final.add(t.key);
+    } finally {
+      this.reading.delete(t.key);
+    }
+    const b = this.blocks.get(block);
+    if (b) {
+      this.draw(b, Date.now());
+      this.host.resized();
+    }
   }
 
   /** Forget blocks no longer in the feed (a /clear, a new chat). */
@@ -216,6 +292,15 @@ export class LanesView {
   private forget(k: string): void {
     const b = this.blocks.get(k);
     for (const r of b?.lanes.keys() ?? []) this.openRows.delete(r);
+    for (const t of b?.entry.tools ?? []) {
+      const p = this.polls.get(t.key);
+      if (p !== undefined) window.clearInterval(p);
+      this.polls.delete(t.key);
+    }
+    if (b) {
+      this.sight.unobserve(b.el);
+      this.seen.delete(b.el);
+    }
     this.openBlocks.delete(k);
     this.shutBlocks.delete(k);
     this.blocks.delete(k);
@@ -247,6 +332,7 @@ export class LanesView {
     const rows = el("div", "lanes-rows");
     blockEl.append(bar, rows);
     const b: BlockSlots = { el: blockEl, head, count, said, span, all, rows, mini, lanes: new Map(), phases: new Map(), block: null, entry, sig: "" };
+    this.sight.observe(blockEl);
     head.addEventListener("click", () => {
       const k = b.entry.key;
       if (this.folded(b)) {
@@ -257,6 +343,7 @@ export class LanesView {
         this.shutBlocks.add(k);
       }
       this.draw(b, Date.now());
+      this.pollRuns(b);
       this.host.resized();
     });
     all.addEventListener("click", () => {
@@ -430,8 +517,14 @@ export class LanesView {
       if (summary && !kids.some((k) => k.k === "text")) want.push(el("p", "lane-said", summary));
       if (!kids.length && !summary) want.push(el("p", "lane-quiet", l.state === "running" ? "Nothing yet" : "No steps"));
     } else {
+      // A run over before it was seen: read it once, now that it is opened.
+      if (ENDED_LANE.has(l.state) && !this.final.has(l.tool.key)) {
+        const b = [...this.blocks.values()].find((x) => x.entry.tools.includes(l.tool));
+        if (b && b.block && !runningWorkflows(b.block).includes(l.tool)) void this.readRun(l.tool, b.entry.key, true);
+      }
       const steps = this.steps.get(l.agentId);
-      const sig = steps ? `${steps.length}:${steps.at(-1)?.done ?? ""}` : `s:${l.last}`;
+      const gone = !steps && this.unread.has(l.agentId);
+      const sig = steps ? `${steps.length}:${steps.at(-1)?.done ?? ""}` : `s:${l.last}:${gone}`;
       if (sig !== r.bodySig || !r.kids.has("steps")) {
         r.bodySig = sig;
         const box = el("div", "lane-steps");
@@ -443,7 +536,10 @@ export class LanesView {
               box.append(row);
             } else if (s.text) box.append(el("p", "lane-step-t", s.text));
           }
-        } else box.append(el("p", "lane-quiet", l.last || "Waiting for its first step"));
+        } else {
+          if (l.last) box.append(el("p", "lane-quiet", l.last));
+          box.append(el("p", "lane-quiet", l.state === "running" || l.state === "queued" ? "Waiting for its first step" : gone ? "Steps unavailable" : "Reading its steps…"));
+        }
         r.kids.set("steps", box);
       }
       want.push(r.kids.get("steps")!);

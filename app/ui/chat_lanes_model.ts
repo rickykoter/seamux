@@ -80,7 +80,14 @@ export type Block = {
 
 /** A step of a Workflow agent's transcript, as chat_run serves it
  *  (crew-board's claude_view). */
-export type Step = { n: number; kind: string; at: number | null; name?: string; summary?: string; error?: boolean; done?: number | null; text?: string };
+export type Step = {
+  n: number; kind: string; at: number | null; name?: string; summary?: string; error?: boolean;
+  /** When its result came; absent while the call runs. */
+  done?: number | null;
+  text?: string;
+  /** A shell call's command, short (its summary may be its description). */
+  command?: string;
+};
 
 /** The calls that open a lane block. */
 const SPAWNS = new Set(["Agent", "Task", "Workflow"]);
@@ -196,7 +203,9 @@ function callMark(t: Tool, summarize: Summarize): Mark {
 /** An Agent or Task call's state, from its task and its call. */
 function agentState(t: Tool, waiting?: Set<string>): LaneState {
   if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return "failed";
-  // A permission one of its own calls waits on (the card names the call).
+  // A permission the call itself, or one of its own calls, waits on (the
+  // card names the call).
+  if (waiting?.size && !t.result && waiting.has(t.id)) return "needs";
   if (waiting?.size && ownCalls(t).some((c) => !c.result && waiting.has(c.id))) return "needs";
   const st = t.task?.status ?? "";
   if (st === "completed") return "done";
@@ -246,12 +255,15 @@ function workflowAgentState(a: WorkflowAgent, run: Tool): LaneState {
   return "running";
 }
 
-function stepMark(s: Step, agent: string): Mark {
+/** A read step's mark. A call with no result yet runs, unless its agent
+ *  ended (a call cut off by its end counts as over). */
+function stepMark(s: Step, agent: string, ended: boolean): Mark {
   const name = s.name ?? "tool";
   const kind = markKind(name);
   const text = s.summary ?? "";
-  const tests = kind === "run" && name === "Bash" && isTestCommand(text);
-  return { key: `${agent}:${s.n}`, kind, milestone: tests ? "tests" : null, name, text, at: s.at, state: s.error ? "bad" : s.done === undefined || s.done !== null ? "ok" : "run" };
+  const tests = kind === "run" && name === "Bash" && isTestCommand(s.command ?? text);
+  const state: Mark["state"] = s.error ? "bad" : typeof s.done === "number" || ended ? "ok" : "run";
+  return { key: `${agent}:${s.n}`, kind, milestone: tests ? "tests" : null, name, text, at: s.at, state };
 }
 
 function workflowLanes(run: Tool, steps?: Map<string, Step[]>): Lane[] {
@@ -264,7 +276,7 @@ function workflowLanes(run: Tool, steps?: Map<string, Step[]>): Lane[] {
     let calls: Mark[];
     let source: Lane["source"];
     if (own) {
-      calls = own.filter((s) => s.kind === "tool").map((s) => stepMark(s, a.id || String(a.index)));
+      calls = own.filter((s) => s.kind === "tool").map((s) => stepMark(s, a.id || String(a.index), ENDED.has(state)));
       source = "disk";
     } else {
       calls = Array.from({ length: a.toolCalls }, (_, i) => ({ key: `${a.index}:tick:${i}`, kind: "tick" as const, milestone: null, name: "", text: "", at: null, state: "ok" as const }));
@@ -314,7 +326,8 @@ export function lanesOf(
       const ls = workflowLanes(t, steps);
       // A run with no progress yet still holds its place.
       if (!ls.length) {
-        const state: LaneState = agentState(t) === "running" ? "queued" : agentState(t);
+        const own = agentState(t, opts.waiting);
+        const state: LaneState = own === "running" ? "queued" : own;
         const start = t.task?.startedAt ?? t.at ?? null;
         lanes.push({
           key: `${t.key}:run`, label: t.task?.workflowName || String(t.input.description || "Workflow"), type: "workflow",

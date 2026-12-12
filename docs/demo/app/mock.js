@@ -39,6 +39,7 @@ import { FakeClaude } from "./scrollclaude.mjs";
 // claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
 // commands below play them back.
 import CHAT_SUBAGENT from "../../../app/crates/crew-core/tests/fixtures/chat/subagent.events.jsonl?raw";
+import CHAT_WORKFLOW from "../../../app/crates/crew-core/tests/fixtures/chat/workflow.events.jsonl?raw";
 import CHAT_PERMISSION from "../../../app/crates/crew-core/tests/fixtures/chat/permission-turn.events.jsonl?raw";
 import CHAT_QUESTION from "../../../app/crates/crew-core/tests/fixtures/chat/ask-question.events.jsonl?raw";
 import CHAT_HOOK_EVENTS from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.events.jsonl?raw";
@@ -59,6 +60,23 @@ const backend = "tmux";
 /** ?chat=plan: the chat workspace has no plan yet, and its first message
  *  starts one (chat_rail.ts's Plan step and the Plan draft tab). */
 const chatPlanning = params.get("chat") === "plan";
+// ?chat=workflow: the chat opens on a recorded Workflow run (two agents in
+// two phases), played slowly enough to watch its lanes run.
+const chatWorkflow = params.get("chat") === "workflow";
+// The recording's times moved to now, so its lanes' elapsed times read as
+// a run that just started rather than one hours ago. Returns the offset.
+const TIME_KEYS = new Set(["at", "end", "started_at", "last_at"]);
+let chatWorkflowShift = 0;
+function shiftTimes(events) {
+  const first = events.find((e) => typeof e.at === "number")?.at ?? Date.now();
+  chatWorkflowShift = Date.now() - first;
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, TIME_KEYS.has(k) && typeof x === "number" && x > 1e12 ? x + chatWorkflowShift : walk(x)]));
+  };
+  return events.map(walk);
+}
 // ?chat=spike, quick or ship: coupons-ui's chat as a read-only spike, a quick
 // fix without a plan, or a delivered plan with its PR (chat_phase.ts's surfaces).
 const chatMode = ["spike", "quick", "ship"].includes(params.get("chat") ?? "") ? params.get("chat") : "";
@@ -1689,7 +1707,7 @@ function chatOf(surface, own) {
       Object.assign(c, kept, { pending: new Map(kept.pending), rest: kept.rest ?? [] });
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
-    } else if (!own) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    } else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
     else c.session = own;
   }
   return c;
@@ -2223,6 +2241,25 @@ const chatHandlers = {
     await wait(200);
     if (enabled) throw "Remote Control needs a real relay; the demo has none";
     return { ok: true };
+  },
+  // A chat Workflow call's run read from disk (chat_lanes_app.rs): the
+  // recorded run's two agents and their steps, timed as the recording was.
+  chat_run: async ({ task }) => {
+    await wait(120);
+    // chatEmit gives each id its turn: wu8yovh61-t1.
+    if (!String(task).startsWith("wu8yovh61")) return { run: null, agents: [] };
+    const look = 1797086913875 + chatWorkflowShift;
+    const say = 1797086916483 + chatWorkflowShift;
+    return {
+      run: "wf_demo-flow", status: "done",
+      agents: [
+        { id: "a462d1a26735af51a", dropped: 0, steps: [
+          { n: 0, kind: "tool", at: look + 900, name: "Bash", summary: "Print look-a", command: "echo look-a", error: false, done: look + 1200 },
+          { n: 1, kind: "text", at: look + 2400, text: "look-a" },
+        ] },
+        { id: "a7842c24331433526", dropped: 0, steps: [{ n: 0, kind: "text", at: say + 600, text: "done" }] },
+      ],
+    };
   },
   // /color <name>: the demo keeps its workspaces' colours as they are.
   chat_color: async ({ name }) => {

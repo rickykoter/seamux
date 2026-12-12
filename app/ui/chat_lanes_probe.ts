@@ -125,6 +125,21 @@ ok("took: hours", took(3_780_000) === "1h03m");
   ok("workflow: read steps are typed marks", rl.source === "disk" && rl.marks.map((m) => m.milestone ?? m.kind).join(",") === "start,run,edit,tests,done", rl.marks.map((m) => m.milestone ?? m.kind));
   ok("workflow: a failed step is a bad mark", rl.marks.find((m) => m.milestone === "tests")?.state === "bad");
   ok("workflow: an agent with no steps read keeps its count", read.lanes[1].source === "count");
+  // A shell step's summary may be its description: the command says tests.
+  const described = lanesOf(es[0].tools, Date.now(), { ...opts, steps: new Map([[look.agentId, [
+    { n: 0, kind: "tool", at: 1, name: "Bash", summary: "Run the unit tests", command: "npm test", done: 2 },
+  ]]]) });
+  ok("workflow: a step's command, not its description, marks a test run", described.lanes[0].marks.some((m) => m.milestone === "tests"), described.lanes[0].marks.map((m) => m.milestone ?? m.kind));
+  // While its agent runs, a step with no result yet is running; once the
+  // agent ended, it is over.
+  const live = fresh();
+  for (const e of evs) if (e.seq <= firstProgress) apply(live, { op: "event", event: e });
+  const liveId = lanesOf(entries(live)[0].tools, Date.now(), opts).lanes[0].agentId;
+  const pending = new Map<string, Step[]>([[liveId, [{ n: 0, kind: "tool", at: 1, name: "Read", summary: "a.ts" }]]]);
+  const lm = lanesOf(entries(live)[0].tools, Date.now(), { ...opts, steps: pending }).lanes[0].marks.find((m) => m.kind === "read");
+  ok("workflow: a running agent's step with no result runs", lm?.state === "run", lm?.state);
+  const om = lanesOf(es[0].tools, Date.now(), { ...opts, steps: new Map([[look.agentId, pending.get(liveId)!]]) }).lanes[0].marks.find((m) => m.kind === "read");
+  ok("workflow: an ended agent's step with no result is over", om?.state === "ok", om?.state);
   // The run gone with its relay: an agent still running stops.
   const g = fresh();
   for (const e of evs) if (e.seq <= firstProgress) apply(g, { op: "event", event: e });
@@ -135,7 +150,12 @@ ok("took: hours", took(3_780_000) === "1h03m");
   const q = fresh();
   for (const e of evs) if (e.seq < firstProgress) apply(q, { op: "event", event: e });
   const qb = lanesOf(entries(q)[0].tools, Date.now(), opts);
-  ok("workflow: before its first progress, one queued lane named for the run", qb.lanes.length === 1 && qb.lanes[0].state === "queued" && qb.lanes[0].label === "fixture-flow", qb.lanes.map((l) => [l.label, l.state]));
+  const asked = fresh();
+  for (const e of evs) if (e.seq <= seqOf((x) => x.kind === "permission")) apply(asked, { op: "event", event: e });
+  const askedWaiting = new Set([...asked.pending.values()].map((e) => String(e.tool_use_id ?? "")));
+  const ab = lanesOf(entries(asked)[0].tools, Date.now(), { ...opts, waiting: askedWaiting });
+  ok("workflow: a Workflow call waiting on its own permission waits on you", ab.lanes[0].state === "needs" && ab.counts.needs === 1, ab.lanes.map((l) => l.state));
+  ok("workflow: before its first progress, one queued lane named for the run",qb.lanes.length === 1 && qb.lanes[0].state === "queued" && qb.lanes[0].label === "fixture-flow", qb.lanes.map((l) => [l.label, l.state]));
 }
 
 // ---- grouping: one block per assistant message ----
