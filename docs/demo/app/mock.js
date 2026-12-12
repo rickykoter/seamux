@@ -1563,6 +1563,66 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
+// The opening chat's second turn: three subagents from one message, as the
+// chat's lanes block draws them. Between them they read, search, edit, run
+// the tests (one run fails, then passes) and fail, so every kind of mark,
+// its colour and each milestone shows. Times are Claude's own, a few
+// minutes ago.
+function chatFanout(base = Date.now() - 3 * 60_000) {
+  const at = (s) => base + Math.round(s * 1000);
+  const ev = [];
+  const push = (e) => ev.push(e);
+  push({ kind: "sent", id: "fan", text: "Check the coupon flow three ways at once: map it, fix the rounding, and try the old API.", sender: { name: "dock" } });
+  push({ kind: "message_start", message_id: "fan-m1", at: at(0) });
+  const agents = [
+    { id: "fa1", task: "tfa1", description: "Map the coupon flow", type: "Explore", calls: [
+      ["Grep", { pattern: "applyCoupon", path: "src" }, "src/coupons.ts:41\nsrc/cart.ts:88"],
+      ["Read", { file_path: "/work/src/coupons.ts" }, "export function applyCoupon(...)"],
+      ["Glob", { pattern: "src/**/*.test.ts" }, "src/coupons.test.ts"],
+      ["Read", { file_path: "/work/src/cart.ts" }, "export function total(...)"],
+    ], said: "applyCoupon in src/coupons.ts feeds total() in src/cart.ts; one test file covers it.", end: 21 },
+    { id: "fa2", task: "tfa2", description: "Fix the discount rounding", type: "general-purpose", calls: [
+      ["Read", { file_path: "/work/src/coupons.ts" }, "const off = price * pct;"],
+      ["Edit", { file_path: "/work/src/coupons.ts", old_string: "const off = price * pct;", new_string: "const off = Math.round(price * pct * 100) / 100;" }, "The file was updated."],
+      ["Bash", { command: "npm test -- coupons", description: "Run the coupon tests" }, "FAIL src/coupons.test.ts\n  expected 4.5, got 4.49", true],
+      ["Edit", { file_path: "/work/src/coupons.test.ts", old_string: "4.49", new_string: "4.5" }, "The file was updated."],
+      ["Bash", { command: "npm test -- coupons", description: "Run the coupon tests" }, "PASS src/coupons.test.ts (6 tests)"],
+    ], said: "Rounded the discount to cents in applyCoupon; the coupon tests pass.", end: 38 },
+    { id: "fa3", task: "tfa3", description: "Try the old coupon API", type: "general-purpose", calls: [
+      ["WebFetch", { url: "https://api.example.test/v1/coupons", prompt: "Is v1 still served?" }, "404 Not Found", true],
+      ["Bash", { command: "curl -s localhost:3000/v1/coupons", description: "Ask the local server for v1" }, "connection refused", true],
+    ], said: "", failed: "The v1 coupon API is gone: both the hosted and the local server refused it.", end: 12 },
+  ];
+  agents.forEach((a, i) => {
+    push({ kind: "tool_call", id: a.id, name: "Agent", input: { description: a.description, subagent_type: a.type, prompt: a.description }, message_id: "fan-m1", at: at(0.2 + i * 0.1) });
+  });
+  agents.forEach((a, i) => {
+    push({ kind: "task", phase: "started", task_id: a.task, tool_use_id: a.id, description: a.description, task_type: "local_agent", at: at(0.5 + i * 0.1) });
+    push({ kind: "tool_result", tool_use_id: a.id, content: "Async agent launched successfully.", is_error: false, at: at(0.6 + i * 0.1) });
+  });
+  // Each agent's calls, interleaved as they ran.
+  const steps = [];
+  agents.forEach((a) => a.calls.forEach((c, j) => steps.push({ a, c, j, t: 1.5 + j * (a.end - 2) / a.calls.length + (a.id === "fa2" ? 0.4 : a.id === "fa3" ? 0.8 : 0) })));
+  steps.sort((x, y) => x.t - y.t);
+  for (const { a, c: [name, input, out, bad], j, t } of steps) {
+    const id = `${a.id}-c${j}`;
+    push({ kind: "tool_call", id, name, input, message_id: `${a.id}-m${j}`, parent: a.id, at: at(t) });
+    push({ kind: "tool_result", tool_use_id: id, content: out, is_error: !!bad, parent: a.id, at: at(t + 0.9) });
+    push({ kind: "task", phase: "progress", task_id: a.task, tool_use_id: a.id, description: a.description,
+      usage: { tokens: 4000 + j * 2500, tool_uses: j + 1, duration_ms: Math.round((t + 0.9) * 1000) }, last_tool: name, at: at(t + 0.95) });
+  }
+  push({ kind: "text", message_id: "fan-m2", index: 0, text: "Three agents are on it; I'll gather what they find.", at: at(2) });
+  for (const a of [...agents].sort((x, y) => x.end - y.end)) {
+    if (a.said) push({ kind: "text", message_id: `${a.id}-end`, index: 0, text: a.said, parent: a.id, at: at(a.end - 0.2) });
+    push({ kind: "task", phase: "notification", task_id: a.task, tool_use_id: a.id, status: a.failed ? "failed" : "completed",
+      summary: a.failed ?? a.said, usage: { tokens: 6000 + a.calls.length * 2500, tool_uses: a.calls.length, duration_ms: a.end * 1000 }, end: at(a.end), at: at(a.end) });
+  }
+  push({ kind: "message_start", message_id: "fan-m3", at: at(39) });
+  const reply = "Mapped the flow, fixed the rounding (tests pass), and the old v1 API is gone.";
+  push({ kind: "text", message_id: "fan-m3", index: 0, text: reply, at: at(39.5) });
+  push({ kind: "turn_end", status: "completed", reason: "completed", result: reply, duration_ms: 40000, num_turns: 2, at: at(40) });
+  return ev;
+}
 const chatTurns = () =>
   chatMode ? [{ spike: CHAT_SPIKE, quick: CHAT_QUICK, ship: CHAT_SHIP }[chatMode]]
   : (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART, CHAT_PEER_BOSUN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
@@ -1707,7 +1767,7 @@ function chatOf(surface, own) {
       Object.assign(c, kept, { pending: new Map(kept.pending), rest: kept.rest ?? [] });
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
-    } else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    } else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, [...chatLines(CHAT_SUBAGENT), ...chatFanout()], 0);
     else c.session = own;
   }
   return c;

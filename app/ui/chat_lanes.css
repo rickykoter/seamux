@@ -139,9 +139,9 @@
 .lm.edit, .lm.ms-edit { color: var(--ef-green); }
 .lm.run { color: var(--ef-orange); }
 .lm.spawn { color: var(--ef-purple); }
-.lm.web { color: var(--ef-yellow); }
+.lm.web { color: var(--ef-aqua); }
 .lm.ask { color: var(--role-attend); }
-.lm.ms-tests { color: var(--ef-aqua); }
+.lm.ms-tests { color: var(--ef-yellow); }
 .lm.ms-start { color: var(--ef-text); }
 .lm.ms-done { color: var(--role-done); }
 .lm.ms-failed { color: var(--role-broken); }
