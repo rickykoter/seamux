@@ -458,6 +458,9 @@ export class ChatView {
   private held = el("p", "chat-held-line");
   private queueEl = el("div", "chat-queue");
   private statusEl = el("div", "chat-status");
+  /** The plugins' lines (a plan's step, a gate), under the composer: a row
+   *  of their own, so the Working line above the box stays short. */
+  private plugsEl = el("div", "chat-plugs");
   /** What comes and goes above the composer (Latest, the gone and old
    *  banners, the held line, the queue): it floats over the feed's foot,
    *  so the feed keeps its height while they appear and go. */
@@ -646,7 +649,7 @@ export class ChatView {
     this.latest.hidden = true;
     this.latest.addEventListener("click", () => this.toEnd());
     this.floatEl.append(this.latest, this.gone, this.old, this.held, this.queueEl);
-    this.dock.append(this.floatEl, this.pinEl, this.statusEl, form);
+    this.dock.append(this.floatEl, this.pinEl, this.statusEl, form, this.plugsEl);
     this.el.append(this.top, this.feed, this.dock);
     this.feed.addEventListener("scroll", () => {
       const f = this.feed;
@@ -2780,11 +2783,13 @@ export class ChatView {
     if (pinnedWaiting(c)) parts.push(el("span", "chat-wait-st", "Waiting for you"));
     else if (c.running) parts.push(this.busyEl(c));
     this.busy = c.running && !pinnedWaiting(c) ? busyWord(c) : "";
-    for (const [p, t] of Object.entries(c.lines)) {
-      const s = el("span", "chat-line plug", t);
-      s.title = `${p}: ${t}`;
-      parts.push(s);
-    }
+    this.plugsEl.replaceChildren(
+      ...Object.entries(c.lines).map(([p, t]) => {
+        const s = el("span", "chat-line plug", t);
+        s.title = `${p}: ${t}`;
+        return s;
+      }),
+    );
     // The gauges keep to the row's right end, so the Working word changing
     // on the left never moves them.
     const gauges: Node[] = [];
