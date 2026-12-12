@@ -397,6 +397,21 @@ pub enum Said {
     End { code: Option<i32>, lost: bool },
 }
 
+/// The log's length once nothing has come for a moment (at most a second).
+fn settled(log: &PathBuf) -> u64 {
+    let len = || std::fs::metadata(log).map(|m| m.len()).unwrap_or(0);
+    let end = Instant::now() + Duration::from_secs(1);
+    let mut was = len();
+    loop {
+        std::thread::sleep(Duration::from_millis(120));
+        let now = len();
+        if now == was || Instant::now() > end {
+            return now;
+        }
+        was = now;
+    }
+}
+
 /// A command typed into the shell: where to read what it writes.
 pub struct Started {
     pane: String,
@@ -417,7 +432,10 @@ pub fn start(t: &Target, cmd: &str) -> Result<Started, String> {
         // pipe-pane's cat appends, so it writes from the new end.
         let _ = std::fs::OpenOptions::new().write(true).open(&log).and_then(|f| f.set_len(0));
     }
-    let from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+    // tmux says the shell is back before its precmd has written the end
+    // mark of a command the person typed in the drawer: wait for the log
+    // to go quiet, so that mark falls before `from` and never ends this run.
+    let from = settled(&log);
     type_line(t, &pane, &typed(cmd, way))?;
     Ok(Started { pane, log, from })
 }

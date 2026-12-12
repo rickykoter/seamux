@@ -288,7 +288,9 @@ export class ShellPart {
       drawOutput(s.out, shown);
       if (atEnd) s.out.scrollTop = s.out.scrollHeight;
     }
-    const wait = !!l?.gone;
+    // Only while the relay still has it running: a run that came back
+    // finished has its own end and output.
+    const wait = !!l?.gone && it.state === "run";
     s.more.hidden = !cut && !(text.length > shown.length) && !wait;
     s.more.textContent = wait
       ? "It was running when the app quit, so its end and output were not kept: open the shell to see them."
