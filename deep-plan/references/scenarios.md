@@ -160,6 +160,17 @@ ready, judge, teardown, summed over the harnesses) and what the judge cost, and 
 when the person allowed that hint. The judge's reasons and transcript stay
 sealed.
 
+On a second miss in a row there is one more line. With each score below
+1 the judge gives `saw`: one sentence of what it observed the change do,
+with no steps and no expectations. When a scenario falls short and the
+newest earlier run also had it below the threshold, with the same text,
+its saw line prints under it. The first miss shows no saw line, and a run
+where the scenario was not judged (`start` or `unscored`) does not count as
+a miss. The engine
+cuts the line at 200 characters and drops it when it repeats six or more
+words in a row from the scenario's steps or expectation. The person's page
+shows every saw line and whether the builder was shown it.
+
 ### What a run cannot touch
 
 The judge's shell sees the person's process table, so a `pkill` there
@@ -188,7 +199,11 @@ The cause is the judge's word for why a scenario fell short:
 
 - `product`: the change runs and does not do what the scenario expects.
 - `harness`: the judge could not run what the scenario needs (the server,
-  a mock, a tool), so the change was not really tried.
+  a mock, a tool), so the change was not really tried. The judge also says
+  `world` when what fell short was the world it was given (a mock or the
+  demo data lacked the case, a fixture was missing); the engine then
+  records `harness` in place of `product` or no cause. A `scenario` cause
+  stands, and so does `unscored`.
 - `scenario`: the scenario asks for something the change could not be
   expected to do as written.
 
@@ -459,8 +474,10 @@ last `done`, `deliver` and ship wait too.
 
 ## When a scenarios check fails
 
-Read the titles, scores and causes, and any hint. On `product`, fix the
-behavior the title names. On `harness`, file a `deep-plan note` on what the
+Read the titles, scores and causes, and any hint or saw line. On
+`product`, fix the behavior the title names; on a repeat miss, the saw
+line says what the judge observed, so fix toward the behavior it shows
+missing rather than guessing again. On `harness`, file a `deep-plan note` on what the
 harness lacks: `.seamux/scenarios.json` and any mock it serves are the
 developer's. On `scenario`, name the title to the person. When the check
 says revisions wait for the person, tell them and work on something else:

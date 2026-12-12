@@ -103,11 +103,31 @@ function endLeft(left) {
 export const CAUSES = ["product", "harness", "scenario"];
 const CAUSE_SAYS = {
   product: "product: the change does not do what the scenario expects; fix the behavior its title names",
-  harness: "harness: the judge could not run what the scenario needs (the harness, a mock, a tool); file a deep-plan note on it, since .seamux/scenarios.json is the developer's",
+  harness: "harness: the judge could not run what the scenario needs (the harness, a mock, a tool), or said the world it was given fell short; file a deep-plan note on it, since .seamux/scenarios.json is the developer's",
   scenario: "scenario: it may ask for something the plan no longer promises; name its title to the person, who edits it",
   start: "start: the change did not come up under the harness, so nothing was judged; the log tail above says why. If the change broke its setup or start, fix it; if the harness lacks something, file a deep-plan note on it",
   unscored: "unscored: the judge returned no score for it, or scored it without the evidence it saved, so it counts as 0; a rerun may score it",
 };
+
+// The judge's saw line: one sentence of what it observed, shown to the
+// builder only on a second miss in a row of the same scenario text (ADR:
+// the first miss stays as sealed as before). Held to SAW_MAX characters,
+// and dropped when it repeats SAW_ECHO or more words in a row from the
+// scenario's steps or expectation, so it cannot carry them out.
+export const SAW_MAX = 200, SAW_ECHO = 6;
+// Words as the locale-free segmenter finds them, so scripts written without
+// spaces (Chinese, Japanese, Thai) split into words too.
+const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
+const words = t => [...WORDS.segment(String(t || "").toLowerCase())].filter(x => x.isWordLike).map(x => x.segment);
+export function sawLine(saw, sc) {
+  const t = String(saw || "").replace(/\s+/g, " ").trim();
+  if (!t) return "";
+  const cut = t.length > SAW_MAX ? t.slice(0, SAW_MAX - 1).replace(/\s+\S*$/, "") + "…" : t;
+  const w = words(cut);
+  const src = ` ${[...words(sc && sc.body), "|", ...words(sc && sc.expect)].join(" ")} `;
+  for (let i = 0; i + SAW_ECHO <= w.length; i++) if (src.includes(` ${w.slice(i, i + SAW_ECHO).join(" ")} `)) return "";
+  return cut;
+}
 
 // What a score is about: a page someone looks at (ui), or commands and
 // their output (cli). A ui score needs a picture among its evidence, and
@@ -120,6 +140,7 @@ export const JUDGE_SCHEMA = {
   properties: { scores: { type: "array", items: { type: "object", required: ["id", "score", "reason", "kind", "evidence"],
     properties: { id: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, reason: { type: "string" },
       cause: { type: "string", enum: CAUSES },
+      world: { type: "boolean" }, saw: { type: "string" },
       kind: { type: "string", enum: KINDS },
       evidence: { type: "array", items: { type: "object", required: ["path"],
         properties: { path: { type: "string" }, note: { type: "string" },
@@ -280,6 +301,11 @@ export function judgePrompt({ scenarios, exports, worktree, evidenceDir = "$EVID
     "- product: the change runs, and does not do what the scenario expects;",
     "- harness: you could not run what the scenario needs (the server, a mock, a tool, the environment), so the change was not really tried;",
     "- scenario: the scenario asks for something the change could not be expected to do as written (it contradicts itself, or names a step that cannot exist).",
+    "Then two more fields for any score below 1:",
+    "- world: true when what fell short was the world you were given (the mock or demo data lacked the case, a fixture or tool was missing, the environment broke),",
+    "  not the change itself. When it is true, the cause is harness, whatever the change did.",
+    "- saw: one sentence, at most 200 characters, of what you observed the change do. Describe the behavior only: never repeat the scenario's steps or what it expects.",
+    "  The building agent may be shown this sentence if the scenario falls short again, so it must not hand it the scenario.",
     "",
     "Rules:",
     `- Work in ${worktree}. It is a throwaway checkout; you may build and run there, and change nothing outside it.`,
@@ -556,6 +582,8 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     try { kept = saveEvidence(slug, stamp, evDir, undefined, [...got.values()].flatMap(g => listedEvidence(g, evDir).map(x => x.path))); }
     catch (e) { kept = { files: 0, bytes: 0, dropped: [], kept: [], error: e.message }; }
     const keptSet = new Set(kept.kept);
+    // The run before this one, for the saw line's second-miss rule.
+    const before = priorVerdict(slug);
     const scores = due.map(s => {
       if (carry.has(s.id)) return carry.get(s.id);
       const st = startScore(s) || silentScore(s);
@@ -563,8 +591,23 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       const g = got.get(s.id);
       if (!g) return { id: s.id, title: s.title, sha: scenarioSha(s), score: 0, reason: "the judge gave this scenario no score", cause: "unscored" };
       const h = holdToEvidence(g, evDir, th, keptSet);
-      const cause = h.why ? "unscored" : h.n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
+      let cause = h.why ? "unscored" : h.n < 1 && CAUSES.includes(g.cause) ? g.cause : undefined;
+      // The judge said the world it was given fell short: not the change's
+      // miss, whatever word it picked.
+      const world = h.n < 1 && g.world === true;
+      // A scenario cause (the judge says it asks the impossible) and an
+      // unscored one (the evidence did not back it) stand.
+      if (world && (cause === "product" || cause === undefined)) cause = "harness";
+      const saw = h.n < th ? sawLine(g.saw, s) : "";
+      // Shown to the builder only when the newest earlier run also had this
+      // scenario, with the same text, below its threshold.
+      const was = before && (before.scores || []).find(x => x.id === s.id);
+      // A run where it was not judged (its harness did not start, or the
+      // judge gave it no score) is not a miss the judge saw.
+      const repeat = !!(was && !was.carried && was.sha === scenarioSha(s) && typeof was.score === "number" && was.cause !== "start" && was.cause !== "unscored" &&
+        was.score < (typeof before.threshold === "number" ? before.threshold : th));
       return { id: s.id, title: s.title, sha: scenarioSha(s), score: h.n,
+        ...(world ? { world: true } : {}), ...(saw ? { saw, ...(repeat ? { sawShown: true } : {}) } : {}),
         reason: h.why ? `${h.why}, so it counts as 0 (it scored ${h.claimed.toFixed(2)}): ${String(g.reason || "")}` : String(g.reason || ""),
         ...(cause ? { cause } : {}), ...(h.kind ? { kind: h.kind } : {}), ...(h.noVideo ? { noVideo: true } : {}),
         ...(h.evidence.length ? { evidence: h.evidence, evidenceRun: stamp } : {}) };
@@ -591,6 +634,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       if (low && s.cause) seen.add(s.cause);
       const sc = doc.scenarios.find(x => x.id === s.id);
       if (low && sc && sc.hint && sc.hintApproved) lines.push(`        hint: ${sc.hint}`);
+      if (low && s.saw && s.sawShown && !s.carried) lines.push(`        saw (its second miss in a row): ${s.saw}`);
     }
     lines.push(...waitLines);
     for (const c of Object.keys(CAUSE_SAYS)) if (seen.has(c)) lines.push(`  ${CAUSE_SAYS[c]}`);

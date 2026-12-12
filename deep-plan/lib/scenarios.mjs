@@ -1636,6 +1636,8 @@ export function scenariosPage(slug, key) {
   <header><code>${esc(s.id)}</code> <h3>${esc(s.title)}</h3> ${verdictPill(s, sc)}${noBasis(s) ? ` <span class="pill attend" title="a sentence it quotes is not in the plan: check it asks only for what the plan promises">no basis in the plan</span>` : ""}${sc && sc.cause && fails ? ` <span class="cause ${role}">${esc(sc.cause)}</span>` : ""}${before.length ? ` <span class="before" title="this scenario's earlier scores, newest first">earlier: ${before.map(x => Number(x).toFixed(2)).join(", ")}</span>` : ""}</header>
   ${fails && sc.cause && CAUSE_DO[sc.cause] ? `<p class="todo ${role}">${esc(CAUSE_DO[sc.cause])}</p>` : ""}
   ${sc && sc.reason && judged && st !== "new" ? `<details class="reason"${fails ? " open" : ""}><summary>The judge's reason${st === "edited" ? " (on the earlier text)" : ""}</summary><p>${esc(sc.reason)}</p></details>` : ""}
+  ${sc && sc.saw && judged && st !== "new" ? `<p class="saw"><span class="dim">What the judge saw:</span> ${esc(sc.saw)} <span class="pill${sc.sawShown ? " attend" : ""}">${sc.sawShown ? "shown to the builder (a second miss in a row)" : "not shown to the builder"}</span></p>` : ""}
+  ${sc && sc.world && fails && sc.cause === "harness" ? `<p class="dim">The judge said the world it was given fell short (a mock, a fixture or the environment), so this counts as harness.</p>` : ""}
   ${judged && st !== "new" ? evidenceHtml(sc, fails) : ""}
   ${props.map(p => proposal(p, s)).join("\n")}
   <dl class="read"><dt>Steps</dt><dd class="txt">${prose(s.body)}</dd>${s.expect ? `<dt>Accept when</dt><dd class="txt">${prose(s.expect)}</dd>` : ""}

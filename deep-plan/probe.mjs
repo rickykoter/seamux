@@ -10925,6 +10925,96 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
     /gives basis: 1 to 4 sentences from the live plan/.test(rp.prompt), JSON.stringify(rv));
 }
 
+// A miss the judge blames on the world it was given is harness; on a
+// second miss in a row of the same text the builder reads what it saw.
+if (want("scenarios: whose miss, and what the judge saw")) {
+  const R = path.join(TMP, "sw-root"), SEALED = path.join(TMP, "sw-sealed"), OUT = path.join(TMP, "sw-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "a"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FSC = path.join(OUT, "scores.json"), FLOG = path.join(OUT, "prompts.jsonl");
+  const FAKE = path.join(TMP, "sw-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, schema: args[args.indexOf("--json-schema") + 1] || "" }) + "\\n");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const scores = JSON.parse(fs.readFileSync(${JSON.stringify(FSC)}, "utf8")).map(x => {
+  fs.mkdirSync(path.join(ev, x.id), { recursive: true }); fs.writeFileSync(path.join(ev, x.id, "run.log"), "ok\\n");
+  return { reason: "sealed reason", kind: "cli", evidence: [{ path: x.id + "/run.log" }], ...x }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const WENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_SANDBOX_EXEC: "" };
+  delete WENV.CLAUDECODE;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: WENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  lib(`S.saveScenarios("sw", { slug: "sw", version: 1, scenarios: [
+    { id: "s1", title: "Mocked", body: "open the list", expect: "rows" },
+    { id: "s2", title: "Listed", body: "open the list", expect: "three rows" },
+    { id: "s3", title: "Echoed", body: "run the outbox twice and count the rows", expect: "one row" },
+    { id: "s4", title: "Wordy", body: "b", expect: "e" }] }, { by: "writer" }); console.log("1")`);
+  const LONG = "The page " + "kept loading and showed a spinner ".repeat(8) + "until the end.";
+  const scores = (saw2 = "The list showed two rows and no error message.") => fs.writeFileSync(FSC, JSON.stringify([
+    { id: "s1", score: 0.2, cause: "product", world: true, saw: "The demo data had no rows to show." },
+    { id: "s2", score: 0.3, cause: "product", saw: saw2 },
+    { id: "s3", score: 0.3, cause: "product", saw: "I run the outbox twice and count the rows, and saw two." },
+    { id: "s4", score: 0.3, cause: "product", saw: LONG }]));
+  const run = () => spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "sw", "--full"], { encoding: "utf8", env: WENV, cwd: R });
+  const last = () => lib(`console.log(JSON.stringify(S.lastVerdict("sw").scores))`);
+  scores();
+  let r = run();
+  const v1 = last();
+  const p1 = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("saw: the judge is asked for world and a saw line of observed behavior only, and its schema has both",
+    /world: true when what fell short was the world you were given/.test(p1.prompt) && /never repeat the scenario's steps or what it expects/.test(p1.prompt) &&
+    /"world":\{"type":"boolean"\}/.test(p1.schema) && /"saw":\{"type":"string"\}/.test(p1.schema), p1.schema.slice(0, 300));
+  ok("saw: a product miss the judge says the world caused is recorded and printed as harness",
+    /0\.20 {2}s1 {2}Mocked {2}\[harness\]/.test(r.stdout) && v1[0].cause === "harness" && v1[0].world === true, r.stdout + JSON.stringify(v1[0]));
+  ok("saw: on a first miss the builder gets no saw line, and the verdict keeps it unshown",
+    r.status === 1 && !/saw \(/.test(r.stdout) && !/two rows/.test(r.stdout) && v1[1].saw === "The list showed two rows and no error message." && !v1[1].sawShown, r.stdout);
+  ok("saw: a saw line that repeats six words in a row from the steps or expectation is dropped",
+    v1[2].saw === undefined, JSON.stringify(v1[2]));
+  ok("saw: a long saw line is cut to 200 characters", typeof v1[3].saw === "string" && v1[3].saw.length <= 200 && v1[3].saw.endsWith("…"), JSON.stringify(v1[3].saw));
+  r = run();
+  const v2 = last();
+  ok("saw: on a second miss in a row of the same text the builder reads the saw line, and the verdict says it was shown",
+    /0\.30 {2}s2 {2}Listed {2}\[product\]\n {8}saw \(its second miss in a row\): The list showed two rows and no error message\./.test(r.stdout) && v2[1].sawShown === true &&
+    !/sealed reason/.test(r.stdout), r.stdout);
+  ok("saw: a dropped saw line is never shown, even on a repeat", !/Echoed[^\n]*\n {8}saw/.test(r.stdout), r.stdout);
+  lib(`S.editScenario("sw", "s2", { expect: "three rows, in order" }); console.log("1")`);
+  r = run();
+  ok("saw: after the scenario's text changes, its next miss is a first miss again", !/Listed[^\n]*\n {8}saw/.test(r.stdout) && !last()[1].sawShown, r.stdout);
+  const firstPage = lib(`console.log(JSON.stringify(S.scenariosPage("sw", "k")))`);
+  ok("saw: the page says when a saw line was not shown to the builder", /What the judge saw:<\/span> The list showed two rows[^<]*<span class="pill">not shown to the builder/.test(firstPage), "");
+  // A world miss with no cause is harness; a run where the scenario was not judged is not a first miss.
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, world: true, saw: "Nothing to list." }, { id: "s2", score: 0.3, cause: "product", saw: "Ordered wrong." },
+    { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product", saw: "Привет мир это очень длинная фраза здесь" },
+    { id: "s5", score: 0.3, cause: "product", saw: "画面に一覧が表示されて保存ボタンを押すと消えました" }]));
+  lib(`const d = S.readScenarios("sw"); d.scenarios[3].body = "Привет мир это очень длинная фраза здесь и там"; d.scenarios.push({ id: "s5", title: "Kana", body: "一覧が表示されて保存ボタンを押すと", expect: "e" }); S.saveScenarios("sw", d); console.log("1")`);
+  r = run();
+  const v4 = last();
+  ok("saw: a world miss with no cause is harness, and a saw line in another script that echoes the steps is dropped too",
+    v4[0].cause === "harness" && v4[3].saw === undefined && v4[4] && v4[4].saw === undefined, JSON.stringify([v4[0], v4[3], v4[4]]));
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, cause: "product", saw: "x" }, { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product" }]));
+  run();
+  const un = last()[1];
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, cause: "product" }, { id: "s2", score: 0.3, cause: "product", saw: "Rows came out of order." }, { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product" }]));
+  r = run();
+  ok("saw: a run where the scenario went unscored is not a first miss, so the next judged miss shows no saw line",
+    un.cause === "unscored" && !/Rows came out of order/.test(r.stdout) && !last()[1].sawShown, r.stdout);
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, cause: "product", world: true }, { id: "s2", score: 0.3, cause: "product", saw: "Ordered wrong." }, { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product" }]));
+  run();
+  const page = lib(`console.log(JSON.stringify(S.scenariosPage("sw", "k")))`);
+  ok("saw: the person's page shows each saw line, whether the builder saw it, and the world note",
+    /What the judge saw:<\/span> Ordered wrong\. <span class="pill attend">shown to the builder \(a second miss in a row\)/.test(page) &&
+    /said the world it was given fell short/.test(page), String(page).slice(0, 200));
+}
+
 // The judge keeps the scripts it drove with; the person promotes a passing
 // run's scripts into the repo as a test.
 if (want("scenarios: kept scripts and promote")) {
