@@ -301,6 +301,16 @@ pub enum Body {
         cache_read_tokens: u64,
         cache_creation_tokens: u64,
         cost_usd: f64,
+        /// How full the context was at the turn's last model call (its
+        /// input, cache read and written): the sums above add every call
+        /// of the turn. 0 when claude gave no per-call usage. Added within
+        /// version 1.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        context_tokens: u64,
+        /// The main model's context window (modelUsage.contextWindow), 0
+        /// when not given. Added within version 1.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        context_window: u64,
     },
     TurnEnd {
         status: TurnStatus,
@@ -731,6 +741,17 @@ fn control_response(r: &Value) -> Option<Vec<Body>> {
     Some(out)
 }
 
+/// The context window of the model that did most of the turn's reading:
+/// modelUsage names one entry per model, subagents' included, and the main
+/// thread's carries the most input.
+fn main_window(v: &Value) -> u64 {
+    let Some(m) = v.get("modelUsage").and_then(Value::as_object) else { return 0 };
+    m.values()
+        .max_by_key(|e| n(e, "inputTokens") + n(e, "cacheReadInputTokens") + n(e, "cacheCreationInputTokens"))
+        .map(|e| n(e, "contextWindow"))
+        .unwrap_or(0)
+}
+
 fn result(v: &Value) -> Vec<Body> {
     let u = v.get("usage").cloned().unwrap_or(Value::Null);
     let mut out = Vec::new();
@@ -741,6 +762,13 @@ fn result(v: &Value) -> Vec<Body> {
             cache_read_tokens: n(&u, "cache_read_input_tokens"),
             cache_creation_tokens: n(&u, "cache_creation_input_tokens"),
             cost_usd: v.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
+            context_tokens: u
+                .get("iterations")
+                .and_then(Value::as_array)
+                .and_then(|it| it.last())
+                .map(|l| n(l, "input_tokens") + n(l, "cache_read_input_tokens") + n(l, "cache_creation_input_tokens"))
+                .unwrap_or(0),
+            context_window: main_window(v),
         });
     }
     let reason = os(v, "terminal_reason").or_else(|| os(v, "local_command").map(|c| format!("local:{c}"))).unwrap_or_else(|| s(v, "subtype"));

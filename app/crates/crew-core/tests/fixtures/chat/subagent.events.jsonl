@@ -24,7 +24,7 @@
 {"seq":23,"kind":"text_delta","message_id":"msg_011ChqGUkAoFD2rDPYEjfTCK","index":1,"text":" complet"}
 {"seq":24,"kind":"text_delta","message_id":"msg_011ChqGUkAoFD2rDPYEjfTCK","index":1,"text":"ion notification arrives."}
 {"seq":25,"kind":"text","message_id":"msg_011ChqGUkAoFD2rDPYEjfTCK","index":1,"text":"The subagent is still running, so I don't have its output yet. I'll repeat what it reports when the completion notification arrives."}
-{"seq":26,"kind":"usage","input_tokens":4,"output_tokens":287,"cache_read_tokens":34865,"cache_creation_tokens":12607,"cost_usd":0.00466515}
+{"seq":26,"kind":"usage","input_tokens":4,"output_tokens":287,"cache_read_tokens":34865,"cache_creation_tokens":12607,"cost_usd":0.00466515,"context_tokens":26109,"context_window":1000000}
 {"seq":27,"kind":"turn_end","status":"completed","reason":"completed","result":"The subagent is still running, so I don't have its output yet. I'll repeat what it reports when the completion notification arrives.","duration_ms":3026,"num_turns":2}
 {"seq":28,"kind":"thinking","message_id":"msg_011ChqGUqtLMzmikkEu5G4RL","index":0,"text":"","parent":"toolu_016KHKYobgv1USHUX9jM8ENi"}
 {"seq":29,"kind":"text","message_id":"msg_011ChqGUqtLMzmikkEu5G4RL","index":0,"text":"from-sub","parent":"toolu_016KHKYobgv1USHUX9jM8ENi"}
@@ -38,5 +38,5 @@
 {"seq":37,"kind":"text_delta","message_id":"msg_011ChqGUxzihLEFKKd64fRLS","index":0,"text":" **"}
 {"seq":38,"kind":"text_delta","message_id":"msg_011ChqGUxzihLEFKKd64fRLS","index":0,"text":"from-sub**"}
 {"seq":39,"kind":"text","message_id":"msg_011ChqGUxzihLEFKKd64fRLS","index":0,"text":"The subagent reported: **from-sub**"}
-{"seq":40,"kind":"usage","input_tokens":4,"output_tokens":15,"cache_read_tokens":26107,"cache_creation_tokens":721,"cost_usd":0.00562736}
+{"seq":40,"kind":"usage","input_tokens":4,"output_tokens":15,"cache_read_tokens":26107,"cache_creation_tokens":721,"cost_usd":0.00562736,"context_tokens":26832,"context_window":1000000}
 {"seq":41,"kind":"turn_end","status":"completed","reason":"completed","result":"The subagent reported: **from-sub**","duration_ms":1167,"num_turns":1}

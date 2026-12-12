@@ -282,15 +282,22 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 
 /* Below the feed. */
 .chat-dock { position: relative; flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--ef-line); padding: 6px var(--chat-gutter) 7px; display: flex; flex-direction: column; gap: 4px; background: var(--ef-bg); }
-.chat-dock > :not(.chat-pin):not(.chat-latest) { flex: none; }
+.chat-dock > :not(.chat-pin):not(.chat-float) { flex: none; }
 .chat-dock:has(> .chat-pin:not([hidden])) { box-shadow: 0 -6px 16px var(--shade, rgb(0 0 0 / 0.22)); }
-.chat-dock:has(> .chat-pin:not([hidden])) > .chat-latest { left: auto; right: var(--chat-gutter); transform: none; }
+/* Floats over the feed's foot, never in the dock's flow: a banner, the held
+   line or a queued message appearing must not shrink the feed. Clicks pass
+   through its empty space to the feed. */
+.chat-float { position: absolute; left: var(--chat-gutter); right: var(--chat-gutter); bottom: calc(100% + 8px); z-index: 2; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.chat-float > * { pointer-events: auto; }
+.chat-float:not(:has(> :not([hidden]))) { display: none; }
+.chat-float > .chat-gone, .chat-float > .chat-held-line, .chat-float > .chat-queue { box-shadow: 0 4px 14px var(--shade, rgb(0 0 0 / 0.25)); }
+.chat-dock:has(> .chat-pin:not([hidden])) .chat-latest { align-self: flex-end; }
 .chat-gone { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--ef-bg-red); color: var(--ef-text-red); font-size: var(--fs-2); }
 .chat-gone[hidden], .chat-held-line[hidden], .chat-queue[hidden] { display: none; }
 .chat-gone > span { flex: 1; }
-.chat-held-line { margin: 0; font-size: var(--fs-2); font-weight: 600; color: var(--role-attend-t); }
-.chat-queue { display: flex; flex-direction: column; gap: 4px; }
-.chat-q { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border: 1px dashed var(--ef-line2); border-radius: 8px; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.chat-held-line { margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--ef-bg1); border: 1px solid var(--ef-line2); font-size: var(--fs-2); font-weight: 600; color: var(--role-attend-t); }
+.chat-queue { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; border-radius: 8px; }
+.chat-q { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border: 1px dashed var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); font-size: var(--fs-2); color: var(--ef-text-dim); }
 .chat-q-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A held message waits for the person: amber, solid, and it pulses until
    they send it or take it out. */
@@ -301,8 +308,30 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-q .chat-q-x { min-width: 24px; min-height: 24px; padding: 2px 4px; display: grid; place-items: center; background: none; border-color: transparent; color: var(--ef-text-faint); }
 .chat-q .chat-q-x:hover { color: var(--ef-text); }
 .chat-q button:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
-.chat-status { display: flex; flex-wrap: wrap; gap: 4px 12px; font: var(--fs-2) var(--ef-mono); color: var(--ef-text-faint); }
-.chat-status:empty { display: none; }
+/* One row of a fixed height, there even when it has nothing to say: the
+   words come and go all through a turn, and a row that wrapped, or that
+   appeared and went, moved the feed above it each time. What does not fit
+   is cut with an ellipsis (whole in each part's title): Working keeps its
+   width and the plugins' lines give way first. */
+.chat-status { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; height: 18px; overflow: hidden; white-space: nowrap; font: var(--fs-2)/18px var(--ef-mono); color: var(--ef-text-faint); }
+.chat-status > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-status > .chat-busy, .chat-status > .chat-wait-st { flex: none; }
+/* The gauges, pinned to the row's right end; their numbers keep one width
+   per digit so a count ticking up does not nudge its neighbours. */
+.chat-status > .chat-gauges { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 12px; overflow: visible; font-variant-numeric: tabular-nums; }
+/* A gauge and its number: the glyph says what it is, the title the rest. */
+.chat-glyph { display: inline-flex; align-items: center; gap: 4px; cursor: default; }
+.chat-glyph-i { flex: none; overflow: visible; }
+.chat-glyph-track { fill: none; stroke: var(--ef-line2); stroke-width: 2; }
+.chat-glyph-ring { fill: none; stroke: var(--ef-green, var(--role-working)); stroke-width: 2; stroke-linecap: round; transition: stroke-dasharray 300ms ease-out; }
+.chat-glyph-disc { fill: var(--ef-line2); }
+.chat-glyph-slice { fill: var(--ef-yellow, var(--role-attend)); }
+.chat-glyph-card { fill: var(--ef-bg); stroke: var(--ef-blue, var(--role-working)); stroke-width: 1.2; }
+.chat-glyph.warn { color: var(--ef-text-warn); font-weight: 600; }
+.chat-glyph.warn .chat-glyph-ring { stroke: var(--ef-orange); }
+.chat-glyph.warn .chat-glyph-slice { fill: var(--ef-orange); }
+@media (prefers-reduced-motion: reduce) { .chat-glyph-ring { transition: none; } }
+.chat-status > .chat-line.plug { flex-shrink: 50; min-width: 3ch; }
 /* Working: a small boat rocks on a drifting wave (the working blue) beside
    a sailor's word for what Claude is doing (chat_model busyWord). */
 .chat-busy { display: inline-flex; align-items: center; gap: 6px; color: var(--ef-text); }
@@ -438,7 +467,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-restart:disabled { opacity: 0.5; cursor: default; }
 
 /* Over the feed's foot while it is scrolled up: back to the latest. */
-.chat-latest { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; box-shadow: 0 2px 8px var(--shade, rgb(0 0 0 / 0.25)); z-index: 2; }
+.chat-latest { align-self: center; font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; box-shadow: 0 2px 8px var(--shade, rgb(0 0 0 / 0.25)); z-index: 2; }
 .chat-latest[hidden] { display: none; }
 .chat-latest:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 

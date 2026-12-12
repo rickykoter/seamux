@@ -10,12 +10,13 @@ import { follow } from "./panelinks";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
+import { ringPart, stackPart } from "./chat_glyphs";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
  *  composer's box, and ways to redraw an entry or the dock and to say
@@ -457,6 +458,10 @@ export class ChatView {
   private held = el("p", "chat-held-line");
   private queueEl = el("div", "chat-queue");
   private statusEl = el("div", "chat-status");
+  /** What comes and goes above the composer (Latest, the gone and old
+   *  banners, the held line, the queue): it floats over the feed's foot,
+   *  so the feed keeps its height while they appear and go. */
+  private floatEl = el("div", "chat-float");
   private box = el("textarea", "chat-input");
   private sendBtn = el("button", "chat-send");
   private hint = el("span", "chat-hint");
@@ -640,7 +645,8 @@ export class ChatView {
     this.latest.type = "button";
     this.latest.hidden = true;
     this.latest.addEventListener("click", () => this.toEnd());
-    this.dock.append(this.latest, this.pinEl, this.gone, this.old, this.held, this.queueEl, this.statusEl, form);
+    this.floatEl.append(this.latest, this.gone, this.old, this.held, this.queueEl);
+    this.dock.append(this.floatEl, this.pinEl, this.statusEl, form);
     this.el.append(this.top, this.feed, this.dock);
     this.feed.addEventListener("scroll", () => {
       const f = this.feed;
@@ -2775,17 +2781,27 @@ export class ChatView {
     else if (c.running) parts.push(this.busyEl(c));
     this.busy = c.running && !pinnedWaiting(c) ? busyWord(c) : "";
     for (const [p, t] of Object.entries(c.lines)) {
-      const s = el("span", "chat-line", t);
-      s.title = p;
+      const s = el("span", "chat-line plug", t);
+      s.title = `${p}: ${t}`;
       parts.push(s);
     }
-    if (c.background) parts.push(el("span", "chat-line", `${c.background} in the background`));
-    if (c.usage) {
+    // The gauges keep to the row's right end, so the Working word changing
+    // on the left never moves them.
+    const gauges: Node[] = [];
+    if (c.background) gauges.push(stackPart(c.background));
+    const ctx = contextGauge(c.usage);
+    if (ctx) gauges.push(ringPart(ctx.frac, ctx.label, ctx.title, ctx.warn));
+    else if (c.usage) {
       const u = el("span", "chat-line", `${tokens(c.usage.input)} in · ${tokens(c.usage.output)} out`);
       u.title = `The last turn: ${c.usage.input.toLocaleString()} tokens in, ${c.usage.output.toLocaleString()} out`;
-      parts.push(u);
+      gauges.push(u);
     }
-    parts.push(...(this.ext.status?.(c) ?? []));
+    gauges.push(...(this.ext.status?.(c) ?? []));
+    if (gauges.length) {
+      const g = el("span", "chat-gauges");
+      g.append(...gauges);
+      parts.push(g);
+    }
     this.statusEl.replaceChildren(...parts);
     // The composer: off while the chat is gone; Enter queues while a turn runs.
     const off = c.gone || !this.surface;

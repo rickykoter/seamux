@@ -8,5 +8,5 @@
 {"seq":7,"kind":"control_ack","request_id":"00000000-0000-4000-8000-000000000020","ok":true}
 {"seq":8,"kind":"tool_result","tool_use_id":"toolu_017x54W31ro3j4ZUBRKbtPxN","content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.","is_error":true}
 {"seq":9,"kind":"note","text":"[Request interrupted by user for tool use]"}
-{"seq":10,"kind":"usage","input_tokens":2,"output_tokens":93,"cache_read_tokens":13500,"cache_creation_tokens":7831,"cost_usd":0.0017479}
+{"seq":10,"kind":"usage","input_tokens":2,"output_tokens":93,"cache_read_tokens":13500,"cache_creation_tokens":7831,"cost_usd":0.0017479,"context_tokens":21333,"context_window":1000000}
 {"seq":11,"kind":"turn_end","status":"interrupted","reason":"aborted_tools","duration_ms":1687,"num_turns":3}

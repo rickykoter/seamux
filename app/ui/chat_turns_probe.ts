@@ -6,7 +6,7 @@
 import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts";
 import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_turns_model.ts";
 import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_turns_model.ts";
-import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_turns_model.ts";
+import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_turns_model.ts";
 import { agentPath } from "./chat_turns_model.ts";
 import { clampHeight, visualGone, visualHeight, visualOf, visualSlug, VISUAL_DEFAULT_H, VISUAL_MAX, VISUAL_TOOL } from "./chat_turns_model.ts";
 
@@ -299,11 +299,11 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ok("usage: no five-hour window, none", usageOfEvent({ status: "allowed" }) === null && usageOfEvent(null) === null);
   ok("usage: limits.json's window", JSON.stringify(usageOfLimits({ used_percentage: 97, resets_at: 5000 })) === JSON.stringify({ pct: 97, resets: 5000 }));
   ok("usage: no limits, none", usageOfLimits(null) === null && usageOfLimits({ used_percentage: "x" }) === null);
-  ok("usage: hours and minutes to the reset", usageText({ pct: 18, resets: 10_000 }, 10_000 - (2 * 3600 + 10 * 60)) === "5h 18% · resets in 2h 10m", usageText({ pct: 18, resets: 10_000 }, 10_000 - 7800));
-  ok("usage: under an hour, minutes (rounded up)", usageText({ pct: 80.4, resets: 1000 }, 1000 - 125) === "5h 80% · resets in 3m");
-  ok("usage: past the reset, nothing", usageText({ pct: 50, resets: 1000 }, 1000) === null);
+  ok("usage: hours and minutes to the reset", JSON.stringify(usageParts({ pct: 18, resets: 10_000 }, 10_000 - (2 * 3600 + 10 * 60))) === JSON.stringify({ pct: 18, left: "2h 10m" }), usageParts({ pct: 18, resets: 10_000 }, 10_000 - 7800));
+  ok("usage: under an hour, minutes (rounded up)", usageParts({ pct: 80.4, resets: 1000 }, 1000 - 125)?.left === "3m");
+  ok("usage: past the reset, nothing", usageParts({ pct: 50, resets: 1000 }, 1000) === null);
   ok("usage: amber from 80%", USAGE_WARN === 80);
-  ok("usage: a percent is kept within 0-100", usageText({ pct: 104, resets: 100 }, 0)?.startsWith("5h 100%") === true);
+  ok("usage: a percent is kept within 0-100", usageParts({ pct: 104, resets: 100 }, 0)?.pct === 100);
 
   const c = fresh();
   apply(c, { op: "hello", next_seq: 0, running: false });

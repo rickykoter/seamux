@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, apiErrorText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, apiErrorText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -911,6 +911,18 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("scroll: scrolling down above REPIN_GAP stays unpinned", s({ pinned: false, prevTop: 900, top: 1000 - REPIN_GAP - 5 }) === false);
   // Scrolling down all the way to the bottom re-pins.
   ok("scroll: scrolling down to the bottom re-pins", s({ pinned: false, prevTop: 980, top: 1000 }) === true);
+}
+
+{
+  const usage = (extra: Record<string, unknown>) => play([{ seq: 0, kind: "usage", input_tokens: 2, cache_read_tokens: 300_000, cache_creation_tokens: 100_000, output_tokens: 50, cost_usd: 0.1, ...extra }]);
+  const c = usage({ context_tokens: 120_000, context_window: 200_000 });
+  const g = contextGauge(c.usage);
+  ok("context: the ring is the last call's context over the window, not the turn's summed input", g?.frac === 0.6 && g.label === "120k" && !g.warn, g);
+  ok("context: its tooltip names both and the turn's tokens", !!g?.title.includes("120k of 200k") && g.title.includes("400,002 tokens in"), g?.title);
+  ok("context: warm from 80%", contextGauge(usage({ context_tokens: 170_000, context_window: 200_000 }).usage)?.warn === true);
+  ok("context: an older relay (no context fields) draws no ring", contextGauge(usage({}).usage) === null);
+  apply(c, { op: "event", event: { seq: 1, kind: "compact", trigger: "auto", pre_tokens: 120_000, post_tokens: 20_000 } });
+  ok("context: compaction shrinks the ring to what it left", contextGauge(c.usage)?.label === "20k", c.usage);
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

@@ -23,5 +23,5 @@
 {"seq":22,"kind":"text","message_id":"msg_011ChsEeayhTzS6rKh9agcQJ","index":0,"text":"The command was refused. A PreToolUse hook (`demo-guard`) blocked it because commands that name DENYME are not allowed, so `echo DENYME` did not run."}
 {"seq":23,"kind":"hook","phase":"started","hook_id":"00000000-0000-4000-8000-000000000040","name":"Stop","event":"Stop"}
 {"seq":24,"kind":"hook","phase":"response","hook_id":"00000000-0000-4000-8000-000000000040","name":"Stop","event":"Stop","outcome":"success"}
-{"seq":25,"kind":"usage","input_tokens":4,"output_tokens":138,"cache_read_tokens":34839,"cache_creation_tokens":12147,"cost_usd":0.0028471900000000003}
+{"seq":25,"kind":"usage","input_tokens":4,"output_tokens":138,"cache_read_tokens":34839,"cache_creation_tokens":12147,"cost_usd":0.0028471900000000003,"context_tokens":25649,"context_window":1000000}
 {"seq":26,"kind":"turn_end","status":"completed","reason":"completed","result":"The command was refused. A PreToolUse hook (`demo-guard`) blocked it because commands that name DENYME are not allowed, so `echo DENYME` did not run.","duration_ms":2429,"num_turns":2}
