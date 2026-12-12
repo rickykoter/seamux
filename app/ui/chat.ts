@@ -608,7 +608,7 @@ export class ChatView {
   private lanes: LanesView;
   private laneEls = new Map<string, HTMLElement>();
   private laneOf = new Map<string, HTMLElement>();
-  private lanePending = 0;
+  private lanePending = "";
 
   constructor() {
     this.feed.setAttribute("role", "log");
@@ -1034,10 +1034,11 @@ export class ChatView {
       ready.add(key);
     }
 
-    // A permission card coming or going can put a lane on the person (or
+    // A permission card coming, going or being swapped can put a lane on the person (or
     // take it off) without an event of its own: redraw the lanes.
-    if (this.c.pending.size !== this.lanePending) {
-      this.lanePending = this.c.pending.size;
+    const waiting = [...this.c.pending.keys()].sort().join(" ");
+    if (waiting !== this.lanePending) {
+      this.lanePending = waiting;
       for (const k of this.laneOf.keys()) if (this.c.index.has(k)) ready.add(k);
     }
 

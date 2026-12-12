@@ -264,10 +264,11 @@ export class LanesView {
       }
     } catch {
       for (const id of ids) if (!this.steps.has(id)) this.unread.add(id);
-      if (ended) this.final.add(t.key);
     } finally {
       this.reading.delete(t.key);
     }
+    // The read after the run ended happens once, whether it worked or not.
+    if (ended) this.final.add(t.key);
     const b = this.blocks.get(block);
     if (b) {
       this.draw(b, Date.now());
@@ -279,6 +280,12 @@ export class LanesView {
   keep(keys: Set<string>): void {
     for (const k of [...this.blocks.keys()]) if (!keys.has(k)) this.forget(k);
     if (![...this.blocks.values()].some((b) => b.block && !b.block.finished)) this.tickOff();
+    // A /clear or a new chat: what was read of its runs goes with it.
+    if (!this.blocks.size) {
+      this.steps.clear();
+      this.unread.clear();
+      this.final.clear();
+    }
   }
 
   /** After the feed is drawn: forget blocks that left it (a refused call
