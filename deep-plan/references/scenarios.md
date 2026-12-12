@@ -192,6 +192,10 @@ could end their own programs. Three things stop that:
 - The judge's env carries none of the person's terminal ids, so a bare
   `tmux` reaches the run's temp server, never theirs.
 
+The judge's claude runs in a process group of its own. If the judge
+itself is killed (a Ctrl-C, a runner's timeout), a small watcher ends that
+group, so the judge's tools do not run on.
+
 When a run ends, the judge ends what it left running: the server it
 started, the judge's own process group, and anything a setup or teardown
 step left in the background. A process that moved itself to a new session
@@ -256,7 +260,10 @@ on the network or an overloaded service. An expired sign-in is not
 retried: the run says to sign in with `claude` in a shell. A run that hits
 its own time limit is not retried either. All tries share the one
 `--timeout`, so a retry gets what is left of it and none starts with under a
-minute left; before each retry the judge empties its evidence folders.
+minute left. Before each retry the judge empties its evidence folders and
+resets its checkout to HEAD; what the harness set up carries over. Each
+try's cost counts. A status code counts as the API's only when it says so
+(`API Error: 529`), never a number in the run's own text.
 
 Exit 3 is no verdict: no scenarios yet, a bad harness file, or a judge that
 did not answer. With several harnesses, a judge that did not answer on

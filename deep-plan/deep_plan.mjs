@@ -1123,7 +1123,7 @@ function sharedLineHtml(list, curN) {
 // the worst of them, each one's status in the title.
 function sharedSumHtml(list) {
   if (!list.length) return "";
-  const agg = checksAggregate({ checks: Object.fromEntries(list.map(c => [c.id, c])) });
+  const agg = shownAggregate({ checks: Object.fromEntries(list.map(c => [c.id, c])) });
   const tip = list.map(c => `${c.name || c.id}: ${scenariosWaits(c) ? "waiting" : c.status || "pending"}`).join("\n");
   return `<p class="dim dp-shared-sum" title="${esc(tip)}">${CHECK_GLYPH[agg] || CHECK_GLYPH.pending} ` +
     `+${list.length} shared check${list.length === 1 ? "" : "s"}</p>`;
@@ -2695,7 +2695,7 @@ function checksRow(inc, slug = "", shared = new Set()) {
   const all = every.filter(([id, v]) => !foldsAway(shared, { id, ...v }));
   const shSum = sharedSumHtml(every.filter(([id, v]) => foldsAway(shared, { id, ...v })).map(([id, v]) => ({ id, ...v })));
   if (!all.length) return shSum;
-  const agg = checksAggregate({ checks: Object.fromEntries(all) });
+  const agg = shownAggregate({ checks: Object.fromEntries(all) });
   const parts = [];
   const items = all.map(([id, v]) => {
     const st = shownStatus(v) === "waiting" ? "waiting" : v.status || "pending";
@@ -6679,6 +6679,12 @@ function shownStatus(v, status = v && v.status) {
 // files not committed. Stored as a fail (exit 3, not counted), so the gate
 // holds; shown and logged as waiting, since nothing failed.
 const SCENARIOS_WAIT = "waits:";
+// checksAggregate with a waiting scenarios check counted as pending, not
+// failed: the one word, and the mark drawn from it, agree with the rows.
+function shownAggregate(inc) {
+  return checksAggregate({ checks: Object.fromEntries(Object.entries(checksOf(inc))
+    .map(([k, v]) => [k, scenariosWaits(v) ? { ...v, status: "pending" } : v])) });
+}
 function scenariosWaits(v) {
   return !!v && v.synth === "scenarios" && v.status === "fail" && !!v.ran && v.ran.code === 3 && String(v.note || "").startsWith(SCENARIOS_WAIT);
 }
@@ -6798,7 +6804,7 @@ function statusRows() {
       checksBlock(i).map(c => ({ n: i.n, id: c.id, kind: c.kind, status: shownStatus(checksOf(i)[c.id], c.status) }))),
     // The pre-checks shape, one entry per increment, kept for older readers.
     obsOutstanding: (st.increments || []).filter(i => checksBlock(i).length)
-      .map(i => ({ n: i.n, status: checksAggregate(i) })),
+      .map(i => ({ n: i.n, status: shownAggregate(i) })),
     // Every increment's own row, for a reader that draws the whole plan (the
     // seamux-mods pane) rather than the board's one-line summary. `obs` is the
     // checks folded to one word, for a pane built before checks.
@@ -6806,7 +6812,7 @@ function statusRows() {
     ...(st.policy ? { policy: st.policy } : {}),
     ...((sc => sc ? { scenarios: sc } : {})(scenarioSummary(st.slug))),
     increments: (st.increments || []).map(i => ({
-      n: i.n, title: i.title, status: i.status, obs: checksAggregate(i), by: i.by || "",
+      n: i.n, title: i.title, status: i.status, obs: shownAggregate(i), by: i.by || "",
       // When the increment's go came and when it was done (ms, 0 when not
       // yet): a reader can match a turn to the increment whose window holds
       // it (the seamux app's Wake names its turn cards this way).

@@ -541,7 +541,13 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
         fs.mkdirSync(home, { recursive: true });
         const r = runClaude({ prompt: judgePrompt({ scenarios: g.scenarios, exports, worktree: wt, evidenceDir: evDir, threshold: th }), model: m, tools: JUDGE_TOOLS,
           denied: JUDGE_DENIED, addDirs: [wt], cwd: home, env: withoutTerminal(headlessEnv({ ...pe.env, CLAUDE_ENV_FILE: envFile, TMUX_TMPDIR: env.TMUX_TMPDIR })), schema: JUDGE_SCHEMA, timeoutS, stream: true, wrap: box.wrap, group: true,
-          beforeRetry: () => { for (const d of fs.readdirSync(evDir)) { const f = path.join(evDir, d); fs.rmSync(f, { recursive: true, force: true }); fs.mkdirSync(f, { recursive: true }); } } });
+          // A retry starts from a clean checkout and empty evidence folders;
+          // what the harness set up (its server, temp stores) carries over.
+          beforeRetry: () => {
+            for (const d of fs.readdirSync(evDir)) { const f = path.join(evDir, d); fs.rmSync(f, { recursive: true, force: true }); fs.mkdirSync(f, { recursive: true }); }
+            spawnSync("git", ["-C", wt, "checkout", "-q", "-f", "HEAD"], { stdio: "ignore", timeout: 60000 });
+            spawnSync("git", ["-C", wt, "clean", "-fdq"], { stdio: "ignore", timeout: 60000 });
+          } });
         lap("judge");
         raws[g.name] = r.raw;
         for (const c of r.calls || []) calls.push(multi ? { harness: g.name, ...c } : c);

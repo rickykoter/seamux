@@ -23,7 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { SEALED_DIR, PLANS_DIR, canon, readState } from "./state.mjs";
 import { load as loadRecipes } from "./verify.mjs";
 
@@ -979,26 +979,40 @@ export function fence(name, text) {
 // with under a minute left. `beforeRetry` runs before each retry (the judge
 // empties its evidence folders, so a retry never scores what the failed try
 // left there).
-const TRANSIENT_RE = /ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket hang up|network error|fetch failed|overloaded|rate.?limit|\b(429|500|502|503|504|529)\b/i;
+// A status code counts only as the API's own (API Error: 529, status 503),
+// never a bare number in a judge's text.
+const TRANSIENT_RE = /ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket hang up|network error|fetch failed|overloaded_error|rate_limit_error|(API Error|status(?: code)?):?\s*(429|500|502|503|504|529)\b/i;
 const AUTH_RE = /not logged in|please run \/login|invalid api key|authentication_error|oauth token has expired|\b401\b/i;
 export function runClaude(o) {
   const tries = 3, pause = Number(process.env.DEEP_PLAN_RETRY_MS ?? 5000);
   const end = Date.now() + (o.timeoutS ?? 900) * 1000;
-  let r;
+  let r, cost, calls = [];
+  // Every try's cost and tool calls count, not only the last one's.
+  const sum = (x, i) => ({ ...x, ...(cost !== undefined ? { cost } : {}), ...(o.stream ? { calls } : {}), ...(i ? { retried: i } : {}) });
   for (let i = 0; i < tries; i++) {
     const left = Math.floor((end - Date.now()) / 1000);
-    if (i && left < 60) return { ...r, retried: i - 1 };
+    if (i && left < 60) return sum(r, i - 1);
     if (i && o.beforeRetry) { try { o.beforeRetry(); } catch {} }
     r = runClaudeOnce({ ...o, timeoutS: i ? left : (o.timeoutS ?? 900) });
-    if (r.ok) return { ...r, ...(i ? { retried: i } : {}) };
+    if (typeof r.cost === "number") cost = (cost || 0) + r.cost;
+    if (r.calls) calls = calls.concat(r.calls);
+    if (r.ok) return sum(r, i);
     // A timeout is the run's own limit, not the network's: never retried.
-    if (/^timed out after/.test(r.error || "")) return r;
-    if (AUTH_RE.test(r.error || "")) return { ...r, error: `the model is unavailable: claude is not signed in (${String(r.error).slice(0, 120)}); sign in with claude in a shell (/login), then run it again`, auth: true };
-    if (!TRANSIENT_RE.test(r.error || "") || i === tries - 1) return { ...r, ...(i ? { retried: i } : {}) };
+    if (/^timed out after/.test(r.error || "")) return sum(r, i);
+    if (AUTH_RE.test(r.error || "")) return { ...sum(r, i), error: `the model is unavailable: claude is not signed in (${String(r.error).slice(0, 120)}); sign in with claude in a shell (/login), then run it again`, auth: true };
+    if (!TRANSIENT_RE.test(r.error || "") || i === tries - 1) return sum(r, i);
     sleepFor(pause * (i + 1) * (i + 1));
   }
-  return r;
+  return sum(r, tries - 1);
 }
+// Run as node -e WATCHER <parent pid> <pgid file>: once the parent is gone,
+// end the group the file names, and the file; it is itself ended (SIGKILL)
+// when the parent's claude returns. A dead parent not yet reaped still
+// answers kill -0, so the watcher goes by being handed to another parent.
+const WATCHER = `const [pp, f] = process.argv.slice(1); const fs = require("fs");
+setInterval(() => { if (process.ppid === Number(pp)) return;
+  try { const g = Number(fs.readFileSync(f, "utf8").trim()); if (g > 1) process.kill(-g, "SIGKILL"); } catch {}
+  try { fs.rmSync(f, { force: true }); } catch {} process.exit(0); }, 1000);`;
 const sleepFor = ms => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 function runClaudeOnce({ prompt, model, tools = [], denied = [], addDirs = [], cwd, env, schema, timeoutS = 900, budget, stream = false, wrap = [], group = false }) {
   const args = ["-p", "--output-format", stream ? "stream-json" : "json", "--setting-sources", "", "--strict-mcp-config",
@@ -1010,7 +1024,20 @@ function runClaudeOnce({ prompt, model, tools = [], denied = [], addDirs = [], c
   if (model) args.push("--model", model);
   if (schema) args.push("--json-schema", JSON.stringify(schema));
   if (budget) args.push("--max-budget-usd", String(budget));
-  const r = spawnSync(wrap.length ? wrap[0] : claudeBin(), wrap.length ? [...wrap.slice(1), claudeBin(), ...args] : args, { cwd, env: env || headlessEnv(), input: prompt, encoding: "utf8",
+  // In a group of its own, claude no longer gets a signal sent to this
+  // process's group (a Ctrl-C, a runner's kill). A watcher outside both ends
+  // claude's group if this process dies first; a leader shell writes the
+  // group's id for it, then execs the command (same pid).
+  let cmd = wrap.length ? wrap[0] : claudeBin(), argv = wrap.length ? [...wrap.slice(1), claudeBin(), ...args] : args, watch = null, pidFile = "";
+  if (group) {
+    pidFile = path.join(os.tmpdir(), `deep-plan-claude-${process.pid}-${crypto.randomBytes(4).toString("hex")}.pgid`);
+    argv = ["-c", 'echo $$ > "$0"; exec "$@"', pidFile, cmd, ...argv]; cmd = "/bin/sh";
+    try {
+      watch = spawn(process.execPath, ["-e", WATCHER, String(process.pid), pidFile], { detached: true, stdio: "ignore" });
+      watch.unref();
+    } catch { watch = null; }
+  }
+  const r = spawnSync(cmd, argv, { cwd, env: env || headlessEnv(), input: prompt, encoding: "utf8",
     ...(group ? { detached: true } : {}),
     // A stream carries every tool result too (build logs, test output), not
     // only the answer: it gets more room.
@@ -1018,6 +1045,8 @@ function runClaudeOnce({ prompt, model, tools = [], denied = [], addDirs = [], c
   // claude has exited, so its pid can be given to another program once the
   // group empties: the group is signalled only while it still holds
   // processes and none of them is its leader.
+  if (watch) { try { watch.kill("SIGKILL"); } catch { /* gone */ } }
+  if (pidFile) fs.rmSync(pidFile, { force: true });
   if (group && r.pid) {
     const ps = spawnSync("ps", ["-o", "pid=", "-g", String(r.pid)], { encoding: "utf8", timeout: 10000 });
     const cur = (ps.stdout || "").split("\n").map(l => Number(l.trim())).filter(Boolean);

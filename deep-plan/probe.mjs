@@ -11052,6 +11052,8 @@ const n = fs.readFileSync(${JSON.stringify(CALLS)}, "utf8").trim().split("\\n").
 if (mode === "auth") { console.error("Not logged in · Please run /login"); process.exit(1); }
 if (mode === "flaky" && n === 1) { console.error("API Error: 529 overloaded_error"); process.exit(1); }
 if (mode === "down") { console.error("getaddrinfo ENOTFOUND api.anthropic.com"); process.exit(1); }
+if (mode === "bare500") { console.error("the page answered 500 to the form"); process.exit(1); }
+if (mode === "hang") { fs.writeFileSync(${JSON.stringify(path.join(OUT, "hang.pid"))}, String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300000); }
 let out;
 if (/You revise acceptance scenarios/.test(input)) out = { changes: [{ action: "edit", id: "s1", expect: "two", why: "amend" }] };
 else if (tools === "") out = { scenarios: [{ id: "s1", title: "One", body: "b", expect: "e", basis: ["x y z w"] }] };
@@ -11094,6 +11096,9 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   const wpage = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wt5.working.html"), "utf8");
   const wrow = (wpage.split('title="check scenarios-scenarios">')[1] || "").split("</li>")[0];
   ok("waits: the working page draws it with the waiting mark, not the failed one", /M4\.8 4\.2v3\.6/.test(wrow) && !/fill="var\(--bad\)"/.test(wrow), wrow.slice(0, 300));
+  const row5 = (Array.isArray(rows) ? rows : []).find(x => x.slug === "wt5") || {};
+  ok("waits: the one-word summary for older readers says pending, not fail",
+    (row5.obsOutstanding || [])[0]?.status === "pending" && (row5.increments || [])[0]?.obs === "pending", JSON.stringify({ o: row5.obsOutstanding, i: (row5.increments || [])[0]?.obs }));
 
   // Uncommitted tracked files: waits.
   sc("scenarios", "write", "wt5");
@@ -11160,6 +11165,19 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   w = lib(`const fs = await import("fs"); console.log(JSON.stringify(S.runClaude({ prompt: "x", timeoutS: 900, beforeRetry: () => fs.appendFileSync(${JSON.stringify(MARK)}, "r") })))`);
   ok("retry: beforeRetry runs once before the retry, so the judge can empty its evidence",
     calls() === 2 && w.ok && w.retried === 1 && fs.readFileSync(MARK, "utf8") === "r", JSON.stringify(w).slice(0, 300));
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "bare500");
+  w = lib(`console.log(JSON.stringify(S.runClaude({ prompt: "x", timeoutS: 900 })))`);
+  ok("retry: a bare status number in the run's own text is not taken for the API's", calls() === 1 && !w.ok, JSON.stringify(w));
+  // A claude in a group of its own is ended when the process that started it dies.
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  fs.writeFileSync(MODE, "hang"); fs.rmSync(path.join(OUT, "hang.pid"), { force: true });
+  const host = spawn("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; S.runClaude({ prompt: "x", timeoutS: 900, group: true })`], { env: WENV, stdio: "ignore" });
+  const t0 = Date.now(); while (!fs.existsSync(path.join(OUT, "hang.pid")) && Date.now() - t0 < 15000) spawnSync("sleep", ["0.2"]);
+  const hung = Number((() => { try { return fs.readFileSync(path.join(OUT, "hang.pid"), "utf8"); } catch { return "0"; } })());
+  host.kill("SIGKILL");
+  const t1 = Date.now(); while (hung && alive(hung) && Date.now() - t1 < 10000) spawnSync("sleep", ["0.2"]);
+  ok("group: when the process that started claude is killed, the watcher ends claude's group", hung > 0 && !alive(hung), `pid ${hung}`);
+  if (hung && alive(hung)) try { process.kill(hung, "SIGKILL"); } catch {}
   fs.writeFileSync(MODE, "");
 }
 
