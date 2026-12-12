@@ -462,6 +462,9 @@ export class ChatView {
   private qToggle = el("button", "chat-qtoggle");
   /** The chats whose queue the person hid: kept for the app's life. */
   private queueHidden = new Set<string>();
+  /** How many held messages each chat had at its last draw: a newly held
+   *  one (after a Stop) waits on the person's Send, so it shows the queue. */
+  private heldSeen = new Map<string, number>();
   private statusEl = el("div", "chat-status");
   /** What comes and goes above the composer (Latest, the gone and old
    *  banners, the held line, the queue): it floats over the feed's foot,
@@ -2763,6 +2766,9 @@ export class ChatView {
     // The queue: each message waiting, with a way to take it out, and after
     // a Stop a way to send it.
     const line = heldLine(c.queue);
+    const heldN = c.queue.filter((q) => q.held).length;
+    if (heldN > (this.heldSeen.get(this.surface) ?? 0)) this.queueHidden.delete(this.surface);
+    this.heldSeen.set(this.surface, heldN);
     const hide = this.queueHidden.has(this.surface);
     this.held.hidden = !line || hide;
     this.held.textContent = line;
