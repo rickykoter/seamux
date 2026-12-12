@@ -162,6 +162,9 @@ pub struct Request {
     pub chat: bool,
     /// A chat's first permission mode; auto when not given.
     pub mode: Option<String>,
+    /// The model to start Claude on (`--model`); Claude's own default when
+    /// not given.
+    pub model: Option<String>,
 }
 
 /// Where it goes, worked out before anything is made.
@@ -243,7 +246,7 @@ pub fn launch(s: &Settings, p: &Plan, r: &Request) -> Result<(String, Vec<String
     // The terminal line's checks passed (D2, D8): the same harness as a
     // chat, with Remote Control turned on by its relay when asked for.
     let name = r.remote.unwrap_or(s.remote).then(|| format!("{}/{}", name_of(&p.repo), p.branch));
-    match crate::harness::chat_for_new_full(&p.path, r.harness.as_deref(), r.profile.as_deref(), r.prompt.as_deref(), name.as_deref(), r.mode.as_deref()) {
+    match crate::harness::chat_for_new_full(&p.path, r.harness.as_deref(), r.profile.as_deref(), r.model.as_deref(), r.prompt.as_deref(), name.as_deref(), r.mode.as_deref()) {
         Ok(chat) => Ok(chat),
         Err(e) => {
             notes.push(format!("opened a terminal: {e}"));
@@ -259,7 +262,7 @@ fn terminal_launch(s: &Settings, p: &Plan, r: &Request) -> Result<(String, Vec<S
         if r.sandbox.is_some() {
             return Ok((attach(), vec![]));
         }
-        return Ok((claude_command(name.as_deref(), r.prompt.as_deref()), vec![]));
+        return Ok((claude_command_on(r.model.as_deref(), name.as_deref(), r.prompt.as_deref()), vec![]));
     }
     let reg = crate::harness::Registry::load(Some(&p.repo))?;
     let pick = crate::harness::pick_for(&reg, r.harness.as_deref(), r.profile.as_deref())?;
@@ -270,14 +273,22 @@ fn terminal_launch(s: &Settings, p: &Plan, r: &Request) -> Result<(String, Vec<S
     if r.sandbox.is_some() {
         return Ok((attach(), vec![]));
     }
-    let l = pick.launch_line(&crate::harness::Request { prompt: r.prompt.as_deref(), remote: name.as_deref(), ..Default::default() });
+    let l = pick.launch_line(&crate::harness::Request { prompt: r.prompt.as_deref(), remote: name.as_deref(), model: r.model.as_deref(), ..Default::default() });
     Ok((l.marked_line(r.ungated), l.notes))
 }
 
 /// `claude`, named `remote` for Remote Control when given, opening with
 /// `prompt` when it has any text.
 pub fn claude_command(remote: Option<&str>, prompt: Option<&str>) -> String {
+    claude_command_on(None, remote, prompt)
+}
+
+/// `claude_command`, started on `model` when given.
+pub fn claude_command_on(model: Option<&str>, remote: Option<&str>, prompt: Option<&str>) -> String {
     let mut cmd = String::from("claude");
+    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
+        cmd.push_str(&format!(" --model {}", sh_quote(m)));
+    }
     if let Some(name) = remote {
         // An optional-value flag: the name is always given, so the prompt
         // after it is never taken for the name.
@@ -554,6 +565,8 @@ mod tests {
         r.remote = Some(false);
         r.prompt = Some("  ".into());
         assert_eq!(command(&s, &p, &r).unwrap(), "claude");
+        // A model the form asked for (Opus, for plain Claude).
+        assert_eq!(command(&s, &p, &Request { model: Some("opus".into()), prompt: Some("go".into()), ..r.clone() }).unwrap(), "claude --model opus -- go");
         r.sandbox = Some(SandboxMode::Link);
         assert!(command(&s, &p, &r).unwrap().ends_with(&format!("crew-sandbox attach {}", p.path.display())));
         let _ = std::fs::remove_dir_all(root);
@@ -573,6 +586,9 @@ mod tests {
         // A starting mode the form picked.
         let plan_mode = launch(&s, &p, &Request { mode: Some("plan".into()), remote: Some(false), ..r.clone() }).unwrap().0;
         assert!(plan_mode.contains(" chat-relay --mode plan --prompt"), "{plan_mode}");
+        // A model the form asked for reaches claude's line.
+        let opus = launch(&s, &p, &Request { model: Some("opus".into()), remote: Some(false), ..r.clone() }).unwrap().0;
+        assert!(opus.contains(" --permission-prompt-tool stdio --model opus "), "{opus}");
         r.sandbox = Some(SandboxMode::Link);
         assert!(command(&s, &p, &r).unwrap().ends_with(&format!("crew-sandbox attach {}", p.path.display())));
         let _ = std::fs::remove_dir_all(root);

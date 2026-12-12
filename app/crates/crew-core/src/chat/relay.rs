@@ -18,7 +18,8 @@
 //! -> {"op":"answer","request_id":"..","response":{"behavior":"allow",..},"by":"board"}
 //! -> {"op":"cancel","id":"q3"} | {"op":"send_now","id":"q3"}
 //! -> {"op":"interrupt"} | {"op":"set","model":".."} | {"op":"set","permission_mode":".."}
-//!    | {"op":"set","effort":"high"}   (hello says "effort" once claude took one)
+//!    | {"op":"set","effort":"high"}   (hello says "effort": the level claude
+//!      applies, read with get_settings; an effort event follows each change)
 //! -> {"op":"remote","enabled":true,"name":".."}  Remote Control on or off;
 //!    remote events follow, and hello says "remote":{state,url,detail}
 //! -> {"op":"quit"}   stop claude and the relay (a hand-over to a terminal)
@@ -473,6 +474,7 @@ fn log_line(e: &Event) -> Option<String> {
             (None, e) => format!("no snapshot {phase}: {}", e.as_deref().unwrap_or("")),
         },
         Body::Suggestion { text } => format!("suggestion {}", clip(text, 60)),
+        Body::Effort { level } => format!("effort is {level}"),
         Body::Remote { state, url, detail } => format!("remote control {state}{}{}", url.as_deref().map(|u| format!(" {u}")).unwrap_or_default(), detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()),
         Body::History { phase, turns, earlier, .. } => format!("history {phase}: {turns} turns from the transcript ({earlier} older left out)"),
         Body::Raw { line } => format!("raw: {}", clip(line, 120)),
@@ -745,8 +747,23 @@ impl Relay {
                             && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
                         // turns hook: an effort change takes hold once acknowledged.
                         let mut remote_after = None;
+                        let mut effort_after = None;
                         if let Body::ControlAck { request_id, ok, error } = &e.body {
                             st.turns.acked(request_id, *ok);
+                            // chat turns: the effort claude applies. Asked
+                            // once claude is set up and after a model change
+                            // (a model can carry its own effort setting).
+                            match st.sent_requests.get(request_id).map(String::as_str) {
+                                Some("initialize" | "set_model") if *ok => ask_settings(&mut st, &stdin, &*log),
+                                Some("get_settings") => {
+                                    st.sent_requests.remove(request_id);
+                                    if let Some(level) = applied_effort(&line).filter(|l| st.turns.effort.as_ref() != Some(l)) {
+                                        st.turns.effort = Some(level.clone());
+                                        effort_after = Some(Body::Effort { level });
+                                    }
+                                }
+                                _ => {}
+                            }
                             // Remote Control's answer: a refusal says why;
                             // turning it off has no event of claude's own.
                             // A mode claude refused (auto where it isn't
@@ -795,6 +812,12 @@ impl Relay {
                             _ => None,
                         };
                         st.record(e);
+                        if let Some(b) = effort_after {
+                            let e = st.stamp(b);
+                            if let Some(l) = log_line(&e) {
+                                log(&l);
+                            }
+                        }
                         if let Some(b) = remote_after {
                             let e = st.stamp(b);
                             if let Some(l) = log_line(&e) {
@@ -811,6 +834,9 @@ impl Relay {
                         }
                         if let Some((status, detail)) = turn_end {
                             tell_turn(&st, status, &detail);
+                            // chat turns: /effort or /model in the turn may
+                            // have moved the effort.
+                            ask_settings(&mut st, &stdin, &*log);
                             // turns hook: a list still open at the turn's end
                             // is told again, in case a hook run was dropped.
                             if let (Some(list), Some(c)) = (st.turns.background_open(), &st.crew) {
@@ -978,6 +1004,29 @@ fn tell_turn(st: &State, status: TurnStatus, detail: &str) {
         TurnStatus::Limited => "limited",
     };
     c.tell(&st.session_id, state, detail);
+}
+
+/// Ask claude for its settings; the answer's applied effort lands as an
+/// effort event when it changed. Not when claude has gone.
+fn ask_settings(st: &mut State, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
+    if st.ended {
+        return;
+    }
+    let id = uuid();
+    match write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": {"subtype": "get_settings"}})) {
+        Ok(()) => {
+            st.sent_requests.insert(id, "get_settings".into());
+        }
+        Err(e) => log(&format!("{} get_settings not sent: {e}", clock())),
+    }
+}
+
+/// The effort a get_settings answer says claude applies, when it is one of
+/// the levels the chat offers.
+fn applied_effort(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let level = v.pointer("/response/response/applied/effort")?.as_str()?;
+    super::turns::EFFORTS.contains(&level).then(|| level.to_string())
 }
 
 /// After a turn ends: send the next queued message when it completed; hold
@@ -1618,6 +1667,17 @@ pub fn fits(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn applied_effort_is_read_from_a_get_settings_answer() {
+        let answer = |effort: &str| json!({"type": "control_response", "response": {"subtype": "success", "request_id": "r1", "response": {"effective": {"effortLevel": "low"}, "applied": {"model": "claude-fable-5-2", "effort": effort}}}}).to_string();
+        // The applied level, not the settings file's: a model's own setting wins.
+        assert_eq!(applied_effort(&answer("medium")).as_deref(), Some("medium"));
+        assert_eq!(applied_effort(&answer("xhigh")).as_deref(), Some("xhigh"));
+        assert_eq!(applied_effort(&answer("auto")), None, "a level the pill doesn't offer");
+        assert_eq!(applied_effort(r#"{"type":"control_response","response":{"subtype":"success","request_id":"r1","response":{}}}"#), None);
+        assert_eq!(applied_effort("not json"), None);
+    }
 
     #[test]
     fn the_tty_log_shows_no_control_characters() {

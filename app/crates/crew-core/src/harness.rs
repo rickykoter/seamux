@@ -1197,10 +1197,11 @@ pub fn chat_for_new(dir: &Path, harness: Option<&str>, profile: Option<&str>, pr
     chat_launch_with(dir, harness, profile, None, None, prompt)
 }
 
-/// `chat_for_new`, with Remote Control as `remote` and the first
-/// permission mode; also what the launch left out and why.
-pub fn chat_for_new_full(dir: &Path, harness: Option<&str>, profile: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<(String, Vec<String>), String> {
-    chat_launch_full(dir, harness, profile, None, None, prompt, remote, mode)
+/// `chat_for_new`, on `model` when given, with Remote Control as `remote`
+/// and the first permission mode; also what the launch left out and why.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_for_new_full(dir: &Path, harness: Option<&str>, profile: Option<&str>, model: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<(String, Vec<String>), String> {
+    chat_launch_full(dir, harness, profile, model, None, prompt, remote, mode)
 }
 
 /// The harness and profile a pane file names, blanks as none.

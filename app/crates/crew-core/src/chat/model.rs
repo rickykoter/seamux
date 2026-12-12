@@ -89,6 +89,10 @@ pub enum Body {
     },
     /// What the session is doing ("requesting", "compacting"), or None when idle.
     Status { status: Option<String> },
+    /// The effort claude applies to the next turn, as the relay read it
+    /// (get_settings' applied effort): from settings, a model's own
+    /// setting, /effort or the chat's pill. The relay makes it, on a change.
+    Effort { level: String },
     /// Remote Control: claude's bridge state ("ready", "connected",
     /// "failed", "policy_disabled"; the relay adds "connecting" and "off"),
     /// and the claude.ai link once one is known. An empty state keeps the

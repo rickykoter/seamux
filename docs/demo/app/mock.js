@@ -2654,7 +2654,7 @@ const handlers = {
   },
   // The Model row: Claude, a router profile and OpenCode (newws_app.rs ModelRow).
   new_ws_models: () => [
-    { value: "", label: "Claude (your login)", slots: null, claude: true, routed: false },
+    { value: "", label: "Claude Opus (your login)", slots: null, claude: true, routed: false },
     { value: "profile:local", label: "local (profile)", slots: "haiku → qwen3, opus → qwen3", claude: true, routed: true },
     { value: "harness:opencode", label: "OpenCode", slots: null, claude: false, routed: false },
   ],

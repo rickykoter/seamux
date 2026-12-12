@@ -168,7 +168,7 @@ pub fn launch_command(a: &Args, remote_name: Option<&str>, top: &Path) -> Result
     }
     // The terminal line's checks passed (D2, D8): the same harness as a
     // chat, with Remote Control turned on by its relay when asked for.
-    match crate::harness::chat_for_new_full(top, a.harness.as_deref(), a.profile.as_deref(), a.prompt.as_deref(), remote_name, None) {
+    match crate::harness::chat_for_new_full(top, a.harness.as_deref(), a.profile.as_deref(), None, a.prompt.as_deref(), remote_name, None) {
         Ok((chat, notes)) if a.env.is_empty() => Ok((chat, notes)),
         Ok((chat, notes)) => {
             let exports: Vec<String> = a.env.iter().map(|(k, v)| format!("{k}={}", sh_quote(v))).collect();
