@@ -13,6 +13,7 @@ each, recorded from claude 2.1.337 on Haiku by `record.py`. `chat::model`
 | `hook-deny` | a PreToolUse hook (the recorder's demo guard) refuses a Bash command |
 | `ask-question` | an AskUserQuestion, answered through the permission prompt |
 | `subagent` | an Agent call whose subagent runs a command in the background |
+| `workflow` | a Workflow run of two phases, one agent each (its agents' steps stay in their transcripts; the stream carries `workflow_progress`) |
 | `compact` | one turn, then `/compact` |
 | `suggestion` | two turns, then the prompt_suggestion after the second (claude skips one while its prompt cache is cold) |
 
@@ -22,7 +23,8 @@ Each fixture has three files:
   and connector names replaced with stand-ins).
 - `<name>.sent.jsonl`: what the recorder sent.
 - `<name>.events.jsonl`: the golden events chat::model makes from it, without
-  raw lines. `UPDATE_GOLDEN=1 cargo test -p crew-core --test chat_model`
+  raw lines. Each event carries `at`, the time claude wrote its line, when
+  the line has one. `UPDATE_GOLDEN=1 cargo test -p crew-core --test chat_model`
   rewrites them, so a parser change shows up as a diff here.
 
 The sessions run in a throwaway folder with no setting sources, so the

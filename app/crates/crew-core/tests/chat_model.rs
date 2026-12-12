@@ -15,6 +15,7 @@ const FIXTURES: &[&str] = &[
     "hook-deny",
     "ask-question",
     "subagent",
+    "workflow",
     "compact",
     "suggestion",
     // Remote Control turned on in a real claude 2.1.337 -p session (its
@@ -205,6 +206,83 @@ fn subagent_events_carry_their_parent_tool_call() {
     assert!(inside.count() >= 2, "the subagent's own tool call and result name the Agent call as parent");
     assert!(events.iter().any(|e| matches!(&e.body, Body::Task { phase, .. } if phase == "started")));
     assert!(events.iter().any(|e| matches!(&e.body, Body::Background { count: 1, .. })));
+}
+
+#[test]
+fn events_carry_the_time_claude_wrote_their_line() {
+    let events = parse("subagent");
+    // 2026-12-09T01:15:50.311Z, the task_started line's written_at.
+    let started = events.iter().find(|e| matches!(&e.body, Body::Task { phase, .. } if phase == "started")).unwrap();
+    assert_eq!(started.at, Some(1_796_778_950_311));
+    // Every tool call comes from an assistant message, which has a timestamp.
+    assert!(events.iter().filter(|e| matches!(e.body, Body::ToolCall { .. })).all(|e| e.at.is_some()));
+    // A stream delta has no time of its own, and the relay's events none.
+    assert!(events.iter().any(|e| matches!(e.body, Body::TextDelta { .. }) && e.at.is_none()));
+    assert_eq!(Parser::default().stamp(Body::Note { text: "x".into(), parent: None }).at, None);
+    // A line with no time stays without one, and an older reader's event
+    // (no `at`) still reads.
+    let mut p = Parser::default();
+    assert_eq!(p.line(r#"{"type":"prompt_suggestion","suggestion":"go"}"#)[0].at, None);
+    // A timestamp that does not parse leaves the written_at to go by.
+    let e = &p.line(r#"{"type":"prompt_suggestion","suggestion":"go","timestamp":"soon","written_at":"2026-12-09T01:15:50.311Z"}"#)[0];
+    assert_eq!(e.at, Some(1_796_778_950_311));
+    let old: Event = serde_json::from_str(r#"{"seq":3,"kind":"note","text":"hi"}"#).unwrap();
+    assert_eq!(old.at, None);
+}
+
+#[test]
+fn a_subagents_progress_keeps_its_usage_and_last_tool() {
+    let events = parse("subagent");
+    let progress = events
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::Task { phase, usage, last_tool, task_type, .. } if phase == "progress" => Some((usage.clone(), last_tool.clone(), task_type.clone())),
+            _ => None,
+        })
+        .unwrap();
+    let usage = progress.0.expect("usage");
+    assert_eq!((usage.tokens, usage.tool_uses, usage.duration_ms), (12892, 1, 1270));
+    assert_eq!(progress.1.as_deref(), Some("Bash"));
+    assert!(events.iter().any(|e| matches!(&e.body, Body::Task { phase, task_type: Some(t), .. } if phase == "started" && t == "local_agent")));
+    assert!(events.iter().any(|e| matches!(&e.body, Body::Task { phase, end: Some(_), .. } if phase == "updated")));
+}
+
+#[test]
+fn a_workflow_run_streams_its_phases_and_agents() {
+    let events = parse("workflow");
+    let call = events
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::ToolCall { id, name, .. } if name == "Workflow" => Some(id.clone()),
+            _ => None,
+        })
+        .expect("the Workflow call");
+    let started = events.iter().find_map(|e| match &e.body {
+        Body::Task { phase, task_type, workflow_name, tool_use_id, .. } if phase == "started" => Some((task_type.clone(), workflow_name.clone(), tool_use_id.clone())),
+        _ => None,
+    });
+    assert_eq!(started, Some((Some("local_workflow".into()), Some("fixture-flow".into()), Some(call.clone()))));
+    // The final list, on the notification: both phases, both agents done.
+    let last = events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.body {
+            Body::Task { workflow: Some(w), .. } => Some(w.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let titles: Vec<&str> = last.phases.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["Look", "Say"]);
+    assert_eq!(last.agents.len(), 2);
+    let look = &last.agents[0];
+    assert_eq!((look.label.as_str(), look.phase, look.phase_title.as_str(), look.state.as_str()), ("look", 1, "Look", "done"));
+    assert_eq!((look.tool_calls, look.last_tool.as_str(), look.result.as_str()), (1, "Bash", "look-a"));
+    assert!(look.started_at.is_some() && look.duration_ms.is_some() && !look.id.is_empty());
+    assert!(last.agents.iter().all(|a| a.state == "done"));
+    // Between full lists, only counts by agent index.
+    assert!(events.iter().any(|e| matches!(&e.body, Body::Task { agent_calls, workflow: None, .. } if agent_calls == &vec![(1, 1)])));
+    // A workflow's agents never stream as tool calls under the Workflow call.
+    assert!(!events.iter().any(|e| matches!(&e.body, Body::ToolCall { parent: Some(p), .. } if *p == call)));
 }
 
 #[test]
