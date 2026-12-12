@@ -178,22 +178,29 @@ fn reopen_refusal(pane: &crew_core::status::Pane, screen: &str) -> Option<String
     None
 }
 
+/// The chat's own tmux pane: the relay's, never its companion shell (which
+/// is the active pane while the chat's command mode shows it).
+fn relay_pane(t: &crew_core::backend::Target) -> String {
+    seamux_app::pty::main_pane(t).unwrap_or_else(|| crew_core::backend::tmux::pane_of(t))
+}
+
 /// Type `line` into pane `surface`'s shell (what the relay or claude left),
 /// with the line it held cleared first.
 fn type_line(surface: &str, line: &str) -> Result<(), String> {
     use crew_core::backend::tmux;
     let t = seamux_app::backend::get()?.target(surface)?.ok_or("that pane's tmux session is gone")?;
-    let _ = tmux::tmux(&t.socket, &["send-keys", "-t", &tmux::pane_of(&t), "C-u"]);
-    tmux::send_text(&t, &format!("{line}\r"))
+    let pane = relay_pane(&t);
+    let _ = tmux::tmux(&t.socket, &["send-keys", "-t", &pane, "C-u"]);
+    crew_core::tmuxutil::tmux_ok(&t.socket, &["send-keys", "-t", &pane, "-l", "--", &format!("{line}\r")])
 }
 
 /// Type a launch `line` only at a shell prompt: wait up to 3 seconds for
 /// the pane's foreground program to be a shell, and refuse otherwise (an
 /// editor or a long command would take the keys).
 fn type_at_shell(surface: &str, line: &str) -> Result<(), String> {
-    use crew_core::backend::tmux;
     let t = seamux_app::backend::get()?.target(surface)?.ok_or("that pane's tmux session is gone")?;
-    let cmd = || crew_core::tmuxutil::tmux_out(&t.socket, &["display-message", "-p", "-t", &tmux::pane_of(&t), "#{pane_current_command}"]).unwrap_or_default();
+    let pane = relay_pane(&t);
+    let cmd = || crew_core::tmuxutil::tmux_out(&t.socket, &["display-message", "-p", "-t", &pane, "#{pane_current_command}"]).unwrap_or_default();
     if !wait_for(3, || seamux_app::pty::is_shell(&cmd())) {
         return Err(format!("the pane runs {}, not a shell: leave it, then try again", cmd().trim()));
     }
@@ -239,7 +246,7 @@ fn quit_relay(surface: &str, hello: Option<&Value>) -> Result<(), String> {
         // (it stops claude on an interrupt, as on a hangup).
         Err(e) if e.starts_with("unknown op") => {
             let t = t.as_ref().ok_or(e)?;
-            let _ = tmux::tmux(&t.socket, &["send-keys", "-t", &tmux::pane_of(t), "C-c"]);
+            let _ = tmux::tmux(&t.socket, &["send-keys", "-t", &relay_pane(t), "C-c"]);
         }
         // The ok can lose the race with claude's exit closing the socket:
         // the wait below says whether it stopped.
@@ -413,6 +420,11 @@ pub async fn chat_reset() {
 /// One op on chat pane `surface`'s relay: its result.
 fn op(surface: &str, name: &str, body: Value) -> Result<Value, String> {
     Conn::open(&socket(surface)?, "app")?.call(name, body)
+}
+
+/// `op`, for the app's other chat modules (chat_shell_app).
+pub(crate) fn relay_op(surface: &str, name: &str, body: Value) -> Result<Value, String> {
+    op(surface, name, body)
 }
 
 /// Run `f` off the async runtime.

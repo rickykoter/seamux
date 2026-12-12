@@ -1238,6 +1238,11 @@ export class TermSlot {
   /** Beside the chat: its relay's terminal, while the toggle is on. */
   private side = document.createElement("div");
   private termOn = false;
+  /** The side shows the chat's companion shell, under the chat (command
+   *  mode's drawer), rather than the relay's terminal beside it. */
+  private drawer = false;
+  /** The drawer's bar: what it is, and Hide. */
+  private sideBar = document.createElement("div");
   /** Something the chat says outside its feed. */
   onNote: (m: string) => void = () => {};
   private surface = "";
@@ -1246,6 +1251,19 @@ export class TermSlot {
   constructor() {
     this.el.className = "term-slot";
     this.side.className = "chat-side";
+    this.sideBar.className = "chat-side-bar";
+    const label = document.createElement("span");
+    label.textContent = "Shell · the chat's commands run here";
+    const hide = document.createElement("button");
+    hide.type = "button";
+    hide.className = "chat-side-hide";
+    hide.textContent = "Hide";
+    hide.title = "Hide the shell (it keeps running)";
+    hide.addEventListener("click", () => {
+      this.toggleTerm();
+      this.chatView?.focus();
+    });
+    this.sideBar.append(label, hide);
     // On a plain pane, look again now and then: a pane can become tmux-backed
     // (a session attached there) or come back from a failed attach.
     // A plain pane turns tmux-backed when a session attaches there, which the
@@ -1265,6 +1283,8 @@ export class TermSlot {
       // The chat's terminal went: the chat stays, the toggle goes off.
       if (this.mode === "chat" && this.termOn) {
         this.termOn = false;
+        this.drawer = false;
+        this.el.classList.remove("drawer");
         this.side.hidden = true;
         // Its strip went with it: the chat's own tray shows the shells again.
         this.chatBg?.watch(this.surface);
@@ -1281,6 +1301,7 @@ export class TermSlot {
       if (chat) this.chatView?.show(surface, chat.cwd);
       return;
     }
+    this.leaveDrawer();
     this.surface = surface;
     this.agent = null;
     const g = ++this.gen;
@@ -1303,18 +1324,64 @@ export class TermSlot {
     return this.mode === "chat" && this.termOn;
   }
 
-  /** Show or hide the chat's tmux terminal beside it. */
+  /** Show or hide the chat's tmux terminal beside it: the relay's pane
+   *  (the drawer's shell goes back behind it). */
   toggleTerm(): void {
     if (this.mode !== "chat") return;
     this.termOn = !this.termOn;
+    if (this.drawer || this.termOn) this.relayPane();
     this.drawSide();
     this.onMode();
+  }
+
+  /** The chat's terminal shows the relay's pane again, beside the chat. */
+  private relayPane(): void {
+    if (!this.drawer && !this.termOn) return;
+    const had = this.drawer;
+    this.drawer = false;
+    this.el.classList.remove("drawer");
+    if (had || this.termOn) void invoke("chat_shell_show", { surfaceId: this.surface, on: false }).catch(() => {});
+  }
+
+  /** Leaving the chat: its shell goes back behind the relay's pane, so
+   *  what types into the pane (a handover) reaches the relay's. */
+  private leaveDrawer(): void {
+    if (this.drawer && this.surface) void invoke("chat_shell_show", { surfaceId: this.surface, on: false }).catch(() => {});
+    // The drawer was this chat's: the next one starts without a terminal
+    // open (its relay's log is not what the drawer showed).
+    if (this.drawer) {
+      this.termOn = false;
+      this.side.hidden = true;
+    }
+    this.drawer = false;
+    this.el.classList.remove("drawer");
+  }
+
+  /** Show the chat's companion shell under the chat, with the keys
+   *  (command mode's Shell, or a program that takes the whole screen). */
+  openShell(): void {
+    if (this.mode !== "chat") return;
+    const surface = this.surface;
+    void invoke<boolean>("chat_shell_show", { surfaceId: surface, on: true }).then(
+      () => {
+        if (surface !== this.surface || this.mode !== "chat") return;
+        this.drawer = true;
+        this.el.classList.add("drawer");
+        if (!this.termOn) {
+          this.termOn = true;
+          this.drawSide();
+          this.onMode();
+        }
+        this.native.focus();
+      },
+      (e) => this.onNote(`No shell: ${e}`),
+    );
   }
 
   private drawSide(): void {
     this.side.hidden = !this.termOn;
     if (this.termOn) {
-      if (this.native.el.parentElement !== this.side) this.side.replaceChildren(this.native.el);
+      if (this.native.el.parentElement !== this.side) this.side.replaceChildren(this.sideBar, this.native.el);
       this.native.show(this.surface);
       if (this.agent) this.native.agentState(this.agent.state, this.agent.since);
     } else this.native.stop();
@@ -1334,6 +1401,7 @@ export class TermSlot {
       this.chatView = new ChatView();
       this.chatView.onNote = (m) => this.onNote(m);
       this.chatView.onTerminal = (command) => this.onHandover(command);
+      this.chatView.onShell = () => this.openShell();
       // Its phase rail, workflow cards and page follow.
       chatFlow.attach(this.chatView);
       // A shell stopped here leaves the tray; focus goes back to the composer.
@@ -1366,6 +1434,7 @@ export class TermSlot {
 
   stop(): void {
     this.gen++;
+    this.leaveDrawer();
     this.native.stop();
     this.chatView?.stop();
     this.chatBg?.watch("");
@@ -1405,6 +1474,7 @@ export class TermSlot {
 
   private use(mode: "plain" | "native"): void {
     if (this.mode === "chat") {
+      this.leaveDrawer();
       this.native.shareChat(null);
       this.chatView?.stop();
       this.chatBg?.watch("");

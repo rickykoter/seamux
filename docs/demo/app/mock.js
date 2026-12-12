@@ -1824,10 +1824,12 @@ function chatStart(c, text, sender, images) {
   // chat turns: the turn's snapshots, as the relay stamps them. The permission
   // turn (at 0) changed files; the others changed nothing.
   const visual = /\bdraw (a|me a) (chart|graph|diagram)\b/i.test(text ?? "");
+  // Command mode: a message asking how to run something gets commands back.
+  const suggest = /\bhow do i (run|test|check)\b/i.test(text ?? "");
   c.snap = { turn: `${Date.now()}-${id}`, sent_id: id, changed: at === 0 && !visual };
   chatEmit(c, { kind: "checkpoint", turn: c.snap.turn, sent_id: id, phase: "before", commit: chatHex(c.next) });
   // chat turns: a message asking to draw a chart gets a visual reply instead.
-  chatPlay(c, visual ? chatVisualTurn() : chatLines(turns[at]));
+  chatPlay(c, suggest ? chatSuggestTurn() : visual ? chatVisualTurn() : chatLines(turns[at]));
   // ?chat=plan: what views:frame sees moves with the story (deep-plan
   // started, rendered, a review opened), a moment after the turn's events.
   // Only coupons-ui's chat tells the story; another chat pane's turns don't.
@@ -1880,6 +1882,98 @@ for(const [k,v] of d){const r=document.createElement("div");r.className="row";
 r.innerHTML='<span class=k>'+k+'</span><span class=bar style="width:'+Math.round(v/m*220)+'px"></span><span class=v>'+v+'</span>';
 document.getElementById("c").append(r);}
 </script></body></html>`;
+// A reply that suggests commands: a bash block, a console transcript, `! cmd`
+// and inline code that starts with a program (command mode gives them Run).
+const CHAT_SUGGEST = [
+  "Run the coupon tests first:",
+  "",
+  "```bash",
+  "npm test -- coupons",
+  "```",
+  "",
+  "If one fails, look at what changed since main:",
+  "",
+  "```console",
+  "$ git status --short",
+  " M src/coupons.ts",
+  "$ git diff --stat main",
+  "```",
+  "",
+  "You can also sign in with `! gh auth login`, or check the branch with `git log --oneline -3`. The file is `src/coupons.ts`.",
+].join("\n");
+function chatSuggestTurn() {
+  return [
+    { kind: "status", status: "requesting" },
+    { kind: "message_start", message_id: "msg_suggest" },
+    { kind: "text", message_id: "msg_suggest", index: 0, text: CHAT_SUGGEST },
+    { kind: "usage", input_tokens: 4, output_tokens: 120, cache_read_tokens: 30000, cache_creation_tokens: 0, cost_usd: 0.002 },
+    { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 1400, num_turns: 1 },
+  ];
+}
+
+// ---- command mode (chat_shell_app.rs): made-up runs in the chat's shell ----
+const SHELL_PROGRAMS = new Set(["npm", "git", "gh", "ls", "cargo", "make", "node", "cd", "echo", "pwd"]);
+/** What a made-up command writes, in pieces, and its status. */
+function shellScript(cmd) {
+  const c = cmd.trim();
+  if (/^npm test/.test(c)) {
+    return {
+      code: 1,
+      out: [
+        "\n> checkout@1.4.0 test\n> vitest run coupons\n\n",
+        "\x1b[2m 0/7 tests\x1b[0m\r\x1b[2K",
+        "\x1b[32m ✓\x1b[0m test/coupons.test.ts \x1b[2m(6 tests)\x1b[0m\n",
+        "\x1b[31m ✗\x1b[0m test/stack.test.ts > \x1b[1ma sale and a coupon stack\x1b[0m\n",
+        "   \x1b[31mAssertionError: expected 18 to be 16.2\x1b[0m\n",
+        "\n\x1b[1m Tests \x1b[0m \x1b[31m1 failed\x1b[0m | \x1b[32m6 passed\x1b[0m (7)\n",
+      ],
+    };
+  }
+  if (/^git status/.test(c)) return { code: 0, out: [" \x1b[31mM\x1b[0m src/coupons.ts\n", "\x1b[31m??\x1b[0m test/stack.test.ts\n"] };
+  if (/^git diff --stat/.test(c)) return { code: 0, out: [" src/coupons.ts      | 4 \x1b[32m+++\x1b[0m\x1b[31m-\x1b[0m\n test/stack.test.ts  | 9 \x1b[32m+++++++++\x1b[0m\n 2 files changed, 12 insertions(+), 1 deletion(-)\n"] };
+  if (/^git log/.test(c)) return { code: 0, out: ["\x1b[33m3f2a9c1\x1b[0m Checkout shows a bad coupon code's error\n\x1b[33m8b1c2d3\x1b[0m Coupons: take codes in any case\n\x1b[33mc4d5e6f\x1b[0m Start the coupons feature\n"] };
+  if (/^pwd/.test(c)) return { code: 0, out: [`${HOME}/code/checkout\n`] };
+  if (/^(cd|export)\b/.test(c)) return { code: 0, out: [] };
+  if (/^gh auth login/.test(c)) return { code: 0, full: true, out: ["? What account do you want to log into? \x1b[36mGitHub.com\x1b[0m\n"] };
+  const w = c.split(/\s+/)[0];
+  return { code: 127, out: [`zsh: command not found: ${w}\n`] };
+}
+const shellBusy = new Set();
+const shellHandlers = {
+  chat_shell_run: ({ surfaceId, cwd, cmd, onOut }) => {
+    if (shellBusy.has(surfaceId)) throw "a command still runs in this chat's shell: stop it or wait for it";
+    const c = chatOf(surfaceId);
+    const id = `sh${Date.now()}-${c.next}`;
+    shellBusy.add(surfaceId);
+    chatEmit(c, { kind: "shell", id, cmd, cwd, state: "run" });
+    const run = shellScript(cmd);
+    const send = (m) => onOut?.onmessage?.(JSON.stringify(m));
+    let k = 0;
+    let all = "";
+    const began = Date.now();
+    const step = () => {
+      if (k < run.out.length) {
+        all += run.out[k];
+        send({ t: "out", s: run.out[k++] });
+        if (run.full && k === 1) send({ t: "full" });
+        setTimeout(step, 260);
+        return;
+      }
+      const ms = Date.now() - began;
+      chatEmit(c, { kind: "shell", id, cmd, state: "done", code: run.code, out: all, ms });
+      send({ t: "end", code: run.code, lost: false, ms });
+      shellBusy.delete(surfaceId);
+    };
+    setTimeout(step, 200);
+    return { id, local: false };
+  },
+  chat_shell_follow: () => false,
+  chat_shell_running: () => [],
+  chat_shell_stop: () => null,
+  chat_shell_show: () => true,
+  chat_shell_known: ({ names }) => names.map((n) => SHELL_PROGRAMS.has(n)),
+};
+
 function chatVisualTurn() {
   const tu = "toolu_visual";
   return [
@@ -2266,6 +2360,7 @@ const newView = () => (sessionStorage.getItem("seamux-demo-new-view") === "termi
 
 const handlers = {
   ...chatHandlers,
+  ...shellHandlers,
   ...flowHandlers,
   bosun_status: bosunStatus,
   bosun_ensure: () => bosunStatus(),
