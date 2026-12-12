@@ -330,7 +330,14 @@ export class LanesView {
     const bar = el("div", "lanes-bar");
     bar.append(head, all);
     const rows = el("div", "lanes-rows");
-    blockEl.append(bar, rows);
+    // The live border: a wave along each straight edge (the corners are a
+    // plain rounded ring, chat_lanes.css).
+    const waves = ["t", "r", "b", "l"].map((side) => {
+      const w = el("span", `lanes-wave ${side}`);
+      w.setAttribute("aria-hidden", "true");
+      return w;
+    });
+    blockEl.append(...waves, bar, rows);
     const b: BlockSlots = { el: blockEl, head, count, said, span, all, rows, mini, lanes: new Map(), phases: new Map(), block: null, entry, sig: "" };
     this.sight.observe(blockEl);
     head.addEventListener("click", () => {
