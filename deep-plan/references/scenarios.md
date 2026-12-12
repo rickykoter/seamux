@@ -81,6 +81,25 @@ It spends real tokens. `--model` picks the writer (default opus, or the
 repo's `writer`). Run it again only with `--force`; once the person has
 edited them, writing them again is theirs.
 
+The writer keeps each scenario to the plan. Its prompt says to expect only
+what a plan sentence promises, adding no detail the plan does not give; to
+name no command, function, file or page the plan does not name as part of
+its promise; to write nothing a non-goal rules out; and to write nothing
+the harness cannot run, using a named harness that can. The reviser
+follows the same rules after an amend.
+
+Each scenario quotes its `basis`: one to four plan sentences its
+expectations rest on, copied word for word. The engine looks for each
+quote in the approved plan and the live one, ignoring spacing, case,
+markdown marks and quote styles. A quote of fewer than four words is too
+short to tie to a sentence: the page marks it "too short to check". A quote it cannot find marks the
+scenario "no basis in the plan" on the person's page; the scenario is
+kept, and the person decides whether it asks for more than the plan
+promises. The basis is sealed with the rest and is not part of the
+scenario's text, so it never moves a verdict. An edit to a scenario's
+steps or expectation that brings no new quotes drops the old ones, and
+the page then says no basis was given.
+
 ## What the building session sees
 
 `deep-plan scenarios list <slug>` gives the count, the titles and each

@@ -10842,6 +10842,89 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   ok("from: accepting that proposal applies it", after === 1, JSON.stringify(after));
 }
 
+// The writer quotes the plan sentences each scenario rests on; the engine
+// looks for them, and the person's page marks a quote the plan lacks.
+if (want("scenarios: the writer quotes the plan")) {
+  const R = path.join(TMP, "bq-root"), SEALED = path.join(TMP, "bq-sealed"), OUT = path.join(TMP, "bq-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "a"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FLOG = path.join(OUT, "calls.jsonl"), FREV = path.join(OUT, "revise.json");
+  const FAKE = path.join(TMP, "bq-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, schema: args[args.indexOf("--json-schema") + 1] || "" }) + "\\n");
+let out;
+if (/You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREV)}, "utf8"));
+else out = { scenarios: [
+  { id: "s1", title: "Quoted", body: "b", expect: "e", basis: ["\\u201cthe outbox  table already records STATUS per row\\u201d"] },
+  { id: "s2", title: "Invented", body: "b", expect: "e", basis: ["A failed delivery tries again.", "Retries finish within 50 ms."] },
+  { id: "s3", title: "Unquoted", body: "b", expect: "e" },
+  { id: "s4", title: "Too many", body: "b", expect: "e", basis: ["dead-lettering", "", "operator alerts", "x", "y", "z"] }] };
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out }));
+`, { mode: 0o755 });
+  const BENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE };
+  delete BENV.CLAUDECODE;
+  const sc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: BENV, cwd: R });
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: BENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "bq-a", review: { increments: "none", delivery: false } });
+  for (const d of s.deliverables) { d.checks = [{ kind: "scenarios" }]; d.files = []; }
+  sc("render", tmpSpec(s), "--root", R);
+  const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "bq-a.key.json"), "utf8"));
+  sc("grade", "bq-a", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  const r = sc("scenarios", "write", "bq-a");
+  const w = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("basis: the writer is asked for word-for-word plan quotes, and its schema requires them",
+    r.status === 0 && /basis: 1 to 4 sentences from the plan that the expectations rest on, each copied word for word/.test(w.prompt) &&
+    /"required":\["id","title","body","expect","basis"\]/.test(w.schema), w.schema + r.stderr);
+  ok("basis: the writer's prompt keeps scenarios to the plan: no invented detail or names, nothing a non-goal rules out, nothing the harness cannot run",
+    /Add no detail the plan does not give/.test(w.prompt) && /Name no command, flag, function, file or page unless the plan names it/.test(w.prompt) &&
+    /nothing that a non-goal rules out/.test(w.prompt) && /Write nothing the harness description says it cannot run/.test(w.prompt));
+  const doc = lib(`console.log(JSON.stringify(S.readScenarios("bq-a").scenarios.map(x => x.basis ?? null)))`);
+  ok("basis: quotes are kept trimmed of their quote marks, empty ones dropped, at most four, and none is stored when none was given",
+    Array.isArray(doc) && doc[0][0] === "the outbox  table already records STATUS per row" && doc[2] === null &&
+    JSON.stringify(doc[3]) === '["dead-lettering","operator alerts","x","y"]', JSON.stringify(doc));
+  const miss = lib(`const d = S.readScenarios("bq-a"), p = S.approvedPlan("bq-a"); console.log(JSON.stringify(d.scenarios.map(x => S.basisMissing(x, p))))`);
+  ok("basis: a quote is found in the plan whatever its spacing, case or quote marks; one the plan lacks is named; none given is said apart",
+    Array.isArray(miss) && miss[0].missing.length === 0 && !miss[0].none && JSON.stringify(miss[1].missing) === '["A failed delivery tries again.","Retries finish within 50 ms."]' &&
+    miss[2].none === true, JSON.stringify(miss));
+  const page = lib(`console.log(JSON.stringify(S.scenariosPage("bq-a", "k")))`);
+  const card = id => (String(page).split(`id="sc-${id}"`)[1] || "").split("</section>")[0];
+  ok("basis: the page lists each scenario's quotes and marks the ones the plan lacks, and a card with any is marked in its header",
+    /<dt>Plan basis<\/dt>/.test(card("s1")) && !/not in the plan/.test(card("s1")) && !/no basis in the plan/.test(card("s1")) &&
+    /<q>Retries finish within 50 ms\.<\/q> <span class="pill attend">not in the plan<\/span>/.test(card("s2")) && /no basis in the plan<\/span>/.test(card("s2").split("</header>")[0]) &&
+    /no basis given/.test(card("s3")), card("s2").slice(0, 400));
+  const bad = lib(`try { S.saveScenarios("bq-x", { slug: "bq-x", scenarios: [{ id: "s1", title: "t", body: "b", basis: "one" }] }); console.log(JSON.stringify("saved")); } catch (e) { console.log(JSON.stringify(e.message)); }`);
+  ok("basis: a basis that is not a list of quotes is refused", /basis is a list of at most 4 quotes/.test(bad), JSON.stringify(bad));
+  const sha = lib(`const d = S.readScenarios("bq-a"); const a = S.scenarioSha(d.scenarios[1]); console.log(JSON.stringify(a === S.scenarioSha({ ...d.scenarios[1], basis: ["other"] })))`);
+  ok("basis: it is not part of the scenario's text hash", sha === true, JSON.stringify(sha));
+  const short = lib(`console.log(JSON.stringify(S.basisMissing({ basis: ["the", "outbox table"] }, S.approvedPlan("bq-a")).missing))`);
+  ok("basis: a quote under four words counts as missing, though the plan holds it", JSON.stringify(short) === '["the","outbox table"]', JSON.stringify(short));
+  const shortPage = lib(`const d = S.readScenarios("bq-a"); d.scenarios[3].basis = ["outbox table"]; S.saveScenarios("bq-a", d); console.log(JSON.stringify(S.scenariosPage("bq-a", "k")))`);
+  const c4 = (String(shortPage).split('id="sc-s4"')[1] || "").split("</section>")[0];
+  ok("basis: the page calls a short quote too short to check, not missing from the plan", /<q>outbox table<\/q> <span class="pill attend"[^>]*>too short to check<\/span>/.test(c4) && !/>not in the plan</.test(c4), c4.slice(0, 300));
+  const drop = lib(`S.editScenario("bq-a", "s1", { title: "Quoted, renamed" }); const a = S.readScenarios("bq-a").scenarios[0].basis; S.editScenario("bq-a", "s1", { expect: "e changed" }); console.log(JSON.stringify([a, S.readScenarios("bq-a").scenarios[0].basis ?? null]))`);
+  ok("basis: a title edit keeps the quotes; a change to the expectation that brings none drops them", Array.isArray(drop) && Array.isArray(drop[0]) && drop[1] === null, JSON.stringify(drop));
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", basis: ["the outbox table already records status per row"], why: "re-quote" }] }));
+  const noise = lib(`S.markStale("bq-a", { why: "w0" }); console.log(JSON.stringify(S.reviseScenarios("bq-a", { root: ${JSON.stringify(R)} })))`);
+  ok("basis: a reviser edit that only re-quotes is not a proposal, and leaves nothing to answer", noise && noise.changes === 0 && !noise.error, JSON.stringify(noise));
+  lib(`S.markCurrent("bq-a"); console.log("1")`);
+  // The reviser keeps the same rules, and an accepted proposal brings its basis.
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s2", expect: "e2", basis: ["A failed delivery tries again."], why: "w" }] }));
+  const rv = lib(`S.markStale("bq-a", { why: "w" }); const x = S.reviseScenarios("bq-a", { root: ${JSON.stringify(R)} }); const p = S.readRevisions("bq-a").proposals; S.resolveProposal("bq-a", p[0].pid, true); console.log(JSON.stringify({ x, basis: S.readScenarios("bq-a").scenarios[1].basis }))`);
+  const rp = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("basis: the reviser is given the same rules and asked for quotes, and accepting its edit applies its basis",
+    rv.x && rv.x.changes === 1 && JSON.stringify(rv.basis) === '["A failed delivery tries again."]' && /Name no command, flag, function, file or page/.test(rp.prompt) &&
+    /gives basis: 1 to 4 sentences from the live plan/.test(rp.prompt), JSON.stringify(rv));
+}
+
 // The judge keeps the scripts it drove with; the person promotes a passing
 // run's scripts into the repo as a test.
 if (want("scenarios: kept scripts and promote")) {
