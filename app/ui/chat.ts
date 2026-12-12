@@ -1003,6 +1003,7 @@ export class ChatView {
           skippedHook: (row) => refusedHook(this.c, row),
           turnRunning,
           status: this.c.status,
+          retryWhy: this.c.retryWhy,
           waitingCard,
           body: u.body,
           outCardVisible: (t) => this.outCardVisible(t),
@@ -1431,7 +1432,12 @@ export class ChatView {
       case "card":
         return this.card(it);
       case "end":
-        return el("div", `chat-end ${it.status === "interrupted" ? "stopped" : "bad"}`, endText(it.status, it.reason, it.result));
+      {
+        // An API error reads in plain words; what the API sent is on hover.
+        const d = el("div", `chat-end ${it.status === "interrupted" ? "stopped" : "bad"}`, endText(it.status, it.reason, it.result, it.code));
+        if (it.result && !d.textContent?.includes(it.result)) d.title = it.result;
+        return d;
+      }
       case "resumed":
         return el("div", "chat-sep", it.text ?? "Resumed");
       case "gap":
@@ -2705,7 +2711,7 @@ export class ChatView {
     const w = el("span", "chat-busy-w", word);
     w.setAttribute("aria-hidden", "true");
     const s = el("span", "chat-busy");
-    s.title = word === "Compacting" || word.startsWith("Retrying") ? word : `Working: ${word.toLowerCase()}`;
+    s.title = word === "Compacting" || c.status.startsWith("retrying") ? word : `Working: ${word.toLowerCase()}`;
     s.append(this.boat, w, el("span", "chat-sr", "Working"));
     return s;
   }

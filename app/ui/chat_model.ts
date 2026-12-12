@@ -51,7 +51,9 @@ export type Item =
   | { k: "note"; key: string; text: string }
   | { k: "compact"; key: string; trigger: string; pre: number; post: number }
   | { k: "card"; key: string; request_id: string; ev: Ev; state: "waiting" | "answered" | "withdrawn"; by: string; answer?: Record<string, unknown> }
-  | { k: "end"; key: string; status: string; reason: string; result: string }
+  /** A turn that did not complete, or (status "api_error") an API error
+   *  Claude stopped retrying: `reason` is its kind, `code` its HTTP status. */
+  | { k: "end"; key: string; status: string; reason: string; result: string; code?: number }
   /** A seam in the feed: a new relay took the session up ("Resumed"), or
    *  `text` for the start of a resumed session's earlier turns. */
   | { k: "resumed"; key: string; text?: string }
@@ -93,6 +95,12 @@ export type Chat = {
   running: boolean;
   /** What the session is doing ("requesting", "compacting"), or "". */
   status: string;
+  /** While status is a retry: what Claude waits on ("Waiting for API
+   *  response", "API overloaded"), or "" when the retry did not say. */
+  retryWhy: string;
+  /** The text of the API error this turn already drew, or null: an end
+   *  that fails with the same error needs no second line. */
+  apiError: string | null;
   /** The plugins' status lines, by plugin. */
   lines: Record<string, string>;
   /** The permission and question cards still waiting, by request id. */
@@ -140,7 +148,7 @@ export type Chat = {
 export function fresh(): Chat {
   return {
     items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", cwd: "", version: "",
-    commands: [], slash: [], terminalOnly: [], running: false, status: "", lines: {},
+    commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
     turnClosed: false, turnBreaks: new Set(), skipping: false,
@@ -395,6 +403,8 @@ export function apply(c: Chat, line: Line): Change {
     c.gone = true;
     c.running = false;
     c.status = "";
+    c.retryWhy = "";
+    c.apiError = null;
     c.pending.clear();
     // Nothing from the old claude is live now: calls stop, streaming text
     // ends, waiting cards are withdrawn.
@@ -463,12 +473,21 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     case "api_retry":
       // Claude retries a call mid-turn: a quiet status, not a feed entry.
+      // The status line says what it waits on.
       c.status = `retrying · attempt ${Number(e.attempt) || 1} of ${Number(e.max_retries) || "?"}`;
+      c.retryWhy = retryWhy(e);
       c.running = true;
       ch.state = true;
       return;
+    case "api_error":
+      // Claude gave up on a call: the error in plain words, where the reply
+      // would be. A subagent's sits under its call and ends no turn.
+      add({ k: "end", key: serial("end"), status: "api_error", reason: str(e.error), result: str(e.text), ...(num(e.status) ? { code: num(e.status) } : {}) }, e.parent);
+      if (!e.parent) c.apiError = str(e.text);
+      return;
     case "status":
       c.status = str(e.status);
+      c.retryWhy = "";
       if (c.status) c.running = true;
       ch.state = true;
       return;
@@ -480,6 +499,12 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     }
     case "message_start":
+      // The main thread's reply began: the retry before it worked. A
+      // subagent's message says nothing of the main thread's call.
+      if (!e.parent) {
+        if (c.status.startsWith("retrying")) c.status = "";
+        c.retryWhy = "";
+      }
       c.running = true;
       ch.state = true;
       return;
@@ -587,6 +612,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       add({ k: "user", key: serial(`user:${str(e.id)}`), id: str(e.id), text: str(e.text), sender: senderName(e.sender),
         ...(Array.isArray(e.images) && e.images.length ? { images: e.images as ImageMeta[] } : {}), ...(e.steer === true ? { steer: true } : {}) });
       c.running = true;
+      c.apiError = null;
       ch.state = true;
       return;
     case "queued": {
@@ -614,11 +640,16 @@ function event(c: Chat, e: Ev, ch: Change): void {
     case "turn_end": {
       c.running = false;
       c.status = "";
+      c.retryWhy = "";
       endCalls(c, ch);
       // A queued message stays queued; after a stop the relay marks it held.
       if (str(e.status) === "interrupted") for (const q of c.queue) q.held = true;
-      // A turn that did not complete says why; a completed one needs no line.
-      if (str(e.status) !== "completed") add({ k: "end", key: serial("end"), status: str(e.status), reason: str(e.reason), result: str(e.result) });
+      // A turn that did not complete says why; a completed one needs no
+      // line, nor does one whose API error the feed already shows.
+      // A failure for another reason (max turns, say) still gets its line.
+      const said = c.apiError !== null && (str(e.status) === "failed" || str(e.status) === "limited") && (!str(e.result) || str(e.result) === c.apiError);
+      c.apiError = null;
+      if (str(e.status) !== "completed" && !said) add({ k: "end", key: serial("end"), status: str(e.status), reason: str(e.reason), result: str(e.result), ...(num(e.api_error_status) ? { code: num(e.api_error_status) } : {}) });
       c.turnClosed = true;
       ch.state = true;
       return;
@@ -793,10 +824,71 @@ export function tokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+// What a retry waits on, from its api_retry event: a stall (the API sent
+// nothing), or the error's kind or status. "" when it says neither.
+export function retryWhy(e: Ev): string {
+  if (num(e.waited_ms) > 0) return "Waiting for API response";
+  const status = num(e.error_status);
+  const kind = str(e.error);
+  if (status === 529 || kind.startsWith("overloaded")) return "API overloaded";
+  if (status === 429 || kind.startsWith("rate_limit")) return "Rate limited";
+  if (status === 401 || status === 403 || kind === "authentication_failed") return "Sign-in refused";
+  if (status) return `API error ${status}`;
+  // No status at all: the call never reached the API or never came back.
+  return kind ? "Connection trouble" : "";
+}
+
+// The status line's words for a retry: "API overloaded · retrying,
+// attempt 2 of 10", or the bare "Retrying · attempt 2 of 10".
+export function retryWord(status: string, why: string): string {
+  return why ? `${why} · retrying,${status.slice(status.indexOf("·") + 1)}` : `R${status.slice(1)}`;
+}
+
+const API_HEADS: Record<string, string> = {
+  overloaded: "Claude's API is overloaded",
+  rate_limit: "The API rate limit was hit",
+  authentication_failed: "The API refused the sign-in",
+  billing_error: "The API reported a billing problem",
+  invalid_request: "The API refused the request",
+  server_error: "The API had a server error",
+  model_not_found: "The API does not know this model",
+  max_output_tokens: "The reply hit the output limit",
+};
+
+// An API error in plain words. Claude Code prints a raw one as
+// `API Error: 529 {"type":"error","error":{...}}`: that becomes what went
+// wrong, the status, and the API's own message when it adds anything.
+// Text Claude Code worded itself ("Invalid API key · Please run /login")
+// stands as it is.
+export function apiErrorText(kind: string, code: number, text: string): string {
+  const t = text.trim();
+  const m = /^API Error:?\s*(\d{3})?\s*([\s\S]*)$/.exec(t);
+  if (t && !m) return t;
+  const status = code || Number(m?.[1]) || 0;
+  const byStatus = status === 529 ? "overloaded" : status === 429 ? "rate_limit" : status === 401 || status === 403 ? "authentication_failed" : status >= 500 ? "server_error" : status === 400 ? "invalid_request" : "";
+  const head = API_HEADS[kind] ?? API_HEADS[byStatus] ?? "The API returned an error";
+  let detail = (m?.[2] ?? "").trim();
+  if (detail.startsWith("{")) {
+    try {
+      const j = JSON.parse(detail) as { error?: { message?: unknown }; message?: unknown };
+      detail = str(j.error?.message) || str(j.message) || detail;
+    } catch {
+      // Not JSON after all: its text is the detail.
+    }
+  }
+  detail = detail.replace(/\s+/g, " ");
+  if (detail.length > 300) detail = `${detail.slice(0, 300)}…`;
+  const adds = detail && !head.toLowerCase().includes(detail.toLowerCase().replace(/[.!]+$/, ""));
+  return `${head}${status ? ` (${status})` : ""}${adds ? `: ${detail}` : "."}`;
+}
+
 /** What a stopped or failed turn's line says. */
-export function endText(status: string, reason: string, result: string): string {
+export function endText(status: string, reason: string, result: string, code = 0): string {
   if (status === "interrupted") return "Stopped.";
-  if (status === "limited") return `Usage limit reached${result ? `: ${result}` : "."}`;
+  if (status === "api_error") return apiErrorText(reason, code, result);
+  const api = /^API Error\b/.test(result.trim());
+  if (status === "limited") return api ? apiErrorText("rate_limit", code, result) : `Usage limit reached${result ? `: ${result}` : "."}`;
+  if (api) return apiErrorText("", code, result);
   return `The turn failed${reason && reason !== "error" ? ` (${reason.replace(/_/g, " ")})` : ""}${result ? `: ${result}` : "."}`;
 }
 
@@ -1020,7 +1112,7 @@ export const BUSY_WORDS: Record<string, string> = {
  *  thought still coming ("Plotting a course"), then "Under way". */
 export function busyWord(c: Chat): string {
   if (c.status === "compacting") return "Compacting";
-  if (c.status.startsWith("retrying")) return `R${c.status.slice(1)}`;
+  if (c.status.startsWith("retrying")) return retryWord(c.status, c.retryWhy);
   let tool = "";
   for (const key of c.open) {
     const e = c.index.get(key);
@@ -1282,6 +1374,8 @@ export function activitySummary(
     skippedHook?: (row: Item) => string;
     turnRunning?: boolean;
     status?: string;
+    /** What a retry waits on (Chat.retryWhy). */
+    retryWhy?: string;
     waitingCard?: boolean;
     /** Turn body entries, used to suppress a redundant 1-step wrapper when
      *  that single step is already shown as an outside card (Question, Bosun). */
@@ -1362,7 +1456,7 @@ export function activitySummary(
     live = { label: `Running ${runningHook}…`, arg: "" };
   } else if (opts?.turnRunning) {
     const st = opts.status ?? "";
-    const label = st === "compacting" ? "Compacting…" : st.startsWith("retrying") ? `R${st.slice(1)}…` : "Working…";
+    const label = st === "compacting" ? "Compacting…" : st.startsWith("retrying") ? `${retryWord(st, opts.retryWhy ?? "")}…` : "Working…";
     live = { label, arg: "" };
   }
   const running = live !== null;

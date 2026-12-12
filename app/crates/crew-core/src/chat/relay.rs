@@ -464,6 +464,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Compact { trigger, pre_tokens, post_tokens } => format!("compact ({trigger}) {pre_tokens} -> {post_tokens} tokens"),
         Body::RateLimit { status, .. } => format!("rate limit {status}"),
         Body::ApiRetry { attempt, max_retries, error_status, .. } => format!("api retry {attempt}/{max_retries}{}", error_status.map(|s| format!(" after {s}")).unwrap_or_default()),
+        Body::ApiError { error, status, .. } => format!("api error {error}{}", status.map(|s| format!(" {s}")).unwrap_or_default()),
         Body::Command { command_uuid, state } => format!("message {} {state}", clip(command_uuid, 8)),
         Body::Usage { input_tokens, output_tokens, cost_usd, .. } => format!("usage in={input_tokens} out={output_tokens} ${cost_usd:.4}"),
         Body::TurnEnd { status, reason, .. } => format!("turn end {status:?} ({reason})"),

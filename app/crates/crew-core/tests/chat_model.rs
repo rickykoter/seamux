@@ -235,12 +235,29 @@ fn an_api_retry_is_its_own_event_not_raw() {
     let mut p = Parser::default();
     let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1200,"error_status":529,"error":"overloaded_error","session_id":"s"}"#);
     assert_eq!(e.len(), 1);
-    assert_eq!(e[0].body, Body::ApiRetry { attempt: 2, max_retries: 10, retry_delay_ms: 1200, error_status: Some(529), error: Some("overloaded_error".into()) });
+    assert_eq!(e[0].body, Body::ApiRetry { attempt: 2, max_retries: 10, retry_delay_ms: 1200, error_status: Some(529), error: Some("overloaded_error".into()), waited_ms: None });
     let v = serde_json::to_value(&e[0]).unwrap();
     assert_eq!(v["kind"], "api_retry");
     // A retry without a status (a network error) keeps what it has.
     let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":null,"error":{"message":"ECONNRESET"}}"#);
     assert!(matches!(&e[0].body, Body::ApiRetry { error_status: None, error: Some(m), .. } if m.contains("ECONNRESET")));
+    // The API sent nothing before claude gave up on the call: how long it waited.
+    let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":null,"error":"unknown","no_response":{"waited_ms":90000,"retry_wait_ms":30000}}"#);
+    assert!(matches!(&e[0].body, Body::ApiRetry { waited_ms: Some(90000), .. }));
+}
+
+#[test]
+fn an_api_error_message_is_its_own_event_not_a_reply() {
+    let mut p = Parser::default();
+    let e = p.line(r#"{"type":"assistant","message":{"id":"m","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: 529 {\"type\":\"error\"}"}]},"parent_tool_use_id":null,"error":"overloaded","api_error_status":529,"session_id":"s"}"#);
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].body, Body::ApiError { error: "overloaded".into(), status: Some(529), text: "API Error: 529 {\"type\":\"error\"}".into(), parent: None });
+    assert_eq!(serde_json::to_value(&e[0]).unwrap()["kind"], "api_error");
+    // A reply is a reply, and a result carries the status that ended the turn.
+    let e = p.line(r#"{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"hi"}]}}"#);
+    assert!(matches!(&e[0].body, Body::Text { text, .. } if text == "hi"));
+    let e = p.line(r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"API Error: 529","duration_ms":1,"num_turns":1}"#);
+    assert!(e.iter().any(|e| matches!(&e.body, Body::TurnEnd { api_error_status: Some(529), .. })));
 }
 
 #[test]
