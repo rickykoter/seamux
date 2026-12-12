@@ -974,14 +974,22 @@ export function fence(name, text) {
 // it left running there is ended when it returns.
 // A run that failed on the network or an overloaded service is tried twice
 // more, after a pause; an expired sign-in is not, and says how to sign in.
-// DEEP_PLAN_RETRY_MS sets the first pause (the probe's is short).
+// DEEP_PLAN_RETRY_MS sets the first pause (the probe's is short). Every try
+// shares the one timeoutS: a retry gets what is left of it, and none starts
+// with under a minute left. `beforeRetry` runs before each retry (the judge
+// empties its evidence folders, so a retry never scores what the failed try
+// left there).
 const TRANSIENT_RE = /ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket hang up|network error|fetch failed|overloaded|rate.?limit|\b(429|500|502|503|504|529)\b/i;
 const AUTH_RE = /not logged in|please run \/login|invalid api key|authentication_error|oauth token has expired|\b401\b/i;
 export function runClaude(o) {
   const tries = 3, pause = Number(process.env.DEEP_PLAN_RETRY_MS ?? 5000);
+  const end = Date.now() + (o.timeoutS ?? 900) * 1000;
   let r;
   for (let i = 0; i < tries; i++) {
-    r = runClaudeOnce(o);
+    const left = Math.floor((end - Date.now()) / 1000);
+    if (i && left < 60) return { ...r, retried: i - 1 };
+    if (i && o.beforeRetry) { try { o.beforeRetry(); } catch {} }
+    r = runClaudeOnce({ ...o, timeoutS: i ? left : (o.timeoutS ?? 900) });
     if (r.ok) return { ...r, ...(i ? { retried: i } : {}) };
     // A timeout is the run's own limit, not the network's: never retried.
     if (/^timed out after/.test(r.error || "")) return r;

@@ -6693,9 +6693,16 @@ function scenariosWaitWhy(slug, root) {
   if (rs.stale && rs.written) return rs.waiting
     ? `${rs.waiting} proposed revision(s) after an amend wait for the person (deep-plan scenarios show ${slug}, in their own shell)`
     : `after an amend the person confirms the scenarios as they are (deep-plan scenarios show ${slug}, in their own shell)`;
-  const dirty = spawnSync("git", ["-C", root || ".", "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" });
-  if (dirty.status === 0 && (dirty.stdout || "").trim()) {
-    const files = dirty.stdout.split("\n").filter(l => l.trim()).map(l => l.slice(3));
+  const dirty = spawnSync("git", ["-C", root || ".", "status", "--porcelain", "-z", "--untracked-files=no"], { encoding: "utf8" });
+  if (dirty.status !== 0) return `git status failed in ${root || "."} (${String(dirty.stderr || dirty.error || "").trim().slice(0, 120)}), so it is not known whether HEAD holds the change`;
+  // -z: NUL-separated, names unquoted; a rename or copy is followed by its old name.
+  const ent = (dirty.stdout || "").split("\0"), files = [];
+  for (let i = 0; i < ent.length; i++) {
+    if (!ent[i]) continue;
+    files.push(ent[i].slice(3));
+    if (/^[RC]/.test(ent[i])) i++;
+  }
+  if (files.length) {
     return `tracked files are not committed (${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""}), and the judge scores HEAD: commit, then run it`;
   }
   return "";
@@ -7142,7 +7149,7 @@ function checkRun(slug, n, ids, opts) {
   }
 
   const lines = [];
-  let failed = 0, detachedOthers = 0;
+  let failed = 0, detachedOthers = 0, heldOthers = 0;
   const kickoffs = [];         // reviews this run opened, for the spawn instruction
   for (const id of want) {
     st = readState(slug);
@@ -7194,11 +7201,14 @@ function checkRun(slug, n, ids, opts) {
     if (drift && !opts.token) console.error("  ⚠ " + drift);
 
     if (cur.synth === "scenarios" && !own) {
-      // With no ids, it waits for the rest of the run: a failed check, or one
+      // With no ids, it waits for the rest of the run: a failed check, one that
+      // waits on a person's acquire step, or one
       // still running, means the change is not ready to judge.
       const busy = Object.entries(checksOf(findInc(st, n))).filter(([x, v]) => x !== id && !v.retired && v.status === "running").map(([x]) => x);
-      if (!ids.length && (failed || detachedOthers || busy.length)) {
-        const why = failed ? `${failed} other check(s) of this run did not pass` : `${[...busy].join(", ") || "another check"} is still running`;
+      if (!ids.length && (failed || detachedOthers || heldOthers || busy.length)) {
+        const why = failed ? `${failed} other check(s) of this run did not pass`
+          : heldOthers ? `${heldOthers} other check(s) of this run wait on a person's step`
+          : `${[...busy].join(", ") || "another check"} is still running`;
         say(`⏸️ ${id} not started: ${why}, and the judge runs once they pass — deep-plan check run ${slug} ${n} ${id} starts it anyway`);
         lines.push(`${id} held until the other checks pass`);
         continue;
@@ -7230,6 +7240,7 @@ function checkRun(slug, n, ids, opts) {
       for (const s of acquire) say(`     ${s.command}${s.note ? `   (${s.note})` : ""}`);
       say(`   then: deep-plan check run ${slug} ${n} ${id} --from wait`);
       lines.push(`${id} needs a variant — run it, then check run ${slug} ${n} ${id} --from wait`);
+      heldOthers++;
       continue;
     }
 

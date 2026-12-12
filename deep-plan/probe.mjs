@@ -11025,7 +11025,8 @@ if (want("scenarios: a check that cannot give a verdict waits")) {
   const R = path.join(TMP, "wt5-root"), SEALED = path.join(TMP, "wt5-sealed"), OUT = path.join(TMP, "wt5-out");
   fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
   const G = "git -c user.email=probe@deep-plan -c user.name=probe";
-  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [{ id: "t", kind: "test", run: "test -f ok" }] }));
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [{ id: "t", kind: "test", run: "test -f ok" },
+    { id: "v", kind: "test", tier: "expensive", steps: [{ acquire: "make-variant" }, { run: "true" }] }] }));
   fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
   fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
   fs.writeFileSync(path.join(R, ".gitignore"), "ok\n");
@@ -11093,6 +11094,11 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   ok("waits: with tracked files uncommitted it starts no judge and names them",
     calls() === before && /tracked files are not committed \(app\.txt\)/.test(r.stdout) && !chk().fails, r.stdout);
   execSync(`git checkout -q app.txt`, { cwd: R });
+  execSync(`git mv app.txt "a b.txt"`, { cwd: R });
+  r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  ok("waits: a staged rename is named by its new name, unquoted",
+    calls() === before && /tracked files are not committed \(a b\.txt\)/.test(r.stdout), r.stdout);
+  execSync(`git mv "a b.txt" app.txt`, { cwd: R });
 
   // Revisions waiting on the person: waits.
   lib(`S.markStale("wt5", { why: "amend" }); S.reviseScenarios("wt5", { root: ${JSON.stringify(R)} }); console.log("1")`);
@@ -11111,6 +11117,19 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   r = sc("check", "run", "wt5", "1", "--inline");
   ok("order: once the others pass, the same run starts the judge", calls() === b3 + 1 && /✅ test-t pass/.test(r.stdout) && chk().status === "pass", r.stdout + r.stderr);
 
+  // No ids: a check waiting on a person's acquire step holds the judge too.
+  const sv = JSON.parse(JSON.stringify(spec));
+  Object.assign(sv, { slug: "wt5v", review: { increments: "none", delivery: false } });
+  for (const d of sv.deliverables) { d.checks = [{ kind: "scenarios" }, { kind: "test", recipe: "v" }]; d.files = []; }
+  sc("render", tmpSpec(sv), "--root", R);
+  const keyv = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "wt5v.key.json"), "utf8"));
+  sc("grade", "wt5v", ...Object.entries(keyv.answers).map(([q, v]) => `${q}=${v.letter}`));
+  sc("go", "wt5v", "1");
+  const b4 = calls();
+  r = sc("check", "run", "wt5v", "1", "--inline");
+  ok("order: a check that needs a person's variant holds the judge as well",
+    calls() === b4 && /needs a variant/.test(r.stdout) && /scenarios-scenarios not started: 1 other check\(s\) of this run wait on a person's step/.test(r.stdout), r.stdout);
+
   // The model call: retried on a transient error, not on an expired sign-in.
   const write = () => lib(`console.log(JSON.stringify(S.writeScenarios("wt5", { root: ${JSON.stringify(R)} })))`);
   fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "flaky");
@@ -11122,6 +11141,16 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "auth");
   w = write();
   ok("retry: an expired sign-in is not retried, and says how to sign in", calls() === 1 && /claude is not signed in[^]*\/login/.test(w.error || ""), JSON.stringify(w));
+  // Every try shares the one timeout: none starts with under a minute left,
+  // and beforeRetry runs before each retry.
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "down");
+  w = lib(`console.log(JSON.stringify(S.runClaude({ prompt: "x", timeoutS: 30 })))`);
+  ok("retry: a call whose timeout has under a minute left is not retried", calls() === 1 && /ENOTFOUND/.test(w.error || ""), JSON.stringify(w));
+  const MARK = path.join(OUT, "before-retry");
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "flaky");
+  w = lib(`const fs = await import("fs"); console.log(JSON.stringify(S.runClaude({ prompt: "x", timeoutS: 900, beforeRetry: () => fs.appendFileSync(${JSON.stringify(MARK)}, "r") })))`);
+  ok("retry: beforeRetry runs once before the retry, so the judge can empty its evidence",
+    calls() === 2 && w.ok && w.retried === 1 && fs.readFileSync(MARK, "utf8") === "r", JSON.stringify(w).slice(0, 300));
   fs.writeFileSync(MODE, "");
 }
 
