@@ -2721,7 +2721,6 @@ export class ChatView {
       svg.setAttribute("viewBox", "0 0 22 14");
       svg.setAttribute("aria-hidden", "true");
       svg.classList.add("chat-boat");
-      svg.style.setProperty("--sea", seaPhase());
       const hull = document.createElementNS(SVG, "g");
       hull.classList.add("chat-boat-hull");
       for (const [d, cls] of [["M11 1.5v7.5", "mast"], ["M11 2 16 8h-5z", "sail"], ["M10.4 3.5 6.5 8h3.9z", "jib"], ["M5 9.5h12l-2 2.5H7z", "body"]] as const) {
@@ -2813,6 +2812,14 @@ export class ChatView {
     // What the session is doing, the plugins' lines, and the last turn's use.
     const lead = pinnedWaiting(c) ? this.waitEl : c.running ? this.busyEl(c) : null;
     if (lead ? this.leadEl.firstChild !== lead || this.leadEl.childNodes.length !== 1 : this.leadEl.firstChild) {
+      // Put back in the page (a new turn, or after Waiting), the boat and the
+      // word start their animations afresh: stamp the clock's phase on both
+      // again first, so they rejoin the one sea in step.
+      if (lead && lead === this.busyS) {
+        const phase = seaPhase();
+        lead.querySelector<SVGElement>(".chat-boat")?.style.setProperty("--sea", phase);
+        this.busyW.style.setProperty("--sea", phase);
+      }
       this.leadEl.replaceChildren(...(lead ? [lead] : []));
     }
     this.busy = c.running && !pinnedWaiting(c) ? busyWord(c) : "";
