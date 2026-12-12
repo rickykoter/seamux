@@ -10730,6 +10730,19 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   ok("judge cleanup: a process a setup step left running lasts through the teardown and is ended after it",
     r4.status === 0 && leftPid > 0 && fs.existsSync(path.join(OUT, "at-teardown.txt")) && !alive(leftPid), `${leftPid}\n${r4.stdout}${r4.stderr}`);
   if (leftPid > 0 && alive(leftPid)) { try { process.kill(leftPid, "SIGKILL"); } catch { /* gone */ } }
+  // The same, with the judge itself in a sandbox, where macOS will not run
+  // the setuid ps: the cleanup does not lean on it.
+  const SBX = "/usr/bin/sandbox-exec";
+  if (fs.existsSync(SBX) && spawnSync(SBX, ["-p", "(version 1)(allow default)", "true"]).status === 0) {
+    fs.rmSync(path.join(OUT, "left.pid"), { force: true }); fs.rmSync(path.join(OUT, "at-teardown.txt"), { force: true });
+    const r4b = spawnSync(SBX, ["-p", "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))", process.execPath,
+      path.join(HERE, "lib", "judge.mjs"), "run", "sb", "--full"], { encoding: "utf8", env: { ...BENV, DEEP_PLAN_SANDBOX_EXEC: "" }, cwd: R });
+    const leftB = Number((() => { try { return fs.readFileSync(path.join(OUT, "left.pid"), "utf8"); } catch { return "0"; } })());
+    const psInBox = spawnSync(SBX, ["-p", "(version 1)(allow default)", "/bin/ps", "-p", "1"]).status;
+    ok("judge cleanup: run inside a sandbox, where ps cannot run, the judge still ends what a setup step left",
+      r4b.status === 0 && leftB > 0 && fs.existsSync(path.join(OUT, "at-teardown.txt")) && !alive(leftB), `ps in a sandbox exits ${psInBox}; ${leftB}\n${r4b.stdout}${r4b.stderr}`);
+    if (leftB > 0 && alive(leftB)) { try { process.kill(leftB, "SIGKILL"); } catch { /* gone */ } }
+  } else ok("judge cleanup: inside a sandbox (skipped: no usable sandbox-exec here)", true, "");
 
   // A temp folder that cannot be removed: the summary still prints.
   cfg({ teardown: `mkdir -p "$HOME/stuck/x" && chmod 000 "$HOME/stuck"` });

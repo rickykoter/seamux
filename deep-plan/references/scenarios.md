@@ -192,6 +192,10 @@ could end their own programs. Three things stop that:
 - The judge's env carries none of the person's terminal ids, so a bare
   `tmux` reaches the run's temp server, never theirs.
 
+The judge tells a leftover group by signal 0, never `ps`: inside a
+sandbox macOS will not run the setuid `ps`, so a judge judging deep-plan
+itself would see every group as empty.
+
 The judge's claude runs in a process group of its own. If the judge
 itself is killed (a Ctrl-C, a runner's timeout), a small watcher ends that
 group, so the judge's tools do not run on.

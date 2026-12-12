@@ -1047,10 +1047,10 @@ function runClaudeOnce({ prompt, model, tools = [], denied = [], addDirs = [], c
   // processes and none of them is its leader.
   if (watch) { try { watch.kill("SIGKILL"); } catch { /* gone */ } }
   if (pidFile) fs.rmSync(pidFile, { force: true });
+  // Told by signal 0, not ps: a sandboxed caller cannot run the setuid ps.
   if (group && r.pid) {
-    const ps = spawnSync("ps", ["-o", "pid=", "-g", String(r.pid)], { encoding: "utf8", timeout: 10000 });
-    const cur = (ps.stdout || "").split("\n").map(l => Number(l.trim())).filter(Boolean);
-    if (cur.length && !cur.includes(r.pid)) { try { process.kill(-r.pid, "SIGKILL"); } catch { /* gone */ } }
+    const answers = t => { try { process.kill(t, 0); return true; } catch (e) { return e.code === "EPERM" ? null : false; } };
+    if (answers(r.pid) === false && answers(-r.pid) === true) { try { process.kill(-r.pid, "SIGKILL"); } catch { /* gone */ } }
   }
   const all = r.stdout || "";
   let raw = all, out = null, calls;

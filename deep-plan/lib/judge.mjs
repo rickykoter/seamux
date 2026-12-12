@@ -86,23 +86,25 @@ function nestedSandbox(bin) {
 
 // The pids in a process group whose leader was started detached (so its
 // session and group share its pid).
-function groupMembers(pid) {
-  const r = spawnSync("ps", ["-o", "pid=", "-g", String(pid)], { encoding: "utf8", timeout: 10000 });
-  return (r.stdout || "").split("\n").map(l => Number(l.trim())).filter(Boolean);
+// Whether the group a detached step led still holds a process of ours while
+// its leader is gone. Told by signal 0, never ps: inside a sandbox (deep-plan
+// judging itself) macOS refuses to run the setuid /bin/ps, and a ps that
+// lists nothing would leave a step's server running. A pid given to another
+// program after the leader exited answers signal 0, so the group is left.
+function orphanedGroup(pid) {
+  const answers = target => { try { process.kill(target, 0); return true; } catch (e) { return e.code === "EPERM" ? null : false; } };
+  if (answers(pid) !== false) return false;
+  return answers(-pid) === true;
 }
 // What a finished harness step left running in its group, or null.
 function leftBy(pid) {
-  if (!pid) return null;
-  const kept = groupMembers(pid).filter(p => p !== pid);
-  return kept.length ? { pid, kept } : null;
+  return pid && orphanedGroup(pid) ? { pid } : null;
 }
-// End what a step left. Its leader has exited, so its pid can be given to
-// another program once the group empties: the group is signalled only while
-// it has no leader and still holds a process seen when the step returned.
+// End what a step left, while its group still has no leader and holds a
+// process of ours.
 function endLeft(left) {
-  for (const { pid, kept } of left.splice(0)) {
-    const cur = groupMembers(pid);
-    if (cur.includes(pid) || !cur.some(p => kept.includes(p))) continue;
+  for (const { pid } of left.splice(0)) {
+    if (!orphanedGroup(pid)) continue;
     try { process.kill(-pid, "SIGTERM"); } catch { continue; }
     sleepMs(300);
     try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
