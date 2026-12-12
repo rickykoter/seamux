@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, apiErrorText, fresh, heldLine, noteText, senderName, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -208,6 +208,54 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("api_retry: no feed entry, the status says which try", ch.items.size === 0 && c.items.length === 0 && c.status === "retrying · attempt 2 of 10" && c.running);
   apply(c, { op: "event", event: { seq: 1, kind: "status", status: "requesting" } } as Line);
   ok("api_retry: the next status replaces it", c.status === "requesting");
+}
+
+// ---- a retry says what it waits on; an API error reads in plain words ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0 });
+  let seq = 0;
+  const ev = (kind: string, f: Record<string, unknown> = {}) => apply(c, { op: "event", event: { seq: seq++, kind, ...f } } as Line);
+  ev("sent", { id: "u1", text: "hi" });
+  ev("api_retry", { attempt: 2, max_retries: 10, retry_delay_ms: 1200, error_status: 529, error: "overloaded" });
+  ok("api_retry: an overloaded API is named in the status line", busyWord(c) === "API overloaded · retrying, attempt 2 of 10", busyWord(c));
+  ev("api_retry", { attempt: 3, max_retries: 10, retry_delay_ms: 500, error: "unknown", waited_ms: 90000 });
+  ok("api_retry: a stall says it waits for the API", busyWord(c) === "Waiting for API response · retrying, attempt 3 of 10", busyWord(c));
+  ev("api_retry", { attempt: 4, max_retries: 10, retry_delay_ms: 500 });
+  ok("api_retry: one that says nothing is a bare retry", busyWord(c) === "Retrying · attempt 4 of 10", busyWord(c));
+  ev("message_start", { message_id: "m" });
+  ok("api_retry: a reply starting clears it", c.status === "" && c.retryWhy === "" && busyWord(c) === "Under way", c.status);
+  // Claude gives up: one line in plain words, and the turn's end adds none.
+  const raw = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_1"}';
+  ev("api_error", { error: "overloaded", status: 529, text: raw });
+  ev("turn_end", { status: "failed", reason: "success", result: raw, api_error_status: 529 });
+  const ends = c.items.filter((i) => i.k === "end");
+  const e0 = ends[0] as Extract<Item, { k: "end" }>;
+  ok("api_error: one line for the error and the failed turn", ends.length === 1 && !c.running && !c.apiError, ends);
+  ok("api_error: it reads in plain words", endText(e0.status, e0.reason, e0.result, e0.code) === "Claude's API is overloaded (529).", endText(e0.status, e0.reason, e0.result, e0.code));
+  // The next turn's own failure is not swallowed, and a result alone is tidied too.
+  ev("sent", { id: "u2", text: "again" });
+  ev("turn_end", { status: "failed", reason: "success", result: 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}', api_error_status: 500 });
+  const e1 = c.items.filter((i) => i.k === "end")[1] as Extract<Item, { k: "end" }>;
+  ok("api_error: a result without the event still reads plainly", !!e1 && endText(e1.status, e1.reason, e1.result, e1.code) === "The API had a server error (500): Internal server error", e1);
+  ok("api_error: Claude Code's own wording stands", apiErrorText("authentication_failed", 401, "Invalid API key · Please run /login") === "Invalid API key · Please run /login");
+  ok("api_error: a bare status still names the kind", apiErrorText("", 0, "API Error: 429") === "The API rate limit was hit (429).", apiErrorText("", 0, "API Error: 429"));
+  ok("end: a usage limit keeps its words", endText("limited", "", "Claude usage limit reached.") === "Usage limit reached: Claude usage limit reached.");
+  // A subagent's API error sits under its call and ends no turn.
+  ev("sent", { id: "u3", text: "go" });
+  ev("tool_call", { id: "t1", name: "Agent", input: {}, message_id: "m3" });
+  ev("api_error", { error: "server_error", status: 500, text: "API Error: 500", parent: "t1" });
+  const t = c.items.find((i) => i.k === "tool") as Tool;
+  ok("api_error: a subagent's stays under its call", t.children.length === 1 && t.children[0].k === "end" && !c.apiError, t.children);
+  // A subagent's message leaves the main thread's retry status alone.
+  ev("api_retry", { attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: 529 });
+  ev("message_start", { message_id: "sub", parent: "t1" });
+  ok("api_retry: a subagent's reply does not clear the main thread's retry", c.status.startsWith("retrying") && c.retryWhy === "API overloaded", c.status);
+  // An API error, then a turn that fails for another reason: both lines show.
+  const before = c.items.filter((i) => i.k === "end").length;
+  ev("api_error", { error: "server_error", status: 500, text: "API Error: 500" });
+  ev("turn_end", { status: "failed", reason: "error_max_turns", result: "Reached max turns" });
+  ok("api_error: a turn that failed for another reason keeps its end line", c.items.filter((i) => i.k === "end").length === before + 2, c.items.slice(-2));
 }
 
 // ---- a relay restarted while the page looked away: its start time says so ----

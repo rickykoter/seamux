@@ -270,6 +270,23 @@ pub enum Body {
         error_status: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// The API had sent nothing for this long when claude gave up on
+        /// the call (the line's no_response): a stall, not a refusal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waited_ms: Option<u64>,
+    },
+    /// The API refused or failed a call and claude stopped retrying: the
+    /// assistant line Claude Code writes in the reply's place. `error` is
+    /// its word for the kind ("overloaded", "rate_limit",
+    /// "authentication_failed", "server_error", ...), `text` what it would
+    /// print. Added within version 1: an older page shows it as raw.
+    ApiError {
+        error: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u64>,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     /// Where claude is with a user message that carried a uuid (a steer):
     /// queued, started or completed (claude's command_lifecycle).
@@ -288,6 +305,10 @@ pub enum Body {
         result: Option<String>,
         duration_ms: u64,
         num_turns: u64,
+        /// The HTTP status of the API error that ended the turn, when one
+        /// did. Added within version 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api_error_status: Option<u64>,
     },
     /// A snapshot of the worktree before or after a turn (made by the
     /// relay; chat::turns). `commit` is the snapshot, kept under
@@ -480,7 +501,10 @@ impl Parser {
         match v.get("type")?.as_str()? {
             "system" => self.system(v),
             "stream_event" => self.stream(v.get("event")?, parent),
-            "assistant" => Some(self.assistant(v.get("message")?, parent)),
+            "assistant" => Some(match api_error(v, &parent) {
+                Some(e) => vec![e],
+                None => self.assistant(v.get("message")?, parent),
+            }),
             "user" => Some(user(v, parent)),
             "control_request" => control_request(v),
             "control_response" => control_response(v.get("response")?),
@@ -525,6 +549,7 @@ impl Parser {
                 retry_delay_ms: n(v, "retry_delay_ms"),
                 error_status: v.get("error_status").and_then(Value::as_u64),
                 error: v.get("error").and_then(|e| e.as_str().map(str::to_string).or_else(|| (!e.is_null()).then(|| e.to_string()))),
+                waited_ms: v.get("no_response").and_then(|w| w.get("waited_ms")).and_then(Value::as_u64),
             }],
             "hook_started" | "hook_response" => vec![Body::Hook {
                 phase: if s(v, "subtype") == "hook_started" { "started" } else { "response" }.into(),
@@ -721,8 +746,26 @@ fn result(v: &Value) -> Vec<Body> {
         result: os(v, "result").filter(|t| !t.is_empty()),
         duration_ms: n(v, "duration_ms"),
         num_turns: n(v, "num_turns"),
+        api_error_status: v.get("api_error_status").and_then(Value::as_u64),
     });
     out
+}
+
+/// An assistant line that stands for an API error, not a reply: Claude Code
+/// marks it with the error's kind (`error`) or `is_api_error_message`, and
+/// its only content is the text it would print.
+fn api_error(v: &Value, parent: &Option<String>) -> Option<Body> {
+    let error = s(v, "error");
+    let flagged = v.get("is_api_error_message").and_then(Value::as_bool).unwrap_or(false);
+    if error.is_empty() && !flagged {
+        return None;
+    }
+    let blocks = v.get("message")?.get("content")?.as_array()?;
+    if blocks.iter().any(|b| b.get("type").and_then(Value::as_str) != Some("text")) {
+        return None;
+    }
+    let text = blocks.iter().map(|b| s(b, "text")).collect::<Vec<_>>().join("\n");
+    Some(Body::ApiError { error, status: v.get("api_error_status").and_then(Value::as_u64), text: clip_text(text), parent: parent.clone() })
 }
 
 /// `seamux chat-model [--no-raw] [--strict] [--version] [FILE]`: the events a

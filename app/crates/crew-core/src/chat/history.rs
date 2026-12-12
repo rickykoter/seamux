@@ -189,7 +189,7 @@ pub fn bodies_of<'a>(session: &str, lines: impl Iterator<Item = &'a str>, keep: 
     let mut out = vec![bound("start")];
     for t in &kept {
         out.extend(t.iter().cloned());
-        out.push(Body::TurnEnd { status: TurnStatus::Completed, reason: "history".into(), result: None, duration_ms: 0, num_turns: 0 });
+        out.push(Body::TurnEnd { status: TurnStatus::Completed, reason: "history".into(), result: None, duration_ms: 0, num_turns: 0, api_error_status: None });
     }
     out.push(bound("end"));
     out
