@@ -236,6 +236,27 @@ pub enum Body {
     },
     /// A queued message left the queue: sent, or cancelled.
     Unqueued { id: String, sent: bool },
+    /// A command the person ran from the chat's command mode, in the pane's
+    /// companion shell (made by the relay from the app's `shell` op, so it
+    /// keeps its place in the feed). Claude never sees it unless the person
+    /// sends it. `state` is "run", then "done" (with `code`, None when it is
+    /// unknown) or "lost" (the shell went before it ended). `out` is the
+    /// output's tail; `more` counts the lines cut above it.
+    Shell {
+        id: String,
+        cmd: String,
+        state: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        cwd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<i32>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        out: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        more: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        ms: u64,
+    },
     /// Text the session itself put in the conversation: a compaction summary,
     /// a local command's output, an interrupt marker.
     Note {

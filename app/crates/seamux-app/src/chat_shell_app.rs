@@ -1,0 +1,195 @@
+//! A chat pane's command mode, for the page (seamux_app::chat_shell runs
+//! the commands): run one in the pane's companion shell and stream what it
+//! writes, follow one already running, stop it, show or hide the shell, and
+//! say which words are programs on the person's PATH (a suggestion of
+//! Claude's that starts with one can be run).
+//!
+//! Each run is told to the chat's relay when it starts and when it ends
+//! (op "shell"), so its card keeps its place in the feed and a page that
+//! comes back finds it. The end is told from here, not the page, so a page
+//! closed mid-run still gets its card finished. A relay from before the op
+//! refuses it: the page then keeps the card itself (`local`).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use seamux_app::chat_shell::{self, Said, Tail};
+use serde_json::{json, Value};
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+/// A run still going: its output so far (for a page that follows it late)
+/// and the pages following it.
+struct Live {
+    surface: String,
+    out: String,
+    subs: Vec<Channel>,
+}
+
+fn live() -> &'static Mutex<HashMap<String, Live>> {
+    static L: OnceLock<Mutex<HashMap<String, Live>>> = OnceLock::new();
+    L.get_or_init(Default::default)
+}
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+/// What a page following a run holds at most of its output so far.
+const LIVE_MAX: usize = 256 * 1024;
+
+fn target(surface: &str) -> Result<seamux_app::pty::Target, String> {
+    seamux_app::pty::target_for(surface)?.ok_or_else(|| format!("{surface} has no tmux session"))
+}
+
+/// Tell every page following run `id`; drop the ones gone.
+fn tell(id: &str, v: &Value) {
+    let mut l = live().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = l.get_mut(id) {
+        if let Some(s) = v.get("s").and_then(Value::as_str) {
+            r.out.push_str(s);
+            if r.out.len() > LIVE_MAX {
+                let mut k = r.out.len() - LIVE_MAX;
+                while !r.out.is_char_boundary(k) {
+                    k += 1;
+                }
+                r.out.drain(..k);
+            }
+        }
+        let line = v.to_string();
+        r.subs.retain(|c| c.send(InvokeResponseBody::Json(line.clone())).is_ok());
+    }
+}
+
+/// The relay's op for a run; false when the relay does not know it.
+fn mark(surface: &str, body: Value) -> Result<bool, String> {
+    match crate::chat_app::relay_op(surface, "shell", body) {
+        Ok(_) => Ok(true),
+        Err(e) if e.contains("unknown op") => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Run `cmd` in chat pane `surface_id`'s companion shell. Answers
+/// `{id, local}` once it is typed (`local`: the relay does not keep shell
+/// entries, so the page does); then `on_out` hears `{t:"out",s}` as it
+/// writes, `{t:"full"}` if it takes the whole screen, and `{t:"end", code,
+/// lost, ms}`.
+#[tauri::command]
+pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out: Channel) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let t = target(&surface_id)?;
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let id = format!("sh{at}-{}", NEXT.fetch_add(1, Ordering::SeqCst));
+        let busy = live().lock().unwrap_or_else(|e| e.into_inner()).values().any(|r| r.surface == surface_id);
+        if busy {
+            return Err("a command still runs in this chat's shell: stop it or wait for it".into());
+        }
+        let started = chat_shell::start(&t, &cmd)?;
+        live().lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Live { surface: surface_id.clone(), out: String::new(), subs: vec![on_out] });
+        let kept = mark(&surface_id, json!({"op": "shell", "id": id, "cmd": cmd, "cwd": cwd, "state": "run"})).unwrap_or(false);
+        let (rid, surface) = (id.clone(), surface_id.clone());
+        std::thread::spawn(move || {
+            let began = Instant::now();
+            let mut tail = Tail::default();
+            let mut end = (None, true);
+            chat_shell::follow(
+                &t,
+                started,
+                |s| match s {
+                    Said::Out(o) => {
+                        tail.push(&o);
+                        tell(&rid, &json!({"t": "out", "s": o}));
+                    }
+                    Said::FullScreen => tell(&rid, &json!({"t": "full"})),
+                    Said::End { code, lost } => end = (code, lost),
+                },
+                || false,
+            );
+            let ms = began.elapsed().as_millis() as u64;
+            let (code, lost) = end;
+            let (out, more) = tail.take();
+            if kept {
+                let _ = mark(&surface, json!({"op": "shell", "id": rid, "cmd": cmd, "state": if lost { "lost" } else { "done" }, "code": code, "out": out, "more": more, "ms": ms}));
+            }
+            tell(&rid, &json!({"t": "end", "code": code, "lost": lost, "ms": ms}));
+            live().lock().unwrap_or_else(|e| e.into_inner()).remove(&rid);
+        });
+        Ok(json!({"id": id, "local": !kept}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Follow run `id` from a page that came back to it: `on_out` hears what
+/// it wrote so far as one `out`, then the rest as chat_shell_run's does.
+/// False when it is not running (it ended, or the app restarted since).
+#[tauri::command]
+pub fn chat_shell_follow(id: String, on_out: Channel) -> bool {
+    let mut l = live().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(r) = l.get_mut(&id) else { return false };
+    if !r.out.is_empty() && on_out.send(InvokeResponseBody::Json(json!({"t": "out", "s": r.out}).to_string())).is_err() {
+        return true;
+    }
+    r.subs.push(on_out);
+    true
+}
+
+/// The runs still going in chat pane `surface_id`.
+#[tauri::command]
+pub fn chat_shell_running(surface_id: String) -> Vec<String> {
+    live().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, r)| r.surface == surface_id).map(|(k, _)| k.clone()).collect()
+}
+
+/// Stop what chat pane `surface_id`'s shell runs (Ctrl-C).
+#[tauri::command]
+pub async fn chat_shell_stop(surface_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || chat_shell::interrupt(&target(&surface_id)?)).await.map_err(|e| e.to_string())?
+}
+
+/// Show chat pane `surface_id`'s shell alone in its terminal (`on`), made
+/// the first time, or put the relay's pane back.
+#[tauri::command]
+pub async fn chat_shell_show(surface_id: String, on: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || chat_shell::show(&target(&surface_id)?, on)).await.map_err(|e| e.to_string())?
+}
+
+/// The programs on the person's PATH, by name: read again after a while.
+fn programs() -> HashSet<String> {
+    static CACHE: OnceLock<Mutex<(Option<Instant>, HashSet<String>)>> = OnceLock::new();
+    let c = CACHE.get_or_init(Default::default);
+    let mut g = c.lock().unwrap_or_else(|e| e.into_inner());
+    if g.0.is_some_and(|at| at.elapsed() < Duration::from_secs(300)) {
+        return g.1.clone();
+    }
+    let mut set = HashSet::new();
+    for dir in crate::shell::login_path().split(':').filter(|d| !d.is_empty()) {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        for e in rd.flatten() {
+            use std::os::unix::fs::PermissionsExt;
+            let Ok(md) = std::fs::metadata(e.path()) else { continue };
+            if md.is_file() && md.permissions().mode() & 0o111 != 0 {
+                if let Some(n) = e.file_name().to_str() {
+                    set.insert(n.to_string());
+                }
+            }
+        }
+    }
+    *g = (Some(Instant::now()), set.clone());
+    set
+}
+
+/// Of `names`, which are programs on the person's PATH (or a shell
+/// builtin a suggestion starts with, like cd or export).
+#[tauri::command]
+pub async fn chat_shell_known(names: Vec<String>) -> Result<Vec<bool>, String> {
+    if names.len() > 500 {
+        return Err("too many names".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let set = programs();
+        const BUILTINS: [&str; 8] = ["cd", "export", "source", "echo", "set", "unset", "alias", "pushd"];
+        names.iter().map(|n| set.contains(n) || BUILTINS.contains(&n.as_str())).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}

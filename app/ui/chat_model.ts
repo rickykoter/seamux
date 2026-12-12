@@ -61,7 +61,26 @@ export type Item =
    *  its replay: the feed skips them. */
   | { k: "gap"; key: string }
   | { k: "raw"; key: string; line: string }
+  | Shell
   | ExtItem;
+
+/** A command the person ran from the chat's command mode, in its companion
+ *  shell (chat_shell.ts). The relay keeps it (its "shell" events); a relay
+ *  from before them leaves it to the page (`local`). `out` is its output's
+ *  tail once it ended, `more` the lines cut above that. */
+export type Shell = {
+  k: "shell";
+  key: string;
+  id: string;
+  cmd: string;
+  cwd: string;
+  state: "run" | "done" | "lost";
+  code: number | null;
+  out: string;
+  more: number;
+  ms: number;
+  local?: boolean;
+};
 
 /** An entry an extension draws (chat.ts's ChatExt): its kind and the events
  *  it was made from. A turn's snapshots (checkpoint) are one, placed when
@@ -217,6 +236,40 @@ function place(c: Chat, it: Item, parent?: unknown): string {
   const top = owner && owner.it.k === "tool" ? owner.top : it.key;
   c.index.set(it.key, { it, top });
   return top;
+}
+
+/** A command-mode run starting or ending, from the relay's event. */
+function shellEvent(c: Chat, e: Ev, ch: Change): void {
+  const state = str(e.state) === "done" || str(e.state) === "lost" ? (str(e.state) as "done" | "lost") : "run";
+  const key = `shell:${str(e.id)}`;
+  const had = c.index.get(key)?.it;
+  if (had && had.k === "shell") {
+    had.state = state;
+    if (str(e.cmd)) had.cmd = str(e.cmd);
+    if (state !== "run") {
+      had.code = typeof e.code === "number" ? e.code : null;
+      had.out = str(e.out);
+      had.more = num(e.more);
+      had.ms = num(e.ms);
+    }
+    ch.items.add(topOf(c, key));
+    return;
+  }
+  const it: Shell = { k: "shell", key, id: str(e.id), cmd: str(e.cmd), cwd: str(e.cwd), state, code: typeof e.code === "number" ? e.code : null, out: str(e.out), more: num(e.more), ms: num(e.ms) };
+  ch.items.add(place(c, it));
+}
+
+/** A run the page keeps itself (its relay has no shell events): placed at
+ *  the feed's end when it starts, then updated in place. Answers the key
+ *  to redraw. */
+export function localShell(c: Chat, it: Omit<Shell, "k" | "key" | "local">): string {
+  const key = `shell:${it.id}`;
+  const had = c.index.get(key)?.it;
+  if (had && had.k === "shell") {
+    Object.assign(had, it);
+    return topOf(c, key);
+  }
+  return place(c, { ...it, k: "shell", key, local: true });
 }
 
 /** The calls still waiting for a result never get one now (their turn
@@ -634,6 +687,9 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     case "note":
       add({ k: "note", key: serial("note"), text: str(e.text) }, e.parent);
+      return;
+    case "shell":
+      shellEvent(c, e, ch);
       return;
     case "compact":
       add({ k: "compact", key: serial("compact"), trigger: str(e.trigger), pre: num(e.pre_tokens), post: num(e.post_tokens) });

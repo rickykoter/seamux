@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod build_stamp;
+pub mod chat_shell;
 pub mod backend;
 // Radar's reading lives in crew-core, so the seamux CLI runs it too
 // (`seamux bosun context radar`); these paths stay for the app's callers.

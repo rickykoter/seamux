@@ -16,6 +16,7 @@ import {
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
+import { GLYPH, ShellPart } from "./chat_shell_view";
 import { ringPart, stackPart } from "./chat_glyphs";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
@@ -400,6 +401,8 @@ export function mdInto<T extends HTMLElement>(box: T, text: string, blocks?: Blo
  *  when the fence named one, its language in the corner. */
 function codeBox(code: string, lang = ""): HTMLElement {
   const box = el("div", "chat-code-box");
+  // Its language, for command mode's Run (chat_shell_view.ts).
+  box.dataset.lang = lang;
   if (lang) box.append(el("span", "chat-code-lang", lang));
   const copy = el("button", "chat-copy", "Copy");
   copy.type = "button";
@@ -440,6 +443,16 @@ export class ChatView {
   /** Asked to run slash command `command` in a terminal: the pane swaps to
    *  one on this session, which runs it, and comes back on Back to chat. */
   onTerminal: (command: string) => void = () => {};
+  /** Asked to show the pane's companion shell below the chat, with the
+   *  keys (command mode's Shell, or a program that takes the screen). */
+  onShell: () => void = () => {};
+  /** Command mode: its runs' cards and Run on Claude's suggestions. */
+  private shell: ShellPart;
+  /** The composer runs what is typed in the chat's shell instead of
+   *  sending it to Claude (`!` first, or the $ button). */
+  private cmdMode = false;
+  private cmdModes = new Map<string, boolean>();
+  private cmdBtn = el("button", "chat-cmdbtn");
   // ---- hooks for the workflow views (chat_rail.ts, chat_cards.ts) ----
   /** Above the feed: the phase rail goes here. */
   readonly top = el("div", "chat-top");
@@ -605,6 +618,26 @@ export class ChatView {
       dock: () => this.drawDock(),
       note: (m) => this.onNote(m),
     });
+    this.shell = new ShellPart(
+      {
+        surface: () => this.surface,
+        cwd: () => this.cwd,
+        chat: () => this.c,
+        redraw: (k) => this.redraw(k),
+        touch: (k) => this.touch(k),
+        draft: (t) => this.draft(t),
+        edit: (cmd) => this.command(cmd),
+        note: (m) => this.onNote(m),
+        openShell: () => this.onShell(),
+      },
+      this.el,
+    );
+    this.cmdBtn.type = "button";
+    this.cmdBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    this.cmdBtn.addEventListener("click", () => {
+      this.setCmd(!this.cmdMode);
+      this.box.focus();
+    });
     const form = el("form", "chat-compose");
     this.box.rows = 1;
     this.box.placeholder = "Message Claude";
@@ -617,6 +650,7 @@ export class ChatView {
       this.drawHint();
     });
     this.box.addEventListener("keydown", (e) => {
+      if (this.cmdKey(e)) return;
       if (this.ext.key?.(e)) return;
       if (this.slashKey(e)) {
         this.drawHint();
@@ -646,7 +680,7 @@ export class ChatView {
     this.el.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const tgt = e.target as HTMLElement;
-      const typing = tgt instanceof HTMLInputElement || tgt instanceof HTMLSelectElement || (tgt instanceof HTMLTextAreaElement && (tgt !== this.box || this.box.value !== ""));
+      const typing = tgt instanceof HTMLInputElement || tgt instanceof HTMLSelectElement || (tgt instanceof HTMLTextAreaElement && (tgt !== this.box || this.box.value !== "" || this.cmdMode));
       if (/^[1-9]$/.test(e.key) && !typing && this.numberKey(Number(e.key))) e.preventDefault();
       else if (e.key === "Escape" && tgt !== this.box && !(tgt instanceof HTMLInputElement) && this.c.running) {
         e.preventDefault();
@@ -667,7 +701,7 @@ export class ChatView {
       void this.send();
     });
     const row = el("div", "chat-compose-row");
-    row.append(this.box, this.stopBtn, this.sendBtn);
+    row.append(this.cmdBtn, this.box, this.stopBtn, this.sendBtn);
     const foot = el("div", "chat-compose-foot");
     foot.append(this.pills, this.hint);
     form.append(this.slashEl, row, foot);
@@ -792,6 +826,7 @@ export class ChatView {
     this.stop();
     this.surface = surface;
     this.box.value = this.drafts.get(surface) ?? "";
+    this.setCmd(this.cmdModes.get(surface) ?? false);
     this.opened = this.folds.get(surface) ?? new Set();
     this.grow();
     this.drawDock();
@@ -824,7 +859,9 @@ export class ChatView {
       if (this.box.value) this.drafts.set(this.surface, this.box.value);
       else this.drafts.delete(this.surface);
       this.folds.set(this.surface, this.opened);
+      this.cmdModes.set(this.surface, this.cmdMode);
     }
+    this.shell.closeMenu();
     this.surface = "";
     this.opened = new Set();
     this.resuming = false;
@@ -1373,6 +1410,11 @@ export class ChatView {
   draft(text: string): void {
     // The chat is gone (its relay ended): say so, so the card's button is not mute.
     if (this.box.disabled) return this.onNote("This chat has ended, so nothing was put in its composer. Start a new chat to send it.");
+    if (this.cmdMode) {
+      // A command half typed stays out of the message.
+      this.box.value = "";
+      this.setCmd(false);
+    }
     this.box.value = this.box.value.trim() ? `${this.box.value.replace(/\s+$/, "")}\n\n${text}` : text;
     this.grow();
     this.drawHint();
@@ -1399,6 +1441,8 @@ export class ChatView {
     if (cut < it.text.length) d.append(...mdInto(el("div"), it.text.slice(cut)).childNodes);
     this.streamed.set(d, was);
     d.classList.toggle("streaming", !it.done);
+    // A finished reply's commands get Run.
+    if (it.done) this.shell.mark(d);
     return true;
   }
 
@@ -1437,6 +1481,8 @@ export class ChatView {
         return raw.classList.contains("chat-note") || raw.classList.contains("chat-note-fold");
       case "card":
         return this.patchCard(raw, it);
+      case "shell":
+        return this.shell.patch(raw, it);
       default:
         return false;
     }
@@ -1495,6 +1541,8 @@ export class ChatView {
       }
       case "ext":
         return this.ext.draw?.(it, this.c) ?? el("div", "chat-ext-none");
+      case "shell":
+        return this.shell.draw(it);
     }
   }
 
@@ -2469,7 +2517,7 @@ export class ChatView {
   // ---- the slash menu ----
 
   private drawSlash(): void {
-    const items = document.activeElement === this.box || this.slash ? slashMatches(this.c, this.box.value) : null;
+    const items = !this.cmdMode && (document.activeElement === this.box || this.slash) ? slashMatches(this.c, this.box.value) : null;
     if (!items || !items.length) {
       this.slash = null;
       this.slashEl.hidden = true;
@@ -2717,6 +2765,11 @@ export class ChatView {
       this.hint.title = this.hint.textContent;
       return;
     }
+    if (!off && this.cmdMode) {
+      this.hint.textContent = "↵ run in the chat's shell · ↑↓ history · ⌫ on empty leaves";
+      this.hint.title = `Runs in ${this.cwd || "the chat's folder"}; cd and exports carry to the next command. Claude does not see it unless you send it.`;
+      return;
+    }
     const keys = card && !this.box.value ? "1–9 answer · " : "";
     const stop = c.running ? "esc stop · " : "";
     this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue" : "↵ send"} · ⇧↵ new line`;
@@ -2887,7 +2940,100 @@ export class ChatView {
   /** Send quiets while there is nothing to send (no text, no image); it
    *  stays enabled, so a press still lands on the button and does nothing. */
   private drawSend(): void {
-    this.sendBtn.classList.toggle("empty", !this.box.value.trim() && !this.el.querySelector(".turn-chip.image"));
+    this.sendBtn.classList.toggle("empty", !this.box.value.trim() && (this.cmdMode || !this.el.querySelector(".turn-chip.image")));
+    this.sendBtn.title = this.cmdMode ? "Run in the chat's shell (↵)" : "";
+  }
+
+  // ---- command mode ----
+
+  /** Turn command mode on or off: the composer runs what is typed in the
+   *  chat's shell, with a $ before it. */
+  private setCmd(on: boolean): void {
+    this.cmdMode = on;
+    this.el.classList.toggle("cmd-mode", on);
+    this.cmdBtn.replaceChildren();
+    if (on) this.cmdBtn.append(document.createTextNode("$"));
+    else this.cmdBtn.append(icon(GLYPH.shell));
+    this.cmdBtn.setAttribute("aria-pressed", String(on));
+    this.cmdBtn.setAttribute("aria-label", on ? "Command mode on: leave it" : "Command mode: run a command in the chat's shell");
+    this.cmdBtn.title = on ? "Leave command mode (⌫ on an empty line)" : "Command mode: run a command in the chat's shell (type ! first)";
+    const where = this.cwd ? this.cwd.replace(/\/+$/, "").split("/").pop() : "";
+    this.box.placeholder = on ? `Run a command${where ? ` in ${where}` : ""}` : "Message Claude";
+    this.box.setAttribute("aria-label", on ? "Command for the chat's shell" : "Message Claude");
+    this.box.spellcheck = !on;
+    this.box.autocapitalize = on ? "off" : "sentences";
+    this.shell.history.reset();
+    if (on) {
+      this.slash = null;
+      this.drawSlash();
+    }
+    this.drawSend();
+    this.drawHint();
+  }
+
+  /** Command mode's keys: `!` first turns it on (as Claude Code's bash
+   *  mode), ⌫ on an empty line or Escape turns it off, ↑ and ↓ walk the
+   *  history. True when the key was taken. */
+  private cmdKey(e: KeyboardEvent): boolean {
+    if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (!this.cmdMode) {
+      if (e.key === "!" && this.box.value === "" && !this.box.disabled) {
+        e.preventDefault();
+        this.setCmd(true);
+        return true;
+      }
+      return false;
+    }
+    if ((e.key === "Backspace" && this.box.value === "") || e.key === "Escape") {
+      e.preventDefault();
+      this.setCmd(false);
+      return true;
+    }
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !this.box.value.includes("\n")) {
+      const v = this.shell.history.step(e.key === "ArrowUp" ? -1 : 1, this.box.value);
+      if (v === null) return false;
+      e.preventDefault();
+      this.box.value = v;
+      this.box.setSelectionRange(v.length, v.length);
+      this.grow();
+      this.drawSend();
+      return true;
+    }
+    return false;
+  }
+
+  /** Run what the composer holds in the chat's shell. */
+  private async runCmd(): Promise<void> {
+    const cmd = this.box.value.trim();
+    if (!cmd || this.sending) return;
+    this.sending = true;
+    this.shell.history.add(cmd);
+    this.toEnd();
+    const ok = await this.shell.run(cmd);
+    this.sending = false;
+    // A refusal (the shell is busy) keeps the command to try again.
+    if (ok && this.box.value.trim() === cmd) {
+      this.box.value = "";
+      this.grow();
+      this.drawSend();
+    }
+  }
+
+  /** Put `cmd` in the composer in command mode, to edit and run. */
+  command(cmd: string): void {
+    if (this.box.disabled) return this.onNote("This chat has ended: start a new chat to run commands in it.");
+    this.setCmd(true);
+    this.box.value = cmd;
+    this.grow();
+    this.drawSend();
+    this.box.focus();
+    this.box.setSelectionRange(cmd.length, cmd.length);
+  }
+
+  /** An entry placed outside a relay line (a run the page keeps): draw it. */
+  private touch(key: string): void {
+    this.dirty.add(key);
+    if (!this.frame) this.frame = requestAnimationFrame(() => this.flush());
   }
 
   private grow(): void {
@@ -2896,6 +3042,7 @@ export class ChatView {
   }
 
   private async send(): Promise<void> {
+    if (this.cmdMode) return this.runCmd();
     const text = this.box.value;
     if (this.sending || this.box.disabled) return;
     const more = this.ext.attachments?.() ?? null;

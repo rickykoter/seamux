@@ -626,3 +626,29 @@ fn a_refused_turn_off_leaves_remote_control_on_and_says_so() {
     let (_late, h) = Client::hello(&s, json!({"replay": false}));
     assert_eq!(h["remote"]["state"], "connected", "still on, not failed");
 }
+
+#[test]
+fn a_shell_command_s_start_and_end_land_in_the_feed_and_replay_without_reaching_claude() {
+    let s = sock();
+    let _r = start(&s);
+    let (mut c, _) = Client::hello(&s, json!({}));
+    c.send(json!({"op": "shell", "id": "s1", "cmd": "git status", "state": "run", "cwd": "/tmp"}));
+    assert_eq!(c.reply("shell")["op"], "ok");
+    let run = c.event("shell", 5).expect("the run");
+    assert_eq!((run["id"].as_str(), run["state"].as_str(), run["cwd"].as_str()), (Some("s1"), Some("run"), Some("/tmp")));
+    c.send(json!({"op": "shell", "id": "s1", "cmd": "git status", "state": "done", "code": 1, "out": "fatal: not a repo", "more": 3, "ms": 40}));
+    assert_eq!(c.reply("shell")["op"], "ok");
+    let done = c.event("shell", 5).expect("the end");
+    assert_eq!((done["code"].as_i64(), done["out"].as_str(), done["more"].as_u64()), (Some(1), Some("fatal: not a repo"), Some(3)));
+    // No turn started: claude never heard it.
+    assert!(c.drain(300).iter().all(|e| e["kind"] != "sent" && e["kind"] != "message_start"));
+    // A page that attaches later replays both.
+    let (mut late, _) = Client::hello(&s, json!({}));
+    let shells: Vec<Value> = late.drain(500).into_iter().filter(|e| e["kind"] == "shell").collect();
+    assert_eq!(shells.len(), 2);
+    // A bad state, or one with no command, is refused.
+    c.send(json!({"op": "shell", "id": "s2", "cmd": "ls", "state": "maybe"}));
+    assert_eq!(c.reply("shell")["op"], "error");
+    c.send(json!({"op": "shell", "id": "s2", "cmd": "  ", "state": "run"}));
+    assert_eq!(c.reply("shell")["op"], "error");
+}

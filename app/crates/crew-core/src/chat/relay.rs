@@ -460,6 +460,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Queued { id, text, held, .. } => format!("{} {id}: {}", if *held { "held" } else { "queued" }, clip(text, 80)),
         Body::Unqueued { id, sent } => format!("{} {id}", if *sent { "dequeued" } else { "cancelled" }),
         Body::Note { text, .. } => format!("note: {}", clip(text, 100)),
+        Body::Shell { id, cmd, state, code, .. } => format!("shell {id} {state}{}: {}", code.map(|c| format!(" ({c})")).unwrap_or_default(), clip(cmd, 80)),
         Body::Task { phase, task_id, description, .. } => format!("task {phase} {task_id} {}", clip(description, 60)),
         Body::Background { count, .. } => format!("background tasks: {count}"),
         Body::Compact { trigger, pre_tokens, post_tokens } => format!("compact ({trigger}) {pre_tokens} -> {post_tokens} tokens"),
@@ -1440,9 +1441,28 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             log(&format!("{} {sub} {val}", clock()));
             Ok(None)
         }
+        "shell" => {
+            // A command the person ran from the chat's command mode: the app
+            // runs it and says when it starts and ends; the relay keeps it
+            // in the feed. Claude is not told.
+            let id = s("id").filter(|i| !i.is_empty() && i.len() <= 64).ok_or("shell needs an id")?;
+            let cmd = s("cmd").filter(|c| !c.trim().is_empty()).ok_or("shell needs a cmd")?;
+            let state = s("state").filter(|x| matches!(x.as_str(), "run" | "done" | "lost")).ok_or("shell's state is run, done or lost")?;
+            let code = v.get("code").and_then(Value::as_i64).map(|c| c as i32);
+            let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let out = s("out").unwrap_or_default();
+            if out.len() > SHELL_OUT_MAX || cmd.len() > SHELL_OUT_MAX {
+                return Err("a shell entry keeps at most 64 KB of output".into());
+            }
+            st.stamp(Body::Shell { id, cmd, state, cwd: s("cwd").unwrap_or_default(), code, out, more: n("more"), ms: n("ms") });
+            Ok(None)
+        }
         _ => Err(format!("unknown op {op:?}")),
     }
 }
+
+/// The most of a shell entry's output (and command) the relay keeps.
+pub const SHELL_OUT_MAX: usize = 64 * 1024;
 
 /// A HUP, TERM or INT that reached the thread starting claude (the one
 /// thread with them unblocked, for the moment it runs): kept, so run acts
