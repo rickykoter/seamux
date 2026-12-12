@@ -115,7 +115,7 @@ export type Chat = {
   /** The attached relay's start time, from its hello (0 before one). */
   started: number;
   /** The last turn's usage, for the composer's line. */
-  usage: { input: number; output: number; cost: number } | null;
+  usage: { input: number; output: number; cost: number; context: number; window: number } | null;
   /** Background tasks still running. */
   background: number;
   /** Each task's tool call, by task id: a later task event may carry only
@@ -637,9 +637,20 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     case "compact":
       add({ k: "compact", key: serial("compact"), trigger: str(e.trigger), pre: num(e.pre_tokens), post: num(e.post_tokens) });
+      // The ring shows the context compaction left, until the next turn's usage.
+      if (c.usage && num(e.post_tokens)) {
+        c.usage.context = num(e.post_tokens);
+        ch.state = true;
+      }
       return;
     case "usage":
-      c.usage = { input: num(e.input_tokens) + num(e.cache_read_tokens) + num(e.cache_creation_tokens), output: num(e.output_tokens), cost: num(e.cost_usd) };
+      c.usage = {
+        input: num(e.input_tokens) + num(e.cache_read_tokens) + num(e.cache_creation_tokens),
+        output: num(e.output_tokens),
+        cost: num(e.cost_usd),
+        context: num(e.context_tokens),
+        window: num(e.context_window),
+      };
       ch.state = true;
       return;
     case "turn_end": {
@@ -885,6 +896,24 @@ export function apiErrorText(kind: string, code: number, text: string): string {
   if (detail.length > 300) detail = `${detail.slice(0, 300)}…`;
   const adds = detail && !head.toLowerCase().includes(detail.toLowerCase().replace(/[.!]+$/, ""));
   return `${head}${status ? ` (${status})` : ""}${adds ? `: ${detail}` : "."}`;
+}
+
+/** How warm a gauge (context, five-hour usage) wears its fill, in percent. */
+export const GAUGE_WARN = 80;
+
+/** The context ring: how full the last call left the context, or null when
+ *  the relay gave no per-call usage or window (an older relay, a local
+ *  command). The words are the ring's tooltip. */
+export function contextGauge(u: Chat["usage"]): { frac: number; label: string; title: string; warn: boolean } | null {
+  if (!u || !u.context || !u.window) return null;
+  const frac = Math.min(1, u.context / u.window);
+  const pct = Math.round(frac * 100);
+  return {
+    frac,
+    label: tokens(u.context),
+    title: `Context: ${tokens(u.context)} of ${tokens(u.window)} tokens (${pct}%). The last turn: ${u.input.toLocaleString()} tokens in, ${u.output.toLocaleString()} out`,
+    warn: pct >= GAUGE_WARN,
+  };
 }
 
 /** What a stopped or failed turn's line says. */

@@ -16,6 +16,7 @@ import {
   visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath,
   type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_turns_model";
+import { piePart } from "./chat_glyphs";
 import "./chat_turns.css";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -192,7 +193,6 @@ export function chatTurns(host: ChatHost): ChatExt {
   atEl.hidden = true;
   atEl.setAttribute("role", "listbox");
   atEl.setAttribute("aria-label", "Plans, reviews, charts, PRs and sessions: Enter or Tab adds one");
-  const usageEl = el("span", "turn-usage");
   const chipsEl = el("div", "turn-chips");
   chipsEl.setAttribute("role", "list");
   chipsEl.setAttribute("aria-label", "Goes with your next message");
@@ -375,10 +375,9 @@ export function chatTurns(host: ChatHost): ChatExt {
     const u = usageOf.get(surface)?.u;
     const text = u ? usageText(u, Date.now() / 1000) : null;
     if (!u || !text) return [];
-    usageEl.textContent = text;
-    usageEl.classList.toggle("warn", u.pct >= USAGE_WARN);
-    usageEl.title = `The five-hour usage window: ${Math.round(u.pct)}% used, resets at ${new Date(u.resets * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-    return [usageEl];
+    const pct = Math.min(100, Math.max(0, Math.round(u.pct)));
+    const at = new Date(u.resets * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return [piePart(pct / 100, `${pct}%`, `Five-hour usage: ${pct}% used, ${text.replace(/^5h \d+% · /, "")} (at ${at})`, u.pct >= USAGE_WARN)];
   };
 
   const say = (m: string) => {

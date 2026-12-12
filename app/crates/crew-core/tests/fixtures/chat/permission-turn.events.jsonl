@@ -17,5 +17,5 @@
 {"seq":16,"kind":"text_delta","message_id":"msg_011ChqGWhMvo19SPBKeY1Lg2","index":0,"text":" directory, and it complet"}
 {"seq":17,"kind":"text_delta","message_id":"msg_011ChqGWhMvo19SPBKeY1Lg2","index":0,"text":"ed with no output."}
 {"seq":18,"kind":"text","message_id":"msg_011ChqGWhMvo19SPBKeY1Lg2","index":0,"text":"Done. I ran `touch chat-fixture.txt` in the working directory, and it completed with no output."}
-{"seq":19,"kind":"usage","input_tokens":4,"output_tokens":126,"cache_read_tokens":34836,"cache_creation_tokens":12127,"cost_usd":0.00283716}
+{"seq":19,"kind":"usage","input_tokens":4,"output_tokens":126,"cache_read_tokens":34836,"cache_creation_tokens":12127,"cost_usd":0.00283716,"context_tokens":25629,"context_window":1000000}
 {"seq":20,"kind":"turn_end","status":"completed","reason":"completed","result":"Done. I ran `touch chat-fixture.txt` in the working directory, and it completed with no output.","duration_ms":2714,"num_turns":2}

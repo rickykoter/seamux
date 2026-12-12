@@ -81,18 +81,20 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 .turn-steered::before { content: "↳ "; }
 
 /* The stash list, and the line that says what a key did. */
-.turn-stash { margin: 0 0 6px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 200px; overflow-y: auto; font-size: var(--fs-2); }
+.turn-stash { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 5; box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 200px; overflow-y: auto; font-size: var(--fs-2); }
 .turn-stash[hidden] { display: none; }
 .turn-stash-h { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); border-bottom: 1px solid var(--ef-line); }
 .turn-stash-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 10px; cursor: pointer; color: var(--ef-text); }
 .turn-stash-row.on { background: color-mix(in srgb, var(--role-link) 16%, transparent); box-shadow: inset 3px 0 0 var(--role-link); }
 .turn-stash-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-stash-age { flex: none; font-size: var(--fs-1); color: var(--ef-text-faint); }
-.turn-toast { margin: 0 0 6px; font-size: var(--fs-1); color: var(--ef-text-dim); }
+/* The toast, the @ menu and the drafts float above the composer like the
+   slash menu, so showing one never shrinks the feed. */
+.turn-toast { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 4; margin: 0; padding: 3px 10px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); box-shadow: 0 4px 14px var(--shade, rgb(0 0 0 / 0.25)); font-size: var(--fs-1); color: var(--ef-text-dim); }
 .turn-toast[hidden] { display: none; }
 
 /* The @ menu: this worktree's plans, reviews, charts, PRs and sessions. */
-.turn-at { margin: 0 0 6px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 240px; overflow-y: auto; font-size: var(--fs-2); }
+.turn-at { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 5; box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 240px; overflow-y: auto; font-size: var(--fs-2); }
 .turn-at[hidden] { display: none; }
 .turn-at-h, .turn-at-none { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .turn-at-h { border-bottom: 1px solid var(--ef-line); }
@@ -103,8 +105,6 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 .turn-at-d { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); color: var(--ef-text-faint); }
 
 /* The five-hour usage, in the status line; amber from 80%. */
-.turn-usage { color: var(--ef-text-dim); }
-.turn-usage.warn { color: var(--ef-text-warn); font-weight: 600; }
 
 /* A visual reply (chat-visual's show): its own card, open in the feed, with
    the page in a sandboxed frame on a white ground, as a page would be. */
