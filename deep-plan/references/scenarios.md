@@ -47,6 +47,25 @@ moves the shared engine pointer, and a root with no deep-plan of its own is
 refused with why. The verdict records which deep-plan judged and at what
 commit; `scenarios list` and the page say when it was the branch's own.
 
+### Which increment a scenario belongs to
+
+Each scenario carries `from`: the first increment of the plan it can be
+judged at. The writer sets it from the plan's increments, taking the last
+one a scenario needs. The person can change it on the scenarios page,
+within the plan's range, and after an amend the writer may propose a new
+one. A scenario without it counts as increment 1, so scenarios written
+before it existed are judged at every increment. It is not part of the
+scenario's text, so changing it keeps its verdicts.
+
+A scenarios check on increment n judges, or carries, only the scenarios
+whose `from` is n or lower. Each of the others prints as `wait` with the
+increment it waits for. It gets no score and counts neither toward the
+pass nor toward the retry cap. When none is due, the check passes with
+nothing judged and saves no verdict. A check on the plan's last
+increment, and `scenarios judge` by hand, judge every scenario. A run
+that left some waiting is not a full run, so it never stands in for the
+full run before merge.
+
 ## Writing them
 
 Once the grade passes, run:
@@ -62,9 +81,29 @@ It spends real tokens. `--model` picks the writer (default opus, or the
 repo's `writer`). Run it again only with `--force`; once the person has
 edited them, writing them again is theirs.
 
+The writer keeps each scenario to the plan. Its prompt says to expect only
+what a plan sentence promises, adding no detail the plan does not give; to
+name no command, function, file or page the plan does not name as part of
+its promise; to write nothing a non-goal rules out; and to write nothing
+the harness cannot run, using a named harness that can. The reviser
+follows the same rules after an amend.
+
+Each scenario quotes its `basis`: one to four plan sentences its
+expectations rest on, copied word for word. The engine looks for each
+quote in the approved plan and the live one, ignoring spacing, case,
+markdown marks and quote styles. A quote of fewer than four words is too
+short to tie to a sentence: the page marks it "too short to check". A quote it cannot find marks the
+scenario "no basis in the plan" on the person's page; the scenario is
+kept, and the person decides whether it asks for more than the plan
+promises. The basis is sealed with the rest and is not part of the
+scenario's text, so it never moves a verdict. An edit to a scenario's
+steps or expectation that brings no new quotes drops the old ones, and
+the page then says no basis was given.
+
 ## What the building session sees
 
-`deep-plan scenarios list <slug>` gives the count, the titles, the last
+`deep-plan scenarios list <slug>` gives the count, the titles and each
+one's `from` increment, the last
 scores with each failing one's cause, each scenario's two scores before
 those (of its current wording only), how many evidence files back each
 score, and how long the last run took. That is all. A score that moved on runs where nothing the scenario tests
@@ -108,7 +147,9 @@ is expensive, so it runs detached; `check wait` follows it. It:
    on the scenarios this run judges (all of them, or on a retry only the
    failing ones; see below), with Bash, Read, Grep and Glob only, from an
    empty folder beside the checkout, with no settings loaded; its shell
-   cannot push, run gh or change remotes;
+   cannot push, run gh or change remotes. On macOS it runs under a
+   sandbox profile, so nothing it starts can signal a process outside it
+   ([What a run cannot touch](#what-a-run-cannot-touch));
 5. scores each scenario from 0 to 1, tags it `ui` or `cli`, and lists the
    evidence it kept for it ([Evidence](#evidence)); the check passes when
    every one meets the threshold.
@@ -119,11 +160,62 @@ ready, judge, teardown, summed over the harnesses) and what the judge cost, and 
 when the person allowed that hint. The judge's reasons and transcript stay
 sealed.
 
+On a second miss in a row there is one more line. With each score below
+1 the judge gives `saw`: one sentence of what it observed the change do,
+with no steps and no expectations. When a scenario falls short and the
+newest earlier run also had it below the threshold, with the same text,
+its saw line prints under it. The first miss shows no saw line, and a run
+where the scenario was not judged (`start` or `unscored`) does not count as
+a miss. The engine
+cuts the line at 200 characters and drops it when it repeats six or more
+words in a row from the scenario's steps or expectation. The person's page
+shows every saw line and whether the builder was shown it.
+
+### What a run cannot touch
+
+The judge's shell sees the person's process table, so a `pkill` there
+could end their own programs. Three things stop that:
+
+- On macOS the judge's claude is started through `sandbox-exec` with a
+  profile that denies every signal to a process outside the sandbox. It
+  holds for `sh -c`, a script the judge writes, and anything else its
+  shell starts. The judge can still stop what it started itself. The
+  harness's own setup, start and teardown steps run outside the profile.
+- Where `sandbox-exec` is missing, or cannot apply the profile, the judge
+  runs without it and the run says so in a line of its own. There the
+  denied commands (`kill`, `pkill`, `killall`, tmux's `kill-server` and
+  `kill-session`) catch only the plain case.
+- When the judge itself runs inside another sandbox (deep-plan judging
+  deep-plan, say), macOS lets its sandbox signal the processes of the one
+  around it. The profile still shields programs outside every sandbox, and
+  the run says in a line of its own that it is nested.
+- The judge's env carries none of the person's terminal ids, so a bare
+  `tmux` reaches the run's temp server, never theirs.
+
+The judge tells a leftover group by signal 0, never `ps`: inside a
+sandbox macOS will not run the setuid `ps`, so a judge judging deep-plan
+itself would see every group as empty.
+
+The judge's claude runs in a process group of its own. If the judge
+itself is killed (a Ctrl-C, a runner's timeout), a small watcher ends that
+group, so the judge's tools do not run on.
+
+When a run ends, the judge ends what it left running: the server it
+started, the judge's own process group, and anything a setup or teardown
+step left in the background. A process that moved itself to a new session
+is not found this way. The temp folder is removed after that, and an
+error there is printed on stderr without replacing the run's summary. On
+macOS the run holds the machine awake with `caffeinate` until it ends.
+
 The cause is the judge's word for why a scenario fell short:
 
 - `product`: the change runs and does not do what the scenario expects.
 - `harness`: the judge could not run what the scenario needs (the server,
-  a mock, a tool), so the change was not really tried.
+  a mock, a tool), so the change was not really tried. The judge also says
+  `world` when what fell short was the world it was given (a mock or the
+  demo data lacked the case, a fixture was missing); the engine then
+  records `harness` in place of `product` or no cause. A `scenario` cause
+  stands, and so does `unscored`.
 - `scenario`: the scenario asks for something the change could not be
   expected to do as written.
 
@@ -152,6 +244,30 @@ and a plan with a scenarios check completes only once the newest full run
 passed at HEAD. Without that run, `deliver` refuses, and so does the last
 `done` of a plan with no delivery review. Ship's scenarios gate waits on the
 same run. A full run saved before verdicts recorded this counts as one.
+
+Some runs cannot give a verdict, and check run knows it before starting
+one: there are no scenarios yet, proposed revisions wait for the person,
+or tracked files are not committed (the judge scores HEAD). Then it starts
+no judge. It says why, logs that the check waits, and shows it as
+`waiting` in `check list`, status and the working page. The check is
+still stored as a fail, so `done` stays shut, and it does not count toward
+the retry cap. Run it again once the cause is gone.
+
+With no check ids, `check run` starts the scenarios check last, and only
+once every other check of that run has passed, none waits on a person's
+acquire step, and none is still running.
+Otherwise it says the judge was not started and why. Naming the check
+(`check run <slug> <n> <id>`) starts it regardless.
+
+The judge's model call is tried twice more, after a pause, when it fails
+on the network or an overloaded service. An expired sign-in is not
+retried: the run says to sign in with `claude` in a shell. A run that hits
+its own time limit is not retried either. All tries share the one
+`--timeout`, so a retry gets what is left of it and none starts with under a
+minute left. Before each retry the judge empties its evidence folders and
+resets its checkout to HEAD; what the harness set up carries over. Each
+try's cost counts. A status code counts as the API's only when it says so
+(`API Error: 529`), never a number in the run's own text.
 
 Exit 3 is no verdict: no scenarios yet, a bad harness file, or a judge that
 did not answer. With several harnesses, a judge that did not answer on
@@ -394,11 +510,13 @@ last `done`, `deliver` and ship wait too.
 
 ## When a scenarios check fails
 
-Read the titles, scores and causes, and any hint. On `product`, fix the
-behavior the title names. On `harness`, file a `deep-plan note` on what the
+Read the titles, scores and causes, and any hint or saw line. On
+`product`, fix the behavior the title names; on a repeat miss, the saw
+line says what the judge observed, so fix toward the behavior it shows
+missing rather than guessing again. On `harness`, file a `deep-plan note` on what the
 harness lacks: `.seamux/scenarios.json` and any mock it serves are the
 developer's. On `scenario`, name the title to the person. When the check
-says revisions wait for the person, tell them and work on something else:
+waits on the person's revisions, tell them and work on something else:
 the check judges again once they have answered. Do not ask for the scenario text, and do not weaken the plan's
 promise to get a pass. A failure counts toward the retry cap like any
 recipe; after three in a row the increment blocks, and you stop and

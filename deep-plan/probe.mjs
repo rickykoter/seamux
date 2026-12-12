@@ -9881,7 +9881,7 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     lj.count === 2 && lj.last && lj.last.pass === true && lj.last.scores[1].score === 0.75 && lj.access >= 12 && !/reason|SECRET/.test(r.stdout));
   ok("scenarios: list shows each scenario's earlier scores, skipping a run with no verdict, and the run's time",
     JSON.stringify(lj.last.scores[1].before) === "[0.3,0.3]" && typeof lj.last.took.total === "number" &&
-    /0\.75 {2}s2 {2}A dead letter is kept {2}\(before: 0\.30 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
+    /0\.75 {2}s2 {2}A dead letter is kept {2}\(from increment 1\) {2}\(before: 0\.30 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
     /last judged [^\n]*, in \d+s/.test(sc("scenarios", "list", "scn-a").stdout), r.stdout);
 
   scores([{ id: "s1", score: 1, reason: "ok" }]);
@@ -10475,11 +10475,14 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
     for (const d of s.deliverables) { d.checks = [check]; d.files = []; }
     return s;
   };
-  const arm = (slug, root, check = { kind: "scenarios", threshold: 0.7, engine: "root" }) => {
+  const arm = (slug, root, check = { kind: "scenarios", threshold: 0.7, engine: "root" }, seal = true) => {
     const r = oc(root, "render", tmpSpec(mk(slug, check)), "--root", root);
     const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
     oc(root, "grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
     oc(root, "go", slug, "1");
+    // Sealed scenarios, so check run does not wait on their absence.
+    if (seal) spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      S.saveScenarios(${JSON.stringify(slug)}, { slug: ${JSON.stringify(slug)}, version: 1, scenarios: [{ id: "s1", title: "Own one", body: "b" }] }, { by: "writer" });`], { encoding: "utf8", env: OENV });
     return r;
   };
   const chk = slug => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, slug + ".json"), "utf8")).increments[0].checks["scenarios-scenarios"];
@@ -10521,7 +10524,7 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
   ok("own engine: scenarios judge --engine root on such a root is refused with why",
     /has no deep-plan of its own to judge with/.test(oc(BARE, "scenarios", "judge", "oe-b", "--engine", "root").stderr));
   // Without engine, this engine's judge runs (the root's stub stays quiet).
-  arm("oe-c", R, { kind: "scenarios", threshold: 0.7 });
+  arm("oe-c", R, { kind: "scenarios", threshold: 0.7 }, false);
   r = oc(R, "check", "run", "oe-c", "1", "--inline");
   ok("own engine: without engine, the engine running the check judges",
     marks().length === 3 && /scenarios write oe-c/.test(r.stdout + runLog(r)), r.stdout + runLog(r));
@@ -10652,6 +10655,543 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const r2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "rs"], { encoding: "utf8", env: RENV, cwd: R });
   ok("recipe steps: the judge gives no verdict on a config naming a missing recipe, and says which",
     r2.status === 3 && /names recipe nope/.test(r2.stdout + r2.stderr), r2.stdout + r2.stderr);
+}
+
+// The judge's claude runs under a sandbox profile that refuses signals to
+// outside processes; what a harness step left running is ended; and a
+// cleanup that fails never takes the run's summary with it.
+if (want("scenarios: the judge's sandbox and cleanup")) {
+  const R = path.join(TMP, "sb-root"), SEALED = path.join(TMP, "sb-sealed"), OUT = path.join(TMP, "sb-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const cfg = harness => fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({ harness }));
+  cfg({});
+  fs.writeFileSync(path.join(R, "keep"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  // The fake judge passes every scenario, and first tries to signal the pid in sb-out/outside.pid.
+  const FAKE = path.join(TMP, "sb-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const input = fs.readFileSync(0, "utf8");
+try { const pid = Number(fs.readFileSync(${JSON.stringify(path.join(OUT, "outside.pid"))}, "utf8"));
+  try { process.kill(pid, "SIGTERM"); fs.writeFileSync(${JSON.stringify(path.join(OUT, "kill.txt"))}, "sent"); }
+  catch (e) { fs.writeFileSync(${JSON.stringify(path.join(OUT, "kill.txt"))}, e.code); } } catch {}
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const ids = [...new Set([...(input.split("The scenarios:")[1] || "").matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+const scores = ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "$ curl\\nok\\n");
+  return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  // A stand-in sandbox-exec: it logs the profile it was given and execs the rest.
+  const BOX = path.join(TMP, "sb-exec"), BOXLOG = path.join(OUT, "box.log");
+  fs.writeFileSync(BOX, `#!/bin/sh\nprintf '%s|%s\\n' "$2" "$3" >> '${BOXLOG}'\nshift 2\nexec "$@"\n`, { mode: 0o755 });
+  const BENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "sb-cache"), DEEP_PLAN_SANDBOX_EXEC: BOX };
+  delete BENV.CLAUDECODE;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; S.saveScenarios("sb", { slug: "sb", version: 1, scenarios: [{ id: "s1", title: "One", body: "b" }] }, { by: "writer" });`], { encoding: "utf8", env: BENV });
+  const run = env => spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "sb", "--full"], { encoding: "utf8", env, cwd: R });
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+  const r1 = run(BENV);
+  const boxed = (() => { try { return fs.readFileSync(BOXLOG, "utf8").trim().split("\n"); } catch { return []; } })();
+  ok("judge sandbox: the judge's claude is started through sandbox-exec with the profile that denies signals outside it",
+    r1.status === 0 && boxed.length === 2 && boxed[1].startsWith("(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))|" + FAKE) && !/without its signal sandbox/.test(r1.stdout), r1.stdout + r1.stderr + boxed.join("\n"));
+  const r2 = run({ ...BENV, DEEP_PLAN_SANDBOX_EXEC: "" });
+  ok("judge sandbox: with no sandbox-exec the judge still runs, and the run says its shell is not held",
+    r2.status === 0 && /the judge runs without its signal sandbox \(this machine has no sandbox-exec\)/.test(r2.stdout) && /1 of 1 met the threshold/.test(r2.stdout), r2.stdout + r2.stderr);
+  // The real thing, where the machine has it and this probe is not itself sandboxed.
+  const REAL = "/usr/bin/sandbox-exec";
+  if (fs.existsSync(REAL) && spawnSync(REAL, ["-p", "(version 1)(allow default)", "true"]).status === 0) {
+    const outside = spawn("sleep", ["300"], { stdio: "ignore" });
+    fs.writeFileSync(path.join(OUT, "outside.pid"), String(outside.pid));
+    const r3 = run({ ...BENV, DEEP_PLAN_SANDBOX_EXEC: REAL });
+    const said = (() => { try { return fs.readFileSync(path.join(OUT, "kill.txt"), "utf8"); } catch { return ""; } })();
+    ok("judge sandbox: under the real profile the judge's process is refused when it signals a process it did not start, and still answers",
+      r3.status === 0 && said === "EPERM" && alive(outside.pid), `${said}\n${r3.stdout}${r3.stderr}`);
+    outside.kill("SIGKILL");
+    fs.rmSync(path.join(OUT, "outside.pid"), { force: true });
+    // Inside another sandbox, the profile does not shield that sandbox's
+    // processes (macOS lets a nested sandbox signal them): the run says so.
+    const J = path.join(HERE, "lib", "judge.mjs");
+    const probeBox = args => JSON.parse(spawnSync(args[0], [...args.slice(1), process.execPath, "--input-type=module", "-e",
+      `import { judgeSandbox } from ${JSON.stringify(J)}; console.log(JSON.stringify(judgeSandbox()))`], { encoding: "utf8", env: { ...BENV, DEEP_PLAN_SANDBOX_EXEC: REAL } }).stdout || "{}");
+    const flat = probeBox(["/usr/bin/env"]), inner = probeBox([REAL, "-p", "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))"]);
+    ok("judge sandbox: run inside another sandbox, the judge knows it and says its sandbox does not shield the outer one's processes",
+      !flat.nested && flat.wrap.length === 3 && inner.nested === true && inner.wrap.length === 3 && !/inside another sandbox/.test(r3.stdout),
+      JSON.stringify({ flat, inner }));
+  } else ok("judge sandbox: the real profile (skipped: no usable sandbox-exec here)", true, "");
+
+  // A setup step that leaves a server behind: ended once the teardown ran.
+  cfg({ setup: `sleep 300 & echo $! > '${OUT}/left.pid'`, teardown: `kill -0 $(cat '${OUT}/left.pid') && echo up > '${OUT}/at-teardown.txt'` });
+  const r4 = run(BENV);
+  const leftPid = Number((() => { try { return fs.readFileSync(path.join(OUT, "left.pid"), "utf8"); } catch { return "0"; } })());
+  ok("judge cleanup: a process a setup step left running lasts through the teardown and is ended after it",
+    r4.status === 0 && leftPid > 0 && fs.existsSync(path.join(OUT, "at-teardown.txt")) && !alive(leftPid), `${leftPid}\n${r4.stdout}${r4.stderr}`);
+  if (leftPid > 0 && alive(leftPid)) { try { process.kill(leftPid, "SIGKILL"); } catch { /* gone */ } }
+  // The same, with the judge itself in a sandbox, where macOS will not run
+  // the setuid ps: the cleanup does not lean on it.
+  const SBX = "/usr/bin/sandbox-exec";
+  if (fs.existsSync(SBX) && spawnSync(SBX, ["-p", "(version 1)(allow default)", "true"]).status === 0) {
+    fs.rmSync(path.join(OUT, "left.pid"), { force: true }); fs.rmSync(path.join(OUT, "at-teardown.txt"), { force: true });
+    const r4b = spawnSync(SBX, ["-p", "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))", process.execPath,
+      path.join(HERE, "lib", "judge.mjs"), "run", "sb", "--full"], { encoding: "utf8", env: { ...BENV, DEEP_PLAN_SANDBOX_EXEC: "" }, cwd: R });
+    const leftB = Number((() => { try { return fs.readFileSync(path.join(OUT, "left.pid"), "utf8"); } catch { return "0"; } })());
+    const psInBox = spawnSync(SBX, ["-p", "(version 1)(allow default)", "/bin/ps", "-p", "1"]).status;
+    ok("judge cleanup: run inside a sandbox, where ps cannot run, the judge still ends what a setup step left",
+      r4b.status === 0 && leftB > 0 && fs.existsSync(path.join(OUT, "at-teardown.txt")) && !alive(leftB), `ps in a sandbox exits ${psInBox}; ${leftB}\n${r4b.stdout}${r4b.stderr}`);
+    if (leftB > 0 && alive(leftB)) { try { process.kill(leftB, "SIGKILL"); } catch { /* gone */ } }
+  } else ok("judge cleanup: inside a sandbox (skipped: no usable sandbox-exec here)", true, "");
+
+  // A temp folder that cannot be removed: the summary still prints.
+  cfg({ teardown: `mkdir -p "$HOME/stuck/x" && chmod 000 "$HOME/stuck"` });
+  const r5 = run(BENV);
+  const stuck = (r5.stderr.match(/could not remove its temp folder (\S+)/) || [])[1];
+  ok("judge cleanup: when its temp folder cannot be removed the run still prints its summary and exit code, and says so on stderr",
+    r5.status === 0 && /1 of 1 met the threshold/.test(r5.stdout) && !!stuck, r5.stdout + r5.stderr);
+  if (stuck && /dp-judge-/.test(stuck)) { try { fs.chmodSync(path.join(stuck, "home", "stuck"), 0o755); fs.rmSync(stuck, { recursive: true, force: true }); } catch { /* left for the OS */ } }
+}
+
+// A scenario's from: the first increment it can be judged at. A check below
+// the plan's last increment judges only what is due; the rest wait.
+if (want("scenarios: from, the increment a scenario waits for")) {
+  const R = path.join(TMP, "fr-root"), SEALED = path.join(TMP, "fr-sealed"), OUT = path.join(TMP, "fr-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const JUDGED = path.join(OUT, "judged.jsonl"), FREV = path.join(OUT, "revise.json");
+  const FAKE = path.join(TMP, "fr-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+const tools = args[args.indexOf("--tools") + 1];
+let out;
+if (tools === "" && /You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREV)}, "utf8"));
+else if (tools === "") out = { scenarios: [
+  { id: "s1", title: "Built first", body: "b1", expect: "e1", from: 1 },
+  { id: "s2", title: "Built second", body: "b2", expect: "e2", from: 2 },
+  { id: "s3", title: "Past the end", body: "b3", expect: "e3", from: 9 }] };
+else {
+  let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+  const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+  const ids = [...new Set([...(input.split("The scenarios:")[1] || "").matchAll(/"id": "([a-z0-9-]+)"/g)].map(m => m[1]))];
+  fs.appendFileSync(${JSON.stringify(JUDGED)}, JSON.stringify(ids) + "\\n");
+  out = { scores: ids.map(id => { fs.mkdirSync(path.join(ev, id), { recursive: true }); fs.writeFileSync(path.join(ev, id, "run.log"), "ok\\n");
+    return { id, score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: id + "/run.log" }] }; }) };
+}
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const FENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_SANDBOX_EXEC: "", DEEP_PLAN_HARNESS_CACHE: path.join(TMP, "fr-cache") };
+  delete FENV.CLAUDECODE;
+  const sc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: FENV, cwd: R });
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: FENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  // What a check run printed: its run log (the summary names it).
+  const logOf = r => { const m = /\(log: ([^)]+)\)/.exec(r.stdout || ""); try { return m ? fs.readFileSync(m[1], "utf8") : ""; } catch { return ""; } };
+  const judged = () => { try { return fs.readFileSync(JUDGED, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "fr-a", review: { increments: "none", delivery: false } });
+  for (const d of s.deliverables) { d.checks = [{ kind: "scenarios", threshold: 0.7 }]; d.files = []; }
+  sc("render", tmpSpec(s), "--root", R);
+  const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "fr-a.key.json"), "utf8"));
+  sc("grade", "fr-a", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  sc("go", "fr-a", "1");
+  let r = sc("scenarios", "write", "fr-a");
+  const doc = lib(`console.log(JSON.stringify(S.readScenarios("fr-a").scenarios.map(x => x.from ?? null)))`);
+  ok("from: the writer's from is kept, held to the plan's increments, and left out at 1",
+    r.status === 0 && JSON.stringify(doc) === "[null,2,2]", JSON.stringify(doc) + r.stderr);
+  r = sc("scenarios", "list", "fr-a");
+  const j = JSON.parse(sc("scenarios", "list", "fr-a", "--json").stdout || "{}");
+  ok("from: scenarios list shows each one's increment beside its title, in text and JSON",
+    /s1 {2}Built first {2}\(from increment 1\)/.test(r.stdout) && /s2 {2}Built second {2}\(from increment 2\)/.test(r.stdout) &&
+    JSON.stringify((j.titles || []).map(t => t.from)) === "[1,2,2]", r.stdout);
+
+  r = sc("check", "run", "fr-a", "1", "--inline");
+  r = { status: r.status, stdout: logOf(r) || r.stdout, stderr: r.stderr };
+  const v1 = lib(`console.log(JSON.stringify(S.lastVerdict("fr-a")))`);
+  ok("from: a check at increment 1 judges only what is due there, and prints the rest as waiting for theirs",
+    r.status === 0 && JSON.stringify(judged().pop()) === '["s1"]' && /1 of 1 met the threshold/.test(r.stdout) &&
+    /2 wait for later increments and do not count/.test(r.stdout) && /wait {2}s2 {2}Built second {2}\(waits for increment 2\)/.test(r.stdout), r.stdout + r.stderr);
+  ok("from: that run is saved as not full, naming the increment and what waits, and is not trusted to merge",
+    v1 && v1.full === false && v1.increment === 1 && JSON.stringify(v1.waiting) === '["s2","s3"]' && /a pass with scenarios waiting is not trusted to merge/.test(r.stdout), JSON.stringify(v1));
+  r = sc("scenarios", "list", "fr-a");
+  ok("from: scenarios list marks the waiting ones as wait, not as unjudged", /wait {2}s2 /.test(r.stdout) && / 0\.90 {2}s1 /.test(r.stdout), r.stdout);
+  const page = lib(`console.log(JSON.stringify(S.scenariosPage("fr-a", "k")))`);
+  ok("from: the scenarios page shows each one's increment, an input to change it, and a waiting pill",
+    typeof page === "string" && /<dt>From increment<\/dt><dd>2 <span class="dim">of 2<\/span>/.test(page) && /name="from" type="number" min="1" max="2"/.test(page) && /waits for increment 2/.test(page),
+    typeof page === "string" ? page.slice(0, 200) : JSON.stringify(page));
+
+  // Nothing due: the check passes with nothing judged and saves nothing.
+  const sha1 = lib(`console.log(JSON.stringify(S.scenarioSha(S.readScenarios("fr-a").scenarios[0])))`);
+  lib(`S.editScenario("fr-a", "s1", { from: "2" }); console.log("1")`);
+  const sha2 = lib(`console.log(JSON.stringify(S.scenarioSha(S.readScenarios("fr-a").scenarios[0])))`);
+  ok("from: changing it leaves the scenario's text hash alone, so its verdicts still hold", sha1 === sha2 && typeof sha1 === "string", `${sha1} ${sha2}`);
+  const before = judged().length, at = v1 && v1.at;
+  r = sc("check", "run", "fr-a", "1", "scenarios-scenarios", "--inline");
+  r = { status: r.status, stdout: logOf(r) || r.stdout, stderr: r.stderr };
+  const v2 = lib(`console.log(JSON.stringify(S.lastVerdict("fr-a")))`);
+  ok("from: with none due, the check passes with nothing judged and saves no verdict",
+    r.status === 0 && judged().length === before && /none is due at increment 1/.test(r.stdout) && v2 && v2.at === at, r.stdout + r.stderr);
+  const bad = ["3", "0", "1.5", "two"].map(f => lib(`try { S.editScenario("fr-a", "s1", { from: ${JSON.stringify(f)} }); console.log(JSON.stringify("saved")); } catch (e) { console.log(JSON.stringify(e.message)); }`));
+  ok("from: a value past the plan's last increment, or not a whole number from 1, is refused with a message",
+    /past the plan's last increment \(2\)/.test(bad[0]) && bad.slice(1).every(m => /from is a whole number from 1/.test(m)), JSON.stringify(bad));
+  // A from left past the end (an amend dropped an increment) does not block other edits.
+  const past = lib(`const d = S.readScenarios("fr-a"); d.scenarios[1].from = 7; S.saveScenarios("fr-a", d); try { S.editScenario("fr-a", "s2", { title: "Built second, renamed" }); S.editScenario("fr-a", "s2", { title: "Built second, again", from: "7" }); console.log(JSON.stringify("saved")); } catch (e) { console.log(JSON.stringify(e.message)); }`);
+  ok("from: a from past the plan's end does not block an edit to another field of that scenario, with or without the page sending from back unchanged", past === "saved", JSON.stringify(past));
+  lib(`S.editScenario("fr-a", "s2", { from: "2", title: "Built second" }); console.log("1")`);
+  lib(`S.editScenario("fr-a", "s1", { from: "" }); console.log("1")`);
+  ok("from: an empty value clears it back to increment 1", lib(`console.log(JSON.stringify(S.readScenarios("fr-a").scenarios[0].from ?? null))`) === null);
+
+  // The last increment, and a judge by hand, judge every scenario.
+  sc("check", "pass", "fr-a", "1", "scenarios-scenarios", "--force", "probe");
+  sc("done", "fr-a", "1", "--force"); sc("go", "fr-a", "2");
+  r = sc("check", "run", "fr-a", "2", "--inline");
+  const v3 = lib(`console.log(JSON.stringify(S.lastVerdict("fr-a")))`);
+  ok("from: a check on the plan's last increment judges every scenario, as a full run",
+    r.status === 0 && JSON.stringify(judged().pop()) === '["s1","s2","s3"]' && v3 && v3.full === true && !v3.waiting, r.stdout + r.stderr);
+  const jr = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "fr-a", "--increment", "x"], { encoding: "utf8", env: FENV, cwd: R });
+  ok("from: judge.mjs refuses an --increment that is not a whole number from 1", jr.status === 2 && /--increment is a whole number from 1/.test(jr.stderr), jr.stderr);
+
+  // After an amend, the reviser can move a scenario's from; accepting applies it.
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s2", from: 1, why: "the amend moved it" }] }));
+  const rv = lib(`S.markStale("fr-a", { why: "moved" }); const x = S.reviseScenarios("fr-a", { root: ${JSON.stringify(R)} }); const p = S.readRevisions("fr-a").proposals; console.log(JSON.stringify({ x, p }))`);
+  const pid = rv && rv.p && rv.p[0] && rv.p[0].pid;
+  ok("from: the reviser may propose a new from, and a revise prompt shows each scenario's current one",
+    rv.x && rv.x.changes === 1 && rv.p[0].from === 1, JSON.stringify(rv));
+  const after = lib(`S.resolveProposal("fr-a", ${JSON.stringify(pid || "")}, true); console.log(JSON.stringify(S.readScenarios("fr-a").scenarios[1].from ?? null))`);
+  ok("from: accepting that proposal applies it", after === 1, JSON.stringify(after));
+}
+
+// The writer quotes the plan sentences each scenario rests on; the engine
+// looks for them, and the person's page marks a quote the plan lacks.
+if (want("scenarios: the writer quotes the plan")) {
+  const R = path.join(TMP, "bq-root"), SEALED = path.join(TMP, "bq-sealed"), OUT = path.join(TMP, "bq-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "a"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FLOG = path.join(OUT, "calls.jsonl"), FREV = path.join(OUT, "revise.json");
+  const FAKE = path.join(TMP, "bq-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, schema: args[args.indexOf("--json-schema") + 1] || "" }) + "\\n");
+let out;
+if (/You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREV)}, "utf8"));
+else out = { scenarios: [
+  { id: "s1", title: "Quoted", body: "b", expect: "e", basis: ["\\u201cthe outbox  table already records STATUS per row\\u201d"] },
+  { id: "s2", title: "Invented", body: "b", expect: "e", basis: ["A failed delivery tries again.", "Retries finish within 50 ms."] },
+  { id: "s3", title: "Unquoted", body: "b", expect: "e" },
+  { id: "s4", title: "Too many", body: "b", expect: "e", basis: ["dead-lettering", "", "operator alerts", "x", "y", "z"] }] };
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out }));
+`, { mode: 0o755 });
+  const BENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE };
+  delete BENV.CLAUDECODE;
+  const sc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: BENV, cwd: R });
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: BENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "bq-a", review: { increments: "none", delivery: false } });
+  for (const d of s.deliverables) { d.checks = [{ kind: "scenarios" }]; d.files = []; }
+  sc("render", tmpSpec(s), "--root", R);
+  const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "bq-a.key.json"), "utf8"));
+  sc("grade", "bq-a", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  const r = sc("scenarios", "write", "bq-a");
+  const w = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("basis: the writer is asked for word-for-word plan quotes, and its schema requires them",
+    r.status === 0 && /basis: 1 to 4 sentences from the plan that the expectations rest on, each copied word for word/.test(w.prompt) &&
+    /"required":\["id","title","body","expect","basis"\]/.test(w.schema), w.schema + r.stderr);
+  ok("basis: the writer's prompt keeps scenarios to the plan: no invented detail or names, nothing a non-goal rules out, nothing the harness cannot run",
+    /Add no detail the plan does not give/.test(w.prompt) && /Name no command, flag, function, file or page unless the plan names it/.test(w.prompt) &&
+    /nothing that a non-goal rules out/.test(w.prompt) && /Write nothing the harness description says it cannot run/.test(w.prompt));
+  const doc = lib(`console.log(JSON.stringify(S.readScenarios("bq-a").scenarios.map(x => x.basis ?? null)))`);
+  ok("basis: quotes are kept trimmed of their quote marks, empty ones dropped, at most four, and none is stored when none was given",
+    Array.isArray(doc) && doc[0][0] === "the outbox  table already records STATUS per row" && doc[2] === null &&
+    JSON.stringify(doc[3]) === '["dead-lettering","operator alerts","x","y"]', JSON.stringify(doc));
+  const miss = lib(`const d = S.readScenarios("bq-a"), p = S.approvedPlan("bq-a"); console.log(JSON.stringify(d.scenarios.map(x => S.basisMissing(x, p))))`);
+  ok("basis: a quote is found in the plan whatever its spacing, case or quote marks; one the plan lacks is named; none given is said apart",
+    Array.isArray(miss) && miss[0].missing.length === 0 && !miss[0].none && JSON.stringify(miss[1].missing) === '["A failed delivery tries again.","Retries finish within 50 ms."]' &&
+    miss[2].none === true, JSON.stringify(miss));
+  const page = lib(`console.log(JSON.stringify(S.scenariosPage("bq-a", "k")))`);
+  const card = id => (String(page).split(`id="sc-${id}"`)[1] || "").split("</section>")[0];
+  ok("basis: the page lists each scenario's quotes and marks the ones the plan lacks, and a card with any is marked in its header",
+    /<dt>Plan basis<\/dt>/.test(card("s1")) && !/not in the plan/.test(card("s1")) && !/no basis in the plan/.test(card("s1")) &&
+    /<q>Retries finish within 50 ms\.<\/q> <span class="pill attend">not in the plan<\/span>/.test(card("s2")) && /no basis in the plan<\/span>/.test(card("s2").split("</header>")[0]) &&
+    /no basis given/.test(card("s3")), card("s2").slice(0, 400));
+  const bad = lib(`try { S.saveScenarios("bq-x", { slug: "bq-x", scenarios: [{ id: "s1", title: "t", body: "b", basis: "one" }] }); console.log(JSON.stringify("saved")); } catch (e) { console.log(JSON.stringify(e.message)); }`);
+  ok("basis: a basis that is not a list of quotes is refused", /basis is a list of at most 4 quotes/.test(bad), JSON.stringify(bad));
+  const sha = lib(`const d = S.readScenarios("bq-a"); const a = S.scenarioSha(d.scenarios[1]); console.log(JSON.stringify(a === S.scenarioSha({ ...d.scenarios[1], basis: ["other"] })))`);
+  ok("basis: it is not part of the scenario's text hash", sha === true, JSON.stringify(sha));
+  const short = lib(`console.log(JSON.stringify(S.basisMissing({ basis: ["the", "outbox table"] }, S.approvedPlan("bq-a")).missing))`);
+  ok("basis: a quote under four words counts as missing, though the plan holds it", JSON.stringify(short) === '["the","outbox table"]', JSON.stringify(short));
+  const shortPage = lib(`const d = S.readScenarios("bq-a"); d.scenarios[3].basis = ["outbox table"]; S.saveScenarios("bq-a", d); console.log(JSON.stringify(S.scenariosPage("bq-a", "k")))`);
+  const c4 = (String(shortPage).split('id="sc-s4"')[1] || "").split("</section>")[0];
+  ok("basis: the page calls a short quote too short to check, not missing from the plan", /<q>outbox table<\/q> <span class="pill attend"[^>]*>too short to check<\/span>/.test(c4) && !/>not in the plan</.test(c4), c4.slice(0, 300));
+  const drop = lib(`S.editScenario("bq-a", "s1", { title: "Quoted, renamed" }); const a = S.readScenarios("bq-a").scenarios[0].basis; S.editScenario("bq-a", "s1", { expect: "e changed" }); console.log(JSON.stringify([a, S.readScenarios("bq-a").scenarios[0].basis ?? null]))`);
+  ok("basis: a title edit keeps the quotes; a change to the expectation that brings none drops them", Array.isArray(drop) && Array.isArray(drop[0]) && drop[1] === null, JSON.stringify(drop));
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", basis: ["the outbox table already records status per row"], why: "re-quote" }] }));
+  const noise = lib(`S.markStale("bq-a", { why: "w0" }); console.log(JSON.stringify(S.reviseScenarios("bq-a", { root: ${JSON.stringify(R)} })))`);
+  ok("basis: a reviser edit that only re-quotes is not a proposal, and leaves nothing to answer", noise && noise.changes === 0 && !noise.error, JSON.stringify(noise));
+  lib(`S.markCurrent("bq-a"); console.log("1")`);
+  // The reviser keeps the same rules, and an accepted proposal brings its basis.
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s2", expect: "e2", basis: ["A failed delivery tries again."], why: "w" }] }));
+  const rv = lib(`S.markStale("bq-a", { why: "w" }); const x = S.reviseScenarios("bq-a", { root: ${JSON.stringify(R)} }); const p = S.readRevisions("bq-a").proposals; S.resolveProposal("bq-a", p[0].pid, true); console.log(JSON.stringify({ x, basis: S.readScenarios("bq-a").scenarios[1].basis }))`);
+  const rp = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("basis: the reviser is given the same rules and asked for quotes, and accepting its edit applies its basis",
+    rv.x && rv.x.changes === 1 && JSON.stringify(rv.basis) === '["A failed delivery tries again."]' && /Name no command, flag, function, file or page/.test(rp.prompt) &&
+    /gives basis: 1 to 4 sentences from the live plan/.test(rp.prompt), JSON.stringify(rv));
+}
+
+// A miss the judge blames on the world it was given is harness; on a
+// second miss in a row of the same text the builder reads what it saw.
+if (want("scenarios: whose miss, and what the judge saw")) {
+  const R = path.join(TMP, "sw-root"), SEALED = path.join(TMP, "sw-sealed"), OUT = path.join(TMP, "sw-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "a"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FSC = path.join(OUT, "scores.json"), FLOG = path.join(OUT, "prompts.jsonl");
+  const FAKE = path.join(TMP, "sw-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, schema: args[args.indexOf("--json-schema") + 1] || "" }) + "\\n");
+let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+const scores = JSON.parse(fs.readFileSync(${JSON.stringify(FSC)}, "utf8")).map(x => {
+  fs.mkdirSync(path.join(ev, x.id), { recursive: true }); fs.writeFileSync(path.join(ev, x.id, "run.log"), "ok\\n");
+  return { reason: "sealed reason", kind: "cli", evidence: [{ path: x.id + "/run.log" }], ...x }; });
+const out = { scores };
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const WENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_ROOT: R, DEEP_PLAN_SANDBOX_EXEC: "" };
+  delete WENV.CLAUDECODE;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: WENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  lib(`S.saveScenarios("sw", { slug: "sw", version: 1, scenarios: [
+    { id: "s1", title: "Mocked", body: "open the list", expect: "rows" },
+    { id: "s2", title: "Listed", body: "open the list", expect: "three rows" },
+    { id: "s3", title: "Echoed", body: "run the outbox twice and count the rows", expect: "one row" },
+    { id: "s4", title: "Wordy", body: "b", expect: "e" }] }, { by: "writer" }); console.log("1")`);
+  const LONG = "The page " + "kept loading and showed a spinner ".repeat(8) + "until the end.";
+  const scores = (saw2 = "The list showed two rows and no error message.") => fs.writeFileSync(FSC, JSON.stringify([
+    { id: "s1", score: 0.2, cause: "product", world: true, saw: "The demo data had no rows to show." },
+    { id: "s2", score: 0.3, cause: "product", saw: saw2 },
+    { id: "s3", score: 0.3, cause: "product", saw: "I run the outbox twice and count the rows, and saw two." },
+    { id: "s4", score: 0.3, cause: "product", saw: LONG }]));
+  const run = () => spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "sw", "--full"], { encoding: "utf8", env: WENV, cwd: R });
+  const last = () => lib(`console.log(JSON.stringify(S.lastVerdict("sw").scores))`);
+  scores();
+  let r = run();
+  const v1 = last();
+  const p1 = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("saw: the judge is asked for world and a saw line of observed behavior only, and its schema has both",
+    /world: true when what fell short was the world you were given/.test(p1.prompt) && /never repeat the scenario's steps or what it expects/.test(p1.prompt) &&
+    /"world":\{"type":"boolean"\}/.test(p1.schema) && /"saw":\{"type":"string"\}/.test(p1.schema), p1.schema.slice(0, 300));
+  ok("saw: a product miss the judge says the world caused is recorded and printed as harness",
+    /0\.20 {2}s1 {2}Mocked {2}\[harness\]/.test(r.stdout) && v1[0].cause === "harness" && v1[0].world === true, r.stdout + JSON.stringify(v1[0]));
+  ok("saw: on a first miss the builder gets no saw line, and the verdict keeps it unshown",
+    r.status === 1 && !/saw \(/.test(r.stdout) && !/two rows/.test(r.stdout) && v1[1].saw === "The list showed two rows and no error message." && !v1[1].sawShown, r.stdout);
+  ok("saw: a saw line that repeats six words in a row from the steps or expectation is dropped",
+    v1[2].saw === undefined, JSON.stringify(v1[2]));
+  ok("saw: a long saw line is cut to 200 characters", typeof v1[3].saw === "string" && v1[3].saw.length <= 200 && v1[3].saw.endsWith("…"), JSON.stringify(v1[3].saw));
+  r = run();
+  const v2 = last();
+  ok("saw: on a second miss in a row of the same text the builder reads the saw line, and the verdict says it was shown",
+    /0\.30 {2}s2 {2}Listed {2}\[product\]\n {8}saw \(its second miss in a row\): The list showed two rows and no error message\./.test(r.stdout) && v2[1].sawShown === true &&
+    !/sealed reason/.test(r.stdout), r.stdout);
+  ok("saw: a dropped saw line is never shown, even on a repeat", !/Echoed[^\n]*\n {8}saw/.test(r.stdout), r.stdout);
+  lib(`S.editScenario("sw", "s2", { expect: "three rows, in order" }); console.log("1")`);
+  r = run();
+  ok("saw: after the scenario's text changes, its next miss is a first miss again", !/Listed[^\n]*\n {8}saw/.test(r.stdout) && !last()[1].sawShown, r.stdout);
+  const firstPage = lib(`console.log(JSON.stringify(S.scenariosPage("sw", "k")))`);
+  ok("saw: the page says when a saw line was not shown to the builder", /What the judge saw:<\/span> The list showed two rows[^<]*<span class="pill">not shown to the builder/.test(firstPage), "");
+  // A world miss with no cause is harness; a run where the scenario was not judged is not a first miss.
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, world: true, saw: "Nothing to list." }, { id: "s2", score: 0.3, cause: "product", saw: "Ordered wrong." },
+    { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product", saw: "Привет мир это очень длинная фраза здесь" },
+    { id: "s5", score: 0.3, cause: "product", saw: "画面に一覧が表示されて保存ボタンを押すと消えました" }]));
+  lib(`const d = S.readScenarios("sw"); d.scenarios[3].body = "Привет мир это очень длинная фраза здесь и там"; d.scenarios.push({ id: "s5", title: "Kana", body: "一覧が表示されて保存ボタンを押すと", expect: "e" }); S.saveScenarios("sw", d); console.log("1")`);
+  r = run();
+  const v4 = last();
+  ok("saw: a world miss with no cause is harness, and a saw line in another script that echoes the steps is dropped too",
+    v4[0].cause === "harness" && v4[3].saw === undefined && v4[4] && v4[4].saw === undefined, JSON.stringify([v4[0], v4[3], v4[4]]));
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, cause: "product", saw: "x" }, { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product" }]));
+  run();
+  const un = last()[1];
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, cause: "product" }, { id: "s2", score: 0.3, cause: "product", saw: "Rows came out of order." }, { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product" }]));
+  r = run();
+  ok("saw: a run where the scenario went unscored is not a first miss, so the next judged miss shows no saw line",
+    un.cause === "unscored" && !/Rows came out of order/.test(r.stdout) && !last()[1].sawShown, r.stdout);
+  fs.writeFileSync(FSC, JSON.stringify([{ id: "s1", score: 0.2, cause: "product", world: true }, { id: "s2", score: 0.3, cause: "product", saw: "Ordered wrong." }, { id: "s3", score: 0.3, cause: "product" }, { id: "s4", score: 0.3, cause: "product" }]));
+  run();
+  const page = lib(`console.log(JSON.stringify(S.scenariosPage("sw", "k")))`);
+  ok("saw: the person's page shows each saw line, whether the builder saw it, and the world note",
+    /What the judge saw:<\/span> Ordered wrong\. <span class="pill attend">shown to the builder \(a second miss in a row\)/.test(page) &&
+    /said the world it was given fell short/.test(page), String(page).slice(0, 200));
+}
+
+// A scenarios check that cannot give a verdict waits and starts no judge;
+// with no ids it goes last and starts only once the others passed; the
+// model call is retried on the network, never on an expired sign-in.
+if (want("scenarios: a check that cannot give a verdict waits")) {
+  const R = path.join(TMP, "wt5-root"), SEALED = path.join(TMP, "wt5-sealed"), OUT = path.join(TMP, "wt5-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [{ id: "t", kind: "test", run: "test -f ok" },
+    { id: "v", kind: "test", tier: "expensive", steps: [{ acquire: "make-variant" }, { run: "true" }] }] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  fs.writeFileSync(path.join(R, ".gitignore"), "ok\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const CALLS = path.join(OUT, "calls.jsonl"), MODE = path.join(OUT, "mode");
+  const FAKE = path.join(TMP, "wt5-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+const tools = args[args.indexOf("--tools") + 1];
+fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ tools }) + "\\n");
+let mode = ""; try { mode = fs.readFileSync(${JSON.stringify(MODE)}, "utf8").trim(); } catch {}
+const n = fs.readFileSync(${JSON.stringify(CALLS)}, "utf8").trim().split("\\n").length;
+if (mode === "auth") { console.error("Not logged in · Please run /login"); process.exit(1); }
+if (mode === "flaky" && n === 1) { console.error("API Error: 529 overloaded_error"); process.exit(1); }
+if (mode === "down") { console.error("getaddrinfo ENOTFOUND api.anthropic.com"); process.exit(1); }
+if (mode === "bare500") { console.error("the page answered 500 to the form"); process.exit(1); }
+if (mode === "hang") { fs.writeFileSync(${JSON.stringify(path.join(OUT, "hang.pid"))}, String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300000); }
+let out;
+if (/You revise acceptance scenarios/.test(input)) out = { changes: [{ action: "edit", id: "s1", expect: "two", why: "amend" }] };
+else if (tools === "") out = { scenarios: [{ id: "s1", title: "One", body: "b", expect: "e", basis: ["x y z w"] }] };
+else {
+  let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+  const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+  fs.mkdirSync(path.join(ev, "s1"), { recursive: true }); fs.writeFileSync(path.join(ev, "s1", "run.log"), "ok\\n");
+  out = { scores: [{ id: "s1", score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: "s1/run.log" }] }] };
+}
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const WENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_SANDBOX_EXEC: "", DEEP_PLAN_RETRY_MS: "10" };
+  delete WENV.CLAUDECODE;
+  const sc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: WENV, cwd: R });
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: WENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  const calls = () => { try { return fs.readFileSync(CALLS, "utf8").trim().split("\n").filter(Boolean).length; } catch { return 0; } };
+  const stOf = () => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "wt5.json"), "utf8"));
+  const chk = () => stOf().increments[0].checks["scenarios-scenarios"];
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "wt5", review: { increments: "none", delivery: false } });
+  for (const d of s.deliverables) { d.checks = [{ kind: "scenarios" }, { kind: "test", recipe: "t" }]; d.files = []; }
+  sc("render", tmpSpec(s), "--root", R);
+  const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "wt5.key.json"), "utf8"));
+  sc("grade", "wt5", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  sc("go", "wt5", "1");
+
+  // No scenarios: waits, starts nothing, does not count.
+  let r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  const rows = JSON.parse(sc("status", "--json").stdout || "[]");
+  const shown = ((Array.isArray(rows) ? rows : []).find(x => x.slug === "wt5") || {}).checksOutstanding || [];
+  ok("waits: with no scenarios the check starts no judge, says why, and does not count toward the retry cap",
+    calls() === 0 && /⏸️ scenarios-scenarios waits — no scenarios yet/.test(r.stdout) && chk().status === "fail" && !chk().fails && chk().ran.code === 3, r.stdout + r.stderr);
+  ok("waits: status --json, check list and the log call it waiting, never failed",
+    (shown.find(c => c.id === "scenarios-scenarios") || {}).status === "waiting" &&
+    /⏸️ scenarios-scenarios {2}\[scenarios\] waiting — no scenarios yet/.test(sc("check", "list", "wt5", "1").stdout) &&
+    stOf().log.some(l => /check waits: increment 1 scenarios-scenarios/.test(l.what || l)) && !stOf().log.some(l => /check fail: increment 1 scenarios-scenarios/.test(l.what || l)),
+    JSON.stringify(shown));
+  const wpage = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wt5.working.html"), "utf8");
+  const wrow = (wpage.split('title="check scenarios-scenarios">')[1] || "").split("</li>")[0];
+  ok("waits: the working page draws it with the waiting mark, not the failed one", /M4\.8 4\.2v3\.6/.test(wrow) && !/fill="var\(--bad\)"/.test(wrow), wrow.slice(0, 300));
+  const row5 = (Array.isArray(rows) ? rows : []).find(x => x.slug === "wt5") || {};
+  ok("waits: the one-word summary for older readers says pending, not fail",
+    (row5.obsOutstanding || [])[0]?.status === "pending" && (row5.increments || [])[0]?.obs === "pending", JSON.stringify({ o: row5.obsOutstanding, i: (row5.increments || [])[0]?.obs }));
+
+  // Uncommitted tracked files: waits.
+  sc("scenarios", "write", "wt5");
+  const before = calls();
+  fs.writeFileSync(path.join(R, "app.txt"), "v2\n");
+  r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  ok("waits: with tracked files uncommitted it starts no judge and names them",
+    calls() === before && /tracked files are not committed \(app\.txt\)/.test(r.stdout) && !chk().fails, r.stdout);
+  execSync(`git checkout -q app.txt`, { cwd: R });
+  execSync(`git mv app.txt "a b.txt"`, { cwd: R });
+  r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  ok("waits: a staged rename is named by its new name, unquoted",
+    calls() === before && /tracked files are not committed \(a b\.txt\)/.test(r.stdout), r.stdout);
+  execSync(`git mv "a b.txt" app.txt`, { cwd: R });
+
+  // Revisions waiting on the person: waits.
+  lib(`S.markStale("wt5", { why: "amend" }); S.reviseScenarios("wt5", { root: ${JSON.stringify(R)} }); console.log("1")`);
+  const b2 = calls();
+  r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  ok("waits: with revisions waiting on the person it starts no judge", calls() === b2 && /1 proposed revision\(s\) after an amend wait for the person/.test(r.stdout), r.stdout);
+  lib(`S.markCurrent("wt5"); console.log("1")`);
+
+  // No ids: the scenarios check goes last, held while another check fails.
+  const b3 = calls();
+  r = sc("check", "run", "wt5", "1", "--inline");
+  ok("order: with no ids the scenarios check is not started while another check of the run failed, and says so",
+    calls() === b3 && /❌ test-t fail/.test(r.stdout) && /scenarios-scenarios not started: 1 other check\(s\) of this run did not pass/.test(r.stdout) &&
+    r.stdout.indexOf("test-t") < r.stdout.indexOf("scenarios-scenarios not started"), r.stdout);
+  fs.writeFileSync(path.join(R, "ok"), "");
+  r = sc("check", "run", "wt5", "1", "--inline");
+  ok("order: once the others pass, the same run starts the judge", calls() === b3 + 1 && /✅ test-t pass/.test(r.stdout) && chk().status === "pass", r.stdout + r.stderr);
+
+  // No ids: a check waiting on a person's acquire step holds the judge too.
+  const sv = JSON.parse(JSON.stringify(spec));
+  Object.assign(sv, { slug: "wt5v", review: { increments: "none", delivery: false } });
+  for (const d of sv.deliverables) { d.checks = [{ kind: "scenarios" }, { kind: "test", recipe: "v" }]; d.files = []; }
+  sc("render", tmpSpec(sv), "--root", R);
+  const keyv = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "wt5v.key.json"), "utf8"));
+  sc("grade", "wt5v", ...Object.entries(keyv.answers).map(([q, v]) => `${q}=${v.letter}`));
+  sc("go", "wt5v", "1");
+  const b4 = calls();
+  r = sc("check", "run", "wt5v", "1", "--inline");
+  ok("order: a check that needs a person's variant holds the judge as well",
+    calls() === b4 && /needs a variant/.test(r.stdout) && /scenarios-scenarios not started: 1 other check\(s\) of this run wait on a person's step/.test(r.stdout), r.stdout);
+
+  // The model call: retried on a transient error, not on an expired sign-in.
+  const write = () => lib(`console.log(JSON.stringify(S.writeScenarios("wt5", { root: ${JSON.stringify(R)} })))`);
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "flaky");
+  let w = write();
+  ok("retry: a model call that failed on an overloaded service is tried again, and succeeds", calls() === 2 && w && w.doc, JSON.stringify(w).slice(0, 300));
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "down");
+  w = write();
+  ok("retry: a network failure is tried three times in all, then says why", calls() === 3 && /ENOTFOUND/.test(w.error || ""), JSON.stringify(w));
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "auth");
+  w = write();
+  ok("retry: an expired sign-in is not retried, and says how to sign in", calls() === 1 && /claude is not signed in[^]*\/login/.test(w.error || ""), JSON.stringify(w));
+  // Every try shares the one timeout: none starts with under a minute left,
+  // and beforeRetry runs before each retry.
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "down");
+  w = lib(`console.log(JSON.stringify(S.runClaude({ prompt: "x", timeoutS: 30 })))`);
+  ok("retry: a call whose timeout has under a minute left is not retried", calls() === 1 && /ENOTFOUND/.test(w.error || ""), JSON.stringify(w));
+  const MARK = path.join(OUT, "before-retry");
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "flaky");
+  w = lib(`const fs = await import("fs"); console.log(JSON.stringify(S.runClaude({ prompt: "x", timeoutS: 900, beforeRetry: () => fs.appendFileSync(${JSON.stringify(MARK)}, "r") })))`);
+  ok("retry: beforeRetry runs once before the retry, so the judge can empty its evidence",
+    calls() === 2 && w.ok && w.retried === 1 && fs.readFileSync(MARK, "utf8") === "r", JSON.stringify(w).slice(0, 300));
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "bare500");
+  w = lib(`console.log(JSON.stringify(S.runClaude({ prompt: "x", timeoutS: 900 })))`);
+  ok("retry: a bare status number in the run's own text is not taken for the API's", calls() === 1 && !w.ok, JSON.stringify(w));
+  // A claude in a group of its own is ended when the process that started it dies.
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  fs.writeFileSync(MODE, "hang"); fs.rmSync(path.join(OUT, "hang.pid"), { force: true });
+  const host = spawn("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; S.runClaude({ prompt: "x", timeoutS: 900, group: true })`], { env: WENV, stdio: "ignore" });
+  const t0 = Date.now(); while (!fs.existsSync(path.join(OUT, "hang.pid")) && Date.now() - t0 < 15000) spawnSync("sleep", ["0.2"]);
+  const hung = Number((() => { try { return fs.readFileSync(path.join(OUT, "hang.pid"), "utf8"); } catch { return "0"; } })());
+  host.kill("SIGKILL");
+  const t1 = Date.now(); while (hung && alive(hung) && Date.now() - t1 < 10000) spawnSync("sleep", ["0.2"]);
+  ok("group: when the process that started claude is killed, the watcher ends claude's group", hung > 0 && !alive(hung), `pid ${hung}`);
+  if (hung && alive(hung)) try { process.kill(hung, "SIGKILL"); } catch {}
+  fs.writeFileSync(MODE, "");
 }
 
 // The judge keeps the scripts it drove with; the person promotes a passing
