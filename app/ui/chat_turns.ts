@@ -12,7 +12,7 @@ import type { Chat, ExtItem, Tool } from "./chat_model";
 import {
   chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, rangeText, reviewTitle, sizeText, snapNote, snapOf,
   stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGE_TYPES, SCOPES, STASH_KEY,
-  atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageText, REF_KINDS, USAGE_WARN,
+  atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REF_KINDS, USAGE_WARN,
   visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath,
   type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_turns_model";
@@ -373,11 +373,10 @@ export function chatTurns(host: ChatHost): ChatExt {
 
   const drawUsage = (): Node[] => {
     const u = usageOf.get(surface)?.u;
-    const text = u ? usageText(u, Date.now() / 1000) : null;
-    if (!u || !text) return [];
-    const pct = Math.min(100, Math.max(0, Math.round(u.pct)));
+    const r = u ? usageParts(u, Date.now() / 1000) : null;
+    if (!u || !r) return [];
     const at = new Date(u.resets * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    return [piePart(pct / 100, `${pct}%`, `Five-hour usage: ${pct}% used, ${text.replace(/^5h \d+% · /, "")} (at ${at})`, u.pct >= USAGE_WARN)];
+    return [piePart(r.pct / 100, `${r.pct}%`, `Five-hour usage: ${r.pct}% used, resets in ${r.left} (at ${at})`, u.pct >= USAGE_WARN)];
   };
 
   const say = (m: string) => {

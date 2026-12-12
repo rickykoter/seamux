@@ -392,16 +392,16 @@ export function usageOfLimits(v: unknown): Usage | null {
 /** At this share the chip turns amber. */
 export const USAGE_WARN = 80;
 
-/** The chip's words, "5h 42% · resets in 2h 10m", or null once the reset
- *  has passed (the window started over and nothing newer is known). */
-export function usageText(u: Usage, nowS: number): string | null {
-  const left = Math.round(u.resets - nowS);
-  if (left <= 0) return null;
-  const mins = Math.max(1, Math.ceil(left / 60));
+/** The pie's reading: the percent used (kept within 0-100) and the time to
+ *  the reset ("2h 10m"), or null once the reset has passed (the window
+ *  started over and nothing newer is known). */
+export function usageParts(u: Usage, nowS: number): { pct: number; left: string } | null {
+  const secs = Math.round(u.resets - nowS);
+  if (secs <= 0) return null;
+  const mins = Math.max(1, Math.ceil(secs / 60));
   const h = Math.floor(mins / 60);
   const m = mins % 60;
-  const pct = Math.min(100, Math.max(0, Math.round(u.pct)));
-  return `5h ${pct}% · resets in ${h ? `${h}h ${m}m` : `${m}m`}`;
+  return { pct: Math.min(100, Math.max(0, Math.round(u.pct))), left: h ? `${h}h ${m}m` : `${m}m` };
 }
 
 // ---- visual replies (seamux chat-visual's show tool) ----

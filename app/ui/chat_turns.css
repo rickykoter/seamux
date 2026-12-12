@@ -104,8 +104,6 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 .turn-at-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-at-d { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); color: var(--ef-text-faint); }
 
-/* The five-hour usage, in the status line; amber from 80%. */
-
 /* A visual reply (chat-visual's show): its own card, open in the feed, with
    the page in a sandboxed frame on a white ground, as a page would be. */
 .turn-visual { flex-shrink: 0; margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
