@@ -171,7 +171,19 @@
       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .sheet { --head-mix: 6%; } :root:not([data-theme="dark"]) .sheet.ws-near-attend { --head-mix: 4%; } }
       :root[data-theme="light"] .sheet { --head-mix: 6%; }
       :root[data-theme="light"] .sheet.ws-near-attend { --head-mix: 4%; }
-      .sheet[style*="--ws-raw"] { --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg)); }
+      .sheet[style*="--ws-raw"] {
+        --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg));
+        /* Workspace-tinted focus: chroma-capped and blended toward the quiet edge
+           so primary workspace colours (Red, Blue, Green) colour-coat focus rings
+           and borders without turning harsh or neon. */
+        --ws-focus: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.095) h) 74%, var(--ef-line2));
+        --ws-focus-glow: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.11) h) 20%, transparent);
+        --role-focus: var(--ws-focus);
+      }
+      .sheet.ws-near-attend[style*="--ws-raw"] {
+        --ws-focus: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.075) h) 64%, var(--ef-line2));
+        --ws-focus-glow: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.085) h) 15%, transparent);
+      }
       /* A colour near "needs you" amber (tiles.ts nearAttend) wears its marks
          as lines: a double rule for the band, hollow swatches, a double ring
          on its board card, a dotted collar. Solid amber stays the one thing
@@ -246,7 +258,7 @@
       .sheet-tabmenu-item.on { border-left-color: var(--accent); }
       .sheet-tabmenu-item .sheet-tab-name { flex: 0 1 auto; }
       .sheet-tab kbd, .sheet-tab-kind, .sheet-tab-dot { flex: none; }
-      .sheet-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+      .sheet-tab:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
       /* Sans, so the O of Other is not read as a zero. */
       .sheet-tab kbd { font: var(--fs-1) -apple-system, system-ui, sans-serif; color: var(--muted); padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
       /* Each chip's key while the column has room for it; the Wake's always. */
@@ -356,7 +368,7 @@
       .sheet-chat-tabs-nav.next { right: 0; }
       .sheet-chat-tabs-nav[hidden] { display: none; }
       .sheet-chat-tabs-nav:hover, .sheet-chat-tabs-nav:focus-visible { background: var(--on); border-color: var(--line2); }
-      .sheet-chat-tabs-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+      .sheet-chat-tabs-nav:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
       .sheet-chat-tabs-nav svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
       .sheet-chat-tabs::-webkit-scrollbar { display: none; }
       .sheet-chat-tabs.clip-r { mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); }
@@ -368,7 +380,7 @@
       }
       .sheet-chat-tab:hover { background: var(--card); color: var(--fg); }
       .sheet-chat-tab.on { background: var(--card); border-color: var(--line); color: var(--fg); }
-      .sheet-chat-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+      .sheet-chat-tab:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -1px; }
       .sheet-chat-tab svg { flex: none; width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
       .sheet-chat-tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
       .sheet-chat-tab.needs_input .sheet-chat-tab-dot { background: var(--ask); }
@@ -439,7 +451,11 @@
       .term-slot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
       .term-slot[hidden] { display: none; }
       .native-term { flex: 1; min-height: 0; padding: var(--term-pad); background: var(--pane-bg-or); position: relative; }
-      .native-term.focused { box-shadow: inset 0 0 0 2px var(--term-ring, var(--accent)); }
+      .native-term.focused {
+        box-shadow:
+          inset 0 0 0 1px var(--ws-focus, var(--term-ring, var(--accent))),
+          inset 0 0 0 3px var(--ws-focus-glow, color-mix(in oklab, var(--term-ring, var(--accent)) 18%, transparent));
+      }
       .native-term .xterm { height: 100%; }
       .sheet-chat-body[hidden] { display: none; }
       .sheet-chat-code { align-self: center; }
@@ -490,7 +506,7 @@
       .dock-new:focus-visible, .tuck-btn:focus-visible, .tuck-item:focus-visible, .tuck-chip:focus-visible,
       .menu-item:focus-visible, .sheet-tabmenu-item:focus-visible, .sheet-chat-more-item:focus-visible, .sheet-kin-menu-item:focus-visible, .pb-btn:focus-visible, .ph-btn:focus-visible, .ps-btn:focus-visible,
       .newws-source-x:focus-visible, .rc-passed > summary:focus-visible, .sheet-btn:focus-visible, .r-rail-stage:focus-visible {
-        outline: 2px solid var(--accent); outline-offset: -2px;
+        outline: 2px solid var(--role-focus); outline-offset: -2px;
       }
       /* Press: a control dips a little while held and springs back on
          release, so a click is felt before its result lands. Transform only,
