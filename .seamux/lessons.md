@@ -90,12 +90,6 @@ from: bosun-gh-tls (correction c9ae3487e), 2026-11-23
 
 At the start of a plan, run deep-plan notes and read every open note filed under its slug: the session-start hook's note list can be cut off, and a note placed on the plan can go unread until the person asks.
 
-## L16
-applies: **
-from: links-open-in-place (correction cfd5ec4ef), 2026-11-23
-
-The scenarios judge scores every scenario of the plan at each check: put the scenarios check on the last increment only, and prove earlier increments by recipes and a try on the harness.
-
 ## L17
 applies: **/page/**, **/serve.mjs, app/ui/**
 from: chartroom (correction cf3e45ed2), 2026-11-25; chartroom (correction c62fdcbf1), 2026-11-25
@@ -107,18 +101,6 @@ applies: .seamux/verify.json, deep-plan/packs/**
 from: chartroom inc 7 (retry ca94ce4f9), 2026-11-25
 
 A recipe in .seamux/verify.json with a pack mark is the pack's: change the pack's copy too (bump its version and re-stamp with pack update, dropping a stale stamp so it is re-adopted), or the deep-plan probe's pack check fails.
-
-## L19
-applies: **
-from: ship-and-land inc 7 (retry c8222cfe3), 2026-11-26; share-guest-pages inc 3 (retry c8293a381), 2026-12-05; chat-pane (correction cd5c00217), 2026-12-09
-
-When a scenarios check misses a scenario for a product cause and prints no hint, ask the person for the judge's reason before the next try, and check whether the scenario asks for more than the plan promises. If it does, amend the plan to state what it promises, then run deep-plan scenarios revise so the writer proposes the scenario edit for the person. A fix that looks clean on your own data proves little: the judge builds its own world (a temp HOME, /private/var paths, system tools).
-
-## L20
-applies: **
-from: ship-and-land (correction ceb39cb67), 2026-11-26
-
-Commit the increment before running a scenarios check: the judge scores a throwaway worktree at HEAD, not the working tree.
 
 ## L21
 applies: **
@@ -155,12 +137,6 @@ applies: app/crates/**, crew/**
 from: remove-cmux inc 10 (retry cd1a45226), 2026-12-05
 
 When a behavior moves off a retired backend, carry over how that backend recorded the fact it acts on (cmux's custom_title for a person's title), not a guess from other fields. A guess fails on records written without the mark.
-
-## L27
-applies: **
-from: harness-vendors inc 10 (correction c8fddd218), 2026-12-06
-
-deep-plan check run <slug> <n> with no check id also starts that increment's scenarios check, which spends real tokens. While a scenarios check waits on the person's review or word, run the other checks by id.
 
 ## L28
 applies: **
