@@ -89,8 +89,6 @@ const AT_ONCE = 2;
 
 const isCode = (t: string) => t === "add" || t === "del" || t === "ctx";
 
-const TAB_ICON = "M1.5 3.5h9v7h-9zM1.5 3.5V2h4v1.5M7 6.5h2M7 8.5h2";
-
 const VISUAL_ICON = "M1.5 10.5h9M2.5 8.5v-2M5 8.5v-5M7.5 8.5v-3.5M10 8.5v-6";
 
 /** One visual card, kept across redraws so its frame is not rebuilt: what
@@ -111,8 +109,6 @@ export function chatTurns(host: ChatHost): ChatExt {
   const cards = new Map<string, Card>();
   /** Visual cards by tool entry key. */
   const visuals = new Map<string, VisCard>();
-  /** Subagent "Open as tab" rows cached by tool key so in-place patching keeps the button. */
-  const agentRows = new Map<string, { sig: string; row: HTMLElement }>();
   // A visual's page says its height; the card whose frame sent it takes it.
   // The app no longer keeps a page: the card puts it again.
   window.addEventListener("message", (e) => {
@@ -616,7 +612,6 @@ export function chatTurns(host: ChatHost): ChatExt {
     closeAt();
     showSugg();
     cards.clear();
-    agentRows.clear();
     opened.clear();
     waiting.length = 0;
     sel = null;
@@ -1123,28 +1118,16 @@ export function chatTurns(host: ChatHost): ChatExt {
   }
 
   return {
-    tool(t, c) {
+    agentTab(t, c) {
       here();
       // A subagent's live transcript, in the Sheet beside the chat: crew's
-      // /agent page, as a board row opens it.
+      // /agent page, as a board row opens it. Its lane's "Open as tab".
       const path = agentPath(c.session, c.tasks, t);
-      if (!path) {
-        agentRows.delete(t.key);
-        return [];
-      }
+      if (!path) return null;
       // The call's own description, as the board's row names it; a task's
       // description changes as it runs.
       const title = String(t.input.description || t.task?.description || "Subagent").slice(0, 80);
-      const sig = `${path}\n${title}`;
-      const had = agentRows.get(t.key);
-      if (had && had.sig === sig) return [had.row];
-      const b = button("turn-review turn-agent-tab", "", `agent-tab:${t.key}`, "Open the subagent's live transcript beside the chat");
-      b.append(icon(TAB_ICON), document.createTextNode("Open as tab"));
-      b.addEventListener("click", () => void openPage(path, title));
-      const row = el("div", "turn-agent-row");
-      row.append(b);
-      agentRows.set(t.key, { sig, row });
-      return [row];
+      return () => void openPage(path, title);
     },
     toolCard(t) {
       here();

@@ -17,6 +17,8 @@ import {
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
 import { GLYPH, ShellPart } from "./chat_shell_view";
+import { LanesView } from "./chat_lanes";
+import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
 import { ringPart, stackPart } from "./chat_glyphs";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
@@ -54,6 +56,9 @@ export interface ChatExt {
   toolCard?(t: Tool, c: Chat): HTMLElement | null;
   /** Whether an entry must stay outside a turn's folded activity row. */
   standalone?(it: Item): boolean;
+  /** Opens a subagent's live transcript beside the chat, for its lane's
+   *  "Open as tab"; null when it has none. */
+  agentTab?(t: Tool, c: Chat): (() => void) | null;
   /** A key in the composer, before the view's own: true when taken. */
   key?(e: KeyboardEvent): boolean;
   /** The text about to be sent: what to send instead. */
@@ -598,6 +603,12 @@ export class ChatView {
   private pinSizes = new ResizeObserver(() => this.syncPinOverflow());
   /** a chat pane's turn extras, through the seam. */
   private ext: ChatExt;
+  /** The lanes blocks the agents of one message draw as (chat_lanes.ts),
+   *  each by its block key, and the block each spawn call sits in. */
+  private lanes: LanesView;
+  private laneEls = new Map<string, HTMLElement>();
+  private laneOf = new Map<string, HTMLElement>();
+  private lanePending = 0;
 
   constructor() {
     this.feed.setAttribute("role", "log");
@@ -637,6 +648,14 @@ export class ChatView {
     this.cmdBtn.addEventListener("click", () => {
       this.setCmd(!this.cmdMode);
       this.box.focus();
+    });
+    this.lanes = new LanesView({
+      item: (it) => this.item(it),
+      update: (was, it) => this.updateNode(was, it),
+      opener: (t) => this.ext.agentTab?.(t, this.c) ?? null,
+      resized: () => {
+        if (this.pinned) this.stickToEnd();
+      },
     });
     const form = el("form", "chat-compose");
     this.box.rows = 1;
@@ -845,6 +864,9 @@ export class ChatView {
     this.c = fresh();
     this.nodes.clear();
     this.turnEls.clear();
+    this.laneEls.clear();
+    this.laneOf.clear();
+    this.lanes.keep(new Set());
     this.actEls.clear();
     this.actData.clear();
     this.actSigs.clear();
@@ -954,7 +976,34 @@ export class ChatView {
 
   /** Whether an entry stays outside a turn's folded activity row. */
   private keepOut(it: Item): boolean {
-    return !!this.ext.standalone?.(it) || this.standalone(it);
+    return !!this.ext.standalone?.(it) || this.standalone(it) || isSpawn(it);
+  }
+
+  /** A lanes block, drawn or patched when one of its calls changed; its
+   *  calls are drawn by it, not as entries of their own. */
+  private syncLanes(e: LanesEntry, ready: Set<string>, now: number, turn: string): HTMLElement {
+    const had = this.laneEls.get(e.key);
+    let node = had;
+    if (!node || e.tools.some((t) => ready.has(t.key) || this.laneOf.get(t.key) !== node)) {
+      node = this.lanes.sync(e, this.c);
+      if (!had) {
+        if (!this.pinned) this.unseen++;
+        this.sizes.observe(node);
+      }
+      this.laneEls.set(e.key, node);
+    }
+    for (const t of e.tools) {
+      this.laneOf.set(t.key, node);
+      this.itemTurn.set(t.key, turn);
+      this.itemInAct.delete(t.key);
+      if (ready.has(t.key)) this.drawnAt.set(t.key, now);
+      const old = this.nodes.get(t.key);
+      if (old) {
+        this.sizes.unobserve(old);
+        this.nodes.delete(t.key);
+      }
+    }
+    return node;
   }
 
   /** Draw what changed since the last frame, keeping the feed at its end
@@ -973,7 +1022,7 @@ export class ChatView {
         this.dirty.delete(key);
         continue;
       }
-      const was = this.nodes.get(key);
+      const was = this.nodes.get(key) ?? this.laneOf.get(key);
       const tk = this.itemTurn.get(key);
       const act = tk && this.itemInAct.has(key) ? this.actEls.get(tk) : undefined;
       const guard = was ?? act;
@@ -983,6 +1032,13 @@ export class ChatView {
         continue;
       }
       ready.add(key);
+    }
+
+    // A permission card coming or going can put a lane on the person (or
+    // take it off) without an event of its own: redraw the lanes.
+    if (this.c.pending.size !== this.lanePending) {
+      this.lanePending = this.c.pending.size;
+      for (const k of this.laneOf.keys()) if (this.c.index.has(k)) ready.add(k);
     }
 
     // Do not gate on this.dirtyState: a deferred running-state change still
@@ -1117,9 +1173,23 @@ export class ChatView {
           this.itemTurn.set(u.user.key, u.key);
           this.itemInAct.delete(u.user.key);
         }
+        // One message's Agent, Task and Workflow calls draw as one lanes
+        // block, where the first of them sat.
+        const lanesAt = new Map<string, LanesEntry>();
+        const inLanes = new Set<string>();
+        for (const b of blockBody(u.body)) {
+          if (b.k !== "lanes") continue;
+          lanesAt.set(b.tools[0].key, b);
+          for (const t of b.tools) inLanes.add(t.key);
+        }
         for (let i = 0; i < u.body.length; i++) {
           if (i === u.activityAt && actEl) want.push(actEl);
           const entry = u.body[i];
+          if (entry.k === "tool" && inLanes.has(entry.key)) {
+            const le = lanesAt.get(entry.key);
+            if (le) want.push(this.syncLanes(le, ready, now, u.key));
+            continue;
+          }
           if (entry.k === "out") {
             const cardEl = this.outCard(entry.item);
             if (cardEl) {
@@ -1140,6 +1210,14 @@ export class ChatView {
       }
       if (!deferRun) this.liveTurn = nextLive;
       syncChildren(f, feedNodes);
+      if (this.laneEls.size) {
+        const kept = this.lanes.prune();
+        for (const [k, n] of this.laneEls) if (!kept.has(k)) {
+          this.laneEls.delete(k);
+          this.sizes.unobserve(n);
+          for (const [t, m] of this.laneOf) if (m === n) this.laneOf.delete(t);
+        }
+      }
       for (const k of ready) this.dirty.delete(k);
     }
 

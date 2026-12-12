@@ -123,5 +123,3 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 /* Why Revert is off, said beside it. */
 .turn-revert-why { font-size: var(--fs-1); color: var(--ef-text-dim); white-space: nowrap; }
 
-/* An Agent card's way to its subagent's live transcript, in the Sheet. */
-.turn-agent-row { display: flex; padding: 4px 0 2px; }
