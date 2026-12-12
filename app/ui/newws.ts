@@ -10,7 +10,7 @@ type StepMsg = { step: string; phase: "start" | "done" | "warn" | "failed"; deta
 type Made = { path: string; branch: string; workspaceRef: string; workspaceId: string | null };
 /** One choice in the Model row (newws_app.rs ModelRow). */
 type ModelRow = { value: string; label: string; slots: string | null; claude: boolean; routed: boolean };
-const CLAUDE: ModelRow = { value: "", label: "Claude (your login)", slots: null, claude: true, routed: false };
+const CLAUDE: ModelRow = { value: "", label: "Claude Opus (your login)", slots: null, claude: true, routed: false };
 
 const STEPS: Record<string, string> = {
   fetch: "Fetch origin",

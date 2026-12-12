@@ -467,6 +467,11 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.remote = remoteFrom(e, c.remote);
       ch.state = true;
       return;
+    case "effort":
+      // The level claude applies, as the relay read it.
+      c.effort = str(e.level);
+      ch.state = true;
+      return;
     case "commands":
       c.commands = Array.isArray(e.commands) ? (e.commands as Command[]) : [];
       ch.state = true;

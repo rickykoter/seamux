@@ -42,10 +42,14 @@ pub struct ModelRow {
     routed: bool,
 }
 
+/// The model the form starts plain Claude on: the latest Opus. A profile
+/// keeps its own model, and the chat's model pill changes it after.
+pub const CLAUDE_MODEL: &str = "opus";
+
 /// The Model row's choices for a repo: Claude on your login, then each
 /// profile, then each other harness that is installed (D7).
 pub fn model_rows(reg: &crew_core::harness::Registry, installed: &dyn Fn(&crew_core::harness::Harness) -> bool) -> Vec<ModelRow> {
-    let mut rows = vec![ModelRow { value: String::new(), label: "Claude (your login)".into(), slots: None, claude: true, routed: false }];
+    let mut rows = vec![ModelRow { value: String::new(), label: "Claude Opus (your login)".into(), slots: None, claude: true, routed: false }];
     for p in &reg.profiles {
         let pick = crew_core::harness::Pick { harness: reg.harness("claude").unwrap_or(&reg.harnesses[0]), profile: Some(p) };
         let slots = p.slots.iter().map(|(s, m)| format!("{s} → {m}")).collect::<Vec<_>>().join(", ");
@@ -157,6 +161,8 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
         prompt: form.prompt,
         sandbox,
         remote: form.remote,
+        // Plain Claude starts on Opus; a harness or profile on its own.
+        model: (form.harness.as_deref().is_none_or(|h| h.trim().is_empty()) && form.profile.as_deref().is_none_or(|p| p.trim().is_empty())).then(|| CLAUDE_MODEL.to_string()),
         harness: some(form.harness),
         profile: some(form.profile),
         chat: form.chat.unwrap_or_else(|| crew_core::harness::new_session_view() == "chat"),
@@ -205,7 +211,7 @@ mod tests {
         let rows = model_rows(&reg, &|h| h.name == "opencode");
         let vals: Vec<&str> = rows.iter().map(|r| r.value.as_str()).collect();
         assert_eq!(vals, ["", "profile:lab", "profile:plain", "harness:opencode"], "agy isn't installed, so it isn't offered");
-        assert_eq!(rows[0].label, "Claude (your login)");
+        assert_eq!(rows[0].label, "Claude Opus (your login)");
         let lab = &rows[1];
         assert_eq!((lab.slots.as_deref(), lab.claude, lab.routed), (Some("haiku → q, opus → g"), true, true));
         assert_eq!((rows[2].slots.clone(), rows[2].routed), (None, false), "a profile with no router keeps Remote Control");

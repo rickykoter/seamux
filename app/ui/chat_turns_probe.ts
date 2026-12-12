@@ -243,6 +243,9 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ok("sent: a message's images and a steer are kept", users[0].images?.[0].name === "dot.png" && !users[0].steer && users[1].steer === true && !users[1].images, users);
   apply(c, { op: "hello", next_seq: 5, running: false });
   ok("hello: no effort said is unknown", c.effort === "");
+  // The relay reads the level claude applies (settings, a model's own) and says when it moves.
+  apply(c, { op: "event", event: { seq: c.last + 1, kind: "effort", level: "medium" } });
+  ok("effort event: the pill shows the level claude applies", c.effort === "medium");
   ev(c, { kind: "turn_end", status: "completed" });
   ok("turn_end: idle", !c.running);
   const before = c.items.length;

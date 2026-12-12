@@ -1166,7 +1166,8 @@ export function chatTurns(host: ChatHost): ChatExt {
       }
       if (l.op === "event") {
         const e = (l as { event: { kind: string; text?: unknown; info?: unknown } }).event;
-        if (e.kind === "suggestion" && typeof e.text === "string") setSugg(c.running ? "" : e.text.trim());
+        if (e.kind === "effort") drawEffort(c);
+        else if (e.kind === "suggestion" && typeof e.text === "string") setSugg(c.running ? "" : e.text.trim());
         else if ((e.kind === "sent" || e.kind === "queued") && suggOf.has(surface)) setSugg("");
         else if (e.kind === "rate_limit") {
           const u = usageOfEvent(e.info);
