@@ -65,10 +65,10 @@ export function judgeSandbox() {
   if (!bin || !fs.existsSync(bin)) return { wrap: [], why: "this machine has no sandbox-exec" };
   const t = spawnSync(bin, ["-p", JUDGE_PROFILE, "true"], { timeout: 10000, stdio: "ignore" });
   if (t.status !== 0) return { wrap: [], why: "sandbox-exec could not apply the profile here" };
-  // Asked of the system's sandbox-exec where there is one: a stand-in that
-  // applies no profile would reach every process.
+  // Asked only of the system's sandbox-exec: a stand-in that applies no
+  // profile would reach every process and always look nested.
   const sys = "/usr/bin/sandbox-exec";
-  return { wrap: [bin, "-p", JUDGE_PROFILE], ...(nestedSandbox(fs.existsSync(sys) ? sys : bin) ? { nested: true } : {}) };
+  return { wrap: [bin, "-p", JUDGE_PROFILE], ...(fs.existsSync(sys) && nestedSandbox(sys) ? { nested: true } : {}) };
 }
 // Whether this process already runs inside a sandbox. macOS lets a nested
 // sandbox signal the processes of the sandbox around it (same-sandbox
