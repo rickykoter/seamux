@@ -468,6 +468,12 @@ export class LanesView {
       // Empty, not hidden: the cell keeps its grid column.
       r.type.textContent = l.type;
       r.track.replaceChildren(track(l));
+      // A Workflow agent's track sits on its phase's band: one tint per
+      // phase, so agents of a phase line up and the next phase reads apart.
+      r.track.className = l.phase ? `lane-track band p${(l.phase - 1) % 4}` : "lane-track";
+      const phaseTitle = l.phase ? l.tool.task?.workflow?.phases.find((p) => p.index === l.phase)?.title || `Phase ${l.phase}` : "";
+      if (phaseTitle) r.track.title = `Phase ${l.phase}: ${phaseTitle}`;
+      else r.track.removeAttribute("title");
       r.last.textContent = l.last;
       r.last.title = l.last;
       r.main.setAttribute("aria-label", `${l.label}: ${l.state === "needs" ? "waits on you" : l.state}${l.last ? `, ${l.last}` : ""}`);

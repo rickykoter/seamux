@@ -280,11 +280,20 @@ function workflowLanes(run: Tool, steps?: Map<string, Step[]>): Lane[] {
       source = "disk";
     } else {
       calls = Array.from({ length: a.toolCalls }, (_, i) => ({ key: `${a.index}:tick:${i}`, kind: "tick" as const, milestone: null, name: "", text: "", at: null, state: "ok" as const }));
+      // The stream names the newest call's tool: that tick is typed by it.
+      const newest = calls.at(-1);
+      if (newest && a.lastTool) {
+        const tests = a.lastTool === "Bash" && isTestCommand(a.lastSummary);
+        calls[calls.length - 1] = { ...newest, kind: markKind(a.lastTool), milestone: tests ? "tests" : null, name: a.lastTool, text: a.lastSummary };
+      }
       source = "count";
     }
+    // Its newest read step says what it did last, when the stream has not.
+    const step = own ? [...own].reverse().find((s) => s.kind === "tool" || !!s.text) : undefined;
+    const stepSaid = step ? (step.kind === "tool" ? `${step.name ?? "tool"}${step.summary ? ` ${step.summary}` : ""}` : (step.text ?? "").split("\n")[0]) : "";
     const last = ENDED.has(state) && (a.result || a.error) ? (a.error || a.result).split("\n")[0]
       : a.lastTool ? `${a.lastTool}${a.lastSummary ? ` ${a.lastSummary}` : ""}`
-      : state === "running" ? "starting" : "";
+      : stepSaid || (state === "running" ? "starting" : "");
     return {
       key: `${run.key}:agent:${a.index}`,
       label: a.label || a.id || `agent ${a.index}`,

@@ -82,6 +82,11 @@
 .lane-type { font-size: var(--fs-1); color: var(--ef-text-faint); white-space: nowrap; }
 .lane-track { display: flex; justify-content: flex-end; overflow: hidden; min-width: 0; }
 .lane-track-s { display: block; flex: none; overflow: visible; }
+/* Phase bands behind a Workflow agent's track: one soft tint per phase. */
+.lane-track.band { --band: var(--ef-blue); border-radius: 4px; padding: 1px 4px; background: color-mix(in oklab, var(--band) 13%, transparent); box-shadow: inset 2px 0 color-mix(in oklab, var(--band) 55%, transparent); }
+.lane-track.band.p1 { --band: var(--ef-purple); }
+.lane-track.band.p2 { --band: var(--ef-aqua); }
+.lane-track.band.p3 { --band: var(--ef-yellow); }
 .lane-took { text-align: right; font-variant-numeric: tabular-nums; color: var(--ef-text-dim); font-size: var(--fs-1); }
 .lane-last {
   padding: 0 10px 4px 32px; color: var(--ef-text-faint); font: var(--fs-1) var(--ef-mono, ui-monospace, Menlo, monospace);

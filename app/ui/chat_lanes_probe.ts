@@ -109,6 +109,7 @@ ok("took: hours", took(3_780_000) === "1h03m");
   ok("workflow: each phase holds its agent, done", b.phases.every((p) => p.lanes === 1 && p.done === 1), b.phases);
   const look = b.lanes[0];
   ok("workflow: an agent's last line is its result", look.last === "look-a", look.last);
+  ok("workflow: unread, the newest counted call is typed by the tool the stream names", look.source === "count" && look.marks.map((m) => m.milestone ?? m.kind).join(",") === "start,run,done" && look.marks[1].name === "Bash", look.marks.map((m) => [m.kind, m.name]));
   ok("workflow: an agent's end is its start plus its duration", look.end === (look.start ?? 0) + 2603, [look.start, look.end]);
   ok("workflow: the model is the lane's type", look.type === "haiku-5-5", look.type);
   ok("workflow: the summary", b.summary.startsWith("2 agents · ") && b.summary.endsWith("2 done"), b.summary);
@@ -138,6 +139,9 @@ ok("took: hours", took(3_780_000) === "1h03m");
   const pending = new Map<string, Step[]>([[liveId, [{ n: 0, kind: "tool", at: 1, name: "Read", summary: "a.ts" }]]]);
   const lm = lanesOf(entries(live)[0].tools, Date.now(), { ...opts, steps: pending }).lanes[0].marks.find((m) => m.kind === "read");
   ok("workflow: a running agent's step with no result runs", lm?.state === "run", lm?.state);
+  const liveLane = lanesOf(entries(live)[0].tools, Date.now(), { ...opts, steps: pending }).lanes[0];
+  ok("workflow: a running agent the stream names no tool for says its newest read step", liveLane.last === "Read a.ts", liveLane.last);
+  ok("workflow: with nothing read or named, it is starting", lanesOf(entries(live)[0].tools, Date.now(), opts).lanes[0].last === "starting");
   const om = lanesOf(es[0].tools, Date.now(), { ...opts, steps: new Map([[look.agentId, pending.get(liveId)!]]) }).lanes[0].marks.find((m) => m.kind === "read");
   ok("workflow: an ended agent's step with no result is over", om?.state === "ok", om?.state);
   // The run gone with its relay: an agent still running stops.
