@@ -104,10 +104,11 @@
 
 /* Background shells under the chat's composer (native.ts mounts bgstrip.ts there). */
 .chat-view { position: relative; }
-.chat-view > .pane-bgstrip { margin: 0 14px 8px; }
+/* In the composer's column (chat.css --chat-gutter), not the pane's edge. */
+.chat-view > .pane-bgstrip { margin: 0 var(--chat-gutter, 14px) 8px; }
 /* The list opens in the chat's flow, under its strip: the feed gives way, and
    the composer is never covered. */
-.chat-view > .pane-bglist { position: static; flex: none; width: auto; max-height: 40%; margin: 0 14px 8px; box-shadow: none; }
+.chat-view > .pane-bglist { position: static; flex: none; width: auto; max-height: 40%; margin: 0 var(--chat-gutter, 14px) 8px; box-shadow: none; }
 
 /* A peer's message (chat_cards.ts PeerCard): apart from the person's, and plainly another session's. */
 .flow-peer { border-style: dashed; }

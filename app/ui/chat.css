@@ -319,10 +319,12 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
    words come and go all through a turn, and a row that wrapped, or that
    appeared and went, moved the feed above it each time. What does not fit
    is cut with an ellipsis (whole in each part's title): Working keeps its
-   width and the plugins' lines give way first. */
+   width. The plugins' lines have a row of their own under the composer. */
 .chat-status { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; height: 18px; overflow: hidden; white-space: nowrap; font: var(--fs-2)/18px var(--ef-mono); color: var(--ef-text-faint); }
 .chat-status > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chat-status > .chat-busy, .chat-status > .chat-wait-st { flex: none; }
+/* Working keeps its width (the letters' 1px bob shows past its box); in a
+   pane too narrow for both, the row clips the gauges at its right end. */
+.chat-status > .chat-lead { flex: none; display: inline-flex; overflow: visible; }
 /* The gauges, pinned to the row's right end; their numbers keep one width
    per digit so a count ticking up does not nudge its neighbours. */
 .chat-status > .chat-gauges { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 12px; overflow: visible; font-variant-numeric: tabular-nums; }
@@ -338,19 +340,35 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-glyph.warn .chat-glyph-ring { stroke: var(--ef-orange); }
 .chat-glyph.warn .chat-glyph-slice { fill: var(--ef-orange); }
 @media (prefers-reduced-motion: reduce) { .chat-glyph-ring { transition: none; } }
-.chat-status > .chat-line.plug { flex-shrink: 50; min-width: 3ch; }
+/* The plugins' lines, under the composer: one row of a fixed height, kept
+   even when empty so a line appearing never moves the feed. */
+.chat-plugs { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; height: 16px; overflow: hidden; white-space: nowrap; font: var(--fs-1)/16px var(--ef-mono); color: var(--ef-text-faint); }
+.chat-plugs > .chat-line { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
 /* Working: a small boat rocks on a drifting wave (the working blue) beside
    a sailor's word for what Claude is doing (chat_model busyWord). */
 .chat-busy { display: inline-flex; align-items: center; gap: 6px; color: var(--ef-text); }
-.chat-busy-w::after { content: "…"; }
+/* One sea for the boat, the water and the word: --sea-t a swell, and --sea
+   (set from the page clock, chat.ts seaPhase) the phase each starts at. */
+.chat-busy { --sea-t: 3.2s; }
+.chat-busy-w { display: inline-flex; white-space: pre; }
+.chat-busy-c { display: inline-block; animation: chat-busy-wave var(--sea-t) ease-in-out infinite; animation-delay: calc(var(--sea, 0s) - var(--i) * 0.6s); }
+@keyframes chat-busy-wave { 0%, 100% { translate: 0 0.75px; } 50% { translate: 0 -0.75px; } }
 .chat-boat { width: 22px; height: 14px; flex: none; overflow: hidden; }
-.chat-boat-hull { transform-box: view-box; transform-origin: 11px 12px; animation: chat-boat-rock 3s ease-in-out infinite; }
+/* The hull tilts with the slope under it and rises on the crest: the crest
+   reaches its middle (x 11) a quarter swell in, so the bob runs a quarter
+   behind the tilt. */
+.chat-boat-hull {
+  transform-box: view-box; transform-origin: 11px 12px;
+  animation: chat-boat-tilt var(--sea-t) ease-in-out infinite, chat-boat-bob var(--sea-t) ease-in-out infinite;
+  animation-delay: var(--sea, 0s), calc(var(--sea, 0s) - var(--sea-t) * 0.75);
+}
 .chat-boat-mast { fill: none; stroke: var(--ef-text-dim); stroke-width: 1.1; stroke-linecap: round; }
 .chat-boat-sail { fill: var(--ef-text); }
 .chat-boat-jib { fill: var(--ef-text-dim); }
 .chat-boat-body { fill: var(--ef-text-dim); }
-.chat-boat-wave { fill: none; stroke: var(--role-working); stroke-width: 1.2; stroke-linecap: round; animation: chat-boat-drift 6s linear infinite; }
-@keyframes chat-boat-rock { 0%, 100% { transform: rotate(-7deg) translateY(0); } 50% { transform: rotate(7deg) translateY(-0.8px); } }
+.chat-boat-wave { fill: none; stroke: var(--role-working); stroke-width: 1.2; stroke-linecap: round; animation: chat-boat-drift var(--sea-t) linear var(--sea, 0s) infinite; }
+@keyframes chat-boat-tilt { 0%, 100% { rotate: -6deg; } 50% { rotate: 6deg; } }
+@keyframes chat-boat-bob { 0%, 100% { translate: 0 -0.9px; } 50% { translate: 0 0.9px; } }
 /* One whole wave (a crest and a trough, 11px) a loop, so it never jumps. */
 @keyframes chat-boat-drift { from { transform: translateX(0); } to { transform: translateX(-11px); } }
 .chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -373,7 +391,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
     0 0 0 1px color-mix(in oklab, var(--role-focus) 28%, transparent),
     0 0 0 3px var(--ws-focus-glow, color-mix(in oklab, var(--role-focus) 14%, transparent));
 }
-.chat-input { flex: 1; resize: none; border: 0; outline: none; background: transparent; color: var(--ef-text); font: inherit; line-height: 20px; min-height: 20px; max-height: 200px; padding: 4px 0; }
+.chat-input { flex: 1; box-sizing: border-box; align-self: center; resize: none; border: 0; outline: none; background: transparent; color: var(--ef-text); font: inherit; line-height: 20px; min-height: 20px; max-height: 200px; padding: 4px 0; }
 .chat-input::placeholder { color: var(--ef-text-faint); opacity: 1; }
 .chat-input:disabled { opacity: 0.6; }
 .chat-send { width: 28px; height: 28px; flex: none; border-radius: 7px; border: 0; background: var(--role-primary); color: var(--role-on-primary); display: grid; place-items: center; cursor: pointer; }
@@ -394,7 +412,9 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
   .chat-q.held { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
   .chat-msg-a.streaming > :last-child::after { animation: none; }
   .chat-copy, .chat-code-lang, .chat-compose-row { transition: none; }
-  .chat-boat-hull, .chat-boat-wave { animation: none; }
+  .chat-boat-hull, .chat-boat-wave, .chat-busy-c { animation: none; }
+  /* Still, the boat sits on a crest (x 11), not on its down-slope. */
+  .chat-boat-wave { transform: translateX(-2.75px); }
   .chat-card.nudge { animation: none; }
 }
 
