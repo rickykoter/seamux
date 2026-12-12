@@ -14,7 +14,11 @@
 .chat-view { --chat-gutter: max(16px, calc((100% - 780px) / 2)); }
 .chat-view { display: flex; flex-direction: column; min-height: 0; background: var(--ef-bg); color: var(--ef-text); font-size: var(--fs-3); line-height: 1.45; }
 .chat-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 18px var(--chat-gutter) 20px; display: flex; flex-direction: column; gap: 16px; outline: none; }
-.chat-feed:focus-visible { box-shadow: inset 0 0 0 2px var(--role-focus); }
+.chat-feed:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--role-focus),
+    inset 0 0 0 3px var(--ws-focus-glow, color-mix(in oklab, var(--role-focus) 16%, transparent));
+}
 /* The feed scrolls; its entries never shrink to fit it (a tool card with
    overflow: hidden would otherwise squash to its border once the feed
    overflows, and an opened fold would be clipped). */
@@ -277,7 +281,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-card.pinned.more-top::before { opacity: 1; }
 
 /* Below the feed. */
-.chat-dock { position: relative; flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--ef-line); padding: 8px var(--chat-gutter) 10px; display: flex; flex-direction: column; gap: 6px; background: var(--ef-bg); }
+.chat-dock { position: relative; flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--ef-line); padding: 6px var(--chat-gutter) 7px; display: flex; flex-direction: column; gap: 4px; background: var(--ef-bg); }
 .chat-dock > :not(.chat-pin):not(.chat-latest) { flex: none; }
 .chat-dock:has(> .chat-pin:not([hidden])) { box-shadow: 0 -6px 16px var(--shade, rgb(0 0 0 / 0.22)); }
 .chat-dock:has(> .chat-pin:not([hidden])) > .chat-latest { left: auto; right: var(--chat-gutter); transform: none; }
@@ -317,9 +321,22 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-wait-st { color: var(--role-attend-t); font-weight: 600; }
 .chat-line.model { margin-left: auto; }
 .chat-compose { display: flex; flex-direction: column; gap: 4px; }
-.chat-compose-row { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--ef-line2); border-radius: 10px; background: var(--ef-bg1); padding: 7px 7px 7px 12px; transition: border-color 120ms ease-out, box-shadow 120ms ease-out; }
-/* Focus: a 2px ring drawn as a shadow, so nothing moves. */
-.chat-compose-row:focus-within { border-color: var(--role-focus); box-shadow: 0 0 0 1px var(--role-focus); }
+.chat-compose-row { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--ef-line2); border-radius: 10px; background: var(--ef-bg1); padding: 5px 6px 5px 10px; transition: border-color 120ms ease-out, box-shadow 120ms ease-out; }
+/* Focus: a 1px dithered workspace-tinted edge and a soft outer halo, so
+   primary workspace colours stay calm and nothing shifts. */
+.chat-compose-row:focus-within {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--ef-bg1), var(--ef-bg1)) padding-box,
+    repeating-linear-gradient(
+      135deg,
+      var(--role-focus) 0 1px,
+      color-mix(in oklab, var(--role-focus) 42%, var(--ef-line2)) 1px 2px
+    ) border-box;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--role-focus) 28%, transparent),
+    0 0 0 3px var(--ws-focus-glow, color-mix(in oklab, var(--role-focus) 14%, transparent));
+}
 .chat-input { flex: 1; resize: none; border: 0; outline: none; background: transparent; color: var(--ef-text); font: inherit; line-height: 20px; min-height: 20px; max-height: 200px; padding: 4px 0; }
 .chat-input::placeholder { color: var(--ef-text-faint); opacity: 1; }
 .chat-input:disabled { opacity: 0.6; }
@@ -327,13 +344,11 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-send:disabled, .chat-send.empty { opacity: 0.45; cursor: default; }
 .chat-send:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 2px; }
 .chat-send .chat-ico { width: 14px; height: 14px; stroke-width: 1.6; }
-.chat-hint { font-size: var(--fs-2); color: var(--ef-text-faint); padding-left: 2px; }
-/* The keys line is one line that never wraps: its words change as you type
-   (the card's 1-9 go once the box has text), and a line that wrapped then
-   unwrapped moved the box above it. It has a row of its own under the
-   pills, so its words never decide the layout; in a very narrow pane
-   what does not fit ends in an ellipsis, whole in its title. */
-.chat-compose-foot .chat-hint { flex: 1 1 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; line-height: 24px; }
+.chat-hint { font-size: var(--fs-1); color: var(--ef-text-faint); }
+/* The keys share the footer row with the pills and never wrap onto a row of
+   their own: flex-basis 0 keeps changing hint text from moving the box above,
+   and in a narrow pane what does not fit ends in an ellipsis (whole in title). */
+.chat-compose-foot .chat-hint { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; line-height: 1.3; }
 .chat-hint:empty { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -398,10 +413,10 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-slash-hint { font: var(--fs-1) var(--ef-mono); color: var(--ef-text-faint); }
 .chat-slash-d { color: var(--ef-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Under the box: the model and mode pills, Stop, and the keys. */
-.chat-compose-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chat-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.chat-pill { min-width: 0; max-width: 100%; min-height: 24px; font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 6px; padding: 2px 6px; }
+/* Under the box: the model and mode pills and the keys on one row. */
+.chat-compose-foot { display: flex; align-items: center; gap: 4px 8px; flex-wrap: nowrap; min-width: 0; }
+.chat-pills { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; flex: 0 1 auto; }
+.chat-pill { min-width: 0; max-width: 100%; min-height: 22px; font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 6px; padding: 1px 6px; }
 .chat-pill:hover:not(:disabled) { color: var(--ef-text); border-color: var(--ef-text-faint); }
 .chat-pill:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 /* Stop sits in the box beside send while a turn runs: the same place at
@@ -429,7 +444,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 
 /* Remote Control: a button among the pills, and its popover above them. */
 .chat-pills { position: relative; }
-.chat-remote { min-height: 24px; font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 6px; padding: 2px 8px; background: var(--ef-bg1); color: var(--ef-text-dim); cursor: pointer; transition: color 160ms ease-out, border-color 160ms ease-out, background-color 160ms ease-out; }
+.chat-remote { min-height: 22px; font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 6px; padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text-dim); cursor: pointer; transition: color 160ms ease-out, border-color 160ms ease-out, background-color 160ms ease-out; }
 .chat-remote:hover:not(:disabled) { color: var(--ef-text); border-color: var(--ef-line3, var(--ef-line2)); }
 .chat-remote:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .chat-remote:disabled { opacity: 0.6; cursor: default; }
