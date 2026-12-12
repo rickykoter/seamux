@@ -30,8 +30,6 @@ export type ChatHost = {
   note(m: string): void;
 };
 
-/** The chat view's one extension seam (ADR): each hook is
- *  called at one point, and does nothing when unset. */
 /** One swell of the Working sea, in seconds (chat.css --sea-t). */
 const SEA_S = 3.2;
 /** A negative animation delay that puts a new animation at the phase the
@@ -41,6 +39,8 @@ function seaPhase(): string {
   return `${(-((performance.now() / 1000) % SEA_S)).toFixed(3)}s`;
 }
 
+/** The chat view's one extension seam (ADR): each hook is
+ *  called at one point, and does nothing when unset. */
 export interface ChatExt {
   /** Each relay line, once the model has applied it. */
   line?(l: Line, c: Chat): void;

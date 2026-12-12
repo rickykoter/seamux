@@ -315,7 +315,9 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
    width. The plugins' lines have a row of their own under the composer. */
 .chat-status { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; height: 18px; overflow: hidden; white-space: nowrap; font: var(--fs-2)/18px var(--ef-mono); color: var(--ef-text-faint); }
 .chat-status > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chat-status > .chat-lead { flex: 0 1 auto; display: inline-flex; overflow: visible; }
+/* Working keeps its width (the letters' 1px bob shows past its box); in a
+   pane too narrow for both, the row clips the gauges at its right end. */
+.chat-status > .chat-lead { flex: none; display: inline-flex; overflow: visible; }
 /* The gauges, pinned to the row's right end; their numbers keep one width
    per digit so a count ticking up does not nudge its neighbours. */
 .chat-status > .chat-gauges { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 12px; overflow: visible; font-variant-numeric: tabular-nums; }
