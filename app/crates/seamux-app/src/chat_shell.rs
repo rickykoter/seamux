@@ -503,8 +503,15 @@ pub fn show(t: &Target, on: bool) -> Result<bool, String> {
     if on {
         ready(t)?;
     }
-    let Some((pane, _, _)) = find_shell(t)? else { return Ok(false) };
     let main = main_pane(t).ok_or("the chat has no pane")?;
+    let Some((pane, _, _)) = find_shell(t)? else {
+        // No shell (it exited, or was never made): the relay's pane is
+        // still the one to show, selected, so its keys go to it.
+        if !on {
+            tmux_ok(&t.socket, &["select-pane", "-t", &main])?;
+        }
+        return Ok(false);
+    };
     let zoomed = tmux_out(&t.socket, &["display-message", "-p", "-t", &pane, "#{window_zoomed_flag}"])? == "1";
     let active = tmux_out(&t.socket, &["display-message", "-p", "-t", &pane, "#{pane_active}"])? == "1";
     // Unzoom, pick the pane wanted, and zoom it.
