@@ -939,6 +939,14 @@ export function composerKey(e: { key: string; shiftKey: boolean; metaKey: boolea
 }
 
 /** The held queue's line: what waits, and that it waits for the person. */
+/** The queue's toggle: how many wait, and how many of them are held
+ *  ("3 queued · 1 held"); "" when none wait. */
+export function queueCount(queue: Queued[]): string {
+  if (!queue.length) return "";
+  const held = queue.filter((q) => q.held).length;
+  return held ? `${queue.length} queued · ${held} held` : `${queue.length} queued`;
+}
+
 export function heldLine(queue: Queued[]): string {
   const n = queue.filter((q) => q.held).length;
   if (!n) return "";

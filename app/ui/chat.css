@@ -293,7 +293,14 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-float > .chat-gone, .chat-float > .chat-held-line, .chat-float > .chat-queue { box-shadow: 0 4px 14px var(--shade, rgb(0 0 0 / 0.25)); }
 .chat-dock:has(> .chat-pin:not([hidden])) .chat-latest { align-self: flex-end; }
 .chat-gone { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--ef-bg-red); color: var(--ef-text-red); font-size: var(--fs-2); }
-.chat-gone[hidden], .chat-held-line[hidden], .chat-queue[hidden] { display: none; }
+.chat-gone[hidden], .chat-held-line[hidden], .chat-queue[hidden], .chat-qtoggle[hidden] { display: none; }
+/* The queue's toggle, at the stack's right: open, it heads the queue;
+   hidden, it is all that is left over the feed. Held messages tint it. */
+.chat-qtoggle { align-self: flex-end; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 999px; padding: 2px 8px 2px 10px; cursor: pointer; box-shadow: 0 4px 14px var(--shade, rgb(0 0 0 / 0.25)); }
+.chat-qtoggle:hover { color: var(--ef-text); border-color: var(--ef-text-faint); }
+.chat-qtoggle:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.chat-qtoggle.held { border-color: var(--role-attend); color: var(--role-attend-t); font-weight: 600; }
+.chat-qtoggle .chat-ico { width: 10px; height: 10px; }
 .chat-gone > span { flex: 1; }
 .chat-held-line { margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--ef-bg1); border: 1px solid var(--ef-line2); font-size: var(--fs-2); font-weight: 600; color: var(--role-attend-t); }
 .chat-queue { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; border-radius: 8px; }

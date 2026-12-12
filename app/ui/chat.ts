@@ -11,7 +11,7 @@ import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -457,6 +457,11 @@ export class ChatView {
   private old = el("div", "chat-gone chat-old");
   private held = el("p", "chat-held-line");
   private queueEl = el("div", "chat-queue");
+  /** Shows and hides the queue (and its held line), which float over the
+   *  feed's foot and cover what is there; hidden, it stays as this count. */
+  private qToggle = el("button", "chat-qtoggle");
+  /** The chats whose queue the person hid: kept for the app's life. */
+  private queueHidden = new Set<string>();
   private statusEl = el("div", "chat-status");
   /** What comes and goes above the composer (Latest, the gone and old
    *  banners, the held line, the queue): it floats over the feed's foot,
@@ -645,7 +650,15 @@ export class ChatView {
     this.latest.type = "button";
     this.latest.hidden = true;
     this.latest.addEventListener("click", () => this.toEnd());
-    this.floatEl.append(this.latest, this.gone, this.old, this.held, this.queueEl);
+    this.qToggle.type = "button";
+    this.qToggle.hidden = true;
+    this.qToggle.setAttribute("aria-controls", "chat-queue");
+    this.queueEl.id = "chat-queue";
+    this.qToggle.addEventListener("click", () => {
+      if (!this.queueHidden.delete(this.surface)) this.queueHidden.add(this.surface);
+      this.drawDock();
+    });
+    this.floatEl.append(this.latest, this.gone, this.old, this.qToggle, this.held, this.queueEl);
     this.dock.append(this.floatEl, this.pinEl, this.statusEl, form);
     this.el.append(this.top, this.feed, this.dock);
     this.feed.addEventListener("scroll", () => {
@@ -2750,9 +2763,15 @@ export class ChatView {
     // The queue: each message waiting, with a way to take it out, and after
     // a Stop a way to send it.
     const line = heldLine(c.queue);
-    this.held.hidden = !line;
+    const hide = this.queueHidden.has(this.surface);
+    this.held.hidden = !line || hide;
     this.held.textContent = line;
-    this.queueEl.hidden = !c.queue.length;
+    this.queueEl.hidden = !c.queue.length || hide;
+    this.qToggle.hidden = !c.queue.length;
+    this.qToggle.classList.toggle("held", !!line);
+    this.qToggle.setAttribute("aria-expanded", String(!hide));
+    this.qToggle.title = hide ? "Show the queued messages" : "Hide the queued messages: they still send in turn";
+    this.qToggle.replaceChildren(document.createTextNode(queueCount(c.queue)), icon(hide ? "M3 7.5 6 4.5l3 3" : "M3 4.5 6 7.5l3-3"));
     this.queueEl.replaceChildren(
       ...c.queue.map((q) => {
         const chip = el("div", `chat-q${q.held ? " held" : ""}`);
