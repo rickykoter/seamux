@@ -10712,6 +10712,15 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
       r3.status === 0 && said === "EPERM" && alive(outside.pid), `${said}\n${r3.stdout}${r3.stderr}`);
     outside.kill("SIGKILL");
     fs.rmSync(path.join(OUT, "outside.pid"), { force: true });
+    // Inside another sandbox, the profile does not shield that sandbox's
+    // processes (macOS lets a nested sandbox signal them): the run says so.
+    const J = path.join(HERE, "lib", "judge.mjs");
+    const probeBox = args => JSON.parse(spawnSync(args[0], [...args.slice(1), process.execPath, "--input-type=module", "-e",
+      `import { judgeSandbox } from ${JSON.stringify(J)}; console.log(JSON.stringify(judgeSandbox()))`], { encoding: "utf8", env: { ...BENV, DEEP_PLAN_SANDBOX_EXEC: REAL } }).stdout || "{}");
+    const flat = probeBox(["/usr/bin/env"]), inner = probeBox([REAL, "-p", "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))"]);
+    ok("judge sandbox: run inside another sandbox, the judge knows it and says its sandbox does not shield the outer one's processes",
+      !flat.nested && flat.wrap.length === 3 && inner.nested === true && inner.wrap.length === 3 && !/inside another sandbox/.test(r3.stdout),
+      JSON.stringify({ flat, inner }));
   } else ok("judge sandbox: the real profile (skipped: no usable sandbox-exec here)", true, "");
 
   // A setup step that leaves a server behind: ended once the teardown ran.

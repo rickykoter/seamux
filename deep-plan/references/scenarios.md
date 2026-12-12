@@ -185,6 +185,10 @@ could end their own programs. Three things stop that:
   runs without it and the run says so in a line of its own. There the
   denied commands (`kill`, `pkill`, `killall`, tmux's `kill-server` and
   `kill-session`) catch only the plain case.
+- When the judge itself runs inside another sandbox (deep-plan judging
+  deep-plan, say), macOS lets its sandbox signal the processes of the one
+  around it. The profile still shields programs outside every sandbox, and
+  the run says in a line of its own that it is nested.
 - The judge's env carries none of the person's terminal ids, so a bare
   `tmux` reaches the run's temp server, never theirs.
 

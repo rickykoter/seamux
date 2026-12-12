@@ -63,10 +63,25 @@ export const JUDGE_PROFILE = "(version 1)(allow default)(deny signal)(allow sign
 export function judgeSandbox() {
   const bin = process.env.DEEP_PLAN_SANDBOX_EXEC ?? "/usr/bin/sandbox-exec";
   if (!bin || !fs.existsSync(bin)) return { wrap: [], why: "this machine has no sandbox-exec" };
-  // A sandbox cannot be started from inside another one: try it first.
   const t = spawnSync(bin, ["-p", JUDGE_PROFILE, "true"], { timeout: 10000, stdio: "ignore" });
   if (t.status !== 0) return { wrap: [], why: "sandbox-exec could not apply the profile here" };
-  return { wrap: [bin, "-p", JUDGE_PROFILE] };
+  // Asked of the system's sandbox-exec where there is one: a stand-in that
+  // applies no profile would reach every process.
+  const sys = "/usr/bin/sandbox-exec";
+  return { wrap: [bin, "-p", JUDGE_PROFILE], ...(nestedSandbox(fs.existsSync(sys) ? sys : bin) ? { nested: true } : {}) };
+}
+// Whether this process already runs inside a sandbox. macOS lets a nested
+// sandbox signal the processes of the sandbox around it (same-sandbox
+// matches the outer one too), so the profile then shields only processes
+// outside every sandbox. A process this one starts lives in its sandbox, if
+// any: a sandboxed kill -0 that reaches it means there is one.
+function nestedSandbox(bin) {
+  let c;
+  try {
+    c = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    if (!c.pid) return false;
+    return spawnSync(bin, ["-p", JUDGE_PROFILE, "/bin/kill", "-0", String(c.pid)], { timeout: 10000, stdio: "ignore" }).status === 0;
+  } catch { return false; } finally { try { c && c.kill("SIGKILL"); } catch {} }
 }
 
 // The pids in a process group whose leader was started detached (so its
@@ -382,6 +397,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
   if (dirty) lines.push(`judging HEAD ${head.slice(0, 8)}: uncommitted changes are not in it, so commit first`);
   const box = judgeSandbox();
   if (box.why) lines.push(`the judge runs without its signal sandbox (${box.why}): only the denied commands keep its shell from ending other programs`);
+  if (box.nested) lines.push("the judge runs inside another sandbox: its own sandbox shields programs outside every sandbox, not the processes of the sandbox around it");
   // What is due at this increment; the rest wait for theirs.
   const due = Number.isInteger(increment) ? doc.scenarios.filter(s => fromOf(s) <= increment) : doc.scenarios;
   const waiting = doc.scenarios.filter(s => !due.includes(s));
