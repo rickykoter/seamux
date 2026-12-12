@@ -972,7 +972,27 @@ export function fence(name, text) {
 // its profile); it must exec what follows, so the timeout's kill reaches
 // claude. With `group`, claude leads a process group of its own, and whatever
 // it left running there is ended when it returns.
-export function runClaude({ prompt, model, tools = [], denied = [], addDirs = [], cwd, env, schema, timeoutS = 900, budget, stream = false, wrap = [], group = false }) {
+// A run that failed on the network or an overloaded service is tried twice
+// more, after a pause; an expired sign-in is not, and says how to sign in.
+// DEEP_PLAN_RETRY_MS sets the first pause (the probe's is short).
+const TRANSIENT_RE = /ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket hang up|network error|fetch failed|overloaded|rate.?limit|\b(429|500|502|503|504|529)\b/i;
+const AUTH_RE = /not logged in|please run \/login|invalid api key|authentication_error|oauth token has expired|\b401\b/i;
+export function runClaude(o) {
+  const tries = 3, pause = Number(process.env.DEEP_PLAN_RETRY_MS ?? 5000);
+  let r;
+  for (let i = 0; i < tries; i++) {
+    r = runClaudeOnce(o);
+    if (r.ok) return { ...r, ...(i ? { retried: i } : {}) };
+    // A timeout is the run's own limit, not the network's: never retried.
+    if (/^timed out after/.test(r.error || "")) return r;
+    if (AUTH_RE.test(r.error || "")) return { ...r, error: `the model is unavailable: claude is not signed in (${String(r.error).slice(0, 120)}); sign in with claude in a shell (/login), then run it again`, auth: true };
+    if (!TRANSIENT_RE.test(r.error || "") || i === tries - 1) return { ...r, ...(i ? { retried: i } : {}) };
+    sleepFor(pause * (i + 1) * (i + 1));
+  }
+  return r;
+}
+const sleepFor = ms => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+function runClaudeOnce({ prompt, model, tools = [], denied = [], addDirs = [], cwd, env, schema, timeoutS = 900, budget, stream = false, wrap = [], group = false }) {
   const args = ["-p", "--output-format", stream ? "stream-json" : "json", "--setting-sources", "", "--strict-mcp-config",
     "--no-session-persistence", "--tools", tools.join(",")];
   if (stream) args.push("--verbose");

@@ -10475,11 +10475,14 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
     for (const d of s.deliverables) { d.checks = [check]; d.files = []; }
     return s;
   };
-  const arm = (slug, root, check = { kind: "scenarios", threshold: 0.7, engine: "root" }) => {
+  const arm = (slug, root, check = { kind: "scenarios", threshold: 0.7, engine: "root" }, seal = true) => {
     const r = oc(root, "render", tmpSpec(mk(slug, check)), "--root", root);
     const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
     oc(root, "grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
     oc(root, "go", slug, "1");
+    // Sealed scenarios, so check run does not wait on their absence.
+    if (seal) spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      S.saveScenarios(${JSON.stringify(slug)}, { slug: ${JSON.stringify(slug)}, version: 1, scenarios: [{ id: "s1", title: "Own one", body: "b" }] }, { by: "writer" });`], { encoding: "utf8", env: OENV });
     return r;
   };
   const chk = slug => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, slug + ".json"), "utf8")).increments[0].checks["scenarios-scenarios"];
@@ -10521,7 +10524,7 @@ console.log("OWN-${what.toUpperCase()} ran"); process.exit(0);
   ok("own engine: scenarios judge --engine root on such a root is refused with why",
     /has no deep-plan of its own to judge with/.test(oc(BARE, "scenarios", "judge", "oe-b", "--engine", "root").stderr));
   // Without engine, this engine's judge runs (the root's stub stays quiet).
-  arm("oe-c", R, { kind: "scenarios", threshold: 0.7 });
+  arm("oe-c", R, { kind: "scenarios", threshold: 0.7 }, false);
   r = oc(R, "check", "run", "oe-c", "1", "--inline");
   ok("own engine: without engine, the engine running the check judges",
     marks().length === 3 && /scenarios write oe-c/.test(r.stdout + runLog(r)), r.stdout + runLog(r));
@@ -11013,6 +11016,113 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   ok("saw: the person's page shows each saw line, whether the builder saw it, and the world note",
     /What the judge saw:<\/span> Ordered wrong\. <span class="pill attend">shown to the builder \(a second miss in a row\)/.test(page) &&
     /said the world it was given fell short/.test(page), String(page).slice(0, 200));
+}
+
+// A scenarios check that cannot give a verdict waits and starts no judge;
+// with no ids it goes last and starts only once the others passed; the
+// model call is retried on the network, never on an expired sign-in.
+if (want("scenarios: a check that cannot give a verdict waits")) {
+  const R = path.join(TMP, "wt5-root"), SEALED = path.join(TMP, "wt5-sealed"), OUT = path.join(TMP, "wt5-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [{ id: "t", kind: "test", run: "test -f ok" }] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "app.txt"), "v1\n");
+  fs.writeFileSync(path.join(R, ".gitignore"), "ok\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const CALLS = path.join(OUT, "calls.jsonl"), MODE = path.join(OUT, "mode");
+  const FAKE = path.join(TMP, "wt5-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+const tools = args[args.indexOf("--tools") + 1];
+fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ tools }) + "\\n");
+let mode = ""; try { mode = fs.readFileSync(${JSON.stringify(MODE)}, "utf8").trim(); } catch {}
+const n = fs.readFileSync(${JSON.stringify(CALLS)}, "utf8").trim().split("\\n").length;
+if (mode === "auth") { console.error("Not logged in · Please run /login"); process.exit(1); }
+if (mode === "flaky" && n === 1) { console.error("API Error: 529 overloaded_error"); process.exit(1); }
+if (mode === "down") { console.error("getaddrinfo ENOTFOUND api.anthropic.com"); process.exit(1); }
+let out;
+if (/You revise acceptance scenarios/.test(input)) out = { changes: [{ action: "edit", id: "s1", expect: "two", why: "amend" }] };
+else if (tools === "") out = { scenarios: [{ id: "s1", title: "One", body: "b", expect: "e", basis: ["x y z w"] }] };
+else {
+  let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+  const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+  fs.mkdirSync(path.join(ev, "s1"), { recursive: true }); fs.writeFileSync(path.join(ev, "s1", "run.log"), "ok\\n");
+  out = { scores: [{ id: "s1", score: 0.9, reason: "fine", kind: "cli", evidence: [{ path: "s1/run.log" }] }] };
+}
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const WENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_SANDBOX_EXEC: "", DEEP_PLAN_RETRY_MS: "10" };
+  delete WENV.CLAUDECODE;
+  const sc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: WENV, cwd: R });
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: WENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  const calls = () => { try { return fs.readFileSync(CALLS, "utf8").trim().split("\n").filter(Boolean).length; } catch { return 0; } };
+  const stOf = () => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, "wt5.json"), "utf8"));
+  const chk = () => stOf().increments[0].checks["scenarios-scenarios"];
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "wt5", review: { increments: "none", delivery: false } });
+  for (const d of s.deliverables) { d.checks = [{ kind: "scenarios" }, { kind: "test", recipe: "t" }]; d.files = []; }
+  sc("render", tmpSpec(s), "--root", R);
+  const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "wt5.key.json"), "utf8"));
+  sc("grade", "wt5", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  sc("go", "wt5", "1");
+
+  // No scenarios: waits, starts nothing, does not count.
+  let r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  const rows = JSON.parse(sc("status", "--json").stdout || "[]");
+  const shown = ((Array.isArray(rows) ? rows : []).find(x => x.slug === "wt5") || {}).checksOutstanding || [];
+  ok("waits: with no scenarios the check starts no judge, says why, and does not count toward the retry cap",
+    calls() === 0 && /⏸️ scenarios-scenarios waits — no scenarios yet/.test(r.stdout) && chk().status === "fail" && !chk().fails && chk().ran.code === 3, r.stdout + r.stderr);
+  ok("waits: status --json, check list and the log call it waiting, never failed",
+    (shown.find(c => c.id === "scenarios-scenarios") || {}).status === "waiting" &&
+    /⏸️ scenarios-scenarios {2}\[scenarios\] waiting — no scenarios yet/.test(sc("check", "list", "wt5", "1").stdout) &&
+    stOf().log.some(l => /check waits: increment 1 scenarios-scenarios/.test(l.what || l)) && !stOf().log.some(l => /check fail: increment 1 scenarios-scenarios/.test(l.what || l)),
+    JSON.stringify(shown));
+  const wpage = fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wt5.working.html"), "utf8");
+  const wrow = (wpage.split('title="check scenarios-scenarios">')[1] || "").split("</li>")[0];
+  ok("waits: the working page draws it with the waiting mark, not the failed one", /M4\.8 4\.2v3\.6/.test(wrow) && !/fill="var\(--bad\)"/.test(wrow), wrow.slice(0, 300));
+
+  // Uncommitted tracked files: waits.
+  sc("scenarios", "write", "wt5");
+  const before = calls();
+  fs.writeFileSync(path.join(R, "app.txt"), "v2\n");
+  r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  ok("waits: with tracked files uncommitted it starts no judge and names them",
+    calls() === before && /tracked files are not committed \(app\.txt\)/.test(r.stdout) && !chk().fails, r.stdout);
+  execSync(`git checkout -q app.txt`, { cwd: R });
+
+  // Revisions waiting on the person: waits.
+  lib(`S.markStale("wt5", { why: "amend" }); S.reviseScenarios("wt5", { root: ${JSON.stringify(R)} }); console.log("1")`);
+  const b2 = calls();
+  r = sc("check", "run", "wt5", "1", "scenarios-scenarios", "--inline");
+  ok("waits: with revisions waiting on the person it starts no judge", calls() === b2 && /1 proposed revision\(s\) after an amend wait for the person/.test(r.stdout), r.stdout);
+  lib(`S.markCurrent("wt5"); console.log("1")`);
+
+  // No ids: the scenarios check goes last, held while another check fails.
+  const b3 = calls();
+  r = sc("check", "run", "wt5", "1", "--inline");
+  ok("order: with no ids the scenarios check is not started while another check of the run failed, and says so",
+    calls() === b3 && /❌ test-t fail/.test(r.stdout) && /scenarios-scenarios not started: 1 other check\(s\) of this run did not pass/.test(r.stdout) &&
+    r.stdout.indexOf("test-t") < r.stdout.indexOf("scenarios-scenarios not started"), r.stdout);
+  fs.writeFileSync(path.join(R, "ok"), "");
+  r = sc("check", "run", "wt5", "1", "--inline");
+  ok("order: once the others pass, the same run starts the judge", calls() === b3 + 1 && /✅ test-t pass/.test(r.stdout) && chk().status === "pass", r.stdout + r.stderr);
+
+  // The model call: retried on a transient error, not on an expired sign-in.
+  const write = () => lib(`console.log(JSON.stringify(S.writeScenarios("wt5", { root: ${JSON.stringify(R)} })))`);
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "flaky");
+  let w = write();
+  ok("retry: a model call that failed on an overloaded service is tried again, and succeeds", calls() === 2 && w && w.doc, JSON.stringify(w).slice(0, 300));
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "down");
+  w = write();
+  ok("retry: a network failure is tried three times in all, then says why", calls() === 3 && /ENOTFOUND/.test(w.error || ""), JSON.stringify(w));
+  fs.writeFileSync(CALLS, ""); fs.writeFileSync(MODE, "auth");
+  w = write();
+  ok("retry: an expired sign-in is not retried, and says how to sign in", calls() === 1 && /claude is not signed in[^]*\/login/.test(w.error || ""), JSON.stringify(w));
+  fs.writeFileSync(MODE, "");
 }
 
 // The judge keeps the scripts it drove with; the person promotes a passing

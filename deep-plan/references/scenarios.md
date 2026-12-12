@@ -233,6 +233,24 @@ passed at HEAD. Without that run, `deliver` refuses, and so does the last
 `done` of a plan with no delivery review. Ship's scenarios gate waits on the
 same run. A full run saved before verdicts recorded this counts as one.
 
+Some runs cannot give a verdict, and check run knows it before starting
+one: there are no scenarios yet, proposed revisions wait for the person,
+or tracked files are not committed (the judge scores HEAD). Then it starts
+no judge. It says why, logs that the check waits, and shows it as
+`waiting` in `check list`, status and the working page. The check is
+still stored as a fail, so `done` stays shut, and it does not count toward
+the retry cap. Run it again once the cause is gone.
+
+With no check ids, `check run` starts the scenarios check last, and only
+once every other check of that run has passed and none is still running.
+Otherwise it says the judge was not started and why. Naming the check
+(`check run <slug> <n> <id>`) starts it regardless.
+
+The judge's model call is tried twice more, after a pause, when it fails
+on the network or an overloaded service. An expired sign-in is not
+retried: the run says to sign in with `claude` in a shell. A run that hits
+its own time limit is not retried either.
+
 Exit 3 is no verdict: no scenarios yet, a bad harness file, or a judge that
 did not answer. With several harnesses, a judge that did not answer on
 one leaves only that harness's scenarios `unscored`; the run is no verdict
@@ -480,7 +498,7 @@ line says what the judge observed, so fix toward the behavior it shows
 missing rather than guessing again. On `harness`, file a `deep-plan note` on what the
 harness lacks: `.seamux/scenarios.json` and any mock it serves are the
 developer's. On `scenario`, name the title to the person. When the check
-says revisions wait for the person, tell them and work on something else:
+waits on the person's revisions, tell them and work on something else:
 the check judges again once they have answered. Do not ask for the scenario text, and do not weaken the plan's
 promise to get a pass. A failure counts toward the retry cap like any
 recipe; after three in a row the increment blocks, and you stop and

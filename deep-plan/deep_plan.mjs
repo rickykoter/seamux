@@ -1114,7 +1114,7 @@ const isShared = (shared, c) => !!c.recipe && shared.has(c.recipe);
 // run), then one fold with their commands.
 function sharedLineHtml(list, curN) {
   if (!list.length) return "";
-  const items = list.map(c => `<span class="dp-shared-c" title="check ${esc(c.id)}">${CHECK_GLYPH[c.status || "pending"] || CHECK_GLYPH.pending} ${esc(c.name || c.id)}</span>`);
+  const items = list.map(c => `<span class="dp-shared-c" title="check ${esc(c.id)}">${CHECK_GLYPH[scenariosWaits(c) ? "waiting" : c.status || "pending"] || CHECK_GLYPH.pending} ${esc(c.name || c.id)}</span>`);
   const tip = curN ? ` title="The marks show increment ${curN}. Each card counts its own."` : "";
   return `<p class="dim dp-shared"${tip}>Every increment also runs: ${items.join(", ")}</p>` +
     checksHowHtml(list.map(c => checkHowPart(c)));
@@ -1124,7 +1124,7 @@ function sharedLineHtml(list, curN) {
 function sharedSumHtml(list) {
   if (!list.length) return "";
   const agg = checksAggregate({ checks: Object.fromEntries(list.map(c => [c.id, c])) });
-  const tip = list.map(c => `${c.name || c.id}: ${c.status || "pending"}`).join("\n");
+  const tip = list.map(c => `${c.name || c.id}: ${scenariosWaits(c) ? "waiting" : c.status || "pending"}`).join("\n");
   return `<p class="dim dp-shared-sum" title="${esc(tip)}">${CHECK_GLYPH[agg] || CHECK_GLYPH.pending} ` +
     `+${list.length} shared check${list.length === 1 ? "" : "s"}</p>`;
 }
@@ -2645,7 +2645,7 @@ const commitLine = c => typeof c === "string"
   ? `- \`${c}\``
   : `- ${c.sha ? "`" + String(c.sha).slice(0, 12) + "` " : ""}${c.subject || c.ref || ""}`;
 
-const CHECK_MARK = { pass: "✅", fail: "❌", pending: "⏳", running: "🔄", "needs-variant": "✋", "needs-value": "✋", stale: "⚠️" };
+const CHECK_MARK = { pass: "✅", fail: "❌", pending: "⏳", running: "🔄", "needs-variant": "✋", "needs-value": "✋", stale: "⚠️", waiting: "⏸️" };
 // The same verdicts drawn for the pages, which carry no emoji. The terminal
 // keeps CHECK_MARK.
 const glyphSvg = inner => `<svg class="dp-mark" viewBox="0 0 12 12" width="13" height="13" aria-hidden="true">${inner}</svg>`;
@@ -2657,6 +2657,7 @@ const CHECK_GLYPH = {
   running: glyphSvg(RING("var(--accent)") + `<path d="M6 1.4a4.6 4.6 0 0 1 0 9.2z" fill="var(--accent)"/>`),
   "needs-variant": glyphSvg(RING("var(--warn)") + `<circle cx="6" cy="6" r="1.8" fill="var(--warn)"/>`),
   "needs-value": glyphSvg(RING("var(--warn)") + `<circle cx="6" cy="6" r="1.8" fill="var(--warn)"/>`),
+  waiting: glyphSvg(RING("var(--warn)") + `<path d="M4.8 4.2v3.6M7.2 4.2v3.6" stroke="var(--warn)" stroke-width="1.4" stroke-linecap="round"/>`),
   stale: glyphSvg(`<path d="M6 1.2l5 9.3H1z" fill="var(--warn)"/><path d="M6 4.6v2.6M6 8.9v.1" stroke="var(--bg)" stroke-width="1.4" stroke-linecap="round"/>`),
 };
 
@@ -2697,7 +2698,7 @@ function checksRow(inc, slug = "", shared = new Set()) {
   const agg = checksAggregate({ checks: Object.fromEntries(all) });
   const parts = [];
   const items = all.map(([id, v]) => {
-    const st = v.status || "pending";
+    const st = shownStatus(v) === "waiting" ? "waiting" : v.status || "pending";
     // A passed check shows its verdict alone; an outstanding one shows what
     // a person must do on its row and puts its commands in the card's one
     // "how they run" fold (checkHowPart).
@@ -2733,7 +2734,7 @@ function checksRow(inc, slug = "", shared = new Set()) {
   // same, each one's glyph already says it.
   const states = new Set(all.map(([, v]) => v.status || "pending"));
   const passed = all.filter(([, v]) => v.status === "pass").length;
-  const failed = all.filter(([, v]) => v.status === "fail").length;
+  const failed = all.filter(([, v]) => v.status === "fail" && !scenariosWaits(v)).length;
   const sum = states.size > 1
     ? `<p class="dim dp-checks-sum">checks: ${CHECK_GLYPH[agg] || ""} ${passed} of ${all.length} passed${failed ? `, ${failed} failed` : ""}</p>` : "";
   return `${sum}<ul class="dim dp-checks dp-checks-st">${items}</ul>${shSum}${checksHowHtml(parts)}${tick}`;
@@ -6670,7 +6671,34 @@ function stateMtime(slug) {
 // gate holds, but nothing has failed yet: it is reported as `reviewing`.
 function shownStatus(v, status = v && v.status) {
   if (status === "running" && runnerGone(v)) return "lost";
-  return status === "fail" && reviewWaits(v) ? "reviewing" : status;
+  return status === "fail" && reviewWaits(v) ? "reviewing" : status === "fail" && scenariosWaits(v) ? "waiting" : status;
+}
+
+// A scenarios check that check run did not start because it could not give
+// a verdict yet: no scenarios, revisions waiting on the person, or tracked
+// files not committed. Stored as a fail (exit 3, not counted), so the gate
+// holds; shown and logged as waiting, since nothing failed.
+const SCENARIOS_WAIT = "waits:";
+function scenariosWaits(v) {
+  return !!v && v.synth === "scenarios" && v.status === "fail" && !!v.ran && v.ran.code === 3 && String(v.note || "").startsWith(SCENARIOS_WAIT);
+}
+// Why a scenarios check cannot give a verdict now, or "" when it can. Known
+// before a run, so no judge is started for nothing. Stale scenarios whose
+// revisions are not drafted yet are not a wait: the run drafts them, and
+// may find nothing to change and judge.
+function scenariosWaitWhy(slug, root) {
+  const t = SCN.titles(slug);
+  if (!t || !t.count) return `no scenarios yet: deep-plan scenarios write ${slug} drafts them (after the grade)`;
+  const rs = SCN.revisionState(slug);
+  if (rs.stale && rs.written) return rs.waiting
+    ? `${rs.waiting} proposed revision(s) after an amend wait for the person (deep-plan scenarios show ${slug}, in their own shell)`
+    : `after an amend the person confirms the scenarios as they are (deep-plan scenarios show ${slug}, in their own shell)`;
+  const dirty = spawnSync("git", ["-C", root || ".", "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" });
+  if (dirty.status === 0 && (dirty.stdout || "").trim()) {
+    const files = dirty.stdout.split("\n").filter(l => l.trim()).map(l => l.slice(3));
+    return `tracked files are not committed (${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""}), and the judge scores HEAD: commit, then run it`;
+  }
+  return "";
 }
 
 // lookout gate's verdict is not in: exit 3, the review is open and no reviewer
@@ -6881,8 +6909,9 @@ function checkList(slug, n) {
     .filter(c => c.status === "stale").map(c => c.id));
   say(`\n${all.length} check(s):`);
   for (const [id, v] of all) {
-    const s = stale.has(id) ? "stale — passed against other content than the tree now" : v.status || "pending";
-    say(`\n  ${CHECK_MARK[stale.has(id) ? "stale" : v.status] || "·"} ${id}  [${v.kind}${v.system ? " · " + v.system : ""}] ${s}`);
+    const waits = !stale.has(id) && shownStatus(v) === "waiting";
+    const s = stale.has(id) ? "stale — passed against other content than the tree now" : waits ? `waiting — ${String(v.note || "").slice(SCENARIOS_WAIT.length).trim()}` : v.status || "pending";
+    say(`\n  ${CHECK_MARK[stale.has(id) ? "stale" : waits ? "waiting" : v.status] || "·"} ${id}  [${v.kind}${v.system ? " · " + v.system : ""}] ${s}`);
     say(`    ${v.name}`);
     if (v.recipe) say(`    recipe: ${v.recipe}  (its verdict comes from running it; a hand pass needs --force)`);
     if (v.synth === "scenarios") say(`    judges: the plan's sealed scenarios in a throwaway worktree at HEAD (commit first), every one to ${v.threshold ?? SCN.DEFAULT_THRESHOLD}; it prints titles and scores (deep-plan scenarios list ${slug} names them)`);
@@ -7107,10 +7136,13 @@ function checkRun(slug, n, ids, opts) {
       say(`nothing to run for ${slug} ${inc.n}: every recipe-backed check has passed against this tree or is running`);
       return 0;
     }
+    // The scenarios check is the dear one: it goes last, and starts only
+    // once the others of this run have passed.
+    want = [...want.filter(x => checks[x].synth !== "scenarios"), ...want.filter(x => checks[x].synth === "scenarios")];
   }
 
   const lines = [];
-  let failed = 0;
+  let failed = 0, detachedOthers = 0;
   const kickoffs = [];         // reviews this run opened, for the spawn instruction
   for (const id of want) {
     st = readState(slug);
@@ -7160,6 +7192,29 @@ function checkRun(slug, n, ids, opts) {
     }
     const drift = recipeDrift(st, cur);
     if (drift && !opts.token) console.error("  ⚠ " + drift);
+
+    if (cur.synth === "scenarios" && !own) {
+      // With no ids, it waits for the rest of the run: a failed check, or one
+      // still running, means the change is not ready to judge.
+      const busy = Object.entries(checksOf(findInc(st, n))).filter(([x, v]) => x !== id && !v.retired && v.status === "running").map(([x]) => x);
+      if (!ids.length && (failed || detachedOthers || busy.length)) {
+        const why = failed ? `${failed} other check(s) of this run did not pass` : `${[...busy].join(", ") || "another check"} is still running`;
+        say(`⏸️ ${id} not started: ${why}, and the judge runs once they pass — deep-plan check run ${slug} ${n} ${id} starts it anyway`);
+        lines.push(`${id} held until the other checks pass`);
+        continue;
+      }
+      const why = scenariosWaitWhy(slug, st.root);
+      if (why) {
+        const { runner, ask, answer, ...rest } = cur;
+        checksOf(findInc(st, n))[id] = { ...rest, status: "fail", at: Date.now(), by: "runner", note: `${SCENARIOS_WAIT} ${why}`,
+          ran: { code: 3, at: Date.now(), took: 0 } };
+        log1(st, `check waits: increment ${inc.n} ${id} — ${why}`);
+        writeState(st); rerenderWorking(slug);
+        say(`⏸️ ${id} waits — ${why}; no judge was started, and it does not count toward the retry cap`);
+        lines.push(`${id} waits`); failed++;
+        continue;
+      }
+    }
 
     // An acquire step is a person's: stop before anything runs, and say what
     // to run and how to resume. Never executed here, not even with a `go`.
@@ -7226,6 +7281,7 @@ function checkRun(slug, n, ids, opts) {
       fs.writeFileSync(pidFile(slug, n, id), JSON.stringify({ pid: child.pid, token, log, startedAt }) + "\n");
       rerenderWorking(slug);
       say(`🔄 ${id} started detached (pid ${child.pid}) — log: ${log}`);
+      if (cur.synth !== "scenarios") detachedOthers++;
       lines.push(`${id} running detached — deep-plan check wait ${slug} ${n}`);
       continue;
     }
@@ -7584,7 +7640,8 @@ function checkStatus(slug, n, ids, json) {
   for (const [id, v] of all) {
     // A needs-variant note IS the acquire command, listed on its own line below.
     const said = v.note && !(v.status === "needs-variant" && v.acquire) ? ` — ${v.note}` : "";
-    say(`  ${CHECK_MARK[v.status] || "·"} ${id}  ${v.status}${said}`);
+    const shown = shownStatus(v) === "waiting" ? "waiting" : v.status;
+    say(`  ${CHECK_MARK[shown] || "·"} ${id}  ${shown}${said}`);
     if (v.status === "running" && v.runner) {
       say(`      ${secs(Date.now() - v.runner.startedAt)} so far · pid ${v.runner.pid || "starting"} · log ${v.runner.log}`);
       try { say(tail(fs.readFileSync(v.runner.log, "utf8"), 5).split("\n").map(l => "      | " + l).join("\n")); } catch { /* not yet */ }
