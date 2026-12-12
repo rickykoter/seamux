@@ -26,6 +26,10 @@ ok("fence: an untagged ./script runs", fenceCommand("./install.sh --check", "", 
 ok("fence: an untagged block waits while the program is not known yet", fenceCommand("npm install", "", unsure) === undefined);
 ok("fence: a tagged block does not wait on PATH", fenceCommand("weird-tool --x", "bash", unsure) === "weird-tool --x");
 ok("fence: an untagged transcript runs its commands", fenceCommand("$ make\n$ make test", "", known) === "make\nmake test");
+ok("fence: a bash block of comments runs as itself, not as a transcript", fenceCommand("# Step 1: install\n# Step 2: build", "bash", known) === "# Step 1: install\n# Step 2: build");
+ok("fence: an untagged block of comments is not run", fenceCommand("# Step 1\n# Step 2", "", known) === null);
+ok("output: a huge cursor move stops at the widest line", outputLines("\x1b[99999999999Cx")[0].reduce((n, r) => n + r.text.length, 0) <= 2001);
+ok("send: a fence in the command does not end the block", sendText("cat <<E\n```\nE", "done", 0, "").split("```").length === 3);
 ok("fence: an empty block is not run", fenceCommand("  \n", "bash", known) === null);
 
 // ---- inline code -----------------------------------------------------------------

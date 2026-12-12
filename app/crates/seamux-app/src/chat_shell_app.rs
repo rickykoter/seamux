@@ -80,12 +80,22 @@ pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out
         let t = target(&surface_id)?;
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let id = format!("sh{at}-{}", NEXT.fetch_add(1, Ordering::SeqCst));
-        let busy = live().lock().unwrap_or_else(|e| e.into_inner()).values().any(|r| r.surface == surface_id);
-        if busy {
-            return Err("a command still runs in this chat's shell: stop it or wait for it".into());
+        {
+            // Checked and claimed under one lock: two Runs pressed together
+            // (the first may take seconds making the shell) never both type.
+            let mut l = live().lock().unwrap_or_else(|e| e.into_inner());
+            if l.values().any(|r| r.surface == surface_id) {
+                return Err("a command still runs in this chat's shell: stop it or wait for it".into());
+            }
+            l.insert(id.clone(), Live { surface: surface_id.clone(), out: String::new(), subs: vec![on_out] });
         }
-        let started = chat_shell::start(&t, &cmd)?;
-        live().lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Live { surface: surface_id.clone(), out: String::new(), subs: vec![on_out] });
+        let started = match chat_shell::start(&t, &cmd) {
+            Ok(s) => s,
+            Err(e) => {
+                live().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                return Err(e);
+            }
+        };
         let kept = mark(&surface_id, json!({"op": "shell", "id": id, "cmd": cmd, "cwd": cwd, "state": "run"})).unwrap_or(false);
         let (rid, surface) = (id.clone(), surface_id.clone());
         std::thread::spawn(move || {

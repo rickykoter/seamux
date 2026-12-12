@@ -246,8 +246,22 @@ pub fn typed(cmd: &str, way: Way) -> String {
 fn log_path(pane: &str) -> PathBuf {
     let dir = std::env::temp_dir().join("regatta-chat-shell");
     let _ = std::fs::create_dir_all(&dir);
-    dir.join(format!("{}-{}.log", std::process::id(), pane.trim_start_matches('%')))
+    // Once per app run: the logs earlier runs left go.
+    static SWEPT: std::sync::Once = std::sync::Once::new();
+    let me = format!("{}-", std::process::id());
+    SWEPT.call_once(|| {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if e.file_name().to_str().is_some_and(|n| n.ends_with(".log") && !n.starts_with(&me)) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    });
+    dir.join(format!("{me}{}.log", pane.trim_start_matches('%')))
 }
+
+/// A log past this is emptied before the next command: only what comes
+/// after a command is typed is read.
+const LOG_MAX: u64 = 8 << 20;
 
 /// The session's companion shell: its pane id, the command it runs and
 /// whether its pane is shown (the window not zoomed on the relay's pane).
@@ -329,15 +343,23 @@ fn install(t: &Target, pane: &str, log: &PathBuf) -> Result<Way, String> {
     let end = Instant::now() + Duration::from_secs(3);
     let mut marks = Marks::default();
     let mut at = from;
+    let mut ready = false;
     while Instant::now() < end {
         let (bytes, next) = read_from(log, at);
         at = next;
-        if marks.feed(&bytes).contains(&Mark::Ready) {
-            return Ok(Way::Hooks);
+        for m in marks.feed(&bytes) {
+            match m {
+                Mark::Ready => ready = true,
+                // The hooks' first end mark, for the install line itself:
+                // read here, so the first command's follower never takes it
+                // for its own end.
+                Mark::End(_) if ready => return Ok(Way::Hooks),
+                _ => {}
+            }
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Ok(Way::Wrap { fish: false })
+    Ok(if ready { Way::Hooks } else { Way::Wrap { fish: false } })
 }
 
 /// Type `text` into the pane and enter it: pasted, so a newline in it is
@@ -391,6 +413,10 @@ pub fn start(t: &Target, cmd: &str) -> Result<Started, String> {
     }
     let (pane, way, log) = ready(t)?;
     wait_for_shell(t, &pane)?;
+    if std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0) > LOG_MAX {
+        // pipe-pane's cat appends, so it writes from the new end.
+        let _ = std::fs::OpenOptions::new().write(true).open(&log).and_then(|f| f.set_len(0));
+    }
     let from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
     type_line(t, &pane, &typed(cmd, way))?;
     Ok(Started { pane, log, from })
@@ -416,7 +442,9 @@ pub fn follow(t: &Target, s: Started, mut say: impl FnMut(Said), stop: impl Fn()
                 Mark::Start => started = true,
                 Mark::Out(s) if started => say(Said::Out(s)),
                 Mark::FullScreen if started => say(Said::FullScreen),
-                Mark::End(code) if started => {
+                // An end with no start still ends it: zsh runs precmd but
+                // not preexec for a line it cannot parse (`echo )`).
+                Mark::End(code) => {
                     say(Said::End { code, lost: false });
                     return;
                 }
@@ -604,6 +632,9 @@ mod tests {
             assert_eq!(code, Some(1), "{shell}");
             let (out, _) = go("pwd");
             assert!(out.lines().any(|l| l.trim_end().ends_with("/sub")), "{shell}: {out:?}");
+            // A line the shell cannot parse still ends.
+            let (_, code) = go("echo )");
+            assert!(code != Some(0), "{shell}: {code:?}");
             let (out, code) = go("echo one\necho two");
             assert!(out.contains("one") && out.contains("two"), "{shell}: {out:?}");
             assert_eq!(code, Some(0), "{shell}");

@@ -13,7 +13,7 @@ const SHELL_LANGS = new Set(["bash", "sh", "shell", "zsh", "console", "shell-ses
 /** Fences whose lines are a prompt and its output. */
 const SESSION_LANGS = new Set(["console", "shell-session", "shellsession", "terminal"]);
 /** A prompt before a command in a transcript. */
-const PROMPT = /^\s*[$%#❯›>]\s+/;
+const PROMPT = /^\s*[$%❯›]\s+/;
 
 /** A command's first word: a program, a path to one, or a builtin. An
  *  assignment (`FOO=1 cmd`) and `sudo`/`env` lead to the word after. */
@@ -107,6 +107,9 @@ export type Run = { text: string; style: Style };
 export type OutLine = Run[];
 
 type Cell = { ch: string; st: number };
+
+/** The widest a line of output gets: a cursor move past it stops there. */
+const MAX_COL = 2000;
 
 /** The 256-colour palette's colour `n` (16 and up) as CSS. */
 function color256(n: number): number | string {
@@ -207,8 +210,8 @@ export function outputLines(text: string): OutLine[] {
           if (mode === 2) lines[row] = [];
           else if (mode === 0) lines[row].length = Math.min(lines[row].length, col);
           else for (let k = 0; k < Math.min(col, lines[row].length); k++) lines[row][k] = { ch: " ", st: 0 };
-        } else if (fin === "G") col = Math.max(0, (params[0] ?? 1) - 1);
-        else if (fin === "C") col += params[0] ?? 1;
+        } else if (fin === "G") col = Math.min(MAX_COL, Math.max(0, (params[0] ?? 1) - 1));
+        else if (fin === "C") col = Math.min(MAX_COL, col + (params[0] ?? 1));
         else if (fin === "D") col = Math.max(0, col - (params[0] ?? 1));
         else if (fin === "A") row = Math.max(0, row - (params[0] ?? 1));
         else if (fin === "J" && (params[0] ?? 0) >= 2) {
@@ -246,7 +249,7 @@ export function outputLines(text: string): OutLine[] {
       continue;
     }
     if (ch === "\t") {
-      const to = (Math.floor(col / 8) + 1) * 8;
+      const to = Math.min(MAX_COL, (Math.floor(col / 8) + 1) * 8);
       while (col < to) put(" ");
       continue;
     }
@@ -302,7 +305,7 @@ export function sendText(cmd: string, state: string, code: number | null, out: s
   const cut = Math.max(0, lines.length - SEND_LINES) + more;
   const kept = lines.slice(-SEND_LINES).join("\n").replace(/```/g, "ˋˋˋ");
   const how = state === "lost" ? "it was cut off when the shell closed" : code === null ? "it ended" : `exit ${code}`;
-  const cmdLines = cmd.split("\n").map((l, k) => `${k ? ">" : "$"} ${l}`).join("\n");
+  const cmdLines = cmd.replace(/```/g, "ˋˋˋ").split("\n").map((l, k) => `${k ? ">" : "$"} ${l}`).join("\n");
   return `I ran this in the chat's shell (${how}):\n\n\`\`\`console\n${cmdLines}\n${cut ? `[… ${cut} earlier lines]\n` : ""}${kept}\n\`\`\``;
 }
 

@@ -66,7 +66,7 @@ const known = new Map<string, boolean>();
 const asking = new Set<string>();
 
 /** A run this page is following: its output so far and how it ended. */
-type Live = { out: string; surface: string; local: boolean; gone?: boolean; end?: { code: number | null; lost: boolean; ms: number } };
+type Live = { out: string; surface: string; local: boolean; gone?: boolean; end?: { code: number | null; lost: boolean; ms: number }; src: object };
 
 type Slots = { st: HTMLElement; acts: HTMLElement; out: HTMLPreElement; more: HTMLElement; sig: string; outSig: string };
 
@@ -132,7 +132,9 @@ export class ShellPart {
     if (!surface || !cmd.trim()) return false;
     let id = "";
     const early: unknown[] = [];
-    const ch = new Channel<unknown>((m) => (id ? this.heard(id, m) : early.push(m)));
+    // This run's own channel: its lines count only while it feeds the entry.
+    const mine = {};
+    const ch = new Channel<unknown>((m) => (id ? this.heard(id, m, mine) : early.push(m)));
     let r: { id: string; local: boolean };
     try {
       r = await invoke<{ id: string; local: boolean }>("chat_shell_run", { surfaceId: surface, cwd, cmd, onOut: ch });
@@ -141,16 +143,18 @@ export class ShellPart {
       return false;
     }
     id = r.id;
-    this.live.set(id, { out: "", surface, local: r.local });
+    // The relay's entry may have come first and its card followed the run
+    // already: that channel feeds it, and this one's lines would repeat it.
+    if (!this.live.has(id)) this.live.set(id, { out: "", surface, local: r.local, src: mine });
     if (r.local && this.host.surface() === surface) {
       this.host.touch(localShell(this.host.chat(), { id, cmd, cwd, state: "run", code: null, out: "", more: 0, ms: 0 }));
     }
-    for (const m of early) this.heard(id, m);
+    for (const m of early) this.heard(id, m, mine);
     return true;
   }
 
   /** A line from a run this page follows. */
-  private heard(id: string, m: unknown): void {
+  private heard(id: string, m: unknown, src: object): void {
     let v: { t?: string; s?: string; code?: number | null; lost?: boolean; ms?: number };
     try {
       v = (typeof m === "string" ? JSON.parse(m) : m) as typeof v;
@@ -158,7 +162,7 @@ export class ShellPart {
       return;
     }
     const l = this.live.get(id);
-    if (!l) return;
+    if (!l || l.src !== src) return;
     if (v.t === "out" && v.s) {
       l.out += v.s;
       if (l.out.length > LIVE_DRAW * 4) l.out = l.out.slice(-LIVE_DRAW * 2);
@@ -177,6 +181,8 @@ export class ShellPart {
           const lines = l.out.split("\n");
           const keep = lines.slice(-400);
           this.host.touch(localShell(c, { ...it, state: l.end.lost ? "lost" : "done", code: l.end.code, out: keep.join("\n").slice(-48 * 1024), more: lines.length - keep.length, ms: l.end.ms }));
+          // Its entry keeps the tail now: the page lets the rest go.
+          this.live.delete(id);
         }
       }
       this.soon(id);
@@ -199,13 +205,17 @@ export class ShellPart {
    *  the chat, or another window started it): follow it now. */
   private follow(it: Shell): void {
     if (this.live.has(it.id) || it.local) return;
-    const l: Live = { out: "", surface: this.host.surface(), local: false };
+    const src = {};
+    const l: Live = { out: "", surface: this.host.surface(), local: false, src };
     this.live.set(it.id, l);
-    const ch = new Channel<unknown>((m) => this.heard(it.id, m));
+    const ch = new Channel<unknown>((m) => this.heard(it.id, m, src));
     void invoke<boolean>("chat_shell_follow", { id: it.id, onOut: ch }).then(
       (on) => {
         if (!on) {
+          // Nothing here runs it (the app quit while it ran, so its end was
+          // never told): it reads as lost, with its actions, not running.
           l.gone = true;
+          l.end = { code: null, lost: true, ms: 0 };
           this.soon(it.id);
         }
       },
@@ -254,6 +264,8 @@ export class ShellPart {
     const state = it.state === "run" && l?.end ? (l.end.lost ? "lost" : "done") : it.state;
     const code = it.state === "run" && l?.end ? l.end.code : it.code;
     const ms = it.ms || l?.end?.ms || 0;
+    // The relay's entry has the end and the tail: the live copy goes.
+    if (it.state !== "run" && l) this.live.delete(it.id);
     const w = endWord(state, code);
     d.dataset.state = w.cls;
     const sig = `${state}|${code}|${ms}|${!!l?.gone}`;
@@ -276,10 +288,10 @@ export class ShellPart {
       drawOutput(s.out, shown);
       if (atEnd) s.out.scrollTop = s.out.scrollHeight;
     }
-    const wait = state === "run" && !shown && l?.gone;
+    const wait = !!l?.gone;
     s.more.hidden = !cut && !(text.length > shown.length) && !wait;
     s.more.textContent = wait
-      ? "Its output is not followed here (the app restarted while it ran): open the shell to see it."
+      ? "It was running when the app quit, so its end and output were not kept: open the shell to see them."
       : cut
         ? `${cut.toLocaleString()} earlier line${cut === 1 ? "" : "s"} not kept`
         : "Earlier output not shown";

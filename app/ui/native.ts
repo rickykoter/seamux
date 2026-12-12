@@ -1301,6 +1301,7 @@ export class TermSlot {
       if (chat) this.chatView?.show(surface, chat.cwd);
       return;
     }
+    this.leaveDrawer();
     this.surface = surface;
     this.agent = null;
     const g = ++this.gen;
@@ -1346,6 +1347,12 @@ export class TermSlot {
    *  what types into the pane (a handover) reaches the relay's. */
   private leaveDrawer(): void {
     if (this.drawer && this.surface) void invoke("chat_shell_show", { surfaceId: this.surface, on: false }).catch(() => {});
+    // The drawer was this chat's: the next one starts without a terminal
+    // open (its relay's log is not what the drawer showed).
+    if (this.drawer) {
+      this.termOn = false;
+      this.side.hidden = true;
+    }
     this.drawer = false;
     this.el.classList.remove("drawer");
   }
