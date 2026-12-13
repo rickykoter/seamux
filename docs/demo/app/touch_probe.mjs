@@ -364,18 +364,18 @@ export async function touchChecks(url) {
       if (c.open) fail.push("swipe: an 80px rightward stroke opened the ⋯ menu");
       // A held pointer dragged sideways (mactouch's hold then drag): at
       // Touch it swipes; at Comfortable a mouse drag is left to select text.
-      const drag = async () => {
+      const drag = async (on = other) => {
         const at = await page.evaluate((id) => {
           const nm = document.querySelector(".dock-board-host").shadowRoot.querySelector(`#rows .row[data-id="${id}"] > .top .nm`);
           const r = nm.getBoundingClientRect();
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        }, other);
+        }, on);
         await page.mouse.move(at.x, at.y);
         await page.mouse.down();
         for (let i = 1; i <= 8; i++) await page.mouse.move(at.x - i * 10, at.y);
         await page.mouse.up();
         await page.waitForTimeout(200);
-        return card(page, other);
+        return card(page, on);
       };
       // A finger on a touch screen: the browser must leave the sideways move
       // to the card, or it cancels the pointer as the finger moves.
@@ -391,8 +391,13 @@ export async function touchChecks(url) {
         document.documentElement.dataset.density = "comfortable";
       });
       await page.waitForTimeout(100);
-      c = await drag();
+      // On a card that is not the one shown, so a jump would show.
+      const away = ids.find((r) => r.id !== other)?.id ?? other;
+      c = await drag(away);
       if (c.open || c.slide) fail.push(`swipe: at Comfortable a pointer drag on a card swiped it (${JSON.stringify(c)}); it should select text`);
+      if (c.here) fail.push("swipe: at Comfortable a pointer drag across a card opened its workspace; the click that ends a text selection is not a click on the card");
+      const picked = await page.evaluate(() => String(document.querySelector(".dock-board-host").shadowRoot.getSelection?.() ?? getSelection()));
+      if (!picked.trim()) fail.push("swipe: at Comfortable a pointer drag across a card's name selected no text");
       await page.evaluate(() => { document.documentElement.dataset.density = "touch"; });
     }
 

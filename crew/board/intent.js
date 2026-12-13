@@ -57,7 +57,7 @@ function __boardIntent(cfg) {
   // newer handler, and the check inside the listener retires the older one --
   // which is why removeEventListener is not needed (and not possible: the old
   // function is not reachable from here).
-  var V = "27";
+  var V = "28";
   // In a page of its own, or (cfg.root) inside the regatta app's page: cfg.root
   // holds its elements, cfg.mount takes its toast and styles, and cfg.app
   // carries what a frame sends by postMessage and fetch (tell, act, listen).
@@ -610,14 +610,20 @@ function __boardIntent(cfg) {
       sw.timer = setTimeout(strokeEnd, QUIET);
     }, { passive: false });
     host.addEventListener("pointerdown", function (ev) {
-      if (ev.type !== "pointerdown" || host.getAttribute("data-intent") !== V || ev.button !== 0 || !touchy()) return;
+      if (ev.type !== "pointerdown" || host.getAttribute("data-intent") !== V || ev.button !== 0) return;
       var row = ev.target.closest && ev.target.closest(".row");
       if (!row || ev.target.closest(".tk, .tkm, .caret, a, input, textarea, select")) return;
-      pd = { row: row, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, on: false };
+      // Away from Touch a drag only selects text: it is watched so the
+      // click it ends with does not jump.
+      pd = { row: row, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, on: false, swipes: touchy(), moved: false };
     });
     host.addEventListener("pointermove", function (ev) {
       if (ev.type !== "pointermove" || !pd || ev.pointerId !== pd.id) return;
       var dx = ev.clientX - pd.x0, dy = ev.clientY - pd.y0;
+      if (!pd.swipes) {
+        if (Math.abs(dx) >= 10 || Math.abs(dy) >= 10) pd.moved = true;
+        return;
+      }
       if (!pd.on) {
         if (Math.abs(dx) < 10 || Math.abs(dx) < 2 * Math.abs(dy)) return;
         pd.on = true;
@@ -630,6 +636,14 @@ function __boardIntent(cfg) {
       if ((ev.type !== "pointerup" && ev.type !== "pointercancel") || !pd || ev.pointerId !== pd.id) return;
       var p = pd;
       pd = null;
+      if (!p.swipes) {
+        // A text selection, not a click on the card.
+        if (p.moved && ev.type === "pointerup") {
+          swallow = true;
+          setTimeout(function () { swallow = false; }, 0);
+        }
+        return;
+      }
       if (!p.on) return;
       if (ev.type === "pointercancel") { slide(p.row, 0); return; }
       settle(p.row, ev.clientX - p.x0, ev.clientY - p.y0);
