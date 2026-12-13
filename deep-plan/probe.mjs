@@ -9721,8 +9721,48 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   // Globs count only where the shell expands them (note n1f5cda5d): a JSDoc
   // opener in a heredoc, or a glob in quoted text, is not a path.
   const JSDOC = "python3 - <<'EOF'\nimport re\np = 'app/ui/x.ts'\ns = open(p).read()\nopen(p, 'w').write(s.replace('a', '/** A note. */ a'))\nEOF";
-  ok("scenarios gate: a JSDoc opener in a heredoc still counts as a glob from the root, and the refusal says to make the edit with the Edit tool or a script file",
-    (r0 => r0.status === 2 && /make the edit with the Edit tool, or run it from a script file/.test(r0.stderr))(sgate("Bash", { command: JSDOC })), sgate("Bash", { command: JSDOC }).stderr);
+  // From a folder no plan owns, so only the sealed check can refuse it. In
+  // text the shell does not expand, a ** never stands for the data root when
+  // that folder is hidden (~/.claude for real), since glob libraries skip it.
+  // Here the sealed folder moves under a hidden parent, TMP/.hid; the rest of
+  // this section's folder, TMP/sealed, has a parent that is not hidden.
+  const PLAIN = path.join(TMP, "plain-wt");
+  fs.mkdirSync(PLAIN, { recursive: true });
+  const HID = path.join(TMP, ".hid"), HSEALED = path.join(HID, "sealed");
+  fs.mkdirSync(path.join(HSEALED, "scn-h"), { recursive: true });
+  const HENV = { ...SENV, DEEP_PLAN_SEALED_DIR: HSEALED };
+  const hg = cmd => sgate("Bash", { command: cmd }, PLAIN, HENV);
+  const hlogs = () => ["access.log", "scn-h/access.log"].map(f => { try { return fs.readFileSync(path.join(HSEALED, f), "utf8").length; } catch { return 0; } }).join(",");
+  {
+    const before = hlogs();
+    const r0 = hg(JSDOC);
+    ok("scenarios gate: a JSDoc opener in a heredoc is text, let through and not logged",
+      r0.status === 0 && hlogs() === before, r0.stderr);
+    ok("scenarios gate: a quoted /**, a /**/*.ts pattern in a heredoc and a quoted ~/** are text too",
+      hg("echo '/**'").status === 0 &&
+      hg(`cat > cfg.json <<'EOF'\n{"include": ["/**/*.ts"]}\nEOF`).status === 0 &&
+      hg(`python3 -c "print('~/**')"`).status === 0 &&
+      hg(`deep-plan note "a glob like ${TMP}/** in a note"`).status === 0);
+    ok("scenarios gate: text that names the hidden data root, by a literal or a one-folder glob, is still refused",
+      hg(`python3 - <<'EOF'\nimport glob\nprint(glob.glob('/**/.hid/sealed/*/*', recursive=True))\nEOF`).status === 2 &&
+      hg(`python3 -c "import glob; print(glob.glob('${HID}/**', recursive=True))"`).status === 2 &&
+      hg(`echo '${TMP}/.h*/**'`).status === 2);
+    ok("scenarios gate: where the data root is not hidden (a DEEP_PLAN_SEALED_DIR override), text keeps the full rule (delivery f2)",
+      sgate("Bash", { command: JSDOC }, PLAIN).status === 2 &&
+      sgate("Bash", { command: "echo '/**'" }, PLAIN).status === 2);
+    ok("scenarios gate: a shell's string after -O options is shell code, so its ** walks (bash -O globstar -O dotglob -c)",
+      hg(`bash -O globstar -O dotglob -c 'cat ${TMP}/**'`).status === 2 &&
+      hg(`bash +O extglob -o pipefail -c 'cat ${TMP}/**'`).status === 2);
+    ok("scenarios gate: a $( ) or backticks in an unquoted-delimiter heredoc body is shell code, so its ** walks (delivery f1)",
+      hg(`shopt -s globstar dotglob; cat <<EOF\n$(cat ${TMP}/**)\nEOF`).status === 2 &&
+      hg(`cat <<-EOF > out.txt\n\tx \`cat ${TMP}/**\`\nEOF`).status === 2);
+    ok("scenarios gate: the same body under a quoted delimiter is text, and a JSDoc /** in an unquoted one is text too",
+      hg(`cat <<'EOF'\n$(cat ${TMP}/**)\nEOF`).status === 0 &&
+      hg(`cat > x.ts <<EOF\n/** A note. */\nexport const a = 1;\nEOF`).status === 0);
+    ok("scenarios gate: a quoted prefix before an unquoted ** is still one path the shell expands",
+      hg(`cat "${TMP}"/**`).status === 2 &&
+      hg(`echo "$(cat ${TMP}/**)"`).status === 2);
+  }
   ok("scenarios gate: the same glob unquoted, where the shell expands it, is still refused",
     sgate("Bash", { command: `cat ${path.dirname(TMP)}/*/s*/*/scenarios.json` }).status === 2);
   ok("scenarios gate: a heredoc or a quoted string that names the sealed file literally is still refused",
