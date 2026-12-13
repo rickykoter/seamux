@@ -93,11 +93,11 @@ const isCode = (t: string) => t === "add" || t === "del" || t === "ctx";
 const VISUAL_ICON = "M1.5 10.5h9M2.5 8.5v-2M5 8.5v-5M7.5 8.5v-3.5M10 8.5v-6";
 /** A chart, as chat_cards.ts draws it. */
 const CHART_ICON = "M2 10V6.5M5 10V3M8 10V5M10.5 10H1.5";
-/** A chat pane's studio news: the last peek, when it was asked, and what
- *  the person dismissed (newsSig). */
 /** How long the news waits after the last hub:charts before it asks again. */
 const NEWS_SETTLE_MS = 600;
-type NewsState = { surface: string; cwd: string; tick: number; n: ChartNews | null; dismissed: string; sending: boolean; asking: boolean };
+/** A chat pane's studio news: the last peek, when it was asked, what the
+ *  person dismissed (newsSig), and words claimed but not sent (`unsent`). */
+type NewsState = { surface: string; cwd: string; tick: number; n: ChartNews | null; dismissed: string; sending: boolean; asking: boolean; unsent: string };
 
 /** One visual card, kept across redraws so its frame is not rebuilt: what
  *  it was drawn from, its parts, the served page's URL and its height. */
@@ -1242,9 +1242,10 @@ export function chatTurns(host: ChatHost): ChatExt {
     if (!sf || !c.cwd) return [];
     let st = news.get(sf);
     if (!st || st.cwd !== c.cwd) {
-      st = { surface: sf, cwd: c.cwd, tick: -1, n: null, dismissed: "", sending: false, asking: false };
+      st = { surface: sf, cwd: c.cwd, tick: -1, n: null, dismissed: "", sending: false, asking: false, unsent: "" };
       news.set(sf, st);
     }
+    if (st.unsent) return [unsentChip(st)];
     if (!settled(c)) return [];
     if (st.tick !== newsTick && !st.asking) {
       const s = st;
@@ -1288,6 +1289,27 @@ export function chatTurns(host: ChatHost): ChatExt {
     return [chip];
   }
 
+  /** Claimed words a send dropped while another chat showed: back in
+   *  their own chat, to put in the composer. */
+  function unsentChip(s: NewsState): HTMLElement {
+    const chip = el("div", "chat-q chat-news");
+    chip.setAttribute("role", "status");
+    const t = el("span", "chat-q-t", "Not sent: what you wrote in the studio");
+    t.title = s.unsent;
+    const put = el("button", "chat-q-send", "Put in composer");
+    put.type = "button";
+    put.dataset.k = "news-unsent";
+    put.title = "Put the studio's words in the composer, to edit and send";
+    put.addEventListener("click", () => {
+      const text = s.unsent;
+      s.unsent = "";
+      host.draft(text);
+      host.dock();
+    });
+    chip.append(icon(CHART_ICON), t, put);
+    return chip;
+  }
+
   async function sendNews(s: NewsState): Promise<void> {
     if (s.sending) return;
     s.sending = true;
@@ -1309,7 +1331,11 @@ export function chatTurns(host: ChatHost): ChatExt {
       if (text && host.surface() === s.surface) {
         host.draft(text);
         host.note(`Not sent (${String(e)}): what you wrote in the studio is in the composer.`);
-      } else host.note(`Not sent: ${String(e)}. What you wrote is still in the studio's threads.`);
+      } else if (text) {
+        // Another chat shows: the words wait in theirs, as a chip.
+        s.unsent = text;
+        host.note(`Not sent: ${String(e)}. What you wrote in the studio waits in that chat.`);
+      } else host.note(`Not sent: ${String(e)}`);
     } finally {
       s.sending = false;
       s.n = null;

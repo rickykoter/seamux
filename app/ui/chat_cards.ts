@@ -729,6 +729,15 @@ class PaneFrame {
     this.frame.src = url;
   }
 
+  /** Let the page go (the card became a line): its scripts stop. */
+  unload(): void {
+    if (!this.url) return;
+    this.url = "";
+    this.ready = false;
+    this.hashes = [];
+    this.frame.src = "about:blank";
+  }
+
   post(msg: Record<string, unknown>): void {
     this.frame.contentWindow?.postMessage({ chartroom: 1, ...msg }, "*");
   }
@@ -886,7 +895,7 @@ class ChartCard implements Card {
   }
 
   update(t: Tool, m: Meaning): void {
-    if ((m.kind !== "chart" && m.kind !== "chart-read") || !m.id || !t.result) return;
+    if ((m.kind !== "chart" && m.kind !== "chart-read") || !m.id || !t.result || t.result.error) return;
     this.show(m.id, t.key);
   }
 
@@ -913,9 +922,13 @@ class ChartCard implements Card {
     this.full.hidden = !this.latest;
     this.line.hidden = this.latest;
     this.el.classList.toggle("old", !this.latest);
-    if (!this.latest) this.stopComment();
-    // A line has no frames: they load again when the card draws whole.
-    if (this.latest && this.c) this.draw(this.c);
+    if (!this.latest) {
+      this.stopComment();
+      this.hold(false);
+      // A line has no frames: they load again when the card draws whole.
+      this.cur.unload();
+      this.prev.unload();
+    } else if (this.c) this.draw(this.c);
   }
 
   /** Read the chart again (hub:charts, an op, or the Wake's first index). */
@@ -998,9 +1011,9 @@ class ChartCard implements Card {
     this.place();
     this.drawThreads(c);
     this.hint.textContent = this.mode === "pick" ? "click the spot in the preview to pin it · Esc stops" : this.mode === "write" ? "" : "then click the preview to pin it";
-    const open = c.threadList.filter((t) => !t.resolved).length;
-    const shut = c.threadList.length - open;
-    this.count.textContent = c.threadList.length ? `${c.threadList.length} thread${c.threadList.length === 1 ? "" : "s"}${shut ? `, ${shut} resolved` : ""}` : "no comments yet";
+    // The chart's own counts: the list is its newest threads only.
+    const shut = c.threads - c.open;
+    this.count.textContent = c.threads ? `${c.threads} thread${c.threads === 1 ? "" : "s"}${shut ? `, ${shut} resolved` : ""}` : "no comments yet";
   }
 
   private drawThreads(c: ChartView): void {

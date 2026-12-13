@@ -188,11 +188,13 @@ for (const [name, input] of [
     call("Bash", { command: "chartroom add checkout a.html" }, "checkout v2: a (option)");
     call("Bash", { command: "chartroom reply checkout t1 done" }, "checkout t1: replied");
     call("Bash", { command: "chartroom add checkout a.html" }, null);
+    call("Bash", { command: "chartroom show checkout" }, "chartroom: no chart checkout here", { error: true });
   });
   const n = newestCharts(c.items);
   ok("newest: the last finished add of a chart", n.get("checkout") === c.index.get("tool:t2")!.it.key, [...n]);
   ok("newest: a chart the person named draws under their message", n.get("nav")?.startsWith("user:"), [...n]);
   ok("newest: a reply is no full card", n.size === 2);
+  ok("newest: a failed show is no mention", n.get("checkout") === c.index.get("tool:t2")!.it.key);
 }
 
 // ---- a Bosun answer without the ask's own stderr lines ----

@@ -373,8 +373,9 @@ export function newestCharts(items: Item[]): Map<string, string> {
       for (const id of chartRefIds(it.text)) out.set(id, it.key);
       continue;
     }
-    // A call still running draws no card yet: the one before stays full.
-    if (it.k !== "tool" || !it.result) continue;
+    // A call still running draws no card yet, and one that failed none at
+    // all: the one before stays full.
+    if (it.k !== "tool" || !it.result || it.result.error) continue;
     const m = classify(it);
     if ((m?.kind === "chart" || m?.kind === "chart-read") && m.id) out.set(m.id, it.key);
   }
