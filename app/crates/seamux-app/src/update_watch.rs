@@ -157,14 +157,16 @@ fn tick(app: &AppHandle) {
         let home = crew_core::py::home();
         let env = Env { files: &files, home: &home, setting_ms: cu::setting(&crew_board::usage::crew_local()),
                         focused: &focused, now: crew_core::history::now_ms() };
-        let (mut unknown, mut tried) = (0, false);
+        let mut tried = false;
         for tile in &panes {
             let id = tile.surface.to_uppercase();
             if r.failed.contains(&id) {
                 c.failed.push(Row { pane: id, name: name(tile), why: "its restart failed".into() });
                 continue;
             }
-            let Some(e) = exe_in(&t, &tile.surface) else { unknown += 1; continue };
+            // No Claude process to read (it quit to the shell, or ps failed):
+            // nothing to restart, and the pane does not hold the record open.
+            let Some(e) = exe_in(&t, &tile.surface) else { continue };
             if !cu::stale(&e, Path::new(&r.exe)) {
                 continue;
             }
@@ -172,6 +174,8 @@ fn tick(app: &AppHandle) {
                 Err(why) => why,
                 Ok((_, Some(h))) => h.why(),
                 Ok((_, None)) if tried => "next in line".into(),
+                // relaunch needs the folder; trying without it would mark the pane failed.
+                Ok((_, None)) if !tile.cwd.starts_with('/') => "its folder is not known yet".into(),
                 Ok((_, None)) => {
                     tried = true;
                     match restart(&t, &env, tile, r) {
@@ -194,7 +198,11 @@ fn tick(app: &AppHandle) {
             c.waiting.push(Row { pane: id, name: name(tile), why });
         }
         c.restarted = r.restarted.len();
-        if c.waiting.is_empty() && c.failed.is_empty() && unknown == 0 {
+        // A restart can take 20s: Stop or a new upgrade may have replaced the
+        // record since this tick loaded it, and that one wins.
+        if cu::load(&files).map(|x| x.at) != Some(r.at) {
+            c = Card { offer: c.offer, noticed: c.noticed, upgrading: c.upgrading, error: c.error, ..Default::default() };
+        } else if c.waiting.is_empty() && c.failed.is_empty() {
             // Every session runs the approved build.
             cu::clear(&files);
         } else {

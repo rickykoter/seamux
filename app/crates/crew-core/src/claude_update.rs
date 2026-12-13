@@ -406,6 +406,12 @@ mod tests {
         let r = rule();
         let quoted = format!("Update available · run brew upgrade claude-code@latest\none\ntwo\nthree\nfour\n{r}\n❯ \n{r}");
         assert!(!screen_notice(&quoted));
+        // As Claude Code 2.1.346 draws it (seen in live panes): right-aligned on
+        // the line over the box, with the status line's rows under it.
+        let live = format!(
+            "  The PR description covers both changes.\n{}Update available · run brew upgrade claude-code@latest\n{r}\n❯ {}\n{r}\n  ⚠ mods: cache cold\n  ▊ some-branch  ⏱ window quiet\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← 3 agents",
+            " ".repeat(52), " ".repeat(58));
+        assert!(screen_notice(&live));
         // No prompt box (a question's options): nothing to read it over.
         assert!(!screen_notice(&format!("Update available! Run: brew upgrade\n{r}\n  1. A\n{r}")));
     }
