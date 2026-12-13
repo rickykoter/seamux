@@ -145,7 +145,7 @@
    them (migrate.ts ROW_H) and snaps to them, fading at the foot while more
    wait below. */
 .migrate-pop { position: fixed; z-index: 44; display: flex; flex-direction: column; gap: 4px; padding: 8px 6px 6px; box-sizing: border-box;
-  background: var(--card); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 14px 36px var(--shade); font-size: var(--fs-3); color: var(--fg); }
+  background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); font-size: var(--fs-3); color: var(--fg); animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1); }
 .migrate-pop[hidden] { display: none; }
 .migrate-pop-head { margin: 0; padding: 0 8px 2px; font-size: var(--fs-2); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .migrate-list { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; }

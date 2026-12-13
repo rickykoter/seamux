@@ -62,6 +62,9 @@ const doctorView = new DoctorView(doctorEl);
 // The Bosun: its ⌘4 tab, and the ⌘B drop-down it lays over the stage.
 const bosunEl = document.getElementById("bosun")!;
 const bosunView = new BosunView(bosunEl, document.getElementById("stage")!);
+// One deck: each page's own header (its title, state and tools) sits in the
+// window's top bar, after the tabs; index.html shows the one whose panel is up.
+document.getElementById("deck")!.append(reviewView.head, radarView.deck, bosunView.tabHead);
 
 const tabs = new Tabs(
   document.getElementById("strip")!,
@@ -102,7 +105,7 @@ function focusMain(id: string): void {
   // last tab's button, under ⌘1…⌘3).
   const free = () => {
     const a = document.activeElement;
-    return !a || a === document.body || !!a.closest("#strip") || a.getClientRects().length === 0;
+    return !a || a === document.body || !!a.closest("#strip, .tuck-chip") || a.getClientRects().length === 0;
   };
   const attempt = () => {
     if (gen !== focusGen || tabs.current !== id || !free() || view.focusMain()) return;
@@ -113,7 +116,8 @@ function focusMain(id: string): void {
 // Session search (palette.ts): ⌘K, ⌥⇧Space from any app, or the Tucked chip
 // at the end of the strip. Choosing a session shows it in the Dock.
 const palette = new Palette();
-document.getElementById("strip")!.append(palette.chip);
+// Search sits with the window's own tools on the right, apart from the pages.
+document.getElementById("appearance")!.before(palette.chip);
 palette.onJump = (ws, pane) => {
   tabs.select("dock");
   dockView.jump(ws, pane);

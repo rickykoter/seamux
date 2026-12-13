@@ -337,7 +337,11 @@ export class ReviewView {
   private go = el("button", "r-btn primary", "Review");
   private err = el("p", "r-err");
   private list = el("div", "r-list");
-  private head = el("header", "r-mhead");
+  /** The page's header row: it lives in the window's top bar (main.ts puts
+   *  it in #deck), not in this panel. */
+  readonly head = el("header", "r-mhead");
+  /** The PR rail (Review, PR, Merge, Land), under the header in the panel. */
+  private railBox = el("div", "r-railbox");
   private ctl = el("div", "r-ctl");
   private frameBox = el("div", "r-frame");
   /** What the head and controls, and the frame, last drew. */
@@ -449,7 +453,8 @@ export class ReviewView {
     });
     this.side.append(form, this.list);
     this.stageBox.hidden = true;
-    this.main.append(this.head, this.ctl, this.stageBox, this.frameBox);
+    this.head.dataset.deck = "review";
+    this.main.append(this.railBox, this.ctl, this.stageBox, this.frameBox);
     this.root.append(this.side, this.main);
 
     // A click anywhere but the ⋯ menu closes it. A click in the framed page
@@ -533,12 +538,15 @@ export class ReviewView {
 
     // The tab's own new-tab links (GitHub, a posted review) open in the
     // browser through open_url, which takes web links only.
-    this.root.addEventListener("click", (e) => {
+    const webLinks = (e: MouseEvent) => {
       const a = (e.target as HTMLElement | null)?.closest?.('a[target="_blank"]') as HTMLAnchorElement | null;
       if (!a || !/^https?:\/\//.test(a.href)) return;
       e.preventDefault();
       void invoke("open_url", { url: a.href }).catch((err) => (this.err.textContent = String(err)));
-    });
+    };
+    // The header sits in the top bar, outside the panel: its GitHub link too.
+    this.root.addEventListener("click", webLinks);
+    this.head.addEventListener("click", webLinks);
 
     // The ages tick only while someone can read them (clockRuns).
     document.addEventListener("visibilitychange", () => this.clockRuns());
@@ -556,7 +564,7 @@ export class ReviewView {
     }
     const tick = () => {
       const now = Date.now() / 1000;
-      for (const s of this.root.querySelectorAll<HTMLElement>("[data-since]")) s.textContent = clock(now - Number(s.dataset.since));
+      for (const box of [this.root, this.head]) for (const s of box.querySelectorAll<HTMLElement>("[data-since]")) s.textContent = clock(now - Number(s.dataset.since));
     };
     tick();
     this.clockTimer = window.setInterval(tick, 1000);
@@ -709,7 +717,7 @@ export class ReviewView {
    *  selected, else the first), or to its button while the list is folded. */
   focusMain(): boolean {
     const b = this.root.classList.contains("folded")
-      ? this.root.querySelector<HTMLElement>(".r-list-btn")
+      ? this.head.querySelector<HTMLElement>(".r-list-btn")
       : (this.list.querySelector<HTMLElement>(".r-item.on") ?? this.list.querySelector<HTMLElement>(".r-item"));
     b?.focus();
     return !!b && document.activeElement === b;
@@ -1253,6 +1261,7 @@ export class ReviewView {
   /** The rail under the header, and the panel for its stage in place of
    *  the review page (release.ts). Nothing without a PR to follow. */
   private drawRail(sel: string | null, hasReview: boolean, pr: PrRow | null, land: Landing | null, reviewing = false): void {
+    this.railBox.replaceChildren();
     if (!sel || !pr) {
       this.stageBox.hidden = true;
       this.stageBox.replaceChildren();
@@ -1263,9 +1272,9 @@ export class ReviewView {
     if (stage === "review" && !hasReview) stage = "pr";
     // One filled button a view: past the Review stage the findings toggle is a
     // ghost, so the stage's own next step (Approve, Ship it, Retry) is the one.
-    if (stage !== "review") this.root.querySelectorAll(".pickbtn.primary").forEach((b) => b.classList.remove("primary"));
+    if (stage !== "review") for (const box of [this.root, this.head]) box.querySelectorAll(".pickbtn.primary").forEach((b) => b.classList.remove("primary"));
     const can: Record<Stage, boolean> = { review: hasReview, pr: true, merge: true, land: true };
-    this.head.append(railEl(stagesOf(hasReview, pr, land, reviewing), stage, (s) => {
+    this.railBox.append(railEl(stagesOf(hasReview, pr, land, reviewing), stage, (s) => {
       this.stageSel.set(sel, s);
       this.render(true);
     }, can));

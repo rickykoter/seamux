@@ -30,8 +30,8 @@
 
 .share-pop {
   position: absolute; z-index: 8; top: 36px; right: 12px; width: min(420px, calc(100% - 24px));
-  display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px;
-  background: var(--card); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 8px 28px var(--shade);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  color: var(--fg); background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
   font: var(--fs-2)/1.4 -apple-system, system-ui, sans-serif;
   animation: share-in 140ms ease-out;
 }

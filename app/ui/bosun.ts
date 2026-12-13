@@ -131,7 +131,7 @@ export class BosunView {
   private live = el("p", "bosun-live");
   private foldDot = el("span", "bosun-fold-dot");
   private tabHost = el("div", "bosun-host");
-  private tabHead = el("div", "bosun-head");
+  readonly tabHead = el("div", "bosun-head");
   private reader = el("div", "bosun-reader");
   private drop = el("div", "bosun-drop");
   private dropHead = el("div", "bosun-head");
@@ -249,7 +249,9 @@ export class BosunView {
     this.reader.setAttribute("role", "region");
     this.reader.setAttribute("aria-label", "The answer");
     this.tabHost.append(this.reader);
-    main.append(this.tabHead, this.tabHost);
+    // The tab's header lives in the window's top bar (main.ts puts it in #deck).
+    this.tabHead.dataset.deck = "bosun";
+    main.append(this.tabHost);
     this.live.setAttribute("aria-live", "polite");
     panel.append(this.rail, main, this.live);
     // Esc in the reading pane goes back to the terminal (not to main.ts, which would hide the window).
