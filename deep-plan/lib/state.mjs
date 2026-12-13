@@ -1430,13 +1430,26 @@ export function tooLongForGate(cmd) {
 export function shellCodeTexts(cmd, depth = 0) {
   if (!cmd || depth > 3) return [];
   cmd = String(cmd).slice(0, CALL_SCAN_MAX).replace(/\\\r?\n/g, "  ");
+  const neutral = t => {
+    const { code } = scanShell(t);
+    let out = "";
+    for (let i = 0; i < t.length; i++) out += !code[i] && /[*?[{]/.test(t[i]) ? "_" : t[i];
+    return out;
+  };
   const text = blankHeredocs(cmd);
-  const { code } = scanShell(text);
-  let out = "";
-  for (let i = 0; i < text.length; i++) out += !code[i] && /[*?[{]/.test(text[i]) ? "_" : text[i];
+  const texts = [neutral(text)];
+  // A heredoc whose delimiter is unquoted (cat <<EOF) still runs the $( )
+  // and backticks in its body, as inside double quotes: read the body as
+  // one double-quoted string, so only those parts count as code.
+  if (cmd.includes("<<")) {
+    for (const b of scanShell(cmd, { heredocs: true }).bodies) {
+      if (/^<<-?[ \t]*['"]/.test(cmd.slice(b.op, b.op + 200))) continue;
+      texts.push(neutral('"' + cmd.slice(b.start, b.end).replace(/"/g, " ") + '"'));
+    }
+  }
   const nested = [...shellStrings(text)];
   for (const line of text.split("\n")) if (PIPES_TO_SHELL.test(line)) nested.push(...quotedStrings(line));
-  return [out, ...nested.flatMap(b => shellCodeTexts(b, depth + 1))];
+  return [...texts, ...nested.flatMap(b => shellCodeTexts(b, depth + 1))];
 }
 
 export function deepPlanCalls(cmd, depth = 0) {

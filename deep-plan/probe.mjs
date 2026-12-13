@@ -9744,6 +9744,12 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     ok("scenarios gate: a shell's string after -O options is shell code, so its ** walks (bash -O globstar -O dotglob -c)",
       sgate("Bash", { command: `bash -O globstar -O dotglob -c 'cat ${path.dirname(TMP)}/**'` }, PLAIN).status === 2 &&
       sgate("Bash", { command: `bash +O extglob -o pipefail -c 'cat ${path.dirname(TMP)}/**'` }, PLAIN).status === 2);
+    ok("scenarios gate: a $( ) or backticks in an unquoted-delimiter heredoc body is shell code, so its ** walks (delivery f1)",
+      sgate("Bash", { command: `shopt -s globstar dotglob; cat <<EOF\n$(cat ${path.dirname(TMP)}/**)\nEOF` }, PLAIN).status === 2 &&
+      sgate("Bash", { command: `cat <<-EOF > out.txt\n\tx \`cat ${path.dirname(TMP)}/**\`\nEOF` }, PLAIN).status === 2);
+    ok("scenarios gate: the same body under a quoted delimiter is text, and a JSDoc /** in an unquoted one is text too",
+      sgate("Bash", { command: `cat <<'EOF'\n$(cat ${path.dirname(TMP)}/**)\nEOF` }, PLAIN).status === 0 &&
+      sgate("Bash", { command: `cat > x.ts <<EOF\n/** A note. */\nexport const a = 1;\nEOF` }, PLAIN).status === 0);
     ok("scenarios gate: a quoted prefix before an unquoted ** is still one path the shell expands",
       sgate("Bash", { command: `cat "${path.dirname(TMP)}"/**` }, PLAIN).status === 2 &&
       sgate("Bash", { command: `echo "$(cat ${path.dirname(TMP)}/**)"` }, PLAIN).status === 2);
