@@ -39,6 +39,7 @@ import { FakeClaude } from "./scrollclaude.mjs";
 // claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
 // commands below play them back.
 import CHAT_SUBAGENT from "../../../app/crates/crew-core/tests/fixtures/chat/subagent.events.jsonl?raw";
+import CHAT_WORKFLOW from "../../../app/crates/crew-core/tests/fixtures/chat/workflow.events.jsonl?raw";
 import CHAT_PERMISSION from "../../../app/crates/crew-core/tests/fixtures/chat/permission-turn.events.jsonl?raw";
 import CHAT_QUESTION from "../../../app/crates/crew-core/tests/fixtures/chat/ask-question.events.jsonl?raw";
 import CHAT_HOOK_EVENTS from "../../../app/crates/crew-core/tests/fixtures/chat/hook-deny.events.jsonl?raw";
@@ -59,6 +60,23 @@ const backend = "tmux";
 /** ?chat=plan: the chat workspace has no plan yet, and its first message
  *  starts one (chat_rail.ts's Plan step and the Plan draft tab). */
 const chatPlanning = params.get("chat") === "plan";
+// ?chat=workflow: the chat opens on a recorded Workflow run (two agents in
+// two phases), played slowly enough to watch its lanes run.
+const chatWorkflow = params.get("chat") === "workflow";
+// The recording's times moved to now, so its lanes' elapsed times read as
+// a run that just started rather than one hours ago. Returns the offset.
+const TIME_KEYS = new Set(["at", "end", "started_at", "last_at"]);
+let chatWorkflowShift = 0;
+function shiftTimes(events) {
+  const first = events.find((e) => typeof e.at === "number")?.at ?? Date.now();
+  chatWorkflowShift = Date.now() - first;
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, TIME_KEYS.has(k) && typeof x === "number" && x > 1e12 ? x + chatWorkflowShift : walk(x)]));
+  };
+  return events.map(walk);
+}
 // ?chat=spike, quick or ship: coupons-ui's chat as a read-only spike, a quick
 // fix without a plan, or a delivered plan with its PR (chat_phase.ts's surfaces).
 const chatMode = ["spike", "quick", "ship"].includes(params.get("chat") ?? "") ? params.get("chat") : "";
@@ -1545,6 +1563,66 @@ const CHAT_HOOK = CHAT_HOOK_EVENTS.split("\n").filter(Boolean).map((l) => {
   }
   return JSON.stringify(e);
 }).join("\n");
+// The opening chat's second turn: three subagents from one message, as the
+// chat's lanes block draws them. Between them they read, search, edit, run
+// the tests (one run fails, then passes) and fail, so every kind of mark,
+// its colour and each milestone shows. Times are Claude's own, a few
+// minutes ago.
+function chatFanout(base = Date.now() - 3 * 60_000) {
+  const at = (s) => base + Math.round(s * 1000);
+  const ev = [];
+  const push = (e) => ev.push(e);
+  push({ kind: "sent", id: "fan", text: "Check the coupon flow three ways at once: map it, fix the rounding, and try the old API.", sender: { name: "dock" } });
+  push({ kind: "message_start", message_id: "fan-m1", at: at(0) });
+  const agents = [
+    { id: "fa1", task: "tfa1", description: "Map the coupon flow", type: "Explore", calls: [
+      ["Grep", { pattern: "applyCoupon", path: "src" }, "src/coupons.ts:41\nsrc/cart.ts:88"],
+      ["Read", { file_path: "/work/src/coupons.ts" }, "export function applyCoupon(...)"],
+      ["Glob", { pattern: "src/**/*.test.ts" }, "src/coupons.test.ts"],
+      ["Read", { file_path: "/work/src/cart.ts" }, "export function total(...)"],
+    ], said: "applyCoupon in src/coupons.ts feeds total() in src/cart.ts; one test file covers it.", end: 21 },
+    { id: "fa2", task: "tfa2", description: "Fix the discount rounding", type: "general-purpose", calls: [
+      ["Read", { file_path: "/work/src/coupons.ts" }, "const off = price * pct;"],
+      ["Edit", { file_path: "/work/src/coupons.ts", old_string: "const off = price * pct;", new_string: "const off = Math.round(price * pct * 100) / 100;" }, "The file was updated."],
+      ["Bash", { command: "npm test -- coupons", description: "Run the coupon tests" }, "FAIL src/coupons.test.ts\n  expected 4.5, got 4.49", true],
+      ["Edit", { file_path: "/work/src/coupons.test.ts", old_string: "4.49", new_string: "4.5" }, "The file was updated."],
+      ["Bash", { command: "npm test -- coupons", description: "Run the coupon tests" }, "PASS src/coupons.test.ts (6 tests)"],
+    ], said: "Rounded the discount to cents in applyCoupon; the coupon tests pass.", end: 38 },
+    { id: "fa3", task: "tfa3", description: "Try the old coupon API", type: "general-purpose", calls: [
+      ["WebFetch", { url: "https://api.example.test/v1/coupons", prompt: "Is v1 still served?" }, "404 Not Found", true],
+      ["Bash", { command: "curl -s localhost:3000/v1/coupons", description: "Ask the local server for v1" }, "connection refused", true],
+    ], said: "", failed: "The v1 coupon API is gone: both the hosted and the local server refused it.", end: 12 },
+  ];
+  agents.forEach((a, i) => {
+    push({ kind: "tool_call", id: a.id, name: "Agent", input: { description: a.description, subagent_type: a.type, prompt: a.description }, message_id: "fan-m1", at: at(0.2 + i * 0.1) });
+  });
+  agents.forEach((a, i) => {
+    push({ kind: "task", phase: "started", task_id: a.task, tool_use_id: a.id, description: a.description, task_type: "local_agent", at: at(0.5 + i * 0.1) });
+    push({ kind: "tool_result", tool_use_id: a.id, content: "Async agent launched successfully.", is_error: false, at: at(0.6 + i * 0.1) });
+  });
+  // Each agent's calls, interleaved as they ran.
+  const steps = [];
+  agents.forEach((a) => a.calls.forEach((c, j) => steps.push({ a, c, j, t: 1.5 + j * (a.end - 2) / a.calls.length + (a.id === "fa2" ? 0.4 : a.id === "fa3" ? 0.8 : 0) })));
+  steps.sort((x, y) => x.t - y.t);
+  for (const { a, c: [name, input, out, bad], j, t } of steps) {
+    const id = `${a.id}-c${j}`;
+    push({ kind: "tool_call", id, name, input, message_id: `${a.id}-m${j}`, parent: a.id, at: at(t) });
+    push({ kind: "tool_result", tool_use_id: id, content: out, is_error: !!bad, parent: a.id, at: at(t + 0.9) });
+    push({ kind: "task", phase: "progress", task_id: a.task, tool_use_id: a.id, description: a.description,
+      usage: { tokens: 4000 + j * 2500, tool_uses: j + 1, duration_ms: Math.round((t + 0.9) * 1000) }, last_tool: name, at: at(t + 0.95) });
+  }
+  push({ kind: "text", message_id: "fan-m2", index: 0, text: "Three agents are on it; I'll gather what they find.", at: at(2) });
+  for (const a of [...agents].sort((x, y) => x.end - y.end)) {
+    if (a.said) push({ kind: "text", message_id: `${a.id}-end`, index: 0, text: a.said, parent: a.id, at: at(a.end - 0.2) });
+    push({ kind: "task", phase: "notification", task_id: a.task, tool_use_id: a.id, status: a.failed ? "failed" : "completed",
+      summary: a.failed ?? a.said, usage: { tokens: 6000 + a.calls.length * 2500, tool_uses: a.calls.length, duration_ms: a.end * 1000 }, end: at(a.end), at: at(a.end) });
+  }
+  push({ kind: "message_start", message_id: "fan-m3", at: at(39) });
+  const reply = "Mapped the flow, fixed the rounding (tests pass), and the old v1 API is gone.";
+  push({ kind: "text", message_id: "fan-m3", index: 0, text: reply, at: at(39.5) });
+  push({ kind: "turn_end", status: "completed", reason: "completed", result: reply, duration_ms: 40000, num_turns: 2, at: at(40) });
+  return ev;
+}
 const chatTurns = () =>
   chatMode ? [{ spike: CHAT_SPIKE, quick: CHAT_QUICK, ship: CHAT_SHIP }[chatMode]]
   : (chatPlanning ? [CHAT_DEEP_PLAN, CHAT_DP_CARDS, CHAT_REVIEW_CHART, CHAT_PEER_BOSUN] : []).concat([CHAT_PERMISSION, CHAT_QUESTION, CHAT_HOOK, CHAT_MULTI]);
@@ -1689,7 +1767,7 @@ function chatOf(surface, own) {
       Object.assign(c, kept, { pending: new Map(kept.pending), rest: kept.rest ?? [] });
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
-    } else if (!own) chatPlay(c, chatLines(CHAT_SUBAGENT), 0);
+    } else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, [...chatLines(CHAT_SUBAGENT), ...chatFanout()], 0);
     else c.session = own;
   }
   return c;
@@ -2218,6 +2296,37 @@ const chatHandlers = {
     return id;
   },
   chat_usage: async () => ({ used_percentage: 70, resets_at: Math.floor(Date.now() / 1000) + 2 * 3600 + 20 * 60 }),
+  // Remote Control on or off: the demo has no relay to ask, so it says no.
+  chat_remote: async ({ enabled }) => {
+    await wait(200);
+    if (enabled) throw "Remote Control needs a real relay; the demo has none";
+    return { ok: true };
+  },
+  // A chat Workflow call's run read from disk (chat_lanes_app.rs): the
+  // recorded run's two agents and their steps, timed as the recording was.
+  chat_run: async ({ task }) => {
+    await wait(120);
+    // chatEmit gives each id its turn: wu8yovh61-t1.
+    if (!String(task).startsWith("wu8yovh61")) return { run: null, agents: [] };
+    const look = 1797086913875 + chatWorkflowShift;
+    const say = 1797086916483 + chatWorkflowShift;
+    return {
+      run: "wf_demo-flow", status: "done",
+      agents: [
+        { id: "a462d1a26735af51a", dropped: 0, steps: [
+          { n: 0, kind: "tool", at: look + 900, name: "Bash", summary: "Print look-a", command: "echo look-a", error: false, done: look + 1200 },
+          { n: 1, kind: "text", at: look + 2400, text: "look-a" },
+        ] },
+        { id: "a7842c24331433526", dropped: 0, steps: [{ n: 0, kind: "text", at: say + 600, text: "done" }] },
+      ],
+    };
+  },
+  // /color <name>: the demo keeps its workspaces' colours as they are.
+  chat_color: async ({ name }) => {
+    await wait(80);
+    if (!String(name || "").trim()) throw "say a colour, like /color teal";
+    return { ok: true };
+  },
   chat_review_turn: async () => {
     await wait(600);
     // A review of its own: a fixed one belongs to another workspace's tree.

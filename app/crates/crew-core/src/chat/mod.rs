@@ -13,4 +13,4 @@ pub mod turns;
 /// `seamux chat-visual`: the MCP server a chat's visual replies come from.
 pub mod visual;
 
-pub use model::{Body, Event, Parser, TurnStatus, VERSION};
+pub use model::{Body, Event, Parser, TaskUsage, TurnStatus, WorkflowAgent, WorkflowPhase, WorkflowProgress, VERSION};

@@ -209,6 +209,29 @@ def sc_subagent(s):
     return ["tool_call", "task", "background", "turn_end"]
 
 
+WORKFLOW_SCRIPT = """export const meta = {
+  name: 'fixture-flow',
+  description: 'Two phases, one small agent each',
+  phases: [{ title: 'Look' }, { title: 'Say' }],
+}
+const a = await agent('Run the bash command `echo look-a` and reply with its output only.', { label: 'look', phase: 'Look' })
+const b = await agent('Reply with the single word done.', { label: 'say', phase: 'Say' })
+return { a, b }
+"""
+
+
+def sc_workflow(s):
+    # The Workflow tool runs only on the person's own ask: this message is it.
+    s.say("I am asking you to run a workflow. Call the Workflow tool once with exactly this script, "
+          "then wait for it to finish and repeat its result:\n\n" + WORKFLOW_SCRIPT)
+    pump(s)
+    # The run goes to the background: its notification starts a turn of its own.
+    after = len(s.events())
+    s.wait(lambda e: e.get("type") == "system" and e.get("subtype") == "task_notification", timeout=300)
+    pump(s, after)
+    return ["tool_call", "task", "background", "turn_end"]
+
+
 def sc_compact(s):
     s.say("Reply with just: before")
     s.turn_end()
@@ -286,8 +309,18 @@ def sc_suggestion(s):
     s.say("Which of those grows fastest? One line. Use no tools.")
     s.turn_end(after=n)
     got = s.wait(lambda e: e.get("type") == "prompt_suggestion", timeout=60)
-    HOOKS_SEEN["suggestion"] = ["suggestion:text"] if got and str(got.get("suggestion", "")).strip() else []
+    if got is None:
+        # Claude printed no suggestion line at all: whether it offers one is
+        # its own (account-side) choice, not something chat::model reads.
+        # Said, not failed; a line it prints and the model misses still fails.
+        NOT_OFFERED.append("suggestion: claude printed no prompt_suggestion line (not offered)")
+        return ["turn_end"]
+    HOOKS_SEEN["suggestion"] = ["suggestion:text"] if str(got.get("suggestion", "")).strip() else []
     return ["turn_end", "suggestion", "suggestion:text"]
+
+
+# Scenarios whose feature claude did not offer this run, said at the end.
+NOT_OFFERED = []
 
 
 SCENARIOS = {
@@ -297,6 +330,7 @@ SCENARIOS = {
     "hook-deny": sc_hook_deny,
     "ask-question": sc_ask_question,
     "subagent": sc_subagent,
+    "workflow": sc_workflow,
     "compact": sc_compact,
     "steer": sc_steer,
     "image": sc_image,
@@ -371,6 +405,10 @@ def record(name, dest, relay=None):
     finally:
         s.close()
     lines = scrub(list(s.out), work)
+    if dest == HERE and any(x.startswith(f"{name}:") for x in NOT_OFFERED):
+        # Never overwrite a fixture with a session that lacks its point.
+        shutil.rmtree(work, ignore_errors=True)
+        return expect
     (dest / f"{name}.jsonl").write_text("\n".join(lines) + "\n")
     (dest / f"{name}.sent.jsonl").write_text("\n".join(scrub(s.sent, work)) + "\n")
     shutil.rmtree(work, ignore_errors=True)
@@ -422,6 +460,8 @@ def main():
     bad = []
     for name in names:
         expect = record(name, dest, relay)
+        if a.write and any(x.startswith(f"{name}:") for x in NOT_OFFERED):
+            raise SystemExit(f"record.py: {NOT_OFFERED[-1]}; the {name} fixture is kept as it was")
         print(f"recorded {name}: {sum(1 for _ in open(dest / f'{name}.jsonl'))} lines")
         if a.check:
             got = kinds(bin_, dest / f"{name}.jsonl") + HOOKS_SEEN.get(name, [])
@@ -433,6 +473,8 @@ def main():
         print("the installed claude no longer matches chat::model:\n  " + "\n  ".join(bad), file=sys.stderr)
         print(f"(recordings kept in {dest})", file=sys.stderr)
         return 1
+    for x in NOT_OFFERED:
+        print(x)
     if a.check:
         shutil.rmtree(dest, ignore_errors=True)
         print("ok: every scenario's events, and no raw ones")

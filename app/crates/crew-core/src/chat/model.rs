@@ -38,6 +38,79 @@ pub struct Event {
     /// line in its body, and for events the relay makes itself (answered, queued, sent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
+    /// When Claude wrote the line this event came from, in milliseconds
+    /// since the epoch: its `timestamp` (messages) or `written_at` (system
+    /// lines). None for a line with neither (stream deltas) and for events
+    /// the relay makes itself. Claude's wall clock: order by seq, never by
+    /// this. Added within VERSION 1; a reader that does not know it skips it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+}
+
+/// A task's running totals (task_progress and task_notification's usage).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct TaskUsage {
+    #[serde(default)]
+    pub tokens: u64,
+    #[serde(default)]
+    pub tool_uses: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+/// One phase of a workflow run, as its script's meta names it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct WorkflowPhase {
+    pub index: u64,
+    pub title: String,
+}
+
+/// One agent of a workflow run, from a workflow_progress row.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct WorkflowAgent {
+    /// The run's own number for the agent (workflow_agent_tool_calls names it).
+    pub index: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// The phase's index, 0 when the agent names none.
+    #[serde(default)]
+    pub phase: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phase_title: String,
+    /// Claude's word: start, progress, done or error (others pass through).
+    pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    /// Milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub tokens: u64,
+    #[serde(default)]
+    pub tool_calls: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_tool: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_summary: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub result: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
+/// A workflow run's phases and agents: the whole list, when Claude sends it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct WorkflowProgress {
+    #[serde(default)]
+    pub phases: Vec<WorkflowPhase>,
+    #[serde(default)]
+    pub agents: Vec<WorkflowAgent>,
 }
 
 /// A slash command or skill, from initialize or commands_changed.
@@ -276,6 +349,27 @@ pub enum Body {
         status: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
+        /// local_agent, local_workflow, local_bash and kin, on task_started
+        /// and task_notification.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workflow_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TaskUsage>,
+        /// The tool a subagent used last; a workflow names its newest agent's
+        /// label here instead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_tool: Option<String>,
+        /// When the task ended (task_updated's patch), ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end: Option<u64>,
+        /// A workflow's phases and agents, when this line carries the list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workflow: Option<WorkflowProgress>,
+        /// Between full lists: each workflow agent's tool-call count, by its index.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        agent_calls: Vec<(u64, u64)>,
     },
     /// The background tasks still running, after any change.
     Background { count: u64, tasks: Value },
@@ -383,6 +477,51 @@ pub enum Body {
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+/// When Claude wrote a line: `timestamp` on messages, `written_at` on
+/// system lines, as ms since the epoch.
+fn line_time(v: &Value) -> Option<u64> {
+    ["timestamp", "written_at"]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(Value::as_str).and_then(crate::py::iso_timestamp).filter(|t| *t > 0.0))
+        .map(|t| (t * 1000.0).round() as u64)
+}
+
+/// A workflow_progress list's phases and agents; log rows and kinds this
+/// model does not know are left out.
+fn workflow_progress(rows: &[Value]) -> WorkflowProgress {
+    let mut w = WorkflowProgress::default();
+    let on = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64);
+    for r in rows {
+        match r.get("type").and_then(Value::as_str) {
+            Some("workflow_phase") => w.phases.push(WorkflowPhase { index: n(r, "index"), title: s(r, "title") }),
+            Some("workflow_agent") => w.agents.push(WorkflowAgent {
+                index: n(r, "index"),
+                id: s(r, "agentId"),
+                label: s(r, "label"),
+                phase: n(r, "phaseIndex"),
+                phase_title: s(r, "phaseTitle"),
+                state: s(r, "state"),
+                model: s(r, "model"),
+                started_at: on(r, "startedAt"),
+                last_at: on(r, "lastProgressAt"),
+                duration_ms: on(r, "durationMs"),
+                tokens: n(r, "tokens"),
+                tool_calls: n(r, "toolCalls"),
+                last_tool: s(r, "lastToolName"),
+                last_summary: clip_text(s(r, "lastToolSummary")),
+                result: clip_text(s(r, "resultPreview")),
+                error: match r.get("error") {
+                    Some(Value::String(e)) => clip_text(e.clone()),
+                    Some(e) if !e.is_null() => clip_text(e.to_string()),
+                    _ => String::new(),
+                },
+            }),
+            _ => {}
+        }
+    }
+    w
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -502,7 +641,7 @@ impl Parser {
     pub fn stamp(&mut self, body: Body) -> Event {
         let seq = self.next;
         self.next += 1;
-        Event { seq, body, raw: None }
+        Event { seq, body, raw: None, at: None }
     }
 
     /// The events one line makes (none for a line with nothing to show).
@@ -511,9 +650,9 @@ impl Parser {
         if line.is_empty() {
             return Vec::new();
         }
-        let bodies = match serde_json::from_str::<Value>(line) {
-            Ok(v) => self.bodies(&v).unwrap_or_else(|| vec![Body::Raw { line: line.to_string() }]),
-            Err(_) => vec![Body::Raw { line: line.to_string() }],
+        let (bodies, at) = match serde_json::from_str::<Value>(line) {
+            Ok(v) => (self.bodies(&v).unwrap_or_else(|| vec![Body::Raw { line: line.to_string() }]), line_time(&v)),
+            Err(_) => (vec![Body::Raw { line: line.to_string() }], None),
         };
         bodies
             .into_iter()
@@ -525,7 +664,7 @@ impl Parser {
                 // single unknown block does not, so the line rides on it.
                 let whole = matches!(&body, Body::Raw { line: l } if l == line);
                 let raw = (i == 0 && !whole).then(|| clip_text(line.to_string()));
-                Event { seq, body, raw }
+                Event { seq, body, raw, at }
             })
             .collect()
     }
@@ -611,6 +750,23 @@ impl Parser {
                     description: s(v, "description"),
                     status: os(v, "status").or_else(|| patch.and_then(|p| os(p, "status"))),
                     summary: os(v, "summary"),
+                    task_type: os(v, "task_type"),
+                    workflow_name: os(v, "workflow_name"),
+                    usage: v.get("usage").filter(|u| u.is_object()).map(|u| TaskUsage {
+                        tokens: n(u, "total_tokens"),
+                        tool_uses: n(u, "tool_uses"),
+                        duration_ms: n(u, "duration_ms"),
+                    }),
+                    last_tool: os(v, "last_tool_name"),
+                    end: patch.and_then(|p| p.get("end_time")).and_then(Value::as_u64),
+                    workflow: v.get("workflow_progress").and_then(Value::as_array).map(|rows| workflow_progress(rows)),
+                    agent_calls: v
+                        .get("workflow_agent_tool_calls")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .map(|c| (n(c, "index"), n(c, "toolCalls")))
+                        .collect(),
                 }]
             }
             _ => return None,
