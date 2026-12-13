@@ -141,7 +141,24 @@
         flex: 1 1 auto; min-width: 0; display: flex; align-items: center; align-self: stretch;
         margin-left: 12px; padding-left: 12px; position: relative;
       }
-      #deck::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; border-left: 1px solid var(--line); }
+      #deck { margin-right: 12px; padding-right: 12px; }
+      #deck::before, #deck::after { content: ""; position: absolute; top: 8px; bottom: 8px; border-left: 1px solid var(--line); }
+      #deck::before { left: 0; }
+      #deck::after { right: 0; }
+      body:has(#dock:not([hidden])) #deck::after, body:has(#doctor:not([hidden])) #deck::after { display: none; }
+      /* One grammar in the deck: what the page is and its state on the left,
+         its own actions pinned at the right end, inside the deck's bounds.
+         Hints that the tab's tooltip already gives stay out of the bar. */
+      #deck .bosun-root { flex: 1 1 auto; }
+      #deck .bosun-hint { display: none; }
+      /* Short of width, the window's own words give way before the page's:
+         the wordmark (the mark stays) and the status's words (its dot stays,
+         its tooltip says it). */
+      @media (max-width: 1280px) {
+        .wordmark { display: none; }
+        #conn { font-size: 0; margin-right: 4px; }
+        #conn::before { margin-right: 0; }
+      }
       #deck > [data-deck] { display: none; flex: 1 1 auto; min-width: 0; align-items: center; padding: 0; border: 0; background: none; }
       body:has(#review:not([hidden])) #deck > [data-deck="review"],
       body:has(#radar:not([hidden])) #deck > [data-deck="radar"],
@@ -174,7 +191,8 @@
       /* ---- the ⋯ menu: Usage and Board ---- */
       .more-wrap { position: relative; }
       .tab.more { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; }
-      .tab.more svg { width: 16px; height: 16px; fill: currentColor; }
+      .tab.more { gap: 4px; padding: 4px 10px 4px 12px; }
+      .tab.more svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
       .more-label:empty { display: none; }
       .menu {
         position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 150px;
@@ -216,7 +234,7 @@
          oklab: in oklch the near-grey ground has no hue to hold, so even 4% took
          the colour's whole hue and read brown. Faint enough that
          every word on them keeps 4.5:1; plain where there is no colour. */
-      .sheet { --head: var(--bg); --head-mix: 14%; }
+      .sheet { --head-base: var(--bg); --head: var(--head-base); --head-mix: 14%; }
       .sheet.ws-near-attend { --head-mix: 9%; }
       /* Daylight's scrim and shadows are warm, as its board's are: a cool grey over cream reads olive. */
       :root[data-daylight] { --scrim: rgba(60, 50, 20, 0.2); --shade: rgba(60, 50, 20, 0.16); }
@@ -224,9 +242,13 @@
          the header keeps only a trace; the 3px band carries the identity. */
       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .sheet { --head-mix: 6%; } :root:not([data-theme="dark"]) .sheet.ws-near-attend { --head-mix: 4%; } }
       :root[data-theme="light"] .sheet { --head-mix: 6%; }
+      /* Light (not Daylight): the column headers are chrome too, a step of
+         grey off the white page, as dark's are a step off its ground. */
+      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]):not([data-daylight]) .sheet { --head-base: var(--strip); } }
+      :root[data-theme="light"]:not([data-daylight]) .sheet { --head-base: var(--strip); }
       :root[data-theme="light"] .sheet.ws-near-attend { --head-mix: 4%; }
       .sheet[style*="--ws-raw"] {
-        --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--bg));
+        --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--head-base));
         /* Workspace-tinted focus: chroma-capped and blended toward the quiet edge
            so primary workspace colours (Red, Blue, Green) colour-coat focus rings
            and borders without turning harsh or neon. */
