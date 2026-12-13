@@ -132,6 +132,7 @@ chartroom add <id> <pane>... [--option|--view] [--note TEXT]
                                              a pane is FILE.html, KEY=FILE.html or KEY:Label=FILE.html
 chartroom open [id] [--no-open]              the studio's address
 chartroom wait [id] [--timeout SECONDS]      wait for the next comment or pick (exit 3: nothing yet)
+chartroom news [id] [--claim]               what the person said that no session heard yet; --claim marks it heard
 chartroom threads <id> [--open]              chartroom reply <id> <t#> <text>
 chartroom resolve|reopen <id> <t#> [text]    chartroom status <id> <exploring|chosen|superseded> [--decision TEXT]
 chartroom list | show <id>                   chartroom share [on|off|status]
