@@ -63,6 +63,24 @@ pub fn program_on(t: &Target, program: &str) -> Option<bool> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).lines().any(|c| c.trim().rsplit('/').next() == Some(program)))
 }
 
+/// `t`'s main pane, the one its agent runs in: (tmux pane id, terminal as
+/// `ps -t` takes it). A companion shell split under it (`@seamux_role`
+/// shell) is never it, even while that shell is the active pane. None when
+/// tmux does not say.
+pub fn main_pane(t: &Target) -> Option<(String, String)> {
+    let o = tmux(&t.socket, &["list-panes", "-t", &pane_of(t), "-F", "#{pane_id}|#{@seamux_role}|#{pane_tty}"]).ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
+        let mut f = l.splitn(3, '|');
+        let (id, role, tty) = (f.next()?, f.next()?, f.next()?);
+        let tty = tty.trim().trim_start_matches("/dev/");
+        (role != "shell" && id.starts_with('%') && !tty.is_empty() && tty.chars().all(|c| c.is_ascii_alphanumeric()))
+            .then(|| (id.to_string(), tty.to_string()))
+    })
+}
+
 /// The terminal of `t`'s pane, as `ps -t` takes it ("ttys012"), or None
 /// when tmux does not say.
 pub fn pane_tty(t: &Target) -> Option<String> {
@@ -703,11 +721,7 @@ impl TmuxBackend {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let id = id.to_string();
         let session = format!("seamux-{id}");
-        let shell = self.shell.clone().unwrap_or_else(|| {
-            std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into())
-        });
-        let run = format!("{claude}; exec {} -l", sh_quote(&shell));
-        let program = format!("{} -lc {}", sh_quote(&shell), sh_quote(&run));
+        let program = self.program(claude);
         let (wenv, penv) = (format!("SEAMUX_WORKSPACE_ID={ws}"), format!("SEAMUX_PANE_ID={id}"));
         self.start_server();
         tmux_ok(
@@ -727,6 +741,46 @@ impl TmuxBackend {
         let panes = reg["panes"].as_array_mut().ok_or("the registry has no panes list")?;
         panes.push(json!({"id": id, "ws": ws, "session": session, "cwd": cwd, "created": now_secs()}));
         Ok(id)
+    }
+
+    /// What a pane runs for `line`: the login shell runs it, then stays as
+    /// the pane's shell once it ends.
+    fn program(&self, line: &str) -> String {
+        let shell = self.shell.clone().unwrap_or_else(|| {
+            std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into())
+        });
+        let run = format!("{line}; exec {} -l", sh_quote(&shell));
+        format!("{} -lc {}", sh_quote(&shell), sh_quote(&run))
+    }
+
+    /// Run `line` in live pane `pane` in place of what runs there now:
+    /// tmux respawns its main pane (killing its processes), so the session,
+    /// the pane's ids and an attached terminal all carry on, as `restart`
+    /// keeps them for a gone pane. A companion shell beside it is left
+    /// alone. Refused for a pane that is not live here, and for a `cwd`
+    /// that is not a folder.
+    pub fn relaunch(&self, pane: &str, line: &str, cwd: &str) -> Result<(), String> {
+        if !cwd.starts_with('/') || !Path::new(cwd).is_dir() {
+            return Err(format!("not a directory: {cwd:?}"));
+        }
+        let reg = self.read()?;
+        let p = list(&reg, "panes").into_iter().find(|p| s(p, "id").eq_ignore_ascii_case(pane)).ok_or_else(|| format!("no live pane {pane:?}"))?;
+        let t = self.pane_target(&p);
+        if !self.alive(&t) {
+            return Err(format!("pane {pane} has no tmux session"));
+        }
+        let (main, _) = main_pane(&t).ok_or_else(|| format!("tmux did not say which pane of {} runs its agent", t.session))?;
+        let (wenv, penv) = (format!("SEAMUX_WORKSPACE_ID={}", s(&p, "ws")), format!("SEAMUX_PANE_ID={}", s(&p, "id")));
+        tmux_ok(
+            &t.socket,
+            &[
+                "respawn-pane", "-k", "-t", &main, "-c", cwd,
+                "-e", &wenv, "-e", &penv, "-e", "SEAMUX_BACKEND=tmux",
+                "-e", "COLORTERM=truecolor", "-e", "CLAUDE_CODE_TMUX_TRUECOLOR=1",
+                &self.program(line),
+            ],
+        )
+        .map(|_| ())
     }
 
     /// A session started for a record that was then not written: ended, so
@@ -1270,6 +1324,99 @@ mod tests {
         let _ = b.panes(None);
         b.forget(&id).unwrap();
         assert!(b.gone().unwrap().is_empty(), "a declined restart is forgotten");
+    }
+
+    #[test]
+    fn relaunch_runs_a_new_line_in_the_agents_pane_in_place() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("relaunch");
+        let b = &f.0;
+        let (ws, _) = b.open_workspace(&f.1, "sleep 600").unwrap();
+        let cwd = f.1.to_string_lossy().into_owned();
+        let id = b.start_session(&ws, &cwd, "sleep 600").unwrap();
+        let t = b.target(&id).unwrap().unwrap();
+        let (main, tty) = main_pane(&t).unwrap();
+        // A companion shell split under it, and the active pane: never the one restarted.
+        let shell = tmux_ok(&t.socket, &["split-window", "-v", "-t", &main, "-P", "-F", "#{pane_id}", "sleep 900"]).unwrap().trim().to_string();
+        tmux_ok(&t.socket, &["set-option", "-p", "-t", &shell, "@seamux_role", "shell"]).unwrap();
+        tmux_ok(&t.socket, &["select-pane", "-t", &shell]).unwrap();
+        assert_eq!(main_pane(&t).map(|m| m.0), Some(main.clone()), "the agent's pane, not the active shell");
+
+        let args = |tty: &str| String::from_utf8_lossy(&Command::new("/bin/ps").args(["-t", tty, "-o", "args="]).output().unwrap().stdout).into_owned();
+        assert!(args(&tty).contains("sleep 600"));
+        b.relaunch(&id, "sleep 601", &cwd).unwrap();
+        let mut ran = String::new();
+        for _ in 0..50 {
+            // A respawned pane gets a terminal of its own.
+            ran = main_pane(&t).map(|m| args(&m.1)).unwrap_or_default();
+            if ran.contains("sleep 601") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(ran.contains("sleep 601") && !ran.contains("sleep 600"), "{ran}");
+        assert_eq!(main_pane(&t).map(|m| m.0), Some(main.clone()), "same tmux pane");
+        let ids: Vec<String> = b.panes(None).unwrap().iter().map(|p| p.id.clone()).collect();
+        assert!(ids.len() == 2 && ids.contains(&id), "same pane id, no new pane: {ids:?}");
+        let panes = tmux_ok(&t.socket, &["list-panes", "-t", &pane_of(&t), "-F", "#{pane_id}"]).unwrap();
+        assert!(panes.lines().any(|l| l == shell), "the companion shell stays: {panes}");
+
+        assert!(b.relaunch("F78F1E8A-F94E-4422-8F8B-B15387C90726", "sleep 1", &cwd).unwrap_err().contains("no live pane"));
+        assert!(b.relaunch(&id, "sleep 1", "/no/such/dir").unwrap_err().contains("not a directory"));
+    }
+
+    #[test]
+    fn an_update_restart_resumes_an_at_rest_pane_and_leaves_a_busy_one() {
+        use crate::claude_update::{restart_at_rest, Env, Hold, Restart};
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("updrestart");
+        let b = &f.0;
+        let (ws, _) = b.open_workspace(&f.1, "sleep 600").unwrap();
+        let cwd = f.1.to_string_lossy().into_owned();
+        let id = b.start_session(&ws, &cwd, "sleep 600").unwrap();
+        // A stand-in for claude that only sleeps, so ps shows what it was asked to resume.
+        let fake = f.1.join("claude");
+        fs::write(&fake, "#!/bin/sh\nexec sleep 700\n").unwrap();
+        fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let files = b.pane_files();
+        let now = crate::history::now_ms();
+        let mut p = crate::status::Pane::new(&ws, &id);
+        p.session = "5800ac01-8b8e-4e33-8f03-db85cc206b12".into();
+        p.at = now - 2 * crate::claude_update::HOUR_MS;
+        p.state = "working".into();
+        crate::status::write(&files, &p);
+        let none = |_: &str| false;
+        let env = Env { files: &files, home: &f.1, setting_ms: None, focused: &none, now };
+        let line = |p: &crate::status::Pane| Ok(format!("{} --resume {}", fake.display(), p.session));
+
+        // At work: nothing happens to it.
+        assert_eq!(restart_at_rest(b, &env, &id, &cwd, &line).unwrap(), Restart::Held(Hold::State("working".into())));
+        // In focus: nothing either.
+        p.state = "idle".into();
+        crate::status::write(&files, &p);
+        let mine = |s: &str| s.eq_ignore_ascii_case(&id);
+        let focus = Env { files: &files, home: &f.1, setting_ms: None, focused: &mine, now };
+        assert_eq!(restart_at_rest(b, &focus, &id, &cwd, &line).unwrap(), Restart::Held(Hold::Focused));
+
+        // At rest and cold: it runs the resume line, in the same pane.
+        assert_eq!(restart_at_rest(b, &env, &id, &cwd, &line).unwrap(), Restart::Resumed(p.session.clone()));
+        let t = b.target(&id).unwrap().unwrap();
+        let mut ran = String::new();
+        for _ in 0..50 {
+            ran = main_pane(&t).and_then(|m| Command::new("/bin/ps").args(["-t", &m.1, "-o", "args="]).output().ok())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            if ran.contains("sleep 700") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(ran.contains("sleep 700") && !ran.contains("sleep 600"), "{ran}");
+        let shown = tmux_ok(&t.socket, &["display-message", "-p", "-t", &pane_of(&t), "#{pane_start_command}"]).unwrap();
+        assert!(shown.contains(&format!("--resume {}", p.session)), "{shown}");
     }
 
     #[test]

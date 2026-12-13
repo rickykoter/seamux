@@ -364,6 +364,20 @@ in one collapsed "hidden" shelf at the foot of the rail, each saying why.
   stopped row moves to needs-you. `"resumePrompt"` in the same config file
   changes the text. Reset times come from crew's status line, so with
   another status line a stop has no reset time and nothing is typed.
+- **Claude Code updates.** When a session shows Claude Code's update
+  notice, a card at the top of the Dock offers the upgrade. Only its
+  Upgrade button runs `brew upgrade claude-code@latest`, and it runs once.
+  A running session keeps the old build until it restarts, so the app then
+  restarts each one with `claude --resume`, one at a time, but only when
+  the session is fully at rest and its prompt cache has gone cold. At
+  rest means idle, with no background task of any kind (monitors
+  included), no background shell running and no question open. The app
+  also skips the pane you are in. Cold means nothing has happened in the
+  pane for longer than its cache lasts: 5 minutes when its transcript
+  shows 5-minute cache writes, otherwise `"updateColdMinutes"` in the same
+  config file (60 by default). Each restart goes in the notification log,
+  and the card lists the sessions still waiting and why. Chat panes are
+  not restarted.
 
 Snoozed and settled rows stay out of the tallies.
 
