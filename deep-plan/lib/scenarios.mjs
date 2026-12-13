@@ -369,7 +369,8 @@ export function runError(v) {
 // scenarios need the person: a judge error, or the writer's revisions to
 // answer. "<slug> · <what>", so the app groups several by plan; it names
 // no scenario text, since the building session's workspace may see it.
-// Best effort, and only where seamux runs.
+// Best effort, and only where seamux runs. seamux notify only writes a note
+// file, so it is held to 5 s: a hung binary cannot hold up the judge.
 export function notifyPerson(slug, what, body = "") {
   if (detectHost().host !== "seamux") return false;
   const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
@@ -377,7 +378,7 @@ export function notifyPerson(slug, what, body = "") {
   const st = readState(slug);
   const ws = (st && st.owner && st.owner.workspace) || process.env.SEAMUX_WORKSPACE_ID || "";
   const r = spawnSync(bin, ["notify", "--kind", "scenarios", "--title", `${slug} · ${what}`, "--body", String(body).slice(0, 200), ...(ws ? ["--ws", ws] : [])],
-    { encoding: "utf8", timeout: 20000 });
+    { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
   return r.status === 0;
 }
 
