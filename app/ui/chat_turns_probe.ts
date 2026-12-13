@@ -7,7 +7,7 @@ import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts"
 import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_turns_model.ts";
 import { effortName, imagesLine, imageWhyNot, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_turns_model.ts";
 import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_turns_model.ts";
-import { agentPath } from "./chat_turns_model.ts";
+import { agentPath, chartNewsLine } from "./chat_turns_model.ts";
 import { clampHeight, visualGone, visualHeight, visualOf, visualSlug, VISUAL_DEFAULT_H, VISUAL_MAX, VISUAL_TOOL } from "./chat_turns_model.ts";
 
 let pass = 0;
@@ -356,6 +356,15 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ok("agent tab: another tool gets none", agentPath(c.session, c.tasks, { name: "Bash", id: "tu1" }) === "");
   ok("agent tab: no session, none", agentPath("", c.tasks, { name: "Agent", id: "tu1" }) === "");
   ok("agent tab: an id a page cannot carry, none", agentPath("s1", { "../x": "tu2" }, { name: "Agent", id: "tu2" }) === "" && agentPath("s/1", { a: "tu3" }, { name: "Agent", id: "tu3" }) === "");
+}
+
+// ---- the Send to Claude chip's line ----
+{
+  const c = (id: string, title: string, count: number) => ({ id, title, count });
+  ok("news line: nothing new is no line", chartNewsLine(null) === "" && chartNewsLine({ total: 0, charts: [] }) === "");
+  ok("news line: one chart", chartNewsLine({ total: 2, charts: [c("checkout", "Checkout layout", 2)] }) === "2 new from you in the studio: Checkout layout");
+  ok("news line: two charts", chartNewsLine({ total: 3, charts: [c("a", "Checkout", 2), c("b", "", 1)] }) === "3 new from you in the studio: Checkout and b");
+  ok("news line: more", chartNewsLine({ total: 5, charts: [c("a", "A", 2), c("b", "B", 2), c("c", "C", 1)] }) === "5 new from you in the studio: A and 2 other charts");
 }
 
 console.log(`chat turns probe: ${pass} passed, ${fail} failed`);

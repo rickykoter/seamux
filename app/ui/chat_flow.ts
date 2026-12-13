@@ -58,6 +58,10 @@ export type Meaning =
   | { kind: "lookout-open"; id: string }
   /** A chartroom chart made or given a version ("" until its output names it). */
   | { kind: "chart"; id: string; version: number }
+  /** Claude read a chart (chartroom show or threads). */
+  | { kind: "chart-read"; id: string }
+  /** Claude answered in a chart's thread, or resolved or reopened it. */
+  | { kind: "chart-reply"; id: string; thread: string; op: "reply" | "resolve" | "reopen"; text: string }
   /** A question for the Bosun, and its answer once the call returned. */
   | { kind: "bosun"; question: string; answer: string; waiting: boolean };
 
@@ -213,6 +217,22 @@ function positional(args: string[], valued: string[] = []): string[] {
   return out;
 }
 
+/** The words of a chartroom verb, as its CLI reads them: flags dropped
+ *  (and a valued one's value) until a bare "--", every word after it kept. */
+function chartWords(args: string[]): string[] {
+  const valued = ["--purpose", "--id", "--note", "--decision", "--version", "--timeout"];
+  const out: string[] = [];
+  let all = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (all) out.push(a);
+    else if (a === "--") all = true;
+    else if (valued.includes(a)) i++;
+    else if (!a.startsWith("--")) out.push(a);
+  }
+  return out;
+}
+
 function flagValue(args: string[], name: string): string {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === name) return args[i + 1] ?? "";
@@ -254,6 +274,18 @@ function bashMeaning(t: Tool): Meaning | null {
       const added = /^([A-Za-z0-9._-]+) v(\d+): /m.exec(out);
       const id = made?.[1] ?? added?.[1] ?? (verb === "add" ? args[0] ?? "" : "");
       return { kind: "chart", id, version: added ? Number(added[2]) : 0 };
+    }
+    if (prog === "chartroom" && (verb === "reply" || verb === "resolve" || verb === "reopen")) {
+      // As chartroom.mjs parses them: flags until "--", then words.
+      const w = chartWords(args);
+      const done = /^([a-z0-9][a-z0-9-]*) (t\d+): (?:replied|resolved|reopened)$/m.exec(out);
+      const id = done?.[1] ?? w[0] ?? "";
+      const thread = done?.[2] ?? w[1] ?? "";
+      if (id && /^t\d+$/.test(thread)) return { kind: "chart-reply", id, thread, op: verb, text: w.slice(2).join(" ") };
+    }
+    if (prog === "chartroom" && (verb === "show" || verb === "threads")) {
+      const id = chartWords(args)[0] ?? "";
+      if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) return { kind: "chart-read", id };
     }
     if (prog === "seamux" && verb === "bosun" && args[0] === "ask") {
       const question = positional(args.slice(1), ["--from", "--timeout", "--id"]).join(" ");
@@ -317,6 +349,36 @@ export function classify(it: Item): Meaning | null {
   if (it.name === "Skill" && /^(deep-plan:)?deep-plan$/.test(str(it.input.skill) || str(it.input.command))) return { kind: "dp-skill" };
   if (it.name === "Bash") return bashMeaning(it);
   return null;
+}
+
+/** The sentence chat_refs (chat_turns_app.rs chart_refs) writes for an
+ *  @-referenced chart, read back from a sent message: a contract with that
+ *  Rust string, pinned in the turns probe. */
+const CHART_REF = /^Chart ([a-z0-9][a-z0-9-]{0,63}) \((?:.*)\): read it with `chartroom show \1` and its comments with `chartroom threads \1`\.$/gm;
+
+/** The chart ids a sent message named through the @ menu, in order, once each. */
+export function chartRefIds(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(CHART_REF)) if (!out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+
+/** For each chart the feed mentions (Claude made, changed or read it, or
+ *  the person named it with @), the key of its newest mention: only that
+ *  one draws the full card, the earlier ones a line. */
+export function newestCharts(items: Item[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const it of walk(items)) {
+    if (it.k === "user") {
+      for (const id of chartRefIds(it.text)) out.set(id, it.key);
+      continue;
+    }
+    // A call still running draws no card yet: the one before stays full.
+    if (it.k !== "tool" || !it.result) continue;
+    const m = classify(it);
+    if ((m?.kind === "chart" || m?.kind === "chart-read") && m.id) out.set(m.id, it.key);
+  }
+  return out;
 }
 
 /** Every entry, subagents' own steps included, in feed order. */
