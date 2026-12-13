@@ -122,9 +122,28 @@ const VISUALS = new Map();
 const VISUAL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 const VISUAL_GONE = '<!doctype html><p>This visual is no longer kept.</p><script>parent.postMessage({regattaVisual:1,gone:true},"*")</script>';
 function visualPage(path) {
+  const c = /^\/visual\/chart\/[^/]+\/([a-z0-9][a-z0-9-]{0,63})\/(\d+)\/([^/]+)$/.exec(path);
+  if (c) return chartPage(`${c[1]}/${c[2]}/${decodeURIComponent(c[3])}`);
   const m = /^\/visual\/([0-9a-f]{6,24})(?:\.[^/]*)?$/.exec(path);
   if (!m) return null;
   return VISUALS.get(m[1]) ?? VISUAL_GONE;
+}
+
+// Chart panes, by <id>/<n>/<key>, as mock.js posts them; served at
+// /visual/chart/<room>/<id>/<n>/<key> the way the app's chart route does
+// (chat_turns_app.rs with_anchor): chartroom's anchor before the last
+// </body>, then the height reporter.
+const CHART_PANES = new Map();
+const CHART_GONE = '<!doctype html><p style="font:13px system-ui;color:#888">This chart pane is gone.</p>';
+let anchorJs = null;
+function chartPage(key) {
+  const p = CHART_PANES.get(key);
+  if (!p) return CHART_GONE;
+  anchorJs ??= fs.readFileSync(join(REPO, "chartroom", "page", "anchor.js"), "utf8");
+  const tag = `<script data-chartroom-anchor>\n${anchorJs}\n</script>\n`;
+  const at = p.doc.toLowerCase().lastIndexOf("</body");
+  const body = at < 0 ? p.doc + tag : p.doc.slice(0, at) + tag + p.doc.slice(at);
+  return `${body}\n${p.tail}`;
 }
 
 function startIntent() {
@@ -217,6 +236,23 @@ function demo() {
               }
             } catch {
               /* not a visual */
+            }
+            json({ ok: true });
+          });
+          return;
+        }
+        if (url.pathname === "/chart" && req.method === "POST") {
+          let body = "";
+          req.on("data", (d) => (body += d));
+          req.on("end", () => {
+            try {
+              const { path, doc, tail } = JSON.parse(body);
+              if (/^[a-z0-9][a-z0-9-]{0,63}\/\d+\/[^/]+$/.test(path) && typeof doc === "string") {
+                CHART_PANES.set(path, { doc, tail: typeof tail === "string" ? tail : "" });
+                while (CHART_PANES.size > 64) CHART_PANES.delete(CHART_PANES.keys().next().value);
+              }
+            } catch {
+              /* not a pane */
             }
             json({ ok: true });
           });

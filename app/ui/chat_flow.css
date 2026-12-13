@@ -96,7 +96,57 @@
 .flow-reply-in { flex: 1; min-width: 0; font: inherit; font-size: var(--fs-2); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text); resize: vertical; }
 .flow-reply-in:focus { outline: 2px solid var(--role-focus); outline-offset: -1px; }
 .flow-finding .chat-card-btns[hidden] { display: none; }
-.flow-chart-line { margin: 0; font-size: var(--fs-2); color: var(--ef-text-dim); }
+
+/* A chart card (chat_cards.ts ChartCard): the stage on top, its threads
+   under it. The newest mention draws whole; an earlier one is a line. */
+.flow-chart { border-color: var(--ef-line2); background: var(--ef-bg1); }
+.flow-chart.old { padding: 0; border: 0; background: none; }
+.flow-chart-full { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.flow-chart-full[hidden], .flow-chart-old[hidden], .flow-chart-reply[hidden] { display: none; }
+.flow-chart-h { flex-wrap: wrap; row-gap: 4px; }
+.flow-chart-full.busy button[type="submit"], .flow-chart-full.busy [data-k="th-resolve"], .flow-chart-full.busy [data-k="th-reopen"] { opacity: 0.6; pointer-events: none; }
+.flow-chart-ttl { font-weight: 600; }
+.flow-sp { flex: 1; }
+.flow-chart-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.flow-chart-tabs[hidden] { display: none; }
+.flow-chart-tab { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text-dim); cursor: pointer; }
+.flow-chart-tab[aria-selected="true"] { color: var(--ef-text); border-color: var(--role-focus); background: var(--ef-bg1); font-weight: 600; }
+.flow-chart-k { font-family: var(--ef-mono); font-size: 10px; min-width: 14px; height: 14px; border-radius: 3px; display: inline-grid; place-items: center; background: var(--ef-line2); color: var(--ef-text-dim); }
+.flow-chart-stage { position: relative; max-height: 480px; overflow: auto; border-radius: 6px; border: 1px solid var(--ef-line2); background: #fff; }
+.flow-chart-stage[hidden] { display: none; }
+.flow-chart-stage:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.flow-chart-stage.picking { border-color: var(--role-focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-focus) 30%, transparent); }
+.flow-chart-sizer { position: relative; overflow: hidden; min-height: 80px; }
+.flow-chart-sizer.prev { position: absolute; inset: 0 0 auto 0; visibility: hidden; }
+.flow-chart-stage.comparing .flow-chart-sizer.prev { visibility: visible; }
+.flow-chart-stage.comparing .flow-chart-sizer:not(.prev) { visibility: hidden; }
+.flow-chart-frame { display: block; border: 0; background: #fff; transform-origin: 0 0; }
+.flow-chart-badge { position: sticky; bottom: 6px; left: 6px; margin: 0 0 6px 6px; width: fit-content; padding: 2px 8px; border-radius: 4px; font-size: var(--fs-1); background: var(--role-attend); color: var(--ef-bg); }
+.flow-chart-badge[hidden] { display: none; }
+.flow-threads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.flow-threads[hidden], .flow-threads-done[hidden] { display: none; }
+.flow-threads-done > summary { cursor: pointer; width: fit-content; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.flow-threads-done > .flow-threads { margin-top: 6px; }
+.flow-thread { display: flex; flex-direction: column; gap: 3px; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--ef-line2); border-left-width: 3px; background: var(--ef-bg); }
+.flow-thread.waits { border-left-color: var(--role-attend); }
+.flow-thread.on { border-color: var(--role-focus); }
+.flow-thread.closed { opacity: 0.7; }
+.flow-thread-h { font: inherit; font-size: var(--fs-1); display: flex; align-items: center; gap: 7px; padding: 0; border: 0; background: none; color: var(--ef-text-faint); cursor: pointer; text-align: left; }
+.flow-thread-n { font-family: var(--ef-mono); font-weight: 600; color: var(--ef-text-dim); }
+.flow-thread-at { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-thread-wait { color: var(--ef-text); border-color: var(--role-attend); }
+.flow-thread-m .flow-msg { margin: 2px 0 0; font-size: var(--fs-2); }
+.flow-thread .chat-card-btns[hidden], .flow-thread .chat-choice[hidden] { display: none; }
+.flow-chart-foot { align-items: center; }
+.flow-chart-old { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 3px 10px; border-radius: 6px; border: 1px dashed var(--ef-line2); background: none; color: var(--ef-text-dim); cursor: pointer; }
+.flow-chart-reply { display: flex; align-items: baseline; gap: 7px; font-size: var(--fs-2); color: var(--ef-text-dim); padding: 2px 0; }
+.flow-chart-reply .flow-ic { align-self: center; }
+.flow-chart-reply-w { min-width: 0; overflow-wrap: anywhere; }
+.flow-chart-reply-t { color: var(--ef-text); }
+.flow-link { font: inherit; padding: 0; border: 0; background: none; color: var(--role-focus); cursor: pointer; text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) {
+  .flow-chart-stage, .flow-chart-frame { transition: none; }
+}
 .chat-card-d[hidden] { display: none; }
 
 /* A card waiting on its first read: .chat-card's display beats the hidden attribute. */

@@ -121,6 +121,8 @@ class ChatFlow {
       if (same || this.later) return;
       this.later = window.setTimeout(() => {
         this.later = 0;
+        // The newest mention of each chart draws its card whole.
+        if (this.chat) cards.settle(this.chat.items, `${this.surface}\n${this.seq}`);
         this.update();
       }, this.drawn === surface ? SETTLE_MS : 0);
       this.drawn = surface;

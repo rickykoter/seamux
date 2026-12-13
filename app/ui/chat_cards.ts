@@ -4,10 +4,11 @@
 // chat_flow_app.rs; Claude's work (amend, note, done) goes into the composer
 // as a message to edit and send. A card outlives the entry's redraws, so its
 // state (answers picked, a run going) stays while the feed streams.
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Item, Tool } from "./chat_model";
-import { classify, peerOf, type Meaning } from "./chat_flow";
+import { chartRefIds, classify, newestCharts, peerOf, type Meaning } from "./chat_flow";
+import { visualHeight } from "./chat_turns_model";
 import type { Entry } from "./bosun_model";
 import { mdInto } from "./chat";
 import "./chat_flow.css";
@@ -405,8 +406,6 @@ type ReviewView = { id: string; title: string; findings: Finding[] };
 const ICON_REVIEW = "M1.5 6s1.7-3.5 4.5-3.5S10.5 6 10.5 6 8.8 9.5 6 9.5 1.5 6 1.5 6zM6 4.8a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z";
 const ICON_CHART = "M2 10V6.5M5 10V3M8 10V5M10.5 10H1.5";
 const CLOSED = new Set(["resolved", "dismissed"]);
-/** How often a chart card on the page reads its chart again. */
-const CHART_EVERY_MS = 15_000;
 const STUDIO_TIP = "The chart's studio, in the Dock: compare, comment, pick";
 
 /** The review cards made, for the one hub:reviews listener: each reads its
@@ -612,9 +611,23 @@ class ReviewCard implements Card {
   }
 }
 
+/** A version's panes, as the card draws them (wake.rs panes_of). */
+type ChartPanes = { n: number; panes: { key: string; label: string; role: string }[] };
+/** A thread on a chart, as the card lists it; `waits` is chartroom's word. */
+type ChartThread = {
+  id: string;
+  version: number;
+  pane: string;
+  pin: { text: string; path: string } | null;
+  resolved: boolean;
+  waits: "person" | "claude" | "";
+  messages: { id: string; by: string; text: string; kind: string; to: string; at: string }[];
+};
+
 /** chat_flow_app.rs's flow_chart: the Wake's chart card, and its row. */
 type ChartView = {
   id: string;
+  room: string;
   title: string;
   purpose: string;
   kind: string;
@@ -628,86 +641,565 @@ type ChartView = {
   waiting: number;
   threads: number;
   row: number;
+  latest: ChartPanes | null;
+  previous: ChartPanes | null;
+  threadList: ChartThread[];
 };
 
-/** A chart Claude made or updated: title, the latest version's views, open
- *  comments and any pick, and Open in studio (the Wake's route). Picking
- *  happens only in the studio. */
+/** flow_chart, shared as flow_plan is: the cards of one chart (a full one,
+ *  its earlier mentions, Claude's reply lines) share one read in flight, and
+ *  reuse it while it is fresh. hub:charts makes every next read fresh. */
+const charts = new Map<string, { at: number; p: Promise<ChartView> }>();
+function readChart(id: string, cwd: string, fresh = false): Promise<ChartView> {
+  const k = `${cwd}\n${id}`;
+  const had = charts.get(k);
+  if (had && !fresh && (had.at === 0 || performance.now() - had.at < FRESH_MS)) return had.p;
+  const entry = { at: 0, p: invoke<ChartView>("flow_chart", { id, cwd }) };
+  charts.set(k, entry);
+  entry.p.then(
+    () => (entry.at = performance.now()),
+    () => charts.get(k) === entry && charts.delete(k),
+  );
+  return entry.p;
+}
+
+/** The chart cards made, for the one hub:charts listener and the one
+ *  message listener (their frames' heights, pins and keys). */
+const chartCards = new Set<ChartCard>();
+const replyLines = new Set<ChartReplyLine>();
+let chartsHeard = false;
+function hearCharts(): void {
+  if (chartsHeard) return;
+  chartsHeard = true;
+  void listen("hub:charts", () => {
+    // Whatever moved, the next read is fresh: a comment, a version, a pick.
+    charts.clear();
+    for (const c of chartCards) if (c.el.isConnected) void c.load();
+    for (const r of replyLines) {
+      if (r.el.isConnected) void r.load();
+      else replyLines.delete(r);
+    }
+  });
+  window.addEventListener("message", (e) => {
+    for (const c of chartCards) if (c.el.isConnected && c.hear(e)) return;
+  });
+}
+
+/** A chart pane's page, from the app's regattavisual: scheme (chat_turns_app.rs
+ *  visual_page's chart/ route): the pane with chartroom's anchor and the
+ *  height reporter. convertFileSrc encodes its argument whole, slashes
+ *  included, so the route is joined after it. */
+function paneUrl(room: string, id: string, n: number, key: string): string {
+  const seg = [room, id, String(n), key].map(encodeURIComponent).join("/");
+  return `${convertFileSrc("", "regattavisual")}chart/${seg}`;
+}
+
+/** The tallest a card's stage grows before it scrolls. */
+const STAGE_MAX = 480;
+/** How many times, and how often, a card whose chart the Wake has not
+ *  indexed yet looks again (Open in studio needs the row). */
+const ROW_TRIES = 6;
+const ROW_AGAIN_MS = 5000;
+
+/** One frame on the stage: a version's pane, scaled to the card's width
+ *  by the width the page was drawn for (anchor.js's ready). */
+class PaneFrame {
+  el = el("div", "flow-chart-sizer");
+  frame = el("iframe", "flow-chart-frame");
+  url = "";
+  hashes: string[] = [];
+  ready = false;
+  private h = 160;
+  private w = 0;
+
+  constructor(title: string) {
+    // Scripts run, but the page has an origin of its own: it cannot reach
+    // the app, and its policy keeps it off the network.
+    this.frame.setAttribute("sandbox", "allow-scripts");
+    this.frame.setAttribute("referrerpolicy", "no-referrer");
+    this.frame.title = title;
+    this.el.append(this.frame);
+  }
+
+  load(url: string): void {
+    if (url === this.url) return;
+    this.url = url;
+    this.ready = false;
+    this.hashes = [];
+    this.frame.src = url;
+  }
+
+  post(msg: Record<string, unknown>): void {
+    this.frame.contentWindow?.postMessage({ chartroom: 1, ...msg }, "*");
+  }
+
+  height(h: number): void {
+    this.h = h;
+    this.fit();
+  }
+
+  width(w: number): void {
+    this.w = w;
+    this.fit();
+  }
+
+  /** Drawn at its page's own width, shrunk to the stage's. */
+  fit(): void {
+    const room = this.el.parentElement?.clientWidth ?? 0;
+    const scale = this.w && room && this.w > room ? room / this.w : 1;
+    this.frame.style.width = scale < 1 ? `${this.w}px` : "100%";
+    this.frame.style.height = `${this.h}px`;
+    this.frame.style.transform = scale < 1 ? `scale(${scale})` : "";
+    this.el.style.height = `${Math.ceil(this.h * scale)}px`;
+  }
+}
+
+/** A chart in the chat (Claude made, changed or read it, or the person
+ *  @-named it). The newest mention draws it whole: the latest version's
+ *  options or views in a frame, a tab each, hold to compare with the
+ *  version before, the pins, and the threads with Reply and Resolve, all
+ *  recorded as the person's through the studio's server. Comment pins the
+ *  next click in the frame. Earlier mentions draw one line. Picking happens
+ *  only in the studio. */
 class ChartCard implements Card {
   el = el("div", "chat-card flow-card flow-chart");
-  private title = el("span", "");
+  private full = el("div", "flow-chart-full");
+  private line = el("button", "flow-chart-old");
+  private title = el("span", "flow-chart-ttl");
+  private meta = el("span", "flow-sum");
   private sub = el("p", "chat-card-d");
-  private line = el("p", "flow-chart-line");
+  private tabs = el("div", "flow-chart-tabs");
+  private stage = el("div", "flow-chart-stage");
+  private badge = el("p", "flow-chart-badge");
+  private cur = new PaneFrame("Chart");
+  private prev = new PaneFrame("Chart, the version before");
+  private list = el("ul", "flow-threads");
+  private done = el("details", "flow-threads-done");
+  private doneList = el("ul", "flow-threads");
+  private hint = el("span", "flow-sum");
+  private count = el("span", "flow-sum flow-chart-count");
+  private form = el("form", "flow-reply");
+  private box = el("textarea", "flow-reply-in");
   private say = el("p", "chat-card-st");
-  private studio = button("Open in studio", "ch-studio");
-  private timer = 0;
-  private reads = 0;
-  /** Why the last read failed, apart from `say` (the studio's messages). */
   private err = el("p", "chat-card-st");
-  private id = "";
-  private row = 0;
+  private compare = button("Hold to compare", "ch-compare");
+  private studio = button("Open in studio", "ch-studio");
+  private comment = button("Comment", "ch-comment", "chat-choice primary");
+  private rows = new Map<string, ThreadRow>();
+  private c: ChartView | null = null;
+  private pane = "";
+  private reads = 0;
+  private tries = 0;
+  private holding = false;
+  /** Comment mode: "" off, "pick" waiting for a click, "write" a pin placed. */
+  private mode: "" | "pick" | "write" = "";
+  /** The comment's pin, and the version it was picked on: a version that
+   *  lands while the person writes never re-points it. */
+  private draftPin: { path: string; dx: number; dy: number; text: string } | null = null;
+  private draftOn = 0;
+  private draftPane = "";
+  /** An op in flight: a second send waits for it (a double submit posts once). */
+  private busy = false;
+  /** The tabs drawn, by their panes: redrawn only when those change, so a
+   *  focused tab keeps its focus through a read. */
+  private tabsSig = "";
+  private focusN = 0;
+  id = "";
+  /** The feed entry it draws under, for newestCharts. */
+  key = "";
+  private latest = true;
 
   constructor(private host: CardHost) {
-    const head = el("p", "chat-card-t flow-card-t");
-    head.append(icon(ICON_CHART), this.title);
+    const head = el("div", "chat-card-t flow-card-t flow-chart-h");
+    head.append(icon(ICON_CHART), this.title, this.meta, el("span", "flow-sp"), this.compare, this.studio);
+    this.compare.title = "Shows the version before while held (or Space, on the preview); outlined where they differ";
+    this.compare.hidden = true;
     this.studio.title = STUDIO_TIP;
     this.studio.disabled = true;
     this.studio.addEventListener("click", () => void this.openStudio());
-    const btns = el("div", "chat-card-btns");
-    btns.append(this.studio);
-    this.el.append(head, this.sub, this.line, btns, this.err, this.say);
+    // Held: a pointer, or Space or Enter on the button. A pointer let go
+    // over the frame is heard from inside it (anchor.js's release).
+    this.compare.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      this.hold(true);
+    });
+    for (const t of ["pointerup", "pointercancel", "pointerleave"]) this.compare.addEventListener(t, () => this.hold(false));
+    this.compare.addEventListener("keydown", (e) => {
+      if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+        e.preventDefault();
+        this.hold(true);
+      }
+    });
+    this.compare.addEventListener("keyup", (e) => {
+      if (e.key === " " || e.key === "Enter") this.hold(false);
+    });
+    this.compare.addEventListener("blur", () => this.hold(false));
+    this.tabs.setAttribute("role", "tablist");
+    this.stage.tabIndex = 0;
+    this.stage.setAttribute("aria-label", "Chart preview: Space held compares with the version before");
+    this.stage.addEventListener("keydown", (e) => this.stageKey(e.key, true, e));
+    this.stage.addEventListener("keyup", (e) => this.stageKey(e.key, false, e));
+    this.prev.el.classList.add("prev");
+    this.stage.append(this.cur.el, this.prev.el, this.badge);
+    this.badge.hidden = true;
+    new ResizeObserver(() => {
+      this.cur.fit();
+      this.prev.fit();
+    }).observe(this.stage);
+    this.done.append(el("summary", ""), this.doneList);
+    this.done.hidden = true;
+    this.comment.title = "Then click the spot in the preview to pin it; recorded in the studio as yours";
+    this.comment.addEventListener("click", () => (this.mode ? this.stopComment() : this.startComment()));
+    this.box.rows = 2;
+    this.box.placeholder = "Your comment, recorded in the studio as yours (⌘↵ sends, Esc stops)";
+    this.box.dataset.k = "ch-comment-in";
+    const send = button("Send comment", "ch-comment-send");
+    send.type = "submit";
+    this.form.append(this.box, send);
+    this.form.hidden = true;
+    this.form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void this.sendComment();
+    });
+    this.box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        void this.sendComment();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.stopComment();
+      }
+    });
+    const foot = el("div", "chat-card-btns flow-chart-foot");
+    foot.append(this.comment, this.hint, el("span", "flow-sp"), this.count);
+    this.full.append(head, this.sub, this.tabs, this.stage, this.list, this.done, foot, this.form, this.err, this.say);
+    this.line.type = "button";
+    this.line.dataset.k = "ch-old";
+    this.line.title = "Draw this chart here too";
+    this.line.addEventListener("click", () => this.setLatest(true, true));
+    this.line.hidden = true;
+    this.el.append(this.full, this.line);
     this.el.hidden = true;
+    chartCards.add(this);
+    hearCharts();
   }
 
   update(t: Tool, m: Meaning): void {
-    if (m.kind !== "chart" || !m.id || !t.result) return;
-    if (m.id !== this.id) {
-      this.id = m.id;
-      void this.load();
-    }
-    // Its comments and pick move in the studio, and the Wake indexes it a
-    // little later: read it again now and then while it is on the page. Off
-    // the page the timer stops; drawn again, it starts again.
-    if (this.timer) return;
-    this.timer = window.setInterval(() => {
-      if (!this.el.isConnected) {
-        window.clearInterval(this.timer);
-        this.timer = 0;
-      } else if (!document.hidden) void this.load();
-    }, CHART_EVERY_MS);
+    if ((m.kind !== "chart" && m.kind !== "chart-read") || !m.id || !t.result) return;
+    this.show(m.id, t.key);
   }
 
-  private async load(): Promise<void> {
-    // Reads can overlap (a slow one, then the timer's): only the newest lands.
+  /** Draw chart `id`, mentioned at feed entry `key`. */
+  show(id: string, key: string): void {
+    chartCards.add(this);
+    this.key = key;
+    if (id === this.id) return;
+    this.id = id;
+    void this.load();
+  }
+
+  /** Whether this card is the chart's newest mention (full), or an earlier
+   *  one (a line). `asked`: the person opened the line. */
+  setLatest(on: boolean, asked = false): void {
+    if (asked) this.el.dataset.opened = "1";
+    const full = on || this.el.dataset.opened === "1";
+    if (full === this.latest) return;
+    this.latest = full;
+    this.drawShape();
+  }
+
+  private drawShape(): void {
+    this.full.hidden = !this.latest;
+    this.line.hidden = this.latest;
+    this.el.classList.toggle("old", !this.latest);
+    if (!this.latest) this.stopComment();
+    // A line has no frames: they load again when the card draws whole.
+    if (this.latest && this.c) this.draw(this.c);
+  }
+
+  /** Read the chart again (hub:charts, an op, or the Wake's first index). */
+  load = async (fresh = false): Promise<void> => {
+    if (!this.id) return;
+    // Reads can overlap: only the newest lands.
     const seq = ++this.reads;
     try {
-      const c = await invoke<ChartView>("flow_chart", { id: this.id, cwd: this.host.cwd() });
+      const c = await readChart(this.id, this.host.cwd(), fresh);
       if (seq !== this.reads) return;
-      // A read that failed before (chartroom had not listed the room yet) is over.
       this.err.textContent = "";
       this.el.hidden = false;
-      this.title.textContent = c.title || c.id;
-      this.sub.textContent = c.purpose;
-      this.sub.hidden = !c.purpose;
-      const what = c.role === "view" ? "view" : "option";
-      const first = c.chosen ? `picked ${c.chosen.key}${c.chosen.label ? ` · ${c.chosen.label}` : ""}` : c.panes ? `${c.panes} ${what}${c.panes === 1 ? "" : "s"}` : "no panes yet";
-      const talk = c.open ? `${c.open} open comment${c.open === 1 ? "" : "s"}${c.waiting ? `, ${c.waiting} waiting on Claude` : ""}` : c.threads ? "every comment resolved" : "no comments yet";
-      this.line.textContent = [c.versions ? `v${c.versions}` : "", first, talk].filter(Boolean).join(" · ");
-      this.row = c.row;
-      this.studio.disabled = !c.row;
-      this.studio.title = c.row ? STUDIO_TIP : "The Wake has not indexed this chart yet";
+      this.c = c;
+      this.draw(c);
+      if (!c.row && this.tries < ROW_TRIES) {
+        this.tries++;
+        window.setTimeout(() => this.el.isConnected && !this.c?.row && void this.load(true), ROW_AGAIN_MS);
+      }
     } catch (e) {
       if (seq !== this.reads) return;
       this.el.hidden = false;
       this.title.textContent = `Chart ${this.id}`;
       this.err.textContent = String(e);
     }
+  };
+
+  private draw(c: ChartView): void {
+    const title = c.title || c.id;
+    this.title.textContent = title;
+    const v = c.latest;
+    const panes = v?.panes ?? [];
+    const views = (panes[0]?.role ?? c.role) === "view";
+    const what = views ? "view" : "option";
+    const mine = c.threadList.filter((t) => t.waits === "person").length;
+    const theirs = c.threadList.filter((t) => t.waits === "claude").length;
+    this.meta.textContent = [
+      v ? `v${v.n}` : "",
+      c.chosen ? `picked ${c.chosen.key}${c.chosen.label ? ` · ${c.chosen.label}` : ""}` : panes.length ? `${panes.length} ${what}${panes.length === 1 ? "" : "s"}` : "no panes yet",
+      mine ? `${mine} wait${mine === 1 ? "s" : ""} on you` : "",
+      theirs ? `${theirs} on Claude` : "",
+    ].filter(Boolean).join(" · ");
+    this.line.replaceChildren(icon(ICON_CHART), el("span", "", `${title}${v ? ` · v${v.n}` : ""}`), el("span", "flow-sum", " · newest card below"));
+    this.sub.textContent = c.purpose;
+    this.sub.hidden = !c.purpose;
+    this.studio.disabled = !c.row;
+    this.studio.title = c.row ? STUDIO_TIP : "The Wake has not indexed this chart yet";
+    if (!this.latest) return;
+    if (!panes.some((p) => p.key === this.pane)) this.pane = (c.chosen && c.chosen.version === v?.n ? c.chosen.key : "") || panes[0]?.key || "";
+    const sig = JSON.stringify([views, panes.map((p) => [p.key, p.label])]);
+    if (sig !== this.tabsSig) {
+      this.tabsSig = sig;
+      this.tabs.replaceChildren(
+        ...panes.map((p, i) => {
+          const b = button("", `ch-tab:${p.key}`, "flow-chart-tab");
+          b.setAttribute("role", "tab");
+          b.setAttribute("aria-selected", String(p.key === this.pane));
+          b.append(el("span", "flow-chart-k", views ? String(i + 1) : p.key), document.createTextNode(p.label || p.key));
+          b.addEventListener("click", () => {
+            if (this.pane === p.key) return;
+            this.pane = p.key;
+            this.stopComment();
+            if (this.c) this.draw(this.c);
+          });
+          return b;
+        }),
+      );
+    }
+    for (const b of this.tabs.querySelectorAll<HTMLButtonElement>(".flow-chart-tab")) b.setAttribute("aria-selected", String(b.dataset.k === `ch-tab:${this.pane}`));
+    this.tabs.hidden = panes.length < 2;
+    this.stage.hidden = !v || !this.pane;
+    this.comment.disabled = !v || !this.pane;
+    if (v && this.pane) this.cur.load(paneUrl(c.room, c.id, v.n, this.pane));
+    // The version before, loaded out of sight, for the compare.
+    const before = c.previous && c.previous.panes.some((p) => p.key === this.pane) ? c.previous : null;
+    this.compare.hidden = !before;
+    if (before) {
+      this.compare.textContent = `Hold to compare v${before.n}`;
+      this.prev.load(paneUrl(c.room, c.id, before.n, this.pane));
+    }
+    this.place();
+    this.drawThreads(c);
+    this.hint.textContent = this.mode === "pick" ? "click the spot in the preview to pin it · Esc stops" : this.mode === "write" ? "" : "then click the preview to pin it";
+    const open = c.threadList.filter((t) => !t.resolved).length;
+    const shut = c.threadList.length - open;
+    this.count.textContent = c.threadList.length ? `${c.threadList.length} thread${c.threadList.length === 1 ? "" : "s"}${shut ? `, ${shut} resolved` : ""}` : "no comments yet";
+  }
+
+  private drawThreads(c: ChartView): void {
+    const row = (t: ChartThread) => {
+      let r = this.rows.get(t.id);
+      if (!r) {
+        r = new ThreadRow(this, t.id);
+        this.rows.set(t.id, r);
+      }
+      r.draw(t, c);
+      return r.el;
+    };
+    // Open threads, the newest last as the studio lists them; resolved folded.
+    const open = c.threadList.filter((t) => !t.resolved).map(row);
+    const shut = c.threadList.filter((t) => t.resolved).map(row);
+    keepOrder(this.list, open);
+    keepOrder(this.doneList, shut);
+    this.list.hidden = !open.length;
+    this.done.hidden = !shut.length;
+    this.done.querySelector("summary")!.textContent = `${shut.length} resolved`;
+  }
+
+  /** Pins on the frame: the open threads on this version's pane, and a
+   *  comment's pin while one is being written. */
+  private place(): void {
+    const c = this.c;
+    const v = c?.latest;
+    if (!c || !v || !this.cur.ready) return;
+    const pins: Record<string, unknown>[] = c.threadList
+      .filter((t) => t.pin?.path && t.version === v.n && t.pane === this.pane)
+      .map((t) => ({ n: Number(t.id.slice(1)) || 0, path: t.pin!.path, dx: 0, dy: 0, text: t.pin!.text, waits: t.waits === "person", resolved: t.resolved, focus: Number(t.id.slice(1)) === this.focusN }));
+    if (this.draftPin && this.draftOn === v.n && this.draftPane === this.pane) pins.push({ n: 0, ...this.draftPin, draft: true });
+    this.cur.post({ type: "place", pins });
+  }
+
+  /** A message from a window: true when it came from one of this card's frames. */
+  hear(e: MessageEvent): boolean {
+    const f = e.source === this.cur.frame.contentWindow ? this.cur : e.source === this.prev.frame.contentWindow ? this.prev : null;
+    if (!f) return false;
+    const h = visualHeight(e.data);
+    if (h !== null) {
+      f.height(h);
+      return true;
+    }
+    const d = e.data as { chartroom?: unknown; type?: unknown } & Record<string, unknown>;
+    if (!d || typeof d !== "object" || d.chartroom !== 1) return true;
+    if (d.type === "ready") {
+      f.ready = true;
+      f.hashes = Array.isArray(d.hashes) ? d.hashes.filter((x): x is string => typeof x === "string") : [];
+      f.width(typeof d.width === "number" ? d.width : 0);
+      if (f === this.cur) {
+        if (this.mode === "pick") this.cur.post({ type: "mode", pin: true });
+        this.place();
+      }
+    } else if (d.type === "pin" && f === this.cur && this.mode === "pick") {
+      const p = d.pin as { path?: unknown; dx?: unknown; dy?: unknown; text?: unknown } | null;
+      if (!p || typeof p.path !== "string") return true;
+      this.draftPin = { path: p.path, dx: Number(p.dx) || 0, dy: Number(p.dy) || 0, text: typeof p.text === "string" ? p.text.slice(0, 120) : "" };
+      this.draftOn = this.c?.latest?.n ?? 0;
+      this.draftPane = this.pane;
+      this.mode = "write";
+      this.cur.post({ type: "mode", pin: false });
+      this.place();
+      this.form.hidden = false;
+      this.hint.textContent = this.draftPin.text ? `on "${this.draftPin.text}"` : "";
+      this.box.focus();
+    } else if (d.type === "focus" && f === this.cur) {
+      this.focusThread(`t${Number(d.n) || 0}`);
+    } else if (d.type === "release") {
+      this.hold(false);
+    } else if (d.type === "key" && typeof d.key === "string") {
+      this.stageKey(d.key, d.down === true, null);
+    }
+    return true;
+  }
+
+  /** A key on the stage, or pressed inside its frame. */
+  private stageKey(key: string, down: boolean, e: KeyboardEvent | null): void {
+    if (key === " " && !this.compare.hidden) {
+      e?.preventDefault();
+      if (!e?.repeat) this.hold(down);
+    } else if (key === "Escape" && down && this.mode) {
+      e?.preventDefault();
+      e?.stopPropagation();
+      this.stopComment();
+    }
+  }
+
+  /** Show the version before while held, outlined where it differs. */
+  private hold(on: boolean): void {
+    if (on === this.holding || (on && (this.compare.hidden || !this.prev.ready))) return;
+    this.holding = on;
+    this.stage.classList.toggle("comparing", on);
+    this.compare.setAttribute("aria-pressed", String(on));
+    const v = this.c?.latest?.n ?? 0;
+    const before = this.c?.previous?.n ?? 0;
+    this.badge.textContent = `Showing v${before}, outlined where v${v} differs`;
+    this.badge.hidden = !on;
+    if (on) this.prev.post({ type: "outline", against: this.cur.hashes, hold: true });
+    else {
+      this.prev.post({ type: "unoutline" });
+      // Let go: what is new in this version, outlined for a moment.
+      this.cur.post({ type: "outline", against: this.prev.hashes });
+    }
+  }
+
+  private startComment(): void {
+    if (!this.cur.ready) {
+      this.say.textContent = "The preview is still loading.";
+      return;
+    }
+    this.mode = "pick";
+    this.say.textContent = "";
+    this.comment.textContent = "Stop";
+    this.comment.setAttribute("aria-pressed", "true");
+    this.hint.textContent = "click the spot in the preview to pin it · Esc stops";
+    this.stage.classList.add("picking");
+    this.cur.post({ type: "mode", pin: true });
+    this.stage.focus();
+  }
+
+  private stopComment(): void {
+    if (!this.mode) return;
+    const had = this.draftPin;
+    this.mode = "";
+    this.draftPin = null;
+    this.draftOn = 0;
+    this.draftPane = "";
+    this.form.hidden = true;
+    this.comment.textContent = "Comment";
+    this.comment.setAttribute("aria-pressed", "false");
+    this.hint.textContent = "then click the preview to pin it";
+    this.stage.classList.remove("picking");
+    this.cur.post({ type: "mode", pin: false });
+    if (had) this.place();
+  }
+
+  private async sendComment(): Promise<void> {
+    const v = this.c?.latest;
+    const text = this.box.value.trim();
+    if (!text) {
+      this.say.textContent = "Write the comment first.";
+      this.box.focus();
+      return;
+    }
+    if (!v || !this.draftPin || !this.draftOn || !this.draftPane) return;
+    const ok = await this.op({ op: "comment", version: this.draftOn, pane: this.draftPane, pin: this.draftPin, text }, "Commenting…", "Commented, as yours.");
+    if (ok) {
+      this.box.value = "";
+      this.stopComment();
+    }
+  }
+
+  /** An op on the chart through the studio's server, as the person. */
+  async op(op: Record<string, unknown>, doing: string, did: string, say = this.say): Promise<boolean> {
+    if (this.busy) return false;
+    this.busy = true;
+    this.full.classList.add("busy");
+    say.textContent = doing;
+    try {
+      await invoke("flow_chart_op", { id: this.id, cwd: this.host.cwd(), op });
+      say.textContent = did;
+      void this.load(true);
+      return true;
+    } catch (e) {
+      say.textContent = String(e);
+      return false;
+    } finally {
+      this.busy = false;
+      this.full.classList.remove("busy");
+    }
+  }
+
+  /** Open thread `id`'s row, show its pane and light its pin. */
+  focusThread(id: string): void {
+    const r = this.rows.get(id);
+    const t = this.c?.threadList.find((x) => x.id === id);
+    if (!r || !t) return;
+    if (t.resolved) this.done.open = true;
+    if (this.c?.latest && t.version === this.c.latest.n && t.pane && t.pane !== this.pane) {
+      this.pane = t.pane;
+      this.draw(this.c);
+    }
+    this.focusN = Number(id.slice(1)) || 0;
+    this.place();
+    for (const x of this.rows.values()) x.el.classList.toggle("on", x === r);
+    r.el.scrollIntoView({ block: "nearest" });
+  }
+
+  draftToClaude(text: string): void {
+    this.host.draft(text);
   }
 
   private async openStudio(): Promise<void> {
+    const row = this.c?.row;
+    if (!row) return;
     this.say.textContent = "Opening the studio…";
     try {
-      const o = await invoke<{ sheet: string | null; web?: string | null; detail: string }>("wake_open", { id: this.row, sub: "studio", here: true });
+      const o = await invoke<{ sheet: string | null; web?: string | null; detail: string }>("wake_open", { id: row, sub: "studio", here: true });
       if (o.web) this.host.openWeb(o.web);
       else if (o.sheet) this.host.openPage(o.sheet, this.title.textContent ?? "");
       this.say.textContent = o.detail || "";
@@ -715,6 +1207,166 @@ class ChartCard implements Card {
       this.say.textContent = String(e);
     }
   }
+}
+
+/** `list`'s children as `items`, moving nothing when they are already a
+ *  prefix (a reply being typed keeps its focus). */
+function keepOrder(list: HTMLElement, items: HTMLElement[]): void {
+  const kids = [...list.children];
+  const prefix = kids.length <= items.length && kids.every((n, i) => items[i] === n);
+  if (prefix) list.append(...items.slice(kids.length));
+  else list.replaceChildren(...items);
+}
+
+/** Who said it, in the card's words. */
+const whoSaid = (by: string) => (by === "human" ? "you" : by === "agent" ? "Claude" : by || "someone");
+
+/** One thread on a chart card: where it is pinned, its messages, and
+ *  Reply and Resolve (or Reopen), the person's through the studio. */
+class ThreadRow {
+  el = el("li", "flow-thread");
+  private head = el("button", "flow-thread-h");
+  private msgs = el("div", "flow-thread-m");
+  private acts = el("div", "chat-card-btns");
+  private reply = button("Reply", "th-reply");
+  private shut = button("Resolve", "th-resolve");
+  private form = el("form", "flow-reply");
+  private box = el("textarea", "flow-reply-in");
+  private say = el("p", "chat-card-st");
+  private t: ChartThread | null = null;
+
+  constructor(private card: ChartCard, id: string) {
+    this.head.type = "button";
+    this.head.dataset.k = `th:${id}`;
+    this.head.title = "Show its pin in the preview";
+    this.head.addEventListener("click", () => this.card.focusThread(id));
+    this.reply.addEventListener("click", () => {
+      this.form.hidden = !this.form.hidden;
+      if (!this.form.hidden) this.box.focus();
+    });
+    this.shut.addEventListener("click", () => {
+      const t = this.t;
+      if (t) void this.card.op({ op: t.resolved ? "reopen" : "resolve", item: t.id }, t.resolved ? "Reopening…" : "Resolving…", t.resolved ? "Reopened, as yours." : "Resolved, as yours.", this.say);
+    });
+    this.acts.append(this.reply, this.shut);
+    this.box.rows = 2;
+    this.box.placeholder = "Your reply, recorded in the studio as yours (⌘↵ sends, Esc stops)";
+    this.box.dataset.k = "th-reply-in";
+    const send = button("Send reply", "th-reply-send");
+    send.type = "submit";
+    this.form.append(this.box, send);
+    this.form.hidden = true;
+    const go = async () => {
+      const t = this.t;
+      const text = this.box.value.trim();
+      if (!t) return;
+      if (!text) {
+        this.say.textContent = "Write the reply first.";
+        this.box.focus();
+        return;
+      }
+      if (await this.card.op({ op: "reply", item: t.id, text }, "Sending…", "Replied, as yours.", this.say)) {
+        this.box.value = "";
+        this.form.hidden = true;
+      }
+    };
+    this.form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void go();
+    });
+    this.box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        void go();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.form.hidden = true;
+        this.reply.focus();
+      }
+    });
+    this.el.append(this.head, this.msgs, this.acts, this.form, this.say);
+  }
+
+  draw(t: ChartThread, c: ChartView): void {
+    this.t = t;
+    this.el.classList.toggle("waits", t.waits === "person");
+    this.el.classList.toggle("closed", t.resolved);
+    const pane = c.latest?.panes.find((p) => p.key === t.pane)?.label || t.pane;
+    const where = [t.pin?.text ? `on "${t.pin.text}"` : "", `v${t.version}${pane ? ` ${pane}` : ""}`].filter(Boolean).join(" · ");
+    const state = t.resolved ? el("span", "flow-thread-st", "resolved") : t.waits === "person" ? el("span", "chat-chip flow-thread-wait", "waits on you") : t.waits === "claude" ? el("span", "flow-thread-st", "waits on Claude") : null;
+    this.head.replaceChildren(el("span", "flow-thread-n", t.id), el("span", "flow-thread-at", where), ...(state ? [state] : []));
+    this.msgs.replaceChildren(
+      ...t.messages
+        .filter((m) => m.text || m.kind === "status")
+        .map((m) => {
+          const p = el("p", `flow-msg by-${m.by || "someone"}`);
+          p.append(el("b", "", whoSaid(m.by)), document.createTextNode(m.kind === "status" ? ` ${m.to === "resolved" ? "resolved it" : m.to === "open" ? "reopened it" : "changed it"}${m.text ? `: ${m.text}` : ""}` : `: ${m.text}`));
+          return p;
+        }),
+    );
+    this.shut.textContent = t.resolved ? "Reopen" : "Resolve";
+    this.shut.dataset.k = t.resolved ? "th-reopen" : "th-resolve";
+    this.reply.hidden = t.resolved;
+    if (t.resolved) this.form.hidden = true;
+  }
+}
+
+/** Claude's answer in a chart's thread (chartroom reply, resolve, reopen):
+ *  one line naming the thread and its pin, and Show, which opens the
+ *  thread on the chart's newest card. */
+class ChartReplyLine implements Card {
+  el = el("div", "flow-chart-reply");
+  private words = el("span", "flow-chart-reply-w");
+  private m: Extract<Meaning, { kind: "chart-reply" }> | null = null;
+
+  constructor(private host: CardHost) {
+    const show = button("Show", "ch-reply-show", "flow-link");
+    show.title = "Open the thread on the chart's card";
+    show.addEventListener("click", () => {
+      const m = this.m;
+      if (!m) return;
+      const card = [...chartCards].reverse().find((c) => c.el.isConnected && c.id === m.id && !c.el.classList.contains("old"));
+      if (card) {
+        card.el.scrollIntoView({ block: "nearest" });
+        card.focusThread(m.thread);
+      }
+    });
+    this.el.append(icon(ICON_CHART), this.words, show);
+    this.el.hidden = true;
+    replyLines.add(this);
+    hearCharts();
+  }
+
+  update(t: Tool, m: Meaning): void {
+    if (m.kind !== "chart-reply" || !t.result || t.result.error) return;
+    const same = this.m && this.m.id === m.id && this.m.thread === m.thread;
+    this.m = m;
+    this.el.hidden = false;
+    this.say("");
+    if (!same) void this.load();
+  }
+
+  private say(pin: string): void {
+    const m = this.m;
+    if (!m) return;
+    const did = m.op === "reply" ? "replied" : m.op === "resolve" ? "resolved it" : "reopened it";
+    const on = pin ? ` on "${pin}"` : ` on ${m.id}`;
+    this.words.replaceChildren(el("span", "flow-thread-n", m.thread), document.createTextNode(` Claude ${did}${on}${m.text ? ": " : ""}`), el("span", "flow-chart-reply-t", m.text));
+  }
+
+  /** The thread's pin text, from the chart. */
+  load = async (): Promise<void> => {
+    const m = this.m;
+    if (!m) return;
+    try {
+      const c = await readChart(m.id, this.host.cwd());
+      if (m !== this.m) return;
+      this.say(c.threadList.find((t) => t.id === m.thread)?.pin?.text ?? "");
+    } catch {
+      // No chart to read here: the line stands on the command's words.
+    }
+  };
 }
 
 /** How often, and how many times, a Bosun card looks for its log entry. */
@@ -872,7 +1524,7 @@ export class ChatCards {
       if ((m.kind === "dp-check" && !!m.slug && !!m.n) || m.kind === "dp-note" || m.kind === "bosun") {
         has = true;
         syncVis = true;
-      } else if ((m.kind === "dp-render" && !!m.slug) || m.kind === "lookout-open" || m.kind === "chart") {
+      } else if ((m.kind === "dp-render" && !!m.slug) || m.kind === "lookout-open" || m.kind === "chart" || m.kind === "chart-read" || m.kind === "chart-reply") {
         has = true;
       }
     }
@@ -903,6 +1555,8 @@ export class ChatCards {
       for (const [k, c] of this.cards) {
         if (!c.el.isConnected) {
           this.cards.delete(k);
+          if (c instanceof ChartCard) chartCards.delete(c);
+          if (c instanceof ChartReplyLine) replyLines.delete(c);
           if (this.cards.size < KEEP) break;
         }
       }
@@ -924,7 +1578,60 @@ export class ChatCards {
     }
     c.update(it, m);
     if (c instanceof ReviewCard) hearReviews(c);
+    if (c instanceof ChartCard) this.shape(c);
     return c.el;
+  }
+
+  /** For each chart, the entry of its newest mention (chat_flow's
+   *  newestCharts), as of the last settle. */
+  private newest = new Map<string, string>();
+  /** The entries the last settle saw, subagents' steps included. */
+  private known = new Set<string>();
+  private settled = "";
+
+  /** The feed settled (chat_rail, at most once a SETTLE_MS): the newest
+   *  mention of each chart draws whole, the earlier ones a line. */
+  settle(items: Item[], mark: string): void {
+    if (mark === this.settled && !this.since.size) return;
+    this.settled = mark;
+    this.newest = newestCharts(items);
+    const keys = (xs: Item[]): string[] => xs.flatMap((i) => (i.k === "tool" ? [i.key, ...keys(i.children)] : [i.key]));
+    this.known = new Set(keys(items));
+    this.since.clear();
+    for (const c of chartCards) if (c.el.isConnected) this.shape(c);
+  }
+
+  /** Charts whose newest card was drawn since the last settle, by id. */
+  private since = new Map<string, string>();
+
+  private shape(c: ChartCard): void {
+    // Drawn since the last settle: newer than what it knew (the feed only
+    // grows at its end). The next settle says for sure.
+    if (!this.since.has(c.id) && !this.known.has(c.key) && this.newest.has(c.id)) {
+      this.since.set(c.id, c.key);
+      for (const x of chartCards) if (x !== c && x.id === c.id && x.el.isConnected) x.setLatest(false);
+    }
+    const at = this.since.get(c.id) ?? this.newest.get(c.id);
+    // Not known yet (newer than the last settle): it is the newest.
+    c.setLatest(!at || at === c.key);
+  }
+
+  /** The cards under a message that @-named charts, one a chart. */
+  private refCards(it: Extract<Item, { k: "user" }>): ChartCard[] {
+    const out: ChartCard[] = [];
+    for (const id of chartRefIds(it.text)) {
+      const k = `${it.key}#chart:${id}`;
+      let c = this.cards.get(k);
+      if (!(c instanceof ChartCard)) {
+        c = new ChartCard(this.host);
+        this.keepCard(k, c);
+      }
+      const card = c as ChartCard;
+      card.show(id, it.key);
+      this.shape(card);
+      out.push(card);
+    }
+    return out;
   }
 
   /** ChatView.decorate: an entry's node, with its card when it has one. */
@@ -942,6 +1649,16 @@ export class ChatCards {
       card.update(p);
       return card.el;
     }
+    // A message that @-named charts: their cards under it.
+    if (it.k === "user") {
+      const refs = this.refCards(it);
+      if (!refs.length) return node;
+      const parent = node.parentElement;
+      if (parent?.classList.contains("flow-wrap") && refs.every((c) => c.el.parentElement === parent)) return parent;
+      const wrap = el("div", "flow-wrap flow-wrap-u");
+      wrap.append(node, ...refs.map((c) => c.el));
+      return wrap;
+    }
     if (it.k !== "tool") return node;
     const m = classify(it);
     if (!m) return node;
@@ -953,6 +1670,7 @@ export class ChatCards {
     }
     card.update(it, m);
     if (card instanceof ReviewCard) hearReviews(card);
+    if (card instanceof ChartCard) this.shape(card);
     // A gate refusal's buttons go inside the chat's own refusal card.
     if (m.kind === "gate") {
       if (card.el.parentElement !== node) {
@@ -983,7 +1701,10 @@ export class ChatCards {
       case "lookout-open":
         return new ReviewCard(this.host);
       case "chart":
+      case "chart-read":
         return new ChartCard(this.host);
+      case "chart-reply":
+        return new ChartReplyLine(this.host);
       case "bosun":
         return new BosunCard();
       default:
