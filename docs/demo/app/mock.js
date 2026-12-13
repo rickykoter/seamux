@@ -2116,7 +2116,8 @@ const chatVisualUrl = (id) => {
 const CHAT_REFS = [
   { kind: "plan", id: "coupon-stacking", title: "Coupons stack with sales", detail: "implementing", text: "Plan coupon-stacking (Coupons stack with sales): read it with `deep-plan status coupon-stacking` and its spec with `deep-plan show coupon-stacking`." },
   { kind: "review", id: "coupon-stacking-inc2", title: "Coupon rules, increment 2", detail: "2 open findings", text: "Lookout review coupon-stacking-inc2 (Coupon rules, increment 2): read its findings with `lookout findings list coupon-stacking-inc2`." },
-  { kind: "chart", id: "checkout-flow", title: "Checkout flow", detail: "exploring", text: "Chart checkout-flow (Checkout flow): read it with `chartroom show checkout-flow` and its comments with `chartroom threads checkout-flow`." },
+  // A chart the demo's room has (CHARTS), so its card under the message draws.
+  { kind: "chart", id: "coupon-lookup", title: "Coupon lookup flow", detail: "exploring", text: "Chart coupon-lookup (Coupon lookup flow): read it with `chartroom show coupon-lookup` and its comments with `chartroom threads coupon-lookup`." },
   { kind: "pr", id: "412", title: "#412 Coupons stack with sales", detail: "draft", text: "Pull request #412 (Coupons stack with sales): read it with `gh pr view 412` and its diff with `gh pr diff 412`." },
   { kind: "session", id: "ws-2", title: "payments-retry", detail: "~/code/shop.worktrees/payments-retry", text: "The session in workspace payments-retry (~/code/shop.worktrees/payments-retry): find it with ListAgents and ask it with SendMessage." },
 ];
