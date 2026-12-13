@@ -112,10 +112,11 @@ to explain before you call it noise.
 
 The gate refuses a Read, Grep, Glob or Bash that names the sealed folder,
 in any spelling it can see, anywhere in a Bash command (a heredoc, a quoted
-string or an inner `bash -c` included), and counts any double star as
-walking any depth, since a command can set globstar or dotglob itself. A
-JSDoc comment in a heredoc trips it too: the refusal says to make that
-edit with the Edit tool, or to run it from a script file.
+string or an inner `bash -c` included). A double star the shell expands
+walks any depth, since a command can set globstar or dotglob itself. In
+text the shell does not expand (a heredoc body fed to python, a quoted
+argument), a double star never stands for the data root `~/.claude`, so a
+JSDoc `/**` passes, while `~/.claude/**` or `~/.c*/**` there is refused.
 Each refusal goes in the access log of the plan it
 names, else the plan of the session's own folder, else a shared log beside
 the plans (`access.log` in the sealed folder), never in every plan's.

@@ -1370,7 +1370,13 @@ function shellStrings(text) {
       // Only a shell's -c runs its argument (grep -c "…" counts lines): the
       // program before this option and any others is sh, bash, zsh, dash or ksh.
       const words = text.slice(Math.max(0, i - 400), i).split(/[;&|(\n]/).pop().trim().split(/\s+/).filter(Boolean);
-      while (words.length && words[words.length - 1].startsWith("-")) words.pop();
+      // An option's argument goes too: bash -O globstar -c, set -o x, +O x.
+      while (words.length) {
+        const last = words[words.length - 1], prev = words[words.length - 2] || "";
+        if (last.startsWith("-") || last.startsWith("+")) words.pop();
+        else if (/^[-+][oO]$/.test(prev)) words.splice(-2, 2);
+        else break;
+      }
       if (!/^(sh|bash|zsh|dash|ksh)$/.test(path.basename(words.length ? words[words.length - 1] : ""))) continue;
     }
     else continue;
@@ -1412,6 +1418,25 @@ export function tooLongForGate(cmd) {
   const c = String(cmd || "");
   return c.length > CALL_SCAN_MAX && /deep-plan|deep_plan|DEEP_PLAN_|CLAUDECODE|CLAUDE_CODE_SESSION_ID/.test(c.slice(CALL_SCAN_MAX - 64))
     ? "command too long for the gate to check; split it" : "";
+}
+
+// The parts of a command the shell itself expands, for the sealed-scenarios
+// check (lib/scenarios.mjs sealedTouch): the command with each heredoc body
+// no shell runs blanked and the glob characters * ? [ { blanked wherever
+// they are not shell code (quoted, a comment, arithmetic), plus the same for
+// each string a shell runs (bash -c "…", eval '…', a line piped into a
+// shell). Quoted text keeps its length and its letters: only its glob
+// characters change, so the shell's own globs beside it stay where they are.
+export function shellCodeTexts(cmd, depth = 0) {
+  if (!cmd || depth > 3) return [];
+  cmd = String(cmd).slice(0, CALL_SCAN_MAX).replace(/\\\r?\n/g, "  ");
+  const text = blankHeredocs(cmd);
+  const { code } = scanShell(text);
+  let out = "";
+  for (let i = 0; i < text.length; i++) out += !code[i] && /[*?[{]/.test(text[i]) ? "_" : text[i];
+  const nested = [...shellStrings(text)];
+  for (const line of text.split("\n")) if (PIPES_TO_SHELL.test(line)) nested.push(...quotedStrings(line));
+  return [out, ...nested.flatMap(b => shellCodeTexts(b, depth + 1))];
 }
 
 export function deepPlanCalls(cmd, depth = 0) {

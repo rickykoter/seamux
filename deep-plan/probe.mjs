@@ -9721,8 +9721,33 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   // Globs count only where the shell expands them (note n1f5cda5d): a JSDoc
   // opener in a heredoc, or a glob in quoted text, is not a path.
   const JSDOC = "python3 - <<'EOF'\nimport re\np = 'app/ui/x.ts'\ns = open(p).read()\nopen(p, 'w').write(s.replace('a', '/** A note. */ a'))\nEOF";
-  ok("scenarios gate: a JSDoc opener in a heredoc still counts as a glob from the root, and the refusal says to make the edit with the Edit tool or a script file",
-    (r0 => r0.status === 2 && /make the edit with the Edit tool, or run it from a script file/.test(r0.stderr))(sgate("Bash", { command: JSDOC })), sgate("Bash", { command: JSDOC }).stderr);
+  // From a folder no plan owns, so only the sealed check can refuse it. In
+  // text the shell does not expand, a ** never stands for the data root (the
+  // sealed folder's parent here, ~/.claude for real).
+  const PLAIN = path.join(TMP, "plain-wt");
+  fs.mkdirSync(PLAIN, { recursive: true });
+  const sharedLog = () => { try { return fs.readFileSync(path.join(SEALED, "access.log"), "utf8").length; } catch { return 0; } };
+  {
+    const before = [access("scn-a").length, sharedLog()];
+    const r0 = sgate("Bash", { command: JSDOC }, PLAIN);
+    ok("scenarios gate: a JSDoc opener in a heredoc is text, let through and not logged",
+      r0.status === 0 && access("scn-a").length === before[0] && sharedLog() === before[1], r0.stderr);
+    ok("scenarios gate: a quoted /**, a /**/*.ts pattern in a heredoc and a quoted ~/** are text too",
+      sgate("Bash", { command: "echo '/**'" }, PLAIN).status === 0 &&
+      sgate("Bash", { command: `cat > cfg.json <<'EOF'\n{"include": ["/**/*.ts"]}\nEOF` }, PLAIN).status === 0 &&
+      sgate("Bash", { command: `python3 -c "print('~/**')"` }, PLAIN).status === 0 &&
+      sgate("Bash", { command: `deep-plan note "a glob like ${path.dirname(TMP)}/** in a note"` }, PLAIN).status === 0);
+    ok("scenarios gate: text that names the data root, by a literal or a one-folder glob, is still refused",
+      sgate("Bash", { command: `python3 - <<'EOF'\nimport glob\nprint(glob.glob('/**/${path.basename(TMP)}/sealed/*/*', recursive=True))\nEOF` }, PLAIN).status === 2 &&
+      sgate("Bash", { command: `python3 -c "import glob; print(glob.glob('${TMP}/**', recursive=True))"` }, PLAIN).status === 2 &&
+      sgate("Bash", { command: `echo '${path.dirname(TMP)}/${path.basename(TMP).slice(0, 3)}*/**'` }, PLAIN).status === 2);
+    ok("scenarios gate: a shell's string after -O options is shell code, so its ** walks (bash -O globstar -O dotglob -c)",
+      sgate("Bash", { command: `bash -O globstar -O dotglob -c 'cat ${path.dirname(TMP)}/**'` }, PLAIN).status === 2 &&
+      sgate("Bash", { command: `bash +O extglob -o pipefail -c 'cat ${path.dirname(TMP)}/**'` }, PLAIN).status === 2);
+    ok("scenarios gate: a quoted prefix before an unquoted ** is still one path the shell expands",
+      sgate("Bash", { command: `cat "${path.dirname(TMP)}"/**` }, PLAIN).status === 2 &&
+      sgate("Bash", { command: `echo "$(cat ${path.dirname(TMP)}/**)"` }, PLAIN).status === 2);
+  }
   ok("scenarios gate: the same glob unquoted, where the shell expands it, is still refused",
     sgate("Bash", { command: `cat ${path.dirname(TMP)}/*/s*/*/scenarios.json` }).status === 2);
   ok("scenarios gate: a heredoc or a quoted string that names the sealed file literally is still refused",

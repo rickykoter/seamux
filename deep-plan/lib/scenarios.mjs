@@ -24,7 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { SEALED_DIR, PLANS_DIR, canon, readState } from "./state.mjs";
+import { SEALED_DIR, PLANS_DIR, canon, readState, shellCodeTexts } from "./state.mjs";
 import { load as loadRecipes } from "./verify.mjs";
 
 export const SCENARIOS_REL = path.join(".seamux", "scenarios.json");
@@ -822,24 +822,35 @@ function expandBraces(s) {
   walk(s);
   return out.length > BRACE_CAP ? null : out;
 }
-function globHits(p, at) {
+// `text` is for a glob the shell does not expand (a heredoc body, a quoted
+// string): there a ** never stands for the data root folder itself (FLOOR,
+// ~/.claude), which glob libraries skip as hidden unless told otherwise.
+// So a JSDoc /** is no path, while ~/.claude/**, ~/.c*/** and
+// /**/.claude/deep-plan/sealed still reach the folder.
+function globHits(p, at, text = false) {
   const raw = String(p || "");
   if (!GLOB.test(raw)) return false;
   const all = expandBraces(raw);
   if (!all) return true;
-  return all.some(one => segHits(one.replace(/^~(?=\/|$)/, HOME).replace(/^\$\{?HOME\}?(?=\/|$)/, HOME), at));
+  return all.some(one => segHits(one.replace(/^~(?=\/|$)/, HOME).replace(/^\$\{?HOME\}?(?=\/|$)/, HOME), at, text));
 }
-function segHits(s, at) {
+function segHits(s, at, text = false) {
   const segs = path.resolve(at, s).split("/").filter(Boolean);
+  // How many folders the sealed folder sits below the floor (2 for
+  // ~/.claude/deep-plan/sealed), so each root's floor segment is found
+  // whatever its own spelling (a symlinked tmp dir).
+  const below = path.relative(FLOOR(), SEALED_DIR).split(path.sep).filter(Boolean).length;
   return roots().some(r => {
     const rs = r.split("/").filter(Boolean);
+    const floorAt = text ? rs.length - 1 - below : -1;
     const m = (i, j) => {
       if (j === rs.length) return true;
       if (i === segs.length) return false;
-      // Any **, wherever it stands, walks any depth: a command can set
-      // globstar, globstarshort or dotglob itself (the person's call, after
-      // two review rounds broke every narrower rule).
-      if (segs[i] === "**") return m(i + 1, j) || m(i, j + 1);
+      // Any ** the shell expands, wherever it stands, walks any depth: a
+      // command can set globstar, globstarshort or dotglob itself (the
+      // person's call, after two review rounds broke every narrower rule).
+      // In text it walks any depth too, but never over the floor folder.
+      if (segs[i] === "**") return m(i + 1, j) || (j !== floorAt && m(i, j + 1));
       let re; try { re = segRe(segs[i]); } catch { return false; }
       return re.test(rs[j]) && m(i + 1, j + 1);
     };
@@ -890,11 +901,20 @@ export function sealedTouch(tool, input = {}, cwd = process.cwd()) {
     at = expand(m[2], at);
     if (hit(at)) return { slugs: hit(at), what, named: !!named(at) };
   }
-  for (const tok of cmd.split(/[\s;&|()<>'"=`]+/)) {
-    if (!tok || tok.startsWith("-") || /\$(?!\{?HOME\b)/.test(tok)) continue;
+  const toks = t => t.split(/[\s;&|()<>'"=`]+/).filter(tok => tok && !tok.startsWith("-") && !/\$(?!\{?HOME\b)/.test(tok));
+  // Every word, heredoc bodies and quoted text included, read as text: a
+  // glob there counts under the text rule (globHits).
+  for (const tok of toks(cmd)) {
     const p = expand(tok, at);
-    const s = hit(p) || (globHits(tok, at) ? sealedSlugs() : null) || (recursive && reaches(p.replace(/\/+$/, "") || "/") ? sealedSlugs() : null);
+    const s = hit(p) || (globHits(tok, at, true) ? sealedSlugs() : null) || (recursive && reaches(p.replace(/\/+$/, "") || "/") ? sealedSlugs() : null);
     if (s) return { slugs: s, what, named: !!named(p) };
+  }
+  // The words the shell expands get the full rule. A failure to tell them
+  // apart reads the whole command as shell code: more refusals, never fewer.
+  let code;
+  try { code = shellCodeTexts(cmd); } catch { code = [cmd]; }
+  for (const t of code) for (const tok of toks(t)) {
+    if (globHits(tok, at)) return { slugs: sealedSlugs(), what, named: !!named(expand(tok, at)) };
   }
   // A recursive reader run from a folder above it, with no path of its own.
   if (recursive && reaches(at)) return { slugs: sealedSlugs(), what, named: false };
