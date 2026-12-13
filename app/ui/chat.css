@@ -24,6 +24,19 @@
    overflows, and an opened fold would be clipped). */
 .chat-feed > * { flex-shrink: 0; }
 
+/* Swapping chats (chat.ts show): the new feed is held hidden while its relay
+   replays, so no half-drawn history or scroll jump shows, then fades in over
+   the outgoing chat's frozen ghost, which fades out a little faster. */
+.chat-feed { transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.chat-feed.loading { opacity: 0; transition: none; }
+.chat-feed-ghost {
+  position: absolute; z-index: 1; box-sizing: border-box; margin: 0;
+  pointer-events: none; overflow: hidden;
+  background: var(--ef-bg);
+  transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1), filter 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.chat-feed-ghost.leaving { opacity: 0; filter: blur(2px); }
+
 /* Each turn as one visual unit: tighter internal rhythm, clear separation
    between user-started turns without wrapping turns in nested boxes. */
 .chat-turn { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -413,6 +426,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-hint:empty { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
+  .chat-feed, .chat-feed-ghost { transition: none; }
   .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-act > summary::before { transition: none; }
   .chat-act-dot, .chat-tool-st.run::before { animation: none; }
   .chat-card.pinned::before, .chat-pin-foot::before { transition: none; }
