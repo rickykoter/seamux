@@ -407,6 +407,21 @@
       .split-handle.split-x::after { top: 0; bottom: 0; left: 3px; width: 3px; }
       .split-handle.split-y::after { left: 0; right: 0; top: 3px; height: 3px; }
       .split-handle:hover::after, .split-handle:focus-visible::after, body.splitting .split-handle::after { opacity: 0.55; }
+      /* Touch (density.ts): the chat's divider is 24px wide, centred on its
+         edge as before (the Dock's grip: dock.css), and every grip shows a
+         grabber at rest, there being no hover to find it by. The accent bar
+         runs down its middle. */
+      :root[data-density="touch"] .sheet-body.with-chat .sheet-divider { flex-basis: 24px; margin: 0 -12px; }
+      /* The header rows beside it sit over the divider's ends, so their
+         buttons at the edge keep their whole 44px; the grip is the rest of it. */
+      :root[data-density="touch"] :is(.sheet-chat-sessions, .sheet-strip) { position: relative; z-index: 3; }
+      :root[data-density="touch"] .split-handle.split-x::after { left: calc(50% - 1.5px); }
+      :root[data-density="touch"] .split-handle.split-y::after { top: calc(50% - 1.5px); }
+      :root[data-density="touch"] .split-handle::before {
+        content: ""; position: absolute; left: 50%; top: 50%; border-radius: 2px; background: var(--line2); transform: translate(-50%, -50%);
+      }
+      :root[data-density="touch"] .split-handle.split-x::before { width: 4px; height: 36px; }
+      :root[data-density="touch"] .split-handle.split-y::before { width: 36px; height: 4px; }
       /* While a handle drags, framed pages take no pointer events, so the drag never drops. */
       body.splitting iframe { pointer-events: none; }
       body.splitting, body.splitting * { user-select: none; -webkit-user-select: none; }

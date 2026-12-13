@@ -23,6 +23,12 @@
 //             Comfortable they wait for it, as before
 //   menu      a right click on a board card (mactouch's long press) opens
 //             its ⋯ menu instead of the system's, at any density
+//   swipe     a sideways wheel stroke on a board card (the touch panel's
+//             one-finger stroke) slides it; leftward past 64px opens its ⋯
+//             menu, rightward opens its workspace, and a short or steep
+//             stroke springs back and does nothing
+//   grips     a wheel stroke along a Dock splitter resizes it, and a double
+//             click puts it back, for the board's grip and the chat's
 //   targets   at Touch every control in each demo view takes a finger in
 //             44px each way, apart from what KNOWN lists; and the top bar
 //             keeps to one line in a window 1100px wide
@@ -54,8 +60,8 @@ export const TARGET_VIEWS = ["dock", "wake", "lookout", "bosun", "palette", "new
 /** Controls still under 44px at Touch, each "where/class" with why. It may
  *  only shrink: a listed control that measures 44px now fails, so delete it. */
 export const KNOWN = {
-  "app/dock-grip": "the Dock's splitter: the plan's splitter step widens it to a 24px grip that also takes a one-finger stroke",
-  "app/sheet-divider": "the chat's splitter: the same step as the Dock's",
+  "app/dock-grip": "the Dock's splitter: a 24px grip (the plan's width; wider would cover the terminal's first columns) that also takes a one-finger stroke",
+  "app/sheet-divider": "the chat's splitter: a 24px grip, as the Dock's",
   "app/radar-label": "a folder's name drawn on Radar's scope, packed among the others; the same folder is a 44px row in the list beside it",
 };
 
@@ -136,6 +142,29 @@ async function reveals(page, url) {
   });
   return got;
 }
+
+/** Send a stroke to the card for workspace `id`: wheel events, each moving
+ *  the wheel by [dx, dy] (the fingers go the other way), a frame apart.
+ *  Resolves to the card's slide once the last has landed. */
+const stroke = (page, id, steps) =>
+  page.evaluate(async ([id, steps]) => {
+    const root = document.querySelector(".dock-board-host").shadowRoot;
+    const row = root.querySelector(`#rows .row[data-id="${id}"]`);
+    const at = row.querySelector(":scope > .top .nm") ?? row;
+    for (const [dx, dy] of steps) {
+      at.dispatchEvent(new WheelEvent("wheel", { deltaX: dx, deltaY: dy, bubbles: true, cancelable: true, composed: true }));
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    return row.style.transform;
+  }, [id, steps]);
+
+/** The card for workspace `id`: its menu open, its slide, and whether it is
+ *  the workspace the Dock shows. */
+const card = (page, id) =>
+  page.evaluate((id) => {
+    const row = document.querySelector(".dock-board-host").shadowRoot.querySelector(`#rows .row[data-id="${id}"]`);
+    return { open: row.classList.contains("tkopen"), slide: row.style.transform, here: row.classList.contains("appsel") };
+  }, id);
 
 /** Show a view as touch_probe measures it. */
 async function show(page, url, view) {
@@ -295,6 +324,90 @@ export async function touchChecks(url) {
       }
     }
 
+    // swipe
+    await page.evaluate(() => localStorage.setItem("seamux.density", "touch"));
+    await show(page, url, "dock");
+    const ids = await page.evaluate(() =>
+      [...document.querySelector(".dock-board-host").shadowRoot.querySelectorAll("#rows > .row[data-id]")]
+        .filter((r) => r.querySelector(":scope > .top .tk")).map((r) => ({ id: r.dataset.id, here: r.classList.contains("appsel") })));
+    const other = ids.find((r) => !r.here)?.id;
+    if (!other) fail.push("swipe: no second card with a ⋯ on the demo board");
+    else {
+      const QUIET = 400;
+      let mid = await stroke(page, other, [[6, 0], [6, 1], [6, 0]]);
+      await page.waitForTimeout(QUIET);
+      let c = await card(page, other);
+      if (!mid) fail.push("swipe: a sideways stroke did not slide the card with the fingers");
+      if (c.open || c.here || c.slide) fail.push(`swipe: an 18px stroke acted or stayed slid (${JSON.stringify(c)})`);
+      await stroke(page, other, [[10, 30], [10, 30], [10, 30], [10, 30]]);
+      await page.waitForTimeout(QUIET);
+      c = await card(page, other);
+      if (c.open || c.here || c.slide) fail.push(`swipe: a steep stroke (40 across, 120 down) acted or stayed slid (${JSON.stringify(c)})`);
+      await stroke(page, other, [[20, 0], [20, 2], [20, 0], [20, 0]]);
+      await page.waitForTimeout(QUIET);
+      c = await card(page, other);
+      if (!c.open) fail.push("swipe: an 80px leftward stroke did not open the card's ⋯ menu");
+      if (c.here) fail.push("swipe: an 80px leftward stroke opened the workspace");
+      if (c.slide) fail.push("swipe: the card stayed slid after the stroke ended");
+      await stroke(page, other, [[-20, 0], [-20, 0], [-20, 2], [-20, 0]]);
+      await page.waitForTimeout(QUIET + 400);
+      c = await card(page, other);
+      if (!c.here) fail.push("swipe: an 80px rightward stroke did not open the card's workspace");
+      if (c.open) fail.push("swipe: an 80px rightward stroke opened the ⋯ menu");
+      // A held pointer dragged sideways (mactouch's hold then drag): at
+      // Touch it swipes; at Comfortable a mouse drag is left to select text.
+      const drag = async () => {
+        const at = await page.evaluate((id) => {
+          const nm = document.querySelector(".dock-board-host").shadowRoot.querySelector(`#rows .row[data-id="${id}"] > .top .nm`);
+          const r = nm.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }, other);
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(at.x - i * 10, at.y);
+        await page.mouse.up();
+        await page.waitForTimeout(200);
+        return card(page, other);
+      };
+      c = await drag();
+      if (!c.open) fail.push("swipe: at Touch an 80px leftward pointer drag on a card did not open its ⋯ menu");
+      if (c.slide) fail.push("swipe: the card stayed slid after the pointer drag");
+      // Shut the menu as Escape does, so the next drag starts from none open.
+      await page.evaluate(() => {
+        const root = document.querySelector(".dock-board-host").shadowRoot;
+        root.querySelectorAll(".row.tkopen").forEach((r) => r.classList.remove("tkopen", "tkup"));
+        document.documentElement.dataset.density = "comfortable";
+      });
+      await page.waitForTimeout(100);
+      c = await drag();
+      if (c.open || c.slide) fail.push(`swipe: at Comfortable a pointer drag on a card swiped it (${JSON.stringify(c)}); it should select text`);
+      await page.evaluate(() => { document.documentElement.dataset.density = "touch"; });
+    }
+
+    // grips
+    for (const [sel, name] of [[".dockview > .dock-grip", "the board's grip"], [".sheet-divider", "the chat's divider"]]) {
+      const grip = page.locator(sel).first();
+      if (!(await grip.isVisible().catch(() => false))) { fail.push(`grips: ${name} is not on the Dock`); continue; }
+      const now = async () => Number(await grip.getAttribute("aria-valuenow"));
+      await grip.dblclick();
+      const initial = await now();
+      await grip.evaluate(async (g) => {
+        for (let i = 0; i < 4; i++) {
+          g.dispatchEvent(new WheelEvent("wheel", { deltaX: -10, deltaY: 1, bubbles: true, cancelable: true }));
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+      });
+      const moved = await now();
+      if (moved === initial) fail.push(`grips: a 40px stroke on ${name} did not resize it (${initial} stayed ${moved})`);
+      await page.waitForTimeout(300);
+      await grip.dblclick();
+      if ((await now()) !== initial) fail.push(`grips: a double click on ${name} did not put it back (${await now()}, not ${initial})`);
+      const width = await grip.evaluate((g) => Math.round(g.getBoundingClientRect().width));
+      if (width !== 24) fail.push(`grips: at Touch ${name} is ${width}px wide, not 24`);
+      const grabber = await grip.evaluate((g) => getComputedStyle(g, "::before").content);
+      if (!grabber || grabber === "none") fail.push(`grips: at Touch ${name} shows no grabber at rest`);
+    }
+
     // targets
     await page.evaluate(() => { localStorage.setItem("seamux.density", "touch"); });
     const small = await measure(url, page);
@@ -339,7 +452,7 @@ async function main() {
     console.log(`touch: FAIL (${fail.length}):`);
     for (const f of fail) console.log(`  - ${f}`);
     process.exitCode = 1;
-  } else console.log("touch: ok (setting, auto, reach, baseline, touch, reveal, menu, targets)");
+  } else console.log("touch: ok (setting, auto, reach, baseline, touch, reveal, menu, swipe, grips, targets)");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

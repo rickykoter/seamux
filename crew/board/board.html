@@ -917,6 +917,9 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .row:not(:hover):not(:focus-within):not(.tkopen) .tk.tkv{opacity:1;width:24px;margin-left:2px}
 }
 .tk svg{width:14px;height:14px;fill:currentColor}
+/* A card mid-swipe (intent.js): it slides with the fingers; nothing in it
+   is selected as text meanwhile. */
+.row.swiping{user-select:none;-webkit-user-select:none}
 .tkm{display:none}
 .row.tkopen>.top{position:relative}
 /* The row whose menu is open sits above the rows after it. A row that makes

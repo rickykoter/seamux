@@ -341,6 +341,14 @@ function __boardIntent(cfg) {
     for (var j = 0; j < open.length; j++) { open[j].classList.remove("tkopen"); open[j].classList.remove("tkup"); }
   }
 
+  // A card's own ⋯ (in its header line, not a child card's), or null.
+  function tkOf(row) {
+    for (var i = 0; i < row.children.length; i++) {
+      if (row.children[i].classList.contains("top")) return row.children[i].querySelector(".tk");
+    }
+    return null;
+  }
+
   // ---- framed by the regatta app ----------------------------------------
   // In a frame, the app asks for the workspace it shows to be marked, and a
   // row click goes to it (above). Top-level, in a plain browser, none of this runs.
@@ -523,14 +531,109 @@ function __boardIntent(cfg) {
       // board_probe's stand-in host hands every event to every listener.
       if (ev.type !== "contextmenu" || host.getAttribute("data-intent") !== V) return;
       var row = ev.target.closest && ev.target.closest(".row");
-      if (!row) return;
-      var top = null;
-      for (var i = 0; i < row.children.length; i++) if (row.children[i].classList.contains("top")) { top = row.children[i]; break; }
-      var tk = top && top.querySelector(".tk");
+      var tk = row && tkOf(row);
       if (!tk) return;
       ev.preventDefault();
       if (!row.classList.contains("tkopen")) tk.click();
     });
+    // A sideways stroke on a card: the card slides with the fingers, and a
+    // stroke that ends past SWIPE px, at least twice as far sideways as up
+    // or down, acts: leftward opens the card's ⋯ menu in place, rightward
+    // opens its workspace. Anything shorter or steeper springs back and
+    // does nothing. The touch panel's one-finger stroke (mactouch) and a
+    // trackpad's two-finger one arrive as wheel events, with no end of their
+    // own a page can see, so a stroke ends at QUIET ms without one. A
+    // pointer dragged sideways on a card (a pen, or mactouch's hold then
+    // drag) does the same at Touch, and the click that ends it is
+    // swallowed; at the other densities a mouse drag selects text, as ever.
+    var SWIPE = 64, QUIET = 150, sw = null, pd = null, swallow = false;
+    // Touch: the app's density on the board's host (density.ts), or a
+    // browser on a touch screen.
+    var touchy = function () {
+      var r = host.getRootNode ? host.getRootNode() : null;
+      var h = r && r.host;
+      if ((h && h.getAttribute("data-density")) === "touch") return true;
+      try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches); } catch (e) { return false; }
+    };
+    var still = function () {
+      try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+    };
+    var slide = function (row, x) {
+      row.classList.toggle("swiping", !!x);
+      if (still()) return;
+      row.style.transition = x ? "none" : "transform .18s cubic-bezier(.23,1,.32,1)";
+      row.style.transform = x ? "translateX(" + Math.max(-96, Math.min(96, x)) + "px)" : "";
+    };
+    var settle = function (row, x, y) {
+      slide(row, 0);
+      if (Math.abs(x) < SWIPE || Math.abs(x) < 2 * Math.abs(y)) return;
+      if (x < 0) {
+        var tk = tkOf(row);
+        if (tk && !row.classList.contains("tkopen")) tk.click();
+        return;
+      }
+      var rid = row.getAttribute("data-id");
+      if (!rid || row.classList.contains("inert")) return;
+      shutMenu();
+      if (framed()) { tell({ crew: "select", ws: rid, show: "any" }); mark(rid); }
+      else fire({ a: "jump", x: "", el: row }, rid);
+    };
+    var strokeEnd = function () {
+      var s = sw;
+      sw = null;
+      if (s) settle(s.row, s.x, s.y);
+    };
+    host.addEventListener("wheel", function (ev) {
+      if (ev.type !== "wheel" || host.getAttribute("data-intent") !== V) return;
+      var row = ev.target.closest && !ev.target.closest(".tkm") && ev.target.closest(".row");
+      if (!row) return;
+      if (sw && sw.row !== row) { clearTimeout(sw.timer); strokeEnd(); }
+      if (!sw) sw = { row: row, x: 0, y: 0, timer: 0 };
+      // The fingers' way is the wheel's opposite (natural scrolling).
+      var k = ev.deltaMode === 1 ? 16 : 1;
+      sw.x -= ev.deltaX * k;
+      sw.y -= ev.deltaY * k;
+      if (Math.abs(sw.x) > Math.abs(sw.y)) { ev.preventDefault(); slide(row, sw.x); }
+      else slide(row, 0);
+      clearTimeout(sw.timer);
+      sw.timer = setTimeout(strokeEnd, QUIET);
+    }, { passive: false });
+    host.addEventListener("pointerdown", function (ev) {
+      if (ev.type !== "pointerdown" || host.getAttribute("data-intent") !== V || ev.button !== 0 || !touchy()) return;
+      var row = ev.target.closest && ev.target.closest(".row");
+      if (!row || ev.target.closest(".tk, .tkm, .caret, a, input, textarea, select")) return;
+      pd = { row: row, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, on: false };
+    });
+    host.addEventListener("pointermove", function (ev) {
+      if (ev.type !== "pointermove" || !pd || ev.pointerId !== pd.id) return;
+      var dx = ev.clientX - pd.x0, dy = ev.clientY - pd.y0;
+      if (!pd.on) {
+        if (Math.abs(dx) < 10 || Math.abs(dx) < 2 * Math.abs(dy)) return;
+        pd.on = true;
+        try { pd.row.setPointerCapture(ev.pointerId); } catch (e) { /* the pointer is gone */ }
+      }
+      ev.preventDefault();
+      slide(pd.row, dx);
+    });
+    var pointerEnd = function (ev) {
+      if ((ev.type !== "pointerup" && ev.type !== "pointercancel") || !pd || ev.pointerId !== pd.id) return;
+      var p = pd;
+      pd = null;
+      if (!p.on) return;
+      if (ev.type === "pointercancel") { slide(p.row, 0); return; }
+      settle(p.row, ev.clientX - p.x0, ev.clientY - p.y0);
+      // The click this drag ends with is not a click on the card.
+      swallow = true;
+      setTimeout(function () { swallow = false; }, 0);
+    };
+    host.addEventListener("pointerup", pointerEnd);
+    host.addEventListener("pointercancel", pointerEnd);
+    host.addEventListener("click", function (ev) {
+      if (ev.type !== "click" || !swallow) return;
+      swallow = false;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }, true);
     host.addEventListener("click", function (ev) {
       // A listener from a superseded version stands down instead of acting, so
       // an upgraded page fires exactly one command per click.
