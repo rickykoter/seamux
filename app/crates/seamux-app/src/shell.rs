@@ -20,7 +20,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 /// steps through that group), ⌃Tab and ⌃⇧Tab step through its tabs, ⌘[ and
 /// ⌘] go back and forward in the Dock's column or the Lookout tab, ⌘. moves to the next
 /// workspace that needs you (DockView.nextAttention), ⌘K opens session search
-/// (palette.ts), ⌘B drops the Bosun down over any view (bosun.ts). A page in a frame keeps
+/// (palette.ts), ⌘B drops the Bosun down over any view (bosun.ts), ⌘/ shows the keys
+/// sheet (keys.ts, which lists every one of these). A page in a frame keeps
 /// keys from the shell, so they are shortcuts rather than key listeners.
 /// (⌘J is a native pane's own: its companion shell.)
 fn sheet_keys() -> Vec<(Shortcut, &'static str)> {
@@ -29,7 +30,7 @@ fn sheet_keys() -> Vec<(Shortcut, &'static str)> {
      ("CmdOrCtrl+Period", "attention"), ("CmdOrCtrl+KeyK", "search"), ("CmdOrCtrl+Shift+KeyE", "hide"),
      ("CmdOrCtrl+Shift+KeyP", "group:plan"), ("CmdOrCtrl+Shift+KeyL", "group:review"),
      ("CmdOrCtrl+Shift+KeyA", "group:ask"), ("CmdOrCtrl+Shift+KeyO", "group:other"),
-     ("CmdOrCtrl+KeyB", "bosun")]
+     ("CmdOrCtrl+KeyB", "bosun"), ("CmdOrCtrl+Slash", "keys")]
         .iter()
         .filter_map(|(k, n)| k.parse::<Shortcut>().ok().map(|s| (s, *n)))
         .collect()
@@ -1198,7 +1199,17 @@ mod tests {
     #[test]
     fn sheet_keys_all_parse() {
         let names: Vec<&str> = sheet_keys().iter().map(|(_, n)| *n).collect();
-        assert_eq!(names, ["wake", "forward", "back", "next", "prev", "attention", "search", "hide", "group:plan", "group:review", "group:ask", "group:other", "bosun"]);
+        assert_eq!(names, ["wake", "forward", "back", "next", "prev", "attention", "search", "hide", "group:plan", "group:review", "group:ask", "group:other", "bosun", "keys"]);
+    }
+
+    #[test]
+    fn the_keys_sheet_is_cmd_slash_and_no_other_key_is() {
+        let slash = "CmdOrCtrl+Slash".parse::<Shortcut>().expect("⌘/ parses");
+        let keys: Vec<_> = sheet_keys().into_iter().filter(|(k, _)| *k == slash).collect();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].1, "keys");
+        assert!(HOTKEYS.iter().all(|(k, _)| k.parse::<Shortcut>().unwrap() != slash));
+        assert!(SEARCH_HOTKEY.0.parse::<Shortcut>().unwrap() != slash);
     }
 
     #[test]

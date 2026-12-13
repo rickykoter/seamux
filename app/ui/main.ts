@@ -21,6 +21,7 @@ import "./bosun.css";
 import { Palette } from "./palette";
 import { appearanceButton } from "./appearance";
 import { densityButton } from "./density";
+import { KeysSheet } from "./keys";
 import { onShown } from "./seen";
 
 // Light, dark or the system's, and the density, before anything draws; their
@@ -234,6 +235,9 @@ window.addEventListener("message", (e) => {
   const f = [...document.querySelectorAll("iframe")].find((x) => x.contentWindow === e.source);
   if (f && f.getClientRects().length && e.origin === new URL(f.src, location.href).origin) travel(d.by);
 });
+
+// Every shortcut on one sheet: ? in the app's bars, ⌘/ anywhere (keys.ts).
+new KeysSheet();
 
 // The window's own red button hides it too (shell.rs turns a close into a hide).
 const hide = () => void invoke("hide_overlay");

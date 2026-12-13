@@ -29,6 +29,11 @@
 //             stroke springs back and does nothing
 //   grips     a wheel stroke along a Dock splitter resizes it, and a double
 //             click puts it back, for the board's grip and the chat's
+//   keys      Tab walks the top bar left to right and then the Dock's band,
+//             with a ring at every stop; ? in the bar opens the keys sheet
+//             and Esc puts it away; ? typed in the terminal or the search
+//             field goes there; ⌘/ (shell.rs's "keys") opens it from
+//             anywhere; ⇧F10 on a card opens its ⋯ menu
 //   targets   at Touch every control in each demo view takes a finger in
 //             44px each way, apart from what KNOWN lists; and the top bar
 //             keeps to one line in a window 1100px wide
@@ -160,6 +165,9 @@ const stroke = (page, id, steps) =>
 
 /** The card for workspace `id`: its menu open, its slide, and whether it is
  *  the workspace the Dock shows. */
+const emit = (page, event, payload) =>
+  page.evaluate(([event, payload]) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event, payload }), [event, payload]);
+
 const card = (page, id) =>
   page.evaluate((id) => {
     const row = document.querySelector(".dock-board-host").shadowRoot.querySelector(`#rows .row[data-id="${id}"]`);
@@ -408,6 +416,84 @@ export async function touchChecks(url) {
       if (!grabber || grabber === "none") fail.push(`grips: at Touch ${name} shows no grabber at rest`);
     }
 
+    // keys
+    await page.evaluate(() => localStorage.removeItem("seamux.density"));
+    await show(page, url, "dock");
+    const sheetOpen = () => page.evaluate(() => !document.querySelector(".keys")?.hidden);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.mouse.click(700, 4);
+    const stops = [];
+    for (let i = 0; i < 16; i++) {
+      await page.keyboard.press("Tab");
+      const at = await page.evaluate(() => {
+        const a = document.activeElement;
+        if (!a || a === document.body) return null;
+        const where = a.closest("body > header") ? "bar" : a.closest(".dock-band") ? "band" : "other";
+        const r = a.getBoundingClientRect();
+        const cs = getComputedStyle(a);
+        const ring = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2;
+        return { where, x: Math.round(r.left), ring, name: (a.getAttribute("aria-label") || a.textContent || a.id || a.className).trim().slice(0, 30) };
+      });
+      if (!at || at.where === "other") break;
+      stops.push(at);
+    }
+    const bar = stops.filter((t) => t.where === "bar"), band = stops.filter((t) => t.where === "band");
+    if (bar.length < 5) fail.push(`keys: Tab stopped at ${bar.length} controls in the top bar (${stops.map((t) => t.name).join(", ")})`);
+    if (!band.length) fail.push(`keys: Tab never reached the Dock's band after the top bar (${stops.map((t) => `${t.where}:${t.name}`).join(", ")})`);
+    if (stops.findIndex((t) => t.where === "band") < stops.findLastIndex((t) => t.where === "bar")) fail.push("keys: Tab went to the band before the top bar was done");
+    for (const run of [bar, band]) for (let i = 1; i < run.length; i++) {
+      if (run[i].x < run[i - 1].x) fail.push(`keys: Tab went right to left, from ${run[i - 1].name} to ${run[i].name}`);
+    }
+    for (const t of stops) if (!t.ring) fail.push(`keys: ${t.name} shows no focus ring when Tab lands on it`);
+
+    await page.locator("#strip .tab").first().focus();
+    await page.keyboard.press("Shift+Slash");
+    if (!(await sheetOpen())) fail.push("keys: ? with focus in the top bar did not open the keys sheet");
+    else {
+      const rows = await page.evaluate(() => document.querySelectorAll(".keys dt").length);
+      if (rows < 20) fail.push(`keys: the sheet lists ${rows} shortcuts`);
+      for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+      const inside = await page.evaluate(() => !!document.activeElement?.closest(".keys"));
+      if (!inside) fail.push("keys: Tab left the keys sheet while it was up");
+      await page.keyboard.press("Escape");
+      if (await sheetOpen()) fail.push("keys: Esc did not put the keys sheet away");
+      const back = await page.evaluate(() => document.activeElement?.classList.contains("tab"));
+      if (!back) fail.push("keys: focus did not go back to the tab after the sheet closed");
+    }
+    const term = page.locator(".dockview .sheet .native-term .xterm-helper-textarea").first();
+    await term.focus();
+    await page.keyboard.press("Shift+Slash");
+    if (await sheetOpen()) { fail.push("keys: a ? typed in the terminal opened the keys sheet"); await page.keyboard.press("Escape"); }
+    await page.mouse.click(700, 4);
+    await page.keyboard.press("Meta+k");
+    const q = page.locator(".palette-q").first();
+    if (await q.isVisible().catch(() => false)) {
+      await q.focus();
+      await page.keyboard.press("Shift+Slash");
+      const typed = await q.inputValue();
+      if (await sheetOpen()) fail.push("keys: a ? typed in the search field opened the keys sheet");
+      if (!typed.includes("?")) fail.push("keys: a ? typed in the search field did not reach it");
+      await page.keyboard.press("Escape");
+    } else fail.push("keys: ⌘K showed no search field to type in");
+    await emit(page, "sheet:key", "keys");
+    if (!(await sheetOpen())) fail.push("keys: ⌘/ (the \"keys\" sheet:key) did not open the keys sheet");
+    await emit(page, "sheet:key", "keys");
+    if (await sheetOpen()) fail.push("keys: ⌘/ again did not put the keys sheet away");
+    const f10 = await page.evaluate(() => {
+      const root = document.querySelector(".dock-board-host").shadowRoot;
+      root.querySelectorAll(".row.tkopen").forEach((r) => r.classList.remove("tkopen", "tkup"));
+      const row = [...root.querySelectorAll("#rows > .row")].find((r) => r.querySelector(":scope > .top .tk"));
+      if (!row) return null;
+      row.querySelector(":scope > .top .tk").focus();
+      return row.dataset.id;
+    });
+    if (!f10) fail.push("keys: no card with a ⋯ to press ⇧F10 on");
+    else {
+      await page.keyboard.press("Shift+F10");
+      const c = await card(page, f10);
+      if (!c.open) fail.push("keys: ⇧F10 on a focused card did not open its ⋯ menu");
+    }
+
     // targets
     await page.evaluate(() => { localStorage.setItem("seamux.density", "touch"); });
     const small = await measure(url, page);
@@ -452,7 +538,7 @@ async function main() {
     console.log(`touch: FAIL (${fail.length}):`);
     for (const f of fail) console.log(`  - ${f}`);
     process.exitCode = 1;
-  } else console.log("touch: ok (setting, auto, reach, baseline, touch, reveal, menu, swipe, grips, targets)");
+  } else console.log("touch: ok (setting, auto, reach, baseline, touch, reveal, menu, swipe, grips, keys, targets)");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

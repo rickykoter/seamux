@@ -513,10 +513,21 @@ function __boardIntent(cfg) {
 
   if (host.getAttribute("data-intent") !== V) {
     // The ⋯ menu by keyboard: Enter or Space on the ⋯ or an item acts as a
-    // click; Escape shuts an open menu.
+    // click; Escape shuts an open menu; ⇧F10 or the context-menu key on a
+    // focused card opens its ⋯, as a right click does.
     host.addEventListener("keydown", function (ev) {
       if (host.getAttribute("data-intent") !== V) return;
       if (ev.key === "Escape") { if (host.getAttribute("data-tk-open")) { shutMenu(); ev.stopPropagation(); } return; }
+      if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
+        var crow = ev.target.closest && ev.target.closest(".row");
+        var ctk = crow && tkOf(crow);
+        if (!ctk) return;
+        ev.preventDefault();
+        if (!crow.classList.contains("tkopen")) ctk.click();
+        var first = crow.querySelector(".tkm .tki");
+        if (first && first.focus) first.focus();
+        return;
+      }
       if (ev.key !== "Enter" && ev.key !== " ") return;
       var k = ev.target.closest && ev.target.closest(".tk, .tki");
       if (!k) return;

@@ -626,6 +626,40 @@
       .newws-source-x:focus-visible, .rc-passed > summary:focus-visible, .sheet-btn:focus-visible, .r-rail-stage:focus-visible {
         outline: 2px solid var(--role-focus); outline-offset: -2px;
       }
+      /* One focus ring for every control in the top bar (the deck's pages'
+         headers included) and the Dock's band: Tab walks them left to right,
+         the bar then the band, and each stop shows the same 2px ring. */
+      body > header :is(button, a[href], select, [tabindex]:not([tabindex="-1"])):focus-visible,
+      .dock-band :is(button, a[href], [tabindex]:not([tabindex="-1"])):focus-visible {
+        outline: 2px solid var(--role-focus); outline-offset: 1px;
+      }
+      /* The keys sheet (keys.ts): ? in the app's bars, or ⌘/ anywhere. */
+      .keys {
+        position: fixed; inset: 0; z-index: 70; display: flex; justify-content: center; align-items: flex-start; padding-top: 10vh;
+        background: var(--scrim); backdrop-filter: blur(2px);
+      }
+      .keys[hidden] { display: none; }
+      .keys-card {
+        width: min(620px, calc(100vw - 32px)); max-height: 78vh; overflow-y: auto; box-sizing: border-box; padding: 14px 18px 18px;
+        background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: 12px; box-shadow: var(--menu-shadow); outline: none;
+        animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .keys-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+      .keys-head h2 { margin: 0; font-size: var(--fs-4); font-weight: 650; }
+      .keys-x {
+        font: inherit; font-size: var(--fs-2); color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 7px;
+        padding: 3px 10px; min-height: var(--tap); cursor: pointer;
+      }
+      .keys-x:hover, .keys-x:focus-visible { color: var(--fg); background: var(--on); }
+      .keys-x:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+      .keys h3 { margin: 14px 0 6px; font-size: var(--fs-1); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--section); }
+      .keys dl { display: grid; grid-template-columns: 9.5em 1fr; gap: 5px 14px; margin: 0; align-items: baseline; }
+      .keys dt { margin: 0; }
+      .keys dd { margin: 0; color: var(--fg); font-size: var(--fs-2); }
+      .keys kbd {
+        display: inline-block; font: var(--fs-2) ui-monospace, Menlo, monospace; color: var(--fg); white-space: nowrap;
+        padding: 1px 6px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
+      }
       /* Press: a control dips a little while held and springs back on
          release, so a click is felt before its result lands. Transform only,
          so nothing around it moves; quick and ease-out, because these are
