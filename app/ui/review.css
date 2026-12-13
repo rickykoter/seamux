@@ -31,7 +31,7 @@
 .r-err:empty { display: none; }
 
 /* suggestions under the input */
-.r-picks { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; width: max(100%, 340px); max-height: 60vh; overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px var(--shade, rgba(0, 0, 0, 0.18)); padding: 4px; }
+.r-picks { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; width: max(100%, 340px); max-height: 60vh; overflow-y: auto; background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); padding: 4px; animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1); }
 .r-picks[hidden] { display: none; }
 .r-pick-sec { margin: 8px 8px 2px; font-size: var(--fs-1); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); }
 .r-pick { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; font: inherit; padding: 6px 8px; border: 0; border-radius: 7px; background: none; color: var(--fg); cursor: pointer; }
@@ -162,7 +162,7 @@ button.r-link:hover { text-decoration: underline; }
 .r-more { position: relative; }
 .r-more-btn { padding: 4px 6px; line-height: 0; }
 .r-more-btn svg { width: 16px; height: 16px; fill: currentColor; }
-.r-menu { position: absolute; z-index: 6; right: 0; top: calc(100% + 4px); min-width: 180px; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px var(--shade, rgba(0, 0, 0, 0.18)); }
+.r-menu { position: absolute; z-index: 6; right: 0; top: calc(100% + 4px); min-width: 180px; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); }
 .r-menu .r-btn { text-align: left; }
 .r-menu a.r-btn { text-decoration: none; }
 .r-menu-meta { margin: 2px 8px 6px; font-size: var(--fs-2); color: var(--muted); white-space: nowrap; }

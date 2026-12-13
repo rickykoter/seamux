@@ -41,18 +41,15 @@ export const DEFAULT_TAB = "dock";
 
 const SVG = "http://www.w3.org/2000/svg";
 
-/** Three dots, drawn: the menu button's mark. */
-function dots(): SVGSVGElement {
+/** A small chevron, drawn: the More menu's mark. Not ⋯, which on a page
+ *  means that page's own actions (Lookout's sits in the same bar). */
+function chevron(): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("viewBox", "0 0 10 10");
   svg.setAttribute("aria-hidden", "true");
-  for (const cx of [3.5, 8, 12.5]) {
-    const c = document.createElementNS(SVG, "circle");
-    c.setAttribute("cx", String(cx));
-    c.setAttribute("cy", "8");
-    c.setAttribute("r", "1.4");
-    svg.append(c);
-  }
+  const p = document.createElementNS(SVG, "path");
+  p.setAttribute("d", "M2.5 4 5 6.5 7.5 4");
+  svg.append(p);
   return svg;
 }
 
@@ -91,7 +88,8 @@ export class Tabs {
     this.more.setAttribute("aria-haspopup", "menu");
     this.more.setAttribute("aria-expanded", "false");
     this.moreLabel.className = "more-label";
-    this.more.append(this.moreLabel, dots());
+    this.moreLabel.textContent = "More";
+    this.more.append(this.moreLabel, chevron());
     this.more.addEventListener("click", (e) => {
       e.stopPropagation();
       this.toggleMenu();
@@ -144,7 +142,7 @@ export class Tabs {
     for (const [tid, b] of this.buttons) b.classList.toggle("on", tid === id);
     const inMenu = MENU.some((t) => t.id === id);
     this.more.classList.toggle("on", inMenu);
-    this.moreLabel.textContent = inMenu ? tab.label : "";
+    this.moreLabel.textContent = inMenu ? tab.label : "More";
     for (const [tid, p] of this.panels) p.hidden = tid !== id;
     if (tab.path) void this.ensure(tab);
     this.onSelect(id);

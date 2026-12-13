@@ -275,3 +275,5 @@
   .radar-pulse { opacity: 0.8; stroke-width: 1; }
   .radar-ping { display: none; }
 }
+/* In the top bar (#deck) the overlays sit on its centre line, no inset of their own. */
+.radar-deck .radar-tools { padding: 0; }

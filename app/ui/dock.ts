@@ -64,23 +64,50 @@ export class DockView {
     this.board.className = "dock-board";
     this.note.className = "note";
     this.note.hidden = true;
-    // A thin strip across the top of the Dock: the New workspace form.
+    // The board's band, one with the pane's and the side column's headers:
+    // the board's headline and tally, its fold-all, and New workspace.
+    const band = document.createElement("div");
+    band.className = "dock-band";
     const add = document.createElement("button");
     add.type = "button";
     add.className = "dock-new";
-    add.title = "New worktree and workspace, with Claude running";
+    add.title = "New worktree and workspace, with Claude running (⌘N)";
     const plus = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     plus.setAttribute("viewBox", "0 0 10 10");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", "M5 1.5v7M1.5 5h7");
     plus.append(path);
     const label = document.createElement("span");
-    label.textContent = "New workspace";
-    const key = document.createElement("kbd");
-    key.textContent = "⌘N";
-    add.append(plus, label, key);
+    label.textContent = "New";
+    add.append(plus, label);
     add.addEventListener("click", () => void this.newws.open());
-    this.board.append(add, this.fda.el, this.migrate.el, this.note, this.tray.el);
+    const head = document.createElement("div");
+    head.className = "dock-band-head";
+    const fold = document.createElement("button");
+    fold.type = "button";
+    fold.className = "dock-fold";
+    fold.hidden = true;
+    fold.addEventListener("click", () => this.boardView.foldAll());
+    band.append(head, fold, add);
+    this.boardView.onSummary = (s) => {
+      const need = document.createElement("span");
+      need.className = s.on ? "dock-need on" : "dock-need";
+      need.textContent = s.need;
+      const tally = s.tally.map((t) => {
+        const e = document.createElement("span");
+        e.className = `dock-tl ${t.kind}`;
+        e.textContent = t.text;
+        if (t.title) e.title = t.title;
+        return e;
+      });
+      head.replaceChildren(need, ...tally);
+      fold.hidden = !s.fold;
+      const word = s.fold === "expand" ? "Expand all" : "Collapse all";
+      fold.dataset.mode = s.fold ?? "";
+      fold.title = word;
+      fold.setAttribute("aria-label", word);
+    };
+    this.board.append(band, this.fda.el, this.migrate.el, this.note, this.tray.el);
     // A sprite picked in the Tray: the board's shelf shows it too.
     sprite.listen(() => this.tell());
     this.newws.onMade = (ws) => {

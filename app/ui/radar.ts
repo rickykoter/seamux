@@ -297,6 +297,8 @@ export class RadarView {
     try { return (localStorage.getItem("radar.owners") as "off" | "folders" | "teams") || "off"; } catch { return "off"; }
   })();
   private tools = h("div", "radar-tools");
+  /** The page's tools in the window's top bar (main.ts puts it in #deck). */
+  readonly deck = h("div", "radar-deck");
   private scope = h("div", "radar-scope");
   private card = h("aside", "radar-card");
 
@@ -310,7 +312,9 @@ export class RadarView {
     this.tools.setAttribute("aria-label", "Overlays");
     this.chips.setAttribute("role", "toolbar");
     this.chips.setAttribute("aria-label", "Repos");
-    root.append(this.chips, this.tools, body);
+    this.deck.dataset.deck = "radar";
+    this.deck.append(this.tools);
+    root.append(this.chips, body);
     root.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.focus) {
         e.stopPropagation();

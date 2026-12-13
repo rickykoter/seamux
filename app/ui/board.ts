@@ -19,6 +19,23 @@ type Intent = (cfg: {
 
 const g = globalThis as unknown as { __boardRender: Render; __boardIntent: Intent };
 
+export type BoardSummary = {
+  need: string;
+  on: boolean;
+  tally: { kind: string; text: string; title: string }[];
+  fold: "collapse" | "expand" | null;
+};
+
+/** The app's own rules for the board, after the page's: the headline row
+ *  and the fold-all button show in the Dock's band (dock.ts), so the board's
+ *  header is the shelf, and the cat's words only while it has some (or the
+ *  board's time has gone stale). The browser's /board keeps its own. */
+const IN_APP = `
+.hud,#foldall{display:none!important}
+.hud2:not(:has(#says:not(:empty),#stamp.stale)){display:none}
+header{padding-bottom:0}
+`;
+
 export class Board {
   readonly el = document.createElement("div");
   private root: ShadowRoot;
@@ -26,17 +43,38 @@ export class Board {
   private hear: ((d: unknown) => void) | null = null;
   /** What the board says to the app, as a frame's postMessage would. */
   onMessage: (d: Record<string, unknown>) => void = () => {};
+  /** The board's headline changed (how many need you, the tally, whether
+   *  any card folds): the Dock draws them in its band (dock.ts). */
+  onSummary: (s: BoardSummary) => void = () => {};
 
   constructor() {
     this.el.className = "dock-board-host";
     this.root = this.el.attachShadow({ mode: "open" });
     const { css, body } = takeApart(page);
     const style = document.createElement("style");
-    style.textContent = shadowCss(css) + "\n:host{display:block;overflow:auto;height:100%}";
+    style.textContent = shadowCss(css) + "\n:host{display:block;overflow:auto;height:100%}" + IN_APP;
     this.body = document.createElement("div");
     this.body.id = "board-body";
     this.body.innerHTML = body;
     this.root.append(style, this.body);
+    // The headline, the tally and the fold-all button live in the Dock's
+    // band in the app (one band with the pane's and the side column's
+    // headers); they are kept here, hidden, as the board's scripts write them.
+    // Once a frame at most, and only when it changed: the cat's classes move often.
+    let said = "", queued = 0;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = requestAnimationFrame(() => {
+        queued = 0;
+        const s = this.summary();
+        const key = JSON.stringify(s);
+        if (key === said) return;
+        said = key;
+        this.onSummary(s);
+      });
+    }).observe(this.root, {
+      subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden", "data-mode"],
+    });
     // The app's light or dark (and Daylight), as the board's :host([data-theme])
     // and :host([data-daylight]) read it.
     const theme = () => {
@@ -61,6 +99,27 @@ export class Board {
         listen: (fn) => { this.hear = fn; },
       },
     });
+  }
+
+  /** The headline as the board last wrote it. */
+  summary(): BoardSummary {
+    const need = this.root.getElementById("need");
+    const fold = this.root.getElementById("foldall");
+    return {
+      need: need?.textContent ?? "",
+      on: !!need?.classList.contains("on"),
+      tally: [...this.root.querySelectorAll<HTMLElement>("#tally .tl")].map((t) => ({
+        kind: [...t.classList].find((c) => c !== "tl") ?? "",
+        text: t.textContent ?? "",
+        title: t.title,
+      })),
+      fold: !fold || fold.hidden ? null : fold.dataset.mode === "expand" ? "expand" : "collapse",
+    };
+  }
+
+  /** The band's fold-all: the board's own button, so its scripts keep the choice. */
+  foldAll(): void {
+    this.root.getElementById("foldall")?.click();
   }
 
   /** Say something to the board, as the app's postMessage to its frame did. */
