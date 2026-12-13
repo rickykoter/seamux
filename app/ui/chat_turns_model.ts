@@ -239,6 +239,22 @@ export function chipBlock(chips: Chip[]): string {
   return parts.join("\n\n");
 }
 
+// ---- charts the person named, and their news ----
+
+/** chartroom news --json, as chat_chart_news gives it. */
+export type ChartNews = { total: number; charts: { id: string; title: string; count: number }[]; text?: string };
+
+/** The Send to Claude chip's line: how much is new, and on which charts.
+ *  Empty when nothing is. */
+export function chartNewsLine(n: ChartNews | null): string {
+  if (!n || !n.total || !n.charts.length) return "";
+  const what = `${n.total} new from you in the studio`;
+  const names = n.charts.map((c) => c.title || c.id);
+  if (names.length === 1) return `${what}: ${names[0]}`;
+  if (names.length === 2) return `${what}: ${names[0]} and ${names[1]}`;
+  return `${what}: ${names[0]} and ${names.length - 1} other charts`;
+}
+
 /** The message as sent: the chips' block, then what the person wrote. */
 export function withChips(chips: Chip[], text: string): string {
   const b = chipBlock(chips);

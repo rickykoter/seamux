@@ -4,7 +4,7 @@
 // spike or a quick fix did. Each tell-tale string is a golden case copied
 // from the tool that prints it. A pure module, which Node runs as TypeScript.
 import { apply, fresh, toolDiff, type Chat, type Item, type Tool } from "./chat_model.ts";
-import { classify, draftOf, editCounts, railNote, targetFor, flowOf, peerOf, quickOf, remember, sameTarget, shellWords, spikeOf, type Phase, type WsView } from "./chat_flow.ts";
+import { chartRefIds, classify, draftOf, newestCharts, editCounts, railNote, targetFor, flowOf, peerOf, quickOf, remember, sameTarget, shellWords, spikeOf, type Phase, type WsView } from "./chat_flow.ts";
 
 let pass = 0;
 let fail = 0;
@@ -141,6 +141,60 @@ for (const [name, input] of [
   const bw = m("t10");
   ok("bosun: still waiting", bw?.kind === "bosun" && bw.waiting && bw.answer === "", bw);
   ok("an ordinary command means nothing", m("t11") === null);
+}
+
+// ---- chartroom: Claude's thread replies and reads ----
+// chartroom.mjs threadOp prints "<id> <t#>: replied|resolved|reopened".
+{
+  const c = chat((_, call) => {
+    call("Bash", { command: 'chartroom reply checkout t3 "Moved Pay up in v2"' }, "checkout t3: replied");
+    call("Bash", { command: "chartroom reply checkout t4 -- --compact is gone" }, "checkout t4: replied");
+    call("Bash", { command: "chartroom resolve checkout t3" }, "checkout t3: resolved");
+    call("Bash", { command: "node chartroom/chartroom.mjs reopen checkout t2 not yet" }, "checkout t2: reopened");
+    call("Bash", { command: "chartroom show checkout --json" }, "{}");
+    call("Bash", { command: "chartroom threads checkout --open" }, "t1 ...");
+    call("Bash", { command: "chartroom reply checkout t9 x" }, "chartroom: no thread t9", { error: true });
+    call("Bash", { command: "chartroom reply checkout" }, "usage");
+    call("Bash", { command: "chartroom show ../etc" }, "no chart");
+  });
+  const m = (id: string) => classify(tool(c, id));
+  const r = m("t0");
+  ok("chartroom reply: its chart, thread and words", r?.kind === "chart-reply" && r.id === "checkout" && r.thread === "t3" && r.op === "reply" && r.text === "Moved Pay up in v2", r);
+  const dd = m("t1");
+  ok("chartroom reply: words after -- are kept, flags and all", dd?.kind === "chart-reply" && dd.thread === "t4" && dd.text === "--compact is gone", dd);
+  const rs = m("t2");
+  ok("chartroom resolve", rs?.kind === "chart-reply" && rs.op === "resolve" && rs.thread === "t3" && rs.text === "", rs);
+  const ro = m("t3");
+  ok("chartroom reopen through node, with its words", ro?.kind === "chart-reply" && ro.op === "reopen" && ro.thread === "t2" && ro.text === "not yet", ro);
+  ok("chartroom show and threads: a read of the chart", m("t4")?.kind === "chart-read" && (m("t5") as { id?: string })?.id === "checkout");
+  ok("a failed reply means nothing", m("t6") === null);
+  ok("a reply without a thread means nothing", m("t7") === null);
+  ok("a read of a path is no chart", m("t8") === null);
+}
+
+// ---- the chart ref sentence, and each chart's newest mention ----
+{
+  // chat_turns_app.rs chart_refs, word for word (a contract: the Rust test
+  // checks its side, this the page's).
+  const ref = (id: string, title: string) => `Chart ${id} (${title}): read it with \`chartroom show ${id}\` and its comments with \`chartroom threads ${id}\`.`;
+  const sent = `${ref("checkout", "Checkout (v2): layout")}\nPlan coupons: read it.\n${ref("nav", "Nav")}\n${ref("checkout", "again")}\n\nwhich is better?`;
+  ok("ref: the charts a message named, in order, once each", JSON.stringify(chartRefIds(sent)) === '["checkout","nav"]', chartRefIds(sent));
+  ok("ref: a sentence that only looks like one is not", chartRefIds("Chart checkout (x): read it with `chartroom show nav` and its comments with `chartroom threads nav`.").length === 0);
+  ok("ref: inside a line is not one", chartRefIds(`see ${ref("nav", "Nav")}`).length === 0);
+  const c = chat((ev, call) => {
+    call("Bash", { command: "chartroom new ux Checkout" }, "made checkout (ux) in .chartroom/checkout");
+    call("Bash", { command: "chartroom add checkout a.html b.html" }, "checkout v1: a (option), b (option)");
+    ev("sent", { id: "u1", text: `${ref("nav", "Nav")}\n\ncompare` });
+    call("Bash", { command: "chartroom add checkout a.html" }, "checkout v2: a (option)");
+    call("Bash", { command: "chartroom reply checkout t1 done" }, "checkout t1: replied");
+    call("Bash", { command: "chartroom add checkout a.html" }, null);
+    call("Bash", { command: "chartroom show checkout" }, "chartroom: no chart checkout here", { error: true });
+  });
+  const n = newestCharts(c.items);
+  ok("newest: the last finished add of a chart", n.get("checkout") === c.index.get("tool:t2")!.it.key, [...n]);
+  ok("newest: a chart the person named draws under their message", n.get("nav")?.startsWith("user:"), [...n]);
+  ok("newest: a reply is no full card", n.size === 2);
+  ok("newest: a failed show is no mention", n.get("checkout") === c.index.get("tool:t2")!.it.key);
 }
 
 // ---- a Bosun answer without the ask's own stderr lines ----

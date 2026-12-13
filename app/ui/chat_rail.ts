@@ -108,6 +108,7 @@ class ChatFlow {
     v.hasOutCard = (it) => cards.hasCard(it);
     v.outCard = (it) => cards.card(it);
     v.outCardVisible = (it) => cards.cardVisible(it);
+    v.chartCard = (id, key) => cards.chartFor(id, key);
     v.onState = (c, surface) => {
       // It comes at the end of every flush (every 100 ms while text streams):
       // nothing new, nothing to do; else at most one pass per SETTLE_MS.
@@ -121,6 +122,8 @@ class ChatFlow {
       if (same || this.later) return;
       this.later = window.setTimeout(() => {
         this.later = 0;
+        // The newest mention of each chart draws its card whole.
+        if (this.chat) cards.settle(this.chat.items, `${this.surface}\n${this.seq}`);
         this.update();
       }, this.drawn === surface ? SETTLE_MS : 0);
       this.drawn = surface;

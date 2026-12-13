@@ -374,17 +374,70 @@ fn visual_doc(id: &str) -> Option<String> {
 /// HTML again and reloads.
 const VISUAL_GONE: &str = r#"<!doctype html><p>This visual is no longer kept.</p><script>parent.postMessage({regattaVisual:1,gone:true},"*")</script>"#;
 
+/// The largest pane the chat serves, as chartroom's store allows (MAX_PANE).
+const PANE_MAX: u64 = 5 * 1024 * 1024;
+
+/// A chart pane's file for `rest` = <room>/<id>/<n>/<key>: every part
+/// checked as chartroom's panePath checks it, the room one rooms.json
+/// lists, and the real path inside the room's folder. None otherwise.
+fn chart_pane_path(home: &str, rest: &str) -> Option<PathBuf> {
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [room, id, n, key] = parts[..] else { return None };
+    let word = |s: &str, max: usize| {
+        !s.is_empty() && s.len() <= max && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    let room_ok = room.len() == 12 && room.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let n_ok = !n.is_empty() && n.len() <= 6 && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit());
+    if !room_ok || !word(id, 64) || !n_ok || !word(key, 32) {
+        return None;
+    }
+    let (_, dir, _) = crew_store::stores::chart_rooms(home).into_iter().find(|(r, _, _)| r == room)?;
+    let base = std::fs::canonicalize(&dir).ok()?;
+    let f = std::fs::canonicalize(Path::new(&dir).join(id).join(format!("v{n}")).join(format!("{key}.html"))).ok()?;
+    let meta = std::fs::metadata(&f).ok()?;
+    (f.starts_with(&base) && f != base && meta.is_file() && meta.len() <= PANE_MAX).then_some(f)
+}
+
+/// A pane's HTML with chartroom's anchor before </body> (as its withAnchor
+/// puts it, or at the end) and the height reporter after.
+fn with_anchor(html: &str, anchor: Option<&str>) -> String {
+    let Some(a) = anchor else { return format!("{html}\n{VISUAL_HEIGHT}") };
+    let tag = format!("<script data-chartroom-anchor>\n{a}\n</script>\n");
+    let lower = html.to_ascii_lowercase();
+    // The last </body>, found on an ASCII-lowercased copy: the same length
+    // as the html, so its index fits the html.
+    let at = lower.rmatch_indices("</body").map(|(i, _)| i).find(|&i| lower[i + 6..].trim_start().starts_with('>'));
+    let body = match at {
+        Some(i) => format!("{}{tag}{}", &html[..i], &html[i..]),
+        None => format!("{html}{tag}"),
+    };
+    format!("{body}\n{VISUAL_HEIGHT}")
+}
+
+/// The page for a chart pane gone (a chart deleted, a room dropped).
+const PANE_GONE: &str = r#"<!doctype html><p style="font:13px system-ui;color:#888">This chart pane is gone.</p>"#;
+
 /// regattavisual://localhost/<id>.<title>: a visual kept by
 /// chat_visual_put (the title only names the Sheet's tab). The id is the
 /// path's first 16 hex digits, however what follows is spelled or encoded.
+/// regattavisual://localhost/chart/<room>/<id>/<n>/<key>: a chart pane,
+/// read from its room under the same no-network CSP.
 pub fn visual_page(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{header, Response, StatusCode};
     let path = req.uri().path().trim_start_matches('/');
-    let id: String = path.chars().take(16).take_while(char::is_ascii_hexdigit).collect();
-    let id = if id.len() == 16 { id } else { String::new() };
-    let (status, body) = match visual_doc(&id) {
-        Some(doc) => (StatusCode::OK, doc),
-        None => (StatusCode::NOT_FOUND, VISUAL_GONE.to_string()),
+    let (status, body) = if let Some(rest) = path.strip_prefix("chart/") {
+        let home = crew_store::paths::Paths::from_env().chartroom;
+        match chart_pane_path(&home, rest).and_then(|f| std::fs::read_to_string(f).ok()) {
+            Some(html) => (StatusCode::OK, with_anchor(&html, crew_board::wake::chartroom_anchor().as_deref())),
+            None => (StatusCode::NOT_FOUND, PANE_GONE.to_string()),
+        }
+    } else {
+        let id: String = path.chars().take(16).take_while(char::is_ascii_hexdigit).collect();
+        let id = if id.len() == 16 { id } else { String::new() };
+        match visual_doc(&id) {
+            Some(doc) => (StatusCode::OK, doc),
+            None => (StatusCode::NOT_FOUND, VISUAL_GONE.to_string()),
+        }
     };
     Response::builder()
         .status(status)
@@ -560,4 +613,44 @@ mod tests {
         assert_eq!(visual_page(&req(&id)).status(), 404, "the oldest goes once more are kept");
     }
 
+    /// A chart pane is served only from a room rooms.json lists, by parts
+    /// chartroom could have made, and never from outside the room's folder.
+    #[test]
+    fn a_chart_pane_is_read_only_from_its_room() {
+        let root = tmp("pane");
+        let (home, dir) = (root.join("home"), root.join("repo/.chartroom"));
+        std::fs::create_dir_all(dir.join("nav/v2")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(dir.join("nav/v2/a.html"), "<body><b id=go>Go</b></body>").unwrap();
+        std::fs::write(root.join("repo/secret.html"), "secret").unwrap();
+        std::fs::write(home.join("rooms.json"), json!({ "0123456789ab": { "dir": dir, "top": root.join("repo") } }).to_string()).unwrap();
+        let h = home.to_string_lossy().into_owned();
+        assert!(chart_pane_path(&h, "0123456789ab/nav/2/a").is_some());
+        for bad in ["0123456789ab/nav/2/b", "0123456789ab/nav/02/a", "0123456789ab/nav/0/a", "0123456789ab/Nav/2/a",
+            "0123456789ab/../2/a", "0123456789ab/nav/2/..", "0123456789ab/nav/2/a/x", "ffffffffffff/nav/2/a", "0123456789AB/nav/2/a",
+            "0123456789ab/-nav/2/a", "0123456789ab/nav/2"] {
+            assert!(chart_pane_path(&h, bad).is_none(), "{bad}");
+        }
+        // A link out of the room is followed, then refused.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("repo/secret.html"), dir.join("nav/v2/b.html")).unwrap();
+            assert!(chart_pane_path(&h, "0123456789ab/nav/2/b").is_none(), "a link out of the room");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_chart_pane_gets_the_anchor_before_its_body_end_and_the_height_after() {
+        let d = with_anchor("<html><body><p>x</p></BODY ></html>", Some("ANCHOR()"));
+        let (a, b, h) = (d.find("ANCHOR()").unwrap(), d.find("</BODY").unwrap(), d.find("regattaVisual").unwrap());
+        assert!(a < b && b < h, "{d}");
+        assert!(d.contains("<script data-chartroom-anchor>"));
+        let bare = with_anchor("<p>no body</p>", Some("ANCHOR()"));
+        assert!(bare.starts_with("<p>no body</p><script data-chartroom-anchor>"), "{bare}");
+        let none = with_anchor("<p>x</p>", None);
+        assert!(!none.contains("data-chartroom-anchor") && none.contains("regattaVisual"), "no chartroom found: the pane still sizes");
+        let multi = with_anchor("<p>é</p><body></body>x</body>", Some("A"));
+        assert!(multi.ends_with(&format!("x<script data-chartroom-anchor>\nA\n</script>\n</body>\n{VISUAL_HEIGHT}")), "the last </body>: {multi}");
+    }
 }

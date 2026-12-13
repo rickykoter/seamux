@@ -633,6 +633,46 @@ if (want("threads: server, CLI, hook and wait")) {
   cli(d, "serve", "--stop");
 }
 
+if (want("news: peek and claim")) {
+  const d = repo();
+  const dir = S.resolve(d).dir;
+  const room = S.roomId(dir);
+  cli(d, "new", "ux", "Nav");
+  cli(d, "new", "arch", "Flow");
+  write(d, "a.html", "<button id=\"go\">Go</button>");
+  cli(d, "add", "nav", "a.html");
+  cli(d, "add", "flow", "a.html");
+  // The person's words, as the studio stores them (by human), without a server.
+  const say = (id, body) => S.applyChartOp(dir, id, body, "human");
+  say("nav", { op: "comment", version: 1, pane: "a", pin: null, text: "too small" });
+  say("nav", { op: "comment", version: 1, pane: "a", pin: null, text: "and grey" });
+  say("flow", { op: "comment", version: 1, pane: "a", pin: null, text: "where is auth" });
+  cli(d, "reply", "nav", "t1", "Bigger in v2");
+
+  let n = json(cli(d, "news", "--json"));
+  ok("news: peeks at every chart's new words, Claude's own reply left out", n && n.total === 3 && n.claimed === false && n.items.length === 3 &&
+    n.items.every(x => x.kind === "comment"), JSON.stringify(n));
+  ok("news: counts per chart, with titles", n && JSON.stringify(n.charts) === JSON.stringify([{ id: "nav", title: "Nav", count: 2 }, { id: "flow", title: "Flow", count: 1 }]), JSON.stringify(n && n.charts));
+  ok("news: the text is what the hook would say", n && /^\[chartroom\] 3 new/.test(n.text) && /"where is auth"/.test(n.text));
+  ok("news: a peek leaves it new", json(cli(d, "news", "--json")).total === 3);
+  ok("news: one chart only", json(cli(d, "news", "flow", "--json")).total === 1);
+  ok("news: an unknown chart is refused", /no chart/.test(cli(d, "news", "nope").stderr));
+
+  n = json(cli(d, "news", "nav", "--claim", "--json"));
+  ok("news --claim: takes one chart's words and says they were claimed", n && n.claimed && n.total === 2 && n.items.every(x => x.chart === "nav"), JSON.stringify(n));
+  ok("news --claim: the rest stay new", json(cli(d, "news", "--json")).total === 1);
+  // The hook shares the seen file: it says only what news did not claim.
+  fs.writeFileSync(path.join(ENV.CHARTROOM_HOME, "rooms.json"), JSON.stringify({ [room]: { dir, top: d } }));
+  const hk = spawnSync("sh", [path.join(HERE, "hooks", "comments.sh")], { encoding: "utf8", cwd: d, env: ENV, input: JSON.stringify({ hook_event_name: "UserPromptSubmit", cwd: d }) });
+  const ctx = (() => { try { return JSON.parse(hk.stdout).hookSpecificOutput.additionalContext; } catch { return ""; } })();
+  ok("news --claim and the hook: the hook tells only the unclaimed", /\[chartroom\] 1 new/.test(ctx) && /where is auth/.test(ctx) && !/too small/.test(ctx), hk.stdout);
+  const empty = cli(d, "news");
+  ok("news: nothing new says so and exits 0", empty.status === 0 && /nothing new from the person/.test(empty.stdout), empty.stdout + empty.stderr);
+  // A status change by the person is news of its own kind.
+  say("flow", { op: "resolve", item: "t1", text: "" });
+  ok("news: the person's resolve is a status item", json(cli(d, "news", "--json")).items[0].kind === "status");
+}
+
 if (want("publish: export and pull")) {
   const vm = await import("node:vm");
   const A = await import("./lib/artifact.mjs");

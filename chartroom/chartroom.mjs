@@ -35,6 +35,8 @@ const USAGE = `chartroom ${VERSION}: charts kept with the repo, reviewed in a lo
   chartroom reply <id> <t#> <text>        put -- before text that holds words starting with --
   chartroom resolve|reopen <id> <t#> [text]
   chartroom wait [id] [--timeout SECONDS]   until the person comments or picks (exit 3: nothing yet)
+  chartroom news [id] [--claim] [--json]   what the person said or picked that no session heard yet;
+                 --claim marks it heard, as the hook and wait do, and prints what the session is told
   chartroom share [on|off|status]
   chartroom open [id] [--no-open] [--json]   the studio, beside the terminal where it can be
   chartroom serve [--status|--stop|--foreground]
@@ -232,13 +234,26 @@ const verbs = {
     const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     for (;;) {
       const { shown, total } = N.claim(l.dir, room, id);
-      if (shown.length) {
-        return out({ total, items: shown.map(x => ({ key: x.key, chart: x.chart.id, thread: x.thread ? x.thread.id : null, text: x.msg ? x.msg.text : null, pick: x.pick || null })) },
-          N.describe(shown, total));
-      }
+      if (shown.length) return out({ total, items: shown.map(N.brief) }, N.describe(shown, total));
       if (Date.now() >= end) { out({ items: [] }, `nothing new from the person in ${secs}s`); process.exit(3); }
       sleep(Math.min(1000, Math.max(0, end - Date.now())));
     }
+  },
+
+  // Peek (the default) leaves the news unheard; --claim takes it under the
+  // room's lock, as the hook and wait do, so it is told once whoever asks.
+  news() {
+    const l = where();
+    const id = pos[0] || "";
+    if (id && !S.exists(l.dir, id)) die(`no chart ${id} in ${rel(l.dir)}`);
+    const room = S.roomId(l.dir);
+    // A peek's charts counts every new item; a claim's counts what it took
+    // (at most MAX_LINES, as items and text hold), while total is every new one.
+    let shown, total, all;
+    if (flags.claim) { ({ shown, total } = N.claim(l.dir, room, id)); all = shown; }
+    else { all = N.unseen(l.dir, room, id); shown = all.slice(0, N.MAX_LINES); total = all.length; }
+    const text = shown.length ? N.describe(shown, total) : "nothing new from the person";
+    out({ room, claimed: !!flags.claim, total, charts: N.byChart(all), items: shown.map(N.brief), text }, text);
   },
 
   share() {

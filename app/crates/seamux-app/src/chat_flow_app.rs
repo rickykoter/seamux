@@ -354,6 +354,218 @@ pub async fn flow_chart(id: String, cwd: String) -> Result<Value, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// The chart news a chat's folder has: `chartroom news --json` (a peek,
+/// so nothing is marked heard) in `cwd`, for the Send to Claude chip.
+fn chart_news_in(cwd: &str, env: &[(&str, &str)]) -> Result<Value, String> {
+    chart_news_run(cwd, &[], env)
+}
+
+#[tauri::command]
+pub async fn chat_chart_news(cwd: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || chart_news_in(&cwd, &[]))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---- chartroom: the person's words, news told, a visual kept ----
+
+/// The ops a chart card sends, as the studio sends them (recorded by human).
+/// Never a pick: only the studio picks.
+const CHART_OPS: [&str; 4] = ["comment", "reply", "resolve", "reopen"];
+
+/// The studio server chartroom recorded: (port, token).
+fn chart_serve(home: &str) -> Option<(u16, String)> {
+    let v: Value = serde_json::from_slice(&std::fs::read(Path::new(home).join("serve.json")).ok()?).ok()?;
+    let port = v.get("port").and_then(Value::as_u64).filter(|p| *p > 0 && *p <= 65535)? as u16;
+    let token = v.get("token").and_then(Value::as_str).filter(|t| !t.is_empty())?.to_string();
+    Some((port, token))
+}
+
+/// Whether chartroom's own server answers on `port` (GET /health says
+/// server "chartroom"), so its token never goes to another process that
+/// took the port after the studio exited.
+fn chart_health(port: u16) -> bool {
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(800)) else { return false };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    if write!(s, "GET /health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut raw = Vec::new();
+    let _ = s.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    text.split_once("\r\n\r\n").and_then(|(_, b)| serde_json::from_str::<Value>(b).ok())
+        .is_some_and(|v| v.get("server").and_then(Value::as_str) == Some("chartroom"))
+}
+
+/// POST `body` to chartroom's server at `path`, as its studio page does:
+/// the page's Host and Origin, JSON. Err only when nothing answered.
+fn chart_post(port: u16, path: &str, body: &Value) -> Result<(u16, Value), String> {
+    use std::io::{Read, Write};
+    let body = serde_json::to_vec(body).map_err(|e| e.to_string())?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|e| format!("the studio did not answer: {e}"))?;
+    s.set_read_timeout(Some(Duration::from_secs(15))).and_then(|_| s.set_write_timeout(Some(Duration::from_secs(10)))).map_err(|e| e.to_string())?;
+    let head = format!(
+        "POST {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body)).map_err(|e| format!("the studio: {e}"))?;
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).map_err(|e| format!("the studio: {e}"))?;
+    let text = String::from_utf8_lossy(&raw);
+    let code = text.split_whitespace().nth(1).and_then(|c| c.parse::<u16>().ok()).ok_or("the studio gave no status")?;
+    let json = text.split_once("\r\n\r\n").and_then(|(_, b)| serde_json::from_str::<Value>(b).ok()).unwrap_or(Value::Null);
+    Ok((code, json))
+}
+
+/// The person's comment, reply, resolve or reopen on chart `id` (found from
+/// `cwd` as flow_chart finds it), posted to chartroom's studio server with
+/// its token, so chartroom records it as the person's. `ensure` starts the
+/// server in the room's worktree when none answers (chartroom open).
+fn chart_op_in(home: &str, id: &str, cwd: &str, op: &Value, ensure: &dyn Fn(&str) -> Result<(), String>) -> Result<Value, String> {
+    let kind = op.get("op").and_then(Value::as_str).unwrap_or("");
+    if !CHART_OPS.contains(&kind) {
+        return Err(format!("not an op a chart card sends: {kind}"));
+    }
+    let folder = chart_folder(home, id, cwd).ok_or_else(|| format!("no chart {id} in a room chartroom lists"))?;
+    let dir = Path::new(&folder).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let (room, _, top) = crew_store::stores::chart_rooms(home).into_iter().find(|(_, d, _)| d.trim_end_matches('/') == dir)
+        .ok_or("chartroom no longer lists this chart's room")?;
+    // Only the fields an op takes, from the card: never a token or a `by`.
+    let mut body = json!({ "chart": id, "op": kind });
+    for k in ["version", "pane", "pin", "item", "text"] {
+        if let Some(v) = op.get(k) {
+            body[k] = v.clone();
+        }
+    }
+    let path = format!("/room/{room}/api/op");
+    let send = |(port, token): (u16, String)| {
+        let mut b = body.clone();
+        b["t"] = json!(token);
+        chart_post(port, &path, &b)
+    };
+    // The recorded server, only when chartroom itself answers there; else
+    // start it (chartroom open) and read its record again.
+    let live = chart_serve(home).filter(|(port, _)| chart_health(*port));
+    let serve = match live {
+        Some(x) => x,
+        None => {
+            ensure(&top)?;
+            chart_serve(home).filter(|(port, _)| chart_health(*port)).ok_or("the studio did not start")?
+        }
+    };
+    let answer = send(serve)?;
+    match answer {
+        (200, v) => Ok(v),
+        (code, v) => Err(format!("chartroom refused it ({code}): {}", v.get("error").and_then(Value::as_str).unwrap_or("refused"))),
+    }
+}
+
+/// The card's op: chart_op_in, with chartroom open --no-open to start the studio.
+#[tauri::command]
+pub async fn flow_chart_op(id: String, cwd: String, op: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = crew_store::paths::Paths::from_env().chartroom;
+        let ensure = |top: &str| -> Result<(), String> {
+            let (code, _, err) = crew_board::wake::chartroom_run(Path::new(top), &["open", &id, "--no-open", "--json"], &[], Duration::from_secs(20))?;
+            if code == 0 { Ok(()) } else { Err(format!("chartroom open: {}", err.trim().lines().last().unwrap_or("failed"))) }
+        };
+        chart_op_in(&home, &id, &cwd, &op, &ensure)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// `chartroom news <args> --json` in the chat's folder `cwd`.
+fn chart_news_run(cwd: &str, args: &[&str], env: &[(&str, &str)]) -> Result<Value, String> {
+    let dir = Path::new(cwd);
+    if cwd.is_empty() || !dir.is_absolute() || !dir.is_dir() {
+        return Err(format!("not a folder: {cwd}"));
+    }
+    let mut all = vec!["news", "--json"];
+    all.extend_from_slice(args);
+    let (code, out, err) = crew_board::wake::chartroom_run(dir, &all, env, Duration::from_secs(10))?;
+    if code != 0 {
+        return Err(format!("chartroom news: {}", err.trim().lines().last().unwrap_or("failed")));
+    }
+    serde_json::from_str(&out).map_err(|_| "chartroom news gave no JSON".to_string())
+}
+
+/// Send to Claude: the news claimed (marked heard, as the hook marks it),
+/// with the text the chat sends as the person's turn.
+#[tauri::command]
+pub async fn chat_chart_send(cwd: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || chart_news_run(&cwd, &["--claim"], &[]))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A session id as Claude Code makes them, or "".
+fn session_ok(s: &str) -> &str {
+    let ok = !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    if ok { s } else { "" }
+}
+
+/// Keep a visual as a chart: its HTML to a temp file, then chartroom new,
+/// add and open --no-open in the chat's folder (open lists the room, which
+/// the chat needs to find the chart), the chart tagged with the chat's
+/// session. The chart's id and version.
+fn chart_keep_in(cwd: &str, html: &str, title: &str, kind: &str, session: &str, env: &[(&str, &str)]) -> Result<Value, String> {
+    let dir = Path::new(cwd);
+    if cwd.is_empty() || !dir.is_absolute() || !dir.is_dir() {
+        return Err(format!("not a folder: {cwd}"));
+    }
+    if !["ux", "arch", "domain"].contains(&kind) {
+        return Err(format!("a chart's kind is ux, arch or domain, not {kind}"));
+    }
+    let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    if title.is_empty() {
+        return Err("a chart needs a title".into());
+    }
+    if let Some(why) = crew_core::chat::visual::refusal(&json!({ "html": html })) {
+        return Err(why);
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!("regatta-keep-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let file = tmp.join("visual.html");
+    let kept = (|| {
+        std::fs::write(&file, html).map_err(|e| e.to_string())?;
+        let mut env: Vec<(&str, &str)> = env.to_vec();
+        env.push(("CLAUDE_CODE_SESSION_ID", session_ok(session)));
+        let run = |args: &[&str]| -> Result<Value, String> {
+            let (code, out, err) = crew_board::wake::chartroom_run(dir, args, &env, Duration::from_secs(20))?;
+            if code != 0 {
+                return Err(format!("chartroom {}: {}", args[0], err.trim().lines().last().unwrap_or("failed")));
+            }
+            serde_json::from_str(&out).map_err(|_| format!("chartroom {} gave no JSON", args[0]))
+        };
+        let made = run(&["new", kind, "--json", "--", &title])?;
+        let id = made["chart"]["id"].as_str().ok_or("chartroom new named no chart")?.to_string();
+        // The pane's label is the title, less what a pane argument cannot hold.
+        let label: String = title.replace(['=', ':'], " ");
+        let pane = format!("a:{label}={}", file.to_string_lossy());
+        // A chart with no version is no use: retired through chartroom
+        // (the app never deletes chartroom's files), and the add's error said.
+        let added = run(&["add", &id, "--json", "--", &pane]).inspect_err(|_| {
+            let _ = run(&["status", &id, "superseded", "--decision", "Keep as chart could not add the visual"]);
+        })?;
+        run(&["open", &id, "--no-open", "--json"])?;
+        Ok(json!({ "id": id, "version": added["version"]["n"] }))
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    kept
+}
+
+#[tauri::command]
+pub async fn chart_keep(cwd: String, html: String, title: String, kind: String, session: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || chart_keep_in(&cwd, &html, &title, &kind, &session, &[]))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,6 +652,175 @@ mod tests {
         assert!(review_in(&dir, "nope").is_err());
         assert!(review_in(&dir, "../r1").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chart_news_is_a_peek_through_the_cli() {
+        let root = std::env::temp_dir().join(format!("flow-news-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, repo) = (root.join("home"), root.join("repo"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let cli = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chartroom/chartroom.mjs");
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let (h, chome, c) = (s(&home), s(&home.join(".claude/chartroom")), s(&cli));
+        let env = [("HOME", h.as_str()), ("CHARTROOM_HOME", chome.as_str()), ("CHARTROOM_CLI", c.as_str()), ("CLAUDE_CODE_SESSION_ID", "")];
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        let run = |args: &[&str]| crew_board::wake::chartroom_run(&repo, args, &env, Duration::from_secs(20)).unwrap();
+        assert_eq!(run(&["new", "ux", "Nav"]).0, 0);
+        std::fs::write(repo.join("a.html"), "<p>a</p>").unwrap();
+        assert_eq!(run(&["add", "nav", "a.html"]).0, 0);
+        let none = chart_news_in(&s(&repo), &env).unwrap();
+        assert_eq!((none["total"].as_u64(), none["claimed"].as_bool()), (Some(0), Some(false)), "{none}");
+        // The person's comment, as the studio stores it.
+        std::fs::write(repo.join(".chartroom/nav/threads.json"), json!({ "v": 1, "seq": 1, "picks": [], "threads": [
+            { "id": "t1", "version": 1, "pane": "a", "pin": null, "at": "2026-12-13T10:00:00Z", "by": "human", "resolved": false,
+              "messages": [{ "id": "m1", "by": "human", "text": "bigger", "at": "2026-12-13T10:00:00Z" }] }] }).to_string()).unwrap();
+        let n = chart_news_in(&s(&repo), &env).unwrap();
+        assert_eq!((n["total"].as_u64(), n["charts"][0]["id"].as_str(), n["charts"][0]["count"].as_u64()), (Some(1), Some("nav"), Some(1)), "{n}");
+        assert_eq!(chart_news_in(&s(&repo), &env).unwrap()["total"], 1, "a peek leaves it new");
+        assert!(chart_news_in("relative/dir", &env).is_err() && chart_news_in("", &env).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A fake chartroom studio on a free port: one connection, answered as
+    /// chartroom's server does (Host, Origin and token checked), handing back
+    /// the request it got.
+    fn fake_studio(token: &'static str) -> (u16, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || loop {
+            let (mut s, _) = l.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut buf = vec![0u8; 8192];
+            let mut got = Vec::new();
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let t = String::from_utf8_lossy(&got).to_string();
+                if let Some(at) = t.find("\r\n\r\n") {
+                    let len: usize = t.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                    if got.len() >= at + 4 + len { break }
+                }
+                if n == 0 { break }
+            }
+            let req = String::from_utf8_lossy(&got).to_string();
+            // chartroom's /health, then the op the test is about.
+            if req.starts_with("GET /health ") {
+                let b = if token.is_empty() { json!({ "server": "something-else" }) } else { json!({ "ok": true, "server": "chartroom" }) }.to_string();
+                let _ = write!(s, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+                if token.is_empty() { break req }
+                continue;
+            }
+            let body: Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or(Value::Null);
+            let host_ok = req.contains(&format!("Host: 127.0.0.1:{port}\r\n")) && req.contains(&format!("Origin: http://127.0.0.1:{port}\r\n"));
+            let (code, out) = if !host_ok { (403, json!({ "error": "cross-origin request refused" })) }
+                else if body["t"] != token { (403, json!({ "error": "bad token" })) }
+                else { (200, json!({ "item": "t4" })) };
+            let b = out.to_string();
+            let _ = write!(s, "HTTP/1.0 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+            break req;
+        });
+        (port, h)
+    }
+
+    /// A room with chart `nav` under a fresh home: (root, home, the repo).
+    fn chart_room(name: &str) -> (PathBuf, String, PathBuf) {
+        let root = std::env::temp_dir().join(format!("flow-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, repo) = (root.join("home"), root.join("repo"));
+        std::fs::create_dir_all(repo.join(".chartroom/nav")).unwrap();
+        std::fs::write(repo.join(".chartroom/nav/chart.json"), "{}").unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("rooms.json"), json!({ "0123456789ab": { "dir": repo.join(".chartroom"), "top": repo } }).to_string()).unwrap();
+        (root.clone(), home.to_string_lossy().into_owned(), repo)
+    }
+
+    #[test]
+    fn a_chart_op_goes_as_the_studio_sends_it() {
+        let (root, home, repo) = chart_room("op");
+        let (port, h) = fake_studio("tok");
+        std::fs::write(Path::new(&home).join("serve.json"), json!({ "port": port, "token": "tok" }).to_string()).unwrap();
+        let never = |_: &str| -> Result<(), String> { panic!("the studio answered: no start") };
+        let op = json!({ "op": "comment", "version": 2, "pane": "a", "pin": { "path": "body > b", "dx": 1, "dy": 2, "text": "Go" }, "text": "bigger", "by": "agent", "t": "forged" });
+        let v = chart_op_in(&home, "nav", &repo.to_string_lossy(), &op, &never).unwrap();
+        assert_eq!(v["item"], "t4");
+        let req = h.join().unwrap();
+        assert!(req.starts_with("POST /room/0123456789ab/api/op HTTP/1.0\r\n"), "{req}");
+        let body: Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!((body["t"].as_str(), body["chart"].as_str(), body["pin"]["text"].as_str(), body["version"].as_u64()), (Some("tok"), Some("nav"), Some("Go"), Some(2)));
+        assert!(body.get("by").is_none(), "the card never says who: the server records the person");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_chart_op_starts_the_studio_when_none_answers_and_refuses_a_pick() {
+        let (root, home, repo) = chart_room("op-start");
+        let cwd = repo.to_string_lossy().into_owned();
+        let (port, h) = fake_studio("tok");
+        let started = std::cell::Cell::new(String::new());
+        let home2 = home.clone();
+        let ensure = |top: &str| -> Result<(), String> {
+            started.set(top.to_string());
+            std::fs::write(Path::new(&home2).join("serve.json"), json!({ "port": port, "token": "tok" }).to_string()).map_err(|e| e.to_string())
+        };
+        let v = chart_op_in(&home, "nav", &cwd, &json!({ "op": "reply", "item": "t1", "text": "ok" }), &ensure).unwrap();
+        assert_eq!((v["item"].as_str(), started.take()), (Some("t4"), cwd.clone()), "started in the room's worktree");
+        h.join().unwrap();
+        let no = |_: &str| -> Result<(), String> { Err("no".into()) };
+        assert!(chart_op_in(&home, "nav", &cwd, &json!({ "op": "pick", "version": 1, "pane": "a" }), &no).unwrap_err().contains("not an op"));
+        assert!(chart_op_in(&home, "../nav", &cwd, &json!({ "op": "reply" }), &no).is_err());
+        // Another process on the recorded port: its token never goes there,
+        // and the studio is started instead.
+        let (port, h) = fake_studio("");
+        std::fs::write(Path::new(&home).join("serve.json"), json!({ "port": port, "token": "tok" }).to_string()).unwrap();
+        let e = chart_op_in(&home, "nav", &cwd, &json!({ "op": "reply", "item": "t1", "text": "x" }), &no).unwrap_err();
+        assert_eq!(e, "no", "not chartroom's server: started first");
+        assert!(h.join().unwrap().starts_with("GET /health "), "only the health check reached it");
+        let (port, h) = fake_studio("other");
+        std::fs::write(Path::new(&home).join("serve.json"), json!({ "port": port, "token": "tok" }).to_string()).unwrap();
+        let e = chart_op_in(&home, "nav", &cwd, &json!({ "op": "resolve", "item": "t1" }), &no).unwrap_err();
+        assert!(e.contains("403") && e.contains("bad token"), "{e}");
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Keep as chart and Send to Claude through the real CLI on a temp home.
+    #[test]
+    fn a_visual_is_kept_as_a_chart_and_news_is_claimed() {
+        let root = std::env::temp_dir().join(format!("flow-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, repo) = (root.join("home"), root.join("repo"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let cli = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chartroom/chartroom.mjs");
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let (h, chome, c, cwd) = (s(&home), s(&home.join(".claude/chartroom")), s(&cli), s(&repo));
+        let env = [("HOME", h.as_str()), ("CHARTROOM_HOME", chome.as_str()), ("CHARTROOM_CLI", c.as_str())];
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        let sid = "0d3c2b1a-0000-4000-8000-00000000abcd";
+        let k = chart_keep_in(&cwd, "<p>Revenue by month</p>", "Revenue: by month = Q4", "arch", sid, &env).unwrap();
+        let id = k["id"].as_str().unwrap().to_string();
+        assert_eq!(k["version"], 1, "{k}");
+        let chart: Value = serde_json::from_slice(&std::fs::read(repo.join(".chartroom").join(&id).join("chart.json")).unwrap()).unwrap();
+        assert_eq!((chart["kind"].as_str(), chart["session"].as_str(), chart["title"].as_str()), (Some("arch"), Some(sid), Some("Revenue: by month = Q4")));
+        assert_eq!(chart["versions"][0]["panes"][0]["key"], "a");
+        let pane = std::fs::read_to_string(repo.join(".chartroom").join(&id).join("v1/a.html")).unwrap();
+        assert_eq!(pane, "<p>Revenue by month</p>");
+        let rooms = crew_store::stores::chart_rooms(&chome);
+        assert!(rooms.iter().any(|(_, d, _)| d.ends_with("/.chartroom")), "open listed the room: {rooms:?}");
+        assert!(chart_keep_in(&cwd, "<p>x</p>", "T", "pie", "", &env).is_err() && chart_keep_in(&cwd, "<p>x</p>", "  ", "ux", "", &env).is_err());
+        assert!(chart_keep_in(&cwd, "", "T", "ux", "", &env).is_err(), "an empty visual is refused");
+        // The person's comment, then Send to Claude's claim: told once.
+        std::fs::write(repo.join(".chartroom").join(&id).join("threads.json"), json!({ "v": 1, "seq": 1, "picks": [], "threads": [
+            { "id": "t1", "version": 1, "pane": "a", "pin": null, "at": "2026-12-13T10:00:00Z", "by": "human", "resolved": false,
+              "messages": [{ "id": "m1", "by": "human", "text": "add Q1", "at": "2026-12-13T10:00:00Z" }] }] }).to_string()).unwrap();
+        let sent = chart_news_run(&cwd, &["--claim"], &env).unwrap();
+        assert!(sent["claimed"].as_bool() == Some(true) && sent["text"].as_str().unwrap().contains("\"add Q1\""), "{sent}");
+        assert_eq!(chart_news_in(&cwd, &env).unwrap()["total"], 0, "claimed: nothing new is left");
+        let _ = crew_board::wake::chartroom_run(&repo, &["serve", "--stop"], &env, Duration::from_secs(10));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

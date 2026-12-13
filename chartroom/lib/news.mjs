@@ -77,6 +77,23 @@ export function claim(dir, room, only = "") {
   });
 }
 
+// One item as a script reads it (wait --json, news --json).
+export function brief(x) {
+  return { key: x.key, chart: x.chart.id, thread: x.thread ? x.thread.id : null, text: x.msg ? x.msg.text : null,
+    kind: x.pick ? "pick" : x.msg && x.msg.kind === "status" ? "status" : "comment", pick: x.pick || null, at: x.at };
+}
+
+// How many items each chart has, in the order the charts first appear.
+export function byChart(items) {
+  const m = new Map();
+  for (const x of items) {
+    const c = m.get(x.chart.id) || { id: x.chart.id, title: x.chart.title || x.chart.id, count: 0 };
+    c.count++;
+    m.set(x.chart.id, c);
+  }
+  return [...m.values()];
+}
+
 const clip = s => String(s || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
 
 // `total` is how many were new; only `items` were taken (claim).

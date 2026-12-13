@@ -429,6 +429,36 @@ pub fn chart_card_in(home: &str, folder: &str) -> Option<Value> {
         x.get("messages").and_then(Value::as_array).and_then(|m| m.iter().rev().find(|m| str_of(m, "kind") != "status"))
             .map(|m| str_of(m, "by") == "human").unwrap_or(false)
     }).count();
+    // Each pane of a version as the chat card draws it: key, label, role.
+    let panes_of = |v: &Value| -> Value {
+        if v.is_null() {
+            return Value::Null;
+        }
+        let ps: Vec<Value> = v.get("panes").and_then(Value::as_array).into_iter().flatten()
+            .map(|p| json!({ "key": str_of(p, "key"), "label": str_of(p, "label"), "role": str_of(p, "role") }))
+            .collect();
+        json!({ "n": v.get("n").and_then(Value::as_i64).unwrap_or(0), "panes": ps })
+    };
+    let previous = if versions.len() >= 2 { versions[versions.len() - 2].clone() } else { Value::Null };
+    // The threads as the chat card lists them, the newest CARD_THREADS. `waits`
+    // is chartroom's own word (ops.mjs waitsOnPerson): "person" when Claude
+    // spoke last on an open thread, "claude" when the person did.
+    let newest = |v: &[Value], n: usize| v[v.len().saturating_sub(n)..].to_vec();
+    let list: Vec<Value> = newest(&threads, CARD_THREADS).iter().map(|x| {
+        let all = x.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+        let msgs: Vec<Value> = newest(&all, CARD_MESSAGES).iter()
+            .map(|m| json!({ "id": str_of(m, "id"), "by": str_of(m, "by"), "text": clip(&str_of(m, "text"), CARD_TEXT),
+                "kind": str_of(m, "kind"), "to": str_of(m, "to"), "at": str_of(m, "at") }))
+            .collect();
+        let resolved = x.get("resolved").and_then(Value::as_bool) == Some(true);
+        let last = msgs.iter().rev().find(|m| m["kind"] != "status").map(|m| m["by"].as_str().unwrap_or("").to_string()).unwrap_or_default();
+        let waits = if resolved { "" } else if last == "agent" { "person" } else if last == "human" { "claude" } else { "" };
+        let pin = x.get("pin").filter(|p| p.is_object())
+            .map(|p| json!({ "text": clip(&str_of(p, "text"), 120), "path": str_of(p, "path") }))
+            .unwrap_or(Value::Null);
+        json!({ "id": str_of(x, "id"), "version": x.get("version").and_then(Value::as_i64).unwrap_or(0),
+            "pane": str_of(x, "pane"), "pin": pin, "resolved": resolved, "waits": waits, "messages": msgs })
+    }).collect();
     let published = c.get("published").and_then(Value::as_array)
         .and_then(|a| a.iter().rev().find_map(|p| p.get("url").and_then(Value::as_str)))
         .filter(|u| u.starts_with("https://claude.ai/")).unwrap_or("");
@@ -440,14 +470,26 @@ pub fn chart_card_in(home: &str, folder: &str) -> Option<Value> {
         "role": panes.first().map(|p| str_of(p, "role")).unwrap_or_default(),
         "open": open.len(), "waiting": waiting, "threads": threads.len(),
         "published": published,
+        "latest": panes_of(&latest), "previous": panes_of(&previous), "threadList": list,
     }))
+}
+
+/// The most threads, messages a thread and characters a message a chart card
+/// carries: about 1 MB at worst, read again on each hub:charts.
+const CARD_THREADS: usize = 50;
+const CARD_MESSAGES: usize = 20;
+const CARD_TEXT: usize = 1000;
+
+/// `s` cut to `max` characters, on a character boundary.
+fn clip(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
 }
 
 /// chartroom's CLI, the first that exists: $CHARTROOM_CLI; beside the
 /// deep-plan engine (both plugins run from the same seamux checkout); the
 /// plugin root chartroom's own server recorded in serve.json (an install
 /// that is not a checkout, once chartroom has served a studio).
-fn chartroom_cli() -> Option<std::path::PathBuf> {
+pub fn chartroom_cli() -> Option<std::path::PathBuf> {
     let from_env = std::env::var_os("CHARTROOM_CLI").filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
     let beside = crew_core::dp_engine::root().parent().map(|p| p.join("chartroom").join("chartroom.mjs"));
     let home = crew_store::paths::Paths::from_env().chartroom;
@@ -455,6 +497,29 @@ fn chartroom_cli() -> Option<std::path::PathBuf> {
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v.get("root").and_then(Value::as_str).map(|r| Path::new(r).join("chartroom.mjs")));
     [from_env, beside, served].into_iter().flatten().find(|p| p.is_file())
+}
+
+/// chartroom's anchor script (page/anchor.js beside its CLI), as the studio
+/// puts it in every pane: the chat's chart frames load the same one, so
+/// pins and compare speak the studio's anchor contract.
+pub fn chartroom_anchor() -> Option<String> {
+    let cli = chartroom_cli()?;
+    std::fs::read_to_string(cli.parent()?.join("page").join("anchor.js")).ok()
+}
+
+/// `node <chartroom> <args>` in `cwd`, with `env` added: (code, stdout,
+/// stderr), or why it could not run. A CHARTROOM_CLI in `env` names the CLI
+/// (a test's checkout copy), so no test leans on the process's own.
+pub fn chartroom_run(cwd: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration) -> Result<(i32, String, String), String> {
+    let named = env.iter().find(|(k, _)| *k == "CHARTROOM_CLI").map(|(_, v)| std::path::PathBuf::from(v)).filter(|p| p.is_file());
+    let cli = named.or_else(chartroom_cli).ok_or("chartroom was not found: run chartroom open once, or set CHARTROOM_CLI")?;
+    let node = crate::act::node().unwrap_or_else(|| "node".into());
+    let mut cmd = std::process::Command::new(node);
+    cmd.arg(&cli).args(args).current_dir(cwd);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    spawn_wait(cmd, timeout).ok_or_else(|| format!("chartroom {} did not finish", args.first().unwrap_or(&"")))
 }
 
 /// The studio's URL for chart `loc` (<room>/<id>): `chartroom open <id>
@@ -700,6 +765,14 @@ mod tests {
         assert_eq!(c["chosen"], json!({ "version": 1, "key": "b", "label": "Two columns" }));
         assert_eq!((c["versions"].as_u64(), c["panes"].as_u64(), c["open"].as_u64(), c["waiting"].as_u64()), (Some(2), Some(1), Some(2), Some(1)));
         assert_eq!((c["room"].as_str(), c["published"].as_str(), c["role"].as_str()), (Some("r1"), Some("https://claude.ai/artifact/x"), Some("option")));
+        // What the chat card draws: both versions' panes, and the threads.
+        assert_eq!(c["latest"], json!({ "n": 2, "panes": [{ "key": "a", "label": "Single column", "role": "option" }] }));
+        assert_eq!(c["previous"]["n"], 1);
+        assert_eq!(c["previous"]["panes"][1]["key"], "b");
+        let t = c["threadList"].as_array().unwrap();
+        assert_eq!(t.iter().map(|x| x["waits"].as_str().unwrap()).collect::<Vec<_>>(), vec!["claude", "person", ""], "chartroom's word: Claude spoke last waits on the person");
+        assert_eq!((t[1]["messages"][1]["by"].as_str(), t[1]["messages"][1]["text"].as_str(), t[2]["resolved"].as_bool()), (Some("agent"), Some("done"), Some(true)));
+        assert!(t[0]["pin"].is_null(), "no pin: the whole pane");
         assert!(chart_card_in(&h, &root.join("elsewhere/checkout").to_string_lossy()).is_none(), "a folder in no room");
         std::fs::create_dir_all(dir.join("Not_An_Id")).unwrap();
         std::fs::write(dir.join("Not_An_Id/chart.json"), "{}").unwrap();
