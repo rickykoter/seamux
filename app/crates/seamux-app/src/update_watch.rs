@@ -157,16 +157,16 @@ fn tick(app: &AppHandle) {
         let home = crew_core::py::home();
         let env = Env { files: &files, home: &home, setting_ms: cu::setting(&crew_board::usage::crew_local()),
                         focused: &focused, now: crew_core::history::now_ms() };
-        let mut tried = false;
+        let (mut unread, mut tried) = (0, false);
         for tile in &panes {
             let id = tile.surface.to_uppercase();
             if r.failed.contains(&id) {
                 c.failed.push(Row { pane: id, name: name(tile), why: "its restart failed".into() });
                 continue;
             }
-            // No Claude process to read (it quit to the shell, or ps failed):
-            // nothing to restart, and the pane does not hold the record open.
-            let Some(e) = exe_in(&t, &tile.surface) else { continue };
+            // No Claude process to read (it quit to the shell, or ps failed
+            // this once): nothing to restart now, but keep the record.
+            let Some(e) = exe_in(&t, &tile.surface) else { unread += 1; continue };
             if !cu::stale(&e, Path::new(&r.exe)) {
                 continue;
             }
@@ -202,12 +202,15 @@ fn tick(app: &AppHandle) {
         // record since this tick loaded it, and that one wins.
         if cu::load(&files).map(|x| x.at) != Some(r.at) {
             c = Card { offer: c.offer, noticed: c.noticed, upgrading: c.upgrading, error: c.error, ..Default::default() };
-        } else if c.waiting.is_empty() && c.failed.is_empty() {
+        } else if c.waiting.is_empty() && c.failed.is_empty() && unread == 0 {
             // Every session runs the approved build.
             cu::clear(&files);
         } else {
             let _ = cu::save(&files, r);
-            c.version = Some(r.version.clone());
+            // A pane that could not be read keeps the record, not the card.
+            if !(c.waiting.is_empty() && c.failed.is_empty()) {
+                c.version = Some(r.version.clone());
+            }
         }
     }
     let mut cur = card().lock().unwrap_or_else(|p| p.into_inner());
