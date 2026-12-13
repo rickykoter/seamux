@@ -354,6 +354,28 @@ pub async fn flow_chart(id: String, cwd: String) -> Result<Value, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// The chart news a chat's folder has: `chartroom news --json` (a peek,
+/// so nothing is marked heard) in `cwd`, for the Send to Claude chip.
+/// Nothing new when chartroom has no room there.
+fn chart_news_in(cwd: &str, env: &[(&str, &str)]) -> Result<Value, String> {
+    let dir = Path::new(cwd);
+    if cwd.is_empty() || !dir.is_absolute() || !dir.is_dir() {
+        return Err(format!("not a folder: {cwd}"));
+    }
+    let (code, out, err) = crew_board::wake::chartroom_run(dir, &["news", "--json"], env, Duration::from_secs(10))?;
+    if code != 0 {
+        return Err(format!("chartroom news: {}", err.trim().lines().last().unwrap_or("failed")));
+    }
+    serde_json::from_str(&out).map_err(|_| "chartroom news gave no JSON".to_string())
+}
+
+#[tauri::command]
+pub async fn chat_chart_news(cwd: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || chart_news_in(&cwd, &[]))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,6 +462,35 @@ mod tests {
         assert!(review_in(&dir, "nope").is_err());
         assert!(review_in(&dir, "../r1").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chart_news_is_a_peek_through_the_cli() {
+        let root = std::env::temp_dir().join(format!("flow-news-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, repo) = (root.join("home"), root.join("repo"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let cli = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chartroom/chartroom.mjs");
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let (h, chome, c) = (s(&home), s(&home.join(".claude/chartroom")), s(&cli));
+        let env = [("HOME", h.as_str()), ("CHARTROOM_HOME", chome.as_str()), ("CHARTROOM_CLI", c.as_str()), ("CLAUDE_CODE_SESSION_ID", "")];
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        let run = |args: &[&str]| crew_board::wake::chartroom_run(&repo, args, &env, Duration::from_secs(20)).unwrap();
+        assert_eq!(run(&["new", "ux", "Nav"]).0, 0);
+        std::fs::write(repo.join("a.html"), "<p>a</p>").unwrap();
+        assert_eq!(run(&["add", "nav", "a.html"]).0, 0);
+        let none = chart_news_in(&s(&repo), &env).unwrap();
+        assert_eq!((none["total"].as_u64(), none["claimed"].as_bool()), (Some(0), Some(false)), "{none}");
+        // The person's comment, as the studio stores it.
+        std::fs::write(repo.join(".chartroom/nav/threads.json"), json!({ "v": 1, "seq": 1, "picks": [], "threads": [
+            { "id": "t1", "version": 1, "pane": "a", "pin": null, "at": "2026-12-13T10:00:00Z", "by": "human", "resolved": false,
+              "messages": [{ "id": "m1", "by": "human", "text": "bigger", "at": "2026-12-13T10:00:00Z" }] }] }).to_string()).unwrap();
+        let n = chart_news_in(&s(&repo), &env).unwrap();
+        assert_eq!((n["total"].as_u64(), n["charts"][0]["id"].as_str(), n["charts"][0]["count"].as_u64()), (Some(1), Some("nav"), Some(1)), "{n}");
+        assert_eq!(chart_news_in(&s(&repo), &env).unwrap()["total"], 1, "a peek leaves it new");
+        assert!(chart_news_in("relative/dir", &env).is_err() && chart_news_in("", &env).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

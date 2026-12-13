@@ -71,7 +71,34 @@ pub fn page_events(keys: &std::collections::BTreeSet<String>, full: bool) -> Vec
     if has("reviews") || has("landings") || has("prs") {
         out.push("hub:reviews");
     }
+    // A chart's comments, picks or versions, a room added, news heard.
+    if has("charts") || has("chart-rooms") || has("chart-news") {
+        out.push("hub:charts");
+    }
     out
+}
+
+/// chartroom's home: its rooms list (a room added or dropped) and its seen
+/// files (news a session heard). Watched once, from the start.
+fn chart_home(w: &Watch) {
+    let home = std::path::PathBuf::from(crew_store::paths::Paths::from_env().chartroom);
+    w.folders("chart-rooms", vec![Folder::new(home.clone(), |n| n == "rooms.json")]);
+    w.folders("chart-news", vec![Folder::new(home.join("seen"), |n| n.ends_with(".json"))]);
+}
+
+/// Each room's charts (chart.json, threads.json, deep), for the rooms
+/// chartroom lists now: called again when rooms.json changes. Registering
+/// wakes "charts" once, never "chart-rooms", so it cannot loop.
+fn chart_rooms_watch(w: &Watch) {
+    let home = crew_store::paths::Paths::from_env().chartroom;
+    let rooms = crew_store::stores::chart_rooms(&home);
+    w.folders("charts", rooms.into_iter().map(|(_, dir, _)| Folder::new(dir, |n: &str| n.ends_with(".json")).deep()).collect());
+}
+
+/// Keys that change only what a page reads for itself: told to the page,
+/// and nothing the hub builds is read again for them.
+pub fn page_only(key: &str) -> bool {
+    matches!(key, "acts" | "prs" | "charts" | "chart-rooms" | "chart-news")
 }
 
 /// What to watch, and under which key.
@@ -84,6 +111,8 @@ fn folders(w: &Watch) {
     let (state, keys, sealed) = crew_core::plan_rows::folders();
     w.folders("plans", vec![Folder::new(state, json), Folder::new(keys, |n| n.ends_with(".spec.json")), Folder::new(sealed, json).deep()]);
     w.folders("reviews", vec![Folder::new(crew_board::review::reviews_dir(), json)]);
+    chart_home(w);
+    chart_rooms_watch(w);
     w.folders("asks", vec![Folder::new(crew_board::ask::asks_dir(), any)]);
     w.folders("history", vec![Folder::new(crew_core::history::dir(), any)]);
     w.folders("notes", vec![Folder::new(crew_core::notifications::dir(), any)]);
@@ -165,9 +194,13 @@ pub fn start(app: AppHandle) {
                     let _ = app.emit(e, ());
                 }
             }
-            // A tool use or a PR list alone changes nothing the hub shows: told
-            // to the page above, and the deadline already set stands.
-            if wake.full.is_none() && wake.keys.iter().all(|k| k == "acts" || k == "prs") {
+            // A room added or dropped: watch the rooms chartroom lists now.
+            if wake.keys.contains("chart-rooms") {
+                chart_rooms_watch(&w);
+            }
+            // A tool use, a PR list or a chart alone changes nothing the hub
+            // shows: told to the page above, and the deadline already set stands.
+            if wake.full.is_none() && wake.keys.iter().all(|k| page_only(k)) {
                 continue;
             }
             let now = ms(SystemTime::now());
@@ -235,7 +268,11 @@ mod tests {
         assert_eq!(page_events(&k(&["prs"]), false), vec!["hub:reviews"], "crew-sync's PR lists (review f3)");
         assert!(prs_file("prs-0a1b.json") && !prs_file("gh-0a1b.json") && !crew_file("prs-0a1b.json"));
         assert!(page_events(&k(&["plans", "notes", "due"]), false).is_empty(), "nothing the page polled for");
-        assert_eq!(page_events(&k(&[]), true).len(), 5, "a sweep tells it all");
+        assert_eq!(page_events(&k(&[]), true).len(), 6, "a sweep tells it all");
+        assert_eq!(page_events(&k(&["charts"]), false), vec!["hub:charts"]);
+        assert_eq!(page_events(&k(&["chart-rooms"]), false), vec!["hub:charts"], "a room added, or news heard");
+        assert_eq!(page_events(&k(&["chart-news"]), false), vec!["hub:charts"]);
+        assert!(page_only("charts") && page_only("chart-rooms") && page_only("chart-news") && page_only("acts") && !page_only("crew") && !page_only("plans"));
         assert!(act_file("act-ABC") && !act_file("pane-ABC.json") && !crew_file("act-ABC"));
     }
 
