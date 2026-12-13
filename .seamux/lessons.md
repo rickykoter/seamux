@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L32 -->
+<!-- next: L33 -->
 
 ## L1
 applies: **
@@ -161,3 +161,9 @@ applies: app/ui/**, docs/demo/**
 from: chat-workflow inc 6 (retry c1752d886), 2026-12-09
 
 Before a scenarios check, drive each scenario's promise on the demo as the person meets it: what is gone after an action, what covers what, where focus lands, and that the demo holds every case the promise names. Check what is drawn against the spec's words, not the design chart.
+
+## L32
+applies: **
+from: touch-density inc 5 (retry c827ea10b), 2026-12-13
+
+When a behavior hangs on an input's sign or units (a wheel delta, natural scrolling) or on a setting (a density), the spec states it outright, per setting. When a judge's saw line shows a scenario reading the spec the other way, amend the spec and let the writer revise before the next run, instead of spending a retry.

@@ -5,6 +5,9 @@
 // pointer events meanwhile, so a drag across a page never drops. One range
 // clamps both the drag and what is read back. The arrow keys nudge it, a
 // double-click puts it back, and each zone is kept under seamux.split.<zone>.
+// A scroll along the handle's axis moves it too: a touch panel's one-finger
+// stroke (mactouch) and a trackpad's two-finger one arrive as wheel events,
+// all aimed where the stroke began, so a stroke on the grip resizes at once.
 
 export type Split = {
   /** The zone's name: kept as seamux.split.<zone>. */
@@ -99,6 +102,37 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
     handle.addEventListener("lostpointercapture", done);
   });
   handle.addEventListener("dblclick", () => set(s.initial, true));
+  // A stroke: the handle follows the fingers, whose way is the wheel's
+  // opposite (natural scrolling). A scroll mostly across the axis is not
+  // for the handle, and is left to whatever scrolls under it. An up-and-down
+  // handle takes the wheel only at Touch (density.ts): elsewhere a mouse's
+  // wheel over it is a scroll of what lies under it, as it always was.
+  let keepTimer = 0;
+  let stroke = false;
+  handle.addEventListener(
+    "wheel",
+    (e) => {
+      const k = e.deltaMode === 1 ? 16 : 1;
+      const along = (s.axis === "x" ? e.deltaX : e.deltaY) * k;
+      const across = (s.axis === "x" ? e.deltaY : e.deltaX) * k;
+      if (!along || Math.abs(across) > Math.abs(along)) return;
+      if (s.axis === "y" && document.documentElement.dataset.density !== "touch") return;
+      e.preventDefault();
+      // The first event of a stroke starts from what is on screen, as a drag does.
+      const shown = stroke ? undefined : s.measure?.();
+      stroke = true;
+      const r = handle.getBoundingClientRect();
+      const at = s.axis === "x" ? r.left + r.width / 2 : r.top + r.height / 2;
+      const start = shown !== undefined && shown > 0 ? clamp(shown) : value;
+      set(start + s.from(at - along) - s.from(at), false);
+      window.clearTimeout(keepTimer);
+      keepTimer = window.setTimeout(() => {
+        stroke = false;
+        write(KEY(s.zone), value);
+      }, 200);
+    },
+    { passive: false },
+  );
   handle.addEventListener("keydown", (e) => {
     const back = s.axis === "x" ? "ArrowLeft" : "ArrowUp";
     const fwd = s.axis === "x" ? "ArrowRight" : "ArrowDown";

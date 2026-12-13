@@ -19,6 +19,12 @@
 .share-chip:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); }
 .share-chip.on { color: var(--role-attend-t); border-color: var(--role-attend); }
 .share-chip:disabled { cursor: default; opacity: 0.45; }
+/* Touch (density.ts): the chip keeps its size over the terminal, at full
+   strength (no hover to bring it up), and an invisible box around it takes
+   a finger in 44px. */
+:root[data-density="touch"] .share-chip { position: relative; }
+:root[data-density="touch"] .share-chip:not(:disabled) { opacity: 1; }
+:root[data-density="touch"] .share-chip::after { content: ""; position: absolute; inset: -12px -4px; }
 .share-chip[hidden], .share-pill[hidden], .share-pop[hidden], .share-knock[hidden] { display: none; }
 
 .share-pill {

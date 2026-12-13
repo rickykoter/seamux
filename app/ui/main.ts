@@ -20,11 +20,13 @@ import { BosunView } from "./bosun";
 import "./bosun.css";
 import { Palette } from "./palette";
 import { appearanceButton } from "./appearance";
+import { densityButton } from "./density";
+import { KeysSheet } from "./keys";
 import { onShown } from "./seen";
 
-// Light, dark or the system's, before anything draws; its button sits just
-// before the connection line.
-document.getElementById("conn")!.before(appearanceButton());
+// Light, dark or the system's, and the density, before anything draws; their
+// buttons sit just before the connection line, the density's first.
+document.getElementById("conn")!.before(densityButton(), appearanceButton());
 
 // The shape of `backend_status` in crates/seamux-app/src/main.rs.
 type Workspace = { id: string; ref: string; title: string };
@@ -117,7 +119,7 @@ function focusMain(id: string): void {
 // at the end of the strip. Choosing a session shows it in the Dock.
 const palette = new Palette();
 // Search sits with the window's own tools on the right, apart from the pages.
-document.getElementById("appearance")!.before(palette.chip);
+document.getElementById("density")!.before(palette.chip);
 palette.onJump = (ws, pane) => {
   tabs.select("dock");
   dockView.jump(ws, pane);
@@ -233,6 +235,9 @@ window.addEventListener("message", (e) => {
   const f = [...document.querySelectorAll("iframe")].find((x) => x.contentWindow === e.source);
   if (f && f.getClientRects().length && e.origin === new URL(f.src, location.href).origin) travel(d.by);
 });
+
+// Every shortcut on one sheet: ? in the app's bars, ⌘/ anywhere (keys.ts).
+new KeysSheet();
 
 // The window's own red button hides it too (shell.rs turns a close into a hide).
 const hide = () => void invoke("hide_overlay");

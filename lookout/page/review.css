@@ -408,6 +408,9 @@ tr.thread-row > td { padding: 6px 12px 10px 60px; background: var(--side); borde
 .card:focus-within .card-head .meta, .card.flash .card-head .meta, .card.cur .card-head .meta {
   position: static; opacity: 1; max-width: none; padding: 0; background: none; border: 0; pointer-events: auto; }
 @media (hover: none) { .card-head .meta { position: static; opacity: 1; max-width: none; padding: 0; background: none; border: 0; } }
+/* The regatta app's Touch density (its { regattaDensity } message, review.js):
+   the same as hover: none, since a finger there reaches the page as a mouse. */
+:root[data-density="touch"] .card-head .meta { position: static; opacity: 1; max-width: none; padding: 0; background: none; border: 0; }
 .card .title { font-weight: 600; flex: 1; min-width: 200px; }
 .card .status { font-size: var(--fs-1); color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 0 7px; }
 .card .status.st-addressed { color: var(--addressed); border-color: var(--addressed); }
@@ -506,6 +509,10 @@ tr.composer > td { padding: 6px 12px 10px 60px; background: var(--side); font: v
 .card.cur > .actions.folded, .card:focus-within > .actions.folded,
 .card > .actions.folded.draft, .card > .actions.folded:has(.send-status:not(:empty)) { display: flex; }
 @media (hover: none) { .card > .actions.folded { display: flex; } }
+:root[data-density="touch"] .card > .actions.folded { display: flex; }
+/* Touch: every button and pick 44px to a finger, by its padding. */
+:root[data-density="touch"] :is(.buttons button, .buttons.links button, button.chip) { min-height: 44px; min-width: 44px; }
+:root[data-density="touch"] .pick-toggle { min-width: 44px; min-height: 44px; }
 body.served .card:not(.cur):hover { border-color: color-mix(in srgb, var(--accent-t) 45%, var(--card-border)); }
 /* Quiet buttons: a faint outline that firms up on hover, never a fill. */
 .buttons.links { gap: 6px; }

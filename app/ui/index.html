@@ -43,7 +43,15 @@
         --menu-shadow: 0 12px 32px var(--shade), 0 1px 3px var(--shade);
         /* The app's mark sits on a plate that parts from the bar in each theme. */
         --brand-plate: var(--ef-bg2);
+        /* Density (density.ts sets data-density): the smallest hit area a
+           control takes (--tap), the top bar's height and its padding above
+           and below (--bar-h, --bar-pad), and a list row's padding above and
+           below (--row-pad). Comfortable is the app as it has always looked;
+           Compact trims padding, Touch gives every control 44px. */
+        --tap: 26px; --bar-h: 44px; --bar-pad: 8px; --row-pad: 6px;
       }
+      :root[data-density="compact"] { --tap: 24px; --bar-h: 38px; --bar-pad: 5px; --row-pad: 3px; }
+      :root[data-density="touch"] { --tap: 44px; --bar-h: 53px; --bar-pad: 4px; --row-pad: 12px; }
       /* Light (not Daylight): a cool grey chrome under a white canvas, so the
          bars read as the frame and the work as the page, as in dark; menus
          are white and float on a firmer shadow. */
@@ -81,8 +89,8 @@
       body > header {
         /* Left room for the window's own close / minimize / zoom buttons,
            which sit over this strip (titleBarStyle Overlay). */
-        display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 84px; background: var(--chrome);
-        border-bottom: 1px solid var(--line); position: relative; z-index: 20; height: 44px; box-sizing: border-box; user-select: none; -webkit-user-select: none; cursor: default;
+        display: flex; align-items: center; gap: 4px; padding: var(--bar-pad) 10px var(--bar-pad) 84px; background: var(--chrome);
+        border-bottom: 1px solid var(--line); position: relative; z-index: 20; height: var(--bar-h); box-sizing: border-box; user-select: none; -webkit-user-select: none; cursor: default;
       }
       /* The mark and the wordmark: the app's name where the window's title would
          be, so the top bar says which app this is. Not a control. */
@@ -107,27 +115,35 @@
          a short wave drawn on the bar's bottom edge in the selection teal,
          not a pill (a pill read as one more button beside Search). ::before,
          since the Bosun's tab wears its dot on ::after (bosun.css). The bar
-         is a fixed 44px, so the tab's foot is always 8px above its edge. */
+         is a fixed height (--bar-h), so the tab's foot is always its
+         padding (--bar-pad) above its edge. */
       .tab { position: relative; }
       .tab.on { color: var(--fg); }
       .tab.on::before {
-        content: ""; position: absolute; left: 10px; right: 10px; bottom: -8px; height: 4px; background: var(--accent);
+        content: ""; position: absolute; left: 10px; right: 10px; bottom: calc(-1 * var(--bar-pad)); height: 4px; background: var(--accent);
         -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4'%3E%3Cpath d='M0 2.5Q3 .5 6 2.5T12 2.5' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x 0 0 / 12px 4px;
         mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4'%3E%3Cpath d='M0 2.5Q3 .5 6 2.5T12 2.5' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x 0 0 / 12px 4px;
       }
       .grow { flex: 1; align-self: stretch; }
-      /* The appearance button (appearance.ts): one click cycles auto, light, dark, daylight. */
-      #appearance {
+      /* The appearance button (appearance.ts): one click cycles auto, light,
+         dark, daylight. The density button (density.ts) beside it wears the
+         same look and cycles auto, compact, comfortable, touch. */
+      :is(#appearance, #density) {
         flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 26px; height: 26px; margin-right: 6px;
         padding: 0 5px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; font: inherit;
       }
       /* After a click: the new look in a word beside the icon, for a moment. */
       .appearance-said { font-size: var(--fs-2); color: var(--fg); white-space: nowrap; }
       .appearance-said:empty { display: none; }
-      #appearance.saying { background: var(--on); box-shadow: 0 0 0 1px var(--line2); }
-      #appearance:hover { color: var(--fg); background: var(--on); }
-      #appearance:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-      #appearance svg { width: 15px; height: 15px; }
+      :is(#appearance, #density).saying { background: var(--on); box-shadow: 0 0 0 1px var(--line2); }
+      :is(#appearance, #density):hover { color: var(--fg); background: var(--on); }
+      :is(#appearance, #density):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      :is(#appearance, #density) svg { width: 15px; height: 15px; }
+      #density { margin-right: 0; }
+      /* Touch: the top bar's own controls are 44px to a finger; their marks keep their size. */
+      :root[data-density="touch"] :is(#appearance, #density) { min-width: var(--tap); height: var(--tap); border-radius: 8px; }
+      :root[data-density="touch"] .tab { min-height: var(--tap); padding-left: 14px; padding-right: 14px; border-radius: 8px; }
+      :root[data-density="touch"] .tuck-chip { min-height: var(--tap); border-radius: 12px; padding-left: 14px; padding-right: 14px; }
       #conn { color: var(--muted); font-size: var(--fs-2); margin-right: 8px; white-space: nowrap; }
       /* Where you are, in one place that never gives way: the Dock's
          workspace, its swatch and name, in the window's own bar (Sheet.paintWs).
@@ -391,6 +407,21 @@
       .split-handle.split-x::after { top: 0; bottom: 0; left: 3px; width: 3px; }
       .split-handle.split-y::after { left: 0; right: 0; top: 3px; height: 3px; }
       .split-handle:hover::after, .split-handle:focus-visible::after, body.splitting .split-handle::after { opacity: 0.55; }
+      /* Touch (density.ts): the chat's divider is 24px wide, centred on its
+         edge as before (the Dock's grip: dock.css), and every grip shows a
+         grabber at rest, there being no hover to find it by. The accent bar
+         runs down its middle. */
+      :root[data-density="touch"] .sheet-body.with-chat .sheet-divider { flex-basis: 24px; margin: 0 -12px; }
+      /* The header rows beside it sit over the divider's ends, so their
+         buttons at the edge keep their whole 44px; the grip is the rest of it. */
+      :root[data-density="touch"] :is(.sheet-chat-sessions, .sheet-strip) { position: relative; z-index: 3; }
+      :root[data-density="touch"] .split-handle.split-x::after { left: calc(50% - 1.5px); }
+      :root[data-density="touch"] .split-handle.split-y::after { top: calc(50% - 1.5px); }
+      :root[data-density="touch"] .split-handle::before {
+        content: ""; position: absolute; left: 50%; top: 50%; border-radius: 2px; background: var(--line2); transform: translate(-50%, -50%);
+      }
+      :root[data-density="touch"] .split-handle.split-x::before { width: 4px; height: 36px; }
+      :root[data-density="touch"] .split-handle.split-y::before { width: 36px; height: 4px; }
       /* While a handle drags, framed pages take no pointer events, so the drag never drops. */
       body.splitting iframe { pointer-events: none; }
       body.splitting, body.splitting * { user-select: none; -webkit-user-select: none; }
@@ -552,10 +583,20 @@
       .sheet-chat-sessions .sheet-btn:not(.primary)[aria-pressed="true"] svg,
       .sheet-chat-sessions .sheet-chat-tty.on svg { color: var(--accent-t); }
       .sheet-chat-sessions .sheet-wake-btn.waiting { color: var(--ask-t); border-color: var(--ask); }
-      @media (pointer: coarse) {
-        .sheet-chat-sessions .sheet-btn, .sheet-chat-tab, .sheet-chat-tabs-nav { min-height: 44px; min-width: 44px; }
-        .sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess { min-height: 44px; }
+      /* Touch (density.ts): every control in the pane's header row and the
+         side column's strip is 44px to a finger, by its padding; the marks
+         keep their size. The rows grow to hold them, and the Dock band
+         (newws.css) grows with them, so the three columns still start on one
+         line. Menus' items too. */
+      :root[data-density="touch"] :is(.sheet-btn, .sheet-btn.icon, .sheet-chat-sessions .sheet-btn, .sheet-chat-sessions .sheet-btn.icon,
+          .sheet-chat-tab, .sheet-tab, .sheet-tab-more, .sheet-kin-btn, .sheet-kin-chip) {
+        min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; justify-content: center;
       }
+      :root[data-density="touch"] .sheet-chat-tabs-nav { height: var(--tap); width: var(--tap); }
+      :root[data-density="touch"] :is(.sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess, .sheet-tabmenu-item, .menu-item) { min-height: var(--tap); }
+      :root[data-density="touch"] .sheet-chat-sessions { padding: 2px 5px; min-height: calc(var(--tap) + 5px); }
+      :root[data-density="touch"] .sheet-tabs { padding: 2px 8px; }
+      :root[data-density="touch"] .sheet-ws { min-height: var(--tap); }
       .sheet-chat-note:empty { display: none; }
       .sheet-chat-note { padding: 0 12px 6px; font-size: var(--fs-2); color: var(--muted); }
       /* A pane chip is a label rather than a jump. */
@@ -584,6 +625,40 @@
       .menu-item:focus-visible, .sheet-tabmenu-item:focus-visible, .sheet-chat-more-item:focus-visible, .sheet-kin-menu-item:focus-visible, .pb-btn:focus-visible, .ph-btn:focus-visible, .ps-btn:focus-visible,
       .newws-source-x:focus-visible, .rc-passed > summary:focus-visible, .sheet-btn:focus-visible, .r-rail-stage:focus-visible {
         outline: 2px solid var(--role-focus); outline-offset: -2px;
+      }
+      /* One focus ring for every control in the top bar (the deck's pages'
+         headers included) and the Dock's band: Tab walks them left to right,
+         the bar then the band, and each stop shows the same 2px ring. */
+      body > header :is(button, a[href], select, [tabindex]:not([tabindex="-1"])):focus-visible,
+      .dock-band :is(button, a[href], [tabindex]:not([tabindex="-1"])):focus-visible {
+        outline: 2px solid var(--role-focus); outline-offset: 1px;
+      }
+      /* The keys sheet (keys.ts): ? in the app's bars, or ⌘/ anywhere. */
+      .keys {
+        position: fixed; inset: 0; z-index: 70; display: flex; justify-content: center; align-items: flex-start; padding-top: 10vh;
+        background: var(--scrim); backdrop-filter: blur(2px);
+      }
+      .keys[hidden] { display: none; }
+      .keys-card {
+        width: min(620px, calc(100vw - 32px)); max-height: 78vh; overflow-y: auto; box-sizing: border-box; padding: 14px 18px 18px;
+        background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: 12px; box-shadow: var(--menu-shadow); outline: none;
+        animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .keys-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+      .keys-head h2 { margin: 0; font-size: var(--fs-4); font-weight: 650; }
+      .keys-x {
+        font: inherit; font-size: var(--fs-2); color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 7px;
+        padding: 3px 10px; min-height: var(--tap); cursor: pointer;
+      }
+      .keys-x:hover, .keys-x:focus-visible { color: var(--fg); background: var(--on); }
+      .keys-x:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+      .keys h3 { margin: 14px 0 6px; font-size: var(--fs-1); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--section); }
+      .keys dl { display: grid; grid-template-columns: 9.5em 1fr; gap: 5px 14px; margin: 0; align-items: baseline; }
+      .keys dt { margin: 0; }
+      .keys dd { margin: 0; color: var(--fg); font-size: var(--fs-2); }
+      .keys kbd {
+        display: inline-block; font: var(--fs-2) ui-monospace, Menlo, monospace; color: var(--fg); white-space: nowrap;
+        padding: 1px 6px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
       }
       /* Press: a control dips a little while held and springs back on
          release, so a click is felt before its result lands. Transform only,

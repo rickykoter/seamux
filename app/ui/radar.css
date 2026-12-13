@@ -212,6 +212,12 @@
   .radar-row.pair:hover .radar-open, .radar-row.pair:focus-within .radar-open, .radar-row.person:hover .radar-open, .radar-row.person:focus-within .radar-open, .radar-open:focus-visible { opacity: 1; }
 }
 .radar-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Touch (density.ts): the narrow layout's 44px rows and tools, at any width. */
+:root[data-density="touch"] :is(.radar-row, .radar-jump, .radar-back, .radar-more, .radar-open, .radar-tool, .radar-repo) { min-height: var(--tap); box-sizing: border-box; }
+:root[data-density="touch"] :is(.radar-open, .radar-tool) { min-width: var(--tap); }
+:root[data-density="touch"] .radar-open { padding: 0 16px; border-radius: 8px; }
+/* Touch: Open is always there, not waiting for the pointer on its row. */
+:root[data-density="touch"] .radar-open:not(.keep) { opacity: 1; }
 .radar-caret { color: var(--muted); width: 10px; display: inline-block; }
 .radar-count { margin-left: auto; font-size: var(--fs-1); color: var(--muted); white-space: nowrap; flex: none; }
 .radar-count.hot { color: var(--bad-t); font-weight: 600; }
@@ -252,6 +258,7 @@
 .radar-band { margin-top: 12px; }
 .radar-band summary { margin-bottom: 6px; }
 .radar-legend summary:focus-visible, .radar-band summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:root[data-density="touch"] :is(.radar-legend, .radar-band) summary { display: flex; align-items: center; min-height: var(--tap); }
 .radar-legend-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
 .radar-legend-i { display: inline-flex; align-items: center; gap: 5px; }
 .radar-legend-note { margin: 6px 0 0; }

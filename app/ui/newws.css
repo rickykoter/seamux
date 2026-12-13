@@ -28,6 +28,13 @@
 .dock-fold::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 1.6px 0 0 1.6px; transform: translateY(1px) rotate(45deg); }
 .dock-fold[data-mode="expand"]::before { transform: translateY(-2px) rotate(225deg); }
 .dock-new svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+/* Touch (density.ts): the band is as tall as the pane's header row grows
+   (its 3px line, a 44px control with 2px above and below, a rule), so the
+   three columns still start on one line, and its buttons are 44px. Their
+   marks keep their size. */
+:root[data-density="touch"] .dock-band { height: calc(var(--tap) + 8px); }
+:root[data-density="touch"] :is(.dock-fold, .dock-new) { height: var(--tap); min-width: var(--tap); border-radius: 9px; }
+:root[data-density="touch"] .dock-new { padding: 0 14px 0 12px; }
 
 .newws {
   position: fixed; inset: 0; z-index: 46; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;
@@ -97,6 +104,10 @@
 .newws-card { border-color: var(--line2); }
 .newws-more { border-top-color: var(--line2); }
 .newws input[type="checkbox"] { accent-color: var(--accent); }
+/* Touch (density.ts): every field and the More line 44px to a finger. */
+:root[data-density="touch"] :is(.newws select, .newws input[type="text"]) { min-height: var(--tap); }
+:root[data-density="touch"] .newws-more summary { min-height: var(--tap); }
+:root[data-density="touch"] .newws-card :is(button, .sheet-btn) { min-height: var(--tap); }
 .newws .sheet-btn { background: none; border-color: var(--line2); }
 .newws .sheet-btn:hover:not(:disabled) { border-color: var(--fg); }
 .newws .sheet-btn:focus-visible, .newws summary:focus-visible, .newws input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
