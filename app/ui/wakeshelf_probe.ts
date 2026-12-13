@@ -2,7 +2,7 @@
 // (wakeshelf.ts), a pure module, which Node runs as TypeScript.
 import {
   backgroundTask, chartSaid, incrementAt, laneStates, lanesOf, atRiskFirst, kept, needsOf, planPolicy, planState, reviewName, shelfOf, shelves, stageSaid, stepKey, timelineOrder, turns, SHELVES,
-  type ChartCard, type Input, type PlanRow, type ReviewSum, type ShelfPr, type ShelfRow,
+  type ChartCard, type Input, type PlanRow, type ReviewSum, type ScenarioSum, type ShelfPr, type ShelfRow,
 } from "./wakeshelf.ts";
 
 let pass = 0;
@@ -65,6 +65,17 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
   const plan = n.filter((x) => x.kind === "plan");
   ok("needs: only a plan with scenario revisions waiting is in Needs you, by its title, saying how many",
     plan.length === 1 && plan[0].kind === "plan" && plan[0].slug === "coupons" && plan[0].title === "Clear coupon errors" && plan[0].why === "2 scenario revisions to answer", plan);
+  const scen = (slug: string, sc: ScenarioSum) => needsOf({ ...empty, plans: [{ slug, scenarios: sc }] });
+  const errd = scen("broke", { count: 3, last: null, waiting: 0, error: "the judge did not answer (timed out after 900s)" });
+  ok("needs: a plan whose scenario judge hit an error is in Needs you, saying the error",
+    errd.length === 1 && errd[0].kind === "plan" && errd[0].why === "the scenario judge hit an error: the judge did not answer (timed out after 900s)", errd);
+  const conf = scen("amended", { count: 3, last: null, waiting: 0, confirm: true });
+  ok("needs: scenarios to confirm after an amend are in Needs you", conf.length === 1 && conf[0].kind === "plan" && conf[0].why === "scenarios to confirm after an amend", conf);
+  const both = scen("both", { count: 3, last: null, waiting: 1, error: "setup exited 1" });
+  ok("needs: revisions and an error are one tile saying both",
+    both.length === 1 && both[0].kind === "plan" && both[0].why === "1 scenario revision to answer · the scenario judge hit an error: setup exited 1", both);
+  ok("needs: an empty error or a run that only failed is not in Needs you",
+    scen("calm", { count: 3, last: { at: "", pass: false, full: true, threshold: 0.7, met: 1, total: 3, failing: [] }, waiting: 0, error: "", confirm: false }).length === 0);
   // Files at risk say so on their own rows (Files, Pictures); they are not a tile.
   ok("needs: files at risk are not in Needs you", !n.some((x) => (x.kind as string) === "risk"));
 }

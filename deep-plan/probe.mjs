@@ -10049,6 +10049,27 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   }
   ok("status --json: revisions waiting on the person show in the plan's scenarios summary",
     ((JSON.parse(sc("status", "--json").stdout).find(x => x.slug === "scn-a") || {}).scenarios || {}).waiting === 2);
+  {
+    // The Wake's Needs you reads two more: a mark to confirm, and the newest
+    // run's error. Each is set by hand here, then put back.
+    const sum = () => (JSON.parse(sc("status", "--json").stdout).find(x => x.slug === "scn-a") || {}).scenarios || {};
+    const was = sum();
+    const vf = path.join(SEALED, "scn-a", "verdicts.json"), rf = path.join(SEALED, "scn-a", "revisions.json");
+    const keepV = fs.readFileSync(vf, "utf8"), keepR = fs.readFileSync(rf, "utf8");
+    const all = JSON.parse(keepV);
+    fs.writeFileSync(vf, JSON.stringify({ ...all, last: { at: new Date().toISOString(), pass: false, full: false, scores: [], error: "timed out after 900s" } }));
+    const errd = sum();
+    fs.writeFileSync(vf, JSON.stringify({ ...all, last: { ...all.last, harness: { what: "setup exited 1", tail: "" } } }));
+    const broke = sum();
+    fs.writeFileSync(vf, keepV);
+    fs.writeFileSync(rf, JSON.stringify({ ...JSON.parse(keepR), proposals: [] }));
+    const conf = sum();
+    fs.writeFileSync(rf, keepR);
+    ok("status --json: the scenarios summary says the newest run's error (a judge that did not answer, a harness that did not come up) and a mark to confirm",
+      was.error === "" && was.confirm === false && errd.error === "timed out after 900s" && !!errd.last && errd.last.total > 0 &&
+      broke.error === "setup exited 1" && conf.confirm === true && conf.waiting === 0 && sum().error === "" && sum().waiting === 2,
+      JSON.stringify([was, errd, broke, conf]));
+  }
   g = await sfetch(`${B}/scenarios/scn-a?k=${KEY}`);
   const rhtml = await g.text();
   ok("scenarios page: it shows the amendments and each proposal beside what it changes, with the writer's why",
@@ -10424,6 +10445,24 @@ case "$3" in good) echo '{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000","ANTHROPI
     pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { start: "x" } } } }, TMP).length === 0 &&
     pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { timeout: -1 } } } }, TMP).some(e => /harnesses\.web\.timeout/.test(e)),
     JSON.stringify(pk.validatePack({ pack: "hn", version: "1", describes: "Named harnesses for the probe.", scenarios: { harnesses: { web: { start: "x" } } } }, TMP)));
+  {
+    // A judge error posts a banner (seamux notify --kind scenarios) where
+    // seamux runs, naming the plan and the error; elsewhere it posts none.
+    const NLOG = path.join(TMP, "hn-notify.log"), NSX = path.join(TMP, "hn-notify-seamux");
+    fs.writeFileSync(NSX, `#!/bin/sh\nprintf '%s\\n' "$@" >> ${JSON.stringify(NLOG)}\n`, { mode: 0o755 });
+    const post = host => inNode(`process.env.SEAMUX_HOST = ${JSON.stringify(host)}; process.env.SEAMUX_BIN = ${JSON.stringify(NSX)};
+      process.env.SEAMUX_WORKSPACE_ID = "WS-NOTE";
+      S.saveVerdict("hn", { at: new Date().toISOString(), pass: false, full: false, scores: [], error: "the judge did not answer (exit 1)" });
+      S.saveVerdict("hn", { at: new Date(Date.now() + 1).toISOString(), pass: true, full: true, scores: [{ id: "s1", title: "Plain one", score: 1 }] });
+      console.log(JSON.stringify(S.runError(S.lastVerdict("hn"))))`);
+    const quiet = post("terminal");
+    const quietLog = fs.existsSync(NLOG);
+    post("seamux");
+    const args = fs.existsSync(NLOG) ? fs.readFileSync(NLOG, "utf8").trim().split("\n") : [];
+    ok("scenarios notify: a judge error posts one scenarios banner in seamux, titled by the plan, and none elsewhere; a clean run posts none",
+      quiet === "" && !quietLog && args.join("|") === "notify|--kind|scenarios|--title|hn · the scenario judge hit an error|--body|the judge did not answer (exit 1)|--ws|WS-NOTE",
+      JSON.stringify([quiet, quietLog, args]));
+  }
   const SV = path.join(TMP, "hn-serve"); fs.mkdirSync(SV, { recursive: true });
   const VENV = { ...HENV, DEEP_PLAN_SERVE_FILE: path.join(SV, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "8000",
     LOOKOUT_ENGINE_FILE: path.join(SV, "no-lookout.json"), LOOKOUT_SERVE_FILE: path.join(SV, "lk.json"), DEEP_PLAN_OPENER: "true" };

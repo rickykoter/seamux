@@ -27,8 +27,9 @@ pub fn sealed_dir() -> PathBuf {
 
 /// Where a plan's scenarios stand, for the Dock's tab: how many, whether
 /// they wait on the person (revisions proposed after an amend, or a mark to
-/// confirm), whether an amend left them stale before the writer ran, and
-/// whether the last judging failed. No scenario text.
+/// confirm), whether an amend left them stale before the writer ran,
+/// whether the last judging failed, and whether it hit an error (the judge
+/// did not answer, or a harness did not come up). No scenario text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Standing {
     pub count: usize,
@@ -36,6 +37,7 @@ pub struct Standing {
     pub confirm: bool,
     pub stale: bool,
     pub failing: bool,
+    pub error: bool,
 }
 
 fn json(path: &Path) -> Option<serde_json::Value> {
@@ -62,7 +64,15 @@ pub fn standing_in(dir: &Path, slug: &str) -> Option<Standing> {
         }
     }
     if let Some(v) = json(&d.join("verdicts.json")) {
-        s.failing = v.get("last").and_then(|l| l.get("pass")).and_then(|p| p.as_bool()) == Some(false);
+        let last = v.get("last");
+        s.failing = last.and_then(|l| l.get("pass")).and_then(|p| p.as_bool()) == Some(false);
+        // As deep-plan's runError reads it (lib/scenarios.mjs).
+        let set = |k: &str| match last.and_then(|l| l.get(k)) {
+            Some(serde_json::Value::String(t)) => !t.is_empty(),
+            Some(serde_json::Value::Object(o)) => !o.is_empty(),
+            _ => false,
+        };
+        s.error = set("error") || set("harness") || set("harnesses");
     }
     Some(s)
 }
@@ -72,9 +82,10 @@ pub fn standing(slug: &str) -> Option<Standing> {
 }
 
 impl Standing {
-    /// It needs the person: proposals to answer, or a mark to confirm.
+    /// It needs the person: proposals to answer, a mark to confirm, or a
+    /// judge run that hit an error.
     pub fn needs_person(&self) -> bool {
-        self.waiting > 0 || self.confirm
+        self.waiting > 0 || self.confirm || self.error
     }
     /// A few words for the tab.
     pub fn state(&self) -> String {
@@ -84,6 +95,8 @@ impl Standing {
             "confirm after an amend".into()
         } else if self.stale {
             "stale after an amend".into()
+        } else if self.error {
+            "the judge hit an error".into()
         } else if self.failing {
             "last run failed".into()
         } else {
@@ -172,6 +185,17 @@ mod tests {
         assert_eq!((s.count, s.needs_person(), s.state()), (2, false, "2 scenarios".to_string()));
         put(&d, "p", "verdicts.json", r#"{"last":{"pass":false}}"#);
         assert_eq!(standing_in(&d, "p").unwrap().state(), "last run failed");
+        assert!(!standing_in(&d, "p").unwrap().needs_person(), "a run that failed is the builder's to fix");
+        // A judge that did not answer, or a harness that did not come up, needs the person.
+        for last in [r#"{"pass":false,"error":"timed out after 900s"}"#, r#"{"pass":false,"harness":{"what":"setup exited 1"}}"#,
+            r#"{"pass":false,"harnesses":{"web":{"what":"no harness named web"}}}"#] {
+            put(&d, "p", "verdicts.json", &format!(r#"{{"last":{last}}}"#));
+            let s = standing_in(&d, "p").unwrap();
+            assert_eq!((s.needs_person(), s.state()), (true, "the judge hit an error".to_string()), "{last}");
+        }
+        put(&d, "p", "verdicts.json", r#"{"last":{"pass":false,"error":"","harnesses":{}}}"#);
+        assert!(!standing_in(&d, "p").unwrap().needs_person());
+        put(&d, "p", "verdicts.json", r#"{"last":{"pass":false}}"#);
         put(&d, "p", "revisions.json", r#"{"stale":{"seq":1},"proposals":null}"#);
         assert_eq!(standing_in(&d, "p").unwrap().state(), "stale after an amend");
         put(&d, "p", "revisions.json", r#"{"stale":{"seq":1},"proposals":[{"pid":"p1"},{"pid":"p2"}]}"#);

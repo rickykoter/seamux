@@ -26,6 +26,7 @@ import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { SEALED_DIR, PLANS_DIR, canon, readState } from "./state.mjs";
 import { load as loadRecipes } from "./verify.mjs";
+import { detectHost } from "./host.mjs";
 
 export const SCENARIOS_REL = path.join(".seamux", "scenarios.json");
 export const DEFAULT_THRESHOLD = 0.8;
@@ -348,8 +349,38 @@ export function saveVerdict(slug, v, transcript, calls) {
   // must not push out the run that deliver and ship ask for.
   const lastFull = isFull(v) ? v : prev.lastFull || (prev.history || []).find(isFull) || null;
   writeSealed(slug, "verdicts.json", { last: v, history: [v, ...(prev.history || [])].slice(0, 20), ...(lastFull ? { lastFull } : {}) });
+  const err = runError(v);
+  if (err) notifyPerson(slug, "the scenario judge hit an error", err);
 }
 export function lastVerdict(slug) { const v = readSealedJson(slug, "verdicts.json"); return v && v.last || null; }
+
+// What went wrong in a judge run, or "": the judge did not answer, or a
+// harness did not come up. The Wake's Needs you and the Dock's scenarios tab
+// show it until a later run has none.
+export function runError(v) {
+  if (!v) return "";
+  if (v.error) return String(v.error);
+  if (v.harness && v.harness.what) return String(v.harness.what);
+  const b = Object.values(v.harnesses || {}).find(h => h && h.what);
+  return b ? String(b.what) : "";
+}
+
+// A banner in the seamux app (seamux notify --kind scenarios) when the
+// scenarios need the person: a judge error, or the writer's revisions to
+// answer. "<slug> · <what>", so the app groups several by plan; it names
+// no scenario text, since the building session's workspace may see it.
+// Best effort, and only where seamux runs. seamux notify only writes a note
+// file, so it is held to 5 s: a hung binary cannot hold up the judge.
+export function notifyPerson(slug, what, body = "") {
+  if (detectHost().host !== "seamux") return false;
+  const bin = process.env.SEAMUX_BIN || path.join(os.homedir(), ".local", "bin", "seamux");
+  if (!fs.existsSync(bin)) return false;
+  const st = readState(slug);
+  const ws = (st && st.owner && st.owner.workspace) || process.env.SEAMUX_WORKSPACE_ID || "";
+  const r = spawnSync(bin, ["notify", "--kind", "scenarios", "--title", `${slug} · ${what}`, "--body", String(body).slice(0, 200), ...(ws ? ["--ws", ws] : [])],
+    { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
+  return r.status === 0;
+}
 
 // ---------------------------------------------------------------- evidence
 
@@ -1323,10 +1354,12 @@ export function reviseScenarios(slug, { root, model } = {}) {
     if (!proposals.length && asked) return { error: `the writer's ${asked} proposed change(s) could not be used (an unknown id, or no text), so they stay stale: run it again` };
     if (!proposals.length && now.stale.dropped) {
       writeRevisions(slug, { ...now, proposals: [], writer });
+      notifyPerson(slug, "confirm the scenarios after an amend", "the writer proposed nothing new; open the scenarios page to keep them as they are");
       return { changes: 0, confirm: true, cost: out.cost };
     }
     if (!proposals.length) { writeRevisions(slug, { ...now, stale: null, proposals: null, writer, cleared: { at: Date.now(), by: "writer", how: "nothing the amendments move" } }); return { changes: 0, cost: out.cost }; }
     writeRevisions(slug, { ...now, proposals, writer });
+    notifyPerson(slug, `${proposals.length} scenario revision${proposals.length === 1 ? "" : "s"} to answer`, "the writer proposed them after an amend; take or leave each on the scenarios page");
     return { changes: proposals.length, cost: out.cost };
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 }

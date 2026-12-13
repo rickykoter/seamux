@@ -7,7 +7,7 @@ import { dotsMenu, type MenuItem, type TuckRow } from "./tuck";
 import { fileUrl, mediaOf, PREVIEW, previewable, thumbUrl, Viewer } from "./wakeview";
 import { age, badgeOf, byUrl, groupOf, type Group, type Pr } from "./prs";
 import { chipFor, readLandings, type Landing, type PrRow } from "./release";
-import { backgroundTask, chartSaid, dayOf, kept, lanesOf, needsOf, planPolicy, planState, reviewName, SHELF_SAID, shelves, stageSaid, stepKey, turns, type ChartCard, type Lane, type Need, type PlanRow, type ReviewSum, type ShelfId, type ShelfPr, type Turn } from "./wakeshelf";
+import { backgroundTask, chartSaid, dayOf, kept, lanesOf, needsOf, planPolicy, planState, reviewName, scenariosWhy, SHELF_SAID, shelves, stageSaid, stepKey, turns, type ChartCard, type Lane, type Need, type PlanRow, type ReviewSum, type ShelfId, type ShelfPr, type Turn } from "./wakeshelf";
 
 // A row as crew-board's wake_data serves it (wake.rs's wake_row).
 export type Row = {
@@ -1219,11 +1219,13 @@ export class Wake {
       const last = sc.last;
       const label = !last ? `Scenarios ${sc.count} · not judged`
         : `Scenarios ${last.met}/${last.total}${last.failing.length ? ` ✗ ${last.failing.map((f) => f.id).join(" ")}` : last.pass ? " ✓" : ""}`;
-      const cls = sc.waiting ? "needs" : !last ? "" : last.pass ? "good" : "bad";
-      const b = chip(sc.waiting ? `${label} · ${sc.waiting} to answer` : label, cls,
-        [last ? `last judged ${age(last.at)} ago${last.full ? "" : " (some carried from earlier runs)"}` : "not judged yet",
-          ...(last?.failing ?? []).map((f) => `${f.id} ${f.title}: ${f.score.toFixed(2)}`),
-          sc.waiting ? `${sc.waiting} revision(s) wait for you on the scenarios page` : ""].filter(Boolean).join("\n"), "scenarios");
+      // Needs you's reasons (scenariosWhy) colour it, and lead its tooltip.
+      const why = scenariosWhy(sc);
+      const cls = why ? "needs" : !last ? "" : last.pass ? "good" : "bad";
+      const tail = sc.waiting ? ` · ${sc.waiting} to answer` : sc.confirm ? " · to confirm" : sc.error ? " · judge error" : "";
+      const b = chip(`${label}${tail}`, cls,
+        [why, last ? `last judged ${age(last.at)} ago${last.full ? "" : " (some carried from earlier runs)"}` : "not judged yet",
+          ...(last?.failing ?? []).map((f) => `${f.id} ${f.title}: ${f.score.toFixed(2)}`)].filter(Boolean).join("\n"), "scenarios");
       b.setAttribute("aria-label", `scenarios: ${b.title.replace(/\n/g, "; ")}`);
     }
     chip("Review", "", "the plan's review page and quiz", "review");
