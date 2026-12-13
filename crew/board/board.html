@@ -918,8 +918,11 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 }
 .tk svg{width:14px;height:14px;fill:currentColor}
 /* A card mid-swipe (intent.js): it slides with the fingers; nothing in it
-   is selected as text meanwhile. */
+   is selected as text meanwhile. A finger on a touch screen keeps the
+   sideways move for the swipe: the browser pans only up and down a card,
+   or it would cancel the pointer as the finger moved. */
 .row.swiping{user-select:none;-webkit-user-select:none}
+#rows .row{touch-action:pan-y pinch-zoom}
 .tkm{display:none}
 .row.tkopen>.top{position:relative}
 /* The row whose menu is open sits above the rows after it. A row that makes

@@ -377,6 +377,10 @@ export async function touchChecks(url) {
         await page.waitForTimeout(200);
         return card(page, other);
       };
+      // A finger on a touch screen: the browser must leave the sideways move
+      // to the card, or it cancels the pointer as the finger moves.
+      const ta = await page.evaluate((id) => getComputedStyle(document.querySelector(".dock-board-host").shadowRoot.querySelector(`#rows .row[data-id="${id}"]`)).touchAction, other);
+      if (/auto|pan-x|manipulation/.test(ta) || !/pan-y/.test(ta)) fail.push(`swipe: a card's touch-action is ${ta}, so a finger's sideways drag pans instead of swiping; it should be pan-y`);
       c = await drag();
       if (!c.open) fail.push("swipe: at Touch an 80px leftward pointer drag on a card did not open its ⋯ menu");
       if (c.slide) fail.push("swipe: the card stayed slid after the pointer drag");
