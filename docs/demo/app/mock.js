@@ -2467,8 +2467,22 @@ const flowHandlers = {
 // What a new session opens as: chat unless this tab set terminal.
 const newView = () => (sessionStorage.getItem("seamux-demo-new-view") === "terminal" ? "terminal" : "chat");
 
+// The display the window is on (density.ts's Auto reads its name). The
+// demo starts on a laptop's own screen; ?monitor=NAME or
+// __seamuxDemo.monitor(name) puts it on another, such as the touch panel.
+let monitorName = new URLSearchParams(location.search).get("monitor") ?? "Built-in Retina Display";
+const monitorNow = () =>
+  monitorName === ""
+    ? null
+    : { name: monitorName, scaleFactor: 2, position: { x: 0, y: 0 }, size: { width: 2880, height: 1800 }, workArea: { position: { x: 0, y: 0 }, size: { width: 2880, height: 1800 } } };
+function monitor(name) {
+  monitorName = String(name ?? "");
+  window.dispatchEvent(new Event("focus"));
+}
+
 const handlers = {
   ...chatHandlers,
+  "plugin:window|current_monitor": monitorNow,
   ...shellHandlers,
   ...flowHandlers,
   bosun_status: bosunStatus,
@@ -2986,4 +3000,4 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies };
+window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies, monitor };

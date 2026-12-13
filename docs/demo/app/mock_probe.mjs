@@ -13,6 +13,7 @@
 //           what it is for; fails on a page error, a console error, or a
 //           "[demo] no mock for" warning (which also catches a command named
 //           through a variable, which the static half cannot see)
+//   touch   touch_probe.mjs: the density setting and what each density gives
 //
 // KNOWN lists what is still broken. It may only shrink: anything broken and
 // not listed fails, and so does a listed entry that is fine now.
@@ -25,6 +26,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer, launch } from "./shoot.mjs";
 import { byKey } from "./world.mjs";
+import { touchChecks } from "./touch_probe.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..", "..");
@@ -173,9 +175,10 @@ async function main() {
   const { names, computed, templates } = invoked();
   const srv = await startServer();
   const seen = [];
-  let runs;
+  let runs, touch;
   try {
     runs = [await tour(srv.url, seen)];
+    touch = await touchChecks(srv.url);
   } finally {
     await srv.close();
   }
@@ -218,6 +221,8 @@ async function main() {
     console.log(`tour: ${views.map((v) => `${v} ${run.views[v] ? "ok" : knownViews.has(v) ? "known" : "FAIL"}`).join(", ")}`);
   }
   console.log(`errors: ${errors.length} (${KNOWN.errors.length} known kinds); unmocked on the tour: ${asked.size}`);
+  console.log(`touch: ${touch.length ? `${touch.length} failed` : "ok"}`);
+  fail.push(...touch);
   if (fail.length) {
     console.log(`\nFAIL (${fail.length}):`);
     for (const f of fail) console.log(`  - ${f}`);

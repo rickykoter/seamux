@@ -28,6 +28,13 @@
 .dock-fold::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 1.6px 0 0 1.6px; transform: translateY(1px) rotate(45deg); }
 .dock-fold[data-mode="expand"]::before { transform: translateY(-2px) rotate(225deg); }
 .dock-new svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+/* Touch (density.ts): the band keeps its height, one line with the pane's
+   and the side column's headers, so its buttons fill it (40px) and an
+   invisible box, from the band's top edge to its bottom one, takes them to
+   44px (inset from inside their 1px border). Their marks keep their size. */
+:root[data-density="touch"] :is(.dock-fold, .dock-new) { position: relative; height: 40px; min-width: var(--tap); border-radius: 9px; }
+:root[data-density="touch"] .dock-new { padding: 0 14px 0 12px; }
+:root[data-density="touch"] :is(.dock-fold, .dock-new)::after { content: ""; position: absolute; inset: -4px -1px -2px; }
 
 .newws {
   position: fixed; inset: 0; z-index: 46; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;

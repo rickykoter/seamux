@@ -43,7 +43,15 @@
         --menu-shadow: 0 12px 32px var(--shade), 0 1px 3px var(--shade);
         /* The app's mark sits on a plate that parts from the bar in each theme. */
         --brand-plate: var(--ef-bg2);
+        /* Density (density.ts sets data-density): the smallest hit area a
+           control takes (--tap), the top bar's height and its padding above
+           and below (--bar-h, --bar-pad), and a list row's padding above and
+           below (--row-pad). Comfortable is the app as it has always looked;
+           Compact trims padding, Touch gives every control 44px. */
+        --tap: 26px; --bar-h: 44px; --bar-pad: 8px; --row-pad: 6px;
       }
+      :root[data-density="compact"] { --tap: 24px; --bar-h: 38px; --bar-pad: 5px; --row-pad: 3px; }
+      :root[data-density="touch"] { --tap: 44px; --bar-h: 53px; --bar-pad: 4px; --row-pad: 12px; }
       /* Light (not Daylight): a cool grey chrome under a white canvas, so the
          bars read as the frame and the work as the page, as in dark; menus
          are white and float on a firmer shadow. */
@@ -81,8 +89,8 @@
       body > header {
         /* Left room for the window's own close / minimize / zoom buttons,
            which sit over this strip (titleBarStyle Overlay). */
-        display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 84px; background: var(--chrome);
-        border-bottom: 1px solid var(--line); position: relative; z-index: 20; height: 44px; box-sizing: border-box; user-select: none; -webkit-user-select: none; cursor: default;
+        display: flex; align-items: center; gap: 4px; padding: var(--bar-pad) 10px var(--bar-pad) 84px; background: var(--chrome);
+        border-bottom: 1px solid var(--line); position: relative; z-index: 20; height: var(--bar-h); box-sizing: border-box; user-select: none; -webkit-user-select: none; cursor: default;
       }
       /* The mark and the wordmark: the app's name where the window's title would
          be, so the top bar says which app this is. Not a control. */
@@ -107,27 +115,35 @@
          a short wave drawn on the bar's bottom edge in the selection teal,
          not a pill (a pill read as one more button beside Search). ::before,
          since the Bosun's tab wears its dot on ::after (bosun.css). The bar
-         is a fixed 44px, so the tab's foot is always 8px above its edge. */
+         is a fixed height (--bar-h), so the tab's foot is always its
+         padding (--bar-pad) above its edge. */
       .tab { position: relative; }
       .tab.on { color: var(--fg); }
       .tab.on::before {
-        content: ""; position: absolute; left: 10px; right: 10px; bottom: -8px; height: 4px; background: var(--accent);
+        content: ""; position: absolute; left: 10px; right: 10px; bottom: calc(-1 * var(--bar-pad)); height: 4px; background: var(--accent);
         -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4'%3E%3Cpath d='M0 2.5Q3 .5 6 2.5T12 2.5' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x 0 0 / 12px 4px;
         mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='4'%3E%3Cpath d='M0 2.5Q3 .5 6 2.5T12 2.5' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x 0 0 / 12px 4px;
       }
       .grow { flex: 1; align-self: stretch; }
-      /* The appearance button (appearance.ts): one click cycles auto, light, dark, daylight. */
-      #appearance {
+      /* The appearance button (appearance.ts): one click cycles auto, light,
+         dark, daylight. The density button (density.ts) beside it wears the
+         same look and cycles auto, compact, comfortable, touch. */
+      :is(#appearance, #density) {
         flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 26px; height: 26px; margin-right: 6px;
         padding: 0 5px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; font: inherit;
       }
       /* After a click: the new look in a word beside the icon, for a moment. */
       .appearance-said { font-size: var(--fs-2); color: var(--fg); white-space: nowrap; }
       .appearance-said:empty { display: none; }
-      #appearance.saying { background: var(--on); box-shadow: 0 0 0 1px var(--line2); }
-      #appearance:hover { color: var(--fg); background: var(--on); }
-      #appearance:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-      #appearance svg { width: 15px; height: 15px; }
+      :is(#appearance, #density).saying { background: var(--on); box-shadow: 0 0 0 1px var(--line2); }
+      :is(#appearance, #density):hover { color: var(--fg); background: var(--on); }
+      :is(#appearance, #density):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      :is(#appearance, #density) svg { width: 15px; height: 15px; }
+      #density { margin-right: 0; }
+      /* Touch: the top bar's own controls are 44px to a finger; their marks keep their size. */
+      :root[data-density="touch"] :is(#appearance, #density) { min-width: var(--tap); height: var(--tap); border-radius: 8px; }
+      :root[data-density="touch"] .tab { min-height: var(--tap); padding-left: 14px; padding-right: 14px; border-radius: 8px; }
+      :root[data-density="touch"] .tuck-chip { min-height: var(--tap); border-radius: 12px; padding-left: 14px; padding-right: 14px; }
       #conn { color: var(--muted); font-size: var(--fs-2); margin-right: 8px; white-space: nowrap; }
       /* Where you are, in one place that never gives way: the Dock's
          workspace, its swatch and name, in the window's own bar (Sheet.paintWs).

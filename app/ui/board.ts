@@ -77,15 +77,18 @@ export class Board {
     });
     // The app's light or dark (and Daylight), as the board's :host([data-theme])
     // and :host([data-daylight]) read it.
+    // The density too (density.ts), as :host([data-density]) reads it.
     const theme = () => {
-      const { theme: t, daylight } = document.documentElement.dataset;
+      const { theme: t, daylight, density } = document.documentElement.dataset;
       if (t) this.el.dataset.theme = t;
       else delete this.el.dataset.theme;
       if (daylight !== undefined) this.el.dataset.daylight = "";
       else delete this.el.dataset.daylight;
+      if (density) this.el.dataset.density = density;
+      else delete this.el.dataset.density;
     };
     theme();
-    new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-daylight"] });
+    new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-daylight", "data-density"] });
   }
 
   /** Draw the board the hub built, and wire its clicks (each push, as a page's). */
