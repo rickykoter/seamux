@@ -63,6 +63,11 @@ const chatPlanning = params.get("chat") === "plan";
 // ?chat=workflow: the chat opens on a recorded Workflow run (two agents in
 // two phases), played slowly enough to watch its lanes run.
 const chatWorkflow = params.get("chat") === "workflow";
+// ?chat=swap: search-index has a chat pane too, opening on the Workflow run,
+// and an attach replays the way a real relay does, a few events at a time
+// over its socket, so swapping between the two chats shows what the page
+// draws while a chat's history is still arriving (chat.ts show).
+const chatSwap = params.get("chat") === "swap";
 // The recording's times moved to now, so its lanes' elapsed times read as
 // a run that just started rather than one hours ago. Returns the offset.
 const TIME_KEYS = new Set(["at", "end", "started_at", "last_at"]);
@@ -175,7 +180,7 @@ function questionBox(sel) {
 const W = byKey;
 // ?chat=plan: search-index has a chat pane too, one whose Claude started no
 // background shell, so its tray stays hidden while coupons-ui's shows.
-if (chatPlanning) W.search.chat = { surface: "8D3B4FAA-96E5-4A3E-8B4D-3F6A8B0C2D45" };
+if (chatPlanning || chatSwap) W.search.chat = { surface: "8D3B4FAA-96E5-4A3E-8B4D-3F6A8B0C2D45" };
 pane(W.checkout.surface, {
   body: () => [
     ...welcome(W.checkout),
@@ -382,7 +387,8 @@ function tiles() {
   const out = [];
   for (const w of ws) {
     const p = panes.get(w.surface);
-    out.push({
+    // ?chat=swap: a chat workspace is its chat, so picking it shows the chat.
+    if (!(chatSwap && w.chat)) out.push({
       surface: w.surface,
       workspace: w.id,
       workspace_title: w.title,
@@ -1682,6 +1688,14 @@ const CHAT_SHIP = chatTurn("sh", [
   ["sh-d", "Bash", { command: "deep-plan deliver coupons-ui" }, "delivered coupons-ui: 2 of 2 increments"],
   ["sh-p", "Bash", { command: "gh pr create --fill" }, prUrl(46)],
 ], "The plan is delivered and PR #46 is open; its watch is on it.");
+// ?chat=swap: search-index's chat, four turns of its own, so a swap shows
+// two different feeds.
+const chatSwapHistory = () => [
+  ["How does the coupon field get the server's error?", CHAT_SPIKE],
+  ["Pass the reason through and run the tests.", CHAT_QUICK],
+  ["Ship it.", CHAT_SHIP],
+  ["Anything from the other sessions?", CHAT_PEER_BOSUN],
+].flatMap(([text, turn], i) => [{ kind: "sent", id: `sw${i}`, text }, ...chatLines(turn)]);
 // ?chat=plan's fourth turn: a peer session's message arrives as a note, and
 // Claude asks the Bosun (its answer has sources in the Bosun's log, b1).
 const CHAT_PEER_BOSUN = [
@@ -1750,6 +1764,8 @@ const CHAT_DEEP_PLAN = [
 const chatLines = (raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const chats = new Map();
 let chatNext = 1;
+// ?chat=swap: attachments still replaying, each with its stop.
+const chatDrips = new Map();
 
 function bgStarted(c, command) {
   const surface = [...chats].find(([, x]) => x === c)?.[0];
@@ -1799,7 +1815,8 @@ function chatOf(surface, own) {
       Object.assign(c, kept, { pending: new Map(kept.pending), rest: kept.rest ?? [] });
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
-    } else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, [...chatLines(CHAT_SUBAGENT), ...chatFanout()], 0);
+    } else if (!own && chatSwap && surface === W.search.chat?.surface) chatPlay(c, chatSwapHistory(), 0);
+    else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, [...chatLines(CHAT_SUBAGENT), ...chatFanout()], 0);
     else c.session = own;
   }
   return c;
@@ -2192,12 +2209,27 @@ const chatHandlers = {
     const send = (m) => onEvent?.onmessage?.(m);
     send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
            pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null });
-    for (const e of c.log) if (after == null || e.seq > after) send({ op: "event", event: e });
-    c.listeners.set(id, send);
+    const replay = c.log.filter((e) => after == null || e.seq > after);
+    if (!chatSwap) {
+      for (const e of replay) send({ op: "event", event: e });
+      c.listeners.set(id, send);
+      return id;
+    }
+    // A real relay's replay: a few events per socket read, a beat apart.
+    let gone = false;
+    const live = (m) => !gone && send(m);
+    const drip = () => {
+      if (gone || !chatDrips.has(id)) return;
+      for (const e of replay.splice(0, 16)) send({ op: "event", event: e });
+      if (replay.length) setTimeout(drip, 8);
+      else { chatDrips.delete(id); c.listeners.set(id, live); }
+    };
+    chatDrips.set(id, () => { gone = true; });
+    setTimeout(drip, 30);
     return id;
   },
   chat_reset: () => { for (const c of chats.values()) c.listeners.clear(); return null; },
-  chat_detach: ({ id }) => { for (const c of chats.values()) c.listeners.delete(id); return null; },
+  chat_detach: ({ id }) => { chatDrips.get(id)?.(); chatDrips.delete(id); for (const c of chats.values()) c.listeners.delete(id); return null; },
   chat_send: ({ surfaceId, text, sender, images }) => {
     const c = chatOf(surfaceId);
     const metas = chatImgMeta(images);
