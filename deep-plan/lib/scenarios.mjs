@@ -824,7 +824,8 @@ function expandBraces(s) {
 }
 // `text` is for a glob the shell does not expand (a heredoc body, a quoted
 // string): there a ** never stands for the data root folder itself (FLOOR,
-// ~/.claude), which glob libraries skip as hidden unless told otherwise.
+// ~/.claude) when it is hidden, as glob libraries skip it unless told
+// otherwise. An override whose floor is not hidden keeps the full rule.
 // So a JSDoc /** is no path, while ~/.claude/**, ~/.c*/** and
 // /**/.claude/deep-plan/sealed still reach the folder.
 function globHits(p, at, text = false) {
@@ -842,7 +843,10 @@ function segHits(s, at, text = false) {
   const below = path.relative(FLOOR(), SEALED_DIR).split(path.sep).filter(Boolean).length;
   return roots().some(r => {
     const rs = r.split("/").filter(Boolean);
-    const floorAt = text ? rs.length - 1 - below : -1;
+    // Only a hidden floor (~/.claude) is one a glob library skips; under an
+    // override whose parent is not hidden, text keeps the full rule.
+    const fi = rs.length - 1 - below;
+    const floorAt = text && fi >= 0 && rs[fi].startsWith(".") ? fi : -1;
     const m = (i, j) => {
       if (j === rs.length) return true;
       if (i === segs.length) return false;
