@@ -260,6 +260,11 @@ ok("took: hours", took(3_780_000) === "1h03m");
   ok("progress: a lane with no time starts where Claude's count puts it", b.lanes[0].start === 1_940_000, b.lanes[0].start);
   ok("progress: its elapsed runs on from there", elapsed(b.lanes[0], 2_005_000) === "1m05s", elapsed(b.lanes[0], 2_005_000));
   ok("progress: a lane Claude has not counted has no start", b.lanes[1].start === null);
+  // A line with no time of its own dates nothing: the page's clock would
+  // put a late-read (replayed) count's start too late.
+  ev({ kind: "tool_progress", tool_use_id: "a2", tool_name: "Agent", elapsed_s: 30, heartbeat: true });
+  const late = lanesOf(c.items.filter((x): x is Tool => x.k === "tool"), 2_005_000, opts);
+  ok("progress: a count with no time gives no start", late.lanes[1].start === null, late.lanes[1].start);
 }
 
 console.log(`chat lanes probe: ${pass} passed, ${fail} failed`);

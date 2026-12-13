@@ -155,7 +155,7 @@ export function isTestCommand(command: string): boolean {
 /** When a call began by Claude's latest tool_progress count, for a call
  *  with no time of its own (a resumed session's, an older relay's). */
 function progressStart(t: Tool): number | null {
-  return t.progress ? t.progress.at - t.progress.s * 1000 : null;
+  return t.progress?.at ? t.progress.at - t.progress.s * 1000 : null;
 }
 
 /** Milliseconds as the lanes say them: 48s, 1m12s, 1h03m. */

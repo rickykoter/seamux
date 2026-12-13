@@ -45,8 +45,9 @@ export type Tool = {
   /** The assistant message the call was in: calls Claude made together. */
   message?: string;
   /** How long it had run by Claude's own count, at its latest tool_progress
-   *  line (`s` seconds, said at `at` ms since the epoch). */
-  progress?: { s: number; at: number };
+   *  line (`s` seconds, said at `at` ms since the epoch; no `at` when the
+   *  line carried no time, so nothing is dated by when the page read it). */
+  progress?: { s: number; at?: number };
 };
 
 /** A Workflow run's agent, from task events' workflow progress. */
@@ -638,7 +639,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       // call this feed does not hold (yet) is let go.
       const t = findTool(c, str(e.tool_use_id));
       if (!t || (t.result && !t.task)) return;
-      t.progress = { s: num(e.elapsed_s), at: num(e.at) || Date.now() };
+      t.progress = { s: num(e.elapsed_s), ...(num(e.at) ? { at: num(e.at) } : {}) };
       touched(t.key);
       return;
     }
