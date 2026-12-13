@@ -276,7 +276,7 @@ pub fn post(kind: &str, title: &str, body: &str, ws: &str) -> bool {
 
 /// The kinds `seamux notify` posts: the note-file senders' kinds the app
 /// knows (notify_app.rs sent_note).
-pub const NOTIFY_KINDS: [&str; 5] = ["ship", "pr", "digest", "stale", "bosun"];
+pub const NOTIFY_KINDS: [&str; 6] = ["ship", "pr", "digest", "stale", "bosun", "scenarios"];
 
 /// `seamux notify --kind K --title T [--body B] [--ws W]`'s arguments:
 /// (kind, title, body, ws).

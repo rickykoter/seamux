@@ -74,6 +74,10 @@ pub enum NoteKind {
     /// A chat pane's claude exited on its own, from a note file its relay
     /// writes (crew_core::chat::relay).
     Chat,
+    /// A plan's sealed scenarios need the person: the judge hit an error, or
+    /// the writer's revisions wait to be answered, from a note file
+    /// `seamux notify --kind scenarios` writes (deep-plan lib/scenarios.mjs).
+    Scenarios,
 }
 
 impl NoteKind {
@@ -93,6 +97,7 @@ impl NoteKind {
             NoteKind::Bosun => "bosun",
             NoteKind::Ship => "ship",
             NoteKind::Chat => "chat",
+            NoteKind::Scenarios => "scenarios",
         }
     }
 
@@ -111,6 +116,7 @@ impl NoteKind {
             NoteKind::Bosun => "Blow",
             NoteKind::Ship => "Morse",
             NoteKind::Chat => "Bottle",
+            NoteKind::Scenarios => "Frog",
         }
     }
 }
@@ -274,6 +280,7 @@ pub fn sent_note(v: &Value, pane: &dyn Fn(&str) -> Option<PaneView>) -> Option<N
         "bosun" => NoteKind::Bosun,
         "ship" => NoteKind::Ship,
         "chat" => NoteKind::Chat,
+        "scenarios" => NoteKind::Scenarios,
         _ => return None,
     };
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -320,6 +327,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
                 NoteKind::Bosun => format!("{count} Bosun reports need you"),
                 NoteKind::Ship => format!("{count} PR watches need you"),
                 NoteKind::Chat => format!("{count} chats ended"),
+                NoteKind::Scenarios => format!("{count} plans' scenarios need you"),
             };
             // Each one's label is the part of its title before " · ".
             let mut names: Vec<&str> = Vec::new();
@@ -1171,6 +1179,16 @@ mod tests {
         let b = sent_note(&serde_json::json!({"kind": "ship", "title": "bosun-ux · watch found a red signal after the landing", "body": "x"}), &none).unwrap();
         let m = merge(vec![a, b]);
         assert_eq!((m[0].title.as_str(), m[0].body.as_str()), ("2 PR watches need you", "ship-watch, bosun-ux"));
+    }
+
+    #[test]
+    fn a_scenarios_note_is_its_own_banner_and_two_merge_by_plan() {
+        let none = |_: &str| None;
+        let a = sent_note(&serde_json::json!({"kind": "scenarios", "title": "coupons · the scenario judge hit an error", "body": "timed out after 900s", "ws": "W1"}), &none).unwrap();
+        assert_eq!((a.kind, a.kind.key(), a.kind.sound(), a.ws.as_str()), (NoteKind::Scenarios, "scenarios", "Frog", "W1"));
+        let b = sent_note(&serde_json::json!({"kind": "scenarios", "title": "checkout · 2 scenario revisions to answer", "body": "x"}), &none).unwrap();
+        let m = merge(vec![a, b]);
+        assert_eq!((m[0].title.as_str(), m[0].body.as_str()), ("2 plans' scenarios need you", "coupons, checkout"));
     }
 
     #[test]

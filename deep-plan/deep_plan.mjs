@@ -6747,6 +6747,12 @@ function scenarioSummary(slug) {
     last: v ? { at: v.at, pass: !!v.pass, full: !!v.full, threshold: th, met: scores.filter(s => s.score >= th).length, total: scores.length,
       failing: scores.filter(s => s.score < th).map(s => ({ id: s.id, title: s.title, score: s.score })) } : null,
     waiting: r.stale ? r.waiting : 0,
+    // After an amend the writer proposed nothing new, and the person
+    // confirms the scenarios as they are.
+    confirm: !!(r.stale && r.written && !r.waiting),
+    // The newest run's error (the judge did not answer, a harness did not
+    // come up), or "": the Wake puts it in Needs you until a run has none.
+    error: SCN.runError(newest).slice(0, 300),
   };
 }
 

@@ -63,6 +63,10 @@ export type ScenarioSum = {
   count: number;
   last: { at: string; pass: boolean; full: boolean; threshold: number; met: number; total: number; failing: { id: string; title: string; score: number }[] } | null;
   waiting: number;
+  /** After an amend the writer proposed nothing new: the person confirms them as they are. */
+  confirm?: boolean;
+  /** The newest run's error (the judge did not answer, a harness did not come up), or "". */
+  error?: string;
 };
 
 export type PlanRow = {
@@ -243,6 +247,17 @@ function prWhy(p: ShelfPr): string {
   return "needs you";
 }
 
+/** Why a plan's scenarios need the person, or "" when they do not. */
+export function scenariosWhy(sc: ScenarioSum | undefined): string {
+  if (!sc) return "";
+  const w = sc.waiting ?? 0;
+  const err = (sc.error ?? "").trim();
+  return [
+    w > 0 ? `${w} scenario revision${w === 1 ? "" : "s"} to answer` : sc.confirm ? "scenarios to confirm after an amend" : "",
+    err ? `the scenario judge hit an error: ${err.length > 120 ? `${err.slice(0, 119)}…` : err}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
 export function needsOf<R extends ShelfRow>(inp: Input<R>): Need[] {
   const out: Need[] = [];
   for (const p of inp.prs) {
@@ -261,14 +276,13 @@ export function needsOf<R extends ShelfRow>(inp: Input<R>): Need[] {
       out.push({ key: `needreview:${r.id}`, kind: "review", title: reviewName(r), id: r.id,
         findings: r.stage === "ask" ? r.addressed : r.closeIds.length, why: stageSaid(r) });
   }
-  // A plan whose scenarios have revisions waiting on the person: the
-  // scenarios page asks them to take or leave each one. Files at risk are
-  // not here: their rows say "at risk" on Files and Pictures.
+  // A plan whose scenarios wait on the person: the writer's revisions to
+  // take or leave, a mark to confirm after an amend, or a judge run that hit
+  // an error. Files at risk are not here: their rows say "at risk" on Files
+  // and Pictures.
   for (const p of inp.plans) {
-    const w = p.scenarios?.waiting ?? 0;
-    if (w > 0)
-      out.push({ key: `needplan:${p.slug}`, kind: "plan", title: p.title || p.slug, slug: p.slug,
-        why: `${w} scenario revision${w === 1 ? "" : "s"} to answer` });
+    const why = scenariosWhy(p.scenarios);
+    if (why) out.push({ key: `needplan:${p.slug}`, kind: "plan", title: p.title || p.slug, slug: p.slug, why });
   }
   return out;
 }
