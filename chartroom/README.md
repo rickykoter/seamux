@@ -95,6 +95,24 @@ element keeps its id; when the element is gone, the thread says so instead
 of landing on something else. **Pick** marks the chart chosen and records
 the decision.
 
+### In the regatta app's chat
+
+A chart also shows in the chat. When Claude makes, changes or reads a chart,
+or you name one with `@`, its card draws the latest version with a tab per
+option or view. Hold **Compare** (or `Space` on the preview) to see the
+version before. The card lists the threads, and you can reply, resolve or
+reopen them there. **Comment** pins the next click on the preview. What you
+do on the card is recorded as yours, the same as in the studio. Only the
+newest mention of a chart draws in full; earlier ones shrink to a line.
+Picking still happens only in the studio.
+
+When Claude answers in a thread, the chat shows a line naming the thread
+and its pin. When you comment in the studio while the chat is idle, a chip
+above the composer offers **Send to Claude**. Clicking it sends what you
+wrote (`chartroom news --claim`) as your message. Nothing is sent until you
+click. A visual Claude drew in the chat has **Keep as chart**, which asks
+for a kind and a title and makes it a chart.
+
 ## Where charts live
 
 In a git repo, charts sit in a hidden `.chartroom/` folder at the top of the

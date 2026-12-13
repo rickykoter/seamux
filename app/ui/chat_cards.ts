@@ -1616,6 +1616,20 @@ export class ChatCards {
     c.setLatest(!at || at === c.key);
   }
 
+  /** Chart `id`'s card under feed entry `key` (a visual kept as a chart). */
+  chartFor(id: string, key: string): HTMLElement {
+    const k = `${key}#chart:${id}`;
+    let c = this.cards.get(k);
+    if (!(c instanceof ChartCard)) {
+      c = new ChartCard(this.host);
+      this.keepCard(k, c);
+    }
+    const card = c as ChartCard;
+    card.show(id, key);
+    this.shape(card);
+    return card.el;
+  }
+
   /** The cards under a message that @-named charts, one a chart. */
   private refCards(it: Extract<Item, { k: "user" }>): ChartCard[] {
     const out: ChartCard[] = [];

@@ -31,6 +31,13 @@ export type ChatHost = {
   redraw(key: string): void;
   dock(): void;
   note(m: string): void;
+  /** Send `text` as the person's turn in chat pane `surface` now (a chip's
+   *  Send): rejects when the relay refuses it, and the caller keeps the text. */
+  say(surface: string, text: string): Promise<void>;
+  /** Put `text` in the composer, to edit and send. */
+  draft(text: string): void;
+  /** A chart's card, drawn under feed entry `key` (chat_cards.ts). */
+  chartCard(id: string, key: string): HTMLElement | null;
 };
 
 /** One swell of the Working sea, in seconds (chat.css --sea-t). */
@@ -67,6 +74,8 @@ export interface ChatExt {
   pills?(c: Chat): Node[];
   /** More of the status line below the feed. */
   status?(c: Chat): Node[];
+  /** Chips above the composer, beside the queue (the chart news chip). */
+  dockParts?(c: Chat): Node[];
   /** What goes with the next send besides its text (images), or null. A
    *  send with attachments may have no text. */
   attachments?(): { images: unknown[] } | null;
@@ -473,6 +482,8 @@ export class ChatView {
   outCard: (it: Item) => HTMLElement | null = () => null;
   /** Whether a promoted workflow card is actually visible on screen. */
   outCardVisible: (it: Tool) => boolean = () => false;
+  /** A chart's card under feed entry `key` (chat_rail gives chat_cards'). */
+  chartCard: (id: string, key: string) => HTMLElement | null = () => null;
   private feed = el("div", "chat-feed");
   private dock = el("div", "chat-dock");
   /** The oldest waiting card, pinned above the composer while it waits. */
@@ -484,6 +495,7 @@ export class ChatView {
   private old = el("div", "chat-gone chat-old");
   private held = el("p", "chat-held-line");
   private queueEl = el("div", "chat-queue");
+  private extDock = el("div", "chat-extdock");
   /** Shows and hides the queue (and its held line), which float over the
    *  feed's foot and cover what is there; hidden, it stays as this count. */
   private qToggle = el("button", "chat-qtoggle");
@@ -628,6 +640,9 @@ export class ChatView {
       redraw: (k) => this.redraw(k),
       dock: () => this.drawDock(),
       note: (m) => this.onNote(m),
+      say: (surface, text) => this.say(surface, text),
+      draft: (text) => this.draft(text),
+      chartCard: (id, key) => this.chartCard(id, key),
     });
     this.shell = new ShellPart(
       {
@@ -735,7 +750,7 @@ export class ChatView {
       if (!this.queueHidden.delete(this.surface)) this.queueHidden.add(this.surface);
       this.drawDock();
     });
-    this.floatEl.append(this.latest, this.gone, this.old, this.qToggle, this.held, this.queueEl);
+    this.floatEl.append(this.latest, this.gone, this.old, this.extDock, this.qToggle, this.held, this.queueEl);
     this.dock.append(this.floatEl, this.pinEl, this.statusEl, form, this.plugsEl);
     this.el.append(this.top, this.feed, this.dock);
     this.feed.addEventListener("scroll", () => {
@@ -2929,6 +2944,10 @@ export class ChatView {
       b.addEventListener("click", () => void this.restart());
       this.old.replaceChildren(el("span", "", quiet ? "This chat runs an older relay than the app." : "This chat runs an older relay than the app: restart it once Claude is idle."), b);
     }
+    // The plugins' chips (the studio's news): beside the queue, above the box.
+    const parts = this.surface && !c.gone ? (this.ext.dockParts?.(c) ?? []) : [];
+    if (parts.length || this.extDock.childNodes.length) this.extDock.replaceChildren(...parts);
+    this.extDock.hidden = !parts.length;
     // The queue: each message waiting, with a way to take it out, and after
     // a Stop a way to send it.
     const line = heldLine(c.queue);
@@ -3170,6 +3189,17 @@ export class ChatView {
     }
     this.sending = false;
     this.drawDock();
+  }
+
+  /** Send `text` as the person's turn, not through the box (what the
+   *  person typed there stays). Rejects with the relay's refusal. */
+  private async say(surface: string, text: string): Promise<void> {
+    if (!surface) throw new Error("This chat has ended");
+    if (surface === this.surface) {
+      if (this.box.disabled) throw new Error("This chat has ended");
+      this.toEnd();
+    }
+    await invoke("chat_send", { surfaceId: surface, text, sender: null });
   }
 
   private async op(cmd: string, args: Record<string, unknown>): Promise<void> {

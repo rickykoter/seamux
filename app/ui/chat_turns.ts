@@ -5,15 +5,16 @@
 // message; and Revert (with Undo) of a turn's files. The state is
 // chat_turns_model.ts; the git work is chat_turns_app.rs's.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { openPage } from "./panelinks";
 import { linkSheet } from "./sheet";
 import type { ChatExt, ChatHost } from "./chat";
-import type { Chat, ExtItem, Tool } from "./chat_model";
+import { settled, type Chat, type ExtItem, type Tool } from "./chat_model";
 import {
   chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, rangeText, reviewTitle, sizeText, snapNote, snapOf,
   stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGE_TYPES, SCOPES, STASH_KEY,
   atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REF_KINDS, USAGE_WARN,
-  visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath,
+  visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath, chartNewsLine, type ChartNews,
   type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_turns_model";
 import { piePart } from "./chat_glyphs";
@@ -90,6 +91,13 @@ const AT_ONCE = 2;
 const isCode = (t: string) => t === "add" || t === "del" || t === "ctx";
 
 const VISUAL_ICON = "M1.5 10.5h9M2.5 8.5v-2M5 8.5v-5M7.5 8.5v-3.5M10 8.5v-6";
+/** A chart, as chat_cards.ts draws it. */
+const CHART_ICON = "M2 10V6.5M5 10V3M8 10V5M10.5 10H1.5";
+/** A chat pane's studio news: the last peek, when it was asked, and what
+ *  the person dismissed (newsSig). */
+/** How long the news waits after the last hub:charts before it asks again. */
+const NEWS_SETTLE_MS = 600;
+type NewsState = { surface: string; cwd: string; tick: number; n: ChartNews | null; dismissed: string; sending: boolean; asking: boolean };
 
 /** One visual card, kept across redraws so its frame is not rebuilt: what
  *  it was drawn from, its parts, the served page's URL and its height. */
@@ -109,6 +117,22 @@ export function chatTurns(host: ChatHost): ChatExt {
   const cards = new Map<string, Card>();
   /** Visual cards by tool entry key. */
   const visuals = new Map<string, VisCard>();
+  /** The chart each visual was kept as, by tool entry key. */
+  const kept = new Map<string, string>();
+  /** The studio's news for each chat pane (chartroom news, a peek): what
+   *  the chip says, and what the person dismissed. */
+  const news = new Map<string, NewsState>();
+  // A comment in the studio (or a claim) moves the news: the next draw asks again.
+  let newsTick = 0;
+  let newsLater = 0;
+  void listen("hub:charts", () => {
+    // A burst (a version's panes, a reply and its status) asks once.
+    window.clearTimeout(newsLater);
+    newsLater = window.setTimeout(() => {
+      newsTick++;
+      host.dock();
+    }, NEWS_SETTLE_MS);
+  }).catch(() => {});
   // A visual's page says its height; the card whose frame sent it takes it.
   // The app no longer keeps a page: the card puts it again.
   window.addEventListener("message", (e) => {
@@ -1039,6 +1063,9 @@ export function chatTurns(host: ChatHost): ChatExt {
     if (had && had.sig === sig) {
       had.word.textContent = visualWord(v);
       had.el.classList.toggle("drawing", v.state === "drawing");
+      // Drawn now: it can be kept.
+      const keep = had.el.querySelector<HTMLButtonElement>(".turn-visual-keep");
+      if (keep) keep.disabled = v.state !== "shown" || !v.html;
       return had.el;
     }
     const card = el("figure", `turn-visual${v.state === "drawing" ? " drawing" : ""}${v.state === "refused" ? " refused" : ""}`);
@@ -1047,9 +1074,11 @@ export function chatTurns(host: ChatHost): ChatExt {
     const srcBtn = button("turn-review turn-visual-src-btn", "Source", `vis-src:${t.key}`, "Show the HTML Claude sent");
     srcBtn.setAttribute("aria-pressed", "false");
     const fullBtn = button("turn-review turn-visual-full", "Full size", `vis-full:${t.key}`, "Open the visual full size in the side column");
-    head.append(icon(VISUAL_ICON), el("span", "turn-visual-title", v.title), word, srcBtn, fullBtn);
+    const keepBtn = button("turn-review turn-visual-keep", "Keep as chart", `vis-keep:${t.key}`, "Make it a chartroom chart: comments, versions, and the studio");
+    head.append(icon(VISUAL_ICON), el("span", "turn-visual-title", v.title), word, keepBtn, srcBtn, fullBtn);
     const body = el("div", "turn-visual-body");
-    card.append(head, body);
+    const foot = el("div", "turn-visual-foot");
+    card.append(head, body, foot);
     const vc: VisCard = { sig, el: card, word, body, frame: null, src: null, srcBtn, fullBtn, url: "", h: had?.h ?? v.height, source: had?.source ?? false, put: () => {}, again: false };
     if (visuals.size >= VISUALS_KEPT) for (const [k, x] of visuals) if (!x.el.isConnected) visuals.delete(k);
     visuals.set(t.key, vc);
@@ -1114,7 +1143,179 @@ export function chatTurns(host: ChatHost): ChatExt {
       );
     });
     if (vc.source) showSource();
+    keepWire(t.key, v, keepBtn, foot);
     return card;
+  }
+
+  /** Keep as chart: ask the kind and the title in the card, then the app
+   *  makes the chart (chart_keep) and its card draws under the visual. */
+  function keepWire(key: string, v: Visual, keepBtn: HTMLButtonElement, foot: HTMLElement): void {
+    const showKept = (id: string) => {
+      keepBtn.hidden = true;
+      const line = el("p", "turn-keep-done", `Kept as chart ${id}`);
+      const chart = host.chartCard(id, key);
+      foot.replaceChildren(line, ...(chart ? [chart] : []));
+    };
+    const had = kept.get(key);
+    if (had) return showKept(had);
+    keepBtn.disabled = v.state !== "shown" || !v.html;
+    let keeping = false;
+    keepBtn.addEventListener("click", () => {
+      if (keeping || foot.querySelector(".turn-keep")) return;
+      const form = el("form", "turn-keep");
+      const kind = el("select", "turn-keep-kind");
+      kind.dataset.k = "vis-keep-kind";
+      kind.setAttribute("aria-label", "The chart's kind");
+      for (const [val, label] of [["ux", "A UI choice"], ["arch", "Architecture"], ["domain", "A domain model"]]) {
+        const o = el("option", "", label);
+        o.value = val;
+        kind.append(o);
+      }
+      const title = el("input", "turn-keep-title");
+      title.dataset.k = "vis-keep-title";
+      title.setAttribute("aria-label", "The chart's title");
+      title.value = v.title;
+      title.placeholder = "Title";
+      const go = button("turn-cbtn primary", "Keep", "vis-keep-go");
+      go.type = "submit";
+      const no = button("turn-cbtn", "Cancel", "vis-keep-no", "Esc");
+      const say = el("span", "turn-keep-say");
+      const cancel = () => {
+        // A keep in flight finishes first: its answer draws here.
+        if (keeping) return;
+        form.remove();
+        keepBtn.focus();
+      };
+      no.addEventListener("click", cancel);
+      form.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          cancel();
+        }
+      });
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const t = title.value.trim();
+        if (!t) {
+          say.textContent = "Give it a title.";
+          title.focus();
+          return;
+        }
+        if (keeping) return;
+        const c = host.chat();
+        keeping = true;
+        keepBtn.disabled = true;
+        go.disabled = no.disabled = true;
+        say.textContent = "Making the chart…";
+        void invoke<{ id: string }>("chart_keep", { cwd: c.cwd, html: v.html, title: t, kind: kind.value, session: c.session }).then(
+          (r) => {
+            keeping = false;
+            kept.set(key, r.id);
+            showKept(r.id);
+          },
+          (err) => {
+            keeping = false;
+            keepBtn.disabled = false;
+            go.disabled = no.disabled = false;
+            say.textContent = `Not kept: ${String(err)}`;
+          },
+        );
+      });
+      form.append(kind, title, go, no, say);
+      foot.append(form);
+      title.focus();
+      title.select();
+    });
+  }
+
+  // ---- the studio's news: the Send to Claude chip ----
+
+  /** The news's identity: a new comment makes a new chip after a dismiss. */
+  const newsSig = (n: ChartNews | null) => (n ? `${n.total}\n${n.charts.map((x) => `${x.id}:${x.count}`).join(",")}` : "");
+
+  /** The chip above the composer, while the chat is settled and the
+   *  person said something in the studio that no session heard yet. Send
+   *  claims it and sends it as the person's turn; nothing runs otherwise. */
+  function newsChip(c: Chat): Node[] {
+    const sf = host.surface();
+    if (!sf || !c.cwd) return [];
+    let st = news.get(sf);
+    if (!st || st.cwd !== c.cwd) {
+      st = { surface: sf, cwd: c.cwd, tick: -1, n: null, dismissed: "", sending: false, asking: false };
+      news.set(sf, st);
+    }
+    if (!settled(c)) return [];
+    if (st.tick !== newsTick && !st.asking) {
+      const s = st;
+      const tick = newsTick;
+      s.asking = true;
+      void invoke<ChartNews>("chat_chart_news", { cwd: c.cwd })
+        .then(
+          (n) => (s.n = n),
+          () => (s.n = null),
+        )
+        .finally(() => {
+          s.tick = tick;
+          s.asking = false;
+          host.dock();
+        });
+    }
+    const line = chartNewsLine(st.n);
+    if (!line || newsSig(st.n) === st.dismissed) return [];
+    const s = st;
+    const chip = el("div", "chat-q chat-news");
+    chip.setAttribute("role", "status");
+    const t = el("span", "chat-q-t", line);
+    t.title = s.n?.text ?? line;
+    const go = el("button", "chat-q-send", s.sending ? "Sending…" : "Send to Claude");
+    go.type = "button";
+    go.dataset.k = "news-send";
+    go.disabled = s.sending;
+    go.title = "Send what you wrote in the studio to Claude now, as your message";
+    go.addEventListener("click", () => void sendNews(s));
+    const x = el("button", "chat-q-x");
+    x.type = "button";
+    x.dataset.k = "news-x";
+    x.title = "Not now: the chip comes back when there is more";
+    x.setAttribute("aria-label", x.title);
+    x.append(icon("M3 3l6 6M9 3 3 9"));
+    x.addEventListener("click", () => {
+      s.dismissed = newsSig(s.n);
+      host.dock();
+    });
+    chip.append(icon(CHART_ICON), t, go, x);
+    return [chip];
+  }
+
+  async function sendNews(s: NewsState): Promise<void> {
+    if (s.sending) return;
+    s.sending = true;
+    host.dock();
+    let text = "";
+    try {
+      const r = await invoke<ChartNews & { claimed: boolean }>("chat_chart_send", { cwd: s.cwd });
+      if (!r.total || !r.text) {
+        host.note("Nothing new from the studio to send.");
+        return;
+      }
+      text = r.text;
+      await host.say(s.surface, text);
+    } catch (e) {
+      // Claimed but not sent: the words are the person's, so they land
+      // in the composer rather than being lost.
+      // Another chat shown meanwhile: its composer is not where they go;
+      // the words stay in the studio's threads either way.
+      if (text && host.surface() === s.surface) {
+        host.draft(text);
+        host.note(`Not sent (${String(e)}): what you wrote in the studio is in the composer.`);
+      } else host.note(`Not sent: ${String(e)}. What you wrote is still in the studio's threads.`);
+    } finally {
+      s.sending = false;
+      s.n = null;
+      s.tick = -1;
+      host.dock();
+    }
   }
 
   return {
@@ -1275,6 +1476,9 @@ export function chatTurns(host: ChatHost): ChatExt {
     status() {
       here();
       return drawUsage();
+    },
+    dockParts(c) {
+      return newsChip(c);
     },
     user(it) {
       const out: Node[] = [];

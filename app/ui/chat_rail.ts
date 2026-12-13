@@ -108,6 +108,7 @@ class ChatFlow {
     v.hasOutCard = (it) => cards.hasCard(it);
     v.outCard = (it) => cards.card(it);
     v.outCardVisible = (it) => cards.cardVisible(it);
+    v.chartCard = (id, key) => cards.chartFor(id, key);
     v.onState = (c, surface) => {
       // It comes at the end of every flush (every 100 ms while text streams):
       // nothing new, nothing to do; else at most one pass per SETTLE_MS.

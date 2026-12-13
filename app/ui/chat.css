@@ -314,6 +314,13 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-q .chat-q-send { background: var(--role-primary); color: var(--role-on-primary); border-color: var(--role-primary); font-weight: 600; }
 .chat-q .chat-q-x { min-width: 24px; min-height: 24px; padding: 2px 4px; display: grid; place-items: center; background: none; border-color: transparent; color: var(--ef-text-faint); }
 .chat-q .chat-q-x:hover { color: var(--ef-text); }
+/* The plugins' chips above the box (chat_turns.ts dockParts): the studio's
+   news, solid where a queued message is dashed. */
+.chat-extdock { display: flex; flex-direction: column; gap: 4px; }
+.chat-extdock[hidden] { display: none; }
+.chat-q.chat-news { border-style: solid; border-color: var(--role-attend); color: var(--ef-text); }
+.chat-q.chat-news > svg { flex: none; width: 12px; height: 12px; fill: none; stroke: var(--role-attend); stroke-width: 1.4; stroke-linecap: round; }
+.chat-q .chat-q-send:disabled { opacity: 0.6; cursor: default; }
 .chat-q button:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 /* One row of a fixed height, there even when it has nothing to say: the
    words come and go all through a turn, and a row that wrapped, or that

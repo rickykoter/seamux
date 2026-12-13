@@ -46,6 +46,16 @@
 .turn-cbtn.primary { background: var(--role-primary); border-color: var(--role-primary); color: var(--role-on-primary); }
 .turn-cbtn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .turn-cbtn:disabled { opacity: 0.55; cursor: default; }
+/* Keep as chart, under a visual: the kind and title asked inline, then the chart's card. */
+.turn-visual-foot { display: flex; flex-direction: column; gap: 6px; padding: 0 10px; }
+.turn-visual-foot:not(:empty) { padding: 8px 10px 10px; border-top: 1px solid var(--ef-line2); }
+.turn-visual-keep[hidden] { display: none; }
+.turn-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--fs-1); }
+.turn-keep-kind, .turn-keep-title { font: inherit; font-size: var(--fs-1); padding: 2px 6px; border-radius: 5px; border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text); }
+.turn-keep-title { flex: 1 1 180px; min-width: 0; }
+.turn-keep-kind:focus-visible, .turn-keep-title:focus { outline: 2px solid var(--role-focus); outline-offset: -1px; }
+.turn-keep-say:empty { display: none; }
+.turn-keep-say, .turn-keep-done { margin: 0; color: var(--ef-text-dim); }
 
 /* Chips in the composer: what goes with the next message. */
 .turn-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 6px; }
