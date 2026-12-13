@@ -1032,8 +1032,10 @@ export class ChatView {
     }
     this.revealDue = false;
     this.unhold();
-    // The rail redraws for this chat now, with it, then the feed (which the
-    // rail's height moves) goes to its end.
+    // The dock and the rail redraw for this chat now, with it, then the feed
+    // (which their heights move) goes to its end.
+    this.dirtyState = false;
+    this.drawDock();
     this.onState(this.c, this.surface);
     this.stickToEnd();
     const g = this.ghost;
@@ -1352,7 +1354,9 @@ export class ChatView {
     // The status line's word follows the running tool, which a tool call or
     // result changes without changing the chat's state.
     const busy = this.c.running && !pinnedWaiting(this.c) ? busyWord(this.c) : "";
-    if (this.dirtyState || busy !== this.busy) {
+    // A held chat's dock waits for the reveal too: its replay would flip it
+    // through states (running, a note, a card) the person never needs.
+    if (this.holdTo === null && (this.dirtyState || busy !== this.busy)) {
       this.dirtyState = false;
       this.drawDock();
     }
