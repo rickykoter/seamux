@@ -90,12 +90,17 @@ fn name(t: &Tile) -> String {
 }
 
 /// The build the Claude in pane `surface` runs, as the kernel holds it.
-/// None when tmux, ps or lsof could not say.
+/// Ok(None) when the pane is gone or runs no Claude (it quit to the shell);
+/// Err when tmux, ps or lsof could not say this time.
+fn read_exe(t: &TmuxBackend, surface: &str) -> Result<Option<PathBuf>, ()> {
+    let Some(target) = t.target(surface).map_err(|_| ())? else { return Ok(None) };
+    let (_, tty) = crew_core::backend::tmux::main_pane(&target).ok_or(())?;
+    let Some(&pid) = cu::claude_pids(&tty).ok_or(())?.first() else { return Ok(None) };
+    cu::exe_of(pid).map(Some).ok_or(())
+}
+
 fn exe_in(t: &TmuxBackend, surface: &str) -> Option<PathBuf> {
-    let target = t.target(surface).ok()??;
-    let (_, tty) = crew_core::backend::tmux::main_pane(&target)?;
-    let pid = *cu::claude_pids(&tty)?.first()?;
-    cu::exe_of(pid)
+    read_exe(t, surface).ok().flatten()
 }
 
 /// A line in the notification log (the board's footer, the app's search).
@@ -164,9 +169,13 @@ fn tick(app: &AppHandle) {
                 c.failed.push(Row { pane: id, name: name(tile), why: "its restart failed".into() });
                 continue;
             }
-            // No Claude process to read (it quit to the shell, or ps failed
-            // this once): nothing to restart now, but keep the record.
-            let Some(e) = exe_in(&t, &tile.surface) else { unread += 1; continue };
+            let e = match read_exe(&t, &tile.surface) {
+                Ok(Some(e)) => e,
+                // No Claude runs there (it quit to the shell): nothing to move.
+                Ok(None) => continue,
+                // tmux, ps or lsof failed this once: keep the record for the next look.
+                Err(()) => { unread += 1; continue }
+            };
             if !cu::stale(&e, Path::new(&r.exe)) {
                 continue;
             }
