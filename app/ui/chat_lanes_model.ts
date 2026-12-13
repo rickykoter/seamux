@@ -152,6 +152,12 @@ export function isTestCommand(command: string): boolean {
   return TESTS.test(command);
 }
 
+/** When a call began by Claude's latest tool_progress count, for a call
+ *  with no time of its own (a resumed session's, an older relay's). */
+function progressStart(t: Tool): number | null {
+  return t.progress ? t.progress.at - t.progress.s * 1000 : null;
+}
+
 /** Milliseconds as the lanes say them: 48s, 1m12s, 1h03m. */
 export function took(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -219,7 +225,7 @@ function agentState(t: Tool, waiting?: Set<string>): LaneState {
 function agentLane(t: Tool, summarize: Summarize, waiting?: Set<string>): Lane {
   const state = agentState(t, waiting);
   const calls = ownCalls(t).map((c) => callMark(c, summarize));
-  const start = t.task?.startedAt ?? t.at ?? null;
+  const start = t.task?.startedAt ?? t.at ?? progressStart(t);
   // A call with a task ends with its task: a background agent's call
   // returned at its launch. Failing a time, its own last call's.
   const seen = ownCalls(t).map((c) => c.doneAt ?? c.at).filter((x): x is number => typeof x === "number");
@@ -337,7 +343,7 @@ export function lanesOf(
       if (!ls.length) {
         const own = agentState(t, opts.waiting);
         const state: LaneState = own === "running" ? "queued" : own;
-        const start = t.task?.startedAt ?? t.at ?? null;
+        const start = t.task?.startedAt ?? t.at ?? progressStart(t);
         lanes.push({
           key: `${t.key}:run`, label: t.task?.workflowName || String(t.input.description || "Workflow"), type: "workflow",
           state, start, end: ENDED.has(state) ? (t.task?.end ?? null) : null,

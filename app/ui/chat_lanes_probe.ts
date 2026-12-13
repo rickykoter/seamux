@@ -245,5 +245,22 @@ ok("took: hours", took(3_780_000) === "1h03m");
   ok("milestones: the last action is the last call", l.last.startsWith("Agent nested"), l.last);
 }
 
+// A call with no time of its own (an older relay, a resumed session) is
+// started by Claude's tool_progress count.
+{
+  const c = fresh();
+  let seq = 0;
+  const ev = (e: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, ...e } as Ev });
+  ev({ kind: "message_start", message_id: "m" });
+  ev({ kind: "tool_call", id: "a1", name: "Agent", input: { description: "Review" }, message_id: "m" });
+  ev({ kind: "tool_call", id: "a2", name: "Agent", input: { description: "Map" }, message_id: "m" });
+  ev({ kind: "tool_progress", tool_use_id: "a1", tool_name: "Agent", elapsed_s: 60, heartbeat: true, at: 2_000_000 });
+  const tools = c.items.filter((x): x is Tool => x.k === "tool");
+  const b = lanesOf(tools, 2_005_000, opts);
+  ok("progress: a lane with no time starts where Claude's count puts it", b.lanes[0].start === 1_940_000, b.lanes[0].start);
+  ok("progress: its elapsed runs on from there", elapsed(b.lanes[0], 2_005_000) === "1m05s", elapsed(b.lanes[0], 2_005_000));
+  ok("progress: a lane Claude has not counted has no start", b.lanes[1].start === null);
+}
+
 console.log(`chat lanes probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

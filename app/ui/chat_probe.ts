@@ -928,5 +928,31 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("context: compaction shrinks the ring to what it left", contextGauge(c.usage)?.label === "20k", c.usage);
 }
 
+// tool_progress: Claude's count of how long a call has run. It draws
+// nothing of its own; the call's fold says it.
+{
+  const c = fresh();
+  let seq = 0;
+  const ev = (e: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, ...e } as Ev });
+  ev({ kind: "message_start", message_id: "m" });
+  ev({ kind: "tool_call", id: "b1", name: "Bash", input: { command: "sleep 90" }, message_id: "m" });
+  ev({ kind: "tool_call", id: "a1", name: "Agent", input: { description: "Review" }, message_id: "m" });
+  ev({ kind: "task", phase: "started", task_id: "t1", tool_use_id: "a1", description: "Review", task_type: "local_agent" });
+  const tool = (id: string) => c.items.find((x): x is Tool => x.k === "tool" && x.id === id)!;
+  ok("progress: a running call says no time before Claude counts it", toolState(tool("b1")).word === "running");
+  ev({ kind: "tool_progress", tool_use_id: "b1", tool_name: "Bash", elapsed_s: 12, at: 1_000_000 });
+  ok("progress: a running call says how long by Claude's count", toolState(tool("b1")).word === "running · 12s", toolState(tool("b1")));
+  ok("progress: it keeps when Claude said it", tool("b1").progress?.at === 1_000_000);
+  ev({ kind: "tool_progress", tool_use_id: "a1", tool_name: "Agent", elapsed_s: 60, heartbeat: true });
+  ok("progress: a heartbeat times its Agent call", toolState(tool("a1")).word === "running · 1m00s", toolState(tool("a1")));
+  ev({ kind: "tool_progress", tool_use_id: "a1", tool_name: "Agent", elapsed_s: 3725, heartbeat: true });
+  ok("progress: hours", toolState(tool("a1")).word === "running · 1h02m", toolState(tool("a1")));
+  ev({ kind: "tool_progress", tool_use_id: "nope", tool_name: "Bash", elapsed_s: 5 });
+  ok("progress: none of it is drawn raw", !c.items.some((x) => x.k === "raw"), c.items.map((x) => x.k));
+  ev({ kind: "tool_result", tool_use_id: "b1", content: "", is_error: false });
+  ev({ kind: "tool_progress", tool_use_id: "b1", tool_name: "Bash", elapsed_s: 99 });
+  ok("progress: a late line does not move a finished call", tool("b1").progress?.s === 12 && toolState(tool("b1")).word === "done");
+}
+
 console.log(`chat probe: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
