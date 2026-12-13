@@ -983,6 +983,12 @@ export class ChatView {
     g.append(...f.childNodes);
     f.after(g);
     g.scrollTop = top;
+    // The pane may put this view back on the page right after show (a
+    // workspace switch does), which resets a scroll: set it again before
+    // the first paint.
+    requestAnimationFrame(() => {
+      g.scrollTop = top;
+    });
     return g;
   }
 
