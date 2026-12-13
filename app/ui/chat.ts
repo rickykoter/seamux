@@ -872,7 +872,7 @@ export class ChatView {
     this.cwd = cwd;
     if (surface === this.surface) return;
     const ghost = this.takeGhost();
-    this.stop();
+    this.stop(true);
     this.ghost = ghost;
     this.hold();
     this.surface = surface;
@@ -884,7 +884,8 @@ export class ChatView {
     this.attach();
   }
 
-  stop(): void {
+  /** Let go of the shown chat; `swapping` when show takes another next. */
+  stop(swapping = false): void {
     this.gen++;
     this.detach();
     clearTimeout(this.retry);
@@ -946,7 +947,14 @@ export class ChatView {
     this.drawLatest();
     this.box.value = "";
     this.drawDock();
-    this.onState(this.c, this.surface);
+    // Another chat swapping in: what follows the chat (the phase rail) keeps
+    // showing the outgoing one until the new one is revealed.
+    if (!swapping) this.onState(this.c, this.surface);
+  }
+
+  /** Whether a chat swapping in is still held hidden. */
+  holding(): boolean {
+    return this.holdTo !== null;
   }
 
   focus(): void {
@@ -1023,8 +1031,11 @@ export class ChatView {
       return;
     }
     this.revealDue = false;
-    this.stickToEnd();
     this.unhold();
+    // The rail redraws for this chat now, with it, then the feed (which the
+    // rail's height moves) goes to its end.
+    this.onState(this.c, this.surface);
+    this.stickToEnd();
     const g = this.ghost;
     this.ghost = null;
     if (!g) return;
@@ -1136,7 +1147,8 @@ export class ChatView {
       const act = tk && this.itemInAct.has(key) ? this.actEls.get(tk) : undefined;
       const guard = was ?? act;
       const pressedIn = !!this.pressed && ((!!was && was.contains(this.pressed)) || (!!act && act.contains(this.pressed)));
-      if ((guard && now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS) || pressedIn) {
+      // A held feed (a chat swapping in) is not seen: no need to spare it.
+      if ((guard && this.holdTo === null && now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS) || pressedIn) {
         later = true;
         continue;
       }
