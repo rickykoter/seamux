@@ -465,6 +465,10 @@ export class ShellPart {
         its[(k + (e.key === "ArrowDown" ? 1 : its.length - 1)) % its.length]?.focus();
       }
     });
+    // A press keeps focus where it is: WebKit does not focus a pressed
+    // button, so focus would leave the menu for nothing, its focusout would
+    // close it, and the click would land on nothing.
+    m.addEventListener("mousedown", (e) => e.preventDefault());
     m.addEventListener("focusout", (e) => {
       if (!m.contains(e.relatedTarget as Node)) this.closeMenu();
     });
