@@ -118,6 +118,9 @@
 .chat-code-box:hover > .chat-copy, .chat-code-box:focus-within > .chat-copy { opacity: 1; }
 .chat-copy:hover { color: var(--ef-text); }
 .chat-copy:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+/* Touch (density.ts): Copy is always there, in the language's place. */
+:root[data-density="touch"] .chat-code-box > .chat-copy { opacity: 1; }
+:root[data-density="touch"] .chat-code-box > .chat-code-lang { opacity: 0; }
 /* Code on its own ground in every theme (the terminal's is the page's own
    white in light), with an edge. */
 .chat-code, .chat-raw { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--ef-line); border-radius: 8px; background: var(--ef-bg-dim); color: var(--ef-text); font: var(--fs-2)/1.55 var(--ef-mono); overflow-x: auto; white-space: pre; }

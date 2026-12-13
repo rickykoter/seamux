@@ -18,6 +18,11 @@
 //             did before densities (the audit in the touch-density plan)
 //   touch     at Touch the top bar's controls and the band's are 44px to a
 //             finger
+//   reveal    at Touch the board card's ⋯, Radar's Open, the Share chip and a
+//             code block's Copy show with no pointer near them; at
+//             Comfortable they wait for it, as before
+//   menu      a right click on a board card (mactouch's long press) opens
+//             its ⋯ menu instead of the system's, at any density
 //   targets   at Touch every control in each demo view takes a finger in
 //             44px each way, apart from what KNOWN lists; and the top bar
 //             keeps to one line in a window 1100px wide
@@ -87,6 +92,50 @@ export const targets = (page) =>
     walk(document, "app");
     return out;
   }, CONTROLS);
+
+/** How strongly each hover-only action shows with the pointer away from it:
+ *  the board card's ⋯, Radar's Open, the Share chip, a code block's Copy. */
+async function reveals(page, url) {
+  const got = {};
+  await show(page, url, "dock");
+  await page.mouse.move(700, 20); // the top bar: near none of them
+  await page.waitForTimeout(200);
+  // The demo's cards all carry verbs, and a ⋯ with verbs always shows; one
+  // without (the app's Hide menu alone) is what waits for hover.
+  got.tk = await page.evaluate(() => {
+    const tk = document.querySelector(".dock-board-host")?.shadowRoot?.querySelector(".row .tk");
+    if (!tk) return null;
+    const had = tk.classList.contains("tkv");
+    tk.classList.remove("tkv");
+    const r = tk.getBoundingClientRect();
+    const o = r.width ? Number(getComputedStyle(tk).opacity) : 0;
+    if (had) tk.classList.add("tkv");
+    return o;
+  });
+  got.share = await page.evaluate(() => {
+    const c = document.querySelector(".share-chip:not([hidden])");
+    return c ? Number(getComputedStyle(c).opacity) : null;
+  });
+  // No demo view shows a reply with code, so one is drawn the way chat.ts draws it.
+  got.copy = await page.evaluate(() => {
+    const box = document.createElement("div");
+    box.className = "chat-code-box";
+    box.style.position = "relative";
+    box.innerHTML = '<pre class="chat-code"><code>npm test</code></pre><span class="chat-code-lang">sh</span><button class="chat-copy" type="button">Copy</button>';
+    document.body.append(box);
+    const o = Number(getComputedStyle(box.querySelector(".chat-copy")).opacity);
+    box.remove();
+    return o;
+  });
+  await show(page, url, "radar");
+  await page.mouse.move(700, 20); // the top bar: near none of them
+  await page.waitForTimeout(200);
+  got.open = await page.evaluate(() => {
+    const o = document.querySelector(".radar-open:not(.keep)");
+    return o ? Number(getComputedStyle(o).opacity) : null;
+  });
+  return got;
+}
 
 /** Show a view as touch_probe measures it. */
 async function show(page, url, view) {
@@ -215,6 +264,37 @@ export async function touchChecks(url) {
     if (!(await waitDensity(page, "comfortable"))) fail.push(`auto: with the panel set to another display, the MP161 still gives ${(await state(page)).density}`);
     await page.evaluate(() => localStorage.removeItem("seamux.density.panel"));
 
+    // reveal
+    for (const [d, shown] of [["comfortable", false], ["touch", true]]) {
+      await page.evaluate((d) => localStorage.setItem("seamux.density", d), d);
+      const got = await reveals(page, url);
+      for (const [k, name] of [["tk", "the board card's ⋯"], ["open", "Radar's Open"], ["share", "the Share chip"], ["copy", "a code block's Copy"]]) {
+        if (got[k] === null) { fail.push(`reveal: no ${name} to look at on the demo`); continue; }
+        if (shown && got[k] !== 1) fail.push(`reveal: at Touch ${name} shows at ${got[k]} with no pointer near it, not 1`);
+        if (!shown && got[k] >= 1) fail.push(`reveal: at Comfortable ${name} shows at full strength with no pointer near it; it should wait for hover`);
+      }
+    }
+
+    // menu
+    for (const d of ["comfortable", "touch"]) {
+      await page.evaluate((d) => localStorage.setItem("seamux.density", d), d);
+      await show(page, url, "dock");
+      const res = await page.evaluate(() => {
+        const root = document.querySelector(".dock-board-host")?.shadowRoot;
+        const row = [...(root?.querySelectorAll("#rows .row") ?? [])].find((r) => r.querySelector(":scope > .top .tk"));
+        if (!row) return null;
+        const nm = row.querySelector(":scope > .top .nm") ?? row;
+        const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2, clientX: 40, clientY: 40 });
+        const went = nm.dispatchEvent(ev);
+        return { open: row.classList.contains("tkopen"), prevented: !went };
+      });
+      if (!res) fail.push(`menu: no board card with a ⋯ at ${d}`);
+      else {
+        if (!res.open) fail.push(`menu: at ${d} a right click on a card did not open its ⋯ menu`);
+        if (!res.prevented) fail.push(`menu: at ${d} a right click on a card let the system's menu open too`);
+      }
+    }
+
     // targets
     await page.evaluate(() => { localStorage.setItem("seamux.density", "touch"); });
     const small = await measure(url, page);
@@ -259,7 +339,7 @@ async function main() {
     console.log(`touch: FAIL (${fail.length}):`);
     for (const f of fail) console.log(`  - ${f}`);
     process.exitCode = 1;
-  } else console.log("touch: ok (setting, auto, reach, baseline, touch, targets)");
+  } else console.log("touch: ok (setting, auto, reach, baseline, touch, reveal, menu, targets)");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

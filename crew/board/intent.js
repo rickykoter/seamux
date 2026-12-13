@@ -57,7 +57,7 @@ function __boardIntent(cfg) {
   // newer handler, and the check inside the listener retires the older one --
   // which is why removeEventListener is not needed (and not possible: the old
   // function is not reachable from here).
-  var V = "26";
+  var V = "27";
   // In a page of its own, or (cfg.root) inside the regatta app's page: cfg.root
   // holds its elements, cfg.mount takes its toast and styles, and cfg.app
   // carries what a frame sends by postMessage and fetch (tell, act, listen).
@@ -514,6 +514,22 @@ function __boardIntent(cfg) {
       if (!k) return;
       ev.preventDefault();
       k.click();
+    });
+    // A right click on a card opens its ⋯ menu in place of the system's
+    // (mactouch sends a long press on the touch panel as a right click, so
+    // this is the panel's long-press menu too). A card without a ⋯ keeps
+    // the system's menu.
+    host.addEventListener("contextmenu", function (ev) {
+      // board_probe's stand-in host hands every event to every listener.
+      if (ev.type !== "contextmenu" || host.getAttribute("data-intent") !== V) return;
+      var row = ev.target.closest && ev.target.closest(".row");
+      if (!row) return;
+      var top = null;
+      for (var i = 0; i < row.children.length; i++) if (row.children[i].classList.contains("top")) { top = row.children[i]; break; }
+      var tk = top && top.querySelector(".tk");
+      if (!tk) return;
+      ev.preventDefault();
+      if (!row.classList.contains("tkopen")) tk.click();
     });
     host.addEventListener("click", function (ev) {
       // A listener from a superseded version stands down instead of acting, so

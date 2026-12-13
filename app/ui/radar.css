@@ -216,6 +216,8 @@
 :root[data-density="touch"] :is(.radar-row, .radar-jump, .radar-back, .radar-more, .radar-open, .radar-tool, .radar-repo) { min-height: var(--tap); box-sizing: border-box; }
 :root[data-density="touch"] :is(.radar-open, .radar-tool) { min-width: var(--tap); }
 :root[data-density="touch"] .radar-open { padding: 0 16px; border-radius: 8px; }
+/* Touch: Open is always there, not waiting for the pointer on its row. */
+:root[data-density="touch"] .radar-open:not(.keep) { opacity: 1; }
 .radar-caret { color: var(--muted); width: 10px; display: inline-block; }
 .radar-count { margin-left: auto; font-size: var(--fs-1); color: var(--muted); white-space: nowrap; flex: none; }
 .radar-count.hot { color: var(--bad-t); font-weight: 600; }
