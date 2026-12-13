@@ -234,7 +234,8 @@
          oklab: in oklch the near-grey ground has no hue to hold, so even 4% took
          the colour's whole hue and read brown. Faint enough that
          every word on them keeps 4.5:1; plain where there is no colour. */
-      .sheet { --head-base: var(--bg); --head: var(--head-base); --head-mix: 14%; }
+      :is(.sheet, .dock-band) { --head-base: var(--bg); }
+      .sheet { --head: var(--head-base); --head-mix: 14%; }
       .sheet.ws-near-attend { --head-mix: 9%; }
       /* Daylight's scrim and shadows are warm, as its board's are: a cool grey over cream reads olive. */
       :root[data-daylight] { --scrim: rgba(60, 50, 20, 0.2); --shade: rgba(60, 50, 20, 0.16); }
@@ -244,8 +245,8 @@
       :root[data-theme="light"] .sheet { --head-mix: 6%; }
       /* Light (not Daylight): the column headers are chrome too, a step of
          grey off the white page, as dark's are a step off its ground. */
-      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]):not([data-daylight]) .sheet { --head-base: var(--strip); } }
-      :root[data-theme="light"]:not([data-daylight]) .sheet { --head-base: var(--strip); }
+      @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]):not([data-daylight]) :is(.sheet, .dock-band) { --head-base: var(--strip); } }
+      :root[data-theme="light"]:not([data-daylight]) :is(.sheet, .dock-band) { --head-base: var(--strip); }
       :root[data-theme="light"] .sheet.ws-near-attend { --head-mix: 4%; }
       .sheet[style*="--ws-raw"] {
         --head: color-mix(in oklab, oklch(from var(--ws) l min(c, 0.07) h) var(--head-mix), var(--head-base));
