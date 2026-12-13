@@ -18,8 +18,11 @@
 //             did before densities (the audit in the touch-density plan)
 //   touch     at Touch the top bar's controls and the band's are 44px to a
 //             finger
+//   targets   at Touch every control in each demo view takes a finger in
+//             44px each way, apart from what KNOWN lists; and the top bar
+//             keeps to one line in a window 1100px wide
 import { fileURLToPath } from "node:url";
-import { startServer, launch } from "./shoot.mjs";
+import { startServer, launch, openApp } from "./shoot.mjs";
 
 /** Comfortable's sizes, as the app measured before densities: [selector,
  *  width or null for any, height]. */
@@ -39,6 +42,77 @@ export const TOUCH = ["#strip .tab", "#appearance", "#density", ".tuck-chip", ".
 const TAP = 44;
 
 const WAIT = 5000;
+
+/** The demo views whose every control is measured at Touch (shoot.mjs's). */
+export const TARGET_VIEWS = ["dock", "wake", "lookout", "bosun", "palette", "newws", "radar"];
+
+/** Controls still under 44px at Touch, each "where/class" with why. It may
+ *  only shrink: a listed control that measures 44px now fails, so delete it. */
+export const KNOWN = {
+  "app/dock-grip": "the Dock's splitter: the plan's splitter step widens it to a 24px grip that also takes a one-finger stroke",
+  "app/sheet-divider": "the chat's splitter: the same step as the Dock's",
+  "app/radar-label": "a folder's name drawn on Radar's scope, packed among the others; the same folder is a 44px row in the list beside it",
+};
+
+/** What counts as a control. */
+const CONTROLS = "button, a[href], [role=button], [role=tab], [role=menuitem], input:not([type=hidden]), select, summary, [tabindex]:not([tabindex='-1'])";
+
+/** Every visible control in the page and in each shadow root, with the hit
+ *  area a finger gets on it: how far left, right, up and down of its centre a
+ *  press still lands on it (or on the label that holds it). */
+export const targets = (page) =>
+  page.evaluate((SEL) => {
+    const out = [];
+    const walk = (root, where) => {
+      for (const el of root.querySelectorAll(SEL)) {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        if (!r.width || !r.height || cs.visibility === "hidden" || cs.display === "none" || cs.pointerEvents === "none") continue;
+        if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
+        if (el.closest("[inert], [aria-hidden=true]") || el.classList.contains("xterm-helper-textarea")) continue;
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const doc = el.getRootNode();
+        const on = (x, y) => {
+          const t = (doc.elementFromPoint ? doc : document).elementFromPoint(x, y);
+          return !!t && (t === el || el.contains(t) || !!t.closest?.("label")?.contains(el));
+        };
+        if (!on(cx, cy)) continue; // under something else (a dialog, a menu): not reachable here
+        const reach = (dx, dy) => { let n = 0; while (n < 40 && on(cx + dx * (n + 1), cy + dy * (n + 1))) n++; return n; };
+        const cls = String(el.className?.baseVal ?? el.className ?? "").split(" ").filter(Boolean)[0] || el.tagName.toLowerCase();
+        const name = (el.getAttribute("aria-label") || el.title || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+        out.push({ key: `${where}/${cls}`, name, w: reach(-1, 0) + reach(1, 0) + 1, h: reach(0, -1) + reach(0, 1) + 1 });
+      }
+      for (const el of root.querySelectorAll("*")) if (el.shadowRoot) walk(el.shadowRoot, "board");
+    };
+    walk(document, "app");
+    return out;
+  }, CONTROLS);
+
+/** Show a view as touch_probe measures it. */
+async function show(page, url, view) {
+  if (view === "radar") {
+    await openApp(page, "dock", { url });
+    await page.locator('#strip .tab[data-tab="radar"]').click();
+    await page.locator(".radar-card .radar-name").first().waitFor({ timeout: WAIT });
+    await page.waitForTimeout(600);
+  } else await openApp(page, view, { url });
+}
+
+/** Measure every view at Touch: each control class under 44px, with its
+ *  smallest hit area and the views it showed in. */
+export async function measure(url, page) {
+  const small = new Map();
+  for (const view of TARGET_VIEWS) {
+    await show(page, url, view);
+    for (const t of await targets(page)) {
+      if (t.w >= TAP && t.h >= TAP) continue;
+      const e = small.get(t.key) ?? { n: 0, w: 99, h: 99, name: t.name, views: new Set() };
+      e.n++; e.w = Math.min(e.w, t.w); e.h = Math.min(e.h, t.h); e.views.add(view);
+      small.set(t.key, e);
+    }
+  }
+  return small;
+}
 
 /** The root's density, the button's choice, the saved value and the board host's. */
 const state = (page) =>
@@ -141,6 +215,31 @@ export async function touchChecks(url) {
     if (!(await waitDensity(page, "comfortable"))) fail.push(`auto: with the panel set to another display, the MP161 still gives ${(await state(page)).density}`);
     await page.evaluate(() => localStorage.removeItem("seamux.density.panel"));
 
+    // targets
+    await page.evaluate(() => { localStorage.setItem("seamux.density", "touch"); });
+    const small = await measure(url, page);
+    for (const [key, e] of small) {
+      if (!KNOWN[key]) fail.push(`targets: ${key} ("${e.name}") takes a finger in ${e.w}x${e.h} at Touch, under ${TAP}px (${[...e.views].join(", ")})`);
+    }
+    for (const key of Object.keys(KNOWN)) if (!small.has(key)) fail.push(`targets: ${key} takes 44px now: delete it from KNOWN in touch_probe.mjs`);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await load(page, url);
+    for (const tab of ["Dock", "Lookout", "Radar", "Bosun"]) {
+      const view = tab.toLowerCase();
+      await page.locator("#strip .tab", { hasText: tab }).first().click();
+      await page.waitForTimeout(800);
+      const bar = await page.evaluate(() => {
+        const h = document.querySelector("body > header");
+        const kids = [...h.querySelectorAll("#strip .tab, #deck, .tuck-chip, #density, #appearance, #conn")].filter((e) => e.getClientRects().length);
+        const mids = new Set(kids.map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }));
+        const over = kids.filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.id || e.className);
+        const want = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar-h"));
+        return { h: Math.round(h.getBoundingClientRect().height), want, lines: mids.size, over, scroll: h.scrollWidth > h.clientWidth + 1 };
+      });
+      if (bar.h !== bar.want || bar.lines > 1 || bar.over.length || bar.scroll) fail.push(`targets: at 1100px on ${view} the top bar does not keep to one line (${JSON.stringify(bar)})`);
+    }
+    await page.evaluate(() => localStorage.removeItem("seamux.density"));
+
     for (const e of errors) fail.push(`page: ${e.split("\n")[0]}`);
   } finally {
     await browser.close();
@@ -160,7 +259,7 @@ async function main() {
     console.log(`touch: FAIL (${fail.length}):`);
     for (const f of fail) console.log(`  - ${f}`);
     process.exitCode = 1;
-  } else console.log("touch: ok (setting, auto, reach, baseline, touch)");
+  } else console.log("touch: ok (setting, auto, reach, baseline, touch, targets)");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

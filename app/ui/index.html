@@ -568,10 +568,20 @@
       .sheet-chat-sessions .sheet-btn:not(.primary)[aria-pressed="true"] svg,
       .sheet-chat-sessions .sheet-chat-tty.on svg { color: var(--accent-t); }
       .sheet-chat-sessions .sheet-wake-btn.waiting { color: var(--ask-t); border-color: var(--ask); }
-      @media (pointer: coarse) {
-        .sheet-chat-sessions .sheet-btn, .sheet-chat-tab, .sheet-chat-tabs-nav { min-height: 44px; min-width: 44px; }
-        .sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess { min-height: 44px; }
+      /* Touch (density.ts): every control in the pane's header row and the
+         side column's strip is 44px to a finger, by its padding; the marks
+         keep their size. The rows grow to hold them, and the Dock band
+         (newws.css) grows with them, so the three columns still start on one
+         line. Menus' items too. */
+      :root[data-density="touch"] :is(.sheet-btn, .sheet-btn.icon, .sheet-chat-sessions .sheet-btn, .sheet-chat-sessions .sheet-btn.icon,
+          .sheet-chat-tab, .sheet-tab, .sheet-tab-more, .sheet-kin-btn, .sheet-kin-chip) {
+        min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; justify-content: center;
       }
+      :root[data-density="touch"] .sheet-chat-tabs-nav { height: var(--tap); width: var(--tap); }
+      :root[data-density="touch"] :is(.sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess, .sheet-tabmenu-item, .menu-item) { min-height: var(--tap); }
+      :root[data-density="touch"] .sheet-chat-sessions { padding: 2px 5px; min-height: calc(var(--tap) + 5px); }
+      :root[data-density="touch"] .sheet-tabs { padding: 2px 8px; }
+      :root[data-density="touch"] .sheet-ws { min-height: var(--tap); }
       .sheet-chat-note:empty { display: none; }
       .sheet-chat-note { padding: 0 12px 6px; font-size: var(--fs-2); color: var(--muted); }
       /* A pane chip is a label rather than a jump. */

@@ -176,7 +176,14 @@
 .bosun-ob-id { flex: 1; min-width: 0; font-size: var(--fs-1); color: var(--muted); font-variant-numeric: tabular-nums; }
 .bosun-ob-send { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-t); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
 .bosun-ob-send:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-@media (pointer: coarse) { .bosun-ob-foot .bosun-act { min-height: 36px; padding: 4px 12px; } }
+/* Touch (density.ts): every Bosun control is 44px to a finger, the marks
+   and words their own size. */
+:root[data-density="touch"] :is(.bosun-act, .bosun-back, .bosun-tool, .bosun-drop-btn) { min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; }
+:root[data-density="touch"] .bosun-ob-foot .bosun-act { padding: 4px 12px; }
+:root[data-density="touch"] :is(.bosun-fold, .bosun-fold-side) { width: var(--tap); height: var(--tap); }
+:root[data-density="touch"] .bosun-find { height: var(--tap); }
+:root[data-density="touch"] .bosun-find-q { align-self: stretch; }
+:root[data-density="touch"] .bosun-rep-doc { min-height: var(--tap); min-width: var(--tap); top: 0; right: 2px; justify-content: center; box-sizing: border-box; }
 
 /* Chips on the left, Re-check on the right: one line. */
 .bosun-card-foot { display: flex; align-items: center; gap: 6px; padding: 2px 6px 6px 10px; min-height: 26px; }
@@ -321,6 +328,8 @@ h4.bosun-md-h { font-size: var(--fs-2); color: var(--section); text-transform: u
   font: var(--fs-2) var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .bosun-link, .bosun-src { color: var(--accent-t); }
+/* Touch (density.ts): a doc's link and each source are 44px tall to a finger. */
+:root[data-density="touch"] :is(.bosun-link, .bosun-src) { display: inline-flex; align-items: center; min-height: var(--tap); }
 .bosun-quiet { color: var(--muted); }
 .bosun-reader-src { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); }
 .bosun-reader-h { margin: 0 0 8px; font-size: var(--fs-1); font-weight: 600; color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; }

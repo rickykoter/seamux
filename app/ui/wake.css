@@ -484,3 +484,11 @@
 .w-chip.good { color: var(--good-t); border-color: color-mix(in srgb, var(--good-t) 45%, transparent); }
 .w-chip.bad { color: var(--bad-t); border-color: color-mix(in srgb, var(--bad-t) 45%, transparent); }
 .w-chip.needs { color: var(--ask-t); border-color: color-mix(in srgb, var(--ask-t) 55%, transparent); }
+
+/* Touch (density.ts): every control in the Wake is 44px to a finger, by its
+   padding; the words keep their size. */
+:root[data-density="touch"] .wake :is(.w-ws, .w-q, .w-act, .w-chip, .w-seg-b, .w-calm-red, .w-pr-look) {
+  min-height: var(--tap); box-sizing: border-box;
+}
+:root[data-density="touch"] .wake :is(.w-act, .w-chip, .w-calm-red, .w-pr-look) { min-width: var(--tap); }
+:root[data-density="touch"] .wake :is(.w-chip, .w-calm-red, .w-pr-look) { display: inline-flex; align-items: center; justify-content: center; }

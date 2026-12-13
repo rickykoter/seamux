@@ -2202,3 +2202,6 @@
 
 // Daylight: the regatta app that frames this page says when its cream light is on (appearance.ts).
 typeof addEventListener==="function"&&addEventListener("message",function(e){if(e.source!==parent||!e.data||typeof e.data.regattaDaylight!=="boolean")return;var d=document.documentElement;if(e.data.regattaDaylight)d.setAttribute("data-daylight","");else d.removeAttribute("data-daylight")});
+// The regatta app's density (app/ui/density.ts): its Touch makes this page's
+// controls 44px to a finger and shows what waits for hover (review.css).
+typeof addEventListener==="function"&&addEventListener("message",function(e){var v=e.source===parent&&e.data&&e.data.regattaDensity;if(v!=="compact"&&v!=="comfortable"&&v!=="touch")return;document.documentElement.setAttribute("data-density",v)});

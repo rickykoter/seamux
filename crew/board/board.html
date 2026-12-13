@@ -973,6 +973,33 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .caret:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .caret::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.6px 1.6px 0;
   transform:translateX(-1px) rotate(-45deg)}
+/* Touch: every control on the board is 44px to a finger. A card's header
+   line is 44px tall (its padding, not its words, grows), the fold's gutter
+   and the ⋯ are 44px each way (the ⋯'s glyph its own size, its box reaching
+   past the line into the card's padding), a menu item is 44px tall, and the
+   shelf is a 44px button. The app sets data-density on the board's host
+   (density.ts; boardcss.ts makes :root[...] read :host(...)); a browser on
+   a touch screen gets the same through pointer: coarse. */
+:root[data-density="touch"] :is(.top,.kids>.row.kid>.kidhd,.row.quiet>.top,details.away>.row>.top){min-height:44px}
+:root[data-density="touch"] .caret{width:44px;margin-left:-12px}
+:root[data-density="touch"] .tk{width:44px;height:44px;margin:-10px -8px -10px -2px}
+:root[data-density="touch"] .row:not(:hover):not(:focus-within):not(.tkopen) .tk.tkv{width:44px;margin-left:-2px}
+:root[data-density="touch"] .row:not(:hover):not(:focus-within):not(.tkopen) .tk:not(.tkv){margin:0}
+:root[data-density="touch"] .tki{padding:13px 14px}
+:root[data-density="touch"] #shelf{height:44px}
+:root[data-density="touch"] details.away>summary{min-height:44px;display:flex;align-items:center}
+:root[data-density="touch"] #news summary{min-height:44px;align-items:center}
+@media (pointer:coarse){
+:is(.top,.kids>.row.kid>.kidhd,.row.quiet>.top,details.away>.row>.top){min-height:44px}
+.caret{width:44px;margin-left:-12px}
+.tk{width:44px;height:44px;margin:-10px -8px -10px -2px}
+.row:not(:hover):not(:focus-within):not(.tkopen) .tk.tkv{width:44px;margin-left:-2px}
+.row:not(:hover):not(:focus-within):not(.tkopen) .tk:not(.tkv){margin:0}
+.tki{padding:13px 14px}
+#shelf{height:44px}
+details.away>summary{min-height:44px;display:flex;align-items:center}
+#news summary{min-height:44px;align-items:center}
+}
 .row.open>.top>.caret::before{transform:translateY(-1px) rotate(45deg)}
 .said.nest{margin:0 0 8px 35px;cursor:pointer}
 .kbody{display:none;padding:0 0 10px 15px}

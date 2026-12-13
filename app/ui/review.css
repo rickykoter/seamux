@@ -390,3 +390,11 @@ button.r-link:hover { text-decoration: underline; }
 }
 .r-post-foot-note { font-size: var(--fs-2); color: var(--muted); }
 .r-post-foot-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+/* Touch (density.ts): Lookout's controls are 44px to a finger. A finding's
+   whole line takes the tick, so the box itself stays the system's size. */
+:root[data-density="touch"] :is(.r-btn, .r-rail-stage) { min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; }
+:root[data-density="touch"] .r-btn { display: inline-flex; align-items: center; justify-content: center; }
+:root[data-density="touch"] .r-findings label { min-height: var(--tap); box-sizing: border-box; align-items: center; padding-top: 6px; padding-bottom: 6px; }
+:root[data-density="touch"] .r-findings input { align-self: center; margin-top: 0; }
+:root[data-density="touch"] .r-link { display: inline-flex; align-items: center; min-height: var(--tap); min-width: var(--tap); }

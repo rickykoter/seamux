@@ -67,9 +67,8 @@
 .chat-act-body > .chat-tool:not([open]):not(.bad) > summary:hover { background: var(--ef-bg1); }
 .chat-act-body > .chat-card.settled { border-color: transparent; background: transparent; padding: 3px 6px; }
 .chat-act-body > .chat-think-none { padding: 2px 6px; color: var(--ef-text-dim); }
-@media (pointer: coarse) {
-  .chat-act > summary { min-height: 44px; }
-}
+/* Touch (density.ts): a turn's activity line is 44px to a finger. */
+:root[data-density="touch"] .chat-act > summary { min-height: var(--tap); }
 
 /* Messages. */
 .chat-msg-u { align-self: flex-end; max-width: 78%; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
