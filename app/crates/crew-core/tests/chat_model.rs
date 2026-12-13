@@ -444,3 +444,34 @@ fn a_real_remote_control_answer_brings_its_state_and_link() {
     assert_eq!(states, ["ready", "", "connected"]);
     assert_eq!(remotes[1]["url"], "https://claude.ai/code/session_0000FIXTURE");
 }
+
+#[test]
+fn tool_progress_names_the_call_it_is_about() {
+    let mut p = Parser::default();
+    // A heartbeat is about its parent call (a background Agent); its own id is made up.
+    let e = &p.line(r#"{"type":"tool_progress","tool_use_id":"toolu_A-heartbeat-1","tool_name":"Agent","parent_tool_use_id":"toolu_A","elapsed_time_seconds":60,"heartbeat":true,"description":"Review","session_id":"s","uuid":"u","written_at":"2026-12-13T03:36:28.456Z"}"#)[0];
+    match &e.body {
+        Body::ToolProgress { tool_use_id, tool_name, elapsed_s, heartbeat, parent } => {
+            assert_eq!(tool_use_id, "toolu_A");
+            assert_eq!(tool_name, "Agent");
+            assert_eq!(*elapsed_s, 60.0);
+            assert!(*heartbeat);
+            assert_eq!(parent, &None);
+        }
+        b => panic!("expected tool_progress, got {b:?}"),
+    }
+    assert_eq!(e.at, Some(1_797_132_988_456));
+    let json = serde_json::to_value(e).unwrap();
+    assert_eq!(json["kind"], "tool_progress");
+    // A call inside a subagent: about its own id, with the subagent as parent.
+    let e = &p.line(r#"{"type":"tool_progress","tool_use_id":"toolu_B","tool_name":"Bash","parent_tool_use_id":"toolu_A","elapsed_time_seconds":12.5}"#)[0];
+    assert!(matches!(&e.body, Body::ToolProgress { tool_use_id, heartbeat: false, parent: Some(p), elapsed_s, .. } if tool_use_id == "toolu_B" && p == "toolu_A" && *elapsed_s == 12.5));
+    let json = serde_json::to_value(e).unwrap();
+    assert!(json.get("heartbeat").is_none());
+    // A top-level call: no parent.
+    let e = &p.line(r#"{"type":"tool_progress","tool_use_id":"toolu_C","tool_name":"Bash","parent_tool_use_id":null,"elapsed_time_seconds":3}"#)[0];
+    assert!(matches!(&e.body, Body::ToolProgress { parent: None, .. }));
+    // One that names no call stays raw, so nothing is dropped.
+    assert!(matches!(&p.line(r#"{"type":"tool_progress","tool_name":"Agent","heartbeat":true,"elapsed_time_seconds":1}"#)[0].body, Body::Raw { .. }));
+    assert!(matches!(&p.line(r#"{"type":"tool_progress","tool_use_id":"","tool_name":"Bash","elapsed_time_seconds":1}"#)[0].body, Body::Raw { .. }));
+}

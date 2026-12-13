@@ -455,6 +455,21 @@ pub enum Body {
     /// claude's predicted next prompt, after a turn's result
     /// (--prompt-suggestions; chat turns). Added within version 1.
     Suggestion { text: String },
+    /// How long a running tool call has run (claude's tool_progress).
+    /// `tool_use_id` is the call it is about: for a heartbeat (a background
+    /// Agent call's "still going"), claude names it as the line's parent,
+    /// and the line's own id is made up. `parent` is the subagent call
+    /// that made the call, for a call inside one. Added within version 1:
+    /// an older page shows it as raw.
+    ToolProgress {
+        tool_use_id: String,
+        tool_name: String,
+        elapsed_s: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        heartbeat: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
     /// The bounds of a resumed session's earlier turns, read from its
     /// transcript by the relay before claude starts (chat::history).
     /// `phase` is "start" or "end"; `turns` is how many follow, `earlier`
@@ -486,6 +501,16 @@ fn line_time(v: &Value) -> Option<u64> {
         .iter()
         .find_map(|k| v.get(*k).and_then(Value::as_str).and_then(crate::py::iso_timestamp).filter(|t| *t > 0.0))
         .map(|t| (t * 1000.0).round() as u64)
+}
+
+/// A tool_progress line: which call it is about, and for how long it has
+/// run. None (shown raw) when it names no call.
+fn tool_progress(v: &Value, parent: Option<String>) -> Option<Vec<Body>> {
+    let heartbeat = v.get("heartbeat").and_then(Value::as_bool).unwrap_or(false);
+    let parent = parent.filter(|p| !p.is_empty());
+    let (tool_use_id, parent) = if heartbeat { (parent?, None) } else { (os(v, "tool_use_id").filter(|t| !t.is_empty())?, parent) };
+    let elapsed_s = v.get("elapsed_time_seconds").and_then(Value::as_f64).filter(|e| e.is_finite() && *e >= 0.0).unwrap_or(0.0);
+    Some(vec![Body::ToolProgress { tool_use_id, tool_name: s(v, "tool_name"), elapsed_s, heartbeat, parent }])
 }
 
 /// A workflow_progress list's phases and agents; log rows and kinds this
@@ -690,6 +715,7 @@ impl Parser {
             "result" => Some(result(v)),
             "prompt_suggestion" => Some(vec![Body::Suggestion { text: s(v, "suggestion") }]),
             "command_lifecycle" => Some(vec![Body::Command { command_uuid: s(v, "command_uuid"), state: s(v, "state") }]),
+            "tool_progress" => tool_progress(v, parent),
             _ => None,
         }
     }

@@ -475,6 +475,7 @@ fn log_line(e: &Event) -> Option<String> {
             (None, e) => format!("no snapshot {phase}: {}", e.as_deref().unwrap_or("")),
         },
         Body::Suggestion { text } => format!("suggestion {}", clip(text, 60)),
+        Body::ToolProgress { tool_name, tool_use_id, elapsed_s, heartbeat, .. } => format!("{} {tool_name} {} {elapsed_s:.0}s", if *heartbeat { "heartbeat" } else { "progress" }, clip(tool_use_id, 12)),
         Body::Effort { level } => format!("effort is {level}"),
         Body::Remote { state, url, detail } => format!("remote control {state}{}{}", url.as_deref().map(|u| format!(" {u}")).unwrap_or_default(), detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()),
         Body::History { phase, turns, earlier, .. } => format!("history {phase}: {turns} turns from the transcript ({earlier} older left out)"),

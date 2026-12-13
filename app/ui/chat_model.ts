@@ -44,6 +44,10 @@ export type Tool = {
   doneAt?: number;
   /** The assistant message the call was in: calls Claude made together. */
   message?: string;
+  /** How long it had run by Claude's own count, at its latest tool_progress
+   *  line (`s` seconds, said at `at` ms since the epoch; no `at` when the
+   *  line carried no time, so nothing is dated by when the page read it). */
+  progress?: { s: number; at?: number };
 };
 
 /** A Workflow run's agent, from task events' workflow progress. */
@@ -629,6 +633,16 @@ function event(c: Chat, e: Ev, ch: Change): void {
       touched(t.key);
       return;
     }
+    case "tool_progress": {
+      // Claude's word on how long a call has run; a heartbeat is about a
+      // background Agent call. Nothing is drawn of its own: a line for a
+      // call this feed does not hold (yet) is let go.
+      const t = findTool(c, str(e.tool_use_id));
+      if (!t || (t.result && !t.task)) return;
+      t.progress = { s: num(e.elapsed_s), ...(num(e.at) ? { at: num(e.at) } : {}) };
+      touched(t.key);
+      return;
+    }
     case "hook_outcome": {
       const t = findTool(c, str(e.tool_use_id));
       if (!t) return;
@@ -951,15 +965,23 @@ export function toolState(t: Tool): { word: string; cls: "run" | "ok" | "bad" } 
   if (t.task) {
     const st = t.task.status;
     if (st === "failed" || st === "killed" || st === "stopped") return { word: st, cls: "bad" };
-    if (st !== "completed") return { word: st === "started" || st === "progress" || !st ? "running" : st, cls: "run" };
+    if (st !== "completed") return { word: st === "started" || st === "progress" || !st ? running(t) : st, cls: "run" };
     const n = t.children.filter((x) => x.k === "tool").length;
     return { word: n ? `done · ${n} tool${n === 1 ? "" : "s"}` : "done", cls: "ok" };
   }
-  if (!t.result) return t.ended ? { word: "stopped", cls: "bad" } : { word: "running", cls: "run" };
+  if (!t.result) return t.ended ? { word: "stopped", cls: "bad" } : { word: running(t), cls: "run" };
   if (t.result.error) return { word: "failed", cls: "bad" };
   const d = toolDiff(t.name, t.input);
   if (d) return { word: `+${d.add} −${d.del}`, cls: "ok" };
   return { word: "done", cls: "ok" };
+}
+
+/** "running", with how long by Claude's latest count once it has said. */
+function running(t: Tool): string {
+  if (!t.progress || t.progress.s < 1) return "running";
+  const s = Math.round(t.progress.s);
+  const m = Math.floor(s / 60);
+  return `running · ${s < 60 ? `${s}s` : m < 60 ? `${m}m${String(s % 60).padStart(2, "0")}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`}`;
 }
 
 /** A note as the person reads it: a local command's output without the
