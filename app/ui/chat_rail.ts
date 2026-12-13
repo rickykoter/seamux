@@ -109,7 +109,15 @@ class ChatFlow {
     v.outCard = (it) => cards.card(it);
     v.outCardVisible = (it) => cards.cardVisible(it);
     v.chartCard = (id, key) => cards.chartFor(id, key);
+    const pass = () => {
+      // The newest mention of each chart draws its card whole.
+      if (this.chat) cards.settle(this.chat.items, `${this.surface}\n${this.seq}`);
+      this.update();
+    };
     v.onState = (c, surface) => {
+      // A chat swapping in is drawn hidden: the rail keeps the outgoing
+      // chat's steps until it shows (ChatView.reveal calls again).
+      if (v.holding()) return;
       // It comes at the end of every flush (every 100 ms while text streams):
       // nothing new, nothing to do; else at most one pass per SETTLE_MS.
       // The rail reads the chat's items and its cwd (a hand-over or a hello
@@ -119,14 +127,19 @@ class ChatFlow {
       this.chat = c;
       this.surface = surface;
       this.seq = mark;
-      if (same || this.later) return;
+      if (same) return;
+      // Another chat now shown: its rail at once, in the frame it appears.
+      if (this.drawn !== surface) {
+        this.drawn = surface;
+        clearTimeout(this.later);
+        this.later = 0;
+        return pass();
+      }
+      if (this.later) return;
       this.later = window.setTimeout(() => {
         this.later = 0;
-        // The newest mention of each chart draws its card whole.
-        if (this.chat) cards.settle(this.chat.items, `${this.surface}\n${this.seq}`);
-        this.update();
-      }, this.drawn === surface ? SETTLE_MS : 0);
-      this.drawn = surface;
+        pass();
+      }, SETTLE_MS);
     };
     this.start();
   }
@@ -175,6 +188,8 @@ class ChatFlow {
   }
 
   private update(): void {
+    // A chat swapping in is still hidden: the rail changes when it shows.
+    if (this.view?.holding()) return;
     const t = this.tile;
     const c = this.chat;
     if (!t || !c || !this.surface || t.surface !== this.surface) {

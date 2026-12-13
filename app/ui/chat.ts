@@ -448,6 +448,12 @@ function said(response: Record<string, unknown>): string {
 
 /** How long a relay that went away is tried again after a Resume. */
 const RETRY_MS = 1000;
+/** A chat being swapped in stays hidden until its relay's replay has caught
+ *  up, but never longer than this (the Doherty threshold): past it, what
+ *  has arrived shows and the rest streams in. */
+const SWAP_HOLD_MS = 400;
+/** How long the outgoing chat's ghost takes to fade (chat.css). */
+const SWAP_OUT_MS = 160;
 const RETRY_FOR_MS = 30000;
 
 export class ChatView {
@@ -485,6 +491,14 @@ export class ChatView {
   /** A chart's card under feed entry `key` (chat_rail gives chat_cards'). */
   chartCard: (id: string, key: string) => HTMLElement | null = () => null;
   private feed = el("div", "chat-feed");
+  /** While a chat swaps in: the outgoing chat's entries, frozen over the
+   *  feed until the new one is drawn, then crossfaded away. */
+  private ghost: HTMLElement | null = null;
+  /** The new chat's feed is held hidden until its replay reaches this seq
+   *  (the hello's next_seq - 1); -2 before the hello, null when not held. */
+  private holdTo: number | null = null;
+  private holdTimer = 0;
+  private revealDue = false;
   private dock = el("div", "chat-dock");
   /** The oldest waiting card, pinned above the composer while it waits. */
   private pinEl = el("div", "chat-pin");
@@ -857,7 +871,10 @@ export class ChatView {
   show(surface: string, cwd: string): void {
     this.cwd = cwd;
     if (surface === this.surface) return;
-    this.stop();
+    const ghost = this.takeGhost();
+    this.stop(true);
+    this.ghost = ghost;
+    this.hold();
     this.surface = surface;
     this.box.value = this.drafts.get(surface) ?? "";
     this.setCmd(this.cmdModes.get(surface) ?? false);
@@ -867,7 +884,8 @@ export class ChatView {
     this.attach();
   }
 
-  stop(): void {
+  /** Let go of the shown chat; `swapping` when show takes another next. */
+  stop(swapping = false): void {
     this.gen++;
     this.detach();
     clearTimeout(this.retry);
@@ -917,6 +935,8 @@ export class ChatView {
     this.pinEl.hidden = true;
     this.pinEl.replaceChildren();
     this.feed.replaceChildren();
+    this.dropGhost();
+    this.unhold();
     this.sizes.disconnect();
     this.sizes.observe(this.feed);
     this.pressed = null;
@@ -927,7 +947,14 @@ export class ChatView {
     this.drawLatest();
     this.box.value = "";
     this.drawDock();
-    this.onState(this.c, this.surface);
+    // Another chat swapping in: what follows the chat (the phase rail) keeps
+    // showing the outgoing one until the new one is revealed.
+    if (!swapping) this.onState(this.c, this.surface);
+  }
+
+  /** Whether a chat swapping in is still held hidden. */
+  holding(): boolean {
+    return this.holdTo !== null;
   }
 
   focus(): void {
@@ -943,6 +970,80 @@ export class ChatView {
   private detach(): void {
     if (this.id !== null) void invoke("chat_detach", { id: this.id }).catch(() => {});
     this.id = null;
+  }
+
+  /** The outgoing chat's entries, moved (not copied) into a frozen layer
+   *  over the feed at the same scroll, so the swap crossfades instead of
+   *  blanking. A ghost still waiting (a second swap before the first chat
+   *  showed) is kept: it is the last chat that was whole on screen. */
+  private takeGhost(): HTMLElement | null {
+    const kept = this.ghost;
+    this.ghost = null;
+    if (kept && !kept.classList.contains("leaving")) return kept;
+    kept?.remove();
+    const f = this.feed;
+    if (this.holdTo !== null || !f.isConnected || !f.firstChild) return null;
+    const g = el("div", "chat-feed chat-feed-ghost");
+    g.setAttribute("aria-hidden", "true");
+    g.inert = true;
+    Object.assign(g.style, { left: `${f.offsetLeft}px`, top: `${f.offsetTop}px`, width: `${f.offsetWidth}px`, height: `${f.offsetHeight}px` });
+    const top = f.scrollTop;
+    g.append(...f.childNodes);
+    f.after(g);
+    g.scrollTop = top;
+    // The pane may put this view back on the page right after show (a
+    // workspace switch does), which resets a scroll: set it again before
+    // the first paint.
+    requestAnimationFrame(() => {
+      g.scrollTop = top;
+    });
+    return g;
+  }
+
+  private dropGhost(): void {
+    this.ghost?.remove();
+    this.ghost = null;
+  }
+
+  /** Hide the feed until the chat being attached has replayed. */
+  private hold(): void {
+    this.holdTo = -2;
+    this.feed.classList.add("loading");
+    clearTimeout(this.holdTimer);
+    this.holdTimer = window.setTimeout(() => this.reveal(), SWAP_HOLD_MS);
+  }
+
+  private unhold(): void {
+    this.holdTo = null;
+    this.revealDue = false;
+    clearTimeout(this.holdTimer);
+    this.holdTimer = 0;
+    this.feed.classList.remove("loading");
+  }
+
+  /** Show the held feed, once what has arrived is drawn, and fade the
+   *  ghost out over it. */
+  private reveal(): void {
+    if (this.holdTo === null) return;
+    if (this.frame) {
+      // A draw is due: reveal right after it, so no half frame shows.
+      this.revealDue = true;
+      return;
+    }
+    this.revealDue = false;
+    this.unhold();
+    // The dock and the rail redraw for this chat now, with it, then the feed
+    // (which their heights move) goes to its end.
+    this.dirtyState = false;
+    this.drawDock();
+    this.onState(this.c, this.surface);
+    this.stickToEnd();
+    const g = this.ghost;
+    this.ghost = null;
+    if (!g) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return g.remove();
+    g.classList.add("leaving");
+    window.setTimeout(() => g.remove(), SWAP_OUT_MS + 40);
   }
 
   /** Attach to the pane's relay: its kept events, then live ones. A relay
@@ -987,6 +1088,12 @@ export class ChatView {
     for (const k of ch.items) this.dirty.add(k);
     if (ch.state) this.dirtyState = true;
     if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
+    // A held feed shows once the replay the hello promised has arrived
+    // (or the relay is gone: nothing more is coming).
+    if (this.holdTo !== null) {
+      if (l.op === "hello") this.holdTo = Math.max(-1, (l as Extract<Line, { op: "hello" }>).next_seq - 1);
+      if (l.op === "relay_gone" || (this.holdTo >= -1 && this.c.last >= this.holdTo)) this.reveal();
+    }
   }
 
   /** Whether an entry stays outside a turn's folded activity row. */
@@ -1042,7 +1149,8 @@ export class ChatView {
       const act = tk && this.itemInAct.has(key) ? this.actEls.get(tk) : undefined;
       const guard = was ?? act;
       const pressedIn = !!this.pressed && ((!!was && was.contains(this.pressed)) || (!!act && act.contains(this.pressed)));
-      if ((guard && now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS) || pressedIn) {
+      // A held feed (a chat swapping in) is not seen: no need to spare it.
+      if ((guard && this.holdTo === null && now - (this.drawnAt.get(key) ?? 0) < REDRAW_MS) || pressedIn) {
         later = true;
         continue;
       }
@@ -1246,13 +1354,16 @@ export class ChatView {
     // The status line's word follows the running tool, which a tool call or
     // result changes without changing the chat's state.
     const busy = this.c.running && !pinnedWaiting(this.c) ? busyWord(this.c) : "";
-    if (this.dirtyState || busy !== this.busy) {
+    // A held chat's dock waits for the reveal too: its replay would flip it
+    // through states (running, a note, a card) the person never needs.
+    if (this.holdTo === null && (this.dirtyState || busy !== this.busy)) {
       this.dirtyState = false;
       this.drawDock();
     }
     if (this.pinned) this.stickToEnd();
     this.drawLatest();
     this.onState(this.c, this.surface);
+    if (this.revealDue) this.reveal();
   }
 
   /** Draw or update one non-activity entry node, patching it in place when
