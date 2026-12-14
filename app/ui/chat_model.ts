@@ -1701,9 +1701,11 @@ export function activitySummary(
     ((singleTool.name === "AskUserQuestion" && body.some((x) => x.k === "card" && x.ev.kind === "question")) ||
       (body.some((x) => x.k === "out" && x.item.key === singleTool!.key) && outVisible(singleTool)));
 
-  // Passing hooks alone (no steps, no failures, not running) need no standalone
-  // footer bar; hooks still show on any turn that has steps or failures.
-  const visible = !redundantSingle && (steps > 0 || hooksFailed > 0 || runningHook !== "" || settledPerms > 0);
+  // Passing hooks alone (no steps, no failures) need no standalone footer bar,
+  // even while one runs: a subagent's tool hooks start and finish many times a
+  // second, and a bar drawn only while one runs blinks in and out, shifting
+  // the feed. Hooks still show on any turn that has steps or failures.
+  const visible = !redundantSingle && (steps > 0 || hooksFailed > 0 || settledPerms > 0);
   const onlyThinking = tools === 0 && hooksTotal === 0 && settledPerms === 0 && thinks === 1 && lastThink !== null;
   const onlyThinkingItem = onlyThinking ? lastThink : null;
 

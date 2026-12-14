@@ -694,6 +694,28 @@ function paneUrl(room: string, id: string, n: number, key: string): string {
   return `${convertFileSrc("", "regattavisual")}chart/${seg}`;
 }
 
+/** A wheel turn the chart's frame handed over (it is as tall as its page,
+ *  so it never scrolls): the stage takes what it can, and once it is at its
+ *  end the rest goes on out to the scrollers around it, the chat's feed. */
+export function wheelOut(from: HTMLElement, dx: number, dy: number): void {
+  for (let n: HTMLElement | null = from; n && (dx || dy); n = n.parentElement) {
+    const st = getComputedStyle(n);
+    if (dy && /^(auto|scroll)$/.test(st.overflowY)) dy -= scrollPart(n, dy, true);
+    if (dx && /^(auto|scroll)$/.test(st.overflowX)) dx -= scrollPart(n, dx, false);
+  }
+}
+
+/** Scroll `n` by as much of `d` as it has room for; how much it took. */
+function scrollPart(n: HTMLElement, d: number, vertical: boolean): number {
+  const pos = vertical ? n.scrollTop : n.scrollLeft;
+  const max = vertical ? n.scrollHeight - n.clientHeight : n.scrollWidth - n.clientWidth;
+  const take = d < 0 ? Math.max(d, -pos) : Math.min(d, Math.max(0, max - pos));
+  if (Math.abs(take) < 0.5) return 0;
+  if (vertical) n.scrollTop = pos + take;
+  else n.scrollLeft = pos + take;
+  return take;
+}
+
 /** The tallest a card's stage grows before it scrolls. */
 const STAGE_MAX = 480;
 /** How many times, and how often, a card whose chart the Wake has not
@@ -1064,6 +1086,7 @@ class ChartCard implements Card {
       f.ready = true;
       f.hashes = Array.isArray(d.hashes) ? d.hashes.filter((x): x is string => typeof x === "string") : [];
       f.width(typeof d.width === "number" ? d.width : 0);
+      f.post({ type: "wheel", on: true });
       if (f === this.cur) {
         if (this.mode === "pick") this.cur.post({ type: "mode", pin: true });
         this.place();
@@ -1086,6 +1109,9 @@ class ChartCard implements Card {
       this.hold(false);
     } else if (d.type === "key" && typeof d.key === "string") {
       this.stageKey(d.key, d.down === true, null);
+    } else if (d.type === "wheel") {
+      const unit = d.mode === 1 ? 16 : d.mode === 2 ? this.stage.clientHeight : 1;
+      wheelOut(this.stage, (Number(d.dx) || 0) * unit, (Number(d.dy) || 0) * unit);
     }
     return true;
   }

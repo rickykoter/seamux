@@ -489,6 +489,8 @@ if (want("page: studio and anchor files")) {
   ok("studio.css: hidden narrow parts stay hidden", /\.narrow-only\[hidden\] \{ display: none !important; \}/.test(css));
   ok("studio.js: Compare holds on pointer down and up, mouse or touch", /cmp\.addEventListener\("pointerdown"/.test(js) && /"pointerup", "pointercancel", "lostpointercapture"/.test(js));
   ok("studio.js: a chart wider than the pane is scaled to fit, else shown at its width", /st\.transform = "scale\(" \+ k \+ "\)"/.test(js) && /DEFAULT_W = 1100/.test(js));
+  ok("anchor.js: hands over the wheel only when the parent asks, and only turns nothing inside can use",
+    /if \(m\.type === "wheel"\) relayWheel = !!m\.on/.test(anchor) && /!relayWheel \|\| e\.ctrlKey \|\| canScroll\(/.test(anchor));
   ok("anchor.js: the chart reports the width it was drawn for", /meta\[name="chartroom-width"\]/.test(anchor));
   ok("templates/ux.html: says the width it is designed for", /<meta name="chartroom-width" content="\d+">/.test(fs.readFileSync(path.join(HERE, "templates", "ux.html"), "utf8")));
   // No DOM here: the outline rule itself is tried in a real browser (the
