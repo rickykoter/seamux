@@ -13,3 +13,6 @@
 .navbar-btn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .sheet-strip { display: flex; align-items: center; flex: none; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--head); }
 .sheet-strip .sheet-tabs { flex: 1; min-width: 0; border-bottom: 0; }
+/* The side column shows its back and forward only once there is somewhere
+   to go: two dim arrows at the head of the strip read as broken. */
+.sheet-strip .navbar:not(:has(.navbar-btn:enabled)) { display: none; }

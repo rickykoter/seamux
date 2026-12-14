@@ -99,8 +99,19 @@ export class DockView {
       const tally = s.tally.map((t) => {
         const e = document.createElement("span");
         e.className = `dock-tl ${t.kind}`;
-        e.textContent = t.text;
-        if (t.title) e.title = t.title;
+        // The count and its word apart: where the band is short (Touch), the
+        // word steps aside and the dot and count stay, never cut mid-word.
+        const m = /^(\d+)\s+(.+)$/.exec(t.text);
+        if (m) {
+          const n = document.createElement("b");
+          n.textContent = m[1];
+          const w = document.createElement("span");
+          w.className = "dock-tl-w";
+          w.textContent = ` ${m[2]}`;
+          e.append(n, w);
+        } else e.textContent = t.text;
+        e.title = t.title || t.text;
+        e.setAttribute("aria-label", t.text);
         return e;
       });
       head.replaceChildren(need, ...tally);

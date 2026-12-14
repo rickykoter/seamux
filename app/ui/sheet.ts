@@ -1051,12 +1051,15 @@ class Chat {
         alt.type = "button";
         alt.className = "sheet-chat-sess alt";
         alt.setAttribute("role", "menuitem");
-        alt.textContent = asChat ? "new terminal" : shellChat ? "in this shell" : "new chat";
+        // Says what it does: resume this session, opened as a chat or a terminal.
+        alt.textContent = asChat ? "Open as terminal" : shellChat ? "Resume in this shell" : "Open as chat";
         alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : shellChat ? `claude --resume ${r.id.slice(0, 8)}, typed into this shell` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
         alt.setAttribute("aria-label", `${name(r)}: ${alt.title}`);
         const here = mine(r) && (asChat || !inShell);
         if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Switch to chat moves it";
         alt.disabled = here || this.starting;
+        // The row this pane already runs has nowhere to open: no ghost button.
+        alt.hidden = here;
         alt.addEventListener("click", () => void (asChat ? this.native(t, r) : shellChat ? this.resume(t, r) : this.chatResume(t, r)));
         row.append(b, alt);
         list.append(row);
@@ -2014,9 +2017,12 @@ export class Sheet {
     const kindEl = document.createElement("span");
     kindEl.className = "sheet-tab-kind";
     kindEl.textContent = kind;
-    b.append(k, kindEl);
+    // The word first, then its key: every chip reads the same way, and the
+    // key belongs to where you could go (the chip shown wears none).
+    b.append(kindEl);
     // The dot sits by the kind it belongs to, before any name that may clip.
     if (waiting) b.append(needsYou(its.filter((x) => x.waiting).length));
+    if (!on) b.append(k);
     // Only the chip shown names its page; the Wake's name is the workspace's, above.
     if (on && t.key !== WAKE) b.append(...tabWords(t));
     b.title = tip;

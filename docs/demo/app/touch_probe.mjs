@@ -84,7 +84,9 @@ export const targets = (page) =>
         const r = el.getBoundingClientRect();
         const cs = getComputedStyle(el);
         if (!r.width || !r.height || cs.visibility === "hidden" || cs.display === "none" || cs.pointerEvents === "none") continue;
-        if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
+        // Only a control wholly in the window: one cut by its edge measures
+        // short however big it is (a finger can't reach past the window).
+        if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) continue;
         if (el.closest("[inert], [aria-hidden=true]") || el.classList.contains("xterm-helper-textarea")) continue;
         const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const doc = el.getRootNode();
@@ -367,7 +369,12 @@ export async function touchChecks(url) {
       const drag = async (on = other) => {
         const at = await page.evaluate((id) => {
           const nm = document.querySelector(".dock-board-host").shadowRoot.querySelector(`#rows .row[data-id="${id}"] > .top .nm`);
-          const r = nm.getBoundingClientRect();
+          // The middle of the name's words, not of its box: the box runs on
+          // past a short name, and a drag that starts on the words' very
+          // end selects nothing.
+          const words = document.createRange();
+          words.selectNodeContents(nm);
+          const r = words.getBoundingClientRect().width ? words.getBoundingClientRect() : nm.getBoundingClientRect();
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         }, on);
         await page.mouse.move(at.x, at.y);

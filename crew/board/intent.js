@@ -104,27 +104,23 @@ function __boardIntent(cfg) {
       // inert and is still a card.
       ".row.inert{cursor:default}" +
       // Framed by the regatta app: the workspace the app shows beside the board.
-      // A ring in the worktree's own colour (board.html --own-r, held to 3:1
-      // on the ground), the same hex as the band across the app's terminal,
-      // and a lifted ground; neutral where the worktree has none. Never one
-      // yellow for every card: that read as a second card that needs you.
+      // One ring in the focus colour on every card, and a lifted ground. A
+      // ring in the worktree's own colour was teal on one card, green on a
+      // merged one and amber on an amber card, so "shown" read as a state;
+      // the worktree's colour stays in the card's corner wash.
       // Inset (-3px), so a card that needs you keeps its amber hairline outside
-      // with a line of ground between: "here" and "needs you" stay two
-      // strokes even when the worktree's own colour is amber.
+      // with a line of ground between: "here" and "needs you" stay two strokes.
       // The ground is background-color, so the card's corner wash stays.
-      ".row.appsel{outline:2px solid var(--own-r,var(--fg2));outline-offset:-3px;background-color:var(--sel-body)}" +
-      // A worktree colour near amber rings as a double line, as the app's band
-      // is a double rule: a solid amber stroke stays "needs you".
-      ".row.appsel.near{outline-style:double;outline-width:3px;outline-offset:-4px}" +
-      // ...and on a card that needs you, the ring is neutral: its amber
-      // hairline is the card's one amber stroke.
-      ".row.appsel.near.attend{outline:2px solid var(--fg2);outline-offset:-3px}" +
+      ".row.appsel{outline:2px solid var(--focus);outline-offset:-3px;background-color:var(--sel-body)}" +
+      // A child in its family's well: the same ring, rounded, inset less, and
+      // padded so it never runs over the child's badge or its held line.
+      ".kids>.row.kid.appsel{outline-offset:-2px;border-radius:7px;padding:0 7px;margin:2px -5px}" +
       // Its header is a title bar: darker than the card, edge to edge. The
       // header reaches out over the row's padding (--hp-y, --hp-x, the padding
       // each kind of row has) and pads back by the same, so nothing moves when
       // the app switches. Folded, the header is the whole card.
       ".row.appsel{--hp-y:6px;--hp-x:9px}.row.appsel.quiet{--hp-y:3px}" +
-      "#rows details.away>.row.appsel{--hp-y:3px;--hp-x:5px}.kids>.row.kid.appsel{--hp-y:0px;--hp-x:2px}" +
+      "#rows details.away>.row.appsel{--hp-y:3px;--hp-x:5px}.kids>.row.kid.appsel{--hp-y:0px;--hp-x:7px}" +
       ".row.appsel>.top{background:var(--sel-head);margin:calc(-1*var(--hp-y)) calc(-1*var(--hp-x)) -3px;" +
       "padding:var(--hp-y) var(--hp-x) 3px;border-radius:9px 9px 0 0}" +
       ".row.appsel.fd:not(.open)>.top{margin-bottom:calc(-1*var(--hp-y));padding-bottom:var(--hp-y);border-radius:9px}" +
@@ -282,8 +278,26 @@ function __boardIntent(cfg) {
     try { f = JSON.parse(host.getAttribute("data-fold") || "{}"); } catch (e) { f = {}; }
     if (!f || typeof f !== "object" || Array.isArray(f)) f = {};
     var open = !row.classList.contains("open");
+    // The cards below slide to their new places (FLIP), and what opens fades
+    // in, so a fold never makes the board jump. Only the board's own cards
+    // move: a child rides inside its card. None of it under reduced motion.
+    var still = true;
+    try { still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { still = true; }
+    var tops = [], before = [];
+    if (!still && host.querySelectorAll && row.animate) {
+      tops = host.querySelectorAll(".row[data-id]:not([data-in])");
+      for (var i = 0; i < tops.length; i++) before.push(tops[i].getBoundingClientRect().top);
+    }
     if (open) row.classList.add("open");
     else row.classList.remove("open");
+    for (var j = 0; j < tops.length; j++) {
+      if (tops[j] === row) continue;
+      var dy = before[j] - tops[j].getBoundingClientRect().top;
+      if (Math.abs(dy) >= 2) tops[j].animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }],
+        { duration: 180, easing: "cubic-bezier(.65,0,.35,1)" });
+    }
+    var body = open && tops.length && row.querySelector ? row.querySelector(":scope>.fold") : null;
+    if (body && body.animate) body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "cubic-bezier(.23,1,.32,1)" });
     if ((host.getAttribute("data-peek") || "") === rid) host.setAttribute("data-peek", "");
     var now = Date.now();
     f[rid] = [open ? 1 : 0, row.getAttribute("data-k") || "", now, now];
@@ -338,7 +352,7 @@ function __boardIntent(cfg) {
   function shutMenu() {
     host.setAttribute("data-tk-open", "");
     var open = host.querySelectorAll ? host.querySelectorAll(".row.tkopen") : [];
-    for (var j = 0; j < open.length; j++) { open[j].classList.remove("tkopen"); open[j].classList.remove("tkup"); }
+    for (var j = 0; j < open.length; j++) { open[j].classList.remove("tkopen"); open[j].classList.remove("tkup"); open[j].classList.remove("tkrise"); }
   }
 
   // A card's own ⋯ (in its header line, not a child card's), or null.
@@ -730,6 +744,9 @@ function __boardIntent(cfg) {
           var up = !!r && typeof window.innerHeight === "number" && r.bottom > window.innerHeight - 140;
           row.classList.add("tkopen");
           if (up) row.classList.add("tkup");
+          // It rises from the ⋯ this once (board.html .tkrise); a push that
+          // opens it again from data-tk-open draws it in place.
+          row.classList.add("tkrise");
           // A push redraws the rows: render.js opens it again from these.
           host.setAttribute("data-tk-open", rid);
           host.setAttribute("data-tk-up", up ? "1" : "0");

@@ -376,12 +376,12 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);
   color:var(--fg);white-space:nowrap;flex:none}
 #need.on{color:var(--attend-t)}
 .hud2{display:flex;align-items:baseline;gap:8px;margin-top:1px;min-width:0}
-.right{display:flex;gap:8px;align-items:baseline;font:500 var(--fs-1)/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;
+.right{display:flex;gap:8px;align-items:baseline;font:500 var(--fs-2)/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;
   color:var(--grey);white-space:nowrap;margin-left:auto;flex:none}
 /* Where the board came from and when it last changed: there on hover, and
    always while it is stale, when the time is the news. */
 header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
-.right{transition:opacity .15s}
+.right{transition:opacity .15s cubic-bezier(.23,1,.32,1)}
 
 /* --- the sprite -------------------------------------------------------- */
 /* The shelf's sprite: one of five (tuxedo cat, sandy cat, penguin, owl, little
@@ -517,7 +517,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    Only non-zero states appear: the absence of "broken" reads faster than
    "0 broken". */
 #tally{display:inline-flex;flex-wrap:wrap;gap:2px 9px;
-  font:500 var(--fs-1)/1.35 system-ui;color:var(--grey)}
+  font:500 var(--fs-2)/1.35 system-ui;color:var(--grey)}
 #tally:empty{display:none}
 /* One button folds every open card, or opens every folded one when none
    is open (render.js, intent.js set data-mode). It shows while the board has
@@ -599,14 +599,14 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .row.fd:not(.open)>.top>.dial{width:22px;height:22px}
 .nm{flex:1;min-width:0;font:600 var(--fs-3)/1.3 system-ui;color:var(--fg);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.badge{flex:none;font:700 var(--fs-1)/1.3 system-ui;letter-spacing:.06em;text-transform:uppercase;
+.badge{flex:none;font:700 var(--fs-2)/1.3 system-ui;letter-spacing:.06em;text-transform:uppercase;
   color:var(--grey);white-space:nowrap}
 /* Each row colours its OWN badge (>.top>): a family card holds rows of other
    tiers, and a descendant rule painted an attend child's badge the parent's
    teal. */
 /* A limit's pill is a phrase with a time in it ("back 2:04 PM"):
    set as words, not shouted, so it costs the name less room. */
-.badge.lim{text-transform:none;letter-spacing:0;font:600 var(--fs-1)/1.3 system-ui}
+.badge.lim{text-transform:none;letter-spacing:0;font:600 var(--fs-2)/1.3 system-ui}
 .row.attend>.top>.badge,.row.attend>.top>.bs>.badge{color:var(--attend-t)}
 .row.running>.top>.badge,.row.running>.top>.bs>.badge{color:var(--running-t)}
 .row.wilt>.top>.badge,.row.wilt>.top>.bs>.badge{color:var(--wilt-tx)}
@@ -626,16 +626,20 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 /* A card that needs you keeps an amber hairline wherever you stand, so the
    strongest stroke on the rail is never only "you are here". */
 .row.attend{box-shadow:0 0 0 1px var(--attend)}
-/* Where you are standing. A ring in the worktree's OWN colour, so the card, the
-   VS Code title bar and the pane frame are all wearing the same hex. The card's
-   ground does not change: a lighter ground was the one place text fell under
-   4.5:1. Falls back to grey when a workspace has no colour set. */
-.row.here{box-shadow:0 0 0 2px var(--own,var(--grey))}
+/* Where you are standing: one ring in the focus colour, whatever the card's
+   tier or worktree, so "chosen" never reads as a state (a ring in the
+   worktree's own colour was teal on one card, green on a merged one and
+   amber on an amber card). The worktree's colour stays in its corner wash.
+   The card's ground does not change: a lighter ground was the one place text
+   fell under 4.5:1. */
+.row.here{box-shadow:0 0 0 2px var(--focus)}
 /* The ring sits outside the card: room below it, so it never touches the
    next card's header (a near-miss there jumps). */
 .row.here{margin-bottom:7px}
-/* Both: the amber hairline stays, just outside the worktree's ring. */
-.row.attend.here{box-shadow:0 0 0 2px var(--own,var(--grey)),0 0 0 3px var(--attend)}
+/* Both: the amber hairline stays on the card's edge, and the focus ring
+   stands off it by a gap of page, so the two never merge into one stroke. */
+.row.attend.here{box-shadow:inset 0 0 0 1px var(--attend),0 0 0 2px var(--bg),0 0 0 4px var(--focus)}
+.row.attend.here{margin-bottom:9px}
 /* Every card wears its worktree's colour quietly: a wash from the corner
    behind the dial that fades out before the words, so it reads as whose
    card, not how it is doing (a dot or a stripe read as one more state).
@@ -684,14 +688,14 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .held .hc{display:block;font:var(--fs-2)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .held.open .hc{white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto}
-.held .hm{display:block;margin-top:2px;color:inherit;font:italic var(--fs-1)/1.3 system-ui}
+.held .hm{display:block;margin-top:2px;color:inherit;font:italic var(--fs-2)/1.3 system-ui}
 /* What the held command would have done: the summary under the command,
    its files once the row is opened, the note beneath in italic (as .hm:
    the quiet grey falls under 4.5:1 on a dark card). */
-.held .he{display:block;margin-top:2px;font:600 var(--fs-1)/1.35 system-ui;color:var(--fg);overflow-wrap:anywhere}
-.held .hel{display:none;margin-top:2px;padding-left:8px;font:var(--fs-1)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;
+.held .he{display:block;margin-top:2px;font:600 var(--fs-2)/1.35 system-ui;color:var(--fg);overflow-wrap:anywhere}
+.held .hel{display:none;margin-top:2px;padding-left:8px;font:var(--fs-2)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;
   color:var(--fg);white-space:pre;overflow-x:auto;max-height:30vh}
-.held .hn{display:none;margin-top:2px;color:inherit;font:italic var(--fs-1)/1.3 system-ui}
+.held .hn{display:none;margin-top:2px;color:inherit;font:italic var(--fs-2)/1.3 system-ui}
 .held.open .hel,.held.open .hn{display:block}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 /* Room between a card's buttons and the branch link under them, so the
@@ -717,7 +721,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .sig[style*="--sg"]{color:var(--sg)}
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]) .sig[style*="--sg"]{color:var(--sgl)}}
 :root[data-theme="light"] .sig[style*="--sg"]{color:var(--sgl)}
-.chip.pane{font-size:var(--fs-1);padding-inline:5px}
+.chip.pane{font-size:var(--fs-2);padding-inline:5px}
 .chip.pane.outside{border-style:dashed;color:var(--fg2)}
 
 /* --- the panes ----------------------------------------------------------- */
@@ -744,7 +748,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
   font-variant-numeric:tabular-nums}
 .pn.wait>.pw{color:var(--attend-t)}
 .pn.term>.pw{font:var(--fs-2)/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg2)}
-.ptag{flex:none;font:600 var(--fs-1)/1 system-ui;padding:2px 5px;border:1px solid var(--edge);
+.ptag{flex:none;font:600 var(--fs-2)/1 system-ui;padding:2px 5px;border:1px solid var(--edge);
   border-radius:4px;color:var(--fg)}
 .ptag.plan{margin-left:auto}
 .pn>.pw+.ptag.outside,.pn>.pk+.ptag.outside{margin-left:auto}
@@ -757,7 +761,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    under the pane's dot. A notice row (.note) says no adapter reads the work,
    or one failed. Only a row new on this push fades in. */
 .ag{display:flex;align-items:center;gap:6px;min-height:24px;padding:0 6px 0 20px;margin:0 -6px;
-  border-radius:5px;font:var(--fs-1)/1.3 system-ui;color:var(--fg);cursor:pointer;min-width:0;--ac:var(--quiet)}
+  border-radius:5px;font:var(--fs-2)/1.3 system-ui;color:var(--fg);cursor:pointer;min-width:0;--ac:var(--quiet)}
 .ag:hover{background:var(--hover-fg)}
 .ag.run{--ac:var(--running)} .ag.ok{--ac:var(--done)} .ag.bad{--ac:var(--wilt)} .ag.need{--ac:var(--attend)}
 .ag>.aw.nd{color:var(--attend-t);font-weight:600}
@@ -767,19 +771,19 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .ag>.ak{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag>.aw{flex:none;color:var(--grey);font-variant-numeric:tabular-nums;white-space:nowrap}
 .ag>.at{margin-left:auto}
-.ag>.ab{flex:none;font:600 var(--fs-1)/1 system-ui;padding:2px 5px;border-radius:4px;
+.ag>.ab{flex:none;font:600 var(--fs-2)/1 system-ui;padding:2px 5px;border-radius:4px;
   background:var(--hover-fg);color:var(--done-t);font-variant-numeric:tabular-nums}
 .ag.note,.ag.more,.ag.sh{cursor:default}
-.ag.sh>.ak{font:var(--fs-1)/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg2)}
+.ag.sh>.ak{font:var(--fs-2)/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg2)}
 .ag.note:hover,.ag.more:hover{background:none}
 /* A pane's All agents row and a +N more that opens the session page. */
-.ag.all{--ac:var(--grey);cursor:pointer} .ag.all>.ak{color:var(--grey);font-size:var(--fs-1)}
+.ag.all{--ac:var(--grey);cursor:pointer} .ag.all>.ak{color:var(--grey);font-size:var(--fs-2)}
 .ag.all:hover>.ak{color:var(--fg)}
 .ag.more.ln{cursor:pointer} .ag.more.ln:hover{background:var(--hover-fg)}
 .ag.note>.aw{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:normal}
 .ag.note>.ptag.mk{cursor:pointer;margin-left:auto}
 .ag.note>.ptag.mk:hover{background:var(--hover-fg)}
-.ag.new{animation:ag-in .28s ease-out}
+.ag.new{animation:ag-in .28s cubic-bezier(.23,1,.32,1)}
 @keyframes ag-in{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
 
 /* --- the footer -------------------------------------------------------- */
@@ -817,7 +821,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    are struck and dimmed; the one in flight is a filled dot in the running
    colour; a waiting one is a hollow ring. Sans, like the progress words. */
 .foot>.todo{flex:1 0 100%;list-style:none;margin:2px 0 0;padding:0;
-  font:var(--fs-1)/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:var(--fg2)}
+  font:var(--fs-2)/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:var(--fg2)}
 .todo>li{display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .todo>li::before{content:"";flex:none;width:6px;height:6px;box-sizing:border-box;border-radius:50%;
   border:1.5px solid var(--edge);transform:translateY(-1px)}
@@ -830,7 +834,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    "needs you"; the ring alone was a glyph you had to hover to read. A footer
    carrying it may wrap (render.js), so the word never clips the branch. */
 .dirty{display:inline-flex;align-items:center;gap:4px;color:var(--dirty)}
-.foot>.dirty{font-size:var(--fs-1);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.foot>.dirty{font-size:var(--fs-2);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
 .dirty::before{content:"";flex:none;width:7px;height:7px;box-sizing:border-box;
   border:1.5px solid currentColor;border-radius:50%}
 /* Words are in the UI's sans: the progress count and the status signals. Mono
@@ -867,7 +871,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .row.quiet>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2)}
 .row.quiet>.top>.cost{margin-left:0;font:var(--fs-2)/1 ui-monospace,SFMono-Regular,Menlo,monospace;
   font-variant-numeric:tabular-nums}
-.sect{color:var(--grey);font:600 var(--fs-1)/1.3 system-ui;letter-spacing:.06em;text-transform:uppercase;
+.sect{color:var(--grey);font:600 var(--fs-2)/1.3 system-ui;letter-spacing:.06em;text-transform:uppercase;
   margin:7px 0 3px;padding-top:4px;border-top:1px solid var(--line)}
 
 /* --- muted and tucked (the app's, read from tucked.json) ----------------- */
@@ -938,6 +942,16 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   border-radius:7px;box-shadow:0 6px 18px var(--shadow)}
 .row.tkup .tkm{top:auto;bottom:100%;margin:0 0 3px}
 .tki{padding:5px 9px;border-radius:5px;font:500 var(--fs-3)/1.2 system-ui;color:var(--fg);cursor:pointer;white-space:nowrap}
+/* Opened by a click, the menu rises from its ⋯ as every app menu does
+   (index.html menu-rise: 140ms, from the trigger's corner). A push that
+   redraws it open draws it in place. */
+@media (prefers-reduced-motion:no-preference){
+.row.tkrise .tkm{animation:tkm-rise 140ms cubic-bezier(.23,1,.32,1);transform-origin:top right}
+.row.tkrise.tkup .tkm{transform-origin:bottom right}
+.tk,.tki{transition:transform .1s cubic-bezier(.23,1,.32,1)}
+.tk:active,.tki:active{transform:scale(.97)}
+}
+@keyframes tkm-rise{from{opacity:0;transform:translateY(-3px) scale(.98)}}
 .tki:hover{background:var(--bg2)}
 .tks{height:1px;margin:3px 4px;background:var(--line)}
 
@@ -952,7 +966,9 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .kids>.row.kid{background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;
   margin:0;padding:0 2px}
 .kids>.row.kid:first-child{border-top:0}
-.kids>.row.kid.here{box-shadow:inset 0 0 0 2px var(--own,var(--grey));border-radius:6px}
+/* A chosen child: the same focus ring, inside the well, with room so the
+   ring never runs over its badge or its held line. */
+.kids>.row.kid.here{box-shadow:inset 0 0 0 2px var(--focus);border-radius:7px;padding:0 7px;margin:2px -5px}
 /* Specific enough to beat .row.quiet>.top, which would clamp a quiet child to 22px. */
 .kids>.row.kid>.kidhd{min-height:36px;gap:6px;cursor:pointer}
 .kid .kidhd .dial{width:20px;height:20px}
@@ -989,8 +1005,8 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
    a touch screen gets the same through pointer: coarse. */
 :root[data-density="touch"] :is(.top,.kids>.row.kid>.kidhd,.row.quiet>.top,details.away>.row>.top){min-height:44px}
 :root[data-density="touch"] .caret{width:44px;margin-left:-12px}
-:root[data-density="touch"] .tk{width:44px;height:44px;margin:-10px -8px -10px -2px}
-:root[data-density="touch"] .row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px -2px;overflow:visible}
+:root[data-density="touch"] .tk{width:44px;height:44px;margin:-10px -8px -10px 4px}
+:root[data-density="touch"] .row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px 4px;overflow:visible}
 :root[data-density="touch"] .tki{padding:13px 14px}
 :root[data-density="touch"] #shelf{height:44px}
 :root[data-density="touch"] details.away>summary{min-height:44px;display:flex;align-items:center}
@@ -998,8 +1014,8 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 @media (pointer:coarse){
 :is(.top,.kids>.row.kid>.kidhd,.row.quiet>.top,details.away>.row>.top){min-height:44px}
 .caret{width:44px;margin-left:-12px}
-.tk{width:44px;height:44px;margin:-10px -8px -10px -2px}
-.row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px -2px;overflow:visible}
+.tk{width:44px;height:44px;margin:-10px -8px -10px 4px}
+.row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px 4px;overflow:visible}
 .tki{padding:13px 14px}
 #shelf{height:44px}
 details.away>summary{min-height:44px;display:flex;align-items:center}
@@ -1045,7 +1061,7 @@ details.away>summary{min-height:44px;display:flex;align-items:center}
 .pip{display:block;width:10px;height:9px;fill:var(--quiet)}
 .pip.attend{fill:var(--attend)} .pip.running{fill:var(--running)}
 .pip.wilt{fill:var(--wilt)} .pip.done{fill:var(--done)}
-.pipmore{font:600 var(--fs-1)/1 system-ui;color:var(--grey)}
+.pipmore{font:600 var(--fs-2)/1 system-ui;color:var(--grey)}
 
 /* --- motion ------------------------------------------------------------- */
 /* Reordering is animated from render.js with the Web Animations API, not from
@@ -1107,8 +1123,8 @@ details.away>summary{min-height:44px;display:flex;align-items:center}
   /* The board. */
   .row.up,.row.attend .chip.pri::after,.row.running>.top>.dial.pending,.row.ripple,
   .row.famdone,.row.up.ripple,.row.up.famdone,.confetti i,#shelf[data-sky=night] .stars,
-  .ag.new,.row.owned.fresh::after,.row.fresh::before,.row.ripple::before,#news-lede.wave::after{animation:none}
-  .right{transition:none}
+  .ag.new,.row.owned.fresh::after,.row.fresh::before,.row.ripple::before,#news-lede.wave::after,.row.tkrise .tkm{animation:none}
+  .right,.tk,.tki{transition:none}
   #shelf .sky,#shelf .orb{transition:none}
   /* A working dial that cannot turn shows its dot alone: a still arc read as
      a stalled spinner, or as 16% done. The WORKING badge says the rest. */
@@ -1143,7 +1159,7 @@ details.away>summary{min-height:44px;display:flex;align-items:center}
 #news-ttl svg{display:block}
 #news-lede{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
   word-break:break-word;border-radius:4px}
-#news-new{color:var(--fg2);font-weight:600;font-size:var(--fs-1)}
+#news-new{color:var(--fg2);font-weight:600;font-size:var(--fs-2)}
 #news-new:empty,#news[open] #news-new{display:none}
 /* A new note: a wake passes over the line once, in working's teal, or in
    amber when the note is a call on you. render.js takes the class off after. */
@@ -1176,7 +1192,7 @@ details.away>summary{min-height:44px;display:flex;align-items:center}
 .ni[data-ws]:hover{background:var(--bg-hover)}
 .ni.skip,.ni.skip b,#news-lede.skip,#news-lede.skip b{color:var(--grey)}
 .ni.skip{border-left-style:dashed}
-.nago,.nskip{color:var(--grey);font-size:var(--fs-1)}
+.nago,.nskip{color:var(--grey);font-size:var(--fs-2)}
 .nskip{text-transform:uppercase;letter-spacing:.06em}
 </style>
 <!-- SPRITES:BEGIN generated by seamux sprites -->

@@ -855,13 +855,13 @@ checks.push(["tier rules style a row's own head, never its children's",
   !/\.(attend|running|wilt|done|quiet) \.(badge|top|nm|cost|chips|dial)\b/.test(css)]);
 
 // No edge stripe and no dot: a dot beside the name or the branch read as one
-// more state. The worktree colour is a corner wash on every card it owns and
-// the ring round the row you stand in.
-checks.push(["the worktree colour draws no dot and no stripe: a corner wash on each card, the ring on the row you stand in",
+// more state. The worktree colour is a corner wash on every card it owns; the
+// ring round the row you stand in is the focus colour, the same on every card.
+checks.push(["the worktree colour draws no dot and no stripe: a corner wash on each card; the row you stand in wears the focus ring",
   !/class="own"/.test(qo) && !/\.own\{/.test(css) &&
   !/inset\s+\d+px\s+0\s+0\s+0\s+var\(--own\)/.test(css) &&
   /\.row\.owned,[^{]*\{[^}]*radial-gradient\([^)]*at 0 0/.test(css) &&
-  /\.row\.here\{box-shadow:0 0 0 2px var\(--own/.test(css)]);
+  /\.row\.here\{box-shadow:0 0 0 2px var\(--focus\)\}/.test(css)]);
 // A workspace that arrives after the first push blooms its colour once; the
 // first push marks nothing fresh, nor a family's child or a card the page has
 // drawn before, and reduced motion stops the bloom.
