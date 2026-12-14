@@ -66,6 +66,11 @@ pub const READ_ONLY: &str = "You joined read-only, so you can watch this chat bu
 pub const HOST_ONLY: &str = "Only the host can do that in a shared chat.";
 pub const BUSY: &str = "Too many of your actions are still running: try again in a moment.";
 pub const OUT_OF_SCOPE: &str = "That belongs to another chat or workspace, not the one shared here.";
+pub const CHARTS_OFF: &str = "The host hasn't shared charts in this chat.";
+
+/// Commands that read the workspace's charts: a guest runs them only while
+/// the host's extras switch is on, as the chart pages behind it.
+const CHART_CMDS: [&str; 2] = ["flow_chart", "chat_chart_news"];
 
 /// Whether the session, plan or review `cmd` names is the shared chat's
 /// own: its Claude session, and the plans and reviews its workspace lists.
@@ -155,12 +160,16 @@ pub fn relay_body(op: &str, a: &Value) -> Result<Value, String> {
 }
 
 /// Run guest command `cmd` with the page's `args`: refused for a read-only
-/// guest or a command off the list, otherwise stamped and run.
-pub fn run(pane: &ChatPane, level: Level, guest: &Sender, cmd: &str, args: &Value) -> Result<Value, String> {
+/// guest, a command off the list, or a chart command while the host's
+/// `extras` switch is off; otherwise stamped and run.
+pub fn run(pane: &ChatPane, level: Level, extras: bool, guest: &Sender, cmd: &str, args: &Value) -> Result<Value, String> {
     if !level.writes() {
         return Err(READ_ONLY.into());
     }
     let route = route(cmd)?;
+    if !extras && CHART_CMDS.contains(&cmd) {
+        return Err(CHARTS_OFF.into());
+    }
     let a = stamp(args, pane, guest);
     match route {
         Route::Relay(op) => {
@@ -169,7 +178,11 @@ pub fn run(pane: &ChatPane, level: Level, guest: &Sender, cmd: &str, args: &Valu
         }
         Route::App => {
             let session = pane.session.as_ref().and_then(|f| f());
-            let pages = pane.pages.as_ref().map(|f| f()).unwrap_or_default();
+            // The workspace's pages, for the two commands that name one.
+            let pages = match cmd {
+                "flow_plan" | "flow_review" => pane.pages.as_ref().map(|f| f()).unwrap_or_default(),
+                _ => Vec::new(),
+            };
             in_scope(cmd, &a, session.as_deref(), &pages)?;
             match &pane.app_op {
                 Some(f) => f(cmd, a),
@@ -186,30 +199,38 @@ pub fn run(pane: &ChatPane, level: Level, guest: &Sender, cmd: &str, args: &Valu
 pub fn guest_line(mut v: Value) -> Option<Value> {
     match v.get("op").and_then(Value::as_str) {
         Some("hello") => {
-            if let Some(o) = v.as_object_mut() {
-                // Remote Control is the host's: its link is not the guests'.
-                o.remove("remote");
+            let o = v.as_object_mut()?;
+            // Remote Control is the host's: its link is not the guests'.
+            o.remove("remote");
+            // The cards still waiting are events too, raw line and all.
+            if let Some(p) = o.get_mut("pending").and_then(Value::as_array_mut) {
+                p.iter_mut().filter_map(Value::as_object_mut).for_each(guest_event);
             }
             Some(v)
         }
         Some("event") => {
-            let e = v.get_mut("event")?.as_object_mut()?;
-            e.remove("raw");
-            match e.get("kind").and_then(Value::as_str) {
-                Some("raw") => {
-                    e.insert("line".into(), json!(""));
-                }
-                // Remote Control's link and detail are the host's: guests
-                // see only that it is on or off.
-                Some("remote") => {
-                    e.remove("url");
-                    e.remove("detail");
-                }
-                _ => {}
-            }
+            guest_event(v.get_mut("event")?.as_object_mut()?);
             Some(v)
         }
         _ => None,
+    }
+}
+
+/// An event as a guest gets it, wherever it comes (a line, a hello's
+/// pending list): without its raw line.
+fn guest_event(e: &mut Map<String, Value>) {
+    e.remove("raw");
+    match e.get("kind").and_then(Value::as_str) {
+        Some("raw") => {
+            e.insert("line".into(), json!(""));
+        }
+        // Remote Control's link and detail are the host's: guests see only
+        // that it is on or off.
+        Some("remote") => {
+            e.remove("url");
+            e.remove("detail");
+        }
+        _ => {}
     }
 }
 
@@ -269,9 +290,9 @@ mod tests {
     #[test]
     fn a_read_only_guest_is_refused_before_anything_runs() {
         // The socket does not exist: a refusal that tried the relay would say so.
-        assert_eq!(run(&pane(), Level::ReadOnly, &ann(), "chat_send", &json!({"text": "hi"})), Err(READ_ONLY.to_string()));
-        assert_eq!(run(&pane(), Level::ReadWrite, &ann(), "chat_restart", &json!({})), Err(HOST_ONLY.to_string()));
-        assert_eq!(run(&pane(), Level::ReadWrite, &ann(), "chat_diff", &json!({})), Err(HOST_ONLY.to_string()), "no app op: refused");
+        assert_eq!(run(&pane(), Level::ReadOnly, false, &ann(), "chat_send", &json!({"text": "hi"})), Err(READ_ONLY.to_string()));
+        assert_eq!(run(&pane(), Level::ReadWrite, false, &ann(), "chat_restart", &json!({})), Err(HOST_ONLY.to_string()));
+        assert_eq!(run(&pane(), Level::ReadWrite, false, &ann(), "chat_diff", &json!({})), Err(HOST_ONLY.to_string()), "no app op: refused");
     }
 
     #[test]
@@ -279,8 +300,18 @@ mod tests {
         let mut p = pane();
         p.session = Some(Arc::new(|| Some("sess-1".into())));
         p.app_op = Some(Arc::new(|cmd: &str, a: Value| Ok(json!({"cmd": cmd, "cwd": a["cwd"]}))));
-        let r = run(&p, Level::ReadWrite, &ann(), "chat_diff", &json!({"cwd": "/etc", "scope": "turn"})).unwrap();
+        let r = run(&p, Level::ReadWrite, false, &ann(), "chat_diff", &json!({"cwd": "/etc", "scope": "turn"})).unwrap();
         assert_eq!(r, json!({"cmd": "chat_diff", "cwd": "/work/repo"}));
+    }
+
+    #[test]
+    fn chart_commands_wait_on_the_hosts_extras_switch() {
+        let mut p = pane();
+        p.app_op = Some(Arc::new(|cmd: &str, _: Value| Ok(json!({"cmd": cmd}))));
+        for cmd in CHART_CMDS {
+            assert_eq!(run(&p, Level::ReadWrite, false, &ann(), cmd, &json!({"id": "c1"})), Err(CHARTS_OFF.to_string()), "{cmd}");
+            assert_eq!(run(&p, Level::ReadWrite, true, &ann(), cmd, &json!({"id": "c1"})), Ok(json!({"cmd": cmd})), "{cmd}");
+        }
     }
 
     #[test]
@@ -294,6 +325,9 @@ mod tests {
         assert!(guest_line(json!({"op": "ok", "ref": "send"})).is_none());
         let r = guest_line(json!({"op": "event", "event": {"seq": 5, "kind": "remote", "state": "on", "url": "https://claude.ai/code/x", "detail": "d"}})).unwrap();
         assert_eq!(r["event"], json!({"seq": 5, "kind": "remote", "state": "on"}));
+        // A card still waiting comes in the hello: it loses its raw line too.
+        let h = guest_line(json!({"op": "hello", "next_seq": 6, "pending": [{"seq": 2, "kind": "permission", "request_id": "r", "raw": "{\"secret\":1}"}, {"seq": 3, "kind": "raw", "line": "{\"x\":1}"}]})).unwrap();
+        assert_eq!(h["pending"], json!([{"seq": 2, "kind": "permission", "request_id": "r"}, {"seq": 3, "kind": "raw", "line": ""}]));
     }
 
     #[test]

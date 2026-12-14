@@ -231,6 +231,7 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
             opts.hold = None;
             opts.channel = None;
             opts.transcript = None;
+            let room_cwd = cwd.clone();
             opts.chat = Some(seamux_app::share::chat::ChatPane {
                 socket: sock,
                 surface: surface_id.clone(),
@@ -244,7 +245,13 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
                     let surface = surface_id.clone();
                     move || pages_of(&surface)
                 })),
-                asset: Some(Arc::new(|path: &str| {
+                asset: Some(Arc::new(move |path: &str| {
+                    // A chart pane only from a room the shared folder is in.
+                    if let Some(rest) = path.strip_prefix("chart/") {
+                        if !crate::chat_flow_app::room_serves(rest.split('/').next().unwrap_or(""), &room_cwd) {
+                            return None;
+                        }
+                    }
                     let req = tauri::http::Request::builder().uri(format!("regattavisual://localhost/{path}")).body(Vec::new()).ok()?;
                     let r = crate::chat_turns_app::visual_page(&req);
                     r.status().is_success().then(|| (r.body().clone(), "text/html; charset=utf-8".to_string()))
@@ -620,7 +627,8 @@ fn chat_app_op(cmd: &str, a: serde_json::Value) -> Result<serde_json::Value, Str
         "ship_view" => block_on(crate::land_watch::ship_view(need("cwd")?)),
         "flow_plan" => block_on(crate::chat_flow_app::flow_plan(need("slug")?)),
         "flow_review" => block_on(crate::chat_flow_app::flow_review(need("id")?)),
-        "flow_chart" => block_on(crate::chat_flow_app::flow_chart(need("id")?, need("cwd")?)),
+        // Never the fallback to another workspace's room.
+        "flow_chart" => block_on(crate::chat_flow_app::flow_chart_here(need("id")?, need("cwd")?)),
         _ => Err(seamux_app::share::chat::HOST_ONLY.into()),
     }
 }

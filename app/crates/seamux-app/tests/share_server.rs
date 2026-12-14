@@ -1641,3 +1641,26 @@ fn a_stale_attachs_detach_leaves_the_newest_attach_running() {
     }
     s.stop();
 }
+
+#[test]
+fn a_chat_guest_that_attaches_too_often_is_told_to_wait() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("chat-attaches");
+    let relay = FakeRelay::start(&t.dir);
+    let s = Share::start(chat_opts(&t, &relay)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Ann");
+    let cap = seamux_app::share::server::ATTACHES_PER_WINDOW;
+    for i in 0..=cap {
+        c.text(json!({"t": "chat-attach", "ref": i}));
+    }
+    let mut last = Value::Null;
+    for _ in 0..=cap {
+        last = c.until("chat-attached", &mut Vec::new()).unwrap();
+    }
+    assert_eq!(last["ref"], json!(cap));
+    assert_eq!(last["error"], json!(seamux_app::share::chat::BUSY), "the attach past the cap is refused");
+    s.stop();
+}

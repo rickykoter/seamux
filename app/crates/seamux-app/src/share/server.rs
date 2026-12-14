@@ -95,6 +95,11 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 const SESSION_LOOK: Duration = Duration::from_secs(3);
 /// How many of a chat guest's commands may run at once (plan chat-share).
 pub const CHAT_OPS_AT_ONCE: usize = 4;
+/// How many chat attaches a guest may make in ATTACH_WINDOW: each opens a
+/// relay connection and replays the chat, and a page attaches only when it
+/// loads, reconnects or reattaches.
+pub const ATTACHES_PER_WINDOW: usize = 8;
+const ATTACH_WINDOW: Duration = Duration::from_secs(10);
 
 /// The most history rows one request may ask for: the history-limit the app
 /// sets on its sessions (pty.rs).
@@ -1749,6 +1754,8 @@ fn chat_guest(sh: &Arc<Shared>, conn: TcpStream, mut rd: impl Read, id: u64, nam
     // Commands of this guest's still running: past CHAT_OPS_AT_ONCE the
     // next is refused, so a guest can't fan out threads or git runs.
     let running = Arc::new(AtomicUsize::new(0));
+    let extras = sh.opts.extras.clone();
+    let mut attaches: std::collections::VecDeque<Instant> = std::collections::VecDeque::new();
     let mut partial = None;
     loop {
         match ws::read_message(&mut rd, true, &mut partial) {
@@ -1757,6 +1764,15 @@ fn chat_guest(sh: &Arc<Shared>, conn: TcpStream, mut rd: impl Read, id: u64, nam
                 let rf = v["ref"].clone();
                 match v["t"].as_str().unwrap_or("") {
                     "chat-attach" => {
+                        while attaches.front().is_some_and(|t| t.elapsed() > ATTACH_WINDOW) {
+                            attaches.pop_front();
+                        }
+                        if attaches.len() >= ATTACHES_PER_WINDOW {
+                            // The attach running now keeps running.
+                            let _ = tx.send(Out::Text(json!({"t": "chat-attached", "ref": rf, "error": super::chat::BUSY}).to_string()));
+                            continue;
+                        }
+                        attaches.push_back(Instant::now());
                         end_follower(&mut follower);
                         let after = v["after"].as_u64();
                         let c = crew_core::deliver::Conn::open_after(&pane.socket, "share", after, false).and_then(|c| {
@@ -1811,7 +1827,7 @@ fn chat_guest(sh: &Arc<Shared>, conn: TcpStream, mut rd: impl Read, id: u64, nam
                             let _ = tx.send(Out::Text(json!({"t": "chat-refused", "ref": rf, "why": super::chat::BUSY}).to_string()));
                             continue;
                         }
-                        let (otx, pane, me, done) = (tx.clone(), pane.clone(), me.clone(), running.clone());
+                        let (otx, pane, me, done, extras) = (tx.clone(), pane.clone(), me.clone(), running.clone(), extras.clone());
                         // Off this thread: a diff or a revert can take a while.
                         std::thread::spawn(move || {
                             struct Done(Arc<AtomicUsize>);
@@ -1821,7 +1837,7 @@ fn chat_guest(sh: &Arc<Shared>, conn: TcpStream, mut rd: impl Read, id: u64, nam
                                 }
                             }
                             let _done = Done(done);
-                            let reply = match super::chat::run(&pane, level, &me, &cmd, &args) {
+                            let reply = match super::chat::run(&pane, level, extras.load(Ordering::SeqCst), &me, &cmd, &args) {
                                 Ok(r) => json!({"t": "chat-ok", "ref": rf, "result": r}),
                                 Err(why) => json!({"t": "chat-refused", "ref": rf, "why": pages::scrub(&why)}),
                             };
