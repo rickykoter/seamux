@@ -49,8 +49,9 @@ header{padding-bottom:0}
 header:not(:has(#says:not(:empty),#stamp.stale)){display:none}
 #board-body{padding-top:6px}
 /* The cat tells the news. Its shelf sits at the column's foot (the
-   constructor moves it there), and the newest note is its speech bubble on
-   one line: the tier's dot, what happened, when, and how many more. The
+   constructor moves it there), and the newest note is its speech bubble in
+   two lines: the tier's dot, what happened, when and how many more, then
+   what the note says (a note about the open workspace gives way, render.js). The
    list opens upward from it. No news, no bubble: the shelf alone. */
 #foot{position:sticky;bottom:0;z-index:5;margin:auto -11px -11px;background:var(--bg);border-top:1px solid var(--line)}
 #foot #shelf{margin:0;height:36px;box-shadow:none}
@@ -60,22 +61,22 @@ header:not(:has(#says:not(:empty),#stamp.stale)){display:none}
 #foot #cat{bottom:5px;z-index:2}
 :host([data-density="touch"]) #foot #shelf{height:44px}
 #foot #news{position:static;margin:0;padding:6px 8px 7px;border-top:0;max-height:none;overflow:visible;background:none}
-#foot #news summary{position:relative;align-items:center;gap:7px;padding:2px 10px;min-height:28px;box-sizing:border-box;
+#foot #news summary{position:relative;align-items:flex-start;gap:7px;padding:4px 10px;min-height:28px;box-sizing:border-box;
   background:var(--bg1);border:1px solid var(--line2);border-radius:9px;color:var(--fg2)}
 #foot #news summary::after{content:"";position:absolute;left:18px;bottom:-5px;width:8px;height:8px;
   background:var(--bg1);border:solid var(--line2);border-width:0 1px 1px 0;transform:rotate(45deg)}
 #foot #news summary:hover{border-color:var(--edge)}
 #foot #news summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-#foot #news summary::before{content:"\\25B4";order:9}
+#foot #news summary::before{content:"\\25B4";order:9;align-self:flex-start}
 #foot #news[open] summary::before{content:"\\25BE"}
-#foot #news-ttl{width:8px;height:8px;margin:0;align-self:center;border-radius:50%;background:var(--quiet)}
+#foot #news-ttl{width:8px;height:8px;margin:5px 0 0;align-self:flex-start;border-radius:50%;background:var(--quiet)}
 #foot #news-ttl svg{display:none}
 #foot #news[data-tier=attend] #news-ttl{background:var(--attend)}
 #foot #news[data-tier=wilt] #news-ttl{background:var(--wilt)}
 #foot #news[data-tier=done] #news-ttl{background:var(--done)}
-#foot #news-lede{-webkit-line-clamp:1;word-break:normal;overflow-wrap:anywhere}
-#foot #news-lede br{display:none}
-#foot #news-lede b{margin-right:.35em;color:var(--fg)}
+/* Two lines, each cut on its own: what happened, then what it says. */
+#foot #news-lede{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
+#foot #news-lede b{color:var(--fg)}
 #foot #news-at,#foot #news-more{display:inline;flex:none;white-space:nowrap;font-size:var(--fs-2)}
 #foot #news-at{color:var(--grey);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 #foot #news-more{color:var(--fg2);font-weight:600}

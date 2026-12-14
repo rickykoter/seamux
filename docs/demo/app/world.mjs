@@ -180,11 +180,11 @@ export function boardCast(nowSec) {
     stamp: new Date(nowSec * 1000).toTimeString().slice(0, 8),
     stale: false,
     notes: [
-      { at: nowSec * 1000 - 120000, ws: "checkout-flow", pane: "", kind: "waiting", title: "checkout-flow · waiting on you",
+      { at: nowSec * 1000 - 120000, ws: byKey.checkout.id, pane: "", kind: "waiting", title: "checkout-flow · waiting on you",
         body: "Capture the coupon at checkout or at order?", shown: true, why: "", source: "app" },
-      { at: nowSec * 1000 - 540000, ws: "coupons-api", pane: "", kind: "finished", title: "coupons-api · done",
+      { at: nowSec * 1000 - 540000, ws: byKey.api.id, pane: "", kind: "finished", title: "coupons-api · done",
         body: "Finished its turn · changes to review", shown: false, why: "on screen", source: "app" },
-      { at: nowSec * 1000 - 1500000, ws: "search-index", pane: "", kind: "finished", title: "search-index · done",
+      { at: nowSec * 1000 - 1500000, ws: byKey.search.id, pane: "", kind: "finished", title: "search-index · done",
         body: "Finished its turn · nothing new to review", shown: true, why: "", source: "app" },
     ],
   };

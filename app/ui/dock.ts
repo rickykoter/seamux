@@ -75,6 +75,8 @@ export class DockView {
     add.type = "button";
     add.className = "dock-new";
     add.title = "New worktree and workspace, with Claude running (⌘N)";
+    // Its name when Touch shows only the "+" (newws.css).
+    add.setAttribute("aria-label", "New workspace");
     const plus = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     plus.setAttribute("viewBox", "0 0 10 10");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");

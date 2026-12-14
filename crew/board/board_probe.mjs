@@ -3183,6 +3183,16 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["notes: the title is a bell named Notifications, not a word",
     /<span id="news-ttl" role="img" aria-label="Notifications"[^>]*><svg[^>]*aria-hidden="true"/.test(pageHtml)]);
   checks.push(["notes: the collapsed line is the newest entry", lede.startsWith("<b>api · waiting on you</b>") && els["news-lede"].className === ""]);
+  // The app has W-1 open: its note gives way on the collapsed line, and
+  // comes back when the selection moves on.
+  els.rows.attrs["data-app-sel"] = "W-1";
+  els.news.__lede();
+  const skipped = els["news-lede"].innerHTML;
+  els.rows.attrs["data-app-sel"] = "";
+  els.news.__lede();
+  checks.push(["notes: the collapsed line skips a note about the open workspace, and the list keeps it",
+    skipped.startsWith("<b>docs · done</b>") && els["news-lede"].innerHTML.startsWith("<b>api · waiting on you</b>") &&
+    els["news-body"].innerHTML.includes("api · waiting on you"), skipped]);
   checks.push(["notes: one paragraph per entry, newest first, coloured by kind",
     (body.match(/<p class="ni /g) || []).length === 3 && body.indexOf("api ·") < body.indexOf("docs ·") &&
     body.includes('class="ni attend"') && body.includes('class="ni done skip"'), body]);

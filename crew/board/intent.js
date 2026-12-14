@@ -453,6 +453,9 @@ function __boardIntent(cfg) {
   }
   function mark(ws) {
     host.setAttribute("data-app-sel", ws || "");
+    // The news line skips a note about the workspace now open (render.js).
+    var nw = R.getElementById ? R.getElementById("news") : null;
+    if (nw && typeof nw.__lede === "function") nw.__lede();
     if (!host.querySelectorAll) return;
     var rows = host.querySelectorAll(".row");
     for (var i = 0; i < rows.length; i++) {

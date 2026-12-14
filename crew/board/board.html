@@ -622,8 +622,11 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
   border-radius:50%;background:var(--grey)}
 /* The card's own name keeps room before a long child's name: the pill gives
    way with an ellipsis (its tooltip and the child's own line say it whole). */
-.bs:has(>.badge.roll){flex:0 1 auto;min-width:0}
-.row:has(>.top>.bs>.badge.roll)>.top>.nm{flex:1 0 auto;max-width:55%}
+/* A family card's line for its children ("coupons-ui needs you"): under the
+   header, lined up with the name, the tier's dot and words, no pill. */
+.rollln{display:flex;min-width:0;margin:3px 0 0 var(--roll-x,46px)}
+.rollln .badge.roll{border:0!important;padding:0!important;border-radius:0!important;max-width:100%;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #rows .badge.roll.attend::before{background:var(--attend)} #rows .badge.roll.wilt::before{background:var(--wilt)}
 #rows .badge.roll.done::before{background:var(--done)}
 .row.attend>.top>.badge,.row.attend>.top>.bs>.badge{color:var(--attend-t)}
@@ -1057,6 +1060,7 @@ details.away>summary{min-height:44px;display:flex;align-items:center}
 .kid:not(.open)>.kidhd.loud>.badge{display:none}
 /* The parent's badge counts its children's most urgent tier. */
 .row>.top .badge.roll.attend{color:var(--attend-t)} .row>.top .badge.roll.wilt{color:var(--wilt-tx)}
+.rollln .badge.roll.attend{color:var(--attend-t)} .rollln .badge.roll.wilt{color:var(--wilt-tx)}
 .row.shell .nm{font-weight:600}
 
 /* Fires once, on the transition into done -- render.js gates it with data-prev. */
