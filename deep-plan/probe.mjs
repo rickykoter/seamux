@@ -2788,6 +2788,32 @@ if (want("owed: what done increments still owe")) {
   fs.mkdirSync(elsewhere, { recursive: true }); execSync(`git init -q`, { cwd: elsewhere });
   ok("…nor in another repo", !/deep-plan owed:/.test(news(elsewhere, "SessionStart")));
   for (let k = 0; k < 6; k++) { arm(`ow-many-${k}`, [{ kind: "manual", name: "looked", id: "look" }]); cli("done", `ow-many-${k}`, "1", "--force"); }
+  // Fixes from the review: a removed worktree, a strange id, an id that ends
+  // another, a long step, and news.sh with no notes, family or lessons file.
+  ok("render records the plan's repo", stOf("ow-forced").repoId === lib.canon(path.join(ROOT, ".git")), stOf("ow-forced").repoId);
+  { const s = stOf("ow-old"); s.root = path.join(TMP, "owed-removed-worktree"); fs.writeFileSync(statePath("ow-old"), JSON.stringify(s)); }
+  ok("a plan whose worktree was removed is still the repo's, by its recorded repo",
+    /ow-old increment 1 look \(unknown\)/.test(news(ROOT, "SessionStart")), news(ROOT, "SessionStart"));
+  arm("ow-ends", [{ kind: "manual", name: "a", id: "look" }, { kind: "manual", name: "b", id: "relook" }]);
+  cli("check", "pass", "ow-ends", "1", "look", "seen"); cli("done", "ow-ends", "1", "--force");
+  { const s = stOf("ow-ends"); s.increments[0].checks.look.status = "pending"; fs.writeFileSync(statePath("ow-ends"), JSON.stringify(s)); }
+  o = owed("ow-ends");
+  ok("an id that ends another outstanding id is not read as forced",
+    o.owed.map(r => `${r.id}:${r.label}`).join() === "relook:forced" && o.aside.map(r => r.id).join() === "look", JSON.stringify(o));
+  { const s = stOf("ow-ends"); s.increments[0].checks["x\n(spoof"] = { kind: "manual", name: "odd", status: "fail", at: 1, note: "" }; fs.writeFileSync(statePath("ow-ends"), JSON.stringify(s)); }
+  { const said = news(ROOT, "SessionStart");
+    ok("an id outside the id pattern is quoted in the session block, its newline gone",
+      /ow-ends increment 1 "x \(spoof" \(failed\)/.test(said) && !/^\(spoof/m.test(said), said); }
+  arm("ow-long", [{ kind: "manual", name: "long", id: "later", when: "after-merge", steps: ["line one\nline two", "x".repeat(400)] }]);
+  cli("done", "ow-long", "1");
+  const lb = OW.owedBodyLines(stOf("ow-long"));
+  ok("a step in the PR body is one line and clipped", lb.includes("  1. line one line two") && lb.some(l => l.startsWith("  2. x") && l.length <= 210), lb.join("\n"));
+  {
+    const sh = spawnSync("bash", [path.join(HERE, "hooks", "news.sh")], { encoding: "utf8", env: { ...ENV, DEEP_PLAN_SKILL_DIR: HERE },
+      input: JSON.stringify({ hook_event_name: "SessionStart", cwd: ROOT, session_id: "owed-sh" }) });
+    ok("news.sh runs the owed block at SessionStart with plans but no notes, family or lessons file",
+      /deep-plan owed:/.test(sh.stdout), sh.stdout + sh.stderr);
+  }
   ok("the block is capped, saying how many more", /…and \d+ more/.test(news(ROOT, "SessionStart")) &&
     (news(ROOT, "SessionStart").match(/^  ow-/gm) || []).length === 5);
 }

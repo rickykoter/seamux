@@ -26,6 +26,14 @@ function doneLine(st, n) {
   return null;
 }
 
+// Does a forced done line name this id among its outstanding checks? Each is
+// "<id> [<kind>] <status>", after "checks outstanding: " or ", ", so an id
+// that ends another one never matches it.
+function namesOutstanding(line, id) {
+  const esc = String(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:checks outstanding: |, )${esc} \\[`).test(line);
+}
+
 // Which PR merged the plan, when ship recorded it (PLANS_DIR/<slug>.ship.json).
 function mergedPr(slug) {
   try {
@@ -63,7 +71,7 @@ export function owedOf(st) {
       if (line === undefined) line = doneLine(st, inc.n);
       if (line === null) { owed.push({ ...row, label: "unknown" }); continue; }
       // A forced done names each check it went past: "<id> [<kind>] <status>".
-      if (/overridden with --force/.test(line) && line.includes(`${id} [`)) owed.push({ ...row, label: "forced" });
+      if (/overridden with --force/.test(line) && namesOutstanding(line, id)) owed.push({ ...row, label: "forced" });
       else aside.push({ ...row, label: "added after done" });
     }
   }
@@ -113,10 +121,13 @@ export function owedLines({ owed, aside }) {
 // The PR body's section (deep_plan.mjs shipBody): each after-merge check the
 // plan's done increments deferred, with its walkthrough, so a reader sees what
 // the merge still owes before merging. [] when there is none.
+// A step is written by the spec's author: one line in the PR body, clipped.
+const STEP_MAX = 200;
+const oneLine = t => { const s = String(t).replace(/\s+/g, " ").trim(); return s.length > STEP_MAX ? s.slice(0, STEP_MAX - 1) + "…" : s; };
 export function owedBodyLines(st, clip = t => t) {
   const owed = owedOf(st).owed.filter(r => r.label === "after-merge");
   if (!owed.length) return [];
   return ["### Owed after the merge", "",
-    ...owed.flatMap(r => [`- ${r.n}. ${clip(r.name)} (${r.kind})`, ...(r.steps || []).map((x, k) => `  ${k + 1}. ${x}`)]), "",
+    ...owed.flatMap(r => [`- ${r.n}. ${clip(r.name)} (${r.kind})`, ...(r.steps || []).map((x, k) => `  ${k + 1}. ${oneLine(x)}`)]), "",
     "The watch hands these over once the PR merges; until each is recorded, `deep-plan owed` lists it.", ""];
 }

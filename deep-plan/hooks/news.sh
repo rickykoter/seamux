@@ -99,6 +99,10 @@ if [ ! -e "$1" ]; then
     # event is read first, so a prompt pays no git call.
     [ -n "$read_payload" ] || { payload=$(cat); read_payload=1; }
     case ${payload:0:16384} in *'"hook_event_name":"SessionStart"'*|*'"hook_event_name": "SessionStart"'*) ;; *) exit 0 ;; esac
+    # A tracked plan may owe checks on its done increments (lib/owed.mjs),
+    # which a session start names: with any plan on disk, node is run.
+    set -- "$STATE_DIR"/*.json
+    if [ ! -e "$1" ]; then
     re_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"]*)"'
     lcwd=""; [[ ${payload:0:16384} =~ $re_cwd ]] && lcwd=${BASH_REMATCH[1]}
     # The file is found by resolveSeamux's rule (lib/host.mjs, ADR 0068): the
@@ -112,6 +116,7 @@ if [ ! -e "$1" ]; then
       lfile="$lmain/.seamux/lessons.md"
     fi
     [ -e "$lfile" ] || exit 0
+    fi
   fi
 fi
 if [ -n "${DEEP_PLAN_SKILL_DIR:-}" ]; then HOOKS="$DEEP_PLAN_SKILL_DIR/hooks"

@@ -62,7 +62,7 @@ import {
   FAMILIES_DIR, validateWorkstreams, buildIndex, writeIndex, readIndex, indexPath,
   familyOf, refreshFamilyFor, overlaps, checkFamily, draftParent, waitingOn, waitText,
   memberAt, readSeen, gatherNews, newsText, familyRow, familiesBySlug, protects,
-  goOwner, goBy, goHow, goRefusal, delegatedGo, updateControl, pruneControl, controlPath, baseRef,
+  goOwner, goBy, goHow, goRefusal, delegatedGo, updateControl, pruneControl, controlPath, baseRef, repoOf,
 } from "./lib/family.mjs";
 import {
   STATE_DIR, KEYS_DIR, PLANS_DIR, DATA_ROOT, REMOTE_DIR, statePath, sessionId,
@@ -3446,6 +3446,9 @@ async function render(specPath, opts) {
       level: levels[i].level, levelBy: levels[i].file ? `${levels[i].file}: ${levels[i].by}` : levels[i].by };
   });
   st.policy = { source: policy.source, ref: policy.ref, why: policy.why, at: Date.now() };
+  // The repository the plan lives in (its git common dir): the news hook
+  // finds the plan's owed checks by it after its worktree is removed.
+  { const rp = repoOf(planRoot); if (rp) st.repoId = rp.id; }
   // The ADR folder render resolved, which stays open between increments.
   st.adrDir = resolveAdrDir(planRoot, loadAdrConfig(planRoot), (spec.deliverables || []).flatMap(planPaths)).dir;
   // Keep what apply recorded (applied path) for unchanged entries; a spec
