@@ -9209,6 +9209,125 @@ if (want("intake: a bug, issue or CI link into a seed")) {
   ok("intake: with no bd installed a bead id is an unknown link, as before", r.status !== 0 && /not a link intake reads/.test(r.stderr), r.stderr);
 }
 
+if (want("beads: a plan started from a bead marks its increments")) {
+  const BD = path.join(TMP, "beads");
+  fs.mkdirSync(BD, { recursive: true });
+  const MAP = path.join(BD, "bd.json"), LOG = path.join(BD, "bd.log");
+  const benv = (extra = {}) => ({ ...ENV, DEEP_PLAN_BD: path.join(HERE, "tools", "fake-bd"), FAKE_BD_MAP: MAP, FAKE_GH_LOG: LOG, ...extra });
+  const run = (extra, ...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: benv(extra), cwd: REPO });
+  const bc = (...a) => run({}, ...a);
+  const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l).argv.join(" ")) : []);
+  const map = m => { fs.writeFileSync(MAP, JSON.stringify({ "--readonly config get issue_prefix": { stdout: "repo\n" }, ...m })); fs.rmSync(LOG, { force: true }); };
+  const stOf = slug => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, slug + ".json"), "utf8"));
+  const graded = (slug, runner = bc) => {
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    runner("grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  };
+  const auto = { go: { mode: "auto", between: "commit" }, review: { increments: "none", delivery: false } };
+  const pass = (slug, n, runner = bc) => passAll(slug, n, (...a) => runner(...a));
+  const notes = slug => bc("notes", "--plan", slug, "--all").stdout;
+  map({});
+
+  // Render: the field's shape always, the repo's prefix only with bd there.
+  ok("beads: render refuses a field beads does not take", /beads\.repo: not a field/.test(bc("render", tmpSpec({ ...spec, slug: "bd-bad", beads: { epic: "repo-xnt", repo: "x" } })).stderr));
+  ok("beads: …and an epic that is not a bead id", /beads\.epic: a bead id/.test(bc("render", tmpSpec({ ...spec, slug: "bd-bad", beads: { epic: "not an id" } })).stderr));
+  r = bc("render", tmpSpec({ ...spec, slug: "bd-bad", beads: { epic: "other-xnt" } }));
+  ok("beads: with bd installed, an epic outside the repo's prefix is refused", r.status !== 0 && /other-xnt is not a bead of this repo \(its Beads prefix is repo\)/.test(r.stderr), r.stderr);
+  r = run({ DEEP_PLAN_BD: path.join(BD, "no-such-bd") }, "render", tmpSpec({ ...spec, slug: "bd-shape", beads: { epic: "other-xnt" } }));
+  ok("beads: with no bd, render checks the shape only", r.status === 0, r.stderr);
+  run({ DEEP_PLAN_BD: path.join(BD, "no-such-bd") }, "close", "bd-shape");
+
+  // A plan without beads never calls bd.
+  map({});
+  bc("render", tmpSpec({ ...spec, slug: "bd-none", ...auto }));
+  graded("bd-none"); bc("go", "bd-none", "next"); pass("bd-none", 1);
+  r = bc("done", "bd-none", "1");
+  ok("beads: a plan without beads.epic runs go and done without calling bd", r.status === 0 && !calls().length && !/beads:/.test(r.stdout), calls().join(" | "));
+  bc("close", "bd-none", "--force");
+
+  // The happy path: go makes the child and marks it, done closes it, and the auto-go marks the next.
+  map({ "create": { stdout: [{ id: "repo-xnt.1" }, { id: "repo-xnt.2" }] }, "update": { stdout: "{}" }, "close": { stdout: [[{ id: "x", status: "closed" }]] } });
+  r = bc("render", tmpSpec({ ...spec, slug: "bd-plan", beads: { epic: "repo-xnt" }, ...auto }));
+  ok("beads: a plan with beads.epic renders and keeps it in state", r.status === 0 && stOf("bd-plan").beads.epic === "repo-xnt", r.stderr);
+  graded("bd-plan");
+  r = bc("go", "bd-plan", "next");
+  const c1 = calls();
+  ok("beads: go creates the increment's child under the epic, then marks it in progress with --if-status open",
+    r.status === 0 && /^create .* --parent repo-xnt -t task .*--json$/.test(c1[c1.length - 2] || "") &&
+    /^update repo-xnt\.1 --status in_progress --assignee \S+ --if-status open --json$/.test(c1[c1.length - 1] || "") &&
+    !c1.some(c => /--claim/.test(c)) && /beads: repo-xnt\.1 in progress \(increment 1\)/.test(r.stdout) && stOf("bd-plan").beads.children["1"] === "repo-xnt.1", c1.join(" | ") + "\n" + r.stdout);
+  pass("bd-plan", 1);
+  fs.rmSync(LOG, { force: true });
+  r = bc("done", "bd-plan", "1");
+  const c2 = calls();
+  ok("beads: done closes the child with the plan and increment in the reason, and the auto-go marks the next",
+    r.status === 0 && c2.some(c => /^close repo-xnt\.1 --reason deep-plan bd-plan: increment 1 done --json$/.test(c)) &&
+    c2.some(c => /^update repo-xnt\.2 --status in_progress/.test(c)) && /repo-xnt\.1 closed/.test(r.stdout) && /repo-xnt\.2 in progress/.test(r.stdout), c2.join(" | ") + "\n" + r.stdout);
+  ok("beads: nothing is pending and no note was filed", !stOf("bd-plan").beads.pending.length && !/Beads: could not/.test(notes("bd-plan")));
+
+  // A failing bd: the transition still goes, warns, notes once, and keeps the step for a retry.
+  map({ "update": { stdout: "", stderr: "Error: database is locked", status: 1 }, "close": { stdout: "", stderr: "Error: database is locked", status: 1 } });
+  pass("bd-plan", 2);
+  r = bc("done", "bd-plan", "2");
+  ok("beads: a failing bd never fails done: it warns, notes it and keeps the step pending",
+    r.status === 0 && /⚠ beads: increment 2 done: bd close repo-xnt\.2 failed: Error: database is locked; noted n/.test(r.stdout) &&
+    stOf("bd-plan").beads.pending.some(p => p.n === 2 && p.action === "done") && /Beads: could not mark increment 2 closed/.test(notes("bd-plan")), r.stdout + notes("bd-plan"));
+  r = bc("beads", "sync", "bd-plan");
+  ok("beads: beads sync retries and says it is still failing, with one note, not two",
+    r.status === 1 && /bd close repo-xnt\.2 failed/.test(r.stdout) && (notes("bd-plan").match(/could not mark increment 2 closed/g) || []).length === 1, r.stdout + notes("bd-plan"));
+  map({ "close": { stdout: [[{ id: "repo-xnt.2", status: "closed" }]] } });
+  r = bc("beads", "sync", "bd-plan");
+  ok("beads: once bd works, beads sync catches up and closes the note",
+    r.status === 0 && /repo-xnt\.2 closed \(increment 2\)/.test(r.stdout) && /caught up/.test(r.stdout) && !stOf("bd-plan").beads.pending.length &&
+    !/could not mark increment 2 closed/.test(bc("notes", "--plan", "bd-plan").stdout), r.stdout + r.stderr);
+  r = bc("beads", "sync", "bd-plan");
+  ok("beads: …and a plan in step says so", r.status === 0 && /nothing pending/.test(r.stdout), r.stdout);
+  bc("close", "bd-plan", "--force");
+
+  // A bead that is not open is reported, not overwritten; no bd is one quiet line.
+  map({ "create": { stdout: { id: "repo-abc.1" } }, "update": { stdout: "", stderr: "status mismatch", status: 13 },
+    "--readonly show repo-abc.1 --json": { stdout: [{ id: "repo-abc.1", status: "closed" }] } });
+  bc("render", tmpSpec({ ...spec, slug: "bd-shut", beads: { epic: "repo-abc" }, ...auto }));
+  graded("bd-shut");
+  r = bc("go", "bd-shut", "next");
+  ok("beads: a child that is not open (exit 13) is reported and left as it is, not kept for a retry no retry can help",
+    r.status === 0 && /repo-abc\.1 is closed, not open: left as it is \(bd exit 13\)/.test(r.stdout) && /not retried/.test(r.stdout) &&
+    !calls().some(c => /--force|--claim/.test(c)) && !stOf("bd-shut").beads.pending.length, r.stdout + JSON.stringify(stOf("bd-shut").beads));
+  bc("close", "bd-shut", "--force");
+
+  // A child an earlier try created, whose id never came back, is found and reused.
+  map({ "--readonly list --parent repo-dup": { stdout: [[{ id: "repo-dup.7", description: "deep-plan plan bd-dup, increment 1" }]] }, "update": { stdout: "{}" } });
+  bc("render", tmpSpec({ ...spec, slug: "bd-dup", beads: { epic: "repo-dup" }, ...auto }));
+  graded("bd-dup");
+  r = bc("go", "bd-dup", "next");
+  ok("beads: a child already under the epic for this increment is reused, not made again",
+    r.status === 0 && !calls().some(c => /^create /.test(c)) && /repo-dup\.7 in progress/.test(r.stdout) && stOf("bd-dup").beads.children["1"] === "repo-dup.7", calls().join(" | ") + r.stdout);
+  bc("close", "bd-dup", "--force");
+
+  // A step that waits on a failed one is kept, with no note of its own.
+  map({ "create": { stdout: "", stderr: "Error: database is locked", status: 1 } });
+  bc("render", tmpSpec({ ...spec, slug: "bd-wait", beads: { epic: "repo-wt" }, ...auto }));
+  graded("bd-wait");
+  bc("go", "bd-wait", "next"); pass("bd-wait", 1);
+  r = bc("done", "bd-wait", "1");
+  ok("beads: a step that waits on a failed one is kept for the retry, and only the real failure is noted",
+    r.status === 0 && /increment 1 done waits on its earlier step/.test(r.stdout) && stOf("bd-wait").beads.pending.some(p => p.n === 1 && p.action === "done") &&
+    !/could not mark increment 1 closed/.test(notes("bd-wait")) && /could not mark increment 1 in progress/.test(notes("bd-wait")), r.stdout + notes("bd-wait"));
+  bc("close", "bd-wait", "--force");
+  map({});
+  bc("render", tmpSpec({ ...spec, slug: "bd-off", beads: { epic: "repo-off" }, ...auto }));
+  const off = (...a) => run({ DEEP_PLAN_BD: path.join(BD, "no-such-bd") }, ...a);
+  graded("bd-off", off);
+  r = off("go", "bd-off", "next");
+  const goOff = r;
+  pass("bd-off", 1, off);
+  r = off("done", "bd-off", "1");
+  ok("beads: with no bd, go and done succeed with one skip line each, no note and nothing pending",
+    goOff.status === 0 && r.status === 0 && (goOff.stdout.match(/beads:/g) || []).length === 1 && /bd is not installed; Beads skipped/.test(goOff.stdout) &&
+    /bd is not installed; Beads skipped/.test(r.stdout) && !/Beads: could not/.test(notes("bd-off")) && !stOf("bd-off").beads.pending.length, goOff.stdout + r.stdout);
+  bc("close", "bd-off", "--force");
+}
+
 if (want("retry cap: fix-until-green stops for a re-plan")) {
   const RR = path.join(TMP, "retry-root");
   fs.mkdirSync(path.join(RR, ".seamux"), { recursive: true });

@@ -44,6 +44,7 @@ import { goPolicy, humanStop, goProblems, autoNext, policyProblems, goOf, review
 import * as POL from "./lib/policy.mjs";
 import * as PACK from "./lib/pack.mjs";
 import { parseLink, gather, seedId, writeSeed, GH, ACLI } from "./lib/intake.mjs";
+import * as BEADS from "./lib/beads.mjs";
 import { CI_TIMEOUT_S } from "./lib/ci.mjs";
 import * as CI from "./lib/ci.mjs";
 import * as STACK from "./lib/stack.mjs";
@@ -463,6 +464,8 @@ function validate(spec, force) {
   }
   // Whether the plan's state syncs to a branch, and where (lib/sync.mjs).
   errs.push(...SYNC.shareProblems(spec.share));
+  // The bead a plan started from, which go and done mark (lib/beads.mjs).
+  errs.push(...BEADS.specProblems(spec.beads));
   // How far the watch on the plan's PR may go (ship-watch), under the
   // policy's fix cap: { "watch": off | diagnose | fix | fix+reviews }.
   errs.push(...shipSpecProblems(spec.ship));
@@ -3203,6 +3206,12 @@ async function render(specPath, opts) {
           unread.push(`deliverable ${i + 1} ("${d.title}") edits ${f} — no verifiedFact cites it`);
     });
     unread.push(...uncitedLoops(spec, root, cited));
+    // With bd installed, beads.epic must be a bead of this repo.
+    const beadErr = spec.beads && BEADS.specProblems(spec.beads).length === 0 && BEADS.prefixProblem(spec.beads.epic, root);
+    if (beadErr && !opts.force) {
+      console.error("deep-plan: spec refused —\n  ✗ " + beadErr);
+      process.exit(1);
+    } else if (beadErr) violations.push(beadErr);
     if (unread.length && !opts.force) {
       console.error("deep-plan: spec refused — files planned but not read:");
       for (const u of unread) console.error("  ✗ " + u);
@@ -3435,6 +3444,13 @@ async function render(specPath, opts) {
   }
   // The plan holds its own sync setting: the spec's share, false when unset.
   st.share = spec.share === undefined ? false : spec.share;
+  // The epic go and done mark in Beads, with the child beads it has gained
+  // and the steps still to retry; a new epic starts both afresh.
+  if (spec.beads && spec.beads.epic) {
+    const same = st.beads && st.beads.epic === spec.beads.epic;
+    st.beads = { epic: spec.beads.epic, children: same ? st.beads.children || {} : {},
+      pending: same ? st.beads.pending || [] : [], noted: same ? st.beads.noted || {} : {} };
+  } else delete st.beads;
   // And what its watch asks for, diagnose when the spec says nothing.
   st.watch = (spec.ship && spec.ship.watch) || POL.WATCH_DEFAULT;
   st.map = map;
@@ -4208,6 +4224,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
     incrementDiff(st, inc);
     say(`done ${slug} ${plan.n}` + (st.phase === "done" ? " — plan complete"
       : st.phase === "delivery" ? `\nevery increment is done; the full delivery is reviewed next: deep-plan deliver ${slug}` : ""));
+    beadsSync(slug, [{ n: plan.n, action: "done" }, ...(plan.next && plan.next.go ? [{ n: plan.next.go, action: "go" }] : [])]);
     if ((inc.outOfScope || []).length)
       say(`  edited outside increment ${plan.n}'s files: ${inc.outOfScope.join(", ")} — amend the spec if they belong to it`);
     if (plan.forced)
@@ -4233,6 +4250,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
     return;
   }
   say(`${action} ${slug} ${plan.n}`);
+  if (action === "go") beadsSync(slug, [{ n: plan.n, action: "go" }]);
   if (action === "go") {
     for (const l of safeStaleLines(st)) say(l);
     const url = openWorkingSurface(st);
@@ -4240,6 +4258,82 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
     else if (!process.env.DEEP_PLAN_FROM_SERVE && detectHost().host === "remote")
       say(`  no live page on this host (host: remote); deep-plan export-artifact ${st.slug} shares one`);
   }
+}
+
+// Beads, after a transition's own state change (lib/beads.mjs): a plan with
+// beads.epic marks each increment there, a child bead set in progress on go
+// and closed on done. deep-plan's state is the record, so nothing here fails
+// the transition. With no bd, one line and nothing kept; a bd that runs and
+// fails warns, files one note per increment and step, and keeps the step
+// pending, which the next transition (or deep-plan beads sync) retries
+// first. Returns the steps still pending, or null for a plan without beads.
+function beadsSync(slug, items = []) {
+  const st0 = readState(slug);
+  if (!st0 || !st0.beads || !st0.beads.epic) return null;
+  if (!BEADS.installed()) { say("  beads: bd is not installed; Beads skipped"); return []; }
+  const key = it => `${it.n}:${it.action}`;
+  const queue = [];
+  for (const it of [...(st0.beads.pending || []), ...items]) if (!queue.some(q => key(q) === key(it))) queue.push(it);
+  const children = { ...(st0.beads.children || {}) };
+  const failedInc = new Set();
+  const out = [];
+  for (const it of queue) {
+    if (failedInc.has(it.n)) { out.push({ ...it, ok: false, skipped: true, error: "waits on the step before it" }); continue; }
+    const inc = (st0.increments || []).find(i => i.n === it.n) || {};
+    const r = BEADS.act(it.action, { epic: st0.beads.epic, children },
+      { slug, n: it.n, title: inc.title, planTitle: st0.title }, st0.root);
+    if (r.id) children[it.n] = r.id;
+    if (!r.ok && !r.final) failedInc.add(it.n);
+    out.push({ ...it, ...r });
+  }
+  const noted = { ...(st0.beads.noted || {}) };
+  const taken = new Set(allNoteRows().map(r => r.id));
+  for (const r of out) {
+    const k = key(r);
+    if (r.ok) {
+      say(`  beads: ${r.said} (increment ${r.n})`);
+      const row = noted[k] && foldNotes(slug).find(x => x.id === noted[k] && !x.closed);
+      if (row) closeNote(row, { why: `Beads caught up: ${r.said}`, by: "engine" });
+      delete noted[k];
+    } else if (r.skipped) {
+      say(`  beads: increment ${r.n} ${r.action} waits on its earlier step; kept for the retry`);
+    } else {
+      if (!noted[k]) {
+        const line = fileNote({ slug, inc: r.n, text: `Beads: could not mark increment ${r.n} ${r.action === "go" ? "in progress" : "closed"}: ${r.error}`, by: "engine", taken });
+        noted[k] = line.id; taken.add(line.id);
+      }
+      say(`  ⚠ beads: increment ${r.n} ${r.action}: ${r.error}; noted ${noted[k]}` + (r.final
+        ? ", not retried: no retry can change it"
+        : `, retried at the next go or done, or now with deep-plan beads sync ${slug}`));
+    }
+  }
+  // Merged into the state as it is now: another transition may have saved
+  // while bd ran. Steps this run tried leave the list or rejoin it by their
+  // outcome; a final failure does not rejoin it.
+  const tried = new Set(out.map(key));
+  const failed = out.filter(r => !r.ok && !r.final).map(({ n, action }) => ({ n, action }));
+  let pending = failed;
+  updateState(slug, st => {
+    if (!st.beads) return;
+    const b = st.beads;
+    pending = [...(b.pending || []).filter(p => !tried.has(key(p))), ...failed];
+    const keepNoted = { ...(b.noted || {}) };
+    for (const r of out) if (r.ok) delete keepNoted[key(r)];
+    st.beads = { ...b, children: { ...children, ...(b.children || {}) }, pending, noted: { ...keepNoted, ...noted } };
+  });
+  return pending;
+}
+function beadsCmd(args) {
+  const use = "beads sync <slug>";
+  if (args[0] !== "sync" || !args[1]) die(use);
+  const slug = args[1];
+  const st = readState(slug) || die("no plan " + slug);
+  if (!st.beads || !st.beads.epic) die(`${slug} has no beads.epic: it was not started from a bead, and nothing syncs`);
+  if (!BEADS.installed()) { say(`beads: bd is not installed; nothing to sync for ${slug}`); return; }
+  if (!(st.beads.pending || []).length) { say(`beads: ${slug} is in step with ${st.beads.epic}; nothing pending`); return; }
+  const left = beadsSync(slug, []);
+  if (left.length) process.exit(1);
+  say(`beads: ${slug} caught up`);
 }
 
 // The transition itself, applied to `st` in place. Refusals throw (refuse).
@@ -8252,8 +8346,10 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   scenarios show|edit <slug>                  the person's: open the keyed page, or an editor
   scenarios promote <slug> <id> --to <dir>    the person's: copy a passing run's judge scripts
                                               into the repo and print a recipe for them
-  intake <link> [--json]                      gather an issue, PR, failed Actions run or Jira
-                                              key into a seed file to plan a bug from
+  intake <link> [--json]                      gather an issue, PR, failed Actions run, Jira
+                                              key or bead into a seed file to plan from
+  beads sync <slug>                           retry the Beads steps go and done could not
+                                              make (a plan with beads.epic)
   lesson "<text>" [--plan <slug>] [--inc <n>] file a lesson candidate after a correction
                                               (settled at the plan's retro)
   retro <slug> [--json]                       list the plan's lesson candidates and the
@@ -8319,7 +8415,7 @@ const BUILTIN_VERBS = new Set([
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
   "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
-  "intake", "handoff", "retro", "land", "seamux",
+  "intake", "handoff", "retro", "land", "seamux", "beads",
 ]);
 
 // A state lock held past its wait refuses the write (lib/state.mjs): said in
@@ -8688,6 +8784,7 @@ switch (cmd) {
   case "notes": notesCmd(args, flags); break;
   case "lesson": lessonCmd(args, flags); break;
   case "intake": intakeCmd(args, flags); break;
+  case "beads": beadsCmd(args); break;
   case "scenarios": scenariosCmd(args, flags); break;
   case "ship": await shipCmd(args, flags); break;
   case "watch": await watchCmd(args, flags); break;

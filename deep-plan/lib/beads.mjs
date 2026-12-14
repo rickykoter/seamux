@@ -72,3 +72,85 @@ export function show(ids, cwd = process.cwd()) {
   if (v && typeof v === "object") return [v];
   throw new Error(`bd show did not return JSON`);
 }
+
+// ---------------------------------------------------------------- plan sync
+// A plan started from a bead names it in its spec, beads: {"epic": "<id>"}.
+// go and done mark each increment in Beads after their own state change,
+// deep-plan's state being the record: a child bead under the epic, set in
+// progress on go and closed on done.
+
+const parse = s => { try { return JSON.parse(String(s || "").trim()); } catch { return undefined; } };
+
+// Who an increment's bead is assigned to: BD_ACTOR, as bd itself reads it,
+// else the login.
+export const actor = () => process.env.BD_ACTOR || process.env.USER || "deep-plan";
+
+// The spec field's shape; [] when it is unset.
+export function specProblems(b) {
+  if (b === undefined) return [];
+  if (!b || typeof b !== "object" || Array.isArray(b)) return ['beads: an object, {"epic": "<bead id>"}'];
+  const errs = Object.keys(b).filter(k => k !== "epic").map(k => `beads.${k}: not a field (beads takes only epic)`);
+  if (typeof b.epic !== "string" || !BEAD_SHAPE.test(b.epic)) errs.push('beads.epic: a bead id, <prefix>-<id>, like "repo-xnt"');
+  return errs;
+}
+
+// With bd installed, the epic must be a bead of the repo at root. With no bd,
+// only its shape is checked.
+export function prefixProblem(epic, root) {
+  if (!installed()) return null;
+  const { prefix: p } = prefixOf(root);
+  return p && !String(epic).startsWith(p + "-") ? `beads.epic: ${epic} is not a bead of this repo (its Beads prefix is ${p})` : null;
+}
+
+const marker = ctx => `deep-plan plan ${ctx.slug}, increment ${ctx.n}`;
+
+// A child an earlier try made (bd created it, but its id never came back) is
+// found by its description, so a retry does not make a second one.
+function existingChild(b, ctx, cwd) {
+  const r = bd(["--readonly", "list", "--parent", b.epic, "--all", "--limit", "0", "--json"], cwd);
+  const v = r.status === 0 ? parse(r.stdout) : undefined;
+  const hit = Array.isArray(v) && v.find(x => x && typeof x.id === "string" && x.description === marker(ctx));
+  return hit ? hit.id : "";
+}
+
+function createChild(b, ctx, cwd) {
+  const found = existingChild(b, ctx, cwd);
+  if (found) return found;
+  const args = ["create", `${ctx.planTitle || ctx.slug} · ${ctx.n}. ${ctx.title || "increment " + ctx.n}`.slice(0, 200),
+    "--parent", b.epic, "-t", "task", "-d", marker(ctx), "--json"];
+  const r = bd(args, cwd);
+  const v = parse(r.stdout);
+  if (r.status !== 0 || !v || typeof v.id !== "string") throw new Error(fail(args, r));
+  return v.id;
+}
+
+function statusOf(id, cwd) {
+  try { return (show([id], cwd).find(x => x && x.id === id) || {}).status || ""; } catch { return ""; }
+}
+
+// One step for increment ctx.n: "go" or "done". {ok, id, said} or
+// {ok: false, id?, error, final?}; a child it created is in id either way.
+// final: no retry can fix it (the bead is not open), so it is not kept.
+export function act(action, b, ctx, cwd = process.cwd()) {
+  let id = (b.children || {})[ctx.n] || "";
+  try {
+    if (!id) id = createChild(b, ctx, cwd);
+  } catch (e) { return { ok: false, error: e.message }; }
+  if (action === "go") {
+    const args = ["update", id, "--status", "in_progress", "--assignee", actor(), "--if-status", "open", "--json"];
+    const r = bd(args, cwd);
+    if (r.status === 0) return { ok: true, id, said: `${id} in progress` };
+    if (r.status === 13) {
+      // Not open any more: already ours from an earlier try is done, anything
+      // else is reported and left as it is.
+      const st = statusOf(id, cwd);
+      if (st === "in_progress") return { ok: true, id, said: `${id} already in progress` };
+      return { ok: false, id, final: !!st, error: `${id} is ${st || "not open"}, not open: left as it is (bd exit 13)` };
+    }
+    return { ok: false, id, error: fail(args, r) };
+  }
+  const args = ["close", id, "--reason", `deep-plan ${ctx.slug}: increment ${ctx.n} done`, "--json"];
+  const r = bd(args, cwd);
+  if (r.status === 0) return { ok: true, id, said: `${id} closed` };
+  return { ok: false, id, error: fail(args, r) };
+}
