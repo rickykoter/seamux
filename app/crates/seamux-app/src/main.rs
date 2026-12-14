@@ -132,6 +132,10 @@ macro_rules! handlers {
             crate::wake_app::wake_file,
             crate::tuck_app::tuck_set,
             crate::resume_app::resume_set,
+            crate::update_watch::claude_update_card,
+            crate::update_watch::claude_update_go,
+            crate::update_watch::claude_update_later,
+            crate::update_watch::claude_update_stop,
             crate::resume_app::resume_list,
             crate::tuck_app::tuck_restore,
             crate::tuck_app::tuck_unmute_all,
@@ -196,6 +200,7 @@ mod resume;
 mod resume_app;
 mod park_watch;
 mod resume_watch;
+mod update_watch;
 mod review_app;
 mod shell;
 mod share_app;
@@ -335,6 +340,8 @@ fn start_background(app: &rt::AppHandle) {
     sync_watch::start();
     // Armed sessions a usage limit stopped, continued at the reset.
     resume_watch::start(app.clone());
+    // Sessions moved onto a Claude Code upgrade the person approved.
+    update_watch::start(app.clone());
     // Parked worktrees, closed once their turns end.
     park_watch::start(app.clone());
 }

@@ -223,3 +223,15 @@
 .fda .fda-later { padding: 3px 4px; background: none; border: 1px solid transparent; border-radius: 5px; color: var(--muted); font: inherit; cursor: pointer; }
 .fda .fda-later:hover { color: var(--fg); border-color: var(--line2); }
 .fda button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* The Claude Code update card (updatecard.ts): the Full Disk Access card's
+   frame, with the sessions still on the old build listed under its words,
+   one line each: the name, then what holds it. */
+.cupd-list { margin: 0 0 8px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.cupd-list[hidden] { display: none; }
+.cupd-row, .cupd-more { display: flex; gap: 6px; min-width: 0; font-size: var(--fs-2); line-height: 1.4; }
+.cupd-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.cupd-why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.cupd-row.bad .cupd-why { color: var(--bad-t); }
+.cupd-more { color: var(--muted); }
+.cupd .fda-open[hidden], .cupd .fda-later[hidden] { display: none; }

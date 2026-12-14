@@ -13,6 +13,7 @@ pub mod bgshells;
 pub mod bosun;
 pub mod cachefacts;
 pub mod chat;
+pub mod claude_update;
 pub mod codeowners;
 pub mod colors;
 pub mod costs;

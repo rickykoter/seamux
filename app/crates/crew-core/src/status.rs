@@ -54,6 +54,11 @@ pub struct Pane {
     /// so the silent and interrupt checks leave it alone. A prompt, an
     /// answer, a new session or the last task's finish clears it.
     pub bg_only: bool,
+    /// Background tasks of the kinds that do not keep the pane working
+    /// (monitors, and any kind outside BACKGROUND_KINDS), as the same Stop
+    /// and SubagentStop payloads list them. Nothing else reads them as
+    /// busy; a restart (crate::update) waits until there are none.
+    pub idle_tasks: Vec<Background>,
     /// The session's task list as "3/5 · what is in progress" (the
     /// progress hook), shown on the pane's tab; None without a task list.
     pub progress: Option<String>,
@@ -117,13 +122,23 @@ impl Background {
     /// running). A task this pane already knows keeps its start; a new one
     /// starts at `now_ms`.
     pub fn from_payload(payload: &Value, except: &str, known: &[Background], now_ms: u64) -> Vec<Background> {
+        Self::collect(payload, except, known, now_ms, true)
+    }
+
+    /// `from_payload` for the other kinds: the running tasks that do not
+    /// keep a pane working (a monitor, and any kind Claude Code adds).
+    pub fn idle_from_payload(payload: &Value, except: &str, known: &[Background], now_ms: u64) -> Vec<Background> {
+        Self::collect(payload, except, known, now_ms, false)
+    }
+
+    fn collect(payload: &Value, except: &str, known: &[Background], now_ms: u64, working: bool) -> Vec<Background> {
         let Some(tasks) = payload.get("background_tasks").and_then(Value::as_array) else { return Vec::new() };
         let s = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         tasks.iter().filter_map(|t| {
             let id = s(t, "id");
             let status = s(t, "status");
             let kind = s(t, "type");
-            if id.is_empty() || id == except || !BACKGROUND_KINDS.contains(&kind.as_str())
+            if id.is_empty() || id == except || BACKGROUND_KINDS.contains(&kind.as_str()) != working
                 || !(status.is_empty() || status == "running" || status == "pending") {
                 return None;
             }
@@ -227,6 +242,7 @@ impl Pane {
             limited: None,
             background: Vec::new(),
             bg_only: false,
+            idle_tasks: Vec::new(),
             progress: None,
             agent: None,
             model: None,
@@ -311,6 +327,9 @@ impl Pane {
         if self.bg_only {
             v["bg_only"] = Value::Bool(true);
         }
+        if !self.idle_tasks.is_empty() {
+            v["idle_tasks"] = Value::Array(self.idle_tasks.iter().map(Background::to_json).collect());
+        }
         if let Some(p) = &self.progress {
             v["progress"] = Value::String(p.clone());
         }
@@ -342,6 +361,8 @@ impl Pane {
             background: v.get("background").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Background::from_json).collect()).unwrap_or_default(),
             bg_only: v.get("bg_only").and_then(Value::as_bool).unwrap_or(false),
+            idle_tasks: v.get("idle_tasks").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Background::from_json).collect()).unwrap_or_default(),
             progress: s("progress").filter(|p| !p.is_empty()),
             agent: s("agent").filter(|x| !x.is_empty()),
             model: s("model").filter(|x| !x.is_empty()),
@@ -1137,6 +1158,15 @@ mod tests {
                    "a known task keeps its start; a running shell is on it, a finished one and a monitor are not");
         assert_eq!(Background::from_payload(&payload, "a1", &[], 99).len(), 2, "a SubagentStop's own agent is left out");
         assert!(Background::from_payload(&serde_json::json!({}), "", &[], 99).is_empty());
+
+        // The kinds that keep no pane working go on the idle list: what a
+        // restart must still wait for.
+        let idle = Background::idle_from_payload(&payload, "", &[], 99);
+        assert_eq!(idle.iter().map(|b| (b.kind.as_str(), b.id.as_str())).collect::<Vec<_>>(), vec![("monitor", "m1")]);
+        let mut q = pane("S3", "idle", 5);
+        q.idle_tasks = idle;
+        assert_eq!(Pane::from_json(&q.to_json()), Some(q.clone()));
+        assert!(none.get("idle_tasks").is_none());
 
         // A sub-agent that stops with its own shell still running: Claude
         // Code (2.1.319) lists only the shell, and it keeps the pane working.

@@ -543,6 +543,12 @@ pub fn notify_looking(pane: Option<String>) {
     }
 }
 
+/// The pane whose terminal has focus in the app now, whether or not the
+/// app is in front (the update restart leaves it alone either way).
+pub fn looking_at() -> Option<String> {
+    looking().lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 /// What each posted banner points at, by its notification id.
 fn posted() -> &'static Mutex<HashMap<i32, Note>> {
     static P: OnceLock<Mutex<HashMap<i32, Note>>> = OnceLock::new();

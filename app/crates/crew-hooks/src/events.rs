@@ -413,6 +413,7 @@ fn session(h: &mut Hook) {
             p.review = false;
             p.limited = None;
             p.background.clear();
+            p.idle_tasks.clear();
             p.bg_only = false;
             p.progress = None;
             // Claude Code fired this, so Claude runs here now: a mark an
@@ -457,6 +458,7 @@ fn stop(h: &mut Hook) -> String {
         p.state = if bg.is_empty() { "idle" } else { "working" }.into();
         p.bg_only = !bg.is_empty();
         p.background = bg;
+        p.idle_tasks = status::Background::idle_from_payload(&payload, "", &p.idle_tasks, now);
         p.question = None;
         p.asked = None;
         p.review = false;
@@ -562,12 +564,20 @@ fn subagent_stop(h: &mut Hook) {
             known.iter().filter(|b| b.id != agent).cloned().collect()
         }
     };
-    if left(&seen.background) == seen.background {
+    let idle = |known: &[status::Background]| -> Vec<status::Background> {
+        if payload.get("background_tasks").is_some_and(Value::is_array) {
+            status::Background::idle_from_payload(&payload, &agent, known, now)
+        } else {
+            known.to_vec()
+        }
+    };
+    if left(&seen.background) == seen.background && idle(&seen.idle_tasks) == seen.idle_tasks {
         return;
     }
     let mut done = false;
     h.settle(|p| {
         p.background = left(&p.background);
+        p.idle_tasks = idle(&p.idle_tasks);
         if p.background.is_empty() {
             p.bg_only = false;
             done = true;
@@ -681,7 +691,10 @@ pub fn chat(h: &mut Hook) {
     if state == "background" {
         let payload: Value = serde_json::from_str(&h.payload).unwrap_or(Value::Null);
         let now = crew_core::history::now_ms();
-        h.settle(|p| p.background = status::Background::from_payload(&payload, "", &p.background, now));
+        h.settle(|p| {
+            p.background = status::Background::from_payload(&payload, "", &p.background, now);
+            p.idle_tasks = status::Background::idle_from_payload(&payload, "", &p.idle_tasks, now);
+        });
         return;
     }
     let detail = Some(h.json("detail")).filter(|d| !d.is_empty())
@@ -902,6 +915,7 @@ pub fn main(args: &[String]) -> i32 {
                 p.review = false;
                 p.limited = None;
                 p.background.clear();
+                p.idle_tasks.clear();
                 p.bg_only = false;
             });
             h.lane_to(&after);

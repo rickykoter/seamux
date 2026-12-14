@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Decision } from "./decisions";
 import { DiskAccessCard } from "./diskaccess";
 import { MigrateBanner } from "./migrate";
+import { UpdateCard } from "./updatecard";
 import { answerHeld } from "./native";
 import { Board } from "./board";
 import { NewWorkspace } from "./newws";
@@ -53,6 +54,8 @@ export class DockView {
   private migrate = new MigrateBanner();
   /** Full Disk Access, asked once at launch (disk_access.rs). */
   private fda = new DiskAccessCard();
+  /** A Claude Code update: offered, then sessions moved onto it (update_watch.rs). */
+  private update = new UpdateCard();
   /** The shelf's sprites, opened by a click on the board's shelf. */
   private tray = new Tray();
   /** A workspace just made here, and until when it is kept while the
@@ -107,7 +110,7 @@ export class DockView {
       fold.title = word;
       fold.setAttribute("aria-label", word);
     };
-    this.board.append(band, this.fda.el, this.migrate.el, this.note, this.tray.el);
+    this.board.append(band, this.fda.el, this.update.el, this.migrate.el, this.note, this.tray.el);
     // A sprite picked in the Tray: the board's shelf shows it too.
     sprite.listen(() => this.tell());
     this.newws.onMade = (ws) => {
@@ -229,6 +232,7 @@ export class DockView {
 
   async start(): Promise<void> {
     void this.fda.start();
+    void this.update.start();
     void this.migrate.start();
     await this.sheet.start();
     await listen<WallFrame>("wall:frame", (e) => {

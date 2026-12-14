@@ -232,7 +232,30 @@ fn is_rule(line: &str) -> bool {
 /// Notices Claude Code prints over its prompt box, not the agent's words.
 fn is_notice(line: &str) -> bool {
     let t = line.trim();
-    t.starts_with("Update available!") || t.starts_with("new task? /clear")
+    crew_core::claude_update::is_notice(t) || t.starts_with("new task? /clear")
+}
+
+/// The agent panes whose last read showed Claude Code's update notice
+/// (crew_core::claude_update::screen_notice), by surface, upper case.
+fn noticed_set() -> &'static std::sync::Mutex<HashSet<String>> {
+    static N: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> = std::sync::OnceLock::new();
+    N.get_or_init(Default::default)
+}
+
+/// Keep what one read of `surface` says about the update notice.
+fn note_notice(surface: &str, agent: bool, text: &str) {
+    let on = agent && crew_core::claude_update::screen_notice(text);
+    let mut n = noticed_set().lock().unwrap_or_else(|p| p.into_inner());
+    if on {
+        n.insert(surface.to_uppercase());
+    } else {
+        n.remove(&surface.to_uppercase());
+    }
+}
+
+/// The agent panes showing the update notice now, by surface (upper case).
+pub fn noticed() -> HashSet<String> {
+    noticed_set().lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// An agent pane's last `n` lines of its own words. Claude Code ends the
@@ -593,7 +616,7 @@ impl Wall {
             pulled.insert(surface.to_string(), now);
         }
         let agent = self.state.lock().unwrap().terms.iter().any(|t| t.surface == surface && t.agent.is_some());
-        let read = self.pool[0].read(surface, READ_LINES).map(|t| clean(&t, agent, TILE_LINES)).map_err(|e| e.to_string());
+        let read = self.pool[0].read(surface, READ_LINES).map(|t| { note_notice(surface, agent, &t); clean(&t, agent, TILE_LINES) }).map_err(|e| e.to_string());
         let mut st = self.state.lock().unwrap();
         st.text.insert(surface.to_string(), read);
         self.frame_if_changed(&mut st)
@@ -612,7 +635,7 @@ impl Wall {
                             .map(|t| {
                                 let r = src
                                     .read(&t.surface, READ_LINES)
-                                    .map(|x| clean(&x, t.agent.is_some(), TILE_LINES))
+                                    .map(|x| { note_notice(&t.surface, t.agent.is_some(), &x); clean(&x, t.agent.is_some(), TILE_LINES) })
                                     .map_err(|e| e.to_string());
                                 (t.surface.clone(), r)
                             })
@@ -964,6 +987,15 @@ mod tests {
         assert_eq!(clean(&pane, true, 10), vec!["Next step: review PR #56.", "", "All done."]);
         // A plain shell keeps everything.
         assert_eq!(clean(&pane, false, 3), vec![rule.clone(), "  ⚠ seamux-mods: x".to_string(), "  ⏵⏵ auto mode on".to_string()]);
+    }
+
+    #[test]
+    fn both_forms_of_the_update_notice_leave_the_tail() {
+        let rule = "─".repeat(60);
+        for notice in ["Update available! Run: brew upgrade", "Update available · run brew upgrade claude-code@latest"] {
+            let pane = format!("All done.\n  {notice}\n{rule}\n❯ \n{rule}");
+            assert_eq!(clean(&pane, true, 10), vec!["All done."], "{notice}");
+        }
     }
 
     #[test]
