@@ -1303,3 +1303,256 @@ fn keys_sent_from_outside_reach_the_pane_with_a_read_only_guest_in() {
     std::thread::sleep(Duration::from_millis(800));
     assert!(!t.pane().contains("ro-typed"));
 }
+
+// ------------------------------------------------------------ chat shares
+// (plan chat-share): a chat pane's guests get its relay's lines and run its
+// allowed commands, against a fake relay on a temp socket.
+
+/// A relay stand-in: hello and the fixture's events (each with a raw line,
+/// and one unknown line) to every client, then nothing; a full client's
+/// ops are kept and answered ok.
+struct FakeRelay {
+    sock: std::path::PathBuf,
+    ops: Arc<std::sync::Mutex<Vec<Value>>>,
+    readers: Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixStream>>>,
+}
+
+impl FakeRelay {
+    fn start(dir: &std::path::Path) -> FakeRelay {
+        use std::io::BufRead;
+        let sock = dir.join("relay.sock");
+        let _ = std::fs::remove_file(&sock);
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let readers = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crew-core/tests/fixtures/chat/ask-question.events.jsonl");
+        let mut events: Vec<Value> = std::fs::read_to_string(fixture).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        for e in &mut events {
+            e["raw"] = json!("{\"secret\":\"the stream-json line\"}");
+        }
+        let n = events.len() as u64;
+        events.push(json!({"seq": n, "kind": "raw", "line": "{\"unknown\":\"whole line\"}"}));
+        let (o, r) = (ops.clone(), readers.clone());
+        std::thread::spawn(move || {
+            for c in l.incoming().map_while(Result::ok) {
+                let (events, ops, readers) = (events.clone(), o.clone(), r.clone());
+                std::thread::spawn(move || {
+                    let mut w = c.try_clone().unwrap();
+                    let mut lines = std::io::BufReader::new(c.try_clone().unwrap()).lines();
+                    let Some(Ok(hi)) = lines.next() else { return };
+                    let hi: Value = serde_json::from_str(&hi).unwrap();
+                    let hello = json!({"op": "hello", "protocol": crew_core::chat::relay::PROTOCOL, "model": 1, "next_seq": events.len(), "pending": [], "queue": [], "running": false, "remote": {"state": "on", "url": "https://claude.ai/code/secret"}});
+                    let _ = writeln!(w, "{hello}");
+                    if hi["replay"] != false {
+                        for e in &events {
+                            let _ = writeln!(w, "{}", json!({"op": "event", "event": e}));
+                        }
+                    }
+                    if hi["role"] == "read" {
+                        readers.lock().unwrap().push(c);
+                        return;
+                    }
+                    for l in lines.map_while(Result::ok) {
+                        let v: Value = serde_json::from_str(&l).unwrap();
+                        let op = v["op"].as_str().unwrap_or("").to_string();
+                        ops.lock().unwrap().push(v);
+                        let _ = writeln!(w, "{}", json!({"op": "ok", "ref": op}));
+                    }
+                });
+            }
+        });
+        FakeRelay { sock, ops, readers }
+    }
+    /// End every reader's connection, as a relay that quits does.
+    fn close_readers(&self) {
+        for c in self.readers.lock().unwrap().drain(..) {
+            let _ = c.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+fn chat_opts(t: &Tmux, relay: &FakeRelay) -> Options {
+    let mut o = opts(t);
+    o.chat = Some(seamux_app::share::chat::ChatPane {
+        socket: relay.sock.clone(),
+        surface: "CHAT1".into(),
+        cwd: "/work/repo".into(),
+        app_op: Some(Arc::new(|cmd: &str, a: Value| Ok(json!({"cmd": cmd, "cwd": a["cwd"], "surfaceId": a["surfaceId"]})))),
+        asset: Some(Arc::new(|p: &str| Some((format!("<p>{p}</p>").into_bytes(), "text/html; charset=utf-8".to_string())))),
+        session: Some(Arc::new(|| Some("sess-1".into()))),
+        pages: None,
+    });
+    o
+}
+
+/// The chat lines a guest gets after attaching, until `n` of them came.
+fn chat_lines(c: &mut Client, n: usize) -> Vec<Value> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        let v = c.until("chat", &mut Vec::new()).expect("a chat line");
+        out.push(v["line"].clone());
+    }
+    out
+}
+
+fn chat_reply(c: &mut Client, rf: u64) -> Value {
+    loop {
+        let v = c.until_any(&["chat-ok", "chat-refused"]).expect("an answer");
+        if v["ref"] == rf {
+            return v;
+        }
+    }
+}
+
+impl Client {
+    fn until_any(&mut self, ts: &[&str]) -> Option<Value> {
+        loop {
+            if let Message::Text(s) = self.next()? {
+                let v: Value = serde_json::from_str(&s).unwrap();
+                if ts.iter().any(|t| v["t"] == *t) {
+                    return Some(v);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chat_guest_gets_the_relays_lines_without_raw_or_the_remote_link() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("chat-lines");
+    let relay = FakeRelay::start(&t.dir);
+    let s = Share::start(chat_opts(&t, &relay)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, admitted) = admit(&s, s.port(), &rw, "Ann");
+    assert_eq!(admitted["kind"], "chat");
+    c.text(json!({"t": "chat-attach", "ref": 1}));
+    let a = c.until("chat-attached", &mut Vec::new()).unwrap();
+    assert_eq!(a["ref"], 1);
+    assert!(a["id"].as_u64().is_some(), "{a}");
+    let lines = chat_lines(&mut c, 15);
+    assert_eq!(lines[0]["op"], "hello");
+    assert!(lines[0].get("remote").is_none(), "the Remote Control link is the host's: {}", lines[0]);
+    let all = lines.iter().map(Value::to_string).collect::<String>();
+    assert!(!all.contains("secret") && !all.contains("whole line"), "a raw line reached the guest: {all}");
+    let last = &lines[14]["event"];
+    assert_eq!((last["kind"].as_str(), last["line"].as_str()), (Some("raw"), Some("")));
+    assert!(lines[1..].iter().all(|l| l["op"] == "event" && l["event"]["seq"].is_u64()));
+    // The relay going away reaches the guest as relay_gone.
+    relay.close_readers();
+    assert_eq!(chat_lines(&mut c, 1)[0], json!({"op": "relay_gone"}));
+    s.stop();
+}
+
+#[test]
+fn a_chat_guests_command_is_stamped_with_the_share_and_their_name() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("chat-ops");
+    let relay = FakeRelay::start(&t.dir);
+    let s = Share::start(chat_opts(&t, &relay)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Ann");
+    c.text(json!({"t": "chat-op", "ref": 1, "cmd": "chat_send", "args": {"surfaceId": "OTHER", "text": "hello from Ann", "sender": null}}));
+    assert_eq!(chat_reply(&mut c, 1)["t"], "chat-ok");
+    c.text(json!({"t": "chat-op", "ref": 2, "cmd": "chat_answer", "args": {"surfaceId": "OTHER", "requestId": "r1", "response": {"behavior": "allow"}, "by": "dock"}}));
+    assert_eq!(chat_reply(&mut c, 2)["t"], "chat-ok");
+    let ops = relay.ops.lock().unwrap().clone();
+    assert_eq!(ops[0]["op"], "send");
+    assert_eq!((ops[0]["text"].as_str(), ops[0]["sender"]["name"].as_str(), ops[0]["sender"]["kind"].as_str()), (Some("hello from Ann"), Some("Ann"), Some("guest")));
+    assert_eq!(ops[1], json!({"op": "answer", "request_id": "r1", "response": {"behavior": "allow"}, "by": "Ann"}));
+    // The app's commands get the share's pane and folder, not the page's.
+    c.text(json!({"t": "chat-op", "ref": 3, "cmd": "chat_diff", "args": {"cwd": "/", "surfaceId": "OTHER", "scope": "turn"}}));
+    let r = chat_reply(&mut c, 3);
+    assert_eq!(r["result"], json!({"cmd": "chat_diff", "cwd": "/work/repo", "surfaceId": "CHAT1"}));
+    // What is the host's is refused, and never reaches the relay.
+    c.text(json!({"t": "chat-op", "ref": 4, "cmd": "chat_restart", "args": {}}));
+    let r = chat_reply(&mut c, 4);
+    assert_eq!((r["t"].as_str(), r["why"].as_str()), (Some("chat-refused"), Some(seamux_app::share::chat::HOST_ONLY)));
+    assert_eq!(relay.ops.lock().unwrap().len(), 2);
+    // A session that is not this chat's is refused before the app runs.
+    c.text(json!({"t": "chat-op", "ref": 5, "cmd": "chat_run", "args": {"session": "another-chat", "task": "t"}}));
+    assert_eq!(chat_reply(&mut c, 5)["why"], seamux_app::share::chat::OUT_OF_SCOPE);
+    c.text(json!({"t": "chat-op", "ref": 6, "cmd": "chat_run", "args": {"session": "sess-1", "task": "t"}}));
+    assert_eq!(chat_reply(&mut c, 6)["t"], "chat-ok");
+    s.stop();
+}
+
+#[test]
+fn a_chat_guests_commands_run_a_few_at_a_time_and_the_rest_are_refused() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("chat-busy");
+    let relay = FakeRelay::start(&t.dir);
+    let mut o = chat_opts(&t, &relay);
+    if let Some(c) = o.chat.as_mut() {
+        c.app_op = Some(Arc::new(|_: &str, _: Value| {
+            std::thread::sleep(Duration::from_millis(800));
+            Ok(json!({}))
+        }));
+    }
+    let s = Share::start(o).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Ann");
+    let n = seamux_app::share::server::CHAT_OPS_AT_ONCE + 3;
+    for i in 0..n {
+        c.text(json!({"t": "chat-op", "ref": i, "cmd": "chat_refs", "args": {}}));
+    }
+    let answers: Vec<Value> = (0..n).map(|_| c.until_any(&["chat-ok", "chat-refused"]).unwrap()).collect();
+    let busy = answers.iter().filter(|a| a["why"] == seamux_app::share::chat::BUSY).count();
+    let ok = answers.iter().filter(|a| a["t"] == "chat-ok").count();
+    assert_eq!((ok, busy), (seamux_app::share::server::CHAT_OPS_AT_ONCE, 3), "{answers:?}");
+    // Once they finish, the next one runs.
+    c.text(json!({"t": "chat-op", "ref": 99, "cmd": "chat_refs", "args": {}}));
+    assert_eq!(chat_reply(&mut c, 99)["t"], "chat-ok");
+    s.stop();
+}
+
+#[test]
+fn a_read_only_chat_guest_watches_but_every_command_is_refused() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("chat-ro");
+    let relay = FakeRelay::start(&t.dir);
+    let s = Share::start(chat_opts(&t, &relay)).unwrap();
+    let (_, ro) = s.tokens();
+    let (mut c, admitted) = admit(&s, s.port(), &ro, "Bo");
+    assert_eq!((admitted["kind"].as_str(), admitted["level"].as_str()), (Some("chat"), Some("read-only")));
+    c.text(json!({"t": "chat-attach", "ref": 1}));
+    assert_eq!(chat_lines(&mut c, 1)[0]["op"], "hello");
+    for (i, cmd) in ["chat_send", "chat_answer", "chat_interrupt", "chat_diff"].iter().enumerate() {
+        c.text(json!({"t": "chat-op", "ref": i, "cmd": cmd, "args": {"text": "x"}}));
+        let r = chat_reply(&mut c, i as u64);
+        assert_eq!((r["t"].as_str(), r["why"].as_str()), (Some("chat-refused"), Some(seamux_app::share::chat::READ_ONLY)), "{cmd}");
+    }
+    assert!(relay.ops.lock().unwrap().is_empty());
+    s.stop();
+}
+
+#[test]
+fn chat_visuals_go_to_admitted_guests_sandboxed_and_charts_wait_on_the_switch() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("chat-visual");
+    let relay = FakeRelay::start(&t.dir);
+    let s = Share::start(chat_opts(&t, &relay)).unwrap();
+    let (rw, _) = s.tokens();
+    let port = s.port();
+    let (_c, admitted) = admit(&s, port, &rw, "Ann");
+    let key = admitted["pageKey"].as_str().unwrap().to_string();
+    let get = |p: &str| get_all(port, p);
+    let v = get(&format!("/chat/{key}/visual/0123456789abcdef.chart"));
+    assert!(v.starts_with("HTTP/1.1 200"), "{v}");
+    assert!(v.contains("Content-Security-Policy: sandbox allow-scripts; default-src 'none'"), "{v}");
+    assert!(get("/chat/wrongkey/visual/0123456789abcdef.chart").starts_with("HTTP/1.1 403"));
+    assert!(get(&format!("/chat/{key}/visual/chart/room/id/1/k")).starts_with("HTTP/1.1 403"));
+    s.set_extras(true);
+    assert!(get(&format!("/chat/{key}/visual/chart/room/id/1/k")).starts_with("HTTP/1.1 200"));
+    s.stop();
+}

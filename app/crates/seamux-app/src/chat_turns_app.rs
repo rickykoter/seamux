@@ -332,9 +332,9 @@ pub async fn chat_usage() -> Result<Value, String> {
 /// The scheme a visual is served from: its own origin, with its own CSP,
 /// because the app's CSP blocks inline scripts in a srcdoc or data: frame.
 pub const VISUAL_SCHEME: &str = "regattavisual";
-/// A visual's policy: its own inline scripts and styles, data: images and
-/// fonts, and nothing from the network.
-const VISUAL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+// A visual's policy (its own inline scripts and styles, data: images and
+// fonts, nothing from the network), shared with a chat share's guests.
+use seamux_app::share::chat::VISUAL_CSP;
 /// Visuals kept, the newest last: a long chat's replay puts each again.
 const VISUALS_KEPT: usize = 64;
 /// Appended to each visual: it tells the page its height as it changes.
