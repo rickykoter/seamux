@@ -84,7 +84,7 @@ export const atLeast = (l, floor) => rank(l) >= rank(floor);
 export function validatePolicy(p) {
   const errs = [];
   if (!p || typeof p !== "object" || Array.isArray(p)) return ["the policy is a JSON object"];
-  for (const k of Object.keys(p)) if (!["default", "observe", "fix", "paths", "scenarios", "merge", "$schema", "note"].includes(k)) errs.push(`${k}: not a policy field (default, observe, fix, paths, scenarios, merge)`);
+  for (const k of Object.keys(p)) if (!["default", "observe", "fix", "paths", "scenarios", "video", "merge", "$schema", "note"].includes(k)) errs.push(`${k}: not a policy field (default, observe, fix, paths, scenarios, video, merge)`);
   if (!LEVELS.includes(p.default)) errs.push(`default: one of ${LEVELS.join(", ")}`);
   const fp = fixProblem("fix", p.fix);
   if (fp) errs.push(fp);
@@ -119,6 +119,15 @@ export function validatePolicy(p) {
       for (const k of ["writer", "judge"]) if (s[k] !== undefined && (typeof s[k] !== "string" || !s[k].trim())) errs.push(`scenarios.${k}: a model name`);
       if (s.paths !== undefined && (!Array.isArray(s.paths) || !s.paths.length || s.paths.some(g => typeof g !== "string" || !g.trim())))
         errs.push("scenarios.paths: a list of globs (a change touching one needs a scenarios check), or left out for every path");
+    }
+  }
+  const v = p.video;
+  if (v !== undefined) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) errs.push("video: an object, { paths: [globs] }");
+    else {
+      if (!Array.isArray(v.paths) || !v.paths.length || v.paths.some(g => typeof g !== "string" || !g.trim()))
+        errs.push("video.paths: a list of globs (a plan touching one waits on a person's look at a video before its delivery review)");
+      for (const k of Object.keys(v)) if (!["paths", "note"].includes(k)) errs.push(`video.${k}: not a video field (paths)`);
     }
   }
   if (p.merge !== undefined && (!p.merge || typeof p.merge !== "object" || (p.merge.method !== undefined && !MERGE_METHODS.includes(p.merge.method))))
@@ -227,6 +236,20 @@ export function scenariosPaths(pol) {
   const s = pol && pol.source === "base" && pol.policy.scenarios;
   return s && Array.isArray(s.paths) && s.paths.length ? s.paths : null;
 }
+// The globs under which a plan waits on a person's look at a video before
+// its delivery review, or null. From the base branch only, as every field.
+export function videoPaths(pol) {
+  const v = pol && pol.source === "base" && pol.policy.video;
+  return v && Array.isArray(v.paths) && v.paths.length ? v.paths : null;
+}
+// The video globs a plan of these files touches, or null when it touches
+// none (or the policy sets none).
+export function videoNeededFor(pol, files) {
+  const globs = videoPaths(pol);
+  if (!globs || !files || !files.length) return null;
+  const hit = globs.filter(g => files.some(f => coversGlob(f, g)));
+  return hit.length ? hit : null;
+}
 // A file matches the glob, or a plan's directory path holds files it would
 // match: "app/ui" or "app" against "app/ui/**".
 function coversGlob(file, glob) {
@@ -281,6 +304,8 @@ export function describe(pol, files = []) {
     const globs = scenariosPaths(pol);
     if (req) out.push(`  scenarios required at ${req} and above${globs ? ` for a change touching ${globs.join(", ")}` : ""}` +
       `${p.scenarios.threshold !== undefined ? `, threshold ${p.scenarios.threshold}` : ""}`);
+    const vg = videoPaths(pol);
+    if (vg) out.push(`  a video look before the delivery review for a plan touching ${vg.join(", ")}`);
     out.push(`  merges by ${mergeMethod(pol)}`);
   }
   for (const f of files) {

@@ -3449,6 +3449,13 @@ async function render(specPath, opts) {
   // The repository the plan lives in (its git common dir): the news hook
   // finds the plan's owed checks by it after its worktree is removed.
   { const rp = repoOf(planRoot); if (rp) st.repoId = rp.id; }
+  // The policy's video.paths this plan touches: its delivery review (or its
+  // last done, with no delivery review) waits on a person's look at a video
+  // (deep-plan video). A look already recorded is kept; videoHold says
+  // whether it still holds.
+  { const need = POL.videoNeededFor(policy, (spec.deliverables || []).flatMap(d => planPaths(d)));
+    if (need) st.video = { ...(st.video || {}), need };
+    else if (st.video) { delete st.video.need; if (!st.video.look) delete st.video; } }
   // The ADR folder render resolved, which stays open between increments.
   st.adrDir = resolveAdrDir(planRoot, loadAdrConfig(planRoot), (spec.deliverables || []).flatMap(planPaths)).dir;
   // Keep what apply recorded (applied path) for unchanged entries; a spec
@@ -4189,6 +4196,31 @@ function scenariosHold(st) {
   const f = SCN.fullPassAt(st.slug, headSha(st.root), scenariosThreshold(st));
   return f.ok ? null : `${st.slug} has a scenarios check, and ${f.why}: run deep-plan scenarios judge ${st.slug} (every scenario, at HEAD) first`;
 }
+// A plan touching the policy's video.paths opens its delivery review (or
+// completes, with none) only once a person looked at a video of the
+// behavior, or at a live demo they asked for, recorded by deep-plan video
+// against the files under those paths as HEAD has them. null when it holds,
+// or the plan needs no look.
+function videoHold(st) {
+  const need = st.video && st.video.need;
+  if (!need || !need.length) return null;
+  const how = `make a video of the behavior (shoot the demo mock, docs/demo/app/shoot.mjs, with Playwright's recordVideo; or a judge video from deep-plan proof ${st.slug}), ` +
+    `show it to the person, then deep-plan video ${st.slug} <file> --seen "<their words about it>"; ` +
+    `when they ask for a live demo instead, deep-plan video ${st.slug} --live "<what they saw>"`;
+  const look = st.video.look;
+  if (!look) return `${st.slug} touches ${need.join(", ")}, so a person looks at a video of it before its delivery review: ${how}`;
+  if (look.tree !== videoTree(st.root, need))
+    return `${st.slug}'s video look went stale: files under ${need.join(", ")} changed since ${String(look.head || "").slice(0, 8)}, where the person looked. ${how[0].toUpperCase()}${how.slice(1)}`;
+  return null;
+}
+// The files under the video globs as HEAD has them, as one hash ("" outside
+// git): a look goes stale when it changes.
+function videoTree(root, globs) {
+  const r = spawnSync("git", ["-C", root, "ls-tree", "-r", "HEAD"], { encoding: "utf8", maxBuffer: 64 << 20 });
+  if (r.status !== 0) return "";
+  const lines = r.stdout.split("\n").filter(l => { const f = l.split("\t")[1]; return f && globs.some(g => matchesGlob(f, g)); });
+  return crypto.createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16);
+}
 // The threshold a plan's scenarios checks ask for: the highest any check
 // sets, else the repo's .seamux/scenarios.json, else the default.
 function scenariosThreshold(st) {
@@ -4460,6 +4492,10 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
       const hold = scenariosHold(st);
       if (hold && !force) refuse(hold);
       if (hold) log1(st, `done: --force past the full scenarios run (${hold})`);
+      // So does the video look deliver would wait on.
+      const vhold = videoHold(st);
+      if (vhold && !force) refuse(vhold);
+      if (vhold) log1(st, `done: --force past the video look (${vhold})`);
     }
     inc.status = "done"; inc.doneAt = inc.changedAt = Date.now();
     // A pending after-merge check is not a skipped proof: it is deferred, and
@@ -8460,6 +8496,10 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               (--all adds closed ones)
   owed [slug] [--json]                        checks still owed on done increments: after-merge
                                               ones, failed or forced ones, and how to record each
+  video <slug> <file> --seen "<words>"        a person looked at a video of the plan's behavior
+  video <slug> --live "<what they saw>"       (or asked for a live demo instead): the look a
+                                              plan touching the policy's video.paths needs
+                                              before its delivery review
   search <words…> [--all] [--json]            plans and notes on this machine that mention
                                               every word (--all adds closed notes); never
                                               reads a quiz, a key or the sealed scenarios
@@ -8567,7 +8607,7 @@ const BUILTIN_VERBS = new Set([
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
   "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "search", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
-  "intake", "handoff", "retro", "land", "seamux", "beads", "owed",
+  "intake", "handoff", "retro", "land", "seamux", "beads", "owed", "video",
 ]);
 
 // A state lock held past its wait refuses the write (lib/state.mjs): said in
@@ -8682,6 +8722,8 @@ for (let i = 0; i < rest.length; i++) {
   // ship --merge is the person's merge (a switch); land's --merge names a commit.
   else if (rest[i] === "--merge" && cmd === "ship") args.push(rest[i]);
   else if (rest[i] === "--merge") flags.merge = rest[++i] || die("--merge needs the merge commit's sha");
+  else if (rest[i] === "--seen" && cmd === "video") flags.seen = rest[++i] || die('--seen needs the person\'s words about the video');
+  else if (rest[i] === "--live" && cmd === "video") flags.live = rest[++i] || die("--live needs what the person saw in the live demo");
   else if (rest[i] === "--recipe") flags.recipe = rest[++i] || die("--recipe needs a land recipe's key");
   else if (rest[i] === "--pr") flags.prNumber = rest[++i] || die("--pr needs a PR number");
   else if (rest[i] === "--by") {
@@ -8938,6 +8980,41 @@ switch (cmd) {
   case "note": args[0] === "close" && /^n[0-9a-f]{1,16}$/i.test(args[1] || "") ? noteCloseCmd(args.slice(1), flags) : noteCmd(args, flags); break;
   case "notes": notesCmd(args, flags); break;
   // What is still owed on done increments (lib/owed.mjs). A read: no state is written.
+  case "video": {
+    // video <slug> <file> --seen "<words>" | video <slug> --live "<what they
+    // saw>": the person's look the policy's video.paths asks for before the
+    // delivery review (videoHold). Recorded against HEAD and the files under
+    // those paths, so a later change there makes it stale.
+    const use = 'video <slug> <file> --seen "<the person\'s words about it>", or video <slug> --live "<what they saw>"';
+    const slug = args[0] || die(use);
+    const st = readState(slug) || die("no plan " + slug);
+    const need = st.video && st.video.need;
+    if (!need) die(`${slug} touches none of the policy's video.paths: it needs no video look`);
+    if (!!flags.seen === !!flags.live) die(use);
+    const file = args[1];
+    if (flags.seen && !file) die(use);
+    if (flags.live && file) die("--live records a live demo, with no file: " + use);
+    const text = String(flags.seen || flags.live).trim();
+    if (!text) die(use);
+    let rec = {};
+    if (file) {
+      const abs = path.resolve(file);
+      let size = 0;
+      try { const fst = fs.statSync(abs); if (fst.isFile()) size = fst.size; } catch { /* below */ }
+      if (!size) die(`video: ${abs} is no file with anything in it`);
+      rec = { file: abs, bytes: size, seen: text };
+    } else rec = { live: text };
+    const head = headSha(st.root);
+    const look = { at: Date.now(), head, tree: videoTree(st.root, need), ...rec };
+    updateState(slug, s => {
+      s.video = { ...(s.video || {}), look };
+      log1(s, `video: ${file ? `the person looked at ${path.basename(look.file)}` : "the person saw a live demo"} at ${head.slice(0, 8)} — ${text}`);
+    });
+    rerenderWorking(slug);
+    if (flags.json) { process.stdout.write(JSON.stringify({ slug, look }) + "\n"); break; }
+    say(`${slug}: the video look is recorded at ${head.slice(0, 8)}; deep-plan deliver ${slug} can open the delivery review`);
+    break;
+  }
   case "owed": {
     const slug = args.find(a => !a.startsWith("--")) || "";
     if (slug && !readState(slug)) die(`no plan ${slug}`);
@@ -9114,6 +9191,8 @@ switch (cmd) {
     if (!pspec.slug && familyOf(slug) && familyOf(slug).parent === slug)
       die(`cannot read ${slug}'s archived spec (${path.join(KEYS_DIR, slug + ".spec.json")}), so whether it asks for the family review is unknown — re-render it`);
     if (pspec.review && pspec.review.family && (pspec.workstreams || []).length) { process.exit(familyDeliver(st, pspec)); }
+    // The person's look at a video comes before the delivery review opens.
+    { const hold = videoHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
     const base = baseFor(st, "all", flags.base);
     const g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
     if (g.missing) die(LOOKOUT_MISSING);

@@ -2822,6 +2822,106 @@ if (want("watch: after-merge checks at the merge")) {
     r.status === 1 && /not run at .* needs a person first.*still owed/.test(r.stdout) && chk("wam4", "onmain").status === "pending" && worktrees() === 1, r.stdout + r.stderr);
 }
 
+if (want("video look before the delivery review")) {
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const ORIGIN = path.join(TMP, "vid-origin.git"), VR = path.join(TMP, "vid-root");
+  execSync(`git init -q --bare -b main ${ORIGIN} && git clone -q ${ORIGIN} ${VR} 2>/dev/null`);
+  fs.mkdirSync(path.join(VR, ".seamux"), { recursive: true }); fs.mkdirSync(path.join(VR, "ui"), { recursive: true });
+  fs.writeFileSync(path.join(VR, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(VR, ".seamux", "policy.json"), JSON.stringify({ default: "supervised", video: { paths: ["ui/**"] } }));
+  fs.writeFileSync(path.join(VR, "ui", "page.ts"), "a\n");
+  execSync(`git add -A && ${G} commit -q -m seed && git push -q origin main && git checkout -q -b dev/v`, { cwd: VR });
+  const vc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: ENV, cwd: VR });
+  const stOf = n => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), "utf8"));
+  const commit = (f, text) => { fs.mkdirSync(path.dirname(path.join(VR, f)), { recursive: true }); fs.writeFileSync(path.join(VR, f), text); execSync(`git add -A && ${G} commit -q -m edit`, { cwd: VR }); };
+  const arm = (slug, files, delivery) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    Object.assign(s, { slug, review: { increments: "none", delivery } });
+    s.deliverables.forEach((d, i) => { delete d.waiver; d.checks = [{ kind: "manual", name: "looked", id: "looked" }]; d.files = [i === 0 ? files : "src/other.js"]; });
+    const r = vc("render", tmpSpec(s), "--root", VR);
+    ok(`video: ${slug} renders`, r.status === 0, r.stdout + r.stderr);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    vc("grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    return s.deliverables.length;
+  };
+  // Every increment but the last done, and the last one checked.
+  const upToLast = (slug, n) => {
+    for (let i = 1; i <= n; i++) {
+      vc("go", slug, String(i)); vc("start", slug, String(i));
+      vc("check", "pass", slug, String(i), "looked", "the page loads");
+      if (i < n) { const d = vc("done", slug, String(i)); if (d.status !== 0) ok(`video: ${slug} increment ${i} done`, false, d.stderr); }
+    }
+  };
+  const vid = path.join(TMP, "vid.webm"); fs.writeFileSync(vid, "not really a video, but bytes");
+
+  {
+    const POL = await import("./lib/policy.mjs");
+    const v = p => POL.validatePolicy({ default: "auto-go", ...p });
+    ok("video policy: video.paths validates, and bad shapes are named",
+      v({ video: { paths: ["app/ui/**"] } }).length === 0 && v({ video: { paths: "app/**" } }).some(e => /^video\.paths/.test(e)) &&
+      v({ video: { paths: [] } }).some(e => /^video\.paths/.test(e)) && v({ video: [] }).some(e => /^video:/.test(e)) &&
+      v({ video: { paths: ["a/**"], when: 1 } }).some(e => /^video\.when/.test(e)), JSON.stringify(v({ video: { paths: "app/**" } })));
+    const pol = { source: "base", policy: { default: "auto-go", video: { paths: ["ui/**"] } } };
+    ok("video policy: videoNeededFor names the globs a plan touches, and null for one that touches none",
+      JSON.stringify(POL.videoNeededFor(pol, ["src/a.js", "ui/page.ts"])) === '["ui/**"]' && POL.videoNeededFor(pol, ["src/a.js"]) === null &&
+      POL.videoNeededFor({ source: "local", policy: pol.policy }, ["ui/page.ts"]) === null);
+    const show = vc("policy", "show", "ui/page.ts");
+    ok("video policy: policy show names the video paths", /a video look before the delivery review for a plan touching ui\/\*\*/.test(show.stdout), show.stdout + show.stderr);
+  }
+
+  // A plan with no delivery review: its last done holds.
+  let n = arm("vid-nodel", "ui/new.ts", false);
+  ok("video: render records the video globs the plan touches", JSON.stringify(stOf("vid-nodel").video) === '{"need":["ui/**"]}', JSON.stringify(stOf("vid-nodel").video));
+  upToLast("vid-nodel", n);
+  let r = vc("done", "vid-nodel", String(n));
+  ok("video: with no delivery review, the last done waits on the look and says how to make the video",
+    r.status !== 0 && /touches ui\/\*\*, so a person looks at a video/.test(r.stderr) && /shoot\.mjs/.test(r.stderr) && /deep-plan proof vid-nodel/.test(r.stderr) &&
+    stOf("vid-nodel").increments[n - 1].status !== "done", r.stderr);
+  r = vc("video", "vid-nodel", "--seen", "x");
+  ok("video: --seen without a file is refused", r.status !== 0, r.stderr);
+  r = vc("video", "vid-nodel", path.join(TMP, "no-such.webm"), "--seen", "x");
+  ok("video: a file that is not there is refused", r.status !== 0 && /no file/.test(r.stderr), r.stderr);
+  r = vc("video", "vid-nodel", vid, "--live", "x");
+  ok("video: --live with a file is refused", r.status !== 0 && /--live records a live demo/.test(r.stderr), r.stderr);
+  r = vc("video", "vid-nodel", vid, "--seen", "the card slides in and the count is right");
+  const look = stOf("vid-nodel").video.look || {};
+  ok("video: the look is recorded with the file, the person's words, HEAD and a tree",
+    r.status === 0 && look.file === vid && look.seen === "the card slides in and the count is right" && /^[0-9a-f]{40}$/.test(look.head) && look.tree &&
+    stOf("vid-nodel").log.some(l => /video: the person looked at vid\.webm/.test(l.what)), r.stdout + r.stderr);
+  r = vc("done", "vid-nodel", String(n));
+  ok("video: with the look recorded, the last done closes", r.status === 0, r.stderr);
+
+  // A plan with a delivery review: deliver waits on the look before the review.
+  n = arm("vid-del", "ui/new.ts", true);
+  upToLast("vid-del", n);
+  r = vc("done", "vid-del", String(n));
+  ok("video: with a delivery review, the last done does not wait on the look", r.status === 0, r.stderr);
+  r = vc("deliver", "vid-del");
+  ok("video: deliver refuses before the delivery review while the look is missing",
+    r.status !== 0 && /deliver refused: vid-del touches ui\/\*\*/.test(r.stderr) && /then deep-plan deliver vid-del/.test(r.stderr), r.stderr);
+  vc("video", "vid-del", vid, "--seen", "looks right");
+  r = vc("deliver", "vid-del");
+  ok("video: with the look, deliver goes on to the delivery review", !/video/.test(r.stderr) && /lookout/i.test(r.stdout + r.stderr), r.stdout + r.stderr);
+  commit("src/elsewhere.js", "x\n");
+  r = vc("deliver", "vid-del");
+  ok("video: a commit outside the video paths leaves the look standing", !/video/.test(r.stderr), r.stderr);
+  commit("ui/page.ts", "b\n");
+  r = vc("deliver", "vid-del");
+  ok("video: an edit under the video paths makes the look stale", r.status !== 0 && /video look went stale: files under ui\/\*\* changed since/.test(r.stderr), r.stderr);
+  r = vc("video", "vid-del", "--live", "they drove it: the card slid in twice");
+  ok("video: --live records a live demo they asked for, and it holds",
+    r.status === 0 && stOf("vid-del").video.look.live === "they drove it: the card slid in twice" && !stOf("vid-del").video.look.file &&
+    !/video/.test(vc("deliver", "vid-del").stderr), r.stdout + r.stderr);
+
+  // A plan outside the video paths is never held.
+  n = arm("vid-out", "src/a.js", false);
+  ok("video: a plan touching none of the paths records no need", stOf("vid-out").video === undefined, JSON.stringify(stOf("vid-out").video));
+  r = vc("video", "vid-out", vid, "--seen", "x");
+  ok("video: the command says such a plan needs no look", r.status !== 0 && /needs no video look/.test(r.stderr), r.stderr);
+  upToLast("vid-out", n);
+  ok("video: its last done closes with no look", vc("done", "vid-out", String(n)).status === 0);
+}
+
 if (want("owed: what done increments still owe")) {
   const ROOT = path.join(TMP, "owed-root");
   fs.mkdirSync(ROOT, { recursive: true });
