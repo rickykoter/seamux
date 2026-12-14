@@ -4216,9 +4216,10 @@ function videoHold(st) {
 // The files under the video globs as HEAD has them, as one hash ("" outside
 // git): a look goes stale when it changes.
 function videoTree(root, globs) {
-  const r = spawnSync("git", ["-C", root, "ls-tree", "-r", "HEAD"], { encoding: "utf8", maxBuffer: 64 << 20 });
+  // -z: a path is given as it is, not quoted (a non-ASCII name would not match).
+  const r = spawnSync("git", ["-C", root, "ls-tree", "-r", "-z", "HEAD"], { encoding: "utf8", maxBuffer: 64 << 20 });
   if (r.status !== 0) return "";
-  const lines = r.stdout.split("\n").filter(l => { const f = l.split("\t")[1]; return f && globs.some(g => matchesGlob(f, g)); });
+  const lines = r.stdout.split("\0").filter(l => { const f = l.split("\t")[1]; return f && globs.some(g => matchesGlob(f, g)); });
   return crypto.createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16);
 }
 // The threshold a plan's scenarios checks ask for: the highest any check
@@ -9190,9 +9191,10 @@ switch (cmd) {
     // delivery into an ordinary one.
     if (!pspec.slug && familyOf(slug) && familyOf(slug).parent === slug)
       die(`cannot read ${slug}'s archived spec (${path.join(KEYS_DIR, slug + ".spec.json")}), so whether it asks for the family review is unknown — re-render it`);
-    if (pspec.review && pspec.review.family && (pspec.workstreams || []).length) { process.exit(familyDeliver(st, pspec)); }
-    // The person's look at a video comes before the delivery review opens.
+    // The person's look at a video comes before the delivery review opens,
+    // a family's review included.
     { const hold = videoHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
+    if (pspec.review && pspec.review.family && (pspec.workstreams || []).length) { process.exit(familyDeliver(st, pspec)); }
     const base = baseFor(st, "all", flags.base);
     const g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
     if (g.missing) die(LOOKOUT_MISSING);

@@ -2905,7 +2905,7 @@ if (want("video look before the delivery review")) {
   commit("src/elsewhere.js", "x\n");
   r = vc("deliver", "vid-del");
   ok("video: a commit outside the video paths leaves the look standing", !/video/.test(r.stderr), r.stderr);
-  commit("ui/page.ts", "b\n");
+  commit("ui/pàge.ts", "b\n");
   r = vc("deliver", "vid-del");
   ok("video: an edit under the video paths makes the look stale", r.status !== 0 && /video look went stale: files under ui\/\*\* changed since/.test(r.stderr), r.stderr);
   r = vc("video", "vid-del", "--live", "they drove it: the card slid in twice");
