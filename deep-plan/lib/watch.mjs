@@ -621,6 +621,9 @@ export function recordLater(slug, n, id, status, seen, by = "watch") {
     const inc = (st.increments || []).find(i => i.n === Number(n));
     const v = inc && checksOf(inc)[id];
     if (!v || v.retired || v.when !== "after-merge") { error = `${id} is none of increment ${n}'s after-merge checks`; return false; }
+    // Only an owed one: a verdict already recorded (by a person, or an
+    // earlier run) changes by check pass|fail, never here.
+    if (v.status && v.status !== "pending") { error = `${id} (increment ${n}) is already recorded ${v.status}; change it with deep-plan check pass|fail ${slug} ${n} ${id}`; return false; }
     name = v.name || id;
     const { ran, tree, runner, acquire, ...rest } = v;
     inc.checks[id] = { ...rest, status, at: Date.now(), note: seen, by };
@@ -636,15 +639,25 @@ export function recordLater(slug, n, id, status, seen, by = "watch") {
 // Run a stored recipe exec at a commit, in a temporary worktree cut there and
 // removed after. The verdict says nothing about the tree the plan's root has
 // now, so no tree is recorded. {status, note}.
+// A run that reached no verdict (the worktree could not be cut, or the
+// recipe needs a person's acquire step or a value) is {status: "unrun"}:
+// nothing is recorded, and the check stays owed.
 export function runAtCommit(root, sha, exec, { env = {} } = {}) {
   const tmp = path.join(PLANS_DIR, `merge-run-${String(sha).slice(0, 8)}-${process.pid}-${Date.now()}`);
   const r = git(root, "worktree", "add", "-q", "--detach", tmp, sha);
-  if (r.status !== 0) return { status: "fail", note: `could not cut a worktree at ${String(sha).slice(0, 8)}: ${((r.stderr || "") + (r.stdout || "")).trim().split("\n").pop()}` };
+  if (r.status !== 0) {
+    git(root, "worktree", "prune");
+    return { status: "unrun", note: `could not cut a worktree at ${String(sha).slice(0, 8)}: ${((r.stderr || "") + (r.stdout || "")).trim().split("\n").pop()}` };
+  }
   try {
     const x = runExec(exec, { root: tmp, env: { MERGE_SHA: sha, ...env } });
-    return { status: x.status === "pass" ? "pass" : "fail", note: String(x.note || x.status).slice(0, 400) };
+    if (x.status !== "pass" && x.status !== "fail") return { status: "unrun", note: `the recipe needs a person first (${x.status})${x.note ? `: ${String(x.note).slice(0, 300)}` : ""}` };
+    return { status: x.status, note: String(x.note || x.status).slice(0, 400) };
   } finally { git(root, "worktree", "remove", "--force", tmp); }
 }
+// laterRuns and the hand-over key a check by increment and id: two
+// increments may each have a check of the same id.
+export const laterKey = c => `${c.inc}:${c.id}`;
 
 // What a merge gives the watch to look at: {merge, recipes, checks} or
 // {error}. The merge commit is fetched first, since its files are read here.
@@ -805,14 +818,15 @@ export function deployLook({ slug, root, w, pr, at }) {
   // through them, and on whoever records them, here or by check pass.
   d.later = d.later || []; d.laterRuns = d.laterRuns || {};
   for (const c of d.later) {
-    if (!c.recipe || d.laterRuns[c.id]) continue;
+    if (!c.recipe || d.laterRuns[laterKey(c)]) continue;
     const st = readState(slug);
     const inc = ((st && st.increments) || []).find(i => i.n === c.inc);
     const v = inc && checksOf(inc)[c.id];
     if (!v || !isDeferred(v) || !v.exec) continue;
     const x = runAtCommit(root, d.merge, v.exec, { env: { PR: String(w.pr), REPO: root } });
-    const rec = recordLater(slug, c.inc, c.id, x.status, `run at the merge ${d.merge.slice(0, 8)}: ${x.note}`);
-    d.laterRuns[c.id] = { at, status: x.status, note: x.note, ...(rec.note ? { filed: rec.note } : {}) };
+    // An unrun one is not retried: it goes to the session with the rest.
+    const rec = x.status === "unrun" ? {} : recordLater(slug, c.inc, c.id, x.status, `run at the merge ${d.merge.slice(0, 8)}: ${x.note}`);
+    d.laterRuns[laterKey(c)] = { at, status: x.status, note: x.note, ...(rec.note ? { filed: rec.note } : {}) };
     if (x.status === "fail" && w.pr) CI.ghAct(["pr", "comment", String(w.pr), "--body", laterFailComment(c, x.note, rec.note)], root);
   }
   const owedNow = laterPending(slug, d.later);
@@ -833,6 +847,6 @@ export function deployLook({ slug, root, w, pr, at }) {
   return { status: "running", phase: "deploy", slug, pr: pr.number, merge: d.merge, live: new Date(d.live).toISOString(), url: pr.url,
     recipes: d.recipes.map(k => ({ key: k, ...(d.runs[k] || { status: "not run yet" }) })), todo, handBack: !!todo.length,
     checks: todo.includes("observe") ? unobserved : [], later: handLater ? owedNow : [],
-    laterRuns: Object.entries(d.laterRuns).map(([id, x]) => ({ id, ...x })),
+    laterRuns: Object.entries(d.laterRuns).map(([k, x]) => { const i = k.indexOf(":"); return i > 0 ? { inc: Number(k.slice(0, i)), id: k.slice(i + 1), ...x } : { id: k, ...x }; }),
     level: w.level, labels: [], conflict: false, comments: [] };
 }

@@ -6456,7 +6456,9 @@ async function watchCmd(args, flags) {
     if (!["pass", "fail"].includes(verdict) || !seen.join(" ").trim()) die('watch observed <slug> <check-id> pass|fail "<what you saw>"');
     // An after-merge check: the verdict goes on its increment, and a fail
     // files a note and says so on the PR. No revert (lib/watch.mjs).
-    const later = (w.deploy.later || []).find(c => c.id === cid);
+    const laters = (w.deploy.later || []).filter(c => c.id === cid && (!flags.inc || c.inc === Number(flags.inc)));
+    if (laters.length > 1) die(`watch observed: ${cid} is a check on increments ${laters.map(c => c.inc).join(" and ")}; name one with --inc <n>`);
+    const later = laters[0];
     if (later) {
       const text = seen.join(" ").trim();
       const rec = WATCH.recordLater(slug, later.inc, cid, verdict, text);
@@ -7361,7 +7363,10 @@ function checkRunAtMerge(slug, n, ids, sha) {
     if (!v || v.retired) die(`increment ${n} has no check "${id}"`);
     if (!isAfterMerge(v)) die(`${id} is not an after-merge check: --merge runs only a check marked when "after-merge"`);
     if (!v.recipe || !v.exec) die(`${id} has no recipe to run: record it by hand, deep-plan check pass|fail ${slug} ${n} ${id} "<what you saw>"`);
-    const x = WATCH.runAtCommit(st.root, commit, v.exec);
+    // The env the watch gives the same run (lib/watch.mjs deployLook).
+    const w = WATCH.readWatch(slug);
+    const x = WATCH.runAtCommit(st.root, commit, v.exec, { env: { REPO: st.root, ...(w && w.pr ? { PR: String(w.pr) } : {}) } });
+    if (x.status === "unrun") { failed++; say(`… ${id} not run at ${commit.slice(0, 8)} — ${x.note}; it is still owed`); continue; }
     const rec = WATCH.recordLater(slug, inc.n, id, x.status, `run at the merge ${commit.slice(0, 8)}: ${x.note}`, "merge run");
     if (rec.error) die(rec.error);
     if (x.status !== "pass") failed++;

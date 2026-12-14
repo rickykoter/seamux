@@ -2714,7 +2714,8 @@ if (want("watch: after-merge checks at the merge")) {
   // branch's root (which lacks it once checked out at seed) would fail.
   fs.writeFileSync(path.join(WR, ".seamux", "verify.json"), JSON.stringify({ recipes: [
     { id: "onmain", kind: "test", run: "test -f src/merged.js" },
-    { id: "onmain-red", kind: "test", run: "echo the card is missing; exit 1" }] }));
+    { id: "onmain-red", kind: "test", run: "echo the card is missing; exit 1" },
+    { id: "onmain-acq", kind: "test", steps: [{ acquire: "open the preview", note: "a person opens it" }, { run: "true" }] }] }));
   execSync(`git add -A && ${G} commit -q -m seed && git push -q origin main && git checkout -q -b dev/m && echo m > src/merged.js && git add -A && ${G} commit -q -m change && git push -q origin dev/m`, { cwd: WR });
   const head = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
   execSync(`git switch -q main && ${G} merge -q --squash dev/m && ${G} commit -q -m 'change (#41)' && git push -q origin main && git switch -q dev/m`, { cwd: WR });
@@ -2779,6 +2780,9 @@ if (want("watch: after-merge checks at the merge")) {
   ok("watch observed: the fail files a note for the fix and says so on the PR",
     o.note && dp("notes").stdout.includes("the card never showed") &&
     calls().some(c => /^pr comment 41 --body .*after-merge check failed.*in the installed app/s.test(c) && c.includes(o.note)), JSON.stringify([o, calls()]));
+  r = dp("watch", "observed", "wam", "later", "pass", "it showed on a second try");
+  ok("watch observed: a check already recorded is not recorded again here: check pass|fail changes it",
+    r.status !== 0 && /already recorded fail/.test(r.stderr) && chk("wam", "later").status === "fail", r.stderr);
   x = nx();
   ok("at the merge: with nothing owed, the watch ends done, counting the failed check, and opens no revert",
     x.status === "done" && /1 after-merge check\(s\) failed and each has a note/.test(x.why) && !/still owed/.test(x.why) &&
@@ -2812,6 +2816,10 @@ if (want("watch: after-merge checks at the merge")) {
   ok("check run --merge: with no ids it runs the pending recipe-backed ones at the merge and records the pass",
     r.status === 0 && chk("wam3", "onmain").status === "pass" && chk("wam3", "onmain").by === "merge run" && worktrees() === 1, r.stdout + r.stderr);
   ok("owed: once recorded, the check is no longer owed", !/onmain/.test(dp("owed", "wam3").stdout), dp("owed", "wam3").stdout);
+  mk("wam4", "onmain-acq");
+  r = dp("check", "run", "wam4", "1", "onmain", "--merge", merge);
+  ok("check run --merge: a recipe that needs a person's acquire step records nothing and stays owed",
+    r.status === 1 && /not run at .* needs a person first.*still owed/.test(r.stdout) && chk("wam4", "onmain").status === "pending" && worktrees() === 1, r.stdout + r.stderr);
 }
 
 if (want("owed: what done increments still owe")) {

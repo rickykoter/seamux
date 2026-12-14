@@ -87,7 +87,9 @@ whose wait gave up (the deployment never showed) ends the watch as
 plan's after-merge checks that nobody has recorded yet, each with its
 increment, `name` and `steps`. (`laterRuns` shows the ones the watch ran
 itself: a check with a recipe runs once at the merge commit and is recorded
-there.) Each one needs a person, so ask them first whether now is a good
+there. One that could not run, because its recipe needs a person's acquire
+step or no worktree could be cut, records nothing and is listed in
+`later`.) Each one needs a person, so ask them first whether now is a good
 time. Then walk the steps one at a time, one `AskUserQuestion` per step,
 and say what to look for before asking what they saw. Record what they
 saw, not that they looked:
