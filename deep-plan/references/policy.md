@@ -36,6 +36,7 @@ default. A change's level is the lowest of its files'.
     { "match": ["docs/**", "*.md"], "level": "auto-merge" },
     { "match": "src/payments/**", "level": "supervised", "fix": "diagnose" } ],
   "scenarios": { "require": "auto-pr", "paths": ["app/ui/**"], "threshold": 0.8 },
+  "video": { "paths": ["app/ui/**"] },
   "merge": { "method": "squash" } }
 ```
 
@@ -59,6 +60,12 @@ default. A change's level is the lowest of its files'.
   a matching file needs a scenarios check; left out, every change at the
   require level does. Use it where the judge can run one part of the repo
   (pages against a mock) and not another (a backend).
+- `video.paths`: a list of globs. A plan touching one waits on a person's
+  look at a video of the behavior (`deep-plan video`) before its delivery
+  review opens, or at its last `done` when it has none
+  (checks.md, "Video look"). An engine older than this field
+  reads a policy that sets it as invalid and falls to supervised, so add it
+  in the same change as the engine, or after.
 - `merge.method`: `merge`, `squash` (the default) or `rebase`.
 - `observe`, on the policy or on an entry: a level above its `default` or
   `level`, to watch before raising it (see [Observe](#observe)).
