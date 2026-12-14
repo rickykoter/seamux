@@ -1234,6 +1234,10 @@ export class TermSlot {
   private mode: "" | "plain" | "native" | "chat" = "";
   /** A chat pane's view, made the first time one is shown. */
   private chatView: ChatView | null = null;
+  /** The chat's own Share chip, in the chat column's top-right: the
+   *  terminal's chip is off the page while the pane is a chat (plan
+   *  chat-share), or beside it watching the same pane. */
+  private chatShare: ShareChip | null = null;
   /** Under the chat's composer: Claude's background shells there (the
    *  terminal's own strip shows only with the Terminal toggle on). */
   private chatBg: BgStrip | null = null;
@@ -1408,10 +1412,13 @@ export class TermSlot {
       chatFlow.attach(this.chatView);
       // A shell stopped here leaves the tray; focus goes back to the composer.
       this.chatBg = new BgStrip((t) => this.onNote(t), { dropStopped: true, refocus: () => this.chatView?.focus() });
-      this.chatView.el.append(this.chatBg.el, this.chatBg.list);
+      this.chatShare = new ShareChip(this.chatView.el);
+      this.chatShare.chat(() => this.onHandover());
+      this.chatView.el.append(this.chatBg.el, this.chatBg.list, ...this.chatShare.parts);
     }
     this.native.stop();
     this.native.shareChat(() => this.onHandover());
+    this.chatShare?.watch(this.surface);
     this.chatView.show(this.surface, cwd);
     this.el.classList.add("chat");
     this.el.replaceChildren(this.chatView.el, this.side);
@@ -1440,6 +1447,7 @@ export class TermSlot {
     this.native.stop();
     this.chatView?.stop();
     this.chatBg?.watch("");
+    this.chatShare?.watch("");
     this.el.classList.remove("chat");
     this.mode = "";
     this.surface = "";
@@ -1478,6 +1486,7 @@ export class TermSlot {
     if (this.mode === "chat") {
       this.leaveDrawer();
       this.native.shareChat(null);
+      this.chatShare?.watch("");
       this.chatView?.stop();
       this.chatBg?.watch("");
       this.el.classList.remove("chat");
