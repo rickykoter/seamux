@@ -1737,10 +1737,12 @@ export class Sheet {
     // The window's bar names it too, where it never gives way (index.html #here).
     const here = document.getElementById("here");
     const name = ws ? this.tiles.find((t) => t.workspace === ws)?.workspace_title ?? "" : "";
-    this.el.dataset.flag = String(flagOf(name));
+    // The board hashes the workspace's id when it has no title: so does this.
+    const flagName = name || ws;
+    this.el.dataset.flag = String(flagOf(flagName));
     if (here) {
       here.hidden = !name;
-      here.dataset.flag = String(flagOf(name));
+      here.dataset.flag = String(flagOf(flagName));
       if (hex) here.style.setProperty("--ws-raw", hex);
       else here.style.removeProperty("--ws-raw");
       here.classList.toggle("near", !!hex && nearAttend(hex));
@@ -1769,7 +1771,10 @@ export class Sheet {
    *  board name it (its flag's pattern hashes this); "" when none works there. */
   titleOfDir(dir: string): string {
     if (!dir) return "";
-    return this.tiles.find((x) => x.root === dir || x.cwd === dir)?.workspace_title ?? "";
+    // The worktree's own workspace first: another one can have a pane whose
+    // cwd sits in this folder.
+    const t = this.tiles.find((x) => x.root === dir) ?? this.tiles.find((x) => x.cwd === dir);
+    return t ? t.workspace_title || t.workspace : "";
   }
 
   private drawChat(): void {
