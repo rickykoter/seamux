@@ -16,4 +16,4 @@ Checks the writer fixes once are the same on every run, so the judge's wobble sh
 
 ## Consequences
 
-A scenario with 5 checks and one miss fails; there is no partial pass. A check's threshold applies only to legacy scenarios with one free expectation. The writer's prompt and schema change, and so does the reviser's. A run's builder output reads 'n of m' per scenario.
+A scenario with 5 checks and one miss fails; there is no partial pass. The threshold applies only to legacy scenarios with one free expectation; a check has none. The writer's prompt and schema change, and so does the reviser's. A run's builder output reads 'n of m' per scenario.
