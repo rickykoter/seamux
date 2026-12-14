@@ -278,6 +278,15 @@ export function log1(st, what) {
 // `scenarios` is the judge's verdict on the plan's sealed scenarios
 // (lib/judge.mjs): synthesized, with an optional threshold from 0 to 1.
 export const CHECK_KINDS = ["test", "e2e", "observability", "manual", "review", "browser", "ci", "scenarios"];
+// `when: "after-merge"` marks a check only the merged code can prove (the
+// installed app built from main, a real device). Pending, it does not hold
+// `done`: it is deferred, and owed until someone records it after the merge.
+// review, ci and scenarios prove the branch itself, so they never take it.
+export const AFTER_MERGE = "after-merge";
+export const AFTER_MERGE_KINDS = ["test", "e2e", "observability", "manual", "browser"];
+export const isAfterMerge = v => !!v && v.when === AFTER_MERGE;
+// A pending after-merge check: deferred by `done`, owed after the merge.
+export const isDeferred = v => isAfterMerge(v) && (!v.status || v.status === "pending");
 // needs-value: a claim step asks a person for a value and has nothing to poll.
 export const CHECK_STATUSES = ["pending", "running", "needs-variant", "needs-value", "pass", "fail"];
 // What a verdict is, as opposed to what the spec says the check is. Only these
@@ -289,7 +298,11 @@ export const CHECK_STATUSES = ["pending", "running", "needs-variant", "needs-val
 // `ask` a claim's open question, `answer` a person's reply to it, `claims`
 // what a run holds and must release (lib/claims.mjs).
 // `fails` is how many runs in a row failed (the retry cap, ADR 0065).
-export const VERDICT_FIELDS = ["status", "at", "note", "by", "ran", "tree", "runner", "acquire", "evidence", "ask", "answer", "claims", "fails"];
+// `addedAfterDone` marks a check a re-render added to an increment already
+// done (a new default recipe whose match covers its files): the increment was
+// proven without it, so while it stays done nothing holds on it and nothing
+// is owed. Kept with the verdict so a later re-render does not lose it.
+export const VERDICT_FIELDS = ["status", "at", "note", "by", "ran", "tree", "runner", "acquire", "evidence", "ask", "answer", "claims", "fails", "addedAfterDone"];
 const ID_PREFIX = { observability: "obs" };
 
 function checkSlug(kind, name) {
@@ -327,6 +340,8 @@ export function specChecks(d) {
     for (const f of ["recipe", "run", "system", "query", "expect", "timeout"]) if (c[f]) o[f] = c[f];
     if (typeof c.threshold === "number") o.threshold = c.threshold;
     if (c.engine === "root") o.engine = "root";
+    if (c.when === AFTER_MERGE) o.when = AFTER_MERGE;
+    if (Array.isArray(c.steps) && c.steps.length) o.steps = c.steps.map(String);
     // The spec's `note` describes the check; the verdict's `note` is what was
     // seen. Kept apart so recording a verdict never overwrites the brief.
     if (c.note) o.hint = c.note;
@@ -389,13 +404,19 @@ export function reconcileChecks(prev, checks) {
   const out = {};
   let obsUsed = false;
   for (const c of Array.isArray(checks) ? checks : specChecks(checks)) {
-    const { id, ...meta } = c;
+    // A resolved check stored on a done increment carries its old verdict
+    // fields only through `was`; the spec's description never sets them.
+    const { id, addedAfterDone: _a, ...meta } = c;
     let was = old[id];
     if (!was && fromObs && c.legacy === "observability") {
       was = { status: fromObs.status, at: fromObs.at || 0, note: fromObs.note || "" };
       obsUsed = true;
     }
     let verdict = was ? verdictOf(was) : { status: "pending", at: 0, note: "" };
+    // New to an increment already done: it was proven without this check, so
+    // it is marked rather than left pending forever. An after-merge check is
+    // the exception: added after done, it is still owed after the merge.
+    if (!was && prev && prev.status === "done" && meta.when !== AFTER_MERGE) verdict.addedAfterDone = true;
     if (was && was.hash && meta.hash && was.hash !== meta.hash && verdict.status !== "pending") {
       const { ran, tree, by, runner, acquire, evidence, ...rest } = verdict;
       verdict = { ...rest, status: "pending", at: Date.now(),
@@ -559,6 +580,14 @@ export function needsTree(inc) {
     .some(v => !v.retired && v.status === "pass" && v.tree && (v.tree.content || v.tree.error));
 }
 
+// A check that neither holds `done` nor counts toward the increment's word:
+// a pending after-merge one (deferred), and one added after the increment was
+// done, for as long as it stays done (a reset re-gates it like any other).
+export function standsAside(inc, v) {
+  if (isDeferred(v)) return true;
+  return !!(v && v.addedAfterDone && inc && inc.status === "done" && v.status !== "pass");
+}
+
 // The checks standing in the way of `done`: everything not passed, and a pass
 // recorded against other content than the tree now (reported as "stale"). Without a
 // tree a pass stands — status runs every few seconds and cannot afford to hash
@@ -568,10 +597,13 @@ export function needsTree(inc) {
 export function checksBlock(inc, tree = null) {
   const out = [];
   for (const [id, v] of Object.entries(checksOf(inc))) {
-    if (v.retired) continue;
+    if (v.retired || standsAside(inc, v)) continue;
     let status = CHECK_STATUSES.includes(v.status) ? v.status : "pending";
     let was = "", now = "";
     let note = v.note || "";
+    // An after-merge pass was recorded against the merged code, not this
+    // tree: later edits to the branch say nothing about it.
+    if (status === "pass" && isAfterMerge(v)) continue;
     if (status === "pass") {
       was = v.tree && v.tree.content;
       // A pass whose tree git could not take proves nothing it can be held
@@ -594,7 +626,7 @@ export function checksBlock(inc, tree = null) {
 // pane's `obs`, the board's obsOutstanding): n/a with no checks, fail if any
 // failed, pending while any has not passed, else pass.
 export function checksAggregate(inc) {
-  const active = Object.values(checksOf(inc)).filter(v => !v.retired);
+  const active = Object.values(checksOf(inc)).filter(v => !v.retired && !standsAside(inc, v));
   if (!active.length) return "n/a";
   if (active.some(v => v.status === "fail")) return "fail";
   return active.every(v => v.status === "pass") ? "pass" : "pending";

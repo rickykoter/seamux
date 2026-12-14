@@ -706,6 +706,9 @@ fn gate_decisions(plans: &[Value], panes: &Panes) -> Vec<Decision> {
                         cs.iter()
                             .filter(|c| matches!(s(c, "kind").as_str(), "manual" | "observability"))
                             .filter(|c| s(c, "status") != "pass")
+                            // A check only the merged app can prove waits for
+                            // the merge; deep-plan's done defers it.
+                            .filter(|c| s(c, "when") != "after-merge")
                             .map(|c| Check { id: s(c, "id"), kind: s(c, "kind"), name: s(c, "name"), status: s(c, "status") })
                             .collect()
                     })

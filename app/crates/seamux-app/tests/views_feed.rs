@@ -162,6 +162,8 @@ fn decisions_merge_oldest_first_from_every_source() {
          "increments": [{"n": 3, "checks": [
             {"id": "manual-live", "kind": "manual", "name": "live switch", "status": "pending"},
             {"id": "manual-ok", "kind": "manual", "name": "done", "status": "pass"},
+            // Only the merged app can prove it: not the person's to record yet.
+            {"id": "manual-later", "kind": "manual", "name": "in the installed app", "status": "pending", "when": "after-merge"},
             {"id": "test-x", "kind": "test", "name": "unit", "status": "pending"}]}]},
         {"slug": "ux", "root": b, "phase": "implementing", "touchedAt": NOW - 2 * 60_000, "owner": null,
          "progress": {"total": 3, "done": 1, "open": [], "next": {"n": 2, "title": "Desk"}}, "increments": []},

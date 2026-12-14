@@ -69,6 +69,7 @@ import {
   planFor, CHECK_KINDS, specChecks, planFiles, planPaths, reconcileChecks, checksOf, checksBlock,
   checksAggregate, needsTree, treeOf, treesAt, scopeOf, treeChanges, treeDiff, checkMeta, canon,
   updateState, LockBusy, onHumansWord, markActed, releaseLever,
+  AFTER_MERGE, AFTER_MERGE_KINDS, isAfterMerge, isDeferred,
 } from "./lib/state.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -340,6 +341,21 @@ function validate(spec, force) {
         if (c.engine !== undefined && c.engine !== "root")
           errs.push(`${label}: engine is "root" (judge with the deep-plan in the plan's own checkout), or left out for the engine running the check`);
       } else if (!(c.name || c.recipe)) errs.push(`${label}: needs a name, or the recipe it runs`);
+      // A check only the merged code can prove (lib/state.mjs AFTER_MERGE).
+      if (c.when !== undefined) {
+        if (c.when !== AFTER_MERGE)
+          errs.push(`${label}: when is "${AFTER_MERGE}" (a check only the merged code can prove), or left out`);
+        else if (!AFTER_MERGE_KINDS.includes(c.kind))
+          errs.push(`${label}: a ${c.kind} check proves the branch itself and cannot wait for the merge; when "${AFTER_MERGE}" is for ${AFTER_MERGE_KINDS.join(", ")}`);
+        else if (c.kind === "manual" && !(Array.isArray(c.steps) && c.steps.length))
+          errs.push(`${label}: a manual after-merge check needs steps, the walkthrough a person follows after the merge, one short sentence each`);
+      }
+      if (c.steps !== undefined) {
+        if (c.when !== AFTER_MERGE)
+          errs.push(`${label}: steps are the walkthrough of an after-merge check; set when "${AFTER_MERGE}" or drop them`);
+        else if (!Array.isArray(c.steps) || !c.steps.length || c.steps.some(s => typeof s !== "string" || !s.trim()))
+          errs.push(`${label}: steps is a list of sentences, one per step`);
+      }
       if (c.id !== undefined && !/^[a-z0-9][a-z0-9._-]*$/i.test(String(c.id)))
         errs.push(`${label}: id must be letters, digits, dot, dash or underscore`);
     }
@@ -2686,8 +2702,16 @@ const ELAPSED_TICK = `<style>.dp-elapsed.dp-late{color:var(--warn-t);font-weight
 const CHECK_KIND_WORDS = { test: "test", e2e: "end-to-end test", observability: "watched in production",
   manual: "check by hand", review: "review", browser: "browser run", ci: "CI" };
 function checkKindWords(c) {
-  if (c.kind === "observability" && c.system) return `watched in ${c.system}`;
-  return (CHECK_KIND_WORDS[c.kind] || c.kind || "check") + (c.system ? ` (${c.system})` : "");
+  const when = isAfterMerge(c) ? ", after the merge" : "";
+  if (c.kind === "observability" && c.system) return `watched in ${c.system}${when}`;
+  return (CHECK_KIND_WORDS[c.kind] || c.kind || "check") + (c.system ? ` (${c.system})` : "") + when;
+}
+// The word a check row shows for a verdict that is not one: a deferred
+// after-merge check is owed, and one added after done was never asked of it.
+function asideWord(inc, v) {
+  if (isDeferred(v)) return inc.status === "done" ? "owed after the merge" : "waits for the merge";
+  if (v.addedAfterDone && inc.status === "done" && v.status !== "pass") return "added after done";
+  return "";
 }
 
 function checksRow(inc, slug = "", shared = new Set()) {
@@ -2698,7 +2722,7 @@ function checksRow(inc, slug = "", shared = new Set()) {
   const all = every.filter(([id, v]) => !foldsAway(shared, { id, ...v }));
   const shSum = sharedSumHtml(every.filter(([id, v]) => foldsAway(shared, { id, ...v })).map(([id, v]) => ({ id, ...v })));
   if (!all.length) return shSum;
-  const agg = shownAggregate({ checks: Object.fromEntries(all) });
+  const agg = shownAggregate({ status: inc.status, checks: Object.fromEntries(all) });
   const parts = [];
   const items = all.map(([id, v]) => {
     const st = shownStatus(v) === "waiting" ? "waiting" : v.status || "pending";
@@ -2725,7 +2749,8 @@ function checksRow(inc, slug = "", shared = new Set()) {
     // Said once: the glyph carries a check that has not run, and the word
     // joins it once there is a result. The id sits in the title and under
     // "how it runs", where the command that takes it is.
-    const word = st === "pending" ? "" : ` ${esc(st)} ·`;
+    const aside = asideWord(inc, v);
+    const word = aside ? ` ${esc(aside)} ·` : st === "pending" ? "" : ` ${esc(st)} ·`;
     return `<li${live} title="check ${esc(id)}">${CHECK_GLYPH[st] || ""}${word} ${esc(v.name || "")} ` +
       `<span class="dp-kind">· ${esc(checkKindWords(v))}</span>` +
       // A served working page reaches the review page on the same server.
@@ -4227,6 +4252,9 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
     beadsSync(slug, [{ n: plan.n, action: "done" }, ...(plan.next && plan.next.go ? [{ n: plan.next.go, action: "go" }] : [])]);
     if ((inc.outOfScope || []).length)
       say(`  edited outside increment ${plan.n}'s files: ${inc.outOfScope.join(", ")} — amend the spec if they belong to it`);
+    if (plan.deferred && plan.deferred.length)
+      say(`  owed after the merge: ${plan.deferred.join(", ")} — record each once the merged code can show it: ` +
+        `deep-plan check pass|fail ${slug} ${plan.n} <id> "<what you saw>"`);
     if (plan.forced)
       engineMiss(st, "force", `increment ${plan.n} was closed with done --force past ${plan.forced.map(c => `${c.id} (${c.status})`).join(", ")}: its proof was skipped`, plan.n);
     if ((st.phase === "done" || st.phase === "delivery") && unsettled(slug).length)
@@ -4430,11 +4458,14 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
       if (hold) log1(st, `done: --force past the full scenarios run (${hold})`);
     }
     inc.status = "done"; inc.doneAt = inc.changedAt = Date.now();
+    // A pending after-merge check is not a skipped proof: it is deferred, and
+    // owed after the merge. The log names it, apart from any override.
+    const deferred = Object.entries(checksOf(inc)).filter(([, v]) => !v.retired && isDeferred(v)).map(([id]) => id);
     // An override is logged for the same reason the verdict is recorded: someone
     // reading the history has to be able to see that the proof was skipped.
     log1(st, `done: increment ${n}` + (out.length
       ? ` (checks outstanding: ${out.map(c => `${c.id} [${c.kind}] ${c.status}`).join(", ")}; overridden with --force)`
-      : ""));
+      : "") + (deferred.length ? ` (deferred until after the merge: ${deferred.join(", ")})` : ""));
     // An auto plan gives the next increment's go here, in the same locked
     // write, so no agent runs `go` (lib/autogo.mjs).
     const sp = spec || planSpec(slug);
@@ -4460,7 +4491,7 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
       log1(st, delivery ? `every increment done; the delivery review closes the plan — deep-plan deliver ${slug}`
                         : "every increment done; the gate retires");
     }
-    return { n: inc.n, next, forced: out.length ? out : null };
+    return { n: inc.n, next, forced: out.length ? out : null, deferred };
   } else if (action === "block") {
     const inc = incOf(n);
     if (!allows(inc.status, "block")) refuse(`increment ${n} is ${inc.status}`);
@@ -6828,7 +6859,7 @@ const SCENARIOS_WAIT = "waits:";
 // checksAggregate with a waiting scenarios check counted as pending, not
 // failed: the one word, and the mark drawn from it, agree with the rows.
 function shownAggregate(inc) {
-  return checksAggregate({ checks: Object.fromEntries(Object.entries(checksOf(inc))
+  return checksAggregate({ status: inc.status, checks: Object.fromEntries(Object.entries(checksOf(inc))
     .map(([k, v]) => [k, scenariosWaits(v) ? { ...v, status: "pending" } : v])) });
 }
 function scenariosWaits(v) {
@@ -6980,6 +7011,11 @@ function statusRows() {
           id, kind: v.kind || "", name: v.name || "", status,
           note: status === "lost" ? `runner lost: pid ${v.runner.pid || "?"} exited without a verdict` : v.note || "",
           at: v.at || 0, ...(v.recipe ? { recipe: v.recipe } : {}),
+          // A check only the merged code can prove, and its walkthrough; a
+          // check a re-render added to an increment already done. Absent
+          // otherwise, so older readers see the row they always saw.
+          ...(isAfterMerge(v) ? { when: AFTER_MERGE, ...(v.steps ? { steps: v.steps } : {}) } : {}),
+          ...(v.addedAfterDone ? { addedAfterDone: true } : {}),
           // A browser check's frames, step and replay, for the board's
           // thumbnail and the plan page; absent for every other check.
           ...((ev => ev ? { evidence: ev } : {})(evidenceOf(st.slug, v))),

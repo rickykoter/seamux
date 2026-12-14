@@ -2579,6 +2579,119 @@ if (want("observability checks gate `done`")) {
   }
 }
 
+// -------------------------------------------------- after-merge checks
+//
+// A check only the merged code can prove carries when: "after-merge". Pending,
+// done defers it without --force and logs it as owed; failed, it holds done
+// like any other. A check a re-render adds to an increment already done (a new
+// default recipe) is marked added after done and holds nothing.
+if (want("after-merge checks: done defers, added after done")) {
+  const ROOT = path.join(TMP, "am-root");
+  fs.mkdirSync(ROOT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  execSync(`git init -q && ${G} commit -q --allow-empty -m init`, { cwd: ROOT });
+  fs.mkdirSync(path.join(ROOT, ".seamux"));
+  const recipes = extra => fs.writeFileSync(path.join(ROOT, ".seamux", "verify.json"),
+    JSON.stringify({ recipes: [{ id: "unit", kind: "test", run: "true" }, ...extra] }));
+  recipes([]);
+  const LATER = { kind: "manual", name: "in the installed app", id: "later", when: "after-merge",
+    steps: ["Install the app built from main", "Open a chat and look at the card"] };
+  const mk = (slug, edit = s => s) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    s.slug = slug;
+    s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }, LATER];
+    return edit(s);
+  };
+  const stOf = n => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), "utf8"));
+  const arm = (n, s = mk(n)) => {
+    cli("render", tmpSpec(s), "--root", ROOT);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, n + ".key.json"), "utf8"));
+    cli("grade", n, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    cli("go", n, "1"); cli("start", n, "1");
+  };
+
+  for (const [label, check] of [
+    ["when on a review check", { kind: "review", when: "after-merge" }],
+    ["when on a ci check", { kind: "ci", when: "after-merge" }],
+    ["when on a scenarios check", { kind: "scenarios", when: "after-merge" }],
+    ["a when other than after-merge", { kind: "manual", name: "x", when: "later" }],
+    ["a manual after-merge check with no steps", { kind: "manual", name: "x", when: "after-merge" }],
+    ["steps without when", { kind: "manual", name: "x", steps: ["a"] }],
+    ["steps that are not sentences", { kind: "manual", name: "x", when: "after-merge", steps: ["a", ""] }],
+  ]) {
+    const r = cli("render", tmpSpec(mk("am-bad", s => { s.deliverables[0].checks = [check]; return s; })), "--root", ROOT);
+    ok(`render refuses ${label}`, r.status === 1, r.stdout + r.stderr);
+  }
+  ok("render takes when on a test check with no steps",
+    cli("render", tmpSpec(mk("am-test", s => { s.deliverables[0].checks = [{ kind: "test", name: "on main", run: "true", when: "after-merge" }]; return s; })), "--root", ROOT).status === 0);
+
+  arm("am-1");
+  const later = () => stOf("am-1").increments[0].checks.later;
+  ok("when and steps reach state", later().when === "after-merge" && later().steps.length === 2 && later().status === "pending");
+  const row = () => JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-1");
+  const rowLater = () => row().increments[0].checks.find(c => c.id === "later");
+  ok("status --json carries when and steps on the check row",
+    rowLater().when === "after-merge" && rowLater().steps.length === 2, JSON.stringify(rowLater()));
+  ok("a deferred check is not among the outstanding ones",
+    !row().checksOutstanding.some(c => c.id === "later"), JSON.stringify(row().checksOutstanding));
+  let r = cli("done", "am-1", "1");
+  ok("done refuses on the unit suite, and does not name the deferred check",
+    r.status === 1 && !/later/.test(r.stderr.trim().split("\n").pop()), r.stderr);
+  cli("check", "run", "am-1", "1", "test-unit-suite");
+  r = cli("done", "am-1", "1");
+  ok("done closes past a pending after-merge check without --force",
+    r.status === 0 && stOf("am-1").increments[0].status === "done", r.stdout + r.stderr);
+  ok("done says the check is owed after the merge", /owed after the merge: later/.test(r.stdout), r.stdout);
+  ok("the log names it deferred, with no override",
+    stOf("am-1").log.some(l => /done: increment 1 \(deferred until after the merge: later\)/.test(l.what)) &&
+    !stOf("am-1").log.some(l => /overridden with --force/.test(l.what)));
+  ok("no force candidate is filed for a deferred check",
+    !((JSON.parse(cli("retro", "am-1", "--json").stdout || "{}").candidates) || []).some(c => c.source === "force"));
+  ok("the md plan says the check waits for the merge, with its steps",
+    /after the merge: done defers it/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-1.md"), "utf8")) &&
+    /step 1: Install the app built from main/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-1.md"), "utf8")));
+  ok("the working page shows it owed after the merge",
+    /owed after the merge/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-1.working.html"), "utf8")));
+  ok("recording it after the merge works on the done increment",
+    cli("check", "pass", "am-1", "1", "later", "the card showed in the installed app").status === 0 && later().status === "pass");
+
+  // A failed after-merge check holds done like any failed check.
+  arm("am-2");
+  cli("check", "run", "am-2", "1", "test-unit-suite");
+  cli("check", "fail", "am-2", "1", "later", "the card never drew");
+  r = cli("done", "am-2", "1");
+  ok("a failed after-merge check holds done", r.status === 1 && /later fail/.test(r.stderr.trim().split("\n").pop()), r.stderr);
+
+  // A default recipe added once increment 1 is done, whose match covers its
+  // file: the re-render marks it on the done increment, which it never held.
+  arm("am-3", mk("am-3", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; }));
+  cli("check", "run", "am-3", "1", "test-unit-suite");
+  ok("increment 1 closes", cli("done", "am-3", "1").status === 0);
+  recipes([{ id: "late", kind: "test", run: "true", match: ["app/workers/retry_sweep.rb"], default: true }]);
+  cli("render", tmpSpec(mk("am-3", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; })), "--root", ROOT);
+  const late = () => stOf("am-3").increments[0].checks.late;
+  ok("the new default recipe reaches the done increment, marked added after done",
+    late() && late().status === "pending" && late().addedAfterDone === true, JSON.stringify(stOf("am-3").increments[0].checks));
+  const row3 = JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-3");
+  ok("it is not outstanding, and the row says added after done",
+    !row3.checksOutstanding.some(c => c.id === "late") && row3.increments[0].checks.find(c => c.id === "late").addedAfterDone === true &&
+    row3.increments[0].obs === "pass", JSON.stringify(row3.increments[0]));
+  ok("the working page says added after done",
+    /added after done/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-3.working.html"), "utf8")));
+  cli("render", tmpSpec(mk("am-3", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; })), "--root", ROOT);
+  ok("the mark survives another re-render", late().addedAfterDone === true);
+  cli("reset", "am-3", "1");
+  ok("reset re-gates it like any other check",
+    JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-3").checksOutstanding.some(c => c.id === "late"));
+  // An after-merge check added to a done increment is owed, not set aside.
+  arm("am-4", mk("am-4", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; }));
+  cli("check", "run", "am-4", "1", "test-unit-suite"); cli("done", "am-4", "1");
+  cli("render", tmpSpec(mk("am-4")), "--root", ROOT);
+  ok("an after-merge check added after done is deferred, not marked",
+    stOf("am-4").increments[0].checks.later.status === "pending" && !stOf("am-4").increments[0].checks.later.addedAfterDone);
+  recipes([]);
+}
+
 // -------------------------------------------------- checks: one model, every kind
 //
 // Declared `checks`, legacy observability and legacy `verification` strings are
