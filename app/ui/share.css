@@ -32,9 +32,10 @@ body:has(:is(.sheet-chat-sess-list, .sheet-chat-more-menu, .sheet-kin-menu):not(
 .chat-view:has(> .chat-top:not(:empty)) > .share-pop { top: 62px; }
 .chat-view.share-live { box-shadow: inset 0 0 0 2px var(--role-attend); }
 .term-slot.chat > .chat-side :is(.share-bar, .share-pop, .share-knock) { display: none; }
+.term-slot.chat > .chat-side > .native-term.share-live { box-shadow: none; }
 .share-chip:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); }
 .share-chip.on { color: var(--role-attend-t); border-color: var(--role-attend); }
-.native-term:hover .share-chip:disabled { cursor: default; opacity: 0.45; }
+.native-term:hover .share-chip:disabled, .chat-view:hover > .share-bar .share-chip:disabled { cursor: default; opacity: 0.45; }
 /* Touch (density.ts): the chip keeps its size over the terminal, at full
    strength (no hover to bring it up), and an invisible box around it takes
    a finger in 44px. */
