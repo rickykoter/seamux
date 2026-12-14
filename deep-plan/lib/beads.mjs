@@ -33,8 +33,9 @@ export function bd(args, cwd = process.cwd(), ms = CALL_MS) {
 const last = s => String(s || "").trim().split("\n").pop();
 const fail = (args, r) => `bd ${args.filter(a => a !== "--readonly").slice(0, 2).join(" ")} failed: ${r.error || last(r.stderr || r.stdout) || `exit ${r.status}`}`;
 
-// A bead id by shape: <prefix>-<base36>, with any .N child parts.
-export const BEAD_SHAPE = /^[A-Za-z0-9][A-Za-z0-9_-]*-[A-Za-z0-9]+(?:\.\d+)*$/;
+// A bead id by shape: <prefix>-<base36>, with any .N child parts. The
+// prefix takes what bd and crew accept: letters, digits, _ and -.
+export const BEAD_SHAPE = /^[A-Za-z0-9_][A-Za-z0-9_-]*-[A-Za-z0-9]+(?:\.\d+)*$/;
 
 // The issue prefix of the Beads database cwd reaches, telling "no Beads
 // here" ({prefix: null}: "no beads database found", or no bd) from a bd that
