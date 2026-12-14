@@ -8,7 +8,10 @@
   border-bottom: 1px solid var(--line); background: var(--head-base); min-width: 0;
 }
 .dock-band-head { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 9px; overflow: hidden; white-space: nowrap; }
-.dock-need { flex: none; font-size: var(--fs-2); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg); }
+/* The headline in the board's voice: a sentence, bold, amber while anything
+   waits; not tracked capitals. */
+.dock-need { flex: none; font-size: var(--fs-2); font-weight: 700; color: var(--fg); }
+.dock-need::first-letter { text-transform: uppercase; }
 .dock-need.on { color: var(--ask-t); }
 .dock-tl { font-size: var(--fs-2); color: var(--muted); display: inline-flex; align-items: center; gap: 4px; white-space: pre; }
 .dock-tl b { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
@@ -16,7 +19,7 @@
    44px buttons of Touch), each count is its dot and number, its word in its
    tooltip and label: never a word cut in half. */
 .dock-band-head { container-type: inline-size; }
-@container (max-width: 250px) { .dock-tl-w { display: none; } }
+@container (max-width: 200px) { .dock-tl-w { display: none; } }
 :root[data-density="touch"] .dock-tl-w { display: none; }
 .dock-tl::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .dock-tl.running::before { background: var(--working); }

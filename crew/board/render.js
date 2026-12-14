@@ -1306,8 +1306,12 @@ function __boardRender(d, env) {
     kids.forEach(function (k) { if (k.kind in n) n[k.kind]++; });
     var top = n.attend ? "attend" : n.wilt ? "wilt" : n.done === kids.length ? "done" : "";
     if (!top || (own in RANK && RANK[own] <= RANK[top])) return "";
-    if (n.attend) return '<span class="badge roll attend">' + n.attend +
-      (n.attend === 1 ? " needs you" : " need you") + "</span>";
+    // One child: its name, so the card says who. More: how many.
+    var one = n.attend === 1 ? kids.filter(function (k) { return k.kind === "attend"; })[0] : null;
+    if (n.attend) {
+      var said = (one ? one.name : n.attend) + (n.attend === 1 ? " needs you" : " need you");
+      return '<span class="badge roll attend" title="' + esc(said) + '">' + esc(said) + "</span>";
+    }
     if (n.wilt) return '<span class="badge roll wilt">' + n.wilt + " broken</span>";
     return '<span class="badge roll done">all ' + n.done + " done</span>";
   }

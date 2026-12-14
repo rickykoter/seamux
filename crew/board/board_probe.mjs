@@ -855,12 +855,14 @@ checks.push(["tier rules style a row's own head, never its children's",
   !/\.(attend|running|wilt|done|quiet) \.(badge|top|nm|cost|chips|dial)\b/.test(css)]);
 
 // No edge stripe and no dot: a dot beside the name or the branch read as one
-// more state. The worktree colour is a corner wash on every card it owns; the
-// ring round the row you stand in is the focus colour, the same on every card.
-checks.push(["the worktree colour draws no dot and no stripe: a corner wash on each card; the row you stand in wears the focus ring",
+// more state. The worktree colour is a small square before the name on every
+// card it owns (the Dock sweep's one status voice: no wash across the card in
+// a status hue); the row you stand in wears the focus ring, the same on every card.
+checks.push(["the worktree colour draws no dot, stripe or wash: a square before the name; the row you stand in wears the focus ring",
   !/class="own"/.test(qo) && !/\.own\{/.test(css) &&
   !/inset\s+\d+px\s+0\s+0\s+0\s+var\(--own\)/.test(css) &&
-  /\.row\.owned,[^{]*\{[^}]*radial-gradient\([^)]*at 0 0/.test(css) &&
+  !/\.row\.owned,[^{]*\{[^}]*radial-gradient/.test(css) &&
+  /\.row\.owned>\.top>\.nm::before[^{]*\{[^}]*border-radius:2px;background:var\(--own-r\)/.test(css) &&
   /\.row\.here\{box-shadow:0 0 0 2px var\(--focus\)\}/.test(css)]);
 // A workspace that arrives after the first push blooms its colour once; the
 // first push marks nothing fresh, nor a family's child or a card the page has
@@ -1079,7 +1081,7 @@ checks.push(["and it has something to say about each",
       R4("L1", "attend", { family: "L", famrole: "child", famkid: true })], quiet: "" });
     const rh = els.rows.innerHTML;
     checks.push(["pips: ...but a rollup in the slot keeps them, and no limit line in the tooltip",
-      /<span class="pips">/.test(rh) && /class="badge roll attend">1 needs you</.test(rh) && !/plans: /.test(rh)]);
+      /<span class="pips">/.test(rh) && /class="badge roll attend" title="L1 needs you">L1 needs you</.test(rh) && !/plans: /.test(rh)]);
   }
   checks.push(["family: a card that climbs on the push it turns done keeps its ring",
     /\.row\.up\.ripple\{animation:ripple/.test(css) && /\.row\.up\.famdone\{animation:famdone/.test(css) &&
@@ -2270,8 +2272,8 @@ checks.push(["an empty board does not say the same thing twice",
     /<div class="fold">[^]*<div class="kids">/.test(pc) &&
     /class="row attend[^"]* fam kid fd"[^>]*data-id="k2" data-k="attend" title="k2" data-in="p"/.test(pc) &&
     /class="row quiet[^"]* fam kid fd"[^>]*data-id="k3"[^>]*data-in="p"/.test(pc)]);
-  checks.push(["families: the parent's badge rolls up its children",
-    /<span class="badge roll attend">1 needs you<\/span>/.test(pc)]);
+  checks.push(["families: the parent's badge rolls up its children, naming the one that needs you",
+    /<span class="badge roll attend" title="k2 needs you">k2 needs you<\/span>/.test(pc)]);
   checks.push(["families: the quiet divider counts only rows below it",
     /<div class="sect">idle · 3<\/div>/.test(html) && html.indexOf('class="sect"') > html.indexOf('data-id="k3"')]);
   const gc = cardOf(html, "fam:G");

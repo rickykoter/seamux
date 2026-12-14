@@ -591,6 +591,10 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .row.running{--c:var(--running)}
 .row.wilt{--c:var(--wilt)}
 .row.done{--c:var(--done)}
+/* A card whose work is done steps back: no ground, a hairline, a quieter
+   name. The one loud card is the one that needs you. */
+.row.done:not(.kid){--gnd:var(--bg);background-color:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+.row.done>.top>.nm{color:var(--fg2);font-weight:500}
 
 .top{display:flex;align-items:center;gap:7px;min-width:0}
 .dial{flex:none;width:26px;height:26px}
@@ -599,14 +603,29 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .row.fd:not(.open)>.top>.dial{width:22px;height:22px}
 .nm{flex:1;min-width:0;font:600 var(--fs-3)/1.3 system-ui;color:var(--fg);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.badge{flex:none;font:700 var(--fs-2)/1.3 system-ui;letter-spacing:.06em;text-transform:uppercase;
-  color:var(--grey);white-space:nowrap}
+/* A badge is a word in sentence case, set apart by weight and its tier's
+   colour, not shouted in tracked capitals: one voice with the cards' words. */
+.badge{flex:none;font:600 var(--fs-2)/1.3 system-ui;color:var(--grey);white-space:nowrap}
+.badge::first-letter{text-transform:uppercase}
 /* Each row colours its OWN badge (>.top>): a family card holds rows of other
    tiers, and a descendant rule painted an attend child's badge the parent's
    teal. */
 /* A limit's pill is a phrase with a time in it ("back 2:04 PM"):
    set as words, not shouted, so it costs the name less room. */
 .badge.lim{text-transform:none;letter-spacing:0;font:600 var(--fs-2)/1.3 system-ui}
+/* A family's rolled-up badge is about a child, not this card: a neutral pill
+   that names it, with a dot in the child's tier colour. Amber words stay the
+   card's own "needs you". */
+#rows .badge.roll{display:inline-block;max-width:100%;box-sizing:border-box;padding:0 8px;border:1px solid var(--edge);
+  border-radius:999px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis}
+#rows .badge.roll::before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;vertical-align:1px;
+  border-radius:50%;background:var(--grey)}
+/* The card's own name keeps room before a long child's name: the pill gives
+   way with an ellipsis (its tooltip and the child's own line say it whole). */
+.bs:has(>.badge.roll){flex:0 1 auto;min-width:0}
+.row:has(>.top>.bs>.badge.roll)>.top>.nm{flex:1 0 auto;max-width:55%}
+#rows .badge.roll.attend::before{background:var(--attend)} #rows .badge.roll.wilt::before{background:var(--wilt)}
+#rows .badge.roll.done::before{background:var(--done)}
 .row.attend>.top>.badge,.row.attend>.top>.bs>.badge{color:var(--attend-t)}
 .row.running>.top>.badge,.row.running>.top>.bs>.badge{color:var(--running-t)}
 .row.wilt>.top>.badge,.row.wilt>.top>.bs>.badge{color:var(--wilt-tx)}
@@ -640,14 +659,16 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    stands off it by a gap of page, so the two never merge into one stroke. */
 .row.attend.here{box-shadow:inset 0 0 0 1px var(--attend),0 0 0 2px var(--bg),0 0 0 4px var(--focus)}
 .row.attend.here{margin-bottom:9px}
-/* Every card wears its worktree's colour quietly: a wash from the corner
-   behind the dial that fades out before the words, so it reads as whose
-   card, not how it is doing (a dot or a stripe read as one more state).
-   The colour's lightness is held per theme (--own-lo/--own-hi) so a dark
-   worktree colour still shows and the ground under the name keeps 4.5:1. */
+/* Every card wears its worktree's colour quietly, held per theme
+   (--own-lo/--own-hi, --ring-lo/--ring-hi) so a dark worktree colour still
+   shows; the arrival bloom and the wake are drawn in it. */
 .row.owned,.kids>.row.kid.owned{--own-w:oklch(from var(--own) clamp(var(--own-lo),l,var(--own-hi)) c h);
-  --own-r:oklch(from var(--own) clamp(var(--ring-lo),l,var(--ring-hi)) c h);
-  background-image:radial-gradient(150px 64px at 0 0,color-mix(in oklch,var(--own-w) 30%,transparent),color-mix(in oklch,var(--own-w) 0%,transparent) 85%)}
+  --own-r:oklch(from var(--own) clamp(var(--ring-lo),l,var(--ring-hi)) c h)}
+/* Whose card: a small square of the worktree's colour before its name. A
+   square, never a dot (a dot reads as one more state), and nothing across
+   the card: a wash in the status hues' own colours read as a state too. */
+.row.owned>.top>.nm::before,.kids>.row.kid.owned>.kidhd>.nm::before{content:"";display:inline-block;width:8px;height:8px;
+  margin-right:7px;border-radius:2px;background:var(--own-r);vertical-align:1px}
 /* A workspace made since the last push lands in its colour: once the card
    has faded in and its neighbours have slid (200ms), the wash blooms over
    the whole card once and settles to the corner. render.js marks it
@@ -871,7 +892,8 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .row.quiet>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2)}
 .row.quiet>.top>.cost{margin-left:0;font:var(--fs-2)/1 ui-monospace,SFMono-Regular,Menlo,monospace;
   font-variant-numeric:tabular-nums}
-.sect{color:var(--grey);font:600 var(--fs-2)/1.3 system-ui;letter-spacing:.06em;text-transform:uppercase;
+.sect::first-letter{text-transform:uppercase}
+.sect{color:var(--grey);font:600 var(--fs-2)/1.3 system-ui;
   margin:7px 0 3px;padding-top:4px;border-top:1px solid var(--line)}
 
 /* --- muted and tucked (the app's, read from tucked.json) ----------------- */
@@ -962,8 +984,10 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
    that needs you or is broken also shows its line and its filled button while
    closed. Its header (at least 34px tall) jumps; its caret folds. A family
    with no parent row gets a shell card named by its label (.shell). */
-.kids{margin-top:5px;background:var(--bg-kids);border-radius:8px;padding:0 7px}
-.kids>.row.kid{background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;
+/* A family's children: indented lines under the parent, along a hairline,
+   not cards inside a darker well inside the card. */
+.kids{margin:5px 0 0 12px;background:transparent;border-left:2px solid var(--line);border-radius:0;padding:0 0 0 8px}
+.kids>.row.kid{background:transparent;border:0;border-radius:0;
   margin:0;padding:0 2px}
 .kids>.row.kid:first-child{border-top:0}
 /* A chosen child: the same focus ring, inside the well, with room so the

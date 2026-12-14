@@ -91,7 +91,9 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
     const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
     // A working Claude with a task list says how far it is ("3/5").
     const done = p.state === "working" && p.progress ? p.progress.split(" · ")[0] : "";
-    const st = waiting ? (wait ? `needs you · ${wait}` : "needs you") : done;
+    // Waiting says so by its amber dot and its tooltip; the board's card says
+    // it in words, once (the Dock's one status voice).
+    const st = waiting ? "" : done;
     const said = p.state === "needs_input" ? "needs you" : p.state.replace("_", " ");
     const tasks = p.progress ? " · " + p.progress : "";
     return { cls: `agent ${p.state}`, name: who, state: st, vendor, ungated: !!p.ungated,

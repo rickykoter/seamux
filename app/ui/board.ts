@@ -32,6 +32,17 @@ export type BoardSummary = {
  *  board's time has gone stale). The browser's /board keeps its own. */
 const IN_APP = `
 .hud,#foldall{display:none!important}
+/* In the Dock the sprite sits still: an app watched all day keeps motion for
+   news. Its moods hold their resting frames, the stars hold, and a reaction
+   (a hop when something finishes, a perk when a card needs you) still plays
+   once, by its own more specific rule. The browser's /board keeps its whimsy. */
+#cat.nap .body,#cat.pace .body,#cat.swat .body,#cat.pace,#cat.pace .facing,#cat.nap .zz,
+#cat.nap.hop .zz,#cat.nap.perk .zz,#cat.nap.stretch .zz,#shelf[data-sky=night] .stars{animation:none}
+@media (prefers-reduced-motion:no-preference){
+#cat.nap.hop .body,#cat.pace.hop .body,#cat.swat.hop .body{animation:sp-hop 1.6s steps(1,end) 1}
+#cat.nap.perk .body,#cat.pace.perk .body,#cat.swat.perk .body{animation:sp-perk 1.2s steps(1,end) 1}
+#cat.nap.stretch .body,#cat.pace.stretch .body,#cat.swat.stretch .body{animation:sp-stretch 2.4s steps(1,end) 1}
+}
 .hud2:not(:has(#says:not(:empty),#stamp.stale)){display:none}
 header{padding-bottom:0}
 `;
