@@ -23,7 +23,7 @@ import { Tray } from "./tray";
 /** A sub-agent's transcript page or a run's page, as the board names them. */
 const AGENT_PAGE = /^\/(agent|run)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$|^\/runs\/[A-Za-z0-9_-]+$/;
 import { say, setLevel, setResume, type Levels } from "./tuck";
-import type { Frame as WallFrame, Tile } from "./tiles";
+import { needsPerson, type Frame as WallFrame, type Tile } from "./tiles";
 
 
 export class DockView {
@@ -286,7 +286,7 @@ export class DockView {
     const byAge = <T extends { ws: string; since: number }>(xs: T[]) => [...xs].sort((a, b) => pri(b.ws) - pri(a.ws) || a.since - b.since);
     const asked = [
       ...this.decisions.filter((d) => d.kind === "question" || d.kind === "asked"),
-      ...agents.filter((t) => t.state === "needs_input").map((t) => ({ ws: t.workspace, since: t.since })),
+      ...agents.filter(needsPerson).map((t) => ({ ws: t.workspace, since: t.since })),
     ];
     const died = this.tiles.filter((t) => t.exited && !t.running).map((t) => ({ ws: t.workspace, since: t.exited!.at }));
     const silent = agents.filter((t) => t.state === "working" && now - t.since > 10 * 60_000).map((t) => ({ ws: t.workspace, since: t.since }));
@@ -336,7 +336,7 @@ export class DockView {
     const agents = this.tiles.filter((t) => t.agent && t.state !== "ended");
     const order = [
       ...waiting,
-      ...agents.filter((t) => t.state === "needs_input").map((t) => t.workspace),
+      ...agents.filter(needsPerson).map((t) => t.workspace),
       ...agents.filter((t) => t.state === "working").map((t) => t.workspace),
       ...agents.map((t) => t.workspace),
     ];

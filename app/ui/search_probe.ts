@@ -28,6 +28,20 @@ const names = (q: string, i: Inputs) => search(rowsOf(i), q).map((h) => h.row.na
 
 // ---- rows ----------------------------------------------------------------
 {
+  // A held command needs the person as a question does (wall.rs Tile.held):
+  // the row says needs_input, its pane does too, and it ranks above idle.
+  const i = inputs({ tiles: [
+    tile("WH", "SH", { workspace_title: "docs-copy", state: "idle", held: true, since: 500 }),
+    tile("WI", "SI", { workspace_title: "quiet-one", state: "idle", since: 900 }),
+    tile("WE", "SE", { workspace_title: "ended-one", state: "ended", held: true }),
+    tile("WT", "ST", { workspace_title: "a-shell", agent: null, state: "shell", held: true }),
+  ] });
+  const rows = rowsOf(i), row = (n: string) => rows.find((r) => r.name === n)!;
+  ok("held: an idle agent with a held command reads as needs_input", row("docs-copy").state === "needs_input" && row("docs-copy").panes[0].state === "needs_input");
+  ok("held: an ended agent or a shell is not raised", row("ended-one").state === "ended" && row("a-shell").state === "shell");
+  ok("held: it ranks with the ones that need you", names("", i)[0] === "docs-copy", JSON.stringify(names("", i)));
+}
+{
   const i = inputs({
     tiles: [
       tile("W1", "S1", { workspace_title: "payments", state: "idle", topic: "retry backoff", lines: ["$ cargo test"] }),
@@ -218,12 +232,12 @@ const names = (q: string, i: Inputs) => search(rowsOf(i), q).map((h) => h.row.na
 {
   const n = (at: number, title: string, body: string, shown = true): NoteIn =>
     ({ at, ws: "W", pane: "P" + at, kind: "waiting", title, body, shown, why: shown ? "" : "on screen" });
-  const notes = [n(30, "api · waiting on you", "Merge the PR now?"), n(20, "docs · done", "Finished its turn", false),
-    n(10, "web · waiting on you", "Merge it or rebase first?")];
+  const notes = [n(30, "api · needs you", "Merge the PR now?"), n(20, "docs · done", "Finished its turn", false),
+    n(10, "web · needs you", "Merge it or rebase first?")];
   ok("notes: an empty query lists none (the strip shows the newest)", noteHits(notes, "  ").length === 0);
   const merge = noteHits(notes, "merge").map((h) => h.note.title);
   ok("notes: a word in the body matches, and the newest of a tie comes first",
-    JSON.stringify(merge) === JSON.stringify(["api · waiting on you", "web · waiting on you"]), JSON.stringify(merge));
+    JSON.stringify(merge) === JSON.stringify(["api · needs you", "web · needs you"]), JSON.stringify(merge));
   ok("notes: a title match beats a body match", noteHits([n(1, "x", "docs"), n(0, "docs · done", "")], "docs")[0].note.title === "docs · done");
   ok("notes: every word must match", noteHits(notes, "web rebase").length === 1 && noteHits(notes, "web nothing").length === 0);
   const h = noteHits(notes, "docs")[0];

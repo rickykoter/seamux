@@ -260,7 +260,7 @@ _now_ms = int(time.time() * 1000)
 NOTES_DAY = os.path.join(NOTES_DIR, time.strftime("%Y-%m-%d", time.gmtime(_now_ms / 1000)) + ".jsonl")
 with open(NOTES_DAY, "a") as fh:
     for at, kind, title, shown in ((_now_ms - 3_600_000, "finished", "ui · done", False),
-                                   (_now_ms - 600_000, "waiting", "api · waiting on you", True)):
+                                   (_now_ms - 600_000, "waiting", "api · needs you", True)):
         fh.write(json.dumps({"at": at, "ws": "W", "pane": "P", "kind": kind, "title": title, "body": "b",
                              "shown": shown, "why": "" if shown else "on screen", "source": "app"}) + "\n")
 DENV = dict(TENV, CREW_MONOLITH=MAIN)
@@ -270,8 +270,8 @@ out = r.stdout
 plain = __import__("re").sub(r"\033\[[0-9;]*m", "", out)
 check("the window it reports on", r.returncode == 0 and "crew digest  the last 24h" in plain, plain[:300])
 check("what pinged you: the notification log's last hours, newest first, without asking the board",
-      "what pinged you  last 5h" in plain and "api · waiting on you b" in plain
-      and plain.index("api · waiting on you") < plain.index("ui · done")
+      "what pinged you  last 5h" in plain and "api · needs you b" in plain
+      and plain.index("api · needs you") < plain.index("ui · done")
       and not any(c[:2] == ["crew-board", "state"] for c in stub_calls()), plain)
 check("...and a banner seamux skipped is marked not shown", "ui · done b · not shown" in plain
       and "○" in plain.split("ui · done")[0].splitlines()[-1], plain)
@@ -285,8 +285,8 @@ check("commits grouped by the ref on each, busiest group first, six shown then a
 check("PRs from gh: merged, red with the failing checks, approved, and a count waiting",
       "⇢ merged  #7  landed thing" in plain and "✗ 1 PR(s) red" in plain and "unit, lint" in plain
       and "✓ 1 approved, ready to merge" in plain and "1 open PR(s) awaiting review" in plain, plain)
-check("sessions waiting on you, with how long",
-      "⏳ 1 session(s) waiting on you" in plain and "waiting-one" in plain and "2h 5m" in plain, plain)
+check("sessions that need you, with how long",
+      "⏳ 1 session(s) need you" in plain and "waiting-one" in plain and "2h 5m" in plain, plain)
 check("worktrees merged into origin/master and clean are reclaimable; others are not",
       "♻ 1 worktree(s) shipped and reclaimable" in plain and "shipped" in plain.split("♻")[1]
       and "dev/shipped" in plain and "wip " not in plain.split("♻")[1], plain)
@@ -305,7 +305,7 @@ r = run("crew-digest", "--hours", "24", env=dict(DENV, CREW_MONOLITH=os.path.joi
 plain = __import__("re").sub(r"\033\[[0-9;]*m", "", r.stdout)
 check("with every source missing, each section goes quiet and the run still succeeds",
       r.returncode == 0 and "no commits the last 24h" in plain and "what pinged you" not in plain
-      and "PR(s)" not in plain and "waiting on you" not in plain and "reclaimable" not in plain, plain)
+      and "PR(s)" not in plain and "need you" not in plain and "reclaimable" not in plain, plain)
 
 
 # --- crew-resume --rows-json ------------------------------------------------------------

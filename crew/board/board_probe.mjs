@@ -2137,7 +2137,7 @@ checks.push(["an empty board does not say the same thing twice",
     fetched.length === nf2 && !!ps && ps[0].ws === "WS-1" && ps[0].pane === "S-PANE-B" && ps[1] === APP, JSON.stringify(ps)]);
   // A notification in the footer, framed: the app shows its workspace with its pane.
   {
-    const ni = mk("p", { class: "ni attend", "data-ws": "WS-9", "data-pane": "S-PANE-9" }, [mk("b", {}, [], "api · waiting on you")]);
+    const ni = mk("p", { class: "ni attend", "data-ws": "WS-9", "data-pane": "S-PANE-9" }, [mk("b", {}, [], "api · needs you")]);
     const bare = mk("p", { class: "ni done" }, [], "no workspace");
     const newsEl = byId.news;
     newsEl.appendChild(ni);
@@ -3171,7 +3171,7 @@ checks.push(["an empty board does not say the same thing twice",
 {
   const NOW = Date.now();
   const NOTES = [
-    { at: NOW - 120000, ws: "W-1", pane: "P-1", kind: "waiting", title: "api · waiting on you", body: "Merge <img src=x onerror=1>?", shown: true, why: "", source: "app" },
+    { at: NOW - 120000, ws: "W-1", pane: "P-1", kind: "waiting", title: "api · needs you", body: "Merge <img src=x onerror=1>?", shown: true, why: "", source: "app" },
     { at: NOW - 600000, ws: "W-2", pane: "P-2", kind: "finished", title: "docs · done", body: "Finished its turn", shown: false, why: "on screen", source: "app" },
     { at: NOW - 900000, ws: "", pane: "", kind: "\"><script>", title: "odd {{kind}} `x`", body: "", shown: true, why: "", source: "hook" },
   ];
@@ -3182,7 +3182,7 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["notes: the footer shows when the log has entries", els.news.hidden === false]);
   checks.push(["notes: the title is a bell named Notifications, not a word",
     /<span id="news-ttl" role="img" aria-label="Notifications"[^>]*><svg[^>]*aria-hidden="true"/.test(pageHtml)]);
-  checks.push(["notes: the collapsed line is the newest entry", lede.startsWith("<b>api · waiting on you</b>") && els["news-lede"].className === ""]);
+  checks.push(["notes: the collapsed line is the newest entry", lede.startsWith("<b>api · needs you</b>") && els["news-lede"].className === ""]);
   // The app has W-1 open: its note gives way on the collapsed line, and
   // comes back when the selection moves on.
   els.rows.attrs["data-app-sel"] = "W-1";
@@ -3191,12 +3191,12 @@ checks.push(["an empty board does not say the same thing twice",
   els.rows.attrs["data-app-sel"] = "";
   els.news.__lede();
   checks.push(["notes: the collapsed line skips a note about the open workspace, and the list keeps it",
-    skipped.startsWith("<b>docs · done</b>") && els["news-lede"].innerHTML.startsWith("<b>api · waiting on you</b>") &&
-    els["news-body"].innerHTML.includes("api · waiting on you"), skipped]);
+    skipped.startsWith("<b>docs · done</b>") && els["news-lede"].innerHTML.startsWith("<b>api · needs you</b>") &&
+    els["news-body"].innerHTML.includes("api · needs you"), skipped]);
   // A newer finish doesn't push an older call on you off the line.
   render({ rows: [], quiet: "", notes: [{ ...NOTES[1], at: NOW, title: "web · done", shown: true }, ...NOTES] });
   checks.push(["notes: the collapsed line puts a call on you before a newer finish, its text in its own span",
-    els["news-lede"].innerHTML.startsWith("<b>api · waiting on you</b><br><span class=\"nb\">"), els["news-lede"].innerHTML]);
+    els["news-lede"].innerHTML.startsWith("<b>api · needs you</b><br><span class=\"nb\">"), els["news-lede"].innerHTML]);
   // Leave no wave behind for the checks below.
   for (const a of ["data-wave-at", "data-new", "data-wave-tier", "data-top-at"]) delete els.news.attrs[a];
   render({ rows: [], quiet: "", notes: NOTES });
@@ -3236,7 +3236,7 @@ checks.push(["an empty board does not say the same thing twice",
     render({ rows: [], quiet: "", notes: NOTES });
     const firstWave = els["news-lede"].className;
     const later1 = { ...NOTES[0], at: NOW + 1000, title: "web · done", kind: "finished" };
-    const later2 = { ...NOTES[0], at: NOW + 2000, title: "api · waiting on you" };
+    const later2 = { ...NOTES[0], at: NOW + 2000, title: "api · needs you" };
     render({ rows: [], quiet: "", notes: [later1, ...NOTES] });
     const one = els["news-lede"].className, oneN = els["news-new"].textContent;
     render({ rows: [], quiet: "", notes: [later2, later1, ...NOTES] });
@@ -3859,7 +3859,7 @@ const jsonlOf = (f) => {
     const noteDay = join(notesDir, new Date().toISOString().slice(0, 10) + ".jsonl");
     const noteLine = (title) => JSON.stringify({ at: Date.now(), ws: WF1, pane: "P-FEED", kind: "waiting",
       title, body: "b", shown: true, why: "", source: "app" }) + "\n";
-    fs.appendFileSync(noteDay, noteLine("feed · waiting on you"));
+    fs.appendFileSync(noteDay, noteLine("feed · needs you"));
     const first = await states(() => true, 30000);
     const fed = (first && first.rows || []).find((r) => r.id === WF1) || {};
     checks.push(["board feed: the first state arrives on connect, ranked from the tmux registry, its pane asking",
@@ -3867,7 +3867,7 @@ const jsonlOf = (f) => {
       (fed.panes || []).map((p) => `${p.surface}:${p.state}`).join() === `${PF1}:needs_input` && fed.kind === "attend",
       JSON.stringify(first).slice(0, 600)]);
     checks.push(["board feed: its notes are the log's last hours, from ~/.claude/crew/notifications",
-      !!first && first.notes.length === 1 && first.notes[0].title === "feed · waiting on you" && first.notes[0].pane === "P-FEED",
+      !!first && first.notes.length === 1 && first.notes[0].title === "feed · needs you" && first.notes[0].pane === "P-FEED",
       JSON.stringify(first && first.notes)]);
     const nextNotes = states(d => (d.notes || []).length === 2, 15000);
     fs.appendFileSync(noteDay, noteLine("feed · done"));

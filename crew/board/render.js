@@ -322,7 +322,7 @@ function __boardRender(d, env) {
   // is picked from the push's stamp, so it holds still for a whole push and
   // moves on with the next one instead of flickering.
   var SAYS = {
-    swat: ["hey. hey. HEY.", "{top} is waiting on you", "paws on the gate: {top}",
+    swat: ["hey. hey. HEY.", "{top} needs you", "paws on the gate: {top}",
            "a human is required"],
     pace: ["supervising", "keeping an eye on {top}", "patrolling the worktrees",
            "{top}, still at it", "on the prowl"],
@@ -1369,7 +1369,7 @@ function __boardRender(d, env) {
     }).join("") + "</div>" : "";
     return sect + card(g.lead, kids, g.kids.length ? rollup(g.kids, g.lead.kind) : "", g.kids.length ? g : null);
   }).join("") :
-    '<div class="empty">Nothing is waiting on you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
+    '<div class="empty">Nothing needs you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
   // A turning dial keeps the wall clock's stroke: its start is set back by
   // where the two-second stroke is now, so a push that redraws it does not
   // snap it back to the catch, and every working dial rows in time. Set after

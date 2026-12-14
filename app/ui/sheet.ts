@@ -4,7 +4,7 @@ import { reflow } from "./reflow";
 
 /** What a refusal the person can override starts with (chat_app.rs CONFIRM). */
 const CONFIRM = "confirm: ";
-import { nearAttend, type Frame as WallFrame, type Tile } from "./tiles";
+import { nearAttend, needsPerson, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
 import { splitter } from "./splitter";
@@ -87,16 +87,18 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
     const v = vendorTip(p.model, p.profile, p.slots, p.ungated);
     // A chat pane says so: beside Claude's terminal it would read the same.
     const who = p.view === "chat" ? "Chat" : p.agent === "claude" ? "Claude" : p.agent;
-    const waiting = p.state === "needs_input";
-    const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
+    // A held command needs you as Claude's own question does.
+    const held = needsPerson(p) && p.state !== "needs_input";
+    const waiting = p.state === "needs_input" || held;
+    const wait = p.state === "needs_input" && p.since > 0 ? ageOf(p.since / 1000) : "";
     // A working Claude with a task list says how far it is ("3/5").
     const done = p.state === "working" && p.progress ? p.progress.split(" · ")[0] : "";
     // Waiting says so in words beside its amber dot, never by colour alone;
     // how long it has waited is the tooltip's (an age here would freeze).
     const st = waiting ? "needs you" : done;
-    const said = p.state === "needs_input" ? "needs you" : p.state.replace("_", " ");
+    const said = held ? "needs you · a command waits on your OK" : waiting ? "needs you" : p.state.replace("_", " ");
     const tasks = p.progress ? " · " + p.progress : "";
-    return { cls: `agent ${p.state}`, name: who, state: st, vendor, ungated: !!p.ungated,
+    return { cls: `agent ${waiting ? "needs_input" : p.state}`, name: who, state: st, vendor, ungated: !!p.ungated,
       tip: `${who}${v} · ${said}${wait ? " for " + wait : ""}${tasks}${p.topic ? " · " + p.topic : ""}` };
   }
   // A terminal's stock title says nothing; the folder it is in does.
@@ -1176,7 +1178,8 @@ class Chat {
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
     this.term.show(t.surface, t.view === "chat" ? { cwd: t.cwd } : undefined);
     this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
-    this.term.agentState(t.state, t.since);
+    // A held command needs you here too: the cursor and the cat say so.
+    this.term.agentState(t.agent && needsPerson(t) ? "needs_input" : t.state, t.since);
     this.drawPlain(t);
     this.loadSessions(t);
     // The workspace, then what Claude says the conversation is about.
@@ -1959,7 +1962,7 @@ export class Sheet {
       const waits = its.filter((x) => x.waiting).length;
       const tip = [
         `${g.label}: ${t.label}${t.state ? " · " + t.state : ""}`,
-        waits ? `${waits} waiting on you` : "",
+        waits ? `${waits} ${waits === 1 ? "needs" : "need"} you` : "",
         `⌘⇧${g.key}${its.length > 1 ? `, again for the next of ${its.length}` : ""}`,
       ].filter(Boolean).join(" · ");
       chips.push(this.chip(t, g.label, its, `⌘⇧${g.key}`, tip, g.id));
@@ -2130,7 +2133,7 @@ export class Sheet {
         slot.className = "sheet-tabmenu-dot";
         if (t.waiting) slot.append(needsYou());
         i.append(slot, ...tabWords(t));
-        i.title = `${t.label}${t.state ? " · " + t.state : ""}${t.waiting ? " · waiting on you" : ""}`;
+        i.title = `${t.label}${t.state ? " · " + t.state : ""}${t.waiting ? " · needs you" : ""}`;
         // A pointer's pick is pointerup's (above); this is the keyboard's.
         i.addEventListener("click", (e) => {
           if (e.detail === 0) this.pickFromMenu(t.key);
@@ -2267,7 +2270,7 @@ export class Sheet {
     this.wakeBtn.title = folded ? `Show the ${what} beside the terminal${this.active === WAKE ? " (⌘E)" : ""}` : "Hide the side column";
     // Hidden, the column cannot show a page that waits on you: its button does.
     const waits = folded ? this.tabs.filter((x) => x.waiting).length : 0;
-    if (waits) this.wakeBtn.title += ` · ${waits} waiting on you`;
+    if (waits) this.wakeBtn.title += ` · ${waits} ${waits === 1 ? "needs" : "need"} you`;
     this.wakeBtn.classList.toggle("waiting", waits > 0);
     this.wakeBtn.setAttribute("aria-label", this.wakeBtn.title);
     this.wakeBtn.setAttribute("aria-pressed", String(!folded));
@@ -2697,7 +2700,7 @@ function needsYou(n = 1): HTMLElement {
   const dot = document.createElement("i");
   dot.className = "sheet-tab-dot" + (n > 1 ? " count" : "");
   if (n > 1) dot.textContent = String(n);
-  dot.setAttribute("aria-label", n > 1 ? `${n} waiting on you` : "waiting on you");
+  dot.setAttribute("aria-label", n > 1 ? `${n} need you` : "needs you");
   return dot;
 }
 

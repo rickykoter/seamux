@@ -33,7 +33,7 @@
 // window.__seamuxDemo.opened lists what the app asked to open elsewhere
 // (open_url, open_in_editor, open_away).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, boardCast } from "./world.mjs";
+import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, HELD_DOCS, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
 // A chat pane's events, as crew-core's chat::model made them from recorded
 // claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
@@ -405,6 +405,8 @@ function tiles() {
       root: treeOf(w),
       owner: w.agent && w.plan ? w.plan.slug : null,
       outside: false,
+      // wall.rs Tile.held: a live held record in this pane (HELD below).
+      held: !!HELD[w.surface] && !!w.agent && w.state !== "ended",
     });
     for (const surface of [...(w.chat ? [w.chat.surface] : []), ...started.filter((s) => s.ws === w.id).map((s) => s.surface)]) {
       const c = chatOf(surface);
@@ -773,7 +775,7 @@ const SHIP = {
     // Its token is a narrow one, without Checks or Commit statuses read: ship
     // names what it lacks and still reads the checks, from the Actions runs.
     gates: [
-      { gate: "delivered", ok: false, why: "increment 2 of 4 is waiting on you" },
+      { gate: "delivered", ok: false, why: "increment 2 of 4 needs you" },
       { gate: "token", ok: true, warn: true, missing: ["checks=read", "statuses=read"],
         why: "the token lacks checks=read, statuses=read (GitHub's X-Accepted-GitHub-Permissions header): ship reads the PR's checks from its Actions runs, where a check from another service is not seen; ship needs pull_requests=write, contents=write, checks=read, statuses=read, statuses=write" },
       { gate: "ci", ok: true, warn: true, info: true,
@@ -845,8 +847,8 @@ if (chatMode === "ship") {
 // banner says what it would have done (guard_measure.sh's effect).
 const HELD = {
   [W.docs.surface]: {
-    pane: W.docs.surface, workspace: W.docs.id, session: "demo-docs", cwd: treeOf(W.docs), reason: "gh pr merge", kind: "run",
-    command: "gh pr merge 45 --squash", truncated: false, branch: null, pr: `${GH}#45`, at: ago(1),
+    pane: W.docs.surface, workspace: W.docs.id, session: "demo-docs", cwd: treeOf(W.docs), reason: HELD_DOCS.reason, kind: "run",
+    command: HELD_DOCS.command, truncated: false, branch: null, pr: `${GH}#45`, at: HELD_DOCS.at,
     run: true, chat: true, allow: `${GH}#45`, allowKind: "merge", lines: 1, idle: true, effect: null,
   },
   // The board's card draws the same record (world.mjs boardCast).
@@ -900,7 +902,7 @@ function landAct(merge, recipe, act) {
   const r = landing41.state.recipes[recipe];
   if (!r) throw `no recipe ${recipe}`;
   if (act === "approve") {
-    if (r.status !== "awaiting") throw `${recipe} is not waiting on you`;
+    if (r.status !== "awaiting") throw `${recipe} does not need you`;
     r.status = "running";
     r.stages = [landStage("notebook", "running", 0)];
     return `approved ${recipe}; it runs on`;
