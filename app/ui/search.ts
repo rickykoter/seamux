@@ -25,6 +25,8 @@ export type TileIn = {
   owner?: string | null;
   /** What a native pane is running now ("cargo test"). */
   running?: string | null;
+  /** bash-guard holds a command in it (wall.rs Tile.held). */
+  held?: boolean;
 };
 
 /** The parts of a views:frame plan search reads (views.rs PlanBrief). */
@@ -166,7 +168,10 @@ export function rowsOf(i: Inputs): Row[] {
   const tuckedWs = new Map<string, TuckIn>();
   for (const t of i.tucked) for (const w of t.workspaces) tuckedWs.set(w, t);
   const byWs = new Map<string, TileIn[]>();
-  for (const t of i.tiles) if (t.workspace) byWs.set(t.workspace, [...(byWs.get(t.workspace) ?? []), t]);
+  // A held command needs the person as Claude's question does: the row
+  // ranks, says and dots it as needs_input.
+  const eff = (t: TileIn): TileIn => (t.held && t.agent && t.state !== "ended" && t.state !== "needs_input" ? { ...t, state: "needs_input" } : t);
+  for (const t of i.tiles) if (t.workspace) byWs.set(t.workspace, [...(byWs.get(t.workspace) ?? []), eff(t)]);
   const askOf = (ws: string) => i.asks.filter((a) => a.ws === ws).map((a) => a.text).join(" · ");
   const planOf = (ws: string) => i.plans.find((p) => p.ws === ws)?.slug ?? "";
   const progressOf = (ws: string): Progress | null => {

@@ -512,7 +512,7 @@ pub fn main(args: &[String]) -> i32 {
 
 /// The "sessions waiting on you" section: (age in seconds, name, cwd), oldest first.
 fn print_waiting(mut stuck: Vec<(f64, String, String)>) {
-    println!("{BOLD}{AMBER}⏳ {} session(s) waiting on you{RESET}", stuck.len());
+    println!("{BOLD}{AMBER}⏳ {} session(s) need you{RESET}", stuck.len());
     stuck.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)));
     for (aged, name, _) in &stuck {
         let h = (aged / 3600.0).floor() as i64;
@@ -550,9 +550,9 @@ mod tests {
         use crew_core::notifications::Entry;
         let e = |kind: &str, title: &str, shown: bool| Entry { at: 1_790_000_000_000, kind: kind.into(), title: title.into(),
             body: "b".into(), shown, ..Default::default() };
-        let lines = pinged_lines(&[e("waiting", "api · waiting on you", true), e("finished", "docs · done", false)]);
+        let lines = pinged_lines(&[e("waiting", "api · needs you", true), e("finished", "docs · done", false)]);
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains(AMBER) && lines[0].contains("api · waiting on you") && lines[0].ends_with(" b"));
+        assert!(lines[0].contains(AMBER) && lines[0].contains("api · needs you") && lines[0].ends_with(" b"));
         assert!(lines[1].contains("○") && lines[1].ends_with(&format!("docs · done b · not shown{RESET}")));
         // A title or body cannot drive the terminal: its control characters print as spaces.
         let evil = Entry { body: "ok\x1b]0;pwned\x07\nnext".into(), ..e("waiting", "a\x1b[2Jb", true) };

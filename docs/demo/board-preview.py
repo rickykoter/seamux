@@ -115,7 +115,7 @@ SNAP = {
     "rows": CAST, "quiet": "", "src": "preview", "stamp": time.strftime("%H:%M:%S"),
     "stale": False,
     "notes": [{"at": int(time.time() * 1000) - 120000, "ws": "checkout-flow", "pane": "", "kind": "waiting",
-               "title": "checkout-flow · waiting on you", "body": "Go on to increment 3?", "shown": True,
+               "title": "checkout-flow · needs you", "body": "Go on to increment 3?", "shown": True,
                "why": "", "source": "app"},
               {"at": int(time.time() * 1000) - 600000, "ws": "rate-limits", "pane": "", "kind": "limit",
                "title": "rate-limits · stopped", "body": "Stopped: 5h limit", "shown": True,

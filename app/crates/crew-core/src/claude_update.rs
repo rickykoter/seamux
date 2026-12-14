@@ -133,7 +133,7 @@ impl Hold {
     /// The reason, as the Dock card says it.
     pub fn why(&self) -> String {
         match self {
-            Hold::State(s) if s == "needs_input" => "waiting on you".into(),
+            Hold::State(s) if s == "needs_input" => "needs you".into(),
             Hold::State(s) => s.clone(),
             Hold::Turn => "a turn is running".into(),
             Hold::Background(kind, label) => format!("a {kind} runs ({label})"),

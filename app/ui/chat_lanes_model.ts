@@ -371,7 +371,7 @@ export function lanesOf(
   const span = start === null || (finished && end === null) ? "" : took((end ?? now) - start);
   const said = (["running", "needs", "done", "failed", "stopped", "queued"] as const)
     .filter((k) => counts[k])
-    .map((k) => `${counts[k]} ${k === "needs" ? "waiting on you" : k}`);
+    .map((k) => `${counts[k]} ${k === "needs" ? (counts[k] === 1 ? "needs you" : "need you") : k}`);
   const summary = [`${n} agent${n === 1 ? "" : "s"}`, span, said.join(", ")].filter(Boolean).join(" · ");
   return { key: `lanes:${tools[0]?.key ?? ""}`, tools, lanes, phases, counts, finished, start, end, summary };
 }

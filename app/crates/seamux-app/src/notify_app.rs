@@ -212,15 +212,15 @@ fn note(kind: NoteKind, p: &PaneView, title: String, body: String) -> Note {
 }
 
 pub fn waiting(p: &PaneView) -> Note {
-    let body = question_text(p).unwrap_or_else(|| "Claude is waiting on you".into());
-    let mut n = note(NoteKind::Waiting, p, format!("{} · waiting on you", p.label()), body);
+    let body = question_text(p).unwrap_or_else(|| "Claude needs you".into());
+    let mut n = note(NoteKind::Waiting, p, format!("{} · needs you", p.label()), body);
     (n.options, n.asked_at) = options_of(p);
     n
 }
 
 pub fn reminder(p: &PaneView, waited_ms: u64) -> Note {
     let mins = (waited_ms / 60_000).max(1);
-    let what = question_text(p).unwrap_or_else(|| "Claude is waiting on you".into());
+    let what = question_text(p).unwrap_or_else(|| "Claude needs you".into());
     let mut n = note(NoteKind::Reminder, p, format!("{} · still waiting", p.label()), format!("{mins} min · {what}"));
     (n.options, n.asked_at) = options_of(p);
     n
@@ -313,7 +313,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
             }
             let count = v.len();
             let title = match kind {
-                NoteKind::Waiting => format!("{count} agents are waiting on you"),
+                NoteKind::Waiting => format!("{count} agents need you"),
                 NoteKind::Reminder => format!("{count} agents are still waiting"),
                 NoteKind::Finished => format!("{count} agents finished"),
                 NoteKind::Blocked => format!("bash-guard blocked {count} commands"),
@@ -979,7 +979,7 @@ mod tests {
         let mut n = primed(&[pane("P1", "working")]);
         let out = n.tick(1_000, &[ask(pane("P1", "needs_input"), one_question())], None);
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].title, "🟢 shop-P1 · waiting on you");
+        assert_eq!(out[0].title, "🟢 shop-P1 · needs you");
         assert_eq!(out[0].body, "Which fruit?");
         assert_eq!(out[0].options, ["Apples", "Pears"]);
         assert_eq!(out[0].asked_at, Some(42));
@@ -997,7 +997,7 @@ mod tests {
         assert!(waiting(&ask(pane("P1", "needs_input"), multi)).options.is_empty());
         let asked = PaneView { asked: Some("Ship it?".into()), ..pane("P1", "needs_input") };
         assert_eq!(waiting(&asked).body, "Ship it?");
-        assert_eq!(waiting(&pane("P1", "needs_input")).body, "Claude is waiting on you");
+        assert_eq!(waiting(&pane("P1", "needs_input")).body, "Claude needs you");
     }
 
     #[test]
@@ -1165,7 +1165,7 @@ mod tests {
         let c = finished(&pane("P3", "idle"));
         let out = merge(vec![c.clone(), a.clone(), b]);
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0].title, "2 agents are waiting on you");
+        assert_eq!(out[0].title, "2 agents need you");
         assert!(out[0].options.is_empty(), "a merged banner answers nothing");
         assert_eq!(out[1], c);
         assert_eq!(merge(vec![a.clone()]), vec![a]);

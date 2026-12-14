@@ -665,7 +665,7 @@ async function v5() {
     const s = await snap(page)
     Object.assign(s.rows.find((r) => r.id === 'checkout-flow'), { kind: 'running', badge: 'working',
       said: '{{Coupon at capture}} in progress.', chips: ['diff', 'jump'], meta: '2/4 increments' })
-    s.notes = [{ at: Date.now(), ws: 'payments-idem', pane: '', kind: 'waiting', title: 'payments-idem · waiting on you',
+    s.notes = [{ at: Date.now(), ws: 'payments-idem', pane: '', kind: 'waiting', title: 'payments-idem · needs you',
       body: 'Key the retry on the order or the payment?', shown: true, why: '', source: 'app' }, ...(s.notes || [])]
     await rec.wait(700)
     await push(page, s)

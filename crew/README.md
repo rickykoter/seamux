@@ -400,7 +400,7 @@ the breathing dot, the wilt, the color sliver and the merged twinkles;
 | | |
 |---|---|
 | **Breathing dot** | only a *working* row's dot breathes, so any motion on the board means something is genuinely running |
-| **Wilt** | a row waiting on you fades as it ages — full for 5min, easing to a 0.72 floor over the next hour. Tuned to measured reply times so an ordinary reply never wilts and only forgotten rows reach bottom |
+| **Wilt** | a row that needs you fades as it ages — full for 5min, easing to a 0.72 floor over the next hour. Tuned to measured reply times so an ordinary reply never wilts and only forgotten rows reach bottom |
 | **Progress ring** | `.trim` arc around the dot, replacing the old 150pt bar; reads at a glance and gives the row's width back to the message |
 | **Idle recedes** | idle rows desaturate to grey at 50% so the board foregrounds what matters |
 | **Color sliver** | the worktree's identity color down the row's leading edge. Applied *after* the idle desaturation on purpose — idle rows are exactly where you hunt for a worktree, so the sliver keeps its hue and only dims |
@@ -721,8 +721,8 @@ regatta posted, or one it skipped because you were looking at that pane, marked
 the board closed (see `board/README.md`, "The notifications footer").
 
 The rest are sections, each degrading to silence rather than failing the run: commits grouped
-by branch, PRs merged / red / approved / awaiting review, sessions still sitting
-waiting on you with how long, and worktrees that shipped and can be reclaimed.
+by branch, PRs merged / red / approved / awaiting review, sessions that still
+need you, with how long, and worktrees that shipped and can be reclaimed.
 
 It runs in ~10s. Three things got it there from 64s:
 

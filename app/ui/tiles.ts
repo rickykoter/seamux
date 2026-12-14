@@ -39,8 +39,16 @@ export type Tile = {
   /** "chat" for a chat pane (its launch marked it), absent for a terminal
    *  (wall.rs Tile). */
   view?: string | null;
+  /** bash-guard holds a command in this pane for the person's OK
+   *  (wall.rs Tile.held): it needs them whatever its state says. */
+  held?: boolean;
 };
 export type Frame = { tiles: Tile[]; error: string | null };
+
+/** Whether a live agent's pane needs the person: Claude asks, or bash-guard
+ *  holds one of its commands. */
+export const needsPerson = (t: { agent?: string | null; state: string; held?: boolean }): boolean =>
+  t.state === "needs_input" || (!!t.held && !!t.agent && t.state !== "ended");
 
 /** Whether a workspace colour sits near "needs you" amber (--role-attend,
  *  #dfa000, hue 43°): Amber, Orange and Brown, Everforest's yellow.

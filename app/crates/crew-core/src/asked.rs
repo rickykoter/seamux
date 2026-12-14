@@ -208,7 +208,7 @@ pub fn banner_line(text: &str) -> String {
             return take200(l);
         }
     }
-    take200(lines.last().copied().unwrap_or("Claude is waiting on you"))
+    take200(lines.last().copied().unwrap_or("Claude needs you"))
 }
 
 const DOC: &str = "crew — did the turn that just ended leave a question sitting on you?
@@ -277,7 +277,7 @@ mod tests {
     fn banner() {
         assert_eq!(banner_line("Done.\nShould I take A or B?\nThanks"), "Should I take A or B?");
         assert_eq!(banner_line("all\nfinished  "), "finished");
-        assert_eq!(banner_line(""), "Claude is waiting on you");
+        assert_eq!(banner_line(""), "Claude needs you");
     }
 
     #[test]

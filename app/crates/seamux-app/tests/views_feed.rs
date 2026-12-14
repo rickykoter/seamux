@@ -75,6 +75,7 @@ fn tile(surface: &str, ws: &str, cwd: &str, state: &str) -> Tile {
         slots: None,
         ungated: false,
         view: None,
+        held: false,
     }
 }
 
