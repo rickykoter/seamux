@@ -6354,6 +6354,11 @@ function watchLines(r) {
   if (r.phase === "deploy" && r.live) out.push(`  after the landing of ${String(r.merge).slice(0, 8)} (live ${r.live})`);
   for (const x of r.recipes || []) out.push(`  observability ${x.key}: ${x.status}${x.note ? ` (${x.note})` : ""}`);
   for (const c of r.checks || []) out.push(`  to observe: ${c.id} ${c.name}${c.system ? ` in ${c.system}` : ""}${c.expect ? `, expect ${c.expect}` : ""}`);
+  for (const c of r.later || []) {
+    out.push(`  owed after the merge: increment ${c.inc} ${c.id} ${c.name}`);
+    (c.steps || []).forEach((x, k) => out.push(`      ${k + 1}. ${x}`));
+  }
+  for (const x of r.laterRuns || []) out.push(`  after-merge ${x.id}: ${x.status} at the merge${x.note ? ` (${x.note})` : ""}${x.filed ? `; note ${x.filed}` : ""}`);
   for (const l of r.labels || []) out.push(`  ${l.check}: ${l.words} (${l.note})`);
   if (r.conflict) out.push("  conflicts with the base");
   for (const c of r.comments || []) out.push(`  comment ${c.id} by @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""}`);
@@ -6448,8 +6453,20 @@ async function watchCmd(args, flags) {
     const w = WATCH.readWatch(slug);
     const [cid, verdict, ...seen] = more.filter(x => !x.startsWith("--"));
     if (!w || w.status !== "running" || !w.deploy) die("watch observed: no watch is past its landing on " + slug);
-    if (!w.deploy.checks.some(c => c.id === cid)) die(`watch observed: ${cid} is none of the plan's observability checks (${w.deploy.checks.map(c => c.id).join(", ")})`);
     if (!["pass", "fail"].includes(verdict) || !seen.join(" ").trim()) die('watch observed <slug> <check-id> pass|fail "<what you saw>"');
+    // An after-merge check: the verdict goes on its increment, and a fail
+    // files a note and says so on the PR. No revert (lib/watch.mjs).
+    const later = (w.deploy.later || []).find(c => c.id === cid);
+    if (later) {
+      const text = seen.join(" ").trim();
+      const rec = WATCH.recordLater(slug, later.inc, cid, verdict, text);
+      if (rec.error) die(`watch observed: ${rec.error}`);
+      if (verdict === "fail" && w.pr) CI.ghAct(["pr", "comment", String(w.pr), "--body", WATCH.laterFailComment(later, text, rec.note)], root);
+      rerenderWorking(slug);
+      return out({ status: "running", slug, pr: w.pr, observed: cid, verdict, ...(rec.note ? { note: rec.note } : {}) });
+    }
+    if (!w.deploy.checks.some(c => c.id === cid))
+      die(`watch observed: ${cid} is none of the plan's observability or after-merge checks (${[...w.deploy.checks, ...(w.deploy.later || [])].map(c => c.id).join(", ")})`);
     w.deploy.observed[cid] = { status: verdict, seen: seen.join(" ").trim(), at: new Date().toISOString() };
     WATCH.writeWatch(slug, w);
     log1(st, `watch: observed ${cid} ${verdict} after the landing`); writeState(st);
@@ -7323,6 +7340,35 @@ function recipeDrift(st, v) {
         "running the version that was reviewed — re-render to adopt the edit";
   } catch { /* drift is advice; it never stops a run */ }
   return "";
+}
+
+// check run --merge <sha>: an after-merge check's recipe, run at the merge
+// commit in a temporary worktree (lib/watch.mjs runAtCommit), as the watch
+// runs it. For a merge no watch saw. The verdict goes on the increment, and
+// a fail files a note; no tree is recorded, since the branch is not what ran.
+function checkRunAtMerge(slug, n, ids, sha) {
+  const st = readState(slug) || die("no plan " + slug);
+  const inc = findInc(st, n);
+  const checks = checksOf(inc);
+  const want = ids.length ? ids : Object.keys(checks).filter(id => isDeferred(checks[id]) && checks[id].recipe);
+  if (!want.length) die(`increment ${n} has no pending after-merge check with a recipe to run at a merge`);
+  const r = spawnSync("git", ["-C", st.root, "rev-parse", "--verify", "--quiet", `${sha}^{commit}`], { encoding: "utf8" });
+  if (r.status !== 0) die(`--merge ${sha}: no such commit in ${st.root} (git fetch first)`);
+  const commit = r.stdout.trim();
+  let failed = 0;
+  for (const id of want) {
+    const v = checks[id];
+    if (!v || v.retired) die(`increment ${n} has no check "${id}"`);
+    if (!isAfterMerge(v)) die(`${id} is not an after-merge check: --merge runs only a check marked when "after-merge"`);
+    if (!v.recipe || !v.exec) die(`${id} has no recipe to run: record it by hand, deep-plan check pass|fail ${slug} ${n} ${id} "<what you saw>"`);
+    const x = WATCH.runAtCommit(st.root, commit, v.exec);
+    const rec = WATCH.recordLater(slug, inc.n, id, x.status, `run at the merge ${commit.slice(0, 8)}: ${x.note}`, "merge run");
+    if (rec.error) die(rec.error);
+    if (x.status !== "pass") failed++;
+    say(`${CHECK_MARK[x.status] || ""} ${id} ${x.status} at ${commit.slice(0, 8)} — ${x.note}${rec.note ? `; note ${rec.note} filed for the fix` : ""}`);
+  }
+  rerenderWorking(slug);
+  return failed ? 1 : 0;
 }
 
 function checkRun(slug, n, ids, opts) {
@@ -8374,7 +8420,9 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               expensive ones detached; stops at an
                                               acquire step (a person runs it), and
                                               --from wait resumes after it
-                                              (--inline runs an expensive one here)
+                                              (--inline runs an expensive one here;
+                                              --merge <sha> runs a pending after-merge
+                                              check at that merge commit)
   check status <slug> <n> [id...] [--json]    where each stands; a running one's log tail
   check wait <slug> <n> [id...] [--timeout s] block until none is running (default 540s;
                                               exit 0 all passed, 1 not, 2 still running)
@@ -8827,11 +8875,14 @@ switch (cmd) {
       checkRecord(slug, n, [args[3] || die(use)], sub, args.slice(4).join(" "), flags.force);
     } else if (sub === "reset") { need("check reset <slug> <n> [id]"); checkReset(slug, n, args[3]); }
     else if (sub === "run") {
-      need("check run <slug> <n> [id...] [--from wait|claim] [--set NAME=value] [--inline]");
+      need("check run <slug> <n> [id...] [--from wait|claim] [--set NAME=value] [--inline] [--merge <sha>]");
+      if (flags.merge) process.exitCode = checkRunAtMerge(slug, n, args.slice(3), flags.merge);
+      else {
       if (flags.from && !["wait", "claim"].includes(flags.from)) die("--from takes wait or claim");
       if (flags.set && args.length !== 4) die("--set answers one check: check run <slug> <n> <id> --from claim --set NAME=value");
       process.exitCode = checkRun(slug, n, args.slice(3),
         { from: flags.from || "", inline: flags.inline, log: flags.log, token: flags.token, set: flags.set, detach: flags.detach });
+      }
     } else if (sub === "status") { need("check status <slug> <n> [id...] [--json]"); checkStatus(slug, n, args.slice(3), flags.json); }
     else if (sub === "watch") {
       const use = "check watch <slug> <n> <id>";

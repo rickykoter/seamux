@@ -2700,6 +2700,120 @@ if (want("after-merge checks: done defers, added after done")) {
 // What is still owed on done increments, for every reader: `deep-plan owed`,
 // status --json's owed, the PR body, and the news hook at SessionStart. It
 // reads state and never writes it.
+if (want("watch: after-merge checks at the merge")) {
+  // A merge owes its plan's after-merge checks. The watch runs a recipe-backed
+  // one once at the merge commit, hands the rest to the session once, records
+  // what the session reports, and on a fail files a note and opens no revert.
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const WT = path.join(TMP, "wam"), ORG = path.join(WT, "origin.git"), WR = path.join(WT, "root");
+  fs.mkdirSync(WT, { recursive: true });
+  execSync(`git init -q --bare -b main ${ORG} && git clone -q ${ORG} ${WR} 2>/dev/null`);
+  fs.mkdirSync(path.join(WR, "src"), { recursive: true }); fs.mkdirSync(path.join(WR, ".seamux"), { recursive: true });
+  fs.writeFileSync(path.join(WR, "src", "a.js"), "a\n");
+  // onmain passes only where the merge's own file exists: a run in the
+  // branch's root (which lacks it once checked out at seed) would fail.
+  fs.writeFileSync(path.join(WR, ".seamux", "verify.json"), JSON.stringify({ recipes: [
+    { id: "onmain", kind: "test", run: "test -f src/merged.js" },
+    { id: "onmain-red", kind: "test", run: "echo the card is missing; exit 1" }] }));
+  execSync(`git add -A && ${G} commit -q -m seed && git push -q origin main && git checkout -q -b dev/m && echo m > src/merged.js && git add -A && ${G} commit -q -m change && git push -q origin dev/m`, { cwd: WR });
+  const head = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  execSync(`git switch -q main && ${G} merge -q --squash dev/m && ${G} commit -q -m 'change (#41)' && git push -q origin main && git switch -q dev/m`, { cwd: WR });
+  const merge = execSync("git rev-parse main", { cwd: WR, encoding: "utf8" }).trim();
+  // The branch's tree no longer has merged.js: what ran is the merge, not it.
+  execSync(`${G} rm -q src/merged.js && ${G} commit -q -m drop`, { cwd: WR });
+  const MAPF = path.join(WT, "gh.json"), LOGF = path.join(WT, "gh.log");
+  const WENV = { ...ENV, DEEP_PLAN_GH: path.join(HERE, "tools", "fake-gh"), FAKE_GH_MAP: MAPF, FAKE_GH_LOG: LOGF, DEEP_PLAN_GH_EVENTS: "0",
+    DEEP_PLAN_WATCH_INTERVAL_S: "0", DEEP_PLAN_CCUSAGE: path.join(WT, "no-ccusage"), CREW_DURABLE_DIR: path.join(WT, "crew"),
+    GIT_AUTHOR_NAME: "probe", GIT_AUTHOR_EMAIL: "probe@deep-plan", GIT_COMMITTER_NAME: "probe", GIT_COMMITTER_EMAIL: "probe@deep-plan" };
+  const dp = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: WENV, cwd: WR });
+  const nx = (env = {}) => { const r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "watch", "next", env.slug || "wam", "--once", "--json"],
+    { encoding: "utf8", env: { ...WENV, ...(env.now ? { DEEP_PLAN_WATCH_NOW_MS: String(env.now) } : {}) }, cwd: WR });
+    try { return JSON.parse(r.stdout.trim().split("\n").pop()); } catch { return { raw: r.stdout + r.stderr }; } };
+  const calls = () => fs.existsSync(LOGF) ? fs.readFileSync(LOGF, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l).argv.join(" ")) : [];
+  const map = m => { for (const f of fs.readdirSync(WT)) if (f.startsWith("gh.json.count.")) fs.rmSync(path.join(WT, f)); fs.writeFileSync(MAPF, JSON.stringify(m)); fs.rmSync(LOGF, { force: true }); };
+  const PRV = "pr view --json number,url,headRefOid,isDraft,state,baseRefName,headRefName,mergeable";
+  const prOf = (n, state) => ({ [PRV]: { stdout: JSON.stringify({ number: n, url: `https://github.com/o/r/pull/${n}`, headRefOid: head, isDraft: false, state,
+    baseRefName: "main", headRefName: "dev/m", mergeable: "MERGEABLE" }) }, [`pr view ${n} --json mergeCommit`]: { stdout: JSON.stringify({ mergeCommit: { oid: merge } }) },
+    [`api repos/{owner}/{repo}/issues/${n}/comments?per_page=100`]: { stdout: "[]" }, [`api repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`]: { stdout: "[]" },
+    [`pr comment ${n}`]: { stdout: "" }, "pr create": { stdout: "https://github.com/o/r/pull/99\n" } });
+  const MANUAL = { kind: "manual", name: "in the installed app", id: "later", when: "after-merge",
+    steps: ["Install the app built from main", "Open a chat and look at the card"] };
+  const mk = (slug, recipe) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    Object.assign(s, { slug, review: { increments: "none", delivery: false } });
+    s.deliverables.forEach(d => { d.files = ["src/new.js"]; delete d.waiver; d.checks = [{ kind: "manual", name: "looked" }]; });
+    s.deliverables[0].checks.push(MANUAL, { kind: "test", name: "suite on main", id: "onmain", recipe, when: "after-merge" });
+    fs.writeFileSync(path.join(WT, `${slug}.spec.json`), JSON.stringify(s));
+    const r = dp("render", path.join(WT, `${slug}.spec.json`), "--root", WR);
+    ok(`at the merge: ${slug} renders`, r.status === 0, r.stderr.split("\n").filter(l => /✗/.test(l)).join("\n"));
+  };
+  const chk = (slug, id) => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, slug + ".json"), "utf8")).increments[0].checks[id];
+  const worktrees = () => execSync("git worktree list", { cwd: WR, encoding: "utf8" }).trim().split("\n").length;
+
+  mk("wam", "onmain");
+  map(prOf(41, "OPEN")); dp("watch", "start", "wam", "--no-pane");
+  map(prOf(41, "MERGED"));
+  let x = nx();
+  ok("at the merge: a merge whose only watched things are after-merge checks keeps the watch running",
+    x.status === "running" && x.phase === "deploy", JSON.stringify(x));
+  ok("at the merge: the recipe-backed check ran once at the merge commit and passed, not on the branch's tree",
+    (x.laterRuns || []).length === 1 && x.laterRuns[0].id === "onmain" && x.laterRuns[0].status === "pass" &&
+    chk("wam", "onmain").status === "pass" && chk("wam", "onmain").by === "watch" && !chk("wam", "onmain").tree &&
+    chk("wam", "onmain").note.includes(`at the merge ${merge.slice(0, 8)}`), JSON.stringify([x.laterRuns, chk("wam", "onmain")]));
+  ok("at the merge: its temporary worktree is gone", worktrees() === 1, execSync("git worktree list", { cwd: WR, encoding: "utf8" }));
+  ok("at the merge: the manual check goes to the session once, steps and all",
+    x.todo.includes("after-merge") && x.handBack === true && x.later.length === 1 && x.later[0].id === "later" &&
+    x.later[0].steps.length === 2 && x.later[0].inc === 1, JSON.stringify(x));
+  const at1 = chk("wam", "onmain").at;
+  x = nx();
+  ok("at the merge: the next look hands nothing over again and does not rerun the recipe",
+    x.status === "running" && !x.todo.includes("after-merge") && x.later.length === 0 && chk("wam", "onmain").at === at1, JSON.stringify(x));
+  let r = dp("watch", "observed", "wam", "nonesuch", "pass", "x");
+  ok("watch observed: an id none of the plan's checks is refused, naming the after-merge ones too",
+    r.status !== 0 && /observability or after-merge checks \(.*later/.test(r.stderr), r.stderr);
+  r = dp("watch", "observed", "wam", "later", "fail", "the card never showed after a fresh install", "--json");
+  let o = {}; try { o = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { /* below */ }
+  ok("watch observed: a failed after-merge check is recorded on its increment, by the watch",
+    r.status === 0 && chk("wam", "later").status === "fail" && chk("wam", "later").note === "the card never showed after a fresh install" &&
+    chk("wam", "later").when === "after-merge", r.stdout + r.stderr);
+  ok("watch observed: the fail files a note for the fix and says so on the PR",
+    o.note && dp("notes").stdout.includes("the card never showed") &&
+    calls().some(c => /^pr comment 41 --body .*after-merge check failed.*in the installed app/s.test(c) && c.includes(o.note)), JSON.stringify([o, calls()]));
+  x = nx();
+  ok("at the merge: with nothing owed, the watch ends done, counting the failed check, and opens no revert",
+    x.status === "done" && /1 after-merge check\(s\) failed and each has a note/.test(x.why) && !/still owed/.test(x.why) &&
+    !calls().some(c => /^pr create/.test(c)) &&
+    !execSync("git ls-remote --heads origin", { cwd: WR, encoding: "utf8" }).includes("revert"), JSON.stringify(x));
+
+  // A red recipe at the merge: recorded, a note and a PR comment, no revert;
+  // past the window with the manual check unreported, the watch ends done
+  // and names what is still owed.
+  mk("wam2", "onmain-red");
+  map(prOf(42, "OPEN")); dp("watch", "start", "wam2", "--no-pane");
+  map(prOf(42, "MERGED"));
+  x = nx({ slug: "wam2" });
+  ok("at the merge: a recipe that fails at the merge is recorded as failed, with a note and a PR comment",
+    x.status === "running" && chk("wam2", "onmain").status === "fail" && x.laterRuns[0].filed &&
+    calls().some(c => /^pr comment 42 --body .*after-merge check failed/s.test(c)) && !calls().some(c => /^pr create/.test(c)), JSON.stringify([x, calls()]));
+  x = nx({ slug: "wam2", now: Date.now() + 3700 * 1000 });
+  ok("at the merge: past the window with a check unreported, the watch ends done and says what is still owed",
+    x.status === "done" && /1 after-merge check\(s\) failed/.test(x.why) && /1 after-merge check\(s\) are still owed \(deep-plan owed wam2/.test(x.why) &&
+    chk("wam2", "later").status === "pending", JSON.stringify(x));
+
+  // check run --merge: the same run for a merge no watch saw.
+  mk("wam3", "onmain");
+  r = dp("check", "run", "wam3", "1", "onmain", "--merge", "0000000000000000000000000000000000000bad");
+  ok("check run --merge: a commit the root lacks is refused", r.status !== 0 && /no such commit/.test(r.stderr), r.stderr);
+  r = dp("check", "run", "wam3", "1", "manual-looked", "--merge", merge);
+  ok("check run --merge: a check not marked after-merge is refused", r.status !== 0 && /not an after-merge check|has no check/.test(r.stderr), r.stderr);
+  r = dp("check", "run", "wam3", "1", "later", "--merge", merge);
+  ok("check run --merge: a manual after-merge check is sent to check pass|fail", r.status !== 0 && /record it by hand/.test(r.stderr), r.stderr);
+  r = dp("check", "run", "wam3", "1", "--merge", merge.slice(0, 10));
+  ok("check run --merge: with no ids it runs the pending recipe-backed ones at the merge and records the pass",
+    r.status === 0 && chk("wam3", "onmain").status === "pass" && chk("wam3", "onmain").by === "merge run" && worktrees() === 1, r.stdout + r.stderr);
+  ok("owed: once recorded, the check is no longer owed", !/onmain/.test(dp("owed", "wam3").stdout), dp("owed", "wam3").stdout);
+}
+
 if (want("owed: what done increments still owe")) {
   const ROOT = path.join(TMP, "owed-root");
   fs.mkdirSync(ROOT, { recursive: true });

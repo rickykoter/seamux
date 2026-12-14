@@ -45,7 +45,7 @@ function mergedPr(slug) {
 // The command that records one owed check.
 export function recordCommand(slug, n, id, v) {
   return v.recipe
-    ? `deep-plan check run ${slug} ${n} ${id}`
+    ? (v.when === "after-merge" ? `deep-plan check run ${slug} ${n} ${id} --merge <the merge commit>` : `deep-plan check run ${slug} ${n} ${id}`)
     : `deep-plan check pass|fail ${slug} ${n} ${id} "<what you saw>"`;
 }
 
