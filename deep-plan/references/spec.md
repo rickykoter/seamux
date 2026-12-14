@@ -8,6 +8,7 @@ The full shape of the spec JSON (discipline step 5); `examples/example.spec.json
 - [Auto-go](#auto-go)
 - [Parent plans](#parent-plans)
 - [Shared state](#shared-state)
+- [Beads](#beads)
 - [Refactor loops](#refactor-loops)
 - [Non-goals and deferrals](#non-goals-and-deferrals)
 - [The simpler approach](#the-simpler-approach)
@@ -50,6 +51,7 @@ The full shape of the spec JSON (discipline step 5); `examples/example.spec.json
                      "family": false },
   "go":            "optional: \"human\" (the default), \"auto\", or { \"mode\": \"auto\", \"between\": \"commit|draft-pr\" }",
   "share":         "optional: true, or { \"remote\": \"origin\", \"prefix\": \"seamux-state/\", \"sync\": \"transitions|manual\" }",
+  "beads":         { "epic": "optional: the bead the plan started from (deep-plan intake <bead>)" },
   "nonGoals":      ["what this plan deliberately does not do",
                     { "nonGoal": "a fork or goal cut while planning", "why": "cant|credential|scope",
                       "later": "how it could be done afterwards" }],
@@ -125,6 +127,23 @@ parent's delivery one lookout review per member; see checks.md.
 other sessions pull it. It is false when left out, and a family child
 follows its parent's. Render refuses any other shape. What it does and the
 `SEAMUX_STATE_*` overrides are in sharing.md.
+
+## Beads
+
+`beads: {"epic": "<id>"}` is for a plan started with `deep-plan intake
+<bead>`, whose hint names it. Each go gives the increment a child bead
+under the epic, created once, and marks it in progress with `bd update
+--if-status open`, not `--claim`, whose lease would lapse mid-increment.
+Each done closes it, with the plan and increment in the reason. deep-plan's
+state is the record: a bead that is no longer open is reported and left as
+it is.
+
+With no `bd` installed, render checks only the field's shape, and go and
+done print one line and skip Beads. A `bd` that runs and fails never fails
+the transition. It warns, files one note per increment and step, and keeps
+the step pending. The next go or done retries it first, and so does
+`deep-plan beads sync <slug>`, which closes the note once Beads catches up.
+With `bd` installed, render refuses an epic outside the repo's Beads prefix.
 
 ## Refactor loops
 

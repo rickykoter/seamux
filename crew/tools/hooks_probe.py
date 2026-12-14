@@ -1056,6 +1056,10 @@ check("…one too large to be a whole number drops the key, exit 0 and quiet",
 r = options("--out", OUT, CLAUDE_PLUGIN_OPTION_GITHUB_ISSUES=" YES ")
 check("github_issues takes yes/on/1/true in any case and spacing",
       json.load(open(OUT)).get("github_issues") == {"enabled": True})
+r = options("--out", OUT, CLAUDE_PLUGIN_OPTION_BEADS="true")
+check("beads renders its block", json.load(open(OUT)).get("beads") == {"enabled": True}, open(OUT).read())
+r = options("--out", OUT, CLAUDE_PLUGIN_OPTION_BEADS="false")
+check("…and turning it off drops the block", "beads" not in json.load(open(OUT)), open(OUT).read())
 json.dump({"pluginConfigs": {"other@x": {"options": {"jira_site": "no"}},
                              "crew@local": {"options": {"jira_site": True, "github_issues": 1,
                                                         "sweep_dormant_days": 7.9, "main_repo": False}}}},

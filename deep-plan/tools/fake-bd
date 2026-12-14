@@ -1,0 +1,3 @@
+#!/bin/bash
+# fake-gh, run as bd: it answers from $FAKE_BD_MAP. See tools/fake-gh.
+exec node "$(dirname "$0")/fake-gh" --as-bd "$@"

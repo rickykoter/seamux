@@ -3041,6 +3041,19 @@ const handlers = {
     sandbox: true,
     chat: newView() === "chat",
   }),
+  // The Claude Code update card (update_watch.rs): no new build in the demo.
+  claude_update_card: () => ({ offer: false, noticed: 0, upgrading: false, version: null, waiting: [], restarted: 0, failed: [], error: null }),
+  claude_update_go: () => "2.1.300",
+  // Ready in Beads (newws_app.rs new_ws_beads_ready): the shop repo has
+  // Beads, the others none, so their row stays hidden.
+  new_ws_beads_ready: ({ path }) => (path === REPO ? {
+    prefix: "shop",
+    items: [
+      { id: "shop-a3f", title: "Fix login session drop", priority: 1, issueType: "bug" },
+      { id: "shop-k2m.1", title: "Cart totals in the header", priority: 2, issueType: "task" },
+      { id: "shop-9qd", title: "Export orders as CSV", priority: 3, issueType: "feature" },
+    ],
+  } : null),
   // What a new session opens as (crew's prefs.json): kept for the tab.
   new_session_view_get: () => newView(),
   new_session_view_set: ({ view }) => {

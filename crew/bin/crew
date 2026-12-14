@@ -1000,6 +1000,18 @@ cmd_doctor() {
   else
     note "GitHub Issues integration off — turn it on with the crew plugin's github_issues option (/plugin configure crew@seamux)"
   fi
+  # Beads is never required: on without bd is a note, and Beads is skipped.
+  if [ -n "$(integ beads)" ]; then
+    if command -v "${CREW_BD:-bd}" >/dev/null; then
+      local _bdv
+      _bdv="$("${CREW_BD:-bd}" --version 2>/dev/null | head -1)"
+      ok "Beads chips and ready list (via ${_bdv:-bd})"
+    else
+      note "Beads is on but bd is not installed — Beads is skipped until it is (brew install beads)"
+    fi
+  else
+    note "Beads integration off — turn it on with the crew plugin's beads option (/plugin configure crew@seamux)"
+  fi
   # Optional and keyed, not chosen at setup: a key on this machine turns it on.
   if "$SEAMUX" asked available 2>/dev/null; then
     # Both knobs live in integrations.json typesafe; read them through the

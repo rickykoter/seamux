@@ -89,8 +89,31 @@ fn jira(state: &str) -> Option<(&'static str, &'static str, &'static str)> {
     })
 }
 
+/// A bead's chip: icon, colour and the status in words, for each of bd's
+/// seven statuses.
+fn bead(status: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match status {
+        "open" => ("○", "#859289", "open"),
+        "in_progress" => ("◐", "#60A5FA", "in progress"),
+        "blocked" => ("⊘", "#F97066", "blocked"),
+        "deferred" => ("◌", "#8E8E93", "deferred"),
+        "closed" => ("●", "#4ADE80", "closed"),
+        "pinned" => ("◆", "#A78BFA", "pinned"),
+        "hooked" => ("↪", "#F5A524", "hooked"),
+        _ => return None,
+    })
+}
+
+/// `bead:<id>:<status>` split at its last colon.
+fn bead_token(d: &str) -> Option<(String, String)> {
+    let v = token_value(d, "bead");
+    let (id, st) = v.rsplit_once(':')?;
+    (!id.is_empty()).then(|| (id.to_string(), st.to_string()))
+}
+
 /// [{t,c,h,a?,x?}] for one workspace's description tokens, in reading order.
-pub fn signals(d: &str, has_pr: bool, jira_link: Option<&str>) -> Vec<Value> {
+/// `beads_on` is integrations.json's beads block: off, no bead chip.
+pub fn signals(d: &str, has_pr: bool, jira_link: Option<&str>, beads_on: bool) -> Vec<Value> {
     let mut out = Vec::new();
     let mut sig = |t: &str, c: &str, h: &str, a: Option<&str>, x: Option<&str>| {
         let mut e = Map::new();
@@ -140,6 +163,9 @@ pub fn signals(d: &str, has_pr: bool, jira_link: Option<&str>) -> Vec<Value> {
             }
             None => sig(j.0, j.1, j.2, None, None),
         }
+    }
+    if let Some((id, (icon, c, words))) = bead_token(d).filter(|_| beads_on).and_then(|(id, st)| bead(&st).map(|b| (id, b))) {
+        sig(&format!("{icon} {id}"), c, &format!("Beads: {id} is {words}"), None, None);
     }
     if has(d, "sandbox:running") {
         sig("▣ sandbox", "#60A5FA", "Running in a Docker sandbox — click to stop it", Some("sandbox-down"), None);
@@ -376,6 +402,7 @@ struct Ctx {
     panes: Vec<crew_core::status::Pane>,
     stuck_t: f64,
     ghi_on: bool,
+    beads_on: bool,
     jira_site: String,
     now: i64,
 }
@@ -415,7 +442,7 @@ impl Ctx {
 }
 
 fn integrations() -> Value {
-    std::fs::read_to_string(crew_core::crew_home().join("integrations.json"))
+    std::fs::read_to_string(crew_core::workspaces::integrations())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null)
@@ -580,6 +607,7 @@ pub fn rank_with_landings(wss: &[Value], plan_by_root: &Map<String, Value>, scre
         panes: crew_core::status::all(&crate::state::state_dir()),
         stuck_t: judgments::stuck_threshold(),
         ghi_on: truthy(get(gh, "enabled")),
+        beads_on: truthy(get(get(&integ, "beads"), "enabled")),
         jira_site: if truthy(get(j, "enabled")) { crate::pyval::str_or_empty(get(j, "site")) } else { String::new() },
         now: crew_core::py::now() as i64,
     };
@@ -870,7 +898,7 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
         }
         let jl = ctx.jira_link(w);
         // With pills the CI signal is theirs: the branch's alone would mislead.
-        let sigs = dedupe(&chips, signals(d, !is_none_str(pr) && !pills, jl.as_deref()), plan.is_some());
+        let sigs = dedupe(&chips, signals(d, !is_none_str(pr) && !pills, jl.as_deref(), ctx.beads_on), plan.is_some());
         let mut r = Map::new();
         r.insert("id".into(), get(w, "id").clone());
         r.insert("name".into(), get(w, "title").clone());
@@ -1019,6 +1047,24 @@ pub fn rank_plans_only(plan_by_root: &Map<String, Value>) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bead_token_is_a_chip_for_each_status_only_with_beads_on() {
+        let colours: Vec<String> = ["open", "in_progress", "blocked", "deferred", "closed", "pinned", "hooked"]
+            .iter()
+            .map(|st| {
+                let got = signals(&format!("phase:working bead:repo-xnt.1:{st}"), false, None, true);
+                assert_eq!(got.len(), 1, "{st}: {got:?}");
+                assert!(got[0]["t"].as_str().unwrap().ends_with(" repo-xnt.1"), "{st}: {got:?}");
+                assert!(got[0]["h"].as_str().unwrap().starts_with("Beads: repo-xnt.1 is "), "{st}");
+                got[0]["c"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(colours.iter().collect::<std::collections::HashSet<_>>().len(), 7, "a colour each: {colours:?}");
+        assert!(signals("bead:repo-xnt:in_progress", false, None, false).is_empty(), "the beads option off");
+        assert!(signals("bead:repo-xnt:weird", false, None, true).is_empty(), "a status bd never gives");
+        assert!(signals("bead::open", false, None, true).is_empty());
+    }
 
     #[test]
     fn a_dropped_chip_leaves_every_row_and_the_other_chips() {

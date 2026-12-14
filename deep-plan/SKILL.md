@@ -62,7 +62,10 @@ These survive a compaction; everything below them is how.
    report, issue, failing PR or CI run link, run `deep-plan intake <link>`
    first and plan it as the bug lane: `lane: "bug"` with at least two
    competing hypotheses, each with a falsify check
-   ([loops.md](references/loops.md#the-bug-lane)).
+   ([loops.md](references/loops.md#the-bug-lane)). A bead id from the
+   repo's Beads intakes the same way, through `bd`. Only a bug bead takes the
+   bug lane, and the spec sets `beads.epic` to the bead, so go and done mark
+   each increment there ([spec.md](references/spec.md#beads)).
 1. **Interrogate before drafting.** A plan that silently resolved a fork is a
    plan the human never agreed to. When a fork is *architectural* (it will
    outlive this plan and constrain later ones; [the ADR

@@ -19,7 +19,16 @@ or a Jira key, gather it first:
 deep-plan intake https://github.com/<owner>/<repo>/actions/runs/<id>
 deep-plan intake https://github.com/<owner>/<repo>/issues/<n>    # or #<n> in this repo
 deep-plan intake PROJ-123                                         # Jira, through acli
+deep-plan intake repo-xnt                                         # a bead, through bd
 ```
+
+A bead id counts only when it starts with the prefix `bd` reports for this
+repo. Anywhere else, `REPO-123` is still a Jira key. With no `bd` installed,
+a bead id is not a link intake reads. A bead's seed holds
+its description, design and acceptance criteria, plus its status, type,
+priority, parent and dependencies. Only a bead of type bug takes the bug
+lane. Intake's hint names the spec field `beads: {"epic": "<id>"}`, which
+marks each increment in Beads.
 
 Intake reads the link through gh (or acli) and writes a seed under
 `~/.claude/deep-plan/intake/`: the report, its last comments, each failing

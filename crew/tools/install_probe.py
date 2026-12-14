@@ -626,6 +626,32 @@ check("…and a doctor verb that fails says so with its error, not that seamux i
       "seamux bosun report doctor failed (exit 1): bosun.json is not JSON" in r3.stdout + r3.stderr
       and "update it" not in (r3.stdout + r3.stderr).split("context")[0].split("bosun")[-1], (r3.stdout + r3.stderr)[-800:])
 
+# --- crew doctor's Beads line (plan beads-integration) -----------------------
+# Beads is never required: on with no bd is a note, never a warning. The
+# crew tree is a copy, made the live one, so its integrations.json is the probe's own.
+BEADS_CREW = os.path.join(T, "crew-beads")
+shutil.copytree(CREW, BEADS_CREW, symlinks=True)
+write(os.path.join(BEADS_CREW, "integrations.json"), json.dumps({"beads": {"enabled": True}}))
+
+
+def beads_lines(**env):
+    r = run(["bash", os.path.join(BEADS_CREW, "bin", "crew"), "doctor"], env=dict(env, CREW_LIVE=BEADS_CREW))
+    out = re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
+    return [l for l in out.splitlines() if "Beads" in l or "bd " in l]
+
+
+lines = beads_lines(CREW_BD=os.path.join(T, "no-such-bd"))
+check("beads on with no bd: doctor gives a note, not a warning",
+      any(l.strip().startswith("·") and "bd is not installed" in l for l in lines)
+      and not any(l.strip().startswith("!") for l in lines), "\n".join(lines))
+write(os.path.join(BIN, "fake-bd"), "#!/bin/sh\necho 'bd version 1.4.0 (fake)'\n", 0o755)
+lines = beads_lines(CREW_BD=os.path.join(BIN, "fake-bd"))
+check("…and with bd installed it says so", any("✓" in l and "bd version 1.4.0" in l for l in lines), "\n".join(lines))
+write(os.path.join(BEADS_CREW, "integrations.json"), "{}")
+lines = beads_lines(CREW_BD=os.path.join(BIN, "fake-bd"))
+check("…and with the option off it is one quiet line", any(l.strip().startswith("·") and "Beads integration off" in l
+      for l in lines) and not any("✓" in l for l in lines), "\n".join(lines))
+
 # --- cleanup -----------------------------------------------------------------
 try:
     spawned += [int(x) for x in open(os.path.join(FAKE, "intent.pids")).read().split()]
