@@ -6659,6 +6659,22 @@ function scenariosCmd(args, flags) {
   if (sub === "revise") {
     if (!st) die(`no plan ${slug}`);
     if (!SCN.readScenarios(slug)) die(`no scenarios for ${slug} yet: deep-plan scenarios write ${slug}`);
+    // --checklist: the writer proposes a checklist for each scenario that
+    // still has one free expectation, as revisions the person answers.
+    if (more.includes("--checklist")) {
+      const now = SCN.revisionState(slug);
+      if (now.stale) { for (const l of staleLines(slug, now)) say(l); say(`answer those first; then deep-plan scenarios revise ${slug} --checklist`); return; }
+      if (!SCN.unsplit(slug).length) { say(`every scenario of ${slug} has a checklist, or one was declined or already proposed at its current text: nothing to split`); return; }
+      console.error(`deep-plan: the writer splits ${slug}'s scenarios into checklists (a headless run, with its own tokens)…`);
+      const r = SCN.proposeChecklists(slug, { root: st.root, model: opt("--model") });
+      if (r.error) die(r.error);
+      const fresh = readState(slug);
+      if (fresh) { log1(fresh, `scenarios: the writer proposed ${r.changes} checklist split(s)`); writeState(fresh); }
+      if (!r.changes) { say(`the writer proposed no usable split for ${r.left} scenario(s): they keep one expectation and their 0 to 1 score`); return; }
+      for (const l of staleLines(slug, SCN.revisionState(slug))) say(l);
+      if (r.left) say(`  ${r.left} scenario(s) got no usable split and keep one expectation`);
+      return;
+    }
     const before = SCN.revisionState(slug);
     if (!before.stale) { say(`${slug}'s scenarios are current: no amend since they were last written or answered`); return; }
     // Proposals already wait: they are the person's to answer, never redrawn
@@ -8392,6 +8408,7 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   scenarios write|judge <slug> --engine root  with the plan root's own deep-plan, never
                                               moving the shared engine pointer
   scenarios revise <slug>                     after an amend, the writer proposes revisions
+  scenarios revise <slug> --checklist         the writer proposes checklists for scenarios with one free expectation
                                               for the person to answer on the page
   scenarios show|edit <slug>                  the person's: open the keyed page, or an editor
   scenarios promote <slug> <id> --to <dir>    the person's: copy a passing run's judge scripts
