@@ -53,7 +53,9 @@ export function recordCommand(slug, n, id, v) {
 export function owedOf(st) {
   const owed = [], aside = [];
   if (!st || !Array.isArray(st.increments)) return { owed, aside };
-  const pr = mergedPr(st.slug);
+  // Read once, and only for a plan with a check to show.
+  let pr;
+  const prOf = () => (pr === undefined ? (pr = mergedPr(st.slug) || null) : pr);
   for (const inc of st.increments) {
     if (inc.status !== "done") continue;
     let line;
@@ -61,7 +63,7 @@ export function owedOf(st) {
       if (!v || v.retired || v.status === "pass") continue;
       const row = { slug: st.slug, n: inc.n, title: inc.title || "", id, kind: v.kind || "", name: v.name || id,
         status: v.status || "pending", ...(v.steps ? { steps: v.steps } : {}), ...(v.recipe ? { recipe: v.recipe } : {}),
-        ...(pr ? { pr } : {}), record: recordCommand(st.slug, inc.n, id, v) };
+        ...(prOf() ? { pr: prOf() } : {}), record: recordCommand(st.slug, inc.n, id, v) };
       if (isAfterMerge(v)) { owed.push({ ...row, label: v.status === "fail" ? "failed" : "after-merge" }); continue; }
       if (v.status === "fail") { owed.push({ ...row, label: "failed" }); continue; }
       if (v.addedAfterDone) { aside.push({ ...row, label: "added after done" }); continue; }

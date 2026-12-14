@@ -2739,11 +2739,11 @@ if (want("watch: after-merge checks at the merge")) {
     [`pr comment ${n}`]: { stdout: "" }, "pr create": { stdout: "https://github.com/o/r/pull/99\n" } });
   const MANUAL = { kind: "manual", name: "in the installed app", id: "later", when: "after-merge",
     steps: ["Install the app built from main", "Open a chat and look at the card"] };
-  const mk = (slug, recipe) => {
+  const mk = (slug, recipe, extra = []) => {
     const s = JSON.parse(JSON.stringify(spec));
     Object.assign(s, { slug, review: { increments: "none", delivery: false } });
     s.deliverables.forEach(d => { d.files = ["src/new.js"]; delete d.waiver; d.checks = [{ kind: "manual", name: "looked" }]; });
-    s.deliverables[0].checks.push(MANUAL, { kind: "test", name: "suite on main", id: "onmain", recipe, when: "after-merge" });
+    s.deliverables[0].checks.push(MANUAL, { kind: "test", name: "suite on main", id: "onmain", recipe, when: "after-merge" }, ...extra);
     fs.writeFileSync(path.join(WT, `${slug}.spec.json`), JSON.stringify(s));
     const r = dp("render", path.join(WT, `${slug}.spec.json`), "--root", WR);
     ok(`at the merge: ${slug} renders`, r.status === 0, r.stderr.split("\n").filter(l => /✗/.test(l)).join("\n"));
@@ -2751,10 +2751,10 @@ if (want("watch: after-merge checks at the merge")) {
   const chk = (slug, id) => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, slug + ".json"), "utf8")).increments[0].checks[id];
   const worktrees = () => execSync("git worktree list", { cwd: WR, encoding: "utf8" }).trim().split("\n").length;
 
-  mk("wam", "onmain");
+  mk("wam", "onmain", [{ kind: "observability", name: "errors after", id: "obslater", system: "datadog", query: "sum:errors{svc}", expect: "under 1%", when: "after-merge" }]);
   map(prOf(41, "OPEN")); dp("watch", "start", "wam", "--no-pane");
   map(prOf(41, "MERGED"));
-  let x = nx();
+  let x = nx(), r0;
   ok("at the merge: a merge whose only watched things are after-merge checks keeps the watch running",
     x.status === "running" && x.phase === "deploy", JSON.stringify(x));
   ok("at the merge: the recipe-backed check ran once at the merge commit and passed, not on the branch's tree",
@@ -2762,9 +2762,15 @@ if (want("watch: after-merge checks at the merge")) {
     chk("wam", "onmain").status === "pass" && chk("wam", "onmain").by === "watch" && !chk("wam", "onmain").tree &&
     chk("wam", "onmain").note.includes(`at the merge ${merge.slice(0, 8)}`), JSON.stringify([x.laterRuns, chk("wam", "onmain")]));
   ok("at the merge: its temporary worktree is gone", worktrees() === 1, execSync("git worktree list", { cwd: WR, encoding: "utf8" }));
+  const xl = (x.later || []).find(c => c.id === "later") || {};
   ok("at the merge: the manual check goes to the session once, steps and all",
-    x.todo.includes("after-merge") && x.handBack === true && x.later.length === 1 && x.later[0].id === "later" &&
-    x.later[0].steps.length === 2 && x.later[0].inc === 1, JSON.stringify(x));
+    x.todo.includes("after-merge") && x.handBack === true && x.later.length === 2 &&
+    xl.steps.length === 2 && xl.inc === 1, JSON.stringify(x));
+  ok("at the merge: an after-merge observability check is handed over once, as after-merge, not also to observe",
+    !x.todo.includes("observe") && x.checks.length === 0 && x.later.some(c => c.id === "obslater" && c.kind === "observability"), JSON.stringify(x));
+  r0 = dp("watch", "observed", "wam", "obslater", "pass", "errors at 0.1% over the hour");
+  ok("watch observed: an after-merge observability check is recorded on its increment",
+    r0.status === 0 && chk("wam", "obslater").status === "pass", r0.stdout + r0.stderr);
   const at1 = chk("wam", "onmain").at;
   x = nx();
   ok("at the merge: the next look hands nothing over again and does not rerun the recipe",
@@ -2806,6 +2812,10 @@ if (want("watch: after-merge checks at the merge")) {
 
   // check run --merge: the same run for a merge no watch saw.
   mk("wam3", "onmain");
+  r = dp("check", "run", "wam3", "1");
+  ok("check run: with no ids, an after-merge recipe check is not run on the branch", chk("wam3", "onmain").status === "pending", r.stdout + r.stderr);
+  r = dp("check", "run", "wam3", "1", "onmain");
+  ok("check run: an after-merge check named outright is sent to --merge", r.status !== 0 && /runs at the merge.*--merge/.test(r.stderr) && chk("wam3", "onmain").status === "pending", r.stderr);
   r = dp("check", "run", "wam3", "1", "onmain", "--merge", "0000000000000000000000000000000000000bad");
   ok("check run --merge: a commit the root lacks is refused", r.status !== 0 && /no such commit/.test(r.stderr), r.stderr);
   r = dp("check", "run", "wam3", "1", "manual-looked", "--merge", merge);

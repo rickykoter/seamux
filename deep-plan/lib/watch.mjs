@@ -593,7 +593,8 @@ function planObsChecks(slug) {
   const out = [];
   for (const inc of (st && st.increments) || [])
     for (const [id, c] of Object.entries(inc.checks || {}))
-      if (c && c.kind === "observability" && !c.retired) out.push({ inc: inc.n, id, name: c.name || id, system: c.system || "", query: c.query || "", expect: c.expect || "" });
+      // An after-merge one is the watch's later list (planLaterChecks), not this.
+      if (c && c.kind === "observability" && !c.retired && c.when !== "after-merge") out.push({ inc: inc.n, id, name: c.name || id, system: c.system || "", query: c.query || "", expect: c.expect || "" });
   return out;
 }
 

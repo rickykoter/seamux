@@ -7425,12 +7425,15 @@ function checkRun(slug, n, ids, opts) {
       `  record what you saw: deep-plan check pass|fail ${slug} ${n} ${id} "<what you saw>"\n\n` +
       `refused: ${id} has no recipe to run`);
     if (!v.exec) die(`${id} names recipe ${v.recipe}, but its steps were never stored — re-render the plan`);
+    // Its verdict comes from the merged code, never the branch: a fail here
+    // would hold the done that defers it.
+    if (isAfterMerge(v)) die(`${id} is an after-merge check: it runs at the merge, deep-plan check run ${slug} ${n} ${id} --merge <the merge commit>`);
   }
   let want = ids;
   if (!ids.length) {
     const tree = needsTree(inc) ? treesAt(st.root) : null;
     const stale = new Set(checksBlock(inc, tree).filter(c => c.status === "stale").map(c => c.id));
-    want = active.filter(id => checks[id].recipe && checks[id].exec &&
+    want = active.filter(id => checks[id].recipe && checks[id].exec && !isAfterMerge(checks[id]) &&
       checks[id].status !== "running" && (checks[id].status !== "pass" || stale.has(id)));
     if (!want.length) {
       say(`nothing to run for ${slug} ${inc.n}: every recipe-backed check has passed against this tree or is running`);
@@ -8980,7 +8983,6 @@ switch (cmd) {
   // word counts, so a mistyped id is refused as no note, not filed as one.
   case "note": args[0] === "close" && /^n[0-9a-f]{1,16}$/i.test(args[1] || "") ? noteCloseCmd(args.slice(1), flags) : noteCmd(args, flags); break;
   case "notes": notesCmd(args, flags); break;
-  // What is still owed on done increments (lib/owed.mjs). A read: no state is written.
   case "video": {
     // video <slug> <file> --seen "<words>" | video <slug> --live "<what they
     // saw>": the person's look the policy's video.paths asks for before the
@@ -9016,6 +9018,7 @@ switch (cmd) {
     say(`${slug}: the video look is recorded at ${head.slice(0, 8)}; deep-plan deliver ${slug} can open the delivery review`);
     break;
   }
+  // What is still owed on done increments (lib/owed.mjs). A read: no state is written.
   case "owed": {
     const slug = args.find(a => !a.startsWith("--")) || "";
     if (slug && !readState(slug)) die(`no plan ${slug}`);
