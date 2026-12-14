@@ -869,6 +869,11 @@ export class ChatView {
   }
 
   /** Show chat pane `surface` (its folder `cwd`, for a Resume). */
+  /** The chat's entries, as drawn now. */
+  items(): Item[] {
+    return this.c.items;
+  }
+
   /** The session this chat runs, once its relay said (else ""). */
   session(): string {
     return this.c.session ?? "";

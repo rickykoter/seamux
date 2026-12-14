@@ -93,6 +93,8 @@ interface Card {
   el: HTMLElement;
   /** The entry drew again (its result came, its state moved). */
   update(t: Tool, m: Meaning): void;
+  /** Hidden only while it loads what it shows: it will show. */
+  coming?(): boolean;
 }
 
 /** The buttons a deep-plan gate refusal gets, inside the chat's refusal card. */
@@ -386,6 +388,9 @@ export type CardHost = {
   openWeb: (url: string) => void;
   /** The chat's working folder. */
   cwd: () => string;
+  /** The chat's entries now, so a card drawn before the next settle is
+   *  shaped by them (whole or a line) rather than guessed. */
+  items?: () => Item[];
 };
 
 /** chat_flow_app.rs's flow_review. */
@@ -602,6 +607,10 @@ class ReviewCard implements Card {
     const prefix = kids.length <= items.length && kids.every((n, i) => items[i] === n);
     if (prefix) this.list.append(...items.slice(kids.length));
     else this.list.replaceChildren(...items);
+  }
+
+  coming(): boolean {
+    return !!this.id;
   }
 
   /** Whether this card shows review `id`, and is on the page. */
@@ -918,6 +927,10 @@ class ChartCard implements Card {
   update(t: Tool, m: Meaning): void {
     if ((m.kind !== "chart" && m.kind !== "chart-read") || !m.id || !t.result || t.result.error) return;
     this.show(m.id, t.key);
+  }
+
+  coming(): boolean {
+    return !!this.id;
   }
 
   /** Draw chart `id`, mentioned at feed entry `key`. */
@@ -1364,7 +1377,10 @@ class ChartReplyLine implements Card {
     show.addEventListener("click", () => {
       const m = this.m;
       if (!m) return;
-      const card = [...chartCards].reverse().find((c) => c.el.isConnected && c.id === m.id && !c.el.classList.contains("old"));
+      // This feed's card: another chat on the page (the Bosun's) may show
+      // the same chart.
+      const feed = this.el.closest(".chat-feed");
+      const card = [...chartCards].reverse().find((c) => c.el.isConnected && c.el.closest(".chat-feed") === feed && c.id === m.id && !c.el.classList.contains("old"));
       if (card) {
         card.el.scrollIntoView({ block: "nearest" });
         card.focusThread(m.thread);
@@ -1540,6 +1556,11 @@ function askId(t: Tool): string {
 /** The feed's workflow cards, by entry. */
 export class ChatCards {
   private cards = new Map<string, Card>();
+  /** This feed's chart cards. The settle shapes only these: another chat
+   *  on the page (the Bosun's, a guest's) has cards of its own, and shaping
+   *  them by this chat's newest mentions flipped them between whole and a
+   *  line, reloading their frames, each time either chat settled. */
+  private charts = new Set<ChartCard>();
   private peers = new Map<string, PeerCard>();
   /** Cached hasCard/syncVisible classification per tool snapshot, so streaming
    *  flushes do not re-parse historical Bash commands on every frame. */
@@ -1584,8 +1605,13 @@ export class ChatCards {
     const inf = this.info(it);
     if (!inf.has) return false;
     if (inf.syncVis) return true;
+    // Made now if the feed has not drawn it yet (the turn's summary asks
+    // before its entries draw), and counted as shown while it loads: else
+    // the turn drew its one-step row first, then dropped it on a later
+    // redraw once the card had read its record, and the feed jumped.
+    this.card(it);
     const c = this.cards.get(it.id);
-    return !!c && !c.el.hidden;
+    return !!c && (!c.el.hidden || !!c.coming?.());
   }
 
   private keepCard(id: string, card: Card): void {
@@ -1593,13 +1619,17 @@ export class ChatCards {
       for (const [k, c] of this.cards) {
         if (!c.el.isConnected) {
           this.cards.delete(k);
-          if (c instanceof ChartCard) chartCards.delete(c);
+          if (c instanceof ChartCard) {
+            chartCards.delete(c);
+            this.charts.delete(c);
+          }
           if (c instanceof ChartReplyLine) replyLines.delete(c);
           if (this.cards.size < KEEP) break;
         }
       }
     }
     this.cards.set(id, card);
+    if (card instanceof ChartCard) this.charts.add(card);
   }
 
   /** Return and update the standalone workflow card element for an activity
@@ -1632,22 +1662,37 @@ export class ChatCards {
   settle(items: Item[], mark: string): void {
     if (mark === this.settled && !this.since.size) return;
     this.settled = mark;
+    this.look(items);
+    for (const c of this.charts) if (c.el.isConnected) this.shape(c);
+  }
+
+  /** Read which mention of each chart is the newest from `items`. */
+  private look(items: Item[]): void {
     this.newest = newestCharts(items);
     const keys = (xs: Item[]): string[] => xs.flatMap((i) => (i.k === "tool" ? [i.key, ...keys(i.children)] : [i.key]));
     this.known = new Set(keys(items));
     this.since.clear();
-    for (const c of chartCards) if (c.el.isConnected) this.shape(c);
   }
 
   /** Charts whose newest card was drawn since the last settle, by id. */
   private since = new Map<string, string>();
 
   private shape(c: ChartCard): void {
+    // Drawn before a settle saw its entry (a chat just shown, or a new
+    // mention): read the entries now, when the chat gives them, so the card
+    // draws whole or a line once instead of whole first and a line at the
+    // settle (its frame loaded, then let go). An earlier card of the same
+    // chart turns to a line with it.
+    const items = !this.known.has(c.key) ? this.host.items?.() : undefined;
+    if (items) {
+      this.look(items);
+      for (const x of this.charts) if (x !== c && x.id === c.id && x.el.isConnected) x.setLatest(this.newest.get(x.id) === x.key);
+    }
     // Drawn since the last settle: newer than what it knew (the feed only
     // grows at its end). The next settle says for sure.
     if (!this.since.has(c.id) && !this.known.has(c.key) && this.newest.has(c.id)) {
       this.since.set(c.id, c.key);
-      for (const x of chartCards) if (x !== c && x.id === c.id && x.el.isConnected) x.setLatest(false);
+      for (const x of this.charts) if (x !== c && x.id === c.id && x.el.isConnected) x.setLatest(false);
     }
     const at = this.since.get(c.id) ?? this.newest.get(c.id);
     // Not known yet (newer than the last settle): it is the newest.
