@@ -106,6 +106,21 @@ pub async fn new_ws_options() -> Result<Options, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The ready beads of the repo at `path`, for the form's "Ready in Beads"
+/// list: none unless the crew option beads is on, bd is installed and the
+/// repo has Beads.
+#[tauri::command]
+pub async fn new_ws_beads_ready(path: String) -> Result<Option<crew_core::beads::Ready>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if path.is_empty() {
+            return None;
+        }
+        crew_core::beads::ready_for(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Form {

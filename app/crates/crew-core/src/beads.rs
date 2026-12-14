@@ -134,6 +134,53 @@ pub fn ready(bin: &Path, root: &Path) -> Option<Vec<Value>> {
     }
 }
 
+/// One bead the New workspace form offers.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyItem {
+    pub id: String,
+    pub title: String,
+    pub priority: Option<i64>,
+    pub issue_type: String,
+}
+
+/// The repo's prefix and its ready beads, for the New workspace form.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Ready {
+    pub prefix: String,
+    pub items: Vec<ReadyItem>,
+}
+
+/// `bd ready` in `root`, through `bin`: None where the repo has no Beads or
+/// bd fails, so the form draws nothing.
+pub fn ready_in(bin: &Path, root: &Path) -> Option<Ready> {
+    let prefix = prefix(bin, root)?;
+    let items = ready(bin, root)?
+        .iter()
+        .filter_map(|v| {
+            let id = v.get("id")?.as_str()?.to_string();
+            // Only the repo's own beads: their ids are what intake reads.
+            bead_id(&id, &prefix).filter(|b| *b == id)?;
+            Some(ReadyItem {
+                title: v.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                priority: v.get("priority").and_then(Value::as_i64),
+                issue_type: v.get("issue_type").and_then(Value::as_str).unwrap_or("").to_string(),
+                id,
+            })
+        })
+        .collect();
+    Some(Ready { prefix, items })
+}
+
+/// The form's ready list: nothing unless the beads option is on and bd is
+/// installed.
+pub fn ready_for(root: &Path) -> Option<Ready> {
+    if !enabled() {
+        return None;
+    }
+    ready_in(&binary()?, root)
+}
+
 /// What one poll knows: each root's prefix ("" where it has no Beads) and
 /// each bead's status.
 #[derive(Debug, Default, Clone)]
@@ -440,5 +487,9 @@ echo "[${out%,}]""#
         assert_eq!(prefix(&bin, &d.0), None);
         let r = ready(&bin, &repo).unwrap();
         assert_eq!(r[0]["id"], "repo-xnt");
+        let got = ready_in(&bin, &repo).unwrap();
+        assert_eq!(got.prefix, "repo");
+        assert_eq!(got.items, vec![ReadyItem { id: "repo-xnt".into(), title: "Fix login".into(), priority: None, issue_type: String::new() }]);
+        assert_eq!(ready_in(&bin, &d.0), None, "a repo with no Beads lists nothing");
     }
 }
