@@ -10128,7 +10128,7 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     lj.count === 2 && lj.last && lj.last.pass === true && lj.last.scores[1].score === 0.75 && lj.access >= 12 && !/reason|SECRET/.test(r.stdout));
   ok("scenarios: list shows each scenario's earlier scores, skipping a run with no verdict, and the run's time",
     JSON.stringify(lj.last.scores[1].before) === "[0.3,0.3]" && typeof lj.last.took.total === "number" &&
-    /0\.75 {2}s2 {2}A dead letter is kept {2}\(from increment 1\) {2}\(before: 0\.30 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
+    /0\.75 {2}s2 {2}A dead letter is kept {2}\(from increment 1\) {2}\(before: 0\.30 · 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
     /last judged [^\n]*, in \d+s/.test(sc("scenarios", "list", "scn-a").stdout), r.stdout);
 
   scores([{ id: "s1", score: 1, reason: "ok" }]);
@@ -11448,7 +11448,18 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   ok("checklist judge: a saw line that echoes a check's expectation is dropped",
     !sc("s1").saw, JSON.stringify(sc("s1")));
   ok("checklist judge: the builder's output names the unbacked cause and never an expectation",
-    /unbacked: the judge said it held but kept no evidence/.test(r.stdout) && !/HIDDEN|STEPS/.test(r.stdout) && /2 of 5 met/.test(r.stdout), r.stdout);
+    /unbacked: the judge said it held but kept no evidence/.test(r.stdout) && !/HIDDEN|STEPS/.test(r.stdout) && /scenarios: 2 of 5 passed \(a checklist on every check, the others at the threshold 0\.8\)/.test(r.stdout), r.stdout);
+  ok("checklist judge: the builder reads 4 of 5 and each missed check by its label, its cause beside it when it differs",
+    /\n  4 of 5  s1  Five checks  \[product\]\n        missed e5  ring for state\n/.test(r.stdout) && /\n  2 of 3  s3  One left out  \[unscored\]\n        missed e3  third\n/.test(r.stdout) &&
+    /\n  0\.90  s5  Free and declined/.test(r.stdout) && !/s4  All held\n        missed/.test(r.stdout), r.stdout);
+  const ls = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "list", "jc"], { encoding: "utf8", env: JENV, cwd: R });
+  const lj = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "list", "jc", "--json"], { encoding: "utf8", env: JENV, cwd: R });
+  let ljs = {}; try { ljs = JSON.parse(lj.stdout).last.scores.find(x => x.id === "s1") || {}; } catch {}
+  ok("checklist judge: scenarios list reads n of m with the missed labels, in text and --json, and never an expectation",
+    /  4 of 5  s1  Five checks  \(from increment 1\)  \[product\]/.test(ls.stdout) && /missed e5  ring for state/.test(ls.stdout) && !/HIDDEN/.test(ls.stdout + lj.stdout) &&
+    ljs.met === 4 && ljs.of === 5 && ljs.pass === false && ljs.missed.length === 1 && ljs.missed[0].label === "ring for state", ls.stdout + ls.stderr + lj.stdout);
+  ok("checklist judge: the page marks each check met or missed by its label",
+    /<span class="pill broken">missed<\/span> <code>e5<\/code> ring for state/.test(String(pg)) && /<span class="pill done">met<\/span> <code>e1<\/code> phase bands/.test(String(pg)) && /fails 4 of 5/.test(String(pg)), String(pg).match(/results[^]{0,400}/)?.[0]);
   // ui with no screenshot anywhere: every claimed check is unbacked.
   fs.writeFileSync(FPLAN, JSON.stringify([{ id: "s4", score: 1, kind: "ui", checks: met("s4", 3) }]));
   lib(`const d = S.readScenarios("jc"); d.scenarios[3].title = "All held, on a page"; S.saveScenarios("jc", d); console.log("1")`);

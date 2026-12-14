@@ -270,6 +270,25 @@ pub fn artifacts_page(links: &[(String, String)]) -> String {
     )
 }
 
+/// A judged score as a person reads it: "4 of 5" for a checklist (met and
+/// of, as deep-plan's judge writes them), else the number to two places.
+pub(crate) fn score_text(v: &serde_json::Value) -> String {
+    match (v["met"].as_u64(), v["of"].as_u64()) {
+        (Some(met), Some(of)) => format!("{met} of {of}"),
+        _ => format!("{:.2}", v["score"].as_f64().unwrap_or(0.0)),
+    }
+}
+
+/// Whether a judged score passed: from its pass when the judge wrote one
+/// (a checklist passes only when every check held), else its number
+/// against the threshold.
+fn score_passes(v: &serde_json::Value, threshold: f64) -> bool {
+    match v["pass"].as_bool() {
+        Some(p) if v["of"].is_u64() || v["checks"].is_array() => p,
+        _ => v["score"].as_f64().unwrap_or(0.0) >= threshold,
+    }
+}
+
 /// The Scenarios page: the plan's sealed scenarios in full, each with the
 /// judge's latest score and reason, from scenarios.json and verdicts.json
 /// as deep-plan writes them. Never deep-plan's own page, which carries its
@@ -292,22 +311,37 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
             let text = |k: &str| esc(s[k].as_str().unwrap_or(""));
             let (score, reason) = match score_of(id) {
                 Some(v) => {
-                    let n = v["score"].as_f64().unwrap_or(0.0);
-                    let tone = if n >= threshold { "good" } else { "bad" };
+                    let tone = if score_passes(&v, threshold) { "good" } else { "bad" };
+                    let n = esc(&score_text(&v));
                     // A link to its group in the Evidence tab, when the
                     // guest is sent one (the same files extras.rs lists).
                     let link = if groups.iter().any(|g| g == id) && id_ok(id) { format!(" <a class=ev href=\"#\" data-group=\"{}/{}\">evidence →</a>", esc(slug), esc(id)) } else { String::new() };
-                    (format!("<b class=\"st {tone}\">{n:.2}</b>{link}"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
+                    (format!("<b class=\"st {tone}\">{n}</b>{link}"), format!("<p class=why>{}</p>", esc(v["reason"].as_str().unwrap_or(""))))
                 }
                 None => ("<b class=\"st\">not judged</b>".to_string(), String::new()),
             };
-            format!(
-                "<section><h2>{} {} {score}</h2><p>{}</p><p class=ex><span>Expect</span> {}</p>{reason}</section>",
-                esc(id),
-                text("title"),
-                text("body"),
-                text("expect"),
-            )
+            // A checklist lists each check, its label and expectation, with
+            // met or missed from the judge's answer; else the one expect.
+            let met_of = |cid: &str| -> &str {
+                match score_of(id).and_then(|v| v["checks"].as_array().and_then(|a| a.iter().find(|c| c["id"] == cid).map(|c| c["met"].as_bool()))) {
+                    Some(Some(true)) => " <b class=\"st good\">met</b>",
+                    Some(_) => " <b class=\"st bad\">missed</b>",
+                    None => "",
+                }
+            };
+            let expect = match s["checks"].as_array() {
+                Some(cs) if !cs.is_empty() => format!(
+                    "<ol class=ck>{}</ol>",
+                    cs.iter()
+                        .map(|c| {
+                            let cid = c["id"].as_str().unwrap_or("");
+                            format!("<li><b>{}</b>{} <span>{}</span></li>", esc(c["label"].as_str().unwrap_or(cid)), met_of(cid), esc(c["expect"].as_str().unwrap_or("")))
+                        })
+                        .collect::<String>()
+                ),
+                _ => format!("<p class=ex><span>Expect</span> {}</p>", text("expect")),
+            };
+            format!("<section><h2>{} {} {score}</h2><p>{}</p>{expect}{reason}</section>", esc(id), text("title"), text("body"))
         })
         .collect();
     let run = match last["at"].as_str() {
@@ -317,7 +351,7 @@ pub fn scenarios_page(slug: &str, scenarios: &serde_json::Value, verdicts: &serd
         None => "Not judged yet".to_string(),
     };
     format!(
-        "<!doctype html><meta charset=utf-8><title>Scenarios · {s}</title><style>{CARD_CSS}main{{max-width:none}}section{{padding:10px 0;border-bottom:1px solid var(--line)}}h2{{font-size:14px;margin:0 0 4px}}p{{margin:4px 0}}.ex span,.why{{color:var(--muted)}}.why{{font-style:italic}}a.ev{{font-size:12px;font-weight:400;margin-left:6px}}</style>\
+        "<!doctype html><meta charset=utf-8><title>Scenarios · {s}</title><style>{CARD_CSS}main{{max-width:none}}section{{padding:10px 0;border-bottom:1px solid var(--line)}}h2{{font-size:14px;margin:0 0 4px}}p{{margin:4px 0}}.ex span,.why{{color:var(--muted)}}.why{{font-style:italic}}a.ev{{font-size:12px;font-weight:400;margin-left:6px}}ol.ck{{margin:4px 0;padding-left:20px}}ol.ck span{{color:var(--muted)}}ol.ck .st{{font-size:11px}}</style>\
          <main><h1>Scenarios · {s}</h1><p class=br>{run}. These are sealed from the agent building the plan: they are what it is judged by.</p>{rows}</main>\
          <script>document.addEventListener(\"click\",e=>{{const a=e.target.closest(\"a.ev\");if(!a)return;e.preventDefault();parent.postMessage({{evidence:a.dataset.group}},\"*\")}})</script>",
         s = esc(slug),
@@ -554,6 +588,19 @@ mod tests {
         assert!(unfinished.contains("did not finish") && !unfinished.contains("Last judged"), "{unfinished}");
         let odd = scenarios_page("x", &serde_json::json!({"scenarios": []}), &serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.85, "scores": [{"id": "s1", "score": 0.9}]}}), &[]);
         assert!(odd.contains("at 0.85"), "{odd}");
+        // A checklist reads "n of m", its tone from pass and not the number,
+        // and lists each check with met or missed in place of one expect.
+        let ck = scenarios_page(
+            "x",
+            &serde_json::json!({"scenarios": [{"id": "s1", "title": "T", "body": "B", "checks": [
+                {"id": "e1", "label": "row saved", "expect": "one row <only>"}, {"id": "e2", "label": "retried", "expect": "a retry"}, {"id": "e3", "label": "logged", "expect": "a log line"}]}]}),
+            &serde_json::json!({"last": {"at": "t", "pass": false, "threshold": 0.5, "scores": [{"id": "s1", "score": 0.67, "met": 2, "of": 3, "pass": false,
+                "checks": [{"id": "e1", "met": true}, {"id": "e2", "met": false}, {"id": "e3", "met": true}]}]}}),
+            &[],
+        );
+        assert!(ck.contains("<b class=\"st bad\">2 of 3</b>"), "{ck}");
+        assert!(ck.contains("<b>retried</b> <b class=\"st bad\">missed</b> <span>a retry</span>") && ck.contains("one row &lt;only&gt;"), "{ck}");
+        assert!(!ck.contains("<span>Expect</span>"), "{ck}");
         let code = "o.key=Object.keys(t);var session_manager=1;monkey=bananas;a.token=tokenize(x)";
         assert_eq!(scrub_with(code, &[]), code, "a chart's own code is left alone");
         assert_eq!(scrub_with("x?a=1&amp;key=abcdef123 y", &[]), "x?a=1&amp;key=… y");

@@ -581,10 +581,11 @@ export function promotable(slug, id) {
     const sc = (v.scores || []).find(x => x.id === id);
     const th = v.threshold ?? DEFAULT_THRESHOLD;
     if (!sc || typeof sc.score !== "number" || !passAt(sc, th) || !sc.evidenceRun) continue;
+    const ck = Array.isArray(sc.checks) ? { met: sc.met, of: sc.of } : {};
     const files = scriptsOf(slug, sc.evidenceRun, id);
     // The ones the score listed lead: the judge's own entry point.
     const listed = (sc.evidence || []).map(e => e.path).filter(p => files.includes(p));
-    if (files.length) return { stamp: sc.evidenceRun, at: v.at, head: v.head || "", score: sc.score, threshold: th, listed,
+    if (files.length) return { stamp: sc.evidenceRun, at: v.at, head: v.head || "", score: sc.score, ...ck, threshold: th, listed,
       dir: path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`), files };
   }
   return null;
@@ -630,11 +631,21 @@ export const isFull = v => !!v && (v.full === true || (v.full === undefined && (
 export const NOT_JUDGED = ["start", "unscored", "unbacked"];
 // Whether one verdict score passed: a checklist only when every check held
 // (its pass), a scenario with one free expectation when its score met the
-// threshold. A score saved before pass existed is read by its number.
+// threshold. A score saved before pass existed is read by its number. A
+// reader's copy may carry met and of without the checks themselves.
 export function passAt(sc, threshold = DEFAULT_THRESHOLD) {
   if (!sc) return false;
-  if (Array.isArray(sc.checks)) return sc.pass === true;
+  if (Array.isArray(sc.checks) || Number.isInteger(sc.of)) return sc.pass === true;
   return typeof sc.score === "number" && sc.score >= threshold;
+}
+
+// How a score reads to a person or the builder: "4 of 5" for a checklist,
+// the number to two places for a scenario with one free expectation. Takes
+// a verdict score entry, a history entry ({met, of} or a number) or a number.
+export function scoreText(x) {
+  if (typeof x === "number") return x.toFixed(2);
+  if (x && Number.isInteger(x.met) && Number.isInteger(x.of)) return `${x.met} of ${x.of}`;
+  return Number((x && x.score) || 0).toFixed(2);
 }
 
 export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
@@ -698,7 +709,7 @@ export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
     const kept = (sc.evidence || []).filter(e => sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path));
     const kinds = { video: 0, image: 0, log: 0, text: 0 };
     for (const e of kept) kinds[VIDEO_EXT_RE.test(e.path) ? "video" : IMAGE_RE.test(e.path) ? "image" : /\.log$/i.test(e.path) ? "log" : "text"]++;
-    return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots, kinds,
+    return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, ...(Array.isArray(sc.checks) ? { met: sc.met, of: sc.of } : {}), harness: s.harness || "", reason: sc.reason || "", shots, kinds,
       // A video listed but no longer kept reads as none kept.
       video, ...(sc.noVideo || (!video && (sc.evidence || []).some(e => VIDEO_EXT_RE.test(e.path))) ? { noVideo: true } : {}), passed: passAt(sc, threshold) };
   });
@@ -717,7 +728,7 @@ export function scoreHistory(slug, n = 3) {
   for (const v of (all && all.history) || []) for (const s of v.scores || []) {
     if (!judged(s) || s.sha !== cur.get(s.id)) continue;
     const list = out[s.id] || (out[s.id] = []);
-    if (list.length < n) list.push(s.score);
+    if (list.length < n) list.push(Array.isArray(s.checks) ? { met: s.met, of: s.of } : s.score);
   }
   return out;
 }
@@ -1950,10 +1961,16 @@ export function scenariosPage(slug, key) {
     const st = stand(s);
     if (st === "new") return `<span class="pill">not judged yet</span>`;
     if (st === "waits") return `<span class="pill" title="the last check ran at an earlier increment, so it did not judge this one">waits for increment ${fromOf(s)}</span>`;
-    if (st === "edited") return `<span class="pill" title="the last verdict judged the text before your edit">edited since judged (was ${Number(sc.score).toFixed(2)})</span>`;
+    if (st === "edited") return `<span class="pill" title="the last verdict judged the text before your edit">edited since judged (was ${esc(scoreText(sc))})</span>`;
     const carried = sc.carried ? ` <span class="pill" title="a retry judged only the failing scenarios and carried this score">carried from ${esc(String(sc.carried.head || "").slice(0, 8))}</span>` : "";
-    return st === "passes" ? `<span class="pill done">passes ${Number(sc.score).toFixed(2)}</span>${carried}`
-      : `<span class="pill ${sc.cause && sc.cause !== "product" ? "attend" : "broken"}">fails ${Number(sc.score).toFixed(2)}</span>${carried}`;
+    return st === "passes" ? `<span class="pill done">passes ${esc(scoreText(sc))}</span>${carried}`
+      : `<span class="pill ${sc.cause && sc.cause !== "product" ? "attend" : "broken"}">fails ${esc(scoreText(sc))}</span>${carried}`;
+  };
+  // A judged checklist's answer, check by check: met or missed (with why),
+  // and the files the judge named for it.
+  const checkResults = sc => {
+    if (!sc || !Array.isArray(sc.checks) || !sc.checks.length) return "";
+    return `<ul class="results" aria-label="the judge's answer for each check">${sc.checks.map(c => `<li>${c.met ? `<span class="pill done">met</span>` : `<span class="pill ${c.cause && c.cause !== "product" ? "attend" : "broken"}">missed</span>`} <code>${esc(c.id)}</code> ${esc(c.label || "")}${!c.met && c.cause ? ` <span class="cause ${causeRole(c.cause)}">${esc(c.cause)}</span>` : ""}${(c.evidence || []).length ? ` <span class="dim">${c.evidence.map(p => `<code>${esc(p)}</code>`).join(" ")}</span>` : ""}</li>`).join("")}</ul>`;
   };
   const causeRole = c => c === "product" ? "broken" : "attend";
 
@@ -2015,8 +2032,9 @@ export function scenariosPage(slug, key) {
     const before = st === "passes" || st === "fails" ? prior[s.id] || [] : [];
     const props = propFor(s.id);
     return `<section class="sc${fails ? ` fails ${role}` : ""}${props.length ? " asked" : ""}" id="sc-${esc(s.id)}" data-id="${esc(s.id)}">
-  <header><code>${esc(s.id)}</code> <h3>${esc(s.title)}</h3> ${verdictPill(s, sc)}${noBasis(s) ? ` <span class="pill attend" title="a sentence it quotes is not in the plan: check it asks only for what the plan promises">no basis in the plan</span>` : ""}${sc && sc.cause && fails ? ` <span class="cause ${role}">${esc(sc.cause)}</span>` : ""}${before.length ? ` <span class="before" title="this scenario's earlier scores, newest first">earlier: ${before.map(x => Number(x).toFixed(2)).join(", ")}</span>` : ""}</header>
+  <header><code>${esc(s.id)}</code> <h3>${esc(s.title)}</h3> ${verdictPill(s, sc)}${noBasis(s) ? ` <span class="pill attend" title="a sentence it quotes is not in the plan: check it asks only for what the plan promises">no basis in the plan</span>` : ""}${sc && sc.cause && fails ? ` <span class="cause ${role}">${esc(sc.cause)}</span>` : ""}${before.length ? ` <span class="before" title="this scenario's earlier scores, newest first">earlier: ${before.map(x => esc(scoreText(x))).join(", ")}</span>` : ""}</header>
   ${fails && sc.cause && CAUSE_DO[sc.cause] ? `<p class="todo ${role}">${esc(CAUSE_DO[sc.cause])}</p>` : ""}
+  ${judged && (st === "passes" || st === "fails") ? checkResults(sc) : ""}
   ${sc && sc.reason && judged && st !== "new" ? `<details class="reason"${fails ? " open" : ""}><summary>The judge's reason${st === "edited" ? " (on the earlier text)" : ""}</summary><p>${esc(sc.reason)}</p></details>` : ""}
   ${sc && sc.saw && judged && st !== "new" ? `<p class="saw"><span class="dim">What the judge saw:</span> ${esc(sc.saw)} <span class="pill${sc.sawShown ? " attend" : ""}">${sc.sawShown ? "shown to the builder (a second miss in a row)" : "not shown to the builder"}</span></p>` : ""}
   ${sc && sc.world && fails && sc.cause === "harness" ? `<p class="dim">The judge said the world it was given fell short (a mock, a fixture or the environment), so this counts as harness.</p>` : ""}
@@ -2058,7 +2076,7 @@ export function scenariosPage(slug, key) {
   ${prevV ? `<span class="dim">The scenarios below show the run before it, on <code>${esc(String(prevV.head || "").slice(0, 8))}</code>.</span>` : ""}
   ${noRun.harness && noRun.harness.tail ? `<details><summary>The harness log's last lines</summary><pre>${esc(noRun.harness.tail)}</pre></details>` : ""}${rerun}</div>`
     : `<div class="status ${stale ? "attend" : failing.length ? (failing.some(x => (score(x.id) || {}).cause === "product" || !(score(x.id) || {}).cause) ? "bad" : "attend") : "good"}"><strong>${failing.length ? `${failing.length} of ${list.length} failing` : `${list.length - others} of ${list.length} passing`}</strong>
-  at threshold ${esc(th)} <span class="aside">(a score below it fails)</span>${failing.length ? `: ${failing.map(s => `<a href="#sc-${esc(s.id)}">${esc(s.id)}</a>`).join(", ")}` : ""}${others ? `; ${others} not judged on ${others === 1 ? "its" : "their"} current text` : ""}.
+  ${list.every(hasChecks) ? `<span class="aside">(a checklist passes only when every check holds)</span>` : `at threshold ${esc(th)} <span class="aside">(a score below it fails${list.some(hasChecks) ? "; a checklist passes only when every check holds" : ""})</span>`}${failing.length ? `: ${failing.map(s => `<a href="#sc-${esc(s.id)}">${esc(s.id)}</a>`).join(", ")}` : ""}${others ? `; ${others} not judged on ${others === 1 ? "its" : "their"} current text` : ""}.
   ${stale ? `<span class="dim">This verdict is from before the amend below.</span>` : ""}
   <span class="dim">Last judged ${when(v.at)} on <code>${esc(String(v.head || "").slice(0, 8))}</code>${v.took ? `, in ${esc(took(v.took.total))}` : ""}${v.carried ? `, ${v.carried} carried from an earlier run` : ""}${ownJudge}.</span>${rerun}</div>`;
 
@@ -2102,6 +2120,7 @@ a{color:var(--link)}code{font:var(--fs-2) var(--ef-mono)}
 .status .dim{display:block;font-size:var(--fs-3)}.aside{color:var(--dim);font-size:var(--fs-3)}
 .pill{display:inline-block;font-size:var(--fs-2);line-height:1.6;border:1px solid var(--line2);border-radius:999px;padding:0 8px;color:var(--dim);white-space:nowrap}
 ul.basis{margin:0;padding-left:1.1em}ul.basis li{margin:0 0 2px}ul.basis q{font-style:italic}
+ul.results{margin:6px 0;padding-left:0;list-style:none}ul.results li{margin:0 0 3px}
 ol.checks{margin:0;padding-left:0;list-style:none}ol.checks li{margin:0 0 6px}ol.checks .label{font-weight:600}ol.checks .txt{margin:2px 0 0 2.2em}
 .checks-edit fieldset.check{border:1px solid var(--line,#8884);border-radius:6px;margin:6px 0;padding:6px 10px}.checks-edit legend{font-size:var(--fs-3);color:var(--dim)}
 .pill.done{border-color:var(--good);color:var(--good-t)}.pill.broken{border-color:var(--bad);color:var(--bad-t)}.pill.attend{border-color:var(--mark);color:var(--mark-t)}

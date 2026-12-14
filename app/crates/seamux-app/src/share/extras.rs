@@ -270,9 +270,9 @@ fn judge_evidence(sealed_root: &Path, slug: &str) -> Vec<PageRef> {
             Some((rel.to_string(), f, mime))
         };
         let title = sc["title"].as_str().unwrap_or(id);
-        let score = sc["score"].as_f64().unwrap_or(0.0);
+        let score = super::pages::score_text(sc);
         let group = format!("{slug}/{id}");
-        let group_label = format!("{slug} · {id} · {title} ({score:.2})");
+        let group_label = format!("{slug} · {id} · {title} ({score})");
         let page = |rel: &str, f: PathBuf, mime: &str, at: Option<u32>| {
             file_page("evidence", &format!("{slug} · scenario {id} · {}", rel.strip_prefix(&format!("{id}/")).unwrap_or(rel)), kind_of(mime), f, mime, &in_sealed).map(|mut p| {
                 p.group = group.clone();
@@ -426,7 +426,7 @@ mod tests {
         let verdicts = serde_json::json!({"lastFull": {"at": "t", "pass": true, "threshold": 0.8, "scores": [
             {"id": "s1", "title": "Save keeps the draft", "score": 0.92, "evidenceRun": "2", "evidence": [
                 {"path": "s1/01-a.png", "at": 2.5}, {"path": "s1/video.webm"}, {"path": "s1/02-b.png", "at": -1}, {"path": "s1/run.log"}, {"path": "s1/page.svg"}, {"path": "s2/x.png"}, {"path": "s1/../s2/x.png"}]},
-            {"id": "s2", "title": "Undo", "score": 0.85, "evidenceRun": "1", "evidence": [{"path": "s2/01.png"}]},
+            {"id": "s2", "title": "Undo", "score": 0.8, "met": 4, "of": 5, "pass": false, "evidenceRun": "1", "evidence": [{"path": "s2/01.png"}]},
             {"id": "s3", "title": "Low", "score": 0.1}]}});
         std::fs::write(p.join("verdicts.json"), verdicts.to_string()).unwrap();
         (root, verdicts)
@@ -456,6 +456,7 @@ mod tests {
         );
         assert_eq!(got[0].state, "video");
         assert_eq!(got[0].group_label, "plan · s1 · Save keeps the draft (0.92)");
+        assert_eq!(got[3].group_label, "plan · s2 · Undo (4 of 5)", "a checklist's group reads n of m");
         assert!(got[3].file.as_ref().unwrap().to_string_lossy().contains("evidence-1"));
         let _ = std::fs::remove_dir_all(&root);
     }

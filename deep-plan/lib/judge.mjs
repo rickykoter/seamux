@@ -39,7 +39,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { VIDEO_EXT_RE, readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, profileEnv, withoutTerminal, TERMINAL_IDS, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
   saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL, fromOf,
-  hasChecks, echoes, passAt, NOT_JUDGED, unsplit, proposeChecklists } from "./scenarios.mjs";
+  hasChecks, echoes, passAt, NOT_JUDGED, unsplit, proposeChecklists, scoreText } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
 export const JUDGE_TIMEOUT_S = 1800;
@@ -732,7 +732,8 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     saveVerdict(slug, { at, head, threshold: th, model: m, ...prof, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
       ...(waiting.length ? { increment, waiting: waiting.map(s => s.id) } : {}),
       scores, cost, access, took: tk, engine: eng, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript, calls);
-    lines.push(`scenarios: ${met} of ${scores.length} met the threshold ${th} (judged by ${m} on ${head.slice(0, 8)}` +
+    const anyCk = scores.some(s => Array.isArray(s.checks)), allCk = scores.every(s => Array.isArray(s.checks));
+    lines.push(`scenarios: ${met} of ${scores.length} ${!anyCk ? `met the threshold ${th}` : allCk ? "held every check" : `passed (a checklist on every check, the others at the threshold ${th})`} (judged by ${m} on ${head.slice(0, 8)}` +
       `${eng.own ? `, with ${engineSays(eng)}` : ""}` +
       `${carry.size ? `; ${toJudge.length} judged, ${carry.size} carried from earlier runs` : ""}` +
       `${waiting.length ? `; ${waiting.length} wait for later increments and do not count` : ""})`);
@@ -740,9 +741,15 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     for (const s of scores) {
       const low = !passAt(s, th);
       const sc0 = doc.scenarios.find(x => x.id === s.id);
-      lines.push(`  ${s.score.toFixed(2)}  ${s.id}  ${s.title}${low && s.cause ? `  [${s.cause}]` : ""}${multi && sc0 && sc0.harness ? `  (on ${sc0.harness})` : ""}` +
+      lines.push(`  ${scoreText(s)}  ${s.id}  ${s.title}${low && s.cause ? `  [${s.cause}]` : ""}${multi && sc0 && sc0.harness ? `  (on ${sc0.harness})` : ""}` +
         `${s.carried ? `  (carried from ${String(s.carried.head || "").slice(0, 8)})` : ""}`);
       if (low && s.cause) seen.add(s.cause);
+      // Each missed check by its label, which the builder may see; never
+      // its expectation.
+      if (low && Array.isArray(s.checks) && !s.carried) for (const c of s.checks.filter(c => !c.met)) {
+        lines.push(`        missed ${c.id}  ${c.label || ""}${c.cause && c.cause !== s.cause ? `  [${c.cause}]` : ""}`);
+        if (c.cause) seen.add(c.cause);
+      }
       const sc = doc.scenarios.find(x => x.id === s.id);
       if (low && sc && sc.hint && sc.hintApproved) lines.push(`        hint: ${sc.hint}`);
       if (low && s.saw && s.sawShown && !s.carried) lines.push(`        saw (its second miss in a row): ${s.saw}`);
