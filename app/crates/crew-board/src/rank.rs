@@ -442,7 +442,7 @@ impl Ctx {
 }
 
 fn integrations() -> Value {
-    std::fs::read_to_string(crew_core::crew_home().join("integrations.json"))
+    std::fs::read_to_string(crew_core::workspaces::integrations())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null)

@@ -41,8 +41,7 @@ pub fn binary() -> Option<PathBuf> {
 
 /// integrations.json (CREW_INTEGRATIONS, else crew's home) says Beads is on.
 pub fn enabled() -> bool {
-    let path = env_or("CREW_INTEGRATIONS").map(PathBuf::from).unwrap_or_else(|| crate::crew_home().join("integrations.json"));
-    let v: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    let v: Value = std::fs::read_to_string(crate::workspaces::integrations()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
     v.get("beads").and_then(|b| b.get("enabled")).is_some_and(|e| e.as_bool() == Some(true))
 }
 

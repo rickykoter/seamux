@@ -66,7 +66,9 @@ pub fn archive_path() -> PathBuf {
     env_or("CREW_WORKSPACES_ARCHIVE").map(PathBuf::from).unwrap_or_else(|| xdg_cache().join("archive.json"))
 }
 
-fn integrations() -> PathBuf {
+/// integrations.json: CREW_INTEGRATIONS, else crew's home. The board, the
+/// sweep and the beads option all read this one path.
+pub fn integrations() -> PathBuf {
     env_or("CREW_INTEGRATIONS").map(PathBuf::from).unwrap_or_else(|| crew_home().join("integrations.json"))
 }
 
