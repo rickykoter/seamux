@@ -164,6 +164,8 @@ fn decisions_merge_oldest_first_from_every_source() {
             {"id": "manual-ok", "kind": "manual", "name": "done", "status": "pass"},
             // Only the merged app can prove it: not the person's to record yet.
             {"id": "manual-later", "kind": "manual", "name": "in the installed app", "status": "pending", "when": "after-merge"},
+            // …but one recorded as failed holds done, so it is the person's.
+            {"id": "manual-later-fail", "kind": "manual", "name": "seen failing", "status": "fail", "when": "after-merge"},
             {"id": "test-x", "kind": "test", "name": "unit", "status": "pending"}]}]},
         {"slug": "ux", "root": b, "phase": "implementing", "touchedAt": NOW - 2 * 60_000, "owner": null,
          "progress": {"total": 3, "done": 1, "open": [], "next": {"n": 2, "title": "Desk"}}, "increments": []},
@@ -224,7 +226,7 @@ fn decisions_merge_oldest_first_from_every_source() {
             }
             Decision::Gate { slug, n, checks, ready, ws, .. } if slug == "inv" => {
                 assert_eq!((ws.as_str(), *n, *ready), (WS_A, 3, false));
-                assert_eq!(checks.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["manual-live"]);
+                assert_eq!(checks.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["manual-live", "manual-later-fail"]);
             }
             Decision::Gate { ws, n, ready, checks, .. } => {
                 // No owner: matched by the root holding B's pane's cwd.

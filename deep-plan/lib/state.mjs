@@ -585,7 +585,9 @@ export function needsTree(inc) {
 // done, for as long as it stays done (a reset re-gates it like any other).
 export function standsAside(inc, v) {
   if (isDeferred(v)) return true;
-  return !!(v && v.addedAfterDone && inc && inc.status === "done" && v.status !== "pass");
+  // Only while it has no verdict: once it runs and fails, that failure is
+  // news about the increment and counts like any other.
+  return !!(v && v.addedAfterDone && inc && inc.status === "done" && (!v.status || v.status === "pending"));
 }
 
 // The checks standing in the way of `done`: everything not passed, and a pass

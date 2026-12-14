@@ -2710,7 +2710,7 @@ function checkKindWords(c) {
 // after-merge check is owed, and one added after done was never asked of it.
 function asideWord(inc, v) {
   if (isDeferred(v)) return inc.status === "done" ? "owed after the merge" : "waits for the merge";
-  if (v.addedAfterDone && inc.status === "done" && v.status !== "pass") return "added after done";
+  if (v.addedAfterDone && inc.status === "done" && (!v.status || v.status === "pending")) return "added after done";
   return "";
 }
 

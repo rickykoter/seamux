@@ -2680,6 +2680,9 @@ if (want("after-merge checks: done defers, added after done")) {
     /added after done/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-3.working.html"), "utf8")));
   cli("render", tmpSpec(mk("am-3", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; })), "--root", ROOT);
   ok("the mark survives another re-render", late().addedAfterDone === true);
+  cli("check", "fail", "am-3", "1", "late", "broke when run later");
+  ok("once it fails, an added-after-done check counts again",
+    JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-3").checksOutstanding.some(c => c.id === "late" && c.status === "fail"));
   cli("reset", "am-3", "1");
   ok("reset re-gates it like any other check",
     JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-3").checksOutstanding.some(c => c.id === "late"));
