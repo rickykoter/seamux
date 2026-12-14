@@ -833,7 +833,7 @@ export function deployLook({ slug, root, w, pr, at }) {
   const laterOpen = owedNow.length && at - d.live <= WINDOW_S * 1000;
   if (!open && !checksOpen && !laterOpen) {
     const mins = Math.round(Math.max(WINDOW_S, ...[...recipes.values()].map(r => r.window || 0)) / 60);
-    const failed = d.later.filter(c => !owedNow.some(o => o.id === c.id) && laterStatus(slug, c) === "fail");
+    const failed = d.later.filter(c => laterStatus(slug, c) === "fail");
     return end(`PR #${pr.number} landed` + (d.recipes.length ? ` and stayed green: ${d.recipes.length} observability recipe(s) over their window (up to ${mins} minutes)` : "") +
       (unobserved.length ? `; ${unobserved.length} of the plan's observability checks were never reported` : "") +
       (failed.length ? `; ${failed.length} after-merge check(s) failed and each has a note for its fix` : "") +
