@@ -1374,13 +1374,18 @@ export class TermSlot {
     void invoke<boolean>("chat_shell_show", { surfaceId: surface, on: true }).then(
       () => {
         if (surface !== this.surface || this.mode !== "chat") return;
+        const was = this.drawer;
         this.drawer = true;
         this.el.classList.add("drawer");
-        if (!this.termOn) {
-          this.termOn = true;
-          this.drawSide();
-          this.onMode();
-        }
+        // tmux swapped which pane the window shows, and the drawer is a
+        // new shape: a terminal still attached from before kept the relay's
+        // lines in its scrollback, under the shell's (repeated text). Attach
+        // again, on a clean screen, at the drawer's size.
+        if (!was && this.termOn) this.native.stop();
+        const on = this.termOn;
+        this.termOn = true;
+        this.drawSide();
+        if (!on) this.onMode();
         this.native.focus();
       },
       (e) => this.onNote(`No shell: ${e}`),
@@ -1405,31 +1410,61 @@ export class TermSlot {
     return this.mode === "chat" ? this.chatView?.session() ?? "" : "";
   }
 
+  /** The chat's view, its shells tray and share chip, made once. */
+  private makeChat(): void {
+    const view = new ChatView();
+    view.onNote = (m) => this.onNote(m);
+    view.onTerminal = (command) => this.onHandover(command);
+    view.onShell = () => this.openShell();
+    // A shell stopped here leaves the tray; focus goes back to the composer.
+    const bg = new BgStrip((t) => this.onNote(t), { dropStopped: true, refocus: () => this.chatView?.focus() });
+    const share = new ShareChip(view.el);
+    share.chat(() => this.onHandover());
+    view.el.append(bg.el, bg.list, ...share.parts);
+    // Its phase rail, workflow cards and page follow: attached last, so a
+    // part above that failed leaves no attached view behind.
+    chatFlow.attach(view);
+    // Kept only once whole, so a part that failed is made again next time.
+    this.chatView = view;
+    this.chatBg = bg;
+    this.chatShare = share;
+  }
+
   private useChat(cwd: string): void {
     if (!this.chatView) {
-      this.chatView = new ChatView();
-      this.chatView.onNote = (m) => this.onNote(m);
-      this.chatView.onTerminal = (command) => this.onHandover(command);
-      this.chatView.onShell = () => this.openShell();
-      // Its phase rail, workflow cards and page follow.
-      chatFlow.attach(this.chatView);
-      // A shell stopped here leaves the tray; focus goes back to the composer.
-      this.chatBg = new BgStrip((t) => this.onNote(t), { dropStopped: true, refocus: () => this.chatView?.focus() });
-      this.chatShare = new ShareChip(this.chatView.el);
-      this.chatShare.chat(() => this.onHandover());
-      this.chatView.el.append(this.chatBg.el, this.chatBg.list, ...this.chatShare.parts);
+      try {
+        this.makeChat();
+      } catch (e) {
+        // No chat to show: the pane's terminal stays, and says why.
+        this.onNote(`The chat did not open: ${e}`);
+        return;
+      }
     }
+    const view = this.chatView!;
     this.native.stop();
-    this.native.shareChat(() => this.onHandover());
-    this.chatShare?.watch(this.surface);
-    this.chatView.show(this.surface, cwd);
+    // The chat's page first, and the mode with it: a chat that fails to show
+    // below must not leave the pane's terminal up, frozen, under a toolbar
+    // that already reads as a chat (its Split terminal then did nothing).
     this.el.classList.add("chat");
-    this.el.replaceChildren(this.chatView.el, this.side);
-    this.drawSide();
+    this.el.replaceChildren(view.el, this.side);
     // The mode before the callbacks: one that shows this pane again (the
     // Bosun redraws on onTrouble) must find it already a chat.
     const was = this.mode;
     this.mode = "chat";
+    try {
+      this.native.shareChat(() => this.onHandover());
+      this.chatShare?.watch(this.surface);
+      view.show(this.surface, cwd);
+    } catch (e) {
+      // Let it go, so the pane's next show tries the whole chat again.
+      try {
+        view.stop();
+      } catch {
+        /* the note below says it did not open */
+      }
+      this.onNote(`The chat did not open: ${e}`);
+    }
+    this.drawSide();
     this.onTrouble(false);
     if (was !== "chat") this.onMode();
   }

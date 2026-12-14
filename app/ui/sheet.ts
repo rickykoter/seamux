@@ -415,6 +415,23 @@ class Chat {
     this.term.stop();
   }
 
+  /** The toolbar's Split terminal: the chat's ⌘J shell under it, or hidden
+   *  again. A pane the slot does not show as a chat yet is shown as one. */
+  private splitTerm(t: Tile): void {
+    if (!this.term.isChat()) return this.reloadChat(t);
+    if (this.term.termShown()) this.term.toggleTerm();
+    else this.term.openShell();
+  }
+
+  /** Show chat pane `t` again from scratch: its view lets go and attaches
+   *  to the relay anew. */
+  private reloadChat(t: Tile): void {
+    this.openMenu = "none";
+    this.term.stop();
+    this.term.show(t.surface, { cwd: t.cwd });
+    this.term.focus();
+  }
+
   /** Load the workspace's sessions when the pane or what it runs changes, and now and then. */
   private loadSessions(t: Tile): void {
     const key = `${t.workspace}|${t.surface}|${t.agent && t.state !== "ended" ? (t.state === "working" ? "busy" : "agent") : "shell"}`;
@@ -893,10 +910,10 @@ class Chat {
         tty.type = "button";
         tty.className = "sheet-btn sheet-chat-tty" + (termOn ? " on" : "");
         tty.setAttribute("aria-pressed", String(termOn));
-        tty.title = termOn ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane";
+        tty.title = termOn ? "Hide the chat's shell (it keeps running)" : "Open the chat's shell under it (⌘J): its commands run here";
         tty.append(mark("M2 3l2.5 2L2 7M5.5 7.5H8"), document.createTextNode("Split terminal"));
         tty.addEventListener("click", () => {
-          this.term.toggleTerm();
+          this.splitTerm(t);
           this.bar.querySelector<HTMLButtonElement>(".sheet-chat-tty, .sheet-chat-more")?.focus();
         });
         tools.push(tty);
@@ -905,15 +922,25 @@ class Chat {
           menuBtn(
             "M2 3l2.5 2L2 7M5.5 7.5H8",
             "Split terminal",
-            termOn ? "Hide the chat's terminal" : "Show the chat's terminal beside it: the relay's tmux pane",
+            termOn ? "Hide the chat's shell (it keeps running)" : "Open the chat's shell under it (⌘J): its commands run here",
             () => {
-              this.term.toggleTerm();
+              this.splitTerm(t);
               this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more")?.focus();
             },
             { checked: termOn },
           ),
         );
       }
+      // A chat that did not come up (its relay late, or the view stuck on
+      // the pane's terminal): show it again from scratch, as a chat.
+      overflowPane.push(
+        menuBtn(
+          "M8 5a3 3 0 1 1-1-2.2M8 1.5V3.5H6",
+          "Reload chat",
+          "Show this chat again from its relay: for a chat that did not come up",
+          () => this.reloadChat(t),
+        ),
+      );
       if (wide) {
         const hand = document.createElement("button");
         hand.type = "button";
@@ -1194,6 +1221,12 @@ class Chat {
     this.shown = t;
     this.surface = t.surface;
     this.panes = panes.some((p) => p.surface === t.surface) ? panes : [t, ...panes];
+    // The pane itself first: a toolbar that fails to draw must not leave a
+    // chat pane showing its terminal (or a terminal its last chat).
+    this.term.show(t.surface, t.view === "chat" ? { cwd: t.cwd } : undefined);
+    this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
+    // A held command needs you here too: the cursor and the cat say so.
+    this.term.agentState(t.agent && needsPerson(t) ? "needs_input" : t.state, t.since);
     // The row carries the tabs and tools: draw it now, sessions fill in when they load.
     const w = this.el.clientWidth;
     const tier = tierOf(w, this.tier, !this.tierReady);
@@ -1207,10 +1240,6 @@ class Chat {
     else this.drawTabs();
     // The workspace's swatch leads the row, whatever redrew the rest of it.
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
-    this.term.show(t.surface, t.view === "chat" ? { cwd: t.cwd } : undefined);
-    this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
-    // A held command needs you here too: the cursor and the cat say so.
-    this.term.agentState(t.agent && needsPerson(t) ? "needs_input" : t.state, t.since);
     this.drawPlain(t);
     this.loadSessions(t);
     // The workspace, then what Claude says the conversation is about.

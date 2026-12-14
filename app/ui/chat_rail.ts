@@ -102,6 +102,7 @@ class ChatFlow {
         if (this.sheet && this.tile) this.sheet.openWeb(url, { workspace: this.tile.workspace });
       },
       cwd: () => this.chat?.cwd ?? "",
+      items: () => v.items(),
     });
     v.decorate = (it, node) => cards.decorate(it, node);
     v.hasOutCard = (it) => cards.hasCard(it);
