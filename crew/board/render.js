@@ -1531,16 +1531,23 @@ function __boardRender(d, env) {
     // workspace the app has open (data-app-sel): you are already looking at
     // it, so the next one shows. intent.js redraws it when the selection moves.
     nw.__lede = function () {
+      // Of the rest, a call on you comes before a broken one, and either
+      // before the newest: the line is what to look at next, not a log.
       var sel = host.getAttribute ? host.getAttribute("data-app-sel") || "" : "";
-      var k = 0;
-      if (sel) for (var q = 0; q < notes.length; q++) if (notes[q].ws !== sel) { k = q; break; }
+      var URG = { attend: 2, wilt: 1 }, k = -1;
+      for (var q = 0; q < notes.length; q++) {
+        if (sel && notes[q].ws === sel) continue;
+        if (k < 0 || (URG[NOTE_TIER[notes[q].kind]] || 0) > (URG[NOTE_TIER[notes[k].kind]] || 0)) k = q;
+      }
+      if (k < 0) k = 0;
       var top = notes[k];
       if (lede) {
         // The title on its line and the body under it, so the two don't run on.
-        lede.innerHTML = top ? noteText(top).replace("</b> ", "</b><br>") : "";
+        var said = top ? noteText(top) : "", cut = said.indexOf("</b> ");
+        lede.innerHTML = cut < 0 ? said : said.slice(0, cut) + '</b><br><span class="nb">' + said.slice(cut + 5) + "</span>";
         // Greyed, as in the open list, when that banner was not shown.
         lede.className = (top && top.shown === false ? "skip" : "") +
-          (k === 0 && notes.length && Date.now() - (+(nw.getAttribute("data-wave-at") || 0)) < WAVE_MS ? (top.shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
+          (notes.length && Date.now() - (+(nw.getAttribute("data-wave-at") || 0)) < WAVE_MS ? (top.shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
       }
       // Its tier, clock time and how many more: the app's foot draws them
       // beside it (board.ts); the browser's footer hides them.

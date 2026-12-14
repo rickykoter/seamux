@@ -281,22 +281,31 @@ function __boardIntent(cfg) {
   function flip(change) {
     var still = true;
     try { still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { still = true; }
-    var tops = [], before = [], shut = [];
+    var tops = [], before = [], tall = [], shut = [];
     if (!still && host.querySelectorAll && host.animate) {
       tops = host.querySelectorAll(".row[data-id]:not([data-in]), #rows .sect");
       for (var i = 0; i < tops.length; i++) {
-        before.push(tops[i].getBoundingClientRect().top);
+        var r0 = tops[i].getBoundingClientRect();
+        before.push(r0.top);
+        tall.push(r0.height);
         shut.push(tops[i].classList.contains("open"));
       }
     }
     change();
+    var MOVE = { duration: 180, easing: "cubic-bezier(.65,0,.35,1)" };
     for (var j = 0; j < tops.length; j++) {
-      var dy = before[j] - tops[j].getBoundingClientRect().top;
-      if (Math.abs(dy) >= 2) tops[j].animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }],
-        { duration: 180, easing: "cubic-bezier(.65,0,.35,1)" });
+      var r1 = tops[j].getBoundingClientRect();
+      var dy = before[j] - r1.top, grew = r1.height - tall[j];
+      if (Math.abs(dy) >= 2) tops[j].animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], MOVE);
+      // A card that grew is shown at its old height and uncovered as the
+      // cards below slide away, so its frame never runs down behind them.
+      if (grew >= 2) {
+        var rad = window.getComputedStyle ? window.getComputedStyle(tops[j]).borderTopLeftRadius || "0px" : "0px";
+        tops[j].animate([{ clipPath: "inset(0 0 " + grew + "px 0 round " + rad + ")" }, { clipPath: "inset(0 0 0 0 round " + rad + ")" }], MOVE);
+      }
       var opened = !shut[j] && tops[j].classList.contains("open") && tops[j].querySelectorAll ? tops[j].querySelectorAll(":scope>.fold, :scope>.kids") : [];
-      for (var b = 0; b < opened.length; b++) if (opened[b].animate) opened[b].animate([{ opacity: 0 }, { opacity: 0, offset: 0.55, easing: "cubic-bezier(.23,1,.32,1)" }, { opacity: 1 }],
-        { duration: 330 });
+      for (var b = 0; b < opened.length; b++) if (opened[b].animate) opened[b].animate([{ opacity: 0 }, { opacity: 0, offset: 0.5, easing: "cubic-bezier(.23,1,.32,1)" }, { opacity: 1 }],
+        { duration: 300 });
     }
   }
   function fold(row, rid) {

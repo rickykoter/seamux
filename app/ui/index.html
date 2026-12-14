@@ -323,10 +323,11 @@
          its words at full weight, so it is the strongest chip, never the faintest. */
       .sheet-grp.on { background: var(--card); border-color: var(--line2); color: var(--fg); flex: 0 1 auto; min-width: 0; }
       /* The way back is never squeezed or scrolled away. */
+      /* Opaque, as the chips scroll under it, in the strip's own ground (its
+         tint included), so at rest it never reads as the chip shown. */
       .sheet-grp.wake:not(.on) { background: var(--head); }
+      .sheet-strip .sheet-tabs, .sheet-strip .sheet-grp.wake:not(.on) { background: inherit; }
       .sheet-grp.wake { position: sticky; left: 0; z-index: 1; flex: none; }
-      /* However long its name, the chip shown keeps room to say which page it is. */
-      .sheet-grp.on:not(.wake) { min-width: min(6.5rem, 30%); }
       .sheet-tab {
         display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; font: inherit; font-size: var(--fs-2);
         padding: 4px 9px; border-radius: 7px; border: 0; background: none; color: inherit; cursor: pointer;
@@ -362,18 +363,17 @@
       /* Each chip's key while the column has room for it; the Wake's always. */
       .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
       @container (min-width: 340px) { .sheet-grp:not(.wake) .sheet-tab kbd { display: inline; } }
-      /* A narrow column: a chip at rest is its word and its dot; its key moves
-         to its tooltip. A bare key ("⌘⇧P") told a newcomer nothing. */
+      /* A narrow column: every chip but the Wake is its word and its dot,
+         shown or not (so none moves); its key moves to its tooltip. */
       @container (max-width: 480px) {
-        .sheet-grp:not(.on):not(.wake) .sheet-tab kbd { display: none; }
-        .sheet-grp:not(.on):not(.wake) .sheet-tab { padding: 4px 6px; }
+        .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
+        .sheet-grp:not(.wake) .sheet-tab { padding: 4px 6px; }
         .sheet-tabs { gap: 2px; padding: 6px; }
-        .sheet-grp.on:not(.wake) { min-width: min(5rem, 26%); }
       }
       /* The modifiers small and tight, so a whole key fits and still reads as one (not a bare letter to type). */
       .sheet-tab kbd .mod { letter-spacing: -0.04em; margin-right: 1px; }
-      /* The chip shown keeps its name before its state when room is short. */
-      @container (max-width: 640px) { .sheet-grp.on .sheet-tab-state, .sheet-grp.on .sheet-tab kbd { display: none; } }
+      /* The page's name keeps its room before its state when room is short. */
+      @container (max-width: 640px) { .sheet-tab-title .sheet-tab-state { display: none; } }
       .sheet-tab-kind { font-weight: 600; }
       .sheet-tab-name { font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
       /* The state gives way first, then the name. */
@@ -675,11 +675,11 @@
          pressed hundreds of times a day. Off entirely under reduced motion. */
       @media (prefers-reduced-motion: no-preference) {
         :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
-            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item) {
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile) {
           transition: transform 0.1s cubic-bezier(0.23, 1, 0.32, 1);
         }
         :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
-            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item):active:not(:disabled) {
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile):active:not(:disabled) {
           transform: scale(0.97);
         }
       }

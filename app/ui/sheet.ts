@@ -1976,7 +1976,13 @@ export class Sheet {
     // An open list stays open over a redraw, rebuilt from the new chip, on the item that had focus.
     const listFor = this.groupMenu.hidden ? "" : this.groupMenu.dataset.for ?? "";
     const listAt = [...this.groupMenu.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
-    this.tabsEl.replaceChildren(...chips, this.noteEl);
+    // The page shown, named after the chips so no chip moves when it changes;
+    // the Wake's name is the workspace's, above.
+    const shown = this.tabs.find((x) => x.key === this.active);
+    const title = document.createElement("span");
+    title.className = "sheet-tab-title";
+    if (shown && shown.key !== WAKE) title.append(...tabWords(shown));
+    this.tabsEl.replaceChildren(...chips, title, this.noteEl);
     if (listFor) {
       const chip = chips.find((c) => c.dataset.group === listFor);
       const its = chip ? this.groupTabs.get(listFor) : undefined;
@@ -2025,8 +2031,8 @@ export class Sheet {
     // The dot sits by the kind it belongs to, before any name that may clip.
     if (waiting) b.append(needsYou(its.filter((x) => x.waiting).length));
     b.append(k);
-    // Only the chip shown names its page; the Wake's name is the workspace's, above.
-    if (on && t.key !== WAKE) b.append(...tabWords(t));
+    // The page shown is named after the chips (drawTabs), not inside its
+    // chip: a name that grew the chip moved every chip beside it.
     b.title = tip;
     b.setAttribute("aria-label", tip);
     const many = !!group && its.length > 1;

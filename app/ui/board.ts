@@ -75,21 +75,36 @@ header:not(:has(#says:not(:empty),#stamp.stale)){display:none}
 #foot #news[data-tier=wilt] #news-ttl{background:var(--wilt)}
 #foot #news[data-tier=done] #news-ttl{background:var(--done)}
 /* Two lines, each cut on its own: what happened, then what it says. */
-#foot #news-lede{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
-#foot #news-lede b{color:var(--fg)}
+/* A grid: the dot, what happened, its time, the count and the caret on the
+   first row; what the note says on the second, under all of them, so the
+   clock never takes its room. Each row is cut on its own. */
+#foot #news summary{display:grid;grid-template-columns:8px minmax(0,1fr) auto auto auto auto;column-gap:7px;row-gap:1px;
+  align-items:baseline;isolation:isolate}
+#foot #news summary::before{grid-column:6;grid-row:1}
+#foot #news-ttl{grid-column:1;grid-row:1;align-self:center}
+#foot #news-lede{display:contents}
+#foot #news[open] #news-lede{display:none}
+#foot #news-lede br{display:none}
+#foot #news-lede b{grid-column:2;grid-row:1;color:var(--fg);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#foot #news-lede .nb{grid-column:2/-1;grid-row:2;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#foot #news-at{grid-column:3;grid-row:1}
+#foot #news-new{grid-column:4;grid-row:1}
+#foot #news-more{grid-column:5;grid-row:1}
 #foot #news-at,#foot #news-more{display:inline;flex:none;white-space:nowrap;font-size:var(--fs-2)}
 #foot #news-at{color:var(--grey);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 #foot #news-more{color:var(--fg2);font-weight:600}
 #foot #news-more:empty,#foot #news-at:empty{display:none}
 /* Open, the list says it all: the bubble is its close button. */
 #foot #news[open] #news-at{display:none}
-#foot #news[open] #news-more{display:inline;flex:1;font-size:0}
+#foot #news[open] #news-more{display:inline;grid-column:2/6;font-size:0}
 #foot #news[open] #news-more::before{content:"Hide notifications";font-size:var(--fs-2);font-weight:500;color:var(--fg2)}
 #foot #news-body{position:absolute;left:8px;right:8px;bottom:100%;margin-bottom:4px;max-height:45vh;overflow:auto;
   box-sizing:border-box;padding:8px 8px 4px;background:var(--bg);border:1px solid var(--line2);border-radius:9px;
   box-shadow:0 -10px 28px var(--shade,rgba(0,0,0,.3))}
 @media (prefers-reduced-motion:no-preference){
 #foot #news[open] #news-body{animation:news-up 160ms cubic-bezier(.23,1,.32,1);transform-origin:bottom center}
+#foot #news summary{transition:transform 100ms cubic-bezier(.23,1,.32,1)}
+#foot #news summary:active{transform:scale(.98)}
 @keyframes news-up{from{opacity:0;transform:translateY(4px) scale(.98)}}
 }
 :host([data-density="touch"]) #foot #news summary{min-height:44px}

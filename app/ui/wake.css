@@ -307,10 +307,11 @@
 @container (max-width: 380px) {
   .w-lane-hd, .w-lane { grid-template-columns: minmax(0, 1fr) repeat(4, 36px); }
   .w-lane-hd { font-size: var(--fs-1); letter-spacing: 0; }
-.w-lane-hd::first-letter { text-transform: uppercase; }
   .w-lane-hd span:first-child { visibility: hidden; }
 }
-.w-lane-hd { padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-1); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.w-lane-hd { padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-2); color: var(--muted); }
+.w-lane-hd span::first-letter { text-transform: uppercase; }
+.w-lane-hd span { display: inline-block; }
 .w-lane-hd span:not(:first-child) { text-align: center; }
 .w-lane { padding: 6px 10px; cursor: pointer; border-top: 1px solid var(--line); }
 .w-lane-hd + .w-lane { border-top: 0; }

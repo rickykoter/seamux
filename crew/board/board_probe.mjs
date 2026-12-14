@@ -3193,6 +3193,13 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["notes: the collapsed line skips a note about the open workspace, and the list keeps it",
     skipped.startsWith("<b>docs · done</b>") && els["news-lede"].innerHTML.startsWith("<b>api · waiting on you</b>") &&
     els["news-body"].innerHTML.includes("api · waiting on you"), skipped]);
+  // A newer finish doesn't push an older call on you off the line.
+  render({ rows: [], quiet: "", notes: [{ ...NOTES[1], at: NOW, title: "web · done", shown: true }, ...NOTES] });
+  checks.push(["notes: the collapsed line puts a call on you before a newer finish, its text in its own span",
+    els["news-lede"].innerHTML.startsWith("<b>api · waiting on you</b><br><span class=\"nb\">"), els["news-lede"].innerHTML]);
+  // Leave no wave behind for the checks below.
+  for (const a of ["data-wave-at", "data-new", "data-wave-tier", "data-top-at"]) delete els.news.attrs[a];
+  render({ rows: [], quiet: "", notes: NOTES });
   checks.push(["notes: one paragraph per entry, newest first, coloured by kind",
     (body.match(/<p class="ni /g) || []).length === 3 && body.indexOf("api ·") < body.indexOf("docs ·") &&
     body.includes('class="ni attend"') && body.includes('class="ni done skip"'), body]);
