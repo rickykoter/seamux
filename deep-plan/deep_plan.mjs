@@ -4274,6 +4274,15 @@ function beadsSync(slug, items = []) {
   const key = it => `${it.n}:${it.action}`;
   const queue = [];
   for (const it of [...(st0.beads.pending || []), ...items]) if (!queue.some(q => key(q) === key(it))) queue.push(it);
+  // Kept pending before bd runs, so a run killed mid-way (bd waiting on its
+  // writer, a shell timeout) leaves its steps for the retry; the merge below
+  // drops each one this run finishes. A lost create is found again by its
+  // description marker (existingChild), not made twice.
+  if (items.length) updateState(slug, st => {
+    if (!st.beads) return;
+    const p = st.beads.pending || [];
+    st.beads = { ...st.beads, pending: [...p, ...items.filter(it => !p.some(q => key(q) === key(it))).map(({ n, action }) => ({ n, action }))] };
+  });
   const children = { ...(st0.beads.children || {}) };
   const failedInc = new Set();
   const out = [];
