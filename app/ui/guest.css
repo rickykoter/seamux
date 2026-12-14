@@ -239,6 +239,9 @@ body {
 .guest-chat .chat-resume,
 .guest-chat .chat-remote-act,
 .guest-chat .chat-cmdbtn { display: none; }
+/* An unknown event's line is the host's (the share sends it empty), so its
+   Show raw fold would open on nothing. */
+.guest-chat .chat-unknown .chat-raw-box { display: none; }
 /* A watcher: no composer, and the card answers shown but not pressable. */
 .guest-ro .chat-compose { display: none; }
 .guest-ro :is(.chat-choice, .chat-opt, .chat-other, .chat-pin-deny, .chat-pin-more, .chat-stop, .chat-q-send, .chat-q-x) {

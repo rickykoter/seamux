@@ -52,7 +52,7 @@ if (tool === "Read" || tool === "Grep" || tool === "Glob" || tool === "Bash") {
     const slug = t.slugs.length === 1 ? t.slugs[0] : "?";
     process.stderr.write(`deep-plan gate [${slug}]: that names a plan's sealed scenarios, which the building session does not read. ` +
       `It is refused, and the attempt is logged (the plan's access log, or the shared one). deep-plan scenarios list ${slug === "?" ? "<slug>" : slug} gives their titles; ` +
-      `a check of kind scenarios runs the judge on them.\n`);
+      `a check of kind scenarios runs the judge on them; deep-plan search <words> finds plans and notes on a topic without reading them.\n`);
     process.exit(2);
   }
   if (tool !== "Bash") process.exit(0);

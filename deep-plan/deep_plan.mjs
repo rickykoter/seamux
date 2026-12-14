@@ -4898,6 +4898,44 @@ function notesCmd(args, flags) {
   }
 }
 
+// ---------------------------------------------------------------- search
+// `deep-plan search <words…> [--all] [--json]`: whether a plan or a note on
+// this machine already covers a topic, before planning it again. A plan
+// matches when every word is in its slug, title or prose (context, simpler,
+// deliverables, decisions, non-goals), case ignored; a note when every word
+// is in its text (--all adds closed notes). It reads plan state and the
+// archived spec's prose only: never the quiz, its key or the sealed
+// scenarios, so a search goes where a find over the state folder can't.
+const SEARCH_FIELDS = spec => ({
+  title: spec.title,
+  context: spec.context,
+  simpler: spec.simpler,
+  deliverables: (spec.deliverables || []).map(d => [d.title, d.body].join(" ")),
+  decisions: (spec.decisions || []).map(d => [d.decision, d.why].join(" ")),
+  nonGoals: (spec.nonGoals || []).map(n => (typeof n === "string" ? n : [n.goal, n.text, n.later].join(" "))),
+});
+function searchCmd(args, flags) {
+  const words = args.map(w => w.toLowerCase().trim()).filter(Boolean);
+  if (!words.length) die("search <words…> [--all] [--json]");
+  const flat = v => (Array.isArray(v) ? v.map(flat).join(" ") : v == null ? "" : String(v));
+  const has = text => { const t = flat(text).toLowerCase(); return words.every(w => t.includes(w)); };
+  const plans = [];
+  for (const st of allStates()) {
+    if (!st || !st.slug) continue;
+    const fields = { slug: st.slug, ...SEARCH_FIELDS(planSpec(st.slug)) };
+    if (!has(Object.values(fields))) continue;
+    // Where the words are: each field holding all of them, else "across fields".
+    const where = Object.keys(fields).filter(k => has(fields[k]));
+    plans.push({ slug: st.slug, phase: st.phase || "", title: fields.title || "", root: st.root || "", where: where.length ? where : ["across fields"] });
+  }
+  const notes = allNoteRows().filter(r => (flags.all || !r.closed) && has(r.text))
+    .map(r => ({ id: r.id, plan: r.file, inc: r.inc ?? null, closed: !!r.closed, text: r.text }));
+  if (flags.json) { say(JSON.stringify({ plans, notes }, null, 2)); return; }
+  if (!plans.length && !notes.length) { say(`nothing matches ${words.join(" ")}`); return; }
+  for (const p of plans) say(`${p.slug}  ${p.phase}  ${p.title}  (in ${p.where.join(", ")}${p.root ? `; ${path.basename(p.root)}` : ""})`);
+  for (const n of notes) say(`${n.id}  note on ${n.plan}${n.inc == null ? "" : " inc " + n.inc}${n.closed ? "  [closed]" : ""}  ${n.text.length > 140 ? n.text.slice(0, 139) + "…" : n.text}`);
+}
+
 // ---------------------------------------------------------------- intake
 // `deep-plan intake <link>`: an issue, PR, failed run or Jira key gathered
 // into a seed the agent drafts a bug-lane plan from (lib/intake.mjs).
@@ -8212,6 +8250,9 @@ const HELP = `deep-plan — plan as artifact, gate per increment
              [--plan <slug>]                  (--plan: the plan whose file holds it)
   notes [--all] [--plan <slug>] [--json]      open notes of every plan in this repo
                                               (--all adds closed ones)
+  search <words…> [--all] [--json]            plans and notes on this machine that mention
+                                              every word (--all adds closed notes); never
+                                              reads a quiz, a key or the sealed scenarios
   ship <slug> [--dry-run] [--json]            after deliver: open the PR (auto-pr) or merge it
                                               (auto-merge) as the base branch's policy allows,
                                               or say what it waits on (--at DIR for a worktree)
@@ -8312,7 +8353,7 @@ const BUILTIN_VERBS = new Set([
   "render", "rehydrate", "validate", "adr", "export-artifact", "attach-artifact",
   "grade", "status", "go", "start", "done", "reset", "block", "check", "obs",
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
-  "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "scenarios", "ship", "watch", "policy", "pack", "ci",
+  "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "search", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
   "intake", "handoff", "retro", "land", "seamux",
 ]);
@@ -8681,6 +8722,7 @@ switch (cmd) {
   // word counts, so a mistyped id is refused as no note, not filed as one.
   case "note": args[0] === "close" && /^n[0-9a-f]{1,16}$/i.test(args[1] || "") ? noteCloseCmd(args.slice(1), flags) : noteCmd(args, flags); break;
   case "notes": notesCmd(args, flags); break;
+  case "search": searchCmd(args, flags); break;
   case "lesson": lessonCmd(args, flags); break;
   case "intake": intakeCmd(args, flags); break;
   case "scenarios": scenariosCmd(args, flags); break;

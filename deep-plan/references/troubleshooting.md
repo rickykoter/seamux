@@ -5,6 +5,7 @@ Symptoms keyed on the engine's real error strings.
 | symptom | cause |
 |---|---|
 | `deep-plan gate [slug]: No increment is authorized` | working ahead of the go-ahead — ask, then `deep-plan go <slug> next` |
+| `deep-plan gate [slug]: that names a plan's sealed scenarios` | the command reached deep-plan's state folder, even a `find` or `grep` looking for something else: `deep-plan search <words>` says whether a plan or note covers a topic, and `scenarios list <slug>` gives the titles |
 | `go refused: waits on <parent> increment N` | the family's parent has not landed what this workstream's `after` names; ask the human (`go --force` overrides, logged) |
 | `spec refused — family: … already belongs to family …` | a plan joins at most one family; drop it from one parent |
 | `spec refused — family: roots collide` | two members share a worktree or one sits inside another; give each its own worktree |

@@ -42,6 +42,10 @@ try {
     await expect(page.locator(".guest-chat").getByText("Which colour do you want?").first()).toBeVisible();
     await expect(page.locator(".chat-opt", { hasText: "Green" }).first()).toBeVisible();
   });
+  await step("an unknown event shows as one quiet row, with no Show raw to open on nothing", async () => {
+    await expect(page.locator(".guest-chat .chat-unknown").first()).toBeVisible();
+    await expect(page.locator(".guest-chat .chat-unknown .chat-raw-link")).not.toBeVisible();
+  });
   await step("a message sent from the composer reaches the relay with Sam's name", async () => {
     const box = page.getByLabel("Message Claude");
     await expect(box).toBeVisible();

@@ -857,7 +857,9 @@ export class NativeTerm {
     const css = getComputedStyle(this.el);
     // Matches wear the accent (the focus role), not amber: a match is not a
     // call. A tint of it marks every match, the full colour the current one.
-    const raw = css.getPropertyValue("--accent").trim();
+    // As #rrggbb: the built CSS can shorten it to #rgb (Vite 8's minifier).
+    const short = css.getPropertyValue("--accent").trim();
+    const raw = /^#[0-9a-f]{3}$/i.test(short) ? "#" + [...short.slice(1)].map((x) => x + x).join("") : short;
     const accent = /^#[0-9a-f]{6}$/i.test(raw) ? raw : matchMedia("(prefers-color-scheme: dark)").matches ? "#7fbbb3" : "#2a8079";
     const opts = {
       incremental: fresh && next,
