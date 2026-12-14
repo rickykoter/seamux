@@ -11381,7 +11381,7 @@ if (want("scenarios: the judge answers each check")) {
   fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
   fs.writeFileSync(path.join(R, "a"), "");
   execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
-  const FLOG = path.join(OUT, "calls.jsonl"), FPLAN = path.join(OUT, "plan.json"), FSPLIT = path.join(OUT, "split.json");
+  const FLOG = path.join(OUT, "calls.jsonl"), FPLAN = path.join(OUT, "plan.json"), FSPLIT = path.join(OUT, "split.json"), FREV = path.join(OUT, "revise.json");
   const FAKE = path.join(TMP, "jc-claude");
   // The fake judge answers from plan.json: each entry's files are written
   // in the evidence folder, and its evidence and checks name them.
@@ -11392,6 +11392,7 @@ const tools = args[args.indexOf("--tools") + 1];
 fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ tools, prompt: input, schema: args[args.indexOf("--json-schema") + 1] || "" }) + "\\n");
 let out;
 if (/You turn acceptance scenarios into checklists/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FSPLIT)}, "utf8"));
+else if (/You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREV)}, "utf8"));
 else {
   let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
   const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
@@ -11503,6 +11504,32 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   const a2 = fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
   ok("checklist judge: once the split is rejected, the scenario is judged by its score and no split is proposed again",
     a2.length === b2 + 1 && !/into checklists/.test(a2[a2.length - 1].prompt) && last().scores.find(x => x.id === "s6").score === 0.9, r.stdout);
+  // A writer that does not finish is not asked again by every check run
+  // (delivery review f2); scenarios revise --checklist asks at once.
+  lib(`const d = S.readScenarios("jc"); d.scenarios.push({ id: "s7", title: "Older one", body: "STEPS-7", expect: "FREE-7 one and two" }); S.saveScenarios("jc", d); console.log("1")`);
+  fs.writeFileSync(FSPLIT, "not json");
+  fs.writeFileSync(FPLAN, JSON.stringify([...["s1", "s2", "s3", "s4"].map(id => ({ id, score: 1, checks: met(id, id === "s1" ? 5 : 3) })),
+    { id: "s6", score: 0.9, files: ["s6/run.log"] }, { id: "s7", score: 0.9, files: ["s7/run.log"] }]));
+  const splits = () => fs.readFileSync(FLOG, "utf8").trim().split("\n").filter(l => /into checklists/.test(JSON.parse(l).prompt)).length;
+  const s0 = splits();
+  r = judge("--threshold", "0.8");
+  const s1n = splits();
+  const r2 = judge("--threshold", "0.8");
+  ok("checklist judge: a split writer that did not finish is not asked again by the next check run, which says how to ask it",
+    s1n === s0 + 1 && splits() === s1n && /could not propose checklists/.test(r.stdout) && /scenarios revise jc --checklist asks it again/.test(r2.stdout) &&
+    last().scores.find(x => x.id === "s7").score === 0.9, r.stdout + r2.stdout);
+  fs.writeFileSync(FSPLIT, JSON.stringify({ splits: [{ id: "s7", why: "two facts", checks: three(7) }] }));
+  const pc = lib(`console.log(JSON.stringify(S.proposeChecklists("jc", { root: ${JSON.stringify(R)}, again: true })))`);
+  ok("checklist judge: asked again by hand, the writer runs at once and the failure is forgotten",
+    pc.changes === 1 && splits() === s1n + 1 && !lib(`console.log(JSON.stringify(S.readRevisions("jc")))`).splitFailed, JSON.stringify(pc));
+  lib(`const p = S.readRevisions("jc").proposals[0]; S.resolveProposal("jc", p.pid, false); console.log("1")`);
+  // A reviser's free expect for a scenario with checks is no change (delivery review f1).
+  lib(`S.markStale("jc", { why: "probe amend", changed: ["x"] }); console.log("1")`);
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", expect: "FREE-NEW", why: "w" }, { action: "edit", id: "s6", expect: "FREE-6 changed", why: "w" }] }));
+  const rv = lib(`console.log(JSON.stringify(S.reviseScenarios("jc", { root: ${JSON.stringify(R)} })))`);
+  const props = lib(`console.log(JSON.stringify(S.readRevisions("jc").proposals || []))`);
+  ok("checklist judge: the reviser's free expect for a scenario with checks is dropped, and one for a free scenario stays",
+    Array.isArray(props) && props.length === 1 && props[0].id === "s6" && props[0].expect === "FREE-6 changed", JSON.stringify([rv, props]));
 }
 
 // A miss the judge blames on the world it was given is harness; on a

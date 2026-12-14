@@ -1522,6 +1522,10 @@ export function reviseScenarios(slug, { root, model } = {}) {
       // It is held to the rules a split is: an unusable one is no change.
       const ck = fitChecks(c.checks);
       if (ck.length && !checkErrors(ck, c.id || "add").length) { fields.checks = ck; delete fields.expect; }
+      // A scenario with checks keeps them: a free expect proposed for it
+      // alone could never be saved (review f1), so it is no change.
+      const was = c.action === "edit" && doc.scenarios.find(x => x.id === c.id);
+      if (was && hasChecks(was) && !fields.checks) delete fields.expect;
       if (typeof c.harness === "string" && c.harness.trim() && (c.harness.trim() === "default" || harnessOf(cfg, c.harness.trim()))) fields.harness = c.harness.trim();
       if (cleanBasis(c.basis)) fields.basis = cleanBasis(c.basis);
       const cf = clampFrom(c.from, planIncrements(slug));
@@ -1599,12 +1603,18 @@ export function splitPrompt({ approved, scenarios, harnesses = "" }) {
 }
 // Have the writer propose splits for the plan's unsplit scenarios. Returns
 // {changes: n}, {changes: 0, none: true} when nothing is left to split,
-// {busy: true} while other revisions wait, or {error}.
-export function proposeChecklists(slug, { root, model } = {}) {
+// {busy: true} while other revisions wait, or {error}. A writer that did
+// not finish is not asked again by a check run for a day (each try can
+// take 15 minutes); `again` (scenarios revise --checklist) asks at once.
+export const SPLIT_RETRY_MS = 24 * 3600 * 1000;
+export function proposeChecklists(slug, { root, model, again = false } = {}) {
   const r = readRevisions(slug);
   if (r.stale) return { busy: true };
   const todo = unsplit(slug);
   if (!todo.length) return { changes: 0, none: true };
+  const failed = r.splitFailed;
+  if (!again && failed && Date.now() - Number(failed.at || 0) < SPLIT_RETRY_MS)
+    return { error: `the writer did not finish ${new Date(failed.at).toISOString().slice(0, 16).replace("T", " ")} (${String(failed.error || "").slice(0, 200)}); deep-plan scenarios revise ${slug} --checklist asks it again` };
   const cfg = scenariosConfig(root);
   if (cfg.errors.length) return { error: cfg.errors.join("; ") };
   const m = model || cfg.writer || WRITER_MODEL;
@@ -1618,7 +1628,11 @@ export function proposeChecklists(slug, { root, model } = {}) {
   try {
     const out = runClaude({ prompt: splitPrompt({ approved: approvedPlan(slug), scenarios: todo, harnesses: harnessesText(cfg) }),
       model: m, tools: [], cwd, env: headlessEnv(pe.env), schema: SPLIT_SCHEMA, timeoutS: 900 });
-    if (!out.ok) { undo(); return { error: `the writer did not finish: ${out.error}` }; }
+    if (!out.ok) {
+      undo();
+      writeRevisions(slug, { ...readRevisions(slug), splitFailed: { at: Date.now(), error: String(out.error || "").slice(0, 300) } });
+      return { error: `the writer did not finish: ${out.error}` };
+    }
     const ids = new Map(todo.map(s => [s.id, s]));
     const draft = crypto.randomBytes(3).toString("hex");
     const proposals = [];
@@ -1629,7 +1643,7 @@ export function proposeChecklists(slug, { root, model } = {}) {
       if (checkErrors(checks, c.id).length) continue;
       proposals.push({ pid: `p${proposals.length + 1}-${draft}`, action: "edit", id: s.id, checks, split: true, why: String(c.why || "").slice(0, 600) });
     }
-    const now = readRevisions(slug);
+    const { splitFailed: _f, ...now } = readRevisions(slug);
     if (!sameEpisode(now.stale, stale)) return { error: "the plan was amended while the writer split the scenarios: the next check asks again" };
     // Asked once at this text, split or not.
     const asked = { ...(now.asked || {}), ...Object.fromEntries(todo.map(s => [s.id, scenarioSha(s)])) };

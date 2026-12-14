@@ -6674,7 +6674,7 @@ function scenariosCmd(args, flags) {
       if (now.stale) { for (const l of staleLines(slug, now)) say(l); say(`answer those first; then deep-plan scenarios revise ${slug} --checklist`); return; }
       if (!SCN.unsplit(slug).length) { say(`every scenario of ${slug} has a checklist, or one was declined or already proposed at its current text: nothing to split`); return; }
       console.error(`deep-plan: the writer splits ${slug}'s scenarios into checklists (a headless run, with its own tokens)…`);
-      const r = SCN.proposeChecklists(slug, { root: st.root, model: opt("--model") });
+      const r = SCN.proposeChecklists(slug, { root: st.root, model: opt("--model"), again: true });
       if (r.error) die(r.error);
       const fresh = readState(slug);
       if (fresh) { log1(fresh, `scenarios: the writer proposed ${r.changes} checklist split(s)`); writeState(fresh); }
