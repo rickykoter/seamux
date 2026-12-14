@@ -80,7 +80,9 @@ answers on the page: accept and the scenario judges by its checks from
 then on, reject and it keeps its one expectation and its score.
 `deep-plan scenarios revise <slug> --checklist` asks the writer at once.
 A scenario the writer could not split is not asked about again until its
-text changes. Closed plans are never touched.
+text changes. When the writer itself does not finish, the scenarios are
+judged as they are, and check runs do not ask it again for a day;
+`scenarios revise --checklist` asks it at once. Closed plans are never touched.
 
 ### Which increment a scenario belongs to
 
