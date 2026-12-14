@@ -190,9 +190,22 @@
       body:has(#bosun:not([hidden])) #deck > [data-deck="bosun"] { display: flex; }
       body:has(#doctor:not([hidden])) #deck::before { display: none; }
       #here[hidden], body:has(#dock[hidden]) #here { display: none; }
-      #here > i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent); box-shadow: inset 0 0 0 1px var(--ws, var(--muted)); }
-      #here.near > i { background: transparent; box-shadow: inset 0 0 0 2px var(--ws); }
       #here > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* A workspace's mark, wherever it shows (the bar's #here, the pane's
+         header, the Wake): a small swallow-tailed flag in its colour, never a
+         dot or a ring, which are states. Its pattern (tiles.ts flagOf: plain,
+         band, hoist, cross) parts two that share a colour; the cut is the
+         colour's own dark. With no colour it is a faint grey flag. */
+      #here > i, .sheet-ws-dot, .w-ws-dot {
+        flex: none; width: 12px; height: 10px; border-radius: 0; box-shadow: none;
+        --f: var(--ws, color-mix(in oklab, var(--muted) 45%, transparent)); --cut: color-mix(in oklab, var(--f) 42%, #000);
+        background: var(--f); clip-path: polygon(0 0, 100% 0, 68% 50%, 100% 100%, 0 100%);
+      }
+      #here[data-flag="1"] > i, .sheet[data-flag="1"] .sheet-ws-dot, .w-ws-dot[data-flag="1"] { background: linear-gradient(var(--f) 0 34%, var(--cut) 34% 66%, var(--f) 66%); }
+      #here[data-flag="2"] > i, .sheet[data-flag="2"] .sheet-ws-dot, .w-ws-dot[data-flag="2"] { background: linear-gradient(to right, var(--cut) 0 36%, var(--f) 36%); }
+      #here[data-flag="3"] > i, .sheet[data-flag="3"] .sheet-ws-dot, .w-ws-dot[data-flag="3"] {
+        background: linear-gradient(transparent 0 40%, var(--cut) 40% 60%, transparent 60%), linear-gradient(to right, var(--f) 0 26%, var(--cut) 26% 44%, var(--f) 44%);
+      }
       #conn::before {
         content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
         margin-right: 6px; vertical-align: 1px; background: var(--muted);
@@ -481,15 +494,10 @@
       .sheet-chat-tools { display: flex; flex-wrap: nowrap; align-items: center; gap: 1px; flex: none; }
       .sheet-chat-sep { flex: none; width: 0; height: 16px; margin: 0 1px; border-left: 1px solid var(--line); }
       /* The workspace's swatch leads the row (its name is in the window's
-         bar, #here). A rounded square, not a dot: the dots on the tabs are states. */
+         bar, #here). A small flag, not a dot: the dots on the tabs are states. */
       .sheet-ws {
         display: inline-flex; align-items: center; flex: none; min-height: 24px; padding: 0 4px 0 1px; border-right: 1px solid var(--line);
       }
-      .sheet-ws-dot {
-        flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--ws, transparent);
-        box-shadow: inset 0 0 0 1px var(--ws, var(--muted));
-      }
-      .sheet.ws-near-attend .sheet-ws-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--ws); }
       /* Plan family switcher chip in the toolbar (replaces the full-width strip when a pane is open). */
       .sheet-kin-wrap { display: inline-flex; align-items: center; flex: none; }
       .sheet-kin-wrap[hidden] { display: none; }

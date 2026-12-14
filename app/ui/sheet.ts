@@ -4,7 +4,7 @@ import { reflow } from "./reflow";
 
 /** What a refusal the person can override starts with (chat_app.rs CONFIRM). */
 const CONFIRM = "confirm: ";
-import { nearAttend, type Frame as WallFrame, type Tile } from "./tiles";
+import { flagOf, nearAttend, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
 import { splitter } from "./splitter";
@@ -1737,8 +1737,10 @@ export class Sheet {
     // The window's bar names it too, where it never gives way (index.html #here).
     const here = document.getElementById("here");
     const name = ws ? this.tiles.find((t) => t.workspace === ws)?.workspace_title ?? "" : "";
+    this.el.dataset.flag = String(flagOf(name));
     if (here) {
       here.hidden = !name;
+      here.dataset.flag = String(flagOf(name));
       if (hex) here.style.setProperty("--ws-raw", hex);
       else here.style.removeProperty("--ws-raw");
       here.classList.toggle("near", !!hex && nearAttend(hex));

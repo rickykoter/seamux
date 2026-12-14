@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Sheet, Shown } from "./sheet";
 import { openElsewhere } from "./panelinks";
-import { nearAttend } from "./tiles";
+import { flagOf, nearAttend } from "./tiles";
 import { dotsMenu, type MenuItem, type TuckRow } from "./tuck";
 import { fileUrl, mediaOf, PREVIEW, previewable, thumbUrl, Viewer } from "./wakeview";
 import { age, badgeOf, byUrl, groupOf, type Group, type Pr } from "./prs";
@@ -583,6 +583,8 @@ export class Wake {
     else this.swatch.style.removeProperty("--ws-raw");
     this.swatch.classList.toggle("none", !hex);
     this.swatch.classList.toggle("near", !!hex && nearAttend(hex));
+    const nameOfWs = (dir: string) => this.data.workspaces.find((w) => w.ws === dir)?.name ?? dir.split("/").pop() ?? dir;
+    this.swatch.dataset.flag = String(flagOf(nameOfWs(this.ws)));
     const away = this.picked && !!this.askedDir && this.ws !== this.askedDir;
     this.back.hidden = !away;
     if (away) {
@@ -595,6 +597,7 @@ export class Wake {
       if (home) dot.style.setProperty("--ws-raw", home);
       dot.classList.toggle("none", !home);
       dot.classList.toggle("near", !!home && nearAttend(home));
+      dot.dataset.flag = String(flagOf(mine));
       this.back.replaceChildren(document.createTextNode(`${shown}'s Wake · back to `), dot, document.createTextNode(mine));
       this.back.title = `Show ${mine}'s Wake, the workspace open beside it`;
     }

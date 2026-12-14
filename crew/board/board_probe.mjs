@@ -462,8 +462,8 @@ const h = els.rows.innerHTML;
 // h is Amber, so its card is also .near (a double ring, intent.js); t is
 // Blue, which is not.
 checks.push(["the current workspace's card is marked, and an amber-ish colour is .near",
-  /class="row running here owned near" data-id="h"/.test(h) &&
-  /class="row running owned" data-id="t"/.test(h)]);
+  /class="row running here owned near fl\d" data-id="h"/.test(h) &&
+  /class="row running owned fl\d" data-id="t"/.test(h)]);
 checks.push(["exactly one card is marked", (h.match(/ here /g) || []).length === 1]);
 
 // Every card folds. Unfolded to start: the tiers that ask something of you.
@@ -544,8 +544,20 @@ checks.push(["fold: a card folded by hand stays folded when it starts waiting on
 }
 els.rows.attrs["data-fold"] = "{}";
 
+// The flag's pattern is the name's hash, the same one the app's flagOf
+// (app/ui/tiles.ts) takes, so a worktree flies one flag everywhere.
+{
+  const hashOf = (n) => { let x = 0; for (let i = 0; i < n.length; i++) x = (x * 31 + n.charCodeAt(i)) % 100003; return x % 4; };
+  const tiles = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "ui", "tiles.ts"), "utf8");
+  const names = ["checkout-flow", "coupons-api", "search-index", "docs-copy"];
+  render({ rows: names.map((n, i) => ({ id: "f" + i, name: n, kind: "running", said: "", chips: [], color: "#1565C0", ref: "w" + i })), quiet: "" });
+  const fr = els.rows.innerHTML;
+  checks.push(["a card's flag pattern is its name's hash, as the app's flagOf takes it",
+    names.every((n, i) => new RegExp('class="row running owned fl' + hashOf(n) + '[^"]*" data-id="f' + i + '"').test(fr)) &&
+    /s = \(s \* 31 \+ name\.charCodeAt\(i\)\) % 100003;\s*return s % 4;/.test(tiles)]);
+}
 checks.push(["the worktree's Peacock colour rides on the row",
-  /class="row wilt owned( fd open)?"/.test(f) && f.includes('style="--own:#1565C0"')]);
+  /class="row wilt owned fl\d( fd open)?"/.test(f) && f.includes('style="--own:#1565C0"')]);
 
 // A row with none of these must not emit empty containers.
 render({ rows: [{ id: "b", name: "bare", kind: "running", badge: "", said: "",
@@ -809,7 +821,7 @@ const qo = els.rows.innerHTML;
 checks.push(["a quiet row is one line: no dial, said, or footer until unfolded",
   !/class="(dial|said|feed)/.test(qo) && (qo.match(/class="top jumps"/g) || []).length === 2 &&
   !/<div class="chips">/.test(qo) && !/ open"/.test(qo) &&
-  /class="row quiet owned fd"[^]*<div class="top jumps" data-a="jump"[^>]*><button type="button" class="caret" data-a="fold"[^]*<div class="fold"><div class="foot( one)?"><span class="branch"/.test(qo) &&
+  /class="row quiet owned fl\d fd"[^]*<div class="top jumps" data-a="jump"[^>]*><button type="button" class="caret" data-a="fold"[^]*<div class="fold"><div class="foot( one)?"><span class="branch"/.test(qo) &&
   !/class="cost|class="wk/.test((qo.match(/<div class="fold">[^]*?<\/div><\/div>/) || [""])[0]) &&
   /class="row quiet" data-id="q2"[^]*?<div class="top jumps" data-a="jump"/.test(qo) && !qo.split('data-id="q2"')[1].includes("fold")]);
 // Its chips stay, as ghosts on that line -- except jump, which the row itself
@@ -855,14 +867,14 @@ checks.push(["tier rules style a row's own head, never its children's",
   !/\.(attend|running|wilt|done|quiet) \.(badge|top|nm|cost|chips|dial)\b/.test(css)]);
 
 // No edge stripe and no dot: a dot beside the name or the branch read as one
-// more state. The worktree colour is a small square before the name on every
+// more state. The worktree colour is a small flag before the name on every
 // card it owns (the Dock sweep's one status voice: no wash across the card in
 // a status hue); the row you stand in wears the focus ring, the same on every card.
-checks.push(["the worktree colour draws no dot, stripe or wash: a square before the name; the row you stand in wears the focus ring",
+checks.push(["the worktree colour draws no dot, stripe or wash: a flag before the name; the row you stand in wears the focus ring",
   !/class="own"/.test(qo) && !/\.own\{/.test(css) &&
   !/inset\s+\d+px\s+0\s+0\s+0\s+var\(--own\)/.test(css) &&
   !/\.row\.owned,[^{]*\{[^}]*radial-gradient/.test(css) &&
-  /\.row\.owned>\.top>\.nm::before[^{]*\{[^}]*border-radius:2px;background:var\(--own-r\)/.test(css) &&
+  /\.row\.owned>\.top>\.nm::before[^{]*\{[^}]*background:var\(--own-r\);\s*clip-path:polygon\(/.test(css) &&
   /\.row\.here\{box-shadow:0 0 0 2px var\(--focus\)\}/.test(css)]);
 // A workspace that arrives after the first push blooms its colour once; the
 // first push marks nothing fresh, nor a family's child or a card the page has

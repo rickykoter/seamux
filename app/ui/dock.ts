@@ -186,6 +186,21 @@ export class DockView {
       if (d?.crew === "tuck" && typeof d.ws === "string" && d.ws && lvl) {
         void setLevel(d.ws, typeof t?.name === "string" ? t.name : d.ws, lvl, this.levels[d.ws], until);
       }
+      // The board's ⋯ colour row: the worktree wears that palette colour
+      // (crew-color set, as /color in a chat), on the board, here and in
+      // VS Code. The next frame draws it.
+      const c = d as { color?: unknown; name?: unknown } | null;
+      if (d?.crew === "color" && typeof d.ws === "string" && d.ws && typeof c?.color === "string" && /^[A-Za-z]+$/.test(c.color)) {
+        const tile = this.tiles.find((x) => x.workspace === d.ws && (x.cwd || x.root));
+        const nm = typeof c.name === "string" ? c.name : d.ws;
+        if (!tile) say(`Couldn't recolour ${nm}: no pane works in its folder`, undefined, true);
+        else {
+          void invoke("chat_color", { cwd: tile.cwd || tile.root, name: c.color }).then(
+            () => say(`${nm} is ${c.color} now`),
+            (err) => say(`${nm} kept its colour: ${String(err)}`, undefined, true),
+          );
+        }
+      }
       // The board's "Resume when the limit resets" (its ⋯ menu) and the armed chip's disarm.
       const u = d as { on?: unknown; name?: unknown } | null;
       if (d?.crew === "resume" && typeof d.ws === "string" && d.ws && typeof u?.on === "boolean") {
@@ -365,7 +380,7 @@ export class DockView {
    *  `peek`: ⌘. brought it here, so its card opens for the visit only. */
   private tell(): void {
     const peek = !!this.peek && this.peek === this.ws;
-    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", "diff"], peek, sprite: sprite.get() });
+    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", "diff", "color"], peek, sprite: sprite.get() });
   }
 
   /** The board's diff chip (its can list says diff): a lookout

@@ -4,7 +4,8 @@
 //! The registry is `$XDG_CACHE_HOME/cmux-crew/colors/<md5 of root>`, one
 //! shell-sourceable KEY=value file per worktree, and is the source of truth:
 //! an existing entry wins, and allocation prefers the root's hashed color,
-//! else the least-used of the sixteen. Peacock's keys go into
+//! else the least-used, both among the six colors clear of the status hues
+//! (SAFE). `set` still takes any of the sixteen. Peacock's keys go into
 //! `<root>/.vscode/settings.json`. A deep-plan family is the one recolor:
 //! children take shades of the parent and keep their old color as PREV.
 //!
@@ -38,6 +39,16 @@ pub const PALETTE: [(&str, &str); 16] = [
     ("Brown", "#7B3F00"),
     ("Charcoal", "#3E4B5E"),
 ];
+
+/// The colors a new worktree may be given: those clear of the four status
+/// hues the app and the board draw state in (amber needs you, teal working,
+/// green done, red broken), so a worktree's mark never reads as a state.
+/// The other nine stay in PALETTE for `set` and for entries made before.
+pub const SAFE: [&str; 6] = ["Blue", "Indigo", "Purple", "Magenta", "Rose", "Charcoal"];
+
+fn safe(name: &str) -> bool {
+    SAFE.contains(&name)
+}
 
 fn by_hex(h: &str) -> Option<&'static str> {
     let up = h.to_uppercase();
@@ -221,7 +232,8 @@ pub fn hashed(root: &str) -> &'static str {
     PALETTE[hash_index(root)].1
 }
 
-/// The hash-preferred color when free, else the least-used one.
+/// The hash-preferred color when it is free and clear of the status hues,
+/// else the least-used of those clear of them (SAFE).
 fn pick(root: &str) -> R<(&'static str, &'static str)> {
     let mut used: Vec<(String, usize)> = Vec::new();
     let mut bump = |c: String| match used.iter_mut().find(|(k, _)| *k == c) {
@@ -235,10 +247,10 @@ fn pick(root: &str) -> R<(&'static str, &'static str)> {
     }
     let count = |h: &str| used.iter().find(|(k, _)| k == h).map(|(_, n)| *n).unwrap_or(0);
     let pref = PALETTE[hash_index(root)];
-    if count(pref.1) == 0 {
+    if safe(pref.0) && count(pref.1) == 0 {
         return Ok(pref);
     }
-    Ok(*PALETTE.iter().enumerate().min_by_key(|(i, p)| (count(p.1), *i)).map(|(_, p)| p).unwrap())
+    Ok(*PALETTE.iter().enumerate().filter(|(_, p)| safe(p.0)).min_by_key(|(i, p)| (count(p.1), *i)).map(|(_, p)| p).unwrap())
 }
 
 pub fn resolve_root(arg: Option<&str>) -> R<String> {
@@ -970,13 +982,18 @@ and never show up as a stray file on the board's dirty dot. This is the whole
 reason the Peacock half is even reasonable; if that directory were tracked, every
 colored worktree would read as modified.
 
-TWENTY WORKTREES, SIXTEEN COLORS
---------------------------------
-There is no free-slot guarantee to be had, so allocation degrades on purpose
-rather than pretending. `pick()` prefers the hash-preferred color when it is
-free — so a given worktree tends to keep its color across a prune-and-return —
-and otherwise takes the *least-used* one. Past sixteen, colors are shared as
-evenly as possible instead of piling onto whatever the hash happened to like.
+TWENTY WORKTREES, SIX COLORS TO START FROM
+------------------------------------------
+A new worktree is given one of the six colors clear of the status hues
+(Blue, Indigo, Purple, Magenta, Rose, Charcoal): the app and the board
+draw state in amber, teal, green and red, and a worktree wearing one of those
+reads as a state. `crew-color set` still takes any of the sixteen, and an
+entry made before keeps its color. There is no free-slot guarantee to be had,
+so allocation degrades on purpose rather than pretending. `pick()` prefers
+the hash-preferred color when it is free and clear — so a given worktree
+tends to keep its color across a prune-and-return — and otherwise takes the
+*least-used* clear one. Past six, colors are shared as evenly as possible;
+the app and the board tell two apart by the flag's pattern.
 
 Usage:
   crew-color assign [path]     idempotent; allocate if needed, print the hex
@@ -1049,6 +1066,32 @@ mod tests {
         assert_eq!(by_name("cyan").unwrap().0, "Aqua");
         assert_eq!(by_name(" navy ").unwrap().0, "Navy");
         assert!(by_name("chartreuse").is_none());
+    }
+
+    #[test]
+    fn safe_colors_are_palette_colors_clear_of_the_status_hues() {
+        // The status hues, in degrees: red broken, amber needs you, green
+        // done, teal working (dark and light themes' fills).
+        let status = [359.0, 43.0, 90.0, 137.0, 172.0, 184.0];
+        for name in SAFE {
+            let (_, hex) = PALETTE.iter().find(|(n, _)| *n == name).expect("in the palette");
+            let (r, g, b) = (
+                i64::from_str_radix(&hex[1..3], 16).unwrap() as f64 / 255.0,
+                i64::from_str_radix(&hex[3..5], 16).unwrap() as f64 / 255.0,
+                i64::from_str_radix(&hex[5..7], 16).unwrap() as f64 / 255.0,
+            );
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            let d = max - min;
+            let s = if max == 0.0 { 0.0 } else { d / max };
+            if s < 0.4 {
+                continue; // a grey: no hue to clash with
+            }
+            let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 } * 60.0;
+            for st in status {
+                let gap = ((h - st + 540.0) % 360.0 - 180.0).abs();
+                assert!(gap >= 20.0, "{name} ({hex}, hue {h:.0}) is {gap:.0} degrees from a status hue {st}");
+            }
+        }
     }
 
     #[test]

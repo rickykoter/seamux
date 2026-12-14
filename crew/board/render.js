@@ -918,6 +918,38 @@ function __boardRender(d, env) {
   // Whether a worktree colour sits near "needs you" amber (#dfa000, hue 43°),
   // the app's tiles.ts nearAttend: its card's ring is then a double line
   // (intent.js .row.appsel.near), so a solid amber stroke keeps one meaning.
+  // The flag's pattern (plain, band, hoist, cross), by the workspace's name,
+  // so two worktrees that share a colour still fly different flags. The app
+  // (tiles.ts flagOf) hashes the same way.
+  function flagOf(name) {
+    var s = 0;
+    for (var i = 0; i < String(name || "").length; i++) s = (s * 31 + String(name).charCodeAt(i)) % 100003;
+    return s % 4;
+  }
+  // crew-color's sixteen (crew-cli color.rs PALETTE), and which of them sit
+  // near a status hue: a menu offers all, striking those through, since a
+  // card wearing one reads as a state.
+  var PALETTE = [["Blue", "#1565C0"], ["Indigo", "#283593"], ["Purple", "#6A1B9A"], ["Magenta", "#AD1457"],
+    ["Rose", "#880E4F"], ["Charcoal", "#3E4B5E"], ["Navy", "#1A5276"], ["Red", "#C0392B"], ["Crimson", "#922B21"],
+    ["Orange", "#A04000"], ["Amber", "#7D6608"], ["Brown", "#7B3F00"], ["Olive", "#4A5C18"], ["Green", "#196F3D"],
+    ["Teal", "#006B6B"], ["Aqua", "#0E6B8C"]];
+  var SAFE = { Blue: 1, Indigo: 1, Purple: 1, Magenta: 1, Rose: 1, Charcoal: 1 };
+  // The ⋯ menu's colour row: every colour as a small flag, the card's own
+  // marked, those near a status hue struck through (still pickable).
+  function colourRow(a) {
+    // Only in the app (intent.js sends the pick only to an app that says it
+    // can), and only for a worktree crew-color has coloured.
+    if (!inApp || !/^#[0-9a-f]{6}$/i.test(a.color || "")) return "";
+    var mine = String(a.color || "").toUpperCase();
+    return '<span class="tkcl" role="presentation">Colour</span><span class="tkc" role="group" aria-label="Colour">' +
+      PALETTE.map(function (p) {
+        var near = !SAFE[p[0]];
+        var on = p[1] === mine;
+        return '<span class="tki tkcs' + (near ? " near" : "") + '" data-a="color" data-x="' + p[0] + '" role="menuitemradio" tabindex="0" aria-checked="' + on +
+          '" title="' + p[0] + (near ? ": near a status colour" : "") + '" aria-label="' + p[0] + (near ? ", near a status colour" : "") +
+          '" style="--sw:' + p[1] + '"></span>';
+      }).join("") + "</span>";
+  }
   function nearAttend(hex) {
     // #rgb, #rgba, #rrggbb or #rrggbbaa, as the row's colour check lets through; alpha is ignored.
     var m = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(hex || "");
@@ -1043,7 +1075,7 @@ function __boardRender(d, env) {
     // Its ⋯ menu was open before this push: it stays open (intent.js keeps which).
     if (tkOpen && a.id === tkOpen) muted += " tkopen" + (tkUp ? " tkup" : "");
     return '<div class="row ' + a.kind + ripple + inert + muted + (a.selected ? " here" : "") + cls +
-      (hex ? " owned" + (nearAttend(hex) ? " near" : "") : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
+      (hex ? " owned" + (nearAttend(hex) ? " near" : "") + " fl" + flagOf(a.name) : "") + (fcls || "") + '" data-id="' + esc(a.id) + '" data-k="' + esc(fk || a.kind) + '" title="' + esc(a.name + hid) + '"' +
       (hid ? ' aria-description="' + esc(hid.slice(3)) + '"' : "") +
       (inCard ? ' data-in="' + esc(inCard) + '"' : "") +
       (hex ? ' style="--own:' + hex + '"' : "") + ">" + (ripple ? confetti(a.id, inCard ? 8 : 12) : "");
@@ -1106,8 +1138,9 @@ function __boardRender(d, env) {
     var verbs = verbsOf(a);
     var sep = '<span class="tks" role="separator"></span>';
     if (!inApp || !a.cwd) {
-      return verbs ? '<span class="tk tkv" data-a="tk" role="button" tabindex="0" title="Actions" aria-label="Actions">' + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-        '<span class="tkm">' + tkHead(a) + verbs + "</span>" : "";
+      var cr = colourRow(a);
+      return verbs || cr ? '<span class="tk tkv" data-a="tk" role="button" tabindex="0" title="Actions" aria-label="Actions">' + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
+        '<span class="tkm">' + tkHead(a) + verbs + (verbs && cr ? sep : "") + cr + "</span>" : "";
     }
     var item = function (label, x, tip) {
       return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ' role="menuitem" tabindex="0">' + label + "</span>";
@@ -1125,7 +1158,8 @@ function __boardRender(d, env) {
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
       '<span class="tkm">' + tkHead(a) + (verbs ? verbs + sep : "") + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
       (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
-      (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) + "</span>";
+      (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) +
+      (colourRow(a) ? sep + colourRow(a) : "") + "</span>";
   }
   function resumeOf(a, sep) {
     if (!a.limited && !a.armed) return "";

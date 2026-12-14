@@ -670,11 +670,30 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    shows; the arrival bloom and the wake are drawn in it. */
 .row.owned,.kids>.row.kid.owned{--own-w:oklch(from var(--own) clamp(var(--own-lo),l,var(--own-hi)) c h);
   --own-r:oklch(from var(--own) clamp(var(--ring-lo),l,var(--ring-hi)) c h)}
-/* Whose card: a small square of the worktree's colour before its name. A
-   square, never a dot (a dot reads as one more state), and nothing across
-   the card: a wash in the status hues' own colours read as a state too. */
-.row.owned>.top>.nm::before,.kids>.row.kid.owned>.kidhd>.nm::before{content:"";display:inline-block;width:8px;height:8px;
-  margin-right:7px;border-radius:2px;background:var(--own-r);vertical-align:1px}
+/* Whose card: a small swallow-tailed flag of the worktree's colour before
+   its name. A flag, never a dot or a ring (those are states), and nothing
+   across the card: a wash in the status hues' own colours read as a state
+   too. Its pattern (render.js flagOf: plain, band, hoist, cross) parts two
+   worktrees that share a colour; the cut is the colour's own dark. */
+.row.owned>.top>.nm::before,.kids>.row.kid.owned>.kidhd>.nm::before{content:"";display:inline-block;width:12px;height:10px;
+  margin-right:7px;vertical-align:0;--cut:color-mix(in oklab,var(--own-r) 42%,#000);background:var(--own-r);
+  clip-path:polygon(0 0,100% 0,68% 50%,100% 100%,0 100%)}
+.row.owned.fl1>.top>.nm::before,.kids>.row.kid.owned.fl1>.kidhd>.nm::before{background:linear-gradient(var(--own-r) 0 34%,var(--cut) 34% 66%,var(--own-r) 66%)}
+.row.owned.fl2>.top>.nm::before,.kids>.row.kid.owned.fl2>.kidhd>.nm::before{background:linear-gradient(to right,var(--cut) 0 36%,var(--own-r) 36%)}
+.row.owned.fl3>.top>.nm::before,.kids>.row.kid.owned.fl3>.kidhd>.nm::before{background:linear-gradient(transparent 0 40%,var(--cut) 40% 60%,transparent 60%),
+  linear-gradient(to right,var(--own-r) 0 26%,var(--cut) 26% 44%,var(--own-r) 44%)}
+/* The ⋯ menu's colour row: the sixteen as flags, 8 a line; the card's own
+   ringed, those near a status hue struck through. 24px targets (44 Touch). */
+.tkcl{padding:4px 9px 2px;font:var(--fs-2)/1.3 system-ui;color:var(--fg2)}
+.tkc{display:grid;grid-template-columns:repeat(8,24px);gap:3px;padding:2px 6px 4px}
+.tki.tkcs{position:relative;min-height:24px;width:24px;height:24px;padding:0;display:grid;place-items:center}
+.tki.tkcs::before{content:"";width:14px;height:12px;background:oklch(from var(--sw) clamp(var(--ring-lo,.55),l,var(--ring-hi,.75)) c h);
+  clip-path:polygon(0 0,100% 0,68% 50%,100% 100%,0 100%)}
+.tki.tkcs.near::before{background:color-mix(in oklab,oklch(from var(--sw) clamp(var(--ring-lo,.55),l,var(--ring-hi,.75)) c h) 50%,transparent)}
+.tki.tkcs.near::after{content:"";position:absolute;left:4px;right:4px;top:50%;height:1.5px;background:var(--fg);transform:rotate(-30deg)}
+.tki.tkcs[aria-checked="true"]{box-shadow:inset 0 0 0 2px var(--fg)}
+:root[data-density="touch"] .tkc{grid-template-columns:repeat(4,44px)}
+:root[data-density="touch"] .tki.tkcs{width:44px;height:44px;padding:0}
 /* A workspace made since the last push lands in its colour: once the card
    has faded in and its neighbours have slid (200ms), the wash blooms over
    the whole card once and settles to the corner. render.js marks it
