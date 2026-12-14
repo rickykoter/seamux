@@ -1178,7 +1178,8 @@ class Chat {
     this.wsEl.title = `You are in ${t.workspace_title || t.label}`;
     this.term.show(t.surface, t.view === "chat" ? { cwd: t.cwd } : undefined);
     this.term.wsColor(hexOf([t, ...this.panes].find((p) => p.color)?.color));
-    this.term.agentState(t.state, t.since);
+    // A held command needs you here too: the cursor and the cat say so.
+    this.term.agentState(t.agent && needsPerson(t) ? "needs_input" : t.state, t.since);
     this.drawPlain(t);
     this.loadSessions(t);
     // The workspace, then what Claude says the conversation is about.
