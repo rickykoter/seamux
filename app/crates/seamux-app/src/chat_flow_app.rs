@@ -324,16 +324,34 @@ pub async fn flow_finding_op(id: String, item: String, op: String, text: String)
 /// The folder of chart `id`: in the room opened from the worktree `cwd`
 /// sits in, else the only room that has it.
 fn chart_folder(home: &str, id: &str, cwd: &str) -> Option<String> {
+    chart_folder_in(home, id, cwd, false)
+}
+
+/// Whether folder `cwd` is chart room top `top` or inside it.
+fn room_holds(top: &str, cwd: &str) -> bool {
+    !cwd.is_empty() && (cwd == top || cwd.starts_with(&format!("{}/", top.trim_end_matches('/'))))
+}
+
+/// Chart `id`'s folder: in the room that holds `cwd`, else (unless
+/// `here_only`, as for a share's guest) the only room that has it.
+fn chart_folder_in(home: &str, id: &str, cwd: &str, here_only: bool) -> Option<String> {
     // An id is one folder's name, never a path: the same rule as a review id.
     if review_id_ok(id).is_err() {
         return None;
     }
     let rooms = crew_store::stores::chart_rooms(home);
     let has = |dir: &str| std::path::Path::new(dir).join(id).join("chart.json").is_file();
-    let here = rooms.iter().filter(|(_, d, t)| has(d) && !cwd.is_empty() && (cwd == t || cwd.starts_with(&format!("{}/", t.trim_end_matches('/'))))).max_by_key(|(_, _, t)| t.len());
+    let here = rooms.iter().filter(|(_, d, t)| has(d) && room_holds(t, cwd)).max_by_key(|(_, _, t)| t.len());
     let found: Vec<_> = rooms.iter().filter(|(_, d, _)| has(d)).collect();
-    here.or(if found.len() == 1 { found.first().copied() } else { None })
+    here.or(if found.len() == 1 && !here_only { found.first().copied() } else { None })
         .map(|(_, d, _)| format!("{}/{id}", d.trim_end_matches('/')))
+}
+
+/// Whether chart room `room` (its id, as a chart pane's path names it) is
+/// one that holds folder `cwd`: a share's guest reads only those.
+pub fn room_serves(room: &str, cwd: &str) -> bool {
+    let home = crew_store::paths::Paths::from_env().chartroom;
+    crew_store::stores::chart_rooms(&home).iter().any(|(r, _, t)| r == room && room_holds(t, cwd))
 }
 
 /// A chart's card, as the Wake's Charts shelf reads it (wake::chart_card),
@@ -341,9 +359,18 @@ fn chart_folder(home: &str, id: &str, cwd: &str) -> Option<String> {
 /// index has it.
 #[tauri::command]
 pub async fn flow_chart(id: String, cwd: String) -> Result<Value, String> {
+    flow_chart_in(id, cwd, false).await
+}
+
+/// flow_chart for a share's guest: only a chart in a room that holds `cwd`.
+pub async fn flow_chart_here(id: String, cwd: String) -> Result<Value, String> {
+    flow_chart_in(id, cwd, true).await
+}
+
+async fn flow_chart_in(id: String, cwd: String, here_only: bool) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = crew_store::paths::Paths::from_env().chartroom;
-        let folder = chart_folder(&home, &id, &cwd).ok_or_else(|| format!("no chart {id} in a room chartroom lists"))?;
+        let folder = chart_folder_in(&home, &id, &cwd, here_only).ok_or_else(|| format!("no chart {id} in a room chartroom lists"))?;
         let mut card = crew_board::wake::chart_card_in(&home, &folder).ok_or_else(|| format!("chart {id} could not be read"))?;
         // The id's words can match many charts' rows: look far enough for its own folder.
         let row = crew_store::read::search(&id, None, Some("chart"), 500).ok().into_iter().flatten().find(|r| r.path == folder).map(|r| r.id).unwrap_or(0);
@@ -842,6 +869,9 @@ mod tests {
         assert_eq!(chart_folder(&h, "flow", &s(&root.join("b/app"))), Some(format!("{}/flow", s(&b))));
         assert_eq!(chart_folder(&h, "flow", "/elsewhere"), None, "two rooms have it and the cwd is in neither");
         assert_eq!(chart_folder(&h, "only-a", "/elsewhere"), Some(format!("{}/only-a", s(&a))));
+        // A share's guest never gets the fallback to another workspace's room.
+        assert_eq!(chart_folder_in(&h, "only-a", "/elsewhere", true), None);
+        assert_eq!(chart_folder_in(&h, "flow", &s(&root.join("b/app")), true), Some(format!("{}/flow", s(&b))));
         assert_eq!(chart_folder(&h, "none", ""), None);
         // A path is never a chart id, even one that leads to a chart.json.
         assert_eq!(chart_folder(&h, "../a/only-a", "/elsewhere"), None);

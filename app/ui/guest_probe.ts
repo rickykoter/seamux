@@ -1,6 +1,6 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
-import { canPrompt, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, turnLostText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
+import { canPrompt, chatWatchText, isChat, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, turnLostText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
 import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
 
 let pass = 0;
@@ -165,8 +165,8 @@ ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart"
 
 // Whole prompts (plan multiplayer-prompts).
 {
-  const rw: Screen = { s: "in", id: 3, level: "read-write", name: "Sam", title: "" };
-  const ro: Screen = { s: "in", id: 4, level: "read-only", name: "Ana", title: "" };
+  const rw: Screen = { s: "in", id: 3, level: "read-write", name: "Sam", title: "", kind: "terminal" };
+  const ro: Screen = { s: "in", id: 4, level: "read-only", name: "Ana", title: "", kind: "terminal" };
   ok("prompts: a read-write guest gets the composer", canPrompt(rw));
   ok("prompts: a read-only guest doesn't", !canPrompt(ro));
   ok("prompts: nobody outside does", !canPrompt({ s: "waiting" }) && !canPrompt({ s: "out", why: "kicked" }));
@@ -194,8 +194,8 @@ ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart"
 }
 
 {
-  const rw: Screen = { s: "in", id: 3, level: "read-write", name: "Sam", title: "" };
-  const ro: Screen = { s: "in", id: 4, level: "read-only", name: "Ana", title: "" };
+  const rw: Screen = { s: "in", id: 3, level: "read-write", name: "Sam", title: "", kind: "terminal" };
+  const ro: Screen = { s: "in", id: 4, level: "read-only", name: "Ana", title: "", kind: "terminal" };
   const mine = { id: 3, name: "Sam" };
   const rins = { id: 9, name: "Rin" };
   ok("long: a prompt at the limit fits", tooLongText("x".repeat(MAX_PROMPT_BYTES)) === "");
@@ -209,6 +209,21 @@ ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart"
   ok("turn: a key without the turn names the holder and keeps the box", turnNeededText(rins).startsWith("Rin has the keys") && turnNeededText(null).startsWith("Take the keys") && turnNeededText(null).includes("box below"));
   ok("turn: losing the keys says why", turnLostText("cleared") === "The host took the keys back." && turnLostText("lapsed").includes("20 seconds") && turnLostText("released") === "");
   ok("turn: a refused claim says why", turnRefusedText("held", rins) === "Rin took the keys first." && turnRefusedText("read-only", null).includes("watch"));
+}
+
+// A shared chat (plan chat-share): the chat has its own composer and no
+// keys to take; a read-only guest is told they can only watch.
+{
+  const admitted = (kind?: string, level: "read-write" | "read-only" = "read-write") => next({ s: "waiting" }, { t: "admitted", id: 5, level, name: "Cy", kind });
+  const chat = admitted("chat");
+  const term = admitted(undefined);
+  ok("chat: admitted with kind chat is a chat", chat.s === "in" && chat.kind === "chat" && isChat(chat), chat);
+  ok("chat: no kind is a terminal, as before", term.s === "in" && term.kind === "terminal" && !isChat(term), term);
+  ok("chat: an unknown kind is a terminal", isChat(admitted("other")) === false);
+  ok("chat: no prompt composer under it", !canPrompt(chat) && canPrompt(term));
+  ok("chat: no turn button, even read-write", !turnButton(chat, null).show && turnButton(term, null).show);
+  ok("chat: a watcher is told", chatWatchText(admitted("chat", "read-only")).includes("watch"));
+  ok("chat: one who can act is told nothing", chatWatchText(chat) === "" && chatWatchText(admitted(undefined, "read-only")) === "");
 }
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);

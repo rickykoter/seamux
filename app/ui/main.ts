@@ -1,3 +1,5 @@
+// First: the chat's transport is the app's before any chat module runs (plan chat-share).
+import "./chat_transport_app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { DEFAULT_TAB, Tabs } from "./tabs";

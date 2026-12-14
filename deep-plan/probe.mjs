@@ -8879,6 +8879,42 @@ if (want("notes: side findings beside a plan's state")) {
     lib.onHumansWord([{ verb: "deliver", words: ["x", "--force"] }]) === "deliver --force" && lib.onHumansWord([{ verb: "deliver", words: ["x"] }]) === "");
 }
 
+// -------------------------------------------------- search: plans and notes by topic
+if (want("search: plans and notes by topic")) {
+  const SA = path.join(TMP, "search-repo");
+  fs.mkdirSync(SA, { recursive: true });
+  execSync("git init -q && git -c user.email=probe@deep-plan -c user.name=probe commit -q --allow-empty -m init", { cwd: SA });
+  const scli = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: ENV, cwd: SA });
+  const sjson = (...a) => { const r = scli("search", ...a, "--json"); try { return JSON.parse(r.stdout); } catch { return { err: r.stdout + r.stderr }; } };
+  cli("render", tmpSpec({ ...spec, slug: "srch-outbox", title: "Retry failed outbox deliveries with zebrawing backoff" }), "--root", SA);
+  cli("render", tmpSpec({ ...spec, slug: "srch-other", title: "Something else entirely", context: "Nothing about the topic here." }), "--root", SA);
+  scli("note", "--plan", "srch-other", "the outbox sweep skips a row with a null id");
+  let j = sjson("ZEBRAWING", "outbox");
+  ok("search: a plan matches when every word is in its slug, title or prose, case ignored",
+    Array.isArray(j.plans) && j.plans.some(p => p.slug === "srch-outbox" && p.where.includes("title")) && !j.plans.some(p => p.slug === "srch-other"), JSON.stringify(j));
+  j = sjson("outbox", "null", "id");
+  ok("search: a note matches on its text, with its plan", j.notes?.length === 1 && j.notes[0].plan === "srch-other" && !j.plans.some(p => p.slug.startsWith("srch-")), JSON.stringify(j));
+  // The quiz's options and the key are never searched: words only a quiz
+  // option holds find nothing.
+  const quizOnly = (spec.quiz || [])[0]?.options?.find(o => !JSON.stringify({ ...spec, quiz: undefined }).toLowerCase().includes(o.toLowerCase()));
+  if (quizOnly) {
+    j = sjson(...quizOnly.split(/\s+/));
+    ok("search: a quiz option's words find no plan", !j.plans.some(p => p.slug.startsWith("srch-")), JSON.stringify(j));
+  }
+  const r = scli("search", "zebrawing");
+  ok("search: the text form names the plan, its phase and where the words are", r.status === 0 && /^srch-outbox  \S+  Retry failed outbox deliveries with zebrawing backoff  \(in [^)]*title/m.test(r.stdout), r.stdout + r.stderr);
+  ok("search: no words is a usage error", scli("search").status !== 0);
+  ok("search: words nothing holds say so", /^nothing matches zzq-no-such/m.test(scli("search", "zzq-no-such").stdout));
+  // A search is a read: the gate lets it through from inside a root.
+  const g = spawnSync("bash", [path.join(HERE, "hooks", "gate.sh")], { encoding: "utf8", env: ENV,
+    input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "deep-plan search chat share" }, cwd: SA, session_id: "srch-s1" }) });
+  ok("search: the gate passes a search inside a root with nothing authorized", g.status === 0, g.stderr);
+  // It never opens the sealed folder: lib/scenarios.mjs is not imported for it.
+  const src = fs.readFileSync(path.join(HERE, "deep_plan.mjs"), "utf8");
+  const body = src.slice(src.indexOf("function searchCmd("), src.indexOf("// ---------------------------------------------------------------- intake"));
+  ok("search: searchCmd reads no sealed folder, key or quiz", body.length > 200 && !/sealed|scenario|\.key\.|quiz|KEYS_DIR/i.test(body.replace(/^\s*\/\/.*$/gm, "")), body.slice(0, 200));
+}
+
 // -------------------------------------------------- hot-path cost
 if (want("lessons: candidates, retro and .seamux/lessons.md")) {
   const G = "git -c user.email=probe@deep-plan -c user.name=probe";

@@ -156,8 +156,12 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// A folder of its own for each test: the clock alone ticks in
+    /// microseconds on macOS, so two tests side by side could share one.
     fn tmp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("scn-rs-{}-{}", std::process::id(), rand_suffix()));
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let d = std::env::temp_dir().join(format!("scn-rs-{}-{n}-{}", std::process::id(), rand_suffix()));
         fs::create_dir_all(&d).unwrap();
         d
     }

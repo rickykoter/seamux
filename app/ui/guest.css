@@ -226,3 +226,26 @@ body {
 .page-back { height: 24px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; font: var(--fs-2, 12px) -apple-system, system-ui, sans-serif; }
 .page-big-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .page-big-media { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--strip); }
+
+/* A shared chat (plan chat-share): the app's chat view in the terminal's
+   slot, its own composer at the bottom. A watcher's line sits over it, and
+   the controls a watcher can't use are not drawn. */
+.guest-chat { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.guest-chat > .chat-view { flex: 1; min-height: 0; }
+.guest-chat-watch { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--text-dim, #6e7781); border-bottom: 1px solid var(--line, #d0d7de); }
+.guest-chat-watch[hidden] { display: none; }
+/* The host's own controls: a guest's press would only be refused. */
+.guest-chat .chat-restart,
+.guest-chat .chat-resume,
+.guest-chat .chat-remote-act,
+.guest-chat .chat-cmdbtn { display: none; }
+/* An unknown event's line is the host's (the share sends it empty), so its
+   Show raw fold would open on nothing. */
+.guest-chat .chat-unknown .chat-raw-box { display: none; }
+/* A watcher: no composer, and the card answers shown but not pressable. */
+.guest-ro .chat-compose { display: none; }
+.guest-ro :is(.chat-choice, .chat-opt, .chat-other, .chat-pin-deny, .chat-pin-more, .chat-stop, .chat-q-send, .chat-q-x) {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.guest-chat-failed { margin: 24px; color: var(--text-dim, #6e7781); }

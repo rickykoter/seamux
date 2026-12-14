@@ -93,6 +93,13 @@ const WRITE_WAIT: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(30);
 /// How often the shared session is looked for: when it is gone, the share ends.
 const SESSION_LOOK: Duration = Duration::from_secs(3);
+/// How many of a chat guest's commands may run at once (plan chat-share).
+pub const CHAT_OPS_AT_ONCE: usize = 4;
+/// How many chat attaches a guest may make in ATTACH_WINDOW: each opens a
+/// relay connection and replays the chat, and a page attaches only when it
+/// loads, reconnects or reattaches.
+pub const ATTACHES_PER_WINDOW: usize = 8;
+const ATTACH_WINDOW: Duration = Duration::from_secs(10);
 
 /// The most history rows one request may ask for: the history-limit the app
 /// sets on its sessions (pty.rs).
@@ -189,6 +196,11 @@ pub struct Options {
     pub channel: Option<std::path::PathBuf>,
     /// How long the turn for raw keys lasts without a key (TURN_LAPSE).
     pub turn_lapse: Duration,
+    /// A chat pane's share (plan chat-share): guests get the chat's relay
+    /// lines and run its allowed commands (chat.rs) instead of a tmux
+    /// client. `target` is still the tmux session the relay runs in, which
+    /// says when the share's pane has gone. None: a terminal share.
+    pub chat: Option<super::chat::ChatPane>,
 }
 
 pub type Hold = Arc<dyn Fn() -> String + Send + Sync>;
@@ -231,6 +243,7 @@ impl Options {
             hold: None,
             channel: None,
             turn_lapse: TURN_LAPSE,
+            chat: None,
             target,
             ttl: Duration::from_secs(12 * 3600),
             knock_wait: Duration::from_secs(120),
@@ -1123,10 +1136,38 @@ fn handle(sh: &Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
         },
         "/ws" => upgrade(sh, conn, &req, &host),
         p if p.starts_with("/pages/") => serve_page(sh, &mut conn, p, req.headers.get("range")),
+        p if p.starts_with("/chat/") => serve_chat_asset(sh, &mut conn, p),
         p => match asset_name(p).and_then(|name| sh.opts.assets.as_ref().and_then(|a| a(&format!("assets/{name}")))) {
             Some((body, mime)) => respond(&mut conn, 200, &mime, &body),
             None => respond(&mut conn, 404, "text/plain", b"not found"),
         },
+    }
+}
+
+/// /chat/<key>/visual/<path>: a page from the chat's regattavisual scheme
+/// (a kept visual; a chart pane only while the host's extras switch is on),
+/// to an admitted guest (their key) of a chat share.
+fn serve_chat_asset(sh: &Arc<Shared>, conn: &mut TcpStream, path: &str) -> std::io::Result<()> {
+    let rest = path.trim_start_matches("/chat/");
+    let (key, rest) = rest.split_once('/').unwrap_or((rest, ""));
+    let admitted = !key.is_empty() && sh.st.lock().unwrap().guests.iter().any(|g| crew_board::server::ct_eq(key, &g.page_key));
+    if !admitted {
+        return respond(conn, 403, "text/plain", b"not admitted");
+    }
+    let Some(asset) = sh.opts.chat.as_ref().and_then(|c| c.asset.clone()) else {
+        return respond(conn, 404, "text/plain", b"not found");
+    };
+    let Some(vpath) = rest.strip_prefix("visual/") else {
+        return respond(conn, 404, "text/plain", b"not found");
+    };
+    if !super::chat::visual_allowed(vpath, sh.opts.extras.load(Ordering::SeqCst)) {
+        return respond(conn, 403, "text/plain", b"the host has not turned this on");
+    }
+    match asset(vpath) {
+        // Model-written HTML from the guest page's own origin: sandboxed
+        // to an opaque origin, so its scripts can't reach the page's token.
+        Some((body, mime)) => respond_with(conn, 200, &mime, &body, &format!("Content-Security-Policy: sandbox allow-scripts; {}\r\n", super::chat::VISUAL_CSP)),
+        None => respond(conn, 404, "text/plain", b"not found"),
     }
 }
 
@@ -1441,6 +1482,10 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
         return Ok(());
     }
 
+    if let Some(pane) = sh.opts.chat.clone() {
+        return chat_guest(sh, conn, rd, id, name, level, pane);
+    }
+
     // In: a tmux client of the guest's own.
     let ro_tmux = !level.writes() && sh.opts.tmux_read_only;
     let pty = match Pty::attach_guest(&sh.opts.target, cols, rows, ro_tmux) {
@@ -1665,6 +1710,156 @@ fn upgrade(sh: &Arc<Shared>, mut conn: TcpStream, req: &Request, host: &str) -> 
     if held {
         turn_changed(sh, "left");
     }
+    Ok(())
+}
+
+/// An admitted guest of a chat share (plan chat-share): no tmux client and
+/// no keys. The page asks to attach (`chat-attach {after, ref}`), and gets
+/// `chat-attached {ref, id}` then the relay's lines as `chat {id, line}`
+/// (chat::guest_line: no raw, no Remote Control), ending with a
+/// relay_gone line if the relay closes. `chat-op {cmd, args, ref}` runs a
+/// command (chat::run) and is answered `chat-ok {ref, result}` or
+/// `chat-refused {ref, why}`.
+#[allow(clippy::too_many_arguments)]
+fn chat_guest(sh: &Arc<Shared>, conn: TcpStream, mut rd: impl Read, id: u64, name: String, level: Level, pane: super::chat::ChatPane) -> std::io::Result<()> {
+    conn.set_read_timeout(None)?;
+    let writer = conn.try_clone()?;
+    let listed = conn.try_clone()?;
+    let (tx, rx) = sync_channel::<Out>(QUEUE);
+    std::thread::Builder::new().name("share-out".into()).spawn(move || drain(writer, rx))?;
+    let page_key = crew_board::server::token_urlsafe(24);
+    let _ = tx.try_send(Out::Text(json!({"t": "admitted", "id": id, "level": level, "name": name, "title": sh.opts.title, "pageKey": page_key, "kind": "chat"}).to_string()));
+    {
+        let mut st = sh.st.lock().unwrap();
+        if st.ended.is_some() {
+            drop(st);
+            let _ = tx.try_send(Out::Close(1000));
+            return Ok(());
+        }
+        st.guests.push(Guest { id, name: name.clone(), level, last_key: None, typing: false, out: tx.clone(), sock: listed, page_key });
+    }
+    changed(sh);
+    let me = Sender { id, name, kind: "guest".into() };
+
+    // The relay connection feeding this guest, and its attach id. A new
+    // attach ends the one before; its pump then sends nothing more.
+    let mut follower: Option<(UnixStream, Arc<AtomicBool>)> = None;
+    let mut next_attach: u64 = 0;
+    let end_follower = |f: &mut Option<(UnixStream, Arc<AtomicBool>)>| {
+        if let Some((closer, detached)) = f.take() {
+            detached.store(true, Ordering::SeqCst);
+            let _ = closer.shutdown(Shutdown::Both);
+        }
+    };
+    // Commands of this guest's still running: past CHAT_OPS_AT_ONCE the
+    // next is refused, so a guest can't fan out threads or git runs.
+    let running = Arc::new(AtomicUsize::new(0));
+    let extras = sh.opts.extras.clone();
+    let mut attaches: std::collections::VecDeque<Instant> = std::collections::VecDeque::new();
+    let mut partial = None;
+    loop {
+        match ws::read_message(&mut rd, true, &mut partial) {
+            Ok(Message::Text(t)) => {
+                let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                let rf = v["ref"].clone();
+                match v["t"].as_str().unwrap_or("") {
+                    "chat-attach" => {
+                        while attaches.front().is_some_and(|t| t.elapsed() > ATTACH_WINDOW) {
+                            attaches.pop_front();
+                        }
+                        if attaches.len() >= ATTACHES_PER_WINDOW {
+                            // The attach running now keeps running.
+                            let _ = tx.send(Out::Text(json!({"t": "chat-attached", "ref": rf, "error": super::chat::BUSY}).to_string()));
+                            continue;
+                        }
+                        attaches.push_back(Instant::now());
+                        end_follower(&mut follower);
+                        let after = v["after"].as_u64();
+                        let c = crew_core::deliver::Conn::open_after(&pane.socket, "share", after, false).and_then(|c| {
+                            c.follow()?;
+                            let closer = c.closer()?;
+                            Ok((c, closer))
+                        });
+                        let (mut c, closer) = match c {
+                            Ok(x) => x,
+                            Err(e) => {
+                                let _ = tx.send(Out::Text(json!({"t": "chat-attached", "ref": rf, "error": pages::scrub(&e)}).to_string()));
+                                continue;
+                            }
+                        };
+                        next_attach += 1;
+                        let aid = next_attach;
+                        let detached = Arc::new(AtomicBool::new(false));
+                        follower = Some((closer, detached.clone()));
+                        let _ = tx.send(Out::Text(json!({"t": "chat-attached", "ref": rf, "id": aid}).to_string()));
+                        let ptx = tx.clone();
+                        let hello = c.hello.clone();
+                        std::thread::Builder::new().name("share-chat".into()).spawn(move || {
+                            // A blocking send: a long replay waits on the
+                            // guest's writer, and a guest that stops reading
+                            // is ended by its write timeout, which ends this.
+                            let mut send = |line: Value| !detached.load(Ordering::SeqCst) && ptx.send(Out::Text(json!({"t": "chat", "id": aid, "line": line}).to_string())).is_ok();
+                            let mut open = super::chat::guest_line(hello).is_none_or(&mut send);
+                            while open {
+                                match c.line() {
+                                    Ok(l) => {
+                                        if let Some(g) = super::chat::guest_line(l) {
+                                            open = send(g);
+                                        }
+                                    }
+                                    Err(_) => {
+                                        send(json!({"op": "relay_gone"}));
+                                        break;
+                                    }
+                                }
+                            }
+                        })?;
+                    }
+                    // Only the attach it names: a stale attach's detach
+                    // leaves the newest one running.
+                    "chat-detach" if v["id"].as_u64() == Some(next_attach) => end_follower(&mut follower),
+                    "chat-detach" => {}
+                    "chat-op" => {
+                        let cmd = v["cmd"].as_str().unwrap_or("").to_string();
+                        let args = v["args"].clone();
+                        if running.fetch_add(1, Ordering::SeqCst) >= CHAT_OPS_AT_ONCE {
+                            running.fetch_sub(1, Ordering::SeqCst);
+                            let _ = tx.send(Out::Text(json!({"t": "chat-refused", "ref": rf, "why": super::chat::BUSY}).to_string()));
+                            continue;
+                        }
+                        let (otx, pane, me, done, extras) = (tx.clone(), pane.clone(), me.clone(), running.clone(), extras.clone());
+                        // Off this thread: a diff or a revert can take a while.
+                        std::thread::spawn(move || {
+                            struct Done(Arc<AtomicUsize>);
+                            impl Drop for Done {
+                                fn drop(&mut self) {
+                                    self.0.fetch_sub(1, Ordering::SeqCst);
+                                }
+                            }
+                            let _done = Done(done);
+                            let reply = match super::chat::run(&pane, level, extras.load(Ordering::SeqCst), &me, &cmd, &args) {
+                                Ok(r) => json!({"t": "chat-ok", "ref": rf, "result": r}),
+                                Err(why) => json!({"t": "chat-refused", "ref": rf, "why": pages::scrub(&why)}),
+                            };
+                            let _ = otx.send(Out::Text(reply.to_string()));
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Message::Ping(p)) => {
+                let _ = tx.try_send(Out::Pong(p));
+            }
+            Ok(Message::Binary(_)) | Ok(Message::Pong(_)) => {}
+            Ok(Message::Close(_)) | Err(_) => break,
+        }
+    }
+
+    end_follower(&mut follower);
+    let _ = tx.try_send(Out::Close(1000));
+    let _ = conn.shutdown(Shutdown::Both);
+    sh.st.lock().unwrap().guests.retain(|g| g.id != id);
+    changed(sh);
     Ok(())
 }
 

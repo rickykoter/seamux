@@ -5,7 +5,7 @@
 // owns the composer's command mode and places the cards; chat_shell.ts
 // reads commands and output with no DOM; seamux-app's chat_shell_app runs
 // them in the pane's companion shell.
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke, stream } from "./chat_transport";
 import { localShell, type Chat, type Shell } from "./chat_model";
 import { endWord, fenceCommand, History, inlineCommand, outputLines, plainOutput, sendText, took, wordsToAsk, type OutLine } from "./chat_shell";
 
@@ -134,10 +134,10 @@ export class ShellPart {
     const early: unknown[] = [];
     // This run's own channel: its lines count only while it feeds the entry.
     const mine = {};
-    const ch = new Channel<unknown>((m) => (id ? this.heard(id, m, mine) : early.push(m)));
+    const hear = (m: unknown) => (id ? this.heard(id, m, mine) : early.push(m));
     let r: { id: string; local: boolean };
     try {
-      r = await invoke<{ id: string; local: boolean }>("chat_shell_run", { surfaceId: surface, cwd, cmd, onOut: ch });
+      r = await stream<{ id: string; local: boolean }>("chat_shell_run", { surfaceId: surface, cwd, cmd }, "onOut", hear);
     } catch (e) {
       this.host.note(String(e));
       return false;
@@ -208,8 +208,7 @@ export class ShellPart {
     const src = {};
     const l: Live = { out: "", surface: this.host.surface(), local: false, src };
     this.live.set(it.id, l);
-    const ch = new Channel<unknown>((m) => this.heard(it.id, m, src));
-    void invoke<boolean>("chat_shell_follow", { id: it.id, onOut: ch }).then(
+    void stream<boolean>("chat_shell_follow", { id: it.id }, "onOut", (m) => this.heard(it.id, m, src)).then(
       (on) => {
         if (!on) {
           // Nothing here runs it (the app quit while it ran, so its end was

@@ -4,8 +4,10 @@
 //! read-only, and every join also needs the host's Allow; ws.rs is the
 //! WebSocket codec the server speaks; tunnel.rs runs the Cloudflare quick
 //! tunnel that carries guests from other networks to it; pages.rs serves the
-//! workspace's plan and review pages, read from disk, to admitted guests.
+//! workspace's plan and review pages, read from disk, to admitted guests;
+//! chat.rs is what a shared chat pane's guests see and may do (plan chat-share).
 
+pub mod chat;
 pub mod invite;
 pub mod pages;
 pub mod prompts;

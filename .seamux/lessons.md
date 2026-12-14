@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L33 -->
+<!-- next: L34 -->
 
 ## L1
 applies: **
@@ -167,3 +167,9 @@ applies: **
 from: touch-density inc 5 (retry c827ea10b), 2026-12-13
 
 When a behavior hangs on an input's sign or units (a wheel delta, natural scrolling) or on a setting (a density), the spec states it outright, per setting. When a judge's saw line shows a scenario reading the spec the other way, amend the spec and let the writer revise before the next run, instead of spending a retry.
+
+## L33
+applies: app/ui/**
+from: chat-share inc 2 (retry c7a43684c), 2026-12-14
+
+When a page check fails on main too, read the built bundle for the value the code parses before changing the runtime: minifiers shorten colors and numbers (Vite 8 writes #fff for #ffffff).

@@ -4,8 +4,7 @@
 // chat_flow_app.rs; Claude's work (amend, note, done) goes into the composer
 // as a message to edit and send. A card outlives the entry's redraws, so its
 // state (answers picked, a run going) stays while the feed streams.
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { convertFileSrc, invoke, listen } from "./chat_transport";
 import type { Item, Tool } from "./chat_model";
 import { chartRefIds, classify, newestCharts, peerOf, type Meaning } from "./chat_flow";
 import { visualHeight } from "./chat_turns_model";

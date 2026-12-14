@@ -6,7 +6,7 @@
 // finished block folds to a summary line with small tracks. The state is
 // chat_lanes_model.ts; the chat view (chat.ts) places the block and hands it
 // its own item drawing for the transcripts.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./chat_transport";
 import type { Chat, Item, Tool } from "./chat_model";
 import { toolSummary } from "./chat_model";
 import {

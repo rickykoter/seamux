@@ -4,8 +4,7 @@
 // rail and asks the Sheet (sheet.ts follow) to show the phase's page: a
 // plugin's /plan or /review page, or a surface chat_phase.ts draws. The
 // follow yields to a tab the person picked and never moves focus.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke, listen } from "./chat_transport";
 import type { Chat } from "./chat_model";
 import type { ChatView } from "./chat";
 import type { Sheet } from "./sheet";

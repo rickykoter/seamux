@@ -174,9 +174,7 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
                 return if l.surface == surface_id { Ok(view_of(&s)) } else { Err("Another pane is already shared: stop that share first.".into()) };
             }
         }
-        if let Some(why) = chat_refusal(&crew_core::status::pane_dir(), &surface_id) {
-            return Err(why);
-        }
+        let chat = chat_pane(&crew_core::status::pane_dir(), &surface_id);
         let target = seamux_app::pty::target_for(&surface_id)?.ok_or("This pane is not a local tmux session, so it can't be shared.")?;
         let mut opts = Options::new(target.clone());
         opts.on_change = Arc::new(changed);
@@ -222,6 +220,44 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
                 .and_then(|d| crew_core::bgshells::transcript_in(&d, &pane.session))
                 .or_else(|| crew_core::bgshells::transcript_of(&crew_core::py::home(), &pane.session))
         }));
+        // A chat pane (plan chat-share): guests get its relay's lines and
+        // run its allowed commands; the prompt queue, the turn and the
+        // terminal's history are not theirs.
+        if let Some(sock) = chat {
+            let cwd = crate::wall_app::last_frame().and_then(|f| f.tiles.iter().find(|t| t.surface == surface_id).map(|t| t.cwd.clone())).unwrap_or_default();
+            if cwd.is_empty() {
+                return Err("This chat's folder isn't known yet: try again in a moment.".into());
+            }
+            opts.hold = None;
+            opts.channel = None;
+            opts.transcript = None;
+            let room_cwd = cwd.clone();
+            opts.chat = Some(seamux_app::share::chat::ChatPane {
+                socket: sock,
+                surface: surface_id.clone(),
+                cwd,
+                app_op: Some(Arc::new(chat_app_op)),
+                session: Some(Arc::new({
+                    let surface = surface_id.clone();
+                    move || crew_core::status::read(&crew_core::status::pane_dir(), &surface).map(|p| p.session).filter(|s| !s.is_empty())
+                })),
+                pages: Some(Arc::new({
+                    let surface = surface_id.clone();
+                    move || pages_of(&surface)
+                })),
+                asset: Some(Arc::new(move |path: &str| {
+                    // A chart pane only from a room the shared folder is in.
+                    if let Some(rest) = path.strip_prefix("chart/") {
+                        if !crate::chat_flow_app::room_serves(rest.split('/').next().unwrap_or(""), &room_cwd) {
+                            return None;
+                        }
+                    }
+                    let req = tauri::http::Request::builder().uri(format!("regattavisual://localhost/{path}")).body(Vec::new()).ok()?;
+                    let r = crate::chat_turns_app::visual_page(&req);
+                    r.status().is_success().then(|| (r.body().clone(), "text/html; charset=utf-8".to_string()))
+                })),
+            });
+        }
         // The guest page, from the app's own bundle (vite's guest.html entry).
         if let Some(app) = app().get() {
             let app = app.clone();
@@ -559,12 +595,42 @@ pub fn share_new_links() -> Result<ShareView, String> {
     Ok(view_of(&lock()))
 }
 
-/// Why a chat pane can't be shared yet (its guests' view is chat-share's,
-/// still to come), or None for a terminal pane.
-fn chat_refusal(dir: &std::path::Path, surface: &str) -> Option<String> {
-    crew_core::deliver::chat_socket_in(dir, surface).map(|_| {
-        "This pane is a chat, and sharing a chat isn't ready yet. Open it in a terminal, then share that pane.".to_string()
-    })
+/// A chat pane's relay socket, or None for a terminal pane: the pane's
+/// record says which (L26: the record, not a guess from the tile).
+fn chat_pane(dir: &std::path::Path, surface: &str) -> Option<std::path::PathBuf> {
+    crew_core::deliver::chat_socket_in(dir, surface)
+}
+
+/// A shared chat's guest running one of the app's chat commands, with args
+/// share::chat already stamped (the pane, its folder, who). Only the
+/// commands share::chat::route sends here.
+fn chat_app_op(cmd: &str, a: serde_json::Value) -> Result<serde_json::Value, String> {
+    use tauri::async_runtime::block_on;
+    let s = |k: &str| a.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
+    let need = |k: &str| s(k).ok_or_else(|| format!("{cmd} wants {k}"));
+    match cmd {
+        "chat_refs" => block_on(crate::chat_turns_app::chat_refs(need("cwd")?)),
+        "chat_usage" => block_on(crate::chat_turns_app::chat_usage()),
+        "chat_diff" => block_on(crate::chat_turns_app::chat_diff(need("cwd")?, need("scope")?, s("before"), s("after"), s("commit"), s("session"), s("turn"))),
+        "chat_revert" => block_on(crate::chat_turns_app::chat_revert(
+            need("surfaceId")?,
+            need("cwd")?,
+            need("session")?,
+            need("turn")?,
+            need("before")?,
+            need("after")?,
+            a.get("undo").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        )),
+        "chat_run" => block_on(crate::chat_lanes_app::chat_run(need("session")?, need("task")?, s("name"))),
+        "chat_visual_put" => crate::chat_turns_app::chat_visual_put(need("html")?).map(serde_json::Value::String),
+        "chat_chart_news" => block_on(crate::chat_flow_app::chat_chart_news(need("cwd")?)),
+        "ship_view" => block_on(crate::land_watch::ship_view(need("cwd")?)),
+        "flow_plan" => block_on(crate::chat_flow_app::flow_plan(need("slug")?)),
+        "flow_review" => block_on(crate::chat_flow_app::flow_review(need("id")?)),
+        // Never the fallback to another workspace's room.
+        "flow_chart" => block_on(crate::chat_flow_app::flow_chart_here(need("id")?, need("cwd")?)),
+        _ => Err(seamux_app::share::chat::HOST_ONLY.into()),
+    }
 }
 
 #[cfg(test)]
@@ -582,13 +648,21 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_pane_is_refused_with_open_in_a_terminal_first() {
+    fn a_chat_pane_is_shared_as_a_chat_and_a_terminal_as_before() {
         let d = std::env::temp_dir().join(format!("share-chat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         crew_core::status::write(&d, &crew_core::status::Pane { view: Some("chat".into()), ..crew_core::status::Pane::new("W", "CHAT1") });
         crew_core::status::write(&d, &crew_core::status::Pane::new("W", "TERM1"));
-        assert!(chat_refusal(&d, "CHAT1").is_some_and(|w| w.contains("Open it in a terminal")));
-        assert_eq!(chat_refusal(&d, "TERM1"), None);
+        assert!(chat_pane(&d, "CHAT1").is_some());
+        assert_eq!(chat_pane(&d, "TERM1"), None);
+        // Every command share::chat sends the app is one this runs: with no
+        // args each asks for its first one, so none runs for real (L10).
+        // chat_usage takes none, so it is only routed here.
+        assert_eq!(seamux_app::share::chat::route("chat_usage"), Ok(seamux_app::share::chat::Route::App));
+        for c in ["chat_refs", "chat_diff", "chat_revert", "chat_run", "chat_visual_put", "chat_chart_news", "ship_view", "flow_plan", "flow_review", "flow_chart"] {
+            assert_eq!(seamux_app::share::chat::route(c), Ok(seamux_app::share::chat::Route::App), "{c}");
+            assert!(chat_app_op(c, serde_json::json!({})).is_err_and(|e| e.starts_with(&format!("{c} wants "))), "{c}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 
