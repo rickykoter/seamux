@@ -3,6 +3,7 @@
    narrow screens stack them. Colours are everforest.css's roles, as the
    app's index.html maps them. */
 :root {
+  --r-chip: 6px; --r-ctl: 9px; --r-surf: 14px;
   color-scheme: light dark;
   --fg: var(--role-text); --muted: var(--role-text-quiet); --bg: var(--ef-bg); --strip: var(--ef-bg-dim); --line: var(--role-line);
   --card: var(--ef-bg1); --accent: var(--role-focus); --field: var(--ef-ink);
@@ -36,14 +37,14 @@ body {
 }
 @keyframes typing { to { opacity: 0.35; } }
 #badge {
-  flex: none; height: 22px; padding: 0 9px; border-radius: 11px; display: inline-flex; align-items: center;
+  flex: none; height: 22px; padding: 0 9px; border-radius: var(--r-surf); display: inline-flex; align-items: center;
   font: 600 var(--fs-1, 11px)/1 -apple-system, system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
   border: 1px solid var(--line); color: var(--muted);
 }
 #badge[data-level="read-write"] { border-color: var(--role-attend); color: var(--role-attend-t); }
 #badge[hidden] { display: none; }
 #turn {
-  flex: none; height: 24px; padding: 0 10px; border-radius: 12px; cursor: pointer;
+  flex: none; height: 24px; padding: 0 10px; border-radius: var(--r-surf); cursor: pointer;
   font: 600 var(--fs-1, 11px)/1 -apple-system, system-ui, sans-serif;
   border: 1px solid var(--role-attend); background: transparent; color: var(--role-attend-t);
 }
@@ -67,7 +68,7 @@ body {
 #chips { display: flex; flex-wrap: wrap; gap: 4px; }
 #chips:empty, #compose-note:empty { display: none; }
 .p-chip {
-  max-width: 100%; height: 22px; padding: 0 4px 0 9px; border-radius: 11px; border: 1px solid var(--line);
+  max-width: 100%; height: 22px; padding: 0 4px 0 9px; border-radius: var(--r-surf); border: 1px solid var(--line);
   display: inline-flex; align-items: center; gap: 6px; font: 500 var(--fs-1, 11px) -apple-system, system-ui, sans-serif; color: var(--muted);
 }
 .p-chip[data-state="held"] { border-color: var(--role-attend); color: var(--role-attend-t); }
@@ -82,12 +83,12 @@ body {
 .p-chip .p-x svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; fill: none; }
 #compose-row { display: flex; gap: 6px; align-items: flex-end; }
 #prompt {
-  flex: 1; min-width: 0; min-height: 32px; max-height: 132px; resize: none; padding: 7px 10px; border-radius: 8px;
+  flex: 1; min-width: 0; min-height: 32px; max-height: 132px; resize: none; padding: 7px 10px; border-radius: var(--r-ctl);
   border: 1px solid var(--line); background: var(--card); color: var(--fg); font: var(--fs-3, 13px)/1.4 -apple-system, system-ui, sans-serif;
 }
 #prompt:focus { outline: none; border-color: var(--accent); }
 #send {
-  flex: none; height: 32px; padding: 0 14px; border-radius: 8px; border: 0; cursor: pointer;
+  flex: none; height: 32px; padding: 0 14px; border-radius: var(--r-ctl); border: 0; cursor: pointer;
   background: var(--accent); color: var(--role-on-primary, #1e2326); font: 600 var(--fs-2, 12px) -apple-system, system-ui, sans-serif;
 }
 #send:disabled { opacity: 0.5; cursor: default; }
@@ -125,7 +126,7 @@ body {
 #pages-empty[hidden], .page-head[hidden], .page-frame[hidden] { display: none; }
 .page-head { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line); }
 .page-pick {
-  min-width: 0; max-width: 70%; height: 24px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line);
+  min-width: 0; max-width: 70%; height: 24px; padding: 0 6px; border-radius: var(--r-chip); border: 1px solid var(--line);
   background: var(--card); color: var(--fg); font: var(--fs-2, 12px) -apple-system, system-ui, sans-serif;
 }
 .page-state { color: var(--muted); font-size: var(--fs-1, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -133,7 +134,7 @@ body {
 .chart-nav[hidden] { display: none; }
 .chart-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .chart-chip {
-  height: 22px; padding: 0 9px; border-radius: 11px; border: 1px solid var(--line); cursor: pointer;
+  height: 22px; padding: 0 9px; border-radius: var(--r-surf); border: 1px solid var(--line); cursor: pointer;
   background: transparent; color: var(--muted); font: 500 var(--fs-1, 11px) -apple-system, system-ui, sans-serif;
   display: inline-flex; align-items: center; gap: 5px;
 }
@@ -160,7 +161,7 @@ body {
 #card-wrap[hidden] { display: none; }
 #card {
   width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 20px;
-  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px var(--shade);
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-surf); box-shadow: 0 10px 32px var(--shade);
   animation: card-in 160ms ease-out;
 }
 @keyframes card-in { from { opacity: 0; transform: translateY(6px); } }
@@ -168,12 +169,12 @@ body {
 #card h1 { margin: 0; font-size: var(--fs-4, 15px); }
 #card p { margin: 0; color: var(--muted); }
 #card input {
-  height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--fg);
+  height: 34px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--field); color: var(--fg);
   font: inherit;
 }
 #card input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 #card .primary {
-  height: 34px; border-radius: 8px; border: 0; cursor: pointer; font: 600 var(--fs-3, 13px) -apple-system, system-ui, sans-serif;
+  height: 34px; border-radius: var(--r-ctl); border: 0; cursor: pointer; font: 600 var(--fs-3, 13px) -apple-system, system-ui, sans-serif;
   background: var(--role-primary); color: var(--role-on-primary);
 }
 .dots::after { content: "●  ●  ●"; color: var(--role-attend); letter-spacing: 2px; animation: typing 900ms ease-in-out infinite alternate; }
@@ -194,7 +195,7 @@ body {
    (plan judge-video, scenario s10). */
 .page-grid { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: max-content; gap: 12px; align-content: start; }
 .page-cell {
-  position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden;
   background: var(--card); color: var(--fg); cursor: zoom-in; text-align: left; font: var(--fs-1, 11px) -apple-system, system-ui, sans-serif;
 }
 .page-cell:hover { border-color: var(--accent); }
@@ -209,12 +210,12 @@ body {
 .ev-video { position: relative; }
 /* Its box is set before the video loads, so a scroll to the group lands
    where it will stay (scenario s11); the recording letterboxes inside. */
-.ev-video video { display: block; width: 100%; aspect-ratio: 16 / 10; max-height: 52vh; object-fit: contain; background: var(--strip); border: 1px solid var(--line); border-radius: 8px; }
+.ev-video video { display: block; width: 100%; aspect-ratio: 16 / 10; max-height: 52vh; object-fit: contain; background: var(--strip); border: 1px solid var(--line); border-radius: var(--r-ctl); }
 .ev-marks { position: relative; height: 6px; margin: 4px 0 0; }
 .ev-mark { position: absolute; top: 0; width: 2px; height: 6px; margin-left: -1px; border-radius: 1px; background: var(--accent); }
 .ev-stills { list-style: none; margin: 0; padding: 0 0 4px; display: flex; gap: 10px; overflow-x: auto; }
 .ev-stills li { flex: 0 0 150px; display: flex; flex-direction: column; gap: 4px; }
-.ev-still { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--card); cursor: pointer; }
+.ev-still { position: relative; padding: 0; border: 1px solid var(--line); border-radius: var(--r-chip); overflow: hidden; background: var(--card); cursor: pointer; }
 .ev-still:hover { border-color: var(--accent); }
 .ev-still img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; background: var(--strip); }
 .ev-step { position: absolute; left: 6px; top: 6px; padding: 2px 6px; border-radius: 999px; font: 600 var(--fs-1, 11px)/1 -apple-system, system-ui, sans-serif; background: color-mix(in srgb, var(--bg) 80%, transparent); color: var(--fg); }
@@ -223,7 +224,7 @@ body {
 /* One picture or recording, full width. */
 .page-big { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .page-big-head { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line); }
-.page-back { height: 24px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; font: var(--fs-2, 12px) -apple-system, system-ui, sans-serif; }
+.page-back { height: 24px; padding: 0 10px; border-radius: var(--r-chip); border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; font: var(--fs-2, 12px) -apple-system, system-ui, sans-serif; }
 .page-big-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .page-big-media { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--strip); }
 

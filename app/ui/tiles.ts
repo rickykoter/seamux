@@ -50,10 +50,20 @@ export type Frame = { tiles: Tile[]; error: string | null };
 export const needsPerson = (t: { agent?: string | null; state: string; held?: boolean }): boolean =>
   t.state === "needs_input" || (!!t.held && !!t.agent && t.state !== "ended");
 
+/** The pattern of a workspace's flag (0 plain, 1 band, 2 hoist, 3 cross),
+ *  by its name, so two worktrees that share a colour still fly different
+ *  flags. The board (render.js flagOf) hashes the same way. */
+export function flagOf(name: string): number {
+  let s = 0;
+  for (let i = 0; i < name.length; i++) s = (s * 31 + name.charCodeAt(i)) % 100003;
+  return s % 4;
+}
+
 /** Whether a workspace colour sits near "needs you" amber (--role-attend,
  *  #dfa000, hue 43°): Amber, Orange and Brown, Everforest's yellow.
- *  Its marks then wear the colour as an outline, never a solid square, so a
- *  solid amber mark keeps one meaning. A grey (low saturation) never is.
+ *  The ring round its card is then a double line, and the pane's focus ring
+ *  quieter, so a solid amber stroke keeps one meaning. A grey (low
+ *  saturation) never is.
  *  `hue` asks about another hue than that amber's. */
 export function nearAttend(hex: string, hue = 43): boolean {
   // #rgb, #rgba, #rrggbb or #rrggbbaa, as hexOf (sheet.ts) lets through; alpha is ignored.

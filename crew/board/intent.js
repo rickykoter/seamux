@@ -779,6 +779,16 @@ function __boardIntent(cfg) {
         }
         return;
       }
+      // The ⋯ menu's colour row: the app gives the worktree that colour
+      // (crew-color set), and the next push draws it.
+      if (t.a === "color") {
+        shutMenu();
+        if (framed() && /^[A-Za-z]+$/.test(t.x || "") && (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" color ") >= 0) {
+          var cn = row.querySelector(".nm");
+          tell({ crew: "color", ws: rid, color: t.x, name: cn ? cn.textContent : rid });
+        }
+        return;
+      }
       if (t.a === "tuck") {
         shutMenu();
         if (framed()) {

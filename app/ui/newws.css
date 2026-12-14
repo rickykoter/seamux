@@ -30,7 +30,7 @@
 .dock-tl.attend::before { background: var(--ask); }
 .dock-fold, .dock-new {
   flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; box-sizing: border-box;
-  font: inherit; font-size: var(--fs-2); color: var(--muted); background: none; border: 1px solid transparent; border-radius: 7px; cursor: pointer;
+  font: inherit; font-size: var(--fs-2); color: var(--muted); background: none; border: 1px solid transparent; border-radius: var(--r-ctl); cursor: pointer;
 }
 .dock-fold { width: 26px; padding: 0; }
 .dock-fold[hidden] { display: none; }
@@ -45,7 +45,7 @@
    three columns still start on one line, and its buttons are 44px. Their
    marks keep their size. */
 :root[data-density="touch"] .dock-band { height: calc(var(--tap) + 8px); }
-:root[data-density="touch"] :is(.dock-fold, .dock-new) { height: var(--tap); min-width: var(--tap); border-radius: 9px; }
+:root[data-density="touch"] :is(.dock-fold, .dock-new) { height: var(--tap); min-width: var(--tap); border-radius: var(--r-ctl); }
 :root[data-density="touch"] .dock-new { flex: none; padding: 0; justify-content: center; }
 /* The column grip overlaps the band's last 3px: keep the "+" clear of it. */
 :root[data-density="touch"] .dock-band { padding-right: 11px; }
@@ -59,7 +59,7 @@
 .newws-card {
   width: min(560px, calc(100vw - 32px)); max-height: 76vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
   padding: 14px 16px; margin: 0;
-  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 50px var(--shade);
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-surf); box-shadow: 0 18px 50px var(--shade);
 }
 .newws-head { display: flex; align-items: baseline; gap: 10px; }
 .newws-head b { font-size: var(--fs-4); }
@@ -70,7 +70,7 @@
 .newws-row.newws-top .newws-label { padding-top: 6px; }
 .newws-label { color: var(--muted); font-size: var(--fs-2); }
 .newws select, .newws input[type="text"], .newws textarea {
-  font: inherit; font-size: var(--fs-3); color: var(--fg); background: var(--field); border: 1px solid var(--line2); border-radius: 7px;
+  font: inherit; font-size: var(--fs-3); color: var(--fg); background: var(--field); border: 1px solid var(--line2); border-radius: var(--r-ctl);
   padding: 5px 8px; min-width: 0; outline: none;
 }
 .newws textarea { resize: vertical; min-height: 64px; line-height: 1.4; }
@@ -78,7 +78,7 @@
 .newws select:focus, .newws input:focus, .newws textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .newws-branchbox {
   display: flex; align-items: center; min-width: 0;
-  background: var(--field); border: 1px solid var(--line2); border-radius: 7px;
+  background: var(--field); border: 1px solid var(--line2); border-radius: var(--r-ctl);
 }
 .newws-branchbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .newws .newws-branchbox input:focus { box-shadow: none; }
@@ -95,7 +95,7 @@
 .newws-sourcerow { margin-top: -4px; }
 .newws-source {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 4px 5px 8px;
-  background: var(--field); border: 1px solid var(--line2); border-radius: 7px;
+  background: var(--field); border: 1px solid var(--line2); border-radius: var(--r-ctl);
 }
 .newws-source-mark { flex: none; width: 12px; height: 12px; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .newws-source-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -103,7 +103,7 @@
 .newws-source-text span { font-size: var(--fs-1); color: var(--muted); }
 .newws-source-x {
   flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
-  color: var(--muted); background: none; border: 0; border-radius: 5px; cursor: pointer;
+  color: var(--muted); background: none; border: 0; border-radius: var(--r-chip); cursor: pointer;
 }
 .newws-source-x:hover, .newws-source-x:focus-visible { color: var(--fg); background: var(--card); }
 .newws-source-x:disabled { opacity: 0.55; cursor: default; }
@@ -128,7 +128,7 @@
 .newws .sheet-btn:focus-visible, .newws summary:focus-visible, .newws input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .newws .newws-base { font-family: ui-monospace, Menlo, monospace; font-size: var(--fs-3); }
 
-.newws-steps { list-style: none; margin: 0; padding: 8px 10px; background: var(--field); border: 1px solid var(--line2); border-radius: 8px; display: flex; flex-direction: column; gap: 5px; }
+.newws-steps { list-style: none; margin: 0; padding: 8px 10px; background: var(--field); border: 1px solid var(--line2); border-radius: var(--r-ctl); display: flex; flex-direction: column; gap: 5px; }
 .newws-steps[hidden] { display: none; }
 .newws-step { display: grid; grid-template-columns: 14px auto minmax(0, 1fr); align-items: center; gap: 8px; font-size: var(--fs-3); }
 .newws-step.wait { color: var(--muted); }
@@ -162,7 +162,7 @@
    the words, migrate.ts says them shorter ("8 stopped"); the line never
    wraps, so the board under it never moves. */
 .migrate { flex: none; display: flex; align-items: center; gap: 5px; margin: 8px 6px 4px; padding: 4px 3px 4px 7px; min-height: 34px; box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: var(--r-ctl);
   background: color-mix(in srgb, var(--accent) 13%, var(--bg)); font-size: var(--fs-3); color: var(--fg); }
 .migrate[hidden] { display: none; }
 .migrate.done { border-color: var(--line2); background: none; }
@@ -195,9 +195,9 @@
 .migrate-list { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; }
 .migrate-list.more { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
 /* A row: its action (.migrate-go: name, state, hint) and the ×, side by side. */
-.migrate-row { flex: none; height: 30px; box-sizing: border-box; scroll-snap-align: start; display: flex; align-items: center; gap: 2px; padding: 0 2px 0 0; border-radius: 6px; }
+.migrate-row { flex: none; height: 30px; box-sizing: border-box; scroll-snap-align: start; display: flex; align-items: center; gap: 2px; padding: 0 2px 0 0; border-radius: var(--r-chip); }
 .migrate-row:hover, .migrate-row:focus-within { background: var(--on); }
-.migrate-go { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 8px; border-radius: 6px; cursor: pointer; outline: none; }
+.migrate-go { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 8px; border-radius: var(--r-chip); cursor: pointer; outline: none; }
 .migrate-go:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
 .migrate-go[aria-disabled="true"] { cursor: default; }
 .migrate-row b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
@@ -225,7 +225,7 @@
    the same accent frame, but a few lines tall since it asks once and says
    why. Open System Settings is the primary button; Not now is words only. */
 .fda { flex: none; margin: 8px 6px 4px; padding: 8px 9px; box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: var(--r-ctl);
   background: color-mix(in srgb, var(--accent) 13%, var(--bg)); font-size: var(--fs-3); color: var(--fg); }
 .fda[hidden] { display: none; }
 .fda-head { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: inherit; font-weight: 600; }
@@ -235,7 +235,7 @@
 .fda-say[hidden] { display: none; }
 .fda-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .fda .fda-open { padding: 3px 7px; background: var(--primary); border: 1px solid var(--primary); color: var(--on-primary); font-weight: 500; white-space: nowrap; }
-.fda .fda-later { padding: 3px 4px; background: none; border: 1px solid transparent; border-radius: 5px; color: var(--muted); font: inherit; cursor: pointer; }
+.fda .fda-later { padding: 3px 4px; background: none; border: 1px solid transparent; border-radius: var(--r-chip); color: var(--muted); font: inherit; cursor: pointer; }
 .fda .fda-later:hover { color: var(--fg); border-color: var(--line2); }
 .fda button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 

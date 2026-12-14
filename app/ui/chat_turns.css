@@ -2,12 +2,12 @@
    turn that changed files, its picker and Review in Lookout. Built from
    chat.css's own colors and sizes. */
 
-.turn-diff { flex-shrink: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
+.turn-diff { flex-shrink: 0; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); overflow: hidden; }
 .turn-diff-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
 .turn-diff-t { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; }
-.turn-pick { font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 4px; max-width: 18em; }
+.turn-pick { font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 1px 4px; max-width: 18em; }
 .turn-pick:focus-visible, .turn-review:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
-.turn-review { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 5px; padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
+.turn-review { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
 .turn-review:disabled { color: var(--ef-text-faint); cursor: default; }
 
 .turn-files { border-top: 1px solid var(--ef-line); }
@@ -40,9 +40,9 @@
 .turn-lines > .turn-on { box-shadow: inset 3px 0 0 var(--role-link); background-image: linear-gradient(color-mix(in srgb, var(--role-link) 14%, transparent), color-mix(in srgb, var(--role-link) 14%, transparent)); }
 .turn-cbar { padding: 4px 10px 6px !important; white-space: normal !important; background: var(--ef-bg1); font-family: inherit; }
 .turn-cform { display: flex; align-items: flex-start; gap: 6px; }
-.turn-cin { flex: 1; min-width: 0; font-size: var(--fs-2); line-height: 1.4; font-family: inherit; color: var(--ef-text); background: var(--ef-bg2); border: 1px solid var(--ef-line2); border-radius: 6px; padding: 4px 6px; resize: vertical; }
+.turn-cin { flex: 1; min-width: 0; font-size: var(--fs-2); line-height: 1.4; font-family: inherit; color: var(--ef-text); background: var(--ef-bg2); border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 4px 6px; resize: vertical; }
 .turn-cin:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 0; }
-.turn-cbtn { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: 5px; padding: 2px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
+.turn-cbtn { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 2px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
 .turn-cbtn.primary { background: var(--role-primary); border-color: var(--role-primary); color: var(--role-on-primary); }
 .turn-cbtn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .turn-cbtn:disabled { opacity: 0.55; cursor: default; }
@@ -51,7 +51,7 @@
 .turn-visual-foot:not(:empty) { padding: 8px 10px 10px; border-top: 1px solid var(--ef-line2); }
 .turn-visual-keep[hidden] { display: none; }
 .turn-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--fs-1); }
-.turn-keep-kind, .turn-keep-title { font: inherit; font-size: var(--fs-1); padding: 2px 6px; border-radius: 5px; border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text); }
+.turn-keep-kind, .turn-keep-title { font: inherit; font-size: var(--fs-1); padding: 2px 6px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text); }
 .turn-keep-title { flex: 1 1 180px; min-width: 0; }
 .turn-keep-kind:focus-visible, .turn-keep-title:focus { outline: 2px solid var(--role-focus); outline-offset: -1px; }
 .turn-keep-say:empty { display: none; }
@@ -83,7 +83,7 @@
 /* Images waiting to go: a thumbnail on the chip. */
 .turn-chip.image { padding-left: 3px; font-family: inherit; }
 .turn-thumb { width: 22px; height: 22px; border-radius: 999px; object-fit: cover; flex: none; background: var(--ef-bg2); }
-form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border-radius: 10px; }
+form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border-radius: var(--r-surf); }
 .turn-attach { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 
 /* A sent message that steered a turn, or carried images. */
@@ -91,7 +91,7 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 .turn-steered::before { content: "↳ "; }
 
 /* The stash list, and the line that says what a key did. */
-.turn-stash { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 5; box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 200px; overflow-y: auto; font-size: var(--fs-2); }
+.turn-stash { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 5; box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); margin: 0; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); max-height: 200px; overflow-y: auto; font-size: var(--fs-2); }
 .turn-stash[hidden] { display: none; }
 .turn-stash-h { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); border-bottom: 1px solid var(--ef-line); }
 .turn-stash-row { display: flex; gap: 10px; align-items: baseline; padding: 4px 10px; cursor: pointer; color: var(--ef-text); }
@@ -100,11 +100,11 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 .turn-stash-age { flex: none; font-size: var(--fs-1); color: var(--ef-text-faint); }
 /* The toast, the @ menu and the drafts float above the composer like the
    slash menu, so showing one never shrinks the feed. */
-.turn-toast { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 4; margin: 0; padding: 3px 10px; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); box-shadow: 0 4px 14px var(--shade, rgb(0 0 0 / 0.25)); font-size: var(--fs-1); color: var(--ef-text-dim); }
+.turn-toast { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 4; margin: 0; padding: 3px 10px; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); box-shadow: 0 4px 14px var(--shade, rgb(0 0 0 / 0.25)); font-size: var(--fs-1); color: var(--ef-text-dim); }
 .turn-toast[hidden] { display: none; }
 
 /* The @ menu: this worktree's plans, reviews, charts, PRs and sessions. */
-.turn-at { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 5; box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); max-height: 240px; overflow-y: auto; font-size: var(--fs-2); }
+.turn-at { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 5; box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); margin: 0; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); max-height: 240px; overflow-y: auto; font-size: var(--fs-2); }
 .turn-at[hidden] { display: none; }
 .turn-at-h, .turn-at-none { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .turn-at-h { border-bottom: 1px solid var(--ef-line); }
@@ -116,7 +116,7 @@ form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; bord
 
 /* A visual reply (chat-visual's show): its own card, open in the feed, with
    the page in a sandboxed frame on a white ground, as a page would be. */
-.turn-visual { flex-shrink: 0; margin: 0; border: 1px solid var(--ef-line2); border-radius: 8px; background: var(--ef-bg1); overflow: hidden; }
+.turn-visual { flex-shrink: 0; margin: 0; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); overflow: hidden; }
 .turn-visual-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
 .turn-visual-title { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-visual-st { font-size: var(--fs-1); color: var(--ef-text-faint); }

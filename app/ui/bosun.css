@@ -12,7 +12,7 @@
 
 .bosun-ico { flex: none; display: block; }
 .bosun kbd, .bosun-drop kbd {
-  font: var(--fs-1) var(--ef-mono); color: var(--muted); padding: 0 4px; border: 1px solid var(--line); border-radius: 4px;
+  font: var(--fs-1) var(--ef-mono); color: var(--muted); padding: 0 4px; border: 1px solid var(--line); border-radius: var(--r-chip);
   line-height: 15px;
 }
 /* A key inside a button is already boxed by the button. */
@@ -28,7 +28,7 @@
 }
 .bosun-rail-title { flex: 1; margin: 0; font-size: var(--fs-3); font-weight: 600; color: var(--fg); }
 .bosun-fold, .bosun-fold-side {
-  flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted);
+  flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--r-chip); background: none; color: var(--muted);
   font: inherit; cursor: pointer; padding: 0;
 }
 .bosun-fold:hover, .bosun-fold-side:hover { background: var(--on); color: var(--fg); }
@@ -45,7 +45,7 @@
 .bosun-fold-dot[hidden] { display: none; }
 
 .bosun-find {
-  display: flex; align-items: center; gap: 6px; margin: 2px 8px 6px; padding: 0 8px; height: 28px; border-radius: 7px;
+  display: flex; align-items: center; gap: 6px; margin: 2px 8px 6px; padding: 0 8px; height: 28px; border-radius: var(--r-ctl);
   background: var(--field); border: 1px solid var(--line); color: var(--muted);
 }
 .bosun-find:focus-within { border-color: var(--accent); }
@@ -67,7 +67,7 @@
 }
 
 .bosun-card {
-  position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  position: relative; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-ctl);
   display: flex; flex-direction: column; font-size: var(--fs-2);
 }
 .bosun-card:hover { border-color: var(--line2); background: color-mix(in srgb, var(--card) 70%, var(--on)); }
@@ -120,17 +120,17 @@
 .bosun-dot.s-ok .ring { stroke: var(--good); }
 .bosun-dot.s-unchecked .ring { stroke: var(--muted); }
 .bosun-rep-doc {
-  position: absolute; top: 6px; right: 8px; display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 5px;
+  position: absolute; top: 6px; right: 8px; display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: var(--r-chip);
   font-size: var(--fs-1); color: var(--accent-t); text-decoration: none; border: 1px solid transparent;
 }
 .bosun-rep-doc:hover { border-color: var(--line2); background: var(--on); }
 .bosun-rep-doc:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* A card with no foot keeps its bottom padding and corners. */
-.bosun-card-main.alone { padding-bottom: 8px; border-radius: 8px; }
+.bosun-card-main.alone { padding-bottom: 8px; border-radius: var(--r-ctl); }
 .bosun-rep-docwhy { flex: 1; min-width: 0; font-size: var(--fs-1); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The reading pane's list of sections. */
 .bosun-rep-list { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.bosun-rep-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--card); }
+.bosun-rep-item { border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 8px 10px; background: var(--card); }
 .bosun-rep-item.s-needs { border-color: var(--ask); }
 .bosun-rep-item-h { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; }
 .bosun-rep-st { margin-left: auto; font-size: var(--fs-1); color: var(--muted); }
@@ -140,7 +140,7 @@
 .bosun-rep-item-why { margin: 2px 0 0; font-size: var(--fs-1); color: var(--muted); }
 /* A section with more to say: its head and line are the fold's summary, with a chevron. */
 .bosun-rep-tools { display: flex; justify-content: flex-end; margin: 0 0 6px; }
-.bosun-rep-fold > summary { list-style: none; cursor: pointer; border-radius: 6px; }
+.bosun-rep-fold > summary { list-style: none; cursor: pointer; border-radius: var(--r-chip); }
 .bosun-rep-fold > summary::-webkit-details-marker { display: none; }
 .bosun-rep-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .bosun-rep-fold > summary .bosun-rep-st::after { content: "›"; display: inline-block; margin-left: 8px; transition: transform 0.12s; color: var(--muted); }
@@ -153,7 +153,7 @@
 .bosun-rep-fold.repeats > .bosun-rep-detail { margin-top: 0; padding-top: 0; border-top: 0; font-size: inherit; }
 .bosun-md blockquote { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); white-space: pre-wrap; }
 /* A table scrolls sideways in its own box, never the pane. */
-.bosun-md-table { margin: 0 0 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; }
+.bosun-md-table { margin: 0 0 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); }
 .bosun-md-table table { border-collapse: collapse; width: 100%; font-size: var(--fs-2); }
 .bosun-md-table th, .bosun-md-table td { padding: 5px 9px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 .bosun-md-table th { font-weight: 600; color: var(--section); background: var(--on); white-space: nowrap; }
@@ -168,7 +168,7 @@
 .bosun-ob-head { padding: 8px 10px 0; }
 .bosun-ob-brief {
   margin: 6px 10px 4px; padding: 6px 8px; max-height: calc(12 * 1.4em); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  font: var(--fs-1) / 1.4 var(--ef-mono); color: var(--fg); background: var(--on); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line);
+  font: var(--fs-1) / 1.4 var(--ef-mono); color: var(--fg); background: var(--on); border-radius: var(--r-chip); box-shadow: inset 0 0 0 1px var(--line);
 }
 .bosun-ob-brief:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .bosun-ob-note { margin: 4px 10px 0; font-size: var(--fs-1); color: var(--ef-text-orange); }
@@ -189,7 +189,7 @@
 .bosun-card-foot { display: flex; align-items: center; gap: 6px; padding: 2px 6px 6px 10px; min-height: 26px; }
 .bosun-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; min-width: 0; }
 .bosun-chip {
-  font-size: var(--fs-1); padding: 0 6px; border-radius: 4px; line-height: 17px; white-space: nowrap;
+  font-size: var(--fs-1); padding: 0 6px; border-radius: var(--r-chip); line-height: 17px; white-space: nowrap;
   background: var(--on); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); cursor: default;
 }
 .bosun-chip.k-gh { color: var(--accent-t); }
@@ -199,7 +199,7 @@
 .bosun-chip.k-ws { color: var(--ef-text-orange); }
 /* A quiet outlined button at rest, its colour on hover. */
 .bosun-act {
-  flex: none; font: inherit; font-size: var(--fs-1); border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted);
+  flex: none; font: inherit; font-size: var(--fs-1); border: 1px solid var(--line); border-radius: var(--r-chip); background: none; color: var(--muted);
   padding: 2px 8px; min-height: 26px; cursor: pointer;
 }
 .bosun-card:hover .bosun-act:not([aria-disabled="true"]), .bosun-act:focus-visible { color: var(--accent-t); border-color: var(--line2); }
@@ -216,7 +216,7 @@
 .bosun-pending-t { flex: 1; min-width: 0; }
 .bosun-inline {
   flex: none; display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: var(--fs-1); padding: 1px 6px; margin: -1px 0;
-  border: 1px solid var(--line); border-radius: 5px; background: none; color: var(--accent-t); cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--r-chip); background: none; color: var(--accent-t); cursor: pointer;
 }
 .bosun-inline.x { color: var(--muted); min-width: 24px; min-height: 24px; justify-content: center; padding: 0; margin: -4px 0; }
 .bosun-inline:hover { background: var(--on); }
@@ -232,7 +232,7 @@
 }
 .bosun-newer:hover { background: var(--on); }
 .bosun-older {
-  margin: 4px 0 0; padding: 4px 10px; min-height: 28px; border: 1px solid var(--line2); border-radius: 7px; background: none; color: var(--fg);
+  margin: 4px 0 0; padding: 4px 10px; min-height: 28px; border: 1px solid var(--line2); border-radius: var(--r-ctl); background: none; color: var(--fg);
   font: inherit; font-size: var(--fs-2); cursor: pointer;
 }
 .bosun-empty .bosun-older { margin: 4px 0 0; }
@@ -275,7 +275,7 @@
 .bosun-note { margin: 14vh auto 0; max-width: 440px; text-align: center; color: var(--muted); padding: 0 16px; line-height: 1.5; }
 .bosun-note[hidden] { display: none; }
 .bosun-note-t { color: var(--fg); font-weight: 600; }
-.bosun-note-how code { font: var(--fs-1) var(--ef-mono); padding: 0 4px; border-radius: 4px; background: var(--on); }
+.bosun-note-how code { font: var(--fs-1) var(--ef-mono); padding: 0 4px; border-radius: var(--r-chip); background: var(--on); }
 .bosun-err { font: var(--fs-1) var(--ef-mono); color: var(--bad-t); overflow-wrap: anywhere; }
 
 /* ---- the reading pane: over the terminal, which stays live beneath ---- */
@@ -289,7 +289,7 @@
 /* One button size across the tab: the reader's bar, the drop-down's header, Show older. */
 .bosun-back, .bosun-tool {
   display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-2); padding: 3px 10px; min-height: 28px;
-  box-sizing: border-box; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer;
+  box-sizing: border-box; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer;
 }
 .bosun-back { border-color: transparent; background: none; padding-left: 6px; }
 .bosun-back:hover, .bosun-tool:hover:not([aria-disabled="true"]) { background: var(--on); }
@@ -310,7 +310,7 @@
 .bosun-age.old { color: var(--muted); font-style: italic; }
 .bosun-reader-q { margin: 0 0 14px; font-size: var(--fs-5, 18px); line-height: 1.3; color: var(--fg); }
 .bosun-reader-col > .bosun-pending, .bosun-reader-col > .bosun-newer {
-  border: 1px solid var(--line); border-radius: 8px; margin: 0 0 14px; font-size: var(--fs-2);
+  border: 1px solid var(--line); border-radius: var(--r-ctl); margin: 0 0 14px; font-size: var(--fs-2);
 }
 /* Why Re-check is off is a note, not a box (a box reads as a field). */
 .bosun-reader-col > .bosun-pending.s-off { border: 0; padding: 0; font-style: italic; align-items: center; }
@@ -321,10 +321,10 @@ h4.bosun-md-h { font-size: var(--fs-2); color: var(--section); text-transform: u
 .bosun-md ul, .bosun-md ol { margin: 0 0 10px; padding-left: 22px; }
 .bosun-md li { margin: 2px 0; }
 .bosun-md code, .bosun-src-ref code {
-  font: 0.92em var(--ef-mono); padding: 0 4px; border-radius: 4px; background: var(--on); box-shadow: inset 0 0 0 1px var(--line);
+  font: 0.92em var(--ef-mono); padding: 0 4px; border-radius: var(--r-chip); background: var(--on); box-shadow: inset 0 0 0 1px var(--line);
 }
 .bosun-md pre {
-  margin: 0 0 10px; padding: 8px 10px; border-radius: 7px; background: var(--term); color: var(--term-fg);
+  margin: 0 0 10px; padding: 8px 10px; border-radius: var(--r-ctl); background: var(--term); color: var(--term-fg);
   font: var(--fs-2) var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .bosun-link, .bosun-src { color: var(--accent-t); }
@@ -364,7 +364,7 @@ h4.bosun-md-h { font-size: var(--fs-2); color: var(--section); text-transform: u
 .bosun-head { background: var(--strip); min-height: 32px; box-sizing: border-box; }
 .bosun-drop-btn {
   flex: none; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-2); padding: 2px 10px; min-height: 28px;
-  box-sizing: border-box; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer;
+  box-sizing: border-box; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer;
 }
 .bosun-drop-btn:hover { background: var(--on); }
 .bosun-drop-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -417,7 +417,7 @@ body[data-bosun="needs"] .tab[data-tab="bosun"]::after {
 body[data-bosun="new"] .tab[data-tab="bosun"]::after { width: 7px; height: 7px; top: 4px; right: 3px; box-sizing: border-box; background: none; border: 2px solid var(--good); }
 /* A filter's words, marked where they matched. */
 mark.bosun-hit { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
-.bosun-railnote { margin: 0 2px; padding: 6px 8px; border-radius: 7px; font-size: var(--fs-1); color: var(--muted); background: var(--on); line-height: 1.4; }
+.bosun-railnote { margin: 0 2px; padding: 6px 8px; border-radius: var(--r-ctl); font-size: var(--fs-1); color: var(--muted); background: var(--on); line-height: 1.4; }
 
 /* A narrow window: a slimmer rail, the reading pane's column fills it. */
 @media (max-width: 720px) {
@@ -438,7 +438,7 @@ mark.bosun-hit { background: color-mix(in srgb, var(--accent) 28%, transparent);
 .radar-open.bosun-ask-btn { margin-left: 4px; }
 .bosun-askbox {
   position: fixed; z-index: 60; width: 340px; max-width: calc(100vw - 16px); display: flex; flex-direction: column; gap: 8px;
-  padding: 10px 12px; border-radius: 10px; background: var(--card); color: var(--fg);
+  padding: 10px 12px; border-radius: var(--r-surf); background: var(--card); color: var(--fg);
   border: 1px solid var(--line2); box-shadow: 0 10px 28px var(--shade), 0 1px 3px var(--shade);
   font-size: var(--fs-2);
 }
@@ -449,7 +449,7 @@ mark.bosun-hit { background: color-mix(in srgb, var(--accent) 28%, transparent);
   padding: 1px 8px; border-radius: 999px; background: var(--on); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line);
 }
 .bosun-askbox-q {
-  font: inherit; line-height: 1.4; resize: vertical; min-height: 54px; padding: 6px 8px; border-radius: 7px;
+  font: inherit; line-height: 1.4; resize: vertical; min-height: 54px; padding: 6px 8px; border-radius: var(--r-ctl);
   border: 1px solid var(--line2); background: var(--field); color: var(--fg);
 }
 .bosun-askbox-q:focus { outline: 2px solid var(--accent); outline-offset: 0; }
@@ -458,7 +458,7 @@ mark.bosun-hit { background: color-mix(in srgb, var(--accent) 28%, transparent);
 .bosun-askbox-foot { display: flex; align-items: center; gap: 8px; }
 .bosun-askbox-hint { flex: 1; color: var(--muted); font-size: var(--fs-1); }
 .bosun-askbox-send {
-  font: inherit; padding: 4px 12px; border-radius: 6px; border: 0; cursor: pointer;
+  font: inherit; padding: 4px 12px; border-radius: var(--r-chip); border: 0; cursor: pointer;
   background: var(--primary); color: var(--on-primary);
 }
 .bosun-askbox-send:disabled { opacity: 0.6; cursor: default; }

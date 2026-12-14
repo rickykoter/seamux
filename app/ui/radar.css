@@ -58,7 +58,7 @@
 .radar-svg { width: 100%; flex: 1 1 auto; min-height: 0; overflow: visible; user-select: none; -webkit-user-select: none; }
 .radar-error {
   flex: none; max-width: min(520px, 100%);
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 10px 12px; border-radius: 8px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 10px 12px; border-radius: var(--r-ctl);
   background: var(--card); border: 1px solid color-mix(in srgb, var(--radar-hot) 60%, transparent); color: var(--fg); font-size: var(--fs-2);
 }
 .radar-error strong { color: var(--bad-t); }
@@ -122,7 +122,7 @@
 @media (max-width: 760px) { .radar-label-teams { font-size: 5.5px; } }
 /* A team's name as a chip, tinted the way its island is. */
 .radar-team {
-  display: inline-flex; align-items: center; font: 600 var(--fs-1) var(--ef-mono); padding: 0 6px; border-radius: 4px; white-space: nowrap;
+  display: inline-flex; align-items: center; font: 600 var(--fs-1) var(--ef-mono); padding: 0 6px; border-radius: var(--r-chip); white-space: nowrap;
   color: var(--fg); background: color-mix(in srgb, var(--t) 28%, transparent); border: 1px dashed var(--t);
 }
 .radar-teams-of { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-left: 4px; font-size: var(--fs-2); color: var(--muted); }
@@ -165,7 +165,7 @@
 
 /* The side card. */
 .radar-card {
-  order: 1; flex: 0 0 330px; min-width: 0; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  order: 1; flex: 0 0 330px; min-width: 0; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-surf); background: var(--card);
 }
 .radar-card h2 { font-size: var(--fs-5); margin: 0 0 2px; overflow-wrap: anywhere; outline: none; }
 .radar-card h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-1); text-transform: uppercase; letter-spacing: 0.06em; color: var(--section); margin: 14px 0 6px; }
@@ -180,7 +180,7 @@
 .radar-hot-p { color: var(--bad-t); margin: 4px 0 0; }
 .radar-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .radar-list.sub { margin: 6px 0 2px 4px; padding-left: 8px; border-left: 2px solid var(--line2); }
-.radar-row { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.radar-row { padding: 6px 8px; border-radius: var(--r-chip); cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
 .radar-row.static { cursor: default; }
 .radar-row:not(.static):hover { background: var(--on); }
 .radar-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -215,7 +215,7 @@
 /* Touch (density.ts): the narrow layout's 44px rows and tools, at any width. */
 :root[data-density="touch"] :is(.radar-row, .radar-jump, .radar-back, .radar-more, .radar-open, .radar-tool, .radar-repo) { min-height: var(--tap); box-sizing: border-box; }
 :root[data-density="touch"] :is(.radar-open, .radar-tool) { min-width: var(--tap); }
-:root[data-density="touch"] .radar-open { padding: 0 16px; border-radius: 8px; }
+:root[data-density="touch"] .radar-open { padding: 0 16px; border-radius: var(--r-ctl); }
 /* Touch: Open is always there, not waiting for the pointer on its row. */
 :root[data-density="touch"] .radar-open:not(.keep) { opacity: 1; }
 .radar-caret { color: var(--muted); width: 10px; display: inline-block; }
@@ -243,7 +243,7 @@
 .radar-sw.dot { width: 10px; height: 10px; }
 .radar-star-i { width: 11px; height: 11px; flex: none; }
 .radar-back, .radar-jump, .radar-more {
-  font: inherit; font-size: var(--fs-2); border-radius: 6px; padding: 4px 10px; min-height: 30px; cursor: pointer;
+  font: inherit; font-size: var(--fs-2); border-radius: var(--r-chip); padding: 4px 10px; min-height: 30px; cursor: pointer;
   border: 1px solid var(--line2); background: transparent; color: var(--fg);
 }
 .radar-back { border: none; color: var(--accent-t); padding: 0 2px; margin-bottom: 6px; }
@@ -275,7 +275,7 @@
   .radar-label.hot { font-size: 9px; }
   .radar-who-l { font-size: 6.5px; }
   .radar-row, .radar-jump, .radar-back, .radar-more, .radar-open { min-height: 44px; }
-  .radar-open { padding: 0 16px; border-radius: 8px; }
+  .radar-open { padding: 0 16px; border-radius: var(--r-ctl); }
 }
 @media (prefers-reduced-motion: reduce) {
   .radar-sweep, .radar-repo.on .mini-sweep, .radar-blip, .radar-pulse, .sub-bob, .sub-bubble { animation: none; }

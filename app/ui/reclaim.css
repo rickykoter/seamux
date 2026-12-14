@@ -7,7 +7,7 @@
 .reclaim[hidden] { display: none; }
 .reclaim-card {
   width: min(560px, calc(100vw - 32px)); max-height: 80vh; display: flex; flex-direction: column;
-  background: var(--card); border: 1px solid var(--line2); border-radius: 12px; box-shadow: 0 18px 50px var(--shade);
+  background: var(--card); border: 1px solid var(--line2); border-radius: var(--r-surf); box-shadow: 0 18px 50px var(--shade);
 }
 /* Edges that hold in light, and the theme's accent for keyboard focus. */
 .reclaim .sheet-btn { background: none; border-color: var(--line2); }
@@ -48,7 +48,7 @@
 .rc-keeps-v { white-space: pre; }
 .mono { font: var(--fs-2) ui-monospace, Menlo, monospace; }
 
-.rc-checks { list-style: none; margin: 0; padding: 8px 10px; background: var(--field); border: 1px solid var(--line2); border-radius: 8px; display: flex; flex-direction: column; gap: 5px; }
+.rc-checks { list-style: none; margin: 0; padding: 8px 10px; background: var(--field); border: 1px solid var(--line2); border-radius: var(--r-ctl); display: flex; flex-direction: column; gap: 5px; }
 .rc-check { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; align-items: start; font-size: var(--fs-3); }
 .rc-check.skip, .rc-check.note { color: var(--muted); }
 .rc-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
@@ -72,7 +72,7 @@
 .rc-passed { font-size: var(--fs-3); }
 .rc-passed > summary {
   display: inline-flex; align-items: center; gap: 8px; list-style: none; cursor: pointer;
-  min-height: 24px; padding: 2px 10px 2px 10px; border-radius: 6px; color: var(--muted);
+  min-height: 24px; padding: 2px 10px 2px 10px; border-radius: var(--r-chip); color: var(--muted);
 }
 .rc-passed > summary::-webkit-details-marker { display: none; }
 /* A drawn chevron: right when folded, down when open. */
@@ -96,7 +96,7 @@
 .reclaim .rc-fixes .sheet-btn { padding: 2px 8px; font-size: var(--fs-2); }
 .reclaim .sheet-btn:disabled { opacity: 0.55; cursor: default; }
 .rc-fixes .rc-busy { padding: 0; font-size: var(--fs-2); }
-.rc-confirm { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--bad); border-radius: 6px; }
+.rc-confirm { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--bad); border-radius: var(--r-chip); }
 .rc-confirm p { margin: 0; font-size: var(--fs-2); color: var(--bad-t); }
 .rc-said { display: flex; gap: 6px; align-items: start; margin: 4px 0 0; font-size: var(--fs-2); color: var(--muted); overflow-wrap: anywhere; }
 .rc-said.error { color: var(--bad-t); }

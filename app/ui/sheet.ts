@@ -4,11 +4,12 @@ import { reflow } from "./reflow";
 
 /** What a refusal the person can override starts with (chat_app.rs CONFIRM). */
 const CONFIRM = "confirm: ";
-import { nearAttend, needsPerson, type Frame as WallFrame, type Tile } from "./tiles";
+import { flagOf, nearAttend, needsPerson, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
 import { splitter } from "./splitter";
 import { familyOf, memberState, type FamilyBrief } from "./family";
+import { pointNub } from "./menunub";
 import { face, GROUPS, groupOf, jump, ordered, round, WAKE, type GroupId } from "./sheetgroups";
 import { drawBpmn, xmlOf } from "./bpmnview";
 import { GLYPH, glyphSvg, UNGATED, vendorOf, vendorTip, type Vendor } from "./glyphs";
@@ -125,6 +126,29 @@ function tierOf(w: number, current: BarTier, init = false): BarTier {
   if (current === "narrow") return w >= 788 ? "wide" : w >= 508 ? "medium" : "narrow";
   if (current === "wide") return w < 492 ? "narrow" : w < 772 ? "medium" : "wide";
   return w < 492 ? "narrow" : w >= 788 ? "wide" : "medium";
+}
+
+/** Slide `el` in from `dx` px to its place, 180ms: a switch that says
+ *  where it went (the board is left, so a workspace comes from the left;
+ *  the Wake from the right). Never under reduced motion (ADR 0021), and a
+ *  second switch mid-slide starts from where the first one is. */
+function slideIn(el: HTMLElement, dx: number): void {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !el.isConnected) return;
+  for (const a of el.getAnimations()) if (a.id === "switch-slide") a.cancel();
+  const a = el.animate(
+    [{ transform: `translateX(${dx}px)`, opacity: 0.35 }, { transform: "none", opacity: 1 }],
+    { duration: 180, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+  );
+  a.id = "switch-slide";
+}
+
+/** A menu's header: what the menu acts on, quiet, above its items. */
+function menuHead(text: string): HTMLElement {
+  const h = document.createElement("div");
+  h.className = "menu-h";
+  h.setAttribute("role", "presentation");
+  h.textContent = text;
+  return h;
 }
 
 /** The agent's chat beside a page: its pane, live, with Jump (and a reply
@@ -1025,7 +1049,7 @@ class Chat {
       list.className = "sheet-chat-sess-list";
       list.setAttribute("role", "menu");
       list.setAttribute("aria-label", "Conversation history");
-      list.append(...items);
+      list.append(menuHead(`${t.workspace_title || t.workspace} · conversations`), ...items);
       const busy = !inShell && t.state === "working";
       const asChat = t.view === "chat";
       const own = asChat ? this.term.chatSession() : "";
@@ -1078,6 +1102,7 @@ class Chat {
       menu.className = "sheet-chat-more-menu";
       menu.setAttribute("role", "menu");
       menu.setAttribute("aria-label", "More pane actions");
+      menu.append(menuHead(t.workspace_title || t.workspace));
       const groups = [overflowPane, overflowNew, overflowWs].filter((g) => g.length > 0);
       groups.forEach((g, idx) => {
         if (idx > 0) {
@@ -1135,6 +1160,12 @@ class Chat {
     if (this.tabsWrap.parentElement !== this.bar) this.bar.prepend(this.wsEl, this.kinWrap, this.tabsWrap);
     while (this.tabsWrap.nextSibling) this.tabsWrap.nextSibling.remove();
     this.bar.append(...parts);
+    // The open menu points at what opened it.
+    const open = this.openMenu === "history" ? [".sheet-chat-sess-list", ".sheet-chat-hist"]
+      : this.openMenu === "more" ? [".sheet-chat-more-menu", ".sheet-chat-more"]
+        : this.openMenu === "kin" ? [".sheet-kin-menu", ".sheet-kin-btn"] : null;
+    const menuEl = open && this.bar.querySelector<HTMLElement>(open[0]);
+    if (open && menuEl) pointNub(menuEl, this.bar.querySelector<HTMLElement>(open[1]));
     this.drawTabs();
   }
 
@@ -1542,6 +1573,9 @@ export class Sheet {
    *  already up. `pane`: show that pane's terminal (a pane row on the board). */
   focusWorkspace(ws: string, show = "any", pane = ""): void {
     if (ws !== this.workspace() || !this.active) {
+      // From one workspace to another (not the first one shown): the pane
+      // and its pages come in from the board's side.
+      if (ws !== this.workspace() && this.workspace() && !this.el.hidden) slideIn(this.body, -12);
       if (ws !== this.workspace()) this.nav.clear();
       this.enter({ workspace: ws });
       if (!this.active) this.select(WAKE);
@@ -1706,8 +1740,12 @@ export class Sheet {
     // The window's bar names it too, where it never gives way (index.html #here).
     const here = document.getElementById("here");
     const name = ws ? this.tiles.find((t) => t.workspace === ws)?.workspace_title ?? "" : "";
+    // The board hashes the workspace's id when it has no title: so does this.
+    const flagName = name || ws;
+    this.el.dataset.flag = String(flagOf(flagName));
     if (here) {
       here.hidden = !name;
+      here.dataset.flag = String(flagOf(flagName));
       if (hex) here.style.setProperty("--ws-raw", hex);
       else here.style.removeProperty("--ws-raw");
       here.classList.toggle("near", !!hex && nearAttend(hex));
@@ -1730,6 +1768,16 @@ export class Sheet {
     if (!dir) return "";
     const t = this.tiles.find((x) => x.color && (x.root === dir || x.cwd === dir));
     return hexOf(t?.color);
+  }
+
+  /** The name of the workspace whose worktree is `dir`, as the pane and the
+   *  board name it (its flag's pattern hashes this); "" when none works there. */
+  titleOfDir(dir: string): string {
+    if (!dir) return "";
+    // The worktree's own workspace first: another one can have a pane whose
+    // cwd sits in this folder.
+    const t = this.tiles.find((x) => x.root === dir) ?? this.tiles.find((x) => x.cwd === dir);
+    return t ? t.workspace_title || t.workspace : "";
   }
 
   private drawChat(): void {
@@ -2120,7 +2168,10 @@ export class Sheet {
     this.menuFrom = from;
     this.groupMenu.dataset.for = g;
     this.refilling = true;
+    const label = GROUPS.find((x) => x.id === g)?.label ?? "Pages";
+    const ws = this.tiles.find((x) => x.workspace === this.workspace());
     this.groupMenu.replaceChildren(
+      menuHead(`${ws?.workspace_title || this.workspace() || "This workspace"} · ${label}`),
       ...its.map((t) => {
         const i = document.createElement("button");
         i.type = "button";
@@ -2146,7 +2197,8 @@ export class Sheet {
     this.groupMenu.hidden = false;
     const w = this.groupMenu.offsetWidth;
     this.groupMenu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
-    this.groupMenu.style.top = `${r.bottom + 4}px`;
+    this.groupMenu.style.top = `${r.bottom + 7}px`;
+    pointNub(this.groupMenu, chip, true);
     chip.querySelector(".sheet-tab-more")?.setAttribute("aria-expanded", "true");
     const items = [...this.groupMenu.querySelectorAll<HTMLButtonElement>("button")];
     this.refilling = false;
@@ -2166,6 +2218,7 @@ export class Sheet {
     const g = this.groupMenu.dataset.for ?? "";
     this.groupMenu.hidden = true;
     this.groupMenu.dataset.for = "";
+    pointNub(this.groupMenu, null);
     this.menuShut = { group: g, at: Date.now() };
     [...this.tabsEl.querySelectorAll<HTMLElement>(".sheet-grp")]
       .find((x) => x.dataset.group === g)
@@ -2225,6 +2278,7 @@ export class Sheet {
       if (back) {
         this.pageHidden = false;
         this.select(back.key, true);
+        slideIn(this.stack, -16);
       } else this.flash("no page to go back to");
       return;
     }
@@ -2238,7 +2292,9 @@ export class Sheet {
         // A private window: the choice lasts this session.
       }
     }
+    const was = this.active;
     this.select(WAKE, true);
+    if (was !== WAKE) slideIn(this.stack, 16);
   }
 
   private setWakeOpen(on: boolean): void {
@@ -2376,6 +2432,8 @@ export class Sheet {
       }
       if (t.key === WAKE && !this.full && !this.wakeOpen) this.wakeOpen = true;
       this.select(t.key, true);
+      // Back comes in from the left, forward from the right.
+      slideIn(crossed ? this.body : this.stack, by * 16);
       if (crossed && s.place.workspace) this.onPlace(s.place.workspace);
     });
   }

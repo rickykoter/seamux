@@ -1,6 +1,8 @@
 // Over Claude's prompt in a native pane, while bash-guard holds a command it
 // refused there (held_app.rs, ADRs 0094-0097): the command, why, and what you
-// can do. A one-line git block can run in the chat (typed as `!cmd`, so its
+// can do. It starts as a one-line strip on the prompt's rule (a flag, the
+// command, Run, and a chevron), so the transcript above stays readable; the
+// chevron opens the whole card upward, and Esc or an answer folds it. A one-line git block can run in the chat (typed as `!cmd`, so its
 // output joins the conversation) or in the ⌘J shell, in the folder it was
 // refused in; a force push can also be allowed for its branch, and a PR merge
 // for its PR, for the rest of the session. An approval is copy only. Every
@@ -76,6 +78,20 @@ export function prLabel(pr: string): string {
   return b >= 0 ? `on ${pr.slice(b + 1)}` : pr;
 }
 
+const FLAG = '<path d="M3.5 14.5V1.5"/><path d="M3.5 2.5h9l-2.6 3 2.6 3h-9"/>';
+
+/** A small signal flag on its staff: held, waiting on you. */
+function flag(cls: string): SVGSVGElement {
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 16 16");
+  icon.setAttribute("width", "14");
+  icon.setAttribute("height", "14");
+  icon.setAttribute("aria-hidden", "true");
+  icon.classList.add("ph-icon", cls);
+  icon.innerHTML = FLAG;
+  return icon;
+}
+
 /** Lines shown before the command folds. */
 const FOLD = 3;
 
@@ -107,7 +123,16 @@ export class HeldBanner {
   private poller = 0;
   private gen = 0;
   private open = false;
+  /** The whole card is open (the chevron); folded, it is the strip. */
+  private expanded = false;
   private busy = false;
+  /** A new hold arrived since the last draw: its flag goes up once. */
+  private hoist = false;
+  /** The strip: flag, command, its one action, the chevron. */
+  private strip = el("div", "ph-strip");
+  private stripCmd = el("span", "ph-strip-cmd");
+  private stripAct = el("button", "ph-btn main ph-strip-act");
+  private chev = el("button", "ph-chev");
   private why = el("span", "ph-why");
   private where = el("div", "ph-where");
   private cmd = el("pre", "ph-cmd");
@@ -131,14 +156,7 @@ export class HeldBanner {
     this.el.setAttribute("role", "alertdialog");
     this.el.setAttribute("aria-label", "bash-guard held a command");
     const head = el("div", "ph-head");
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 14 14");
-    icon.setAttribute("width", "13");
-    icon.setAttribute("height", "13");
-    icon.setAttribute("aria-hidden", "true");
-    icon.classList.add("ph-icon");
-    // A circle with a bar through it: held, not failed.
-    icon.innerHTML = '<circle cx="7" cy="7" r="5.6"/><path d="M3.1 10.9 10.9 3.1"/>';
+    const icon = flag("ph-flag");
     const title = el("span", "ph-title", "bash-guard held a command");
     const close = el("button", "ph-close");
     close.type = "button";
@@ -153,9 +171,39 @@ export class HeldBanner {
       this.draw();
     });
     this.eff.append(this.effSum, this.effLines, this.effNote);
-    this.el.append(head, this.where, this.cmd, this.eff, this.more, this.buttons);
+    // The strip, and the chevron that opens (and folds) the card above it.
+    this.stripAct.type = "button";
+    this.stripAct.addEventListener("click", () => {
+      const h = this.held;
+      if (h) void this.answer(h.run ? "run" : "copy");
+    });
+    this.chev.type = "button";
+    this.chev.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2.5 6.5 5 4l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    this.chev.addEventListener("click", () => this.setExpanded(!this.expanded));
+    this.strip.append(flag("ph-flag"), this.stripCmd, this.stripAct);
+    this.el.append(head, this.where, this.cmd, this.eff, this.more, this.buttons, this.strip, this.chev);
+    // Esc folds an open card back to the strip, focus kept on the chevron.
+    this.el.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !this.expanded) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.setExpanded(false);
+      this.chev.focus();
+    });
     // Its clicks are its own, never tmux's.
     this.el.addEventListener("mousedown", (e) => e.stopPropagation(), true);
+  }
+
+  /** The card is folded to its strip (native.ts places the two apart). */
+  get folded(): boolean {
+    return !this.expanded;
+  }
+
+  private setExpanded(on: boolean): void {
+    if (on === this.expanded) return;
+    this.expanded = on;
+    this.draw();
+    this.onChange();
   }
 
   /** The record on show, if any. */
@@ -170,6 +218,7 @@ export class HeldBanner {
     this.gen++;
     this.held = null;
     this.open = false;
+    this.expanded = false;
     this.draw();
     clearTimeout(this.poller);
     if (surface) void this.poll();
@@ -205,7 +254,12 @@ export class HeldBanner {
 
   private take(got: Held | null): void {
     const was = JSON.stringify(this.held);
-    if (got?.at !== this.held?.at) this.open = false;
+    // A new hold starts folded, and its flag is hoisted.
+    if (got?.at !== this.held?.at) {
+      this.open = false;
+      this.expanded = false;
+      this.hoist = !!got;
+    }
     this.held = got;
     if (JSON.stringify(got) !== was) this.draw();
   }
@@ -302,6 +356,29 @@ export class HeldBanner {
     }
     this.el.hidden = false;
     this.el.dataset.kind = h.kind;
+    this.el.dataset.fold = this.expanded ? "open" : "strip";
+    if (this.hoist) {
+      this.hoist = false;
+      this.el.classList.remove("hoist");
+      void this.el.offsetWidth;
+      this.el.classList.add("hoist");
+    }
+    const first = h.command.split("\n")[0];
+    this.stripCmd.textContent = h.lines > 1 ? `${first} …` : first;
+    this.stripCmd.title = h.command;
+    this.strip.setAttribute("aria-label", `bash-guard held: ${first}. ${h.reason}`);
+    const busyChat = h.run && h.chat && !h.idle;
+    this.stripAct.textContent = h.run ? "Run" : "Copy";
+    this.stripAct.title = !h.run ? `Copy the command: ${copyWhy(h).toLowerCase()}`
+      : busyChat ? "Claude is still working: this runs once its turn ends"
+        : h.chat ? "Run it in the chat as a ! command: it runs as you, and its output joins the conversation"
+          : "Run it in the ⌘J shell, in the folder Claude ran it in";
+    if (busyChat) this.stripAct.setAttribute("aria-disabled", "true");
+    else this.stripAct.removeAttribute("aria-disabled");
+    this.chev.setAttribute("aria-expanded", String(this.expanded));
+    const chevSays = this.expanded ? "Fold to one line (Esc)" : "Show why, where, and every choice";
+    this.chev.title = chevSays;
+    this.chev.setAttribute("aria-label", chevSays);
     this.why.textContent = h.reason;
     this.why.title = h.reason;
     this.where.textContent = h.cwd ? `in ${h.cwd}` : "";
