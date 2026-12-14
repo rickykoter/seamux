@@ -11530,6 +11530,12 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   const props = lib(`console.log(JSON.stringify(S.readRevisions("jc").proposals || []))`);
   ok("checklist judge: the reviser's free expect for a scenario with checks is dropped, and one for a free scenario stays",
     Array.isArray(props) && props.length === 1 && props[0].id === "s6" && props[0].expect === "FREE-6 changed", JSON.stringify([rv, props]));
+  // When that dropped expect is the writer's only change, the mark clears (round D f3).
+  lib(`S.markCurrent("jc"); S.markStale("jc", { why: "probe amend 2", changed: ["y"] }); console.log("1")`);
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", expect: "FREE-NEW", why: "w" }] }));
+  const rv2 = lib(`console.log(JSON.stringify(S.reviseScenarios("jc", { root: ${JSON.stringify(R)} })))`);
+  ok("checklist judge: a reviser whose only change is a free expect for a checklist proposes nothing, and the mark clears",
+    !rv2.error && !lib(`console.log(JSON.stringify(S.readRevisions("jc")))`).stale, JSON.stringify(rv2));
 }
 
 // A miss the judge blames on the world it was given is harness; on a

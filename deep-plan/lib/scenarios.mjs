@@ -1525,7 +1525,8 @@ export function reviseScenarios(slug, { root, model } = {}) {
       // A scenario with checks keeps them: a free expect proposed for it
       // alone could never be saved (review f1), so it is no change.
       const was = c.action === "edit" && doc.scenarios.find(x => x.id === c.id);
-      if (was && hasChecks(was) && !fields.checks) delete fields.expect;
+      const dropFree = !!(was && hasChecks(was) && !fields.checks && fields.expect);
+      if (dropFree) delete fields.expect;
       if (typeof c.harness === "string" && c.harness.trim() && (c.harness.trim() === "default" || harnessOf(cfg, c.harness.trim()))) fields.harness = c.harness.trim();
       if (cleanBasis(c.basis)) fields.basis = cleanBasis(c.basis);
       const cf = clampFrom(c.from, planIncrements(slug));
@@ -1534,7 +1535,9 @@ export function reviseScenarios(slug, { root, model } = {}) {
       // An edit that only re-quotes, or only moves from, changes nothing the
       // judge reads in the text: one that brings no text change and no new
       // from is noise.
-      if (c.action === "edit" && !["title", "body", "expect", "checks", "harness", "from"].some(k => fields[k] !== undefined)) { if (fields.basis) asked--; continue; }
+      // So is one whose only change was a free expect dropped above: the
+      // writer meant nothing that can stand, which is not an unusable answer.
+      if (c.action === "edit" && !["title", "body", "expect", "checks", "harness", "from"].some(k => fields[k] !== undefined)) { if (fields.basis || dropFree) asked--; continue; }
       proposals.push({ pid: `p${proposals.length + 1}-${draft}`, action: c.action, ...(c.action !== "add" ? { id: c.id } : {}), ...fields,
         why: String(c.why || "").slice(0, 600) });
     }
