@@ -8,9 +8,11 @@
 //                    { chartroom: 1, type: "placed", found, gone }  which pins this page could place
 //                    { chartroom: 1, type: "focus", n }        a pin was clicked
 //                    { chartroom: 1, type: "release" }         a pointer was let go over the chart
+//                    { chartroom: 1, type: "wheel", dx, dy, mode }  a wheel turn nothing in here could use
 //   from the studio: { chartroom: 1, type: "outline", against } outline what is not in `against`
 //                    { chartroom: 1, type: "mode", pin }       pin mode on or off
 //                    { chartroom: 1, type: "place", pins }     draw these pins
+//                    { chartroom: 1, type: "wheel", on }       hand over the wheel turns this page cannot use
 (function () {
   if (window.__chartroomAnchor) return;
   window.__chartroomAnchor = true;
@@ -211,6 +213,7 @@
     if (m.type === "outline") outline(Array.isArray(m.against) ? m.against : [], !!m.hold);
     if (m.type === "unoutline" && layer) { layer.remove(); layer = null; }
     if (m.type === "mode") setMode(m.pin);
+    if (m.type === "wheel") relayWheel = !!m.on;
     if (m.type === "place" && Array.isArray(m.pins)) place(m.pins.filter(function (p) { return p && typeof p.path === "string"; }).slice(0, 300));
   });
 
@@ -219,6 +222,33 @@
   ["pointerup", "mouseup", "touchend"].forEach(function (type) {
     window.addEventListener(type, function (e) { post({ type: "release", pointerId: typeof e.pointerId === "number" ? e.pointerId : undefined }); }, true);
   });
+
+  // A parent that sizes this frame to the page (the chat's chart card) asks
+  // for the wheel: the page never scrolls, and a wheel turn over a frame
+  // does not reach the scrollers around it, so the chat would stop under
+  // the pointer. Anything in here that can still scroll that way keeps it.
+  var relayWheel = false;
+  var room = function (el, d, vertical) {
+    var pos = vertical ? el.scrollTop : el.scrollLeft;
+    var max = vertical ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
+    return max > 1 && (d < 0 ? pos > 0 : pos < max - 1);
+  };
+  var canScroll = function (el, dx, dy) {
+    var vertical = Math.abs(dy) >= Math.abs(dx);
+    var d = vertical ? dy : dx;
+    if (!d) return false;
+    for (; el && el.nodeType === 1 && el !== document.documentElement; el = el.parentElement) {
+      var o = getComputedStyle(el)[vertical ? "overflowY" : "overflowX"];
+      if ((o === "auto" || o === "scroll") && room(el, d, vertical)) return true;
+    }
+    var top = document.scrollingElement || document.documentElement;
+    return room(top, d, vertical);
+  };
+  window.addEventListener("wheel", function (e) {
+    if (!relayWheel || e.ctrlKey || canScroll(e.target, e.deltaX, e.deltaY)) return;
+    e.preventDefault();
+    post({ type: "wheel", dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode });
+  }, { passive: false, capture: true });
 
   // The studio's keys still work while the chart has focus.
   var KEYS = { " ": 1, "[": 1, "]": 1, "j": 1, "k": 1, "c": 1, "?": 1, "1": 1, "2": 1, "3": 1, "4": 1, "5": 1, "6": 1, "7": 1, "8": 1, "9": 1, "Escape": 1 };

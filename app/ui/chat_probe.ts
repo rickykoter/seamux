@@ -719,6 +719,18 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("turns: hook-deny card stays outside the fold", ht.body.some((x) => x.k === "tool" && isRefusedTool(x)));
   const hs = activitySummary(ht.activity, { skippedHook: (row) => refusedHook(hc, row) });
   ok("turns: passing Stop hook alone needs no standalone footer bar", !hs.visible && !hs.bad && hs.hooks === 1, hs);
+  {
+    // A subagent's hooks start and finish all through a turn; the bar must not
+    // blink in while one runs and out when it ends.
+    const sub = fresh();
+    apply(sub, { op: "event", event: { seq: 0, kind: "sent", id: "m1", text: "go" } });
+    apply(sub, { op: "event", event: { seq: 1, kind: "text", text: "Reviewing.", message_id: "a1" } });
+    apply(sub, { op: "event", event: { seq: 2, kind: "hook", hook_id: "h1", name: "PreToolUse:Bash", event: "PreToolUse" } });
+    const runSum = activitySummary((groupTurns(sub.items, { breaks: sub.turnBreaks })[0] as Turn).activity, { turnRunning: true });
+    apply(sub, { op: "event", event: { seq: 3, kind: "hook", hook_id: "h1", name: "PreToolUse:Bash", event: "PreToolUse", outcome: "success" } });
+    const doneSum = activitySummary((groupTurns(sub.items, { breaks: sub.turnBreaks })[0] as Turn).activity, { turnRunning: true });
+    ok("turns: a running passing hook alone draws no bar either, so it cannot blink", !runSum.visible && !doneSum.visible, [runSum, doneSum]);
+  }
 
   // keepOut keeps visual tools completely outside; outCard folds the tool and promotes its workflow card.
   const wf = fresh();
