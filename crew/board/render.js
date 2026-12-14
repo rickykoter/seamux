@@ -1100,12 +1100,14 @@ function __boardRender(d, env) {
     });
     return out.join("");
   }
+  // The menu's header: the card it acts on, as every app menu names its own.
+  function tkHead(a) { return '<span class="tkh" role="presentation">' + esc(a.name) + "</span>"; }
   function tuckOf(a) {
     var verbs = verbsOf(a);
     var sep = '<span class="tks" role="separator"></span>';
     if (!inApp || !a.cwd) {
       return verbs ? '<span class="tk tkv" data-a="tk" role="button" tabindex="0" title="Actions" aria-label="Actions">' + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-        '<span class="tkm">' + verbs + "</span>" : "";
+        '<span class="tkm">' + tkHead(a) + verbs + "</span>" : "";
     }
     var item = function (label, x, tip) {
       return '<span class="tki" data-a="tuck" data-x="' + x + '"' + (tip ? ' title="' + esc(tip) + '"' : "") + ' role="menuitem" tabindex="0">' + label + "</span>";
@@ -1113,7 +1115,7 @@ function __boardRender(d, env) {
     if (a.parked === "closed") {
       return '<span class="tk" data-a="tk" title="Bring back" aria-label="Bring back and resume">' +
         '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-        '<span class="tkm">' + item("Bring back and resume", "none") + "</span>";
+        '<span class="tkm">' + tkHead(a) + item("Bring back and resume", "none") + "</span>";
     }
     var back = item("Show again", "none");
     var snooze = a.tuck === "snooze" ? back :
@@ -1121,7 +1123,7 @@ function __boardRender(d, env) {
     return '<span class="tk' + (verbs ? " tkv" : "") + '" data-a="tk" role="button" tabindex="0" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
       (verbs ? "Actions, hide or show again" : "Hide or show again") + '">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-      '<span class="tkm">' + (verbs ? verbs + sep : "") + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
+      '<span class="tkm">' + tkHead(a) + (verbs ? verbs + sep : "") + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
       (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
       (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) + "</span>";
   }

@@ -77,6 +77,8 @@
    1.9:1 -- and nothing noticed. */
 /* everforest:start */
 :root {
+  /* Corners, as the app's: chip or mark, control or menu item, card or menu. */
+  --r-chip:6px;--r-ctl:9px;--r-surf:14px;
   --ef-bg-dim: #232a2e; --ef-bg: #2d353b; --ef-bg1: #343f44; --ef-bg2: #3d484d; --ef-bg3: #475258;
   --ef-fg: #d3c6aa; --ef-dim: #859289; --ef-faint: #5c6a72; --ef-grey0: #7a8478; --ef-grey2: #9da9a0;
   --ef-line: #3d484d; --ef-line2: #4f5b58; --ef-card: #3a464c; --ef-card2: #343f44; --ef-card3: #424e54;
@@ -528,7 +530,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    rather than reaching up: a negative margin there ran it into the tally. */
 #foldall{margin:3px 0 0 8px;flex:none;align-self:center;cursor:pointer;
   display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 9px 0 8px;
-  border:1px solid var(--edge);border-radius:6px;background:transparent;
+  border:1px solid var(--edge);border-radius:var(--r-chip);background:transparent;
   font:500 var(--fs-2)/1 system-ui;color:var(--fg2)}
 #foldall:hover{background:var(--hover-b);color:var(--fg)}
 #foldall:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
@@ -569,12 +571,12 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .row{box-shadow:inset 0 0 0 1px var(--card-edge,transparent)}
 .row.quiet,.kids>.row.kid,#rows details.away>.row{box-shadow:none}
 .row{--c:var(--quiet);--gnd:var(--bg1);position:relative;background:var(--bg1);
-  border-radius:9px;padding:6px 9px;margin-bottom:4px}
+  border-radius:var(--r-ctl);padding:6px 9px;margin-bottom:4px}
 .row.attend{--gnd:var(--bg-attend)} .row.quiet{--gnd:var(--bg)}
 #rows[data-intent] .row:not(.inert):hover{--gnd:var(--bg-hover)}
 .kids>.row.kid{--gnd:var(--bg-kids)}
 #rows[data-intent] .kids>.row.kid:not(.inert):hover{--gnd:var(--bg-kid-hover)}
-.top.jumps{cursor:pointer;border-radius:6px;margin:-3px -4px;padding:3px 4px}
+.top.jumps{cursor:pointer;border-radius:var(--r-chip);margin:-3px -4px;padding:3px 4px}
 .top.jumps:hover{background:var(--hover-a)}
 .top.jumps.hit{background:var(--hover-c)}
 .top.jumps.ok{box-shadow:inset 0 0 0 1px var(--done)}.top.jumps.bad{box-shadow:inset 0 0 0 1px var(--wilt)}
@@ -709,7 +711,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    colour. Labels stay bare text: intent.js reads a chip's verb off its label. */
 /* A command bash-guard held (render.js heldOf): one line until a click opens
    it, then the whole of what the card has, wrapped. */
-.held{margin-top:4px;padding:3px 8px;border-radius:6px;border:1px solid var(--edge);cursor:pointer;min-width:0}
+.held{margin-top:4px;padding:3px 8px;border-radius:var(--r-chip);border:1px solid var(--edge);cursor:pointer;min-width:0}
 .held .hc{display:block;font:var(--fs-2)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .held.open .hc{white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto}
@@ -726,7 +728,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 /* Room between a card's buttons and the branch link under them, so the
    filled one is never a near-miss for the link. */
 .chips+.foot{margin-top:6px}
-.chip{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:6px;
+.chip{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:var(--r-chip);
   border:1px solid var(--edge);background:transparent;color:var(--fg);
   font:500 var(--fs-2)/1 system-ui;white-space:nowrap;user-select:none;-webkit-user-select:none}
 .chip.pri{background:var(--pri);border-color:var(--pri);color:var(--ink);font-weight:600}
@@ -758,7 +760,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    attend amber, working the running blue, the rest grey. */
 .pns{margin-top:4px;display:flex;flex-direction:column}
 .pn{display:flex;align-items:center;gap:7px;min-height:24px;padding:0 6px;margin:0 -6px;
-  border-radius:5px;font:var(--fs-2)/1.3 system-ui;color:var(--fg);cursor:pointer;min-width:0}
+  border-radius:var(--r-chip);font:var(--fs-2)/1.3 system-ui;color:var(--fg);cursor:pointer;min-width:0}
 .pn:hover{background:var(--hover-fg)}
 .pn>.pg{flex:none;width:7px;height:7px;border-radius:50%;background:var(--quiet)}
 .pn.wait>.pg{background:var(--attend)} .pn.work>.pg{background:var(--running)}
@@ -774,7 +776,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .pn.wait>.pw{color:var(--attend-t)}
 .pn.term>.pw{font:var(--fs-2)/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg2)}
 .ptag{flex:none;font:600 var(--fs-2)/1 system-ui;padding:2px 5px;border:1px solid var(--edge);
-  border-radius:4px;color:var(--fg)}
+  border-radius:var(--r-chip);color:var(--fg)}
 .ptag.plan{margin-left:auto}
 .pn>.pw+.ptag.outside,.pn>.pk+.ptag.outside{margin-left:auto}
 .ptag.plan+.ptag.outside{margin-left:0}
@@ -786,7 +788,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    under the pane's dot. A notice row (.note) says no adapter reads the work,
    or one failed. Only a row new on this push fades in. */
 .ag{display:flex;align-items:center;gap:6px;min-height:24px;padding:0 6px 0 20px;margin:0 -6px;
-  border-radius:5px;font:var(--fs-2)/1.3 system-ui;color:var(--fg);cursor:pointer;min-width:0;--ac:var(--quiet)}
+  border-radius:var(--r-chip);font:var(--fs-2)/1.3 system-ui;color:var(--fg);cursor:pointer;min-width:0;--ac:var(--quiet)}
 .ag:hover{background:var(--hover-fg)}
 .ag.run{--ac:var(--running)} .ag.ok{--ac:var(--done)} .ag.bad{--ac:var(--wilt)} .ag.need{--ac:var(--attend)}
 .ag>.aw.nd{color:var(--attend-t);font-weight:600}
@@ -796,7 +798,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
 .ag>.ak{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag>.aw{flex:none;color:var(--grey);font-variant-numeric:tabular-nums;white-space:nowrap}
 .ag>.at{margin-left:auto}
-.ag>.ab{flex:none;font:600 var(--fs-2)/1 system-ui;padding:2px 5px;border-radius:4px;
+.ag>.ab{flex:none;font:600 var(--fs-2)/1 system-ui;padding:2px 5px;border-radius:var(--r-chip);
   background:var(--hover-fg);color:var(--done-t);font-variant-numeric:tabular-nums}
 .ag.note,.ag.more,.ag.sh{cursor:default}
 .ag.sh>.ak{font:var(--fs-2)/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg2)}
@@ -835,7 +837,7 @@ header:not(:hover) .right:not(:has(#stamp.stale)){opacity:0}
    draft, amber for those waiting on people, then a plain merged count. Red
    only where a check failed; a gate is never red. */
 .foot>.prp{display:inline-flex;align-items:center;gap:4px;min-height:24px;box-sizing:border-box;line-height:18px;padding:0 6px;
-  border:1px solid var(--edge);border-radius:9px;cursor:pointer;color:var(--fg2)}
+  border:1px solid var(--edge);border-radius:var(--r-ctl);cursor:pointer;color:var(--fg2)}
 .foot>.prp.draft{border-style:dashed}
 .foot>.prp.people{color:var(--attend-t);border-color:var(--attend)}
 .foot>.prp.done{border:0;padding:0;color:var(--grey)}
@@ -933,7 +935,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .bs{flex:none;display:inline-flex;align-items:center;min-height:20px}
 .bs.nob{margin-left:-7px}
 .tk{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;
-  margin-left:2px;border-radius:5px;color:var(--grey);cursor:pointer}
+  margin-left:2px;border-radius:var(--r-chip);color:var(--grey);cursor:pointer}
 .tk:hover,.row.tkopen .tk{background:var(--bg2);color:var(--fg)}
 /* The ⋯ waits for the pointer or the keyboard on its row, or its open menu,
    as the footer facts do. Where there is a pointer it takes no width at rest
@@ -964,10 +966,17 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .row.tkopen,.row:has(.row.tkopen){z-index:4}
 .row.muted.tkopen,.row.muted:has(.row.tkopen){filter:none}
 .row.tkopen .tkm{display:flex;flex-direction:column;position:absolute;right:-2px;top:100%;z-index:5;
-  margin-top:6px;padding:4px;min-width:120px;background:var(--bg1);border:1px solid var(--line);
-  border-radius:7px;box-shadow:0 6px 18px var(--shadow)}
-.row.tkup .tkm{top:auto;bottom:100%;margin:0 0 3px}
-.tki{padding:5px 9px;border-radius:5px;font:500 var(--fs-3)/1.2 system-ui;color:var(--fg);cursor:pointer;white-space:nowrap}
+  margin-top:8px;padding:5px;min-width:120px;background:var(--menu-bg,var(--bg1));border:1px solid var(--menu-edge,var(--line));
+  border-radius:var(--r-surf);box-shadow:var(--menu-shadow,0 6px 18px var(--shadow))}
+.row.tkup .tkm{top:auto;bottom:100%;margin:0 0 8px}
+/* As every app menu: a nub on the edge facing the ⋯, and a header naming
+   the card it acts on (index.html .menu-nub, .menu-h). */
+.row.tkopen .tkm::before{content:"";position:absolute;top:-5px;right:12px;width:9px;height:9px;border-radius:2px;
+  transform:rotate(45deg);background:var(--menu-bg,var(--bg1));border:solid var(--menu-edge,var(--line));border-width:1px 0 0 1px}
+.row.tkup .tkm::before{top:auto;bottom:-5px;border-width:0 1px 1px 0}
+.tkh{padding:3px 9px 6px;margin:0 0 3px;font:var(--fs-2)/1.3 system-ui;color:var(--fg2);border-bottom:1px solid var(--line);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.tki{display:flex;align-items:center;min-height:30px;padding:6px 9px;border-radius:var(--r-ctl);font:500 var(--fs-3)/1.2 system-ui;color:var(--fg);cursor:pointer;white-space:nowrap}
 /* Opened by a click, the menu rises from its ⋯ as every app menu does
    (index.html menu-rise: 140ms, from the trigger's corner). A push that
    redraws it open draws it in place. */
@@ -997,7 +1006,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .kids>.row.kid:first-child{border-top:0}
 /* A chosen child: the same focus ring, inside the well, with room so the
    ring never runs over its badge or its held line. */
-.kids>.row.kid.here{box-shadow:inset 0 0 0 2px var(--focus);border-radius:7px;padding:0 7px;margin:2px -5px}
+.kids>.row.kid.here{box-shadow:inset 0 0 0 2px var(--focus);border-radius:var(--r-ctl);padding:0 7px;margin:2px -5px}
 /* Specific enough to beat .row.quiet>.top, which would clamp a quiet child to 22px. */
 .kids>.row.kid>.kidhd{min-height:36px;gap:6px;cursor:pointer}
 .kid .kidhd .dial{width:20px;height:20px}
@@ -1016,7 +1025,7 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
   background:none;color:var(--fg2);cursor:pointer}
 .row.open>.top>.caret{margin-bottom:-2px;border-radius:9px 4px 4px 4px}
 .row.quiet>.top>.caret{margin-top:-4px;margin-bottom:-4px;border-radius:7px 4px 4px 7px}
-.kids>.row.kid>.kidhd>.caret{margin:-3px -6px -3px -8px;border-radius:6px}
+.kids>.row.kid>.kidhd>.caret{margin:-3px -6px -3px -8px;border-radius:var(--r-chip)}
 .caret:hover{background:var(--hover-b);color:var(--fg)}
 /* While the pointer is on the gutter, the header around it does not light as
    the jump: the one lit thing is what a click will do. */
@@ -1118,7 +1127,7 @@ details.away>summary{min-height:44px;display:flex;align-items:center}
    on every frame. */
 @keyframes breathe{50%{opacity:1}}
 .row.attend .chip.pri{position:relative}
-.row.attend .chip.pri::after{content:"";position:absolute;inset:-1px;border-radius:6px;pointer-events:none;
+.row.attend .chip.pri::after{content:"";position:absolute;inset:-1px;border-radius:var(--r-chip);pointer-events:none;
   box-shadow:0 0 0 4px color-mix(in srgb,var(--pri) 22%,transparent);opacity:0;will-change:opacity;
   animation:breathe 2.2s ease-in-out infinite}
 /* ...its own button, that is: not a done child's, inside an attend family. */
@@ -1188,7 +1197,7 @@ details.away>summary{min-height:44px;display:flex;align-items:center}
 #news-ttl{color:var(--grey);align-self:flex-start;margin-top:4px;display:inline-flex}
 #news-ttl svg{display:block}
 #news-lede{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
-  word-break:break-word;border-radius:4px}
+  word-break:break-word;border-radius:var(--r-chip)}
 #news-new{color:var(--fg2);font-weight:600;font-size:var(--fs-2)}
 #news-new:empty,#news[open] #news-new{display:none}
 /* The app's foot shows the note's time and how many more there are (board.ts);

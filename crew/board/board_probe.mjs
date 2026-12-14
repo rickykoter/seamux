@@ -1036,7 +1036,7 @@ checks.push(["and it has something to say about each",
     checks.push(["chips: the page's card keeps its buttons; the app's card drops them",
       /class="chip pri"[^>]*>jump</.test(page) && /checks failed/.test(page) && !/class="chip/.test(app), app]);
     checks.push(["chips: in the app the verbs move to the card's ⋯ menu, all but jump (the card is that)",
-      /<span class="tkm"><span class="tki" role="menuitem" tabindex="0" data-v="reclaim" title="[^"]*">Reclaim<\/span><span class="tki" role="menuitem" tabindex="0" data-a="pr"[^>]*>checks failed<\/span>/.test(app) &&
+      /<span class="tkm"><span class="tkh" role="presentation">a1<\/span><span class="tki" role="menuitem" tabindex="0" data-v="reclaim" title="[^"]*">Reclaim<\/span><span class="tki" role="menuitem" tabindex="0" data-a="pr"[^>]*>checks failed<\/span>/.test(app) &&
       /<span class="tk tkv" data-a="tk" role="button" tabindex="0"/.test(app) && !/>jump</.test(app), app]);
   }
   render({ rows: [R4("c1", "done")], quiet: "", stamp: "2" });
@@ -2998,7 +2998,7 @@ checks.push(["an empty board does not say the same thing twice",
       whyP("pc") === "parked, resumes when you bring it back" && whyP("pp") === "parking when the turn ends" && whyP("pt") === "until you bring it back",
       [whyP("pc"), whyP("pp"), whyP("pt")].join(" | ")]);
     checks.push(["park: a closed park's menu is one item, Bring back and resume; a closing one offers Show again and no second Park; a plain tuck offers Park",
-      /<span class="tkm"><span class="tki" data-a="tuck" data-x="none" role="menuitem" tabindex="0">Bring back and resume<\/span><\/span>/.test(cutP("pc")) &&
+      /<span class="tkm"><span class="tkh" role="presentation">pc<\/span><span class="tki" data-a="tuck" data-x="none" role="menuitem" tabindex="0">Bring back and resume<\/span><\/span>/.test(cutP("pc")) &&
       !/data-x="(mute|snooze|park)/.test(cutP("pc")) &&
       /data-x="none"[^>]*>Show again</.test(cutP("pp")) && !/data-x="park"/.test(cutP("pp")) && /data-x="park"/.test(cutP("pt")), cutP("pc")]);
   }
