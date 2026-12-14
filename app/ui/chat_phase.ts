@@ -2,7 +2,7 @@
 // phases no plugin page covers (chat_rail.ts opens them as the phase moves):
 // the plan before render, read from the chat's own events. deep-plan keeps
 // no state until render; once rendered, the plan's review page takes over.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./chat_transport";
 import { type Draft, type Fork, type Quick, type Spike } from "./chat_flow";
 import { watchCard, type ShipView } from "./release";
 import { mdInto } from "./chat";

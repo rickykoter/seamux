@@ -4,8 +4,7 @@
 // a diff's lines, which wait in the composer as chips and go with the next
 // message; and Revert (with Undo) of a turn's files. The state is
 // chat_turns_model.ts; the git work is chat_turns_app.rs's.
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { convertFileSrc, invoke, listen } from "./chat_transport";
 import { openPage } from "./panelinks";
 import { linkSheet } from "./sheet";
 import type { ChatExt, ChatHost } from "./chat";

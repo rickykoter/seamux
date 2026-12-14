@@ -4,7 +4,7 @@
 // chat_attach; chat_model.ts makes the state they describe, and this file
 // draws it. The Sheet mounts it in the pane's TermSlot (native.ts) when the
 // pane's Tile has view "chat".
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke, stream } from "./chat_transport";
 import { mdBlocks, type Block, type Span } from "./bosun_model";
 import { follow } from "./panelinks";
 import "./chat.css";
@@ -1051,10 +1051,10 @@ export class ChatView {
   private attach(until = 0): void {
     const g = ++this.gen;
     const surface = this.surface;
-    const ch = new Channel<unknown>((m) => g === this.gen && this.line(m));
+    const hear = (m: unknown) => g === this.gen && this.line(m);
     // A relay that went away and came back numbers from 0 again: all of it.
     const after = this.c.gone || this.c.last < 0 ? null : this.c.last;
-    invoke<number>("chat_attach", { surfaceId: surface, after, onEvent: ch }).then(
+    stream<number>("chat_attach", { surfaceId: surface, after }, "onEvent", hear).then(
       (id) => {
         if (g !== this.gen) void invoke("chat_detach", { id }).catch(() => {});
         else this.id = id;
