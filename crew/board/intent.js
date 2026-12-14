@@ -281,14 +281,14 @@ function __boardIntent(cfg) {
   function flip(change) {
     var still = true;
     try { still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { still = true; }
-    var tops = [], before = [], tall = [], shut = [];
+    var tops = [], before = [], tall = [], wasOpen = [];
     if (!still && host.querySelectorAll && host.animate) {
       tops = host.querySelectorAll(".row[data-id]:not([data-in]), #rows .sect");
       for (var i = 0; i < tops.length; i++) {
         var r0 = tops[i].getBoundingClientRect();
         before.push(r0.top);
         tall.push(r0.height);
-        shut.push(tops[i].classList.contains("open"));
+        wasOpen.push(tops[i].classList.contains("open"));
       }
     }
     change();
@@ -301,9 +301,12 @@ function __boardIntent(cfg) {
       // cards below slide away, so its frame never runs down behind them.
       if (grew >= 2) {
         var rad = window.getComputedStyle ? window.getComputedStyle(tops[j]).borderTopLeftRadius || "0px" : "0px";
-        tops[j].animate([{ clipPath: "inset(0 0 " + grew + "px 0 round " + rad + ")" }, { clipPath: "inset(0 0 0 0 round " + rad + ")" }], MOVE);
+        // The clip stands 5px outside the top and sides, so the outer rings
+        // (attend 1px, here 2px, both 4px) still show while it plays.
+        var o = "round calc(" + rad + " + 5px))";
+        tops[j].animate([{ clipPath: "inset(-5px -5px " + grew + "px -5px " + o }, { clipPath: "inset(-5px " + o }], MOVE);
       }
-      var opened = !shut[j] && tops[j].classList.contains("open") && tops[j].querySelectorAll ? tops[j].querySelectorAll(":scope>.fold, :scope>.kids") : [];
+      var opened = !wasOpen[j] && tops[j].classList.contains("open") && tops[j].querySelectorAll ? tops[j].querySelectorAll(":scope>.fold, :scope>.kids") : [];
       for (var b = 0; b < opened.length; b++) if (opened[b].animate) opened[b].animate([{ opacity: 0 }, { opacity: 0, offset: 0.5, easing: "cubic-bezier(.23,1,.32,1)" }, { opacity: 1 }],
         { duration: 300 });
     }
