@@ -255,12 +255,10 @@ export function editScenario(slug, id, fields, by = "person") {
     else {
       const next = { ...list[i], ...pick(fields) };
       // A checklist takes the free expectation's place, and settles the
-      // question a declined split left open. An empty one (every check
-      // removed on the page) goes back to the free expectation.
-      if (fields.checks !== undefined) {
-        if (hasChecks(next)) { delete next.expect; delete next.checklist; }
-        else delete next.checks;
-      }
+      // question a declined split left open. One emptied on the page (every
+      // check removed) stays empty, so the save is refused: a scenario
+      // never ends with neither checks nor an expectation.
+      if (fields.checks !== undefined) { delete next.expect; delete next.checklist; }
       // Quotes back the text they came with: a change to the steps or the
       // expectation that brings none leaves the scenario without a basis.
       const same = (a, b) => JSON.stringify(a || "") === JSON.stringify(b || "");
@@ -1493,7 +1491,9 @@ export function reviseScenarios(slug, { root, model } = {}) {
       const fields = {};
       for (const k of ["title", "body", "expect"]) if (typeof c[k] === "string" && c[k].trim()) fields[k] = c[k].trim().slice(0, TEXT_MAX[k] || 4000);
       // A checklist wins over a free expect given beside it, as at save.
-      if (fitChecks(c.checks).length) { fields.checks = fitChecks(c.checks); delete fields.expect; }
+      // It is held to the rules a split is: an unusable one is no change.
+      const ck = fitChecks(c.checks);
+      if (ck.length && !checkErrors(ck, c.id || "add").length) { fields.checks = ck; delete fields.expect; }
       if (typeof c.harness === "string" && c.harness.trim() && (c.harness.trim() === "default" || harnessOf(cfg, c.harness.trim()))) fields.harness = c.harness.trim();
       if (cleanBasis(c.basis)) fields.basis = cleanBasis(c.basis);
       const cf = clampFrom(c.from, planIncrements(slug));

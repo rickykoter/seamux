@@ -11359,6 +11359,13 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
     amend.x && amend.x.changes >= 1 && !amend.asked.includes("s4"), JSON.stringify(amend));
   const mid = lib(`S.markCurrent("ck-a"); const r = S.readRevisions("ck-a"); console.log(JSON.stringify({ stale: !!r.stale }))`);
   ok("checklist: keeping them all as they are clears the mark", mid && mid.stale === false, JSON.stringify(mid));
+  const empty = lib(`let m = ""; try { S.editScenario("ck-a", "s1", { checks: "[]" }); } catch (e) { m = e.message; } const s1 = S.readScenarios("ck-a").scenarios[0]; console.log(JSON.stringify({ m, n: s1.checks.length }))`);
+  ok("checklist: removing every check on the page is refused, so a scenario never ends with neither checks nor an expectation (review f1)",
+    /3 to 6 checks \(it has 0\)/.test(empty.m) && empty.n === 3, JSON.stringify(empty));
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", checks: [{ id: "e1", label: "a", expect: "x" }, { id: "e2", label: "b", expect: "y" }], why: "too few" }] }));
+  const few = lib(`S.markStale("ck-a", { why: "w" }); console.log(JSON.stringify(S.reviseScenarios("ck-a", { root: ${JSON.stringify(R)} })))`);
+  ok("checklist: a reviser's checklist outside 3 to 6 checks is no change, as a split's is (review f2)", few && /could not be used/.test(few.error || ""), JSON.stringify(few));
+  lib(`S.markCurrent("ck-a"); console.log("1")`);
 }
 
 // A miss the judge blames on the world it was given is harness; on a
