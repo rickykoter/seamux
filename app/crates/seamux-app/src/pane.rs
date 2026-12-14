@@ -127,6 +127,31 @@ pub fn card(kind: &str, v: &Value) -> Card {
     }
 }
 
+/// owner/name of a GitHub remote URL (https, ssh or scp form), else None.
+pub fn github_slug(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("git@github.com:"))
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))?;
+    let r = rest.trim_end_matches('/').trim_end_matches(".git");
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let mut parts = r.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(o), Some(n), None) if ok(o) && ok(n) => Some(r.to_string()),
+        _ => None,
+    }
+}
+
+/// The ticket sites a chat's refs link to, from integrations.json: the Jira
+/// site when Jira is on, and the Shortcut workspace slug. "" for off.
+pub fn ticket_sites(v: &Value) -> (String, String) {
+    let on = |k: &str| v.get(k).filter(|b| b.get("enabled").and_then(Value::as_bool).unwrap_or(false));
+    let text = |b: Option<&Value>, k: &str| b.and_then(|b| b.get(k)).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let slug = text(on("shortcut"), "workspace");
+    let slug = if slug.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) { slug } else { String::new() };
+    (text(on("jira"), "site"), slug)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +209,25 @@ mod tests {
         let d = card("pr", &json!({"state": "OPEN", "isDraft": true}));
         assert_eq!(d.state, "draft");
         assert_eq!(d.checks, None);
+    }
+
+    #[test]
+    fn github_slug_reads_remote_forms() {
+        assert_eq!(github_slug("git@github.com:octo/shop.git").as_deref(), Some("octo/shop"));
+        assert_eq!(github_slug("https://github.com/octo/shop/").as_deref(), Some("octo/shop"));
+        assert_eq!(github_slug("ssh://git@github.com/octo/shop.git").as_deref(), Some("octo/shop"));
+        assert_eq!(github_slug("https://gitlab.com/octo/shop"), None);
+        assert_eq!(github_slug("https://github.com/octo/shop/tree/x"), None);
+        assert_eq!(github_slug("https://github.com/octo"), None);
+    }
+
+    #[test]
+    fn ticket_sites_need_their_block_on() {
+        let v = json!({"jira": {"enabled": true, "site": " acme.atlassian.net "}, "shortcut": {"enabled": true, "workspace": "acme"}});
+        assert_eq!(ticket_sites(&v), ("acme.atlassian.net".into(), "acme".into()));
+        let off = json!({"jira": {"enabled": false, "site": "acme.atlassian.net"}, "shortcut": {"workspace": "acme"}});
+        assert_eq!(ticket_sites(&off), (String::new(), String::new()));
+        assert_eq!(ticket_sites(&json!({"shortcut": {"enabled": true, "workspace": "a/b?"}})), (String::new(), String::new()));
+        assert_eq!(ticket_sites(&Value::Null), (String::new(), String::new()));
     }
 }

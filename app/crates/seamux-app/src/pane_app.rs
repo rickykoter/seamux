@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use seamux_app::pane::{card, gh_ref, resolve, vscode_url, Card, ISSUE_FIELDS, PR_FIELDS};
+use seamux_app::pane::{card, gh_ref, github_slug, resolve, ticket_sites, vscode_url, Card, ISSUE_FIELDS, PR_FIELDS};
 use seamux_app::pty::{main_pane, tmux_bin, Target};
 use serde_json::Value;
 
@@ -83,13 +83,43 @@ fn gh_bin() -> String {
 pub async fn gh_card(url: String) -> Result<Option<Card>, String> {
     let Some((kind, url)) = gh_ref(&url) else { return Ok(None) };
     tauri::async_runtime::spawn_blocking(move || {
-        let (sub, fields) = if kind == "pr" { ("pr", PR_FIELDS) } else { ("issue", ISSUE_FIELDS) };
-        let o = Command::new(gh_bin()).args([sub, "view", &url, "--json", fields]).stdin(Stdio::null()).output().map_err(|e| format!("gh: {e}"))?;
-        if !o.status.success() {
-            return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+        let view = |kind: &str, url: &str| -> Result<Value, String> {
+            let (sub, fields) = if kind == "pr" { ("pr", PR_FIELDS) } else { ("issue", ISSUE_FIELDS) };
+            let o = Command::new(gh_bin()).args([sub, "view", url, "--json", fields]).stdin(Stdio::null()).output().map_err(|e| format!("gh: {e}"))?;
+            if !o.status.success() {
+                return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+            }
+            serde_json::from_slice(&o.stdout).map_err(|e| e.to_string())
+        };
+        match view(kind, &url) {
+            Ok(v) => Ok(Some(card(kind, &v))),
+            // A chat's bare #412 is asked as an issue; gh refuses an issue
+            // view of a pull request, so ask again as one.
+            Err(e) if kind == "issue" => view("pr", &url.replacen("/issues/", "/pull/", 1)).map(|v| Some(card("pr", &v))).map_err(|_| e),
+            Err(e) => Err(e),
         }
-        let v: Value = serde_json::from_slice(&o.stdout).map_err(|e| e.to_string())?;
-        Ok(Some(card(kind, &v)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Where a chat's ticket and pull request refs go (chat_refchip.ts): the
+/// GitHub repo of `cwd`'s origin ("" for none, or no `cwd`), and the Jira
+/// site and Shortcut workspace from integrations.json.
+#[tauri::command]
+pub async fn chat_ticket_refs(cwd: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = if cwd.is_empty() {
+            String::new()
+        } else {
+            git(&cwd, &["remote", "get-url", "origin"])
+                .filter(|o| o.status.success())
+                .and_then(|o| github_slug(String::from_utf8_lossy(&o.stdout).trim()))
+                .unwrap_or_default()
+        };
+        let v: Value = std::fs::read_to_string(crew_core::workspaces::integrations()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        let (jira, shortcut) = ticket_sites(&v);
+        Ok(serde_json::json!({ "repo": repo, "jira": jira, "shortcut": shortcut }))
     })
     .await
     .map_err(|e| e.to_string())?

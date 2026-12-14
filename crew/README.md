@@ -1106,13 +1106,14 @@ claude plugin configure crew@seamux
 
 | Option | What it turns on |
 | --- | --- |
-| `jira_site` | Jira: ticket chips link to the site, and doctor checks `acli`. Blank is off. |
+| `jira_site` | Jira: ticket chips on board rows and Jira keys in chat replies link to the site, and doctor checks `acli`. Blank is off. |
+| `shortcut_workspace` | Shortcut: `sc-1234` in chat replies links to the story in this workspace (`app.shortcut.com/<slug>`). Blank is off. |
 | `github_issues` | GitHub issue links on board rows |
 | `beads` | Beads status chips on board rows whose branch names a bead, read with `bd`. With no `bd` installed, Beads is skipped and doctor notes it. |
 | `observability_stack` | `datadog`, `splunk` or `grafana` for plans' observability checks; `none` is off |
 | `main_repo` | the repo your worktrees come from, baked into `crew-worktree` and the helpers by `crew apply` |
 
-`seamux options` renders the first four into `integrations.json` at every
+`seamux options` renders the first five into `integrations.json` at every
 session start, and `crew apply` does the same from `settings.json` for a
 machine where no session has run since. It writes only when the content
 changes, keeps every other key of the file, and leaves answers the old

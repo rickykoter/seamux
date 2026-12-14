@@ -24,6 +24,12 @@
       "description": "Your Jira host (yourco.atlassian.net). Set it to turn on Jira: board rows link ticket chips there, and crew doctor checks acli. Blank leaves Jira off.",
       "required": false
     },
+    "shortcut_workspace": {
+      "type": "string",
+      "title": "Shortcut workspace",
+      "description": "Your Shortcut workspace slug (the yourco in app.shortcut.com/yourco). Set it and a chat's sc-1234 links to that story. Blank leaves Shortcut off.",
+      "required": false
+    },
     "github_issues": {
       "type": "boolean",
       "title": "Link GitHub issues",

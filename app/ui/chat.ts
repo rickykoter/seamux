@@ -5,6 +5,7 @@
 // draws it. The Sheet mounts it in the pane's TermSlot (native.ts) when the
 // pane's Tile has view "chat".
 import { follow, invoke, stream } from "./chat_transport";
+import { linkChip, loadRefSites, refCards, refsInto, setRefRepo } from "./chat_refchip";
 import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
@@ -342,12 +343,18 @@ function codeSpan(s: string): HTMLElement {
 /** Inline marks as elements (never as HTML). */
 export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
   for (const s of spans) {
-    if (s.t === "text") into.append(s.s);
+    if (s.t === "text") refsInto(into, s.s);
     else if (s.t === "code") into.append(codeSpan(s.s));
     else if (s.t === "b") into.append(el("strong", "", s.s));
     else if (s.t === "i") into.append(el("em", "", s.s));
     else {
       const href = s.t === "link" ? s.href : s.s;
+      // A link to a pull request, issue or ticket that only names it is a chip.
+      const chip = linkChip(s.s, href);
+      if (chip) {
+        into.append(chip);
+        continue;
+      }
       const a = el("a", "chat-link", s.s);
       a.href = href;
       a.title = href;
@@ -640,6 +647,8 @@ export class ChatView {
 
   constructor() {
     if (!reset) reset = invoke("chat_reset").then(() => {}, () => {});
+    void loadRefSites();
+    refCards(this.el);
     this.feed.setAttribute("role", "log");
     this.feed.setAttribute("aria-label", "Chat");
     this.feed.tabIndex = 0;
@@ -872,6 +881,7 @@ export class ChatView {
   }
 
   show(surface: string, cwd: string): void {
+    if (cwd !== this.cwd) setRefRepo(this.el, cwd);
     this.cwd = cwd;
     if (surface === this.surface) return;
     const ghost = this.takeGhost();
