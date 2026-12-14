@@ -6,6 +6,15 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Refs in chat replies are chips.** A GitHub `#412` (the chat's own repo)
+  or `owner/repo#412`, a Shortcut `sc-1234` and a Jira `ABC-123` in a
+  chat reply show as small pills that open in the browser, and so does a
+  link to a pull request, issue, story or ticket whose text only names it.
+  A GitHub chip takes its state's colour (open, merged, closed, draft) and
+  shows the pull request card on hover. Jira keys need `jira_site`; Shortcut
+  needs the new crew option `shortcut_workspace` (or `./install.sh
+  --with-shortcut=SLUG`). Look-alikes such as `UTF-8`, `SHA-256` and a
+  list's `option #2` stay text.
 - **Dependencies upgraded.** CI runs on Node 24, and its actions moved to
   the releases that run on Node 24 (checkout, setup-node, setup-python and
   upload-artifact, all v7). The app's pages build with TypeScript 7 and

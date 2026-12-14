@@ -100,6 +100,7 @@ macro_rules! handlers {
             crate::migrate_app::migrate_apply,
             crate::migrate_app::migrate_forget,
             crate::pane_app::gh_card,
+            crate::pane_app::chat_ticket_refs,
             crate::doctor_app::doctor_scan,
             crate::doctor_app::doctor_fix,
             crate::doctor_app::doctor_fix_safe,

@@ -5,7 +5,7 @@
 #                [--no-guard] [--no-lookout] [--no-humanize] [--no-chartroom] [--no-bosun]
 #                [--no-apply] [--no-migrate]
 #                [--main-repo PATH]
-#                [--with-jira[=SITE]] [--with-github-issues] [--with-beads]
+#                [--with-jira[=SITE]] [--with-shortcut=SLUG] [--with-github-issues] [--with-beads]
 #                [--with-observability=STACK]
 #   ./install.sh --check        what is installed, and drift in the crew tree
 #   ./install.sh --uninstall    remove the plugins, the shims and the crew tree
@@ -50,7 +50,7 @@ APP_BUNDLE_ID="dev.seamux.app"
 SIGN_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/seamux/signing"
 SIGN_CN="Regatta Local Signing"
 DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 APPLY=1 MIGRATE=1 MAIN="" FROM="" INSPECTOR=0
-WITH_JIRA="" JIRA_SITE="" WITH_GHI="" WITH_BEADS="" OBS_STACK=""
+WITH_JIRA="" JIRA_SITE="" SC_SLUG="" WITH_GHI="" WITH_BEADS="" OBS_STACK=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -78,6 +78,7 @@ while [ $# -gt 0 ]; do
       MAIN="$2"; shift 2 ;;
     --with-jira) WITH_JIRA=1; shift ;;
     --with-jira=*) WITH_JIRA=1; JIRA_SITE="${1#--with-jira=}"; shift ;;
+    --with-shortcut=*) SC_SLUG="${1#--with-shortcut=}"; shift ;;
     --with-github-issues) WITH_GHI=1; shift ;;
     --with-beads) WITH_BEADS=1; shift ;;
     --with-observability=*) OBS_STACK="${1#--with-observability=}"; shift ;;
@@ -695,12 +696,13 @@ for p in $PLUGINS; do
 done
 
 # crew's options, from the flags (the same values /plugin configure crew@seamux sets).
-if [ "$CREW" = 1 ] && { [ -n "$WITH_JIRA" ] || [ -n "$WITH_GHI" ] || [ -n "$WITH_BEADS" ] || [ -n "$OBS_STACK" ] || [ -n "$MAIN" ]; }; then
-  VALUES="$(python3 - "$JIRA_SITE" "$WITH_GHI" "$OBS_STACK" "$MAIN" "$WITH_BEADS" <<'PY'
+if [ "$CREW" = 1 ] && { [ -n "$WITH_JIRA" ] || [ -n "$SC_SLUG" ] || [ -n "$WITH_GHI" ] || [ -n "$WITH_BEADS" ] || [ -n "$OBS_STACK" ] || [ -n "$MAIN" ]; }; then
+  VALUES="$(python3 - "$JIRA_SITE" "$WITH_GHI" "$OBS_STACK" "$MAIN" "$WITH_BEADS" "$SC_SLUG" <<'PY'
 import json, sys
-site, ghi, stack, main, beads = sys.argv[1:6]
+site, ghi, stack, main, beads, sc = sys.argv[1:7]
 v = {}
 if site: v["jira_site"] = site
+if sc: v["shortcut_workspace"] = sc
 if ghi: v["github_issues"] = "true"
 if beads: v["beads"] = "true"
 if stack: v["observability_stack"] = stack

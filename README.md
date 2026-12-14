@@ -821,7 +821,7 @@ one cargo folder, so the next one rebuilds only what changed.
 `--from` is for the app alone: the plugins run from the folder `install.sh`
 is in, so they stay on the checkout you keep.
 
-For scripted installs, `--main-repo PATH`, `--with-jira=SITE`,
+For scripted installs, `--main-repo PATH`, `--with-jira=SITE`, `--with-shortcut=SLUG`,
 `--with-github-issues` and `--with-observability=STACK` set the crew plugin's
 options, and `--no-crew`, `--no-restack`, `--no-guard`, `--no-lookout`,
 `--no-humanize`, `--no-chartroom` and `--no-bosun` skip plugins. bosun installs only with crew.
