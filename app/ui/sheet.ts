@@ -128,6 +128,20 @@ function tierOf(w: number, current: BarTier, init = false): BarTier {
 
 /** The agent's chat beside a page: its pane, live, with Jump (and a reply
  *  box when the live pane fails). */
+/** Slide `el` in from `dx` px to its place, 180ms: a switch that says
+ *  where it went (the board is left, so a workspace comes from the left;
+ *  the Wake from the right). Never under reduced motion (ADR 0021), and a
+ *  second switch mid-slide starts from where the first one is. */
+function slideIn(el: HTMLElement, dx: number): void {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !el.isConnected) return;
+  for (const a of el.getAnimations()) if (a.id === "switch-slide") a.cancel();
+  const a = el.animate(
+    [{ transform: `translateX(${dx}px)`, opacity: 0.35 }, { transform: "none", opacity: 1 }],
+    { duration: 180, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+  );
+  a.id = "switch-slide";
+}
+
 /** A menu's header: what the menu acts on, quiet, above its items. */
 function menuHead(text: string): HTMLElement {
   const h = document.createElement("div");
@@ -1556,6 +1570,9 @@ export class Sheet {
    *  already up. `pane`: show that pane's terminal (a pane row on the board). */
   focusWorkspace(ws: string, show = "any", pane = ""): void {
     if (ws !== this.workspace() || !this.active) {
+      // From one workspace to another (not the first one shown): the pane
+      // and its pages come in from the board's side.
+      if (ws !== this.workspace() && this.workspace() && !this.el.hidden) slideIn(this.body, -12);
       if (ws !== this.workspace()) this.nav.clear();
       this.enter({ workspace: ws });
       if (!this.active) this.select(WAKE);
@@ -2244,6 +2261,7 @@ export class Sheet {
       if (back) {
         this.pageHidden = false;
         this.select(back.key, true);
+        slideIn(this.stack, -16);
       } else this.flash("no page to go back to");
       return;
     }
@@ -2257,7 +2275,9 @@ export class Sheet {
         // A private window: the choice lasts this session.
       }
     }
+    const was = this.active;
     this.select(WAKE, true);
+    if (was !== WAKE) slideIn(this.stack, 16);
   }
 
   private setWakeOpen(on: boolean): void {
@@ -2395,6 +2415,8 @@ export class Sheet {
       }
       if (t.key === WAKE && !this.full && !this.wakeOpen) this.wakeOpen = true;
       this.select(t.key, true);
+      // Back comes in from the left, forward from the right.
+      slideIn(crossed ? this.body : this.stack, by * 16);
       if (crossed && s.place.workspace) this.onPlace(s.place.workspace);
     });
   }
