@@ -1799,7 +1799,10 @@ fn chat_guest(sh: &Arc<Shared>, conn: TcpStream, mut rd: impl Read, id: u64, nam
                             }
                         })?;
                     }
-                    "chat-detach" => end_follower(&mut follower),
+                    // Only the attach it names: a stale attach's detach
+                    // leaves the newest one running.
+                    "chat-detach" if v["id"].as_u64() == Some(next_attach) => end_follower(&mut follower),
+                    "chat-detach" => {}
                     "chat-op" => {
                         let cmd = v["cmd"].as_str().unwrap_or("").to_string();
                         let args = v["args"].clone();

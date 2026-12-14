@@ -1,18 +1,19 @@
 // How the chat's modules reach the chat (plan chat-share): every call, event
-// stream, hub topic and asset URL goes through the transport set here. The
-// app's is Tauri's, the default. A shared chat's guest page sets its own,
-// over the share WebSocket, before it mounts the chat, so the same chat code
-// runs in both places. No other chat module imports @tauri-apps
-// (chat_transport_probe.ts holds them to it).
-import { Channel, convertFileSrc as tauriSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
-import { listen as tauriListen } from "@tauri-apps/api/event";
+// stream, hub topic, asset URL and link goes through the transport set here.
+// The app's (chat_transport_app.ts, Tauri and the Sheet) is set by main.ts
+// before anything else loads; a shared chat's guest page sets its own
+// (guest_chat_transport.ts), over the share WebSocket, before it mounts the
+// chat. So the same chat code runs in both places, and this module imports
+// neither Tauri nor the app: the guest page's bundle never loads them. No
+// chat module imports @tauri-apps, panelinks or sheet (chat_transport_probe.ts
+// holds them to it).
 
 /** A hub topic's message, shaped as Tauri's events are. */
 export type Heard<T> = { payload: T };
 
 export interface ChatTransport {
   /** Who runs the chat: the app, or a share's guest page. */
-  readonly kind: "app" | "guest";
+  readonly kind: "app" | "guest" | "none";
   /** One command and its answer. A command the transport refuses rejects,
    *  with why, as a failed command does. */
   call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
@@ -24,20 +25,29 @@ export interface ChatTransport {
   listen<T>(topic: string, fn: (e: Heard<T>) => void): Promise<() => void>;
   /** The URL of `path` on the app's custom `scheme` (regattavisual). */
   assetUrl(path: string, scheme: string): string;
+  /** A link in a message was clicked. */
+  follow(href: string, e?: MouseEvent): Promise<void>;
+  /** Show a served page (/review/<id>, a plan) as the person's pick. */
+  openPage(path: string, title: string): Promise<void>;
+  /** Show a kept visual's page full size: false when there is nowhere to. */
+  openVisual(url: string, title: string): boolean;
 }
 
-const tauri: ChatTransport = {
-  kind: "app",
-  call: (cmd, args) => tauriInvoke(cmd, args),
-  stream: (cmd, args, key, onLine) => tauriInvoke(cmd, { ...args, [key]: new Channel<unknown>(onLine) }),
-  listen: (topic, fn) => tauriListen(topic, fn),
-  assetUrl: (path, scheme) => tauriSrc(path, scheme),
+/** Before a transport is set: nothing reaches a chat. */
+const none: ChatTransport = {
+  kind: "none",
+  call: (cmd) => Promise.reject(new Error(`no chat transport for ${cmd}`)),
+  stream: (cmd) => Promise.reject(new Error(`no chat transport for ${cmd}`)),
+  listen: () => Promise.resolve(() => {}),
+  assetUrl: () => "",
+  follow: () => Promise.resolve(),
+  openPage: () => Promise.resolve(),
+  openVisual: () => false,
 };
 
-let now: ChatTransport = tauri;
+let now: ChatTransport = none;
 
-/** Use `t` for every chat call from here on. The guest page calls it once,
- *  before anything else of the chat's loads. */
+/** Use `t` for every chat call from here on. */
 export function setTransport(t: ChatTransport): void {
   now = t;
 }
@@ -46,8 +56,8 @@ export function transport(): ChatTransport {
   return now;
 }
 
-// The calls the chat modules make, named as Tauri's are, so a call site
-// reads as it did.
+// The calls the chat modules make, named as Tauri's and the app's are, so a
+// call site reads as it did.
 export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return now.call<T>(cmd, args);
 }
@@ -62,4 +72,16 @@ export function listen<T = unknown>(topic: string, fn: (e: Heard<T>) => void): P
 
 export function convertFileSrc(path: string, scheme: string): string {
   return now.assetUrl(path, scheme);
+}
+
+export function follow(href: string, e?: MouseEvent): Promise<void> {
+  return now.follow(href, e);
+}
+
+export function openPage(path: string, title: string): Promise<void> {
+  return now.openPage(path, title);
+}
+
+export function openVisual(url: string, title: string): boolean {
+  return now.openVisual(url, title);
 }

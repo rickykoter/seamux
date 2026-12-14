@@ -4,9 +4,8 @@
 // chat_attach; chat_model.ts makes the state they describe, and this file
 // draws it. The Sheet mounts it in the pane's TermSlot (native.ts) when the
 // pane's Tile has view "chat".
-import { invoke, stream } from "./chat_transport";
+import { follow, invoke, stream } from "./chat_transport";
 import { mdBlocks, type Block, type Span } from "./bosun_model";
-import { follow } from "./panelinks";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
@@ -89,9 +88,12 @@ export interface ChatExt {
 
 // A page that starts (or reloads) owns no chat yet: attachments its last
 // life left would keep streaming to a page that is gone. As pty_reset does,
-// this ends every attachment the app holds, a second window's too; the app
-// has one Dock window, so that is this page's own.
-void invoke("chat_reset").catch(() => {});
+// the first chat view ends every attachment the app holds, a second window's
+// too; the app has one Dock window, so that is this page's own. It waits for
+// the first view, not this module's load: the transport is set after the
+// modules it imports (chat_transport_app.ts) have loaded, this one among them.
+// Every attach waits for it, so the reset can't end an attach made after it.
+let reset: Promise<void> | null = null;
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -351,7 +353,7 @@ export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
       a.title = href;
       a.addEventListener("click", (ev) => {
         ev.preventDefault();
-        void follow(href, null, ev);
+        void follow(href, ev);
       });
       into.append(a);
     }
@@ -637,6 +639,7 @@ export class ChatView {
   private lanePending = "";
 
   constructor() {
+    if (!reset) reset = invoke("chat_reset").then(() => {}, () => {});
     this.feed.setAttribute("role", "log");
     this.feed.setAttribute("aria-label", "Chat");
     this.feed.tabIndex = 0;
@@ -1054,6 +1057,12 @@ export class ChatView {
     const hear = (m: unknown) => g === this.gen && this.line(m);
     // A relay that went away and came back numbers from 0 again: all of it.
     const after = this.c.gone || this.c.last < 0 ? null : this.c.last;
+    void (reset ?? Promise.resolve()).then(() => {
+      if (g === this.gen) this.attachNow(g, surface, after, hear, until);
+    });
+  }
+
+  private attachNow(g: number, surface: string, after: number | null, hear: (m: unknown) => void, until: number): void {
     stream<number>("chat_attach", { surfaceId: surface, after }, "onEvent", hear).then(
       (id) => {
         if (g !== this.gen) void invoke("chat_detach", { id }).catch(() => {});

@@ -6,14 +6,18 @@
 export type Level = "read-write" | "read-only";
 export type Person = { id: number; name: string; level: Level; typing: boolean };
 
-/** Every screen the page can show. "in" is the terminal; the rest are a
- *  card over it. */
+/** What a share shows its guests: a terminal pane, or a chat pane's chat
+ *  (plan chat-share). */
+export type PaneKind = "terminal" | "chat";
+
+/** Every screen the page can show. "in" is the shared pane (a terminal or
+ *  a chat); the rest are a card over it. */
 export type Screen =
   | { s: "nolink" }
   | { s: "name" }
   | { s: "knocking" }
   | { s: "waiting" }
-  | { s: "in"; id: number; level: Level; name: string; title: string }
+  | { s: "in"; id: number; level: Level; name: string; title: string; kind: PaneKind }
   | { s: "out"; why: string };
 
 /** What moves the page from one screen to the next: a message from the
@@ -21,7 +25,7 @@ export type Screen =
 export type Event =
   | { t: "join" }
   | { t: "waiting" }
-  | { t: "admitted"; id: number; level: Level; name: string; title?: string }
+  | { t: "admitted"; id: number; level: Level; name: string; title?: string; kind?: string }
   | { t: "denied"; why: string }
   | { t: "ended"; why: string }
   | { t: "closed" };
@@ -42,7 +46,7 @@ export function next(cur: Screen, e: Event): Screen {
       return cur.s === "knocking" ? { s: "waiting" } : cur;
     case "admitted":
       return cur.s === "knocking" || cur.s === "waiting"
-        ? { s: "in", id: e.id, level: e.level === "read-write" ? "read-write" : "read-only", name: e.name, title: e.title ?? "" }
+        ? { s: "in", id: e.id, level: e.level === "read-write" ? "read-write" : "read-only", name: e.name, title: e.title ?? "", kind: e.kind === "chat" ? "chat" : "terminal" }
         : cur;
     case "denied":
       return { s: "out", why: `denied:${e.why}` };
@@ -385,7 +389,8 @@ export function hasTurn(sc: Screen, holder: Holder): boolean {
  *  message a press sends; a turn someone else holds can't be taken. */
 export function turnButton(sc: Screen, holder: Holder): { show: boolean; text: string; title: string; take: boolean; disabled: boolean } {
   const none = { show: false, text: "", title: "", take: false, disabled: true };
-  if (sc.s !== "in" || sc.level !== "read-write") return none;
+  // A chat has no keys to take: guests act in the chat itself.
+  if (sc.s !== "in" || sc.level !== "read-write" || sc.kind === "chat") return none;
   if (holder === null)
     return { show: true, text: "Take the keys", title: "Type straight into the terminal: Esc, menus and permission prompts. One guest at a time.", take: true, disabled: false };
   if (holder.id === sc.id)
@@ -413,9 +418,21 @@ export function turnRefusedText(why: string, holder: Holder): string {
   return holder ? `${holder.name} took the keys first.` : "Someone took the keys first.";
 }
 
-/** Whether this guest gets the composer. */
+/** Whether this guest gets the composer under the terminal. A chat has
+ *  its own composer, so a chat guest never gets this one. */
 export function canPrompt(sc: Screen): boolean {
-  return sc.s === "in" && sc.level === "read-write";
+  return sc.s === "in" && sc.level === "read-write" && sc.kind !== "chat";
+}
+
+/** Whether the shared pane is a chat (plan chat-share). */
+export function isChat(sc: Screen): boolean {
+  return sc.s === "in" && sc.kind === "chat";
+}
+
+/** The line over a shared chat for a guest who can only watch; "" for
+ *  one who can act, or anything but a chat. */
+export function chatWatchText(sc: Screen): string {
+  return isChat(sc) && sc.s === "in" && sc.level === "read-only" ? "You joined read-only: you can watch this chat, but not send or answer in it." : "";
 }
 
 /** What a key in the composer does: Enter sends, Shift+Enter (or Enter

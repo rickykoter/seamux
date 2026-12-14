@@ -14,7 +14,9 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./everforest.css";
 import "./guest.css";
-import { canPrompt, composerKey, hasTurn, tooLongText, turnLostText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, type Holder, type Prompt } from "./guest_model";
+import { setTransport } from "./chat_transport";
+import { GuestChatTransport } from "./guest_chat_transport";
+import { canPrompt, chatWatchText, isChat, composerKey, hasTurn, tooLongText, turnLostText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, type Holder, type Prompt } from "./guest_model";
 import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind, clock, evidenceAsked, evidenceGroups, markAt, seeks, type EvidenceGroup } from "./guest_model";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -368,6 +370,7 @@ function connect(name: string): void {
     } catch {
       return;
     }
+    if (chatT?.take(msg)) return;
     if (msg.t === "presence") {
       everyone = msg.guests ?? [];
       drawBar();
@@ -428,11 +431,90 @@ function go(e: Event): void {
       s.close();
     }
   }
+  if (screen.s === "out") unmountChat();
   if (screen.s === "in" && was !== "in") {
-    term.reset();
-    term.focus();
+    if (isChat(screen)) void mountChat();
+    else {
+      term.reset();
+      term.focus();
+    }
   }
   draw();
+}
+
+// ------------------------------------------------------------ a shared chat
+// A chat pane's share (plan chat-share): the app's own chat view, in the
+// terminal's place, over the share's socket (guest_chat_transport.ts). Its
+// modules load only now, after the transport is set, so a terminal share's
+// guests never load them.
+
+let chatT: GuestChatTransport | null = null;
+let chatView: { el: HTMLElement; stop(): void; focus(): void } | null = null;
+const chatSlot = el("section", "guest-chat");
+chatSlot.setAttribute("aria-label", "Shared chat");
+const watchLine = el("p", "guest-chat-watch");
+
+async function mountChat(): Promise<void> {
+  if (chatT) return;
+  const t = new GuestChatTransport((msg) => {
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify(msg));
+    return true;
+  }, () => pageKey);
+  chatT = t;
+  setTransport(t);
+  termEl.hidden = true;
+  chatSlot.replaceChildren(watchLine);
+  termEl.after(chatSlot);
+  let mods: [typeof import("./chat"), typeof import("./chat_cards")];
+  try {
+    mods = await Promise.all([import("./chat"), import("./chat_cards")]);
+  } catch {
+    if (chatT !== t) return;
+    // Nothing to retry into: say so where the chat would be.
+    chatSlot.append(el("p", "guest-chat-failed", "The chat could not load. Reload the page to try again."));
+    return;
+  }
+  if (chatT !== t) return;
+  const [{ ChatView }, { ChatCards }] = mods;
+  const v = new ChatView();
+  v.onNote = (m) => turnNote(m);
+  v.onTerminal = () => turnNote("Only the host can run that in a terminal.");
+  v.onShell = () => turnNote("Only the host can use this chat's shell.");
+  // The workflow cards, as the app draws them (chat_rail.ts): pages open
+  // in the column beside the chat, web pages in a tab of their own.
+  const cards = new ChatCards({
+    draft: (text) => v.draft(text),
+    openPage: () => turnNote("Open it from the pages beside the chat."),
+    openWeb: (url) => void window.open(url, "_blank", "noopener,noreferrer"),
+    cwd: () => "",
+  });
+  v.decorate = (it, node) => cards.decorate(it, node);
+  v.hasOutCard = (it) => cards.hasCard(it);
+  v.outCard = (it) => cards.card(it);
+  v.outCardVisible = (it) => cards.cardVisible(it);
+  v.chartCard = (id, key) => cards.chartFor(id, key);
+  chatView = v;
+  chatSlot.append(v.el);
+  v.show("shared", "");
+  drawChatLevel();
+  v.focus();
+}
+
+function unmountChat(): void {
+  chatT?.closed();
+  chatView?.stop();
+  chatT = null;
+  chatView = null;
+}
+
+/** A watcher's line over the chat, and the chat's controls off for them:
+ *  the server refuses what they send anyway (share/chat.rs). */
+function drawChatLevel(): void {
+  const text = chatWatchText(screen);
+  watchLine.textContent = text;
+  watchLine.hidden = !text;
+  chatSlot.classList.toggle("guest-ro", text !== "");
 }
 
 // ------------------------------------------------------------ the pages

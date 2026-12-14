@@ -1556,3 +1556,32 @@ fn chat_visuals_go_to_admitted_guests_sandboxed_and_charts_wait_on_the_switch() 
     assert!(get(&format!("/chat/{key}/visual/chart/room/id/1/k")).starts_with("HTTP/1.1 200"));
     s.stop();
 }
+
+#[test]
+fn a_stale_attachs_detach_leaves_the_newest_attach_running() {
+    if !have_tmux() {
+        return;
+    }
+    let t = Tmux::new("chat-detach");
+    let relay = FakeRelay::start(&t.dir);
+    let s = Share::start(chat_opts(&t, &relay)).unwrap();
+    let (rw, _) = s.tokens();
+    let (mut c, _) = admit(&s, s.port(), &rw, "Ann");
+    c.text(json!({"t": "chat-attach", "ref": 1}));
+    c.text(json!({"t": "chat-attach", "ref": 2}));
+    let first = c.until("chat-attached", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    let second = c.until("chat-attached", &mut Vec::new()).unwrap()["id"].as_u64().unwrap();
+    assert!(second > first);
+    // The page drops the stale attach: the newest keeps hearing the relay.
+    c.text(json!({"t": "chat-detach", "id": first}));
+    std::thread::sleep(Duration::from_millis(200));
+    relay.close_readers();
+    loop {
+        let v = c.until("chat", &mut Vec::new()).expect("the newest attach still hears the relay");
+        if v["line"] == json!({"op": "relay_gone"}) {
+            assert_eq!(v["id"].as_u64(), Some(second));
+            break;
+        }
+    }
+    s.stop();
+}

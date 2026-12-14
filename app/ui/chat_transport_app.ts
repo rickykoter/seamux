@@ -1,0 +1,28 @@
+// The app's chat transport (plan chat-share): Tauri for calls, streams, hub
+// topics and the regattavisual scheme, and the Sheet for links and pages.
+// main.ts imports this first, so it is set before any chat module runs its
+// first call. The guest page never loads it.
+import { Channel, convertFileSrc as tauriSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen } from "@tauri-apps/api/event";
+import { follow as followLink, openPage as openSheetPage } from "./panelinks";
+import { linkSheet } from "./sheet";
+import { setTransport, type ChatTransport } from "./chat_transport";
+
+export const appTransport: ChatTransport = {
+  kind: "app",
+  call: (cmd, args) => tauriInvoke(cmd, args),
+  stream: (cmd, args, key, onLine) => tauriInvoke(cmd, { ...args, [key]: new Channel<unknown>(onLine) }),
+  listen: (topic, fn) => tauriListen(topic, fn),
+  assetUrl: (path, scheme) => tauriSrc(path, scheme),
+  follow: (href, e) => followLink(href, null, e),
+  openPage: (path, title) => openSheetPage(path, title),
+  openVisual: (url, title) => {
+    const to = linkSheet({});
+    if (!to) return false;
+    // Sandboxed as the card's frame is: scripts, nothing else.
+    to.sheet.openWeb(url, to.place, title, "allow-scripts");
+    return true;
+  },
+};
+
+setTransport(appTransport);

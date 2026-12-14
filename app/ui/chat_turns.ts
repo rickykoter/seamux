@@ -4,9 +4,7 @@
 // a diff's lines, which wait in the composer as chips and go with the next
 // message; and Revert (with Undo) of a turn's files. The state is
 // chat_turns_model.ts; the git work is chat_turns_app.rs's.
-import { convertFileSrc, invoke, listen } from "./chat_transport";
-import { openPage } from "./panelinks";
-import { linkSheet } from "./sheet";
+import { convertFileSrc, invoke, listen, openPage, openVisual } from "./chat_transport";
 import type { ChatExt, ChatHost } from "./chat";
 import { settled, type Chat, type ExtItem, type Tool } from "./chat_model";
 import {
@@ -1130,14 +1128,10 @@ export function chatTurns(host: ChatHost): ChatExt {
     // now (the same HTML is the same id) and the tab opens on a kept page.
     fullBtn.addEventListener("click", () => {
       if (!vc.url) return;
-      const to = linkSheet({});
-      if (!to) {
-        host.note("Open the Dock to see the visual full size");
-        return;
-      }
       void invoke<string>("chat_visual_put", { html: v.html }).then(
-        // Sandboxed as the card's frame is: scripts, nothing else.
-        () => to.sheet.openWeb(vc.url, to.place, v.title || "Visual", "allow-scripts"),
+        () => {
+          if (!openVisual(vc.url, v.title || "Visual")) host.note("Open the Dock to see the visual full size");
+        },
         (e) => host.note(`The visual could not open: ${String(e)}`),
       );
     });
