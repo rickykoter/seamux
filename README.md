@@ -868,6 +868,7 @@ All of these are optional.
 |---|---|---|
 | Jira | A ticket key in your branch name becomes a chip on the row, colored by the ticket's state. Click it to open the ticket. `crew doctor` checks `acli` only if this is on. | crew plugin option |
 | GitHub Issues | The issue a PR closes (or a `123-…` branch names) gets its own chip, using the `gh` poll crew already makes. | crew plugin option |
+| Beads | A bead id at the start of your branch name (`dev/repo-687-fix`, with your repo's own Beads prefix) becomes a chip on the row, colored by the bead's status. That branch stays out of the Jira lookup, so `repo-687` is never read as `REPO-687`. It reads through the `bd` CLI; with no `bd` installed, Beads is skipped and `crew doctor` only notes it. | crew plugin option `beads`, or `./install.sh --with-beads` |
 | Datadog, Splunk or Grafana | deep-plan reads your monitors, dashboards and runbooks before drafting a plan. What exists gets cited; what's missing becomes plan work, like new instrumentation, a monitor definition you import, or a runbook section. It only reads: changes come as files you review and apply, never as API writes. | crew plugin option `observability_stack`, or a per-repo `.seamux/observability.json` |
 | TypeSafe | Three judgment calls plain code can't make (below), and lookout's file ranking. | a key in `$TYPESAFE_API_KEY` or the first line of `~/.config/typesafe/api-key`, plus the `seamux` CLI that `./install.sh --app` builds, which makes every call |
 

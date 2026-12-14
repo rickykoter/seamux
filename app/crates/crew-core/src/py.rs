@@ -343,9 +343,18 @@ pub fn run(program: &str, args: &[&str], timeout: std::time::Duration) -> Option
 
 /// `run`, with `env` added to the child's environment.
 pub fn run_env(program: &str, args: &[&str], env: &[(&str, &str)], timeout: std::time::Duration) -> Option<(i32, String, String)> {
+    run_in(program, args, env, None, timeout)
+}
+
+/// `run_env`, started in `cwd` when one is given.
+pub fn run_in(program: &str, args: &[&str], env: &[(&str, &str)], cwd: Option<&Path>, timeout: std::time::Duration) -> Option<(i32, String, String)> {
     use std::io::Read;
     use std::process::{Command, Stdio};
-    let mut child = Command::new(program)
+    let mut cmd = Command::new(program);
+    if let Some(d) = cwd {
+        cmd.current_dir(d);
+    }
+    let mut child = cmd
         .args(args)
         .envs(env.iter().copied())
         .stdin(Stdio::null())

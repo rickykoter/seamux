@@ -9,6 +9,7 @@
 
 pub mod asked;
 pub mod backend;
+pub mod beads;
 pub mod bgshells;
 pub mod bosun;
 pub mod cachefacts;

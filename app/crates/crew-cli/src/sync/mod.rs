@@ -151,9 +151,11 @@ pub fn main(args: &[String]) -> i32 {
     let dry = has("--dry-run");
     let prune = has("--prune");
     let verbose = dry || has("-v") || has("--verbose");
-    let (Some(gh_ttl), Some(jira_ttl)) =
-        (facts::env_int("CREW_GH_INTERVAL", 300), facts::env_int("CREW_JIRA_INTERVAL", 900))
-    else {
+    let (Some(gh_ttl), Some(jira_ttl), Some(beads_ttl)) = (
+        facts::env_int("CREW_GH_INTERVAL", 300),
+        facts::env_int("CREW_JIRA_INTERVAL", 900),
+        facts::env_int("CREW_BEADS_INTERVAL", 300),
+    ) else {
         return pyerr::crash("ValueError: invalid literal for int() with base 10");
     };
     let p = Paths::from_env();
@@ -192,9 +194,30 @@ pub fn main(args: &[String]) -> i32 {
     }
     let mut taken: HashSet<String> = rows.iter().map(title_of).collect();
 
+    let mut roots: HashMap<String, String> = HashMap::new();
+    for w in &rows {
+        let cwd = dir_of(w);
+        roots.insert(field(w, "id"), if cwd.is_empty() { String::new() } else { facts::toplevel(&cwd) });
+    }
+    // Beads, when the option is on and bd is installed; never otherwise.
+    let beads = match crew_core::beads::binary().filter(|_| crew_core::beads::enabled()) {
+        Some(bin) => {
+            let rows_b: Vec<(String, String)> = rows
+                .iter()
+                .map(|w| (roots.get(&field(w, "id")).cloned().unwrap_or_default(), facts::branch(&dir_of(w))))
+                .collect();
+            crew_core::beads::poll(&bin, Path::new(&p.state), &rows_b, beads_ttl)
+        }
+        None => crew_core::beads::Poll::default(),
+    };
+    // A branch that names a bead by its repo's prefix (repo-687) is not the
+    // Jira key it looks like (REPO-687).
+    let jira_key = |ws: &str, cwd: &str| -> String {
+        facts::jira_key(&beads, roots.get(ws).map(String::as_str).unwrap_or(""), &facts::branch(cwd))
+    };
     let jira = facts::jira_status(
         &p,
-        &rows.iter().map(|w| facts::ticket_key(&facts::branch(&dir_of(w)))).collect::<Vec<_>>(),
+        &rows.iter().map(|w| jira_key(&field(w, "id"), &dir_of(w))).collect::<Vec<_>>(),
         jira_ttl,
     );
     let sb_roots = facts::sandbox_registry(&p);
@@ -202,12 +225,6 @@ pub fn main(args: &[String]) -> i32 {
     let (deep_roots, deep_sids) = facts::deep_plan_markers(&p);
     let (plan_roots, plan_sids) = facts::deep_plan_states(&p);
     let fam = facts::family_signals(&p, dry);
-
-    let mut roots: HashMap<String, String> = HashMap::new();
-    for w in &rows {
-        let cwd = dir_of(w);
-        roots.insert(field(w, "id"), if cwd.is_empty() { String::new() } else { facts::toplevel(&cwd) });
-    }
     let targets: Vec<(String, String, bool)> = rows
         .iter()
         .filter(|w| !dir_of(w).is_empty())
@@ -245,7 +262,9 @@ pub fn main(args: &[String]) -> i32 {
         let sids: Vec<&String> = recs.iter().map(|(s, _)| s).collect();
 
         // --- name ---------------------------------------------------------------
-        let want = if cwd.is_empty() { String::new() } else { facts::desired_name(&cwd) };
+        // A bead branch has no ticket title: `repo-687` is not `REPO-687`.
+        let bead_branch = !cwd.is_empty() && beads.id_for(roots.get(&ws).map(String::as_str).unwrap_or(""), &facts::branch(&cwd)).is_some();
+        let want = if cwd.is_empty() || bead_branch { String::new() } else { facts::desired_name(&cwd) };
         let may_rename = !truthy(w.get("has_custom_title")) || facts::crew_named(&title_of(w));
         if !want.is_empty() && want != title && may_rename {
             if taken.contains(&want) {
@@ -333,9 +352,13 @@ pub fn main(args: &[String]) -> i32 {
         if !root.is_empty() {
             tok.extend(fam.toks.get(&facts::realpath(&root)).cloned().unwrap_or_default());
         }
-        let jt = facts::jira_token(jira.get(&facts::ticket_key(&facts::branch(&cwd))));
+        let jt = facts::jira_token(jira.get(&jira_key(&ws, &cwd)));
         if !jt.is_empty() {
             tok.push(jt);
+        }
+        let bt = beads.token(&root, &facts::branch(&cwd));
+        if !bt.is_empty() {
+            tok.push(bt);
         }
         // The pin rides through the rewrite: it is set once and never moved.
         if let Some(pin) = crew_core::worktree::root_of(&have_desc) {
@@ -410,7 +433,7 @@ pub fn main(args: &[String]) -> i32 {
             continue;
         }
         let mut raw = raw.clone();
-        let jira_entry = jira.get(&facts::ticket_key(&facts::branch(&cwd)));
+        let jira_entry = jira.get(&jira_key(&ws, &cwd));
         let ci = if truthy(raw.get("ciFail")) {
             "fail"
         } else if truthy(raw.get("ciPending")) {

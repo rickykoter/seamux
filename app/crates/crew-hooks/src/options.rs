@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::pyval::{self, str_of, str_or, strip, truthy};
 
-const KEYS: &[&str] = &["jira_site", "github_issues", "observability_stack", "main_repo", "sweep_dormant_days"];
+const KEYS: &[&str] = &["jira_site", "github_issues", "beads", "observability_stack", "main_repo", "sweep_dormant_days"];
 const STACKS: &[&str] = &["datadog", "splunk", "grafana"];
 pub const MARK: &str = "crew plugin options (crew/hooks/options.py)";
 const USAGE: &str = "    options.py [--from-settings [SETTINGS]] [--out PATH] [--get KEY]";
@@ -123,6 +123,7 @@ fn dormant(opts: &Opts) -> Option<String> {
 fn is_default(opts: &Opts) -> bool {
     strip(&str_or(opts.get("jira_site"), "")).is_empty()
         && !truthy_opt(opts.get("github_issues"))
+        && !truthy_opt(opts.get("beads"))
         && !STACKS.contains(&strip(&str_or(opts.get("observability_stack"), "none")))
         && dormant(opts).is_none_or(|d| d == "5")
 }
@@ -139,6 +140,11 @@ fn render(current: &Opts, opts: &Opts) -> Opts {
         cfg.insert("github_issues".into(), json!({"enabled": true}));
     } else {
         cfg.shift_remove("github_issues");
+    }
+    if truthy_opt(opts.get("beads")) {
+        cfg.insert("beads".into(), json!({"enabled": true}));
+    } else {
+        cfg.shift_remove("beads");
     }
     let stack = strip(&str_or(opts.get("observability_stack"), "")).to_string();
     if STACKS.contains(&stack.as_str()) {
@@ -317,12 +323,17 @@ mod tests {
         let keys: Vec<&str> = got.keys().map(String::as_str).collect();
         assert_eq!(keys, ["jira", "typesafe", "github_issues", "managedBy"]);
         assert_eq!(got["jira"], json!({"enabled": true, "site": "s"}));
+        let on = render(&got, &o(json!({"beads": "on"})));
+        assert_eq!(on["beads"], json!({"enabled": true}));
+        assert!(!render(&on, &o(json!({"beads": false}))).contains_key("beads"), "off drops the block");
     }
 
     #[test]
     fn defaults() {
         assert!(is_default(&o(json!({"jira_site": "", "sweep_dormant_days": "5", "observability_stack": "none"}))));
         assert!(!is_default(&o(json!({"github_issues": "1"}))));
+        assert!(!is_default(&o(json!({"beads": true}))));
+        assert!(is_default(&o(json!({"beads": "no"}))));
         assert!(!is_default(&o(json!({"sweep_dormant_days": "4"}))));
     }
 }

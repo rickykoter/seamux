@@ -31,6 +31,13 @@
       "default": false,
       "required": false
     },
+    "beads": {
+      "type": "boolean",
+      "title": "Beads chips and ready list",
+      "description": "Show a Beads status chip on board rows whose branch names a bead, and list ready beads in the New workspace form. Needs the bd CLI; without it, Beads is skipped.",
+      "default": false,
+      "required": false
+    },
     "observability_stack": {
       "type": "string",
       "title": "Observability stack",

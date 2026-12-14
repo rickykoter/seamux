@@ -346,6 +346,16 @@ pub fn ticket_key(b: &str) -> String {
     ticket_label(b).split(' ').next().unwrap_or("").to_string()
 }
 
+/// The Jira key a branch names, unless it names a bead by its repo's Beads
+/// prefix: `repo-687` is then that bead, not the Jira key `REPO-687`. With
+/// Beads off or bd missing the poll knows no prefix, and every key goes to Jira.
+pub fn jira_key(beads: &crew_core::beads::Poll, root: &str, branch: &str) -> String {
+    if beads.id_for(root, branch).is_some() {
+        return String::new();
+    }
+    ticket_key(branch)
+}
+
 /// A ticket title of the kind crew-sync writes: crew-core's rule.
 pub use crew_core::backend::tmux::crew_named;
 
@@ -1164,6 +1174,21 @@ mod tests {
         ] {
             assert_eq!(ticket_label(b), want, "{b}");
         }
+    }
+
+    #[test]
+    fn a_bead_branch_stays_out_of_the_jira_batch_only_when_beads_knows_the_prefix() {
+        let off = crew_core::beads::Poll::default();
+        assert_eq!(jira_key(&off, "/r", "dev/repo-687-fix"), "REPO-687", "no bd: Jira parsing as before");
+        let mut on = crew_core::beads::Poll::default();
+        on.prefix.insert("/r".into(), "repo".into());
+        on.prefix.insert("/other".into(), String::new());
+        on.status.insert("repo-687".into(), "in_progress".into());
+        assert_eq!(jira_key(&on, "/r", "dev/repo-687-fix"), "");
+        assert_eq!(on.token("/r", "dev/repo-687-fix"), "bead:repo-687:in_progress");
+        assert_eq!(jira_key(&on, "/r", "dev/proj-961-fix"), "PROJ-961", "another project's key still goes to Jira");
+        assert_eq!(jira_key(&on, "/other", "dev/repo-687-fix"), "REPO-687", "a repo without Beads");
+        assert_eq!(off.token("/r", "dev/repo-687-fix"), "", "no bd: no bead token");
     }
 
     #[test]
