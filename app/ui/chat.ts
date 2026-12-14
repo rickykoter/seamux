@@ -457,6 +457,9 @@ const SWAP_HOLD_MS = 400;
 /** How long the outgoing chat's ghost takes to fade (chat.css). */
 const SWAP_OUT_MS = 160;
 const RETRY_FOR_MS = 30000;
+/** How long a chat that has not answered since it was shown (a new one,
+ *  its relay still starting) is looked for before it reads as stopped. */
+const START_GRACE_MS = 4000;
 
 export class ChatView {
   el = el("div", "chat-view");
@@ -1051,18 +1054,21 @@ export class ChatView {
 
   /** Attach to the pane's relay: its kept events, then live ones. A relay
    *  that does not answer reads as gone. */
-  private attach(until = 0): void {
+  /** `look`: how this attach is looking for a relay that has not answered
+   *  since show (a new chat's, still starting): "grace" first, saying
+   *  nothing, then "quiet", with the chat reading as gone. */
+  private attach(until = 0, look: "" | "grace" | "quiet" = ""): void {
     const g = ++this.gen;
     const surface = this.surface;
     const hear = (m: unknown) => g === this.gen && this.line(m);
     // A relay that went away and came back numbers from 0 again: all of it.
     const after = this.c.gone || this.c.last < 0 ? null : this.c.last;
     void (reset ?? Promise.resolve()).then(() => {
-      if (g === this.gen) this.attachNow(g, surface, after, hear, until);
+      if (g === this.gen) this.attachNow(g, surface, after, hear, until, look);
     });
   }
 
-  private attachNow(g: number, surface: string, after: number | null, hear: (m: unknown) => void, until: number): void {
+  private attachNow(g: number, surface: string, after: number | null, hear: (m: unknown) => void, until: number, look: "" | "grace" | "quiet"): void {
     stream<number>("chat_attach", { surfaceId: surface, after }, "onEvent", hear).then(
       (id) => {
         if (g !== this.gen) void invoke("chat_detach", { id }).catch(() => {});
@@ -1070,14 +1076,25 @@ export class ChatView {
       },
       (e) => {
         if (g !== this.gen) return;
-        // Waiting on a Resume: try again for a while.
+        // Waiting on a Resume, or on a new chat's relay: try again for a while.
         if (until && Date.now() < until) {
-          this.retry = window.setTimeout(() => g === this.gen && this.attach(until), RETRY_MS);
+          this.retry = window.setTimeout(() => g === this.gen && this.attach(until, look), RETRY_MS);
+          return;
+        }
+        if (look === "quiet") return;
+        // Never heard from since show: a new session's relay may not listen
+        // yet (the wizard marks the pane a chat before its relay starts).
+        // Wait a moment before saying it stopped.
+        if (!look && !until && this.c.protocol === 0) {
+          this.retry = window.setTimeout(() => g === this.gen && this.attach(Date.now() + START_GRACE_MS, "grace"), RETRY_MS);
           return;
         }
         this.resuming = false;
         this.line({ op: "relay_gone" });
-        if (until) this.onNote(String(e));
+        if (until && !look) this.onNote(String(e));
+        // Still nothing: the chat says it stopped, with Resume, and keeps
+        // looking a while longer; its relay's hello clears that.
+        if (look === "grace") this.retry = window.setTimeout(() => g === this.gen && this.attach(Date.now() + RETRY_FOR_MS, "quiet"), RETRY_MS);
       },
     );
   }
