@@ -194,6 +194,30 @@
   font: var(--fs-2)/1.4 -apple-system, system-ui, sans-serif;
 }
 .pane-held[hidden] { display: none; }
+.ph-strip, .ph-chev { display: none; }
+/* Folded (heldbanner.ts): one line on Claude's prompt rule (native.ts
+   places it there) -- the flag, the command, its one action -- and the
+   chevron that opens the card above it. Open, the chevron sits by the close. */
+.pane-held[data-fold="strip"] { padding: 3px 38px 3px 9px; border-radius: var(--r-ctl); box-shadow: 0 4px 14px var(--shade); }
+.pane-held[data-fold="strip"] > :not(.ph-strip, .ph-chev) { display: none; }
+.pane-held[data-fold="strip"] .ph-strip { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ph-strip-cmd { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: var(--fs-2) ui-monospace, Menlo, monospace; color: var(--fg); }
+.ph-strip-act { flex: none; }
+.ph-chev {
+  position: absolute; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r-chip); border: 0;
+  background: none; color: var(--muted); cursor: pointer; right: 7px; top: 50%; translate: 0 -50%;
+}
+.ph-chev:hover, .ph-chev:focus-visible { color: var(--fg); background: var(--strip); }
+.pane-held[data-fold="open"] .ph-chev { top: 8px; right: 40px; translate: none; }
+.pane-held[data-fold="open"] .ph-chev svg { rotate: 180deg; }
+.pane-held[data-fold="open"] .ph-why { margin-right: 30px; }
+:root[data-density="touch"] .ph-chev { width: var(--tap); height: var(--tap); }
+:root[data-density="touch"] .pane-held[data-fold="strip"] { padding-right: 56px; }
+:root[data-density="touch"] .pane-held[data-fold="open"] .ph-chev { right: 56px; top: 4px; }
+:root[data-density="touch"] .pane-held[data-fold="open"] .ph-why { margin-right: 48px; }
+/* A new hold hoists its flag: up the staff once. */
+.pane-held.hoist .ph-flag { animation: ph-hoist 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes ph-hoist { from { transform: translateY(4px); opacity: 0.4; } }
 .pane-held[data-kind="copy"] { border-color: var(--line); }
 .ph-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ph-icon { flex: none; fill: none; stroke: var(--role-attend-t); stroke-width: 1.4; stroke-linecap: round; }

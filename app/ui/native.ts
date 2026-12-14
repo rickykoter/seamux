@@ -743,7 +743,9 @@ export class NativeTerm {
   }
 
   /** The held banner sits just over Claude's prompt (the rule line above
-   *  it), or at the pane's foot while the prompt is off screen. */
+   *  it), or at the pane's foot while the prompt is off screen. Folded to
+   *  its strip, it sits on the rule's own row, so it hides one transcript
+   *  row at most; opened, the card rises above the rule. */
   private placeHeld(): void {
     if (this.heldBanner.el.hidden) return;
     const p = this.promptNow;
@@ -753,7 +755,8 @@ export class NativeTerm {
     }
     const rowPx = (this.term.element?.querySelector(".xterm-screen")?.clientHeight ?? this.screen.clientHeight) / Math.max(1, this.term.rows);
     const ruleTop = this.screen.offsetTop + Math.max(0, p.row - 1) * rowPx;
-    this.heldBanner.el.style.bottom = `${Math.max(8, this.el.clientHeight - ruleTop + 4)}px`;
+    const over = this.heldBanner.folded ? this.el.clientHeight - ruleTop - rowPx : this.el.clientHeight - ruleTop + 4;
+    this.heldBanner.el.style.bottom = `${Math.max(8, over)}px`;
   }
 
   /** The Dock's answer to the command held in this pane (its card's
