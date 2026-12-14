@@ -53,7 +53,12 @@ header:not(:has(#says:not(:empty),#stamp.stale)){display:none}
    one line: the tier's dot, what happened, when, and how many more. The
    list opens upward from it. No news, no bubble: the shelf alone. */
 #foot{position:sticky;bottom:0;z-index:5;margin:auto -11px -11px;background:var(--bg);border-top:1px solid var(--line)}
-#foot #shelf{margin:0}
+#foot #shelf{margin:0;height:36px;box-shadow:none}
+/* A ledge under the cat, so it sits on something and not on the window's edge. */
+#foot #shelf::after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;z-index:1;
+  background:var(--shelf);border-top:1px solid var(--shelf-edge)}
+#foot #cat{bottom:5px;z-index:2}
+:host([data-density="touch"]) #foot #shelf{height:44px}
 #foot #news{position:static;margin:0;padding:6px 8px 7px;border-top:0;max-height:none;overflow:visible;background:none}
 #foot #news summary{position:relative;align-items:center;gap:7px;padding:2px 10px;min-height:28px;box-sizing:border-box;
   background:var(--bg1);border:1px solid var(--line2);border-radius:9px;color:var(--fg2)}

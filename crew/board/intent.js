@@ -273,31 +273,42 @@ function __boardIntent(cfg) {
   // push reads, and localStorage what the next page load reads (render.js).
   // A choice made on a card ⌘. is visiting ends the visit: the hand wins.
   // Sends nothing: the header is the jump.
+  // The cards below slide to their new places (FLIP), and what opens fades
+  // in once they have, so a fold never makes the board jump and nothing
+  // draws over what is still moving. Only the board's own cards and its
+  // section heads move: a child rides inside its card. One measure for a
+  // whole batch (fold-all), so moves never stack. None of it under reduced motion.
+  function flip(change) {
+    var still = true;
+    try { still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { still = true; }
+    var tops = [], before = [], shut = [];
+    if (!still && host.querySelectorAll && host.animate) {
+      tops = host.querySelectorAll(".row[data-id]:not([data-in]), #rows .sect");
+      for (var i = 0; i < tops.length; i++) {
+        before.push(tops[i].getBoundingClientRect().top);
+        shut.push(tops[i].classList.contains("open"));
+      }
+    }
+    change();
+    for (var j = 0; j < tops.length; j++) {
+      var dy = before[j] - tops[j].getBoundingClientRect().top;
+      if (Math.abs(dy) >= 2) tops[j].animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }],
+        { duration: 180, easing: "cubic-bezier(.65,0,.35,1)" });
+      var opened = !shut[j] && tops[j].classList.contains("open") && tops[j].querySelectorAll ? tops[j].querySelectorAll(":scope>.fold, :scope>.kids") : [];
+      for (var b = 0; b < opened.length; b++) if (opened[b].animate) opened[b].animate([{ opacity: 0 }, { opacity: 0, offset: 0.55, easing: "cubic-bezier(.23,1,.32,1)" }, { opacity: 1 }],
+        { duration: 330 });
+    }
+  }
   function fold(row, rid) {
+    flip(function () { foldNow(row, rid); });
+  }
+  function foldNow(row, rid) {
     var f = {};
     try { f = JSON.parse(host.getAttribute("data-fold") || "{}"); } catch (e) { f = {}; }
     if (!f || typeof f !== "object" || Array.isArray(f)) f = {};
     var open = !row.classList.contains("open");
-    // The cards below slide to their new places (FLIP), and what opens fades
-    // in, so a fold never makes the board jump. Only the board's own cards
-    // move: a child rides inside its card. None of it under reduced motion.
-    var still = true;
-    try { still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { still = true; }
-    var tops = [], before = [];
-    if (!still && host.querySelectorAll && row.animate) {
-      tops = host.querySelectorAll(".row[data-id]:not([data-in])");
-      for (var i = 0; i < tops.length; i++) before.push(tops[i].getBoundingClientRect().top);
-    }
     if (open) row.classList.add("open");
     else row.classList.remove("open");
-    for (var j = 0; j < tops.length; j++) {
-      if (tops[j] === row) continue;
-      var dy = before[j] - tops[j].getBoundingClientRect().top;
-      if (Math.abs(dy) >= 2) tops[j].animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }],
-        { duration: 180, easing: "cubic-bezier(.65,0,.35,1)" });
-    }
-    var body = open && tops.length && row.querySelector ? row.querySelector(":scope>.fold") : null;
-    if (body && body.animate) body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "cubic-bezier(.23,1,.32,1)" });
     if ((host.getAttribute("data-peek") || "") === rid) host.setAttribute("data-peek", "");
     var now = Date.now();
     f[rid] = [open ? 1 : 0, row.getAttribute("data-k") || "", now, now];
@@ -842,12 +853,14 @@ function __boardIntent(cfg) {
   if (foldAll && foldAll.getAttribute("data-intent") !== V) {
     foldAll.addEventListener("click", function () {
       if (foldAll.getAttribute("data-intent") !== V) return;
-      var open = host.querySelectorAll(".row.fd.open");
-      for (var i = 0; i < open.length; i++) fold(open[i], open[i].getAttribute("data-id") || "");
-      if (!open.length) {
-        var shut = host.querySelectorAll(".row.fd:not(.open):not(.kid)");
-        for (var j = 0; j < shut.length; j++) fold(shut[j], shut[j].getAttribute("data-id") || "");
-      }
+      flip(function () {
+        var open = host.querySelectorAll(".row.fd.open");
+        for (var i = 0; i < open.length; i++) foldNow(open[i], open[i].getAttribute("data-id") || "");
+        if (!open.length) {
+          var shut = host.querySelectorAll(".row.fd:not(.open):not(.kid)");
+          for (var j = 0; j < shut.length; j++) foldNow(shut[j], shut[j].getAttribute("data-id") || "");
+        }
+      });
       showFoldAll();
     });
     foldAll.setAttribute("data-intent", V);

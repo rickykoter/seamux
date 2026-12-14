@@ -91,9 +91,9 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
     const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
     // A working Claude with a task list says how far it is ("3/5").
     const done = p.state === "working" && p.progress ? p.progress.split(" · ")[0] : "";
-    // Waiting says so by its amber dot and its tooltip; the board's card says
-    // it in words, once (the Dock's one status voice).
-    const st = waiting ? "" : done;
+    // Waiting says so in words beside its amber dot, never by colour alone;
+    // how long it has waited is the tooltip's (an age here would freeze).
+    const st = waiting ? "needs you" : done;
     const said = p.state === "needs_input" ? "needs you" : p.state.replace("_", " ");
     const tasks = p.progress ? " · " + p.progress : "";
     return { cls: `agent ${p.state}`, name: who, state: st, vendor, ungated: !!p.ungated,
@@ -2019,12 +2019,12 @@ export class Sheet {
     const kindEl = document.createElement("span");
     kindEl.className = "sheet-tab-kind";
     kindEl.textContent = kind;
-    // The word first, then its key: every chip reads the same way, and the
-    // key belongs to where you could go (the chip shown wears none).
+    // The word first, then its key: every chip reads the same way, and keeps
+    // its key when shown, so switching pages never moves the chips beside it.
     b.append(kindEl);
     // The dot sits by the kind it belongs to, before any name that may clip.
     if (waiting) b.append(needsYou(its.filter((x) => x.waiting).length));
-    if (!on) b.append(k);
+    b.append(k);
     // Only the chip shown names its page; the Wake's name is the workspace's, above.
     if (on && t.key !== WAKE) b.append(...tabWords(t));
     b.title = tip;

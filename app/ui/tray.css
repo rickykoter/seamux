@@ -5,6 +5,10 @@
   display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 6px; padding: 8px;
   background: var(--card); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 14px 36px var(--shade); }
 .tray[hidden] { display: none; }
+/* It rises from the shelf below it, as the other popovers rise from theirs. */
+@media (prefers-reduced-motion: no-preference) {
+  .tray:not([hidden]) { animation: menu-rise-up 160ms cubic-bezier(0.23, 1, 0.32, 1); transform-origin: bottom left; }
+}
 .tray-tile { display: grid; justify-items: center; align-content: start; gap: 3px; min-width: 0; padding: 6px 2px 4px;
   border: 1px solid var(--line2); border-radius: 7px; background: var(--bg); color: var(--fg);
   font: inherit; font-size: var(--fs-2); cursor: pointer; }

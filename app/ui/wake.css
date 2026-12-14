@@ -49,7 +49,8 @@
    A static dim, not a fade: nothing moves on a workspace switch. */
 .w-list.switching { opacity: 0.35; pointer-events: none; }
 .wake :is(.w-act, .w-st) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.w-day h2 { font-size: var(--fs-2); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); margin: 14px 0 6px; }
+.w-day h2 { font-size: var(--fs-2); font-weight: 700; color: var(--section); margin: 14px 0 6px; }
+.w-day h2::first-letter { text-transform: uppercase; }
 /* The day heading folds its day: a folded day is its heading and a count. */
 .w-dayh { all: unset; cursor: pointer; }
 .w-dayh:hover { color: var(--fg); }
@@ -128,7 +129,7 @@
 .w-help h3 { grid-column: 1 / -1; margin: 0 0 2px; font-size: var(--fs-2); }
 .w-help p { display: contents; }
 .w-help b { font-family: ui-monospace, Menlo, monospace; white-space: nowrap; }
-.w-toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 6px 14px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 24px var(--shade); font-size: var(--fs-2); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.w-toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 6px 14px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 24px var(--shade); font-size: var(--fs-2); opacity: 0; pointer-events: none; transition: opacity 0.2s cubic-bezier(0.23, 1, 0.32, 1); }
 .w-toast.on { opacity: 1; }
 .w-toast.bad { color: var(--bad-t); }
 
@@ -195,7 +196,8 @@
    needs you, needs people, draft, open, then done folded. A bar per PR:
    red failed, blue running, green passed, amber waiting on people. */
 .w-prs { margin: 10px 0 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.w-prs-h { font-size: var(--fs-2); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); margin: 4px 0 6px; }
+.w-prs-h { font-size: var(--fs-2); font-weight: 700; color: var(--section); margin: 4px 0 6px; }
+.w-prs-h::first-letter { text-transform: uppercase; }
 .w-prs-h span { color: var(--muted); font-weight: 400; margin-left: 4px; }
 .w-prs-g { margin: 2px 0; border-radius: 6px; }
 .w-prs-g.asked { animation: w-prs-asked 1.6s ease-out 1; }
@@ -251,7 +253,8 @@
 .w-seg-b[aria-pressed="true"] { background: color-mix(in srgb, var(--fg) 10%, var(--card)); color: var(--fg); font-weight: 600; }
 .w-shelf { margin: 12px 0 4px; }
 .w-shelf.asked { animation: w-prs-asked 1.6s ease-out 1; border-radius: 8px; }
-.w-shelf-h { font-size: var(--fs-2); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); margin: 0 0 6px; }
+.w-shelf-h { font-size: var(--fs-2); font-weight: 700; color: var(--section); margin: 0 0 6px; }
+.w-shelf-h::first-letter { text-transform: uppercase; }
 .w-shelf-h .w-n { color: var(--muted); font-weight: 400; letter-spacing: 0; margin-left: 2px; }
 .w-box { border: 1px solid var(--line); border-radius: 9px; background: var(--card); overflow: visible; }
 .w-box + .w-box { margin-top: 8px; }
@@ -304,6 +307,7 @@
 @container (max-width: 380px) {
   .w-lane-hd, .w-lane { grid-template-columns: minmax(0, 1fr) repeat(4, 36px); }
   .w-lane-hd { font-size: var(--fs-1); letter-spacing: 0; }
+.w-lane-hd::first-letter { text-transform: uppercase; }
   .w-lane-hd span:first-child { visibility: hidden; }
 }
 .w-lane-hd { padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-1); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
@@ -363,7 +367,8 @@
 .w-card-hd .w-sess { margin-left: auto; }
 .w-sect { padding: 6px 12px 8px; }
 .w-sect + .w-sect { border-top: 1px dashed var(--line); }
-.w-sect-h { margin: 2px 0 4px; font-size: var(--fs-1); font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--section); }
+.w-sect-h { margin: 2px 0 4px; font-size: var(--fs-1); font-weight: 700; color: var(--section); }
+.w-sect-h::first-letter { text-transform: uppercase; }
 .w-sect-h .w-n { color: var(--muted); font-weight: 400; letter-spacing: 0; }
 .w-sect .w-rows { padding: 0; }
 .w-sect .w-row { padding-left: 0; padding-right: 0; }
@@ -437,7 +442,8 @@
 .w-turnp-bg { margin-top: 4px; color: var(--muted); }
 .w-turnp-bg b { display: block; color: var(--fg); }
 /* The keys, grouped. */
-.w-help h4 { grid-column: 1 / -1; margin: 6px 0 0; font-size: var(--fs-1); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.w-help h4 { grid-column: 1 / -1; margin: 6px 0 0; font-size: var(--fs-1); color: var(--muted); }
+.w-help h4::first-letter { text-transform: uppercase; }
 /* A toast stays clear of the prompt panel and the preview. */
 .wake:has(.w-turnp:not([hidden])) .w-toast, .wake.viewing .w-toast { bottom: auto; top: 72px; }
 /* A row's keep waits for the row in use; its "at risk" pill says it all along. */

@@ -597,11 +597,12 @@
          (newws.css) grows with them, so the three columns still start on one
          line. Menus' items too. */
       :root[data-density="touch"] :is(.sheet-btn, .sheet-btn.icon, .sheet-chat-sessions .sheet-btn, .sheet-chat-sessions .sheet-btn.icon,
-          .sheet-chat-tab, .sheet-tab, .sheet-tab-more, .sheet-kin-btn, .sheet-kin-chip, .ph-btn, .bg-btn) {
+          .sheet-chat-tab, .sheet-tab, .sheet-tab-more, .sheet-kin-btn, .sheet-kin-chip, .ph-btn, .bg-btn, .ph-close, .wv-btn) {
         min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; justify-content: center;
       }
       :root[data-density="touch"] .sheet-chat-tabs-nav { height: var(--tap); width: var(--tap); }
-      :root[data-density="touch"] :is(.sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess, .sheet-tabmenu-item, .menu-item) { min-height: var(--tap); }
+      :root[data-density="touch"] :is(.sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess, .sheet-tabmenu-item, .menu-item, .search-row) { min-height: var(--tap); }
+      :root[data-density="touch"] .wv-thumb { width: 59px; height: var(--tap); }
       :root[data-density="touch"] .sheet-chat-sessions { padding: 2px 5px; min-height: calc(var(--tap) + 5px); }
       :root[data-density="touch"] .sheet-tabs { padding: 2px 8px; }
       :root[data-density="touch"] .sheet-ws { min-height: var(--tap); }

@@ -1160,7 +1160,7 @@ checks.push(["and it has something to say about each",
   const intent = readFileSync(join(HERE, "intent.js"), "utf8"), page = readFileSync(join(HERE, "board.html"), "utf8");
   checks.push(["fold all: the header carries both words; a click folds every open card, or opens every top-level one, as remembered choices",
     page.includes('<button type="button" id="foldall" data-mode="collapse" hidden><span class="fa-c">Collapse all</span><span class="fa-e">Expand all</span></button>') &&
-    /var open = host\.querySelectorAll\("\.row\.fd\.open"\);\s*for \(var i = 0; i < open\.length; i\+\+\) fold\(open\[i\]/.test(intent) &&
+    /var open = host\.querySelectorAll\("\.row\.fd\.open"\);\s*for \(var i = 0; i < open\.length; i\+\+\) foldNow\(open\[i\]/.test(intent) &&
     /if \(!open\.length\) \{\s*var shut = host\.querySelectorAll\("\.row\.fd:not\(\.open\):not\(\.kid\)"\)/.test(intent) &&
     /function showFoldAll\(\) \{[\s\S]*?\.row\.fd\.open/.test(intent)]);
 }
