@@ -608,7 +608,7 @@ export function scenarioSha(s) {
 // A score the judge gave in that run: not the 0 of a harness that never
 // came up (start) or of a scenario the judge left out (unscored), and not a
 // score carried from an earlier run.
-const judged = s => typeof s.score === "number" && !!s.sha && s.cause !== "start" && s.cause !== "unscored" && !s.carried;
+const judged = s => typeof s.score === "number" && !!s.sha && !NOT_JUDGED.includes(s.cause) && !s.carried;
 
 // The newest verdict that judged anything: scores, no harness break, no
 // judge error. A retry carries passes from it only when it did not pass.
@@ -622,6 +622,21 @@ export const isFull = v => !!v && (v.full === true || (v.full === undefined && (
 // Whether the newest full verdict passed on `head`: what deliver, the last
 // done and ship ask of a plan with a scenarios check (ADR: a retry
 // re-judges only the failing scenarios; a full pass at HEAD gates the merge).
+// Causes deep-plan gives where the judge's own verdict on a scenario is
+// missing: its harness never came up (start), the judge gave no answer for
+// it or one of its checks (unscored), or it claimed a pass with no kept
+// evidence in that scenario's own folder (unbacked). None counts as a miss
+// the judge saw, as history, or as a pass to carry.
+export const NOT_JUDGED = ["start", "unscored", "unbacked"];
+// Whether one verdict score passed: a checklist only when every check held
+// (its pass), a scenario with one free expectation when its score met the
+// threshold. A score saved before pass existed is read by its number.
+export function passAt(sc, threshold = DEFAULT_THRESHOLD) {
+  if (!sc) return false;
+  if (Array.isArray(sc.checks)) return sc.pass === true;
+  return typeof sc.score === "number" && sc.score >= threshold;
+}
+
 export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
   if (readRevisions(slug).stale) return { ok: false, why: "an amend left the scenarios stale, so they wait on the writer's revisions and the person's answer" };
   const all = readSealedJson(slug, "verdicts.json");
@@ -630,8 +645,10 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
   const at = String(v.head || "").slice(0, 8);
   if (!v.pass) return { ok: false, why: `the last full judge run (on ${at}) did not pass` };
   // A run judged at a lower threshold than the plan's (scenarios judge
-  // --threshold 0) proves nothing at the plan's.
-  if (!(Number(v.threshold) >= Number(threshold))) return { ok: false, why: `the last full judge run passed at threshold ${v.threshold}, below the plan's ${threshold}` };
+  // --threshold 0) proves nothing at the plan's. A run of checklists only
+  // never used its threshold: each passed on every check.
+  const scored = (v.scores || []).some(x => !Array.isArray(x.checks));
+  if (scored && !(Number(v.threshold) >= Number(threshold))) return { ok: false, why: `the last full judge run passed at threshold ${v.threshold}, below the plan's ${threshold}` };
   if (!head || v.head !== head) return { ok: false, why: `the last full judge run passed on ${at}, not HEAD ${String(head || "").slice(0, 8)}` };
   // It judged the scenarios as they read now: an edit, a removal undone or a
   // new scenario since needs a run of its own. A verdict from before scores
@@ -1824,7 +1841,8 @@ const CAUSE_DO = {
   harness: "the judge could not run what this needs (the harness, a mock, a tool): fix the harness, not the change",
   scenario: "the scenario may ask for something the plan no longer promises: edit it, or remove it",
   start: "the change did not come up under the harness, so nothing was judged",
-  unscored: "the judge returned no score for it: a rerun may score it",
+  unscored: "the judge returned no answer for it, or for one of its checks: a rerun may answer it",
+  unbacked: "the judge said it held but kept no evidence for it in this scenario's own folder, so it counts as missed: a rerun may keep the evidence",
 };
 
 // A word diff for a proposed edit: the removed words marked in `now`, the
