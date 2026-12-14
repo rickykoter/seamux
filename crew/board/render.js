@@ -915,9 +915,6 @@ function __boardRender(d, env) {
     return open || (!!peek && id === peek);
   }
 
-  // Whether a worktree colour sits near "needs you" amber (#dfa000, hue 43°),
-  // the app's tiles.ts nearAttend: its card's ring is then a double line
-  // (intent.js .row.appsel.near), so a solid amber stroke keeps one meaning.
   // The flag's pattern (plain, band, hoist, cross), by the workspace's name,
   // so two worktrees that share a colour still fly different flags. The app
   // (tiles.ts flagOf) hashes the same way.
@@ -950,6 +947,9 @@ function __boardRender(d, env) {
           '" style="--sw:' + p[1] + '"></span>';
       }).join("") + "</span>";
   }
+  // Whether a worktree colour sits near "needs you" amber (#dfa000, hue 43°),
+  // the app's tiles.ts nearAttend: its card's ring is then a double line
+  // (intent.js .row.appsel.near), so a solid amber stroke keeps one meaning.
   function nearAttend(hex) {
     // #rgb, #rgba, #rrggbb or #rrggbbaa, as the row's colour check lets through; alpha is ignored.
     var m = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(hex || "");

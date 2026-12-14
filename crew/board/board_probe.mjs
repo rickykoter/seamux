@@ -556,6 +556,19 @@ els.rows.attrs["data-fold"] = "{}";
     names.every((n, i) => new RegExp('class="row running owned fl' + hashOf(n) + '[^"]*" data-id="f' + i + '"').test(fr)) &&
     /s = \(s \* 31 \+ name\.charCodeAt\(i\)\) % 100003;\s*return s % 4;/.test(tiles)]);
 }
+// The board's copy of crew-color's palette and its six safe colours
+// (render.js PALETTE, SAFE) holds to color.rs's, so the colour row offers
+// what crew-color set takes and strikes what allocation skips.
+{
+  const rs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "crates", "crew-cli", "src", "color.rs"), "utf8");
+  const pal = [...(rs.match(/pub const PALETTE[^=]*= \[([^\]]*)\];/) || ["", ""])[1].matchAll(/\("(\w+)", "(#[0-9A-F]{6})"\)/g)].map((m) => m[1] + m[2]).sort();
+  const safe = [...(rs.match(/pub const SAFE[^=]*= \[([^\]]*)\];/) || ["", ""])[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).sort();
+  const jsPal = [...(script.match(/var PALETTE = \[([\s\S]*?)\];/) || ["", ""])[1].matchAll(/\["(\w+)", "(#[0-9A-F]{6})"\]/g)].map((m) => m[1] + m[2]).sort();
+  const jsSafe = [...(script.match(/var SAFE = \{([^}]*)\}/) || ["", ""])[1].matchAll(/(\w+): 1/g)].map((m) => m[1]).sort();
+  checks.push(["the board's palette and safe colours are crew-color's",
+    pal.length === 16 && JSON.stringify(pal) === JSON.stringify(jsPal) && safe.length > 0 && JSON.stringify(safe) === JSON.stringify(jsSafe),
+    JSON.stringify({ pal, jsPal, safe, jsSafe })]);
+}
 checks.push(["the worktree's Peacock colour rides on the row",
   /class="row wilt owned fl\d( fd open)?"/.test(f) && f.includes('style="--own:#1565C0"')]);
 

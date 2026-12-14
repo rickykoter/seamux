@@ -126,8 +126,6 @@ function tierOf(w: number, current: BarTier, init = false): BarTier {
   return w < 492 ? "narrow" : w >= 788 ? "wide" : "medium";
 }
 
-/** The agent's chat beside a page: its pane, live, with Jump (and a reply
- *  box when the live pane fails). */
 /** Slide `el` in from `dx` px to its place, 180ms: a switch that says
  *  where it went (the board is left, so a workspace comes from the left;
  *  the Wake from the right). Never under reduced motion (ADR 0021), and a
@@ -151,6 +149,8 @@ function menuHead(text: string): HTMLElement {
   return h;
 }
 
+/** The agent's chat beside a page: its pane, live, with Jump (and a reply
+ *  box when the live pane fails). */
 class Chat {
   el = document.createElement("section");
   /** The Dock's sheet tools adopted into this toolbar (sheet.ts Sheet). */
@@ -1763,6 +1763,13 @@ export class Sheet {
     if (!dir) return "";
     const t = this.tiles.find((x) => x.color && (x.root === dir || x.cwd === dir));
     return hexOf(t?.color);
+  }
+
+  /** The name of the workspace whose worktree is `dir`, as the pane and the
+   *  board name it (its flag's pattern hashes this); "" when none works there. */
+  titleOfDir(dir: string): string {
+    if (!dir) return "";
+    return this.tiles.find((x) => x.root === dir || x.cwd === dir)?.workspace_title ?? "";
   }
 
   private drawChat(): void {

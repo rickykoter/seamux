@@ -583,8 +583,9 @@ export class Wake {
     else this.swatch.style.removeProperty("--ws-raw");
     this.swatch.classList.toggle("none", !hex);
     this.swatch.classList.toggle("near", !!hex && nearAttend(hex));
-    const nameOfWs = (dir: string) => this.data.workspaces.find((w) => w.ws === dir)?.name ?? dir.split("/").pop() ?? dir;
-    this.swatch.dataset.flag = String(flagOf(nameOfWs(this.ws)));
+    // The pattern hashes the name the pane and the board hash (Sheet.titleOfDir).
+    const flagName = (dir: string) => this.host.titleOfDir(dir) || (this.data.workspaces.find((w) => w.ws === dir)?.name ?? dir.split("/").pop() ?? dir);
+    this.swatch.dataset.flag = String(flagOf(flagName(this.ws)));
     const away = this.picked && !!this.askedDir && this.ws !== this.askedDir;
     this.back.hidden = !away;
     if (away) {
@@ -597,7 +598,7 @@ export class Wake {
       if (home) dot.style.setProperty("--ws-raw", home);
       dot.classList.toggle("none", !home);
       dot.classList.toggle("near", !!home && nearAttend(home));
-      dot.dataset.flag = String(flagOf(mine));
+      dot.dataset.flag = String(flagOf(flagName(this.askedDir)));
       this.back.replaceChildren(document.createTextNode(`${shown}'s Wake · back to `), dot, document.createTextNode(mine));
       this.back.title = `Show ${mine}'s Wake, the workspace open beside it`;
     }
