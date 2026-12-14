@@ -1416,13 +1416,14 @@ export class TermSlot {
     view.onNote = (m) => this.onNote(m);
     view.onTerminal = (command) => this.onHandover(command);
     view.onShell = () => this.openShell();
-    // Its phase rail, workflow cards and page follow.
-    chatFlow.attach(view);
     // A shell stopped here leaves the tray; focus goes back to the composer.
     const bg = new BgStrip((t) => this.onNote(t), { dropStopped: true, refocus: () => this.chatView?.focus() });
     const share = new ShareChip(view.el);
     share.chat(() => this.onHandover());
     view.el.append(bg.el, bg.list, ...share.parts);
+    // Its phase rail, workflow cards and page follow: attached last, so a
+    // part above that failed leaves no attached view behind.
+    chatFlow.attach(view);
     // Kept only once whole, so a part that failed is made again next time.
     this.chatView = view;
     this.chatBg = bg;

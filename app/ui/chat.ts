@@ -868,7 +868,6 @@ export class ChatView {
     this.latest.title = "Jump to the latest message";
   }
 
-  /** Show chat pane `surface` (its folder `cwd`, for a Resume). */
   /** The chat's entries, as drawn now. */
   items(): Item[] {
     return this.c.items;
@@ -879,6 +878,7 @@ export class ChatView {
     return this.c.session ?? "";
   }
 
+  /** Show chat pane `surface` (its folder `cwd`, for a Resume). */
   show(surface: string, cwd: string): void {
     this.cwd = cwd;
     if (surface === this.surface) return;
@@ -1058,8 +1058,7 @@ export class ChatView {
   }
 
   /** Attach to the pane's relay: its kept events, then live ones. A relay
-   *  that does not answer reads as gone. */
-  /** `look`: how this attach is looking for a relay that has not answered
+   *  that does not answer reads as gone. `look`: how this attach is looking for a relay that has not answered
    *  since show (a new chat's, still starting): "grace" first, saying
    *  nothing, then "quiet", with the chat reading as gone. */
   private attach(until = 0, look: "" | "grace" | "quiet" = ""): void {

@@ -1656,6 +1656,8 @@ export class ChatCards {
   /** The entries the last settle saw, subagents' steps included. */
   private known = new Set<string>();
   private settled = "";
+  /** The entries the last read from host.items saw (their count and last key). */
+  private looked = "";
 
   /** The feed settled (chat_rail, at most once a SETTLE_MS): the newest
    *  mention of each chart draws whole, the earlier ones a line. */
@@ -1684,7 +1686,11 @@ export class ChatCards {
     // settle (its frame loaded, then let go). An earlier card of the same
     // chart turns to a line with it.
     const items = !this.known.has(c.key) ? this.host.items?.() : undefined;
-    if (items) {
+    // Read once per change of the entries: many cards drawn in one flush
+    // (a chat just shown) share one read.
+    const mark = items ? `${items.length}\n${items[items.length - 1]?.key ?? ""}` : "";
+    if (items && mark !== this.looked) {
+      this.looked = mark;
       this.look(items);
       for (const x of this.charts) if (x !== c && x.id === c.id && x.el.isConnected) x.setLatest(this.newest.get(x.id) === x.key);
     }
