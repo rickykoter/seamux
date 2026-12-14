@@ -993,7 +993,15 @@ fn guest_page_host() {
     let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
     assert!(dist.join("guest.html").is_file(), "build the UI first (cd app && npm run build)");
     let t = Tmux::new("guest-page");
-    let mut o = opts(&t);
+    // SEAMUX_GUEST_MODE=chat shares a chat pane instead (guest_host.sh chat,
+    // the app-guest-chat-browser check): a fake relay with the fixture's
+    // question waiting, and ops.json beside host.json holds what reached it.
+    let chat = std::env::var("SEAMUX_GUEST_MODE").is_ok_and(|m| m == "chat");
+    let relay = chat.then(|| FakeRelay::open_question(&t.dir));
+    let mut o = match &relay {
+        Some(r) => chat_opts(&t, r),
+        None => opts(&t),
+    };
     o.knock_wait = Duration::from_secs(60);
     o.assets = Some(assets_from_dir(dist));
     o.title = "seamux · guest-page check".into();
@@ -1024,6 +1032,11 @@ fn guest_page_host() {
         let _ = std::fs::write(out.join("pane.txt"), t.pane());
         std::fs::write(out.join("guests.json"), serde_json::to_string(&st.guests.iter().map(|g| &g.name).collect::<Vec<_>>()).unwrap()).unwrap();
         std::fs::write(out.join("prompts.json"), serde_json::to_string(&st.prompts).unwrap()).unwrap();
+        if let Some(r) = &relay {
+            // Whole or not at all: the browser script reads it between writes.
+            std::fs::write(out.join("ops.json.tmp"), serde_json::to_string(&*r.ops.lock().unwrap()).unwrap()).unwrap();
+            std::fs::rename(out.join("ops.json.tmp"), out.join("ops.json")).unwrap();
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -1319,43 +1332,86 @@ struct FakeRelay {
 
 impl FakeRelay {
     fn start(dir: &std::path::Path) -> FakeRelay {
+        FakeRelay::serve(dir, false)
+    }
+    /// The relay with the fixture's question still waiting: the replay
+    /// stops at it, and its hello lists it pending. Each send and answer
+    /// makes the event the relay makes (sent, answered) for every reader,
+    /// as the real relay does (crew-core chat/relay.rs).
+    fn open_question(dir: &std::path::Path) -> FakeRelay {
+        FakeRelay::serve(dir, true)
+    }
+    fn serve(dir: &std::path::Path, open: bool) -> FakeRelay {
         use std::io::BufRead;
         let sock = dir.join("relay.sock");
         let _ = std::fs::remove_file(&sock);
         let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let ops = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let readers = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let readers = Arc::new(std::sync::Mutex::new(Vec::<std::os::unix::net::UnixStream>::new()));
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crew-core/tests/fixtures/chat/ask-question.events.jsonl");
         let mut events: Vec<Value> = std::fs::read_to_string(fixture).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let mut pending = Vec::<Value>::new();
+        if open {
+            let q = events.iter().position(|e| e["kind"] == "question").expect("the fixture asks a question");
+            events.truncate(q + 1);
+            pending.push(events[q].clone());
+        }
         for e in &mut events {
             e["raw"] = json!("{\"secret\":\"the stream-json line\"}");
         }
         let n = events.len() as u64;
         events.push(json!({"seq": n, "kind": "raw", "line": "{\"unknown\":\"whole line\"}"}));
+        let events = Arc::new(std::sync::Mutex::new(events));
+        // Taken only while the events lock is held, as readers is.
+        let pending = Arc::new(std::sync::Mutex::new(pending));
         let (o, r) = (ops.clone(), readers.clone());
         std::thread::spawn(move || {
             for c in l.incoming().map_while(Result::ok) {
-                let (events, ops, readers) = (events.clone(), o.clone(), r.clone());
+                let (events, ops, readers, pending) = (events.clone(), o.clone(), r.clone(), pending.clone());
                 std::thread::spawn(move || {
                     let mut w = c.try_clone().unwrap();
                     let mut lines = std::io::BufReader::new(c.try_clone().unwrap()).lines();
                     let Some(Ok(hi)) = lines.next() else { return };
                     let hi: Value = serde_json::from_str(&hi).unwrap();
-                    let hello = json!({"op": "hello", "protocol": crew_core::chat::relay::PROTOCOL, "model": 1, "next_seq": events.len(), "pending": [], "queue": [], "running": false, "remote": {"state": "on", "url": "https://claude.ai/code/secret"}});
-                    let _ = writeln!(w, "{hello}");
-                    if hi["replay"] != false {
-                        for e in &events {
-                            let _ = writeln!(w, "{}", json!({"op": "event", "event": e}));
+                    {
+                        // Held across the replay, so an event made meanwhile
+                        // lands after it, as the relay orders them.
+                        let ev = events.lock().unwrap();
+                        let hello = json!({"op": "hello", "protocol": crew_core::chat::relay::PROTOCOL, "model": 1, "next_seq": ev.len(), "pending": pending.lock().unwrap().clone(), "queue": [], "running": false, "remote": {"state": "on", "url": "https://claude.ai/code/secret"}});
+                        let _ = writeln!(w, "{hello}");
+                        if hi["replay"] != false {
+                            for e in ev.iter() {
+                                let _ = writeln!(w, "{}", json!({"op": "event", "event": e}));
+                            }
                         }
-                    }
-                    if hi["role"] == "read" {
-                        readers.lock().unwrap().push(c);
-                        return;
+                        if hi["role"] == "read" {
+                            readers.lock().unwrap().push(c);
+                            return;
+                        }
                     }
                     for l in lines.map_while(Result::ok) {
                         let v: Value = serde_json::from_str(&l).unwrap();
                         let op = v["op"].as_str().unwrap_or("").to_string();
-                        ops.lock().unwrap().push(v);
+                        ops.lock().unwrap().push(v.clone());
+                        let made = match op.as_str() {
+                            _ if !open => None,
+                            "send" => Some(json!({"kind": "sent", "id": format!("m{}", ops.lock().unwrap().len()), "text": v["text"], "sender": v["sender"]})),
+                            // What the relay keeps of an answer (relay.rs answer_kept).
+                            "answer" => Some(json!({"kind": "answered", "request_id": v["request_id"], "by": v["by"], "answer": {"behavior": v["response"]["behavior"], "answers": v["response"]["updatedInput"]["answers"]}})),
+                            _ => None,
+                        };
+                        if let Some(mut e) = made {
+                            let mut ev = events.lock().unwrap();
+                            if e["kind"] == "answered" {
+                                // Answered: a later hello lists it no more.
+                                pending.lock().unwrap().retain(|p| p["request_id"] != e["request_id"]);
+                            }
+                            e["seq"] = json!(ev.len());
+                            for r in readers.lock().unwrap().iter() {
+                                let _ = writeln!(&*r, "{}", json!({"op": "event", "event": e}));
+                            }
+                            ev.push(e);
+                        }
                         let _ = writeln!(w, "{}", json!({"op": "ok", "ref": op}));
                     }
                 });
