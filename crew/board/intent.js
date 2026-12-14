@@ -104,27 +104,23 @@ function __boardIntent(cfg) {
       // inert and is still a card.
       ".row.inert{cursor:default}" +
       // Framed by the regatta app: the workspace the app shows beside the board.
-      // A ring in the worktree's own colour (board.html --own-r, held to 3:1
-      // on the ground), the same hex as the band across the app's terminal,
-      // and a lifted ground; neutral where the worktree has none. Never one
-      // yellow for every card: that read as a second card that needs you.
+      // One ring in the focus colour on every card, and a lifted ground. A
+      // ring in the worktree's own colour was teal on one card, green on a
+      // merged one and amber on an amber card, so "shown" read as a state;
+      // the worktree's colour stays in the card's corner wash.
       // Inset (-3px), so a card that needs you keeps its amber hairline outside
-      // with a line of ground between: "here" and "needs you" stay two
-      // strokes even when the worktree's own colour is amber.
+      // with a line of ground between: "here" and "needs you" stay two strokes.
       // The ground is background-color, so the card's corner wash stays.
-      ".row.appsel{outline:2px solid var(--own-r,var(--fg2));outline-offset:-3px;background-color:var(--sel-body)}" +
-      // A worktree colour near amber rings as a double line, as the app's band
-      // is a double rule: a solid amber stroke stays "needs you".
-      ".row.appsel.near{outline-style:double;outline-width:3px;outline-offset:-4px}" +
-      // ...and on a card that needs you, the ring is neutral: its amber
-      // hairline is the card's one amber stroke.
-      ".row.appsel.near.attend{outline:2px solid var(--fg2);outline-offset:-3px}" +
+      ".row.appsel{outline:2px solid var(--focus);outline-offset:-3px;background-color:var(--sel-body)}" +
+      // A child in its family's well: the same ring, rounded, inset less, and
+      // padded so it never runs over the child's badge or its held line.
+      ".kids>.row.kid.appsel{outline-offset:-2px;border-radius:7px;padding:0 7px;margin:2px -5px}" +
       // Its header is a title bar: darker than the card, edge to edge. The
       // header reaches out over the row's padding (--hp-y, --hp-x, the padding
       // each kind of row has) and pads back by the same, so nothing moves when
       // the app switches. Folded, the header is the whole card.
       ".row.appsel{--hp-y:6px;--hp-x:9px}.row.appsel.quiet{--hp-y:3px}" +
-      "#rows details.away>.row.appsel{--hp-y:3px;--hp-x:5px}.kids>.row.kid.appsel{--hp-y:0px;--hp-x:2px}" +
+      "#rows details.away>.row.appsel{--hp-y:3px;--hp-x:5px}.kids>.row.kid.appsel{--hp-y:0px;--hp-x:7px}" +
       ".row.appsel>.top{background:var(--sel-head);margin:calc(-1*var(--hp-y)) calc(-1*var(--hp-x)) -3px;" +
       "padding:var(--hp-y) var(--hp-x) 3px;border-radius:9px 9px 0 0}" +
       ".row.appsel.fd:not(.open)>.top{margin-bottom:calc(-1*var(--hp-y));padding-bottom:var(--hp-y);border-radius:9px}" +
@@ -277,7 +273,48 @@ function __boardIntent(cfg) {
   // push reads, and localStorage what the next page load reads (render.js).
   // A choice made on a card ⌘. is visiting ends the visit: the hand wins.
   // Sends nothing: the header is the jump.
+  // The cards below slide to their new places (FLIP), and what opens fades
+  // in once they have, so a fold never makes the board jump and nothing
+  // draws over what is still moving. Only the board's own cards and its
+  // section heads move: a child rides inside its card. One measure for a
+  // whole batch (fold-all), so moves never stack. None of it under reduced motion.
+  function flip(change) {
+    var still = true;
+    try { still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { still = true; }
+    var tops = [], before = [], tall = [], wasOpen = [];
+    if (!still && host.querySelectorAll && host.animate) {
+      tops = host.querySelectorAll(".row[data-id]:not([data-in]), #rows .sect");
+      for (var i = 0; i < tops.length; i++) {
+        var r0 = tops[i].getBoundingClientRect();
+        before.push(r0.top);
+        tall.push(r0.height);
+        wasOpen.push(tops[i].classList.contains("open"));
+      }
+    }
+    change();
+    var MOVE = { duration: 180, easing: "cubic-bezier(.65,0,.35,1)" };
+    for (var j = 0; j < tops.length; j++) {
+      var r1 = tops[j].getBoundingClientRect();
+      var dy = before[j] - r1.top, grew = r1.height - tall[j];
+      if (Math.abs(dy) >= 2) tops[j].animate([{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], MOVE);
+      // A card that grew is shown at its old height and uncovered as the
+      // cards below slide away, so its frame never runs down behind them.
+      if (grew >= 2) {
+        var rad = window.getComputedStyle ? window.getComputedStyle(tops[j]).borderTopLeftRadius || "0px" : "0px";
+        // The clip stands 5px outside the top and sides, so the outer rings
+        // (attend 1px, here 2px, both 4px) still show while it plays.
+        var o = "round calc(" + rad + " + 5px))";
+        tops[j].animate([{ clipPath: "inset(-5px -5px " + grew + "px -5px " + o }, { clipPath: "inset(-5px " + o }], MOVE);
+      }
+      var opened = !wasOpen[j] && tops[j].classList.contains("open") && tops[j].querySelectorAll ? tops[j].querySelectorAll(":scope>.fold, :scope>.kids") : [];
+      for (var b = 0; b < opened.length; b++) if (opened[b].animate) opened[b].animate([{ opacity: 0 }, { opacity: 0, offset: 0.5, easing: "cubic-bezier(.23,1,.32,1)" }, { opacity: 1 }],
+        { duration: 300 });
+    }
+  }
   function fold(row, rid) {
+    flip(function () { foldNow(row, rid); });
+  }
+  function foldNow(row, rid) {
     var f = {};
     try { f = JSON.parse(host.getAttribute("data-fold") || "{}"); } catch (e) { f = {}; }
     if (!f || typeof f !== "object" || Array.isArray(f)) f = {};
@@ -338,7 +375,7 @@ function __boardIntent(cfg) {
   function shutMenu() {
     host.setAttribute("data-tk-open", "");
     var open = host.querySelectorAll ? host.querySelectorAll(".row.tkopen") : [];
-    for (var j = 0; j < open.length; j++) { open[j].classList.remove("tkopen"); open[j].classList.remove("tkup"); }
+    for (var j = 0; j < open.length; j++) { open[j].classList.remove("tkopen"); open[j].classList.remove("tkup"); open[j].classList.remove("tkrise"); }
   }
 
   // A card's own ⋯ (in its header line, not a child card's), or null.
@@ -428,6 +465,9 @@ function __boardIntent(cfg) {
   }
   function mark(ws) {
     host.setAttribute("data-app-sel", ws || "");
+    // The news line skips a note about the workspace now open (render.js).
+    var nw = R.getElementById ? R.getElementById("news") : null;
+    if (nw && typeof nw.__lede === "function") nw.__lede();
     if (!host.querySelectorAll) return;
     var rows = host.querySelectorAll(".row");
     for (var i = 0; i < rows.length; i++) {
@@ -730,6 +770,9 @@ function __boardIntent(cfg) {
           var up = !!r && typeof window.innerHeight === "number" && r.bottom > window.innerHeight - 140;
           row.classList.add("tkopen");
           if (up) row.classList.add("tkup");
+          // It rises from the ⋯ this once (board.html .tkrise); a push that
+          // opens it again from data-tk-open draws it in place.
+          row.classList.add("tkrise");
           // A push redraws the rows: render.js opens it again from these.
           host.setAttribute("data-tk-open", rid);
           host.setAttribute("data-tk-up", up ? "1" : "0");
@@ -825,12 +868,14 @@ function __boardIntent(cfg) {
   if (foldAll && foldAll.getAttribute("data-intent") !== V) {
     foldAll.addEventListener("click", function () {
       if (foldAll.getAttribute("data-intent") !== V) return;
-      var open = host.querySelectorAll(".row.fd.open");
-      for (var i = 0; i < open.length; i++) fold(open[i], open[i].getAttribute("data-id") || "");
-      if (!open.length) {
-        var shut = host.querySelectorAll(".row.fd:not(.open):not(.kid)");
-        for (var j = 0; j < shut.length; j++) fold(shut[j], shut[j].getAttribute("data-id") || "");
-      }
+      flip(function () {
+        var open = host.querySelectorAll(".row.fd.open");
+        for (var i = 0; i < open.length; i++) foldNow(open[i], open[i].getAttribute("data-id") || "");
+        if (!open.length) {
+          var shut = host.querySelectorAll(".row.fd:not(.open):not(.kid)");
+          for (var j = 0; j < shut.length; j++) foldNow(shut[j], shut[j].getAttribute("data-id") || "");
+        }
+      });
       showFoldAll();
     });
     foldAll.setAttribute("data-intent", V);

@@ -91,7 +91,9 @@ function tabView(p: Tile): { cls: string; name: string; state: string; tip: stri
     const wait = waiting && p.since > 0 ? ageOf(p.since / 1000) : "";
     // A working Claude with a task list says how far it is ("3/5").
     const done = p.state === "working" && p.progress ? p.progress.split(" · ")[0] : "";
-    const st = waiting ? (wait ? `needs you · ${wait}` : "needs you") : done;
+    // Waiting says so in words beside its amber dot, never by colour alone;
+    // how long it has waited is the tooltip's (an age here would freeze).
+    const st = waiting ? "needs you" : done;
     const said = p.state === "needs_input" ? "needs you" : p.state.replace("_", " ");
     const tasks = p.progress ? " · " + p.progress : "";
     return { cls: `agent ${p.state}`, name: who, state: st, vendor, ungated: !!p.ungated,
@@ -1051,12 +1053,15 @@ class Chat {
         alt.type = "button";
         alt.className = "sheet-chat-sess alt";
         alt.setAttribute("role", "menuitem");
-        alt.textContent = asChat ? "new terminal" : shellChat ? "in this shell" : "new chat";
+        // Says what it does: resume this session, opened as a chat or a terminal.
+        alt.textContent = asChat ? "Open as terminal" : shellChat ? "Resume in this shell" : "Open as chat";
         alt.title = asChat ? `Resume ${r.id.slice(0, 8)} as a new terminal (tmux) session` : shellChat ? `claude --resume ${r.id.slice(0, 8)}, typed into this shell` : `Resume ${r.id.slice(0, 8)} as a new chat pane`;
         alt.setAttribute("aria-label", `${name(r)}: ${alt.title}`);
         const here = mine(r) && (asChat || !inShell);
         if (here) alt.title = asChat ? "This chat runs it" : "This terminal runs it: Switch to chat moves it";
         alt.disabled = here || this.starting;
+        // The row this pane already runs has nowhere to open: no ghost button.
+        alt.hidden = here;
         alt.addEventListener("click", () => void (asChat ? this.native(t, r) : shellChat ? this.resume(t, r) : this.chatResume(t, r)));
         row.append(b, alt);
         list.append(row);
@@ -1971,7 +1976,13 @@ export class Sheet {
     // An open list stays open over a redraw, rebuilt from the new chip, on the item that had focus.
     const listFor = this.groupMenu.hidden ? "" : this.groupMenu.dataset.for ?? "";
     const listAt = [...this.groupMenu.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
-    this.tabsEl.replaceChildren(...chips, this.noteEl);
+    // The page shown, named after the chips so no chip moves when it changes;
+    // the Wake's name is the workspace's, above.
+    const shown = this.tabs.find((x) => x.key === this.active);
+    const title = document.createElement("span");
+    title.className = "sheet-tab-title";
+    if (shown && shown.key !== WAKE) title.append(...tabWords(shown));
+    this.tabsEl.replaceChildren(...chips, title, this.noteEl);
     if (listFor) {
       const chip = chips.find((c) => c.dataset.group === listFor);
       const its = chip ? this.groupTabs.get(listFor) : undefined;
@@ -2014,11 +2025,14 @@ export class Sheet {
     const kindEl = document.createElement("span");
     kindEl.className = "sheet-tab-kind";
     kindEl.textContent = kind;
-    b.append(k, kindEl);
+    // The word first, then its key: every chip reads the same way, and keeps
+    // its key when shown, so switching pages never moves the chips beside it.
+    b.append(kindEl);
     // The dot sits by the kind it belongs to, before any name that may clip.
     if (waiting) b.append(needsYou(its.filter((x) => x.waiting).length));
-    // Only the chip shown names its page; the Wake's name is the workspace's, above.
-    if (on && t.key !== WAKE) b.append(...tabWords(t));
+    b.append(k);
+    // The page shown is named after the chips (drawTabs), not inside its
+    // chip: a name that grew the chip moved every chip beside it.
     b.title = tip;
     b.setAttribute("aria-label", tip);
     const many = !!group && its.length > 1;

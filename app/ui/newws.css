@@ -7,10 +7,22 @@
   display: flex; align-items: center; gap: 6px; height: 44px; box-sizing: border-box; padding: 3px 8px 0 12px; flex: none;
   border-bottom: 1px solid var(--line); background: var(--head-base); min-width: 0;
 }
-.dock-band-head { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 9px; overflow: hidden; white-space: nowrap; }
-.dock-need { flex: none; font-size: var(--fs-2); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg); }
+.dock-band-head { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; }
+/* The headline in the board's voice: a sentence, bold, amber while anything
+   waits; not tracked capitals. */
+.dock-need { flex: none; font-size: var(--fs-2); font-weight: 700; color: var(--fg); }
+.dock-need::first-letter { text-transform: uppercase; }
 .dock-need.on { color: var(--ask-t); }
-.dock-tl { font-size: var(--fs-1); color: var(--muted); display: inline-flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; }
+.dock-tl { font-size: var(--fs-2); color: var(--muted); display: inline-flex; align-items: center; gap: 3px; white-space: pre; }
+.dock-tl b { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+/* Where the band is too short for the words (a narrow board column, or the
+   44px buttons of Touch), each count is its dot and number, its word in its
+   tooltip and label: never a word cut in half. */
+.dock-band-head { container-type: inline-size; }
+@container (max-width: 190px) { .dock-tl-w { display: none; } }
+/* Touch keeps the counts' words (a dot's colour alone says nothing) and
+   gives up New's instead: a 44px "+", named by its tooltip and aria-label. */
+:root[data-density="touch"] .dock-new > span { display: none; }
 .dock-tl::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .dock-tl.running::before { background: var(--working); }
 .dock-tl.done::before { background: var(--good); }
@@ -34,7 +46,10 @@
    marks keep their size. */
 :root[data-density="touch"] .dock-band { height: calc(var(--tap) + 8px); }
 :root[data-density="touch"] :is(.dock-fold, .dock-new) { height: var(--tap); min-width: var(--tap); border-radius: 9px; }
-:root[data-density="touch"] .dock-new { padding: 0 14px 0 12px; }
+:root[data-density="touch"] .dock-new { flex: none; padding: 0; justify-content: center; }
+/* The column grip overlaps the band's last 3px: keep the "+" clear of it. */
+:root[data-density="touch"] .dock-band { padding-right: 11px; }
+:root[data-density="touch"] .dock-new svg { width: 12px; height: 12px; }
 
 .newws {
   position: fixed; inset: 0; z-index: 46; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;

@@ -434,7 +434,7 @@ export class Palette {
     row.title = r.level ? `Hidden ${untilOf(r)}\n${where}` : where;
     // A session that needs you says so in words, not only by its dot's hue.
     const asks = !r.level && r.state === "needs_input";
-    row.append(el("span", `palette-when${asks ? " asks" : ""}`, r.level ? untilShort(r) : `${asks ? "needs you · " : ""}${ago(Date.now() - r.since)}`));
+    row.append(el("span", `palette-when${asks ? " asks" : ""}`, r.level ? untilShort(r) : `${asks ? "Needs you · " : ""}${ago(Date.now() - r.since)}`));
     row.addEventListener("mousemove", () => {
       if (this.sel !== i) { this.sel = i; this.selKey = r.key; this.draw(); }
     });

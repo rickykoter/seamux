@@ -50,11 +50,13 @@ export class Tray {
     return !this.el.hidden;
   }
 
-  /** The board asked: open under the shelf, `top` px down the board's column,
-   *  or close when it is open (or just closed by that same click). */
-  toggle(top: number): void {
+  /** The board asked: open above the shelf at the column's foot, its bottom
+   *  edge `bottom` px up from the column's, or close when it is open (or just
+   *  closed by that same click). */
+  toggle(bottom: number): void {
     if (this.open || Date.now() - this.shutAt < 400) return this.hide();
-    this.el.style.top = `${Math.round(top)}px`;
+    this.el.style.top = "";
+    this.el.style.bottom = `${Math.round(bottom)}px`;
     this.el.hidden = false;
     const now = sprite.get();
     for (const [id, t] of this.tiles) {

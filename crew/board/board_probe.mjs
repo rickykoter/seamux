@@ -855,13 +855,15 @@ checks.push(["tier rules style a row's own head, never its children's",
   !/\.(attend|running|wilt|done|quiet) \.(badge|top|nm|cost|chips|dial)\b/.test(css)]);
 
 // No edge stripe and no dot: a dot beside the name or the branch read as one
-// more state. The worktree colour is a corner wash on every card it owns and
-// the ring round the row you stand in.
-checks.push(["the worktree colour draws no dot and no stripe: a corner wash on each card, the ring on the row you stand in",
+// more state. The worktree colour is a small square before the name on every
+// card it owns (the Dock sweep's one status voice: no wash across the card in
+// a status hue); the row you stand in wears the focus ring, the same on every card.
+checks.push(["the worktree colour draws no dot, stripe or wash: a square before the name; the row you stand in wears the focus ring",
   !/class="own"/.test(qo) && !/\.own\{/.test(css) &&
   !/inset\s+\d+px\s+0\s+0\s+0\s+var\(--own\)/.test(css) &&
-  /\.row\.owned,[^{]*\{[^}]*radial-gradient\([^)]*at 0 0/.test(css) &&
-  /\.row\.here\{box-shadow:0 0 0 2px var\(--own/.test(css)]);
+  !/\.row\.owned,[^{]*\{[^}]*radial-gradient/.test(css) &&
+  /\.row\.owned>\.top>\.nm::before[^{]*\{[^}]*border-radius:2px;background:var\(--own-r\)/.test(css) &&
+  /\.row\.here\{box-shadow:0 0 0 2px var\(--focus\)\}/.test(css)]);
 // A workspace that arrives after the first push blooms its colour once; the
 // first push marks nothing fresh, nor a family's child or a card the page has
 // drawn before, and reduced motion stops the bloom.
@@ -1079,7 +1081,7 @@ checks.push(["and it has something to say about each",
       R4("L1", "attend", { family: "L", famrole: "child", famkid: true })], quiet: "" });
     const rh = els.rows.innerHTML;
     checks.push(["pips: ...but a rollup in the slot keeps them, and no limit line in the tooltip",
-      /<span class="pips">/.test(rh) && /class="badge roll attend">1 needs you</.test(rh) && !/plans: /.test(rh)]);
+      /<span class="pips">/.test(rh) && /class="badge roll attend" title="L1 needs you">L1 needs you</.test(rh) && !/plans: /.test(rh)]);
   }
   checks.push(["family: a card that climbs on the push it turns done keeps its ring",
     /\.row\.up\.ripple\{animation:ripple/.test(css) && /\.row\.up\.famdone\{animation:famdone/.test(css) &&
@@ -1158,7 +1160,7 @@ checks.push(["and it has something to say about each",
   const intent = readFileSync(join(HERE, "intent.js"), "utf8"), page = readFileSync(join(HERE, "board.html"), "utf8");
   checks.push(["fold all: the header carries both words; a click folds every open card, or opens every top-level one, as remembered choices",
     page.includes('<button type="button" id="foldall" data-mode="collapse" hidden><span class="fa-c">Collapse all</span><span class="fa-e">Expand all</span></button>') &&
-    /var open = host\.querySelectorAll\("\.row\.fd\.open"\);\s*for \(var i = 0; i < open\.length; i\+\+\) fold\(open\[i\]/.test(intent) &&
+    /var open = host\.querySelectorAll\("\.row\.fd\.open"\);\s*for \(var i = 0; i < open\.length; i\+\+\) foldNow\(open\[i\]/.test(intent) &&
     /if \(!open\.length\) \{\s*var shut = host\.querySelectorAll\("\.row\.fd:not\(\.open\):not\(\.kid\)"\)/.test(intent) &&
     /function showFoldAll\(\) \{[\s\S]*?\.row\.fd\.open/.test(intent)]);
 }
@@ -2270,8 +2272,8 @@ checks.push(["an empty board does not say the same thing twice",
     /<div class="fold">[^]*<div class="kids">/.test(pc) &&
     /class="row attend[^"]* fam kid fd"[^>]*data-id="k2" data-k="attend" title="k2" data-in="p"/.test(pc) &&
     /class="row quiet[^"]* fam kid fd"[^>]*data-id="k3"[^>]*data-in="p"/.test(pc)]);
-  checks.push(["families: the parent's badge rolls up its children",
-    /<span class="badge roll attend">1 needs you<\/span>/.test(pc)]);
+  checks.push(["families: the parent's badge rolls up its children, naming the one that needs you",
+    /<span class="badge roll attend" title="k2 needs you">k2 needs you<\/span>/.test(pc)]);
   checks.push(["families: the quiet divider counts only rows below it",
     /<div class="sect">idle · 3<\/div>/.test(html) && html.indexOf('class="sect"') > html.indexOf('data-id="k3"')]);
   const gc = cardOf(html, "fam:G");
@@ -3181,6 +3183,23 @@ checks.push(["an empty board does not say the same thing twice",
   checks.push(["notes: the title is a bell named Notifications, not a word",
     /<span id="news-ttl" role="img" aria-label="Notifications"[^>]*><svg[^>]*aria-hidden="true"/.test(pageHtml)]);
   checks.push(["notes: the collapsed line is the newest entry", lede.startsWith("<b>api · waiting on you</b>") && els["news-lede"].className === ""]);
+  // The app has W-1 open: its note gives way on the collapsed line, and
+  // comes back when the selection moves on.
+  els.rows.attrs["data-app-sel"] = "W-1";
+  els.news.__lede();
+  const skipped = els["news-lede"].innerHTML;
+  els.rows.attrs["data-app-sel"] = "";
+  els.news.__lede();
+  checks.push(["notes: the collapsed line skips a note about the open workspace, and the list keeps it",
+    skipped.startsWith("<b>docs · done</b>") && els["news-lede"].innerHTML.startsWith("<b>api · waiting on you</b>") &&
+    els["news-body"].innerHTML.includes("api · waiting on you"), skipped]);
+  // A newer finish doesn't push an older call on you off the line.
+  render({ rows: [], quiet: "", notes: [{ ...NOTES[1], at: NOW, title: "web · done", shown: true }, ...NOTES] });
+  checks.push(["notes: the collapsed line puts a call on you before a newer finish, its text in its own span",
+    els["news-lede"].innerHTML.startsWith("<b>api · waiting on you</b><br><span class=\"nb\">"), els["news-lede"].innerHTML]);
+  // Leave no wave behind for the checks below.
+  for (const a of ["data-wave-at", "data-new", "data-wave-tier", "data-top-at"]) delete els.news.attrs[a];
+  render({ rows: [], quiet: "", notes: NOTES });
   checks.push(["notes: one paragraph per entry, newest first, coloured by kind",
     (body.match(/<p class="ni /g) || []).length === 3 && body.indexOf("api ·") < body.indexOf("docs ·") &&
     body.includes('class="ni attend"') && body.includes('class="ni done skip"'), body]);

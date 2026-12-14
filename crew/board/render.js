@@ -1264,7 +1264,10 @@ function __boardRender(d, env) {
       (whole && !turned(a) ? confetti("fam:" + a.id, 22) : "") +
       topOpen(a, fq ? " loud" : "", !!inner, kidsTip) +
       dial(a.frac, a.kind, a.meta) + nameOf(a) +
-      (g && !pipsOff ? pips(g.kids) : "") + slotOf(a, roll || badgeOf(a)) + fq + topClose(a) +
+      (g && !pipsOff ? pips(g.kids) : "") + slotOf(a, badgeOf(a)) + fq + topClose(a) +
+      // The children's word gets a line of its own under the header, so the
+      // header keeps the card's own state and nothing in it is squeezed.
+      (roll ? '<div class="rollln" data-a="fold">' + roll + "</div>" : "") +
       (inner ? '<div class="fold">' + inner + "</div>" : "") + "</div>";
   }
 
@@ -1296,8 +1299,9 @@ function __boardRender(d, env) {
   }
 
   // What the family's card says about its children: the most urgent tier among
-  // them, counted. It replaces the parent's own badge, because "working" on a
-  // card holding a shut gate is the wrong half of the story -- but only when
+  // them, counted, on its own line under the parent's header (a shell card,
+  // with no badge of its own, wears it in the header), because "working" on a
+  // card holding a shut gate is only half of the story -- but only when
   // the children ARE more urgent: a parent waiting on you keeps saying so over
   // a broken child, whose own row says it is broken.
   var RANK = { attend: 0, wilt: 1, running: 2, done: 3, quiet: 4 };
@@ -1306,8 +1310,12 @@ function __boardRender(d, env) {
     kids.forEach(function (k) { if (k.kind in n) n[k.kind]++; });
     var top = n.attend ? "attend" : n.wilt ? "wilt" : n.done === kids.length ? "done" : "";
     if (!top || (own in RANK && RANK[own] <= RANK[top])) return "";
-    if (n.attend) return '<span class="badge roll attend">' + n.attend +
-      (n.attend === 1 ? " needs you" : " need you") + "</span>";
+    // One child: its name, so the card says who. More: how many.
+    var one = n.attend === 1 ? kids.filter(function (k) { return k.kind === "attend"; })[0] : null;
+    if (n.attend) {
+      var said = (one ? one.name : n.attend) + (n.attend === 1 ? " needs you" : " need you");
+      return '<span class="badge roll attend" title="' + esc(said) + '">' + esc(said) + "</span>";
+    }
     if (n.wilt) return '<span class="badge roll wilt">' + n.wilt + " broken</span>";
     return '<span class="badge roll done">all ' + n.done + " done</span>";
   }
@@ -1516,17 +1524,39 @@ function __boardRender(d, env) {
       later(WAVE_MS, function () { var l = $("news-lede"); if (l) l.className = l.className.replace(/ ?\b(?:wave|w-attend|w-done)\b/g, ""); });
       later(NEW_MS, function () { nw.removeAttribute("data-new"); var c = $("news-new"); if (c) c.textContent = ""; });
     }
-    var waving = notes.length && now - waveAt < WAVE_MS;
     var newN = +(nw.getAttribute("data-new") || 0);
     var cnt = $("news-new");
     if (cnt) cnt.textContent = newN > 1 ? newN + " new" : "";
-    if (lede) {
-      // The title on its line and the body under it, so the two don't run on.
-      lede.innerHTML = notes.length ? noteText(notes[0]).replace("</b> ", "</b><br>") : "";
-      // Greyed, as in the open list, when the newest banner was not shown.
-      lede.className = (notes.length && notes[0].shown === false ? "skip" : "") +
-        (waving ? (notes[0].shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
-    }
+    // The collapsed line is the newest note, unless that note is about the
+    // workspace the app has open (data-app-sel): you are already looking at
+    // it, so the next one shows. intent.js redraws it when the selection moves.
+    nw.__lede = function () {
+      // Of the rest, a call on you comes before a broken one, and either
+      // before the newest: the line is what to look at next, not a log.
+      var sel = host.getAttribute ? host.getAttribute("data-app-sel") || "" : "";
+      var URG = { attend: 2, wilt: 1 }, k = -1;
+      for (var q = 0; q < notes.length; q++) {
+        if (sel && notes[q].ws === sel) continue;
+        if (k < 0 || (URG[NOTE_TIER[notes[q].kind]] || 0) > (URG[NOTE_TIER[notes[k].kind]] || 0)) k = q;
+      }
+      if (k < 0) k = 0;
+      var top = notes[k];
+      if (lede) {
+        // The title on its line and the body under it, so the two don't run on.
+        var said = top ? noteText(top) : "", cut = said.indexOf("</b> ");
+        lede.innerHTML = cut < 0 ? said : said.slice(0, cut) + '</b><br><span class="nb">' + said.slice(cut + 5) + "</span>";
+        // Greyed, as in the open list, when that banner was not shown.
+        lede.className = (top && top.shown === false ? "skip" : "") +
+          (notes.length && Date.now() - (+(nw.getAttribute("data-wave-at") || 0)) < WAVE_MS ? (top.shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
+      }
+      // Its tier, clock time and how many more: the app's foot draws them
+      // beside it (board.ts); the browser's footer hides them.
+      nw.setAttribute("data-tier", top ? NOTE_TIER[top.kind] || "quiet" : "");
+      var nat = $("news-at"), more = $("news-more");
+      if (nat) nat.textContent = top && typeof top.at === "number" && top.at > 0 ? clockOf(top.at) : "";
+      if (more) more.textContent = notes.length > 1 ? "+" + (notes.length - 1) : "";
+    };
+    nw.__lede();
     var newsBody = $("news-body");
     if (newsBody) newsBody.innerHTML = notes.map(function (n) {
       var tier = NOTE_TIER[n.kind] || "quiet";

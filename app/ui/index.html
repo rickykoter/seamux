@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Regatta</title>
     <style>
+      /* Nothing a person reads in the Dock is under 12px (the Dock sweep's
+         hard bar): there, and in the sheets and palette it opens, the shared
+         scale's smallest step (--fs-1, 11px, the floor for the plugin pages)
+         is 12px, in every theme. The board's frame sets its own. */
+      .dockview, .newws, .reclaim, .palette { --fs-1: 12px; }
       :root {
         color-scheme: light dark;
         /* seamux's palette (everforest.css, from theme/everforest.css), as
@@ -212,7 +217,7 @@
       .menu {
         position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 150px;
         padding: 4px; background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
-        animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1);
+        animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1); transform-origin: top left;
       }
       /* Every menu rises the same way from its trigger (and drops toward one
          that sits below it: .up). The reduced-motion rule turns it off. */
@@ -318,10 +323,11 @@
          its words at full weight, so it is the strongest chip, never the faintest. */
       .sheet-grp.on { background: var(--card); border-color: var(--line2); color: var(--fg); flex: 0 1 auto; min-width: 0; }
       /* The way back is never squeezed or scrolled away. */
+      /* Opaque, as the chips scroll under it, in the strip's own ground (its
+         tint included), so at rest it never reads as the chip shown. */
       .sheet-grp.wake:not(.on) { background: var(--head); }
+      .sheet-strip .sheet-tabs, .sheet-strip .sheet-grp.wake:not(.on) { background: inherit; }
       .sheet-grp.wake { position: sticky; left: 0; z-index: 1; flex: none; }
-      /* However long its name, the chip shown keeps room to say which page it is. */
-      .sheet-grp.on:not(.wake) { min-width: min(6.5rem, 30%); }
       .sheet-tab {
         display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; font: inherit; font-size: var(--fs-2);
         padding: 4px 9px; border-radius: 7px; border: 0; background: none; color: inherit; cursor: pointer;
@@ -357,18 +363,17 @@
       /* Each chip's key while the column has room for it; the Wake's always. */
       .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
       @container (min-width: 340px) { .sheet-grp:not(.wake) .sheet-tab kbd { display: inline; } }
-      /* A narrow column: a chip at rest is its word and its dot; its key moves
-         to its tooltip. A bare key ("⌘⇧P") told a newcomer nothing. */
+      /* A narrow column: every chip but the Wake is its word and its dot,
+         shown or not (so none moves); its key moves to its tooltip. */
       @container (max-width: 480px) {
-        .sheet-grp:not(.on):not(.wake) .sheet-tab kbd { display: none; }
-        .sheet-grp:not(.on):not(.wake) .sheet-tab { padding: 4px 6px; }
+        .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
+        .sheet-grp:not(.wake) .sheet-tab { padding: 4px 6px; }
         .sheet-tabs { gap: 2px; padding: 6px; }
-        .sheet-grp.on:not(.wake) { min-width: min(5rem, 26%); }
       }
       /* The modifiers small and tight, so a whole key fits and still reads as one (not a bare letter to type). */
-      .sheet-tab kbd .mod { font-size: 0.85em; letter-spacing: -0.06em; margin-right: 1px; }
-      /* The chip shown keeps its name before its state when room is short. */
-      @container (max-width: 640px) { .sheet-grp.on .sheet-tab-state, .sheet-grp.on .sheet-tab kbd { display: none; } }
+      .sheet-tab kbd .mod { letter-spacing: -0.04em; margin-right: 1px; }
+      /* The page's name keeps its room before its state when room is short. */
+      @container (max-width: 640px) { .sheet-tab-title .sheet-tab-state { display: none; } }
       .sheet-tab-kind { font-weight: 600; }
       .sheet-tab-name { font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
       /* The state gives way first, then the name. */
@@ -526,8 +531,8 @@
         display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto;
         padding: 4px; background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
       }
-      .sheet-chat-sess-list { right: 8px; width: min(460px, calc(100% - 16px)); }
-      .sheet-chat-more-menu { right: 8px; min-width: min(196px, calc(100% - 16px)); max-width: calc(100% - 16px); }
+      .sheet-chat-sess-list { right: 8px; width: min(460px, calc(100% - 16px)); transform-origin: top right; }
+      .sheet-chat-more-menu { right: 8px; transform-origin: top right; min-width: min(196px, calc(100% - 16px)); max-width: calc(100% - 16px); }
       .sheet-kin-menu { left: 8px; min-width: min(240px, calc(100% - 16px)); max-width: min(380px, calc(100% - 16px)); }
       .sheet-chat-more-menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 4px; }
       .sheet-chat-more-item {
@@ -573,15 +578,18 @@
       .sheet-chat-sessions .sheet-btn:not(.primary) { background: none; border-color: transparent; }
       .sheet-chat-sessions .sheet-btn:not(.primary):hover, .sheet-chat-sessions .sheet-btn:not(.primary):focus-visible,
       .sheet-chat-sessions .sheet-btn[aria-expanded="true"] { border-color: var(--line); background: var(--on); }
-      /* Pressed toggle controls (Split terminal, side column open): unmistakable accent-tinted pill. */
+      /* Pressed toggle controls (Split terminal, side column open): a neutral
+         pressed well, set in, not the accent: an accent pill was the loudest
+         thing in the header, louder than anything you act on. */
       .sheet-chat-sessions .sheet-btn:not(.primary)[aria-pressed="true"],
       .sheet-chat-sessions .sheet-chat-tty.on {
-        background: color-mix(in srgb, var(--accent) 16%, var(--card));
-        border-color: color-mix(in srgb, var(--accent) 55%, var(--line2));
+        background: var(--on);
+        border-color: var(--line2);
+        box-shadow: inset 0 1px 2px var(--shade);
         color: var(--fg);
       }
       .sheet-chat-sessions .sheet-btn:not(.primary)[aria-pressed="true"] svg,
-      .sheet-chat-sessions .sheet-chat-tty.on svg { color: var(--accent-t); }
+      .sheet-chat-sessions .sheet-chat-tty.on svg { color: var(--fg); }
       .sheet-chat-sessions .sheet-wake-btn.waiting { color: var(--ask-t); border-color: var(--ask); }
       /* Touch (density.ts): every control in the pane's header row and the
          side column's strip is 44px to a finger, by its padding; the marks
@@ -589,11 +597,12 @@
          (newws.css) grows with them, so the three columns still start on one
          line. Menus' items too. */
       :root[data-density="touch"] :is(.sheet-btn, .sheet-btn.icon, .sheet-chat-sessions .sheet-btn, .sheet-chat-sessions .sheet-btn.icon,
-          .sheet-chat-tab, .sheet-tab, .sheet-tab-more, .sheet-kin-btn, .sheet-kin-chip) {
+          .sheet-chat-tab, .sheet-tab, .sheet-tab-more, .sheet-kin-btn, .sheet-kin-chip, .ph-btn, .bg-btn, .ph-close, .wv-btn) {
         min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; justify-content: center;
       }
       :root[data-density="touch"] .sheet-chat-tabs-nav { height: var(--tap); width: var(--tap); }
-      :root[data-density="touch"] :is(.sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess, .sheet-tabmenu-item, .menu-item) { min-height: var(--tap); }
+      :root[data-density="touch"] :is(.sheet-chat-more-item, .sheet-kin-menu-item, .sheet-chat-sess, .sheet-tabmenu-item, .menu-item, .search-row) { min-height: var(--tap); }
+      :root[data-density="touch"] .wv-thumb { width: 59px; height: var(--tap); }
       :root[data-density="touch"] .sheet-chat-sessions { padding: 2px 5px; min-height: calc(var(--tap) + 5px); }
       :root[data-density="touch"] .sheet-tabs { padding: 2px 8px; }
       :root[data-density="touch"] .sheet-ws { min-height: var(--tap); }
@@ -665,12 +674,12 @@
          so nothing around it moves; quick and ease-out, because these are
          pressed hundreds of times a day. Off entirely under reduced motion. */
       @media (prefers-reduced-motion: no-preference) {
-        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .tuck-btn, .tuck-chip,
-            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button) {
+        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile) {
           transition: transform 0.1s cubic-bezier(0.23, 1, 0.32, 1);
         }
-        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .tuck-btn, .tuck-chip,
-            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button):active:not(:disabled) {
+        :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile):active:not(:disabled) {
           transform: scale(0.97);
         }
       }
@@ -678,6 +687,11 @@
          held app-wide): each file still names its own static stand-in, and this
          catches any transition or animation one of them forgets. The board is
          its own document, with its own block. */
+      /* The New workspace sheet, Reclaim and the ⌘K palette rise like every
+         menu and the keys sheet, and their scrim fades in under them. */
+      .newws-card, .reclaim-card, .palette-card { animation: menu-rise 160ms cubic-bezier(0.23, 1, 0.32, 1); transform-origin: top center; }
+      .newws, .reclaim, .palette { animation: scrim-in 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+      @keyframes scrim-in { from { background-color: transparent; backdrop-filter: none; } }
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
       }

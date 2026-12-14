@@ -325,7 +325,7 @@ export class HeldBanner {
     this.more.hidden = !long && !effLong;
     this.more.textContent = this.open ? "Fold" : long ? `Show all ${h.lines} lines` : "Show all";
     const busy = h.idle ? undefined : "Claude is still working: this runs once its turn ends";
-    const btns: HTMLButtonElement[] = [];
+    const btns: HTMLElement[] = [];
     if (h.run && h.chat) {
       btns.push(this.button("Run in chat", "Type it into Claude's prompt as a ! command: it runs as you, and its output joins the conversation", "chat", { main: true, off: busy }));
     }
@@ -338,6 +338,10 @@ export class HeldBanner {
       btns.push(this.button("Run in ⌘J", "Run it in the companion shell, in the folder above: its output stays out of the conversation", "shell"));
     }
     btns.push(this.button("Copy", h.run ? "Copy the command" : `Copy the command: ${copyWhy(h).toLowerCase()}`, "copy", { main: !h.run }));
+    // A greyed button says why in words beside it, not only in its tooltip.
+    if (busy && h.run && (h.chat || h.allow)) {
+      btns.push(el("span", "ph-wait", "Runs in chat once Claude's turn ends"));
+    }
     this.buttons.replaceChildren(...btns);
     if (!was) this.onChange();
   }

@@ -75,6 +75,8 @@ export class DockView {
     add.type = "button";
     add.className = "dock-new";
     add.title = "New worktree and workspace, with Claude running (⌘N)";
+    // Its name when Touch shows only the "+" (newws.css).
+    add.setAttribute("aria-label", "New workspace");
     const plus = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     plus.setAttribute("viewBox", "0 0 10 10");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -99,8 +101,19 @@ export class DockView {
       const tally = s.tally.map((t) => {
         const e = document.createElement("span");
         e.className = `dock-tl ${t.kind}`;
-        e.textContent = t.text;
-        if (t.title) e.title = t.title;
+        // The count and its word apart: where the band is short (Touch), the
+        // word steps aside and the dot and count stay, never cut mid-word.
+        const m = /^(\d+)\s+(.+)$/.exec(t.text);
+        if (m) {
+          const n = document.createElement("b");
+          n.textContent = m[1];
+          const w = document.createElement("span");
+          w.className = "dock-tl-w";
+          w.textContent = ` ${m[2]}`;
+          e.append(n, w);
+        } else e.textContent = t.text;
+        e.title = t.title || t.text;
+        e.setAttribute("aria-label", t.text);
         return e;
       });
       head.replaceChildren(need, ...tally);
@@ -223,7 +236,12 @@ export class DockView {
       const r = d as { name?: unknown } | null;
       if (d?.crew === "reclaim" && typeof d.ws === "string" && d.ws) this.reclaim.open(d.ws, typeof r?.name === "string" ? r.name : d.ws);
       // The board's shelf: its Tray, just under the shelf's 30px.
-      if (d?.crew === "sprites") this.tray.toggle(this.boardView.el.offsetTop + 32);
+      if (d?.crew === "sprites") {
+        // Above the shelf, which sits at the foot of the board's column.
+        const shelf = this.boardView.shelfRect();
+        const col = this.board.getBoundingClientRect();
+        this.tray.toggle(shelf ? col.bottom - shelf.top + 6 : 40);
+      }
       // The board's click handler is installed (its first push): mark ours.
       if (d?.crew === "ready") this.tell();
     };

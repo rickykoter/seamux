@@ -98,8 +98,9 @@
 }
 .search-sect {
   margin: 8px 10px 3px; padding-top: 6px; border-top: 1px solid var(--line);
-  font-size: var(--fs-1); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+  font-size: var(--fs-1); font-weight: 600; color: var(--muted);
 }
+.search-sect::first-letter { text-transform: uppercase; }
 /* The tier colours, as the board wears them: the needs-you and working
    roles, the rest grey; a tucked or muted one is a hollow ring. */
 .search-dot { flex: none; width: 10px; height: 10px; fill: var(--muted); }
