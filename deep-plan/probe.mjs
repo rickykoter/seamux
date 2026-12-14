@@ -13438,7 +13438,7 @@ if (want("watch: after the landing")) {
   x = nx({ DEEP_PLAN_WATCH_OBS_EVERY_S: "0" });
   ok("after the landing: due again, it reruns", x.recipes[0].n === 2 && x.recipes[0].status === "pass", JSON.stringify(x));
   let r = dp({}, "watch", "observed", "wd", "nonesuch", "pass", "x");
-  ok("watch observed: refuses a check that is not the plan's", r.status !== 0 && /none of the plan's observability checks/.test(r.stderr), r.stderr);
+  ok("watch observed: refuses a check that is not the plan's", r.status !== 0 && /none of the plan.s observability or after-merge checks/.test(r.stderr), r.stderr);
   r = dp({}, "watch", "observed", "wd", obsId, "pass", "error rate 0.2% over 30 minutes");
   ok("watch observed: records the session's reading", r.status === 0 && JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wd.ship.json"), "utf8")).watch.deploy.observed[obsId].seen === "error rate 0.2% over 30 minutes", r.stdout + r.stderr);
   x = nx({ DEEP_PLAN_WATCH_NOW_MS: String(Date.now() + 700 * 1000) });
