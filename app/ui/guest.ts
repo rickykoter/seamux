@@ -45,9 +45,11 @@ let turnNoteTimer = 0;
 // ------------------------------------------------------------ the terminal
 
 /** `fg` blended over `bg` at `alpha`, as #rrggbb; `fg` unchanged when
- *  either isn't a #rrggbb colour. */
+ *  either isn't a #rrggbb or #rgb colour. The built CSS has short ones:
+ *  Vite's minifier writes #ffffff as #fff. */
 function faded(fg: string, bg: string, alpha: number): string {
-  const rgb = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : null);
+  const long = (c: string) => (/^#[0-9a-f]{3}$/i.test(c) ? "#" + [...c.slice(1)].map((x) => x + x).join("") : c);
+  const rgb = (c: string) => (/^#[0-9a-f]{6}$/i.test(long(c)) ? [1, 3, 5].map((i) => parseInt(long(c).slice(i, i + 2), 16)) : null);
   const f = rgb(fg);
   const b = rgb(bg);
   if (!f || !b) return fg;
