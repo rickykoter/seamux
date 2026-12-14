@@ -1531,6 +1531,12 @@ function __boardRender(d, env) {
       lede.className = (notes.length && notes[0].shown === false ? "skip" : "") +
         (waving ? (notes[0].shown === false ? " " : "") + "wave" + (RANKED[nw.getAttribute("data-wave-tier")] || "") : "");
     }
+    // The newest note's tier, clock time and how many more: the app's foot
+    // draws them on its one line (board.ts); the browser's footer hides them.
+    nw.setAttribute("data-tier", notes.length ? NOTE_TIER[notes[0].kind] || "quiet" : "");
+    var nat = $("news-at"), more = $("news-more");
+    if (nat) nat.textContent = notes.length && typeof notes[0].at === "number" && notes[0].at > 0 ? clockOf(notes[0].at) : "";
+    if (more) more.textContent = notes.length > 1 ? "+" + (notes.length - 1) : "";
     var newsBody = $("news-body");
     if (newsBody) newsBody.innerHTML = notes.map(function (n) {
       var tier = NOTE_TIER[n.kind] || "quiet";

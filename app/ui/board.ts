@@ -45,6 +45,48 @@ const IN_APP = `
 }
 .hud2:not(:has(#says:not(:empty),#stamp.stale)){display:none}
 header{padding-bottom:0}
+/* With the shelf at the foot, the header is only the cat's words: gone while it has none. */
+header:not(:has(#says:not(:empty),#stamp.stale)){display:none}
+#board-body{padding-top:6px}
+/* The cat tells the news. Its shelf sits at the column's foot (the
+   constructor moves it there), and the newest note is its speech bubble on
+   one line: the tier's dot, what happened, when, and how many more. The
+   list opens upward from it. No news, no bubble: the shelf alone. */
+#foot{position:sticky;bottom:0;z-index:5;margin:auto -11px -11px;background:var(--bg);border-top:1px solid var(--line)}
+#foot #shelf{margin:0}
+#foot #news{position:static;margin:0;padding:6px 8px 7px;border-top:0;max-height:none;overflow:visible;background:none}
+#foot #news summary{position:relative;align-items:center;gap:7px;padding:2px 10px;min-height:28px;box-sizing:border-box;
+  background:var(--bg1);border:1px solid var(--line2);border-radius:9px;color:var(--fg2)}
+#foot #news summary::after{content:"";position:absolute;left:18px;bottom:-5px;width:8px;height:8px;
+  background:var(--bg1);border:solid var(--line2);border-width:0 1px 1px 0;transform:rotate(45deg)}
+#foot #news summary:hover{border-color:var(--edge)}
+#foot #news summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#foot #news summary::before{content:"\\25B4";order:9}
+#foot #news[open] summary::before{content:"\\25BE"}
+#foot #news-ttl{width:8px;height:8px;margin:0;align-self:center;border-radius:50%;background:var(--quiet)}
+#foot #news-ttl svg{display:none}
+#foot #news[data-tier=attend] #news-ttl{background:var(--attend)}
+#foot #news[data-tier=wilt] #news-ttl{background:var(--wilt)}
+#foot #news[data-tier=done] #news-ttl{background:var(--done)}
+#foot #news-lede{-webkit-line-clamp:1;word-break:normal;overflow-wrap:anywhere}
+#foot #news-lede br{display:none}
+#foot #news-lede b{margin-right:.35em;color:var(--fg)}
+#foot #news-at,#foot #news-more{display:inline;flex:none;white-space:nowrap;font-size:var(--fs-2)}
+#foot #news-at{color:var(--grey);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+#foot #news-more{color:var(--fg2);font-weight:600}
+#foot #news-more:empty,#foot #news-at:empty{display:none}
+/* Open, the list says it all: the bubble is its close button. */
+#foot #news[open] #news-at{display:none}
+#foot #news[open] #news-more{display:inline;flex:1;font-size:0}
+#foot #news[open] #news-more::before{content:"Hide notifications";font-size:var(--fs-2);font-weight:500;color:var(--fg2)}
+#foot #news-body{position:absolute;left:8px;right:8px;bottom:100%;margin-bottom:4px;max-height:45vh;overflow:auto;
+  box-sizing:border-box;padding:8px 8px 4px;background:var(--bg);border:1px solid var(--line2);border-radius:9px;
+  box-shadow:0 -10px 28px var(--shade,rgba(0,0,0,.3))}
+@media (prefers-reduced-motion:no-preference){
+#foot #news[open] #news-body{animation:news-up 160ms cubic-bezier(.23,1,.32,1);transform-origin:bottom center}
+@keyframes news-up{from{opacity:0;transform:translateY(4px) scale(.98)}}
+}
+:host([data-density="touch"]) #foot #news summary{min-height:44px}
 `;
 
 export class Board {
@@ -68,6 +110,16 @@ export class Board {
     this.body.id = "board-body";
     this.body.innerHTML = body;
     this.root.append(style, this.body);
+    // The cat tells the news: its shelf leaves the header for the column's
+    // foot, under the news line (IN_APP draws the line as its speech bubble).
+    // The scripts find both by id, so the move changes nothing they do.
+    const news = this.body.querySelector("#news"), shelf = this.body.querySelector("#shelf");
+    if (news && shelf) {
+      const foot = document.createElement("div");
+      foot.id = "foot";
+      foot.append(news, shelf);
+      this.body.append(foot);
+    }
     // The headline, the tally and the fold-all button live in the Dock's
     // band in the app (one band with the pane's and the side column's
     // headers); they are kept here, hidden, as the board's scripts write them.
@@ -129,6 +181,11 @@ export class Board {
       })),
       fold: !fold || fold.hidden ? null : fold.dataset.mode === "expand" ? "expand" : "collapse",
     };
+  }
+
+  /** Where the cat's shelf is in the window, for the Tray to open above it. */
+  shelfRect(): DOMRect | null {
+    return this.root.getElementById("shelf")?.getBoundingClientRect() ?? null;
   }
 
   /** The band's fold-all: the board's own button, so its scripts keep the choice. */

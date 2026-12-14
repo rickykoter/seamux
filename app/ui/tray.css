@@ -1,4 +1,4 @@
-/* The Tray (tray.ts): the shelf's sprites in tiles, dropped under the board's
+/* The Tray (tray.ts): the shelf's sprites in tiles, raised above the board's
    shelf, over its rows; all five on one row at the board's default 340px.
    The current sprite's tile is marked. */
 .tray { position: absolute; z-index: 6; left: 6px; right: 6px; box-sizing: border-box;

@@ -234,7 +234,12 @@ export class DockView {
       const r = d as { name?: unknown } | null;
       if (d?.crew === "reclaim" && typeof d.ws === "string" && d.ws) this.reclaim.open(d.ws, typeof r?.name === "string" ? r.name : d.ws);
       // The board's shelf: its Tray, just under the shelf's 30px.
-      if (d?.crew === "sprites") this.tray.toggle(this.boardView.el.offsetTop + 32);
+      if (d?.crew === "sprites") {
+        // Above the shelf, which sits at the foot of the board's column.
+        const shelf = this.boardView.shelfRect();
+        const col = this.board.getBoundingClientRect();
+        this.tray.toggle(shelf ? col.bottom - shelf.top + 6 : 40);
+      }
       // The board's click handler is installed (its first push): mark ours.
       if (d?.crew === "ready") this.tell();
     };
