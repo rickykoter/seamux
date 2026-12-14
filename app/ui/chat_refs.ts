@@ -29,7 +29,7 @@ export const ghHref = (repo: string, n: string): string => `https://github.com/$
 /** Words shaped like a Jira key that are not tickets: standards, hashes,
  *  encodings and versions. */
 const NOT_JIRA = new Set([
-  "AES", "ARM", "BASE", "CRC", "CVE", "CWE", "DDR", "ECMA", "ES", "FIPS", "GPT", "GZIP", "HTTP", "IEC", "IEEE", "IPV", "ISO",
+  "AES", "ARM", "BASE", "CRC", "CSS", "CVE", "CWE", "DDR", "ECMA", "ES", "FIPS", "GPT", "GZIP", "HTML", "HTTP", "IEC", "IEEE", "IPV", "ISO",
   "LTS", "MD", "MP", "OWASP", "PEP", "PHP", "RFC", "RSA", "SHA", "SQL", "TLS", "SSL", "UTF", "UCS", "USB", "WCAG", "WIN", "X",
 ]);
 
@@ -54,7 +54,8 @@ const RE = new RegExp(
     String.raw`(?<![\w/#&.-])(?:([A-Za-z0-9][\w.-]*\/[\w.-]+))?#(\d{1,7})(?![\w-])`,
     // sc-1234 (Shortcut's branch and commit form), any case.
     String.raw`(?<![\w/.-])[Ss][Cc]-(\d{1,8})(?![\w-])`,
-    // ABC-123: two to ten capitals or digits, starting with a capital.
+    // ABC-123: two to ten capitals or digits, starting with a capital. A key
+    // with one letter (Q4-2025, H1-2) is a quarter or a half, not a project.
     String.raw`(?<![\w/.-])([A-Z][A-Z0-9]{1,9})-(\d{1,7})(?![\w-]|\.\d)`,
   ].join("|"),
   "g",
@@ -78,7 +79,7 @@ export function refSplit(text: string, ctx: RefCtx): (string | Ref)[] {
       if (sc) ref = { kind: "sc", label: `sc-${m[3]}`, href: `https://app.shortcut.com/${sc}/story/${m[3]}` };
       // With no Shortcut, an upper-case SC-12 can be a Jira project's.
       else if (jira && m[0].startsWith("SC-")) ref = { kind: "jira", label: m[0], href: `https://${jira}/browse/${m[0]}` };
-    } else if (jira && !NOT_JIRA.has(m[4]) && !(sc && m[4] === "SC")) {
+    } else if (jira && !NOT_JIRA.has(m[4]) && /[A-Z].*[A-Z]/.test(m[4])) {
       const key = `${m[4]}-${m[5]}`;
       ref = { kind: "jira", label: key, href: `https://${jira}/browse/${key}` };
     }

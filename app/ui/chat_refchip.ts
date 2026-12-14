@@ -68,11 +68,13 @@ export function setRefRepo(view: Element, cwd: string): void {
 
 // ---- the chips ----
 
-/** What gh_card said of a ref, kept by its URL so a chip redrawn while a
- *  reply streams takes its state at once. */
+/** What gh_card last said of a ref, by its URL: a chip redrawn while a
+ *  reply streams takes it at once, then settle asks again (gh_card's own
+ *  minute-long cache answers most). */
 const known = new Map<string, Card>();
 
 function tint(a: HTMLAnchorElement, c: Card): void {
+  for (const k of [...a.classList]) if (/^(st|k)-/.test(k)) a.classList.remove(k);
   a.classList.add(`st-${c.state}`, `k-${c.kind}`);
   a.firstChild?.replaceWith(glyph(c.kind));
   a.dataset.title = c.title;
@@ -100,7 +102,7 @@ async function settle(a: HTMLAnchorElement): Promise<void> {
   }
   if (!a.dataset.href) a.dataset.href = a.href = ghHref(repo, n);
   a.lastChild!.textContent = ghLabel(repo, n, own);
-  const c = known.get(a.dataset.href) ?? (await cardFor(a.dataset.href, invoke));
+  const c = await cardFor(a.dataset.href, invoke);
   if (!c) return;
   known.set(a.dataset.href, c);
   tint(a, c);
@@ -121,7 +123,10 @@ export function refChip(r: Ref): HTMLAnchorElement {
     a.dataset.n = r.n;
     const c = r.href ? known.get(r.href) : undefined;
     if (c) tint(a, c);
-    seen?.observe(a);
+    // Watched from the next frame, and only if still on the page: the tail
+    // of a streaming reply is redrawn every frame, and the observer keeps
+    // whatever it watches until it is seen.
+    requestAnimationFrame(() => a.isConnected && seen?.observe(a));
   }
   return a;
 }

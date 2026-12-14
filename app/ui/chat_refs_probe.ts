@@ -49,6 +49,7 @@ eq("ABC-123", refs("see ABC-123."), ["ABC-123 https://acme.atlassian.net/browse/
 eq("digits in the key", refs("P2P-9"), ["P2P-9 https://acme.atlassian.net/browse/P2P-9"]);
 eq("standards stay text", refs("UTF-8 SHA-256 ISO-8601 CVE-2024-1234 RFC-9110 TLS-13"), []);
 eq("lower case and one letter stay text", refs("abc-123 X-12 A-1"), []);
+eq("a quarter, a half and CSS-3 stay text", refs("Q4-2025 H1-2 CSS-3 HTML-5"), []);
 eq("a version stays text", refs("NODE-20.1"), []);
 eq("in a path stays text", refs("src/ABC-123/x"), []);
 eq("no site: stays text", refs("ABC-123", { ...ALL, jira: "" }), []);
