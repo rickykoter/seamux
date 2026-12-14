@@ -203,7 +203,7 @@ ok("took: hours", took(3_780_000) === "1h03m");
   const waiting = new Set([...p.pending.values()].map((e) => String(e.tool_use_id ?? "")));
   const pb = lanesOf(entries(p)[0].tools, Date.now(), { ...opts, waiting });
   ok("needs: a lane whose call waits on a permission waits on you", pb.lanes[0].state === "needs" && pb.lanes[0].marks.at(-1)?.milestone === "needs" && pb.counts.needs === 1, pb.lanes[0].state);
-  ok("needs: the summary says it", pb.summary.endsWith("1 waiting on you"), pb.summary);
+  ok("needs: the summary says it", pb.summary.endsWith("1 needs you"), pb.summary);
   ok("needs: without the waiting set it is only running", lanesOf(entries(p)[0].tools, Date.now(), opts).lanes[0].state === "running");
 }
 

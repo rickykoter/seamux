@@ -127,6 +127,14 @@ export const HELD_UI = {
   },
 };
 
+/** The merge bash-guard holds in the docs-copy pane, with Claude idle at its
+ *  prompt. Fixed in time for the same reason as HELD_UI. */
+export const HELD_DOCS = {
+  reason: "gh pr merge",
+  command: "gh pr merge 45 --squash",
+  at: 1764424860000,
+};
+
 /** The board's cast (crew/board render.js rows), keyed by workspace id so a
  *  click selects that workspace in the app. */
 export function boardCast(nowSec) {
@@ -173,14 +181,22 @@ export function boardCast(nowSec) {
         said: "Merged. The worktree can be reclaimed.", frac: 1, branch: s.branch, pr: `#${s.pr}`, cost: 2.37,
         chips: ["reclaim", "jump"], meta: "3/3 increments", color: s.color,
       }),
-      row({ id: d.id, kind: "quiet", name: `${d.title} — zsh`, badge: "", ref: d.ref, branch: d.branch, chips: ["jump"] }),
+      // Its merge is held for the person, Claude idle at its prompt: the
+      // card needs you, as coupons-ui's does, not a quiet idle row.
+      row({
+        id: d.id, kind: "attend", name: d.title, badge: "held", ref: d.ref, slug: d.plan.slug,
+        said: `bash-guard held a command: {{${HELD_DOCS.reason}}}.`, frac: 1, branch: d.branch, pr: `#${d.pr}`, cost: 0.41,
+        chips: ["run held", "copy held", "dismiss held", "jump"], meta: "1/1 increments", color: d.color,
+        held: { pane: d.surface, at: HELD_DOCS.at, reason: HELD_DOCS.reason, kind: "run", command: HELD_DOCS.command,
+          clipped: false, lines: 1, run: true, chat: true, effect: null },
+      }),
     ],
     quiet: "",
     src: "demo",
     stamp: new Date(nowSec * 1000).toTimeString().slice(0, 8),
     stale: false,
     notes: [
-      { at: nowSec * 1000 - 120000, ws: byKey.checkout.id, pane: "", kind: "waiting", title: "checkout-flow · waiting on you",
+      { at: nowSec * 1000 - 120000, ws: byKey.checkout.id, pane: "", kind: "waiting", title: "checkout-flow · needs you",
         body: "Capture the coupon at checkout or at order?", shown: true, why: "", source: "app" },
       { at: nowSec * 1000 - 540000, ws: byKey.api.id, pane: "", kind: "finished", title: "coupons-api · done",
         body: "Finished its turn · changes to review", shown: false, why: "on screen", source: "app" },

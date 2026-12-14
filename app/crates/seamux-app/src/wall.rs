@@ -381,11 +381,31 @@ pub struct Tile {
     pub ungated: bool,
     /// "chat" for a chat pane: the Dock shows its chat, not its terminal.
     pub view: Option<String>,
+    /// bash-guard holds a command in this pane for the person's OK
+    /// (crew_core::held): the pane needs them whatever its state says.
+    pub held: bool,
 }
 
 /// Each pane file's task progress, by surface (upper case).
 fn progress_of(dir: &std::path::Path) -> HashMap<String, String> {
     crew_core::status::all(dir).into_iter().filter_map(|p| Some((p.surface.to_uppercase(), p.progress?))).collect()
+}
+
+/// The panes with a live held command (crew_core::held), by surface (upper
+/// case). Read only: a record whose pane moved on is held_app's and the
+/// board's to clear, not the wall's.
+fn held_of(dir: &std::path::Path) -> HashSet<String> {
+    crew_core::status::all(dir)
+        .into_iter()
+        .filter(|p| {
+            // Keyed as the board keys it (rank.rs held_by_ws), in either case.
+            let k = p.key();
+            [k.to_string(), k.to_uppercase(), k.to_lowercase()]
+                .iter()
+                .any(|k| crew_core::held::read(dir, k).is_some_and(|h| crew_core::held::live(&h, Some(p))))
+        })
+        .map(|p| p.surface.to_uppercase())
+        .collect()
 }
 
 /// The `wall:frame` payload: every tile, in current.list's order.
@@ -407,6 +427,8 @@ struct State {
     owners: HashMap<String, String>,
     /// Per surface (upper case): its pane file's task progress.
     progress: HashMap<String, String>,
+    /// The surfaces (upper case) with a held command (held_of).
+    held: HashSet<String>,
     /// Per surface: the state last seen, and when it was first seen.
     since: HashMap<String, (String, u64)>,
     /// Per native surface (upper case): the foreground command last seen,
@@ -554,6 +576,7 @@ impl Wall {
         let pins = listing.as_ref().map(pins);
         let owners = owners(&crew_board::server::dp_state());
         let progress = progress_of(&crew_board::state::state_dir());
+        let held = held_of(&crew_core::home::xdg_cache());
         let mut terms = match &listed {
             Ok(v) => terminals(v),
             Err(_) => self.state.lock().unwrap().terms.clone(),
@@ -578,6 +601,7 @@ impl Wall {
         }
         st.owners = owners;
         st.progress = progress;
+        st.held = held;
         st.terms = terms;
         st.text = reads;
         self.frame_if_changed(&mut st)
@@ -717,6 +741,7 @@ impl Wall {
                     }),
                     ungated: t.ungated,
                     view: t.view.clone(),
+                    held: t.state != "ended" && st.held.contains(&t.surface.to_uppercase()),
                 }
             })
             .collect();
@@ -883,6 +908,35 @@ pub fn reply_to(chat: Option<std::path::PathBuf>, line: &str, typed: impl FnOnce
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_pane_with_a_held_command_is_flagged_while_its_session_runs() {
+        use crew_core::{held, status};
+        let d = std::env::temp_dir().join(format!("wall-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let pane = |surface: &str, session: &str, state: &str| {
+            let mut p = status::Pane::new("W1", surface);
+            p.session = session.into();
+            p.state = state.into();
+            status::write(&d, &p);
+        };
+        let rec = |surface: &str| {
+            let r = serde_json::json!({"pane": surface, "workspace": "W1", "session": "s1", "cwd": "/w", "reason": "a test reason",
+                                       "kind": "run", "command": "echo held", "truncated": false, "at": 7});
+            std::fs::write(held::path(&d, surface), r.to_string()).unwrap();
+        };
+        pane("P1", "s1", "idle");
+        rec("P1");
+        pane("P2", "s1", "idle");
+        pane("P3", "s2", "idle");
+        rec("P3");
+        pane("P4", "s1", "ended");
+        rec("P4");
+        assert_eq!(held_of(&d), HashSet::from(["P1".to_string()]), "a new session or an ended pane is not held");
+        assert!(held::path(&d, "P3").exists(), "the wall only reads: a stale record is left to held_app and the board");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_command_that_ends_to_a_bare_shell_is_noticed_until_another_runs() {

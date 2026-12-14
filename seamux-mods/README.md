@@ -103,7 +103,7 @@ Two rules for any hook added here:
 - **Never hold a tool call while waiting on a person.** A hook that keeps a
   call waiting (a sleep loop until a button is pressed) raises no hook while
   it waits. crew's last word is then the call's PreToolUse, so the Dock card
-  and the board say the session is working when it is waiting on you. Ask
+  and the board say the session is working when it needs you. Ask
   through `$.ui.ask`, which is a `tool.call` of AskUserQuestion and reaches
   crew as a question, or let a classic hook refuse or ask. crew already shows
   a permission prompt as needs-you.

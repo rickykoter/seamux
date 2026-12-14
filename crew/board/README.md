@@ -112,7 +112,7 @@ wait on you or are broken start unfolded, everything else folded; a folded card
 that needs you keeps its first chip, filled, on its header. What you fold by hand
 lives on `#rows` as `data-fold` (id -> [open, tier]) and holds across pushes until
 the card changes tier, when it takes the new tier's default -- so a card you folded
-while quiet opens itself when it starts waiting on you.
+while quiet opens itself when it starts to need you.
 
 A **deep-plan family** is one card. `seamux families` already emits each family as a
 contiguous run, parent first, ranked at its most urgent member's tier;
@@ -229,7 +229,7 @@ means something happened; motion on the shelf means the board is alive.**
   hops, stretches or perks its ears. `data-prev` on `#rows` is what makes each
   of these fire once. A quiet row never moves.
 - **States in flight** move for as long as they last: a gate or question
-  waiting on you breathes its button, a working dial with no number sweeps, a
+  that needs you breathes its button, a working dial with no number sweeps, a
   reply window drains, and the cat swats or paces.
 - **The ambient two** are the exception, and the human chose them knowing they
   break whimsy's "nothing moves unless something is happening": the shelf's
@@ -272,7 +272,7 @@ child is done, a family card with nothing more urgent of its own says
 
 **The header is parked.** It is `position: sticky`, with negative side margins
 cancelling the body's padding so it and the shelf reach both edges. The board is a
-list you scroll and the one thing you always want in view is what is waiting on
+list you scroll and the one thing you always want in view is what needs
 you. It costs 72px, about 12% of a Dock pane: the shelf, then the headline with
 the tally beside it, then the cat's caption with the timestamp at its end. The
 caption is a sentence set like one, 11.5px at full strength; it used to be 9px at
@@ -310,7 +310,7 @@ class crosses the wire.
 
 | mood | when | what it does |
 |---|---|---|
-| `swat` | a human is being waited on | swats at you 4 times a second, with a blink now and then, *"hey. hey. HEY."*, *"{row} is waiting on you"* |
+| `swat` | a human is being waited on | swats at you 4 times a second, with a blink now and then, *"hey. hey. HEY."*, *"{row} needs you"* |
 | `pace` | anything working **or** broken | walks in bursts (about 6s at 8 fps, then 4s sitting and looking about), three bursts out along the shelf and three back, *"supervising"*, *"keeping an eye on {row}"* |
 | `nap` | nothing is happening | breathes on a 6s cycle, opens one eye or flicks its tail now and then, three z's drift up, *"off duty"*, *"all quiet. nap time."* |
 
@@ -647,7 +647,7 @@ banner it posted in the last five hours, newest first, and every banner it
 chose not to show because you were already looking at that pane.
 
 ```
-▸ NOTIFICATIONS  api · waiting on you Merge the PR now?
+▸ NOTIFICATIONS  api · needs you Merge the PR now?
 ```
 
 It is a native `<details>` pinned to the pane's bottom edge. Collapsed, it shows

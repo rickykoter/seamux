@@ -6,7 +6,7 @@
 //! ```text
 //! ~/.claude/crew/notifications/<YYYY-MM-DD>.jsonl   (one file per UTC day)
 //! {"at": 1792627120000, "ws": "<uuid>", "pane": "<uuid>|", "kind": "waiting",
-//!  "title": "api · waiting on you", "body": "Merge now?", "shown": true,
+//!  "title": "api · needs you", "body": "Merge now?", "shown": true,
 //!  "why": "", "source": "app"}
 //! ```
 //!
