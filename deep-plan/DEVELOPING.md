@@ -150,8 +150,9 @@ place mermaid is looked for when set), `DEEP_PLAN_ENGINE_FILE`, `DEEP_PLAN_BIN_D
   `deliver` and ship's scenarios gate call), deep_plan.mjs (`scenarios
   list`, and `scenarioSummary` in `status --json`, which the app's Wake
   draws), the share pages (app `share/pages.rs`, `share/extras.rs`), and
-  crew-board `scenarios.rs` (only `last.pass`) and crew-core `plan_rows.rs`
-  (only the file's stamp). A new check kind that waits on a full pass,
+  crew-board `scenarios.rs` (`last.pass`, `last.error`, `last.harness` and
+  `last.harnesses`, never a score) and crew-core `plan_rows.rs` (only the
+  file's stamp). A new check kind that waits on a full pass,
   such as an after-merge check, calls `fullPassAt` and leaves pass to it.
 - On an allowed edit the gate prints ONE JSON object: `systemMessage` (broken
   roots) and/or `hookSpecificOutput.additionalContext` (the family note).
