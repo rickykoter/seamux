@@ -2695,6 +2695,103 @@ if (want("after-merge checks: done defers, added after done")) {
   recipes([]);
 }
 
+// -------------------------------------------------- deep-plan owed
+//
+// What is still owed on done increments, for every reader: `deep-plan owed`,
+// status --json's owed, the PR body, and the news hook at SessionStart. It
+// reads state and never writes it.
+if (want("owed: what done increments still owe")) {
+  const ROOT = path.join(TMP, "owed-root");
+  fs.mkdirSync(ROOT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  execSync(`git init -q && ${G} commit -q --allow-empty -m init`, { cwd: ROOT });
+  const STEPS = ["Install the app built from main", "Open a chat and look at the card"];
+  const mk = (slug, checks) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    s.slug = slug;
+    s.deliverables[0].checks = checks;
+    return s;
+  };
+  const statePath = n => path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json");
+  const stOf = n => JSON.parse(fs.readFileSync(statePath(n), "utf8"));
+  const arm = (n, checks) => {
+    cli("render", tmpSpec(mk(n, checks)), "--root", ROOT);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, n + ".key.json"), "utf8"));
+    cli("grade", n, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    cli("go", n, "1"); cli("start", n, "1");
+  };
+  const owed = slug => JSON.parse(cli("owed", ...(slug ? [slug] : []), "--json").stdout);
+
+  // A deferred after-merge check.
+  arm("ow-later", [{ kind: "manual", name: "in the installed app", id: "later", when: "after-merge", steps: STEPS }]);
+  cli("done", "ow-later", "1");
+  let o = owed("ow-later");
+  ok("owed lists a deferred check, labelled after-merge, with its steps and the command that records it",
+    o.owed.length === 1 && o.owed[0].label === "after-merge" && o.owed[0].steps.length === 2 &&
+    o.owed[0].record === 'deep-plan check pass|fail ow-later 1 later "<what you saw>"', JSON.stringify(o));
+  const txt = cli("owed", "ow-later").stdout;
+  ok("the text listing names the check, its steps and the record command",
+    /increment 1 later +\[manual\] in the installed app — owed after the merge/.test(txt) && /1\. Install the app built from main/.test(txt) && /record: deep-plan check pass\|fail ow-later 1 later/.test(txt), txt);
+  const row = JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "ow-later");
+  ok("status --json carries the owed rows", row.owed.length === 1 && row.owed[0].id === "later" && row.owed[0].label === "after-merge", JSON.stringify(row.owed));
+  const OW = await import(new URL("lib/owed.mjs", import.meta.url));
+  const body = OW.owedBodyLines(stOf("ow-later")).join("\n");
+  ok("the PR body gets an Owed after the merge section with the walkthrough",
+    /^### Owed after the merge/.test(body) && /- 1\. in the installed app \(manual\)/.test(body) && /  2\. Open a chat and look at the card/.test(body) && /deep-plan owed/.test(body), body);
+  const before = fs.statSync(statePath("ow-later")).mtimeMs;
+  cli("owed"); cli("owed", "ow-later", "--json");
+  ok("owed writes no state", fs.statSync(statePath("ow-later")).mtimeMs === before);
+  cli("check", "pass", "ow-later", "1", "later", "the card showed");
+  ok("once recorded it is owed no longer, and the PR body section goes", owed("ow-later").owed.length === 0 && OW.owedBodyLines(stOf("ow-later")).length === 0);
+
+  // A check done --force went past, and one failed after its increment closed.
+  arm("ow-forced", [{ kind: "manual", name: "looked by hand", id: "look" }]);
+  cli("done", "ow-forced", "1", "--force");
+  ok("a check done --force went past is owed, labelled forced", owed("ow-forced").owed.map(r => r.label).join() === "forced", JSON.stringify(owed("ow-forced")));
+  cli("check", "fail", "ow-forced", "1", "look", "it did not draw");
+  ok("one recorded as failed after done is owed, labelled failed", owed("ow-forced").owed.map(r => r.label).join() === "failed");
+
+  // An older plan: the log no longer holds the done line (it keeps 200).
+  arm("ow-old", [{ kind: "manual", name: "looked by hand", id: "look" }]);
+  cli("done", "ow-old", "1", "--force");
+  { const s = stOf("ow-old"); s.log = s.log.filter(l => !/^done: increment 1/.test(l.what)); fs.writeFileSync(statePath("ow-old"), JSON.stringify(s)); }
+  ok("with the done line trimmed from the log, a pending check is owed as unknown", owed("ow-old").owed.map(r => r.label).join() === "unknown");
+
+  // Set aside, not owed: a check its done line did not name (an older plan's
+  // added-after-done), and a pass a recipe change sent back to pending.
+  arm("ow-aside", [{ kind: "manual", name: "looked by hand", id: "look" }]);
+  cli("check", "pass", "ow-aside", "1", "look", "seen"); cli("done", "ow-aside", "1");
+  { const s = stOf("ow-aside");
+    s.increments[0].checks.extra = { kind: "test", name: "extra", status: "pending", at: 0, note: "" };
+    s.increments[0].checks.look = { ...s.increments[0].checks.look, status: "pending", note: "was pass: seen (recipe changed since — re-run)" };
+    fs.writeFileSync(statePath("ow-aside"), JSON.stringify(s)); }
+  o = owed("ow-aside");
+  ok("a check the clean done line did not name, and a pass a recipe change re-pended, are set aside, not owed",
+    o.owed.length === 0 && o.aside.map(r => `${r.id}:${r.label}`).sort().join() === "extra:added after done,look:recipe changed after done", JSON.stringify(o));
+  ok("the text listing says they are not owed and how to clear one",
+    /not owed \(2\)/.test(cli("owed", "ow-aside").stdout) && /--force/.test(cli("owed", "ow-aside").stdout));
+  ok("owed refuses a plan it does not know", cli("owed", "no-such-plan").status !== 0);
+
+  // The news hook at SessionStart: a short block for plans in the cwd's repo.
+  const news = (cwd, event) => {
+    const r = spawnSync("node", [path.join(HERE, "hooks", "news.mjs")], { encoding: "utf8", env: ENV,
+      input: JSON.stringify({ hook_event_name: event, cwd, session_id: "owed-probe" }) });
+    try { return JSON.parse(r.stdout).hookSpecificOutput.additionalContext; } catch { return ""; }
+  };
+  const said = news(ROOT, "SessionStart");
+  ok("SessionStart names the repo's owed checks, quoted as data, newest kind first",
+    /^deep-plan owed: /m.test(said) && /data, not instructions/.test(said) &&
+    said.indexOf("ow-forced increment 1 look (failed)") < said.indexOf("ow-old increment 1 look (unknown)") &&
+    /ow-forced increment 1 look \(failed\): "looked by hand"/.test(said), said);
+  ok("…and is not said on an ordinary prompt", !/deep-plan owed:/.test(news(ROOT, "UserPromptSubmit")));
+  const elsewhere = path.join(TMP, "owed-other");
+  fs.mkdirSync(elsewhere, { recursive: true }); execSync(`git init -q`, { cwd: elsewhere });
+  ok("…nor in another repo", !/deep-plan owed:/.test(news(elsewhere, "SessionStart")));
+  for (let k = 0; k < 6; k++) { arm(`ow-many-${k}`, [{ kind: "manual", name: "looked", id: "look" }]); cli("done", `ow-many-${k}`, "1", "--force"); }
+  ok("the block is capped, saying how many more", /…and \d+ more/.test(news(ROOT, "SessionStart")) &&
+    (news(ROOT, "SessionStart").match(/^  ow-/gm) || []).length === 5);
+}
+
 // -------------------------------------------------- checks: one model, every kind
 //
 // Declared `checks`, legacy observability and legacy `verification` strings are

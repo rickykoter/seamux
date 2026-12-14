@@ -53,6 +53,7 @@ import * as SCN from "./lib/scenarios.mjs";
 import { JUDGE_TIMEOUT_S, staleLines, engineSays } from "./lib/judge.mjs";
 import { loopProblems, expandLoops, isLoopTarget, uncitedLoops, movedProgress } from "./lib/loop.mjs";
 import { NOTES_SUFFIX, readNoteLines, foldNotes, notedSlugs, fileNote, closeNote, openNotes } from "./lib/notes.mjs";
+import { owedOf, owedAll, owedLines, owedBodyLines } from "./lib/owed.mjs";
 import {
   CANDIDATES_SUFFIX, LESSON_CAP, foldCandidates, unsettled, fileCandidate, settleCandidate,
   repoTop, lessonsFile, lessonsWriteRefusal, readLessons, writeLessons, keepLesson, mergeLesson, retireLesson, lessonFrom, lessonReport,
@@ -6046,7 +6047,10 @@ function shipBody(st, v) {
     const cs = Object.values(checksOf(i)).filter(c => !c.retired).map(c => `${clip(c.name || c.kind)}: ${c.status || "pending"}`);
     return `- [${i.status === "done" ? "x" : " "}] ${i.n}. ${i.title}${cs.length ? ` (${cs.join("; ")})` : ""}`;
   });
-  return [`## ${spec.title || st.slug}`, "", para, "", "### Increments", "", ...incs, "",
+  // What the merge still owes (lib/owed.mjs): each check with its walkthrough,
+  // so a reader of the PR sees it before merging, not after.
+  const owedPart = owedBodyLines(st, clip);
+  return [`## ${spec.title || st.slug}`, "", para, "", "### Increments", "", ...incs, "", ...owedPart,
     `Opened by deep-plan ship at the policy's ${v.level} level (${v.levelBy}). ` +
       (v.lever ? "The person asked ship to merge it (ship --merge) once its checks are green."
         : v.level === "auto-merge" ? "Ship merges it once its checks are green." : "A person merges it."),
@@ -6985,6 +6989,10 @@ function statusRows() {
     ...((m => m && m.failed ? { unsynced: m.failed } : {})(syncMeta(st.slug))),
     checksOutstanding: (st.increments || []).flatMap(i =>
       checksBlock(i).map(c => ({ n: i.n, id: c.id, kind: c.kind, status: shownStatus(checksOf(i)[c.id], c.status) }))),
+    // What is still owed on done increments (lib/owed.mjs): after-merge
+    // checks done deferred, and failed or forced ones. Rows set aside (added
+    // after done) are left out; `deep-plan owed --json` has them.
+    owed: owedOf(st).owed.map(({ slug: _s, ...r }) => r),
     // The pre-checks shape, one entry per increment, kept for older readers.
     obsOutstanding: (st.increments || []).filter(i => checksBlock(i).length)
       .map(i => ({ n: i.n, status: shownAggregate(i) })),
@@ -8394,6 +8402,8 @@ const HELP = `deep-plan — plan as artifact, gate per increment
              [--plan <slug>]                  (--plan: the plan whose file holds it)
   notes [--all] [--plan <slug>] [--json]      open notes of every plan in this repo
                                               (--all adds closed ones)
+  owed [slug] [--json]                        checks still owed on done increments: after-merge
+                                              ones, failed or forced ones, and how to record each
   search <words…> [--all] [--json]            plans and notes on this machine that mention
                                               every word (--all adds closed notes); never
                                               reads a quiz, a key or the sealed scenarios
@@ -8501,7 +8511,7 @@ const BUILTIN_VERBS = new Set([
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
   "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "search", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
-  "intake", "handoff", "retro", "land", "seamux", "beads",
+  "intake", "handoff", "retro", "land", "seamux", "beads", "owed",
 ]);
 
 // A state lock held past its wait refuses the write (lib/state.mjs): said in
@@ -8868,6 +8878,15 @@ switch (cmd) {
   // word counts, so a mistyped id is refused as no note, not filed as one.
   case "note": args[0] === "close" && /^n[0-9a-f]{1,16}$/i.test(args[1] || "") ? noteCloseCmd(args.slice(1), flags) : noteCmd(args, flags); break;
   case "notes": notesCmd(args, flags); break;
+  // What is still owed on done increments (lib/owed.mjs). A read: no state is written.
+  case "owed": {
+    const slug = args.find(a => !a.startsWith("--")) || "";
+    if (slug && !readState(slug)) die(`no plan ${slug}`);
+    const r = owedAll(allStates(), slug);
+    if (flags.json) process.stdout.write(JSON.stringify(r) + "\n");
+    else for (const l of owedLines(r)) say(l);
+    break;
+  }
   case "search": searchCmd(args, flags); break;
   case "lesson": lessonCmd(args, flags); break;
   case "intake": intakeCmd(args, flags); break;
@@ -9061,6 +9080,8 @@ switch (cmd) {
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);
     say(`delivered ${slug} — plan complete`);
+    { const ow = owedOf(readState(slug) || st).owed;
+      if (ow.length) say(`  owed after the merge: ${ow.map(r => `increment ${r.n} ${r.id}`).join(", ")} — deep-plan owed ${slug} says how to record each`); }
     break;
   }
   case "review": {
