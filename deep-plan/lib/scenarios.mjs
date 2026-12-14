@@ -580,7 +580,7 @@ export function promotable(slug, id) {
   for (const v of runs) {
     const sc = (v.scores || []).find(x => x.id === id);
     const th = v.threshold ?? DEFAULT_THRESHOLD;
-    if (!sc || typeof sc.score !== "number" || sc.score < th || !sc.evidenceRun) continue;
+    if (!sc || typeof sc.score !== "number" || !passAt(sc, th) || !sc.evidenceRun) continue;
     const files = scriptsOf(slug, sc.evidenceRun, id);
     // The ones the score listed lead: the judge's own entry point.
     const listed = (sc.evidence || []).map(e => e.path).filter(p => files.includes(p));
@@ -700,7 +700,7 @@ export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
     for (const e of kept) kinds[VIDEO_EXT_RE.test(e.path) ? "video" : IMAGE_RE.test(e.path) ? "image" : /\.log$/i.test(e.path) ? "log" : "text"]++;
     return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, harness: s.harness || "", reason: sc.reason || "", shots, kinds,
       // A video listed but no longer kept reads as none kept.
-      video, ...(sc.noVideo || (!video && (sc.evidence || []).some(e => VIDEO_EXT_RE.test(e.path))) ? { noVideo: true } : {}), passed: typeof sc.score === "number" && sc.score >= threshold };
+      video, ...(sc.noVideo || (!video && (sc.evidence || []).some(e => VIDEO_EXT_RE.test(e.path))) ? { noVideo: true } : {}), passed: passAt(sc, threshold) };
   });
   return { v: f.v, threshold, items };
 }
@@ -1901,7 +1901,7 @@ export function scenariosPage(slug, key) {
     if (!sc && cv && (cv.waiting || []).includes(s.id)) return "waits";
     if (!judged || !sc) return "new";
     if (sc.sha && sc.sha !== scenarioSha(s)) return "edited";
-    return sc.score >= th ? "passes" : "fails";
+    return passAt(sc, th) ? "passes" : "fails";
   };
   const failing = judged ? list.filter(s => stand(s) === "fails") : [];
   const stale = !!rev.stale;

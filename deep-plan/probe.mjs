@@ -11442,6 +11442,9 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
     sc("s3").met === 2 && sc("s3").checks[2].cause === "unscored" && sc("s3").cause === "unscored", JSON.stringify(sc("s3")));
   ok("checklist judge: every check held passes; a declined scenario keeps its 0 to 1 score against the threshold",
     sc("s4").pass === true && sc("s4").score === 1 && sc("s5").score === 0.9 && sc("s5").pass === true && !sc("s5").checks, JSON.stringify([sc("s4"), sc("s5")]));
+  const pg = lib(`console.log(JSON.stringify(S.scenariosPage("jc", "k")))`);
+  ok("checklist judge: the page counts a 4 of 5 checklist as failing at threshold 0.8, by its pass (review f1)",
+    /<section class="sc fails[^"]*" id="sc-s1"/.test(String(pg)) && /<section class="sc[^"]*" id="sc-s4"/.test(String(pg)) && !/<section class="sc fails[^"]*" id="sc-s4"/.test(String(pg)), String(pg).slice(0, 300));
   ok("checklist judge: a saw line that echoes a check's expectation is dropped",
     !sc("s1").saw, JSON.stringify(sc("s1")));
   ok("checklist judge: the builder's output names the unbacked cause and never an expectation",

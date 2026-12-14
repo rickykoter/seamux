@@ -175,7 +175,7 @@ export const JUDGE_SCHEMA = {
 // the judge saved in its own scenario's folder (<id>/, as the prompt asks);
 // the rest are dropped, so one scenario never passes on another's files. A score at
 // or above the threshold with none left, or a ui score with no picture,
-// counts as unscored: a pass nobody can check is a claim.
+// counts as unbacked: a pass nobody can check is a claim.
 // `kept`, when given, is the set of paths the sealed copy holds: a file
 // the copy dropped (past its cap) or lost does not back a score.
 // A still's at (its seconds into the recording) and video (which
@@ -707,7 +707,7 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
       // miss, whatever word it picked.
       const world = h.n < 1 && g.world === true;
       // A scenario cause (the judge says it asks the impossible) and an
-      // unscored one (the evidence did not back it) stand.
+      // unbacked one (the evidence did not back it) stand.
       if (world && (cause === "product" || cause === undefined)) cause = "harness";
       const saw = h.n < th ? sawLine(g.saw, s) : "";
       // Shown to the builder only when the newest earlier run also had this
