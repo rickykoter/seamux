@@ -224,6 +224,16 @@
   .gull { position: absolute; width: 34px; height: 17px; left: 0; animation: drift var(--t, 80s) linear var(--dl, 0s) infinite; }
   .gull path { transform-box: fill-box; transform-origin: 50% 100%; animation: flap .9s ease-in-out infinite alternate; }
   .bunting use { transform-box: fill-box; transform-origin: 50% 0; animation: sway 3.6s ease-in-out infinite alternate; }
+  @keyframes rope { 50% { translate: 0 var(--dy); } }
+  /* the rope ripples (SMIL on its path) and every flag rides it on the same 4s cycle */
+  .bunting > g { animation: rope 4s ease-in-out infinite; }
+  .bunting > g:nth-of-type(1) { --dy: 4.7px; }
+  .bunting > g:nth-of-type(2) { --dy: 5.4px; }
+  .bunting > g:nth-of-type(3) { --dy: 5.8px; }
+  .bunting > g:nth-of-type(4) { --dy: 6.0px; }
+  .bunting > g:nth-of-type(5) { --dy: 5.9px; }
+  .bunting > g:nth-of-type(6) { --dy: 5.6px; }
+  .bunting > g:nth-of-type(7) { --dy: 5.1px; }
   .bunting g:nth-of-type(2) use { animation-delay: -.5s; } .bunting g:nth-of-type(3) use { animation-delay: -1s; }
   .bunting g:nth-of-type(4) use { animation-delay: -1.5s; } .bunting g:nth-of-type(5) use { animation-delay: -2s; }
   .bunting g:nth-of-type(6) use { animation-delay: -2.5s; } .bunting g:nth-of-type(7) use { animation-delay: -3s; }
@@ -298,7 +308,7 @@
   @keyframes rise { from { opacity: 0; translate: 0 18px; } to { opacity: 1; translate: 0 0; } }
   @keyframes drop { 0% { opacity: 0; translate: 0 -.6em; rotate: -10deg; } 60% { opacity: 1; translate: 0 .06em; rotate: 3deg; } 100% { opacity: 1; translate: 0 0; rotate: 0deg; } }
   @keyframes pop { from { scale: 0; rotate: -120deg; } to { scale: 1; rotate: 0deg; } }
-  @keyframes sway { from { transform: rotate(-3.5deg) skewX(2deg); } to { transform: rotate(3.5deg) skewX(-2deg); } }
+  @keyframes sway { from { transform: rotate(-2.5deg) skewX(1.5deg); } to { transform: rotate(2.5deg) skewX(-1.5deg); } }
   @keyframes bob { from { transform: translateY(0) rotate(-1.2deg); } to { transform: translateY(-3px) rotate(1.2deg); } }
   @keyframes wake { to { stroke-dashoffset: -28; } }
   @keyframes wvx { to { transform: translateX(120px); } }
@@ -378,7 +388,7 @@
     <svg class="gull" style="top:92px;--t:70s;--dl:-20s" viewBox="0 0 40 20"><path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/></svg>
     <svg class="gull" style="top:128px;--t:95s;--dl:-60s;scale:.75" viewBox="0 0 40 20"><path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/></svg>
   </div></div>
-    <svg class="bunting" viewBox="0 0 520 70" role="img" aria-label="Signal flags spelling REGATTA"><path d="M-200 -4 Q260 60 720 -4" fill="none" stroke="#0d2a44" stroke-width="2"/><g transform="rotate(3.7 44 20.9)"><line x1="28" y1="19.9" x2="28" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="60" y1="19.9" x2="60" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-R" x="20" y="23.9" width="48" height="32"/></g><g transform="rotate(2.6 110 24.6)"><line x1="94" y1="23.6" x2="94" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><line x1="126" y1="23.6" x2="126" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-E" x="86" y="27.6" width="48" height="32"/></g><g transform="rotate(1.5 176 26.9)"><line x1="160" y1="25.9" x2="160" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="192" y1="25.9" x2="192" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-G" x="152" y="29.9" width="48" height="32"/></g><g transform="rotate(0.3 242 28.0)"><line x1="226" y1="27.0" x2="226" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="258" y1="27.0" x2="258" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="218" y="31.0" width="48" height="32"/></g><g transform="rotate(-0.8 308 27.7)"><line x1="292" y1="26.7" x2="292" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><line x1="324" y1="26.7" x2="324" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="284" y="30.7" width="48" height="32"/></g><g transform="rotate(-2.0 374 26.0)"><line x1="358" y1="25.0" x2="358" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="390" y1="25.0" x2="390" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="350" y="29.0" width="48" height="32"/></g><g transform="rotate(-3.1 440 23.1)"><line x1="424" y1="22.1" x2="424" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><line x1="456" y1="22.1" x2="456" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="416" y="26.1" width="48" height="32"/></g></svg>
+    <svg class="bunting" viewBox="0 0 520 70" role="img" aria-label="Signal flags spelling REGATTA"><path d="M-200 -4 Q260 60 720 -4" fill="none" stroke="#0d2a44" stroke-width="2"><animate attributeName="d" dur="4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".42 0 .58 1;.42 0 .58 1" values="M-200 -4 Q260 60 720 -4;M-200 -4 Q260 72 720 -4;M-200 -4 Q260 60 720 -4"/></path><g transform="rotate(3.7 44 20.9)"><line x1="28" y1="19.9" x2="28" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="60" y1="19.9" x2="60" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-R" x="20" y="23.9" width="48" height="32"/></g><g transform="rotate(2.6 110 24.6)"><line x1="94" y1="23.6" x2="94" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><line x1="126" y1="23.6" x2="126" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-E" x="86" y="27.6" width="48" height="32"/></g><g transform="rotate(1.5 176 26.9)"><line x1="160" y1="25.9" x2="160" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="192" y1="25.9" x2="192" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-G" x="152" y="29.9" width="48" height="32"/></g><g transform="rotate(0.3 242 28.0)"><line x1="226" y1="27.0" x2="226" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="258" y1="27.0" x2="258" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="218" y="31.0" width="48" height="32"/></g><g transform="rotate(-0.8 308 27.7)"><line x1="292" y1="26.7" x2="292" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><line x1="324" y1="26.7" x2="324" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="284" y="30.7" width="48" height="32"/></g><g transform="rotate(-2.0 374 26.0)"><line x1="358" y1="25.0" x2="358" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="390" y1="25.0" x2="390" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="350" y="29.0" width="48" height="32"/></g><g transform="rotate(-3.1 440 23.1)"><line x1="424" y1="22.1" x2="424" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><line x1="456" y1="22.1" x2="456" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="416" y="26.1" width="48" height="32"/></g></svg>
   <div class="top">
     <div>
       <h1 class="logo" aria-label="regatta."><span aria-hidden="true"><i style="--i:0">r</i><i style="--i:1">e</i><i style="--i:2">g</i><i style="--i:3">a</i><i style="--i:4">t</i><i style="--i:5">t</i><i style="--i:6">a</i><i class="dot" id="dot" style="--i:7">.</i></span></h1>
@@ -567,12 +577,13 @@
   var $ = function (id) { return document.getElementById(id); };
 
   // Still waters
-  var cb = $('calm');
+  var cb = $('calm'), bun = document.querySelector('.bunting');
+  function rope() { if (!bun || !bun.pauseAnimations) return; if (calm()) { bun.pauseAnimations(); bun.setCurrentTime(0); } else bun.unpauseAnimations(); }
   function setCalm(on, save) {
-    root.classList.toggle('calm', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false');
+    root.classList.toggle('calm', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); rope();
     if (save) { try { localStorage.setItem('regatta-calm', on ? '1' : '0'); } catch (e) {} }
   }
-  if (reduce.matches) { cb.hidden = true; } else {
+  if (reduce.matches) { cb.hidden = true; rope(); } else {
     var saved = null; try { saved = localStorage.getItem('regatta-calm'); } catch (e) {}
     setCalm(saved === '1', false);
     cb.addEventListener('click', function () { setCalm(!root.classList.contains('calm'), true); say(root.classList.contains('calm') ? 'Still waters. Everything has stopped moving.' : 'Wind’s back up.'); });
