@@ -14,6 +14,17 @@ Part of [regatta](../README.md). Install and setup are in the [main README](../R
 > - **Needs:** Claude Code and `node`. Pages work in a terminal, Claude
 >   desktop, the regatta app or a cloud session; no app needed.
 
+[![deep-plan up close: a plan's review page with its section rail](../docs/img/film/deep-plan-review.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/deep-plan.mp4)
+
+**deep-plan up close** (73 s). Click the poster to play it. The goal is argued first, forks come as questions, the plan is a page, the gate refuses edits until you say go, and scenarios are sealed before the code and judged by a separate agent. Each session is shown twice: as a Claude Code terminal and as a chat pane.
+
+| | |
+|---|---|
+| ![a chat at the start of a plan: the agent restates the goal, lists what it is assuming and makes the case against it](../docs/img/film/deep-plan-chat-plan.jpg) | ![a chat where a hook refused an edit: the refusal is a card with the gate's reason, and the checks card sits under it](../docs/img/film/deep-plan-gate.jpg) |
+| Argue first: the goal is challenged before any spec exists. | The gate's refusal as a card in a chat. In a terminal it is the hook's message. |
+| ![a scenario run in a terminal: two of three scenarios met the threshold and the gate holds the increment](../docs/img/film/deep-plan-scenarios.jpg) | ![the scenarios page: three scenarios, each with its steps, what must be true, and a score of 1.00 with its earlier scores](../docs/img/film/deep-plan-judge.jpg) |
+| A scenario run in a terminal: the gate holds the increment until they are met. | The scenarios page: steps, what must be true, and the judge's score. |
+
 ![a plan's review page: the section rail, the bottom-line card, and a comment pinned to a highlighted phrase](../docs/demo/media/dp-review.png)
 
 ## How it works
@@ -439,6 +450,10 @@ on. More in [references/watch.md](references/watch.md) and
 [references/checks.md](references/checks.md#land-recipes).
 
 ## Families: parallel workstreams with one goal
+
+[![families: one parent plan and two child plans](../docs/img/film/families-split.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/families.mp4)
+
+**Families and the cloud** (70 s). Click the poster to play it. One goal split into a parent plan and two workstreams, each a terminal or a chat, and how a workstream in a cloud session joins through the plan's git branch.
 
 Some goals split into workstreams that run at the same time, each its own
 plan in its own worktree, and ship separately. A **parent plan** ties them

@@ -151,6 +151,13 @@ code. Each row names the shot that covers it: a screenshot in
 | The Wake (⌘E in the Dock; a picker for any workspace's) | wake.ts | S-app-wake |
 | Lookout tab: review jobs with live steps, findings | review.ts | S-app-lookout |
 | Search chip, ⌘K palette, undo toast | palette.ts, tuck.ts | S-app-palette |
+| Open as chat in the New workspace form, with the work already filed in Beads | newws.ts | S-app-newws-chat |
+| A session as a Claude Code terminal with a Chat tab beside it | dock.ts | S-app-terminal-pair |
+| Chat pane: gate and bash-guard refusals as cards, the checks card, the plan page beside it | chat.ts, chat_cards.ts | S-app-chat-plan |
+| Chat at Review: a peer session's message, the Bosun's answer with sources | chat_cards.ts | S-app-chat-peer |
+| Chat at Ship: a turn's diff with Review in Lookout and Revert, a PR chip, the Ship panel | chat_phase.ts, chat_rail.ts | S-app-chat-ship |
+| Subagent and Workflow lanes | chat_lanes.ts | S-app-chat-lanes |
+| Split terminal under a chat, and Send to Claude | chat_shell.ts, ADR 0140 | S-app-chat-drawer |
 | Pane chips `[plan]` / `[outside]`; links open in VS Code, Dock, PR hover cards | panechips.ts, panelinks.ts | S-app-dock (card) |
 
 ## Team rollout (docs/ADOPTING.md)

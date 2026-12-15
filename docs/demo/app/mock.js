@@ -2209,7 +2209,7 @@ const chatHandlers = {
     const c = chatOf(surfaceId);
     const id = chatNext++;
     const send = (m) => onEvent?.onmessage?.(m);
-    send({ op: "hello", protocol: 2, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
+    send({ op: "hello", protocol: 3, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
            pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null });
     const replay = c.log.filter((e) => after == null || e.seq > after);
     if (!chatSwap) {
@@ -2659,6 +2659,8 @@ function monitor(name) {
 }
 
 const handlers = {
+  // chat_refchip.ts: where a chat's #412, sc-1234 and ABC-123 refs go.
+  chat_ticket_refs: () => ({ repo: GH, jira: "demo-shop.atlassian.net", shortcut: "demo-shop" }),
   ...chatHandlers,
   "plugin:window|current_monitor": monitorNow,
   ...shellHandlers,

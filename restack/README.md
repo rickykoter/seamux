@@ -8,6 +8,12 @@ Part of [regatta](../README.md). Install and setup are in the [main README](../R
 > - **The rule that matters:** restack never pushes. `restack push` prints leased force-push lines and a person runs them. `restack abort` puts everything back at any point before that.
 > - **Needs:** git and node, plus a per-repo `.seamux/restack.json`. Graphite is optional. Works without the regatta app.
 
+[![restack: the stack rebased onto a moved main, with the route table regenerated](../docs/img/film/restack-stack.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/restack.mp4)
+
+**restack up close** (45 s). Click the poster to play it: two stacked branches rebased onto a moved main, the route table regenerated instead of merged, and a push that is printed, never run. The run is shown in a Claude Code terminal and in a chat pane.
+
+![restack's run in a terminal and the same run as a chat](../docs/img/film/restack-chat-vs-terminal.jpg)
+
 A two-branch stack after `main` moved. Both sides added a GraphQL type, so the
 generated `schema.graphql` conflicts, and both changed the tax rate in
 `app/billing.rb`. restack regenerates the schema and stops only for the tax

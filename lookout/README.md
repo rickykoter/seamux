@@ -40,11 +40,15 @@ that is not on that line. A second fresh agent then tries to break each
 assumption the reviewer wrote down. You read it all on the page and close
 what is done.
 
-**lookout up close** (77 s): how risk is scored before any reviewer, how
-related files are grouped, and a loop of review, fix and review again until
-a round comes back clean.
+[![lookout: one review's findings printed in a terminal and drawn as cards in a chat](../docs/img/film/lookout-print-vs-chat.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/lookout.mp4)
 
-https://github.com/user-attachments/assets/e007157b-2033-4e05-a8c3-6f3444327436
+**lookout up close** (57 s): the same review as printed findings in a terminal and as cards in a chat, files sorted by risk, group notes with the assumptions the change makes, and the rule that only you close a finding. Click the poster to play it.
+
+| | |
+|---|---|
+| ![the review page: files by risk, a major finding under its line with a failing scenario and evidence](../docs/img/film/lookout-review.jpg) | ![a group's note: why it is risky, what it assumes, and the files it covers](../docs/img/film/lookout-notes.jpg) |
+| Files sorted by risk, findings under their lines. | A group's note and the assumptions it lists. |
+
 
 ## The page
 

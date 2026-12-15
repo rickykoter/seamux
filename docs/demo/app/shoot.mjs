@@ -138,11 +138,97 @@ export const VIEWS = {
   },
 };
 
+// The chat views. Each opens its own demo story (mock.js ?chat=...), so a
+// view loads its own query first: openApp calls `VIEWS[v].query` when a view
+// has one (see `queries`).
+const queries = { "chat-plan": "chat=plan", "chat-peer": "chat=plan", "chat-lanes": "chat=workflow", "chat-ship": "chat=ship", "terminal-pair": "chat=plan", "chat-drawer": "chat=plan" };
+
+/** Pick workspace `title` on the board, unfolding the family it is under. */
+async function pick(page, title) {
+  const nm = page.locator(".dock-board .row .nm").getByText(title, { exact: true }).first();
+  if (!(await nm.isVisible())) {
+    await nm.evaluate((e) => e.closest(".kids")?.closest(".row")?.querySelector(":scope > .top .caret")?.click());
+    await nm.waitFor({ state: "visible", timeout: 3000 });
+  }
+  await nm.click();
+}
+/** coupons-ui's pane: a Claude Code terminal with a Chat tab beside it. */
+async function chatTab(page) {
+  await pick(page, "coupons-ui");
+  await settle(page, 1500);
+  if (!(await page.locator("textarea.chat-input").isVisible().catch(() => false))) for (const el of await page.getByText(/^Chat\b/).all()) {
+      const b = await el.boundingBox();
+      if (b && b.y > 50 && b.y < 80 && b.x > 340 && b.x < 900) { await el.click(); break; }
+    }
+  await page.locator("textarea.chat-input").waitFor({ timeout: 8000 });
+}
+/** Send the next scripted turn of ?chat=plan and let it play. */
+async function say(page, text) {
+  await page.locator("textarea.chat-input").fill(text);
+  await page.keyboard.press("Enter");
+  await settle(page, 3500);
+}
+Object.assign(VIEWS, {
+  // The plan has rendered: its checks card, the gate's refusal and bash-guard's block, as cards.
+  async "chat-plan"(page) {
+    await chatTab(page);
+    await say(page, "Plan a coupon field on the checkout form.");
+    await say(page, "Render it.");
+  },
+  // Four turns in: a review's findings, a chart's new version, a peer session's note and the Bosun's answer.
+  async "chat-peer"(page) {
+    await chatTab(page);
+    for (const t of ["Plan a coupon field on the checkout form.", "Render it.", "Start increment 1 and review it.", "Anything from the other sessions?"]) await say(page, t);
+    // The review page needs lookout on the intent server; show the plan beside the chat instead.
+    for (const el of await page.getByText(/^Plan\b/).all()) {
+      const b = await el.boundingBox();
+      if (b && b.y > 50 && b.y < 80 && b.x > 900) { await el.click(); break; }
+    }
+    await settle(page, 1200);
+  },
+  // A Workflow run: its agents as lanes.
+  async "chat-lanes"(page) {
+    await chatTab(page);
+    await page.getByText("Allow", { exact: true }).locator("visible=true").first().click(); // the run's lanes play
+    await settle(page, 12000);
+  },
+  // A delivered plan with its pull request.
+  async "chat-ship"(page) {
+    await chatTab(page);
+    await say(page, "Ship it.");
+  },
+  // The same session as a Claude Code terminal: the tab beside Chat.
+  async "terminal-pair"(page) {
+    await pick(page, "coupons-ui");
+    await settle(page, 2500);
+  },
+  // The Split terminal button (⌘J): the chat's companion shell under the feed.
+  async "chat-drawer"(page) {
+    await chatTab(page);
+    await page.getByText("Split terminal", { exact: true }).locator("visible=true").first().click();
+    await settle(page, 2000);
+  },
+  // The new-session form with More open: the first prompt, Beads' ready work, and Open as chat.
+  async "newws-chat"(page) {
+    await VIEWS.dock(page);
+    await page.locator(".dock-new").click();
+    await page.locator(".newws-card select option").first().waitFor({ state: "attached" });
+    await page.locator(".newws-prompt").fill("Add coupon codes at checkout. Plan it with deep-plan first.");
+    const card = page.locator(".newws-card");
+    if (!(await card.getByText("Open as chat").isVisible().catch(() => false))) await card.getByText("More", { exact: false }).first().click();
+    await card.locator("input[type=checkbox]").first().check(); // Open as chat
+    await settle(page, 600);
+  },
+});
+
 /** Show `view` (a VIEWS key) in `page`, freshly loaded from `url`. */
 export async function openApp(page, view, { url, intent = "" } = {}) {
   const go = VIEWS[view];
   if (!go) throw new Error(`no view ${view}; one of ${Object.keys(VIEWS).join(", ")}`);
-  await load(page, url, intent ? `?intent=${encodeURIComponent(intent)}` : "");
+  // A demo chat outlives a reload in sessionStorage; each view starts clean.
+  await page.evaluate(() => sessionStorage.clear()).catch(() => {});
+  const q = [queries[view], intent ? `intent=${encodeURIComponent(intent)}` : ""].filter(Boolean).join("&");
+  await load(page, url, q ? `?${q}` : "");
   await go(page);
 }
 

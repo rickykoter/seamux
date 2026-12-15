@@ -8,6 +8,12 @@ Part of [regatta](../README.md). Install and setup are in the [main README](../R
 > - **The rule that matters:** it never adds a fact, and it leaves code, ids and link targets alone. Text that already reads plainly comes back unchanged.
 > - **Needs:** Claude Code, and `python3` for the scanner. Works without the regatta app.
 
+[![humanize: a pull request description with the scanner's tells highlighted](../docs/img/film/humanize-scan.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/humanize.mp4)
+
+**humanize up close** (41 s). Click the poster to play it: a 77-word pull request description scanned, rewritten to 35 words with the same facts, and scanned again. It runs in a terminal and in a chat.
+
+![the scan, rewrite and rescan in a terminal and in a chat](../docs/img/film/humanize-chat-vs-terminal.jpg)
+
 A short draft, the scanner's report on it, and the rewrite:
 
 ```text
