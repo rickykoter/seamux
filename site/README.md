@@ -14,12 +14,12 @@ then serve the folder: `python3 -m http.server -d site`.
 
 | file in `site/media/` | film | length |
 |---|---|---|
-| `app-tour.mp4` | The app tour | 68 s |
-| `families.mp4` | Families and the cloud | 62 s |
-| `deep-plan.mp4` | deep-plan up close | 63 s |
-| `lookout.mp4` | lookout up close | 77 s |
-| `restack.mp4` | restack up close | 39 s |
-| `humanize.mp4` | humanize up close | 26 s |
+| `app-tour.mp4` | The app tour | 96 s |
+| `families.mp4` | Families and the cloud | 70 s |
+| `deep-plan.mp4` | deep-plan up close | 73 s |
+| `lookout.mp4` | lookout up close | 57 s |
+| `restack.mp4` | restack up close | 45 s |
+| `humanize.mp4` | humanize up close | 41 s |
 
 Everything on the page is inline CSS, inline SVG and inline scripts, with no
 network fonts or libraries. Everything that moves (waves, boats, bunting,
