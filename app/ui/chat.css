@@ -648,6 +648,66 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
 .chat-cmd-menu-cmd { display: block; margin: 2px 4px 4px; padding: 3px 6px; border-radius: var(--r-chip); background: var(--term-bg, var(--ef-bg-dim)); font: var(--fs-1) var(--ef-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-cmd-menu-it { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: var(--r-chip); background: transparent; color: var(--ef-text); font: inherit; font-size: var(--fs-2); text-align: left; cursor: pointer; }
 .chat-cmd-menu-it:hover, .chat-cmd-menu-it:focus-visible { background: var(--ef-bg2); outline: none; }
+
+/* ---- prompt-engineer button and mindset menu (chat_prompt_menu.ts) ---- */
+.chat-pe-btn { flex: none; align-self: flex-end; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid transparent; border-radius: var(--r-ctl); background: transparent; color: var(--ef-text-faint); cursor: pointer; transition: color 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out; }
+.chat-pe-btn[hidden] { display: none; }
+.chat-pe-btn:hover:not(:disabled), .chat-pe-btn[aria-expanded="true"] { color: var(--ef-text); background: var(--ef-bg2); border-color: var(--ef-line2); }
+.chat-pe-btn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.chat-pe-btn:disabled { opacity: 0.45; cursor: default; }
+.chat-pe-btn .chat-ico { width: 14px; height: 14px; stroke-width: 1.25; }
+.chat-pe-btn.busy { color: var(--role-link); opacity: 1; }
+.chat-pe-btn.busy .chat-ico { animation: chat-act-pulse 1.1s ease-in-out infinite; }
+
+.chat-pe-menu { width: min(310px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 80px)); overflow-y: auto; padding: 4px; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); color: var(--ef-text); box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.36)); font-size: var(--fs-2); }
+.chat-pe-menu[hidden] { display: none; }
+@supports (position-area: block-end) {
+  .chat-pe-menu[popover] {
+    position-area: block-start span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    inset: auto;
+    margin: 0 0 6px 0;
+  }
+}
+@supports not (position-area: block-end) {
+  .chat-pe-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    z-index: 30;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-pe-menu[popover] {
+    opacity: 0;
+    translate: 0 4px;
+    transition: opacity, translate, display, overlay;
+    transition-duration: 140ms;
+    transition-behavior: allow-discrete;
+  }
+  .chat-pe-menu[popover]:popover-open {
+    opacity: 1;
+    translate: 0 0;
+    transition-duration: 100ms;
+    @starting-style { opacity: 0; translate: 0 4px; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-pe-btn { transition: none; }
+  .chat-pe-btn.busy .chat-ico { animation: none; opacity: 0.7; }
+}
+.chat-pe-head { padding: 5px 8px 6px; font-size: var(--fs-1); color: var(--ef-text-faint); border-bottom: 1px solid var(--ef-line); margin-bottom: 3px; }
+.chat-pe-head.empty { color: var(--ef-text-dim); }
+.chat-pe-list { display: flex; flex-direction: column; gap: 1px; }
+.chat-pe-sep { border: 0; border-top: 1px solid var(--ef-line); margin: 4px 6px; }
+.chat-pe-sep[hidden], .chat-pe-item[hidden] { display: none; }
+.chat-pe-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-chip); background: transparent; color: var(--ef-text); font: inherit; text-align: left; cursor: pointer; }
+.chat-pe-item:hover:not(:disabled), .chat-pe-item:focus-visible:not(:disabled) { background: var(--ef-bg2); outline: none; }
+.chat-pe-item:focus-visible { box-shadow: inset 2px 0 0 var(--role-focus); }
+.chat-pe-item:disabled { opacity: 0.45; cursor: default; }
+.chat-pe-name { font-size: var(--fs-2); font-weight: 600; color: var(--ef-text); line-height: 1.25; }
+.chat-pe-undo .chat-pe-name { color: var(--role-link); }
+.chat-pe-blurb { font-size: var(--fs-1); color: var(--ef-text-faint); line-height: 1.3; }
 .chat-cmd-menu-it .chat-ico { width: 12px; height: 12px; stroke-width: 1.4; color: var(--ef-text-green); }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2315,6 +2315,28 @@ const chatHandlers = {
     }
     return {};
   },
+  chat_prompt_engineer: async ({ prompt, mindset }) => {
+    const raw = String(prompt ?? "").trim();
+    if (!raw) throw "write a prompt first before rewriting";
+    await wait(250);
+    const lenses = {
+      "prompt-engineer": "Clarify the goal, constraints, and expected output format.",
+      "software-engineer": "Preserve existing interfaces, handle edge cases, and add targeted tests.",
+      "frontend-developer": "Cover responsive states, keyboard/focus accessibility, and DOM performance.",
+      "designer": "Prioritize clear visual hierarchy, empty/loading/error states, and concise microcopy.",
+      "product-manager": "Define user value, strict MVP scope vs. non-goals, and acceptance criteria.",
+      "game-developer": "Keep simulation deterministic, stay within frame/memory budgets, and tune player feel.",
+      "security-engineer": "Validate untrusted inputs, enforce least privilege, and check trust boundaries.",
+      "qa-engineer": "Cover boundary values, negative paths, and deterministic regression checks.",
+      "technical-writer": "Write for the target audience with plain prose, clear structure, and concrete examples.",
+    };
+    const lens = lenses[mindset];
+    if (!lens) throw `unknown mindset: ${JSON.stringify(mindset)}`;
+    return {
+      mindset,
+      prompt: `${raw}\n\nConstraints:\n- Inspect the existing implementation first and follow its conventions.\n- ${lens}\n- Verify the change with automated checks before finishing.`,
+    };
+  },
   // chat turns (chat_turns_app.rs): a card's diff, and its range as a review.
   chat_diff: async ({ scope, before, after, commit, turn }) => {
     await wait(250);

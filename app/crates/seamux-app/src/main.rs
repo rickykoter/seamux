@@ -81,6 +81,7 @@ macro_rules! handlers {
             crate::chat_shell_app::chat_shell_run, crate::chat_shell_app::chat_shell_follow, crate::chat_shell_app::chat_shell_running,
             crate::chat_shell_app::chat_shell_stop, crate::chat_shell_app::chat_shell_show, crate::chat_shell_app::chat_shell_known,
             crate::chat_turns_app::chat_diff, crate::chat_turns_app::chat_review_turn, crate::chat_turns_app::chat_refs, crate::chat_turns_app::chat_usage, crate::chat_turns_app::chat_revert, crate::chat_turns_app::chat_visual_put,
+            crate::chat_prompt_app::chat_prompt_engineer,
             crate::chat_lanes_app::chat_run,
             crate::pty_app::pty_native,
             crate::pty_app::pty_attach,
@@ -173,6 +174,7 @@ mod chat_app;
 mod chat_shell_app;
 mod chat_flow_app;
 mod chat_turns_app;
+mod chat_prompt_app;
 mod chat_lanes_app;
 mod bg_app;
 mod board_app;
