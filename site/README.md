@@ -18,7 +18,12 @@ then serve the folder: `python3 -m http.server -d site`.
 | `restack.mp4` | restack up close | 39 s |
 | `humanize.mp4` | humanize up close | 26 s |
 
-Everything on the page is inline CSS, inline SVG and one inline script, with no
-network fonts or libraries. Reduced motion stops the hover previews and smooth
-scrolling. The page was judged over several rounds against WCAG 2.2 AA at 390
-and 1280 px.
+Everything on the page is inline CSS, inline SVG and inline scripts, with no
+network fonts or libraries. Everything that moves (waves, boats, bunting,
+scroll reveals, hover previews, the easter eggs) stops under the visitor's
+reduced-motion setting, or when they press the "Still waters" button. There are
+five easter eggs; the page's footer keeps count.
+
+The page was judged over several rounds against WCAG 2.2 AA at 390 and 1280 px.
+The whimsy layer (motion, texture, scroll features, eggs) was added after those
+rounds and has had only a manual check.

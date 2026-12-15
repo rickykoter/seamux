@@ -9,6 +9,7 @@
 <meta property="og:description" content="Run a fleet of Claude Code agents and always know which one needs you next.">
 <meta name="theme-color" content="#d9f1fa">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>if ("IntersectionObserver" in window) document.documentElement.classList.add("js");</script>
 <style>
   :root {
     --sky: #bfe6f5; --sky2: #d9f1fa; --sea: #1688c9; --sea2: #0b5e93; --ink: #0d2233; --navy: #0d2a44; --muted: #39505f;
@@ -38,7 +39,6 @@
   .bunting { display: block; width: min(520px, 94vw); height: 70px; margin: 4px auto 0; overflow: visible; }
   .top { display: grid; grid-template-columns: 1.2fr 1fr; gap: 40px; align-items: center; max-width: 1140px; margin: 0 auto; padding: 14px 32px 34px; }
   .logo { font: 800 clamp(56px, 9vw, 80px)/1 var(--display); letter-spacing: -.02em; color: var(--navy); margin: 0; }
-  .logo span { color: var(--flag-red); }
   .pitch { max-width: 32ch; font-size: clamp(19px, 2.2vw, 22px); font-weight: 500; line-height: 1.45; margin: 14px 0 22px; }
   .btns { display: flex; flex-wrap: wrap; gap: 14px; }
   .leader { background: #fff; border: 3px solid var(--navy); border-radius: 14px; padding: 16px 18px 14px; box-shadow: 6px 6px 0 var(--navy); justify-self: end; width: min(100%, 370px); }
@@ -99,7 +99,6 @@
   .committee { position: relative; background: var(--navy); color: #fff; }
   .committee .kicker { color: var(--yellow); } .committee h2.big { color: #fff; } .committee .lede { color: #bcd3e2; }
   .committee .cat { right: 40px; top: 36px; width: 56px; }
-  .window .tbcat { margin-left: auto; width: 30px; height: 26px; }
   .boatwrap { display: grid; grid-template-columns: 1.25fr 1fr; gap: 44px; align-items: start; }
   .window { margin: 0; border-radius: 14px; background: #2d353b; overflow: hidden; border: 3px solid #fff; box-shadow: 8px 8px 0 var(--yellow); }
   .window .tb { height: 30px; background: #232a2e; display: flex; gap: 7px; align-items: center; padding: 0 12px; }
@@ -175,6 +174,146 @@
   .room .msg { padding: 36px 24px; text-align: center; font-size: 18px; }
   .room .msg a { color: var(--yellow); }
   .room :focus-visible { outline-color: var(--yellow); }
+
+  /* ---------- whimsy: motion, texture, scroll, eggs ---------- */
+  /* One switch stops it all: the "Still waters" button, or the visitor's reduced-motion setting. */
+  html.calm { scroll-behavior: auto; }
+  html.calm *, html.calm *::before, html.calm *::after { animation: none !important; transition: none !important; }
+  .skip { z-index: 60; }
+
+  /* paper grain over everything, 6% */
+  body::after { content: ""; position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: .07; mix-blend-mode: multiply;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .05 0 0 0 0 .1 0 0 0 0 .15 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  /* chart-paper dots, star dust, ripples, rope stripes */
+  .heat { background-image: radial-gradient(rgba(13,42,68,.09) 1px, transparent 1.3px); background-size: 14px 14px; }
+  .committee { background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.6px); background-size: 28px 28px; }
+  .stand { background-image: repeating-linear-gradient(0deg, rgba(22,136,201,.07) 0 2px, transparent 2px 24px); }
+  .finish { background-image: repeating-linear-gradient(45deg, rgba(13,42,68,.05) 0 2px, transparent 2px 14px); }
+
+  /* scroll reveal: only when JS and IntersectionObserver exist, so the page is whole without them */
+  html.js .rv { opacity: 0; translate: 0 24px; transition: opacity .6s cubic-bezier(.2,.8,.2,1) var(--d,0s), translate .6s cubic-bezier(.2,.8,.2,1) var(--d,0s), transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .18s cubic-bezier(.2,.8,.2,1); }
+  html.js .pennant.rv { translate: -34px 0; }
+  html.js .rv.in { opacity: 1; translate: none; }
+  @media print { html.js .rv { opacity: 1 !important; translate: none !important; } }
+  @media (hover: hover) and (pointer: fine) {
+    .heat:hover { transform: translate(-2px,-3px) rotate(-.3deg); box-shadow: 8px 9px 0 var(--navy); }
+    .pennant:hover { transform: translateX(5px); }
+  }
+  .heat.in .num { animation: pop .55s .25s cubic-bezier(.3,1.6,.5,1) both; }
+  h2.big::after { content: ""; display: block; height: 10px; width: 0; margin-top: 6px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 5Q10 0 20 5T40 5' fill='none' stroke='black' stroke-width='3'/%3E%3C/svg%3E") repeat-x 0 0 / 40px 10px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 5Q10 0 20 5T40 5' fill='none' stroke='black' stroke-width='3'/%3E%3C/svg%3E") repeat-x 0 0 / 40px 10px;
+    transition: width .9s cubic-bezier(.2,.8,.2,1) .2s; }
+  h2.big.in::after, html:not(.js) h2.big::after { width: 140px; }
+  .stand .head h2.big::after { margin-inline: auto; }
+
+  /* wavy section edges: the wave drifts */
+  .wd { position: relative; height: 28px; background: var(--from); }
+  .wd::after { content: ""; position: absolute; inset: 0; background: var(--to);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='28' viewBox='0 0 120 28'%3E%3Cpath d='M0 14Q30 0 60 14T120 14V28H0Z'/%3E%3C/svg%3E") repeat-x 0 0 / 120px 28px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='28' viewBox='0 0 120 28'%3E%3Cpath d='M0 14Q30 0 60 14T120 14V28H0Z'/%3E%3C/svg%3E") repeat-x 0 0 / 120px 28px;
+    animation: tide 9s linear infinite; }
+
+  /* cover banner */
+  .sky, .bunting, .top, .course, .pick { position: relative; z-index: 1; }
+  .sky { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .sky .layer { position: absolute; inset: -60px 0 0; transform: translateY(var(--sy, 0px)); }
+  .sun { position: absolute; right: 5%; top: 34px; width: 120px; height: 120px; }
+  .sun .rays { transform-origin: 60px 60px; animation: spin 60s linear infinite; }
+  .cloud { position: absolute; left: 0; width: var(--w, 150px); height: auto; animation: drift var(--t, 120s) linear var(--dl, 0s) infinite; }
+  .gull { position: absolute; width: 34px; height: 17px; left: 0; animation: drift var(--t, 80s) linear var(--dl, 0s) infinite; }
+  .gull path { transform-box: fill-box; transform-origin: 50% 100%; animation: flap .9s ease-in-out infinite alternate; }
+  .bunting use { transform-box: fill-box; transform-origin: 50% 0; animation: sway 3.6s ease-in-out infinite alternate; }
+  .bunting g:nth-of-type(2) use { animation-delay: -.5s; } .bunting g:nth-of-type(3) use { animation-delay: -1s; }
+  .bunting g:nth-of-type(4) use { animation-delay: -1.5s; } .bunting g:nth-of-type(5) use { animation-delay: -2s; }
+  .bunting g:nth-of-type(6) use { animation-delay: -2.5s; } .bunting g:nth-of-type(7) use { animation-delay: -3s; }
+  .logo { cursor: default; }
+  .logo i { display: inline-block; font-style: normal; animation: drop .7s calc(var(--i) * 70ms + .1s) cubic-bezier(.3,1.5,.5,1) both; }
+  .logo .dot { color: var(--flag-red); }
+  @media (hover: hover) and (pointer: fine) { .logo i:hover { animation: wig .45s ease-in-out; } }
+  .pitch { animation: rise .7s .65s cubic-bezier(.2,.8,.2,1) both; }
+  .btns { animation: rise .7s .8s cubic-bezier(.2,.8,.2,1) both; }
+  .leader { animation: rise .8s .5s cubic-bezier(.2,.8,.2,1) both; }
+  .leader li.need span { animation: ping 2.4s ease-out infinite; }
+  .leader h2 i { animation: blink 2.4s ease-in-out infinite; }
+  .course .wv1 { animation: wvx 9s linear infinite; }
+  .course .wv2 { animation: wvx 15s linear infinite reverse; }
+  .course .racer { transform-box: fill-box; transform-origin: 50% 85%; animation: bob 3.2s ease-in-out infinite alternate; }
+  .course .racer:nth-of-type(2) { animation-delay: -.6s; } .course .racer:nth-of-type(3) { animation-delay: -1.2s; }
+  .course .racer:nth-of-type(4) { animation-delay: -1.8s; } .course .racer:nth-of-type(5) { animation-delay: -2.4s; }
+  .course .racer:nth-of-type(6) { animation-delay: -3s; }
+  .course .racer path { stroke-dasharray: 18 10; animation: wake 1s linear infinite; }
+  .course .mark { cursor: pointer; transform-box: fill-box; transform-origin: 50% 90%; animation: bob 2.6s ease-in-out infinite alternate; }
+  .course .mark.ding { animation: spin 0.6s ease-in-out; }
+
+  /* portholes: a glint sweeps the glass now and then */
+  .ph .glass::after { content: ""; position: absolute; inset: -30%; pointer-events: none; background: linear-gradient(115deg, transparent 42%, rgba(255,255,255,.4) 50%, transparent 58%); translate: -120% 0; animation: glint 7s ease-in-out var(--g, 0s) infinite; }
+  .heats .heat:nth-child(2n), .films li:nth-child(2n) { --g: 2.3s; } .heats .heat:nth-child(3n), .films li:nth-child(3n) { --g: 4.1s; }
+  .finish::before { animation: chk 5s linear infinite; }
+
+  /* scroll: the log line with a boat riding it, and the buoys */
+  .logline { position: fixed; inset: 0 0 auto 0; height: 30px; z-index: 40; pointer-events: none; }
+  .logline .trk { position: absolute; left: 0; right: 0; bottom: 4px; height: 3px; background: rgba(13,42,68,.22); }
+  .logline .fill { position: absolute; left: 0; bottom: 4px; height: 3px; width: calc(var(--p, 0) * 100%); background: var(--yellow); box-shadow: 0 0 0 1px var(--navy); }
+  .logline .sb { position: absolute; bottom: 4px; width: 26px; height: 26px; left: calc(var(--p, 0) * (100% - 26px)); filter: drop-shadow(0 0 1px var(--navy)) drop-shadow(0 0 1px var(--navy)); }
+  .buoys { position: fixed; right: 18px; top: 50%; translate: 0 -50%; z-index: 40; display: none; flex-direction: column; gap: 14px; opacity: 0; visibility: hidden; transition: opacity .3s; }
+  .buoys.on { opacity: 1; visibility: visible; }
+  @media (min-width: 1260px) { .buoys { display: flex; } }
+  .buoys a { position: relative; display: block; width: 24px; height: 30px; text-decoration: none; }
+  .buoys a i { display: block; width: 20px; height: 26px; margin: 2px; border-radius: 10px 10px 6px 6px; border: 2px solid var(--navy); background: linear-gradient(#e2383f 0 33%, #fff 33% 66%, #e2383f 66%); box-shadow: 0 0 0 2px #fff; animation: bob 2.8s ease-in-out infinite alternate; transition: scale .2s; }
+  .buoys a:nth-child(2) i { animation-delay: -.7s; } .buoys a:nth-child(3) i { animation-delay: -1.4s; } .buoys a:nth-child(4) i { animation-delay: -2.1s; }
+  .buoys a[aria-current="true"] i { scale: 1.15; box-shadow: 0 0 0 3px var(--yellow), 0 0 0 5px var(--navy), 0 0 0 7px #fff; }
+  .buoys a span { position: absolute; right: 36px; top: 50%; translate: 0 -50%; white-space: nowrap; background: var(--navy); color: #fff; font: 700 13px var(--sans); padding: 4px 10px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .15s; }
+  .buoys a:hover span, .buoys a:focus-visible span { opacity: 1; }
+
+  /* the pause switch */
+  .calm-btn { position: fixed; right: 14px; bottom: 14px; z-index: 45; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 12px; border: 3px solid var(--navy); border-radius: 999px; background: #fff; color: var(--navy); font: 700 14px var(--sans); box-shadow: 3px 3px 0 var(--navy); cursor: pointer; }
+  .calm-btn svg { width: 22px; height: 22px; }
+  .calm-btn[aria-pressed="true"] { background: var(--yellow); }
+  .calm-btn[hidden] { display: none; }
+  .calm-btn:active { transform: translate(2px,2px); box-shadow: 1px 1px 0 var(--navy); }
+  @media (max-width: 620px) { .calm-btn { padding: 0 11px; } .calm-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+
+  /* toast, fleet, gull, confetti */
+  .toast { position: fixed; left: 50%; bottom: 74px; translate: -50% 20px; z-index: 60; max-width: min(92vw, 520px); padding: 12px 20px; border: 3px solid var(--yellow); border-radius: 14px; background: var(--navy); color: #fff; font: 600 16px/1.4 var(--sans); text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s, translate .25s cubic-bezier(.2,.8,.2,1); }
+  .toast.on { opacity: 1; translate: -50% 0; }
+  .fleet { position: fixed; inset: 0; z-index: 55; pointer-events: none; overflow: hidden; }
+  .fleet svg { position: absolute; left: 0; width: var(--s, 84px); height: var(--s, 84px); animation: cross 5s linear var(--d, 0s) both; }
+  .fleet svg use { filter: drop-shadow(0 0 1px var(--navy)); }
+  .gullfly { position: fixed; left: 0; top: 24vh; z-index: 55; width: 64px; height: 32px; pointer-events: none; animation: cross 3.4s linear both; }
+  .gullfly path { transform-box: fill-box; transform-origin: 50% 100%; animation: flap .25s ease-in-out infinite alternate; }
+  .bit { position: fixed; z-index: 60; width: 9px; height: 13px; pointer-events: none; border-radius: 2px; border: 1px solid var(--navy); }
+  .window .tbcat { margin-left: auto; width: 36px; height: 30px; padding: 2px; border: 0; background: none; border-radius: 6px; cursor: pointer; }
+  .window .tbcat svg { display: block; width: 100%; height: 100%; }
+  .window .tbcat.hop svg { animation: hop .5s cubic-bezier(.3,1.4,.5,1); }
+
+  /* footer: logbook and the bottle */
+  footer { position: relative; }
+  .logbook { margin: 0; font-size: 14px; }
+  .logbook b { color: var(--yellow); }
+  .bottle { position: absolute; left: 22px; top: -30px; width: 38px; height: 54px; padding: 0; border: 0; background: none; cursor: pointer; rotate: -28deg; animation: float 4s ease-in-out infinite alternate; }
+  .bottle svg { display: block; width: 100%; height: 100%; }
+  @media (max-width: 620px) { .sun { display: none; } .bottle { position: static; display: block; margin: 6px auto 0; } }
+
+  @keyframes rise { from { opacity: 0; translate: 0 18px; } to { opacity: 1; translate: 0 0; } }
+  @keyframes drop { 0% { opacity: 0; translate: 0 -.6em; rotate: -10deg; } 60% { opacity: 1; translate: 0 .06em; rotate: 3deg; } 100% { opacity: 1; translate: 0 0; rotate: 0deg; } }
+  @keyframes wig { 0%, 100% { rotate: 0deg; } 30% { rotate: -9deg; translate: 0 -.08em; } 70% { rotate: 7deg; } }
+  @keyframes pop { from { scale: 0; rotate: -120deg; } to { scale: 1; rotate: 0deg; } }
+  @keyframes sway { from { transform: rotate(-3.5deg) skewX(2deg); } to { transform: rotate(3.5deg) skewX(-2deg); } }
+  @keyframes bob { from { transform: translateY(0) rotate(-1.2deg); } to { transform: translateY(-3px) rotate(1.2deg); } }
+  @keyframes wake { to { stroke-dashoffset: -28; } }
+  @keyframes wvx { to { transform: translateX(120px); } }
+  @keyframes tide { to { -webkit-mask-position: 120px 0; mask-position: 120px 0; } }
+  @keyframes drift { from { translate: -240px 0; } to { translate: calc(100vw + 240px) 0; } }
+  @keyframes flap { from { transform: scaleY(1); } to { transform: scaleY(.35); } }
+  @keyframes spin { to { rotate: 360deg; } }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(242,194,48,.8); } 100% { box-shadow: 0 0 0 11px rgba(242,194,48,0); } }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  @keyframes glint { 0%, 70% { translate: -120% 0; } 100% { translate: 120% 0; } }
+  @keyframes chk { to { background-position: 56px 0; } }
+  @keyframes cross { from { translate: -140px 0; } to { translate: calc(100vw + 140px) -30px; } }
+  @keyframes hop { 0%, 100% { translate: 0 0; } 40% { translate: 0 -10px; rotate: -8deg; } }
+  @keyframes float { from { translate: 0 0; rotate: -34deg; } to { translate: 0 6px; rotate: -24deg; } }
 </style>
 </head>
 <body>
@@ -216,14 +355,34 @@
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
   <linearGradient id="seaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1688c9"/><stop offset="1" stop-color="#0b5e93"/></linearGradient>
+  <symbol id="cloud" viewBox="0 0 120 50"><path d="M20 46a15 15 0 0 1 1-30 21 21 0 0 1 40-5 17 17 0 0 1 30 9 13 13 0 0 1 8 26Z" fill="#fff" stroke="#0d2a44" stroke-width="2.5" stroke-linejoin="round"/></symbol>
+  <pattern id="wave1" width="120" height="44" patternUnits="userSpaceOnUse"><path d="M0 22Q30 8 60 22T120 22" fill="none" stroke="#fff" stroke-opacity=".17" stroke-width="3"/></pattern>
+  <pattern id="wave2" width="80" height="52" patternUnits="userSpaceOnUse" patternTransform="translate(0 14)"><path d="M0 26Q20 14 40 26T80 26" fill="none" stroke="#fff" stroke-opacity=".11" stroke-width="2"/></pattern>
   <pattern id="checker" width="6" height="12" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#fff"/><rect y="6" width="6" height="6" fill="#0d2a44"/></pattern>
 </defs></svg>
 <a class="skip" href="#skills">Skip to the skills</a>
+<div class="logline" aria-hidden="true"><div class="trk"></div><div class="fill"></div><svg class="sb" viewBox="0 0 60 60"><use href="#sailboat"/></svg></div>
+<nav class="buoys" id="buoys" aria-label="Sections">
+  <a href="#skills"><i></i><span aria-hidden="true">The skills</span><b class="sr">The skills</b></a>
+  <a href="#app"><i></i><span aria-hidden="true">The app</span><b class="sr">The app</b></a>
+  <a href="#reel"><i></i><span aria-hidden="true">The films</span><b class="sr">The films</b></a>
+  <a href="#install"><i></i><span aria-hidden="true">Install</span><b class="sr">Install</b></a>
+</nav>
+<button class="calm-btn" id="calm" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="w" d="M2 9q5-5 10 0t10 0M2 15q5-5 10 0t10 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Still waters</span></button>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <header class="hero" id="hero">
-  <svg class="bunting" viewBox="0 0 520 70" role="img" aria-label="Signal flags spelling REGATTA"><path d="M-200 -4 Q260 60 720 -4" fill="none" stroke="#0d2a44" stroke-width="2"/><g transform="rotate(3.7 44 20.9)"><line x1="28" y1="19.9" x2="28" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="60" y1="19.9" x2="60" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-R" x="20" y="23.9" width="48" height="32"/></g><g transform="rotate(2.6 110 24.6)"><line x1="94" y1="23.6" x2="94" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><line x1="126" y1="23.6" x2="126" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-E" x="86" y="27.6" width="48" height="32"/></g><g transform="rotate(1.5 176 26.9)"><line x1="160" y1="25.9" x2="160" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="192" y1="25.9" x2="192" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-G" x="152" y="29.9" width="48" height="32"/></g><g transform="rotate(0.3 242 28.0)"><line x1="226" y1="27.0" x2="226" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="258" y1="27.0" x2="258" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="218" y="31.0" width="48" height="32"/></g><g transform="rotate(-0.8 308 27.7)"><line x1="292" y1="26.7" x2="292" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><line x1="324" y1="26.7" x2="324" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="284" y="30.7" width="48" height="32"/></g><g transform="rotate(-2.0 374 26.0)"><line x1="358" y1="25.0" x2="358" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="390" y1="25.0" x2="390" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="350" y="29.0" width="48" height="32"/></g><g transform="rotate(-3.1 440 23.1)"><line x1="424" y1="22.1" x2="424" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><line x1="456" y1="22.1" x2="456" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="416" y="26.1" width="48" height="32"/></g></svg>
+  <div class="sky" aria-hidden="true"><div class="layer">
+    <svg class="sun" viewBox="0 0 120 120"><g class="rays"><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(0 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(30 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(60 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(90 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(120 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(150 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(180 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(210 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(240 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(270 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(300 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(330 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/></g><circle cx="60" cy="60" r="27" fill="#f2c230" stroke="#0d2a44" stroke-width="3"/><path d="M48 56q4-5 8 0M64 56q4-5 8 0" fill="none" stroke="#0d2a44" stroke-width="2.5" stroke-linecap="round"/><path d="M50 67q10 8 20 0" fill="none" stroke="#0d2a44" stroke-width="2.5" stroke-linecap="round"/></svg>
+    <svg class="cloud" style="top:34px;--w:170px;--t:140s;--dl:-30s" viewBox="0 0 120 50"><use href="#cloud"/></svg>
+    <svg class="cloud" style="top:150px;--w:120px;--t:105s;--dl:-80s" viewBox="0 0 120 50"><use href="#cloud"/></svg>
+    <svg class="cloud" style="top:250px;--w:150px;--t:170s;--dl:-120s" viewBox="0 0 120 50"><use href="#cloud"/></svg>
+    <svg class="gull" style="top:92px;--t:70s;--dl:-20s" viewBox="0 0 40 20"><path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/></svg>
+    <svg class="gull" style="top:128px;--t:95s;--dl:-60s;scale:.75" viewBox="0 0 40 20"><path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/></svg>
+  </div></div>
+    <svg class="bunting" viewBox="0 0 520 70" role="img" aria-label="Signal flags spelling REGATTA"><path d="M-200 -4 Q260 60 720 -4" fill="none" stroke="#0d2a44" stroke-width="2"/><g transform="rotate(3.7 44 20.9)"><line x1="28" y1="19.9" x2="28" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="60" y1="19.9" x2="60" y2="23.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-R" x="20" y="23.9" width="48" height="32"/></g><g transform="rotate(2.6 110 24.6)"><line x1="94" y1="23.6" x2="94" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><line x1="126" y1="23.6" x2="126" y2="27.6" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-E" x="86" y="27.6" width="48" height="32"/></g><g transform="rotate(1.5 176 26.9)"><line x1="160" y1="25.9" x2="160" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><line x1="192" y1="25.9" x2="192" y2="29.9" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-G" x="152" y="29.9" width="48" height="32"/></g><g transform="rotate(0.3 242 28.0)"><line x1="226" y1="27.0" x2="226" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="258" y1="27.0" x2="258" y2="31.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="218" y="31.0" width="48" height="32"/></g><g transform="rotate(-0.8 308 27.7)"><line x1="292" y1="26.7" x2="292" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><line x1="324" y1="26.7" x2="324" y2="30.7" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="284" y="30.7" width="48" height="32"/></g><g transform="rotate(-2.0 374 26.0)"><line x1="358" y1="25.0" x2="358" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><line x1="390" y1="25.0" x2="390" y2="29.0" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="350" y="29.0" width="48" height="32"/></g><g transform="rotate(-3.1 440 23.1)"><line x1="424" y1="22.1" x2="424" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><line x1="456" y1="22.1" x2="456" y2="26.1" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="416" y="26.1" width="48" height="32"/></g></svg>
   <div class="top">
     <div>
-      <h1 class="logo">regatta<span>.</span></h1>
+      <h1 class="logo" aria-label="regatta."><span aria-hidden="true"><i style="--i:0">r</i><i style="--i:1">e</i><i style="--i:2">g</i><i style="--i:3">a</i><i style="--i:4">t</i><i style="--i:5">t</i><i style="--i:6">a</i><i class="dot" id="dot" style="--i:7">.</i></span></h1>
       <p class="pitch">A whole fleet of Claude Code agents on the water. Regatta keeps score and tells you which one needs you next.</p>
       <div class="btns"><a class="btn go" href="#install">Join the race: install</a><a class="btn alt" href="#reel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4 L16 10 L6 16Z" fill="currentColor"/></svg>Watch the films</a></div>
     </div>
@@ -239,13 +398,13 @@
     </aside>
   </div>
   <svg class="course wide" viewBox="0 0 1200 300" role="group" aria-label="The skills racing: pick a boat to jump to its heat">
-<rect width="1200" height="300" fill="url(#seaGrad)"/>
+<rect width="1200" height="300" fill="url(#seaGrad)"/><rect class="wv wv1" x="-120" width="1440" height="300" fill="url(#wave1)"/><rect class="wv wv2" x="-120" width="1440" height="300" fill="url(#wave2)"/>
 <line x1="0" y1="150" x2="1200" y2="150" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
 <line x1="0" y1="226" x2="1200" y2="226" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
 <rect x="57" y="34" width="6" height="266" fill="url(#checker)"/><rect x="26" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" x="60" y="23" text-anchor="middle">START</text>
 <rect x="1137" y="34" width="6" height="266" fill="url(#checker)"/><rect x="1106" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" x="1140" y="23" text-anchor="middle">FINISH</text>
-<g><rect x="462" y="204" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="462" y="212" width="16" height="4" fill="#fff"/></g>
-<g><rect x="832" y="120" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="832" y="128" width="16" height="4" fill="#fff"/></g>
+<g class="mark" data-m="0"><circle cx="470" cy="214" r="24" fill="#000" fill-opacity="0"/><rect x="462" y="204" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="462" y="212" width="16" height="4" fill="#fff"/></g>
+<g class="mark" data-m="1"><circle cx="840" cy="130" r="24" fill="#000" fill-opacity="0"/><rect x="832" y="120" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="832" y="128" width="16" height="4" fill="#fff"/></g>
 <a class="racer" href="#heat-deep-plan" aria-label="deep-plan: jump to its heat"><path d="M90 142.4 Q120.0 136.64 161.52 140.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="150" y="56" width="96" height="96"/><use href="#cat" x="201" y="112" width="26" height="23"/><text class="sailno" x="184.4" y="115.2" font-size="13.6" text-anchor="middle">DP</text><rect class="tagbg" x="160.0" y="154" width="76" height="22" rx="11"/><text class="tag" x="198.0" y="169.5" text-anchor="middle">deep-plan</text></a>
 <a class="racer" href="#heat-lookout" aria-label="lookout: jump to its heat"><path d="M260 214.4 Q290.0 208.64 331.52 212.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="320" y="128" width="96" height="96"/><text class="sailno" x="354.4" y="187.2" font-size="13.6" text-anchor="middle">LO</text><rect class="tagbg" x="330.0" y="226" width="76" height="22" rx="11"/><text class="tag" x="368.0" y="241.5" text-anchor="middle">lookout</text></a>
 <a class="racer" href="#heat-restack" aria-label="restack: jump to its heat"><path d="M460 136.4 Q490.0 130.64 531.52 134.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="520" y="50" width="96" height="96"/><text class="sailno" x="554.4" y="109.2" font-size="13.6" text-anchor="middle">RS</text><rect class="tagbg" x="530.0" y="148" width="76" height="22" rx="11"/><text class="tag" x="568.0" y="163.5" text-anchor="middle">restack</text></a>
@@ -254,13 +413,13 @@
 <a class="racer" href="#heat-bash-guard" aria-label="bash-guard: jump to its heat"><path d="M970 224.4 Q1000.0 218.64 1041.52 222.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="1030" y="138" width="96" height="96"/><text class="sailno" x="1064.4" y="197.2" font-size="13.6" text-anchor="middle">BG</text><rect class="tagbg" x="1040.0" y="236" width="76" height="22" rx="11"/><text class="tag" x="1078.0" y="251.5" text-anchor="middle">bash-guard</text></a>
 </svg>
 <svg class="course narrow" viewBox="-12 0 624 470" role="group" aria-label="The skills racing: pick a boat to jump to its heat">
-<rect width="600" height="470" fill="url(#seaGrad)"/>
+<rect width="600" height="470" fill="url(#seaGrad)"/><rect class="wv wv1" x="-120" width="840" height="470" fill="url(#wave1)"/><rect class="wv wv2" x="-120" width="840" height="470" fill="url(#wave2)"/>
 <line x1="0" y1="150" x2="600" y2="150" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
 <line x1="0" y1="300" x2="600" y2="300" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
 <rect x="25" y="34" width="6" height="436" fill="url(#checker)"/><rect x="-6" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" style="font-size:18px" x="28" y="23" text-anchor="middle">START</text>
 <rect x="569" y="34" width="6" height="436" fill="url(#checker)"/><rect x="538" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" style="font-size:18px" x="572" y="23" text-anchor="middle">FINISH</text>
-<g><rect x="197" y="210" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="197" y="218" width="16" height="4" fill="#fff"/></g>
-<g><rect x="382" y="410" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="382" y="418" width="16" height="4" fill="#fff"/></g>
+<g class="mark" data-m="0"><circle cx="205" cy="220" r="24" fill="#000" fill-opacity="0"/><rect x="197" y="210" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="197" y="218" width="16" height="4" fill="#fff"/></g>
+<g class="mark" data-m="1"><circle cx="390" cy="420" r="24" fill="#000" fill-opacity="0"/><rect x="382" y="410" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="382" y="418" width="16" height="4" fill="#fff"/></g>
 <a class="racer" href="#heat-deep-plan" aria-label="deep-plan: jump to its heat"><path d="M26 153.60000000000002 Q43.0 147.36 72.48 151.51999999999998" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="60" y="60" width="104" height="104"/><use href="#cat" x="116" y="121" width="28" height="25"/><text class="sailno" style="font-size:13px" x="97.3" y="124.1" font-size="14.7" text-anchor="middle">DP</text><rect class="tagbg" x="60.0" y="166" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="112.0" y="181.5" text-anchor="middle">deep-plan</text></a>
 <a class="racer" href="#heat-lookout" aria-label="lookout: jump to its heat"><path d="M206 173.60000000000002 Q223.0 167.36 252.48 171.51999999999998" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="240" y="80" width="104" height="104"/><text class="sailno" style="font-size:13px" x="277.3" y="144.1" font-size="14.7" text-anchor="middle">LO</text><rect class="tagbg" x="240.0" y="186" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="292.0" y="201.5" text-anchor="middle">lookout</text></a>
 <a class="racer" href="#heat-restack" aria-label="restack: jump to its heat"><path d="M386 149.60000000000002 Q403.0 143.36 432.48 147.51999999999998" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="420" y="56" width="104" height="104"/><text class="sailno" style="font-size:13px" x="457.3" y="120.1" font-size="14.7" text-anchor="middle">RS</text><rect class="tagbg" x="420.0" y="162" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="472.0" y="177.5" text-anchor="middle">restack</text></a>
@@ -270,55 +429,58 @@
 </svg>
   <p class="pick">Six skills, one boat each. Pick a boat to see what it does.</p>
 </header>
+<div class="wd" style="--from:#0b5e93;--to:#fff" aria-hidden="true"></div>
 
 <main>
 <section id="skills" aria-labelledby="skills-h">
   <div class="wrap">
     <div class="kicker">THE HEATS · SKILLS</div>
-    <h2 class="big" id="skills-h">Six boats, any harbor</h2>
+    <h2 class="big rv" id="skills-h">Six boats, any harbor</h2>
     <p class="lede">Plugins for Claude Code. Enter one or the whole fleet. They run anywhere Claude Code does, with or without the app.</p>
     <div class="heats">
-      <article class="heat" id="heat-deep-plan"><div class="num" aria-hidden="true">DP</div><button class="ph" type="button" data-kind="film" data-title="deep-plan up close" data-src="media/deep-plan.mp4" data-poster="assets/deep-plan.jpg" aria-label="Play deep-plan up close, 63 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/deep-plan.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">deep-plan</div><h3>Plans you approve, one go at a time</h3><p>A plan page with a short quiz. No edits until you say go, and no &ldquo;done&rdquo; until the checks pass.</p><span class="len">Film · 63 s</span></article>
-      <article class="heat" id="heat-lookout"><div class="num" aria-hidden="true">LO</div><button class="ph" type="button" data-kind="film" data-title="lookout up close" data-src="media/lookout.mp4" data-poster="assets/lookout.jpg" aria-label="Play lookout up close, 77 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/lookout.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">lookout</div><h3>The riskiest files first</h3><p>A diff beside the terminal, sorted by risk, with a reviewer&rsquo;s findings on their lines to talk through.</p><span class="len">Film · 77 s</span></article>
-      <article class="heat" id="heat-restack"><div class="num" aria-hidden="true">RS</div><button class="ph" type="button" data-kind="film" data-title="restack up close" data-src="media/restack.mp4" data-poster="assets/restack.jpg" aria-label="Play restack up close, 39 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/restack.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">restack</div><h3>Rebase the whole stack</h3><p>Moves a chain of branches onto a new base and regenerates schemas and clients instead of making you hand-merge them.</p><span class="len">Film · 39 s</span></article>
-      <article class="heat" id="heat-humanize"><div class="num" aria-hidden="true">HU</div><button class="ph" type="button" data-kind="film" data-title="humanize up close" data-src="media/humanize.mp4" data-poster="assets/humanize.jpg" aria-label="Play humanize up close, 26 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/humanize.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">humanize</div><h3>Prose a person would write</h3><p>Strips AI writing tells and untangles sentences. The other skills run it over what they write for you.</p><span class="len">Film · 26 s</span></article>
-      <article class="heat" id="heat-chartroom"><div class="num" aria-hidden="true">CR</div><button class="ph" type="button" data-kind="stills" data-title="chartroom stills" data-src="assets/stills/chartroom-studio.jpg|assets/stills/chartroom-compare.jpg" aria-label="See the chartroom stills" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/stills/chartroom-studio.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#still"/></svg></span></button><div class="who">chartroom</div><h3>Mocks kept with the repo</h3><p>UX options side by side in a studio beside the terminal. Pin comments, flip versions, pick one.</p><span class="len">Stills · 2 plates</span></article>
-      <article class="heat" id="heat-bash-guard"><div class="num" aria-hidden="true">BG</div><button class="ph" type="button" data-kind="film" data-title="The app tour" data-src="media/app-tour.mp4" data-poster="assets/app-tour.jpg" aria-label="Play the app tour, where bash-guard stops a force push, 68 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/app-tour.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">bash-guard</div><h3>No force push slips past</h3><p>Refuses force pushes, <code>--no-verify</code> and signing bypasses, even inside a heredoc.</p><span class="len">Film · 68 s (in the app tour)</span></article>
+      <article class="heat rv" id="heat-deep-plan"><div class="num" aria-hidden="true">DP</div><button class="ph" type="button" data-kind="film" data-title="deep-plan up close" data-src="media/deep-plan.mp4" data-poster="assets/deep-plan.jpg" aria-label="Play deep-plan up close, 63 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/deep-plan.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">deep-plan</div><h3>Plans you approve, one go at a time</h3><p>A plan page with a short quiz. No edits until you say go, and no &ldquo;done&rdquo; until the checks pass.</p><span class="len">Film · 63 s</span></article>
+      <article class="heat rv" id="heat-lookout"><div class="num" aria-hidden="true">LO</div><button class="ph" type="button" data-kind="film" data-title="lookout up close" data-src="media/lookout.mp4" data-poster="assets/lookout.jpg" aria-label="Play lookout up close, 77 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/lookout.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">lookout</div><h3>The riskiest files first</h3><p>A diff beside the terminal, sorted by risk, with a reviewer&rsquo;s findings on their lines to talk through.</p><span class="len">Film · 77 s</span></article>
+      <article class="heat rv" id="heat-restack"><div class="num" aria-hidden="true">RS</div><button class="ph" type="button" data-kind="film" data-title="restack up close" data-src="media/restack.mp4" data-poster="assets/restack.jpg" aria-label="Play restack up close, 39 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/restack.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">restack</div><h3>Rebase the whole stack</h3><p>Moves a chain of branches onto a new base and regenerates schemas and clients instead of making you hand-merge them.</p><span class="len">Film · 39 s</span></article>
+      <article class="heat rv" id="heat-humanize"><div class="num" aria-hidden="true">HU</div><button class="ph" type="button" data-kind="film" data-title="humanize up close" data-src="media/humanize.mp4" data-poster="assets/humanize.jpg" aria-label="Play humanize up close, 26 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/humanize.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">humanize</div><h3>Prose a person would write</h3><p>Strips AI writing tells and untangles sentences. The other skills run it over what they write for you.</p><span class="len">Film · 26 s</span></article>
+      <article class="heat rv" id="heat-chartroom"><div class="num" aria-hidden="true">CR</div><button class="ph" type="button" data-kind="stills" data-title="chartroom stills" data-src="assets/stills/chartroom-studio.jpg|assets/stills/chartroom-compare.jpg" aria-label="See the chartroom stills" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/stills/chartroom-studio.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#still"/></svg></span></button><div class="who">chartroom</div><h3>Mocks kept with the repo</h3><p>UX options side by side in a studio beside the terminal. Pin comments, flip versions, pick one.</p><span class="len">Stills · 2 plates</span></article>
+      <article class="heat rv" id="heat-bash-guard"><div class="num" aria-hidden="true">BG</div><button class="ph" type="button" data-kind="film" data-title="The app tour" data-src="media/app-tour.mp4" data-poster="assets/app-tour.jpg" aria-label="Play the app tour, where bash-guard stops a force push, 68 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/app-tour.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">bash-guard</div><h3>No force push slips past</h3><p>Refuses force pushes, <code>--no-verify</code> and signing bypasses, even inside a heredoc.</p><span class="len">Film · 68 s (in the app tour)</span></article>
     </div>
   </div>
 </section>
 
+<div class="wd" style="--from:#fff;--to:#0d2a44" aria-hidden="true"></div>
 <section class="committee on-navy" id="app" aria-labelledby="app-h">
   <div class="wrap">
     <div class="kicker">THE COMMITTEE BOAT · THE APP</div>
-    <h2 class="big" id="app-h">Where the race is run</h2>
+    <h2 class="big rv" id="app-h">Where the race is run</h2>
     <p class="lede">The regatta app for macOS. Every workspace on one Dock, ranked by which one needs you next.</p>
     <div class="boatwrap">
-      <figure class="window" id="app-window" aria-label="The regatta app: the Dock beside a terminal"><div class="tb" aria-hidden="true"><b></b><b></b><b></b><svg class="tbcat" viewBox="0 0 16 14"><use href="#cat"/></svg></div>
+      <figure class="window rv" id="app-window" aria-label="The regatta app: the Dock beside a terminal"><div class="tb"><b aria-hidden="true"></b><b aria-hidden="true"></b><b aria-hidden="true"></b><button class="tbcat" id="tbcat" type="button" aria-label="Pet the ship's cat" style="pointer-events:auto"><svg viewBox="0 0 16 14" aria-hidden="true"><use href="#cat"/></svg></button></div>
         <div class="body"><div class="dock"><div class="card need"><b>coupon-codes</b><small><span class="pill">NEEDS YOU</span> question 2 of 3</small></div><div class="card"><b>auth-ui</b><small>working · inc 2 of 4</small></div><div class="card"><b>billing-retry</b><small>gate shut · go 1</small></div><div class="card"><b>docs-sweep</b><small>review clear · ship</small></div></div>
         <div class="term"><div><span class="y">$</span> deep-plan render coupon-codes.json</div><div class="g">plan ready: 4 increments, 3 questions</div><div>Edit api/coupon.js</div><div class="r">gate: no open increment. say go.</div><div><span class="y">$</span> deep-plan go coupon-codes next</div><div class="g">go: increment 1 open</div><div>Edit api/coupon.js</div><div class="g">check run: 12 passed</div></div></div></figure>
       <ul class="pennants">
-        <li class="pennant" style="--hoist:#f2c230"><h3>The Dock</h3><p>A card per worktree, ranked by which one needs you next.</p></li>
-        <li class="pennant" style="--hoist:#1f4e9a"><h3>Chat</h3><p>A chat pane over any session, with diffs, lanes and charts inline.</p></li>
-        <li class="pennant" style="--hoist:#e2383f"><h3>The Bosun</h3><p>A read-only session over your code root that answers with a source on every fact.</p></li>
-        <li class="pennant" style="--hoist:#f2c230"><h3>Families</h3><p>One goal, many workstreams, one card. Approvals travel on git.</p></li>
-        <li class="pennant" style="--hoist:#1f4e9a"><h3>Share live</h3><p>Hand a guest your pane over a tunnel, read-only or read-write.</p></li>
-        <li class="pennant" style="--hoist:#e2383f"><h3>Usage</h3><p>Spend and limits for every session, in one place.</p></li>
+        <li class="pennant rv" style="--hoist:#f2c230"><h3>The Dock</h3><p>A card per worktree, ranked by which one needs you next.</p></li>
+        <li class="pennant rv" style="--hoist:#1f4e9a"><h3>Chat</h3><p>A chat pane over any session, with diffs, lanes and charts inline.</p></li>
+        <li class="pennant rv" style="--hoist:#e2383f"><h3>The Bosun</h3><p>A read-only session over your code root that answers with a source on every fact.</p></li>
+        <li class="pennant rv" style="--hoist:#f2c230"><h3>Families</h3><p>One goal, many workstreams, one card. Approvals travel on git.</p></li>
+        <li class="pennant rv" style="--hoist:#1f4e9a"><h3>Share live</h3><p>Hand a guest your pane over a tunnel, read-only or read-write.</p></li>
+        <li class="pennant rv" style="--hoist:#e2383f"><h3>Usage</h3><p>Spend and limits for every session, in one place.</p></li>
       </ul>
     </div>
   </div>
 </section>
 
+<div class="wd" style="--from:#0d2a44;--to:#d9f1fa" aria-hidden="true"></div>
 <section class="stand" id="reel" aria-labelledby="reel-h">
   <div class="wrap">
-    <div class="head"><div class="kicker">THE GRANDSTAND · FILMS</div><h2 class="big" id="reel-h">Watch the race</h2><p class="lede">Each Claude in these is a real session in a small demo repo. Only the prompts are scripted.</p></div>
+    <div class="head"><div class="kicker">THE GRANDSTAND · FILMS</div><h2 class="big rv" id="reel-h">Watch the race</h2><p class="lede">Each Claude in these is a real session in a small demo repo. Only the prompts are scripted.</p></div>
     <ul class="films">
-      <li><button class="ph" type="button" data-kind="film" data-title="The app tour" data-src="media/app-tour.mp4" data-poster="assets/app-tour.jpg" aria-label="Play The app tour, 68 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/app-tour.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>The app tour</b><span>Film · 68 s</span></li>
-      <li><button class="ph" type="button" data-kind="film" data-title="Families and the cloud" data-src="media/families.mp4" data-poster="assets/families.jpg" aria-label="Play Families and the cloud, 62 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/families.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>Families and the cloud</b><span>Film · 62 s</span></li>
-      <li><button class="ph" type="button" data-kind="film" data-title="deep-plan up close" data-src="media/deep-plan.mp4" data-poster="assets/deep-plan.jpg" aria-label="Play deep-plan up close, 63 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/deep-plan.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>deep-plan up close</b><span>Film · 63 s</span></li>
-      <li><button class="ph" type="button" data-kind="film" data-title="lookout up close" data-src="media/lookout.mp4" data-poster="assets/lookout.jpg" aria-label="Play lookout up close, 77 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/lookout.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>lookout up close</b><span>Film · 77 s</span></li>
-      <li><button class="ph" type="button" data-kind="film" data-title="restack up close" data-src="media/restack.mp4" data-poster="assets/restack.jpg" aria-label="Play restack up close, 39 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/restack.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>restack up close</b><span>Film · 39 s</span></li>
-      <li><button class="ph" type="button" data-kind="film" data-title="humanize up close" data-src="media/humanize.mp4" data-poster="assets/humanize.jpg" aria-label="Play humanize up close, 26 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/humanize.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>humanize up close</b><span>Film · 26 s</span></li>
+      <li class="rv"><button class="ph" type="button" data-kind="film" data-title="The app tour" data-src="media/app-tour.mp4" data-poster="assets/app-tour.jpg" aria-label="Play The app tour, 68 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/app-tour.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>The app tour</b><span>Film · 68 s</span></li>
+      <li class="rv"><button class="ph" type="button" data-kind="film" data-title="Families and the cloud" data-src="media/families.mp4" data-poster="assets/families.jpg" aria-label="Play Families and the cloud, 62 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/families.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>Families and the cloud</b><span>Film · 62 s</span></li>
+      <li class="rv"><button class="ph" type="button" data-kind="film" data-title="deep-plan up close" data-src="media/deep-plan.mp4" data-poster="assets/deep-plan.jpg" aria-label="Play deep-plan up close, 63 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/deep-plan.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>deep-plan up close</b><span>Film · 63 s</span></li>
+      <li class="rv"><button class="ph" type="button" data-kind="film" data-title="lookout up close" data-src="media/lookout.mp4" data-poster="assets/lookout.jpg" aria-label="Play lookout up close, 77 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/lookout.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>lookout up close</b><span>Film · 77 s</span></li>
+      <li class="rv"><button class="ph" type="button" data-kind="film" data-title="restack up close" data-src="media/restack.mp4" data-poster="assets/restack.jpg" aria-label="Play restack up close, 39 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/restack.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>restack up close</b><span>Film · 39 s</span></li>
+      <li class="rv"><button class="ph" type="button" data-kind="film" data-title="humanize up close" data-src="media/humanize.mp4" data-poster="assets/humanize.jpg" aria-label="Play humanize up close, 26 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/humanize.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><b>humanize up close</b><span>Film · 26 s</span></li>
     </ul>
   </div>
 </section>
@@ -326,16 +488,20 @@
 <section class="finish" id="install" aria-labelledby="install-h">
   <div class="wrap">
     <div class="kicker">THE FINISH LINE · INSTALL</div>
-    <h2 class="big" id="install-h">Enter the fleet</h2>
+    <h2 class="big rv" id="install-h">Enter the fleet</h2>
     <p class="lede">Needs git and Claude Code. Clone it where you&rsquo;ll keep it, then run the installer. It asks which plugins you want.</p>
-    <div class="cmd"><code id="cmd"><span class="p">$ </span>git clone https://github.com/<wbr>rickykoter/seamux ~/code/seamux
+    <div class="cmd rv"><code id="cmd"><span class="p">$ </span>git clone https://github.com/<wbr>rickykoter/seamux ~/code/seamux
 <span class="p">$ </span>cd ~/code/seamux &amp;&amp; ./install.sh</code><button class="btn go copy" type="button" data-copy="git clone https://github.com/rickykoter/seamux ~/code/seamux && cd ~/code/seamux && ./install.sh">Copy</button></div>
     <span class="sr" role="status" id="copy-status"></span>
     <p class="then">Then ask Claude for a &ldquo;deep plan&rdquo; of any change. For the macOS app, run <code>./install.sh --app</code> too.</p>
   </div>
 </section>
 </main>
-<footer class="on-navy">regatta · <a href="https://github.com/rickykoter/seamux">github.com/rickykoter/seamux</a> · <a href="https://github.com/rickykoter/seamux#readme">README</a> · <a href="#hero">Back to the start</a> · MIT</footer>
+<div class="wd" style="--from:#f2c230;--to:#0d2a44" aria-hidden="true"></div>
+<footer class="on-navy"><div>regatta · <a href="https://github.com/rickykoter/seamux">github.com/rickykoter/seamux</a> · <a href="https://github.com/rickykoter/seamux#readme">README</a> · <a href="#hero">Back to the start</a> · MIT</div>
+  <p class="logbook">Hidden in the harbor: <b id="found">0</b> of 5 found.</p>
+  <button class="bottle" id="bottle" type="button" aria-label="A message in a bottle, floating by"><svg viewBox="0 0 40 56" aria-hidden="true"><rect x="15" y="1" width="10" height="9" rx="2" fill="#a77d3c" stroke="#0d2a44" stroke-width="2"/><path d="M14 10h12v8q10 4 10 16v14q0 6-6 6H10q-6 0-6-6V34q0-12 10-16Z" fill="#bfe6f5" fill-opacity=".85" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><rect x="12" y="28" width="16" height="18" rx="2" fill="#f4f1e8" stroke="#a77d3c" stroke-width="1.5"/><path d="M15 33h10M15 37h10M15 41h6" stroke="#7a3b2e" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+</footer>
 <dialog class="room on-navy" id="room" aria-labelledby="room-title">
   <div class="bar"><h2 id="room-title">Screening room</h2><button class="close" type="button" id="room-close">Close</button></div>
   <div class="stage" id="room-stage"></div>
@@ -379,7 +545,7 @@
       // Hover preview: a muted loop, only where hover exists and motion is welcome.
       var pv;
       b.addEventListener('mouseenter', function () {
-        if (!hoverOK.matches || reduce.matches || b.dataset.kind !== 'film') return;
+        if (!hoverOK.matches || reduce.matches || document.documentElement.classList.contains('calm') || b.dataset.kind !== 'film') return;
         pv = document.createElement('video'); pv.muted = true; pv.loop = true; pv.playsInline = true; pv.preload = 'none'; pv.src = b.dataset.src;
         b.querySelector('.glass').appendChild(pv); var p = pv.play(); if (p && p.catch) p.catch(function () {});
       });
@@ -392,6 +558,131 @@
     room.addEventListener('close', function () { clear(); if (room._from) room._from.focus(); });
     room.addEventListener('click', function (e) { if (e.target === room) shut(); });
   })();
+</script>
+<script>
+// The whimsy layer. Everything that moves checks calm() first (ADR 0021): the visitor's
+// reduced-motion setting or the "Still waters" button stops CSS and these timers alike.
+(function () {
+  var root = document.documentElement, reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  function calm() { return reduce.matches || root.classList.contains('calm'); }
+  var $ = function (id) { return document.getElementById(id); };
+
+  // Still waters
+  var cb = $('calm');
+  function setCalm(on, save) {
+    root.classList.toggle('calm', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (save) { try { localStorage.setItem('regatta-calm', on ? '1' : '0'); } catch (e) {} }
+  }
+  if (reduce.matches) { cb.hidden = true; } else {
+    var saved = null; try { saved = localStorage.getItem('regatta-calm'); } catch (e) {}
+    setCalm(saved === '1', false);
+    cb.addEventListener('click', function () { setCalm(!root.classList.contains('calm'), true); say(root.classList.contains('calm') ? 'Still waters. Everything has stopped moving.' : 'Wind’s back up.'); });
+  }
+
+  // Scroll reveal, staggered within each row
+  var rvs = [].slice.call(document.querySelectorAll('.rv'));
+  rvs.forEach(function (el) { var sib = [].filter.call(el.parentNode.children, function (c) { return c.classList.contains('rv') || c.tagName === el.tagName; }); el.style.setProperty('--d', (Math.max(0, sib.indexOf(el)) % 3) * 0.09 + 's'); });
+  if (reduce.matches) { rvs.forEach(function (el) { el.classList.add('in'); }); }
+  else if (root.classList.contains('js')) {
+    var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }); }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
+    rvs.forEach(function (el) { io.observe(el); });
+  }
+
+  // Scroll: log line, buoys, sky parallax
+  var sky = document.querySelector('.sky .layer'), secs = ['skills', 'app', 'reel', 'install'].map($), links = [].slice.call(document.querySelectorAll('.buoys a')), tick = false;
+  function onScroll() {
+    if (tick) return; tick = true;
+    requestAnimationFrame(function () {
+      tick = false; var y = scrollY, h = root.scrollHeight - innerHeight;
+      root.style.setProperty('--p', h > 0 ? Math.min(1, y / h).toFixed(4) : 0);
+      if (sky) { if (calm()) sky.style.removeProperty('--sy'); else sky.style.setProperty('--sy', Math.min(y, innerHeight * 1.2) * 0.22 + 'px'); }
+      var cur = -1; secs.forEach(function (s, i) { if (s && s.getBoundingClientRect().top <= innerHeight * 0.4) cur = i; });
+      $('buoys').classList.toggle('on', cur >= 0);
+      links.forEach(function (a, i) { if (i === cur) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+    });
+  }
+  addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', onScroll); onScroll();
+
+  // Toast
+  var toast = $('toast'), tt;
+  function say(msg, ms) { toast.textContent = msg; toast.classList.add('on'); clearTimeout(tt); tt = setTimeout(function () { toast.classList.remove('on'); }, ms || 3200); }
+
+  // The logbook: five things hidden in the harbor
+  var found = {}; try { found = JSON.parse(localStorage.getItem('regatta-eggs') || '{}') || {}; } catch (e) {}
+  function count() { return Object.keys(found).length; }
+  function paint() { $('found').textContent = count(); }
+  function find(id) { if (found[id]) return false; found[id] = 1; try { localStorage.setItem('regatta-eggs', JSON.stringify(found)); } catch (e) {} paint(); return true; }
+  paint();
+  function done() { return count() === 5 ? ' That’s all five. The cat is very proud.' : ''; }
+
+  // 1. The ship's cat
+  var lines = ['Mrrp.', 'The cat has approved this plan.', 'The cat knocked a “go” off the table.', 'Purr. (12 checks passed.)', 'The cat says: commit before done.'], li = 0, cat = $('tbcat');
+  cat.addEventListener('click', function () {
+    cat.classList.remove('hop'); void cat.offsetWidth; cat.classList.add('hop');
+    var first = find('cat'); say(lines[li++ % lines.length] + (first ? ' (Egg 1 of 5.)' : '') + done());
+  });
+
+  // 2. Round both marks
+  var rounded = {};
+  [].forEach.call(document.querySelectorAll('.course .mark'), function (m) {
+    m.addEventListener('click', function () {
+      m.classList.remove('ding'); void m.getBoundingClientRect(); m.classList.add('ding');
+      rounded[m.dataset.m] = 1;
+      if (rounded[0] && rounded[1]) { say('Both marks rounded. Clean race.' + (find('marks') ? ' (Egg 2 of 5.)' : '') + done()); } else { say('Mark rounded. One more to go.'); }
+    });
+  });
+
+  // 3. Type "ahoy"   4. The old cheat code, or tap the full stop in the title five times
+  var buf = [], konami = 'ArrowUp,ArrowUp,ArrowDown,ArrowDown,ArrowLeft,ArrowRight,ArrowLeft,ArrowRight,b,a';
+  document.addEventListener('keydown', function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    buf.push(e.key.length === 1 ? e.key.toLowerCase() : e.key); if (buf.length > 10) buf.shift();
+    if (buf.slice(-4).join('') === 'ahoy') ahoy();
+    if (buf.join(',') === konami) fleet();
+  });
+  function ahoy() {
+    say('Ahoy! Gull sighted.' + (find('ahoy') ? ' (Egg 3 of 5.)' : '') + done());
+    if (calm()) return;
+    var g = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); g.setAttribute('viewBox', '0 0 40 20'); g.setAttribute('class', 'gullfly'); g.setAttribute('aria-hidden', 'true');
+    g.innerHTML = '<path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/>';
+    document.body.appendChild(g); setTimeout(function () { g.remove(); }, 3600);
+  }
+  function fleet() {
+    say('Full sail! The whole fleet crosses the line.' + (find('fleet') ? ' (Egg 4 of 5.)' : '') + done(), 4200);
+    if (calm()) return;
+    var box = document.createElement('div'); box.className = 'fleet'; box.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 8; i++) {
+      var sz = 56 + (i % 4) * 14, b = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      b.setAttribute('viewBox', '0 0 60 60'); b.style.cssText = 'top:' + (8 + i * 10) + 'vh;--s:' + sz + 'px;--d:' + (i * 0.35).toFixed(2) + 's';
+      b.innerHTML = '<use href="#sailboat"/>'; box.appendChild(b);
+    }
+    document.body.appendChild(box); setTimeout(function () { box.remove(); }, 8200);
+  }
+  var dots = 0, dt; $('dot').addEventListener('click', function () { clearTimeout(dt); dt = setTimeout(function () { dots = 0; }, 2500); if (++dots >= 5) { dots = 0; fleet(); } });
+
+  // 5. The message in a bottle
+  $('bottle').addEventListener('click', function () {
+    say('“Fair winds. The first plan is the hardest, and it is still worth a quiz.”' + (find('bottle') ? ' (Egg 5 of 5.)' : '') + done(), 6000);
+  });
+
+  // Confetti from the Copy button
+  var hues = ['#e2383f', '#1f4e9a', '#f2c230', '#ffffff', '#0d2a44'];
+  [].forEach.call(document.querySelectorAll('.copy'), function (b) {
+    b.addEventListener('click', function () {
+      if (calm() || !b.animate) return;
+      var r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      for (var i = 0; i < 18; i++) {
+        var p = document.createElement('i'); p.className = 'bit'; p.setAttribute('aria-hidden', 'true');
+        p.style.cssText = 'left:' + cx + 'px;top:' + cy + 'px;background:' + hues[i % hues.length];
+        document.body.appendChild(p);
+        var a = Math.random() * Math.PI * 2, d = 50 + Math.random() * 90;
+        p.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 1 }, { transform: 'translate(' + Math.cos(a) * d + 'px,' + (Math.sin(a) * d + 50) + 'px) rotate(' + (Math.random() * 540 - 270) + 'deg)', opacity: 0 }], { duration: 700 + Math.random() * 400, easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = function () { this.effect.target.remove(); };
+      }
+    });
+  });
+
+  try { console.log('%c regatta ', 'background:#0d2a44;color:#f2c230;font:700 14px sans-serif;padding:4px 8px;border-radius:4px', 'Ahoy, fellow sailor. Five things are hidden on this page. The old cheat code works.'); } catch (e) {}
+})();
 </script>
 </body>
 </html>
