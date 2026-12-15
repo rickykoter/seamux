@@ -1,6 +1,9 @@
 # The regatta site
 
-A single static page, `index.html`, with its posters in `assets/`. It is
+A single static page, `index.html`, with its posters in `assets/`. The logo is
+the app icon (`app/crates/seamux-app/icons/icon.svg`), cropped to its tile as
+`assets/logo.svg`, with PNG copies for the favicon and the Apple touch icon.
+If the icon changes, regenerate those three. It is
 published to GitHub Pages by `.github/workflows/site.yml` on every push to
 main that touches `site/`.
 

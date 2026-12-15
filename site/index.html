@@ -8,7 +8,9 @@
 <meta property="og:title" content="regatta">
 <meta property="og:description" content="Run a fleet of Claude Code agents and always know which one needs you next.">
 <meta name="theme-color" content="#d9f1fa">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-64.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <script>if ("IntersectionObserver" in window) document.documentElement.classList.add("js");</script>
 <style>
   :root {
@@ -207,6 +209,24 @@
   h2.big.in::after, html:not(.js) h2.big::after { width: 140px; }
   .stand .head h2.big::after { margin-inline: auto; }
 
+
+  /* the logo: hero lockup and the showcase band */
+  .lockup { display: flex; align-items: center; gap: clamp(12px, 2vw, 20px); }
+  .mark { width: clamp(60px, 9vw, 92px); height: auto; flex: none; border-radius: 22%; filter: drop-shadow(4px 4px 0 var(--navy)); animation: rock 5s ease-in-out infinite alternate; }
+  .crest { position: relative; overflow: hidden; padding: 72px 32px; background: radial-gradient(ellipse at 25% 55%, rgba(127,187,179,.22), transparent 60%), #2d353b; color: #d3c6aa; }
+  .crest-in { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: clamp(32px, 6vw, 72px); align-items: center; }
+  .crest .kicker { color: #dbbc7f; } .crest h2.big { color: #f4f1e8; } .crest .lede { color: #cfe0da; margin-bottom: 28px; }
+  .crest .btn { border-color: #f4f1e8; box-shadow: 4px 4px 0 #f4f1e8; }
+  .shell { position: relative; width: min(300px, 72vw); aspect-ratio: 1; justify-self: center; }
+  .shell img { position: relative; display: block; width: 100%; height: 100%; border-radius: 22%; box-shadow: 8px 8px 0 #dbbc7f; animation: rock 6s ease-in-out infinite alternate; transition: rotate .3s cubic-bezier(.3,1.5,.5,1); }
+  .shell .ring { position: absolute; inset: 0; border: 3px solid rgba(127,187,179,.55); border-radius: 50%; opacity: 0; animation: ripple 6s ease-out infinite; }
+  .shell .ring:nth-child(2) { animation-delay: 2s; } .shell .ring:nth-child(3) { animation-delay: 4s; }
+  @media (hover: hover) and (pointer: fine) { .shell:hover img { rotate: -5deg; } }
+  @media (max-width: 860px) { .crest-in { grid-template-columns: 1fr; text-align: center; } .crest .lede { margin-inline: auto; } .crest h2.big::after { margin-inline: auto; } }
+  @media (max-width: 620px) { .crest { padding: 56px 20px; } }
+  @keyframes rock { from { rotate: -3deg; translate: 0 0; } to { rotate: 3deg; translate: 0 -4px; } }
+  @keyframes ripple { 0% { scale: .75; opacity: .7; } 100% { scale: 1.6; opacity: 0; } }
+
   /* wavy section edges: the wave drifts */
   .wd { position: relative; height: 28px; background: var(--from); }
   .wd::after { content: ""; position: absolute; inset: 0; background: var(--to);
@@ -262,7 +282,7 @@
   .logline { position: fixed; inset: 0 0 auto 0; height: 30px; z-index: 40; pointer-events: none; }
   .logline .trk { position: absolute; left: 0; right: 0; bottom: 4px; height: 3px; background: rgba(13,42,68,.22); }
   .logline .fill { position: absolute; left: 0; bottom: 4px; height: 3px; width: calc(var(--p, 0) * 100%); background: var(--yellow); box-shadow: 0 0 0 1px var(--navy); }
-  .logline .sb { position: absolute; bottom: 4px; width: 26px; height: 26px; left: calc(var(--p, 0) * (100% - 26px)); filter: drop-shadow(0 0 1px var(--navy)) drop-shadow(0 0 1px var(--navy)); }
+  .logline .sb { position: absolute; bottom: 4px; width: 46px; height: 17px; left: calc(var(--p, 0) * (100% - 46px)); filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff); }
   .buoys { position: fixed; right: 18px; top: 50%; translate: 0 -50%; z-index: 40; display: none; flex-direction: column; gap: 14px; opacity: 0; visibility: hidden; transition: opacity .3s; }
   .buoys.on { opacity: 1; visibility: visible; }
   @media (min-width: 1260px) { .buoys { display: flex; } }
@@ -361,13 +381,14 @@
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
   <linearGradient id="seaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1688c9"/><stop offset="1" stop-color="#0b5e93"/></linearGradient>
+  <symbol id="shell" viewBox="0 0 64 24"><g stroke="#0d2a44" stroke-width="1.3" stroke-linecap="round"><path d="M13 11 L9 3M23 11 L19 3M33 11 L29 3M43 11 L39 3M18 13 L22 21M28 13 L32 21M38 13 L42 21M48 13 L52 21" fill="none"/><path d="M2 12C16 9 48 9 62 12C48 15 16 15 2 12Z" fill="#dbbc7f"/></g><circle cx="9" cy="12" r="2.6" fill="#7fbbb3" stroke="#0d2a44" stroke-width="1"/></symbol>
   <symbol id="cloud" viewBox="-4 -14 128 68"><path d="M20 46a15 15 0 0 1 1-30 21 21 0 0 1 40-5 17 17 0 0 1 30 9 13 13 0 0 1 8 26Q60 57 20 46Z" fill="#fff" stroke="#0d2a44" stroke-width="2.5" stroke-linejoin="round"/></symbol>
   <pattern id="wave1" width="120" height="44" patternUnits="userSpaceOnUse"><path d="M0 22Q30 8 60 22T120 22" fill="none" stroke="#fff" stroke-opacity=".17" stroke-width="3"/></pattern>
   <pattern id="wave2" width="80" height="52" patternUnits="userSpaceOnUse" patternTransform="translate(0 14)"><path d="M0 26Q20 14 40 26T80 26" fill="none" stroke="#fff" stroke-opacity=".11" stroke-width="2"/></pattern>
   <pattern id="checker" width="6" height="12" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#fff"/><rect y="6" width="6" height="6" fill="#0d2a44"/></pattern>
 </defs></svg>
 <a class="skip" href="#skills">Skip to the skills</a>
-<div class="logline" aria-hidden="true"><div class="trk"></div><div class="fill"></div><svg class="sb" viewBox="0 0 60 60"><use href="#sailboat"/></svg></div>
+<div class="logline" aria-hidden="true"><div class="trk"></div><div class="fill"></div><svg class="sb" viewBox="0 0 64 24"><use href="#shell"/></svg></div>
 <nav class="buoys" id="buoys" aria-label="Sections">
   <a href="#skills"><i></i><span aria-hidden="true">The skills</span><b class="sr">The skills</b></a>
   <a href="#app"><i></i><span aria-hidden="true">The app</span><b class="sr">The app</b></a>
@@ -388,7 +409,7 @@
     <svg class="bunting" viewBox="0 0 520 70" role="img" aria-label="Signal flags spelling REGATTA"><path d="M-200 -4 Q260 60 720 -4" fill="none" stroke="#0d2a44" stroke-width="2"><animate attributeName="d" dur="4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".42 0 .58 1;.42 0 .58 1" values="M-200 -4 Q260 60 720 -4;M-200 -4 Q260 72 720 -4;M-200 -4 Q260 60 720 -4"/></path><g transform="translate(44 20.9) rotate(3.7)"><g class="sw" style="--sd:-0.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-R" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(110 24.6) rotate(2.6)"><g class="sw" style="--sd:-0.5s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-E" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(176 26.9) rotate(1.5)"><g class="sw" style="--sd:-1.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-G" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(242 28) rotate(0.3)"><g class="sw" style="--sd:-1.5s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(308 27.7) rotate(-0.8)"><g class="sw" style="--sd:-2.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(374 26) rotate(-2.0)"><g class="sw" style="--sd:-2.5s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(440 23.1) rotate(-3.1)"><g class="sw" style="--sd:-3.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="-24" y="3" width="48" height="32"/></g></g></svg>
   <div class="top">
     <div>
-      <h1 class="logo" aria-label="regatta."><span aria-hidden="true"><i style="--i:0">r</i><i style="--i:1">e</i><i style="--i:2">g</i><i style="--i:3">a</i><i style="--i:4">t</i><i style="--i:5">t</i><i style="--i:6">a</i><i class="dot" id="dot" style="--i:7">.</i></span></h1>
+      <div class="lockup"><img class="mark" src="assets/logo.svg" alt="" width="80" height="80"><h1 class="logo" aria-label="regatta."><span aria-hidden="true"><i style="--i:0">r</i><i style="--i:1">e</i><i style="--i:2">g</i><i style="--i:3">a</i><i style="--i:4">t</i><i style="--i:5">t</i><i style="--i:6">a</i><i class="dot" id="dot" style="--i:7">.</i></span></h1></div>
       <p class="pitch">A whole fleet of Claude Code agents on the water. Regatta keeps score and tells you which one needs you next.</p>
       <div class="btns"><a class="btn go" href="#install">Join the race: install</a><a class="btn alt" href="#reel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4 L16 10 L6 16Z" fill="currentColor"/></svg>Watch the films</a></div>
     </div>
@@ -476,7 +497,19 @@
   </div>
 </section>
 
-<div class="wd" style="--from:#0d2a44;--to:#d9f1fa" aria-hidden="true"></div>
+<div class="wd" style="--from:#0d2a44;--to:#2d353b" aria-hidden="true"></div>
+<section class="crest on-navy" id="crest" aria-labelledby="crest-h">
+  <div class="wrap crest-in">
+    <div class="shell rv"><span class="ring" aria-hidden="true"></span><span class="ring" aria-hidden="true"></span><span class="ring" aria-hidden="true"></span><img src="assets/logo.svg" alt="The regatta icon: a gold eight-oar rowing shell with a teal coxswain, on a dark rounded square" width="300" height="300"></div>
+    <div class="say">
+      <div class="kicker rv">THE BOAT BEHIND THE NAME</div>
+      <h2 class="big rv" id="crest-h">Eight oars, one stroke</h2>
+      <p class="lede rv">The regatta icon is a rowing shell: eight oars pulling in time and a coxswain at the stern. It is the app&rsquo;s icon in your Dock and in Applications.</p>
+      <a class="btn go rv" href="https://github.com/rickykoter/seamux/blob/main/app/crates/seamux-app/icons/icon.svg">Get the icon (SVG)</a>
+    </div>
+  </div>
+</section>
+<div class="wd" style="--from:#2d353b;--to:#d9f1fa" aria-hidden="true"></div>
 <section class="stand" id="reel" aria-labelledby="reel-h">
   <div class="wrap">
     <div class="head"><div class="kicker">THE GRANDSTAND · FILMS</div><h2 class="big rv" id="reel-h">Watch the race</h2><p class="lede">Each Claude in these is a real session in a small demo repo. Only the prompts are scripted.</p></div>
