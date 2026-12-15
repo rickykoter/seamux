@@ -1,22 +1,146 @@
 # Adopting regatta
 
-How to roll regatta out, one step at a time: one person on one machine, then
-a team, then cloud sessions, then families of plans and plans shared across
-machines. Each step builds on the one before and is useful on its own. For
-what each plugin does, start with the [README](../README.md).
+regatta is MIT licensed. You can install it as it is, configure it for your
+repos, fork it and change it, or take only the ideas and build your own. This
+guide is for all four, and for the agent you send to do the work: point it
+here, tell it to adopt regatta for you, and it has a walkthrough.
+
+Each plugin has its own guide with the same shape, so an agent adopting one
+plugin reads that file and this one:
+
+| plugin | what you take | guide |
+|---|---|---|
+| deep-plan | plans you approve one increment at a time, with a gate on edits | [deep-plan/ADOPTING.md](deep-plan/ADOPTING.md) |
+| lookout | a diff beside the terminal, riskiest first, with a fresh reviewer's findings | [lookout/ADOPTING.md](lookout/ADOPTING.md) |
+| restack | rebases a stack and regenerates generated files instead of merging them | [restack/ADOPTING.md](restack/ADOPTING.md) |
+| humanize | prose with no AI tells, and a scanner for them | [humanize/ADOPTING.md](humanize/ADOPTING.md) |
+| bash-guard | refuses commands that destroy work, holds merges for you | [bash-guard/ADOPTING.md](bash-guard/ADOPTING.md) |
+| chartroom | charts kept with the repo and reviewed beside the terminal | [chartroom/ADOPTING.md](chartroom/ADOPTING.md) |
+| bosun | a read-only session that answers questions across your repos | [bosun/ADOPTING.md](bosun/ADOPTING.md) |
+| crew | the board and CLI layer under the regatta app | [crew/ADOPTING.md](crew/ADOPTING.md) |
+| seamux-mods | deep-plan drawn inside the terminal | [seamux-mods/ADOPTING.md](seamux-mods/ADOPTING.md) |
 
 ## Contents
 
-- [1. One person, one machine](#1-one-person-one-machine)
-- [2. A team](#2-a-team)
-- [3. Cloud sessions](#3-cloud-sessions)
-- [4. Families: parallel workstreams](#4-families-parallel-workstreams)
-- [5. Shared plan state](#5-shared-plan-state)
+- [For an agent sent to adopt regatta](#for-an-agent-sent-to-adopt-regatta)
+- [Pick what to take](#pick-what-to-take)
+- [Make it yours](#make-it-yours)
+- [Roll it out](#roll-it-out)
+  - [1. One person, one machine](#1-one-person-one-machine)
+  - [2. A team](#2-a-team)
+  - [3. Cloud sessions](#3-cloud-sessions)
+  - [4. Families: parallel workstreams](#4-families-parallel-workstreams)
+  - [5. Shared plan state](#5-shared-plan-state)
 - [Without the regatta app](#without-the-regatta-app)
 - [Hosts in detail](#hosts-in-detail)
 - [Machine-local overlay (crew)](#machine-local-overlay-crew)
 
-## 1. One person, one machine
+## For an agent sent to adopt regatta
+
+You were sent here to take regatta for someone and make it theirs. Work in
+this order.
+
+1. **Read first.** Read the [README](README.md) (the plugin table, Plugins and
+   Setup) and the `ADOPTING.md` of each plugin the person wants. Do not guess
+   from names: the plugins are small and their READMEs are accurate.
+2. **Ask before you decide.** Put the questions below to the person and wait
+   for the answers. Leaving a plugin or an integration off is fine; adding one
+   they did not want is not.
+3. **Work in a checkout they will keep.** The plugins run from the folder you
+   install from, so never install from a git worktree. If they want to change
+   regatta itself, fork it on their own account first and clone the fork
+   (see [Make it yours](#make-it-yours)).
+4. **Preview, then act.** Run `./install.sh --dry-run` with the flags you
+   chose, read what it would do, then run it for real. Verify with
+   `./install.sh --check`, and with `crew doctor` if crew is installed.
+5. **Stay inside what is theirs to decide.** Do not push, publish, log in to
+   anything, or put a token or key in the repo or in a `.seamux/` file
+   (integrations read the environment). Slash commands such as `/plugin` and
+   `/reload-plugins` are for the person to type.
+6. **Keep a list of what you changed**: files created, settings chosen, flags
+   used. Say so at the end, along with anything you could not check.
+
+### Ask first
+
+| question | why it matters | what the answer changes |
+|---|---|---|
+| Which plugins do you want? | Each stands alone, and most need only Claude Code and `node`. | The `--no-...` flags, and which plugin guides you read. |
+| Use it as it is, or make it yours? | Forking costs you the upgrades unless you keep merging. | [Pick what to take](#pick-what-to-take): the level you work at. |
+| Are you on macOS, and do you want the app? | crew, bosun and the regatta app are Mac-only and need `tmux`, `cargo`, `node` and the Xcode command line tools. | Whether `./install.sh --app` runs, or you take the plugins alone. |
+| Which trackers and monitors do you use: Jira, GitHub Issues, Shortcut, Beads, Datadog, Splunk, Grafana? | crew and the planner read them when turned on. | The `--with-...` flags. Leave off any you do not name. |
+| One person or a team, and do cloud sessions work in your repos? | A team commits `.seamux/` files; cloud sessions need the repo to carry the plugins. | The [roll-out](#roll-it-out) steps you take. |
+| What commands test and lint your repo, and how long do they take? | deep-plan runs reviewed recipes as a plan's checks. | The recipes in `.seamux/verify.json`. |
+| Does your repo have generated files (schemas, clients, lockfiles)? | restack regenerates them instead of merging them. | `.seamux/restack.json`. |
+| Who may close a review finding, merge, or approve? | bash-guard holds merges and approvals; lookout lets only a person close a finding by default. | Review policy, and whether any agent may close findings. |
+| Do you need a different name, or to keep your changes private? | Scripts depend on the `seamux` name for now. | Whether you fork, and what you rename (see below). |
+
+## Pick what to take
+
+| level | what you do | what you keep getting | cost |
+|---|---|---|---|
+| **Use it as it is** | `./install.sh`, then ask Claude for a "deep plan" of a real change. | Every upstream fix, with `git pull --ff-only` and `./install.sh`. | Minutes. |
+| **Configure it for your repo** | Commit your own `.seamux/verify.json`, `.seamux/restack.json`, `.seamux/lookout.json` and `.seamux/adr.json`. | The same upstream fixes. Your files are yours. | An hour per plugin. |
+| **Fork it and change it** | Fork, change a plugin's behavior, wording or defaults, run its probes. | Only what you merge from upstream. | Ongoing: you own the merges. |
+| **Take the idea** | Build your own from a plugin's design. deep-plan's [ADAPTING.md](deep-plan/ADAPTING.md) is a recipe for an equivalent skill, written as questions with the original's answers beside them. | Nothing automatic. | Days. |
+
+Most people should stop at the second level. This repo does the same to
+itself: its own [`.seamux/`](.seamux) folder holds the recipes, policy and
+lessons regatta is developed under, and is a worked example.
+
+## Make it yours
+
+Do this only if you chose to fork.
+
+1. Fork `rickykoter/seamux` on your own account and clone your fork to the
+   checkout you will keep. `./install.sh` adds that checkout as the `seamux`
+   marketplace, so the plugins run from your copy and an edit is live after
+   `/reload-plugins`. Without a forked checkout, `--github` installs the
+   published copy instead, which you cannot edit.
+2. Add the upstream as a second remote (`git remote add upstream ...`) so you
+   can merge its fixes later. Resolve each conflicting hunk by hand; do not
+   take one side's whole file.
+3. Replace what belongs to the original:
+   - [`CLAUDE.md`](CLAUDE.md) holds this project's working rules. Write your
+     own.
+   - [`.seamux/lessons.md`](.seamux/lessons.md) holds misses from this
+     project's own plans. Start your own file; the rule ids there mean
+     nothing to your repos.
+   - `docs/adr/` is this project's decision history. Keep it as reading, or
+     start your own numbering.
+   - [`tools/scrub_check.py`](tools/scrub_check.py) refuses a push that
+     carries this project's internal identifiers. Replace its patterns with
+     yours, or drop the check from CI.
+   - `LICENSE` stays as it is, with your copyright added. Keep it with every
+     copy.
+4. Names. The product is regatta, but the `seamux` command, `SEAMUX_*`
+   variables, `.seamux/` folders, the `seamux` marketplace and the
+   `seamux-mods` plugin keep their old name for now, with a fallback planned
+   for the new one ([ADR 0133](docs/adr/0133-regatta-is-the-product-s-name-in-everything-a-person-reads-t.md)).
+   Do not rename them in a fork unless you rename every consumer: the hooks,
+   the Rust crates, the probes and the installer all read them.
+5. Keep the checks. They are what makes a change safe to take:
+
+   ```sh
+   python3 tools/probes.py --changed     # only the probes your branch touches
+   python3 tools/skill_lint.py           # skill text rules
+   python3 tools/scrub_check.py          # before any push
+   ```
+
+   A change to a skill's text is held to its eval baseline
+   (`python3 tools/skill_evals.py compare <plugin> --model opus --model haiku`
+   spends real model money, so run it on purpose). `CLAUDE.md` lists every
+   probe and when to run it.
+6. Say so in your README when you publish a fork. A repository's pull request
+   or issue text is yours to write; nothing in regatta phones home.
+
+## Roll it out
+
+How to roll regatta out, one step at a time: one person on one machine, then
+a team, then cloud sessions, then families of plans and plans shared across
+machines. Each step builds on the one before and is useful on its own. For
+what each plugin does, start with the [README](README.md).
+
+### 1. One person, one machine
 
 Install from the checkout you will keep, never a git worktree:
 
@@ -39,7 +163,7 @@ station once: plan, quiz, go, build, checks, review, deliver. The first plan
 in a repo also asks to set up its check recipes in `.seamux/verify.json`.
 Those recipes are yours to review and commit.
 
-## 2. A team
+### 2. A team
 
 Each developer installs the plugins the same way. What a team adds lives in
 the repo, so everyone gets it from git:
@@ -60,7 +184,7 @@ the repo, so everyone gets it from git:
 A plan, its pages and its reviews stay on the machine that made them until
 you choose to share them (steps 3 and 5).
 
-## 3. Cloud sessions
+### 3. Cloud sessions
 
 A claude.ai/code cloud session does not install the plugins a repo enables,
 so the repo carries them. Once per repo:
@@ -98,7 +222,7 @@ What a sandbox needs to push its state: the Claude GitHub App installed on
 the repo, or GitHub reconnected in claude.ai settings. Without it the
 sandbox's git proxy answers a push with a 403, while fetching still works.
 
-## 4. Families: parallel workstreams
+### 4. Families: parallel workstreams
 
 When one goal splits into parts that can run side by side, plan it as a
 family. Each part is a child plan with its own worktree, agent and gate. The
@@ -115,10 +239,10 @@ whether its go is the parent's (`go: "parent"`).
 - The parent checks the whole once every child is in, and a family review
   reads each member's delivery.
 
-The skill's [families reference](../deep-plan/references/families.md) has
+The skill's [families reference](deep-plan/references/families.md) has
 the details.
 
-## 5. Shared plan state
+### 5. Shared plan state
 
 When a plan is worked from more than one place (a laptop and a cloud
 sandbox, two people, a family's children on different machines), set
@@ -149,8 +273,8 @@ Before you turn it on:
   `SEAMUX_STATE_SYNC` (`transitions`, `manual` or `off`) override a plan's
   setting.
 
-More in [deep-plan's README](../deep-plan/README.md#sharing-a-plans-state)
-and the skill's [sharing reference](../deep-plan/references/sharing.md#state-branches).
+More in [deep-plan's README](deep-plan/README.md#sharing-a-plans-state)
+and the skill's [sharing reference](deep-plan/references/sharing.md#state-branches).
 
 ## Without the regatta app
 
@@ -200,11 +324,11 @@ subscription. That is correct for a public package and wrong for the machine it 
 off. The overlay is how a real install keeps its own answers without either
 carrying them in the repo or losing them on the next `crew apply`.
 
-It lives at `~/.config/cmux/crew-local/` — overridable with `$CREW_LOCAL`, and
+It lives at `~/.config/cmux/crew-local/`, overridable with `$CREW_LOCAL`, and
 deliberately a **sibling** of `~/.config/cmux/crew/`, not a child. `crew apply`
 moves the whole crew tree aside when it installs a new copy from the plugin, and
 the drift check (`crew drift`) only compares the plugin root with that tree. A
-sibling therefore survives the move *and* stays silent in the check — no entry
+sibling therefore survives the move and stays silent in the check: there is no entry
 to whitelist, no `live-only` line to learn to ignore. Nothing in it is ever in
 the repo.
 
@@ -222,8 +346,8 @@ into cmux's config, which crew no longer writes, so nothing reads them now.
 `crew doctor` reports the overlay and its file count, `note`s its absence (a
 machine without one is the normal case, not a symptom), and hard-fails on two
 things that would otherwise be silent: a `crew-spec` that is present but not
-executable — `[ -x ]` makes that a no-op, the same shape as the go chip that
-sent `workspace_id` to a reader expecting `workspaceId` — and an overlay JSON
+executable (`[ -x ]` makes that a no-op, the same shape as the go chip that
+sent `workspace_id` to a reader expecting `workspaceId`), and an overlay JSON
 file that will not parse.
 
 **The trap:** `chmod +x` your `crew-spec`. A copy made with `cp` from a
@@ -235,7 +359,7 @@ For a second machine, make the directory a symlink into a private repo:
 ln -s ~/code/dotfiles-private/cmux/crew-local ~/.config/cmux/crew-local
 ```
 
-No extra code — crew resolves the path through `${CREW_LOCAL:-...}`, so a
+No extra code: crew resolves the path through `${CREW_LOCAL:-...}`, so a
 symlink is indistinguishable from a directory. There are deliberately no example
 overlay files in this repo: anything tracked under `crew/` gets copied into
 `$DEST` and compared by `drift_check`, which is noise for nothing.

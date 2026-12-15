@@ -2,6 +2,8 @@
 
 Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
+Want it for your own repo? Send your agent to [lookout's adopting guide](ADOPTING.md).
+
 > **In short**
 > - **What:** puts a diff on a page beside the terminal, files ranked by
 >   risk, and has a fresh reviewer agent file findings under their lines.
@@ -160,7 +162,7 @@ or a red check.
 
 Nobody can reach a sandbox's localhost, so there is no live page. Run
 `lookout install-repo` once and commit `.claude/` so cloud sessions have
-lookout ([docs/ADOPTING.md](../docs/ADOPTING.md#3-cloud-sessions)). There,
+lookout ([ADOPTING.md](../ADOPTING.md#3-cloud-sessions)). There,
 `lookout export-artifact` makes the review a private Artifact page,
 published only when you say yes, and `lookout pull` brings your comments
 and closes back.

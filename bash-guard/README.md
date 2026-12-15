@@ -2,6 +2,8 @@
 
 Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
 
+Want it for your own repo? Send your agent to [bash-guard's adopting guide](ADOPTING.md).
+
 > **In short**
 > - **What:** refuses Bash commands that destroy work or rewrite shared history, says what a refused git command would have done, and holds PR merges and approvals for you.
 > - **Use it:** nothing to invoke. It runs on every Bash and file-write tool call once the plugin is on.

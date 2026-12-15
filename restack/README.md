@@ -2,6 +2,8 @@
 
 Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
+Want it for your own repo? Send your agent to [restack's adopting guide](ADOPTING.md).
+
 > **In short**
 > - **What:** rebases a stack of branches onto a moved base and regenerates checked-in generated files (schemas, clients, lockfiles) instead of making you merge them. Then it runs the staleness and breaking-change checks CI would run, and stops before the push.
 > - **Use it:** ask Claude to "restack this", or run `restack run` yourself.

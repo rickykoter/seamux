@@ -2,6 +2,8 @@
 
 Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
+Want it for your own repo? Send your agent to [deep-plan's adopting guide](ADOPTING.md).
+
 > **In short**
 > - **What:** the agent plans a change with you before it writes any code,
 >   then works through it one increment at a time. Each increment needs your

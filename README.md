@@ -3,22 +3,28 @@
 regatta helps you run many Claude Code agents at once and keep track of them.
 It is a set of Claude Code plugins. Take the one you came for, or all of them.
 
+> **Want to steal it?** Send your agent to [ADOPTING.md](ADOPTING.md). It
+> walks an agent through what to ask you first, how much of regatta to take,
+> how to fit it to your repo and how to keep a fork of your own. Each plugin
+> has its own guide, linked in the table below: take one skill without the
+> rest.
+
 regatta was called seamux, and the names that scripts and installs depend on
 still say so: the `seamux` command, `SEAMUX_*` variables, a repo's `.seamux/`
 folder, the seamux marketplace and repo, and the seamux-mods plugin. They
 change in a later step, with a fallback for the old name
 ([ADR 0133](docs/adr/0133-regatta-is-the-product-s-name-in-everything-a-person-reads-t.md)).
 
-| plugin | what it does | runs on |
-|---|---|---|
-| **crew** | A board in the regatta app's Dock that ranks your worktrees by which one needs you next. | macOS, with the regatta app |
-| **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | anywhere Claude Code runs |
-| **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | anywhere Claude Code runs |
-| **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs |
-| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | anywhere Claude Code runs |
-| **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | anywhere Claude Code runs |
-| **bosun** | A skill for the Bosun, a read-only Claude session the regatta app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the regatta app on tmux |
-| **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ |
+| plugin | what it does | runs on | adopt |
+|---|---|---|---|
+| **crew** | A board in the regatta app's Dock that ranks your worktrees by which one needs you next. | macOS, with the regatta app | [guide](crew/ADOPTING.md) |
+| **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | anywhere Claude Code runs | [guide](deep-plan/ADOPTING.md) |
+| **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | anywhere Claude Code runs | [guide](restack/ADOPTING.md) |
+| **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs | [guide](lookout/ADOPTING.md) |
+| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | anywhere Claude Code runs | [guide](humanize/ADOPTING.md) |
+| **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | anywhere Claude Code runs | [guide](chartroom/ADOPTING.md) |
+| **bosun** | A skill for the Bosun, a read-only Claude session the regatta app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the regatta app on tmux | [guide](bosun/ADOPTING.md) |
+| **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ | [guide](seamux-mods/ADOPTING.md) |
 
 deep-plan and lookout don't need the regatta app. They serve their own pages in Claude
 desktop or a terminal, a repo can carry them into claude.ai/code cloud
@@ -53,7 +59,7 @@ cd ~/code/seamux && ./install.sh
 
 Then ask Claude for a "deep plan" of any change. [Setup](#setup) has the
 details and the options. Rolling it out to a team, or to cloud sessions?
-Read [docs/ADOPTING.md](docs/ADOPTING.md).
+Read [ADOPTING.md](ADOPTING.md).
 
 **Setting up with an agent?** Point it at
 [Install or update with an agent](#install-or-update-with-an-agent). It
@@ -230,7 +236,7 @@ Each copies its plugin into `.claude/skills/<plugin>/` and merges its hooks
 into `.claude/settings.json`. The hooks run only in a cloud session (or with
 `SEAMUX_REPO_HOOKS=1`), so your own machine keeps using the installed
 plugins, and `install-repo --check` says when the repo's copy is behind.
-[docs/ADOPTING.md](docs/ADOPTING.md) covers the rollout, including what a
+[ADOPTING.md](ADOPTING.md) covers the rollout, including what a
 cloud session needs to push.
 
 <!-- TODO(film): a short film of where deep-plan and lookout run (a regatta pane, a desktop browser, a terminal link, a cloud session) is still to be recorded; the old one showed the old UI and the old name. -->
@@ -880,7 +886,7 @@ describes. The other plugins don't.
 Without the app there is nothing more to install: deep-plan and lookout serve their
 own pages, as [Where it runs](#where-it-runs) describes. A repo that cloud sessions work in
 runs `deep-plan install-repo` and `lookout install-repo` once and commits
-`.claude/`; [docs/ADOPTING.md](docs/ADOPTING.md) walks through it.
+`.claude/`; [ADOPTING.md](ADOPTING.md) walks through it.
 
 [Orca](https://orca.dev) runs the real `claude` binary in each worktree's
 terminal and in its agent panes, so it loads the plugins you installed with
@@ -1078,7 +1084,8 @@ Read these before you rely on regatta.
 | `crew/claude/` | the status line, and the settings merge `crew apply` runs |
 | `seamux-mods/` | optional plugin: deep-plan drawn in the terminal (see its `README.md`) |
 | `app/` | the regatta app and the `seamux` CLI: a cargo workspace (`crates/seamux-app`, the Tauri window; `crates/seamux-cli`; the crew ports) and the pages in `ui/`; built by `./install.sh --app` |
-| `docs/` | the team rollout guide (`ADOPTING.md`), the public-release checklist (`RELEASE-PREP.md`), dev history, test notes, ADRs and README images; not installed |
+| `ADOPTING.md` | the guide for taking regatta as your own: what to ask first, how much to take, how to fork it and roll it out; each plugin has its own `ADOPTING.md` |
+| `docs/` | the public-release checklist (`RELEASE-PREP.md`), dev history, test notes, ADRs and README images; not installed |
 | `docs/SYNCING.md` | who owns which path, and how a change moves between the repo and your machine |
 | `tools/scrub_check.py` | refuses internal identifiers in tracked files; the first step in CI |
 | `tools/skill_lint.py` | holds every root SKILL.md and its `references/` to Anthropic's authoring rules; CI runs it after the scrub |

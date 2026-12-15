@@ -1,7 +1,7 @@
 // `install-repo`: put this plugin into a repository's own .claude/, for the
 // sessions that never load a repo's enabledPlugins (claude.ai/code cloud
 // sessions). What carries over there is the repo's .claude/settings.json
-// hooks and its .claude/skills (docs/ADOPTING.md, "Cloud sessions"), so:
+// hooks and its .claude/skills (ADOPTING.md, "Cloud sessions"), so:
 //
 //   .claude/skills/<plugin>/   the plugin, minus its probes, evals and dev
 //                              tools: SKILL.md and references for the skill,
@@ -23,7 +23,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 
-const SKIP = new Set(["probe.mjs", "evals", "tools", "node_modules", ".DS_Store", "DEVELOPING.md", "ADAPTING.md", ".install.json"]);
+const SKIP = new Set(["probe.mjs", "evals", "tools", "node_modules", ".DS_Store", "DEVELOPING.md", "ADAPTING.md", "ADOPTING.md", ".install.json"]);
 const GUARD = '[ "$CLAUDE_CODE_REMOTE" = true ] || [ "$SEAMUX_REPO_HOOKS" = 1 ] || exit 0;';
 
 const sha = buf => crypto.createHash("sha256").update(buf).digest("hex");

@@ -160,7 +160,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Split terminal under a chat, and Send to Claude | chat_shell.ts, ADR 0140 | S-app-chat-drawer |
 | Pane chips `[plan]` / `[outside]`; links open in VS Code, Dock, PR hover cards | panechips.ts, panelinks.ts | S-app-dock (card) |
 
-## Team rollout (docs/ADOPTING.md)
+## Team rollout (ADOPTING.md)
 
 | feature | source | shot |
 |---|---|---|
