@@ -706,7 +706,16 @@ export class ChatView {
     this.box.placeholder = "Message Claude";
     this.box.setAttribute("aria-label", "Message Claude");
     this.box.addEventListener("chips", () => this.drawSend());
-    this.box.addEventListener("input", () => {
+    this.box.addEventListener("input", (e) => {
+      // A leading `!` that did not arrive as a keypress (paste, IME) still
+      // turns command mode on, and stays out of the command. A `!` typed
+      // before existing text is left alone.
+      const t = (e as InputEvent).inputType;
+      if (!this.cmdMode && !this.box.disabled && (t === "insertFromPaste" || t === "insertCompositionText") && /^!\s*\S/.test(this.box.value)) {
+        const rest = this.box.value.replace(/^!\s*/, "");
+        this.setCmd(true);
+        this.box.value = rest;
+      }
       this.drawSend();
       this.grow();
       this.drawSlash();
@@ -1738,7 +1747,7 @@ export class ChatView {
       case "user": {
         const d = el("div", "chat-msg-u");
         if (it.sender !== "you") d.append(el("span", "chat-from", `from ${it.sender}`));
-        d.append(el("div", "chat-bubble", it.text), ...(this.ext.user?.(it) ?? []));
+        d.append(mdInto(el("div", "chat-bubble md"), it.text), ...(this.ext.user?.(it) ?? []));
         return d;
       }
       case "text": {
