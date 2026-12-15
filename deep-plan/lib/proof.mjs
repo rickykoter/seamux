@@ -53,7 +53,10 @@ export function buildProof(slug, out, runs, { title = "", scenarios = null } = {
 // Their steps, acceptance and hint are never in it. Copies the video and
 // screenshots into out and adds their names to files. A video past
 // PROOF_VIDEO_MAX is left out with a line saying so.
-const score = n => (typeof n === "number" ? n.toFixed(2) : "–");
+// A checklist scenario reads "4 of 5", one with a free expectation its
+// number to two places.
+const score = n => (n && Number.isInteger(n.met) && Number.isInteger(n.of) ? `${n.met} of ${n.of}`
+  : typeof n === "number" ? n.toFixed(2) : n && typeof n.score === "number" ? n.score.toFixed(2) : "–");
 export const PROOF_VIDEO_MAX = 10 * 1024 * 1024;
 export { clock };
 const mb = n => `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -65,16 +68,16 @@ export function scenariosPart(out, { v, threshold, items }, files) {
   const th = typeof threshold === "number" ? threshold : v.threshold;
   const passed = items.filter(x => x.passed !== false).length;
   const parts = ["#### Scenarios", "",
-    `Judged by ${mdText(v.model || "the judge")} on ${at}: ${passed} of ${items.length} at or above ${score(th)}.`, "",
+    `Judged by ${mdText(v.model || "the judge")} on ${at}: ${passed} of ${items.length} ${items.every(x => Number.isInteger(x.of)) ? "held every check" : items.some(x => Number.isInteger(x.of)) ? `passed (a checklist on every check, the others at or above ${score(th)})` : `at or above ${score(th)}`}.`, "",
     "| | Scenario | Score | Harness |", "|---|---|---|---|",
-    ...items.map(x => `| ${mdText(x.id)} | ${mdText(x.title)} | ${score(x.score)} | ${mdText(x.harness || "default")} |`), ""];
+    ...items.map(x => `| ${mdText(x.id)} | ${mdText(x.title)} | ${score(x)} | ${mdText(x.harness || "default")} |`), ""];
   // Each scenario folds under its title and score, so the table stays the
   // page's summary; one below the threshold starts open. Its title marks
   // what the judge kept, by kind and count.
   for (const x of items) {
     const low = x.passed === false;
     const marks = KIND_MARKS.filter(([k]) => x.kinds && x.kinds[k] > 0).map(([k, m]) => `${m} ${x.kinds[k]}`).join(" ");
-    parts.push(`<details${low ? " open" : ""}>`, `<summary>${htmlText(x.id)}: ${htmlText(x.title)} (${score(x.score)}${low ? `, below ${score(th)}` : ""})${marks ? ` ${marks}` : ""}</summary>`, "");
+    parts.push(`<details${low ? " open" : ""}>`, `<summary>${htmlText(x.id)}: ${htmlText(x.title)} (${score(x)}${low ? (Number.isInteger(x.of) ? ", missed a check" : `, below ${score(th)}`) : ""})${marks ? ` ${marks}` : ""}</summary>`, "");
     if (x.reason) parts.push(mdText(x.reason.length > 1200 ? x.reason.slice(0, 1200) + "…" : x.reason), "");
     const safe = String(x.id).replace(/[^a-z0-9._-]+/gi, "_");
     // A still's time is shown only beside the video it points into.

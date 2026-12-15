@@ -6722,7 +6722,13 @@ function scenariosCmd(args, flags) {
     // Titles, scores, causes and earlier scores: never a reason or a step.
     const prior = SCN.scoresBefore(slug, v, 2);
     // How many files back each score, never which: the builder sees the count.
-    const scores = v ? (v.scores || []).map(s => ({ id: s.id, title: s.title, score: s.score, ...(s.cause ? { cause: s.cause } : {}),
+    // A checklist's met, of and pass, and the labels of the checks it
+    // missed: the builder may see a label, never its expectation.
+    const th = v && v.threshold != null && Number.isFinite(Number(v.threshold)) ? Number(v.threshold) : SCN.DEFAULT_THRESHOLD;
+    const scores = v ? (v.scores || []).map(s => ({ id: s.id, title: s.title, score: s.score,
+      ...(Array.isArray(s.checks) ? { met: s.met, of: s.of, pass: s.pass === true,
+        missed: s.checks.filter(c => !c.met).map(c => ({ id: c.id, label: c.label || "", ...(c.cause ? { cause: c.cause } : {}) })) } : {}),
+      ...(s.cause ? { cause: s.cause } : {}),
       evidence: (s.evidence || []).length, before: prior[s.id] || [] })) : [];
     if (flags.json) {
       process.stdout.write(JSON.stringify({ slug, count: t ? t.count : 0, titles: t ? t.titles : [], writtenAt: t ? t.writtenAt : "",
@@ -6736,9 +6742,11 @@ function scenariosCmd(args, flags) {
       const s = scores.find(y => y.id === x.id);
       const before = s ? s.before : [];
       const waits = !s && v && (v.waiting || []).includes(x.id);
-      say(`  ${s ? s.score.toFixed(2) : waits ? "wait" : "  - "}  ${x.id}  ${x.title}  (from increment ${x.from || 1})${s && s.cause && s.score < v.threshold ? `  [${s.cause}]` : ""}` +
-        (before.length ? `  (before: ${before.map(n => n.toFixed(2)).join(" ")})` : "") +
+      const low = s && !SCN.passAt(s, th);
+      say(`  ${s ? SCN.scoreText(s) : waits ? "wait" : "  - "}  ${x.id}  ${x.title}  (from increment ${x.from || 1})${low && s.cause ? `  [${s.cause}]` : ""}` +
+        (before.length ? `  (before: ${before.map(SCN.scoreText).join(" · ")})` : "") +
         (s && s.evidence ? `  (${s.evidence} evidence file${s.evidence === 1 ? "" : "s"})` : ""));
+      if (low && s.missed) for (const c of s.missed) say(`        missed ${c.id}  ${c.label}${c.cause && c.cause !== s.cause ? `  [${c.cause}]` : ""}`);
     }
     if (v) say(`last judged ${String(v.at).slice(0, 16).replace("T", " ")} on ${String(v.head || "").slice(0, 8)}: ${v.pass ? "passed" : "not passed"} at ${v.threshold}` +
       (v.took ? `, in ${SCN.took(v.took.total)}` : "") +
@@ -6753,6 +6761,22 @@ function scenariosCmd(args, flags) {
   if (sub === "revise") {
     if (!st) die(`no plan ${slug}`);
     if (!SCN.readScenarios(slug)) die(`no scenarios for ${slug} yet: deep-plan scenarios write ${slug}`);
+    // --checklist: the writer proposes a checklist for each scenario that
+    // still has one free expectation, as revisions the person answers.
+    if (more.includes("--checklist")) {
+      const now = SCN.revisionState(slug);
+      if (now.stale) { for (const l of staleLines(slug, now)) say(l); say(`answer those first; then deep-plan scenarios revise ${slug} --checklist`); return; }
+      if (!SCN.unsplit(slug).length) { say(`every scenario of ${slug} has a checklist, or one was declined or already proposed at its current text: nothing to split`); return; }
+      console.error(`deep-plan: the writer splits ${slug}'s scenarios into checklists (a headless run, with its own tokens)…`);
+      const r = SCN.proposeChecklists(slug, { root: st.root, model: opt("--model"), again: true });
+      if (r.error) die(r.error);
+      const fresh = readState(slug);
+      if (fresh) { log1(fresh, `scenarios: the writer proposed ${r.changes} checklist split(s)`); writeState(fresh); }
+      if (!r.changes) { say(`the writer proposed no usable split for ${r.left} scenario(s): they keep one expectation and their 0 to 1 score`); return; }
+      for (const l of staleLines(slug, SCN.revisionState(slug))) say(l);
+      if (r.left) say(`  ${r.left} scenario(s) got no usable split and keep one expectation`);
+      return;
+    }
     const before = SCN.revisionState(slug);
     if (!before.stale) { say(`${slug}'s scenarios are current: no amend since they were last written or answered`); return; }
     // Proposals already wait: they are the person's to answer, never redrawn
@@ -6839,8 +6863,8 @@ function scenariosCmd(args, flags) {
     const recipe = { id: `scenario-${slug}-${id}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 60), kind: "e2e",
       // The path is quoted: the folder is the person's and the name the judge's.
       run: `${runner(main)} ${shq(`${relPosix}/${main}`)}`, match: [`${relPosix}/**`], default: false,
-      note: `${sc.title}: promoted from ${slug}'s scenario ${id}, scored ${p.score.toFixed(2)} on ${String(p.head).slice(0, 8)} (${String(p.at).slice(0, 10)})` };
-    say(`copied ${names.length} script(s) from ${slug}'s scenario ${id} (the run of ${String(p.at).slice(0, 16).replace("T", " ")}, scored ${p.score.toFixed(2)}) to ${relPosix}/:`);
+      note: `${sc.title}: promoted from ${slug}'s scenario ${id}, scored ${SCN.scoreText(p)} on ${String(p.head).slice(0, 8)} (${String(p.at).slice(0, 10)})` };
+    say(`copied ${names.length} script(s) from ${slug}'s scenario ${id} (the run of ${String(p.at).slice(0, 16).replace("T", " ")}, scored ${SCN.scoreText(p)}) to ${relPosix}/:`);
     for (const n of names) say(`  ${relPosix}/${n}`);
     say(`a recipe to add to .seamux/verify.json (yours to review and commit):`);
     say(JSON.stringify(recipe, null, 2));
@@ -6984,8 +7008,9 @@ function scenarioSummary(slug) {
   const th = v && v.threshold != null && Number.isFinite(Number(v.threshold)) ? Number(v.threshold) : SCN.DEFAULT_THRESHOLD;
   return {
     count: t.count,
-    last: v ? { at: v.at, pass: !!v.pass, full: !!v.full, threshold: th, met: scores.filter(s => s.score >= th).length, total: scores.length,
-      failing: scores.filter(s => s.score < th).map(s => ({ id: s.id, title: s.title, score: s.score })) } : null,
+    last: v ? { at: v.at, pass: !!v.pass, full: !!v.full, threshold: th, met: scores.filter(s => SCN.passAt(s, th)).length, total: scores.length,
+      failing: scores.filter(s => !SCN.passAt(s, th)).map(s => ({ id: s.id, title: s.title, score: s.score,
+        ...(Array.isArray(s.checks) ? { met: s.met, of: s.of } : {}) })) } : null,
     waiting: r.stale ? r.waiting : 0,
     // After an amend the writer proposed nothing new, and the person
     // confirms the scenarios as they are.
@@ -8538,6 +8563,7 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   scenarios write|judge <slug> --engine root  with the plan root's own deep-plan, never
                                               moving the shared engine pointer
   scenarios revise <slug>                     after an amend, the writer proposes revisions
+  scenarios revise <slug> --checklist         the writer proposes checklists for scenarios with one free expectation
                                               for the person to answer on the page
   scenarios show|edit <slug>                  the person's: open the keyed page, or an editor
   scenarios promote <slug> <id> --to <dir>    the person's: copy a passing run's judge scripts

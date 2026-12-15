@@ -3,6 +3,7 @@
 ## Contents
 
 - [What a scenario is](#what-a-scenario-is)
+  - [Checklists](#checklists)
 - [Writing them](#writing-them)
 - [What the building session sees](#what-the-building-session-sees)
 - [The judge](#the-judge)
@@ -32,7 +33,8 @@ A deliverable asks for them with a check of kind `scenarios`:
 ```
 
 It names no recipe or command, one per deliverable. `threshold` (0 to 1) is
-the score every scenario must meet; left out, it is the repo's
+the score every scenario with one free expectation must meet (a
+checklist passes only when every check holds); left out, it is the repo's
 `.seamux/scenarios.json` `threshold`, else 0.8. A repo policy may require
 one (`scenarios.require` in `.seamux/policy.json`, limited to some files by
 `scenarios.paths`), and render refuses a plan that ship would act on alone
@@ -46,6 +48,41 @@ judged by its own code. `deep-plan scenarios write <slug> --engine root` and
 moves the shared engine pointer, and a root with no deep-plan of its own is
 refused with why. The verdict records which deep-plan judged and at what
 commit; `scenarios list` and the page say when it was the branch's own.
+
+### Checklists
+
+A scenario's expectations are a checklist: 3 to 6 checks, each a yes or
+no. A check has an id (`e1` to `e9`), a short label of at most 60
+characters, and its expectation. The writer fixes the checks when it
+writes the scenario, and the person can edit, add or drop them on the
+page. The judge answers each check by id, met or missed, with the
+evidence that backs it. A scenario passes only when every check holds,
+so a checklist's verdict reads "4 of 5" and the threshold plays no part
+in it.
+
+The builder may see a label, never its expectation. So a label says
+which part of the story a check covers ("one row per agent") without
+saying what a pass looks like. Validation refuses a label that repeats
+six or more words in a row from its own expectation, and the writer's
+labels are cut back to `check e<n>` when they do.
+
+A scenario has either checks or one free `expect`, never both. One with a
+free expectation keeps the old 0 to 1 score against the threshold. That
+is how scenarios written before checklists still work, and how one stays
+whose split the person turned down (it then shows "no checklist").
+
+**Splitting an old scenario.** When a scenarios check finds a due
+scenario with one free expectation that the person has not turned down,
+the writer proposes splitting it into a checklist before anything is
+judged. The check gives no verdict, does not count toward the retry
+cap, and prints the titles waiting, as after an amend. The person
+answers on the page: accept and the scenario judges by its checks from
+then on, reject and it keeps its one expectation and its score.
+`deep-plan scenarios revise <slug> --checklist` asks the writer at once.
+A scenario the writer could not split is not asked about again until its
+text changes. When the writer itself does not finish, the scenarios are
+judged as they are, and check runs do not ask it again for a day;
+`scenarios revise --checklist` asks it at once. Closed plans are never touched.
 
 ### Which increment a scenario belongs to
 
@@ -104,7 +141,9 @@ the page then says no basis was given.
 
 `deep-plan scenarios list <slug>` gives the count, the titles and each
 one's `from` increment, the last
-scores with each failing one's cause, each scenario's two scores before
+scores with each failing one's cause (a checklist reads "4 of 5", with
+the label of each missed check and that check's cause when it differs),
+each scenario's two scores before
 those (of its current wording only), how many evidence files back each
 score, and how long the last run took. That is all. A score that moved on runs where nothing the scenario tests
 changed may be the judge's noise; a drop right after your change is yours
@@ -151,12 +190,24 @@ is expensive, so it runs detached; `check wait` follows it. It:
    cannot push, run gh or change remotes. On macOS it runs under a
    sandbox profile, so nothing it starts can signal a process outside it
    ([What a run cannot touch](#what-a-run-cannot-touch));
-5. scores each scenario from 0 to 1, tags it `ui` or `cli`, and lists the
-   evidence it kept for it ([Evidence](#evidence)); the check passes when
-   every one meets the threshold.
+5. answers each check of a checklist met or missed, with the evidence that
+   backs it, or scores a scenario with one free expectation from 0 to 1.
+   It tags each `ui` or `cli` and lists the evidence it kept
+   ([Evidence](#evidence)). The check passes when every checklist held
+   every check and every other scenario met the threshold.
+
+A check counts as met only when the judge kept evidence for it in that
+scenario's own folder of the evidence run (a file in `s6/` backs nothing
+for `s7`), and a `ui` scenario needs a screenshot. A check claimed without
+that is missed as `unbacked`. A check, or a scenario, the judge's answer
+left out is missed as `unscored`. Neither is the change's fault, and a
+rerun may answer it. The saved score stays a number from 0 to 1 (met over
+the number of checks) beside `met`, `of`, `pass` and each check's answer
+(ADR 0141, ADR 0142).
 
 What the check prints is all the building session gets: each scenario's
-title and score, a failing one's cause, how long each phase took (setup,
+title and score, a failing one's cause, the label of each check it
+missed, how long each phase took (setup,
 ready, judge, teardown, summed over the harnesses) and what the judge cost, and a hint under a failing one only
 when the person allowed that hint. The judge's reasons and transcript stay
 sealed.
@@ -166,10 +217,11 @@ On a second miss in a row there is one more line. With each score below
 with no steps and no expectations. When a scenario falls short and the
 newest earlier run also had it below the threshold, with the same text,
 its saw line prints under it. The first miss shows no saw line, and a run
-where the scenario was not judged (`start` or `unscored`) does not count as
-a miss. The engine
+where the scenario was not judged (`start`, `unscored` or `unbacked`)
+does not count as a miss. The engine
 cuts the line at 200 characters and drops it when it repeats six or more
-words in a row from the scenario's steps or expectation. The person's page
+words in a row from the scenario's steps, expectation or any check's
+expectation. The person's page
 shows every saw line and whether the builder was shown it.
 
 ### What a run cannot touch
@@ -216,15 +268,18 @@ The cause is the judge's word for why a scenario fell short:
   `world` when what fell short was the world it was given (a mock or the
   demo data lacked the case, a fixture was missing); the engine then
   records `harness` in place of `product` or no cause. A `scenario` cause
-  stands, and so does `unscored`.
+  stands, and so do `unscored` and `unbacked`.
 - `scenario`: the scenario asks for something the change could not be
   expected to do as written.
 
 Two are deep-plan's own: `start`, when the harness's setup or server did
 not come up so no judge ran (the check prints the log's tail; the change
-may be what broke it), and `unscored`, when the judge returned no score
-for a scenario, or scored it at or above the threshold without the
-evidence the next section asks for.
+may be what broke it), `unscored`, when the judge returned no answer for a scenario or for
+one of its checks, and `unbacked`, when it said a scenario or a check
+held but kept no evidence for it in that scenario's own folder, as the
+next section asks. A checklist's cause is the judge's when it saw a
+check miss, else `unbacked`, else `unscored`; each missed check carries
+its own.
 
 Every failed run counts toward the retry cap, whatever its cause: the
 checkout is the builder's, so a judge it could talk into saying `harness`
@@ -234,7 +289,9 @@ must not buy it free retries.
 
 A retry judges less. When the newest run that judged anything did not
 pass, the next check run judges only the scenarios that fell short there,
-were left unscored, were edited since, or are new. It carries the other
+were left unscored or unbacked, were edited since, or are new. A checklist
+that missed any check is judged again whole: only a scenario that passed
+(every check held) is carried. It carries the other
 scores from that run, each marked with the commit it was judged on. A first
 run, a run after a pass, and a run after a harness that never came up judge
 every scenario.
@@ -295,7 +352,9 @@ commands and their output) and lists its files with a note on each.
 deep-plan keeps only listed paths that are regular files inside the
 folder and that the sealed copy below holds. A score at or above the
 threshold with none left, with no kind, or a `ui` score with no picture
-among them, counts as `unscored` (0). A `ui` pass with no video keeps its
+among them, counts as `unbacked` (0). For a checklist the same holds
+check by check: a check is met only with evidence of its own kept in
+the scenario's folder. A `ui` pass with no video keeps its
 score and is marked `noVideo`; `check run` counts those, and the page says
 so. A still's `at` is kept when it is a number from 0 and the scenario kept
 a video (with more than one, the still names its own in `video`);
@@ -497,7 +556,9 @@ additions the amendments force. When it proposes none, the scenarios are
 current again and the judging goes on. When it proposes some, the check
 gives no verdict and does not count toward the retry cap. It prints the
 existing titles the proposals touch and how many are new, never their
-text. `deep-plan scenarios revise <slug>` runs the writer at once.
+text. A proposal can give a scenario a new checklist, and an edit to a
+scenario's checks counts as an edit to its text, so its verdicts start
+over. `deep-plan scenarios revise <slug>` runs the writer at once.
 
 The person answers on the scenarios page. Accept applies a proposal as
 their own edit, reject drops it, and "Keep them all as they are" drops every
@@ -512,7 +573,8 @@ last `done`, `deliver` and ship wait too.
 ## When a scenarios check fails
 
 Read the titles, scores and causes, and any hint or saw line. On
-`product`, fix the behavior the title names; on a repeat miss, the saw
+`product`, fix the behavior the title names, and for a checklist the
+missed check's label says which part; on a repeat miss, the saw
 line says what the judge observed, so fix toward the behavior it shows
 missing rather than guessing again. On `harness`, file a `deep-plan note` on what the
 harness lacks: `.seamux/scenarios.json` and any mock it serves are the

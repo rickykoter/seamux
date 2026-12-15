@@ -10599,13 +10599,13 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     lj.count === 2 && lj.last && lj.last.pass === true && lj.last.scores[1].score === 0.75 && lj.access >= 12 && !/reason|SECRET/.test(r.stdout));
   ok("scenarios: list shows each scenario's earlier scores, skipping a run with no verdict, and the run's time",
     JSON.stringify(lj.last.scores[1].before) === "[0.3,0.3]" && typeof lj.last.took.total === "number" &&
-    /0\.75 {2}s2 {2}A dead letter is kept {2}\(from increment 1\) {2}\(before: 0\.30 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
+    /0\.75 {2}s2 {2}A dead letter is kept {2}\(from increment 1\) {2}\(before: 0\.30 · 0\.30\)/.test(sc("scenarios", "list", "scn-a").stdout) &&
     /last judged [^\n]*, in \d+s/.test(sc("scenarios", "list", "scn-a").stdout), r.stdout);
 
   scores([{ id: "s1", score: 1, reason: "ok" }]);
   r = sc("scenarios", "judge", "scn-a");
   ok("scenarios judge: a scenario the judge left unscored fails as 0, tagged unscored, with what that means (f5)",
-    r.status !== 0 && /0\.00 {2}s2 {2}A dead letter is kept {2}\[unscored\]/.test(r.stdout) && /unscored: the judge returned no score/.test(r.stdout), r.stdout);
+    r.status !== 0 && /0\.00 {2}s2 {2}A dead letter is kept {2}\[unscored\]/.test(r.stdout) && /unscored: the judge returned no answer for it/.test(r.stdout), r.stdout);
   ok("scenarios judge: deep-plan scenarios judge is always a full run, even after a pass that carried",
     /run the outbox twice/.test((calls().pop() || {}).prompt) && !/carried/.test(r.stdout) &&
     JSON.parse(fs.readFileSync(path.join(SEALED, "scn-a", "verdicts.json"), "utf8")).last.full === true, r.stdout);
@@ -10856,10 +10856,10 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       { id: b, score: 0.9, reason: "R-GONE", evidence: [{ path: `${b}/never-saved.log` }, { path: "../../../../etc/hosts" }, { path: "/etc/hosts" }] }]);
     r = sc("scenarios", "judge", "scn-a");
     v = vlast();
-    ok("scenarios evidence: a ui pass with no screenshot, and a pass whose files are missing or outside the folder, count as unscored",
-      r.status !== 0 && new RegExp(`0\\.00 {2}${a} [^\\n]*\\[unscored\\]`).test(r.stdout) && new RegExp(`0\\.00 {2}${b} [^\\n]*\\[unscored\\]`).test(r.stdout) &&
+    ok("scenarios evidence: a ui pass with no screenshot, and a pass whose files are missing or outside the folder, count as unbacked, apart from unscored",
+      r.status !== 0 && new RegExp(`0\\.00 {2}${a} [^\\n]*\\[unbacked\\]`).test(r.stdout) && new RegExp(`0\\.00 {2}${b} [^\\n]*\\[unbacked\\]`).test(r.stdout) &&
       /kept no screenshot for this ui score[^]*R-NOPIC/.test(v.scores[0].reason) && /kept no evidence for this score/.test(v.scores[1].reason) &&
-      !v.scores[1].evidence && /without the evidence it saved/.test(r.stdout), r.stdout + JSON.stringify(v.scores));
+      !v.scores[1].evidence && /unbacked: the judge said it held but kept no evidence for it in that scenario's own folder/.test(r.stdout), r.stdout + JSON.stringify(v.scores));
     scores([{ id: a, score: 1, reason: "R-OK", kind: "ui", files: { [`${a}/shot.png`]: PNG, [`${a}/page.html`]: "<script>alert(1)</script>" } },
       { id: b, score: 0.3, reason: "R-LOW", cause: "product", evidence: [] }]);
     r = sc("scenarios", "judge", "scn-a");
@@ -11094,7 +11094,7 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   inNode(`S.saveScenarios("hn", { slug: "hn", version: 1, scenarios: [
     { id: "s1", title: "Plain one", body: "b" }, { id: "s2", title: "On web", body: "b", harness: "web" },
     { id: "s3", title: "Also on web", body: "b", harness: "web" }, { id: "s4", title: "On broken", body: "b", harness: "broken" },
-    { id: "s5", title: "On a missing one", body: "b", harness: "nope" }] }, { by: "writer" }); S.pageKey("hn"); console.log("1")`);
+    { id: "s5", title: "On a missing one", body: "b", harness: "nope" }].map(x => ({ ...x, checklist: "declined" })) }, { by: "writer" }); S.pageKey("hn"); console.log("1")`);
   const r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "hn", "--threshold", "0.8"], { encoding: "utf8", env: HENV, cwd: R });
   const calls = fs.existsSync(FLOG) ? fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
   const v = JSON.parse(fs.readFileSync(path.join(SEALED, "hn", "verdicts.json"), "utf8")).last;
@@ -11665,7 +11665,7 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   const w = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
   ok("basis: the writer is asked for word-for-word plan quotes, and its schema requires them",
     r.status === 0 && /basis: 1 to 4 sentences from the plan that the expectations rest on, each copied word for word/.test(w.prompt) &&
-    /"required":\["id","title","body","expect","basis"\]/.test(w.schema), w.schema + r.stderr);
+    /"required":\["id","title","body","checks","basis"\]/.test(w.schema), w.schema + r.stderr);
   ok("basis: the writer's prompt keeps scenarios to the plan: no invented detail or names, nothing a non-goal rules out, nothing the harness cannot run",
     /Add no detail the plan does not give/.test(w.prompt) && /Name no command, flag, function, file or page unless the plan names it/.test(w.prompt) &&
     /nothing that a non-goal rules out/.test(w.prompt) && /Write nothing the harness description says it cannot run/.test(w.prompt));
@@ -11705,6 +11705,308 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   ok("basis: the reviser is given the same rules and asked for quotes, and accepting its edit applies its basis",
     rv.x && rv.x.changes === 1 && JSON.stringify(rv.basis) === '["A failed delivery tries again."]' && /Name no command, flag, function, file or page/.test(rp.prompt) &&
     /gives basis: 1 to 4 sentences from the live plan/.test(rp.prompt), JSON.stringify(rv));
+}
+
+// Checklists: a scenario's 3 to 6 checks, each a label the builder may see
+// and an expectation it never sees; the writer drafts them, and splits a
+// scenario written with one free expectation as a revision the person
+// answers. Stands alone: its own root, sealed folder and fake writer.
+if (want("scenarios: checklists in the document, the writer and the reviser")) {
+  const R = path.join(TMP, "ck-root"), SEALED = path.join(TMP, "ck-sealed"), OUT = path.join(TMP, "ck-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "a"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FLOG = path.join(OUT, "calls.jsonl"), FSPLIT = path.join(OUT, "split.json"), FREV = path.join(OUT, "revise.json");
+  const FAKE = path.join(TMP, "ck-claude");
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ prompt: input, schema: args[args.indexOf("--json-schema") + 1] || "" }) + "\\n");
+let out;
+if (/You turn acceptance scenarios into checklists/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FSPLIT)}, "utf8"));
+else if (/You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREV)}, "utf8"));
+else out = { scenarios: [
+  { id: "s1", title: "Checked", body: "b1", basis: ["the outbox table already records status per row"], checks: [
+    { id: "e1", label: "one row per retry", expect: "the outbox holds exactly one row after two runs" },
+    { id: "e2", label: "the worker logs the second run as a retry of the first", expect: "the worker logs the second run as a retry of the first" },
+    { label: "status kept", expect: "the row's status reads sent" }] },
+  { id: "s2", title: "Free", body: "b2", expect: "e2 holds", basis: ["the outbox table already records status per row"] },
+  { id: "s3", title: "Also free", body: "b3", expect: "e3 holds" }] };
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out }));
+`, { mode: 0o755 });
+  const BENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE };
+  delete BENV.CLAUDECODE;
+  const sc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: BENV, cwd: R });
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: BENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  const s = JSON.parse(JSON.stringify(spec));
+  Object.assign(s, { slug: "ck-a", review: { increments: "none", delivery: false } });
+  for (const d of s.deliverables) { d.checks = [{ kind: "scenarios" }]; d.files = []; }
+  sc("render", tmpSpec(s), "--root", R);
+  const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "ck-a.key.json"), "utf8"));
+  sc("grade", "ck-a", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+  const w0 = sc("scenarios", "write", "ck-a");
+  const w = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("checklist: the writer's schema requires 3 to 6 checks of id, label and expect, and its prompt says the builder sees a missed check's label",
+    w0.status === 0 && /"required":\["id","title","body","checks","basis"\]/.test(w.schema) && /"checks":\{"type":"array","minItems":3,"maxItems":6/.test(w.schema) &&
+    /The builder is told the label of a check that missed/.test(w.prompt) && /A scenario passes only when every check holds/.test(w.prompt), w.schema + w0.stderr);
+  const doc = lib(`console.log(JSON.stringify(S.readScenarios("ck-a").scenarios))`);
+  ok("checklist: the writer's checks are stored in place of expect, a check with no id gets the next free one, and a label that echoes its expectation becomes neutral",
+    Array.isArray(doc) && doc[0].expect === undefined && doc[0].checks.length === 3 && doc[0].checks[1].label === "check e2" &&
+    doc[0].checks[2].id === "e3" && doc[1].expect === "e2 holds" && doc[1].checks === undefined, JSON.stringify(doc && doc[0]));
+  const errs = lib(`const c = [{ id: "e1", label: "a", expect: "x" }, { id: "e2", label: "b", expect: "y" }];
+    console.log(JSON.stringify([
+      S.validateScenarios({ scenarios: [{ id: "s1", title: "t", body: "b", checks: c }] }),
+      S.validateScenarios({ scenarios: [{ id: "s1", title: "t", body: "b", expect: "e", checks: [...c, { id: "e3", label: "c", expect: "z" }] }] }),
+      S.validateScenarios({ scenarios: [{ id: "s1", title: "t", body: "b", checks: [...c, { id: "e3", label: "c", expect: "z" }], checklist: "maybe" }] }),
+      S.validateScenarios({ scenarios: [{ id: "s1", title: "t", body: "b", checks: [...c, { id: "e2", label: "x".repeat(61), expect: "z" }] }] })]))`);
+  ok("checklist: fewer than 3 checks, checks beside a free expect, a checklist mark other than declined, a reused id and a label over 60 characters are refused",
+    Array.isArray(errs) && /3 to 6 checks \(it has 2\)/.test(errs[0][0]) && /checks or one free expect, not both/.test(errs[1].join()) &&
+    /checklist is "declined"/.test(errs[2].join()) && /id e2 is used twice/.test(errs[3].join()) && /label is over 60/.test(errs[3].join()), JSON.stringify(errs));
+  const echo = lib(`try { S.editScenario("ck-a", "s1", { checks: JSON.stringify([{ id: "e1", label: "the outbox holds exactly one row after", expect: "the outbox holds exactly one row after two runs" }, { id: "e2", label: "b", expect: "y" }, { id: "e3", label: "c", expect: "z" }]) }); console.log(JSON.stringify("saved")); } catch (e) { console.log(JSON.stringify(e.message)); }`);
+  ok("checklist: a person's save whose label repeats six words of its expectation is refused, with why", /repeats 6 or more words of its expectation/.test(echo), JSON.stringify(echo));
+  const shas = lib(`import crypto from "node:crypto";
+    const a = { title: "t", body: "b", expect: "e" };
+    const old = crypto.createHash("sha256").update(["t", "b", "e"].join("\\0")).digest("hex").slice(0, 12);
+    const d = S.readScenarios("ck-a").scenarios[0];
+    const relabel = { ...d, checks: d.checks.map((c, i) => i ? c : { ...c, label: "one row only" }) };
+    console.log(JSON.stringify([S.scenarioSha(a) === old, S.scenarioSha(d) !== S.scenarioSha(relabel), S.scenarioSha(d) === S.scenarioSha({ ...d, basis: ["x"], checklist: undefined })]))`);
+  ok("checklist: a scenario with one free expectation keeps its sha; a relabelled check changes it; basis does not",
+    JSON.stringify(shas) === "[true,true,true]", JSON.stringify(shas));
+  const edit = lib(`S.editScenario("ck-a", "s1", { checks: JSON.stringify([{ id: "e1", label: "one row only", expect: "the outbox holds exactly one row after two runs" }, { id: "e3", label: "status kept", expect: "the row's status reads sent" }, { id: "", label: "logged", expect: "the log names the retry" }]) });
+    const s1 = S.readScenarios("ck-a").scenarios[0]; let few = ""; try { S.editScenario("ck-a", "s1", { checks: JSON.stringify(s1.checks.slice(0, 2)) }); } catch (e) { few = e.message; }
+    console.log(JSON.stringify({ s1, few }))`);
+  ok("checklist: a page save renames, removes and adds checks (the new one takes a free id), and dropping below three is refused",
+    edit.s1 && JSON.stringify(edit.s1.checks.map(c => c.id + ":" + c.label)) === '["e1:one row only","e3:status kept","e2:logged"]' && /3 to 6 checks \(it has 2\)/.test(edit.few), JSON.stringify(edit));
+  const page = lib(`console.log(JSON.stringify(S.scenariosPage("ck-a", "k")))`);
+  const card = id => (String(page).split(`id="sc-${id}"`)[1] || "").split("</section>")[0];
+  ok("checklist: the page lists a scenario's checks with their labels, says it passes only when all hold, and edits each check in its own row, with one blank row to add",
+    /<dt>Checks<\/dt>/.test(card("s1")) && /<b class="label">one row only<\/b>/.test(card("s1")) && /passes only when every check holds/.test(card("s1")) &&
+    (card("s1").match(/<fieldset class="check"/g) || []).length === 4 && /data-cid=""/.test(card("s1")) && !/name="expect"/.test(card("s1")) &&
+    /name="expect"/.test(card("s2")) && !/<fieldset class="check"/.test(card("s2")), card("s1").slice(0, 500));
+  ok("checklist: the page's save sends the rows as one checks list, and the save route takes it",
+    /f\.checks=JSON\.stringify\(cs\.filter\(c=>!v\(c,"drop"\)\)/.test(String(page)) &&
+    /\["title", "body", "expect", "checks", "hint"/.test(fs.readFileSync(path.join(HERE, "lib", "serve.mjs"), "utf8")), "");
+  // The split: s2 is offered one, s3 the writer leaves out.
+  fs.writeFileSync(FSPLIT, JSON.stringify({ splits: [{ id: "s2", why: "three facts", checks: [{ id: "e1", label: "first", expect: "e2 holds at first" }, { id: "e2", label: "second", expect: "e2 holds then" }, { id: "e3", label: "third", expect: "e2 holds last" }] },
+    { id: "s9", why: "unknown", checks: [] }] }));
+  const busy = lib(`S.markStale("ck-a", { why: "w0" }); const b = S.proposeChecklists("ck-a", { root: ${JSON.stringify(R)} }); S.markCurrent("ck-a"); console.log(JSON.stringify(b))`);
+  ok("checklist: no split is drawn while an amend's revisions are open", busy && busy.busy === true, JSON.stringify(busy));
+  const cli = sc("scenarios", "revise", "ck-a", "--checklist");
+  const st = lib(`console.log(JSON.stringify({ rs: S.revisionState("ck-a"), r: S.readRevisions("ck-a"), un: S.unsplit("ck-a").map(x => x.id) }))`);
+  const sp = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("checklist: revise --checklist has the writer split each scenario with one free expectation, as a split proposal under a checklist mark; one it leaves out is not asked again",
+    cli.status === 0 && st.rs.stale && st.rs.checklist && st.rs.splits === 1 && st.r.proposals.length === 1 && st.r.proposals[0].split === true &&
+    st.r.proposals[0].id === "s2" && Object.keys(st.r.asked).sort().join() === "s2,s3" && JSON.stringify(st.un) === "[]" &&
+    /Keep its promise exactly/.test(sp.prompt) && /"e2 holds"/.test(sp.prompt) && !/"b1"/.test(sp.prompt) && /1 scenario\(s\) got no usable split/.test(cli.stdout), cli.stdout + cli.stderr + JSON.stringify(st));
+  const again = sc("scenarios", "revise", "ck-a", "--checklist");
+  ok("checklist: revise --checklist while splits wait points at them instead of drawing again", /answer those first/.test(again.stdout), again.stdout);
+  const page2 = lib(`console.log(JSON.stringify(S.scenariosPage("ck-a", "k")))`);
+  const c2 = (String(page2).split('id="sc-s2"')[1] || "").split("</section>")[0];
+  ok("checklist: the page shows a split as the free expectation beside the proposed checks, and says what rejecting keeps",
+    /Split s2 into checks/.test(c2) && /<td class="txt was">e2 holds<\/td>/.test(c2) && /<b class="label">second<\/b>/.test(c2) && /keeps its one expectation and its 0 to 1 score/.test(c2), c2.slice(0, 600));
+  const acc = lib(`const p = S.readRevisions("ck-a").proposals[0]; S.resolveProposal("ck-a", p.pid, true); console.log(JSON.stringify({ s2: S.readScenarios("ck-a").scenarios[1], rs: S.revisionState("ck-a") }))`);
+  ok("checklist: accepting a split replaces the expectation with the checks, keeps the plan quotes, and clears the mark",
+    acc.s2 && acc.s2.expect === undefined && acc.s2.checks.length === 3 && JSON.stringify(acc.s2.basis) === '["the outbox table already records status per row"]' && !acc.rs.stale, JSON.stringify(acc));
+  // A rejected split: s3 at new text is asked again, and declined.
+  fs.writeFileSync(FSPLIT, JSON.stringify({ splits: [{ id: "s3", why: "w", checks: [{ id: "e1", label: "a", expect: "x" }, { id: "e2", label: "b", expect: "y" }, { id: "e3", label: "c", expect: "z" }] }] }));
+  const rej = lib(`S.editScenario("ck-a", "s3", { expect: "e3 holds, edited" }); const x = S.proposeChecklists("ck-a", { root: ${JSON.stringify(R)} });
+    const p = S.readRevisions("ck-a").proposals[0]; S.resolveProposal("ck-a", p.pid, false);
+    console.log(JSON.stringify({ x, s3: S.readScenarios("ck-a").scenarios[2], un: S.unsplit("ck-a").length, next: S.proposeChecklists("ck-a", { root: ${JSON.stringify(R)} }) }))`);
+  ok("checklist: a scenario edited since it was asked is asked again; rejecting its split marks it declined, and it is never proposed again",
+    rej.x && rej.x.changes === 1 && rej.s3 && rej.s3.checklist === "declined" && rej.s3.expect === "e3 holds, edited" && rej.un === 0 && rej.next && rej.next.none === true, JSON.stringify(rej));
+  const p3 = lib(`console.log(JSON.stringify(S.scenariosPage("ck-a", "k")))`);
+  ok("checklist: the page marks a declined scenario as having no checklist", /no checklist<\/span>/.test((String(p3).split('id="sc-s3"')[1] || "").split("</section>")[0]), "");
+  // An amend while a split waits drops it, and the scenario is asked again later.
+  const amend = lib(`S.editScenario("ck-a", "s3", { checklist: "" }); const d = S.readScenarios("ck-a"); d.scenarios.push({ id: "s4", title: "Four", body: "b4", expect: "e4" }); S.saveScenarios("ck-a", d);
+    const fs = await import("node:fs"); fs.writeFileSync(${JSON.stringify(FSPLIT)}, JSON.stringify({ splits: [{ id: "s4", why: "w", checks: [{ id: "e1", label: "a", expect: "x" }, { id: "e2", label: "b", expect: "y" }, { id: "e3", label: "c", expect: "z" }] }] }));
+    const x = S.proposeChecklists("ck-a", { root: ${JSON.stringify(R)} }); S.markStale("ck-a", { why: "moved" });
+    console.log(JSON.stringify({ x, asked: Object.keys(S.readRevisions("ck-a").asked).sort() }))`);
+  ok("checklist: an amend while a split waits drops it and forgets that it was asked, so it is proposed again once the amend is answered",
+    amend.x && amend.x.changes >= 1 && !amend.asked.includes("s4"), JSON.stringify(amend));
+  const mid = lib(`S.markCurrent("ck-a"); const r = S.readRevisions("ck-a"); console.log(JSON.stringify({ stale: !!r.stale }))`);
+  ok("checklist: keeping them all as they are clears the mark", mid && mid.stale === false, JSON.stringify(mid));
+  const empty = lib(`let m = ""; try { S.editScenario("ck-a", "s1", { checks: "[]" }); } catch (e) { m = e.message; } const s1 = S.readScenarios("ck-a").scenarios[0]; console.log(JSON.stringify({ m, n: s1.checks.length }))`);
+  ok("checklist: removing every check on the page is refused, so a scenario never ends with neither checks nor an expectation (review f1)",
+    /3 to 6 checks \(it has 0\)/.test(empty.m) && empty.n === 3, JSON.stringify(empty));
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", checks: [{ id: "e1", label: "a", expect: "x" }, { id: "e2", label: "b", expect: "y" }], why: "too few" }] }));
+  const few = lib(`S.markStale("ck-a", { why: "w" }); console.log(JSON.stringify(S.reviseScenarios("ck-a", { root: ${JSON.stringify(R)} })))`);
+  ok("checklist: a reviser's checklist outside 3 to 6 checks is no change, as a split's is (review f2)", few && /could not be used/.test(few.error || ""), JSON.stringify(few));
+  lib(`S.markCurrent("ck-a"); console.log("1")`);
+}
+
+// The judge on checklists: a yes or no per check with its evidence; a
+// scenario passes only on every check; a claim without its own evidence is
+// unbacked, a check left out unscored; a retry carries only full passes;
+// a scenario with one free expectation is offered a split first. Stands
+// alone: its own root, sealed folder and fake judge.
+if (want("scenarios: the judge answers each check")) {
+  const R = path.join(TMP, "jc-root"), SEALED = path.join(TMP, "jc-sealed"), OUT = path.join(TMP, "jc-out");
+  fs.mkdirSync(path.join(R, ".seamux"), { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.writeFileSync(path.join(R, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(R, ".seamux", "scenarios.json"), JSON.stringify({}));
+  fs.writeFileSync(path.join(R, "a"), "");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: R });
+  const FLOG = path.join(OUT, "calls.jsonl"), FPLAN = path.join(OUT, "plan.json"), FSPLIT = path.join(OUT, "split.json"), FREV = path.join(OUT, "revise.json");
+  const FAKE = path.join(TMP, "jc-claude");
+  // The fake judge answers from plan.json: each entry's files are written
+  // in the evidence folder, and its evidence and checks name them.
+  fs.writeFileSync(FAKE, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const args = process.argv.slice(2), input = fs.readFileSync(0, "utf8");
+const tools = args[args.indexOf("--tools") + 1];
+fs.appendFileSync(${JSON.stringify(FLOG)}, JSON.stringify({ tools, prompt: input, schema: args[args.indexOf("--json-schema") + 1] || "" }) + "\\n");
+let out;
+if (/You turn acceptance scenarios into checklists/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FSPLIT)}, "utf8"));
+else if (/You revise acceptance scenarios/.test(input)) out = JSON.parse(fs.readFileSync(${JSON.stringify(FREV)}, "utf8"));
+else {
+  let envFile = ""; try { envFile = fs.readFileSync(process.env.CLAUDE_ENV_FILE, "utf8"); } catch {}
+  const ev = (envFile.match(/export EVIDENCE_DIR='([^']*)'/) || [])[1];
+  const plan = JSON.parse(fs.readFileSync(${JSON.stringify(FPLAN)}, "utf8"));
+  const put = rel => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { recursive: true }); fs.writeFileSync(path.join(ev, rel), "x"); return { path: rel }; };
+  out = { scores: plan.filter(p => input.includes('"id": "' + p.id + '"')).map(p => ({ id: p.id, score: p.score ?? 0, reason: "R-" + p.id, kind: p.kind || "cli",
+    ...(p.cause ? { cause: p.cause } : {}), ...(p.saw ? { saw: p.saw } : {}),
+    evidence: (p.files || []).map(put),
+    ...(p.checks ? { checks: p.checks.map(c => ({ id: c.id, met: c.met, evidence: (c.files || []).map(put) })) } : {}) })) };
+}
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(out), structured_output: out, total_cost_usd: 0.01 }));
+`, { mode: 0o755 });
+  const JENV = { ...ENV, DEEP_PLAN_SEALED_DIR: SEALED, DEEP_PLAN_CLAUDE: FAKE, DEEP_PLAN_SANDBOX_EXEC: "", DEEP_PLAN_ROOT: R };
+  delete JENV.CLAUDECODE;
+  const SCN = path.join(HERE, "lib", "scenarios.mjs");
+  const lib = code => { const r = spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SCN)}; ${code}`], { encoding: "utf8", env: JENV });
+    try { return JSON.parse(r.stdout); } catch { return { raw: r.stdout + r.stderr }; } };
+  const judge = (...a) => spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "jc", ...a], { encoding: "utf8", env: JENV, cwd: R });
+  const last = () => JSON.parse(fs.readFileSync(path.join(SEALED, "jc", "verdicts.json"), "utf8")).last;
+  const five = ["phase bands", "done count", "row per agent", "no stop control", "ring for state"].map((label, i) => ({ id: `e${i + 1}`, label, expect: `the lane row shows HIDDEN-EXPECT-${i + 1} beside its name` }));
+  const three = n => ["first", "second", "third"].map((label, i) => ({ id: `e${i + 1}`, label, expect: `HIDDEN-${n}-${i + 1}` }));
+  lib(`S.saveScenarios("jc", { slug: "jc", version: 1, scenarios: [
+    { id: "s1", title: "Five checks", body: "STEPS-1", checks: ${JSON.stringify(five)} },
+    { id: "s2", title: "Borrowed proof", body: "STEPS-2", checks: ${JSON.stringify(three(2))} },
+    { id: "s3", title: "One left out", body: "STEPS-3", checks: ${JSON.stringify(three(3))} },
+    { id: "s4", title: "All held", body: "STEPS-4", checks: ${JSON.stringify(three(4))} },
+    { id: "s5", title: "Free and declined", body: "STEPS-5", expect: "FREE-5", checklist: "declined" }] }, { by: "writer" }); S.pageKey("jc"); console.log("1")`);
+  const met = (id, n, missOne) => Array.from({ length: n }, (_, i) => ({ id: `e${i + 1}`, met: !(missOne && i === n - 1), files: [`${id}/e${i + 1}.log`] }));
+  fs.writeFileSync(FPLAN, JSON.stringify([
+    { id: "s1", score: 0.8, cause: "product", saw: "it drew the lane row shows HIDDEN-EXPECT-5 beside its name", checks: met("s1", 5, true) },
+    { id: "s2", score: 1, checks: [{ id: "e1", met: true, files: ["s2/e1.log"] }, { id: "e2", met: true, files: ["s1/borrowed.log"] }, { id: "e3", met: true, files: ["s2/e3.log"] }] },
+    { id: "s3", score: 1, checks: [{ id: "e1", met: true, files: ["s3/e1.log"] }, { id: "e2", met: true, files: ["s3/e2.log"] }] },
+    { id: "s4", score: 1, checks: met("s4", 3) },
+    { id: "s5", score: 0.9, files: ["s5/run.log"] }]));
+  let r = judge("--threshold", "0.8");
+  const j = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("checklist judge: the prompt fences each check's id and expectation (never its label) and says a file in another scenario's folder backs nothing; the schema asks each check met with evidence",
+    /"expect": "the lane row shows HIDDEN-EXPECT-1 beside its name"/.test(j.prompt) && !/phase bands/.test(j.prompt) && /one in s6\/ backs nothing for s7/.test(j.prompt) &&
+    /answer every one of its checks by id/.test(j.prompt) && /"checks":\{"type":"array","items":\{"type":"object","required":\["id","met","evidence"\]/.test(j.schema), j.schema);
+  let v = last();
+  const sc = id => v.scores.find(x => x.id === id) || {};
+  ok("checklist judge: 4 of 5 checks held fails even at threshold 0.8; its score stays 0.8, with met, of and pass, and the missed check carries the judge's cause",
+    r.status === 1 && sc("s1").score === 0.8 && sc("s1").met === 4 && sc("s1").of === 5 && sc("s1").pass === false && sc("s1").cause === "product" &&
+    sc("s1").checks[4].met === false && sc("s1").checks[4].cause === "product" && sc("s1").checks[4].label === "ring for state" && !v.pass, JSON.stringify(sc("s1")));
+  ok("checklist judge: a check claimed on a file in another scenario's folder is missed as unbacked, and the scenario's cause is unbacked",
+    sc("s2").met === 2 && sc("s2").checks[1].cause === "unbacked" && sc("s2").cause === "unbacked" && /kept no evidence in this scenario's folder for 1 check/.test(sc("s2").reason), JSON.stringify(sc("s2")));
+  ok("checklist judge: a check the answer leaves out is missed as unscored",
+    sc("s3").met === 2 && sc("s3").checks[2].cause === "unscored" && sc("s3").cause === "unscored", JSON.stringify(sc("s3")));
+  ok("checklist judge: every check held passes; a declined scenario keeps its 0 to 1 score against the threshold",
+    sc("s4").pass === true && sc("s4").score === 1 && sc("s5").score === 0.9 && sc("s5").pass === true && !sc("s5").checks, JSON.stringify([sc("s4"), sc("s5")]));
+  const pg = lib(`console.log(JSON.stringify(S.scenariosPage("jc", "k")))`);
+  ok("checklist judge: the page counts a 4 of 5 checklist as failing at threshold 0.8, by its pass (review f1)",
+    /<section class="sc fails[^"]*" id="sc-s1"/.test(String(pg)) && /<section class="sc[^"]*" id="sc-s4"/.test(String(pg)) && !/<section class="sc fails[^"]*" id="sc-s4"/.test(String(pg)), String(pg).slice(0, 300));
+  ok("checklist judge: a saw line that echoes a check's expectation is dropped",
+    !sc("s1").saw, JSON.stringify(sc("s1")));
+  ok("checklist judge: the builder's output names the unbacked cause and never an expectation",
+    /unbacked: the judge said it held but kept no evidence/.test(r.stdout) && !/HIDDEN|STEPS/.test(r.stdout) && /scenarios: 2 of 5 passed \(a checklist on every check, the others at the threshold 0\.8\)/.test(r.stdout), r.stdout);
+  ok("checklist judge: the builder reads 4 of 5 and each missed check by its label, its cause beside it when it differs",
+    /\n  4 of 5  s1  Five checks  \[product\]\n        missed e5  ring for state\n/.test(r.stdout) && /\n  2 of 3  s3  One left out  \[unscored\]\n        missed e3  third\n/.test(r.stdout) &&
+    /\n  0\.90  s5  Free and declined/.test(r.stdout) && !/s4  All held\n        missed/.test(r.stdout), r.stdout);
+  const ls = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "list", "jc"], { encoding: "utf8", env: JENV, cwd: R });
+  const lj = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "scenarios", "list", "jc", "--json"], { encoding: "utf8", env: JENV, cwd: R });
+  let ljs = {}; try { ljs = JSON.parse(lj.stdout).last.scores.find(x => x.id === "s1") || {}; } catch {}
+  ok("checklist judge: scenarios list reads n of m with the missed labels, in text and --json, and never an expectation",
+    /  4 of 5  s1  Five checks  \(from increment 1\)  \[product\]/.test(ls.stdout) && /missed e5  ring for state/.test(ls.stdout) && !/HIDDEN/.test(ls.stdout + lj.stdout) &&
+    ljs.met === 4 && ljs.of === 5 && ljs.pass === false && ljs.missed.length === 1 && ljs.missed[0].label === "ring for state", ls.stdout + ls.stderr + lj.stdout);
+  ok("checklist judge: the page marks each check met or missed by its label",
+    /<span class="pill broken">missed<\/span> <code>e5<\/code> ring for state/.test(String(pg)) && /<span class="pill done">met<\/span> <code>e1<\/code> phase bands/.test(String(pg)) && /fails 4 of 5/.test(String(pg)), String(pg).match(/results[^]{0,400}/)?.[0]);
+  // ui with no screenshot anywhere: every claimed check is unbacked.
+  fs.writeFileSync(FPLAN, JSON.stringify([{ id: "s4", score: 1, kind: "ui", checks: met("s4", 3) }]));
+  lib(`const d = S.readScenarios("jc"); d.scenarios[3].title = "All held, on a page"; S.saveScenarios("jc", d); console.log("1")`);
+  // The retry: s1, s2, s3 fell short and s4 was edited, so all four are judged; s5 passed at this text and is carried.
+  fs.writeFileSync(FPLAN, JSON.stringify([
+    { id: "s1", score: 1, checks: met("s1", 5) }, { id: "s2", score: 1, checks: met("s2", 3) }, { id: "s3", score: 1, checks: met("s3", 3) },
+    { id: "s4", score: 1, kind: "ui", checks: met("s4", 3) }]));
+  r = judge("--threshold", "0.8");
+  v = last();
+  const j2 = (fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l)).pop()) || {};
+  ok("checklist judge: a ui scenario with no screenshot has every claimed check unbacked",
+    sc("s4").met === 0 && sc("s4").checks.every(c => c.cause === "unbacked") && /no screenshot for this ui scenario/.test(sc("s4").reason), JSON.stringify(sc("s4")));
+  ok("checklist judge: a retry judges the scenarios that fell short or changed, whole, and carries a full pass",
+    /STEPS-1/.test(j2.prompt) && /STEPS-2/.test(j2.prompt) && !/STEPS-5/.test(j2.prompt) && sc("s5").carried && sc("s1").pass === true && sc("s1").met === 5, JSON.stringify(v.scores.map(x => [x.id, x.met, x.carried && 1])));
+  // A partial pass is never carried: s4 (0 of 3) is judged again next run.
+  fs.writeFileSync(FPLAN, JSON.stringify([{ id: "s4", score: 1, kind: "cli", checks: met("s4", 3) }]));
+  r = judge("--threshold", "0.8");
+  v = last();
+  ok("checklist judge: the next retry judges only the scenario with missed checks, and every scenario then passes",
+    r.status === 0 && v.judged === 1 && v.carried === 4 && v.pass === true, JSON.stringify(v.scores.map(x => [x.id, x.pass])) + r.stdout);
+  // fullPassAt: a full run of checklists only passed at threshold 0 counts at the plan's 0.8; with a scored scenario it does not.
+  lib(`const d = S.readScenarios("jc"); d.scenarios = d.scenarios.slice(0, 4); S.saveScenarios("jc", d); console.log("1")`);
+  fs.writeFileSync(FPLAN, JSON.stringify(["s1", "s2", "s3", "s4"].map(id => ({ id, score: 1, checks: met(id, id === "s1" ? 5 : 3) }))));
+  r = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "jc", "--full", "--threshold", "0"], { encoding: "utf8", env: JENV, cwd: R });
+  const head = execSync("git rev-parse HEAD", { cwd: R, encoding: "utf8" }).trim();
+  const fp = lib(`console.log(JSON.stringify(S.fullPassAt("jc", ${JSON.stringify(head)}, 0.8)))`);
+  ok("checklist judge: a full run of checklists only passes at the plan's threshold whatever threshold it ran at", r.status === 0 && fp.ok === true, JSON.stringify(fp) + r.stdout);
+  // The migration: a due scenario with one free expectation stops the run for a split.
+  lib(`const d = S.readScenarios("jc"); d.scenarios.push({ id: "s6", title: "Old one", body: "STEPS-6", expect: "FREE-6 one and two and three" }); S.saveScenarios("jc", d); console.log("1")`);
+  fs.writeFileSync(FSPLIT, JSON.stringify({ splits: [{ id: "s6", why: "three facts", checks: three(6) }] }));
+  const before = fs.readFileSync(FLOG, "utf8").trim().split("\n").length;
+  r = judge("--threshold", "0.8");
+  const after = fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+  ok("checklist judge: a due scenario with one free expectation has the writer propose a split, and the run gives no verdict while the person answers",
+    r.status === 3 && after.length === before + 1 && /You turn acceptance scenarios into checklists/.test(after[after.length - 1].prompt) &&
+    /proposed a checklist for 1 scenario\(s\)/.test(r.stdout) && /split {2}s6 {2}Old one/.test(r.stdout) && !/FREE-6|HIDDEN/.test(r.stdout), r.stdout);
+  lib(`const p = S.readRevisions("jc").proposals[0]; S.resolveProposal("jc", p.pid, false); console.log("1")`);
+  fs.writeFileSync(FPLAN, JSON.stringify([...["s1", "s2", "s3", "s4"].map(id => ({ id, score: 1, checks: met(id, id === "s1" ? 5 : 3) })), { id: "s6", score: 0.9, files: ["s6/run.log"] }]));
+  const b2 = fs.readFileSync(FLOG, "utf8").trim().split("\n").length;
+  r = judge("--threshold", "0.8");
+  const a2 = fs.readFileSync(FLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+  ok("checklist judge: once the split is rejected, the scenario is judged by its score and no split is proposed again",
+    a2.length === b2 + 1 && !/into checklists/.test(a2[a2.length - 1].prompt) && last().scores.find(x => x.id === "s6").score === 0.9, r.stdout);
+  // A writer that does not finish is not asked again by every check run
+  // (delivery review f2); scenarios revise --checklist asks at once.
+  lib(`const d = S.readScenarios("jc"); d.scenarios.push({ id: "s7", title: "Older one", body: "STEPS-7", expect: "FREE-7 one and two" }); S.saveScenarios("jc", d); console.log("1")`);
+  fs.writeFileSync(FSPLIT, "not json");
+  fs.writeFileSync(FPLAN, JSON.stringify([...["s1", "s2", "s3", "s4"].map(id => ({ id, score: 1, checks: met(id, id === "s1" ? 5 : 3) })),
+    { id: "s6", score: 0.9, files: ["s6/run.log"] }, { id: "s7", score: 0.9, files: ["s7/run.log"] }]));
+  const splits = () => fs.readFileSync(FLOG, "utf8").trim().split("\n").filter(l => /into checklists/.test(JSON.parse(l).prompt)).length;
+  const s0 = splits();
+  r = judge("--threshold", "0.8");
+  const s1n = splits();
+  const r2 = judge("--threshold", "0.8");
+  ok("checklist judge: a split writer that did not finish is not asked again by the next check run, which says how to ask it",
+    s1n === s0 + 1 && splits() === s1n && /could not propose checklists/.test(r.stdout) && /scenarios revise jc --checklist asks it again/.test(r2.stdout) &&
+    last().scores.find(x => x.id === "s7").score === 0.9, r.stdout + r2.stdout);
+  fs.writeFileSync(FSPLIT, JSON.stringify({ splits: [{ id: "s7", why: "two facts", checks: three(7) }] }));
+  const pc = lib(`console.log(JSON.stringify(S.proposeChecklists("jc", { root: ${JSON.stringify(R)}, again: true })))`);
+  ok("checklist judge: asked again by hand, the writer runs at once and the failure is forgotten",
+    pc.changes === 1 && splits() === s1n + 1 && !lib(`console.log(JSON.stringify(S.readRevisions("jc")))`).splitFailed, JSON.stringify(pc));
+  lib(`const p = S.readRevisions("jc").proposals[0]; S.resolveProposal("jc", p.pid, false); console.log("1")`);
+  // A reviser's free expect for a scenario with checks is no change (delivery review f1).
+  lib(`S.markStale("jc", { why: "probe amend", changed: ["x"] }); console.log("1")`);
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", expect: "FREE-NEW", why: "w" }, { action: "edit", id: "s6", expect: "FREE-6 changed", why: "w" }] }));
+  const rv = lib(`console.log(JSON.stringify(S.reviseScenarios("jc", { root: ${JSON.stringify(R)} })))`);
+  const props = lib(`console.log(JSON.stringify(S.readRevisions("jc").proposals || []))`);
+  ok("checklist judge: the reviser's free expect for a scenario with checks is dropped, and one for a free scenario stays",
+    Array.isArray(props) && props.length === 1 && props[0].id === "s6" && props[0].expect === "FREE-6 changed", JSON.stringify([rv, props]));
+  // When that dropped expect is the writer's only change, the mark clears (round D f3).
+  lib(`S.markCurrent("jc"); S.markStale("jc", { why: "probe amend 2", changed: ["y"] }); console.log("1")`);
+  fs.writeFileSync(FREV, JSON.stringify({ changes: [{ action: "edit", id: "s1", expect: "FREE-NEW", why: "w" }] }));
+  const rv2 = lib(`console.log(JSON.stringify(S.reviseScenarios("jc", { root: ${JSON.stringify(R)} })))`);
+  ok("checklist judge: a reviser whose only change is a free expect for a checklist proposes nothing, and the mark clears",
+    !rv2.error && !lib(`console.log(JSON.stringify(S.readRevisions("jc")))`).stale, JSON.stringify(rv2));
 }
 
 // A miss the judge blames on the world it was given is harness; on a
@@ -11892,6 +12194,8 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.strin
   lib(`S.markCurrent("wt5"); console.log("1")`);
 
   // No ids: the scenarios check goes last, held while another check fails.
+  // (Its scenario keeps one expectation, so no checklist is proposed.)
+  lib(`S.editScenario("wt5", "s1", { checklist: "declined" }); console.log("1")`);
   const b3 = calls();
   r = sc("check", "run", "wt5", "1", "--inline");
   ok("order: with no ids the scenarios check is not started while another check of the run failed, and says so",

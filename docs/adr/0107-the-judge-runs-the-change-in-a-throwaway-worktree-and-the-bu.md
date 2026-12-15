@@ -16,7 +16,7 @@ the person chose it: behavior that only shows when the thing runs is what slippe
 
 ## Consequences
 
-a scenarios check makes a worktree at HEAD, sets HOME, CREW_DURABLE_DIR and XDG_CACHE_HOME to a temp folder (L8), runs the repo's harness recipe, and starts the judge headless with the scenarios, the harness's exports and a fixed tool list. Each scenario gets a score from 0 to 1, and the check passes when the plan's threshold is met. The engine prints titles and scores, plus a hint the person approved, and keeps the judge's reasons and transcript in the sealed folder
+a scenarios check makes a worktree at HEAD, sets HOME, CREW_DURABLE_DIR and XDG_CACHE_HOME to a temp folder (L8), runs the repo's harness recipe, and starts the judge headless with the scenarios, the harness's exports and a fixed tool list. Each scenario gets a score from 0 to 1, and the check passes when the plan's threshold is met (since ADR 0141, a scenario with a checklist instead passes only when every check holds, and its score reads "n of m"). The engine prints titles and scores (and, since ADR 0141, each missed check's label, never its expectation), plus a hint the person approved, and keeps the judge's reasons and transcript in the sealed folder
 
 ## Notes
 

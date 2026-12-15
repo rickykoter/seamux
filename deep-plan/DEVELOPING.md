@@ -149,6 +149,21 @@ place mermaid is looked for when set), `DEEP_PLAN_ENGINE_FILE`, `DEEP_PLAN_BIN_D
   by render), `trespass.jsonl` (the guard), `seen/<slug>.json` (news cursors).
   crew-sync reads `index.json` raw to write `family:`/`famrole:` tokens and
   colors. `allStates()` reads only top-level `*.json`, so it never sees it.
+- A plan's `verdicts.json`, in its sealed folder, written only by
+  judge.mjs: `last`, `lastFull` and `history`, each run `{at, head,
+  threshold, pass, full, scores[]}`. A score is `{id, title, score, kind,
+  cause?, evidence[], evidenceRun, carried?}`, and a checklist's adds `met`,
+  `of`, `pass` and `checks[{id, label, met, cause?, evidence[]}]`, with
+  `score` kept as met over of (ADR 0142). A reader that decides pass or
+  fail goes through `passAt` (scenarios.mjs), never `score >= threshold`.
+  Readers: scenarios.mjs (the page, proof, `fullPassAt`, which `done`,
+  `deliver` and ship's scenarios gate call), deep_plan.mjs (`scenarios
+  list`, and `scenarioSummary` in `status --json`, which the app's Wake
+  draws), the share pages (app `share/pages.rs`, `share/extras.rs`), and
+  crew-board `scenarios.rs` (`last.pass`, `last.error`, `last.harness` and
+  `last.harnesses`, never a score) and crew-core `plan_rows.rs` (only the
+  file's stamp). A new check kind that waits on a full pass,
+  such as an after-merge check, calls `fullPassAt` and leaves pass to it.
 - On an allowed edit the gate prints ONE JSON object: `systemMessage` (broken
   roots) and/or `hookSpecificOutput.additionalContext` (the family note).
   `permissionDecision` is never set: `allow` would skip the session's own
