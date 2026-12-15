@@ -139,8 +139,7 @@ export const VIEWS = {
 };
 
 // The chat views. Each opens its own demo story (mock.js ?chat=...), so a
-// view loads its own query first: openApp calls `VIEWS[v].query` when a view
-// has one (see `queries`).
+// view loads its own query first: openApp adds the view's entry in `queries`.
 const queries = { "chat-plan": "chat=plan", "chat-peer": "chat=plan", "chat-lanes": "chat=workflow", "chat-ship": "chat=ship", "terminal-pair": "chat=plan", "chat-drawer": "chat=plan" };
 
 /** Pick workspace `title` on the board, unfolding the family it is under. */
