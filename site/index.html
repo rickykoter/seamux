@@ -138,6 +138,13 @@
   .cmd code .p { color: var(--sea2); user-select: none; }
   .cmd .btn { flex: none; min-height: 48px; box-shadow: 3px 3px 0 var(--navy); }
   .then { margin: 22px 0 0; font-size: 17px; color: var(--navy); }
+  .adopt { margin-top: 44px; max-width: 820px; }
+  .adopt h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 24px; color: var(--navy); }
+  .adopt h3 svg { width: 26px; height: 26px; flex: none; }
+  .adopt p { margin: 0 0 16px; font-size: 17px; color: var(--navy); }
+  .adopt .cmd code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+  .adopt .guides { margin: 16px 0 0; font-size: 15px; }
+  .adopt .guides a { color: var(--navy); text-underline-offset: 3px; }
   .then code { font: 15px var(--mono); background: #fff; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   footer { background: var(--navy); color: #bcd3e2; text-align: center; padding: 14px; font: 15px var(--sans); }
@@ -444,7 +451,7 @@
     <div>
       <div class="lockup"><img class="mark" src="assets/logo.svg" alt="" width="80" height="80"><h1 class="logo" aria-label="regatta."><span aria-hidden="true"><i style="--i:0">r</i><i style="--i:1">e</i><i style="--i:2">g</i><i style="--i:3">a</i><i style="--i:4">t</i><i style="--i:5">t</i><i style="--i:6">a</i><i class="dot" id="dot" style="--i:7">.</i></span></h1></div>
       <p class="pitch">A whole fleet of Claude Code agents on the water. Regatta keeps score and tells you which one needs you next.</p>
-      <div class="btns"><a class="btn go" href="#install">Join the race: install</a><a class="btn alt" href="#reel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4 L16 10 L6 16Z" fill="currentColor"/></svg>Watch the films</a></div>
+      <div class="btns"><a class="btn go" href="#install">Join the race: install</a><a class="btn alt" href="#reel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4 L16 10 L6 16Z" fill="currentColor"/></svg>Watch the films</a><a class="btn alt" href="#adopt">Steal it: adopt</a></div>
     </div>
     <aside class="leader" id="leaderboard" aria-labelledby="lead-h">
       <h2 id="lead-h"><i aria-hidden="true"></i>STANDINGS</h2>
@@ -554,11 +561,17 @@
 <span class="p">$ </span>cd ~/code/seamux &amp;&amp; ./install.sh</code><button class="btn go copy" type="button" data-copy="git clone https://github.com/rickykoter/seamux ~/code/seamux && cd ~/code/seamux && ./install.sh">Copy</button></div>
     <span class="sr" role="status" id="copy-status"></span>
     <p class="then">Then ask Claude for a &ldquo;deep plan&rdquo; of any change. For the macOS app, run <code>./install.sh --app</code> too.</p>
+    <div class="adopt rv" id="adopt" role="group" aria-labelledby="adopt-h">
+      <h3 id="adopt-h"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7.6 V21 M8 12 H16 M4 14 Q5 20 12 21 Q19 20 20 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Rather steal it?</h3>
+      <p>Send your agent to the adopting guide. It asks what you want first, then helps you take one skill or the whole fleet, fit it to your repo and keep a copy of your own. Every plugin has a guide too.</p>
+      <div class="cmd"><code id="adopt-cmd">Read https://github.com/rickykoter/seamux/blob/main/ADOPTING.md and help me adopt regatta for my own repo. Ask me what I want before you change anything.</code><button class="btn go copy" type="button" data-copy="Read https://github.com/rickykoter/seamux/blob/main/ADOPTING.md and help me adopt regatta for my own repo. Ask me what I want before you change anything." data-sel="adopt-cmd" data-said="Prompt copied">Copy</button></div>
+      <p class="guides"><a href="https://github.com/rickykoter/seamux/blob/main/ADOPTING.md">The adopting guide</a> · per skill: <a href="https://github.com/rickykoter/seamux/blob/main/deep-plan/ADOPTING.md">deep-plan</a>, <a href="https://github.com/rickykoter/seamux/blob/main/lookout/ADOPTING.md">lookout</a>, <a href="https://github.com/rickykoter/seamux/blob/main/restack/ADOPTING.md">restack</a>, <a href="https://github.com/rickykoter/seamux/blob/main/humanize/ADOPTING.md">humanize</a>, <a href="https://github.com/rickykoter/seamux/blob/main/chartroom/ADOPTING.md">chartroom</a>, <a href="https://github.com/rickykoter/seamux/blob/main/bosun/ADOPTING.md">bosun</a>, <a href="https://github.com/rickykoter/seamux/blob/main/bash-guard/ADOPTING.md">bash-guard</a>, <a href="https://github.com/rickykoter/seamux/blob/main/crew/ADOPTING.md">crew</a></p>
+    </div>
   </div>
 </section>
 </main>
 <div class="wd" style="--from:#f2c230;--to:#0d2a44" aria-hidden="true"></div>
-<footer class="on-navy"><div>regatta · <a href="https://github.com/rickykoter/seamux">github.com/rickykoter/seamux</a> · <a href="https://github.com/rickykoter/seamux#readme">README</a> · <a href="#hero">Back to the start</a> · MIT</div>
+<footer class="on-navy"><div>regatta · <a href="https://github.com/rickykoter/seamux">github.com/rickykoter/seamux</a> · <a href="https://github.com/rickykoter/seamux#readme">README</a> · <a href="https://github.com/rickykoter/seamux/blob/main/ADOPTING.md">Adopting</a> · <a href="#hero">Back to the start</a> · MIT</div>
   <p class="credit">Film music: Sascha Ende, <a href="https://ende.app">ende.app</a> (CC BY 4.0)</p>
   <p class="logbook">Hidden in the harbor: <b id="found">0</b> of 5 found.</p>
   <button class="bottle" id="bottle" type="button" aria-label="A message in a bottle, floating by"><svg viewBox="0 0 40 56" aria-hidden="true"><rect x="15" y="1" width="10" height="9" rx="2" fill="#a77d3c" stroke="#0d2a44" stroke-width="2"/><path d="M14 10h12v8q10 4 10 16v14q0 6-6 6H10q-6 0-6-6V34q0-12 10-16Z" fill="#bfe6f5" fill-opacity=".85" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><rect x="12" y="28" width="16" height="18" rx="2" fill="#f4f1e8" stroke="#a77d3c" stroke-width="1.5"/><path d="M15 33h10M15 37h10M15 41h6" stroke="#7a3b2e" stroke-width="1.5" stroke-linecap="round"/></svg></button>
@@ -585,8 +598,8 @@
     b.addEventListener('click', function () {
       var st = document.getElementById('copy-status');
       var say = function (s, msg) { b.textContent = s; st.textContent = msg; clearTimeout(b._t); b._t = setTimeout(function () { b.textContent = 'Copy'; }, 2000); };
-      (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(function () { say('Copied', 'Install command copied'); }, function () {
-        var r = document.createRange(); r.selectNodeContents(document.getElementById('cmd')); var s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(function () { say('Copied', b.dataset.said || 'Install command copied'); }, function () {
+        var r = document.createRange(); r.selectNodeContents(document.getElementById(b.dataset.sel || 'cmd')); var s = getSelection(); s.removeAllRanges(); s.addRange(r);
         say('Press ⌘C', 'Command selected. Press Command C to copy.'); });
     });
   });

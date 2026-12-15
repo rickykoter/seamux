@@ -21,6 +21,11 @@ then serve the folder: `python3 -m http.server -d site`.
 | `restack.mp4` | restack up close | 45 s |
 | `humanize.mp4` | humanize up close | 41 s |
 
+The install section ends with an "adopting" card: a prompt to hand to an agent
+and links to `ADOPTING.md` and each plugin's guide on GitHub (`blob/main`, so
+they resolve once those guides are on main). The hero has a button to it, and
+the footer links the guide.
+
 Everything on the page is inline CSS, inline SVG and inline scripts, with no
 network fonts or libraries. Everything that moves (waves, boats, bunting,
 scroll reveals, hover previews, the easter eggs) stops under the visitor's
