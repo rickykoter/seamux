@@ -1416,6 +1416,14 @@ export class TermSlot {
     view.onNote = (m) => this.onNote(m);
     view.onTerminal = (command) => this.onHandover(command);
     view.onShell = () => this.openShell();
+    // ⌘J in the chat, as in a terminal: the shell under it, shown or hidden
+    // (the toolbar's Split terminal).
+    view.el.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.isComposing || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== "j") return;
+      e.preventDefault();
+      if (this.termShown()) this.toggleTerm();
+      else this.openShell();
+    });
     // A shell stopped here leaves the tray; focus goes back to the composer.
     const bg = new BgStrip((t) => this.onNote(t), { dropStopped: true, refocus: () => this.chatView?.focus() });
     const share = new ShareChip(view.el);
