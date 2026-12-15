@@ -16,6 +16,7 @@ import {
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
+import { PromptEngineerControl } from "./chat_prompt_menu";
 import { GLYPH, ShellPart } from "./chat_shell_view";
 import { LanesView } from "./chat_lanes";
 import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
@@ -485,6 +486,8 @@ export class ChatView {
   private cmdMode = false;
   private cmdModes = new Map<string, boolean>();
   private cmdBtn = el("button", "chat-cmdbtn");
+  /** Prompt-engineer button and mindset menu in the composer row. */
+  private promptEng: PromptEngineerControl;
   // ---- hooks for the workflow views (chat_rail.ts, chat_cards.ts) ----
   /** Above the feed: the phase rail goes here. */
   readonly top = el("div", "chat-top");
@@ -693,6 +696,20 @@ export class ChatView {
       this.setCmd(!this.cmdMode);
       this.box.focus();
     });
+    this.promptEng = new PromptEngineerControl({
+      box: this.box,
+      surface: () => this.surface,
+      cwd: () => this.cwd,
+      isOff: () => this.c.gone || !this.surface,
+      isCmdMode: () => this.cmdMode,
+      note: (m) => this.onNote(m),
+      onDraftChanged: () => {
+        this.drawSend();
+        this.grow();
+        this.drawSlash();
+        this.drawHint();
+      },
+    });
     this.lanes = new LanesView({
       item: (it) => this.item(it),
       update: (was, it) => this.updateNode(was, it),
@@ -773,7 +790,7 @@ export class ChatView {
       void this.send();
     });
     const row = el("div", "chat-compose-row");
-    row.append(this.cmdBtn, this.box, this.stopBtn, this.sendBtn);
+    row.append(this.cmdBtn, this.box, ...this.promptEng.nodes(), this.stopBtn, this.sendBtn);
     const foot = el("div", "chat-compose-foot");
     foot.append(this.pills, this.hint);
     form.append(this.slashEl, row, foot);
@@ -3200,6 +3217,7 @@ export class ChatView {
   private drawSend(): void {
     this.sendBtn.classList.toggle("empty", !this.box.value.trim() && (this.cmdMode || !this.el.querySelector(".turn-chip.image")));
     this.sendBtn.title = this.cmdMode ? "Run in the chat's shell (↵)" : "";
+    this.promptEng.sync();
   }
 
   // ---- command mode ----
@@ -3343,6 +3361,7 @@ export class ChatView {
       // What was typed meanwhile stays: only the sent text leaves the box.
       if (this.box.value === text) this.box.value = "";
       else if (this.box.value.startsWith(text)) this.box.value = this.box.value.slice(text.length).replace(/^\s+/, "");
+      this.promptEng.clearHistory(this.surface);
       this.grow();
     } catch (e) {
       this.onNote(String(e));

@@ -239,7 +239,9 @@ body {
 .guest-chat .chat-restart,
 .guest-chat .chat-resume,
 .guest-chat .chat-remote-act,
-.guest-chat .chat-cmdbtn { display: none; }
+.guest-chat .chat-cmdbtn,
+.guest-chat .chat-pe-btn,
+.guest-chat .chat-pe-menu { display: none; }
 /* An unknown event's line is the host's (the share sends it empty), so its
    Show raw fold would open on nothing. */
 .guest-chat .chat-unknown .chat-raw-box { display: none; }
