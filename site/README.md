@@ -1,0 +1,24 @@
+# The regatta site
+
+A single static page, `index.html`, with its posters in `assets/`. It is
+published to GitHub Pages by `.github/workflows/site.yml` on every push to
+main that touches `site/`.
+
+The six films are not in git. They live in a release named `site-media`, and
+the workflow downloads them into `site/media/` at deploy time. To preview with
+the films, copy the same files into `site/media/` (git ignores that folder),
+then serve the folder: `python3 -m http.server -d site`.
+
+| file in `site/media/` | film | length |
+|---|---|---|
+| `app-tour.mp4` | The app tour | 68 s |
+| `families.mp4` | Families and the cloud | 62 s |
+| `deep-plan.mp4` | deep-plan up close | 63 s |
+| `lookout.mp4` | lookout up close | 77 s |
+| `restack.mp4` | restack up close | 39 s |
+| `humanize.mp4` | humanize up close | 26 s |
+
+Everything on the page is inline CSS, inline SVG and one inline script, with no
+network fonts or libraries. Reduced motion stops the hover previews and smooth
+scrolling. The page was judged over several rounds against WCAG 2.2 AA at 390
+and 1280 px.
