@@ -217,7 +217,7 @@
   /* cover banner */
   .sky, .bunting, .top, .course, .pick { position: relative; z-index: 1; }
   .sky { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-  .sky .layer { position: absolute; inset: -60px 0 0; transform: translateY(var(--sy, 0px)); }
+  .sky .layer { position: absolute; inset: 0; transform: translateY(var(--sy, 0px)); }
   .sun { position: absolute; right: 5%; top: 34px; width: 120px; height: 120px; }
   .sun .rays { transform-origin: 60px 60px; animation: spin 60s linear infinite; }
   .cloud { position: absolute; left: 0; width: var(--w, 150px); height: auto; animation: drift var(--t, 120s) linear var(--dl, 0s) infinite; }
@@ -228,9 +228,9 @@
   .bunting g:nth-of-type(4) use { animation-delay: -1.5s; } .bunting g:nth-of-type(5) use { animation-delay: -2s; }
   .bunting g:nth-of-type(6) use { animation-delay: -2.5s; } .bunting g:nth-of-type(7) use { animation-delay: -3s; }
   .logo { cursor: default; }
-  .logo i { display: inline-block; font-style: normal; animation: drop .7s calc(var(--i) * 70ms + .1s) cubic-bezier(.3,1.5,.5,1) both; }
+  .logo i { display: inline-block; font-style: normal; animation: drop .7s calc(var(--i) * 70ms + .1s) cubic-bezier(.3,1.5,.5,1) both; transition: transform .35s cubic-bezier(.3,1.6,.5,1); }
   .logo .dot { color: var(--flag-red); }
-  @media (hover: hover) and (pointer: fine) { .logo i:hover { animation: wig .45s ease-in-out; } }
+  @media (hover: hover) and (pointer: fine) { .logo i:hover { transform: translateY(-.08em) rotate(-9deg); } }
   .pitch { animation: rise .7s .65s cubic-bezier(.2,.8,.2,1) both; }
   .btns { animation: rise .7s .8s cubic-bezier(.2,.8,.2,1) both; }
   .leader { animation: rise .8s .5s cubic-bezier(.2,.8,.2,1) both; }
@@ -297,7 +297,6 @@
 
   @keyframes rise { from { opacity: 0; translate: 0 18px; } to { opacity: 1; translate: 0 0; } }
   @keyframes drop { 0% { opacity: 0; translate: 0 -.6em; rotate: -10deg; } 60% { opacity: 1; translate: 0 .06em; rotate: 3deg; } 100% { opacity: 1; translate: 0 0; rotate: 0deg; } }
-  @keyframes wig { 0%, 100% { rotate: 0deg; } 30% { rotate: -9deg; translate: 0 -.08em; } 70% { rotate: 7deg; } }
   @keyframes pop { from { scale: 0; rotate: -120deg; } to { scale: 1; rotate: 0deg; } }
   @keyframes sway { from { transform: rotate(-3.5deg) skewX(2deg); } to { transform: rotate(3.5deg) skewX(-2deg); } }
   @keyframes bob { from { transform: translateY(0) rotate(-1.2deg); } to { transform: translateY(-3px) rotate(1.2deg); } }
