@@ -212,20 +212,8 @@
 
   /* the logo: hero lockup and the showcase band */
   .lockup { display: flex; align-items: center; gap: clamp(12px, 2vw, 20px); }
-  .mark { width: clamp(60px, 9vw, 92px); height: auto; flex: none; border-radius: 22%; filter: drop-shadow(4px 4px 0 var(--navy)); animation: rock 5s ease-in-out infinite alternate; }
-  .crest { position: relative; overflow: hidden; padding: 72px 32px; background: radial-gradient(ellipse at 25% 55%, rgba(127,187,179,.22), transparent 60%), #2d353b; color: #d3c6aa; }
-  .crest-in { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: clamp(32px, 6vw, 72px); align-items: center; }
-  .crest .kicker { color: #dbbc7f; } .crest h2.big { color: #f4f1e8; } .crest .lede { color: #cfe0da; margin-bottom: 28px; }
-  .crest .btn { border-color: #f4f1e8; box-shadow: 4px 4px 0 #f4f1e8; }
-  .shell { position: relative; width: min(300px, 72vw); aspect-ratio: 1; justify-self: center; }
-  .shell img { position: relative; display: block; width: 100%; height: 100%; border-radius: 22%; box-shadow: 8px 8px 0 #dbbc7f; animation: rock 6s ease-in-out infinite alternate; transition: rotate .3s cubic-bezier(.3,1.5,.5,1); }
-  .shell .ring { position: absolute; inset: 0; border: 3px solid rgba(127,187,179,.55); border-radius: 50%; opacity: 0; animation: ripple 6s ease-out infinite; }
-  .shell .ring:nth-child(2) { animation-delay: 2s; } .shell .ring:nth-child(3) { animation-delay: 4s; }
-  @media (hover: hover) and (pointer: fine) { .shell:hover img { rotate: -5deg; } }
-  @media (max-width: 860px) { .crest-in { grid-template-columns: 1fr; text-align: center; } .crest .lede { margin-inline: auto; } .crest h2.big::after { margin-inline: auto; } }
-  @media (max-width: 620px) { .crest { padding: 56px 20px; } }
+  .mark { width: clamp(40px, 5.5vw, 56px); height: auto; flex: none; border-radius: 22%; filter: drop-shadow(4px 4px 0 var(--navy)); animation: rock 5s ease-in-out infinite alternate; }
   @keyframes rock { from { rotate: -3deg; translate: 0 0; } to { rotate: 3deg; translate: 0 -4px; } }
-  @keyframes ripple { 0% { scale: .75; opacity: .7; } 100% { scale: 1.6; opacity: 0; } }
 
   /* wavy section edges: the wave drifts */
   .wd { position: relative; height: 28px; background: var(--from); }
@@ -497,19 +485,7 @@
   </div>
 </section>
 
-<div class="wd" style="--from:#0d2a44;--to:#2d353b" aria-hidden="true"></div>
-<section class="crest on-navy" id="crest" aria-labelledby="crest-h">
-  <div class="wrap crest-in">
-    <div class="shell rv"><span class="ring" aria-hidden="true"></span><span class="ring" aria-hidden="true"></span><span class="ring" aria-hidden="true"></span><img src="assets/logo.svg" alt="The regatta icon: a gold eight-oar rowing shell with a teal coxswain, on a dark rounded square" width="300" height="300"></div>
-    <div class="say">
-      <div class="kicker rv">THE BOAT BEHIND THE NAME</div>
-      <h2 class="big rv" id="crest-h">Eight oars, one stroke</h2>
-      <p class="lede rv">The regatta icon is a rowing shell: eight oars pulling in time and a coxswain at the stern. It is the app&rsquo;s icon in your Dock and in Applications.</p>
-      <a class="btn go rv" href="https://github.com/rickykoter/seamux/blob/main/app/crates/seamux-app/icons/icon.svg">Get the icon (SVG)</a>
-    </div>
-  </div>
-</section>
-<div class="wd" style="--from:#2d353b;--to:#d9f1fa" aria-hidden="true"></div>
+<div class="wd" style="--from:#0d2a44;--to:#d9f1fa" aria-hidden="true"></div>
 <section class="stand" id="reel" aria-labelledby="reel-h">
   <div class="wrap">
     <div class="head"><div class="kicker">THE GRANDSTAND · FILMS</div><h2 class="big rv" id="reel-h">Watch the race</h2><p class="lede">Each Claude in these is a real session in a small demo repo. Only the prompts are scripted.</p></div>
