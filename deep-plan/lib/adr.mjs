@@ -214,8 +214,8 @@ const GENERIC_WORDS = new Set(["docs", "doc", "adr", "adrs", "src", "app", "apps
   "internal", "java", "kotlin", "com", "resources", "the", "and"]);
 
 // A path's words, lower case: split on / - _ . and camelCase, so
-// services/PropertyAssetService and docs/adrs/property-asset share
-// "property" and "asset".
+// services/BillingLedgerService and docs/adrs/billing-ledger share
+// "billing" and "ledger".
 export function pathWords(p) {
   return String(p).split(/[\\/\-_.\s]+/)
     .flatMap(s => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(" "))
@@ -224,7 +224,7 @@ export function pathWords(p) {
 
 // The home nearest the change: score each candidate by the words its path
 // shares with one of the deliverables' files, so a plan touching
-// services/PropertyAssetService/… lands in docs/adrs/property-asset/ when
+// services/BillingLedgerService/… lands in docs/adrs/billing-ledger/ when
 // that tree exists. With no word in common anywhere, a folder named adr or
 // adrs wins over one that only holds ADR-like files, then the shallower.
 // No candidates -> null (caller falls back to the default). `files` are
