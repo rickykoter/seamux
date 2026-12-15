@@ -89,8 +89,10 @@ export function nonGoalWarnings(spec) {
 // runs acquire steps).
 export function checkLinesMd(c) {
   const head = `**[${c.kind || "?"}${c.system ? " · " + c.system : ""}] ${c.name || ""}** (\`${c.id}\`)` +
-    (c.inferred ? ` — inferred: a default recipe in \`${c.source}\` covers this increment's files` : "");
+    (c.inferred ? ` — inferred: a default recipe in \`${c.source}\` covers this increment's files` : "") +
+    (c.when === "after-merge" ? " — after the merge: done defers it, and it is owed until recorded" : "");
   const lines = [];
+  (c.steps || []).forEach((s, k) => lines.push(`step ${k + 1}: ${s}`));
   if (c.recipe) lines.push(`recipe \`${c.recipe}\`` +
     (c.exec ? ` · ${c.exec.tier} · in \`${c.exec.cwd}\` · #${c.hash}` : ""));
   for (const s of (c.exec && c.exec.steps) || []) {

@@ -14,6 +14,8 @@ Read this while deciding how each increment is proven (discipline step 4) and be
 - [Review checks and the delivery review](#review-checks-and-the-delivery-review)
 - [CI checks](#ci-checks)
 - [Scenarios checks](#scenarios-checks)
+- [After-merge checks](#after-merge-checks)
+- [Video look](#video-look)
 - [Proving an increment before done](#proving-an-increment-before-done)
 
 ## Choosing checks
@@ -333,6 +335,62 @@ waiting on the person, tracked files not committed) it starts no judge
 and shows as `waiting`. A bad harness file or a judge that did not answer
 is exit 3. Neither counts toward the retry cap. A hand pass needs
 `--force`. Both the writer and the judge spend real tokens.
+
+## After-merge checks
+
+Some checks only the merged code can prove: the app installed from a build
+of main, a plugin hook run from the kept checkout, a real device. Declare
+such a check with `"when": "after-merge"` from the start. It works on
+`test`, `e2e`, `browser`, `manual` and `observability` checks, and render
+refuses it on `review`, `ci` and `scenarios`. A `manual` one also needs
+`steps`: a list of short sentences, the ones a person follows to do it.
+
+```json
+{ "kind": "manual", "name": "the card in the installed app", "when": "after-merge",
+  "steps": ["Install the app built from main", "Open a chat and look at the card"] }
+```
+
+While it is pending, `done` defers it without `--force`: the log says
+"deferred until after the merge", and done prints what is owed. A failed
+one still holds `done`. Keep `--force` for when something went wrong;
+an after-merge check is not that.
+
+What is owed is said plainly in three places. `deep-plan owed [slug]`
+lists each check done increments still owe (after-merge ones, failed or
+forced ones) and the command that records it. The PR body ship writes has
+an "Owed after the merge" section, and the session-start news names them
+too.
+
+After the merge, the watch hands them over (watch.md says how). It runs
+one with a recipe once, at the merge commit, in a temporary worktree, and
+records the result. For the rest it hands the session each check with its
+steps, and the session walks the person through them and records what they
+saw. A fail files a deep-plan note and says so on the PR. Nothing is
+reverted: the fix goes on a new branch off the base. With no watch, record
+it yourself: `deep-plan check pass|fail <slug> <n> <id> "<what you saw>"`,
+or for a recipe, `deep-plan check run <slug> <n> <id> --merge <the merge
+commit>`.
+
+A check that a re-render adds to an increment already done is marked
+"added after done" and set aside while pending, so it neither holds the
+increment nor counts as owed.
+
+## Video look
+
+When the repo's policy sets `video.paths` (policy.md, "The file")
+and a plan's files touch one of those globs, a person looks at a video of
+the behavior before the delivery review opens. `deliver` refuses until the
+look is recorded. A plan with no delivery review is held at its last `done`
+instead.
+
+Make the video from the demo mock (`docs/demo/app/shoot.mjs`, with
+Playwright's `recordVideo`) or take a judge video from `deep-plan proof
+<slug>`. Show it to the person, then record their words:
+`deep-plan video <slug> <file> --seen "<what they said about it>"`. When
+they ask for a live demo instead, record what they saw:
+`deep-plan video <slug> --live "<what they saw>"`. The look is kept with
+HEAD and the files under `video.paths`. A later commit that changes those
+files makes it stale, and `deliver` asks for a new one.
 
 ## Proving an increment before done
 

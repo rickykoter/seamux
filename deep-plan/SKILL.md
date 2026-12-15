@@ -228,17 +228,20 @@ These survive a compaction; everything below them is how.
     check; `deep-plan check run <slug> <n>` runs the recipe-backed ones;
     `deep-plan check pass|fail <slug> <n> <id> "<what you saw>"` records a
     manual or observability check — what you observed, not that you looked.
-    Review checks, acquire steps, detached runs and the delivery review:
-    [checks.md](references/checks.md). A browser check's script and its
-    setup scripts are repo code: when one fails, read the recipe's `brief`
-    (`check list` shows it), then fix the feature or the script, and never
-    weaken an assertion to get a pass. Browser checks, claim steps and PR
-    proof: [checks.md](references/checks.md#browser-checks). A failing
-    check is yours to fix without asking how; after 3 failed runs in a row
-    the increment blocks, and you stop and re-plan instead of trying a
-    fourth fix ([loops.md](references/loops.md#fix-until-green-then-stop)).
-11. **Ship after deliver.** On a repo with a policy, `deep-plan ship <slug>`
-    opens the PR (auto-pr), or merges it once every gate passes
+    Review and browser checks, acquire and claim steps, detached runs, PR
+    proof and the delivery review: [checks.md](references/checks.md).
+    Browser check scripts are repo code: when one fails, read the recipe's
+    `brief`, then fix the feature or the script, and never weaken an
+    assertion to pass. A failing check is yours to fix, unasked; after 3 failed runs in a row the increment blocks: stop and
+    re-plan, no fourth fix
+    ([loops.md](references/loops.md#fix-until-green-then-stop)). A check
+    only the merged build can prove is declared `"when": "after-merge"`;
+    `done` defers it
+    ([checks.md](references/checks.md#after-merge-checks)).
+11. **Ship after deliver.** A plan under the policy's `video.paths` waits
+    on a person's video look before `deliver`
+    ([checks.md](references/checks.md#video-look)). On a repo with a
+    policy, `deep-plan ship <slug>` opens the PR (auto-pr), or merges it once every gate passes
     (auto-merge); `--dry-run` says what it waits on. Below auto-merge the
     merge is the person's: run `deep-plan ship <slug> --merge` only when
     they say to merge, once per their word. Never run `gh pr merge`

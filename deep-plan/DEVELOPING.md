@@ -125,6 +125,16 @@ place mermaid is looked for when set), `DEEP_PLAN_ENGINE_FILE`, `DEEP_PLAN_BIN_D
   `checks`, and `obs` — the checks folded to one word, for an older pane) and
   `checksOutstanding` (plus `obsOutstanding`, its per-increment fold) for the
   seamux-mods pane; the board ignores both.
+- After-merge checks (`"when": "after-merge"`, lib/state.mjs `isDeferred`
+  and `standsAside`): `status --json` check rows carry `when`, `steps` and
+  `addedAfterDone`, and each row `owed`. A pending after-merge check is left
+  out of `checksOutstanding` and the aggregate; the regatta app's Wake gate
+  drops it while pending and shows it once it failed (views.rs). `owed
+  --json` lists each owed check with its label and record command. The
+  watch hands them to its session as todo `after-merge`, with the record's
+  `later` (owed now) and `laterRuns` (run at the merge commit);
+  `watch observed` records one. A plan's `video` (`need`, the globs it
+  touches; `look`, the recorded look) is state only, read by `videoHold`.
 - `status --json` rows also carry `go` (`mode`: human, auto or parent, and
   `between` on an auto plan) and `review` (`increments`, `delivery`,
   `reviewer`, `agentMayClose`), and each increment its `go` (`by`: person,

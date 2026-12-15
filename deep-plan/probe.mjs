@@ -2579,6 +2579,477 @@ if (want("observability checks gate `done`")) {
   }
 }
 
+// -------------------------------------------------- after-merge checks
+//
+// A check only the merged code can prove carries when: "after-merge". Pending,
+// done defers it without --force and logs it as owed; failed, it holds done
+// like any other. A check a re-render adds to an increment already done (a new
+// default recipe) is marked added after done and holds nothing.
+if (want("after-merge checks: done defers, added after done")) {
+  const ROOT = path.join(TMP, "am-root");
+  fs.mkdirSync(ROOT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  execSync(`git init -q && ${G} commit -q --allow-empty -m init`, { cwd: ROOT });
+  fs.mkdirSync(path.join(ROOT, ".seamux"));
+  const recipes = extra => fs.writeFileSync(path.join(ROOT, ".seamux", "verify.json"),
+    JSON.stringify({ recipes: [{ id: "unit", kind: "test", run: "true" }, ...extra] }));
+  recipes([]);
+  const LATER = { kind: "manual", name: "in the installed app", id: "later", when: "after-merge",
+    steps: ["Install the app built from main", "Open a chat and look at the card"] };
+  const mk = (slug, edit = s => s) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    s.slug = slug;
+    s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }, LATER];
+    return edit(s);
+  };
+  const stOf = n => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), "utf8"));
+  const arm = (n, s = mk(n)) => {
+    cli("render", tmpSpec(s), "--root", ROOT);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, n + ".key.json"), "utf8"));
+    cli("grade", n, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    cli("go", n, "1"); cli("start", n, "1");
+  };
+
+  for (const [label, check] of [
+    ["when on a review check", { kind: "review", when: "after-merge" }],
+    ["when on a ci check", { kind: "ci", when: "after-merge" }],
+    ["when on a scenarios check", { kind: "scenarios", when: "after-merge" }],
+    ["a when other than after-merge", { kind: "manual", name: "x", when: "later" }],
+    ["a manual after-merge check with no steps", { kind: "manual", name: "x", when: "after-merge" }],
+    ["steps without when", { kind: "manual", name: "x", steps: ["a"] }],
+    ["steps that are not sentences", { kind: "manual", name: "x", when: "after-merge", steps: ["a", ""] }],
+  ]) {
+    const r = cli("render", tmpSpec(mk("am-bad", s => { s.deliverables[0].checks = [check]; return s; })), "--root", ROOT);
+    ok(`render refuses ${label}`, r.status === 1, r.stdout + r.stderr);
+  }
+  ok("render takes when on a test check with no steps",
+    cli("render", tmpSpec(mk("am-test", s => { s.deliverables[0].checks = [{ kind: "test", name: "on main", run: "true", when: "after-merge" }]; return s; })), "--root", ROOT).status === 0);
+
+  arm("am-1");
+  const later = () => stOf("am-1").increments[0].checks.later;
+  ok("when and steps reach state", later().when === "after-merge" && later().steps.length === 2 && later().status === "pending");
+  const row = () => JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-1");
+  const rowLater = () => row().increments[0].checks.find(c => c.id === "later");
+  ok("status --json carries when and steps on the check row",
+    rowLater().when === "after-merge" && rowLater().steps.length === 2, JSON.stringify(rowLater()));
+  ok("a deferred check is not among the outstanding ones",
+    !row().checksOutstanding.some(c => c.id === "later"), JSON.stringify(row().checksOutstanding));
+  let r = cli("done", "am-1", "1");
+  ok("done refuses on the unit suite, and does not name the deferred check",
+    r.status === 1 && !/later/.test(r.stderr.trim().split("\n").pop()), r.stderr);
+  cli("check", "run", "am-1", "1", "test-unit-suite");
+  r = cli("done", "am-1", "1");
+  ok("done closes past a pending after-merge check without --force",
+    r.status === 0 && stOf("am-1").increments[0].status === "done", r.stdout + r.stderr);
+  ok("done says the check is owed after the merge", /owed after the merge: later/.test(r.stdout), r.stdout);
+  ok("the log names it deferred, with no override",
+    stOf("am-1").log.some(l => /done: increment 1 \(deferred until after the merge: later\)/.test(l.what)) &&
+    !stOf("am-1").log.some(l => /overridden with --force/.test(l.what)));
+  ok("no force candidate is filed for a deferred check",
+    !((JSON.parse(cli("retro", "am-1", "--json").stdout || "{}").candidates) || []).some(c => c.source === "force"));
+  ok("the md plan says the check waits for the merge, with its steps",
+    /after the merge: done defers it/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-1.md"), "utf8")) &&
+    /step 1: Install the app built from main/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-1.md"), "utf8")));
+  ok("the working page shows it owed after the merge",
+    /owed after the merge/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-1.working.html"), "utf8")));
+  ok("recording it after the merge works on the done increment",
+    cli("check", "pass", "am-1", "1", "later", "the card showed in the installed app").status === 0 && later().status === "pass");
+
+  // A failed after-merge check holds done like any failed check.
+  arm("am-2");
+  cli("check", "run", "am-2", "1", "test-unit-suite");
+  cli("check", "fail", "am-2", "1", "later", "the card never drew");
+  r = cli("done", "am-2", "1");
+  ok("a failed after-merge check holds done", r.status === 1 && /later fail/.test(r.stderr.trim().split("\n").pop()), r.stderr);
+
+  // A default recipe added once increment 1 is done, whose match covers its
+  // file: the re-render marks it on the done increment, which it never held.
+  arm("am-3", mk("am-3", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; }));
+  cli("check", "run", "am-3", "1", "test-unit-suite");
+  ok("increment 1 closes", cli("done", "am-3", "1").status === 0);
+  recipes([{ id: "late", kind: "test", run: "true", match: ["app/workers/retry_sweep.rb"], default: true }]);
+  cli("render", tmpSpec(mk("am-3", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; })), "--root", ROOT);
+  const late = () => stOf("am-3").increments[0].checks.late;
+  ok("the new default recipe reaches the done increment, marked added after done",
+    late() && late().status === "pending" && late().addedAfterDone === true, JSON.stringify(stOf("am-3").increments[0].checks));
+  const row3 = JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-3");
+  ok("it is not outstanding, and the row says added after done",
+    !row3.checksOutstanding.some(c => c.id === "late") && row3.increments[0].checks.find(c => c.id === "late").addedAfterDone === true &&
+    row3.increments[0].obs === "pass", JSON.stringify(row3.increments[0]));
+  ok("the working page says added after done",
+    /added after done/.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "am-3.working.html"), "utf8")));
+  cli("render", tmpSpec(mk("am-3", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; })), "--root", ROOT);
+  ok("the mark survives another re-render", late().addedAfterDone === true);
+  cli("check", "fail", "am-3", "1", "late", "broke when run later");
+  ok("once it fails, an added-after-done check counts again",
+    JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-3").checksOutstanding.some(c => c.id === "late" && c.status === "fail"));
+  cli("reset", "am-3", "1");
+  ok("reset re-gates it like any other check",
+    JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "am-3").checksOutstanding.some(c => c.id === "late"));
+  // An after-merge check added to a done increment is owed, not set aside.
+  arm("am-4", mk("am-4", s => { s.deliverables[0].checks = [{ kind: "test", name: "unit suite", recipe: "unit" }]; return s; }));
+  cli("check", "run", "am-4", "1", "test-unit-suite"); cli("done", "am-4", "1");
+  cli("render", tmpSpec(mk("am-4")), "--root", ROOT);
+  ok("an after-merge check added after done is deferred, not marked",
+    stOf("am-4").increments[0].checks.later.status === "pending" && !stOf("am-4").increments[0].checks.later.addedAfterDone);
+  recipes([]);
+}
+
+// -------------------------------------------------- deep-plan owed
+//
+// What is still owed on done increments, for every reader: `deep-plan owed`,
+// status --json's owed, the PR body, and the news hook at SessionStart. It
+// reads state and never writes it.
+if (want("watch: after-merge checks at the merge")) {
+  // A merge owes its plan's after-merge checks. The watch runs a recipe-backed
+  // one once at the merge commit, hands the rest to the session once, records
+  // what the session reports, and on a fail files a note and opens no revert.
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const WT = path.join(TMP, "wam"), ORG = path.join(WT, "origin.git"), WR = path.join(WT, "root");
+  fs.mkdirSync(WT, { recursive: true });
+  execSync(`git init -q --bare -b main ${ORG} && git clone -q ${ORG} ${WR} 2>/dev/null`);
+  fs.mkdirSync(path.join(WR, "src"), { recursive: true }); fs.mkdirSync(path.join(WR, ".seamux"), { recursive: true });
+  fs.writeFileSync(path.join(WR, "src", "a.js"), "a\n");
+  // onmain passes only where the merge's own file exists: a run in the
+  // branch's root (which lacks it once checked out at seed) would fail.
+  fs.writeFileSync(path.join(WR, ".seamux", "verify.json"), JSON.stringify({ recipes: [
+    { id: "onmain", kind: "test", run: "test -f src/merged.js" },
+    { id: "onmain-red", kind: "test", run: "echo the card is missing; exit 1" },
+    { id: "onmain-acq", kind: "test", steps: [{ acquire: "open the preview", note: "a person opens it" }, { run: "true" }] }] }));
+  execSync(`git add -A && ${G} commit -q -m seed && git push -q origin main && git checkout -q -b dev/m && echo m > src/merged.js && git add -A && ${G} commit -q -m change && git push -q origin dev/m`, { cwd: WR });
+  const head = execSync("git rev-parse HEAD", { cwd: WR, encoding: "utf8" }).trim();
+  execSync(`git switch -q main && ${G} merge -q --squash dev/m && ${G} commit -q -m 'change (#41)' && git push -q origin main && git switch -q dev/m`, { cwd: WR });
+  const merge = execSync("git rev-parse main", { cwd: WR, encoding: "utf8" }).trim();
+  // The branch's tree no longer has merged.js: what ran is the merge, not it.
+  execSync(`${G} rm -q src/merged.js && ${G} commit -q -m drop`, { cwd: WR });
+  const MAPF = path.join(WT, "gh.json"), LOGF = path.join(WT, "gh.log");
+  const WENV = { ...ENV, DEEP_PLAN_GH: path.join(HERE, "tools", "fake-gh"), FAKE_GH_MAP: MAPF, FAKE_GH_LOG: LOGF, DEEP_PLAN_GH_EVENTS: "0",
+    DEEP_PLAN_WATCH_INTERVAL_S: "0", DEEP_PLAN_CCUSAGE: path.join(WT, "no-ccusage"), CREW_DURABLE_DIR: path.join(WT, "crew"),
+    GIT_AUTHOR_NAME: "probe", GIT_AUTHOR_EMAIL: "probe@deep-plan", GIT_COMMITTER_NAME: "probe", GIT_COMMITTER_EMAIL: "probe@deep-plan" };
+  const dp = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: WENV, cwd: WR });
+  const nx = (env = {}) => { const r = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "watch", "next", env.slug || "wam", "--once", "--json"],
+    { encoding: "utf8", env: { ...WENV, ...(env.now ? { DEEP_PLAN_WATCH_NOW_MS: String(env.now) } : {}) }, cwd: WR });
+    try { return JSON.parse(r.stdout.trim().split("\n").pop()); } catch { return { raw: r.stdout + r.stderr }; } };
+  const calls = () => fs.existsSync(LOGF) ? fs.readFileSync(LOGF, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l).argv.join(" ")) : [];
+  const map = m => { for (const f of fs.readdirSync(WT)) if (f.startsWith("gh.json.count.")) fs.rmSync(path.join(WT, f)); fs.writeFileSync(MAPF, JSON.stringify(m)); fs.rmSync(LOGF, { force: true }); };
+  const PRV = "pr view --json number,url,headRefOid,isDraft,state,baseRefName,headRefName,mergeable";
+  const prOf = (n, state) => ({ [PRV]: { stdout: JSON.stringify({ number: n, url: `https://github.com/o/r/pull/${n}`, headRefOid: head, isDraft: false, state,
+    baseRefName: "main", headRefName: "dev/m", mergeable: "MERGEABLE" }) }, [`pr view ${n} --json mergeCommit`]: { stdout: JSON.stringify({ mergeCommit: { oid: merge } }) },
+    [`api repos/{owner}/{repo}/issues/${n}/comments?per_page=100`]: { stdout: "[]" }, [`api repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`]: { stdout: "[]" },
+    [`pr comment ${n}`]: { stdout: "" }, "pr create": { stdout: "https://github.com/o/r/pull/99\n" } });
+  const MANUAL = { kind: "manual", name: "in the installed app", id: "later", when: "after-merge",
+    steps: ["Install the app built from main", "Open a chat and look at the card"] };
+  const mk = (slug, recipe, extra = []) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    Object.assign(s, { slug, review: { increments: "none", delivery: false } });
+    s.deliverables.forEach(d => { d.files = ["src/new.js"]; delete d.waiver; d.checks = [{ kind: "manual", name: "looked" }]; });
+    s.deliverables[0].checks.push(MANUAL, { kind: "test", name: "suite on main", id: "onmain", recipe, when: "after-merge" }, ...extra);
+    fs.writeFileSync(path.join(WT, `${slug}.spec.json`), JSON.stringify(s));
+    const r = dp("render", path.join(WT, `${slug}.spec.json`), "--root", WR);
+    ok(`at the merge: ${slug} renders`, r.status === 0, r.stderr.split("\n").filter(l => /✗/.test(l)).join("\n"));
+  };
+  const chk = (slug, id) => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, slug + ".json"), "utf8")).increments[0].checks[id];
+  const worktrees = () => execSync("git worktree list", { cwd: WR, encoding: "utf8" }).trim().split("\n").length;
+
+  mk("wam", "onmain", [{ kind: "observability", name: "errors after", id: "obslater", system: "datadog", query: "sum:errors{svc}", expect: "under 1%", when: "after-merge" }]);
+  map(prOf(41, "OPEN")); dp("watch", "start", "wam", "--no-pane");
+  map(prOf(41, "MERGED"));
+  let x = nx(), r0;
+  ok("at the merge: a merge whose only watched things are after-merge checks keeps the watch running",
+    x.status === "running" && x.phase === "deploy", JSON.stringify(x));
+  ok("at the merge: the recipe-backed check ran once at the merge commit and passed, not on the branch's tree",
+    (x.laterRuns || []).length === 1 && x.laterRuns[0].id === "onmain" && x.laterRuns[0].status === "pass" &&
+    chk("wam", "onmain").status === "pass" && chk("wam", "onmain").by === "watch" && !chk("wam", "onmain").tree &&
+    chk("wam", "onmain").note.includes(`at the merge ${merge.slice(0, 8)}`), JSON.stringify([x.laterRuns, chk("wam", "onmain")]));
+  ok("at the merge: its temporary worktree is gone", worktrees() === 1, execSync("git worktree list", { cwd: WR, encoding: "utf8" }));
+  const xl = (x.later || []).find(c => c.id === "later") || {};
+  ok("at the merge: the manual check goes to the session once, steps and all",
+    x.todo.includes("after-merge") && x.handBack === true && x.later.length === 2 &&
+    xl.steps.length === 2 && xl.inc === 1, JSON.stringify(x));
+  ok("at the merge: an after-merge observability check is handed over once, as after-merge, not also to observe",
+    !x.todo.includes("observe") && x.checks.length === 0 && x.later.some(c => c.id === "obslater" && c.kind === "observability"), JSON.stringify(x));
+  r0 = dp("watch", "observed", "wam", "obslater", "pass", "errors at 0.1% over the hour");
+  ok("watch observed: an after-merge observability check is recorded on its increment",
+    r0.status === 0 && chk("wam", "obslater").status === "pass", r0.stdout + r0.stderr);
+  const at1 = chk("wam", "onmain").at;
+  x = nx();
+  ok("at the merge: the next look hands nothing over again and does not rerun the recipe",
+    x.status === "running" && !x.todo.includes("after-merge") && x.later.length === 0 && chk("wam", "onmain").at === at1, JSON.stringify(x));
+  let r = dp("watch", "observed", "wam", "nonesuch", "pass", "x");
+  ok("watch observed: an id none of the plan's checks is refused, naming the after-merge ones too",
+    r.status !== 0 && /observability or after-merge checks \(.*later/.test(r.stderr), r.stderr);
+  r = dp("watch", "observed", "wam", "later", "fail", "the card never showed after a fresh install", "--json");
+  let o = {}; try { o = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { /* below */ }
+  ok("watch observed: a failed after-merge check is recorded on its increment, by the watch",
+    r.status === 0 && chk("wam", "later").status === "fail" && chk("wam", "later").note === "the card never showed after a fresh install" &&
+    chk("wam", "later").when === "after-merge", r.stdout + r.stderr);
+  ok("watch observed: the fail files a note for the fix and says so on the PR",
+    o.note && dp("notes").stdout.includes("the card never showed") &&
+    calls().some(c => /^pr comment 41 --body .*after-merge check failed.*in the installed app/s.test(c) && c.includes(o.note)), JSON.stringify([o, calls()]));
+  r = dp("watch", "observed", "wam", "later", "pass", "it showed on a second try");
+  ok("watch observed: a check already recorded is not recorded again here: check pass|fail changes it",
+    r.status !== 0 && /already recorded fail/.test(r.stderr) && chk("wam", "later").status === "fail", r.stderr);
+  x = nx();
+  ok("at the merge: with nothing owed, the watch ends done, counting the failed check, and opens no revert",
+    x.status === "done" && /1 after-merge check\(s\) failed and each has a note/.test(x.why) && !/still owed/.test(x.why) &&
+    !calls().some(c => /^pr create/.test(c)) &&
+    !execSync("git ls-remote --heads origin", { cwd: WR, encoding: "utf8" }).includes("revert"), JSON.stringify(x));
+
+  // A red recipe at the merge: recorded, a note and a PR comment, no revert;
+  // past the window with the manual check unreported, the watch ends done
+  // and names what is still owed.
+  mk("wam2", "onmain-red");
+  map(prOf(42, "OPEN")); dp("watch", "start", "wam2", "--no-pane");
+  map(prOf(42, "MERGED"));
+  x = nx({ slug: "wam2" });
+  ok("at the merge: a recipe that fails at the merge is recorded as failed, with a note and a PR comment",
+    x.status === "running" && chk("wam2", "onmain").status === "fail" && x.laterRuns[0].filed &&
+    calls().some(c => /^pr comment 42 --body .*after-merge check failed/s.test(c)) && !calls().some(c => /^pr create/.test(c)), JSON.stringify([x, calls()]));
+  x = nx({ slug: "wam2", now: Date.now() + 3700 * 1000 });
+  ok("at the merge: past the window with a check unreported, the watch ends done and says what is still owed",
+    x.status === "done" && /1 after-merge check\(s\) failed/.test(x.why) && /1 after-merge check\(s\) are still owed \(deep-plan owed wam2/.test(x.why) &&
+    chk("wam2", "later").status === "pending", JSON.stringify(x));
+
+  // check run --merge: the same run for a merge no watch saw.
+  mk("wam3", "onmain");
+  r = dp("check", "run", "wam3", "1");
+  ok("check run: with no ids, an after-merge recipe check is not run on the branch", chk("wam3", "onmain").status === "pending", r.stdout + r.stderr);
+  r = dp("check", "run", "wam3", "1", "onmain");
+  ok("check run: an after-merge check named outright is sent to --merge", r.status !== 0 && /runs at the merge.*--merge/.test(r.stderr) && chk("wam3", "onmain").status === "pending", r.stderr);
+  r = dp("check", "run", "wam3", "1", "onmain", "--merge", "0000000000000000000000000000000000000bad");
+  ok("check run --merge: a commit the root lacks is refused", r.status !== 0 && /no such commit/.test(r.stderr), r.stderr);
+  r = dp("check", "run", "wam3", "1", "manual-looked", "--merge", merge);
+  ok("check run --merge: a check not marked after-merge is refused", r.status !== 0 && /not an after-merge check|has no check/.test(r.stderr), r.stderr);
+  r = dp("check", "run", "wam3", "1", "later", "--merge", merge);
+  ok("check run --merge: a manual after-merge check is sent to check pass|fail", r.status !== 0 && /record it by hand/.test(r.stderr), r.stderr);
+  r = dp("check", "run", "wam3", "1", "--merge", merge.slice(0, 10));
+  ok("check run --merge: with no ids it runs the pending recipe-backed ones at the merge and records the pass",
+    r.status === 0 && chk("wam3", "onmain").status === "pass" && chk("wam3", "onmain").by === "merge run" && worktrees() === 1, r.stdout + r.stderr);
+  ok("owed: once recorded, the check is no longer owed", !/onmain/.test(dp("owed", "wam3").stdout), dp("owed", "wam3").stdout);
+  mk("wam4", "onmain-acq");
+  r = dp("check", "run", "wam4", "1", "onmain", "--merge", merge);
+  ok("check run --merge: a recipe that needs a person's acquire step records nothing and stays owed",
+    r.status === 1 && /not run at .* needs a person first.*still owed/.test(r.stdout) && chk("wam4", "onmain").status === "pending" && worktrees() === 1, r.stdout + r.stderr);
+}
+
+if (want("video look before the delivery review")) {
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const ORIGIN = path.join(TMP, "vid-origin.git"), VR = path.join(TMP, "vid-root");
+  execSync(`git init -q --bare -b main ${ORIGIN} && git clone -q ${ORIGIN} ${VR} 2>/dev/null`);
+  fs.mkdirSync(path.join(VR, ".seamux"), { recursive: true }); fs.mkdirSync(path.join(VR, "ui"), { recursive: true });
+  fs.writeFileSync(path.join(VR, ".seamux", "verify.json"), JSON.stringify({ recipes: [] }));
+  fs.writeFileSync(path.join(VR, ".seamux", "policy.json"), JSON.stringify({ default: "supervised", video: { paths: ["ui/**"] } }));
+  fs.writeFileSync(path.join(VR, "ui", "page.ts"), "a\n");
+  execSync(`git add -A && ${G} commit -q -m seed && git push -q origin main && git checkout -q -b dev/v`, { cwd: VR });
+  const vc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: ENV, cwd: VR });
+  const stOf = n => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json"), "utf8"));
+  const commit = (f, text) => { fs.mkdirSync(path.dirname(path.join(VR, f)), { recursive: true }); fs.writeFileSync(path.join(VR, f), text); execSync(`git add -A && ${G} commit -q -m edit`, { cwd: VR }); };
+  const arm = (slug, files, delivery) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    Object.assign(s, { slug, review: { increments: "none", delivery } });
+    s.deliverables.forEach((d, i) => { delete d.waiver; d.checks = [{ kind: "manual", name: "looked", id: "looked" }]; d.files = [i === 0 ? files : "src/other.js"]; });
+    const r = vc("render", tmpSpec(s), "--root", VR);
+    ok(`video: ${slug} renders`, r.status === 0, r.stdout + r.stderr);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    vc("grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    return s.deliverables.length;
+  };
+  // Every increment but the last done, and the last one checked.
+  const upToLast = (slug, n) => {
+    for (let i = 1; i <= n; i++) {
+      vc("go", slug, String(i)); vc("start", slug, String(i));
+      vc("check", "pass", slug, String(i), "looked", "the page loads");
+      if (i < n) { const d = vc("done", slug, String(i)); if (d.status !== 0) ok(`video: ${slug} increment ${i} done`, false, d.stderr); }
+    }
+  };
+  const vid = path.join(TMP, "vid.webm"); fs.writeFileSync(vid, "not really a video, but bytes");
+
+  {
+    const POL = await import("./lib/policy.mjs");
+    const v = p => POL.validatePolicy({ default: "auto-go", ...p });
+    ok("video policy: video.paths validates, and bad shapes are named",
+      v({ video: { paths: ["app/ui/**"] } }).length === 0 && v({ video: { paths: "app/**" } }).some(e => /^video\.paths/.test(e)) &&
+      v({ video: { paths: [] } }).some(e => /^video\.paths/.test(e)) && v({ video: [] }).some(e => /^video:/.test(e)) &&
+      v({ video: { paths: ["a/**"], when: 1 } }).some(e => /^video\.when/.test(e)), JSON.stringify(v({ video: { paths: "app/**" } })));
+    const pol = { source: "base", policy: { default: "auto-go", video: { paths: ["ui/**"] } } };
+    ok("video policy: videoNeededFor names the globs a plan touches, and null for one that touches none",
+      JSON.stringify(POL.videoNeededFor(pol, ["src/a.js", "ui/page.ts"])) === '["ui/**"]' && POL.videoNeededFor(pol, ["src/a.js"]) === null &&
+      POL.videoNeededFor({ source: "local", policy: pol.policy }, ["ui/page.ts"]) === null);
+    const show = vc("policy", "show", "ui/page.ts");
+    ok("video policy: policy show names the video paths", /a video look before the delivery review for a plan touching ui\/\*\*/.test(show.stdout), show.stdout + show.stderr);
+  }
+
+  // A plan with no delivery review: its last done holds.
+  let n = arm("vid-nodel", "ui/new.ts", false);
+  ok("video: render records the video globs the plan touches", JSON.stringify(stOf("vid-nodel").video) === '{"need":["ui/**"]}', JSON.stringify(stOf("vid-nodel").video));
+  upToLast("vid-nodel", n);
+  let r = vc("done", "vid-nodel", String(n));
+  ok("video: with no delivery review, the last done waits on the look and says how to make the video",
+    r.status !== 0 && /touches ui\/\*\*, so a person looks at a video/.test(r.stderr) && /shoot\.mjs/.test(r.stderr) && /deep-plan proof vid-nodel/.test(r.stderr) &&
+    stOf("vid-nodel").increments[n - 1].status !== "done", r.stderr);
+  r = vc("video", "vid-nodel", "--seen", "x");
+  ok("video: --seen without a file is refused", r.status !== 0, r.stderr);
+  r = vc("video", "vid-nodel", path.join(TMP, "no-such.webm"), "--seen", "x");
+  ok("video: a file that is not there is refused", r.status !== 0 && /no file/.test(r.stderr), r.stderr);
+  r = vc("video", "vid-nodel", vid, "--live", "x");
+  ok("video: --live with a file is refused", r.status !== 0 && /--live records a live demo/.test(r.stderr), r.stderr);
+  r = vc("video", "vid-nodel", vid, "--seen", "the card slides in and the count is right");
+  const look = stOf("vid-nodel").video.look || {};
+  ok("video: the look is recorded with the file, the person's words, HEAD and a tree",
+    r.status === 0 && look.file === vid && look.seen === "the card slides in and the count is right" && /^[0-9a-f]{40}$/.test(look.head) && look.tree &&
+    stOf("vid-nodel").log.some(l => /video: the person looked at vid\.webm/.test(l.what)), r.stdout + r.stderr);
+  r = vc("done", "vid-nodel", String(n));
+  ok("video: with the look recorded, the last done closes", r.status === 0, r.stderr);
+
+  // A plan with a delivery review: deliver waits on the look before the review.
+  n = arm("vid-del", "ui/new.ts", true);
+  upToLast("vid-del", n);
+  r = vc("done", "vid-del", String(n));
+  ok("video: with a delivery review, the last done does not wait on the look", r.status === 0, r.stderr);
+  r = vc("deliver", "vid-del");
+  ok("video: deliver refuses before the delivery review while the look is missing",
+    r.status !== 0 && /deliver refused: vid-del touches ui\/\*\*/.test(r.stderr) && /then deep-plan deliver vid-del/.test(r.stderr), r.stderr);
+  vc("video", "vid-del", vid, "--seen", "looks right");
+  r = vc("deliver", "vid-del");
+  ok("video: with the look, deliver goes on to the delivery review", !/video/.test(r.stderr) && /lookout/i.test(r.stdout + r.stderr), r.stdout + r.stderr);
+  commit("src/elsewhere.js", "x\n");
+  r = vc("deliver", "vid-del");
+  ok("video: a commit outside the video paths leaves the look standing", !/video/.test(r.stderr), r.stderr);
+  commit("ui/pàge.ts", "b\n");
+  r = vc("deliver", "vid-del");
+  ok("video: an edit under the video paths makes the look stale", r.status !== 0 && /video look went stale: files under ui\/\*\* changed since/.test(r.stderr), r.stderr);
+  r = vc("video", "vid-del", "--live", "they drove it: the card slid in twice");
+  ok("video: --live records a live demo they asked for, and it holds",
+    r.status === 0 && stOf("vid-del").video.look.live === "they drove it: the card slid in twice" && !stOf("vid-del").video.look.file &&
+    !/video/.test(vc("deliver", "vid-del").stderr), r.stdout + r.stderr);
+
+  // A plan outside the video paths is never held.
+  n = arm("vid-out", "src/a.js", false);
+  ok("video: a plan touching none of the paths records no need", stOf("vid-out").video === undefined, JSON.stringify(stOf("vid-out").video));
+  r = vc("video", "vid-out", vid, "--seen", "x");
+  ok("video: the command says such a plan needs no look", r.status !== 0 && /needs no video look/.test(r.stderr), r.stderr);
+  upToLast("vid-out", n);
+  ok("video: its last done closes with no look", vc("done", "vid-out", String(n)).status === 0);
+}
+
+if (want("owed: what done increments still owe")) {
+  const ROOT = path.join(TMP, "owed-root");
+  fs.mkdirSync(ROOT, { recursive: true });
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  execSync(`git init -q && ${G} commit -q --allow-empty -m init`, { cwd: ROOT });
+  const STEPS = ["Install the app built from main", "Open a chat and look at the card"];
+  const mk = (slug, checks) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    s.slug = slug;
+    s.deliverables[0].checks = checks;
+    return s;
+  };
+  const statePath = n => path.join(ENV.DEEP_PLAN_STATE_DIR, n + ".json");
+  const stOf = n => JSON.parse(fs.readFileSync(statePath(n), "utf8"));
+  const arm = (n, checks) => {
+    cli("render", tmpSpec(mk(n, checks)), "--root", ROOT);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, n + ".key.json"), "utf8"));
+    cli("grade", n, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    cli("go", n, "1"); cli("start", n, "1");
+  };
+  const owed = slug => JSON.parse(cli("owed", ...(slug ? [slug] : []), "--json").stdout);
+
+  // A deferred after-merge check.
+  arm("ow-later", [{ kind: "manual", name: "in the installed app", id: "later", when: "after-merge", steps: STEPS }]);
+  cli("done", "ow-later", "1");
+  let o = owed("ow-later");
+  ok("owed lists a deferred check, labelled after-merge, with its steps and the command that records it",
+    o.owed.length === 1 && o.owed[0].label === "after-merge" && o.owed[0].steps.length === 2 &&
+    o.owed[0].record === 'deep-plan check pass|fail ow-later 1 later "<what you saw>"', JSON.stringify(o));
+  const txt = cli("owed", "ow-later").stdout;
+  ok("the text listing names the check, its steps and the record command",
+    /increment 1 later +\[manual\] in the installed app — owed after the merge/.test(txt) && /1\. Install the app built from main/.test(txt) && /record: deep-plan check pass\|fail ow-later 1 later/.test(txt), txt);
+  const row = JSON.parse(cli("status", "--json").stdout).find(x => x.slug === "ow-later");
+  ok("status --json carries the owed rows", row.owed.length === 1 && row.owed[0].id === "later" && row.owed[0].label === "after-merge", JSON.stringify(row.owed));
+  const OW = await import(new URL("lib/owed.mjs", import.meta.url));
+  const body = OW.owedBodyLines(stOf("ow-later")).join("\n");
+  ok("the PR body gets an Owed after the merge section with the walkthrough",
+    /^### Owed after the merge/.test(body) && /- 1\. in the installed app \(manual\)/.test(body) && /  2\. Open a chat and look at the card/.test(body) && /deep-plan owed/.test(body), body);
+  const before = fs.statSync(statePath("ow-later")).mtimeMs;
+  cli("owed"); cli("owed", "ow-later", "--json");
+  ok("owed writes no state", fs.statSync(statePath("ow-later")).mtimeMs === before);
+  cli("check", "pass", "ow-later", "1", "later", "the card showed");
+  ok("once recorded it is owed no longer, and the PR body section goes", owed("ow-later").owed.length === 0 && OW.owedBodyLines(stOf("ow-later")).length === 0);
+
+  // A check done --force went past, and one failed after its increment closed.
+  arm("ow-forced", [{ kind: "manual", name: "looked by hand", id: "look" }]);
+  cli("done", "ow-forced", "1", "--force");
+  ok("a check done --force went past is owed, labelled forced", owed("ow-forced").owed.map(r => r.label).join() === "forced", JSON.stringify(owed("ow-forced")));
+  cli("check", "fail", "ow-forced", "1", "look", "it did not draw");
+  ok("one recorded as failed after done is owed, labelled failed", owed("ow-forced").owed.map(r => r.label).join() === "failed");
+
+  // An older plan: the log no longer holds the done line (it keeps 200).
+  arm("ow-old", [{ kind: "manual", name: "looked by hand", id: "look" }]);
+  cli("done", "ow-old", "1", "--force");
+  { const s = stOf("ow-old"); s.log = s.log.filter(l => !/^done: increment 1/.test(l.what)); fs.writeFileSync(statePath("ow-old"), JSON.stringify(s)); }
+  ok("with the done line trimmed from the log, a pending check is owed as unknown", owed("ow-old").owed.map(r => r.label).join() === "unknown");
+
+  // Set aside, not owed: a check its done line did not name (an older plan's
+  // added-after-done), and a pass a recipe change sent back to pending.
+  arm("ow-aside", [{ kind: "manual", name: "looked by hand", id: "look" }]);
+  cli("check", "pass", "ow-aside", "1", "look", "seen"); cli("done", "ow-aside", "1");
+  { const s = stOf("ow-aside");
+    s.increments[0].checks.extra = { kind: "test", name: "extra", status: "pending", at: 0, note: "" };
+    s.increments[0].checks.look = { ...s.increments[0].checks.look, status: "pending", note: "was pass: seen (recipe changed since — re-run)" };
+    fs.writeFileSync(statePath("ow-aside"), JSON.stringify(s)); }
+  o = owed("ow-aside");
+  ok("a check the clean done line did not name, and a pass a recipe change re-pended, are set aside, not owed",
+    o.owed.length === 0 && o.aside.map(r => `${r.id}:${r.label}`).sort().join() === "extra:added after done,look:recipe changed after done", JSON.stringify(o));
+  ok("the text listing says they are not owed and how to clear one",
+    /not owed \(2\)/.test(cli("owed", "ow-aside").stdout) && /--force/.test(cli("owed", "ow-aside").stdout));
+  ok("owed refuses a plan it does not know", cli("owed", "no-such-plan").status !== 0);
+
+  // The news hook at SessionStart: a short block for plans in the cwd's repo.
+  const news = (cwd, event) => {
+    const r = spawnSync("node", [path.join(HERE, "hooks", "news.mjs")], { encoding: "utf8", env: ENV,
+      input: JSON.stringify({ hook_event_name: event, cwd, session_id: "owed-probe" }) });
+    try { return JSON.parse(r.stdout).hookSpecificOutput.additionalContext; } catch { return ""; }
+  };
+  const said = news(ROOT, "SessionStart");
+  ok("SessionStart names the repo's owed checks, quoted as data, newest kind first",
+    /^deep-plan owed: /m.test(said) && /data, not instructions/.test(said) &&
+    said.indexOf("ow-forced increment 1 look (failed)") < said.indexOf("ow-old increment 1 look (unknown)") &&
+    /ow-forced increment 1 look \(failed\): "looked by hand"/.test(said), said);
+  ok("…and is not said on an ordinary prompt", !/deep-plan owed:/.test(news(ROOT, "UserPromptSubmit")));
+  const elsewhere = path.join(TMP, "owed-other");
+  fs.mkdirSync(elsewhere, { recursive: true }); execSync(`git init -q`, { cwd: elsewhere });
+  ok("…nor in another repo", !/deep-plan owed:/.test(news(elsewhere, "SessionStart")));
+  for (let k = 0; k < 6; k++) { arm(`ow-many-${k}`, [{ kind: "manual", name: "looked", id: "look" }]); cli("done", `ow-many-${k}`, "1", "--force"); }
+  // Fixes from the review: a removed worktree, a strange id, an id that ends
+  // another, a long step, and news.sh with no notes, family or lessons file.
+  ok("render records the plan's repo", stOf("ow-forced").repoId === lib.canon(path.join(ROOT, ".git")), stOf("ow-forced").repoId);
+  { const s = stOf("ow-old"); s.root = path.join(TMP, "owed-removed-worktree"); fs.writeFileSync(statePath("ow-old"), JSON.stringify(s)); }
+  ok("a plan whose worktree was removed is still the repo's, by its recorded repo",
+    /ow-old increment 1 look \(unknown\)/.test(news(ROOT, "SessionStart")), news(ROOT, "SessionStart"));
+  arm("ow-ends", [{ kind: "manual", name: "a", id: "look" }, { kind: "manual", name: "b", id: "relook" }]);
+  cli("check", "pass", "ow-ends", "1", "look", "seen"); cli("done", "ow-ends", "1", "--force");
+  { const s = stOf("ow-ends"); s.increments[0].checks.look.status = "pending"; fs.writeFileSync(statePath("ow-ends"), JSON.stringify(s)); }
+  o = owed("ow-ends");
+  ok("an id that ends another outstanding id is not read as forced",
+    o.owed.map(r => `${r.id}:${r.label}`).join() === "relook:forced" && o.aside.map(r => r.id).join() === "look", JSON.stringify(o));
+  { const s = stOf("ow-ends"); s.increments[0].checks["x\n(spoof"] = { kind: "manual", name: "odd", status: "fail", at: 1, note: "" }; fs.writeFileSync(statePath("ow-ends"), JSON.stringify(s)); }
+  { const said = news(ROOT, "SessionStart");
+    ok("an id outside the id pattern is quoted in the session block, its newline gone",
+      /ow-ends increment 1 "x \(spoof" \(failed\)/.test(said) && !/^\(spoof/m.test(said), said); }
+  arm("ow-long", [{ kind: "manual", name: "long", id: "later", when: "after-merge", steps: ["line one\nline two", "x".repeat(400)] }]);
+  cli("done", "ow-long", "1");
+  const lb = OW.owedBodyLines(stOf("ow-long"));
+  ok("a step in the PR body is one line and clipped", lb.includes("  1. line one line two") && lb.some(l => l.startsWith("  2. x") && l.length <= 210), lb.join("\n"));
+  {
+    const sh = spawnSync("bash", [path.join(HERE, "hooks", "news.sh")], { encoding: "utf8", env: { ...ENV, DEEP_PLAN_SKILL_DIR: HERE },
+      input: JSON.stringify({ hook_event_name: "SessionStart", cwd: ROOT, session_id: "owed-sh" }) });
+    ok("news.sh runs the owed block at SessionStart with plans but no notes, family or lessons file",
+      /deep-plan owed:/.test(sh.stdout), sh.stdout + sh.stderr);
+  }
+  ok("the block is capped, saying how many more", /…and \d+ more/.test(news(ROOT, "SessionStart")) &&
+    (news(ROOT, "SessionStart").match(/^  ow-/gm) || []).length === 5);
+}
+
 // -------------------------------------------------- checks: one model, every kind
 //
 // Declared `checks`, legacy observability and legacy `verification` strings are
@@ -13077,7 +13548,7 @@ if (want("watch: after the landing")) {
   x = nx({ DEEP_PLAN_WATCH_OBS_EVERY_S: "0" });
   ok("after the landing: due again, it reruns", x.recipes[0].n === 2 && x.recipes[0].status === "pass", JSON.stringify(x));
   let r = dp({}, "watch", "observed", "wd", "nonesuch", "pass", "x");
-  ok("watch observed: refuses a check that is not the plan's", r.status !== 0 && /none of the plan's observability checks/.test(r.stderr), r.stderr);
+  ok("watch observed: refuses a check that is not the plan's", r.status !== 0 && /none of the plan.s observability or after-merge checks/.test(r.stderr), r.stderr);
   r = dp({}, "watch", "observed", "wd", obsId, "pass", "error rate 0.2% over 30 minutes");
   ok("watch observed: records the session's reading", r.status === 0 && JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "wd.ship.json"), "utf8")).watch.deploy.observed[obsId].seen === "error rate 0.2% over 30 minutes", r.stdout + r.stderr);
   x = nx({ DEEP_PLAN_WATCH_NOW_MS: String(Date.now() + 700 * 1000) });

@@ -83,6 +83,23 @@ check unreported. You push nothing after the merge. A red signal makes
 whose wait gave up (the deployment never showed) ends the watch as
 `unlanded`, with no revert.
 
+**after-merge**: the PR has merged, and the record's `later` lists the
+plan's after-merge checks that nobody has recorded yet, each with its
+increment, `name` and `steps`. (`laterRuns` shows the ones the watch ran
+itself: a check with a recipe runs once at the merge commit and is recorded
+there. One that could not run, because its recipe needs a person's acquire
+step or no worktree could be cut, records nothing and is listed in
+`later`.) Each one needs a person, so ask them first whether now is a good
+time. Then walk the steps one at a time, one `AskUserQuestion` per step,
+and say what to look for before asking what they saw. Record what they
+saw, not that they looked:
+`deep-plan watch observed <slug> <check id> pass|fail "<what they saw>"`.
+A fail files a deep-plan note and says so on the PR. It never reverts:
+the fix goes on a new branch off the base. When the person can't do the
+check now, leave it unreported. The watch ends once its window closes and
+names what is still owed, and `deep-plan owed <slug>` keeps listing it
+until someone records it with `check pass|fail`.
+
 ## A round
 
 One push is one round, and a watch has three.

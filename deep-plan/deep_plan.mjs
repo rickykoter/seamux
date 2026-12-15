@@ -53,6 +53,7 @@ import * as SCN from "./lib/scenarios.mjs";
 import { JUDGE_TIMEOUT_S, staleLines, engineSays } from "./lib/judge.mjs";
 import { loopProblems, expandLoops, isLoopTarget, uncitedLoops, movedProgress } from "./lib/loop.mjs";
 import { NOTES_SUFFIX, readNoteLines, foldNotes, notedSlugs, fileNote, closeNote, openNotes } from "./lib/notes.mjs";
+import { owedOf, owedAll, owedLines, owedBodyLines } from "./lib/owed.mjs";
 import {
   CANDIDATES_SUFFIX, LESSON_CAP, foldCandidates, unsettled, fileCandidate, settleCandidate,
   repoTop, lessonsFile, lessonsWriteRefusal, readLessons, writeLessons, keepLesson, mergeLesson, retireLesson, lessonFrom, lessonReport,
@@ -61,7 +62,7 @@ import {
   FAMILIES_DIR, validateWorkstreams, buildIndex, writeIndex, readIndex, indexPath,
   familyOf, refreshFamilyFor, overlaps, checkFamily, draftParent, waitingOn, waitText,
   memberAt, readSeen, gatherNews, newsText, familyRow, familiesBySlug, protects,
-  goOwner, goBy, goHow, goRefusal, delegatedGo, updateControl, pruneControl, controlPath, baseRef,
+  goOwner, goBy, goHow, goRefusal, delegatedGo, updateControl, pruneControl, controlPath, baseRef, repoOf,
 } from "./lib/family.mjs";
 import {
   STATE_DIR, KEYS_DIR, PLANS_DIR, DATA_ROOT, REMOTE_DIR, statePath, sessionId,
@@ -69,6 +70,7 @@ import {
   planFor, CHECK_KINDS, specChecks, planFiles, planPaths, reconcileChecks, checksOf, checksBlock,
   checksAggregate, needsTree, treeOf, treesAt, scopeOf, treeChanges, treeDiff, checkMeta, canon,
   updateState, LockBusy, onHumansWord, markActed, releaseLever,
+  AFTER_MERGE, AFTER_MERGE_KINDS, isAfterMerge, isDeferred,
 } from "./lib/state.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -340,6 +342,21 @@ function validate(spec, force) {
         if (c.engine !== undefined && c.engine !== "root")
           errs.push(`${label}: engine is "root" (judge with the deep-plan in the plan's own checkout), or left out for the engine running the check`);
       } else if (!(c.name || c.recipe)) errs.push(`${label}: needs a name, or the recipe it runs`);
+      // A check only the merged code can prove (lib/state.mjs AFTER_MERGE).
+      if (c.when !== undefined) {
+        if (c.when !== AFTER_MERGE)
+          errs.push(`${label}: when is "${AFTER_MERGE}" (a check only the merged code can prove), or left out`);
+        else if (!AFTER_MERGE_KINDS.includes(c.kind))
+          errs.push(`${label}: a ${c.kind} check proves the branch itself and cannot wait for the merge; when "${AFTER_MERGE}" is for ${AFTER_MERGE_KINDS.join(", ")}`);
+        else if (c.kind === "manual" && !(Array.isArray(c.steps) && c.steps.length))
+          errs.push(`${label}: a manual after-merge check needs steps, the walkthrough a person follows after the merge, one short sentence each`);
+      }
+      if (c.steps !== undefined) {
+        if (c.when !== AFTER_MERGE)
+          errs.push(`${label}: steps are the walkthrough of an after-merge check; set when "${AFTER_MERGE}" or drop them`);
+        else if (!Array.isArray(c.steps) || !c.steps.length || c.steps.some(s => typeof s !== "string" || !s.trim()))
+          errs.push(`${label}: steps is a list of sentences, one per step`);
+      }
       if (c.id !== undefined && !/^[a-z0-9][a-z0-9._-]*$/i.test(String(c.id)))
         errs.push(`${label}: id must be letters, digits, dot, dash or underscore`);
     }
@@ -2686,8 +2703,16 @@ const ELAPSED_TICK = `<style>.dp-elapsed.dp-late{color:var(--warn-t);font-weight
 const CHECK_KIND_WORDS = { test: "test", e2e: "end-to-end test", observability: "watched in production",
   manual: "check by hand", review: "review", browser: "browser run", ci: "CI" };
 function checkKindWords(c) {
-  if (c.kind === "observability" && c.system) return `watched in ${c.system}`;
-  return (CHECK_KIND_WORDS[c.kind] || c.kind || "check") + (c.system ? ` (${c.system})` : "");
+  const when = isAfterMerge(c) ? ", after the merge" : "";
+  if (c.kind === "observability" && c.system) return `watched in ${c.system}${when}`;
+  return (CHECK_KIND_WORDS[c.kind] || c.kind || "check") + (c.system ? ` (${c.system})` : "") + when;
+}
+// The word a check row shows for a verdict that is not one: a deferred
+// after-merge check is owed, and one added after done was never asked of it.
+function asideWord(inc, v) {
+  if (isDeferred(v)) return inc.status === "done" ? "owed after the merge" : "waits for the merge";
+  if (v.addedAfterDone && inc.status === "done" && (!v.status || v.status === "pending")) return "added after done";
+  return "";
 }
 
 function checksRow(inc, slug = "", shared = new Set()) {
@@ -2698,7 +2723,7 @@ function checksRow(inc, slug = "", shared = new Set()) {
   const all = every.filter(([id, v]) => !foldsAway(shared, { id, ...v }));
   const shSum = sharedSumHtml(every.filter(([id, v]) => foldsAway(shared, { id, ...v })).map(([id, v]) => ({ id, ...v })));
   if (!all.length) return shSum;
-  const agg = shownAggregate({ checks: Object.fromEntries(all) });
+  const agg = shownAggregate({ status: inc.status, checks: Object.fromEntries(all) });
   const parts = [];
   const items = all.map(([id, v]) => {
     const st = shownStatus(v) === "waiting" ? "waiting" : v.status || "pending";
@@ -2725,7 +2750,8 @@ function checksRow(inc, slug = "", shared = new Set()) {
     // Said once: the glyph carries a check that has not run, and the word
     // joins it once there is a result. The id sits in the title and under
     // "how it runs", where the command that takes it is.
-    const word = st === "pending" ? "" : ` ${esc(st)} ·`;
+    const aside = asideWord(inc, v);
+    const word = aside ? ` ${esc(aside)} ·` : st === "pending" ? "" : ` ${esc(st)} ·`;
     return `<li${live} title="check ${esc(id)}">${CHECK_GLYPH[st] || ""}${word} ${esc(v.name || "")} ` +
       `<span class="dp-kind">· ${esc(checkKindWords(v))}</span>` +
       // A served working page reaches the review page on the same server.
@@ -3420,6 +3446,16 @@ async function render(specPath, opts) {
       level: levels[i].level, levelBy: levels[i].file ? `${levels[i].file}: ${levels[i].by}` : levels[i].by };
   });
   st.policy = { source: policy.source, ref: policy.ref, why: policy.why, at: Date.now() };
+  // The repository the plan lives in (its git common dir): the news hook
+  // finds the plan's owed checks by it after its worktree is removed.
+  { const rp = repoOf(planRoot); if (rp) st.repoId = rp.id; }
+  // The policy's video.paths this plan touches: its delivery review (or its
+  // last done, with no delivery review) waits on a person's look at a video
+  // (deep-plan video). A look already recorded is kept; videoHold says
+  // whether it still holds.
+  { const need = POL.videoNeededFor(policy, (spec.deliverables || []).flatMap(d => planPaths(d)));
+    if (need) st.video = { ...(st.video || {}), need };
+    else if (st.video) { delete st.video.need; if (!st.video.look) delete st.video; } }
   // The ADR folder render resolved, which stays open between increments.
   st.adrDir = resolveAdrDir(planRoot, loadAdrConfig(planRoot), (spec.deliverables || []).flatMap(planPaths)).dir;
   // Keep what apply recorded (applied path) for unchanged entries; a spec
@@ -4160,6 +4196,32 @@ function scenariosHold(st) {
   const f = SCN.fullPassAt(st.slug, headSha(st.root), scenariosThreshold(st));
   return f.ok ? null : `${st.slug} has a scenarios check, and ${f.why}: run deep-plan scenarios judge ${st.slug} (every scenario, at HEAD) first`;
 }
+// A plan touching the policy's video.paths opens its delivery review (or
+// completes, with none) only once a person looked at a video of the
+// behavior, or at a live demo they asked for, recorded by deep-plan video
+// against the files under those paths as HEAD has them. null when it holds,
+// or the plan needs no look.
+function videoHold(st) {
+  const need = st.video && st.video.need;
+  if (!need || !need.length) return null;
+  const how = `make a video of the behavior (shoot the demo mock, docs/demo/app/shoot.mjs, with Playwright's recordVideo; or a judge video from deep-plan proof ${st.slug}), ` +
+    `show it to the person, then deep-plan video ${st.slug} <file> --seen "<their words about it>"; ` +
+    `when they ask for a live demo instead, deep-plan video ${st.slug} --live "<what they saw>"`;
+  const look = st.video.look;
+  if (!look) return `${st.slug} touches ${need.join(", ")}, so a person looks at a video of it before its delivery review: ${how}`;
+  if (look.tree !== videoTree(st.root, need))
+    return `${st.slug}'s video look went stale: files under ${need.join(", ")} changed since ${String(look.head || "").slice(0, 8)}, where the person looked. ${how[0].toUpperCase()}${how.slice(1)}`;
+  return null;
+}
+// The files under the video globs as HEAD has them, as one hash ("" outside
+// git): a look goes stale when it changes.
+function videoTree(root, globs) {
+  // -z: a path is given as it is, not quoted (a non-ASCII name would not match).
+  const r = spawnSync("git", ["-C", root, "ls-tree", "-r", "-z", "HEAD"], { encoding: "utf8", maxBuffer: 64 << 20 });
+  if (r.status !== 0) return "";
+  const lines = r.stdout.split("\0").filter(l => { const f = l.split("\t")[1]; return f && globs.some(g => matchesGlob(f, g)); });
+  return crypto.createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16);
+}
 // The threshold a plan's scenarios checks ask for: the highest any check
 // sets, else the repo's .seamux/scenarios.json, else the default.
 function scenariosThreshold(st) {
@@ -4227,6 +4289,9 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
     beadsSync(slug, [{ n: plan.n, action: "done" }, ...(plan.next && plan.next.go ? [{ n: plan.next.go, action: "go" }] : [])]);
     if ((inc.outOfScope || []).length)
       say(`  edited outside increment ${plan.n}'s files: ${inc.outOfScope.join(", ")} — amend the spec if they belong to it`);
+    if (plan.deferred && plan.deferred.length)
+      say(`  owed after the merge: ${plan.deferred.join(", ")} — record each once the merged code can show it: ` +
+        `deep-plan check pass|fail ${slug} ${plan.n} <id> "<what you saw>"`);
     if (plan.forced)
       engineMiss(st, "force", `increment ${plan.n} was closed with done --force past ${plan.forced.map(c => `${c.id} (${c.status})`).join(", ")}: its proof was skipped`, plan.n);
     if ((st.phase === "done" || st.phase === "delivery") && unsettled(slug).length)
@@ -4428,13 +4493,20 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
       const hold = scenariosHold(st);
       if (hold && !force) refuse(hold);
       if (hold) log1(st, `done: --force past the full scenarios run (${hold})`);
+      // So does the video look deliver would wait on.
+      const vhold = videoHold(st);
+      if (vhold && !force) refuse(vhold);
+      if (vhold) log1(st, `done: --force past the video look (${vhold})`);
     }
     inc.status = "done"; inc.doneAt = inc.changedAt = Date.now();
+    // A pending after-merge check is not a skipped proof: it is deferred, and
+    // owed after the merge. The log names it, apart from any override.
+    const deferred = Object.entries(checksOf(inc)).filter(([, v]) => !v.retired && isDeferred(v)).map(([id]) => id);
     // An override is logged for the same reason the verdict is recorded: someone
     // reading the history has to be able to see that the proof was skipped.
     log1(st, `done: increment ${n}` + (out.length
       ? ` (checks outstanding: ${out.map(c => `${c.id} [${c.kind}] ${c.status}`).join(", ")}; overridden with --force)`
-      : ""));
+      : "") + (deferred.length ? ` (deferred until after the merge: ${deferred.join(", ")})` : ""));
     // An auto plan gives the next increment's go here, in the same locked
     // write, so no agent runs `go` (lib/autogo.mjs).
     const sp = spec || planSpec(slug);
@@ -4460,7 +4532,7 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
       log1(st, delivery ? `every increment done; the delivery review closes the plan — deep-plan deliver ${slug}`
                         : "every increment done; the gate retires");
     }
-    return { n: inc.n, next, forced: out.length ? out : null };
+    return { n: inc.n, next, forced: out.length ? out : null, deferred };
   } else if (action === "block") {
     const inc = incOf(n);
     if (!allows(inc.status, "block")) refuse(`increment ${n} is ${inc.status}`);
@@ -6015,7 +6087,10 @@ function shipBody(st, v) {
     const cs = Object.values(checksOf(i)).filter(c => !c.retired).map(c => `${clip(c.name || c.kind)}: ${c.status || "pending"}`);
     return `- [${i.status === "done" ? "x" : " "}] ${i.n}. ${i.title}${cs.length ? ` (${cs.join("; ")})` : ""}`;
   });
-  return [`## ${spec.title || st.slug}`, "", para, "", "### Increments", "", ...incs, "",
+  // What the merge still owes (lib/owed.mjs): each check with its walkthrough,
+  // so a reader of the PR sees it before merging, not after.
+  const owedPart = owedBodyLines(st, clip);
+  return [`## ${spec.title || st.slug}`, "", para, "", "### Increments", "", ...incs, "", ...owedPart,
     `Opened by deep-plan ship at the policy's ${v.level} level (${v.levelBy}). ` +
       (v.lever ? "The person asked ship to merge it (ship --merge) once its checks are green."
         : v.level === "auto-merge" ? "Ship merges it once its checks are green." : "A person merges it."),
@@ -6316,6 +6391,11 @@ function watchLines(r) {
   if (r.phase === "deploy" && r.live) out.push(`  after the landing of ${String(r.merge).slice(0, 8)} (live ${r.live})`);
   for (const x of r.recipes || []) out.push(`  observability ${x.key}: ${x.status}${x.note ? ` (${x.note})` : ""}`);
   for (const c of r.checks || []) out.push(`  to observe: ${c.id} ${c.name}${c.system ? ` in ${c.system}` : ""}${c.expect ? `, expect ${c.expect}` : ""}`);
+  for (const c of r.later || []) {
+    out.push(`  owed after the merge: increment ${c.inc} ${c.id} ${c.name}`);
+    (c.steps || []).forEach((x, k) => out.push(`      ${k + 1}. ${x}`));
+  }
+  for (const x of r.laterRuns || []) out.push(`  after-merge ${x.id}: ${x.status} at the merge${x.note ? ` (${x.note})` : ""}${x.filed ? `; note ${x.filed}` : ""}`);
   for (const l of r.labels || []) out.push(`  ${l.check}: ${l.words} (${l.note})`);
   if (r.conflict) out.push("  conflicts with the base");
   for (const c of r.comments || []) out.push(`  comment ${c.id} by @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""}`);
@@ -6410,8 +6490,22 @@ async function watchCmd(args, flags) {
     const w = WATCH.readWatch(slug);
     const [cid, verdict, ...seen] = more.filter(x => !x.startsWith("--"));
     if (!w || w.status !== "running" || !w.deploy) die("watch observed: no watch is past its landing on " + slug);
-    if (!w.deploy.checks.some(c => c.id === cid)) die(`watch observed: ${cid} is none of the plan's observability checks (${w.deploy.checks.map(c => c.id).join(", ")})`);
     if (!["pass", "fail"].includes(verdict) || !seen.join(" ").trim()) die('watch observed <slug> <check-id> pass|fail "<what you saw>"');
+    // An after-merge check: the verdict goes on its increment, and a fail
+    // files a note and says so on the PR. No revert (lib/watch.mjs).
+    const laters = (w.deploy.later || []).filter(c => c.id === cid && (!flags.inc || c.inc === Number(flags.inc)));
+    if (laters.length > 1) die(`watch observed: ${cid} is a check on increments ${laters.map(c => c.inc).join(" and ")}; name one with --inc <n>`);
+    const later = laters[0];
+    if (later) {
+      const text = seen.join(" ").trim();
+      const rec = WATCH.recordLater(slug, later.inc, cid, verdict, text);
+      if (rec.error) die(`watch observed: ${rec.error}`);
+      if (verdict === "fail" && w.pr) CI.ghAct(["pr", "comment", String(w.pr), "--body", WATCH.laterFailComment(later, text, rec.note)], root);
+      rerenderWorking(slug);
+      return out({ status: "running", slug, pr: w.pr, observed: cid, verdict, ...(rec.note ? { note: rec.note } : {}) });
+    }
+    if (!w.deploy.checks.some(c => c.id === cid))
+      die(`watch observed: ${cid} is none of the plan's observability or after-merge checks (${[...w.deploy.checks, ...(w.deploy.later || [])].map(c => c.id).join(", ")})`);
     w.deploy.observed[cid] = { status: verdict, seen: seen.join(" ").trim(), at: new Date().toISOString() };
     WATCH.writeWatch(slug, w);
     log1(st, `watch: observed ${cid} ${verdict} after the landing`); writeState(st);
@@ -6828,7 +6922,7 @@ const SCENARIOS_WAIT = "waits:";
 // checksAggregate with a waiting scenarios check counted as pending, not
 // failed: the one word, and the mark drawn from it, agree with the rows.
 function shownAggregate(inc) {
-  return checksAggregate({ checks: Object.fromEntries(Object.entries(checksOf(inc))
+  return checksAggregate({ status: inc.status, checks: Object.fromEntries(Object.entries(checksOf(inc))
     .map(([k, v]) => [k, scenariosWaits(v) ? { ...v, status: "pending" } : v])) });
 }
 function scenariosWaits(v) {
@@ -6954,6 +7048,10 @@ function statusRows() {
     ...((m => m && m.failed ? { unsynced: m.failed } : {})(syncMeta(st.slug))),
     checksOutstanding: (st.increments || []).flatMap(i =>
       checksBlock(i).map(c => ({ n: i.n, id: c.id, kind: c.kind, status: shownStatus(checksOf(i)[c.id], c.status) }))),
+    // What is still owed on done increments (lib/owed.mjs): after-merge
+    // checks done deferred, and failed or forced ones. Rows set aside (added
+    // after done) are left out; `deep-plan owed --json` has them.
+    owed: owedOf(st).owed.map(({ slug: _s, ...r }) => r),
     // The pre-checks shape, one entry per increment, kept for older readers.
     obsOutstanding: (st.increments || []).filter(i => checksBlock(i).length)
       .map(i => ({ n: i.n, status: shownAggregate(i) })),
@@ -6980,6 +7078,11 @@ function statusRows() {
           id, kind: v.kind || "", name: v.name || "", status,
           note: status === "lost" ? `runner lost: pid ${v.runner.pid || "?"} exited without a verdict` : v.note || "",
           at: v.at || 0, ...(v.recipe ? { recipe: v.recipe } : {}),
+          // A check only the merged code can prove, and its walkthrough; a
+          // check a re-render added to an increment already done. Absent
+          // otherwise, so older readers see the row they always saw.
+          ...(isAfterMerge(v) ? { when: AFTER_MERGE, ...(v.steps ? { steps: v.steps } : {}) } : {}),
+          ...(v.addedAfterDone ? { addedAfterDone: true } : {}),
           // A browser check's frames, step and replay, for the board's
           // thumbnail and the plan page; absent for every other check.
           ...((ev => ev ? { evidence: ev } : {})(evidenceOf(st.slug, v))),
@@ -7278,6 +7381,38 @@ function recipeDrift(st, v) {
   return "";
 }
 
+// check run --merge <sha>: an after-merge check's recipe, run at the merge
+// commit in a temporary worktree (lib/watch.mjs runAtCommit), as the watch
+// runs it. For a merge no watch saw. The verdict goes on the increment, and
+// a fail files a note; no tree is recorded, since the branch is not what ran.
+function checkRunAtMerge(slug, n, ids, sha) {
+  const st = readState(slug) || die("no plan " + slug);
+  const inc = findInc(st, n);
+  const checks = checksOf(inc);
+  const want = ids.length ? ids : Object.keys(checks).filter(id => isDeferred(checks[id]) && checks[id].recipe);
+  if (!want.length) die(`increment ${n} has no pending after-merge check with a recipe to run at a merge`);
+  const r = spawnSync("git", ["-C", st.root, "rev-parse", "--verify", "--quiet", `${sha}^{commit}`], { encoding: "utf8" });
+  if (r.status !== 0) die(`--merge ${sha}: no such commit in ${st.root} (git fetch first)`);
+  const commit = r.stdout.trim();
+  let failed = 0;
+  for (const id of want) {
+    const v = checks[id];
+    if (!v || v.retired) die(`increment ${n} has no check "${id}"`);
+    if (!isAfterMerge(v)) die(`${id} is not an after-merge check: --merge runs only a check marked when "after-merge"`);
+    if (!v.recipe || !v.exec) die(`${id} has no recipe to run: record it by hand, deep-plan check pass|fail ${slug} ${n} ${id} "<what you saw>"`);
+    // The env the watch gives the same run (lib/watch.mjs deployLook).
+    const w = WATCH.readWatch(slug);
+    const x = WATCH.runAtCommit(st.root, commit, v.exec, { env: { REPO: st.root, ...(w && w.pr ? { PR: String(w.pr) } : {}) } });
+    if (x.status === "unrun") { failed++; say(`… ${id} not run at ${commit.slice(0, 8)} — ${x.note}; it is still owed`); continue; }
+    const rec = WATCH.recordLater(slug, inc.n, id, x.status, `run at the merge ${commit.slice(0, 8)}: ${x.note}`, "merge run");
+    if (rec.error) die(rec.error);
+    if (x.status !== "pass") failed++;
+    say(`${CHECK_MARK[x.status] || ""} ${id} ${x.status} at ${commit.slice(0, 8)} — ${x.note}${rec.note ? `; note ${rec.note} filed for the fix` : ""}`);
+  }
+  rerenderWorking(slug);
+  return failed ? 1 : 0;
+}
+
 function checkRun(slug, n, ids, opts) {
   let st = reapLost(slug);
   const inc = findInc(st, n);
@@ -7290,12 +7425,15 @@ function checkRun(slug, n, ids, opts) {
       `  record what you saw: deep-plan check pass|fail ${slug} ${n} ${id} "<what you saw>"\n\n` +
       `refused: ${id} has no recipe to run`);
     if (!v.exec) die(`${id} names recipe ${v.recipe}, but its steps were never stored — re-render the plan`);
+    // Its verdict comes from the merged code, never the branch: a fail here
+    // would hold the done that defers it.
+    if (isAfterMerge(v)) die(`${id} is an after-merge check: it runs at the merge, deep-plan check run ${slug} ${n} ${id} --merge <the merge commit>`);
   }
   let want = ids;
   if (!ids.length) {
     const tree = needsTree(inc) ? treesAt(st.root) : null;
     const stale = new Set(checksBlock(inc, tree).filter(c => c.status === "stale").map(c => c.id));
-    want = active.filter(id => checks[id].recipe && checks[id].exec &&
+    want = active.filter(id => checks[id].recipe && checks[id].exec && !isAfterMerge(checks[id]) &&
       checks[id].status !== "running" && (checks[id].status !== "pass" || stale.has(id)));
     if (!want.length) {
       say(`nothing to run for ${slug} ${inc.n}: every recipe-backed check has passed against this tree or is running`);
@@ -8327,7 +8465,9 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               expensive ones detached; stops at an
                                               acquire step (a person runs it), and
                                               --from wait resumes after it
-                                              (--inline runs an expensive one here)
+                                              (--inline runs an expensive one here;
+                                              --merge <sha> runs a pending after-merge
+                                              check at that merge commit)
   check status <slug> <n> [id...] [--json]    where each stands; a running one's log tail
   check wait <slug> <n> [id...] [--timeout s] block until none is running (default 540s;
                                               exit 0 all passed, 1 not, 2 still running)
@@ -8358,6 +8498,12 @@ const HELP = `deep-plan — plan as artifact, gate per increment
              [--plan <slug>]                  (--plan: the plan whose file holds it)
   notes [--all] [--plan <slug>] [--json]      open notes of every plan in this repo
                                               (--all adds closed ones)
+  owed [slug] [--json]                        checks still owed on done increments: after-merge
+                                              ones, failed or forced ones, and how to record each
+  video <slug> <file> --seen "<words>"        a person looked at a video of the plan's behavior
+  video <slug> --live "<what they saw>"       (or asked for a live demo instead): the look a
+                                              plan touching the policy's video.paths needs
+                                              before its delivery review
   search <words…> [--all] [--json]            plans and notes on this machine that mention
                                               every word (--all adds closed notes); never
                                               reads a quiz, a key or the sealed scenarios
@@ -8465,7 +8611,7 @@ const BUILTIN_VERBS = new Set([
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
   "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "search", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
-  "intake", "handoff", "retro", "land", "seamux", "beads",
+  "intake", "handoff", "retro", "land", "seamux", "beads", "owed", "video",
 ]);
 
 // A state lock held past its wait refuses the write (lib/state.mjs): said in
@@ -8580,6 +8726,8 @@ for (let i = 0; i < rest.length; i++) {
   // ship --merge is the person's merge (a switch); land's --merge names a commit.
   else if (rest[i] === "--merge" && cmd === "ship") args.push(rest[i]);
   else if (rest[i] === "--merge") flags.merge = rest[++i] || die("--merge needs the merge commit's sha");
+  else if (rest[i] === "--seen" && cmd === "video") flags.seen = rest[++i] || die('--seen needs the person\'s words about the video');
+  else if (rest[i] === "--live" && cmd === "video") flags.live = rest[++i] || die("--live needs what the person saw in the live demo");
   else if (rest[i] === "--recipe") flags.recipe = rest[++i] || die("--recipe needs a land recipe's key");
   else if (rest[i] === "--pr") flags.prNumber = rest[++i] || die("--pr needs a PR number");
   else if (rest[i] === "--by") {
@@ -8778,11 +8926,14 @@ switch (cmd) {
       checkRecord(slug, n, [args[3] || die(use)], sub, args.slice(4).join(" "), flags.force);
     } else if (sub === "reset") { need("check reset <slug> <n> [id]"); checkReset(slug, n, args[3]); }
     else if (sub === "run") {
-      need("check run <slug> <n> [id...] [--from wait|claim] [--set NAME=value] [--inline]");
+      need("check run <slug> <n> [id...] [--from wait|claim] [--set NAME=value] [--inline] [--merge <sha>]");
+      if (flags.merge) process.exitCode = checkRunAtMerge(slug, n, args.slice(3), flags.merge);
+      else {
       if (flags.from && !["wait", "claim"].includes(flags.from)) die("--from takes wait or claim");
       if (flags.set && args.length !== 4) die("--set answers one check: check run <slug> <n> <id> --from claim --set NAME=value");
       process.exitCode = checkRun(slug, n, args.slice(3),
         { from: flags.from || "", inline: flags.inline, log: flags.log, token: flags.token, set: flags.set, detach: flags.detach });
+      }
     } else if (sub === "status") { need("check status <slug> <n> [id...] [--json]"); checkStatus(slug, n, args.slice(3), flags.json); }
     else if (sub === "watch") {
       const use = "check watch <slug> <n> <id>";
@@ -8832,6 +8983,50 @@ switch (cmd) {
   // word counts, so a mistyped id is refused as no note, not filed as one.
   case "note": args[0] === "close" && /^n[0-9a-f]{1,16}$/i.test(args[1] || "") ? noteCloseCmd(args.slice(1), flags) : noteCmd(args, flags); break;
   case "notes": notesCmd(args, flags); break;
+  case "video": {
+    // video <slug> <file> --seen "<words>" | video <slug> --live "<what they
+    // saw>": the person's look the policy's video.paths asks for before the
+    // delivery review (videoHold). Recorded against HEAD and the files under
+    // those paths, so a later change there makes it stale.
+    const use = 'video <slug> <file> --seen "<the person\'s words about it>", or video <slug> --live "<what they saw>"';
+    const slug = args[0] || die(use);
+    const st = readState(slug) || die("no plan " + slug);
+    const need = st.video && st.video.need;
+    if (!need) die(`${slug} touches none of the policy's video.paths: it needs no video look`);
+    if (!!flags.seen === !!flags.live) die(use);
+    const file = args[1];
+    if (flags.seen && !file) die(use);
+    if (flags.live && file) die("--live records a live demo, with no file: " + use);
+    const text = String(flags.seen || flags.live).trim();
+    if (!text) die(use);
+    let rec = {};
+    if (file) {
+      const abs = path.resolve(file);
+      let size = 0;
+      try { const fst = fs.statSync(abs); if (fst.isFile()) size = fst.size; } catch { /* below */ }
+      if (!size) die(`video: ${abs} is no file with anything in it`);
+      rec = { file: abs, bytes: size, seen: text };
+    } else rec = { live: text };
+    const head = headSha(st.root);
+    const look = { at: Date.now(), head, tree: videoTree(st.root, need), ...rec };
+    updateState(slug, s => {
+      s.video = { ...(s.video || {}), look };
+      log1(s, `video: ${file ? `the person looked at ${path.basename(look.file)}` : "the person saw a live demo"} at ${head.slice(0, 8)} — ${text}`);
+    });
+    rerenderWorking(slug);
+    if (flags.json) { process.stdout.write(JSON.stringify({ slug, look }) + "\n"); break; }
+    say(`${slug}: the video look is recorded at ${head.slice(0, 8)}; deep-plan deliver ${slug} can open the delivery review`);
+    break;
+  }
+  // What is still owed on done increments (lib/owed.mjs). A read: no state is written.
+  case "owed": {
+    const slug = args.find(a => !a.startsWith("--")) || "";
+    if (slug && !readState(slug)) die(`no plan ${slug}`);
+    const r = owedAll(allStates(), slug);
+    if (flags.json) process.stdout.write(JSON.stringify(r) + "\n");
+    else for (const l of owedLines(r)) say(l);
+    break;
+  }
   case "search": searchCmd(args, flags); break;
   case "lesson": lessonCmd(args, flags); break;
   case "intake": intakeCmd(args, flags); break;
@@ -8999,6 +9194,9 @@ switch (cmd) {
     // delivery into an ordinary one.
     if (!pspec.slug && familyOf(slug) && familyOf(slug).parent === slug)
       die(`cannot read ${slug}'s archived spec (${path.join(KEYS_DIR, slug + ".spec.json")}), so whether it asks for the family review is unknown — re-render it`);
+    // The person's look at a video comes before the delivery review opens,
+    // a family's review included.
+    { const hold = videoHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
     if (pspec.review && pspec.review.family && (pspec.workstreams || []).length) { process.exit(familyDeliver(st, pspec)); }
     const base = baseFor(st, "all", flags.base);
     const g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
@@ -9025,6 +9223,8 @@ switch (cmd) {
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);
     say(`delivered ${slug} — plan complete`);
+    { const ow = owedOf(readState(slug) || st).owed;
+      if (ow.length) say(`  owed after the merge: ${ow.map(r => `increment ${r.n} ${r.id}`).join(", ")} — deep-plan owed ${slug} says how to record each`); }
     break;
   }
   case "review": {

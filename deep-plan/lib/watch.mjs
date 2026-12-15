@@ -23,7 +23,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { detectHost } from "./host.mjs";
 import * as CI from "./ci.mjs";
-import { PLANS_DIR, readState } from "./state.mjs";
+import { PLANS_DIR, readState, updateState, log1, checksOf, isDeferred } from "./state.mjs";
+import { fileNote } from "./notes.mjs";
 import { changedFiles, landPlan, landStatus } from "./land.mjs";
 import { resolver } from "./verify.mjs";
 import { runExec } from "./runner.mjs";
@@ -592,9 +593,72 @@ function planObsChecks(slug) {
   const out = [];
   for (const inc of (st && st.increments) || [])
     for (const [id, c] of Object.entries(inc.checks || {}))
-      if (c && c.kind === "observability" && !c.retired) out.push({ inc: inc.n, id, name: c.name || id, system: c.system || "", query: c.query || "", expect: c.expect || "" });
+      // An after-merge one is the watch's later list (planLaterChecks), not this.
+      if (c && c.kind === "observability" && !c.retired && c.when !== "after-merge") out.push({ inc: inc.n, id, name: c.name || id, system: c.system || "", query: c.query || "", expect: c.expect || "" });
   return out;
 }
+
+// The plan's after-merge checks still pending (lib/state.mjs isDeferred):
+// what the merge owes. A recipe-backed one carries its stored exec, which the
+// watch runs at the merge commit; any other is the session's to walk a person
+// through, step by step.
+export function planLaterChecks(slug) {
+  const st = readState(slug);
+  const out = [];
+  for (const inc of (st && st.increments) || [])
+    for (const [id, c] of Object.entries(checksOf(inc)))
+      if (c && !c.retired && isDeferred(c))
+        out.push({ inc: inc.n, id, name: c.name || id, kind: c.kind || "", ...(c.steps ? { steps: c.steps } : {}),
+          ...(c.recipe && c.exec ? { recipe: c.recipe } : {}) });
+  return out;
+}
+
+// Record an after-merge check's verdict on its increment, under the plan's
+// lock. A fail files a deep-plan note: the fix goes on a new branch off the
+// base, and nothing is reverted. Returns {status, note} or {error}.
+export function recordLater(slug, n, id, status, seen, by = "watch") {
+  let name = id, error = "";
+  updateState(slug, st => {
+    const inc = (st.increments || []).find(i => i.n === Number(n));
+    const v = inc && checksOf(inc)[id];
+    if (!v || v.retired || v.when !== "after-merge") { error = `${id} is none of increment ${n}'s after-merge checks`; return false; }
+    // Only an owed one: a verdict already recorded (by a person, or an
+    // earlier run) changes by check pass|fail, never here.
+    if (v.status && v.status !== "pending") { error = `${id} (increment ${n}) is already recorded ${v.status}; change it with deep-plan check pass|fail ${slug} ${n} ${id}`; return false; }
+    name = v.name || id;
+    const { ran, tree, runner, acquire, ...rest } = v;
+    inc.checks[id] = { ...rest, status, at: Date.now(), note: seen, by };
+    log1(st, `check ${status}: increment ${n} ${id} after the merge (${by}) — ${seen}`);
+  });
+  if (error) return { error };
+  let note = null;
+  if (status === "fail") note = fileNote({ slug, inc: Number(n), by, text:
+    `After the merge, the check "${name}" (increment ${n}, ${id}) failed: ${seen}. Fix it on a new branch off the base; the merge is not reverted.` });
+  return { status, ...(note ? { note: note.id } : {}) };
+}
+
+// Run a stored recipe exec at a commit, in a temporary worktree cut there and
+// removed after. The verdict says nothing about the tree the plan's root has
+// now, so no tree is recorded. {status, note}.
+// A run that reached no verdict (the worktree could not be cut, or the
+// recipe needs a person's acquire step or a value) is {status: "unrun"}:
+// nothing is recorded, and the check stays owed.
+export function runAtCommit(root, sha, exec, { env = {} } = {}) {
+  const tmp = path.join(PLANS_DIR, `merge-run-${String(sha).slice(0, 8)}-${process.pid}-${Date.now()}`);
+  const r = git(root, "worktree", "add", "-q", "--detach", tmp, sha);
+  if (r.status !== 0) {
+    git(root, "worktree", "prune");
+    return { status: "unrun", note: `could not cut a worktree at ${String(sha).slice(0, 8)}: ${((r.stderr || "") + (r.stdout || "")).trim().split("\n").pop()}` };
+  }
+  try {
+    const x = runExec(exec, { root: tmp, env: { MERGE_SHA: sha, ...env } });
+    if (x.status !== "pass" && x.status !== "fail") return { status: "unrun", note: `the recipe needs a person first (${x.status})${x.note ? `: ${String(x.note).slice(0, 300)}` : ""}` };
+    return { status: x.status, note: String(x.note || x.status).slice(0, 400) };
+  } finally { git(root, "worktree", "remove", "--force", tmp); }
+}
+// laterRuns and the hand-over key a check by increment and id: two
+// increments may each have a check of the same id.
+export const laterKey = c => `${c.inc}:${c.id}`;
 
 // What a merge gives the watch to look at: {merge, recipes, checks} or
 // {error}. The merge commit is fetched first, since its files are read here.
@@ -608,7 +672,7 @@ export function deployOf(slug, root, pr) {
   const R = resolver(root);
   const byKey = new Map();
   for (const f of ch.files) for (const r of R.file(f).recipes) if (r.kind === "observability" && !byKey.has(r.key)) byKey.set(r.key, r);
-  return { merge, recipes: [...byKey.values()], checks: planObsChecks(slug) };
+  return { merge, recipes: [...byKey.values()], checks: planObsChecks(slug), later: planLaterChecks(slug) };
 }
 
 // When the landing went live: {live: ms} once every land recipe for the
@@ -693,14 +757,32 @@ export function openRevert(slug, root, w, why) {
   }
 }
 
+// An after-merge check's verdict as the plan holds it now: a person may have
+// recorded it with check pass or fail, outside the watch.
+function laterStatus(slug, c) {
+  const st = readState(slug);
+  const inc = ((st && st.increments) || []).find(i => i.n === c.inc);
+  const v = inc && checksOf(inc)[c.id];
+  return v ? v.status || "pending" : "gone";
+}
+// The merge's after-merge checks nobody has recorded yet.
+function laterPending(slug, later) {
+  return (later || []).filter(c => laterStatus(slug, c) === "pending");
+}
+export function laterFailComment(c, seen, noteId) {
+  return `${MARK}\n**seamux watch: an after-merge check failed**: ${c.name} (increment ${c.inc}, \`${c.id}\`): ${seen}.\n\n` +
+    `The merge is not reverted. The fix goes on a new branch off the base${noteId ? `; deep-plan note ${noteId} holds it` : ""}.`;
+}
+
 // One look after the merge. Returns the record, as look does.
 export function deployLook({ slug, root, w, pr, at }) {
   const end = (why, status) => { w = endWatch(slug, root, w, why, status); return { status: w.status, why: w.why, pr: w.pr }; };
   if (!w.deploy) {
     const d = deployOf(slug, root, pr);
     if (d.error) { writeWatch(slug, w); return { status: "running", phase: "deploy", wait: d.error, pr: pr.number }; }
-    if (!d.recipes.length && !d.checks.length) return end(`PR #${pr.number} is merged, and nothing in it is watched after the landing`, "done");
-    w.deploy = { merge: d.merge, base: pr.baseRefName, mergedAt: at, live: 0, recipes: d.recipes.map(r => r.key), checks: d.checks, runs: {}, observed: {}, revert: null };
+    if (!d.recipes.length && !d.checks.length && !d.later.length) return end(`PR #${pr.number} is merged, and nothing in it is watched after the landing`, "done");
+    w.deploy = { merge: d.merge, base: pr.baseRefName, mergedAt: at, live: 0, recipes: d.recipes.map(r => r.key), checks: d.checks,
+      later: d.later, laterRuns: {}, runs: {}, observed: {}, revert: null };
   }
   const d = w.deploy;
   if (!d.live) {
@@ -731,15 +813,41 @@ export function deployLook({ slug, root, w, pr, at }) {
   if (red) { const rv = openRevert(slug, root, w, red); d.revert = rv; return end(`${red}; ${rv.url ? `draft revert PR ${rv.url}` : `no revert opened (${rv.error})`}`, "red"); }
   const unobserved = d.checks.filter(c => !d.observed[c.id]);
   const checksOpen = unobserved.length && at - d.live <= WINDOW_S * 1000;
-  if (!open && !checksOpen) {
+  // The merge's after-merge checks (ADR: a failed one files a note, and the
+  // fix goes on a new branch; no revert). A recipe-backed one runs here once,
+  // at the merge commit; the rest wait on the session walking the person
+  // through them, and on whoever records them, here or by check pass.
+  d.later = d.later || []; d.laterRuns = d.laterRuns || {};
+  for (const c of d.later) {
+    if (!c.recipe || d.laterRuns[laterKey(c)]) continue;
+    const st = readState(slug);
+    const inc = ((st && st.increments) || []).find(i => i.n === c.inc);
+    const v = inc && checksOf(inc)[c.id];
+    if (!v || !isDeferred(v) || !v.exec) continue;
+    const x = runAtCommit(root, d.merge, v.exec, { env: { PR: String(w.pr), REPO: root } });
+    // An unrun one is not retried: it goes to the session with the rest.
+    const rec = x.status === "unrun" ? {} : recordLater(slug, c.inc, c.id, x.status, `run at the merge ${d.merge.slice(0, 8)}: ${x.note}`);
+    d.laterRuns[laterKey(c)] = { at, status: x.status, note: x.note, ...(rec.note ? { filed: rec.note } : {}) };
+    if (x.status === "fail" && w.pr) CI.ghAct(["pr", "comment", String(w.pr), "--body", laterFailComment(c, x.note, rec.note)], root);
+  }
+  const owedNow = laterPending(slug, d.later);
+  const laterOpen = owedNow.length && at - d.live <= WINDOW_S * 1000;
+  if (!open && !checksOpen && !laterOpen) {
     const mins = Math.round(Math.max(WINDOW_S, ...[...recipes.values()].map(r => r.window || 0)) / 60);
-    return end(`PR #${pr.number} landed and stayed green: ${d.recipes.length} observability recipe(s) over their window (up to ${mins} minutes)` +
-      (unobserved.length ? `; ${unobserved.length} of the plan's observability checks were never reported` : ""), "done");
+    const failed = d.later.filter(c => laterStatus(slug, c) === "fail");
+    return end(`PR #${pr.number} landed` + (d.recipes.length ? ` and stayed green: ${d.recipes.length} observability recipe(s) over their window (up to ${mins} minutes)` : "") +
+      (unobserved.length ? `; ${unobserved.length} of the plan's observability checks were never reported` : "") +
+      (failed.length ? `; ${failed.length} after-merge check(s) failed and each has a note for its fix` : "") +
+      (owedNow.length ? `; ${owedNow.length} after-merge check(s) are still owed (deep-plan owed ${slug} lists them)` : ""), "done");
   }
   const todo = unobserved.length && w.handed.observe !== d.merge ? ["observe"] : [];
   if (todo.length) w.handed.observe = d.merge;
+  const handLater = owedNow.length && w.handed.afterMerge !== d.merge;
+  if (handLater) { todo.push("after-merge"); w.handed.afterMerge = d.merge; }
   writeWatch(slug, w);
   return { status: "running", phase: "deploy", slug, pr: pr.number, merge: d.merge, live: new Date(d.live).toISOString(), url: pr.url,
     recipes: d.recipes.map(k => ({ key: k, ...(d.runs[k] || { status: "not run yet" }) })), todo, handBack: !!todo.length,
-    checks: todo.length ? unobserved : [], level: w.level, labels: [], conflict: false, comments: [] };
+    checks: todo.includes("observe") ? unobserved : [], later: handLater ? owedNow : [],
+    laterRuns: Object.entries(d.laterRuns).map(([k, x]) => { const i = k.indexOf(":"); return i > 0 ? { inc: Number(k.slice(0, i)), id: k.slice(i + 1), ...x } : { id: k, ...x }; }),
+    level: w.level, labels: [], conflict: false, comments: [] };
 }

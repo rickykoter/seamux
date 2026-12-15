@@ -46,6 +46,11 @@
     ],
     "threshold": 0.8
   },
+  "video": {
+    "paths": [
+      "app/ui/**"
+    ]
+  },
   "merge": {
     "method": "squash"
   }

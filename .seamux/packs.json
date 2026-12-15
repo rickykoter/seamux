@@ -50,7 +50,7 @@
         "recipe:app-ui-release": "73330ccc39aa",
         "recipe:seamux-app": "7d5239b0616f",
         "scenarios:style": "6dbf3a19f8bf",
-        "policy": "c7dddf17671b",
+        "policy": "8931444c4d43",
         "scenarios:harness": "1c8467f3359b",
         "recipe:plugin-validate": "09563ab549d5",
         "recipe:seamux-plugins": "dd092b8c9956",
