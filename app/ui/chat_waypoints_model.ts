@@ -6,7 +6,7 @@
 import type { FeedUnit } from "./chat_model";
 import type { Doc } from "./chat_search_model";
 
-export type WpKind = "prompt" | "edit" | "error" | "card" | "compact" | "pin";
+export type WpKind = "prompt" | "edit" | "error" | "card" | "bosun" | "compact" | "pin";
 
 /** One landmark: the entry a jump lands on (`key`), the fold it sits in
  *  (`act`, a turn key, "" outside one), its turn, and what its label says. */
@@ -15,12 +15,12 @@ export type Waypoint = { kind: WpKind; key: string; act: string; turn: string; t
 export const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 /** Which kind shows when marks merge: the most pressing first. */
-export const RANK: WpKind[] = ["error", "pin", "card", "edit", "prompt", "compact"];
+export const RANK: WpKind[] = ["error", "pin", "card", "bosun", "edit", "prompt", "compact"];
 
 /** The marks' words, for a merged mark's label. */
 export const NAMES: Record<WpKind, [one: string, many: string]> = {
   prompt: ["prompt", "prompts"], edit: ["edit", "edits"], error: ["error", "errors"],
-  card: ["card", "cards"], compact: ["compaction", "compactions"], pin: ["pin", "pins"],
+  card: ["card", "cards"], bosun: ["Bosun aside", "Bosun asides"], compact: ["compaction", "compactions"], pin: ["pin", "pins"],
 };
 
 const firstLine = (s: string, n = 80): string => {
@@ -60,6 +60,7 @@ export function waypointsOf(docs: Doc[], units: FeedUnit[], pins: ReadonlySet<st
     if (d.kind === "tool" && EDIT_TOOLS.has(d.tool) && !d.error) at(d, "edit", `${d.tool} · ${d.files.length ? base(d.files[0]) : d.label}`);
     if (d.error) at(d, "error", d.kind === "end" ? firstLine(d.text) : `${d.label.split(" · ")[0]} failed · ${firstLine(d.label.split(" · ").slice(1).join(" · ") || d.text, 60)}`);
     if (d.kind === "card") at(d, "card", d.label);
+    if (d.kind === "bosun") at(d, "bosun", d.label);
     if (d.kind === "compact") at(d, "compact", d.label);
   }
   flushDiff();

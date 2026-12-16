@@ -20,7 +20,7 @@ export type Fmt = {
 };
 
 /** What kind of entry a hit is in: the search types' scopes. */
-export type DocKind = "you" | "claude" | "thinking" | "tool" | "shell" | "card" | "note" | "end" | "hooks" | "compact";
+export type DocKind = "you" | "claude" | "thinking" | "tool" | "shell" | "bosun" | "card" | "note" | "end" | "hooks" | "compact";
 
 /** One searchable entry. `target` is the key of the node a jump lands on:
  *  the entry's own, or for a subagent's step, the subagent's card. `act`
@@ -130,6 +130,9 @@ function docOf(f: Fmt, it: Item, base: Omit<Doc, "key" | "target" | "kind" | "to
       const bad = it.state === "lost" || (it.code !== null && it.code !== 0);
       return { ...mk("shell", `Shell · ${it.cmd.split("\n")[0].slice(0, 60)}`, `${it.cmd}\n${it.out}`, bad) };
     }
+    // A /btw side question: what the card shows, question first.
+    case "aside":
+      return mk("bosun", `Bosun · ${it.question.split("\n")[0].slice(0, 60)}`, [it.question, it.answer, it.why, ...it.sources.map((s) => s.label || s.ref)].filter(Boolean).join("\n"), it.state === "failed");
     default: return null;
   }
 }
@@ -298,7 +301,7 @@ function fuzzy(docs: Doc[], q: string, o: Opts): Result {
 // ---- search types: chips and query prefixes ----
 
 /** A search type: what a query's prefix or a chip narrows it to. */
-export type Scope = "you" | "claude" | "thinking" | "tool" | "bash" | "file" | "web" | "shell" | "error";
+export type Scope = "you" | "claude" | "thinking" | "tool" | "bash" | "file" | "web" | "shell" | "bosun" | "error";
 
 /** The chips on the bar's second line, in order, and the prefix each writes. */
 export const CHIPS = [
@@ -308,6 +311,7 @@ export const CHIPS = [
   { id: "thinking", label: "Thinking", prefix: "thinking:" },
   { id: "tools", label: "Tools", prefix: "tool:" },
   { id: "shell", label: "Shell", prefix: "shell:" },
+  { id: "bosun", label: "Bosun", prefix: "bosun:" },
   { id: "errors", label: "Errors", prefix: "is:error" },
 ] as const;
 export type ChipId = (typeof CHIPS)[number]["id"];
@@ -315,10 +319,10 @@ export type ChipId = (typeof CHIPS)[number]["id"];
 /** Each prefix's scope; tool: and file: take an argument after the colon. */
 const PREFIXES: Record<string, Scope> = {
   "you:": "you", "claude:": "claude", "thinking:": "thinking", "tool:": "tool", "bash:": "bash",
-  "file:": "file", "web:": "web", "shell:": "shell", "is:error": "error",
+  "file:": "file", "web:": "web", "shell:": "shell", "bosun:": "bosun", "is:error": "error",
 };
 const CHIP_OF: Record<Scope, ChipId> = {
-  you: "you", claude: "claude", thinking: "thinking", tool: "tools", bash: "tools", file: "tools", web: "tools", shell: "shell", error: "errors",
+  you: "you", claude: "claude", thinking: "thinking", tool: "tools", bash: "tools", file: "tools", web: "tools", shell: "shell", bosun: "bosun", error: "errors",
 };
 const WEB_TOOLS = new Set(["WebFetch", "WebSearch"]);
 
@@ -327,7 +331,7 @@ const WEB_TOOLS = new Set(["WebFetch", "WebSearch"]);
 export type Parsed = { scope: Scope | null; arg: string; rest: string; head: string };
 
 export function parseQuery(q: string): Parsed {
-  const m = /^\s*(you:|claude:|thinking:|tool:|bash:|file:|web:|shell:|is:error)(\S*)(?:\s+|$)/i.exec(q);
+  const m = /^\s*(you:|claude:|thinking:|tool:|bash:|file:|web:|shell:|bosun:|is:error)(\S*)(?:\s+|$)/i.exec(q);
   if (!m) return { scope: null, arg: "", rest: q, head: "" };
   const p = m[1].toLowerCase();
   const scope = PREFIXES[p];
@@ -365,6 +369,7 @@ export function inScope(d: Doc, scope: Scope | null, arg = ""): boolean {
     case "web": return d.kind === "tool" && WEB_TOOLS.has(d.tool);
     case "file": return d.kind === "tool" && d.files.some((f) => f.toLowerCase().includes(a));
     case "shell": return d.kind === "shell";
+    case "bosun": return d.kind === "bosun";
     case "error": return d.error;
   }
 }

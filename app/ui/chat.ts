@@ -1039,6 +1039,8 @@ export class ChatView {
         await opened(act);
       }
     }
+    // A folded /btw aside opens for its answer.
+    this.aside.unfold(d.target);
     const node = this.nodes.get(d.target);
     const fold = node instanceof HTMLDetailsElement ? node : node?.querySelector<HTMLDetailsElement>(":scope > details");
     if (fold && !fold.open) {

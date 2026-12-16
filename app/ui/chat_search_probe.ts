@@ -208,7 +208,7 @@ function lintChat(): Chat {
   ok("chip: none is All", chipOf("auth") === "all");
   ok("chip: bash:, file:, web: and tool: light Tools", ["bash: x", "file:a", "web:", "tool:Read"].every((q) => chipOf(q) === "tools"));
   ok("chip: is:error lights Errors", chipOf("is:error lint") === "errors");
-  ok("chips: seven, All first", CHIPS.length === 7 && CHIPS[0].id === "all");
+  ok("chips: eight, All first, Bosun after Shell", CHIPS.length === 8 && CHIPS[0].id === "all" && CHIPS.findIndex((c) => c.id === "bosun") === CHIPS.findIndex((c) => c.id === "shell") + 1);
   ok("withChip: adds a prefix", withChip("auth", "you") === "you: auth");
   ok("withChip: swaps a prefix", withChip("claude: auth", "errors") === "is:error auth");
   ok("withChip: All takes it away", withChip("bash: npm test", "all") === "npm test");
@@ -347,6 +347,25 @@ function lintChat(): Chat {
   ok("fuzzy: keeps the best ranked only", fz.hits.length === FUZZY_CAP && fz.capped);
   const huge = play([e({ kind: "sent", id: "h", text: "y".repeat(TEXT_CAP + 500) })]);
   ok("cap: one entry's text is cut", docs(huge)[0].text.length === TEXT_CAP);
+}
+
+// ---- /btw asides: searched as the Bosun's, and marked on the rail ----
+{
+  const c = play([
+    e({ kind: "sent", id: "u1", text: "fix the retry cap" }),
+    e({ kind: "aside", id: "b1", question: "who else edits relay.rs?", state: "answered", answer: "dev/chat-share does, in PR #419.", sources: [{ kind: "url", ref: "https://x/419", label: "PR #419" }] }),
+    e({ kind: "aside", id: "b2", question: "is SHOP-12 open?", state: "failed", why: "no answer after 30 minutes" }),
+  ]);
+  const d = docs(c);
+  const b = d.filter((x) => x.kind === "bosun");
+  ok("aside: two Bosun docs, labelled by their question", b.length === 2 && b[0].label === "Bosun · who else edits relay.rs?" && b[0].target === "aside:b1", b.map((x) => x.label));
+  ok("aside: its answer and source labels are searched", search(d, "chat-share", opts()).hits[0]?.doc.key === "aside:b1" && search(d, "PR #419", opts()).hits.some((h) => h.doc.key === "aside:b1"));
+  ok("aside: a failed one is an error", b[1].error && !b[0].error && find(d, "is:error", opts()).hits.some((h) => h.doc.key === "aside:b2"));
+  ok("bosun: lists every aside, and narrows", find(d, "bosun:", opts()).hits.length === 2 && find(d, "bosun: SHOP", opts()).hits.length === 1 && find(d, "bosun: retry", opts()).hits.length === 0);
+  ok("bosun: the chip and the prefix agree", chipOf("bosun: x") === "bosun" && withChip("x", "bosun") === "bosun: x" && parseQuery("bosun: x").scope === "bosun" && inScope(b[0], "bosun") && !inScope(b[0], "shell"));
+  const wp = waypointsOf(d, groupTurns(c.items), new Set());
+  ok("waypoints: each aside is a Bosun mark, a failed one an error too", wp.filter((w) => w.kind === "bosun").length === 2 && wp.some((w) => w.kind === "error" && w.key === "aside:b2"), wp.map((w) => [w.kind, w.key]));
+  ok("waypoints: merged marks name Bosun asides", markLabel(wp.filter((w) => w.kind === "bosun")) === "2 Bosun asides");
 }
 
 console.log(`chat search probe: ${pass} passed, ${fail} failed`);

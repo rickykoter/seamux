@@ -126,6 +126,14 @@ export class AsidePart {
     void stream<null>("chat_btw_follow", { surfaceId: surface, id: it.id, question: it.question }, "onEnd", (m) => this.ended(it.id, surface, m)).catch(() => {});
   }
 
+  /** Open card `key` if it is folded (a search jump lands in its answer).
+   *  Whether it was. */
+  unfold(key: string): boolean {
+    if (!this.folded.delete(key)) return false;
+    this.host.redraw(key);
+    return true;
+  }
+
   // ---- the card ----
 
   draw(it: Aside): HTMLElement {
