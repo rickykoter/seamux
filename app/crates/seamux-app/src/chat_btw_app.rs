@@ -120,22 +120,32 @@ pub(crate) fn wait_in(dir: &Path, id: &str, wait: Duration, log_wait: Duration) 
     json!({"state": "answered", "answer": answer.trim(), "sources": sources})
 }
 
-/// The most of an answer the relay is told (it keeps 64 KB an aside), and
-/// of its sources: the whole answer stays in the Bosun's log.
-const ANSWER_MAX: usize = 48 * 1024;
+/// What the relay keeps of an aside: question, answer and sources
+/// together (crew_core's SHELL_OUT_MAX, 64 KB), less room for the note a
+/// cut answer ends with. A question is refused past QUESTION_MAX.
+const ASIDE_ROOM: usize = 60 * 1024;
+const QUESTION_MAX: usize = 8 * 1024;
 const SOURCES_MAX: usize = 40;
 
-/// `end` cut to what the relay keeps, so a long answer still finishes its card.
-pub(crate) fn fit(mut end: Value) -> Value {
-    if let Some(a) = end["answer"].as_str().filter(|a| a.len() > ANSWER_MAX) {
-        let mut k = ANSWER_MAX;
+/// `end` cut to what the relay keeps beside `question`, so a long answer
+/// still finishes its card: at most 40 sources, fewer when they alone fill
+/// the room, then the answer cut to what is left. The whole answer stays in
+/// the Bosun's log.
+pub(crate) fn fit(mut end: Value, question: &str) -> Value {
+    if let Some(list) = end["sources"].as_array_mut() {
+        list.truncate(SOURCES_MAX);
+        while !list.is_empty() && Value::Array(list.clone()).to_string().len() > ASIDE_ROOM / 4 {
+            list.pop();
+        }
+    }
+    let used = question.len() + end["sources"].as_array().map(|l| Value::Array(l.clone()).to_string().len()).unwrap_or(0);
+    let room = ASIDE_ROOM.saturating_sub(used);
+    if let Some(a) = end["answer"].as_str().filter(|a| a.len() > room) {
+        let mut k = room;
         while !a.is_char_boundary(k) {
             k -= 1;
         }
         end["answer"] = json!(format!("{}\n\n(Cut here: the whole answer is in the Bosun's log, ⌘B.)", &a[..k]));
-    }
-    if let Some(list) = end["sources"].as_array_mut() {
-        list.truncate(SOURCES_MAX);
     }
     end
 }
@@ -161,7 +171,7 @@ fn follow(surface: String, id: String, question: String, kept: bool, page: Optio
         w.insert(id.clone(), page.into_iter().collect());
     }
     std::thread::spawn(move || {
-        let end = fit(wait_in(&bosun::config::dir(), &id, WAIT, LOG_WAIT));
+        let end = fit(wait_in(&bosun::config::dir(), &id, WAIT, LOG_WAIT), &question);
         if kept {
             let mut body = end.clone();
             body["op"] = json!("aside");
@@ -190,6 +200,9 @@ pub async fn chat_btw(surface_id: String, cwd: String, question: String, workspa
         let question = question.trim().to_string();
         if question.is_empty() {
             return Err("/btw needs a question after it".into());
+        }
+        if question.len() > QUESTION_MAX {
+            return Err("a /btw question keeps to 8 KB: put the long part in a file and name it".into());
         }
         // In the Bosun's own chat, the ask would come back to itself.
         let dir = bosun::config::dir();
@@ -261,11 +274,20 @@ mod tests {
     #[test]
     fn a_long_answer_is_cut_to_what_the_relay_keeps() {
         let long = "é".repeat(40 * 1024);
-        let end = fit(json!({"state": "answered", "answer": long, "sources": vec![json!({"ref": "x"}); 99]}));
+        let q = "q".repeat(QUESTION_MAX);
+        let end = fit(json!({"state": "answered", "answer": long, "sources": vec![json!({"ref": "x"}); 99]}), &q);
         let a = end["answer"].as_str().unwrap();
-        assert!(a.len() < 50 * 1024 && a.ends_with("in the Bosun's log, ⌘B.)"), "{}", a.len());
+        assert!(a.ends_with("in the Bosun's log, ⌘B.)"));
         assert_eq!(end["sources"].as_array().unwrap().len(), SOURCES_MAX);
-        assert_eq!(fit(json!({"answer": "short"}))["answer"], "short");
+        // What the relay checks: question, answer and sources together.
+        let total = q.len() + a.len() + end["sources"].to_string().len();
+        assert!(total <= crew_core::chat::relay::SHELL_OUT_MAX, "{total}");
+        // Sources that alone would fill the room are cut too.
+        let big = vec![json!({"ref": "r".repeat(4000)}); 40];
+        let end = fit(json!({"answer": "a".repeat(60 * 1024), "sources": big}), &q);
+        let total = q.len() + end["answer"].as_str().unwrap().len() + end["sources"].to_string().len();
+        assert!(total <= crew_core::chat::relay::SHELL_OUT_MAX && !end["sources"].as_array().unwrap().is_empty(), "{total}");
+        assert_eq!(fit(json!({"answer": "short"}), "q")["answer"], "short");
     }
 
     #[test]
