@@ -1,0 +1,103 @@
+/* A chat pane's waypoints (chat_waypoints.ts): the minimap rail on the
+   feed's right edge, its marks and label, the floating pin button, and a
+   pinned entry's star. Marks are shapes in the theme's colours: a dot for a
+   prompt, a diamond for an edit, a triangle for an error, a square for a
+   card, a bar for a compaction, a star for a pin. */
+.chat-map { flex: none; position: relative; width: 8px; margin: 6px 2px 6px 0; border-radius: 4px; }
+.chat-map:not(.on) { visibility: hidden; }
+.chat-map.on { background: color-mix(in oklab, var(--ef-line) 55%, transparent); }
+.chat-map-marks { position: absolute; inset: 0; }
+.chat-map-mark { position: absolute; left: 50%; width: 14px; height: 10px; margin: -3px 0 0 -7px; padding: 0; border: 0; background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1; }
+.chat-map-mark > i { display: block; width: 6px; height: 6px; background: var(--wp, var(--ef-text-dim)); transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+.chat-map-mark:hover > i, .chat-map-mark:focus-visible > i { transform: scale(1.5); }
+.chat-map-mark.prompt { --wp: var(--ef-accent); }
+.chat-map-mark.prompt > i { border-radius: 50%; }
+.chat-map-mark.edit { --wp: var(--ef-green); }
+.chat-map-mark.edit > i { transform: rotate(45deg) scale(0.85); }
+.chat-map-mark.edit:hover > i { transform: rotate(45deg) scale(1.3); }
+.chat-map-mark.error { --wp: var(--ef-red); }
+.chat-map-mark.error > i { width: 8px; height: 7px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.chat-map-mark.card { --wp: var(--ef-orange); }
+.chat-map-mark.card > i { border-radius: 1px; }
+.chat-map-mark.compact { --wp: var(--ef-text-faint); }
+.chat-map-mark.compact > i { width: 8px; height: 2px; }
+.chat-map-mark.pin { --wp: var(--ef-purple); }
+.chat-map-mark.pin > i { clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+.chat-map-mark.pin > i { width: 9px; height: 9px; }
+/* A merged mark: a ring around its shape. */
+.chat-map-mark.many > i { box-shadow: 0 0 0 1.5px var(--ef-bg), 0 0 0 2.5px var(--wp); }
+.chat-map-mark.error.many > i, .chat-map-mark.pin.many > i { box-shadow: none; outline: 1px solid var(--wp); outline-offset: 1px; }
+
+.chat-map-tip { position: absolute; right: 18px; z-index: 4; max-width: min(320px, 70%); padding: 4px 8px; border: 1px solid var(--ef-line2); border-radius: 6px; background: var(--ef-card); color: var(--ef-text); font-size: var(--fs-1); line-height: 1.35; box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-map-tip[hidden] { display: none; }
+
+/* The pin button, over the entry under the pointer. */
+.chat-pin-btn { position: absolute; z-index: 3; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ef-line2); border-radius: 50%; background: var(--ef-card); color: var(--ef-text-dim); cursor: pointer; opacity: 0.9; box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); }
+.chat-pin-btn[hidden] { display: none; }
+.chat-pin-btn:hover, .chat-pin-btn:focus-visible { color: var(--ef-purple); opacity: 1; }
+.chat-pin-btn .chat-ico { width: 11px; height: 11px; }
+.chat-pin-btn[aria-pressed="true"] { color: var(--ef-purple); border-color: color-mix(in oklab, var(--ef-purple) 60%, transparent); }
+.chat-pin-btn[aria-pressed="true"] .chat-ico { fill: currentColor; }
+
+/* A pinned prompt or reply: a small star in its margin. */
+.chat-msg-a.chat-pinned, .chat-msg-u.chat-pinned > .chat-bubble { position: relative; }
+.chat-msg-a.chat-pinned::before, .chat-msg-u.chat-pinned > .chat-bubble::before {
+  content: ""; position: absolute; top: 4px; left: -14px; width: 9px; height: 9px; background: var(--ef-purple);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
+
+/* A waypoint jumped to: a brief glow. */
+.chat-wp-flash { animation: chat-wp-flash 900ms cubic-bezier(0.23, 1, 0.32, 1); border-radius: 8px; }
+@keyframes chat-wp-flash { 0% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ef-accent) 55%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .chat-wp-flash { animation: none; outline: 2px solid color-mix(in oklab, var(--ef-accent) 55%, transparent); }
+  .chat-map-mark > i { transition: none; }
+}
+
+/* Touch: a wider rail, marks that take a finger, a full-size pin button. */
+:root[data-density="touch"] .chat-map { width: 20px; }
+:root[data-density="touch"] .chat-map-mark { width: 20px; height: var(--tap); margin: calc(var(--tap) / -2) 0 0 -10px; }
+:root[data-density="touch"] .chat-map-mark > i { width: 9px; height: 9px; }
+:root[data-density="touch"] .chat-map-tip { right: 26px; font-size: var(--fs-2); }
+:root[data-density="touch"] .chat-pin-btn { width: var(--tap); height: var(--tap); opacity: 1; }
+:root[data-density="touch"] .chat-pin-btn .chat-ico { width: 16px; height: 16px; }
+
+/* The outline's button at the rail's top, and the rail below it. */
+.chat-map { margin-top: 28px; }
+.chat-map-open { position: absolute; top: 6px; right: 0; z-index: 3; width: 18px; height: 18px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--ef-text-faint); cursor: pointer; }
+.chat-map-open[hidden] { display: none; }
+.chat-map-open:hover, .chat-map-open:focus-visible, .chat-map-open[aria-expanded="true"] { background: var(--ef-bg2); color: var(--ef-text); }
+.chat-map-open .chat-ico { width: 12px; height: 12px; }
+/* The share chip, which floats over the feed's top corner, keeps off the rail. */
+.chat-view.chat-view:has(.chat-map.on) > .share-bar { right: 28px; }
+
+/* The outline: a popover over the feed's top right. */
+.chat-outline { position: absolute; top: 28px; right: 18px; z-index: 5; width: min(440px, calc(100% - 48px)); max-height: min(70%, 520px); display: flex; flex-direction: column; border: 1px solid var(--ef-line2); border-radius: 10px; background: var(--ef-card); box-shadow: 0 10px 30px rgb(0 0 0 / 0.3); overflow: hidden; transform-origin: top right; animation: chat-outline-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.chat-outline[hidden] { display: none; }
+@keyframes chat-outline-in { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
+.chat-outline-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--ef-line); }
+.chat-outline-title { flex: none; font-size: var(--fs-1); font-weight: 600; color: var(--ef-text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.chat-outline-q { flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--ef-line2); border-radius: 6px; background: var(--ef-bg); color: var(--ef-text); font: inherit; font-size: var(--fs-2); outline: none; }
+.chat-outline-q:focus-visible { border-color: var(--role-focus); }
+.chat-outline-list { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
+.chat-outline-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: var(--fs-2); color: var(--ef-text); }
+.chat-outline-row:hover { background: var(--ef-bg2); }
+.chat-outline-row[aria-selected="true"] { background: var(--ef-bg-blue); }
+.chat-outline-row .no { flex: none; min-width: 20px; text-align: right; color: var(--ef-text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-1); }
+.chat-outline-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-outline-row mark { background: none; color: var(--ef-text-accent); font-weight: 600; }
+.chat-outline-row .star { flex: none; width: 9px; height: 9px; background: var(--ef-purple); clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+.chat-outline-row .b { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-1); color: var(--ef-text-dim); font-variant-numeric: tabular-nums; }
+.chat-outline-row .b > i { display: block; width: 6px; height: 6px; }
+.chat-outline-row .b.edit > i { background: var(--ef-green); transform: rotate(45deg) scale(0.85); }
+.chat-outline-row .b.error > i { width: 7px; background: var(--ef-red); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.chat-outline-row .b.card > i { background: var(--ef-orange); border-radius: 1px; }
+.chat-outline-none { padding: 10px; color: var(--ef-text-faint); font-size: var(--fs-2); }
+@media (prefers-reduced-motion: reduce) { .chat-outline { animation: none; } }
+
+:root[data-density="touch"] .chat-map { margin-top: calc(var(--tap) + 8px); }
+:root[data-density="touch"] .chat-map-open { width: var(--tap); height: var(--tap); top: 4px; }
+:root[data-density="touch"] .chat-view.chat-view:has(.chat-map.on) > .share-bar { right: calc(var(--tap) + 12px); }
+:root[data-density="touch"] .chat-outline { top: calc(var(--tap) + 8px); right: 26px; }
+:root[data-density="touch"] .chat-outline-q { height: var(--tap); }
+:root[data-density="touch"] .chat-outline-row { min-height: var(--tap); }

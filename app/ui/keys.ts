@@ -41,6 +41,17 @@ const GROUPS: { name: string; rows: Row[] }[] = [
     ],
   },
   {
+    name: "In a chat",
+    rows: [
+      { keys: "⌘F", what: "Find in the chat, folded steps included" },
+      { keys: "Enter or ⌘G", what: "The next match (⇧ for the previous one)" },
+      { keys: "⌥C ⌥W ⌥R ⌥Z", what: "In the find bar: match case, whole word, regex, fuzzy" },
+      { keys: "Esc", what: "Close the find bar" },
+      { keys: "⌥↑ ⌥↓", what: "The previous or next prompt (from the feed, or an empty composer)" },
+      { keys: "⌥⌘O", what: "The outline of the chat's prompts" },
+    ],
+  },
+  {
     name: "On the board",
     rows: [
       { keys: "Enter or Space", what: "On a card's ⋯ or one of its items: open it, or do it" },

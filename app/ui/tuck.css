@@ -161,6 +161,7 @@
   width: 100%; display: flex; justify-content: space-between; gap: 8px; padding: 2px 6px; margin: 0 -6px;
   border: 0; border-radius: var(--r-chip); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
+:root[data-density="touch"] .search-p-pane { min-height: var(--tap); align-items: center; }
 .search-p-pane:hover, .search-p-pane:focus-visible { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .search-p-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-p-doing { flex: none; color: var(--muted); }
