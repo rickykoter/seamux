@@ -125,6 +125,17 @@ function lintChat(): Chat {
   const text = hits[0].doc.text;
   ok("nthIndex: the third copy", nthIndex(text, "auth", 2, false) === hits[2].spans[0][0]);
   ok("nthIndex: past the copies is -1", nthIndex(text, "auth", 9, false) === -1);
+  // n counts every copy before the match, so nthIndex lands on the match
+  // itself: a whole-word hit after a part-word copy, overlapping regex hits.
+  const one = (t: string) => [{ ...d[0], key: "x", target: "x", text: t }];
+  const lands = (t: string, q: string, o: Partial<Opts>) =>
+    search(one(t), q, { ...opts(), ...o }).hits.map((h) => nthIndex(t, t.slice(h.spans[0][0], h.spans[0][1]), h.n, !!o.c) === h.spans[0][0]);
+  const ww = search(one("concat cat Cat"), "cat", { ...opts(), w: true }).hits;
+  ok("n: a whole-word hit counts the part-word copy before it", ww.map((h) => h.n).join(",") === "1,2", ww.map((h) => h.n));
+  ok("nthIndex: whole-word hits land on themselves", lands("concat cat Cat", "cat", { w: true }).every(Boolean));
+  ok("nthIndex: overlapping regex hits land on themselves", lands("aaaa", "aa", { r: true }).every(Boolean) && search(one("aaaa"), "aa", { ...opts(), r: true }).hits.map((h) => h.n).join(",") === "0,2");
+  ok("nthIndex: an anchored regex lands on the line start", lands("foo foo\nfoo", "^foo", { r: true }).every(Boolean));
+  ok("nthIndex: case-matched hits skip the other case", lands("Cat cat CAT cat", "cat", { c: true }).every(Boolean));
   ok("nthIndex: case-folded unless asked", nthIndex("A a", "a", 1, false) === 2 && nthIndex("A a", "a", 1, true) === -1);
 }
 

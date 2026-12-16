@@ -14,8 +14,8 @@
 // The prompt outline (⌥⌘O, the rail's top button, the find bar's outline
 // button) lists the prompts with their turns' edits, errors and cards, and
 // a filter box; ↑ ↓ and Enter jump, Esc closes and gives focus back.
-import { endText, noteText, questionsOf, toolSummary, type FeedUnit } from "./chat_model";
-import { docsOf, fuzzyTok, type Doc } from "./chat_search_model";
+import type { FeedUnit } from "./chat_model";
+import { fuzzyTok, type Doc } from "./chat_search_model";
 import {
   currentRow, filterOutline, jumpKeysApply, marksOf, outlineOf, pickPrompt, pinsKey, railY, readPins, togglePin, waypointsOf,
   type Mark, type OutlineRow, type Waypoint,
@@ -33,7 +33,8 @@ export interface WaypointsHost {
   readonly row: HTMLElement;
   /** The composer's box. */
   readonly box: HTMLTextAreaElement;
-  units(): FeedUnit[];
+  /** The turns and their search docs (chat_search.ts searchable). */
+  docs(): { units: FeedUnit[]; docs: Doc[] };
   nodeOf(key: string): HTMLElement | null;
   anchorOf(r: Ref): HTMLElement | null;
   reveal(r: Ref): Promise<HTMLElement | null>;
@@ -43,7 +44,8 @@ export interface WaypointsHost {
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-const FMT = { toolSummary, endText, noteText, questionsOf };
+/** How often the marks may be built again while the chat draws, ms. */
+const THROTTLE_MS = 400;
 /** Where a jumped-to entry sits below the feed's top edge, px. */
 const AT = 12;
 
@@ -87,7 +89,14 @@ export class ChatWaypoints {
   private frame = 0;
   private hideTimer = 0;
   /** Touch: the mark a first tap showed the label of. */
-  private armed: HTMLElement | null = null;
+  /** Touch: the mark tapped once, by its first waypoint's key (marks are
+   *  drawn again as the chat streams, so not by element). */
+  private armed = "";
+  /** When the marks were last built, and a pending throttled build. */
+  private lastUpdate = 0;
+  private later = 0;
+  /** What the outline list shows, to skip a redraw that changes nothing. */
+  private oshown = "";
   private jumpN = 0;
   /** The outline's popover, its button on the rail, and its state. */
   readonly openBtn = el("button", "chat-map-open");
@@ -154,9 +163,17 @@ export class ChatWaypoints {
     return this.pins.has(key);
   }
 
-  /** After the view drew: the list, the stars and the marks again, on the next frame. */
-  drawn(): void {
-    this.schedule();
+  /** After the view drew: the list, the stars and the marks again, at most
+   *  every THROTTLE_MS (a streaming reply draws every frame, and a build
+   *  reads the whole chat), and not at all when nothing was drawn. */
+  drawn(changed: boolean): void {
+    if (!changed || this.frame || this.later) return;
+    const wait = this.lastUpdate + THROTTLE_MS - performance.now();
+    if (wait <= 0) this.schedule();
+    else this.later = window.setTimeout(() => {
+      this.later = 0;
+      this.schedule();
+    }, wait);
   }
 
   private schedule(): void {
@@ -168,13 +185,14 @@ export class ChatWaypoints {
   }
 
   private update(): void {
+    this.lastUpdate = performance.now();
     const s = this.host.session();
     if (s !== this.pinSession) {
       this.pinSession = s;
       this.pins = s ? readPins(localStorage.getItem(pinsKey(s))) : new Set();
     }
-    const units = this.host.units();
-    this.docs = docsOf(units, FMT);
+    const { units, docs } = this.host.docs();
+    this.docs = docs;
     this.wps = waypointsOf(this.docs, units, this.pins);
     this.keyOfNode = new WeakMap();
     for (const d of this.docs) {
@@ -272,6 +290,7 @@ export class ChatWaypoints {
     this.osel = currentRow(rows.map((r) => this.host.anchorOf(refOf(r.wp))?.getBoundingClientRect().top ?? Infinity).map((t) => t - top), AT);
     this.outline.hidden = false;
     this.openBtn.setAttribute("aria-expanded", "true");
+    this.oshown = "";
     this.drawOutline();
     this.oq.focus();
   }
@@ -323,6 +342,11 @@ export class ChatWaypoints {
       return li;
     });
     if (!items.length) items.push(el("li", "chat-outline-none", this.oq.value ? "No prompt matches" : "No prompts yet"));
+    // The chat drew but the rows read the same: keep the list, and where the
+    // person scrolled it.
+    const shown = JSON.stringify([this.oq.value, this.orows.map(({ row, at }) => [row.no, row.label, row.pinned, row.edits, row.errors, row.cards, at])]);
+    if (shown === this.oshown && this.olist.childElementCount) return;
+    this.oshown = shown;
     this.olist.replaceChildren(...items);
     this.markSel();
   }
@@ -394,19 +418,20 @@ export class ChatWaypoints {
     b.style.top = `${m.y}px`;
     b.setAttribute("aria-label", m.label);
     b.dataset.kind = m.kind;
+    const id = `${m.items[0].kind}:${m.items[0].key}`;
     b.append(el("i"));
     b.addEventListener("pointerenter", () => this.showTip(b, m.label));
     b.addEventListener("pointerleave", () => {
-      if (this.armed !== b) this.tip.hidden = true;
+      if (this.armed !== id) this.tip.hidden = true;
     });
     b.addEventListener("click", () => {
       // Touch: a first tap says what the mark is; a second goes there.
-      if (touch() && this.armed !== b) {
-        this.armed = b;
+      if (touch() && this.armed !== id) {
+        this.armed = id;
         this.showTip(b, m.label);
         return;
       }
-      this.armed = null;
+      this.armed = "";
       this.tip.hidden = true;
       void this.jump(m.items[0], true);
     });

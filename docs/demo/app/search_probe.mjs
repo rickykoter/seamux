@@ -128,6 +128,16 @@ try {
   await q.fill("(unclosed");
   await sleep(300);
   check((await count.textContent()) === "invalid" && (await bar.locator(".chat-find-err").isVisible()), "an invalid pattern says so", await count.textContent());
+  // Enter on a focused toggle presses it, and does not step.
+  const rBtn = bar.locator('[data-o="r"]');
+  await rBtn.focus();
+  await page.keyboard.press("Enter");
+  await sleep(300);
+  check((await rBtn.getAttribute("aria-pressed")) === "false", "Enter on the regex toggle turns it off");
+  await page.keyboard.press("Enter");
+  await sleep(300);
+  check((await rBtn.getAttribute("aria-pressed")) === "true", "and on again");
+  await q.focus();
   await q.press("Alt+r");
   await q.fill("Route.js");
   await sleep(300);

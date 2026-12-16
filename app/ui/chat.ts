@@ -21,7 +21,7 @@ import { GLYPH, ShellPart } from "./chat_shell_view";
 import { LanesView } from "./chat_lanes";
 import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
 import { ringPart, stackPart } from "./chat_glyphs";
-import { ChatSearch } from "./chat_search";
+import { ChatSearch, searchable, type Searchable } from "./chat_search";
 import { ChatWaypoints, type Ref } from "./chat_waypoints";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
@@ -560,6 +560,9 @@ export class ChatView {
   private find: ChatSearch;
   /** The minimap rail, prompt jumps and pins. */
   private wp: ChatWaypoints;
+  /** Bumped when the chat draws or another is shown: search's docs are built again. */
+  private docGen = 0;
+  private docMemo: { gen: number; c: unknown; s: Searchable } | null = null;
   /** While a chat swaps in: the outgoing chat's entries, frozen over the
    *  feed until the new one is drawn, then crossfaded away. */
   private ghost: HTMLElement | null = null;
@@ -868,7 +871,7 @@ export class ChatView {
     this.find = new ChatSearch({
       el: this.el,
       feed: this.feed,
-      units: () => this.units(),
+      docs: () => this.docs(),
       nodeOf: (key) => this.nodes.get(key) ?? null,
       anchorOf: (d) => this.anchorOf(d),
       reveal: (d) => this.revealEntry(d),
@@ -881,7 +884,7 @@ export class ChatView {
       feed: this.feed,
       row: this.feedRow,
       box: this.box,
-      units: () => this.units(),
+      docs: () => this.docs(),
       nodeOf: (key) => this.nodes.get(key) ?? null,
       anchorOf: (r) => this.anchorOf(r),
       reveal: (r) => this.revealEntry(r),
@@ -981,6 +984,16 @@ export class ChatView {
     this.drawLatest();
   }
 
+  /** Search's docs, kept until the chat draws again (flush bumps docGen) or
+   *  another chat is shown: search and the waypoints share one copy. */
+  private docs(): Searchable {
+    const m = this.docMemo;
+    if (m && m.gen === this.docGen && m.c === this.c) return m.s;
+    const s = searchable(this.units());
+    this.docMemo = { gen: this.docGen, c: this.c, s };
+    return s;
+  }
+
   /** The feed's turns, grouped as flush draws them. */
   private units() {
     return groupTurns(this.c.items, {
@@ -1051,6 +1064,7 @@ export class ChatView {
     this.box.value = this.drafts.get(surface) ?? "";
     this.setCmd(this.cmdModes.get(surface) ?? false);
     this.opened = this.folds.get(surface) ?? new Set();
+    this.docGen++;
     this.find.swapped();
     this.grow();
     this.attach();
@@ -1637,8 +1651,9 @@ export class ChatView {
     if (this.pinned) this.stickToEnd();
     this.drawLatest();
     this.onState(this.c, this.surface);
+    if (drewAny) this.docGen++;
     this.find.drawn(drewAny);
-    this.wp.drawn();
+    this.wp.drawn(drewAny);
   }
 
   /** Draw or update one non-activity entry node, patching it in place when

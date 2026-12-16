@@ -22,8 +22,9 @@ export interface SearchHost {
   readonly el: HTMLElement;
   /** The scrolling feed. */
   readonly feed: HTMLElement;
-  /** The feed's turns, grouped as drawn. */
-  units(): FeedUnit[];
+  /** The feed's turns, grouped as drawn, and their search docs: one copy
+   *  shared with the waypoints, built again only after the chat draws. */
+  docs(): Searchable;
   /** The drawn node of entry `key`, when it is on the page. */
   nodeOf(key: string): HTMLElement | null;
   /** Where a doc sits as drawn now: its node, else its turn's fold, else its turn. */
@@ -36,6 +37,14 @@ export interface SearchHost {
   focus(): void;
   /** Open or close the prompt outline (chat_waypoints.ts). */
   outline(): void;
+}
+
+/** The chat's turns and the docs search reads from them. */
+export type Searchable = { units: FeedUnit[]; docs: Doc[] };
+
+/** Build the docs for `units` (the host keeps the result until it draws again). */
+export function searchable(units: FeedUnit[]): Searchable {
+  return { units, docs: docsOf(units, { toolSummary, endText, noteText, questionsOf }) };
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -230,7 +239,8 @@ export class ChatSearch {
       if (e.isComposing) return;
       const plain = !e.metaKey && !e.ctrlKey;
       let used = true;
-      if (e.key === "Enter" && plain && !e.altKey) this.step(e.shiftKey ? -1 : 1);
+      // Enter on a button (a toggle, a chip) presses it; elsewhere it steps.
+      if (e.key === "Enter" && plain && !e.altKey && !(e.target instanceof HTMLButtonElement)) this.step(e.shiftKey ? -1 : 1);
       else if (e.key === "Escape" && plain) this.close();
       else if (e.key === "ArrowDown" && plain && !e.altKey && !this.list.hidden) this.step(1);
       else if (e.key === "ArrowUp" && plain && !e.altKey && !this.list.hidden) this.step(-1);
@@ -370,7 +380,7 @@ export class ChatSearch {
     clearTimeout(this.timer);
     const q = this.q.value;
     const was = this.cur >= 0 ? this.res.hits[this.cur] ?? null : null;
-    this.docs = docsOf(this.host.units(), { toolSummary, endText, noteText, questionsOf });
+    this.docs = this.host.docs().docs;
     this.order = new Map(this.docs.map((d, i) => [d.key, i]));
     this.res = find(this.docs, q, this.opts);
     this.err.hidden = !this.res.error;
@@ -381,10 +391,12 @@ export class ChatSearch {
     if (!fresh && this.cur < 0 && this.res.hits.length) this.cur = 0;
     this.n.textContent = countText(this.res, this.cur, q);
     this.drawList();
-    this.armed = fresh && this.cur >= 0;
+    // A live search again keeps a hit not yet gone to armed: the first Enter
+    // still goes to the hit the count names.
+    this.armed = (fresh || this.armed) && this.cur >= 0;
     if (this.armed) this.markRow();
     this.schedulePaint();
-    if (this.armed) this.showDrawn();
+    if (fresh && this.armed) this.showDrawn();
   }
 
   /** The first hit at or below the top of the feed's view (fuzzy: the best). */

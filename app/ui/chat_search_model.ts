@@ -48,8 +48,10 @@ export type Opts = { c: boolean; w: boolean; r: boolean; z: boolean };
 export const NO_OPTS: Opts = { c: false, w: false, r: false, z: false };
 
 /** A match: its entry, the matched spans in the entry's text, a score (fuzzy
- *  only), and `n`: how many earlier matches in the same entry have the same
- *  text, so the view can find this one among the drawn text's copies. */
+ *  only), and `n`: how many copies of the matched text start before it in
+ *  the entry, overlapping ones and ones the pattern skipped (a whole-word
+ *  miss) included, so the view finds this one among the drawn text's
+ *  copies the way nthIndex counts them. */
 export type Hit = { doc: Doc; spans: [number, number][]; score: number; n: number };
 
 export type Result = { hits: Hit[]; error: string; capped: boolean };
@@ -221,6 +223,15 @@ export function spansOf(pos: number[]): [number, number][] {
 
 /** Search `docs` for `q`. An empty query finds nothing; a bad regular
  *  expression gives its error and no hits. */
+/** Each doc's case-folded text, kept while the doc lives (the view keeps
+ *  its docs until the chat draws again, so typing reuses them). */
+const LOW = new WeakMap<Doc, string>();
+function low(doc: Doc): string {
+  let t = LOW.get(doc);
+  if (t === undefined) LOW.set(doc, (t = doc.text.toLowerCase()));
+  return t;
+}
+
 export function search(docs: Doc[], q: string, o: Opts): Result {
   if (!q) return { hits: [], error: "", capped: false };
   if (o.z) return fuzzy(docs, q, o);
@@ -236,15 +247,24 @@ export function search(docs: Doc[], q: string, o: Opts): Result {
   let capped = false;
   for (const doc of docs) {
     re.lastIndex = 0;
-    const seen = new Map<string, number>();
+    // Per matched text: the copies counted so far and where the last began.
+    const seen = new Map<string, { n: number; at: number }>();
+    const H = o.c ? doc.text : low(doc);
     let m: RegExpExecArray | null;
     while ((m = re.exec(doc.text))) {
       if (!m[0].length) { re.lastIndex++; continue; }
       if (hits.length >= HIT_CAP) { capped = true; break; }
       const said = o.c ? m[0] : m[0].toLowerCase();
-      const n = seen.get(said) ?? 0;
-      seen.set(said, n + 1);
-      hits.push({ doc, spans: [[m.index, m.index + m[0].length]], score: 0, n });
+      const c = seen.get(said) ?? { n: 0, at: -1 };
+      // Count every copy that starts before this match, as nthIndex would.
+      for (let at = H.indexOf(said, c.at + 1); at >= 0 && at < m.index; at = H.indexOf(said, at + 1)) {
+        c.n++;
+        c.at = at;
+      }
+      hits.push({ doc, spans: [[m.index, m.index + m[0].length]], score: 0, n: c.n });
+      c.n++;
+      c.at = m.index;
+      seen.set(said, c);
     }
     if (capped) break;
   }
@@ -256,7 +276,7 @@ function fuzzy(docs: Doc[], q: string, o: Opts): Result {
   const hits: Hit[] = [];
   if (!toks.length) return { hits, error: "", capped: false };
   docs.forEach((doc, i) => {
-    const T = o.c ? doc.text : doc.text.toLowerCase();
+    const T = o.c ? doc.text : low(doc);
     let total = 0;
     let spans: [number, number][] = [];
     for (const tok of toks) {
