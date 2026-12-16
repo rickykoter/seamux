@@ -4,8 +4,7 @@ name: site
 
 on:
   push:
-    # TEMPORARY: the branch is here only to test the first deploy. Remove before merge.
-    branches: [main, dev/product-site-and-video-showcase-hosted]
+    branches: [main]
     paths: ["site/**", ".github/workflows/site.yml"]
   workflow_dispatch:
 
