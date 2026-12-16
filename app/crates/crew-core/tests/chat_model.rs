@@ -356,7 +356,7 @@ fn unknown_and_broken_lines_survive_as_raw() {
 #[test]
 fn bookkeeping_system_lines_draw_nothing() {
     let mut p = Parser::default();
-    for sub in ["vcs_state_changed", "code_change_published", "post_turn_summary", "task_summary"] {
+    for sub in ["vcs_state_changed", "code_change_published", "post_turn_summary", "task_summary", "permission_check_status"] {
         let line = format!(r#"{{"type":"system","subtype":"{sub}","uuid":"u1"}}"#);
         assert!(p.line(&line).is_empty(), "{sub} draws nothing");
     }
