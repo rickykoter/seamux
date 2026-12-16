@@ -1742,6 +1742,8 @@ const chatLongHistory = () => [
     ["l12-p", "Bash", { command: "gh pr create --fill" }, prUrl(47)],
   ], "PR #47 is open.")],
 ].flatMap(([text, turn], i) => [
+  // Its session, so pins (kept per session) have somewhere to go.
+  ...(i === 0 ? [{ kind: "init", session_id: "00000000-0000-4000-8000-00000000106e", model: "claude-opus-5-5", cwd: UI_TREE, permission_mode: "default" }] : []),
   // The context was compacted halfway through.
   ...(i === 6 ? [{ kind: "compact", trigger: "manual", pre_tokens: 84210, post_tokens: 12034 }] : []),
   { kind: "sent", id: `lg${i}`, text },

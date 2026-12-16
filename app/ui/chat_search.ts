@@ -110,7 +110,7 @@ function rangeOf(m: ReturnType<typeof textMap>, s: number, e: number): Range | n
 
 export class ChatSearch {
   readonly el = el("div", "chat-find");
-  /** Ticks for every hit, on the feed's right edge (in the feed's row). */
+  /** Ticks for every hit, in the minimap rail on the feed's right edge. */
   readonly ticks = el("div", "chat-find-ticks");
   private q = el("input", "chat-find-q");
   private n = el("span", "chat-find-n");
@@ -511,9 +511,8 @@ export class ChatSearch {
    *  the feed's full height. */
   private drawTicks(): void {
     const f = this.host.feed;
-    const H = f.scrollHeight, track = f.clientHeight;
-    this.ticks.style.top = `${f.offsetTop}px`;
-    this.ticks.style.height = `${track}px`;
+    // The ticks fill the minimap rail (chat_waypoints.ts) beside the feed.
+    const H = f.scrollHeight, track = this.ticks.clientHeight || f.clientHeight;
     const fr = f.getBoundingClientRect();
     const want: HTMLElement[] = [];
     this.res.hits.slice(0, TICKS_MAX).forEach((h, k) => {

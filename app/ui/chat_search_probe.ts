@@ -13,6 +13,7 @@ import {
   countText, docsOf, keepCurrent, nthIndex, readOpts, search, snippet, toggleOpt,
   FUZZY_CAP, HIT_CAP, NO_OPTS, TEXT_CAP, type Doc, type Opts,
 } from "./chat_search_model.ts";
+import { jumpKeysApply, marksOf, markLabel, pickPrompt, pinsKey, railY, readPins, togglePin, waypointsOf, type Waypoint } from "./chat_waypoints_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -227,6 +228,73 @@ function lintChat(): Chat {
   ok("inScope: shell and errors", inScope(sh, "shell") && inScope(sh, "error") && !inScope(sh, "you"));
   const sub = docs(play(golden("subagent")));
   ok("tool:<name> reaches a subagent's own steps", sub.filter((x) => x.target !== x.key).every((x) => !inScope(x, "tool", "nope")));
+}
+
+// ---- waypoints ----
+{
+  const c = lintChat();
+  const units = groupTurns(c.items);
+  const d = docsOf(units, FMT);
+  const wp = waypointsOf(d, units, new Set());
+  const seq = wp.map((w) => w.kind).join(" ");
+  ok("waypoints: prompt, the failed lint, the edit, prompt", seq === "prompt error edit prompt", seq);
+  ok("waypoints: a prompt's label is its first line", wp[0].label === "Run the lint and the tests");
+  ok("waypoints: an edit names its file", wp[2].label === "Edit · route.js", wp[2].label);
+  ok("waypoints: an error says what failed", wp[1].label === "Bash failed · npm run lint", wp[1].label);
+  ok("waypoints: a folded step keeps its fold", wp[1].act !== "" && wp[2].act === wp[1].act && wp[0].act === "");
+  const reply = d.find((x) => x.kind === "claude")!;
+  const pinned = waypointsOf(d, units, new Set([reply.key, "text:gone:0"]));
+  ok("waypoints: a pinned reply is a pin, after its turn's steps", pinned.map((w) => w.kind).join(" ") === "prompt error edit pin prompt", pinned.map((w) => w.kind));
+  ok("waypoints: a pin's label is its words", pinned[3].label.startsWith("Pinned · Lint wanted a const."), pinned[3].label);
+  ok("waypoints: a pin for an entry not in the feed is not drawn", pinned.filter((w) => w.kind === "pin").length === 1);
+
+  const comp = docs(play(golden("compact")));
+  const cu = groupTurns(play(golden("compact")).items);
+  ok("waypoints: a compaction", waypointsOf(comp, cu, new Set()).some((w) => w.kind === "compact" && w.turnNo === 0));
+  const perm = play(golden("permission-turn"));
+  ok("waypoints: a permission card", waypointsOf(docs(perm), groupTurns(perm.items), new Set()).some((w) => w.kind === "card" && w.label.startsWith("Permission")));
+  const sub = play(golden("subagent"));
+  const sw = waypointsOf(docs(sub), groupTurns(sub.items), new Set());
+  ok("waypoints: a subagent's own steps are no landmarks", sw.every((w) => !w.key || docs(sub).some((x) => x.key === w.key && x.target === x.key)));
+
+  // A turn's diff card is an edit, after the turn's other landmarks.
+  const ck = play([
+    e({ kind: "sent", id: "c1", text: "change it" }),
+    e({ kind: "checkpoint", turn: "1700000000000-c1", sent_id: "c1", phase: "before", commit: "aaaaaaa1" }),
+    e({ kind: "message_start", message_id: "mc" }),
+    e({ kind: "text", message_id: "mc", index: 0, text: "Changed." }),
+    e({ kind: "turn_end", status: "completed" }),
+    e({ kind: "checkpoint", turn: "1700000000000-c1", sent_id: "c1", phase: "after", commit: "bbbbbbb2" }),
+  ]);
+  const cw = waypointsOf(docs(ck), groupTurns(ck.items), new Set());
+  ok("waypoints: a diff card is an edit", cw.map((w) => w.kind).join(" ") === "prompt edit" && cw[1].key.startsWith("ext:checkpoint:"), cw);
+
+  // Marks merge within 4px, the most pressing kind showing.
+  const w = (kind: Waypoint["kind"], label = kind): Waypoint => ({ kind, key: label, act: "", turn: "", turnNo: 1, label });
+  const m = marksOf([{ y: 10, wp: w("prompt", "a") }, { y: 12, wp: w("error", "b") }, { y: 13, wp: w("edit", "c") }, { y: 40, wp: w("pin", "d") }]);
+  ok("marks: three within 4px merge into one", m.length === 2 && m[0].items.length === 3, m.map((x) => x.items.length));
+  ok("marks: a merged mark shows its error", m[0].kind === "error");
+  ok("marks: and counts what it holds", m[0].label === "1 error, 1 edit, 1 prompt", m[0].label);
+  ok("marks: one waypoint keeps its words", m[1].label === "d");
+  ok("markLabel: plural", markLabel([w("edit"), w("edit")]) === "2 edits");
+  ok("railY: scaled to the track, kept on it", railY(500, 1000, 204) === 100 && railY(5000, 1000, 204) === 200 && railY(-5, 1000, 204) === 0 && railY(1, 0, 100) === 0);
+
+  // Prompt jumps.
+  const tops = [-900, -300, 12, 400, 1200];
+  ok("pickPrompt: ⌥↓ goes to the next below the top", pickPrompt(tops, 1) === 3);
+  ok("pickPrompt: ⌥↑ goes to the one above", pickPrompt(tops, -1) === 1);
+  ok("pickPrompt: none past the last", pickPrompt([-50, 12], 1) === -1 && pickPrompt([12, 300], -1) === -1);
+  ok("jump keys: from the feed", jumpKeysApply("feed", "x"));
+  ok("jump keys: from an empty composer", jumpKeysApply("composer", ""));
+  ok("jump keys: never from a composer with text", !jumpKeysApply("composer", "half a thought"));
+  ok("jump keys: never from another text box", !jumpKeysApply("field", ""));
+
+  // Pins kept per session.
+  ok("pins: a key per session", pinsKey("abc") === "chat-pins:abc");
+  ok("pins: a bad value starts empty", readPins("{x").size === 0 && readPins('{"a":1}').size === 0);
+  ok("pins: a list comes back, strings only", [...readPins('["a", 2, "b"]')].join() === "a,b");
+  const t1 = togglePin(new Set(["a"]), "b");
+  ok("pins: toggling adds, then removes", [...t1].join() === "a,b" && [...togglePin(t1, "a")].join() === "b");
 }
 
 // ---- caps and speed ----

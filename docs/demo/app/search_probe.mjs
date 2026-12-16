@@ -209,8 +209,98 @@ try {
   const stillOpen = await page.evaluate(() => document.querySelectorAll(".chat-view details.chat-act[open]").length);
   check(stillOpen > 0, "folds the search opened stay open");
 
+  // ---- waypoints: the minimap rail ----
+  const feed = view.locator(".chat-feed");
+  const rail = view.locator(".chat-map");
+  const kinds = await rail.evaluate((r) => {
+    const n = {};
+    for (const m of r.querySelectorAll(".chat-map-mark")) n[m.dataset.kind] = (n[m.dataset.kind] ?? 0) + 1;
+    return { n, on: r.classList.contains("on"), w: r.getBoundingClientRect().width };
+  });
+  check(kinds.on && kinds.w === 8, "the rail shows beside a feed that scrolls, 8px wide", kinds);
+  check((kinds.n.prompt ?? 0) >= 6 && kinds.n.edit >= 1 && kinds.n.error >= 1 && kinds.n.compact === 1, "marks for prompts, edits, errors and the compaction", kinds.n);
+  const lintMark = rail.locator(".chat-map-mark.error").first();
+  await lintMark.hover();
+  const tip = view.locator(".chat-map-tip");
+  check((await tip.isVisible()) && /failed/.test(await tip.textContent()), "hovering a mark says what it is", await tip.textContent());
+  await page.evaluate(() => {
+    for (const d of document.querySelectorAll(".chat-view details.chat-act[open]")) d.open = false;
+  });
+  await sleep(300);
+  await lintMark.click();
+  await sleep(700);
+  const landed = await page.evaluate(() => {
+    const f = document.querySelector(".chat-view .chat-feed").getBoundingClientRect();
+    const t = [...document.querySelectorAll(".chat-view details.chat-tool.bad")].find((d) => d.getBoundingClientRect().top >= f.top - 2 && d.getBoundingClientRect().top < f.top + f.height / 2);
+    return { open: !!t?.open, act: !!t?.closest("details.chat-act[open]") };
+  });
+  check(landed.open && landed.act, "clicking the error mark opens its fold and brings the failed call to the top", landed);
+
+  // ⌥↑ / ⌥↓ between prompts.
+  const topPrompt = () => page.evaluate(() => {
+    const f = document.querySelector(".chat-view .chat-feed").getBoundingClientRect();
+    const near = [...document.querySelectorAll(".chat-view .chat-msg-u")].map((n) => ({ t: n.textContent.trim(), d: n.getBoundingClientRect().top - f.top })).filter((x) => Math.abs(x.d - 12) < 6);
+    return near[0]?.t ?? "";
+  });
+  await feed.click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Alt+ArrowDown");
+  await sleep(400);
+  const p1 = await topPrompt();
+  await page.keyboard.press("Alt+ArrowDown");
+  await sleep(400);
+  const p2 = await topPrompt();
+  await page.keyboard.press("Alt+ArrowUp");
+  await sleep(400);
+  const p3 = await topPrompt();
+  check(p1 && p2 && p1 !== p2 && p3 === p1, "⌥↓ and ⌥↑ step between prompts from the feed", [p1, p2, p3]);
+  const composer = view.locator(".chat-input");
+  await composer.fill("half a thought");
+  await composer.press("Alt+ArrowUp");
+  await sleep(400);
+  check((await topPrompt()) === p1, "in a composer with text, ⌥↑ is the composer's", await topPrompt());
+  await composer.fill("");
+  await composer.press("Alt+ArrowUp");
+  await sleep(400);
+  const p4 = await topPrompt();
+  check(p4 && p4 !== p1, "from an empty composer, ⌥↑ jumps", [p1, p4]);
+  check(await composer.evaluate((e) => e === document.activeElement), "and focus stays in the composer");
+
+  // Pins.
+  const reply = feed.locator(".chat-msg-a", { hasText: "All ten tests pass." });
+  await reply.scrollIntoViewIfNeeded();
+  await reply.hover();
+  const pinBtn = view.locator(".chat-pin-btn");
+  await pinBtn.waitFor({ state: "visible", timeout: 2000 });
+  check((await pinBtn.getAttribute("aria-pressed")) === "false", "hovering a reply shows its pin button");
+  await pinBtn.click();
+  await sleep(400);
+  check(await reply.evaluate((n) => n.classList.contains("chat-pinned")), "a pinned reply wears its star");
+  check((await rail.locator(".chat-map-mark.pin").count()) === 1, "and the rail has a pin mark");
+  const kept = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("chat-pins:")).map((k) => [k, localStorage.getItem(k)]));
+  check(kept.length === 1 && kept[0][1].includes("text:"), "the pin is kept under the session", kept);
+  await page.reload();
+  await page.locator("#conn.good").waitFor({ timeout: 15000 });
+  const nm2 = page.locator(".dock-board .row .nm").getByText("coupons-ui", { exact: true }).first();
+  if (!(await nm2.isVisible())) {
+    await nm2.evaluate((e) => e.closest(".kids")?.closest(".row")?.querySelector(":scope > .top .caret")?.click());
+    await nm2.waitFor({ state: "visible", timeout: 3000 });
+  }
+  await nm2.click();
+  await view.locator(".chat-feed").getByText("PR #47 is open.").waitFor({ timeout: 15000 });
+  await sleep(600);
+  check(await view.locator(".chat-msg-a.chat-pinned", { hasText: "All ten tests pass." }).count() === 1, "the pin is there after a reload");
+  const r2 = view.locator(".chat-msg-a", { hasText: "All ten tests pass." });
+  await r2.scrollIntoViewIfNeeded();
+  await r2.hover();
+  await pinBtn.waitFor({ state: "visible", timeout: 2000 });
+  check((await pinBtn.getAttribute("aria-pressed")) === "true", "its button says it is pinned");
+  await pinBtn.click();
+  await sleep(300);
+  check(!(await r2.evaluate((n) => n.classList.contains("chat-pinned"))) && (await rail.locator(".chat-map-mark.pin").count()) === 0, "a second click unpins it");
+
   // The selection becomes the query.
   await page.evaluate(() => {
+    document.querySelector(".chat-view .chat-feed").focus();
     const t = [...document.querySelectorAll(".chat-view .chat-msg-a")].find((n) => n.textContent.includes("All ten tests pass."));
     const r = document.createRange();
     r.selectNodeContents(t);

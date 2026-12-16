@@ -41,10 +41,10 @@
    bar while it shows, so it covers none of the bar's buttons. */
 .chat-view.chat-view:has(> .chat-find:not([hidden])) > .share-bar { top: calc(var(--chat-find-bottom, 0px) + 8px); }
 
-/* Ticks for every hit on the feed's right edge, over its scrollbar. */
-.chat-find-ticks { position: absolute; right: 1px; width: 7px; pointer-events: none; z-index: 1; }
-.chat-find-ticks i { position: absolute; right: 0; width: 7px; height: 3px; border-radius: 1px; background: var(--ef-yellow); opacity: 0.55; }
-.chat-find-ticks i.cur { opacity: 1; height: 4px; box-shadow: 0 0 0 1px var(--ef-ink); }
+/* Ticks for every hit, a layer of the minimap rail (chat_waypoints.css). */
+.chat-find-ticks { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.chat-find-ticks i { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--ef-yellow); opacity: 0.6; }
+.chat-find-ticks i.cur { opacity: 1; height: 3px; box-shadow: 0 0 0 1px var(--ef-ink); }
 
 :root[data-density="touch"] .chat-find-q { height: var(--tap); }
 :root[data-density="touch"] :is(.chat-find-opt, .chat-find-btn) { min-width: var(--tap); height: var(--tap); }
