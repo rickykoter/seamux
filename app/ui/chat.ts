@@ -21,6 +21,8 @@ import { GLYPH, ShellPart } from "./chat_shell_view";
 import { LanesView } from "./chat_lanes";
 import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
 import { ringPart, stackPart } from "./chat_glyphs";
+import { ChatSearch } from "./chat_search";
+import type { Doc } from "./chat_search_model";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
  *  composer's box, and ways to redraw an entry or the dock and to say
@@ -552,6 +554,10 @@ export class ChatView {
   /** A chart's card under feed entry `key` (chat_rail gives chat_cards'). */
   chartCard: (id: string, key: string) => HTMLElement | null = () => null;
   private feed = el("div", "chat-feed");
+  /** The feed and what sits on its right edge (the find bar's ticks). */
+  private feedRow = el("div", "chat-feed-row");
+  /** The find bar (⌘F), docked under the phase rail. */
+  private find: ChatSearch;
   /** While a chat swaps in: the outgoing chat's entries, frozen over the
    *  feed until the new one is drawn, then crossfaded away. */
   private ghost: HTMLElement | null = null;
@@ -857,7 +863,18 @@ export class ChatView {
     });
     this.floatEl.append(this.latest, this.gone, this.old, this.extDock, this.qToggle, this.held, this.queueEl);
     this.dock.append(this.floatEl, this.pinEl, this.statusEl, form, this.plugsEl);
-    this.el.append(this.top, this.feed, this.dock);
+    this.find = new ChatSearch({
+      el: this.el,
+      feed: this.feed,
+      units: () => this.units(),
+      nodeOf: (key) => this.nodes.get(key) ?? null,
+      anchorOf: (d) => this.anchorOf(d),
+      reveal: (d) => this.revealEntry(d),
+      unpin: () => this.unpin(),
+      focus: () => this.focus(),
+    });
+    this.feedRow.append(this.feed, this.find.ticks);
+    this.el.append(this.top, this.find.el, this.feedRow, this.dock);
     this.feed.addEventListener("scroll", () => {
       if (this.holdTo !== null) return;
       const f = this.feed;
@@ -948,6 +965,47 @@ export class ChatView {
     this.drawLatest();
   }
 
+  /** The feed's turns, grouped as flush draws them. */
+  private units() {
+    return groupTurns(this.c.items, {
+      breaks: this.c.turnBreaks,
+      keepOut: (it) => this.keepOut(it),
+      outCard: (it) => this.hasOutCard(it),
+    });
+  }
+
+  /** Where search doc `d` is on the page now: its node, else its turn's
+   *  fold (closed, so the node is not drawn), else its turn. */
+  private anchorOf(d: Doc): HTMLElement | null {
+    const on = (n: HTMLElement | null | undefined) => (n && n.isConnected && this.feed.contains(n) ? n : null);
+    return on(this.nodes.get(d.target)) ?? (d.act ? on(this.actEls.get(d.act)) : null) ?? on(this.turnEls.get(d.turn)) ?? null;
+  }
+
+  /** Open the folds search doc `d` sits in, the way a click opens them (so
+   *  they stay open), and resolve to its node once drawn. */
+  private async revealEntry(d: Doc): Promise<HTMLElement | null> {
+    const opened = (f: HTMLDetailsElement) =>
+      new Promise<void>((res) => {
+        f.addEventListener("toggle", () => res(), { once: true });
+        f.open = true;
+        setTimeout(res, 150);
+      });
+    if (d.act) {
+      const act = this.actEls.get(d.act);
+      if (act instanceof HTMLDetailsElement && !act.open) {
+        this.opened.add(`act:${d.act}`);
+        await opened(act);
+      }
+    }
+    const node = this.nodes.get(d.target);
+    const fold = node instanceof HTMLDetailsElement ? node : node?.querySelector<HTMLDetailsElement>(":scope > details");
+    if (fold && !fold.open) {
+      this.opened.add(d.target);
+      await opened(fold);
+    }
+    return this.anchorOf(d);
+  }
+
   private drawLatest(): void {
     this.latest.hidden = this.pinned;
     this.latest.textContent = this.unseen ? `↓ ${this.unseen} new` : "↓ Latest";
@@ -977,6 +1035,7 @@ export class ChatView {
     this.box.value = this.drafts.get(surface) ?? "";
     this.setCmd(this.cmdModes.get(surface) ?? false);
     this.opened = this.folds.get(surface) ?? new Set();
+    this.find.swapped();
     this.grow();
     this.attach();
   }
@@ -1368,6 +1427,8 @@ export class ChatView {
     // Fast path: pure streaming text_delta updates to existing reply nodes
     // update in place without walking history or re-grouping turns.
     let fastDone = false;
+    // Whether this frame drew any entry: the find bar searches again.
+    const drewAny = ready.size > 0;
     if (!runChanged && !this.liveTurn && ready.size > 0) {
       let allText = true;
       for (const key of ready) {
@@ -1560,6 +1621,7 @@ export class ChatView {
     if (this.pinned) this.stickToEnd();
     this.drawLatest();
     this.onState(this.c, this.surface);
+    this.find.drawn(drewAny);
   }
 
   /** Draw or update one non-activity entry node, patching it in place when

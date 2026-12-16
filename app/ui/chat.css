@@ -13,7 +13,10 @@
    every left edge lines up. */
 .chat-view { --chat-gutter: max(16px, calc((100% - 780px) / 2)); }
 .chat-view { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--ef-bg); color: var(--ef-text); font-size: var(--fs-3); line-height: 1.45; }
-.chat-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 18px var(--chat-gutter) 20px; display: flex; flex-direction: column; gap: 16px; outline: none; }
+/* The feed's row: the feed, and what sits on its right edge (the find
+   bar's ticks), placed against it. */
+.chat-feed-row { flex: 1; min-height: 0; display: flex; position: relative; }
+.chat-feed { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 18px var(--chat-gutter) 20px; display: flex; flex-direction: column; gap: 16px; outline: none; }
 .chat-feed:focus-visible {
   box-shadow:
     inset 0 0 0 1px var(--role-focus),
@@ -299,7 +302,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-card-sep { flex: none; color: var(--ef-text-faint); }
 
 /* Keep readable feed context above a pinned card even in short windows. */
-.chat-view:has(.chat-pin:not([hidden])) > .chat-feed { min-height: 76px; box-sizing: border-box; }
+.chat-view:has(.chat-pin:not([hidden])) > .chat-feed-row { min-height: 76px; }
 
 /* The oldest waiting card, pinned above the composer. */
 .chat-pin { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; margin-bottom: 4px; }

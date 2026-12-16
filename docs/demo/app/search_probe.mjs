@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+// Chat search on the demo's long chat (?chat=long, mock.js): the ⌘F find
+// bar finds a word only a closed fold's tool output holds, opens the fold,
+// paints the hit and scrolls to it; steps with Enter, ⇧Enter and ⌘G;
+// toggles regex, case and fuzzy; shows an invalid pattern; the results
+// list; ticks; a search that runs again as the chat changes; Esc closing
+// and giving focus back.
+//
+//   node docs/demo/app/search_probe.mjs
+import { launch, startServer } from "./shoot.mjs";
+
+const srv = await startServer();
+const { browser, page, errors } = await launch();
+let bad = 0;
+const check = (ok, what, extra) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}${!ok && extra !== undefined ? `  :: ${JSON.stringify(extra)}` : ""}`);
+  if (!ok) bad++;
+};
+const sleep = (ms) => page.waitForTimeout(ms);
+
+try {
+  await page.goto(srv.url + "?chat=long");
+  await page.locator("#conn.good").waitFor({ timeout: 15000 });
+  // ?chat=long makes coupons-ui its chat: picking it shows the chat.
+  const nm = page.locator(".dock-board .row .nm").getByText("coupons-ui", { exact: true }).first();
+  if (!(await nm.isVisible())) {
+    await nm.evaluate((e) => e.closest(".kids")?.closest(".row")?.querySelector(":scope > .top .caret")?.click());
+    await nm.waitFor({ state: "visible", timeout: 3000 });
+  }
+  await nm.click();
+  const view = page.locator(".chat-view").first();
+  await view.locator(".chat-feed").getByText("PR #47 is open.").waitFor({ timeout: 15000 });
+  await sleep(400);
+
+  const bar = view.locator(".chat-find");
+  const q = bar.locator(".chat-find-q");
+  const count = bar.locator(".chat-find-n");
+  const state = () => page.evaluate(() => {
+    const f = document.querySelector(".chat-view .chat-feed");
+    const cur = CSS.highlights?.get("chat-find-cur");
+    const all = CSS.highlights?.get("chat-find");
+    const r = cur && cur.size ? [...cur][0] : null;
+    const rr = r?.getBoundingClientRect(), fr = f.getBoundingClientRect();
+    return {
+      cur: r ? r.toString() : "",
+      all: all ? all.size : 0,
+      inView: !!rr && rr.top >= fr.top && rr.bottom <= fr.bottom,
+      atEnd: f.scrollHeight - f.scrollTop - f.clientHeight < 4,
+      ticks: document.querySelectorAll(".chat-view .chat-find-ticks i").length,
+      curTick: document.querySelectorAll(".chat-view .chat-find-ticks i.cur").length,
+      focus: document.activeElement?.className ?? "",
+    };
+  });
+
+  check(await bar.isHidden(), "the bar starts hidden");
+  // A closed fold holds the only "prefer-const": its body is not drawn.
+  const before = await page.evaluate(() => document.querySelector(".chat-view .chat-feed").textContent.includes("prefer-const"));
+  check(!before, "the word is not drawn while its fold is closed");
+
+  await view.locator(".chat-feed").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Meta+f");
+  await bar.waitFor({ state: "visible", timeout: 2000 });
+  check(await q.evaluate((e) => e === document.activeElement), "⌘F shows the bar and focuses its query");
+  const order = await view.evaluate((v) => [...v.children].map((c) => c.className.split(" ")[0]));
+  const at = order.indexOf("chat-find");
+  check(order[at - 1] === "chat-top" && order[at + 1] === "chat-feed-row", "the bar sits between the rail and the feed", order);
+  await view.hover();
+  const covered = await page.evaluate(() => {
+    const chip = document.querySelector(".chat-view > .share-bar:not([hidden])")?.getBoundingClientRect();
+    if (!chip || !chip.width) return [];
+    return [...document.querySelectorAll(".chat-view .chat-find button")].filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.left < chip.right && r.right > chip.left && r.top < chip.bottom && r.bottom > chip.top;
+    }).map((b) => b.title);
+  });
+  check(!covered.length, "the share chip covers none of the bar's buttons", covered);
+
+  await q.fill("prefer-const");
+  await sleep(500);
+  let s = await state();
+  check((await count.textContent()) === "1 of 1", "one hit, in the folded lint output", await count.textContent());
+  check(s.cur === "prefer-const", "the hit is painted as the current one", s);
+  check(s.inView, "the feed scrolled the hit into view", s);
+  check(!s.atEnd, "the jump unpinned the feed from its end", s);
+  const open = await page.evaluate(() => {
+    const r = [...CSS.highlights.get("chat-find-cur")][0];
+    const n = r.startContainer.parentElement;
+    return { act: !!n.closest("details.chat-act[open]"), tool: !!n.closest("details.chat-tool[open]") };
+  });
+  check(open.act && open.tool, "its activity row and tool card opened", open);
+  check(s.ticks === 1 && s.curTick === 1, "one tick, the current one", s);
+
+  // Stepping.
+  await q.fill("npm test");
+  await sleep(500);
+  check((await count.textContent()) === "1 of 3" || /of 3$/.test(await count.textContent()), "three runs of npm test", await count.textContent());
+  const first = await count.textContent();
+  await q.press("Enter");
+  await sleep(300);
+  const second = await count.textContent();
+  await q.press("Shift+Enter");
+  await sleep(300);
+  check(second !== first && (await count.textContent()) === first, "Enter steps on and ⇧Enter steps back", [first, second, await count.textContent()]);
+  await view.locator(".chat-feed").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Meta+g");
+  await sleep(300);
+  check((await count.textContent()) === second, "⌘G steps on from the feed while the bar is open", await count.textContent());
+  s = await state();
+  // The third run's fold was never opened: it is not drawn, so not painted.
+  check(s.cur === "npm test" && s.all === 1 && s.ticks === 3, "drawn hits painted, one current, a tick for every hit", s);
+
+  // Toggles: regex, an invalid one, case, fuzzy.
+  await q.click();
+  await q.fill("route\\.js:\\d+");
+  await sleep(300);
+  check((await count.textContent()) === "No results", "a pattern is literal without regex", await count.textContent());
+  await q.press("Alt+r");
+  await sleep(300);
+  // route.js:17 and :9 in the greps' output, :18 in the lint's.
+  check(/^\d of 3$/.test(await count.textContent()) && (await bar.locator('[data-o="r"]').getAttribute("aria-pressed")) === "true", "⌥R turns regex on and the pattern matches", await count.textContent());
+  await q.fill("(unclosed");
+  await sleep(300);
+  check((await count.textContent()) === "invalid" && (await bar.locator(".chat-find-err").isVisible()), "an invalid pattern says so", await count.textContent());
+  await q.press("Alt+r");
+  await q.fill("Route.js");
+  await sleep(300);
+  const anyCase = await count.textContent();
+  await q.press("Alt+c");
+  await sleep(300);
+  check(anyCase !== "No results" && (await count.textContent()) === "No results", "⌥C matches case", [anyCase, await count.textContent()]);
+  await q.press("Alt+c");
+  await q.fill("auth");
+  await sleep(300);
+  const sub = Number((await count.textContent()).split(" of ")[1]);
+  await q.press("Alt+w");
+  await sleep(300);
+  const whole = Number((await count.textContent()).split(" of ")[1]);
+  check(whole < sub, "⌥W matches whole words: 'authorization' drops out", [sub, whole]);
+  await q.press("Alt+w");
+  await q.fill("rcpt rnd");
+  await q.press("Alt+z");
+  await sleep(300);
+  check(/^1 of \d+$/.test(await count.textContent()), "⌥Z fuzzy finds a spread-out query", await count.textContent());
+  await q.press("Alt+z");
+
+  // The results list.
+  await q.fill("auth");
+  await sleep(300);
+  await bar.locator(".chat-find-opt", { has: page.locator("svg") }).click();
+  const rows = bar.locator(".chat-find-list li");
+  check((await rows.count()) > 2, "the list shows a row per hit", await rows.count());
+  const where = await rows.first().locator(".where").textContent();
+  check(/^Turn \d+ · /.test(where), "a row says its turn and kind", where);
+  await rows.nth(2).click();
+  await sleep(300);
+  check((await count.textContent()).startsWith("3 of"), "clicking a row goes to it", await count.textContent());
+  check((await rows.nth(2).getAttribute("aria-selected")) === "true", "the row is marked current");
+  await bar.locator(".chat-find-opt", { has: page.locator("svg") }).click();
+  check(await bar.locator(".chat-find-list").isHidden(), "the list hides again");
+
+  // Esc closes, clears, and gives focus back.
+  await q.press("Escape");
+  await sleep(200);
+  s = await state();
+  check(await bar.isHidden(), "Esc closes the bar");
+  check(s.all === 0 && s.cur === "" && s.ticks === 0, "and clears the marks", s);
+  check(/chat-feed/.test(s.focus), "focus goes back to the feed", s.focus);
+  const stillOpen = await page.evaluate(() => document.querySelectorAll(".chat-view details.chat-act[open]").length);
+  check(stillOpen > 0, "folds the search opened stay open");
+
+  // The selection becomes the query.
+  await page.evaluate(() => {
+    const t = [...document.querySelectorAll(".chat-view .chat-msg-a")].find((n) => n.textContent.includes("All ten tests pass."));
+    const r = document.createRange();
+    r.selectNodeContents(t);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+  });
+  await page.keyboard.press("Meta+f");
+  await sleep(300);
+  check((await q.inputValue()) === "All ten tests pass.", "⌘F takes a one-line selection as the query", await q.inputValue());
+
+  // The chat changes while the bar is open: the search runs again.
+  await q.fill("chat-fixture");
+  await sleep(300);
+  check((await count.textContent()) === "No results", "nothing yet for the next turn's file");
+  const box = view.locator(".chat-input");
+  await box.fill("Make a fixture file.");
+  await box.press("Enter");
+  await view.locator(".chat-feed").getByText("touch chat-fixture.txt").first().waitFor({ timeout: 10000 });
+  await sleep(900);
+  check(/^1 of \d+$/.test(await count.textContent()), "the count follows the chat as it changes", await count.textContent());
+  // The turn waits on its permission card: Esc in the bar closes the bar only.
+  const running = () => view.locator(".chat-stop").isVisible();
+  check(await running(), "the new turn is running, waiting on its card");
+  await q.press("Escape");
+  await sleep(400);
+  check((await bar.isHidden()) && (await running()), "Esc in the bar never stops Claude's turn");
+} finally {
+  await browser.close();
+  await srv.close();
+}
+check(!errors.length, "no page errors", errors);
+console.log(bad ? `search probe: ${bad} failed` : "search probe: all passed");
+process.exit(bad ? 1 : 0);

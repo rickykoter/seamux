@@ -68,6 +68,10 @@ const chatWorkflow = params.get("chat") === "workflow";
 // over its socket, so swapping between the two chats shows what the page
 // draws while a chat's history is still arriving (chat.ts show).
 const chatSwap = params.get("chat") === "swap";
+// ?chat=long: coupons-ui is its chat, a long one (chat search's world): a
+// dozen turns whose folds hide tool output, a failed lint and test, edits
+// to two files, a thinking block and a compaction (chat_search.ts).
+const chatLong = params.get("chat") === "long";
 // The recording's times moved to now, so its lanes' elapsed times read as
 // a run that just started rather than one hours ago. Returns the offset.
 const TIME_KEYS = new Set(["at", "end", "started_at", "last_at"]);
@@ -388,7 +392,7 @@ function tiles() {
   for (const w of ws) {
     const p = panes.get(w.surface);
     // ?chat=swap: a chat workspace is its chat, so picking it shows the chat.
-    if (!(chatSwap && w.chat)) out.push({
+    if (!((chatSwap || chatLong) && w.chat)) out.push({
       surface: w.surface,
       workspace: w.id,
       workspace_title: w.title,
@@ -1690,6 +1694,58 @@ const CHAT_SHIP = chatTurn("sh", [
   ["sh-d", "Bash", { command: "deep-plan deliver coupons-ui" }, "delivered coupons-ui: 2 of 2 increments"],
   ["sh-p", "Bash", { command: "gh pr create --fill" }, prUrl(46)],
 ], "The plan is delivered and PR #46 is open; its watch is on it.");
+// ?chat=long: twelve turns. "prefer-const" is only in the lint's folded
+// output, and "expired.test.js" fails in the second test run; the edits
+// touch web/checkout/route.js and web/receipt.ts.
+const longTurn = (id, calls, text, think = "") => [
+  { kind: "message_start", message_id: `${id}0` },
+  ...(think ? [{ kind: "thinking", message_id: `${id}0`, index: 0, text: think }] : []),
+  ...chatLines(chatTurn(id, calls, text)),
+];
+const chatLongHistory = () => [
+  ["Where does the coupon field get its error from?", longTurn("l1", [
+    ["l1-r", "Read", { file_path: `${UI_TREE}/web/checkout/CouponField.js` }, "export function CouponField({ error }) {\n  return <p role=\"alert\">{error}</p>;\n}"],
+    ["l1-g", "Grep", { pattern: "statusText", path: `${UI_TREE}/web` }, "web/checkout/route.js:17:    error: res.statusText"],
+  ], "From **route.js**: it passes the response's status text, not the server's reason.")],
+  ["Run the lint.", longTurn("l2", [
+    ["l2-l", "Bash", { command: "npm run lint" }, "> web@1.0.0 lint\n> eslint web\n\nFAIL: web/checkout/route.js:18 prefer-const\n  'error' is never reassigned. Use 'const' instead."],
+  ], "The lint failed on one line in route.js.")],
+  ["Fix that and pass the reason through.", longTurn("l3", [
+    ["l3-e", "Edit", { file_path: `${UI_TREE}/web/checkout/route.js`, old_string: "let error = res.statusText", new_string: "const error = body.reason ?? res.statusText" }, "The file has been updated."],
+  ], "route.js now shows the server's reason and keeps it in a const.")],
+  ["Why does the receipt round the discount twice?", longTurn("l4", [
+    ["l4-r", "Read", { file_path: `${UI_TREE}/web/receipt.ts` }, "export const total = (items, discount) => round(sum(items) - round(discount));"],
+  ], "The discount is rounded once on its own and again in the total.", "The receipt rounds the discount in receipt.ts, then total() rounds the sum again: a half-cent discount can move the total by a cent.")],
+  ["Round it once, in the total.", longTurn("l5", [
+    ["l5-e", "Edit", { file_path: `${UI_TREE}/web/receipt.ts`, old_string: "round(sum(items) - round(discount))", new_string: "round(sum(items) - discount)" }, "The file has been updated."],
+  ], "receipt.ts rounds once now, in the total.")],
+  ["Run the tests.", longTurn("l6", [
+    ["l6-t", "Bash", { command: "npm test" }, " ✓ test/coupon.test.js (4 tests)\n ✓ test/receipt.test.js (6 tests)\n\nTest Files  2 passed (2)"],
+  ], "All ten tests pass.")],
+  ["Add a test for an expired code.", longTurn("l7", [
+    ["l7-w", "Write", { file_path: `${UI_TREE}/test/expired.test.js`, content: "test('an expired code shows its reason', async () => {\n  expect(await apply('OLD10')).toMatch(/expired/);\n});" }, "File created successfully"],
+  ], "Added test/expired.test.js.")],
+  ["Run them again.", longTurn("l8", [
+    ["l8-t", "Bash", { command: "npm test" }, "FAIL test/expired.test.js > an expired code shows its reason\n  AssertionError: expected 'Unprocessable Entity' to match /expired/"],
+  ], "The new test fails: the mock server still answers without a reason.")],
+  ["Check the auth middleware too.", longTurn("l9", [
+    ["l9-r", "Read", { file_path: `${UI_TREE}/web/auth.js` }, "export function auth(req) {\n  const header = req.headers.authorization;\n  return verify(header);\n}"],
+    ["l9-g", "Grep", { pattern: "authorization", path: `${UI_TREE}/web` }, "web/auth.js:2\nweb/checkout/route.js:9"],
+  ], "auth.js reads the authorization header once; route.js forwards it unchanged.")],
+  ["Summarize what changed.", longTurn("l10", [], "- **route.js**: the server's reason, in a const\n- **receipt.ts**: the discount rounds once\n- **test/expired.test.js**: new, failing until the mock sends a reason")],
+  ["Make the mock send the reason.", longTurn("l11", [
+    ["l11-e", "Edit", { file_path: `${UI_TREE}/web/checkout/route.js`, old_string: "status(422)", new_string: "status(422).json({ reason: 'expired' })" }, "The file has been updated."],
+    ["l11-t", "Bash", { command: "npm test" }, " ✓ test/expired.test.js (1 test)\n\nTest Files  3 passed (3)"],
+  ], "The mock sends the reason and every test passes.")],
+  ["Open a PR.", longTurn("l12", [
+    ["l12-p", "Bash", { command: "gh pr create --fill" }, prUrl(47)],
+  ], "PR #47 is open.")],
+].flatMap(([text, turn], i) => [
+  // The context was compacted halfway through.
+  ...(i === 6 ? [{ kind: "compact", trigger: "manual", pre_tokens: 84210, post_tokens: 12034 }] : []),
+  { kind: "sent", id: `lg${i}`, text },
+  ...turn,
+]);
 // ?chat=swap: search-index's chat, four turns of its own, so a swap shows
 // two different feeds.
 const chatSwapHistory = () => [
@@ -1818,6 +1874,7 @@ function chatOf(surface, own) {
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
     } else if (!own && chatSwap && surface === W.search.chat?.surface) chatPlay(c, chatSwapHistory(), 0);
+    else if (!own && chatLong) chatPlay(c, chatLongHistory(), 0);
     else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, [...chatLines(CHAT_SUBAGENT), ...chatFanout()], 0);
     else c.session = own;
   }
@@ -2369,6 +2426,8 @@ const chatHandlers = {
     await wait(120);
     return CHAT_REFS;
   },
+  // chat_refchip.ts: the chat's GitHub repo and the ticket sites (none here).
+  chat_ticket_refs: ({ cwd }) => ({ repo: cwd ? GH : "", jira: "", shortcut: "" }),
   // crew's limits.json until the chat's first rate_limit: a little behind it.
   chat_visual_put: async ({ html }) => {
     if (typeof html !== "string" || !html.trim()) throw "show needs html: one HTML document";
