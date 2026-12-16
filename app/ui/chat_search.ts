@@ -192,7 +192,7 @@ export class ChatSearch {
       btn(ICON.up, "Previous match (⇧Enter)", () => this.step(-1)),
       btn(ICON.down, "Next match (Enter)", () => this.step(1)),
       this.listBtn,
-      Object.assign(btn(ICON.outline, "Outline of the prompts (⌥⌘O)", () => this.host.outline()), { className: "chat-find-btn chat-find-outline" }),
+      this.outlineBtn(),
       btn(ICON.x, "Close (Esc)", () => this.close()),
     );
     this.err.hidden = true;
@@ -332,6 +332,23 @@ export class ChatSearch {
   private syncChip(): void {
     const on = chipOf(this.q.value);
     for (const [id, b] of this.chipBtns) b.setAttribute("aria-checked", id === on ? "true" : "false");
+  }
+
+  /** The outline's button. Unlike the others it leaves focus where the
+   *  outline puts it (its filter); the query is focused first, so the
+   *  outline's Esc gives focus back to the query. */
+  private outlineBtn(): HTMLButtonElement {
+    const title = "Outline of the prompts (⌥⌘O)";
+    const b = el("button", "chat-find-btn chat-find-outline");
+    b.type = "button";
+    b.title = title;
+    b.setAttribute("aria-label", "Outline of the prompts");
+    b.append(icon(ICON.outline));
+    b.addEventListener("click", () => {
+      this.q.focus();
+      this.host.outline();
+    });
+    return b;
   }
 
   private setList(on: boolean): void {

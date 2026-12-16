@@ -240,6 +240,10 @@ export class ChatWaypoints {
         e.stopPropagation();
       }
     });
+    // A press inside keeps focus in the filter, so its keys (Esc) still work.
+    this.outline.addEventListener("mousedown", (e) => {
+      if (e.target !== this.oq) e.preventDefault();
+    });
     // A press outside closes it (its own button toggles it).
     document.addEventListener("pointerdown", (e) => {
       const t = e.target as Node;

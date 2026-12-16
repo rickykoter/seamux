@@ -354,6 +354,12 @@ try {
   await view.locator(".chat-map-open").click();
   await sleep(300);
   check(await outline.isVisible(), "the rail's button opens it");
+  await outline.locator(".chat-outline-title").click();
+  await page.keyboard.press("Escape");
+  await sleep(300);
+  check(await outline.isHidden(), "a press on its title leaves Esc working");
+  await view.locator(".chat-map-open").click();
+  await sleep(300);
   await feed.click({ position: { x: 40, y: 40 } });
   await sleep(300);
   check(await outline.isHidden(), "a press outside closes it");
@@ -361,7 +367,12 @@ try {
   await sleep(300);
   await bar.locator(".chat-find-outline").click();
   await sleep(300);
-  check(await outline.isVisible(), "the find bar's outline button opens it");
+  check((await outline.isVisible()) && (await oq.evaluate((e) => e === document.activeElement)), "the find bar's outline button opens it, focus in its filter");
+  await page.keyboard.press("Escape");
+  await sleep(300);
+  check((await outline.isHidden()) && (await bar.isVisible()) && (await q.evaluate((e) => e === document.activeElement)), "Esc closes the outline only, focus back in the query");
+  await bar.locator(".chat-find-outline").click();
+  await sleep(300);
   await bar.locator(".chat-find-outline").click();
   await sleep(300);
   check(await outline.isHidden(), "and a second press closes it");
