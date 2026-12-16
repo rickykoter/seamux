@@ -337,6 +337,15 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
     },
+    /// A notice Claude Code or a hook puts in the feed (`system/informational`):
+    /// `content` is the message, `level` its severity ("notice", "info",
+    /// "warning", "error", ...). Added within version 1: an older page shows
+    /// it as raw.
+    Informational {
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+    },
     /// A subagent or background task changed.
     Task {
         phase: String,
@@ -501,6 +510,54 @@ fn line_time(v: &Value) -> Option<u64> {
         .iter()
         .find_map(|k| v.get(*k).and_then(Value::as_str).and_then(crate::py::iso_timestamp).filter(|t| *t > 0.0))
         .map(|t| (t * 1000.0).round() as u64)
+}
+
+fn informational(content: String, level: Option<String>) -> Vec<Body> {
+    let content = clip_text(content);
+    if content.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![Body::Informational { content, level }]
+    }
+}
+
+fn files_persisted(v: &Value) -> Vec<Body> {
+    let failed: Vec<String> = v
+        .get("failed")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let name = s(f, "filename");
+            let err = s(f, "error");
+            if name.is_empty() && err.is_empty() {
+                None
+            } else if err.is_empty() {
+                Some(name)
+            } else if name.is_empty() {
+                Some(err)
+            } else {
+                Some(format!("{name}: {err}"))
+            }
+        })
+        .collect();
+    if failed.is_empty() {
+        Vec::new()
+    } else {
+        informational(format!("Failed to persist files: {}", failed.join(", ")), Some("warning".into()))
+    }
+}
+
+fn auth_status(v: &Value) -> Vec<Body> {
+    if let Some(err) = os(v, "error").filter(|e| !e.trim().is_empty()) {
+        return informational(format!("Authentication error: {err}"), Some("error".into()));
+    }
+    let out: Vec<String> = strs(v, "output").into_iter().filter(|l| !l.trim().is_empty()).collect();
+    if out.is_empty() {
+        Vec::new()
+    } else {
+        informational(out.join("\n"), Some("notice".into()))
+    }
 }
 
 /// A tool_progress line: which call it is about, and for how long it has
@@ -716,6 +773,8 @@ impl Parser {
             "prompt_suggestion" => Some(vec![Body::Suggestion { text: s(v, "suggestion") }]),
             "command_lifecycle" => Some(vec![Body::Command { command_uuid: s(v, "command_uuid"), state: s(v, "state") }]),
             "tool_progress" => tool_progress(v, parent),
+            "auth_status" => Some(auth_status(v)),
+            "tool_use_summary" | "keep_alive" => Some(Vec::new()),
             _ => None,
         }
     }
@@ -739,12 +798,46 @@ impl Parser {
                 url: None,
                 detail: os(v, "detail").or_else(|| os(v, "failure_kind")),
             }],
+            "bridge_status" => {
+                if let Some(url) = os(v, "url").filter(|u| !u.is_empty()) {
+                    vec![Body::Remote { state: String::new(), url: Some(url), detail: None }]
+                } else {
+                    informational(s(v, "content"), Some("notice".into()))
+                }
+            }
             "ui_status" => vec![Body::StatusLine { plugin: s(v, "plugin"), text: os(v, "text") }],
+            "informational" => informational(s(v, "content"), os(v, "level").filter(|l| !l.is_empty())),
+            "away_summary" => informational(s(v, "content"), Some("recap".into())),
+            "scheduled_task_fire" => {
+                let text = os(v, "content").filter(|c| !c.trim().is_empty()).unwrap_or_else(|| s(v, "prompt"));
+                informational(text, Some("scheduled".into()))
+            }
+            "local_command_output" | "local_command" => {
+                let text = clip_text(s(v, "content"));
+                if text.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Body::Note { text, parent: None }]
+                }
+            }
+            "files_persisted" => files_persisted(v),
             // Bookkeeping lines with nothing for the person to read: a
-            // push or PR the session noticed, its own turn summaries, and the
-            // auto-mode check's progress on a tool call (a denial shows in
-            // the tool's own result).
-            "thinking_tokens" | "vcs_state_changed" | "code_change_published" | "post_turn_summary" | "task_summary" | "permission_check_status" => Vec::new(),
+            // push or PR the session noticed, its own turn summaries, hook
+            // progress output, session state/memory/elicitation bookkeeping,
+            // and the auto-mode check's progress on a tool call (a denial
+            // shows in the tool's own result).
+            "thinking_tokens"
+            | "vcs_state_changed"
+            | "code_change_published"
+            | "post_turn_summary"
+            | "task_summary"
+            | "permission_check_status"
+            | "hook_progress"
+            | "elicitation_complete"
+            | "session_state_changed"
+            | "memory_recall"
+            | "stop_hook_summary"
+            | "turn_duration" => Vec::new(),
             "api_retry" => vec![Body::ApiRetry {
                 attempt: n(v, "attempt"),
                 max_retries: n(v, "max_retries"),

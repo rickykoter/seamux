@@ -241,6 +241,15 @@
 .chat-note { color: var(--ef-text-faint); font-size: var(--fs-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-note-fold .chat-note { margin-top: 4px; }
 
+/* Informational system cards (system/informational: hook notices, warnings). */
+.chat-info { display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--ef-line2); border-left: 3px solid var(--ef-blue); border-radius: var(--r-ctl); background: var(--ef-bg1); padding: 7px 11px; }
+.chat-info.warn { border-left-color: var(--ef-warn); background: color-mix(in srgb, var(--ef-bg-yellow) 45%, var(--ef-bg1)); }
+.chat-info.bad { border-color: color-mix(in srgb, var(--ef-red) 55%, var(--ef-line2)); border-left-color: var(--ef-red); background: var(--ef-bg-red); }
+.chat-info-level { font-size: var(--fs-1); font-weight: 600; color: var(--ef-text-blue); line-height: 1.3; }
+.chat-info.warn .chat-info-level { color: var(--ef-text-warn); }
+.chat-info.bad .chat-info-level { color: var(--ef-text-red); }
+.chat-info-body { font-size: var(--fs-2); color: var(--ef-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .chat-tool { border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); overflow: hidden; }
 .chat-tool > summary { display: flex; align-items: center; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); cursor: pointer; list-style: none; }
 .chat-tool > summary::-webkit-details-marker { display: none; }
