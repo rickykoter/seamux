@@ -319,6 +319,10 @@ lists the same checks with `run checks` and `variant ready` buttons.
 
 ### Scenarios: a judge that uses the change
 
+[![the film's title card: How it knows it's done. Scenarios, evidence and policy in deep-plan](../docs/img/film/proof.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/proof.mp4)
+
+**How it knows it's done** (5 min 26 s). Click the poster to play it. A technical walk through sealed scenarios, the evidence a pass has to leave, and the policy that decides how far a change goes without a person.
+
 Tests check what the building agent thought to test. A `scenarios` check
 adds what it didn't: once the plan is graded, a separate writer model turns
 it into walk-throughs a person would take ("on a phone, add a bag to the
