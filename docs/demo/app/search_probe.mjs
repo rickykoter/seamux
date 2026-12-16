@@ -298,6 +298,70 @@ try {
   await sleep(300);
   check(!(await r2.evaluate((n) => n.classList.contains("chat-pinned"))) && (await rail.locator(".chat-map-mark.pin").count()) === 0, "a second click unpins it");
 
+  // ---- the prompt outline ----
+  const outline = view.locator(".chat-outline");
+  const oq = outline.locator(".chat-outline-q");
+  const orows = outline.locator(".chat-outline-row");
+  await feed.click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Alt+Meta+o");
+  await sleep(300);
+  check((await outline.isVisible()) && (await oq.evaluate((e) => e === document.activeElement)), "⌥⌘O opens the outline, focus in its filter");
+  check((await orows.count()) === 12, "a row per prompt", await orows.count());
+  const badges = await outline.evaluate((o) => ({
+    edit: o.querySelectorAll(".chat-outline-row .b.edit").length,
+    error: o.querySelectorAll(".chat-outline-row .b.error").length,
+  }));
+  check(badges.edit >= 1 && badges.error >= 1, "rows count their turn's edits and errors", badges);
+  await oq.fill("tst");
+  await sleep(200);
+  const filtered = await orows.allTextContents();
+  check(filtered.length < 12 && filtered.some((t) => t.includes("Run the tests.")) && !filtered.some((t) => t.includes("Open a PR.")), "the filter narrows the rows, fuzzily", filtered);
+  check((await outline.locator(".chat-outline-row mark").count()) >= 1, "and marks the letters it matched");
+  await oq.fill("receipt");
+  await sleep(200);
+  await oq.press("Enter");
+  await sleep(700);
+  check(await outline.isHidden(), "Enter closes the outline");
+  check(/receipt round/.test(await topPrompt()), "and jumps to that prompt", await topPrompt());
+  await feed.click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Alt+Meta+o");
+  await sleep(300);
+  await oq.press("ArrowDown");
+  await oq.press("ArrowDown");
+  const sel = await outline.locator('.chat-outline-row[aria-selected="true"]').textContent();
+  await oq.press("Enter");
+  await sleep(700);
+  check(sel && (await topPrompt()) && sel.includes((await topPrompt()).slice(0, 20)), "↓ picks a row and Enter goes to it", [sel, await topPrompt()]);
+  await feed.click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Alt+Meta+o");
+  await sleep(300);
+  await oq.press("Escape");
+  await sleep(300);
+  check((await outline.isHidden()) && /chat-feed/.test(await page.evaluate(() => document.activeElement?.className ?? "")), "Esc closes it and gives focus back");
+  await view.locator(".chat-map-open").click();
+  await sleep(300);
+  check(await outline.isVisible(), "the rail's button opens it");
+  await feed.click({ position: { x: 40, y: 40 } });
+  await sleep(300);
+  check(await outline.isHidden(), "a press outside closes it");
+  await page.keyboard.press("Meta+f");
+  await sleep(300);
+  await bar.locator(".chat-find-outline").click();
+  await sleep(300);
+  check(await outline.isVisible(), "the find bar's outline button opens it");
+  await bar.locator(".chat-find-outline").click();
+  await sleep(300);
+  check(await outline.isHidden(), "and a second press closes it");
+  await q.press("Escape");
+  await sleep(300);
+  await feed.click({ position: { x: 5, y: 5 } });
+  const caught = await page.evaluate(() => {
+    const e = new KeyboardEvent("keydown", { key: "O", code: "KeyO", metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    document.querySelector(".chat-view .chat-feed").dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  check(!caught && (await outline.isHidden()), "⌘⇧O is left to the sheet's other tabs");
+
   // The selection becomes the query.
   await page.evaluate(() => {
     document.querySelector(".chat-view .chat-feed").focus();

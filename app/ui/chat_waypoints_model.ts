@@ -137,3 +137,63 @@ export function togglePin(pins: ReadonlySet<string>, key: string): Set<string> {
   if (!n.delete(key)) n.add(key);
   return n;
 }
+
+// ---- the prompt outline ----
+
+/** One outline row: a prompt, numbered from 1, with its turn's counts. A
+ *  star shows when the prompt or a reply in its turn is pinned. */
+export type OutlineRow = { no: number; wp: Waypoint; label: string; pinned: boolean; edits: number; errors: number; cards: number };
+
+export function outlineOf(wps: Waypoint[]): OutlineRow[] {
+  const rows: OutlineRow[] = [];
+  const byTurn = new Map<string, OutlineRow>();
+  for (const w of wps) {
+    if (w.kind !== "prompt") continue;
+    const r: OutlineRow = { no: rows.length + 1, wp: w, label: w.label, pinned: false, edits: 0, errors: 0, cards: 0 };
+    rows.push(r);
+    byTurn.set(w.turn, r);
+  }
+  for (const w of wps) {
+    const r = byTurn.get(w.turn);
+    if (!r) continue;
+    if (w.kind === "edit") r.edits++;
+    else if (w.kind === "error") r.errors++;
+    else if (w.kind === "card") r.cards++;
+    else if (w.kind === "pin") r.pinned = true;
+  }
+  return rows;
+}
+
+/** The rows a filter keeps, best first, with the matched letters of each
+ *  label; an empty filter keeps all, in order. `match` is the find bar's
+ *  fuzzy token match (chat_search_model.ts fuzzyTok), passed in. */
+export function filterOutline(
+  rows: OutlineRow[], q: string,
+  match: (T: string, tok: string) => { sc: number; pos: number[] } | null,
+): { row: OutlineRow; at: number[] }[] {
+  const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!toks.length) return rows.map((row) => ({ row, at: [] }));
+  const out: { row: OutlineRow; at: number[]; sc: number }[] = [];
+  for (const row of rows) {
+    const T = row.label.toLowerCase();
+    let sc = 0;
+    const at: number[] = [];
+    let ok = true;
+    for (const t of toks) {
+      const r = match(T, t);
+      if (!r) { ok = false; break; }
+      sc += r.sc;
+      at.push(...r.pos);
+    }
+    if (ok) out.push({ row, at: at.sort((a, z) => a - z), sc });
+  }
+  return out.sort((a, z) => z.sc - a.sc || a.row.no - z.row.no).map(({ row, at }) => ({ row, at }));
+}
+
+/** The row for the prompt at or above the feed's top: where the outline
+ *  opens. `tops` are the rows' prompts' tops relative to the feed's top. */
+export function currentRow(tops: number[], at = 12): number {
+  let cur = 0;
+  for (let i = 0; i < tops.length; i++) if (tops[i] <= at + 4) cur = i;
+  return cur;
+}

@@ -61,3 +61,43 @@
 :root[data-density="touch"] .chat-map-tip { right: 26px; font-size: var(--fs-2); }
 :root[data-density="touch"] .chat-pin-btn { width: var(--tap); height: var(--tap); opacity: 1; }
 :root[data-density="touch"] .chat-pin-btn .chat-ico { width: 16px; height: 16px; }
+
+/* The outline's button at the rail's top, and the rail below it. */
+.chat-map { margin-top: 28px; }
+.chat-map-open { position: absolute; top: 6px; right: 0; z-index: 3; width: 18px; height: 18px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--ef-text-faint); cursor: pointer; }
+.chat-map-open[hidden] { display: none; }
+.chat-map-open:hover, .chat-map-open:focus-visible, .chat-map-open[aria-expanded="true"] { background: var(--ef-bg2); color: var(--ef-text); }
+.chat-map-open .chat-ico { width: 12px; height: 12px; }
+/* The share chip, which floats over the feed's top corner, keeps off the rail. */
+.chat-view.chat-view:has(.chat-map.on) > .share-bar { right: 28px; }
+
+/* The outline: a popover over the feed's top right. */
+.chat-outline { position: absolute; top: 28px; right: 18px; z-index: 5; width: min(440px, calc(100% - 48px)); max-height: min(70%, 520px); display: flex; flex-direction: column; border: 1px solid var(--ef-line2); border-radius: 10px; background: var(--ef-card); box-shadow: 0 10px 30px rgb(0 0 0 / 0.3); overflow: hidden; transform-origin: top right; animation: chat-outline-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.chat-outline[hidden] { display: none; }
+@keyframes chat-outline-in { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
+.chat-outline-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--ef-line); }
+.chat-outline-title { flex: none; font-size: var(--fs-1); font-weight: 600; color: var(--ef-text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.chat-outline-q { flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--ef-line2); border-radius: 6px; background: var(--ef-bg); color: var(--ef-text); font: inherit; font-size: var(--fs-2); outline: none; }
+.chat-outline-q:focus-visible { border-color: var(--role-focus); }
+.chat-outline-list { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
+.chat-outline-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: var(--fs-2); color: var(--ef-text); }
+.chat-outline-row:hover { background: var(--ef-bg2); }
+.chat-outline-row[aria-selected="true"] { background: var(--ef-bg-blue); }
+.chat-outline-row .no { flex: none; min-width: 20px; text-align: right; color: var(--ef-text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-1); }
+.chat-outline-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-outline-row mark { background: none; color: var(--ef-text-accent); font-weight: 600; }
+.chat-outline-row .star { flex: none; width: 9px; height: 9px; background: var(--ef-purple); clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+.chat-outline-row .b { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-1); color: var(--ef-text-dim); font-variant-numeric: tabular-nums; }
+.chat-outline-row .b > i { display: block; width: 6px; height: 6px; }
+.chat-outline-row .b.edit > i { background: var(--ef-green); transform: rotate(45deg) scale(0.85); }
+.chat-outline-row .b.error > i { width: 7px; background: var(--ef-red); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.chat-outline-row .b.card > i { background: var(--ef-orange); border-radius: 1px; }
+.chat-outline-none { padding: 10px; color: var(--ef-text-faint); font-size: var(--fs-2); }
+@media (prefers-reduced-motion: reduce) { .chat-outline { animation: none; } }
+
+:root[data-density="touch"] .chat-map { margin-top: calc(var(--tap) + 8px); }
+:root[data-density="touch"] .chat-map-open { width: var(--tap); height: var(--tap); top: 4px; }
+:root[data-density="touch"] .chat-view.chat-view:has(.chat-map.on) > .share-bar { right: calc(var(--tap) + 12px); }
+:root[data-density="touch"] .chat-outline { top: calc(var(--tap) + 8px); right: 26px; }
+:root[data-density="touch"] .chat-outline-q { height: var(--tap); }
+:root[data-density="touch"] .chat-outline-row { min-height: var(--tap); }

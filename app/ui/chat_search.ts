@@ -34,6 +34,8 @@ export interface SearchHost {
   unpin(): void;
   /** Focus the composer (or the feed). */
   focus(): void;
+  /** Open or close the prompt outline (chat_waypoints.ts). */
+  outline(): void;
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -53,6 +55,7 @@ const ICON = {
   down: "M3 4.5 6 7.5 9 4.5",
   list: "M2 3h8M2 6h8M2 9h8",
   x: "M3 3l6 6M9 3l-6 6",
+  outline: "M4.5 3h6M4.5 6h6M4.5 9h6M1.5 3h1M1.5 6h1M1.5 9h1",
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
@@ -185,6 +188,7 @@ export class ChatSearch {
       btn(ICON.up, "Previous match (⇧Enter)", () => this.step(-1)),
       btn(ICON.down, "Next match (Enter)", () => this.step(1)),
       this.listBtn,
+      Object.assign(btn(ICON.outline, "Outline of the prompts (⌥⌘O)", () => this.host.outline()), { className: "chat-find-btn chat-find-outline" }),
       btn(ICON.x, "Close (Esc)", () => this.close()),
     );
     this.err.hidden = true;

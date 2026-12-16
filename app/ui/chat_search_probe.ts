@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { apply, endText, fresh, groupTurns, noteText, questionsOf, toolSummary, type Chat, type Ev } from "./chat_model.ts";
 import {
   chipOf, find, inScope, parseQuery, withChip, CHIPS,
-  countText, docsOf, keepCurrent, nthIndex, readOpts, search, snippet, toggleOpt,
+  fuzzyTok, countText, docsOf, keepCurrent, nthIndex, readOpts, search, snippet, toggleOpt,
   FUZZY_CAP, HIT_CAP, NO_OPTS, TEXT_CAP, type Doc, type Opts,
 } from "./chat_search_model.ts";
-import { jumpKeysApply, marksOf, markLabel, pickPrompt, pinsKey, railY, readPins, togglePin, waypointsOf, type Waypoint } from "./chat_waypoints_model.ts";
+import { currentRow, filterOutline, outlineOf, jumpKeysApply, marksOf, markLabel, pickPrompt, pinsKey, railY, readPins, togglePin, waypointsOf, type Waypoint } from "./chat_waypoints_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -295,6 +295,27 @@ function lintChat(): Chat {
   ok("pins: a list comes back, strings only", [...readPins('["a", 2, "b"]')].join() === "a,b");
   const t1 = togglePin(new Set(["a"]), "b");
   ok("pins: toggling adds, then removes", [...t1].join() === "a,b" && [...togglePin(t1, "a")].join() === "b");
+}
+
+// ---- the prompt outline ----
+{
+  const c = lintChat();
+  const units = groupTurns(c.items);
+  const d = docsOf(units, FMT);
+  const reply = d.find((x) => x.kind === "claude")!;
+  const rows = outlineOf(waypointsOf(d, units, new Set([reply.key])));
+  ok("outline: a row per prompt, numbered", rows.length === 2 && rows[0].no === 1 && rows[1].no === 2);
+  ok("outline: the first turn's edit and error are counted", rows[0].edits === 1 && rows[0].errors === 1 && rows[0].cards === 0, rows[0]);
+  ok("outline: a pinned reply stars its prompt's row", rows[0].pinned && !rows[1].pinned);
+  ok("outline: the second turn is quiet", rows[1].edits === 0 && rows[1].errors === 0);
+  const f = filterOutline(rows, "chk ath", fuzzyTok);
+  ok("outline filter: fuzzy, the matched letters given", f.length === 1 && f[0].row.no === 2 && f[0].at.length === 6, f.map((x) => [x.row.no, x.at]));
+  ok("outline filter: empty keeps all in order", filterOutline(rows, "  ", fuzzyTok).map((x) => x.row.no).join() === "1,2");
+  ok("outline filter: no match, no rows", filterOutline(rows, "zebra", fuzzyTok).length === 0);
+  // The recording has no prompt of its own: one is sent first.
+  const perm = play(golden("permission-turn"), play([e({ kind: "sent", id: "pp", text: "make the fixture" })]));
+  ok("outline: a card is counted on its turn", outlineOf(waypointsOf(docs(perm), groupTurns(perm.items), new Set())).some((r) => r.cards === 1));
+  ok("currentRow: the last prompt at or above the top", currentRow([-500, -20, 12, 300]) === 2 && currentRow([40, 300]) === 0 && currentRow([]) === 0);
 }
 
 // ---- caps and speed ----

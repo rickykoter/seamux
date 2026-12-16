@@ -874,6 +874,7 @@ export class ChatView {
       reveal: (d) => this.revealEntry(d),
       unpin: () => this.unpin(),
       focus: () => this.focus(),
+      outline: () => this.wp.toggleOutline(),
     });
     this.wp = new ChatWaypoints({
       el: this.el,

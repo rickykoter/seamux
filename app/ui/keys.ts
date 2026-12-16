@@ -48,6 +48,7 @@ const GROUPS: { name: string; rows: Row[] }[] = [
       { keys: "⌥C ⌥W ⌥R ⌥Z", what: "In the find bar: match case, whole word, regex, fuzzy" },
       { keys: "Esc", what: "Close the find bar" },
       { keys: "⌥↑ ⌥↓", what: "The previous or next prompt (from the feed, or an empty composer)" },
+      { keys: "⌥⌘O", what: "The outline of the chat's prompts" },
     ],
   },
   {

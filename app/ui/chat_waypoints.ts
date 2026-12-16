@@ -10,11 +10,15 @@
 // In Touch the rail is wider, each mark takes a finger (44px), a first tap
 // on a mark shows its label and a second jumps, and the pin button stays at
 // full size on the entry last touched.
+//
+// The prompt outline (⌥⌘O, the rail's top button, the find bar's outline
+// button) lists the prompts with their turns' edits, errors and cards, and
+// a filter box; ↑ ↓ and Enter jump, Esc closes and gives focus back.
 import { endText, noteText, questionsOf, toolSummary, type FeedUnit } from "./chat_model";
-import { docsOf, type Doc } from "./chat_search_model";
+import { docsOf, fuzzyTok, type Doc } from "./chat_search_model";
 import {
-  jumpKeysApply, marksOf, pickPrompt, pinsKey, railY, readPins, togglePin, waypointsOf,
-  type Mark, type Waypoint,
+  currentRow, filterOutline, jumpKeysApply, marksOf, outlineOf, pickPrompt, pinsKey, railY, readPins, togglePin, waypointsOf,
+  type Mark, type OutlineRow, type Waypoint,
 } from "./chat_waypoints_model";
 import "./chat_waypoints.css";
 
@@ -85,6 +89,14 @@ export class ChatWaypoints {
   /** Touch: the mark a first tap showed the label of. */
   private armed: HTMLElement | null = null;
   private jumpN = 0;
+  /** The outline's popover, its button on the rail, and its state. */
+  readonly openBtn = el("button", "chat-map-open");
+  private outline = el("div", "chat-outline");
+  private oq = el("input", "chat-outline-q");
+  private olist = el("ol", "chat-outline-list");
+  private orows: { row: OutlineRow; at: number[] }[] = [];
+  private osel = 0;
+  private oback: HTMLElement | null = null;
 
   constructor(private host: WaypointsHost) {
     this.rail.setAttribute("aria-label", "Waypoints");
@@ -101,7 +113,8 @@ export class ChatWaypoints {
     });
     this.pinBtn.addEventListener("pointerenter", () => clearTimeout(this.hideTimer));
     this.pinBtn.addEventListener("pointerleave", () => this.hidePinSoon());
-    host.row.append(this.rail, this.pinBtn, this.tip);
+    host.row.append(this.rail, this.pinBtn, this.tip, this.openBtn, this.outline);
+    this.buildOutline();
 
     const feed = host.feed;
     feed.addEventListener("pointerover", (e) => this.hover(e.target as Node));
@@ -112,7 +125,14 @@ export class ChatWaypoints {
     new ResizeObserver(() => this.schedule()).observe(feed);
 
     host.el.addEventListener("keydown", (e) => {
-      if (e.defaultPrevented || e.isComposing || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      if (e.defaultPrevented || e.isComposing) return;
+      // ⌥⌘O: the outline (⌘⇧O is the sheet's other tabs). By code: ⌥ changes the key.
+      if (e.altKey && e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyO") {
+        e.preventDefault();
+        this.toggleOutline();
+        return;
+      }
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
       const t = e.target as HTMLElement;
       const where = t === host.box ? "composer"
@@ -167,6 +187,161 @@ export class ChatWaypoints {
     this.placePin();
   }
 
+  // ---- the outline ----
+
+  private buildOutline(): void {
+    const glyph = (d: string) => {
+      const svg = document.createElementNS(SVG, "svg");
+      svg.setAttribute("viewBox", "0 0 12 12");
+      svg.setAttribute("aria-hidden", "true");
+      svg.classList.add("chat-ico");
+      const p = document.createElementNS(SVG, "path");
+      p.setAttribute("d", d);
+      svg.append(p);
+      return svg;
+    };
+    this.openBtn.type = "button";
+    this.openBtn.hidden = true;
+    this.openBtn.title = "Outline of the prompts (⌥⌘O)";
+    this.openBtn.setAttribute("aria-label", "Outline of the prompts");
+    this.openBtn.setAttribute("aria-haspopup", "dialog");
+    // Numbered lines: an outline.
+    this.openBtn.append(glyph("M4.5 3h6M4.5 6h6M4.5 9h6M1.5 3h1M1.5 6h1M1.5 9h1"));
+    this.openBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    this.openBtn.addEventListener("click", () => this.toggleOutline());
+    this.outline.hidden = true;
+    this.outline.setAttribute("role", "dialog");
+    this.outline.setAttribute("aria-label", "Prompts in this chat");
+    const head = el("div", "chat-outline-head");
+    head.append(el("span", "chat-outline-title", "Prompts"));
+    this.oq.type = "text";
+    this.oq.placeholder = "Filter prompts";
+    this.oq.spellcheck = false;
+    this.oq.autocomplete = "off";
+    this.oq.setAttribute("aria-label", "Filter prompts");
+    head.append(this.oq);
+    this.olist.setAttribute("role", "listbox");
+    this.olist.setAttribute("aria-label", "Prompts");
+    this.outline.append(head, this.olist);
+    this.oq.addEventListener("input", () => {
+      this.osel = 0;
+      this.drawOutline();
+    });
+    this.outline.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      let used = true;
+      if (e.key === "ArrowDown") this.moveSel(1);
+      else if (e.key === "ArrowUp") this.moveSel(-1);
+      else if (e.key === "Enter") this.pick(this.osel);
+      else if (e.key === "Escape") this.closeOutline(true);
+      else used = false;
+      if (used) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
+    // A press outside closes it (its own button toggles it).
+    document.addEventListener("pointerdown", (e) => {
+      const t = e.target as Node;
+      if (this.outline.hidden || this.outline.contains(t) || this.openBtn.contains(t)) return;
+      if (t instanceof Element && t.closest(".chat-find-outline")) return;
+      this.closeOutline(false);
+    }, true);
+  }
+
+  get outlineOpen(): boolean {
+    return !this.outline.hidden;
+  }
+
+  toggleOutline(): void {
+    if (this.outline.hidden) this.openOutline();
+    else this.closeOutline(true);
+  }
+
+  openOutline(): void {
+    this.update();
+    const a = document.activeElement;
+    this.oback = a instanceof HTMLElement && this.host.el.contains(a) && !this.outline.contains(a) ? a : null;
+    this.oq.value = "";
+    const rows = outlineOf(this.wps);
+    const top = this.host.feed.getBoundingClientRect().top;
+    this.osel = currentRow(rows.map((r) => this.host.anchorOf(refOf(r.wp))?.getBoundingClientRect().top ?? Infinity).map((t) => t - top), AT);
+    this.outline.hidden = false;
+    this.openBtn.setAttribute("aria-expanded", "true");
+    this.drawOutline();
+    this.oq.focus();
+  }
+
+  closeOutline(giveBack: boolean): void {
+    if (this.outline.hidden) return;
+    this.outline.hidden = true;
+    this.openBtn.setAttribute("aria-expanded", "false");
+    const back = this.oback;
+    this.oback = null;
+    if (giveBack && back?.isConnected) back.focus();
+  }
+
+  private drawOutline(): void {
+    this.orows = filterOutline(outlineOf(this.wps), this.oq.value, fuzzyTok);
+    if (this.osel >= this.orows.length) this.osel = Math.max(0, this.orows.length - 1);
+    const items = this.orows.map(({ row, at }, i) => {
+      const li = el("li", "chat-outline-row");
+      li.setAttribute("role", "option");
+      li.append(el("span", "no", String(row.no)));
+      const t = el("span", "t");
+      const set = new Set(at);
+      let run = "", on = false;
+      const flush = () => {
+        if (run) t.append(on ? el("mark", "", run) : document.createTextNode(run));
+        run = "";
+      };
+      [...row.label].forEach((ch, k) => {
+        if (set.has(k) !== on) { flush(); on = set.has(k); }
+        run += ch;
+      });
+      flush();
+      li.append(t);
+      if (row.pinned) li.append(el("span", "star"));
+      const badge = (kind: string, n: number, what: string) => {
+        if (!n) return;
+        const b = el("span", `b ${kind}`, String(n));
+        b.title = `${n} ${what}${n > 1 ? "s" : ""}`;
+        b.prepend(el("i"));
+        li.append(b);
+      };
+      badge("edit", row.edits, "edit");
+      badge("error", row.errors, "error");
+      badge("card", row.cards, "card");
+      li.addEventListener("mousedown", (e) => e.preventDefault());
+      li.addEventListener("click", () => this.pick(i));
+      return li;
+    });
+    if (!items.length) items.push(el("li", "chat-outline-none", this.oq.value ? "No prompt matches" : "No prompts yet"));
+    this.olist.replaceChildren(...items);
+    this.markSel();
+  }
+
+  private moveSel(by: number): void {
+    if (!this.orows.length) return;
+    this.osel = (this.osel + by + this.orows.length) % this.orows.length;
+    this.markSel();
+  }
+
+  private markSel(): void {
+    [...this.olist.children].forEach((li, k) => {
+      const on = k === this.osel && li.classList.contains("chat-outline-row");
+      li.setAttribute("aria-selected", on ? "true" : "false");
+      if (on) (li as HTMLElement).scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  private pick(i: number): void {
+    const r = this.orows[i];
+    if (!r) return;
+    this.closeOutline(true);
+    void this.jump(r.row.wp, true);
+  }
+
   private drawStars(): void {
     const want = new Set<HTMLElement>();
     for (const k of this.pins) {
@@ -184,6 +359,8 @@ export class ChatWaypoints {
     const f = this.host.feed;
     const scrolls = f.scrollHeight > f.clientHeight + 1;
     this.rail.classList.toggle("on", scrolls);
+    this.openBtn.hidden = !scrolls || !this.wps.some((w) => w.kind === "prompt");
+    if (!this.outline.hidden) this.drawOutline();
     if (!scrolls) {
       this.marksEl.replaceChildren();
       return;
