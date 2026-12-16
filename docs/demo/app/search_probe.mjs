@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Chat search on the demo's long chat (?chat=long, mock.js): the ⌘F find
 // bar counts a word only a closed fold's tool output holds without opening
-// it; Enter opens the fold, paints the hit and scrolls to it, then steps
-// with Enter, ⇧Enter and ⌘G;
+// it; Enter (coming round to the one hit) opens the fold, paints the hit
+// and scrolls to it; steps with Enter, ⇧Enter and ⌘G;
 // toggles regex, case and fuzzy; shows an invalid pattern; the results
 // list; ticks; a search that runs again as the chat changes; Esc closing
 // and giving focus back.
@@ -99,15 +99,13 @@ try {
   await q.fill("npm test");
   await sleep(500);
   check((await count.textContent()) === "1 of 3" || /of 3$/.test(await count.textContent()), "three runs of npm test", await count.textContent());
-  await q.press("Enter");
-  await sleep(300);
   const first = await count.textContent();
   await q.press("Enter");
   await sleep(300);
   const second = await count.textContent();
   await q.press("Shift+Enter");
   await sleep(300);
-  check(second !== first && (await count.textContent()) === first, "Enter steps on and ⇧Enter steps back", [first, second, await count.textContent()]);
+  check(second !== first && (await count.textContent()) === first, "the first Enter after typing steps on, and ⇧Enter steps back", [first, second, await count.textContent()]);
   await view.locator(".chat-feed").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Meta+g");
   await sleep(300);

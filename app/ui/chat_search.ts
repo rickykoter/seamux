@@ -144,9 +144,11 @@ export class ChatSearch {
   private paintFrame = 0;
   /** A jump under way: a newer one makes it stale. */
   private jump = 0;
-  /** A fresh search has a current hit it has not gone to yet: the count and
-   *  the list say where it is, and the first Enter goes to it, opening its
-   *  folds. Typing never opens a fold. */
+  /** A fresh search's current hit, not gone to: the count and the list say
+   *  where it is, and it is brought into view only when it is drawn. Typing
+   *  never opens a fold; Enter steps on as in any find bar (with one hit it
+   *  comes round to that hit), and a step opens the folds of the hit it
+   *  lands on. */
   private armed = false;
   /** Where focus was before the bar opened, to give back on close. */
   private back: HTMLElement | null = null;
@@ -391,9 +393,7 @@ export class ChatSearch {
     if (!fresh && this.cur < 0 && this.res.hits.length) this.cur = 0;
     this.n.textContent = countText(this.res, this.cur, q);
     this.drawList();
-    // A live search again keeps a hit not yet gone to armed: the first Enter
-    // still goes to the hit the count names.
-    this.armed = (fresh || this.armed) && this.cur >= 0;
+    this.armed = fresh && this.cur >= 0;
     if (this.armed) this.markRow();
     this.schedulePaint();
     if (fresh && this.armed) this.showDrawn();
@@ -429,10 +429,6 @@ export class ChatSearch {
   private step(by: number): void {
     const n = this.res.hits.length;
     if (!n) return;
-    if (this.armed && this.cur >= 0) {
-      void this.go(this.cur, false);
-      return;
-    }
     void this.go(((this.cur < 0 ? (by > 0 ? -1 : 0) : this.cur) + by + n) % n, false);
   }
 
