@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use seamux_app::pane::{card, gh_ref, github_slug, resolve, ticket_sites, vscode_url, Card, ISSUE_FIELDS, PR_FIELDS};
+use seamux_app::pane::{card, gh_ref, github_dir_url, github_slug, resolve, ticket_sites, vscode_url, Card, ISSUE_FIELDS, PR_FIELDS};
 use seamux_app::pty::{main_pane, tmux_bin, Target};
 use serde_json::Value;
 
@@ -120,6 +120,119 @@ pub async fn chat_ticket_refs(cwd: String) -> Result<Value, String> {
         let v: Value = std::fs::read_to_string(crew_core::workspaces::integrations()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let (jira, shortcut) = ticket_sites(&v);
         Ok(serde_json::json!({ "repo": repo, "jira": jira, "shortcut": shortcut }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A resolved path in a chat message: a directory, image, or video on disk.
+#[derive(serde::Serialize, Debug, Clone, PartialEq)]
+pub struct ChatPath {
+    /// "dir", "image", or "video".
+    pub kind: &'static str,
+    pub abs: String,
+    /// For directories inside a git repo with a GitHub origin, its GitHub URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github: Option<String>,
+}
+
+/// Resolve path-like text in a chat message against `cwd` and `~`: only
+/// existing directories, images, and videos become clickable chips.
+#[tauri::command]
+pub async fn chat_resolve_paths(cwd: String, paths: Vec<String>) -> Result<Vec<Option<ChatPath>>, String> {
+    if paths.len() > 200 {
+        return Err("too many paths".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = crew_core::py::home();
+        let cwd_path = PathBuf::from(&cwd);
+        // Cache git repo info by canonicalized git top-level so multiple dirs
+        // in the same repo only invoke git once.
+        let mut git_cache: std::collections::HashMap<PathBuf, Option<(String, String)>> = std::collections::HashMap::new();
+        let mut dir_github = |dir: &Path| -> Option<String> {
+            let dir_s = dir.to_string_lossy();
+            let top = git(&dir_s, &["rev-parse", "--show-toplevel"])
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| s.starts_with('/'))?;
+            let top_path = PathBuf::from(&top);
+            let top_canon = top_path.canonicalize().unwrap_or(top_path);
+            let info = git_cache.entry(top_canon.clone()).or_insert_with(|| {
+                let top_s = top_canon.to_string_lossy();
+                let slug = git(&top_s, &["remote", "get-url", "origin"])
+                    .filter(|o| o.status.success())
+                    .and_then(|o| github_slug(String::from_utf8_lossy(&o.stdout).trim()))?;
+                let branch = git(&top_s, &["symbolic-ref", "--short", "HEAD"])
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .filter(|b| !b.is_empty())
+                    .unwrap_or_default();
+                Some((slug, branch))
+            });
+            let (slug, branch) = info.as_ref()?;
+            let rel = dir.strip_prefix(&top_canon).unwrap_or(Path::new(""));
+            Some(github_dir_url(slug, branch, rel))
+        };
+
+        Ok(paths
+            .iter()
+            .map(|cand| {
+                // Without a cwd, only absolute and ~/ paths can resolve.
+                if cwd.is_empty() && !cand.starts_with('/') && !cand.starts_with("~/") {
+                    return None;
+                }
+                let abs = resolve(&cwd_path, &home, cand)?;
+                let meta = std::fs::metadata(&abs).ok()?;
+                let abs_s = abs.to_string_lossy().into_owned();
+                if meta.is_dir() {
+                    let github = dir_github(&abs);
+                    return Some(ChatPath { kind: "dir", abs: abs_s, github });
+                }
+                if meta.is_file() {
+                    let (kind, _) = crate::wake_app::show_kind(&abs_s)?;
+                    if kind == "image" || kind == "video" {
+                        return Some(ChatPath { kind, abs: abs_s, github: None });
+                    }
+                }
+                None
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Whether a directory is a macOS bundle/package that `/usr/bin/open` would
+/// launch instead of browsing in Finder.
+fn is_macos_bundle(p: &Path) -> bool {
+    if p.join("Contents/Info.plist").exists() {
+        return true;
+    }
+    let Some(ext) = p.extension().and_then(|e| e.to_str()) else { return false };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "app" | "pkg" | "mpkg" | "bundle" | "framework" | "kext" | "plugin" | "prefpane" | "xpc" | "appex" | "saver" | "qlgenerator" | "action" | "workflow" | "scptd" | "osax"
+    )
+}
+
+/// Open a directory in Finder (or reveal a file or macOS bundle in Finder).
+#[tauri::command]
+pub async fn open_in_finder(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !p.is_absolute() || !p.exists() {
+        return Err(format!("not a path here: {path:?}"));
+    }
+    crate::shell::allow_focus_away();
+    let reveal = !p.is_dir() || is_macos_bundle(p);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = Command::new("/usr/bin/open");
+        if reveal {
+            cmd.arg("-R");
+        } else {
+            cmd.args(["-a", "Finder"]);
+        }
+        let st = cmd.arg(&path).status().map_err(|e| e.to_string())?;
+        if st.success() { Ok(()) } else { Err(format!("Finder could not open {path}")) }
     })
     .await
     .map_err(|e| e.to_string())?

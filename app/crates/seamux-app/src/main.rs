@@ -62,7 +62,9 @@ macro_rules! handlers {
             crate::land_watch::ship_merge,
             crate::land_watch::ship_watch_stop,
             crate::links_app::link_file,
+            crate::links_app::link_media,
             crate::pane_app::open_in_vscode,
+            crate::pane_app::open_in_finder,
             crate::pane_app::term_look,
             crate::chat_app::chat_start,
             crate::chat_app::chat_attach,
@@ -102,6 +104,7 @@ macro_rules! handlers {
             crate::migrate_app::migrate_forget,
             crate::pane_app::gh_card,
             crate::pane_app::chat_ticket_refs,
+            crate::pane_app::chat_resolve_paths,
             crate::doctor_app::doctor_scan,
             crate::doctor_app::doctor_fix,
             crate::doctor_app::doctor_fix_safe,
@@ -369,6 +372,10 @@ fn main() {
         // Wake's preview can show big files and seek in videos.
         .register_asynchronous_uri_scheme_protocol(wake_app::SCHEME, |_ctx, req, responder| {
             std::thread::spawn(move || responder.respond(wake_app::wakefile(&req)));
+        })
+        // Local image or video paths clicked in Chat, streamed in ranges.
+        .register_asynchronous_uri_scheme_protocol(links_app::MEDIA_SCHEME, |_ctx, req, responder| {
+            std::thread::spawn(move || responder.respond(links_app::linkmedia(&req)));
         })
         // A chat's visual reply (chat-visual's show), on its own origin.
         .register_uri_scheme_protocol(chat_turns_app::VISUAL_SCHEME, |_ctx, req| chat_turns_app::visual_page(&req))

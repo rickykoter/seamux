@@ -323,32 +323,28 @@ fn served_type(path: &str) -> Option<&'static str> {
     show_kind(path).filter(|(k, _)| !matches!(*k, "html" | "bpmn")).map(|(_, m)| m)
 }
 
-/// Answer a `wakefile:` request: the file of the row its path names, when
-/// that row is a file the Wake shows. The page names a row, never a path.
-pub fn wakefile(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+/// Serve a local file over a custom URI scheme with HTTP Range support, capped
+/// to `CHUNK` per ranged response and `WHOLE_MAX` for non-ranged reads.
+pub fn serve_ranged_file(
+    req: &tauri::http::Request<Vec<u8>>,
+    path: &std::path::Path,
+    mime: &str,
+    thumb_max: Option<u64>,
+) -> tauri::http::Response<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     use tauri::http::{header, Response, StatusCode};
     let fail = |code: StatusCode, why: String| {
         Response::builder().status(code).header(header::CONTENT_TYPE, "text/plain").body(why.into_bytes()).unwrap_or_default()
     };
-    let id = req.uri().path().trim_matches('/');
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-        return fail(StatusCode::BAD_REQUEST, "not a row id".into());
-    }
-    let path = match wake::resolve_artifact(id, "") {
-        Ok(Target::File(p)) => p,
-        Ok(_) => return fail(StatusCode::NOT_FOUND, "not a file the Wake shows".into()),
-        Err((_, e)) => return fail(StatusCode::NOT_FOUND, e),
-    };
-    let Some(mime) = served_type(&path) else { return fail(StatusCode::FORBIDDEN, "not an image, video or PDF".into()) };
-    let mut f = match std::fs::File::open(&path) {
+    let mut f = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(e) => return fail(StatusCode::NOT_FOUND, e.to_string()),
     };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let thumb = req.uri().query().is_some_and(|q| q.split('&').any(|k| k == "thumb"));
-    if thumb && len > THUMB_MAX {
-        return fail(StatusCode::PAYLOAD_TOO_LARGE, "too big for a thumbnail".into());
+    if let Some(max) = thumb_max {
+        if len > max {
+            return fail(StatusCode::PAYLOAD_TOO_LARGE, "too big for a thumbnail".into());
+        }
     }
     let asked = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
     let b = Response::builder().header(header::CONTENT_TYPE, mime).header(header::ACCEPT_RANGES, "bytes");
@@ -378,6 +374,27 @@ pub fn wakefile(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Ve
             b.status(StatusCode::OK).header(header::CONTENT_LENGTH, buf.len()).body(buf).unwrap_or_default()
         }
     }
+}
+
+/// Answer a `wakefile:` request: the file of the row its path names, when
+/// that row is a file the Wake shows. The page names a row, never a path.
+pub fn wakefile(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let fail = |code: StatusCode, why: String| {
+        Response::builder().status(code).header(header::CONTENT_TYPE, "text/plain").body(why.into_bytes()).unwrap_or_default()
+    };
+    let id = req.uri().path().trim_matches('/');
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return fail(StatusCode::BAD_REQUEST, "not a row id".into());
+    }
+    let path = match wake::resolve_artifact(id, "") {
+        Ok(Target::File(p)) => p,
+        Ok(_) => return fail(StatusCode::NOT_FOUND, "not a file the Wake shows".into()),
+        Err((_, e)) => return fail(StatusCode::NOT_FOUND, e),
+    };
+    let Some(mime) = served_type(&path) else { return fail(StatusCode::FORBIDDEN, "not an image, video or PDF".into()) };
+    let thumb = req.uri().query().is_some_and(|q| q.split('&').any(|k| k == "thumb"));
+    serve_ranged_file(req, std::path::Path::new(&path), mime, thumb.then_some(THUMB_MAX))
 }
 
 #[cfg(test)]

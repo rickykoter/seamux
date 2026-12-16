@@ -142,6 +142,41 @@ pub fn github_slug(url: &str) -> Option<String> {
     }
 }
 
+/// Percent-encode a URL path segment (or slash-separated path), keeping `/`.
+fn encode_path(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// GitHub URL for a directory inside a repo: the repo page at root on main/master
+/// (or when no branch is known), else `/tree/<branch>` or `/tree/<branch>/<rel>`.
+pub fn github_dir_url(slug: &str, branch: &str, rel: &Path) -> String {
+    let rel_str = rel
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    let b = branch.trim();
+    if rel_str.is_empty() {
+        if b.is_empty() || b == "HEAD" || b == "main" || b == "master" {
+            return format!("https://github.com/{slug}");
+        }
+        return format!("https://github.com/{slug}/tree/{}", encode_path(b));
+    }
+    let ref_name = if b.is_empty() || b == "HEAD" { "HEAD" } else { b };
+    format!("https://github.com/{slug}/tree/{}/{}", encode_path(ref_name), encode_path(&rel_str))
+}
+
 /// The ticket sites a chat's refs link to, from integrations.json: the Jira
 /// site when Jira is on, and the Shortcut workspace slug. "" for off.
 pub fn ticket_sites(v: &Value) -> (String, String) {
@@ -219,6 +254,14 @@ mod tests {
         assert_eq!(github_slug("https://gitlab.com/octo/shop"), None);
         assert_eq!(github_slug("https://github.com/octo/shop/tree/x"), None);
         assert_eq!(github_slug("https://github.com/octo"), None);
+    }
+
+    #[test]
+    fn github_dir_url_handles_root_subpath_and_escaping() {
+        assert_eq!(github_dir_url("octo/shop", "main", Path::new("")), "https://github.com/octo/shop");
+        assert_eq!(github_dir_url("octo/shop", "feat/paths", Path::new("")), "https://github.com/octo/shop/tree/feat/paths");
+        assert_eq!(github_dir_url("octo/shop", "main", Path::new("app/ui")), "https://github.com/octo/shop/tree/main/app/ui");
+        assert_eq!(github_dir_url("octo/shop", "", Path::new("my dir/a#b")), "https://github.com/octo/shop/tree/HEAD/my%20dir/a%23b");
     }
 
     #[test]

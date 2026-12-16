@@ -31,6 +31,8 @@ export interface ChatTransport {
   openPage(path: string, title: string): Promise<void>;
   /** Show a kept visual's page full size: false when there is nowhere to. */
   openVisual(url: string, title: string): boolean;
+  /** Preview a local image or video in the Sheet (Shift/⌘ reveals in Finder). */
+  openMedia(path: string, kind: "image" | "video", e?: MouseEvent): Promise<void>;
 }
 
 /** Before a transport is set: nothing reaches a chat. */
@@ -43,6 +45,7 @@ const none: ChatTransport = {
   follow: () => Promise.resolve(),
   openPage: () => Promise.resolve(),
   openVisual: () => false,
+  openMedia: () => Promise.resolve(),
 };
 
 let now: ChatTransport = none;
@@ -84,4 +87,8 @@ export function openPage(path: string, title: string): Promise<void> {
 
 export function openVisual(url: string, title: string): boolean {
   return now.openVisual(url, title);
+}
+
+export function openMedia(path: string, kind: "image" | "video", e?: MouseEvent): Promise<void> {
+  return now.openMedia(path, kind, e);
 }

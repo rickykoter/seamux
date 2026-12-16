@@ -142,4 +142,9 @@ export class GuestChatTransport implements ChatTransport {
     window.open(url, "_blank", "noopener,noreferrer");
     return true;
   }
+
+  /** Local host files cannot be previewed on a guest page. */
+  openMedia(): Promise<void> {
+    return Promise.resolve();
+  }
 }

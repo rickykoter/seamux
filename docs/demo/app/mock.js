@@ -2683,6 +2683,7 @@ function monitor(name) {
 const handlers = {
   // chat_refchip.ts: where a chat's #412, sc-1234 and ABC-123 refs go.
   chat_ticket_refs: () => ({ repo: GH, jira: "demo-shop.atlassian.net", shortcut: "demo-shop" }),
+  chat_resolve_paths: ({ paths }) => (Array.isArray(paths) ? paths.map(() => null) : []),
   ...chatHandlers,
   "plugin:window|current_monitor": monitorNow,
   ...shellHandlers,
@@ -2782,6 +2783,7 @@ const handlers = {
     return opening("open_away", a);
   },
   open_in_vscode: ({ dir }) => ({ folder: dir, note: null }),
+  open_in_finder: (a) => opening("open_in_finder", a),
   // A path under a missing/ folder is gone, as a file deleted since it was
   // printed: VS Code says so, as the app's open_in_editor would.
   open_in_editor: (a) => {
@@ -3034,6 +3036,12 @@ const handlers = {
   },
   pty_shell_run: () => null,
   clip_read: () => ({ kind: "empty" }),
+  link_media: ({ path }) => {
+    const p = String(path ?? "");
+    const title = p.split("/").pop() || p;
+    const kind = /\.(mp4|m4v|mov|webm)$/i.test(p) ? "video" : "image";
+    return { kind, title, token: "1" };
+  },
   // A file a pane links to, as links_app.rs shows it: Markdown rendered, a
   // picture as itself. The demo has no PDFs or other files to show.
   link_file: ({ path }) => {
