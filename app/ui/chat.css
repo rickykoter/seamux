@@ -13,6 +13,9 @@
    every left edge lines up. */
 .chat-view { --chat-gutter: max(16px, calc((100% - 780px) / 2)); }
 .chat-view { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--ef-bg); color: var(--ef-text); font-size: var(--fs-3); line-height: 1.45; }
+/* Themed text selection in chat: matches the terminal's contrast-verified
+   selection tokens in every theme mode (dark, light, daylight). */
+.chat-view ::selection { background: var(--term-selection); color: var(--term-selection-text); }
 /* The feed's row: the feed, and what sits on its right edge (the find
    bar's ticks), placed against it. */
 .chat-feed-row { flex: 1; min-height: 0; display: flex; position: relative; }
@@ -752,4 +755,55 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
   .chat-shell, .chat-cmd-menu { animation: none; }
   .chat-shell-spin { animation: none; }
   .chat-cmdbtn, code.chat-cmd { transition: none; }
+}
+
+/* ---- selection hover menu (chat_selection_menu.ts): Copy / Quote ---- */
+.chat-sel-menu {
+  position: fixed; inset: auto; margin: 0; z-index: 30;
+  padding: 3px; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl);
+  background: var(--ef-bg1); color: var(--ef-text);
+  box-shadow: 0 6px 20px var(--shade, rgb(0 0 0 / 0.34));
+  font: var(--fs-2)/1.25 -apple-system, system-ui, sans-serif;
+  user-select: none;
+}
+.chat-sel-menu[hidden], .chat-sel-sep[hidden], .chat-sel-btn[hidden] { display: none; }
+.chat-sel-bar { display: inline-flex; align-items: center; gap: 2px; }
+.chat-sel-sep { width: 0; height: 14px; border-left: 1px solid var(--ef-line2); margin: 0 2px; flex: none; }
+.chat-sel-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-inline-size: 26px; min-block-size: 26px; padding: 3px 8px;
+  border: 1px solid transparent; border-radius: var(--r-chip);
+  background: transparent; color: var(--ef-text);
+  font: inherit; cursor: pointer; white-space: nowrap;
+}
+.chat-sel-btn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.chat-sel-btn .chat-ico { width: 12px; height: 12px; stroke-width: 1.4; flex: none; }
+.chat-sel-btn[data-copied] { color: var(--role-done-t); }
+.chat-sel-btn[data-failed] { color: var(--role-broken-t); }
+@media (hover: hover) {
+  .chat-sel-btn:hover { background: var(--ef-bg2); border-color: var(--ef-line2); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-sel-btn { transition: background-color 110ms ease-out, border-color 110ms ease-out, color 110ms ease-out; }
+  .chat-sel-menu[popover] {
+    opacity: 0;
+    translate: 0 4px;
+    transition: opacity, translate, display, overlay;
+    transition-duration: 120ms;
+    transition-behavior: allow-discrete;
+  }
+  .chat-sel-menu[popover][data-placement="below"] { translate: 0 -4px; }
+  .chat-sel-menu[popover]:popover-open {
+    opacity: 1;
+    translate: 0 0;
+    transition-duration: 90ms;
+    @starting-style { opacity: 0; translate: 0 4px; }
+  }
+  .chat-sel-menu[popover][data-placement="below"]:popover-open {
+    @starting-style { opacity: 0; translate: 0 -4px; }
+  }
+}
+@media (forced-colors: active) {
+  .chat-sel-menu { border-color: ButtonText; }
+  .chat-sel-btn:hover, .chat-sel-btn:focus-visible { outline: 2px solid Highlight; }
 }
