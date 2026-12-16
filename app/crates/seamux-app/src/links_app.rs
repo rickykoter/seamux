@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use base64::Engine;
 use serde::Serialize;
 
-use crate::wake_app::{byte_range, show_kind, Shown, SHOW_MAX};
+use crate::wake_app::{serve_ranged_file, show_kind, Shown, SHOW_MAX};
 
 /// Markdown as a whole HTML page, in the app's light and dark colours.
 pub fn markdown_page(title: &str, md: &str) -> String {
@@ -92,7 +92,6 @@ struct MediaRegistry {
 }
 
 const MEDIA_MAX_ENTRIES: usize = 256;
-const WHOLE_MAX: u64 = 64 * 1024 * 1024;
 
 fn registry() -> &'static Mutex<MediaRegistry> {
     static REG: OnceLock<Mutex<MediaRegistry>> = OnceLock::new();
@@ -127,8 +126,9 @@ pub async fn link_media(path: String) -> Result<MediaRef, String> {
         if !p.is_absolute() || !p.is_file() {
             return Err(format!("not a file here: {path:?}"));
         }
-        let (kind, _) = show_kind(&path).filter(|(k, _)| *k == "image" || *k == "video").ok_or("not an image or video")?;
         let canon = p.canonicalize().unwrap_or(p);
+        let canon_s = canon.to_string_lossy();
+        let (kind, _) = show_kind(&canon_s).filter(|(k, _)| *k == "image" || *k == "video").ok_or("not an image or video")?;
         let title = canon.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let token = register_media(canon);
         Ok(MediaRef { kind, title, token })
@@ -139,7 +139,6 @@ pub async fn link_media(path: String) -> Result<MediaRef, String> {
 
 /// Answer a `linkmedia:` request: streams a registered local image or video with Range support.
 pub fn linkmedia(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    use std::io::{Read, Seek, SeekFrom};
     use tauri::http::{header, Response, StatusCode};
     let fail = |code: StatusCode, why: String| {
         Response::builder().status(code).header(header::CONTENT_TYPE, "text/plain").body(why.into_bytes()).unwrap_or_default()
@@ -155,39 +154,7 @@ pub fn linkmedia(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<V
     let Some((_, mime)) = show_kind(&path_s).filter(|(k, _)| *k == "image" || *k == "video") else {
         return fail(StatusCode::FORBIDDEN, "not an image or video".into());
     };
-    let mut f = match std::fs::File::open(&path) {
-        Ok(f) => f,
-        Err(e) => return fail(StatusCode::NOT_FOUND, e.to_string()),
-    };
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let asked = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
-    let b = Response::builder().header(header::CONTENT_TYPE, mime).header(header::ACCEPT_RANGES, "bytes");
-    match byte_range(asked, len) {
-        Err(()) => b
-            .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
-            .body(Vec::new())
-            .unwrap_or_default(),
-        Ok(Some((first, last))) => {
-            let mut buf = vec![0; (last - first + 1) as usize];
-            if let Err(e) = f.seek(SeekFrom::Start(first)).and_then(|_| f.read_exact(&mut buf)) {
-                return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-            }
-            b.status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_RANGE, format!("bytes {first}-{last}/{len}"))
-                .header(header::CONTENT_LENGTH, buf.len())
-                .body(buf)
-                .unwrap_or_default()
-        }
-        Ok(None) if len > WHOLE_MAX => fail(StatusCode::PAYLOAD_TOO_LARGE, format!("{} MB is too big to preview: open it elsewhere", len / (1024 * 1024))),
-        Ok(None) => {
-            let mut buf = Vec::with_capacity(len as usize);
-            if let Err(e) = f.read_to_end(&mut buf) {
-                return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-            }
-            b.status(StatusCode::OK).header(header::CONTENT_LENGTH, buf.len()).body(buf).unwrap_or_default()
-        }
-    }
+    serve_ranged_file(req, &path, mime, None)
 }
 
 #[cfg(test)]

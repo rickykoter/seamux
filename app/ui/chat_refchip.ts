@@ -205,6 +205,8 @@ class DirMenu {
     };
     this.onDocKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
       const a = this.anchor;
       this.hide();
       a?.focus();
@@ -332,9 +334,13 @@ async function resolvePathBatch(cwd: string, els: HTMLElement[]): Promise<void> 
     }
   }
   if (!ask.length) return;
-  const res = await invoke<(PathInfo | null)[]>("chat_resolve_paths", { cwd, paths: ask }).catch(() => ask.map(() => null));
-  const at = performance.now();
-  ask.forEach((raw, i) => pathCache.set(key(raw), { info: res[i] ?? null, at }));
+  const CHUNK = 200;
+  for (let i = 0; i < ask.length; i += CHUNK) {
+    const slice = ask.slice(i, i + CHUNK);
+    const res = await invoke<(PathInfo | null)[]>("chat_resolve_paths", { cwd, paths: slice }).catch(() => slice.map(() => null));
+    const at = performance.now();
+    slice.forEach((raw, j) => pathCache.set(key(raw), { info: res[j] ?? null, at }));
+  }
   for (const el of els) {
     const raw = el.dataset.pathCand;
     if (!raw || !askSet.has(raw)) continue;

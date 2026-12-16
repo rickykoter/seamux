@@ -46,6 +46,7 @@ eq("code: shell command rejected", codePathCandidate("ls -la /tmp && echo hi"), 
 eq("code: URL rejected", codePathCandidate("https://github.com/octo/shop"), null);
 eq("code: non-media bare file rejected", codePathCandidate("chat.ts"), null);
 eq("code: numeric ratio rejected", codePathCandidate("3/5"), null);
+eq("code: bare root and dot prefixes rejected", [codePathCandidate("/"), codePathCandidate("./"), codePathCandidate("../"), codePathCandidate("~/")], [null, null, null, null]);
 
 console.log(`chat_paths_probe: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -202,7 +202,20 @@ pub async fn chat_resolve_paths(cwd: String, paths: Vec<String>) -> Result<Vec<O
     .map_err(|e| e.to_string())?
 }
 
-/// Open a directory in Finder (or reveal a file in Finder).
+/// Whether a directory is a macOS bundle/package that `/usr/bin/open` would
+/// launch instead of browsing in Finder.
+fn is_macos_bundle(p: &Path) -> bool {
+    if p.join("Contents/Info.plist").exists() {
+        return true;
+    }
+    let Some(ext) = p.extension().and_then(|e| e.to_str()) else { return false };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "app" | "pkg" | "mpkg" | "bundle" | "framework" | "kext" | "plugin" | "prefpane" | "xpc" | "appex" | "saver" | "qlgenerator" | "action" | "workflow" | "scptd" | "osax"
+    )
+}
+
+/// Open a directory in Finder (or reveal a file or macOS bundle in Finder).
 #[tauri::command]
 pub async fn open_in_finder(path: String) -> Result<(), String> {
     let p = Path::new(&path);
@@ -210,11 +223,13 @@ pub async fn open_in_finder(path: String) -> Result<(), String> {
         return Err(format!("not a path here: {path:?}"));
     }
     crate::shell::allow_focus_away();
-    let is_dir = p.is_dir();
+    let reveal = !p.is_dir() || is_macos_bundle(p);
     tauri::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new("/usr/bin/open");
-        if !is_dir {
+        if reveal {
             cmd.arg("-R");
+        } else {
+            cmd.args(["-a", "Finder"]);
         }
         let st = cmd.arg(&path).status().map_err(|e| e.to_string())?;
         if st.success() { Ok(()) } else { Err(format!("Finder could not open {path}")) }

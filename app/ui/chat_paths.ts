@@ -70,6 +70,7 @@ export function codePathCandidate(code: string): string | null {
   // Reject shell pipelines, redirections, variables, or URLs.
   if (/[|;&><$`]/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return null;
   if (NUMERIC_SLASH.test(s)) return null;
+  if (s === "/" || s === "./" || s === "../" || s === "~/") return null;
   if (/^(?:~\/|\.{1,2}\/|\/).+/.test(s)) return s;
   if (/\s/.test(s)) return null;
   if (s.includes("/") && !s.startsWith("-")) return s;
