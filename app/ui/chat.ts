@@ -17,6 +17,7 @@ import {
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
 import { PromptEngineerControl } from "./chat_prompt_menu";
+import { ChatSelectionMenu } from "./chat_selection_menu";
 import { GLYPH, ShellPart } from "./chat_shell_view";
 import { LanesView } from "./chat_lanes";
 import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
@@ -536,6 +537,8 @@ export class ChatView {
   private cmdBtn = el("button", "chat-cmdbtn");
   /** Prompt-engineer button and mindset menu in the composer row. */
   private promptEng: PromptEngineerControl;
+  /** Selection hover menu (Copy / Quote) for highlighted text in the feed. */
+  private selMenu: ChatSelectionMenu;
   // ---- hooks for the workflow views (chat_rail.ts, chat_cards.ts) ----
   /** Above the feed: the phase rail goes here. */
   readonly top = el("div", "chat-top");
@@ -771,6 +774,11 @@ export class ChatView {
         this.drawHint();
       },
     });
+    this.selMenu = new ChatSelectionMenu({
+      feed: this.feed,
+      canQuote: () => !this.box.disabled && this.box.offsetParent !== null,
+      quote: (text) => this.draft(text),
+    });
     this.lanes = new LanesView({
       item: (it) => this.item(it),
       update: (was, it) => this.updateNode(was, it),
@@ -893,7 +901,7 @@ export class ChatView {
     });
     this.feedRow.prepend(this.feed);
     this.wp.rail.append(this.find.ticks);
-    this.el.append(this.top, this.find.el, this.feedRow, this.dock);
+    this.el.append(this.top, this.find.el, this.feedRow, this.dock, ...this.selMenu.nodes());
     this.feed.addEventListener("scroll", () => {
       if (this.holdTo !== null) return;
       const f = this.feed;
@@ -1104,6 +1112,7 @@ export class ChatView {
       this.cmdModes.set(this.surface, this.cmdMode);
     }
     this.shell.closeMenu();
+    this.selMenu.close();
     this.surface = "";
     this.opened = new Set();
     this.resuming = false;
@@ -1912,6 +1921,7 @@ export class ChatView {
       this.setCmd(false);
     }
     this.box.value = this.box.value.trim() ? `${this.box.value.replace(/\s+$/, "")}\n\n${text}` : text;
+    this.drawSend();
     this.grow();
     this.drawHint();
     this.box.focus();
