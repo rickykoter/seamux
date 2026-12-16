@@ -23,6 +23,20 @@ export const appTransport: ChatTransport = {
     to.sheet.openWeb(url, to.place, title, "allow-scripts");
     return true;
   },
+  openMedia: async (path, _kind, e) => {
+    if (e?.shiftKey || e?.metaKey) {
+      await tauriInvoke("open_in_finder", { path });
+      return;
+    }
+    const m = await tauriInvoke<{ kind: "image" | "video"; title: string; token: string }>("link_media", { path });
+    const url = tauriSrc(m.token, "linkmedia");
+    const to = linkSheet({}, { file: path });
+    if (!to) {
+      await tauriInvoke("open_in_finder", { path });
+      return;
+    }
+    to.sheet.show({ kind: m.kind, title: m.title, data: url }, { kind: "file", path }, to.place);
+  },
 };
 
 setTransport(appTransport);

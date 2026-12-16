@@ -5,7 +5,7 @@
 // draws it. The Sheet mounts it in the pane's TermSlot (native.ts) when the
 // pane's Tile has view "chat".
 import { follow, invoke, stream } from "./chat_transport";
-import { linkChip, loadRefSites, refCards, refsInto, setRefRepo } from "./chat_refchip";
+import { linkChip, loadRefSites, refCards, refsInto, setRefRepo, watchCodePath } from "./chat_refchip";
 import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
@@ -378,7 +378,11 @@ function codeSpan(s: string): HTMLElement {
 export function spansInto<T extends HTMLElement>(into: T, spans: Span[]): T {
   for (const s of spans) {
     if (s.t === "text") refsInto(into, s.s);
-    else if (s.t === "code") into.append(codeSpan(s.s));
+    else if (s.t === "code") {
+      const code = codeSpan(s.s);
+      watchCodePath(code, s.s);
+      into.append(code);
+    }
     else if (s.t === "b") into.append(el("strong", "", s.s));
     else if (s.t === "i") into.append(el("em", "", s.s));
     else {
