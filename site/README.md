@@ -7,7 +7,7 @@ If the icon changes, regenerate those three. It is
 published to GitHub Pages by `.github/workflows/site.yml` on every push to
 main that touches `site/`.
 
-The six films are not in git. They live in a release named `site-media`, and
+The eight films are not in git. They live in a release named `site-media`, and
 the workflow downloads them into `site/media/` at deploy time. To preview with
 the films, copy the same files into `site/media/` (git ignores that folder),
 then serve the folder: `python3 -m http.server -d site`.
@@ -20,6 +20,8 @@ then serve the folder: `python3 -m http.server -d site`.
 | `lookout.mp4` | lookout up close | 57 s |
 | `restack.mp4` | restack up close | 45 s |
 | `humanize.mp4` | humanize up close | 41 s |
+| `board.mp4` | The board | 48 s |
+| `where.mp4` | Where it runs | 62 s |
 
 The install section ends with an "adopting" card: a prompt to hand to an agent
 and links to `ADOPTING.md` and each plugin's guide on GitHub (`blob/main`, so
