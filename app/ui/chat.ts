@@ -1066,6 +1066,7 @@ export class ChatView {
     this.opened = this.folds.get(surface) ?? new Set();
     this.docGen++;
     this.find.swapped();
+    this.wp.swapped();
     this.grow();
     this.attach();
   }

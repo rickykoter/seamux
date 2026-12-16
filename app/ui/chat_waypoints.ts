@@ -176,6 +176,17 @@ export class ChatWaypoints {
     }, wait);
   }
 
+  /** Another chat is shown: drop the old one's marks, stars and outline rows
+   *  now (it may draw nothing for a while), without waiting on the throttle. */
+  swapped(): void {
+    this.armed = "";
+    this.tip.hidden = true;
+    clearTimeout(this.later);
+    this.later = 0;
+    this.closeOutline(false);
+    this.schedule();
+  }
+
   private schedule(): void {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
