@@ -33,7 +33,7 @@ fn waiting() -> &'static Mutex<HashMap<String, Vec<Channel>>> {
 /// `p` with the home folder as ~.
 fn tilde(p: &str) -> String {
     match std::env::var("HOME") {
-        Ok(h) if !h.is_empty() && p.starts_with(&h) => format!("~{}", &p[h.len()..]),
+        Ok(h) if !h.is_empty() && (p == h || p.starts_with(&format!("{}/", h.trim_end_matches('/')))) => format!("~{}", &p[h.trim_end_matches('/').len()..]),
         _ => p.to_string(),
     }
 }
@@ -120,6 +120,26 @@ pub(crate) fn wait_in(dir: &Path, id: &str, wait: Duration, log_wait: Duration) 
     json!({"state": "answered", "answer": answer.trim(), "sources": sources})
 }
 
+/// The most of an answer the relay is told (it keeps 64 KB an aside), and
+/// of its sources: the whole answer stays in the Bosun's log.
+const ANSWER_MAX: usize = 48 * 1024;
+const SOURCES_MAX: usize = 40;
+
+/// `end` cut to what the relay keeps, so a long answer still finishes its card.
+pub(crate) fn fit(mut end: Value) -> Value {
+    if let Some(a) = end["answer"].as_str().filter(|a| a.len() > ANSWER_MAX) {
+        let mut k = ANSWER_MAX;
+        while !a.is_char_boundary(k) {
+            k -= 1;
+        }
+        end["answer"] = json!(format!("{}\n\n(Cut here: the whole answer is in the Bosun's log, ⌘B.)", &a[..k]));
+    }
+    if let Some(list) = end["sources"].as_array_mut() {
+        list.truncate(SOURCES_MAX);
+    }
+    end
+}
+
 /// The relay's op for an ask; false when the relay does not know it.
 fn mark(surface: &str, body: Value) -> Result<bool, String> {
     match crate::chat_app::relay_op(surface, "aside", body) {
@@ -141,7 +161,7 @@ fn follow(surface: String, id: String, question: String, kept: bool, page: Optio
         w.insert(id.clone(), page.into_iter().collect());
     }
     std::thread::spawn(move || {
-        let end = wait_in(&bosun::config::dir(), &id, WAIT, LOG_WAIT);
+        let end = fit(wait_in(&bosun::config::dir(), &id, WAIT, LOG_WAIT));
         if kept {
             let mut body = end.clone();
             body["op"] = json!("aside");
@@ -227,6 +247,25 @@ mod tests {
         assert!(ask_text("q", &[]).starts_with("q\n\n(Asked on the side"));
         assert_eq!(asker(" shop "), "chat in shop (/btw)");
         assert_eq!(asker(""), "a chat (/btw)");
+    }
+
+    #[test]
+    fn home_is_shortened_only_at_a_folder_boundary() {
+        let h = std::env::var("HOME").unwrap_or_default();
+        if !h.is_empty() {
+            assert_eq!(tilde(&format!("{h}/proj")), "~/proj");
+            assert_eq!(tilde(&format!("{h}foo/proj")), format!("{h}foo/proj"));
+        }
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_to_what_the_relay_keeps() {
+        let long = "é".repeat(40 * 1024);
+        let end = fit(json!({"state": "answered", "answer": long, "sources": vec![json!({"ref": "x"}); 99]}));
+        let a = end["answer"].as_str().unwrap();
+        assert!(a.len() < 50 * 1024 && a.ends_with("in the Bosun's log, ⌘B.)"), "{}", a.len());
+        assert_eq!(end["sources"].as_array().unwrap().len(), SOURCES_MAX);
+        assert_eq!(fit(json!({"answer": "short"}))["answer"], "short");
     }
 
     #[test]
