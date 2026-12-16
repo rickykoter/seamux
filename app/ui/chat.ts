@@ -459,9 +459,14 @@ function said(response: Record<string, unknown>): string {
 /** How long a relay that went away is tried again after a Resume. */
 const RETRY_MS = 1000;
 /** A chat being swapped in stays hidden until its relay's replay has caught
- *  up, but never longer than this (the Doherty threshold): past it, what
- *  has arrived shows and the rest streams in. */
+ *  up. A relay that has not said hello by this time (the Doherty threshold)
+ *  shows what it has, and the rest streams in. */
 const SWAP_HOLD_MS = 400;
+/** Once the relay has said hello, the replay it promised is waited for this
+ *  much longer. A long chat's replay can outlast SWAP_HOLD_MS, and showing it
+ *  half replayed lands partway up and then jumps to the end. The outgoing
+ *  chat's ghost stays up meanwhile. */
+const SWAP_REPLAY_MS = 2500;
 /** How long the outgoing chat's ghost takes to fade (chat.css). */
 const SWAP_OUT_MS = 160;
 const RETRY_FOR_MS = 30000;
@@ -1170,7 +1175,14 @@ export class ChatView {
     // While held (swapping in), accumulate replay events in the model without
     // intermediate DOM/layout flushes; reveal() builds the feed in one pass.
     if (this.holdTo !== null) {
-      if (l.op === "hello") this.holdTo = Math.max(-1, (l as Extract<Line, { op: "hello" }>).next_seq - 1);
+      if (l.op === "hello") {
+        this.holdTo = Math.max(-1, (l as Extract<Line, { op: "hello" }>).next_seq - 1);
+        // The relay answered: give its replay time to arrive whole.
+        if (this.c.last < this.holdTo) {
+          clearTimeout(this.holdTimer);
+          this.holdTimer = window.setTimeout(() => this.reveal(), SWAP_REPLAY_MS);
+        }
+      }
       if (l.op === "relay_gone" || (this.holdTo >= -1 && this.c.last >= this.holdTo)) this.reveal();
       return;
     }
@@ -3113,6 +3125,9 @@ export class ChatView {
   }
 
   private drawDock(): void {
+    // A chat swapping in keeps the outgoing chat's dock until reveal() draws
+    // its own: a half-replayed one would flip through states ahead of its feed.
+    if (this.holdTo !== null) return;
     const c = this.c;
     this.drawPin();
     // Gone: the chat has no claude until it is resumed.
