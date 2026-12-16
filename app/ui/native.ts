@@ -1454,7 +1454,12 @@ export class TermSlot {
     // below must not leave the pane's terminal up, frozen, under a toolbar
     // that already reads as a chat (its Split terminal then did nothing).
     this.el.classList.add("chat");
-    this.el.replaceChildren(view.el, this.side);
+    // Only reparent when entering chat mode: replaceChildren detaches view.el
+    // even when it is already here, resetting feed.scrollTop to 0 before
+    // view.show() snapshots the outgoing chat's ghost.
+    if (this.el.childElementCount !== 2 || this.el.firstElementChild !== view.el || this.el.lastElementChild !== this.side) {
+      this.el.replaceChildren(view.el, this.side);
+    }
     // The mode before the callbacks: one that shows this pane again (the
     // Bosun redraws on onTrouble) must find it already a chat.
     const was = this.mode;

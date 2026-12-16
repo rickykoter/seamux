@@ -4,7 +4,12 @@
 
 .turn-diff { flex-shrink: 0; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); overflow: hidden; }
 .turn-diff-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
-.turn-diff-t { flex: 1; min-width: 8em; color: var(--ef-text); font-weight: 600; }
+.turn-diff-toggle { flex: 1; min-width: 8em; display: inline-flex; align-items: center; gap: 7px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.turn-diff-toggle::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
+.turn-diff.open .turn-diff-toggle::before { transform: rotate(90deg) translateX(2px); }
+.turn-diff-toggle:hover .turn-diff-t { text-decoration: underline; text-decoration-color: var(--ef-line2); text-underline-offset: 2px; }
+.turn-diff-toggle:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 2px; border-radius: var(--r-chip); }
+.turn-diff-t { min-width: 0; color: var(--ef-text); font-weight: 600; }
 .turn-pick { font: inherit; font-size: var(--fs-1); color: var(--ef-text-dim); background: var(--ef-bg1); border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 1px 4px; max-width: 18em; }
 .turn-pick:focus-visible, .turn-review:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .turn-review { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
@@ -31,7 +36,7 @@
 .turn-diff > .turn-note { border-top: 1px solid var(--ef-line); }
 
 @media (prefers-reduced-motion: reduce) {
-  .turn-file > summary::before { transition: none; }
+  .turn-diff-toggle::before, .turn-file > summary::before { transition: none; }
 }
 
 /* Lines picked for a comment, and the comment's form below them. */
