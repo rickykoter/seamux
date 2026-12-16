@@ -135,6 +135,10 @@ export class ChatSearch {
   private paintFrame = 0;
   /** A jump under way: a newer one makes it stale. */
   private jump = 0;
+  /** A fresh search has a current hit it has not gone to yet: the count and
+   *  the list say where it is, and the first Enter goes to it, opening its
+   *  folds. Typing never opens a fold. */
+  private armed = false;
   /** Where focus was before the bar opened, to give back on close. */
   private back: HTMLElement | null = null;
   /** The entry outlined for the current hit, when its text could not be painted. */
@@ -342,8 +346,9 @@ export class ChatSearch {
     this.listBtn.setAttribute("aria-pressed", this.showList ? "true" : "false");
   }
 
-  /** Search again. `fresh` (typing, a toggle, opening): go to the first hit
-   *  at or below the feed's view; otherwise keep the current one and stay put. */
+  /** Search again. `fresh` (typing, a toggle, opening): the first hit at or
+   *  below the feed's view becomes current, shown only if it is drawn (no
+   *  fold opens until Enter); otherwise keep the current one and stay put. */
   private run(fresh: boolean): void {
     clearTimeout(this.timer);
     const q = this.q.value;
@@ -359,10 +364,10 @@ export class ChatSearch {
     if (!fresh && this.cur < 0 && this.res.hits.length) this.cur = 0;
     this.n.textContent = countText(this.res, this.cur, q);
     this.drawList();
-    if (fresh && this.cur >= 0) void this.go(this.cur, true);
-    else {
-      this.schedulePaint();
-    }
+    this.armed = fresh && this.cur >= 0;
+    if (this.armed) this.markRow();
+    this.schedulePaint();
+    if (this.armed) this.showDrawn();
   }
 
   /** The first hit at or below the top of the feed's view (fuzzy: the best). */
@@ -376,15 +381,36 @@ export class ChatSearch {
     return 0;
   }
 
+  /** Bring the armed hit into view when it is drawn, without opening anything. */
+  private showDrawn(): void {
+    const mine = this.jump;
+    requestAnimationFrame(() => {
+      if (mine !== this.jump || !this.armed || this.el.hidden) return;
+      this.paint();
+      const r = this.curRange()?.getBoundingClientRect();
+      if (!r || (!r.width && !r.height)) return;
+      const f = this.host.feed, fr = f.getBoundingClientRect();
+      if (r.top >= fr.top && r.bottom <= fr.bottom) return;
+      this.host.unpin();
+      f.scrollTop = Math.max(0, f.scrollTop + (r.top - fr.top) - f.clientHeight / 3);
+      this.drawTicks();
+    });
+  }
+
   private step(by: number): void {
     const n = this.res.hits.length;
     if (!n) return;
+    if (this.armed && this.cur >= 0) {
+      void this.go(this.cur, false);
+      return;
+    }
     void this.go(((this.cur < 0 ? (by > 0 ? -1 : 0) : this.cur) + by + n) % n, false);
   }
 
   /** Make hit `i` current: open its folds, scroll to it, paint. `soft`
    *  scrolls only when it is out of view. */
   private async go(i: number, soft: boolean): Promise<void> {
+    this.armed = false;
     this.cur = i;
     const h = this.res.hits[i];
     const mine = ++this.jump;

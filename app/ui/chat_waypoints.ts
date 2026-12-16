@@ -278,7 +278,9 @@ export class ChatWaypoints {
     this.openBtn.setAttribute("aria-expanded", "false");
     const back = this.oback;
     this.oback = null;
-    if (giveBack && back?.isConnected) back.focus();
+    // Back where it was opened from; opened with nothing focused (a click on
+    // a button that takes no focus), the feed, so keys still reach the chat.
+    if (giveBack) (back?.isConnected ? back : this.host.feed).focus({ preventScroll: true });
   }
 
   private drawOutline(): void {
@@ -366,14 +368,18 @@ export class ChatWaypoints {
       return;
     }
     const fr = f.getBoundingClientRect();
-    const track = this.rail.clientHeight;
+    // In Touch each mark is a tap tall: marks closer than that merge, and the
+    // track is inset by half a tap so none hangs off the rail's ends.
+    const tap = touch() ? parseFloat(getComputedStyle(this.rail).getPropertyValue("--tap")) || 44 : 0;
+    const pad = tap / 2;
+    const track = this.rail.clientHeight - 2 * pad;
     const placed: { y: number; wp: Waypoint }[] = [];
     for (const wp of this.wps) {
       const a = this.host.anchorOf(refOf(wp));
       if (!a) continue;
-      placed.push({ y: railY(a.getBoundingClientRect().top - fr.top + f.scrollTop, f.scrollHeight, track), wp });
+      placed.push({ y: pad + railY(a.getBoundingClientRect().top - fr.top + f.scrollTop, f.scrollHeight, track), wp });
     }
-    const marks = marksOf(placed, 4);
+    const marks = marksOf(placed, tap || 4);
     this.marksEl.replaceChildren(...marks.map((m) => this.markEl(m)));
   }
 

@@ -56,7 +56,7 @@
 
 /* Touch: a wider rail, marks that take a finger, a full-size pin button. */
 :root[data-density="touch"] .chat-map { width: 20px; }
-:root[data-density="touch"] .chat-map-mark { width: 20px; height: var(--tap); margin: calc(var(--tap) / -2 + 3px) 0 0 -10px; }
+:root[data-density="touch"] .chat-map-mark { width: 20px; height: var(--tap); margin: calc(var(--tap) / -2) 0 0 -10px; }
 :root[data-density="touch"] .chat-map-mark > i { width: 9px; height: 9px; }
 :root[data-density="touch"] .chat-map-tip { right: 26px; font-size: var(--fs-2); }
 :root[data-density="touch"] .chat-pin-btn { width: var(--tap); height: var(--tap); opacity: 1; }

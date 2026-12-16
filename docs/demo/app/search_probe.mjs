@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Chat search on the demo's long chat (?chat=long, mock.js): the ⌘F find
-// bar finds a word only a closed fold's tool output holds, opens the fold,
-// paints the hit and scrolls to it; steps with Enter, ⇧Enter and ⌘G;
+// bar counts a word only a closed fold's tool output holds without opening
+// it; Enter opens the fold, paints the hit and scrolls to it, then steps
+// with Enter, ⇧Enter and ⌘G;
 // toggles regex, case and fuzzy; shows an invalid pattern; the results
 // list; ticks; a search that runs again as the chat changes; Esc closing
 // and giving focus back.
@@ -77,10 +78,14 @@ try {
 
   await q.fill("prefer-const");
   await sleep(500);
-  let s = await state();
   check((await count.textContent()) === "1 of 1", "one hit, in the folded lint output", await count.textContent());
+  const shut = await page.evaluate(() => document.querySelectorAll(".chat-view details.chat-act[open], .chat-view details.chat-tool[open]").length);
+  check(shut === 0, "counted while every fold stays shut: typing opens nothing", shut);
+  await q.press("Enter");
+  await sleep(500);
+  let s = await state();
   check(s.cur === "prefer-const", "the hit is painted as the current one", s);
-  check(s.inView, "the feed scrolled the hit into view", s);
+  check(s.inView, "Enter scrolled the hit into view", s);
   check(!s.atEnd, "the jump unpinned the feed from its end", s);
   const open = await page.evaluate(() => {
     const r = [...CSS.highlights.get("chat-find-cur")][0];
@@ -94,6 +99,8 @@ try {
   await q.fill("npm test");
   await sleep(500);
   check((await count.textContent()) === "1 of 3" || /of 3$/.test(await count.textContent()), "three runs of npm test", await count.textContent());
+  await q.press("Enter");
+  await sleep(300);
   const first = await count.textContent();
   await q.press("Enter");
   await sleep(300);
@@ -338,6 +345,12 @@ try {
   await oq.press("Escape");
   await sleep(300);
   check((await outline.isHidden()) && /chat-feed/.test(await page.evaluate(() => document.activeElement?.className ?? "")), "Esc closes it and gives focus back");
+  await page.evaluate(() => document.activeElement?.blur());
+  await view.locator(".chat-map-open").evaluate((b) => b.click());
+  await sleep(300);
+  await oq.press("Escape");
+  await sleep(300);
+  check(/chat-feed/.test(await page.evaluate(() => document.activeElement?.className ?? "")), "opened with nothing focused, Esc gives focus to the feed");
   await view.locator(".chat-map-open").click();
   await sleep(300);
   check(await outline.isVisible(), "the rail's button opens it");
@@ -361,6 +374,19 @@ try {
     return e.defaultPrevented;
   });
   check(!caught && (await outline.isHidden()), "⌘⇧O is left to the sheet's other tabs");
+
+  // Touch: every mark is a whole tap tall, none covered by another.
+  const density = await page.evaluate(() => { const d = document.documentElement.dataset.density ?? null; document.documentElement.dataset.density = "touch"; return d; });
+  await sleep(500);
+  const reach = await page.evaluate(() => [...document.querySelectorAll(".chat-view .chat-map-mark")].map((m) => {
+    const r = m.getBoundingClientRect(), x = r.left + 2;
+    let n = 0;
+    for (let y = Math.ceil(r.top); y < Math.floor(r.bottom); y++) if (m.contains(document.elementFromPoint(x, y))) n++;
+    return n;
+  }));
+  check(reach.length > 2 && reach.every((n) => n >= 43), "in Touch every rail mark takes a full 44px of taps", reach);
+  await page.evaluate((d) => { if (d === null) delete document.documentElement.dataset.density; else document.documentElement.dataset.density = d; }, density);
+  await sleep(300);
 
   // The selection becomes the query.
   await page.evaluate(() => {
