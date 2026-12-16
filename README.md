@@ -92,6 +92,7 @@ terminal and in a [chat pane](#chat-panes).
 | [![the app tour: a Claude Code terminal and a chat pane side by side, running the same restack](docs/img/film/app-tour-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/app-tour.mp4)<br>**The app tour** (96 s). A workspace from one form, ready work from Beads, a session as a terminal or as a chat, subagent lanes, a held command. | [![families: the parent's Claude Code terminal beside the Dock, where the parent plan and its two children share one card](docs/img/film/families-parent.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/families.mp4)<br>**Families and the cloud** (70 s). One goal split into workstreams, each a terminal or a chat, and how a workstream in a cloud session joins through the plan's git branch. |
 | [![deep-plan: a plan's review page with its section rail](docs/img/film/deep-plan-review.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/deep-plan.mp4)<br>**deep-plan up close** (73 s). Argue the goal first, forks as questions, the plan as a page, the gate and its refusals, checks, and scenarios sealed before the code and judged by a separate agent. | [![lookout: the same review's findings printed in a terminal and drawn as cards in a chat](docs/img/film/lookout-print-vs-chat.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/lookout.mp4)<br>**lookout up close** (57 s). Findings as cards or as printed text, files sorted by risk, group notes with their assumptions, and only you close a finding. |
 | [![restack: one run in a terminal and in a chat](docs/img/film/restack-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/restack.mp4)<br>**restack up close** (45 s). Two stacked branches rebased onto a moved main, the route table regenerated instead of merged, and a push that is printed, never run. | [![humanize: the scan, rewrite and rescan in a terminal and in a chat](docs/img/film/humanize-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/humanize.mp4)<br>**humanize up close** (41 s). A 77-word pull request description scanned, rewritten to 35 words with the same facts, and scanned again. |
+| [![where it runs: the host cards for Claude desktop and Orca](docs/img/film/where-it-runs.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/where.mp4)<br>**Where it runs** (62 s). The same pages in the regatta app, a terminal, Claude desktop, Orca and a cloud session, and how to tell which one you are in. | [![the crew board: a question card, a held command and a family](docs/img/film/board-cards.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/board.mp4)<br>**The board** (48 s). Every worktree as a card, why each one needs you, a family nested in its parent, and what Reclaim removes after a merge. |
 
 | | |
 |---|---|
@@ -239,7 +240,9 @@ plugins, and `install-repo --check` says when the repo's copy is behind.
 [ADOPTING.md](ADOPTING.md) covers the rollout, including what a
 cloud session needs to push.
 
-<!-- TODO(film): a short film of where deep-plan and lookout run (a regatta pane, a desktop browser, a terminal link, a cloud session) is still to be recorded; the old one showed the old UI and the old name. -->
+[![where it runs: the host cards for Claude desktop and Orca, with the host line deep-plan doctor prints](docs/img/film/where-it-runs.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/where.mp4)
+
+A 62-second film of the same pages in the regatta app, a terminal, Claude desktop, Orca and a cloud session. The host lines on screen are real `deep-plan doctor` and `lookout` output.
 
 ## Working as a team
 
@@ -325,7 +328,9 @@ its session.
 
 ![the crew board: a family card whose parent waits on an answer, with its two workstreams nested inside (auth-ui opened, its gate shut, with go chips; auth-api collapsed and done), and a quiet row below](docs/img/board.png)
 
-<!-- TODO(film): a short film of the crew board is still to be recorded; the old one showed the old board and the old name. -->
+[![the crew board: a card that needs you, a card holding a command bash-guard stopped, and the family card nested below](docs/img/film/board-cards.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/board.mp4)
+
+A 48-second film of the board in the regatta app: the question and the held command on their cards, a family nested in its parent, and what Reclaim would remove. The windows are the real app on a demo backend, and the session is scripted.
 
 #### Notifications
 
