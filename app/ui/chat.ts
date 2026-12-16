@@ -513,7 +513,6 @@ export class ChatView {
    *  (the hello's next_seq - 1); -2 before the hello, null when not held. */
   private holdTo: number | null = null;
   private holdTimer = 0;
-  private revealDue = false;
   private dock = el("div", "chat-dock");
   /** The oldest waiting card, pinned above the composer while it waits. */
   private pinEl = el("div", "chat-pin");
@@ -638,7 +637,7 @@ export class ChatView {
   /** Something resized the feed or an entry outside a flush (the History
    *  list, the composer growing, a fold, a visual frame): stay at the end. */
   private sizes = new ResizeObserver(() => {
-    if (this.pinned) this.stickToEnd();
+    if (this.pinned && this.holdTo === null) this.stickToEnd();
   });
   /** Tracks whether a capped pinned card overflows vertically. */
   private pinSizes = new ResizeObserver(() => this.syncPinOverflow());
@@ -809,6 +808,7 @@ export class ChatView {
     this.dock.append(this.floatEl, this.pinEl, this.statusEl, form, this.plugsEl);
     this.el.append(this.top, this.feed, this.dock);
     this.feed.addEventListener("scroll", () => {
+      if (this.holdTo !== null) return;
       const f = this.feed;
       const next = nextPinned({
         pinned: this.pinned,
@@ -927,7 +927,6 @@ export class ChatView {
     this.setCmd(this.cmdModes.get(surface) ?? false);
     this.opened = this.folds.get(surface) ?? new Set();
     this.grow();
-    this.drawDock();
     this.attach();
   }
 
@@ -979,8 +978,10 @@ export class ChatView {
     this.dirty.clear();
     this.pinId = "";
     this.pinSig = "";
-    this.pinEl.hidden = true;
-    this.pinEl.replaceChildren();
+    if (!swapping) {
+      this.pinEl.hidden = true;
+      this.pinEl.replaceChildren();
+    }
     this.feed.replaceChildren();
     this.dropGhost();
     this.unhold();
@@ -993,10 +994,12 @@ export class ChatView {
     this.unseen = 0;
     this.drawLatest();
     this.box.value = "";
-    this.drawDock();
-    // Another chat swapping in: what follows the chat (the phase rail) keeps
+    // Another chat swapping in: the dock, pinned card and phase rail keep
     // showing the outgoing one until the new one is revealed.
-    if (!swapping) this.onState(this.c, this.surface);
+    if (!swapping) {
+      this.drawDock();
+      this.onState(this.c, this.surface);
+    }
   }
 
   /** Whether a chat swapping in is still held hidden. */
@@ -1029,11 +1032,11 @@ export class ChatView {
     if (kept && !kept.classList.contains("leaving")) return kept;
     kept?.remove();
     const f = this.feed;
-    if (this.holdTo !== null || !f.isConnected || !f.firstChild) return null;
+    if (this.holdTo !== null || !f.isConnected || !f.firstChild || !f.offsetWidth || !f.offsetHeight) return null;
     const g = el("div", "chat-feed chat-feed-ghost");
     g.setAttribute("aria-hidden", "true");
     g.inert = true;
-    Object.assign(g.style, { left: `${f.offsetLeft}px`, top: `${f.offsetTop}px`, width: `${f.offsetWidth}px`, height: `${f.offsetHeight}px` });
+    Object.assign(g.style, { left: "0", right: "0", top: `${f.offsetTop}px`, height: `${f.offsetHeight}px` });
     const top = f.scrollTop;
     g.append(...f.childNodes);
     f.after(g);
@@ -1056,35 +1059,46 @@ export class ChatView {
   private hold(): void {
     this.holdTo = -2;
     this.feed.classList.add("loading");
+    this.pinEl.inert = true;
+    this.floatEl.inert = true;
     clearTimeout(this.holdTimer);
     this.holdTimer = window.setTimeout(() => this.reveal(), SWAP_HOLD_MS);
   }
 
   private unhold(): void {
     this.holdTo = null;
-    this.revealDue = false;
     clearTimeout(this.holdTimer);
     this.holdTimer = 0;
+    this.pinEl.inert = false;
+    this.floatEl.inert = false;
     this.feed.classList.remove("loading");
   }
 
-  /** Show the held feed, once what has arrived is drawn, and fade the
-   *  ghost out over it. */
+  /** Show the held feed, once what has arrived is drawn in one pass, and
+   *  fade the ghost out over it. */
   private reveal(): void {
     if (this.holdTo === null) return;
     if (this.frame) {
-      // A draw is due: reveal right after it, so no half frame shows.
-      this.revealDue = true;
-      return;
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
     }
-    this.revealDue = false;
-    this.unhold();
+    clearTimeout(this.holdTimer);
+    this.holdTimer = 0;
+    // Build the replayed feed in one pass while still hidden (opacity: 0),
+    // with holdTo non-null so REDRAW_MS throttling, ResizeObserver and scroll
+    // listeners stay quiet until the final position is committed.
+    if (this.dirty.size || this.dirtyState) this.flush(true);
+    this.holdTo = null;
+    this.pinEl.inert = false;
+    this.floatEl.inert = false;
     // The dock and the rail redraw for this chat now, with it, then the feed
-    // (which their heights move) goes to its end.
+    // (which their heights move) goes to its end before fading in.
     this.dirtyState = false;
     this.drawDock();
     this.onState(this.c, this.surface);
     this.stickToEnd();
+    this.drawLatest();
+    this.feed.classList.remove("loading");
     const g = this.ghost;
     this.ghost = null;
     if (!g) return;
@@ -1153,13 +1167,14 @@ export class ChatView {
     this.ext.line?.(l, this.c);
     for (const k of ch.items) this.dirty.add(k);
     if (ch.state) this.dirtyState = true;
-    if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
-    // A held feed shows once the replay the hello promised has arrived
-    // (or the relay is gone: nothing more is coming).
+    // While held (swapping in), accumulate replay events in the model without
+    // intermediate DOM/layout flushes; reveal() builds the feed in one pass.
     if (this.holdTo !== null) {
       if (l.op === "hello") this.holdTo = Math.max(-1, (l as Extract<Line, { op: "hello" }>).next_seq - 1);
       if (l.op === "relay_gone" || (this.holdTo >= -1 && this.c.last >= this.holdTo)) this.reveal();
+      return;
     }
+    if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
   }
 
   /** Whether an entry stays outside a turn's folded activity row. */
@@ -1195,8 +1210,9 @@ export class ChatView {
   }
 
   /** Draw what changed since the last frame, keeping the feed at its end
-   *  when it was there. */
-  private flush(): void {
+   *  when it was there. `revealing` builds a held chat's feed in one pass
+   *  before reveal() updates the dock, rail and scroll position. */
+  private flush(revealing = false): void {
     this.frame = 0;
     const f = this.feed;
     // An entry already drawn redraws at most every REDRAW_MS: a long reply
@@ -1417,6 +1433,7 @@ export class ChatView {
         if (!this.frame) this.frame = requestAnimationFrame(() => this.flush());
       }, REDRAW_MS);
     }
+    if (revealing) return;
     // The status line's word follows the running tool, which a tool call or
     // result changes without changing the chat's state.
     const busy = this.c.running && !pinnedWaiting(this.c) ? busyWord(this.c) : "";
@@ -1429,7 +1446,6 @@ export class ChatView {
     if (this.pinned) this.stickToEnd();
     this.drawLatest();
     this.onState(this.c, this.surface);
-    if (this.revealDue) this.reveal();
   }
 
   /** Draw or update one non-activity entry node, patching it in place when

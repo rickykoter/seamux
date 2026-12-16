@@ -1601,15 +1601,15 @@ export class Sheet {
   /** `show`: "wake" or "plan" go to that tab even when the workspace is
    *  already up. `pane`: show that pane's terminal (a pane row on the board). */
   focusWorkspace(ws: string, show = "any", pane = ""): void {
-    if (ws !== this.workspace() || !this.active) {
+    const entering = ws !== this.workspace() || !this.active;
+    if (entering) {
       // From one workspace to another (not the first one shown): the pane
       // and its pages come in from the board's side.
       if (ws !== this.workspace() && this.workspace() && !this.el.hidden) slideIn(this.body, -12);
       if (ws !== this.workspace()) this.nav.clear();
-      this.enter({ workspace: ws });
+      this.enter({ workspace: ws }, true, pane);
       if (!this.active) this.select(WAKE);
-    }
-    if (pane) {
+    } else if (pane) {
       this.picked = pane;
       this.drawChat();
     }
@@ -1910,18 +1910,23 @@ export class Sheet {
   }
 
   /** Open the sheet for a place: another place starts its tabs afresh. */
-  private enter(place: { workspace?: string; dir?: string }, pick = true): void {
+  private enter(place: { workspace?: string; dir?: string }, pick = true, pane = ""): void {
     // The same workspace is the same place, however a caller names it.
     const where = () => this.workspace() || this.dir();
     const was = this.el.hidden ? null : where();
     this.place = place;
     if (was !== where()) this.reset();
+    if (pane) this.picked = pane;
+    this.el.hidden = false;
+    // Sync tabs and pick the initial tab before drawChat() so fold() does not
+    // transiently unfold the side column while this.active is "" (which would
+    // squish the outgoing chat before takeGhost() snapshots it).
+    this.body.classList.toggle("with-chat", !!this.tile());
+    this.syncTabs();
+    if (pick) this.pickTab();
     this.drawChat();
     this.drawKin();
     this.say.textContent = "";
-    this.el.hidden = false;
-    this.syncTabs();
-    if (pick) this.pickTab();
   }
 
   /** Remember these pages as seen; return the ones that were not. The first

@@ -76,6 +76,8 @@ type Card = {
   /** A revert or its undo is being asked about (confirm) or done (busy). */
   confirm: "" | "revert" | "undo";
   busy: boolean;
+  /** Whether the file list below the header is expanded (collapsed at start). */
+  open: boolean;
 };
 
 /** Lines picked in one file of one card, from i to j (either order). */
@@ -878,7 +880,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     }
     let card = cards.get(it.key);
     if (!card) {
-      card = { scope: "turn", commit: "", answer: null, loading: false, error: "", reviewing: false, commits: [], shown: false, kept: new Map(), reverted: false, confirm: "", busy: false };
+      card = { scope: "turn", commit: "", answer: null, loading: false, error: "", reviewing: false, commits: [], shown: false, kept: new Map(), reverted: false, confirm: "", busy: false, open: false };
       cards.set(it.key, card);
     }
     const st = card;
@@ -888,11 +890,21 @@ export function chatTurns(host: ChatHost): ChatExt {
     if (!st.shown && !st.error && (!st.answer || !st.answer.files.length)) return none();
     st.shown = true;
 
-    const box = el("section", `turn-diff${st.reverted ? " reverted" : ""}`);
+    const box = el("section", `turn-diff${st.reverted ? " reverted" : ""}${st.open ? " open" : ""}`);
     box.setAttribute("aria-label", "Changes");
     const head = el("div", "turn-diff-head");
     const files = st.answer?.files ?? [];
-    head.append(icon(DIFF_ICON), el("span", "turn-diff-t", st.answer ? statLine(files) : st.loading ? "Reading the changes…" : "Changes"));
+    const bodyId = `turn-diff-body-${it.key}`.replace(/[^A-Za-z0-9_-]/g, "_");
+    const toggle = button("turn-diff-toggle", "", "turn-toggle", st.open ? "Hide changed files" : "Show changed files");
+    toggle.setAttribute("aria-expanded", String(st.open));
+    toggle.setAttribute("aria-controls", bodyId);
+    toggle.append(icon(DIFF_ICON), el("span", "turn-diff-t", st.answer ? statLine(files) : st.loading ? "Reading the changes…" : "Changes"));
+    toggle.addEventListener("click", () => {
+      st.open = !st.open;
+      if (!st.open && sel?.key === it.key) sel = null;
+      host.redraw(it.key);
+    });
+    head.append(toggle);
     if (st.reverted) head.append(el("span", "turn-tag", "Reverted"));
 
     const pick = el("select", "turn-pick");
@@ -911,6 +923,7 @@ export function chatTurns(host: ChatHost): ChatExt {
       st.answer = null;
       st.error = "";
       st.confirm = "";
+      st.open = true;
       if (sel?.key === it.key) sel = null;
       load(it.key, s, st, c);
       host.redraw(it.key);
@@ -930,6 +943,7 @@ export function chatTurns(host: ChatHost): ChatExt {
       cm.addEventListener("change", () => {
         st.commit = cm.value;
         st.answer = null;
+        st.open = true;
         if (sel?.key === it.key) sel = null;
         load(it.key, s, st, c);
         host.redraw(it.key);
@@ -1011,36 +1025,45 @@ export function chatTurns(host: ChatHost): ChatExt {
       });
       p.append(again);
       box.append(p);
-    } else if (st.loading && !st.answer) box.append(el("p", "turn-note", "Reading the changes…"));
-    else if (st.answer && !files.length) box.append(el("p", "turn-note", "No changes here."));
-    else if (st.answer) {
-      const stats = new Map(files.map((f) => [f.path, f]));
-      const list = el("div", "turn-files");
-      for (const fp of parsePatch(st.answer.patch)) {
-        const f = stats.get(fp.path);
-        const ok = `${it.key}\n${fp.path}`;
-        const d = el("details", "turn-file");
-        d.open = opened.has(ok);
-        const sum = el("summary");
-        sum.dataset.k = `turn-file:${fp.path}`;
-        sum.append(el("span", "turn-path", fp.from ? `${fp.from} → ${fp.path}` : fp.path));
-        if (fp.binary || f?.binary) sum.append(el("span", "turn-n", "binary"));
-        else if (f) sum.append(el("span", "turn-n add", `+${f.add}`), el("span", "turn-n del", `−${f.del}`));
-        d.append(sum);
-        if (d.open) d.append(fileBody(it.key, fp));
-        d.addEventListener("toggle", () => {
-          if (d.open) {
-            opened.add(ok);
-            if (d.children.length === 1) d.append(fileBody(it.key, fp));
-          } else {
-            opened.delete(ok);
-            if (sel && sel.key === it.key && sel.path === fp.path) sel = null;
-          }
-        });
-        list.append(d);
+    } else if (st.open) {
+      if (st.loading && !st.answer) {
+        const note = el("p", "turn-note", "Reading the changes…");
+        note.id = bodyId;
+        box.append(note);
+      } else if (st.answer && !files.length) {
+        const note = el("p", "turn-note", "No changes here.");
+        note.id = bodyId;
+        box.append(note);
+      } else if (st.answer) {
+        const stats = new Map(files.map((f) => [f.path, f]));
+        const list = el("div", "turn-files");
+        list.id = bodyId;
+        for (const fp of parsePatch(st.answer.patch)) {
+          const f = stats.get(fp.path);
+          const ok = `${it.key}\n${fp.path}`;
+          const d = el("details", "turn-file");
+          d.open = opened.has(ok);
+          const sum = el("summary");
+          sum.dataset.k = `turn-file:${fp.path}`;
+          sum.append(el("span", "turn-path", fp.from ? `${fp.from} → ${fp.path}` : fp.path));
+          if (fp.binary || f?.binary) sum.append(el("span", "turn-n", "binary"));
+          else if (f) sum.append(el("span", "turn-n add", `+${f.add}`), el("span", "turn-n del", `−${f.del}`));
+          d.append(sum);
+          if (d.open) d.append(fileBody(it.key, fp));
+          d.addEventListener("toggle", () => {
+            if (d.open) {
+              opened.add(ok);
+              if (d.children.length === 1) d.append(fileBody(it.key, fp));
+            } else {
+              opened.delete(ok);
+              if (sel && sel.key === it.key && sel.path === fp.path) sel = null;
+            }
+          });
+          list.append(d);
+        }
+        box.append(list);
+        if (st.answer.cut) box.append(el("p", "turn-note", "The diff is cut here: Review in Lookout shows all of it."));
       }
-      box.append(list);
-      if (st.answer.cut) box.append(el("p", "turn-note", "The diff is cut here: Review in Lookout shows all of it."));
     }
     return box;
   };
