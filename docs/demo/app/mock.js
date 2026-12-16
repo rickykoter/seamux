@@ -1695,7 +1695,8 @@ const CHAT_SHIP = chatTurn("sh", [
   ["sh-p", "Bash", { command: "gh pr create --fill" }, prUrl(46)],
 ], "The plan is delivered and PR #46 is open; its watch is on it.");
 // ?chat=long: twelve turns. "prefer-const" is only in the lint's folded
-// output, and "expired.test.js" fails in the second test run; the edits
+// output; the lint and the second test run fail (a FAIL first marks the
+// result an error); the edits
 // touch web/checkout/route.js and web/receipt.ts.
 const longTurn = (id, calls, text, think = "") => [
   { kind: "message_start", message_id: `${id}0` },
@@ -1708,7 +1709,7 @@ const chatLongHistory = () => [
     ["l1-g", "Grep", { pattern: "statusText", path: `${UI_TREE}/web` }, "web/checkout/route.js:17:    error: res.statusText"],
   ], "From **route.js**: it passes the response's status text, not the server's reason.")],
   ["Run the lint.", longTurn("l2", [
-    ["l2-l", "Bash", { command: "npm run lint" }, "> web@1.0.0 lint\n> eslint web\n\nFAIL: web/checkout/route.js:18 prefer-const\n  'error' is never reassigned. Use 'const' instead."],
+    ["l2-l", "Bash", { command: "npm run lint" }, "FAIL: web/checkout/route.js:18 prefer-const\n  'error' is never reassigned. Use 'const' instead.\n\n1 problem (1 error, 0 warnings)"],
   ], "The lint failed on one line in route.js.")],
   ["Fix that and pass the reason through.", longTurn("l3", [
     ["l3-e", "Edit", { file_path: `${UI_TREE}/web/checkout/route.js`, old_string: "let error = res.statusText", new_string: "const error = body.reason ?? res.statusText" }, "The file has been updated."],

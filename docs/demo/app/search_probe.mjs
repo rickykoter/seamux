@@ -158,6 +158,47 @@ try {
   await bar.locator(".chat-find-opt", { has: page.locator("svg") }).click();
   check(await bar.locator(".chat-find-list").isHidden(), "the list hides again");
 
+  // Search types: chips and prefixes.
+  const chip = (id) => bar.locator(`.chat-find-chip[data-chip="${id}"]`);
+  const lit = async () => (await bar.locator('.chat-find-chip[aria-checked="true"]').getAttribute("data-chip"));
+  await q.fill("auth");
+  await sleep(300);
+  check((await lit()) === "all" && (await bar.locator(".chat-find-chip").count()) === 7, "seven chips, All lit for a plain query");
+  const allAuth = await count.textContent();
+  await chip("you").click();
+  await sleep(300);
+  check((await q.inputValue()) === "you: auth" && (await lit()) === "you", "the You chip writes you: and lights", await q.inputValue());
+  check((await count.textContent()) === "1 of 1", "only the prompt that says auth", await count.textContent());
+  check(await q.evaluate((e) => e === document.activeElement), "focus stays in the query after a chip");
+  await chip("claude").click();
+  await sleep(300);
+  check((await q.inputValue()) === "claude: auth" && /of 2$/.test(await count.textContent()), "Claude swaps the prefix: one reply says auth twice", [await q.inputValue(), await count.textContent()]);
+  await chip("all").click();
+  await sleep(300);
+  check((await q.inputValue()) === "auth" && (await count.textContent()) === allAuth, "All takes the prefix away", await q.inputValue());
+  await q.fill("file:route.js");
+  await sleep(300);
+  check((await lit()) === "tools" && /of 2$/.test(await count.textContent()), "file:route.js lights Tools and lists the two edits of it", [await lit(), await count.textContent()]);
+  await q.fill("bash: npm test");
+  await sleep(300);
+  check((await lit()) === "tools" && /of 3$/.test(await count.textContent()), "bash: finds the three test runs", await count.textContent());
+  await chip("errors").click();
+  await sleep(400);
+  check((await q.inputValue()) === "is:error npm test" && (await count.textContent()) === "1 of 1", "Errors keeps the words: the failed test run", [await q.inputValue(), await count.textContent()]);
+  await q.fill("is:error");
+  await sleep(400);
+  const errs = await count.textContent();
+  check(/of 2$/.test(errs), "is:error alone lists the failed lint and test", errs);
+  s = await page.evaluate(() => ({ on: document.querySelectorAll(".chat-view .chat-find-on").length }));
+  check(s.on === 1, "a listed entry is outlined, having no words to paint", s);
+  await q.fill("thinking: half-cent");
+  await sleep(400);
+  check((await lit()) === "thinking" && (await count.textContent()) === "1 of 1", "thinking: finds the folded thought", await count.textContent());
+  await chip("shell").click();
+  await sleep(300);
+  check((await count.textContent()) === "No results", "Shell: no command-mode runs in this chat", await count.textContent());
+  await chip("all").click();
+
   // Esc closes, clears, and gives focus back.
   await q.press("Escape");
   await sleep(200);

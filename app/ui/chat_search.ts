@@ -11,8 +11,8 @@
 // options, Esc closes and gives focus back.
 import { endText, noteText, questionsOf, toolSummary, type FeedUnit } from "./chat_model";
 import {
-  countText, docsOf, keepCurrent, nthIndex, readOpts, search, snippet, toggleOpt,
-  type Doc, type Hit, type Opts, type Result,
+  chipOf, countText, docsOf, find, keepCurrent, nthIndex, readOpts, snippet, toggleOpt, withChip, CHIPS,
+  type ChipId, type Doc, type Hit, type Opts, type Result,
 } from "./chat_search_model";
 import "./chat_search.css";
 
@@ -117,6 +117,9 @@ export class ChatSearch {
   private err = el("div", "chat-find-err");
   private list = el("ol", "chat-find-list");
   private listBtn: HTMLButtonElement;
+  /** The search types: one chip on at a time, All by default. */
+  private chips = el("div", "chat-find-chips");
+  private chipBtns = new Map<ChipId, HTMLButtonElement>();
   private optBtns = new Map<keyof Opts, HTMLButtonElement>();
   private opts: Opts;
   private showList: boolean;
@@ -188,13 +191,28 @@ export class ChatSearch {
     this.list.hidden = true;
     this.list.setAttribute("role", "listbox");
     this.list.setAttribute("aria-label", "Matches");
-    this.el.append(row, this.err, this.list);
+    this.chips.setAttribute("role", "radiogroup");
+    this.chips.setAttribute("aria-label", "Search in");
+    for (const c of CHIPS) {
+      const b = el("button", "chat-find-chip", c.label);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.dataset.chip = c.id;
+      b.title = c.prefix ? `Only ${c.label.toLowerCase()} (${c.prefix.trim()})` : "Everything";
+      b.addEventListener("click", () => this.pickChip(c.id));
+      this.chipBtns.set(c.id, b);
+      this.chips.append(b);
+    }
+    this.chips.append(el("span", "chat-find-hint", "or type bash:, file:, web:, tool:Name"));
+    this.el.append(row, this.chips, this.err, this.list);
     this.syncOpts();
+    this.syncChip();
     // What floats over the feed's top corner (the share chip) moves below
     // the bar while it shows: share.css places it by this.
     new ResizeObserver(() => this.placeBelow()).observe(this.el);
 
     this.q.addEventListener("input", () => {
+      this.syncChip();
       clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.run(true), TYPE_MS);
     });
@@ -241,6 +259,7 @@ export class ChatSearch {
     this.el.hidden = false;
     const sel = String(window.getSelection() ?? "").trim();
     if (sel && sel.length < 80 && !sel.includes("\n") && !this.el.contains(was)) this.q.value = sel;
+    this.syncChip();
     this.q.focus();
     this.q.select();
     this.run(true);
@@ -292,6 +311,21 @@ export class ChatSearch {
     this.run(true);
   }
 
+  /** Chip `id`: its prefix in place of the query's, and search again. */
+  private pickChip(id: ChipId): void {
+    this.q.value = withChip(this.q.value, id);
+    this.syncChip();
+    this.q.focus();
+    this.q.setSelectionRange(this.q.value.length, this.q.value.length);
+    this.run(true);
+  }
+
+  /** The chip the query's prefix names, lit. */
+  private syncChip(): void {
+    const on = chipOf(this.q.value);
+    for (const [id, b] of this.chipBtns) b.setAttribute("aria-checked", id === on ? "true" : "false");
+  }
+
   private setList(on: boolean): void {
     this.showList = on;
     localStorage.setItem(LIST_KEY, on ? "1" : "0");
@@ -312,7 +346,7 @@ export class ChatSearch {
     const was = this.cur >= 0 ? this.res.hits[this.cur] ?? null : null;
     this.docs = docsOf(this.host.units(), { toolSummary, endText, noteText, questionsOf });
     this.order = new Map(this.docs.map((d, i) => [d.key, i]));
-    this.res = search(this.docs, q, this.opts);
+    this.res = find(this.docs, q, this.opts);
     this.err.hidden = !this.res.error;
     this.err.textContent = this.res.error;
     this.q.classList.toggle("bad", !!this.res.error);
@@ -422,6 +456,8 @@ export class ChatSearch {
     // A subagent's step lands on its card: look for the text, any copy.
     const own = h.doc.target === h.doc.key;
     for (const [s, e] of h.spans) {
+      // A listed entry (a prefix alone) has nothing to paint: it is outlined.
+      if (e <= s) return [];
       const said = h.doc.text.slice(s, e);
       let at = nthIndex(m.text, said, own ? h.n : 0, this.opts.c);
       if (at < 0 && own && h.n) at = nthIndex(m.text, said, 0, this.opts.c);

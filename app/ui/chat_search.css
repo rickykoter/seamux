@@ -4,16 +4,23 @@
    current one is brighter. Colours are the theme's tokens. */
 .chat-find { flex: none; padding: 6px var(--chat-gutter); border-bottom: 1px solid var(--ef-line); background: var(--ef-bg1); display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-2); }
 .chat-find[hidden] { display: none; }
-.chat-find-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* In a narrow pane the buttons wrap under the query rather than run off. */
+.chat-find-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .chat-find-lens { display: inline-flex; color: var(--ef-text-faint); margin-right: 2px; }
-.chat-find-q { flex: 1 1 auto; min-width: 80px; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl, 6px); background: var(--ef-bg); color: var(--ef-text); font: inherit; outline: none; }
+.chat-find-q { flex: 1 1 180px; min-width: 120px; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl, 6px); background: var(--ef-bg); color: var(--ef-text); font: inherit; outline: none; }
 .chat-find-q:focus-visible { border-color: var(--role-focus); box-shadow: 0 0 0 2px color-mix(in oklab, var(--role-focus) 25%, transparent); }
 .chat-find-q.bad { border-color: var(--ef-bad); }
 .chat-find-opt, .chat-find-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; box-sizing: border-box; padding: 0 5px; border: 1px solid transparent; border-radius: var(--r-ctl, 6px); background: none; color: var(--ef-text-dim); font: 600 var(--fs-1)/1 var(--ef-mono); cursor: pointer; }
 .chat-find-opt:hover, .chat-find-btn:hover { background: var(--ef-bg2); color: var(--ef-text); }
 .chat-find-opt[aria-pressed="true"] { background: var(--ef-bg-blue); border-color: color-mix(in oklab, var(--ef-accent) 50%, transparent); color: var(--ef-text-accent); }
 .chat-find-opt:focus-visible, .chat-find-btn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
-.chat-find-n { flex: none; min-width: 64px; padding: 0 4px; text-align: center; color: var(--ef-text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-find-n { flex: none; min-width: 56px; margin-left: auto; padding: 0 4px; text-align: center; color: var(--ef-text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-find-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-left: 22px; }
+.chat-find-chip { height: 22px; padding: 0 9px; border: 1px solid var(--ef-line2); border-radius: 11px; background: none; color: var(--ef-text-dim); font: inherit; font-size: var(--fs-1); cursor: pointer; }
+.chat-find-chip:hover { background: var(--ef-bg2); color: var(--ef-text); }
+.chat-find-chip[aria-checked="true"] { background: var(--ef-bg-blue); border-color: color-mix(in oklab, var(--ef-accent) 55%, transparent); color: var(--ef-text-accent); }
+.chat-find-chip:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+.chat-find-hint { margin-left: 6px; color: var(--ef-text-faint); font-size: var(--fs-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .chat-find-err { color: var(--ef-text-bad); font: var(--fs-1)/1.3 var(--ef-mono); white-space: pre-wrap; }
 .chat-find-err[hidden] { display: none; }
 .chat-find-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; border-top: 1px solid var(--ef-line); }
@@ -41,5 +48,6 @@
 
 :root[data-density="touch"] .chat-find-q { height: var(--tap); }
 :root[data-density="touch"] :is(.chat-find-opt, .chat-find-btn) { min-width: var(--tap); height: var(--tap); }
+:root[data-density="touch"] .chat-find-chip { height: var(--tap); padding: 0 14px; border-radius: calc(var(--tap) / 2); }
 :root[data-density="touch"] .chat-find-list li { min-height: var(--tap); align-items: center; }
 :root[data-density="compact"] .chat-find { padding-top: 4px; padding-bottom: 4px; }

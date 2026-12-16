@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { apply, endText, fresh, groupTurns, noteText, questionsOf, toolSummary, type Chat, type Ev } from "./chat_model.ts";
 import {
+  chipOf, find, inScope, parseQuery, withChip, CHIPS,
   countText, docsOf, keepCurrent, nthIndex, readOpts, search, snippet, toggleOpt,
   FUZZY_CAP, HIT_CAP, NO_OPTS, TEXT_CAP, type Doc, type Opts,
 } from "./chat_search_model.ts";
@@ -178,6 +179,54 @@ function lintChat(): Chat {
   ok("snippet: where says the turn and the tool", s.where === "Turn 1 · Bash · npm run lint", s.where);
   ok("snippet: the match is marked", s.parts.some((p) => p.mark && p.t === "prefer-const"));
   ok("snippet: whitespace is flattened", s.parts.every((p) => !p.t.includes("\n")));
+}
+
+// ---- search types: prefixes and chips ----
+{
+  const p = (q: string) => { const r = parseQuery(q); return [r.scope, r.arg, r.rest]; };
+  ok("parse: no prefix", JSON.stringify(p("npm test")) === JSON.stringify([null, "", "npm test"]));
+  ok("parse: you: and words", JSON.stringify(p("you: auth")) === JSON.stringify(["you", "", "auth"]), p("you: auth"));
+  ok("parse: a word stuck to the prefix is the query", JSON.stringify(p("bash:npm test")) === JSON.stringify(["bash", "", "npm test"]), p("bash:npm test"));
+  ok("parse: tool: takes a name", JSON.stringify(p("tool:Read auth")) === JSON.stringify(["tool", "Read", "auth"]), p("tool:Read auth"));
+  ok("parse: file: takes a path part", JSON.stringify(p("file:route.js")) === JSON.stringify(["file", "route.js", ""]), p("file:route.js"));
+  ok("parse: is:error alone", JSON.stringify(p("is:error")) === JSON.stringify(["error", "", ""]));
+  ok("parse: a prefix is case-blind", p("You: x")[0] === "you");
+  ok("parse: a prefix later in the query is just words", p("find you: here")[0] === null);
+
+  ok("chip: none is All", chipOf("auth") === "all");
+  ok("chip: bash:, file:, web: and tool: light Tools", ["bash: x", "file:a", "web:", "tool:Read"].every((q) => chipOf(q) === "tools"));
+  ok("chip: is:error lights Errors", chipOf("is:error lint") === "errors");
+  ok("chips: seven, All first", CHIPS.length === 7 && CHIPS[0].id === "all");
+  ok("withChip: adds a prefix", withChip("auth", "you") === "you: auth");
+  ok("withChip: swaps a prefix", withChip("claude: auth", "errors") === "is:error auth");
+  ok("withChip: All takes it away", withChip("bash: npm test", "all") === "npm test");
+  ok("withChip: alone leaves room to type", withChip("", "shell") === "shell: ");
+  ok("withChip: swaps tool:'s name away too", withChip("tool:Read auth", "claude") === "claude: auth");
+
+  const d = docs(lintChat());
+  const kinds = (q: string) => find(d, q, opts()).hits.map((h) => h.doc.kind).join(" ");
+  ok("you: only prompts", kinds("you: auth") === "you", kinds("you: auth"));
+  ok("claude: only replies", find(d, "claude: auth", opts()).hits.every((h) => h.doc.kind === "claude"));
+  ok("bash: only Bash calls", find(d, "bash: lint", opts()).hits.every((h) => h.doc.tool === "Bash") && find(d, "bash: lint", opts()).hits.length === 1);
+  ok("tool:Edit lists each edit", find(d, "tool:Edit", opts()).hits.length === 1 && find(d, "tool:edit", opts()).hits.length === 1);
+  const fr = find(d, "file:route.js", opts());
+  ok("file: lists every call on that file, its path marked", fr.hits.length === 1 && fr.hits[0].doc.key === "tool:t-edit" && fr.hits[0].doc.text.slice(...fr.hits[0].spans[0]) === "route.js", fr.hits.map((h) => h.doc.key));
+  ok("file: with words matches inside those calls", find(d, "file:route.js const", opts()).hits.length === 1 && find(d, "file:route.js lint", opts()).hits.length === 0);
+  const er = find(d, "is:error", opts());
+  ok("is:error lists the failed lint", er.hits.length === 1 && er.hits[0].doc.key === "tool:t-lint");
+  ok("a listed entry's snippet is its opening words", snippet(er.hits[0]).parts.length === 1 && !snippet(er.hits[0]).parts[0].mark);
+  ok("count: a listed scope counts its entries", countText(er, 0, "is:error") === "1 of 1");
+  ok("thinking: and shell: find nothing here", find(d, "thinking:", opts()).hits.length === 0 && find(d, "shell:", opts()).hits.length === 0);
+  ok("a scope with options: regex inside you:", find(d, "you: ^now", opts({ r: true })).hits.length === 1);
+
+  const web = play([e({ kind: "sent", id: "w", text: "look it up" }), e({ kind: "message_start", message_id: "mw" }),
+    e({ kind: "tool_call", id: "w1", name: "WebFetch", input: { url: "https://example.com/docs", prompt: "find the limit" }, message_id: "mw" }),
+    e({ kind: "tool_result", tool_use_id: "w1", content: "The limit is 10." })]);
+  ok("web: WebFetch and WebSearch", find(docs(web), "web:", opts()).hits.length === 1 && find(docs(web), "web: limit", opts()).hits.length === 2);
+  const sh = { ...docs(web)[0], kind: "shell" as const, error: true };
+  ok("inScope: shell and errors", inScope(sh, "shell") && inScope(sh, "error") && !inScope(sh, "you"));
+  const sub = docs(play(golden("subagent")));
+  ok("tool:<name> reaches a subagent's own steps", sub.filter((x) => x.target !== x.key).every((x) => !inScope(x, "tool", "nope")));
 }
 
 // ---- caps and speed ----

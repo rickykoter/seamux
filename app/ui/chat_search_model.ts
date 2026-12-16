@@ -275,6 +275,100 @@ function fuzzy(docs: Doc[], q: string, o: Opts): Result {
   return { hits: hits.slice(0, FUZZY_CAP), error: "", capped: hits.length > FUZZY_CAP };
 }
 
+// ---- search types: chips and query prefixes ----
+
+/** A search type: what a query's prefix or a chip narrows it to. */
+export type Scope = "you" | "claude" | "thinking" | "tool" | "bash" | "file" | "web" | "shell" | "error";
+
+/** The chips on the bar's second line, in order, and the prefix each writes. */
+export const CHIPS = [
+  { id: "all", label: "All", prefix: "" },
+  { id: "you", label: "You", prefix: "you:" },
+  { id: "claude", label: "Claude", prefix: "claude:" },
+  { id: "thinking", label: "Thinking", prefix: "thinking:" },
+  { id: "tools", label: "Tools", prefix: "tool:" },
+  { id: "shell", label: "Shell", prefix: "shell:" },
+  { id: "errors", label: "Errors", prefix: "is:error" },
+] as const;
+export type ChipId = (typeof CHIPS)[number]["id"];
+
+/** Each prefix's scope; tool: and file: take an argument after the colon. */
+const PREFIXES: Record<string, Scope> = {
+  "you:": "you", "claude:": "claude", "thinking:": "thinking", "tool:": "tool", "bash:": "bash",
+  "file:": "file", "web:": "web", "shell:": "shell", "is:error": "error",
+};
+const CHIP_OF: Record<Scope, ChipId> = {
+  you: "you", claude: "claude", thinking: "thinking", tool: "tools", bash: "tools", file: "tools", web: "tools", shell: "shell", error: "errors",
+};
+const WEB_TOOLS = new Set(["WebFetch", "WebSearch"]);
+
+/** A query read for its prefix: the scope, the argument written after
+ *  tool: or file:, the words left to search, and the prefix as typed. */
+export type Parsed = { scope: Scope | null; arg: string; rest: string; head: string };
+
+export function parseQuery(q: string): Parsed {
+  const m = /^\s*(you:|claude:|thinking:|tool:|bash:|file:|web:|shell:|is:error)(\S*)(?:\s+|$)/i.exec(q);
+  if (!m) return { scope: null, arg: "", rest: q, head: "" };
+  const p = m[1].toLowerCase();
+  const scope = PREFIXES[p];
+  // Only tool: and file: take an argument; on the others it is the query.
+  const takes = scope === "tool" || scope === "file";
+  const rest = takes ? q.slice(m[0].length) : (m[2] + (m[0].length < q.length ? " " + q.slice(m[0].length) : "")).trim();
+  return { scope, arg: takes ? m[2] : "", rest: takes ? rest : rest, head: takes ? m[1] + m[2] : m[1] };
+}
+
+/** The chip a query lights: All without a prefix. */
+export function chipOf(q: string): ChipId {
+  const p = parseQuery(q);
+  return p.scope ? CHIP_OF[p.scope] : "all";
+}
+
+/** The query with chip `id`'s prefix in place of the one it had (All
+ *  takes it away); the words after it stay. */
+export function withChip(q: string, id: ChipId): string {
+  const p = parseQuery(q);
+  const rest = p.scope ? p.rest : q.trim();
+  const prefix = CHIPS.find((c) => c.id === id)?.prefix ?? "";
+  return prefix ? (rest ? `${prefix} ${rest}` : `${prefix} `) : rest;
+}
+
+/** Whether `d` is in a scope (with tool:'s or file:'s argument). */
+export function inScope(d: Doc, scope: Scope | null, arg = ""): boolean {
+  const a = arg.toLowerCase();
+  switch (scope) {
+    case null: return true;
+    case "you": return d.kind === "you";
+    case "claude": return d.kind === "claude";
+    case "thinking": return d.kind === "thinking";
+    case "tool": return d.kind === "tool" && (!a || d.tool.toLowerCase() === a);
+    case "bash": return d.kind === "tool" && d.tool === "Bash";
+    case "web": return d.kind === "tool" && WEB_TOOLS.has(d.tool);
+    case "file": return d.kind === "tool" && d.files.some((f) => f.toLowerCase().includes(a));
+    case "shell": return d.kind === "shell";
+    case "error": return d.error;
+  }
+}
+
+/** The bar's search: a prefix narrows the entries, the rest is matched in
+ *  them. A prefix with nothing after it lists its whole scope: each entry
+ *  once, with file:'s path marked. */
+export function find(docs: Doc[], q: string, o: Opts): Result {
+  const p = parseQuery(q);
+  if (!p.scope) return search(docs, q, o);
+  const scoped = docs.filter((d) => inScope(d, p.scope, p.arg));
+  if (p.rest.trim()) return search(scoped, p.rest.trim(), o);
+  const hits: Hit[] = [];
+  for (const d of scoped.slice(0, HIT_CAP)) {
+    let span: [number, number] = [0, 0];
+    if (p.scope === "file" && p.arg) {
+      const at = d.text.toLowerCase().indexOf(p.arg.toLowerCase());
+      if (at >= 0) span = [at, at + p.arg.length];
+    }
+    hits.push({ doc: d, spans: [span], score: 0, n: 0 });
+  }
+  return { hits, error: "", capped: scoped.length > HIT_CAP };
+}
+
 /** Which hit of `hits` stands for `was` after a search ran again: the same
  *  entry and start, else the first one after it in feed order (fuzzy: the
  *  same entry), else -1. */
@@ -304,6 +398,12 @@ export function snippet(h: Hit, before = 40, after = 60): { where: string; parts
   const first = h.spans[0], last = h.spans[h.spans.length - 1];
   const a = Math.max(0, first[0] - before), z = Math.min(t.length, last[1] + after);
   const parts: { t: string; mark: boolean }[] = [];
+  const where = h.doc.turnNo ? `Turn ${h.doc.turnNo} · ${h.doc.label}` : h.doc.label;
+  // A listed entry (a prefix alone): its opening words, nothing marked.
+  if (first[1] === first[0] && h.spans.length === 1) {
+    const head = t.replace(/\s+/g, " ").trim();
+    return { where, parts: [{ t: head.length > 100 ? head.slice(0, 100) + "…" : head, mark: false }] };
+  }
   const flat = (s: string) => s.replace(/\s+/g, " ");
   if (a > 0) parts.push({ t: "…", mark: false });
   let at = a;
@@ -314,7 +414,6 @@ export function snippet(h: Hit, before = 40, after = 60): { where: string; parts
     at = e;
   }
   parts.push({ t: flat(t.slice(at, z)) + (z < t.length ? "…" : ""), mark: false });
-  const where = h.doc.turnNo ? `Turn ${h.doc.turnNo} · ${h.doc.label}` : h.doc.label;
   return { where, parts };
 }
 
