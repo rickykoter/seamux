@@ -22,7 +22,7 @@ then serve the folder: `python3 -m http.server -d site`.
 | `humanize.mp4` | humanize up close | 41 s |
 | `board.mp4` | The board | 48 s |
 | `where.mp4` | Where it runs | 62 s |
-| `proof.mp4` | How it knows it's done, the prime feature, in its own section under the hero | 326 s |
+| `proof.mp4` | How it knows it's done, in its own section under the hero | 326 s |
 
 The install section ends with an "adopting" card: a prompt to hand to an agent
 and links to `ADOPTING.md` and each plugin's guide on GitHub (`blob/main`, so

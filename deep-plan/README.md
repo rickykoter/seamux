@@ -319,7 +319,7 @@ lists the same checks with `run checks` and `variant ready` buttons.
 
 ### Scenarios: a judge that uses the change
 
-[![the film's title card: How it knows it's done. Scenarios, evidence and policy in deep-plan](../docs/img/film/proof.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/proof.mp4)
+[![How it knows it's done: the judge's own recording of a checkout run, with its screenshots and log](../docs/img/film/proof.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/proof.mp4)
 
 **How it knows it's done** (5 min 26 s). Click the poster to play it. A technical walk through sealed scenarios, the evidence a pass has to leave, and the policy that decides how far a change goes without a person.
 
