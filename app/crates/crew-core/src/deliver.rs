@@ -161,7 +161,7 @@ impl Conn {
         let w = UnixStream::connect(sock).map_err(|e| format!("the chat's relay does not answer ({}): {e}", sock.display()))?;
         w.set_read_timeout(Some(WAIT)).map_err(|e| e.to_string())?;
         w.set_write_timeout(Some(WAIT)).map_err(|e| e.to_string())?;
-        let r = BufReader::new(w.try_clone().map_err(|e| e.to_string())?);
+        let r = BufReader::with_capacity(1 << 16, w.try_clone().map_err(|e| e.to_string())?);
         let mut c = Conn { w, r, hello: Value::Null };
         let mut hi = json!({"op": "hello", "client": client, "role": if full { "full" } else { "read" }});
         for (k, v) in extra.as_object().into_iter().flatten() {
@@ -188,6 +188,22 @@ impl Conn {
 
     fn write(&mut self, v: &Value) -> Result<(), String> {
         writeln!(self.w, "{v}").map_err(|e| format!("the chat's relay: {e}"))
+    }
+
+    /// Whether more of the stream is here already, or comes within `d`.
+    /// Nothing is read off it: the next `line` gets what came.
+    pub fn more_within(&mut self, d: Duration) -> bool {
+        if !self.r.buffer().is_empty() {
+            return true;
+        }
+        let s = self.r.get_ref();
+        let was = s.read_timeout().ok().flatten();
+        if s.set_read_timeout(Some(d)).is_err() {
+            return true;
+        }
+        let got = matches!(self.r.fill_buf(), Ok(b) if !b.is_empty());
+        let _ = self.r.get_ref().set_read_timeout(was);
+        got
     }
 
     /// The next line, parsed; Err at the end of the stream or past WAIT.

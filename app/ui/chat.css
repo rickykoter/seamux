@@ -36,6 +36,17 @@
   transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1), filter 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .chat-feed-ghost.leaving { opacity: 0; filter: blur(2px); }
+/* A swap that takes a while: the ghost gives way to the status line's boat,
+   larger, rocking on its sea over the feed until the new chat shows. */
+.chat-loading {
+  position: absolute; z-index: 1; left: 0; right: 0;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none; background: var(--ef-bg);
+  opacity: 0; transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.chat-loading.in { opacity: 1; }
+.chat-loading .chat-busy { flex-direction: column; gap: 10px; color: var(--ef-text-dim); font-size: var(--fs-2); }
+.chat-loading .chat-boat { width: 66px; height: 42px; }
 
 /* Each turn as one visual unit: tighter internal rhythm, clear separation
    between user-started turns without wrapping turns in nested boxes. */

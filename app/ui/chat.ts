@@ -50,6 +50,39 @@ function seaPhase(): string {
   return `${(-((performance.now() / 1000) % SEA_S)).toFixed(3)}s`;
 }
 
+/** The small boat rocking on a wave line: the status line's while a turn
+ *  runs, and the swap loader's, larger, while a chat loads. */
+function boatSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 22 14");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("chat-boat");
+  const hull = document.createElementNS(SVG, "g");
+  hull.classList.add("chat-boat-hull");
+  for (const [d, cls] of [["M11 1.5v7.5", "mast"], ["M11 2 16 8h-5z", "sail"], ["M10.4 3.5 6.5 8h3.9z", "jib"], ["M5 9.5h12l-2 2.5H7z", "body"]] as const) {
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    p.classList.add(`chat-boat-${cls}`);
+    hull.append(p);
+  }
+  // A crest every 11px (q then t: up, then the mirror down); it drifts
+  // one crest left a swell, so the loop has no seam.
+  const wave = document.createElementNS(SVG, "path");
+  wave.setAttribute("d", "M0 12.5q2.75-1.5 5.5 0t5.5 0 5.5 0 5.5 0 5.5 0 5.5 0");
+  wave.classList.add("chat-boat-wave");
+  svg.append(hull, wave);
+  return svg;
+}
+
+/** A word's letters, each riding the swell a beat after the one before. */
+function seaLetters(word: string): HTMLElement[] {
+  return [...word].map((ch, i) => {
+    const l = el("span", "chat-busy-c", ch);
+    l.style.setProperty("--i", String(i));
+    return l;
+  });
+}
+
 /** The chat view's one extension seam (ADR): each hook is
  *  called at one point, and does nothing when unset. */
 export interface ChatExt {
@@ -469,6 +502,10 @@ const SWAP_HOLD_MS = 400;
 const SWAP_REPLAY_MS = 2500;
 /** How long the outgoing chat's ghost takes to fade (chat.css). */
 const SWAP_OUT_MS = 160;
+/** A swap that takes longer than this trades the outgoing chat's ghost for
+ *  the loader (a boat on the sea). A quicker one only crossfades, so the
+ *  loader never flashes. */
+const LOADER_DELAY_MS = 150;
 const RETRY_FOR_MS = 30000;
 /** How long a chat that has not answered since it was shown (a new one,
  *  its relay still starting) is looked for before it reads as stopped. */
@@ -518,6 +555,11 @@ export class ChatView {
    *  (the hello's next_seq - 1); -2 before the hello, null when not held. */
   private holdTo: number | null = null;
   private holdTimer = 0;
+  /** The boat shown over the feed while a slow swap loads, and the timer
+   *  that brings it up. It stays through a second swap that follows the
+   *  first, and goes at the reveal. */
+  private loader: HTMLElement | null = null;
+  private loaderTimer = 0;
   private dock = el("div", "chat-dock");
   /** The oldest waiting card, pinned above the composer while it waits. */
   private pinEl = el("div", "chat-pin");
@@ -986,6 +1028,7 @@ export class ChatView {
     if (!swapping) {
       this.pinEl.hidden = true;
       this.pinEl.replaceChildren();
+      this.dropLoader();
     }
     this.feed.replaceChildren();
     this.dropGhost();
@@ -1068,6 +1111,57 @@ export class ChatView {
     this.floatEl.inert = true;
     clearTimeout(this.holdTimer);
     this.holdTimer = window.setTimeout(() => this.reveal(), SWAP_HOLD_MS);
+    if (!this.loader) {
+      clearTimeout(this.loaderTimer);
+      this.loaderTimer = window.setTimeout(() => this.showLoader(), LOADER_DELAY_MS);
+    }
+  }
+
+  /** The swap is taking a while: the outgoing chat's ghost fades and a boat
+   *  on the sea takes its place over the feed until the reveal. */
+  private showLoader(): void {
+    this.loaderTimer = 0;
+    const f = this.feed;
+    if (this.holdTo === null || this.loader || !f.isConnected) return;
+    const box = el("div", "chat-loading");
+    box.setAttribute("role", "status");
+    Object.assign(box.style, { top: `${f.offsetTop}px`, height: `${f.offsetHeight}px` });
+    const word = el("span", "chat-busy-w");
+    word.setAttribute("aria-hidden", "true");
+    word.style.setProperty("--sea", seaPhase());
+    word.append(...seaLetters("Loading…"));
+    const boat = boatSvg();
+    boat.style.setProperty("--sea", seaPhase());
+    const sea = el("span", "chat-busy");
+    sea.append(boat, word, el("span", "chat-sr", "Loading the chat"));
+    box.append(sea);
+    f.after(box);
+    this.loader = box;
+    // In next frame, so its fade-in runs from transparent.
+    requestAnimationFrame(() => box.classList.add("in"));
+    const g = this.ghost;
+    this.ghost = null;
+    if (g) this.fadeOut(g);
+  }
+
+  /** Take the loader away: faded at a reveal, at once otherwise. */
+  private dropLoader(fade = false): void {
+    clearTimeout(this.loaderTimer);
+    this.loaderTimer = 0;
+    const b = this.loader;
+    this.loader = null;
+    if (!b) return;
+    if (fade && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      b.classList.remove("in");
+      window.setTimeout(() => b.remove(), SWAP_OUT_MS + 40);
+    } else b.remove();
+  }
+
+  /** Fade an outgoing layer (a ghost) out, then remove it. */
+  private fadeOut(g: HTMLElement): void {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return g.remove();
+    g.classList.add("leaving");
+    window.setTimeout(() => g.remove(), SWAP_OUT_MS + 40);
   }
 
   private unhold(): void {
@@ -1104,12 +1198,10 @@ export class ChatView {
     this.stickToEnd();
     this.drawLatest();
     this.feed.classList.remove("loading");
+    this.dropLoader(true);
     const g = this.ghost;
     this.ghost = null;
-    if (!g) return;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return g.remove();
-    g.classList.add("leaving");
-    window.setTimeout(() => g.remove(), SWAP_OUT_MS + 40);
+    if (g) this.fadeOut(g);
   }
 
   /** Attach to the pane's relay: its kept events, then live ones. A relay
@@ -1166,6 +1258,12 @@ export class ChatView {
       return;
     }
     if (!l || typeof l !== "object") return;
+    // The app sends lines that arrive together (a replay) as one array.
+    if (Array.isArray(l)) {
+      const g = this.gen;
+      for (const x of l as unknown[]) if (g === this.gen) this.line(x);
+      return;
+    }
     if (l.op === "relay_gone") this.id = null;
     if (l.op === "hello") this.resuming = false;
     const ch = apply(this.c, l);
@@ -3085,40 +3183,16 @@ export class ChatView {
   private busyEl(c: Chat): HTMLElement {
     const word = busyWord(c);
     if (!this.busyS) {
-      const svg = document.createElementNS(SVG, "svg");
-      svg.setAttribute("viewBox", "0 0 22 14");
-      svg.setAttribute("aria-hidden", "true");
-      svg.classList.add("chat-boat");
-      const hull = document.createElementNS(SVG, "g");
-      hull.classList.add("chat-boat-hull");
-      for (const [d, cls] of [["M11 1.5v7.5", "mast"], ["M11 2 16 8h-5z", "sail"], ["M10.4 3.5 6.5 8h3.9z", "jib"], ["M5 9.5h12l-2 2.5H7z", "body"]] as const) {
-        const p = document.createElementNS(SVG, "path");
-        p.setAttribute("d", d);
-        p.classList.add(`chat-boat-${cls}`);
-        hull.append(p);
-      }
-      // A crest every 11px (q then t: up, then the mirror down); it drifts
-      // one crest left a swell, so the loop has no seam.
-      const wave = document.createElementNS(SVG, "path");
-      wave.setAttribute("d", "M0 12.5q2.75-1.5 5.5 0t5.5 0 5.5 0 5.5 0 5.5 0 5.5 0");
-      wave.classList.add("chat-boat-wave");
-      svg.append(hull, wave);
       this.busyW.setAttribute("aria-hidden", "true");
       this.busyS = el("span", "chat-busy");
-      this.busyS.append(svg, this.busyW, el("span", "chat-sr", "Working"));
+      this.busyS.append(boatSvg(), this.busyW, el("span", "chat-sr", "Working"));
     }
     // The word's letters ride the same swell, its crest running left as the
     // water does; rebuilt only when the word changes, in phase with the boat.
     if (this.busyW.dataset.w !== word) {
       this.busyW.dataset.w = word;
       this.busyW.style.setProperty("--sea", seaPhase());
-      this.busyW.replaceChildren(
-        ...[...`${word}…`].map((ch, i) => {
-          const l = el("span", "chat-busy-c", ch);
-          l.style.setProperty("--i", String(i));
-          return l;
-        }),
-      );
+      this.busyW.replaceChildren(...seaLetters(`${word}…`));
     }
     this.busyS.title = word === "Compacting" || c.status.startsWith("retrying") ? word : `Working: ${word.toLowerCase()}`;
     return this.busyS;
