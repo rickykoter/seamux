@@ -63,7 +63,24 @@ title card and the cue cards from `cards.mjs`.
 | `reel/record.mjs`, `take.md` | the README Tour's own scenes |
 | `app/` | the regatta app's pages in a browser with a mocked Tauri backend; `mock_probe.mjs` keeps the mock up with the app |
 | `board-preview.py` | the crew board from this checkout on a fixed cast |
-| `live/` | the README Tour's two videos: the real regatta app, filmed with live Claude sessions ([live/README.md](live/README.md)) |
+| `live/` | the first README Tour's two videos: the real regatta app, filmed with live Claude sessions ([live/README.md](live/README.md)). The Tour's six films replaced them; they are rendered outside git and published in the `site-media` release |
+
+## App screenshots
+
+`node docs/demo/app/shoot.mjs` takes every app view into `media/`: the
+Dock, the New workspace form (with and without Open as chat), Reclaim, the
+Wake, Lookout, the Bosun, the palette, and the chat panes (`chat-plan`,
+`chat-peer`, `chat-lanes`, `chat-ship`, `chat-drawer`) beside the same
+session as a terminal (`terminal-pair`). The chat views each load their own
+`?chat=` story from [app/mock.js](app/mock.js).
+
+The pages beside the terminal come from a real intent server. Stage a world
+(`bash docs/demo/stage.sh DIR`, then `source DIR/env.sh`), render the plans
+the demo workspaces name (`checkout-errors`, `demo-coupons`, `coupons-ui`,
+`search-index`; the demo coupon spec works for each under another slug),
+start `deep-plan serve`, and pass its address:
+`node docs/demo/app/shoot.mjs --intent http://127.0.0.1:PORT`. Without
+`--intent` the right-hand column says where its page would come from.
 
 ## What is not filmed
 

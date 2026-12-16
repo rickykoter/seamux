@@ -1,6 +1,6 @@
 # Release prep: what stands between this repo and a public push
 
-Rolling regatta out to a team is in [ADOPTING.md](ADOPTING.md). This file is
+Rolling regatta out to a team is in [ADOPTING.md](../ADOPTING.md). This file is
 the audit for publishing the repo itself.
 
 Written 2026-09-13 as the seamux cutover's final increment. Everything here is

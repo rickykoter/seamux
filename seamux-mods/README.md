@@ -7,6 +7,8 @@ tested on **2.1.289**. The mods API is early access and may change between
 releases. If an upgrade breaks this plugin, deep-plan itself keeps working,
 because nothing here is load-bearing.
 
+Want it for your own repo? Send your agent to [seamux-mods's adopting guide](ADOPTING.md).
+
 ## What it adds
 
 | Piece | What you see | What it runs |

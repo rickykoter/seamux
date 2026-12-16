@@ -2,6 +2,8 @@
 
 Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
+Want it for your own repo? Send your agent to [bosun's adopting guide](ADOPTING.md).
+
 > **In short**
 > - **What:** one Claude session over your whole code root. It answers questions that need no code change, with a source on every fact: is a claim true, where does a project stand, what do Snowflake, Datadog, Splunk or Jira say.
 > - **Use it:** "sitrep" in the Bosun, or from any other session, `seamux bosun ask "<question>"`. Scheduled reports run on their own.

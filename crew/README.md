@@ -3,6 +3,8 @@
 A layer over the regatta app that answers one question at a glance: **which of my agents needs
 me, and what was it doing?**
 
+Want it for your own repo? Send your agent to [crew's adopting guide](ADOPTING.md).
+
 Twelve worktrees of one Ruby monolith, a dozen Claude sessions, and a habit of
 walking away mid-turn. The app runs all of that; crew fills in what it
 cannot know on its own — which branch's ticket a workspace belongs to, how far

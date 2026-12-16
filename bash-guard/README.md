@@ -2,11 +2,17 @@
 
 Part of [seamux](../README.md). Install and setup are in the [main README](../README.md#setup).
 
+Want it for your own repo? Send your agent to [bash-guard's adopting guide](ADOPTING.md).
+
 > **In short**
 > - **What:** refuses Bash commands that destroy work or rewrite shared history, says what a refused git command would have done, and holds PR merges and approvals for you.
 > - **Use it:** nothing to invoke. It runs on every Bash and file-write tool call once the plugin is on.
 > - **The rule that matters:** it stops accidents, not a determined agent. It is a discipline tool, not a security boundary.
 > - **Needs:** bash (macOS's `/bin/bash` 3.2 is enough) and git; python3 when present. Works without the seamux app; the banner and Dock card are the app's extras.
+
+[![the app tour: bash-guard holds a merge, and the Dock card shows the held command](../docs/img/film/app-tour-held-command.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/app-tour.mp4)
+
+In the app tour (96 s, click the poster) bash-guard holds a `gh pr merge`: the workspace's card moves to *needs you* and shows the command for you to allow. In a chat pane the refusal is a card; in a terminal it is the hook's message.
 
 A real refusal, from a throwaway repo with three uncommitted files:
 

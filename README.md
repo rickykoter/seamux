@@ -3,22 +3,28 @@
 regatta helps you run many Claude Code agents at once and keep track of them.
 It is a set of Claude Code plugins. Take the one you came for, or all of them.
 
+> **Want to steal it?** Send your agent to [ADOPTING.md](ADOPTING.md). It
+> walks an agent through what to ask you first, how much of regatta to take,
+> how to fit it to your repo and how to keep a fork of your own. Each plugin
+> has its own guide, linked in the table below: take one skill without the
+> rest.
+
 regatta was called seamux, and the names that scripts and installs depend on
 still say so: the `seamux` command, `SEAMUX_*` variables, a repo's `.seamux/`
 folder, the seamux marketplace and repo, and the seamux-mods plugin. They
 change in a later step, with a fallback for the old name
 ([ADR 0133](docs/adr/0133-regatta-is-the-product-s-name-in-everything-a-person-reads-t.md)).
 
-| plugin | what it does | runs on |
-|---|---|---|
-| **crew** | A board in the regatta app's Dock that ranks your worktrees by which one needs you next. | macOS, with the regatta app |
-| **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | anywhere Claude Code runs |
-| **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | anywhere Claude Code runs |
-| **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs |
-| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | anywhere Claude Code runs |
-| **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | anywhere Claude Code runs |
-| **bosun** | A skill for the Bosun, a read-only Claude session the regatta app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the regatta app on tmux |
-| **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ |
+| plugin | what it does | runs on | adopt |
+|---|---|---|---|
+| **crew** | A board in the regatta app's Dock that ranks your worktrees by which one needs you next. | macOS, with the regatta app | [guide](crew/ADOPTING.md) |
+| **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | anywhere Claude Code runs | [guide](deep-plan/ADOPTING.md) |
+| **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | anywhere Claude Code runs | [guide](restack/ADOPTING.md) |
+| **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs | [guide](lookout/ADOPTING.md) |
+| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | anywhere Claude Code runs | [guide](humanize/ADOPTING.md) |
+| **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | anywhere Claude Code runs | [guide](chartroom/ADOPTING.md) |
+| **bosun** | A skill for the Bosun, a read-only Claude session the regatta app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the regatta app on tmux | [guide](bosun/ADOPTING.md) |
+| **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ | [guide](seamux-mods/ADOPTING.md) |
 
 deep-plan and lookout don't need the regatta app. They serve their own pages in Claude
 desktop or a terminal, a repo can carry them into claude.ai/code cloud
@@ -53,7 +59,7 @@ cd ~/code/seamux && ./install.sh
 
 Then ask Claude for a "deep plan" of any change. [Setup](#setup) has the
 details and the options. Rolling it out to a team, or to cloud sessions?
-Read [docs/ADOPTING.md](docs/ADOPTING.md).
+Read [ADOPTING.md](ADOPTING.md).
 
 **Setting up with an agent?** Point it at
 [Install or update with an agent](#install-or-update-with-an-agent). It
@@ -72,31 +78,26 @@ covers a first install and an update, and what to ask you along the way.
 
 ## Tour
 
-Two short videos of the regatta app. Every Claude in them is a live session
-(Sonnet, low effort) working in a small demo shop repo. Only the prompts are
-scripted.
+Six short films of regatta. The windows are the real regatta app running
+against a demo backend and a small demo shop repo. The Claude sessions in
+them are scripted; the restack and humanize runs, the scanner output and
+lookout's findings come from real runs. Click a poster to play the film (an
+mp4 in the repo's `site-media` release).
 
-**The app** (68 s). A workspace made from one form. A deep-plan question
-that arrives with pictures beside the terminal. A plan whose gate holds every
-edit until you say go. bash-guard stopping a force push.
-
-https://github.com/user-attachments/assets/b45343f9-43f6-404b-976e-616984387993
-
-**Families and the cloud** (62 s). One goal split into a parent plan and two
-workstreams, one of them running in a cloud session. The parent gives that
-workstream its go, the go travels on the plan's git branch, and the laptop
-sees the work land. The cloud here is a fresh clone of the same remote with
-`CLAUDE_CODE_REMOTE=true`.
-
-
-https://github.com/user-attachments/assets/eef04f9b-a2b5-46ee-ab01-7fa3dbddcaea
+Where a film shows a session, it shows the same work twice: in a Claude Code
+terminal and in a [chat pane](#chat-panes).
 
 | | |
 |---|---|
-| ![the Dock with a deep-plan question: the workspace's card asks you, the terminal shows the question and the ask page beside it shows each option's diagram and sample](docs/img/app-ask.png) | ![the Dock with a planned workspace: its card says GATE SHUT with a go 1 chip, and the terminal shows the gate refusing a write](docs/img/app-gate.png) |
-| A question finds you: the card moves to *needs you*, and the options open beside the terminal. | No edits until you say go. The card says what the workspace waits on. |
-| ![a deep-plan family in the Dock: one card holding the parent and auth-ui, the family strip naming each member's state, and the parent's plan open at its Workstreams section](docs/img/app-family.png) | ![the cloud session: the background wait for the parent's go completes, and the agent writes api/auth/session.js and its test](docs/img/cloud-go.png) |
-| A family is one card. Each member says what it waits on. | In the cloud session the go arrives from the state branch, and the agent builds. |
+| [![the app tour: a Claude Code terminal and a chat pane side by side, running the same restack](docs/img/film/app-tour-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/app-tour.mp4)<br>**The app tour** (96 s). A workspace from one form, ready work from Beads, a session as a terminal or as a chat, subagent lanes, a held command. | [![families: the parent's Claude Code terminal beside the Dock, where the parent plan and its two children share one card](docs/img/film/families-parent.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/families.mp4)<br>**Families and the cloud** (70 s). One goal split into workstreams, each a terminal or a chat, and how a workstream in a cloud session joins through the plan's git branch. |
+| [![deep-plan: a plan's review page with its section rail](docs/img/film/deep-plan-review.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/deep-plan.mp4)<br>**deep-plan up close** (73 s). Argue the goal first, forks as questions, the plan as a page, the gate and its refusals, checks, and scenarios sealed before the code and judged by a separate agent. | [![lookout: the same review's findings printed in a terminal and drawn as cards in a chat](docs/img/film/lookout-print-vs-chat.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/lookout.mp4)<br>**lookout up close** (57 s). Findings as cards or as printed text, files sorted by risk, group notes with their assumptions, and only you close a finding. |
+| [![restack: one run in a terminal and in a chat](docs/img/film/restack-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/restack.mp4)<br>**restack up close** (45 s). Two stacked branches rebased onto a moved main, the route table regenerated instead of merged, and a push that is printed, never run. | [![humanize: the scan, rewrite and rescan in a terminal and in a chat](docs/img/film/humanize-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/humanize.mp4)<br>**humanize up close** (41 s). A 77-word pull request description scanned, rewritten to 35 words with the same facts, and scanned again. |
+| [![where it runs: the host cards for Claude desktop and Orca](docs/img/film/where-it-runs.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/where.mp4)<br>**Where it runs** (62 s). The same pages in the regatta app, a terminal, Claude desktop, Orca and a cloud session, and how to tell which one you are in. | [![the crew board: a question card, a held command and a family](docs/img/film/board-cards.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/board.mp4)<br>**The board** (48 s). Every worktree as a card, why each one needs you, a family nested in its parent, and what Reclaim removes after a merge. |
+
+| | |
+|---|---|
+| ![the Dock: the board on the left, checkout-flow's Claude and its question in the middle, and the plan page beside it](docs/demo/media/app-dock.png) | ![a chat pane: a hook's refusal and bash-guard's block as cards, the plan's checks, and the plan page beside it](docs/demo/media/app-chat-plan.png) |
+| The Dock. The card that needs you comes first, and the page beside the terminal follows the workspace. | The same session as a chat. The gate's refusal and bash-guard's block are cards with buttons. |
 
 ## How a change runs
 
@@ -141,7 +142,9 @@ scratch: it reads the code, asks the forks, and renders the plan. Then each
 section of the page and why it is there, the recipes in
 `.seamux/verify.json`, and `check run` with unit tests and a real browser.
 
-https://github.com/user-attachments/assets/74cc37ca-bd2c-4aa5-a7a4-3dba389f42be
+[![a plan's review page with its section rail](docs/img/film/deep-plan-review.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/deep-plan.mp4)
+
+**deep-plan up close** (73 s). Click the poster to play it.
 
 ## A software factory: hidden scenarios, a policy per path, packs
 
@@ -234,10 +237,12 @@ Each copies its plugin into `.claude/skills/<plugin>/` and merges its hooks
 into `.claude/settings.json`. The hooks run only in a cloud session (or with
 `SEAMUX_REPO_HOOKS=1`), so your own machine keeps using the installed
 plugins, and `install-repo --check` says when the repo's copy is behind.
-[docs/ADOPTING.md](docs/ADOPTING.md) covers the rollout, including what a
+[ADOPTING.md](ADOPTING.md) covers the rollout, including what a
 cloud session needs to push.
 
-https://github.com/user-attachments/assets/9f407b84-5f6d-451c-bb42-5b10d80b30af
+[![where it runs: the host cards for Claude desktop and Orca, with the host line deep-plan doctor prints](docs/img/film/where-it-runs.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/where.mp4)
+
+A 62-second film of the same pages in the regatta app, a terminal, Claude desktop, Orca and a cloud session. The host lines on screen are real `deep-plan doctor` and `lookout` output.
 
 ## Working as a team
 
@@ -253,7 +258,9 @@ increment; you can still hold a child or take its go back. The parent
 checks the whole at the end, and one review reads every member's delivery.
 More in [deep-plan's README](deep-plan/README.md#families-parallel-workstreams-with-one-goal).
 
-https://github.com/user-attachments/assets/a8c303bd-6508-4683-a68f-5898d56974a3
+[![families: the parent in a terminal beside the Dock, where the family is one card](docs/img/film/families-parent.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/families.mp4)
+
+**Families and the cloud** (70 s). Click the poster to play it.
 
 ### Shared plan state
 
@@ -321,7 +328,9 @@ its session.
 
 ![the crew board: a family card whose parent waits on an answer, with its two workstreams nested inside (auth-ui opened, its gate shut, with go chips; auth-api collapsed and done), and a quiet row below](docs/img/board.png)
 
-https://github.com/user-attachments/assets/f692dd27-cedc-48f2-8510-f6e0fd9f5789
+[![the crew board: a card that needs you, a card holding a command bash-guard stopped, and the family card nested below](docs/img/film/board-cards.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/board.mp4)
+
+A 48-second film of the board in the regatta app: the question and the held command on their cards, a family nested in its parent, and what Reclaim would remove. The windows are the real app on a demo backend, and the session is scripted.
 
 #### Notifications
 
@@ -476,7 +485,9 @@ groups related files and says why. Then one prompt that has the agent loop
 review, fix, test and review again with a fresh reviewer each round, until a
 round comes back clean. Only you close the findings, and the gate passes.
 
-https://github.com/user-attachments/assets/e007157b-2033-4e05-a8c3-6f3444327436
+[![lookout: one review's findings printed in a terminal and drawn as cards in a chat](docs/img/film/lookout-print-vs-chat.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/lookout.mp4)
+
+**lookout up close** (57 s). Click the poster to play it.
 
 ### restack: rebase without merging generated files
 
@@ -485,6 +496,10 @@ generated file (a schema, a client, a lockfile), it regenerates the file
 instead of making you merge it, then runs the staleness and breaking-change
 checks CI would, and stops before the push.
 [restack's README](restack/README.md).
+
+[![restack: one run in a terminal and in a chat](docs/img/film/restack-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/restack.mp4)
+
+**restack up close** (45 s). Click the poster to play it.
 
 ### bash-guard: refuse what destroys work, then hand it to you
 
@@ -553,7 +568,9 @@ Rewrites prose to remove AI writing tells and untangle sentences that are
 hard to parse. The other skills run it over the text they write for people.
 [humanize's README](humanize/README.md).
 
-https://github.com/user-attachments/assets/4207e5f2-8a98-486f-9f18-3542f4edf82f
+[![humanize: scan, rewrite and rescan in a terminal and in a chat](docs/img/film/humanize-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/humanize.mp4)
+
+**humanize up close** (41 s). Click the poster to play it.
 
 ### chartroom: charts you review beside the terminal
 
@@ -652,7 +669,46 @@ the app quits, after 12 hours, or if the tunnel drops. It needs `cloudflared`
 Install it with `./install.sh --app` (see [Install](#install)). It needs
 `tmux` on your PATH.
 
-https://github.com/user-attachments/assets/dec47bb2-e619-40ba-b40c-40477d8b37bc
+#### Chat panes
+
+A workspace's Claude can run as a chat pane instead of a terminal. Tick
+**Open as chat** under More in the New workspace form, or use the Chat tab
+beside a Claude Code terminal; **Switch to chat** moves a session across. A
+chat drives headless `claude -p` through a relay and draws each turn as
+cards. The tour above shows the same session both ways.
+
+- **A turn reads as a feed.** Tool calls fold into one row. A turn that
+  edited files carries a card with its diff, **Review in Lookout** and
+  **Revert**. A permission question is a card with numbered answers.
+- **A phase rail** above the feed shows Plan, Build, Review and Ship, and the
+  page beside the chat follows it: the plan page, the review page, then a Ship
+  panel with the pull request, its checks and the plan's watch. The merge
+  stays yours.
+- **Hooks show as cards.** deep-plan's gate refusal and bash-guard's block
+  are cards with buttons (Amend the plan, File a note, Open the gate). The
+  plan's checks arrive as a card with Run checks. A message from another
+  Claude session and a Bosun answer with its sources are cards too.
+- **Lanes.** Subagents and Workflow runs draw as lanes: a state ring, a
+  label, an elapsed time and the last action. A lane opens to the agent's
+  transcript.
+- **Refs are chips.** A GitHub `#412`, a Shortcut `sc-1234` and a Jira
+  `ABC-123` in a reply open in the browser.
+- **Split terminal** (⌘J) opens the chat's own shell under the feed. A
+  command you run there is the app's, not Claude's: Claude sees a run only
+  when you press **Send to Claude** ([ADR 0140](docs/adr/0140-a-chat-pane-s-command-mode-runs-in-its-companion-shell-and-the-relay-keeps-the-runs.md)).
+
+| | |
+|---|---|
+| ![the New workspace form with More open: Ready in Beads work, Open as chat ticked, and the permission mode](docs/demo/media/app-newws-chat.png) | ![the same session as a Claude Code terminal, with its Chat tab beside it and a held command's banner above the prompt](docs/demo/media/app-terminal-pair.png) |
+| The form: work already filed in Beads, and Open as chat. | The same session as a terminal, with the Chat tab beside it. |
+| ![a chat at Review: a review's findings, a peer session's message and the Bosun's answer with its sources, with the plan page beside it](docs/demo/media/app-chat-peer.png) | ![a chat at Ship: a turn's diff card with Review in Lookout and Revert, a pull request chip, and the Ship panel with the watch](docs/demo/media/app-chat-ship.png) |
+| Review: other sessions and the Bosun answer in the feed. | Ship: the pull request, its watch, and a merge that stays yours. |
+| ![a Workflow run in a chat: one lane running, with its state ring, label and elapsed time](docs/demo/media/app-chat-lanes.png) | ![a chat with its split terminal open under the feed](docs/demo/media/app-chat-drawer.png) |
+| A Workflow run as lanes. | The split terminal under a chat. |
+
+[![the app tour: a chat's features, each turn's diff, revert, lanes and chips](docs/img/film/app-tour-chat-features.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/app-tour.mp4)
+
+**The app tour** (96 s). Click the poster to play it.
 
 ## Other vendors' agents
 
@@ -835,7 +891,7 @@ describes. The other plugins don't.
 Without the app there is nothing more to install: deep-plan and lookout serve their
 own pages, as [Where it runs](#where-it-runs) describes. A repo that cloud sessions work in
 runs `deep-plan install-repo` and `lookout install-repo` once and commits
-`.claude/`; [docs/ADOPTING.md](docs/ADOPTING.md) walks through it.
+`.claude/`; [ADOPTING.md](ADOPTING.md) walks through it.
 
 [Orca](https://orca.dev) runs the real `claude` binary in each worktree's
 terminal and in its agent panes, so it loads the plugins you installed with
@@ -1033,7 +1089,8 @@ Read these before you rely on regatta.
 | `crew/claude/` | the status line, and the settings merge `crew apply` runs |
 | `seamux-mods/` | optional plugin: deep-plan drawn in the terminal (see its `README.md`) |
 | `app/` | the regatta app and the `seamux` CLI: a cargo workspace (`crates/seamux-app`, the Tauri window; `crates/seamux-cli`; the crew ports) and the pages in `ui/`; built by `./install.sh --app` |
-| `docs/` | the team rollout guide (`ADOPTING.md`), the public-release checklist (`RELEASE-PREP.md`), dev history, test notes, ADRs and README images; not installed |
+| `ADOPTING.md` | the guide for taking regatta as your own: what to ask first, how much to take, how to fork it and roll it out; each plugin has its own `ADOPTING.md` |
+| `docs/` | the public-release checklist (`RELEASE-PREP.md`), dev history, test notes, ADRs and README images; not installed |
 | `docs/SYNCING.md` | who owns which path, and how a change moves between the repo and your machine |
 | `tools/scrub_check.py` | refuses internal identifiers in tracked files; the first step in CI |
 | `tools/skill_lint.py` | holds every root SKILL.md and its `references/` to Anthropic's authoring rules; CI runs it after the scrub |

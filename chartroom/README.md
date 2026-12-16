@@ -2,6 +2,8 @@
 
 Part of [regatta](../README.md). Install and setup are in the [main README](../README.md#setup).
 
+Want it for your own repo? Send your agent to [chartroom's adopting guide](ADOPTING.md).
+
 > **In short**
 > - **What:** Claude draws your mockups, architectures and domain glossaries as charts: plain HTML files kept with the repo. A local studio shows them, and there you flip options and versions, pin comments on any element and pick an option. The session hears each comment and pick.
 > - **Use it:** ask in plain words ("mock up two layouts for the checkout page", "show me how the orders service fits together", "map the words billing uses").
