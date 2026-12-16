@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -964,6 +964,24 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ev({ kind: "tool_result", tool_use_id: "b1", content: "", is_error: false });
   ev({ kind: "tool_progress", tool_use_id: "b1", tool_name: "Bash", elapsed_s: 99 });
   ok("progress: a late line does not move a finished call", tool("b1").progress?.s === 12 && toolState(tool("b1")).word === "done");
+}
+
+// informational: system/informational notices become visible cards, not raw.
+{
+  const c = fresh();
+  let seq = 0;
+  const ev = (e: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, ...e } as Ev });
+  ev({ kind: "sent", id: "u1", text: "check the cache" });
+  ev({ kind: "text", message_id: "m1", index: 0, text: "Done." });
+  ev({ kind: "turn_end", status: "completed", reason: "end_turn" });
+  ev({ kind: "informational", content: "Stop says: cache broke last turn [eval-builder]: ~258k tokens re-cached (ttl-gap)", level: "notice" });
+  ev({ kind: "informational", content: "   ", level: "notice" });
+  const infos = c.items.filter((x) => x.k === "info");
+  ok("informational: produces an info item, not raw, and skips blank content", infos.length === 1 && !c.items.some((x) => x.k === "raw"), c.items);
+  ok("informational: preserves content and level", infos[0]?.k === "info" && infos[0].level === "notice" && infos[0].content.includes("cache broke last turn"), infos[0]);
+  const units = groupTurns(c.items, { breaks: c.turnBreaks });
+  ok("informational: post-turn notice stays attached to the turn outside the fold", units.length === 1 && units[0].k === "turn" && units[0].body.some((x) => x.k === "info") && units[0].activity.length === 0, units);
+  ok("informational: tone and label helpers", infoTone("notice") === "info" && infoTone("warning") === "warn" && infoTone("error") === "bad" && infoLabel("notice") === "Notice" && infoLabel("") === "Notice");
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

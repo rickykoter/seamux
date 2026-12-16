@@ -309,6 +309,68 @@ fn compaction_is_its_own_event() {
 }
 
 #[test]
+fn informational_system_line_is_its_own_event_not_raw() {
+    let mut p = Parser::default();
+    let line = r#"{"type":"system","subtype":"informational","content":"Stop says: cache broke last turn [eval-builder]: ~258k tokens re-cached (ttl-gap)","level":"notice","uuid":"28106f66-623d-4c09-8e26-611b8b3da49f","session_id":"49471e5d-cee7-4582-88df-22d232f97f18","written_at":"2026-12-16T11:40:09.696Z"}"#;
+    let e = p.line(line);
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        e[0].body,
+        Body::Informational {
+            content: "Stop says: cache broke last turn [eval-builder]: ~258k tokens re-cached (ttl-gap)".into(),
+            level: Some("notice".into()),
+        }
+    );
+    assert!(e[0].at.is_some());
+    let v = serde_json::to_value(&e[0]).unwrap();
+    assert_eq!(v["kind"], "informational");
+    assert_eq!(v["level"], "notice");
+    let back: Event = serde_json::from_value(v).unwrap();
+    assert_eq!(back, e[0]);
+
+    // Without a level, the field is omitted.
+    let e = p.line(r#"{"type":"system","subtype":"informational","content":"heads up"}"#);
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].body, Body::Informational { content: "heads up".into(), level: None });
+    assert!(serde_json::to_value(&e[0]).unwrap().get("level").is_none());
+
+    // Blank content produces no event.
+    assert!(p.line(r#"{"type":"system","subtype":"informational","content":"   ","level":"notice"}"#).is_empty());
+
+    // away_summary, scheduled_task_fire, and bridge_status (without url) become informational cards.
+    let e = p.line(r#"{"type":"system","subtype":"away_summary","content":"PR #402 is open with tests passing."}"#);
+    assert_eq!(e[0].body, Body::Informational { content: "PR #402 is open with tests passing.".into(), level: Some("recap".into()) });
+    let e = p.line(r#"{"type":"system","subtype":"scheduled_task_fire","content":"Claude resuming /loop wakeup","prompt":"check ci"}"#);
+    assert_eq!(e[0].body, Body::Informational { content: "Claude resuming /loop wakeup".into(), level: Some("scheduled".into()) });
+    let e = p.line(r#"{"type":"system","subtype":"bridge_status","content":"Remote active","url":"https://claude.ai/code/session_1"}"#);
+    assert_eq!(e[0].body, Body::Remote { state: String::new(), url: Some("https://claude.ai/code/session_1".into()), detail: None });
+    let e = p.line(r#"{"type":"system","subtype":"bridge_status","content":"Remote Control disconnected"}"#);
+    assert_eq!(e[0].body, Body::Informational { content: "Remote Control disconnected".into(), level: Some("notice".into()) });
+
+    // local_command_output and local_command become notes.
+    let e = p.line(r#"{"type":"system","subtype":"local_command_output","content":"<local-command-stdout>Reloaded: 14 plugins</local-command-stdout>"}"#);
+    assert_eq!(e[0].body, Body::Note { text: "<local-command-stdout>Reloaded: 14 plugins</local-command-stdout>".into(), parent: None });
+    let e = p.line(r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Done</local-command-stdout>"}"#);
+    assert_eq!(e[0].body, Body::Note { text: "<local-command-stdout>Done</local-command-stdout>".into(), parent: None });
+
+    // files_persisted: silent when clean, warning card when files failed.
+    assert!(p.line(r#"{"type":"system","subtype":"files_persisted","files":[{"filename":"a.txt","file_id":"f1"}],"failed":[]}"#).is_empty());
+    let e = p.line(r#"{"type":"system","subtype":"files_persisted","files":[],"failed":[{"filename":"big.bin","error":"too large"}]}"#);
+    assert_eq!(e[0].body, Body::Informational { content: "Failed to persist files: big.bin: too large".into(), level: Some("warning".into()) });
+
+    // auth_status: error -> error card, output -> notice card, silent when empty.
+    assert!(p.line(r#"{"type":"auth_status","isAuthenticating":false,"output":[]}"#).is_empty());
+    let e = p.line(r#"{"type":"auth_status","isAuthenticating":true,"output":["Opening browser..."]}"#);
+    assert_eq!(e[0].body, Body::Informational { content: "Opening browser...".into(), level: Some("notice".into()) });
+    let e = p.line(r#"{"type":"auth_status","isAuthenticating":false,"output":[],"error":"token expired"}"#);
+    assert_eq!(e[0].body, Body::Informational { content: "Authentication error: token expired".into(), level: Some("error".into()) });
+
+    // tool_use_summary and keep_alive draw nothing.
+    assert!(p.line(r#"{"type":"tool_use_summary","summary":"Read 3 files","preceding_tool_use_ids":["t1"]}"#).is_empty());
+    assert!(p.line(r#"{"type":"keep_alive"}"#).is_empty());
+}
+
+#[test]
 fn an_api_retry_is_its_own_event_not_raw() {
     let mut p = Parser::default();
     let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1200,"error_status":529,"error":"overloaded_error","session_id":"s"}"#);
@@ -356,7 +418,19 @@ fn unknown_and_broken_lines_survive_as_raw() {
 #[test]
 fn bookkeeping_system_lines_draw_nothing() {
     let mut p = Parser::default();
-    for sub in ["vcs_state_changed", "code_change_published", "post_turn_summary", "task_summary", "permission_check_status"] {
+    for sub in [
+        "vcs_state_changed",
+        "code_change_published",
+        "post_turn_summary",
+        "task_summary",
+        "permission_check_status",
+        "hook_progress",
+        "elicitation_complete",
+        "session_state_changed",
+        "memory_recall",
+        "stop_hook_summary",
+        "turn_duration",
+    ] {
         let line = format!(r#"{{"type":"system","subtype":"{sub}","uuid":"u1"}}"#);
         assert!(p.line(&line).is_empty(), "{sub} draws nothing");
     }

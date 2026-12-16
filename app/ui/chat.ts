@@ -10,7 +10,7 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
@@ -1880,6 +1880,8 @@ export class ChatView {
         return this.patchHooks(raw, it);
       case "note":
         return raw.classList.contains("chat-note") || raw.classList.contains("chat-note-fold");
+      case "info":
+        return raw.classList.contains("chat-info");
       case "card":
         return this.patchCard(raw, it);
       case "shell":
@@ -1916,6 +1918,11 @@ export class ChatView {
         const long = t.split("\n").length > 4 || t.length > 400;
         if (!long) return el("div", "chat-note", t);
         return this.fold(it.key, "chat-note-fold", [el("span", "", t.split("\n")[0].slice(0, 120))], () => [el("div", "chat-note", t)]);
+      }
+      case "info": {
+        const d = el("div", `chat-info ${infoTone(it.level)}`);
+        d.append(el("span", "chat-info-level", infoLabel(it.level)), el("div", "chat-info-body", it.content));
+        return d;
       }
       case "compact":
         return el("div", "chat-sep", `Compacted${it.trigger === "auto" ? " automatically" : ""} · ${it.pre.toLocaleString()} tokens before`);
