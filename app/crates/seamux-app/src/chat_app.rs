@@ -46,23 +46,70 @@ fn socket(surface: &str) -> Result<PathBuf, String> {
 /// The line the page hears when the relay is gone.
 pub const GONE: &str = r#"{"op":"relay_gone"}"#;
 
+/// Lines that arrive together go to the page as one JSON array, up to about
+/// this many bytes. A long chat's replay is tens of thousands of events, and
+/// one IPC message each made a swap to it take seconds.
+const BATCH_BYTES: usize = 1 << 20;
+/// How long a batch waits for the next line before it goes: long enough to
+/// ride over the gaps in a replay, short enough not to delay a live event.
+const BATCH_WAIT: std::time::Duration = std::time::Duration::from_millis(8);
+
 /// Follow `c` until its relay closes or `emit` says the page went away:
 /// the hello first, then every line as the relay sent it (one that is not
-/// JSON is skipped: the relay is still there). True when the relay closed
-/// (the caller then tells the page it is gone).
+/// JSON is skipped: the relay is still there). Lines that come together go
+/// as one JSON array (a lone line goes as itself), without the stream-json
+/// each event came from, which the page does not read. True when the relay
+/// closed (the caller then tells the page it is gone).
 pub fn pump(mut c: Conn, emit: impl Fn(&str) -> bool) -> bool {
     if !emit(&c.hello.to_string()) {
         return false;
     }
+    let mut batch = String::new();
+    let mut n = 0usize;
+    let send = |batch: &mut String, n: &mut usize| -> bool {
+        if *n == 0 {
+            return true;
+        }
+        let ok = if *n == 1 {
+            emit(&batch[1..])
+        } else {
+            batch.push(']');
+            emit(batch)
+        };
+        batch.clear();
+        *n = 0;
+        ok
+    };
     loop {
         match c.line() {
-            Ok(v) => {
-                if !emit(&v.to_string()) {
+            Ok(mut v) => {
+                lean(&mut v);
+                batch.push(if n == 0 { '[' } else { ',' });
+                batch.push_str(&v.to_string());
+                n += 1;
+                if (batch.len() >= BATCH_BYTES || !c.more_within(BATCH_WAIT)) && !send(&mut batch, &mut n) {
                     return false;
                 }
             }
-            Err(e) if e.starts_with(crew_core::deliver::BAD_LINE) => continue,
-            Err(_) => return true,
+            Err(e) if e.starts_with(crew_core::deliver::BAD_LINE) => {
+                if !c.more_within(BATCH_WAIT) && !send(&mut batch, &mut n) {
+                    return false;
+                }
+            }
+            Err(_) => return send(&mut batch, &mut n),
+        }
+    }
+}
+
+/// An event without its `raw` stream-json line: the page reads it only for
+/// a hook's outcome (its Show raw), and it is most of a replay's bytes.
+fn lean(v: &mut Value) {
+    if v.get("op").and_then(Value::as_str) != Some("event") {
+        return;
+    }
+    if let Some(e) = v.get_mut("event").and_then(Value::as_object_mut) {
+        if e.get("kind").and_then(Value::as_str) != Some("hook_outcome") {
+            e.remove("raw");
         }
     }
 }
@@ -577,7 +624,10 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
         let got = seen.clone();
         let t = std::thread::spawn(move || pump(c, move |l| {
-            got.lock().unwrap().push(serde_json::from_str(l).unwrap());
+            match serde_json::from_str(l).unwrap() {
+                Value::Array(a) => got.lock().unwrap().extend(a),
+                v => got.lock().unwrap().push(v),
+            }
             true
         }));
         let wait = |f: &dyn Fn(&[Value]) -> bool| {
@@ -634,6 +684,42 @@ mod tests {
         assert!(gone, "the close still ends it");
         assert_eq!(seen.len(), 2, "the hello and the event, the bad line skipped: {seen:?}");
         assert!(seen[1].contains("\"status\""));
+        let _ = std::fs::remove_file(&s);
+    }
+
+    #[test]
+    fn lines_that_come_together_go_as_one_array_without_their_raw() {
+        // A stand-in relay: a hello, then a burst of events written at once.
+        let s = std::path::PathBuf::from(format!("/tmp/app-batch-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&s);
+        let l = std::os::unix::net::UnixListener::bind(&s).unwrap();
+        let srv = std::thread::spawn(move || {
+            use std::io::{BufRead, Write};
+            let (mut c, _) = l.accept().unwrap();
+            let mut hi = String::new();
+            std::io::BufReader::new(c.try_clone().unwrap()).read_line(&mut hi).unwrap();
+            let mut out = format!("{{\"op\":\"hello\",\"protocol\":{},\"next_seq\":3}}\n", crew_core::chat::relay::PROTOCOL);
+            out += "{\"op\":\"event\",\"event\":{\"seq\":0,\"kind\":\"text\",\"text\":\"a\",\"raw\":\"{}\"}}\n";
+            out += "{\"op\":\"event\",\"event\":{\"seq\":1,\"kind\":\"hook_outcome\",\"raw\":\"kept\"}}\n";
+            out += "{\"op\":\"event\",\"event\":{\"seq\":2,\"kind\":\"text\",\"text\":\"b\"}}\n";
+            c.write_all(out.as_bytes()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            writeln!(c, r#"{{"op":"event","event":{{"seq":3,"kind":"text","text":"live"}}}}"#).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        });
+        let c = Conn::open_after(&s, "app", None, false).unwrap();
+        c.follow().unwrap();
+        let seen = Mutex::new(Vec::<Value>::new());
+        assert!(pump(c, |l| { seen.lock().unwrap().push(serde_json::from_str(l).unwrap()); true }));
+        srv.join().unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen.len(), 3, "the hello, the burst as one array, the live line alone: {seen:?}");
+        assert_eq!(seen[0]["op"], "hello");
+        let burst = seen[1].as_array().expect("the burst is an array");
+        assert_eq!(burst.len(), 3);
+        assert!(burst[0]["event"].get("raw").is_none(), "raw is dropped: {}", burst[0]);
+        assert_eq!(burst[1]["event"]["raw"], "kept", "a hook's outcome keeps it for its Show raw");
+        assert_eq!(seen[2]["event"]["text"], "live", "a live line goes as itself");
         let _ = std::fs::remove_file(&s);
     }
 
