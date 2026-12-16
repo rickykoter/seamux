@@ -1,0 +1,54 @@
+# Publishes site/ to GitHub Pages. The videos are too big for git history, so they
+# live in a release named site-media and are copied in at deploy time.
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the films from the site-media release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p site/media
+          gh release download site-media --dir site/media --pattern '*.mp4'
+          ls -la site/media
+      - name: Check every referenced file exists
+        run: |
+          python3 - <<'PY'
+          import re, pathlib, sys
+          root = pathlib.Path("site")
+          html = (root / "index.html").read_text()
+          refs = set(re.findall(r'(?:src|href|data-src|data-poster)="((?:assets|media)/[^"|]+)"', html))
+          refs |= set(re.findall(r'url\((assets/[^)]+)\)', html))
+          refs |= {s for m in re.findall(r'data-src="([^"]*\|[^"]*)"', html) for s in m.split("|")}
+          missing = sorted(r for r in refs if not (root / r).exists())
+          print(f"{len(refs)} referenced files, {len(missing)} missing")
+          if missing:
+              print("\n".join(missing)); sys.exit(1)
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>regatta: run a fleet of Claude Code agents</title>
+<meta name="description" content="Claude Code plugins that plan, review and rebase with you in the loop, and a Mac app that ranks every workspace by which one needs you next.">
+<meta property="og:title" content="regatta">
+<meta property="og:description" content="Run a fleet of Claude Code agents and always know which one needs you next.">
+<meta name="theme-color" content="#d9f1fa">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-64.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<script>if ("IntersectionObserver" in window) document.documentElement.classList.add("js");</script>
+<style>
+  :root {
+    --sky: #bfe6f5; --sky2: #d9f1fa; --sea: #1688c9; --sea2: #0b5e93; --ink: #0d2233; --navy: #0d2a44; --muted: #39505f;
+    --red: #c42a31; --flag-red: #e2383f; --blue: #1f4e9a; --yellow: #f2c230; --card: #f3fbff;
+    --sans: "Avenir Next", "Avenir", "Segoe UI", system-ui, sans-serif; --display: "Futura", "Avenir Next", "Century Gothic", "Trebuchet MS", system-ui, sans-serif; --mono: ui-monospace, Menlo, monospace;
+    --shadow: 4px 4px 0 var(--navy);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation: none !important; transition: none !important; } }
+  body { margin: 0; font: 17px/1.6 var(--sans); color: var(--ink); background: #fff; overflow-x: hidden; }
+  ::selection { background: var(--yellow); color: var(--navy); }
+  a { color: inherit; text-underline-offset: 4px; }
+  :focus-visible { outline: 3px solid var(--navy); outline-offset: 3px; border-radius: 8px; }
+  .on-navy :focus-visible { outline-color: var(--yellow); }
+  h1, h2, h3 { text-wrap: balance; } p { text-wrap: pretty; }
+  .skip { position: absolute; left: 12px; top: -60px; background: #fff; border: 3px solid var(--navy); padding: 8px 12px; border-radius: 8px; z-index: 10; font-weight: 700; }
+  .skip:focus { top: 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 22px; border-radius: 12px; border: 3px solid var(--navy); font: 700 16px var(--sans); text-decoration: none; color: var(--navy); box-shadow: var(--shadow); transition: transform .12s cubic-bezier(.2,.8,.2,1), box-shadow .12s cubic-bezier(.2,.8,.2,1); cursor: pointer; }
+  @media (hover: hover) and (pointer: fine) { .btn:hover { transform: translate(-1px,-1px); box-shadow: 5px 5px 0 var(--navy); } }
+  .btn:active { transform: translate(3px,3px); box-shadow: 1px 1px 0 var(--navy); }
+  .btn.go { background: var(--yellow); } .btn.alt { background: #fff; }
+  .btn svg { width: 16px; height: 16px; }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; background: linear-gradient(var(--sky2), var(--sky)); overflow: hidden; }
+  .bunting { display: block; width: min(520px, 94vw); height: 70px; margin: 4px auto 0; overflow: visible; }
+  .top { display: grid; grid-template-columns: 1.2fr 1fr; gap: 40px; align-items: center; max-width: 1140px; margin: 0 auto; padding: 14px 32px 34px; }
+  .logo { font: 800 clamp(56px, 9vw, 80px)/1 var(--display); letter-spacing: -.02em; color: var(--navy); margin: 0; }
+  .pitch { max-width: 32ch; font-size: clamp(19px, 2.2vw, 22px); font-weight: 500; line-height: 1.45; margin: 14px 0 22px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 14px; }
+  .leader { background: #fff; border: 3px solid var(--navy); border-radius: 14px; padding: 16px 18px 14px; box-shadow: 6px 6px 0 var(--navy); justify-self: end; width: min(100%, 370px); }
+  .leader h2 { margin: 0; font: 800 14px var(--display); letter-spacing: .14em; color: var(--red); display: flex; align-items: center; gap: 8px; }
+  .leader h2 i { width: 9px; height: 9px; border-radius: 50%; background: var(--flag-red); }
+  .leader .sub { margin: 2px 0 8px; font-size: 14px; color: var(--muted); }
+  .leader ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .leader li { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; font: 600 15px var(--sans); padding: 5px 8px; border-radius: 8px; }
+  .leader li b { font: 800 14px var(--display); color: var(--muted); }
+  .leader li span { font-weight: 500; font-size: 14px; color: var(--muted); }
+  .leader li.need { background: #fff4cf; outline: 2px solid var(--yellow); }
+  .leader li.need span { font: 800 12px var(--sans); letter-spacing: .06em; color: var(--navy); background: var(--yellow); padding: 2px 8px; border-radius: 999px; }
+  .course { display: block; width: 100%; height: auto; }
+  .course.narrow { display: none; }
+  .course .sailno { font-family: var(--display); font-weight: 800; fill: var(--navy); }
+  .course .tagbg { fill: var(--navy); }
+  .course .tag { font: 700 13px var(--sans); fill: #fff; }
+  .course .line-lab { font: 800 13px var(--display); letter-spacing: .12em; fill: var(--navy); }
+  .course .racer { cursor: pointer; }
+  .course .racer:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  .course .racer:focus-visible .tagbg { fill: var(--navy); stroke: var(--yellow); stroke-width: 3; }
+  @media (hover: hover) and (pointer: fine) { .course .racer:hover .tagbg { fill: #c42a31; } }
+  .cat { position: absolute; width: 40px; }
+  .pick { margin: 0; padding: 10px 32px 22px; text-align: center; font: 600 15px var(--sans); color: var(--navy); background: var(--sea2); color: #fff; }
+
+  /* ---------- sections ---------- */
+  section { padding: 80px 32px; }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  .kicker { font: 800 14px var(--display); letter-spacing: .18em; color: var(--red); }
+  h2.big { font: 800 clamp(34px, 5vw, 46px)/1.05 var(--display); margin: 8px 0 12px; color: var(--navy); letter-spacing: -.01em; }
+  .lede { font-size: 19px; color: var(--muted); margin: 0 0 48px; max-width: 60ch; }
+  .heats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 52px 26px; }
+  .heat { scroll-margin-top: 48px; position: relative; display: flex; flex-direction: column; border: 3px solid var(--navy); border-radius: 18px; padding: 22px 24px; background: var(--card); box-shadow: 6px 6px 0 var(--navy); }
+  .heat .num { position: absolute; right: 16px; top: -20px; width: 52px; height: 52px; border-radius: 50%; background: var(--yellow); border: 3px solid var(--navy); display: grid; place-items: center; font: 800 18px var(--display); color: var(--navy); }
+  .heat .ph { align-self: flex-start; margin: 0 0 12px -4px; }
+  .heat:target { box-shadow: 6px 6px 0 var(--yellow), 6px 6px 0 3px var(--navy); }
+  .heat .who { font: 700 17px var(--mono); color: var(--navy); }
+  .heat h3 { text-wrap: pretty; margin: 2px 0 6px; font: 800 23px/1.2 var(--display); color: var(--navy); }
+  .heat p { margin: 0 0 14px; font-size: 17px; }
+  .heat code { font: .88em var(--mono); white-space: nowrap; }
+  .len { margin-top: auto; font: 600 14px var(--sans); color: var(--muted); white-space: nowrap; }
+
+  /* porthole */
+  .ph { width: 108px; height: 108px; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; display: block; }
+  .ph:focus-visible { border-radius: 50%; outline-offset: 4px; }
+  .ph .in { position: relative; display: block; width: 100%; height: 100%; transition: transform .16s cubic-bezier(.2,.8,.2,1); }
+  .ph svg.frame { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .ph .glass { position: absolute; inset: 12%; border-radius: 50%; overflow: hidden; background: linear-gradient(160deg, #2d353b, #3a515d); }
+  .ph .glass { background: var(--poster) center / cover no-repeat, linear-gradient(160deg, #2d353b, #3a515d); }
+  .ph .glass video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .ph .glass i { position: absolute; left: 12%; right: 12%; height: 7%; background: #7fbbb3; border-radius: 3px; }
+  .ph .glass i:nth-child(1) { top: 28%; } .ph .glass i:nth-child(2) { top: 45%; background: #dbbc7f; } .ph .glass i:nth-child(3) { top: 62%; right: 40%; background: #a7c080; }
+  .ph svg.badge { position: absolute; left: 50%; top: 50%; width: 38px; height: 38px; transform: translate(-50%,-50%); }
+  @media (hover: hover) and (pointer: fine) { .ph:hover .in { transform: scale(1.05) rotate(-6deg); } }
+  .ph:active .in { transform: scale(.97); }
+
+  /* committee boat */
+  .committee { position: relative; background: var(--navy); color: #fff; }
+  .committee .kicker { color: var(--yellow); } .committee h2.big { color: #fff; } .committee .lede { color: #bcd3e2; }
+  .committee .cat { right: 40px; top: 36px; width: 56px; }
+  .boatwrap { display: grid; grid-template-columns: 1.25fr 1fr; gap: 44px; align-items: start; }
+  .window { margin: 0; border-radius: 14px; background: #2d353b; overflow: hidden; border: 3px solid #fff; box-shadow: 8px 8px 0 var(--yellow); }
+  .window .tb { height: 30px; background: #232a2e; display: flex; gap: 7px; align-items: center; padding: 0 12px; }
+  .window .tb b { width: 11px; height: 11px; border-radius: 50%; background: #e67e80; } .window .tb b+b { background: #dbbc7f; } .window .tb b+b+b { background: #a7c080; }
+  .window .body { display: grid; grid-template-columns: 250px 1fr; font: 13px/1.45 var(--sans); color: #d3c6aa; }
+  .dock { background: #343f44; padding: 12px; display: grid; gap: 8px; align-content: start; }
+  .card { background: #3a464c; border-radius: 8px; padding: 9px 10px; border-left: 3px solid #7fbbb3; }
+  .card.need { border-color: #dfa000; background: #4a4636; }
+  .card small { color: #d3dadb; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; font-size: 13px; margin-top: 2px; }
+  .pill { white-space: nowrap; font: 700 12px var(--sans); letter-spacing: .06em; padding: 1px 7px; border-radius: 999px; background: #f2ba3a; color: #1e2326; }
+  .term { padding: 16px; font: 13px/1.75 var(--mono); }
+  .term .r { color: #f0b0b1; } .term .g { color: #b1c88e; } .term .y { color: #dbbc7f; }
+  .pennants { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0; padding: 0; list-style: none; }
+  .pennant { position: relative; background: #fff; color: var(--navy); padding: 14px 34px 14px 30px; filter: drop-shadow(4px 4px 0 var(--yellow)); clip-path: polygon(0 0, 100% 0, calc(100% - 18px) 50%, 100% 100%, 0 100%); }
+  .pennant::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 14px; background: var(--hoist); border-right: 3px solid var(--navy); }
+  .pennant h3 { margin: 0; font: 800 18px var(--display); } .pennant p { margin: 2px 0 0; font-size: 16px; line-height: 1.45; color: var(--muted); }
+
+  /* grandstand (films) */
+  .stand { background: var(--sky2); }
+  .films { display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px 28px; max-width: 960px; margin: 0 auto; padding: 0; list-style: none; text-align: center; }
+  .films .ph { margin: 0 auto 12px; width: 140px; height: 140px; }
+  .films .ph svg.badge { width: 48px; height: 48px; }
+  .films li { cursor: pointer; }
+  .films b { min-height: 2.5em; }
+  .films b { display: block; font: 800 18px var(--display); color: var(--navy); text-wrap: balance; } .films span { font: 600 14px var(--sans); color: var(--muted); }
+  .stand .head { text-align: center; } .stand .lede { margin-inline: auto; }
+
+  /* finish */
+  .finish { position: relative; background: var(--yellow); padding-top: 104px; }
+  .finish::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 28px; background: repeating-conic-gradient(var(--navy) 0 25%, #fff 0 50%) 0 0 / 28px 28px; }
+  .finish .kicker { color: var(--navy); }
+  .finish .lede { color: var(--navy); margin-bottom: 28px; }
+  .cmd { display: flex; gap: 10px; align-items: stretch; background: #fff; border: 3px solid var(--navy); border-radius: 14px; padding: 10px 10px 10px 18px; box-shadow: 6px 6px 0 var(--navy); max-width: 820px; }
+  .cmd code { flex: 1; min-width: 0; font: 15px/1.7 var(--mono); padding: 6px 0; white-space: pre; overflow-x: auto; color: var(--navy); }
+  .cmd code .p { color: var(--sea2); user-select: none; }
+  .cmd .btn { flex: none; min-height: 48px; box-shadow: 3px 3px 0 var(--navy); }
+  .then { margin: 22px 0 0; font-size: 17px; color: var(--navy); }
+  .adopt { margin-top: 44px; max-width: 820px; }
+  .adopt h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 24px; color: var(--navy); }
+  .adopt h3 svg { width: 26px; height: 26px; flex: none; }
+  .adopt p { margin: 0 0 16px; font-size: 17px; color: var(--navy); }
+  .adopt .cmd code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+  .adopt .guides { margin: 16px 0 0; font-size: 15px; }
+  .adopt .guides a { color: var(--navy); text-underline-offset: 3px; }
+  .then code { font: 15px var(--mono); background: #fff; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  footer { background: var(--navy); color: #bcd3e2; text-align: center; padding: 14px; font: 15px var(--sans); }
+  footer a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: #fff; }
+  footer a:hover { color: var(--yellow); }
+
+  @media (max-width: 860px) {
+    .top { grid-template-columns: 1fr; }
+    .leader { justify-self: start; }
+    .boatwrap { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 900px) { .course.wide { display: none; } .course.narrow { display: block; } }
+  @media (max-width: 620px) {
+    .btns .btn { width: 100%; justify-content: center; }
+    section { padding: 64px 20px; }
+    .top { padding: 10px 20px 28px; }
+    .hero .cat { display: none; }
+    .window .body { grid-template-columns: 1fr; } .term { border-top: 1px solid #475258; }
+    .pennants { grid-template-columns: 1fr; }
+    .films { grid-template-columns: 1fr 1fr; }
+    .cmd { flex-direction: column; } .cmd .btn { justify-content: center; }
+    .cmd code { white-space: pre-wrap; font-size: 13.5px; }
+    .committee .cat { top: 24px; right: 20px; width: 44px; }
+  }
+  /* screening room */
+  dialog.room { width: min(1100px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 3px solid var(--navy); border-radius: 18px; background: var(--navy); color: #fff; box-shadow: 10px 10px 0 var(--yellow); overflow: hidden; }
+  dialog.room::backdrop { background: rgba(6, 26, 44, .78); }
+  .room .bar { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 20px; border-bottom: 3px solid #fff; }
+  .room h2 { margin: 0; font: 800 20px var(--display); flex: 1; }
+  .room .close { min-height: 44px; min-width: 44px; padding: 0 16px; border: 3px solid #fff; border-radius: 10px; background: transparent; color: #fff; font: 700 15px var(--sans); cursor: pointer; }
+  .room .close:hover { background: #fff; color: var(--navy); }
+  .room .stage { background: #000; }
+  .room video { display: block; width: 100%; max-height: calc(100dvh - 225px); background: #000; }
+  .room .plates { display: grid; gap: 12px; padding: 12px; max-height: calc(100dvh - 225px); overflow-y: auto; }
+  .room .plates img { width: 100%; height: auto; border-radius: 8px; display: block; }
+  .room .msg { padding: 36px 24px; text-align: center; font-size: 18px; }
+  .room .msg a { color: var(--yellow); }
+  .room :focus-visible { outline-color: var(--yellow); }
+  /* "Dive deeper": the cat, mid-dive, at the bottom of the screening room */
+  .dive { display: flex; align-items: center; gap: 14px; padding: 0 22px 0 0; min-height: 84px; border-top: 3px solid #fff; background: #0d2a44; color: #fff; text-decoration: none; }
+  .dive[hidden] { display: none; }
+  .dive-art { flex: none; width: 132px; height: 84px; overflow: visible; }
+  .dive-text { flex: 1; display: grid; gap: 1px; min-width: 0; }
+  .dive-text b { font: 800 22px/1.1 var(--display); letter-spacing: .01em; }
+  .dive-text span:not(.sr) { font: 600 14px/1.3 var(--sans); color: #d6edf8; }
+  .dive-go { flex: none; width: 28px; height: 28px; }
+  .dive:focus-visible { outline: 3px solid var(--yellow); outline-offset: -6px; border-radius: 0; }
+  @media (hover: hover) and (pointer: fine) { .dive:hover { background: #12395c; } .dive:hover .dive-go { translate: 3px -3px; } }
+  .dive-go { transition: translate .15s cubic-bezier(.2,.8,.2,1); }
+  .cat-dive { animation: plunge 3.2s ease-in-out infinite; }
+  .dive:hover .cat-dive { animation-duration: 1.4s; }
+  .dive .splash { transform-origin: 34px 55px; animation: splash 3.2s ease-out infinite; }
+  .dive .spray { animation: spray 3.2s ease-out infinite; }
+  .dive .crest { animation: wvx2 2.4s linear infinite; }
+  .dive .bub circle { animation: rise 3.2s ease-in infinite; }
+  .dive .bub circle:nth-child(2) { animation-delay: .5s; } .dive .bub circle:nth-child(3) { animation-delay: 1s; }
+  @keyframes plunge { 0%, 100% { translate: 4px -2px; } 50% { translate: -4px 4px; } }
+  @keyframes splash { 0%, 35% { scale: .5; opacity: 0; } 55% { opacity: 1; } 100% { scale: 1.5; opacity: 0; } }
+  @keyframes spray { 0%, 40% { translate: 0 6px; opacity: 0; } 60% { opacity: 1; } 100% { translate: 0 -6px; opacity: 0; } }
+  @keyframes rise { 0% { translate: 0 6px; opacity: 0; } 40% { opacity: .9; } 100% { translate: 0 -12px; opacity: 0; } }
+  @keyframes wvx2 { to { transform: translateX(44px); } }
+  @media (max-width: 520px) { .dive { gap: 8px; padding-right: 14px; } .dive-art { width: 100px; height: 64px; } .dive-text b { font-size: 19px; } .dive-text span:not(.sr) { font-size: 13px; } }
+
+
+  /* ---------- whimsy: motion, texture, scroll, eggs ---------- */
+  /* One switch stops it all: the "Still waters" button, or the visitor's reduced-motion setting. */
+  html.calm { scroll-behavior: auto; }
+  html.calm *, html.calm *::before, html.calm *::after { animation: none !important; transition: none !important; }
+  .skip { z-index: 60; }
+
+  /* paper grain over everything, 6% */
+  body::after { content: ""; position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: .07; mix-blend-mode: multiply;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .05 0 0 0 0 .1 0 0 0 0 .15 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  /* chart-paper dots, star dust, ripples, rope stripes */
+  .heat { background-image: radial-gradient(rgba(13,42,68,.09) 1px, transparent 1.3px); background-size: 14px 14px; }
+  .committee { background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.6px); background-size: 28px 28px; }
+  .stand { background-image: repeating-linear-gradient(0deg, rgba(22,136,201,.07) 0 2px, transparent 2px 24px); }
+  .finish { background-image: repeating-linear-gradient(45deg, rgba(13,42,68,.05) 0 2px, transparent 2px 14px); }
+
+  /* scroll reveal: only when JS and IntersectionObserver exist, so the page is whole without them */
+  html.js .rv { opacity: 0; translate: 0 24px; transition: opacity .6s cubic-bezier(.2,.8,.2,1) var(--d,0s), translate .6s cubic-bezier(.2,.8,.2,1) var(--d,0s), transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .18s cubic-bezier(.2,.8,.2,1); }
+  html.js .pennant.rv { translate: -34px 0; }
+  html.js .rv.in { opacity: 1; translate: none; }
+  @media print { html.js .rv { opacity: 1 !important; translate: none !important; } }
+  @media (hover: hover) and (pointer: fine) {
+    .heat:hover { transform: translate(-2px,-3px) rotate(-.3deg); box-shadow: 8px 9px 0 var(--navy); }
+    .pennant:hover { transform: translateX(5px); }
+  }
+  .heat.in .num { animation: pop .55s .25s cubic-bezier(.3,1.6,.5,1) both; }
+  h2.big::after { content: ""; display: block; height: 10px; width: 0; margin-top: 6px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 5Q10 0 20 5T40 5' fill='none' stroke='black' stroke-width='3'/%3E%3C/svg%3E") repeat-x 0 0 / 40px 10px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 5Q10 0 20 5T40 5' fill='none' stroke='black' stroke-width='3'/%3E%3C/svg%3E") repeat-x 0 0 / 40px 10px;
+    transition: width .9s cubic-bezier(.2,.8,.2,1) .2s; }
+  h2.big.in::after, html:not(.js) h2.big::after { width: 140px; }
+  .stand .head h2.big::after { margin-inline: auto; }
+
+
+
+  /* film cards: the porthole and title on top, then three lanes */
+  .films { grid-template-columns: repeat(3, 1fr); max-width: 1140px; gap: 48px 28px; text-align: left; align-items: stretch; }
+  .films li.film { display: flex; flex-direction: column; background: #fff; border: 3px solid var(--navy); border-radius: 18px; padding: 22px 22px 20px; box-shadow: var(--shadow); cursor: pointer; }
+  .films .fhead { text-align: center; }
+  .films .fhead h3 { margin: 0; font: 800 19px/1.2 var(--display); color: var(--navy); text-wrap: balance; }
+  .films .fhead > span { display: block; margin-top: 2px; font: 600 14px var(--sans); color: var(--muted); }
+  @media (hover: hover) and (pointer: fine) { .films li.film:hover { transform: translate(-2px,-3px) rotate(-.3deg); box-shadow: 8px 9px 0 var(--navy); } }
+  .lanes { margin-top: 16px; display: grid; gap: 14px; }
+  .lane h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 800 13px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--navy); }
+  .lane h4 i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--navy); background: var(--lane); font: 800 12px var(--display); letter-spacing: 0; color: #fff; }
+  .lane:nth-child(3) h4 i { color: var(--navy); }
+  .lane ul { margin: 0 0 0 10px; padding: 0 0 0 20px; list-style: none; border-left: 2px dashed var(--lane); display: grid; gap: 7px; }
+  .lane li { position: relative; font-size: 15.5px; line-height: 1.45; color: var(--ink); }
+  .lane li::before { content: ""; position: absolute; left: -29px; top: 4px; width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff 0 12%, transparent 13%), linear-gradient(#fff 0 36%, var(--lane) 36% 64%, #fff 64%); border: 2px solid var(--navy); box-shadow: 0 0 0 2px #fff; }
+  .lane code { font: .9em var(--mono); white-space: nowrap; background: #eaf4f9; padding: 0 4px; border-radius: 4px; }
+  @media (max-width: 1100px) { .films { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 700px) { .films { grid-template-columns: 1fr; } }
+
+  /* the logo: hero lockup and the showcase band */
+  .lockup { display: flex; align-items: center; gap: clamp(12px, 2vw, 20px); }
+  .mark { width: clamp(40px, 5.5vw, 56px); height: auto; flex: none; border-radius: 22%; filter: drop-shadow(4px 4px 0 var(--navy)); animation: rock 5s ease-in-out infinite alternate; }
+  @keyframes rock { from { rotate: -3deg; translate: 0 0; } to { rotate: 3deg; translate: 0 -4px; } }
+
+  /* wavy section edges: the wave drifts */
+  .wd { position: relative; height: 28px; background: var(--from); }
+  .wd::after { content: ""; position: absolute; inset: 0; background: var(--to);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='28' viewBox='0 0 120 28'%3E%3Cpath d='M0 14Q30 0 60 14T120 14V28H0Z'/%3E%3C/svg%3E") repeat-x 0 0 / 120px 28px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='28' viewBox='0 0 120 28'%3E%3Cpath d='M0 14Q30 0 60 14T120 14V28H0Z'/%3E%3C/svg%3E") repeat-x 0 0 / 120px 28px;
+    animation: tide 9s linear infinite; }
+
+  /* cover banner */
+  .sky, .bunting, .top, .course, .pick { position: relative; z-index: 1; }
+  .sky { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .sky .layer { position: absolute; inset: 0; transform: translateY(var(--sy, 0px)); }
+  .sun { position: absolute; right: 5%; top: 34px; width: 120px; height: 120px; }
+  .sun .rays { transform-origin: 60px 60px; animation: spin 60s linear infinite; }
+  .cloud { position: absolute; left: 0; width: var(--w, 150px); height: auto; animation: drift var(--t, 120s) linear var(--dl, 0s) infinite; }
+  .gull { position: absolute; width: 34px; height: 17px; left: 0; animation: drift var(--t, 80s) linear var(--dl, 0s) infinite; }
+  .gull path { transform-box: fill-box; transform-origin: 50% 100%; animation: flap .9s ease-in-out infinite alternate; }
+  @keyframes rope { 50% { translate: 0 var(--dy); } }
+  /* the rope ripples (SMIL on its path) and every flag rides it on the same 4s cycle */
+  .bunting > g { animation: rope 4s ease-in-out infinite; }
+  .bunting .sw { animation: sway 3.6s ease-in-out var(--sd) infinite alternate; }
+  .bunting > g:nth-of-type(1) { --dy: 4.7px; }
+  .bunting > g:nth-of-type(2) { --dy: 5.4px; }
+  .bunting > g:nth-of-type(3) { --dy: 5.8px; }
+  .bunting > g:nth-of-type(4) { --dy: 6.0px; }
+  .bunting > g:nth-of-type(5) { --dy: 5.9px; }
+  .bunting > g:nth-of-type(6) { --dy: 5.6px; }
+  .bunting > g:nth-of-type(7) { --dy: 5.1px; }
+  .logo { cursor: default; }
+  .logo i { display: inline-block; font-style: normal; animation: drop .7s calc(var(--i) * 70ms + .1s) cubic-bezier(.3,1.5,.5,1) both; transition: transform .35s cubic-bezier(.3,1.6,.5,1); }
+  .logo .dot { color: var(--flag-red); }
+  @media (hover: hover) and (pointer: fine) { .logo i:hover { transform: translateY(-.08em) rotate(-9deg); } }
+  .pitch { animation: rise .7s .65s cubic-bezier(.2,.8,.2,1) both; }
+  .btns { animation: rise .7s .8s cubic-bezier(.2,.8,.2,1) both; }
+  .leader { animation: rise .8s .5s cubic-bezier(.2,.8,.2,1) both; }
+  .leader li.need span { animation: ping 2.4s ease-out infinite; }
+  .leader h2 i { animation: blink 2.4s ease-in-out infinite; }
+  .course .wv1 { animation: wvx 9s linear infinite; }
+  .course .wv2 { animation: wvx 15s linear infinite reverse; }
+  .course .racer { transform-box: fill-box; transform-origin: 50% 85%; animation: bob 3.2s ease-in-out infinite alternate; }
+  .course .racer:nth-of-type(2) { animation-delay: -.6s; } .course .racer:nth-of-type(3) { animation-delay: -1.2s; }
+  .course .racer:nth-of-type(4) { animation-delay: -1.8s; } .course .racer:nth-of-type(5) { animation-delay: -2.4s; }
+  .course .racer:nth-of-type(6) { animation-delay: -3s; }
+  .course .racer path { stroke-dasharray: 18 10; animation: wake 1s linear infinite; }
+  .course .mark { cursor: pointer; transform-box: fill-box; transform-origin: 50% 90%; animation: bob 2.6s ease-in-out infinite alternate; }
+  .course .mark.ding { animation: spin 0.6s ease-in-out; }
+
+  /* portholes: a glint sweeps the glass now and then */
+  .ph .glass::after { content: ""; position: absolute; inset: -30%; pointer-events: none; background: linear-gradient(115deg, transparent 42%, rgba(255,255,255,.4) 50%, transparent 58%); translate: -120% 0; animation: glint 7s ease-in-out var(--g, 0s) infinite; }
+  .heats .heat:nth-child(2n), .films li:nth-child(2n) { --g: 2.3s; } .heats .heat:nth-child(3n), .films li:nth-child(3n) { --g: 4.1s; }
+  .finish::before { animation: chk 5s linear infinite; }
+
+  /* scroll: the log line with a boat riding it, and the buoys */
+  .logline { position: fixed; inset: 0 0 auto 0; height: 30px; z-index: 40; pointer-events: none; }
+  .logline .trk { position: absolute; left: 0; right: 0; bottom: 4px; height: 3px; background: rgba(13,42,68,.22); }
+  .logline .fill { position: absolute; left: 0; bottom: 4px; height: 3px; width: calc(var(--p, 0) * 100%); background: var(--yellow); box-shadow: 0 0 0 1px var(--navy); }
+  .logline .sb { position: absolute; bottom: 4px; width: 46px; height: 17px; left: calc(var(--p, 0) * (100% - 46px)); filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff); }
+  .buoys { position: fixed; right: 18px; top: 50%; translate: 0 -50%; z-index: 40; display: none; flex-direction: column; gap: 14px; opacity: 0; visibility: hidden; transition: opacity .3s; }
+  .buoys.on { opacity: 1; visibility: visible; }
+  @media (min-width: 1260px) { .buoys { display: flex; } }
+  .buoys a { position: relative; display: block; width: 24px; height: 30px; text-decoration: none; }
+  .buoys a i { display: block; width: 20px; height: 26px; margin: 2px; border-radius: 10px 10px 6px 6px; border: 2px solid var(--navy); background: linear-gradient(#e2383f 0 33%, #fff 33% 66%, #e2383f 66%); box-shadow: 0 0 0 2px #fff; animation: bob 2.8s ease-in-out infinite alternate; transition: scale .2s; }
+  .buoys a:nth-child(2) i { animation-delay: -.7s; } .buoys a:nth-child(3) i { animation-delay: -1.4s; } .buoys a:nth-child(4) i { animation-delay: -2.1s; }
+  .buoys a[aria-current="true"] i { scale: 1.15; box-shadow: 0 0 0 3px var(--yellow), 0 0 0 5px var(--navy), 0 0 0 7px #fff; }
+  .buoys a span { position: absolute; right: 36px; top: 50%; translate: 0 -50%; white-space: nowrap; background: var(--navy); color: #fff; font: 700 13px var(--sans); padding: 4px 10px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .15s; }
+  .buoys a:hover span, .buoys a:focus-visible span { opacity: 1; }
+
+  /* the pause switch */
+  .calm-btn { position: fixed; right: 14px; bottom: 14px; z-index: 45; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 12px; border: 3px solid var(--navy); border-radius: 999px; background: #fff; color: var(--navy); font: 700 14px var(--sans); box-shadow: 3px 3px 0 var(--navy); cursor: pointer; }
+  .calm-btn svg { width: 22px; height: 22px; }
+  .calm-btn[aria-pressed="true"] { background: var(--yellow); }
+  .calm-btn[hidden] { display: none; }
+  .calm-btn:active { transform: translate(2px,2px); box-shadow: 1px 1px 0 var(--navy); }
+  @media (max-width: 620px) { .calm-btn { padding: 0 11px; } .calm-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+
+  /* toast, fleet, gull, confetti */
+  .toast { position: fixed; left: 50%; bottom: 74px; translate: -50% 20px; z-index: 60; max-width: min(92vw, 520px); padding: 12px 20px; border: 3px solid var(--yellow); border-radius: 14px; background: var(--navy); color: #fff; font: 600 16px/1.4 var(--sans); text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s, translate .25s cubic-bezier(.2,.8,.2,1); }
+  .toast.on { opacity: 1; translate: -50% 0; }
+  .fleet { position: fixed; inset: 0; z-index: 55; pointer-events: none; overflow: hidden; }
+  .fleet svg { position: absolute; left: 0; width: var(--s, 84px); height: var(--s, 84px); animation: cross 5s linear var(--d, 0s) both; }
+  .fleet svg use { filter: drop-shadow(0 0 1px var(--navy)); }
+  .gullfly { position: fixed; left: 0; top: 24vh; z-index: 55; width: 64px; height: 32px; pointer-events: none; animation: cross 3.4s linear both; }
+  .gullfly path { transform-box: fill-box; transform-origin: 50% 100%; animation: flap .25s ease-in-out infinite alternate; }
+  .bit { position: fixed; z-index: 60; width: 9px; height: 13px; pointer-events: none; border-radius: 2px; border: 1px solid var(--navy); }
+  .window .tbcat { margin-left: auto; width: 36px; height: 30px; padding: 2px; border: 0; background: none; border-radius: 6px; cursor: pointer; }
+  .window .tbcat svg { display: block; width: 100%; height: 100%; }
+  .window .tbcat.hop svg { animation: hop .5s cubic-bezier(.3,1.4,.5,1); }
+
+  /* footer: logbook and the bottle */
+  footer { position: relative; }
+  .credit { margin: 4px 0 0; font-size: 14px; }
+  .logbook { margin: 0; font-size: 14px; }
+  .logbook b { color: var(--yellow); }
+  .bottle { position: absolute; left: 22px; top: -30px; width: 38px; height: 54px; padding: 0; border: 0; background: none; cursor: pointer; rotate: -28deg; animation: float 4s ease-in-out infinite alternate; }
+  .bottle svg { display: block; width: 100%; height: 100%; }
+  @media (max-width: 620px) { .sun { display: none; } .bottle { position: static; display: block; margin: 6px auto 0; } }
+
+  @keyframes rise { from { opacity: 0; translate: 0 18px; } to { opacity: 1; translate: 0 0; } }
+  @keyframes drop { 0% { opacity: 0; translate: 0 -.6em; rotate: -10deg; } 60% { opacity: 1; translate: 0 .06em; rotate: 3deg; } 100% { opacity: 1; translate: 0 0; rotate: 0deg; } }
+  @keyframes pop { from { scale: 0; rotate: -120deg; } to { scale: 1; rotate: 0deg; } }
+  @keyframes sway { from { rotate: -2.5deg; } to { rotate: 2.5deg; } }
+  @keyframes bob { from { transform: translateY(0) rotate(-1.2deg); } to { transform: translateY(-3px) rotate(1.2deg); } }
+  @keyframes wake { to { stroke-dashoffset: -28; } }
+  @keyframes wvx { to { transform: translateX(120px); } }
+  @keyframes tide { to { -webkit-mask-position: 120px 0; mask-position: 120px 0; } }
+  @keyframes drift { from { translate: -240px 0; } to { translate: calc(100vw + 240px) 0; } }
+  @keyframes flap { from { transform: scaleY(1); } to { transform: scaleY(.35); } }
+  @keyframes spin { to { rotate: 360deg; } }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(242,194,48,.8); } 100% { box-shadow: 0 0 0 11px rgba(242,194,48,0); } }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  @keyframes glint { 0%, 70% { translate: -120% 0; } 100% { translate: 120% 0; } }
+  @keyframes chk { to { background-position: 56px 0; } }
+  @keyframes cross { from { translate: -140px 0; } to { translate: calc(100vw + 140px) -30px; } }
+  @keyframes hop { 0%, 100% { translate: 0 0; } 40% { translate: 0 -10px; rotate: -8deg; } }
+  @keyframes float { from { translate: 0 0; rotate: -34deg; } to { translate: 0 6px; rotate: -24deg; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- International code flags, 30x20 -->
+    <symbol id="fl-R" viewBox="0 0 30 20"><rect width="30" height="20" fill="#c8323c"/><rect x="12" width="6" height="20" fill="#f2c230"/><rect y="7" width="30" height="6" fill="#f2c230"/></symbol>
+    <symbol id="fl-E" viewBox="0 0 30 20"><rect width="30" height="10" fill="#1f4e9a"/><rect y="10" width="30" height="10" fill="#c8323c"/></symbol>
+    <symbol id="fl-G" viewBox="0 0 30 20"><rect width="30" height="20" fill="#f2c230"/><rect x="5" width="5" height="20" fill="#1f4e9a"/><rect x="15" width="5" height="20" fill="#1f4e9a"/><rect x="25" width="5" height="20" fill="#1f4e9a"/></symbol>
+    <symbol id="fl-A" viewBox="0 0 30 20"><rect width="15" height="20" fill="#fff"/><path d="M15 0H30L24 10 30 20H15Z" fill="#1f4e9a"/></symbol>
+    <symbol id="fl-T" viewBox="0 0 30 20"><rect width="10" height="20" fill="#c8323c"/><rect x="10" width="10" height="20" fill="#fff"/><rect x="20" width="10" height="20" fill="#1f4e9a"/></symbol>
+    <!-- Ship's cat: pixel art on a 16x14 grid, sailor cap -->
+    <symbol id="cat" viewBox="0 0 16 14" shape-rendering="crispEdges">
+      <g fill="#f4f1e8"><rect x="3" y="0" width="6" height="2"/></g>
+      <g fill="#1f4e9a"><rect x="3" y="2" width="6" height="1"/></g>
+      <g fill="#c8323c"><rect x="9" y="1" width="2" height="1"/></g>
+      <g fill="#e69a4a">
+        <rect x="3" y="3" width="1" height="1"/><rect x="8" y="3" width="1" height="1"/>
+        <rect x="3" y="4" width="6" height="4"/>
+        <rect x="4" y="8" width="7" height="4"/><rect x="11" y="9" width="2" height="3"/>
+        <rect x="13" y="6" width="1" height="4"/><rect x="14" y="5" width="1" height="2"/>
+        <rect x="4" y="12" width="2" height="1"/><rect x="9" y="12" width="2" height="1"/>
+      </g>
+      <g fill="#b86a2a"><rect x="5" y="9" width="1" height="3"/><rect x="7" y="9" width="1" height="3"/><rect x="9" y="9" width="1" height="2"/></g>
+      <g fill="#1e2326"><rect x="4" y="5" width="1" height="1"/><rect x="7" y="5" width="1" height="1"/></g>
+      <g fill="#e67e80"><rect x="5" y="6" width="2" height="1"/></g>
+      <g fill="#f4f1e8"><rect x="4" y="7" width="4" height="1"/><rect x="5" y="9" width="0" height="0"/></g>
+    </symbol>
+    <!-- porthole frame -->
+    <symbol id="porthole" viewBox="0 0 120 120">
+      <circle cx="60" cy="60" r="50.5" fill="none" stroke="#b8892f" stroke-width="13"/><circle cx="60" cy="60" r="49" fill="none" stroke="#e2b75a" stroke-width="7"/><circle cx="60" cy="60" r="45" fill="none" stroke="#6e5420" stroke-width="2"/><circle cx="45" cy="40" r="22" fill="rgba(255,255,255,.08)"/>
+      <g fill="#6e5420"><circle cx="60" cy="9" r="3"/><circle cx="60" cy="111" r="3"/><circle cx="9" cy="60" r="3"/><circle cx="111" cy="60" r="3"/><circle cx="24" cy="24" r="3"/><circle cx="96" cy="24" r="3"/><circle cx="24" cy="96" r="3"/><circle cx="96" cy="96" r="3"/></g>
+    </symbol>
+    <symbol id="play" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="rgba(20,30,40,.65)"/><path d="M8 6 L15 10 L8 14Z" fill="#fff"/></symbol>
+    <symbol id="sailboat" viewBox="0 0 60 60"><path d="M30 4 L30 44 L8 44Z" fill="#f4f1e8"/><path d="M33 10 L33 44 L50 44Z" fill="#fbe7b0"/><path d="M6 46 H54 L46 56 H14Z" fill="#7a3b2e"/><rect x="29.5" y="2" width="2" height="44" fill="#4a3a2a"/></symbol>
+    <symbol id="still" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="rgba(20,30,40,.65)"/><path d="M5 8V5h3M12 5h3v3M15 12v3h-3M8 15H5v-3" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  </defs>
+</svg>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="seaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1688c9"/><stop offset="1" stop-color="#0b5e93"/></linearGradient>
+  <symbol id="shell" viewBox="0 0 64 24"><g stroke="#0d2a44" stroke-width="1.3" stroke-linecap="round"><path d="M13 11 L9 3M23 11 L19 3M33 11 L29 3M43 11 L39 3M18 13 L22 21M28 13 L32 21M38 13 L42 21M48 13 L52 21" fill="none"/><path d="M2 12C16 9 48 9 62 12C48 15 16 15 2 12Z" fill="#dbbc7f"/></g><circle cx="9" cy="12" r="2.6" fill="#7fbbb3" stroke="#0d2a44" stroke-width="1"/></symbol>
+  <symbol id="cloud" viewBox="-4 -14 128 68"><path d="M20 46a15 15 0 0 1 1-30 21 21 0 0 1 40-5 17 17 0 0 1 30 9 13 13 0 0 1 8 26Q60 57 20 46Z" fill="#fff" stroke="#0d2a44" stroke-width="2.5" stroke-linejoin="round"/></symbol>
+  <pattern id="wave1" width="120" height="44" patternUnits="userSpaceOnUse"><path d="M0 22Q30 8 60 22T120 22" fill="none" stroke="#fff" stroke-opacity=".17" stroke-width="3"/></pattern>
+  <pattern id="wave2" width="80" height="52" patternUnits="userSpaceOnUse" patternTransform="translate(0 14)"><path d="M0 26Q20 14 40 26T80 26" fill="none" stroke="#fff" stroke-opacity=".11" stroke-width="2"/></pattern>
+  <pattern id="checker" width="6" height="12" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#fff"/><rect y="6" width="6" height="6" fill="#0d2a44"/></pattern>
+</defs></svg>
+<a class="skip" href="#skills">Skip to the skills</a>
+<div class="logline" aria-hidden="true"><div class="trk"></div><div class="fill"></div><svg class="sb" viewBox="0 0 64 24"><use href="#shell"/></svg></div>
+<nav class="buoys" id="buoys" aria-label="Sections">
+  <a href="#skills"><i></i><span aria-hidden="true">The skills</span><b class="sr">The skills</b></a>
+  <a href="#app"><i></i><span aria-hidden="true">The app</span><b class="sr">The app</b></a>
+  <a href="#reel"><i></i><span aria-hidden="true">The films</span><b class="sr">The films</b></a>
+  <a href="#install"><i></i><span aria-hidden="true">Install</span><b class="sr">Install</b></a>
+</nav>
+<button class="calm-btn" id="calm" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="w" d="M2 9q5-5 10 0t10 0M2 15q5-5 10 0t10 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Still waters</span></button>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<header class="hero" id="hero">
+  <div class="sky" aria-hidden="true"><div class="layer">
+    <svg class="sun" viewBox="0 0 120 120"><g class="rays"><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(0 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(30 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(60 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(90 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(120 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(150 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(180 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(210 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(240 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(270 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(300 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/><rect x="57" y="2" width="6" height="17" rx="3" transform="rotate(330 60 60)" fill="#f2c230" stroke="#0d2a44" stroke-width="2"/></g><circle cx="60" cy="60" r="27" fill="#f2c230" stroke="#0d2a44" stroke-width="3"/><path d="M48 56q4-5 8 0M64 56q4-5 8 0" fill="none" stroke="#0d2a44" stroke-width="2.5" stroke-linecap="round"/><path d="M50 67q10 8 20 0" fill="none" stroke="#0d2a44" stroke-width="2.5" stroke-linecap="round"/></svg>
+    <svg class="cloud" style="top:34px;--w:170px;--t:140s;--dl:-30s" viewBox="-4 -14 128 68"><use href="#cloud" x="-4" y="-14" width="128" height="68"/></svg>
+    <svg class="cloud" style="top:150px;--w:120px;--t:105s;--dl:-80s" viewBox="-4 -14 128 68"><use href="#cloud" x="-4" y="-14" width="128" height="68"/></svg>
+    <svg class="cloud" style="top:250px;--w:150px;--t:170s;--dl:-120s" viewBox="-4 -14 128 68"><use href="#cloud" x="-4" y="-14" width="128" height="68"/></svg>
+    <svg class="gull" style="top:92px;--t:70s;--dl:-20s" viewBox="0 0 40 20"><path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/></svg>
+    <svg class="gull" style="top:128px;--t:95s;--dl:-60s;scale:.75" viewBox="0 0 40 20"><path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/></svg>
+  </div></div>
+    <svg class="bunting" viewBox="0 0 520 70" role="img" aria-label="Signal flags spelling REGATTA"><path d="M-200 -4 Q260 60 720 -4" fill="none" stroke="#0d2a44" stroke-width="2"><animate attributeName="d" dur="4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".42 0 .58 1;.42 0 .58 1" values="M-200 -4 Q260 60 720 -4;M-200 -4 Q260 72 720 -4;M-200 -4 Q260 60 720 -4"/></path><g transform="translate(44 20.9) rotate(3.7)"><g class="sw" style="--sd:-0.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-R" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(110 24.6) rotate(2.6)"><g class="sw" style="--sd:-0.5s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-E" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(176 26.9) rotate(1.5)"><g class="sw" style="--sd:-1.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-G" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(242 28) rotate(0.3)"><g class="sw" style="--sd:-1.5s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(308 27.7) rotate(-0.8)"><g class="sw" style="--sd:-2.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(374 26) rotate(-2.0)"><g class="sw" style="--sd:-2.5s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-T" x="-24" y="3" width="48" height="32"/></g></g><g transform="translate(440 23.1) rotate(-3.1)"><g class="sw" style="--sd:-3.0s"><line x1="-16" y1="-1" x2="-16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><line x1="16" y1="-1" x2="16" y2="3" stroke="#0d2a44" stroke-width="1.5"/><use href="#fl-A" x="-24" y="3" width="48" height="32"/></g></g></svg>
+  <div class="top">
+    <div>
+      <div class="lockup"><img class="mark" src="assets/logo.svg" alt="" width="80" height="80"><h1 class="logo" aria-label="regatta."><span aria-hidden="true"><i style="--i:0">r</i><i style="--i:1">e</i><i style="--i:2">g</i><i style="--i:3">a</i><i style="--i:4">t</i><i style="--i:5">t</i><i style="--i:6">a</i><i class="dot" id="dot" style="--i:7">.</i></span></h1></div>
+      <p class="pitch">A whole fleet of Claude Code agents on the water. Regatta keeps score and tells you which one needs you next.</p>
+      <div class="btns"><a class="btn go" href="#install">Join the race: install</a><a class="btn alt" href="#reel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4 L16 10 L6 16Z" fill="currentColor"/></svg>Watch the films</a><a class="btn alt" href="#adopt">Steal it: adopt</a></div>
+    </div>
+    <aside class="leader" id="leaderboard" aria-labelledby="lead-h">
+      <h2 id="lead-h"><i aria-hidden="true"></i>STANDINGS</h2>
+      <p class="sub">Your agents, ranked by who needs you. Sample data.</p>
+      <ol>
+        <li class="need"><b>1</b>coupon-codes <span>NEEDS YOU</span></li>
+        <li><b>2</b>auth-ui <span>building, step 2 of 4</span></li>
+        <li><b>3</b>billing-retry <span>waiting for your go</span></li>
+        <li><b>4</b>docs-sweep <span>crossed the line</span></li>
+      </ol>
+    </aside>
+  </div>
+  <svg class="course wide" viewBox="0 0 1200 300" role="group" aria-label="The skills racing: pick a boat to jump to its heat">
+<rect width="1200" height="300" fill="url(#seaGrad)"/><rect class="wv wv1" x="-120" width="1440" height="300" fill="url(#wave1)"/><rect class="wv wv2" x="-120" width="1440" height="300" fill="url(#wave2)"/>
+<line x1="0" y1="150" x2="1200" y2="150" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
+<line x1="0" y1="226" x2="1200" y2="226" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
+<rect x="57" y="34" width="6" height="266" fill="url(#checker)"/><rect x="26" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" x="60" y="23" text-anchor="middle">START</text>
+<rect x="1137" y="34" width="6" height="266" fill="url(#checker)"/><rect x="1106" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" x="1140" y="23" text-anchor="middle">FINISH</text>
+<g class="mark" data-m="0"><circle cx="470" cy="214" r="24" fill="#000" fill-opacity="0"/><rect x="462" y="204" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="462" y="212" width="16" height="4" fill="#fff"/></g>
+<g class="mark" data-m="1"><circle cx="840" cy="130" r="24" fill="#000" fill-opacity="0"/><rect x="832" y="120" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="832" y="128" width="16" height="4" fill="#fff"/></g>
+<a class="racer" href="#heat-deep-plan" aria-label="deep-plan: jump to its heat"><path d="M90 142.4 Q120.0 136.64 161.52 140.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="150" y="56" width="96" height="96"/><use href="#cat" x="201" y="112" width="26" height="23"/><text class="sailno" x="184.4" y="115.2" font-size="13.6" text-anchor="middle">DP</text><rect class="tagbg" x="160.0" y="154" width="76" height="22" rx="11"/><text class="tag" x="198.0" y="169.5" text-anchor="middle">deep-plan</text></a>
+<a class="racer" href="#heat-lookout" aria-label="lookout: jump to its heat"><path d="M260 214.4 Q290.0 208.64 331.52 212.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="320" y="128" width="96" height="96"/><text class="sailno" x="354.4" y="187.2" font-size="13.6" text-anchor="middle">LO</text><rect class="tagbg" x="330.0" y="226" width="76" height="22" rx="11"/><text class="tag" x="368.0" y="241.5" text-anchor="middle">lookout</text></a>
+<a class="racer" href="#heat-restack" aria-label="restack: jump to its heat"><path d="M460 136.4 Q490.0 130.64 531.52 134.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="520" y="50" width="96" height="96"/><text class="sailno" x="554.4" y="109.2" font-size="13.6" text-anchor="middle">RS</text><rect class="tagbg" x="530.0" y="148" width="76" height="22" rx="11"/><text class="tag" x="568.0" y="163.5" text-anchor="middle">restack</text></a>
+<a class="racer" href="#heat-humanize" aria-label="humanize: jump to its heat"><path d="M640 220.4 Q670.0 214.64 711.52 218.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="700" y="134" width="96" height="96"/><text class="sailno" x="734.4" y="193.2" font-size="13.6" text-anchor="middle">HU</text><rect class="tagbg" x="710.0" y="232" width="76" height="22" rx="11"/><text class="tag" x="748.0" y="247.5" text-anchor="middle">humanize</text></a>
+<a class="racer" href="#heat-chartroom" aria-label="chartroom: jump to its heat"><path d="M820 146.4 Q850.0 140.64 891.52 144.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="880" y="60" width="96" height="96"/><text class="sailno" x="914.4" y="119.2" font-size="13.6" text-anchor="middle">CR</text><rect class="tagbg" x="890.0" y="158" width="76" height="22" rx="11"/><text class="tag" x="928.0" y="173.5" text-anchor="middle">chartroom</text></a>
+<a class="racer" href="#heat-bash-guard" aria-label="bash-guard: jump to its heat"><path d="M970 224.4 Q1000.0 218.64 1041.52 222.48000000000002" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="1030" y="138" width="96" height="96"/><text class="sailno" x="1064.4" y="197.2" font-size="13.6" text-anchor="middle">BG</text><rect class="tagbg" x="1040.0" y="236" width="76" height="22" rx="11"/><text class="tag" x="1078.0" y="251.5" text-anchor="middle">bash-guard</text></a>
+</svg>
+<svg class="course narrow" viewBox="-12 0 624 470" role="group" aria-label="The skills racing: pick a boat to jump to its heat">
+<rect width="600" height="470" fill="url(#seaGrad)"/><rect class="wv wv1" x="-120" width="840" height="470" fill="url(#wave1)"/><rect class="wv wv2" x="-120" width="840" height="470" fill="url(#wave2)"/>
+<line x1="0" y1="150" x2="600" y2="150" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
+<line x1="0" y1="300" x2="600" y2="300" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-dasharray="14 14"/>
+<rect x="25" y="34" width="6" height="436" fill="url(#checker)"/><rect x="-6" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" style="font-size:18px" x="28" y="23" text-anchor="middle">START</text>
+<rect x="569" y="34" width="6" height="436" fill="url(#checker)"/><rect x="538" y="6" width="68" height="24" rx="5" fill="#fff" stroke="#0d2a44" stroke-width="2"/><text class="line-lab" style="font-size:18px" x="572" y="23" text-anchor="middle">FINISH</text>
+<g class="mark" data-m="0"><circle cx="205" cy="220" r="24" fill="#000" fill-opacity="0"/><rect x="197" y="210" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="197" y="218" width="16" height="4" fill="#fff"/></g>
+<g class="mark" data-m="1"><circle cx="390" cy="420" r="24" fill="#000" fill-opacity="0"/><rect x="382" y="410" width="16" height="20" rx="7" fill="#e2383f" stroke="#fff" stroke-width="2"/><rect x="382" y="418" width="16" height="4" fill="#fff"/></g>
+<a class="racer" href="#heat-deep-plan" aria-label="deep-plan: jump to its heat"><path d="M26 153.60000000000002 Q43.0 147.36 72.48 151.51999999999998" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="60" y="60" width="104" height="104"/><use href="#cat" x="116" y="121" width="28" height="25"/><text class="sailno" style="font-size:13px" x="97.3" y="124.1" font-size="14.7" text-anchor="middle">DP</text><rect class="tagbg" x="60.0" y="166" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="112.0" y="181.5" text-anchor="middle">deep-plan</text></a>
+<a class="racer" href="#heat-lookout" aria-label="lookout: jump to its heat"><path d="M206 173.60000000000002 Q223.0 167.36 252.48 171.51999999999998" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="240" y="80" width="104" height="104"/><text class="sailno" style="font-size:13px" x="277.3" y="144.1" font-size="14.7" text-anchor="middle">LO</text><rect class="tagbg" x="240.0" y="186" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="292.0" y="201.5" text-anchor="middle">lookout</text></a>
+<a class="racer" href="#heat-restack" aria-label="restack: jump to its heat"><path d="M386 149.60000000000002 Q403.0 143.36 432.48 147.51999999999998" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="420" y="56" width="104" height="104"/><text class="sailno" style="font-size:13px" x="457.3" y="120.1" font-size="14.7" text-anchor="middle">RS</text><rect class="tagbg" x="420.0" y="162" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="472.0" y="177.5" text-anchor="middle">restack</text></a>
+<a class="racer" href="#heat-humanize" aria-label="humanize: jump to its heat"><path d="M26 343.6 Q43.0 337.36 72.48 341.52" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="60" y="250" width="104" height="104"/><text class="sailno" style="font-size:13px" x="97.3" y="314.1" font-size="14.7" text-anchor="middle">HU</text><rect class="tagbg" x="60.0" y="356" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="112.0" y="371.5" text-anchor="middle">humanize</text></a>
+<a class="racer" href="#heat-chartroom" aria-label="chartroom: jump to its heat"><path d="M206 363.6 Q223.0 357.36 252.48 361.52" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="240" y="270" width="104" height="104"/><text class="sailno" style="font-size:13px" x="277.3" y="334.1" font-size="14.7" text-anchor="middle">CR</text><rect class="tagbg" x="240.0" y="376" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="292.0" y="391.5" text-anchor="middle">chartroom</text></a>
+<a class="racer" href="#heat-bash-guard" aria-label="bash-guard: jump to its heat"><path d="M386 339.6 Q403.0 333.36 432.48 337.52" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round" fill="none"/><use href="#sailboat" x="420" y="246" width="104" height="104"/><text class="sailno" style="font-size:13px" x="457.3" y="310.1" font-size="14.7" text-anchor="middle">BG</text><rect class="tagbg" x="420.0" y="352" width="128" height="30" rx="15"/><text class="tag" style="font-size:19px" x="472.0" y="367.5" text-anchor="middle">bash-guard</text></a>
+</svg>
+  <p class="pick">Six skills, one boat each. Pick a boat to see what it does.</p>
+</header>
+<div class="wd" style="--from:#0b5e93;--to:#fff" aria-hidden="true"></div>
+
+<main>
+<section id="skills" aria-labelledby="skills-h">
+  <div class="wrap">
+    <div class="kicker">THE HEATS · SKILLS</div>
+    <h2 class="big rv" id="skills-h">Six boats, any harbor</h2>
+    <p class="lede">Plugins for Claude Code. Enter one or the whole fleet. They run anywhere Claude Code does, with or without the app.</p>
+    <div class="heats">
+      <article class="heat rv" id="heat-deep-plan"><div class="num" aria-hidden="true">DP</div><button class="ph" type="button" data-readme="deep-plan/README.md" data-dive="The deep-plan README" data-kind="film" data-title="deep-plan up close" data-src="media/deep-plan.mp4" data-poster="assets/deep-plan.jpg" aria-label="Play deep-plan up close, 73 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/deep-plan.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">deep-plan</div><h3>Plans you approve, one go at a time</h3><p>A plan page with a short quiz. No edits until you say go, and no &ldquo;done&rdquo; until the checks pass.</p><span class="len">Film · 73 s</span></article>
+      <article class="heat rv" id="heat-lookout"><div class="num" aria-hidden="true">LO</div><button class="ph" type="button" data-readme="lookout/README.md" data-dive="The lookout README" data-kind="film" data-title="lookout up close" data-src="media/lookout.mp4" data-poster="assets/lookout.jpg" aria-label="Play lookout up close, 57 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/lookout.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">lookout</div><h3>The riskiest files first</h3><p>A diff beside the terminal, sorted by risk, with a reviewer&rsquo;s findings on their lines to talk through.</p><span class="len">Film · 57 s</span></article>
+      <article class="heat rv" id="heat-restack"><div class="num" aria-hidden="true">RS</div><button class="ph" type="button" data-readme="restack/README.md" data-dive="The restack README" data-kind="film" data-title="restack up close" data-src="media/restack.mp4" data-poster="assets/restack.jpg" aria-label="Play restack up close, 45 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/restack.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">restack</div><h3>Rebase the whole stack</h3><p>Moves a chain of branches onto a new base and regenerates schemas and clients instead of making you hand-merge them.</p><span class="len">Film · 45 s</span></article>
+      <article class="heat rv" id="heat-humanize"><div class="num" aria-hidden="true">HU</div><button class="ph" type="button" data-readme="humanize/README.md" data-dive="The humanize README" data-kind="film" data-title="humanize up close" data-src="media/humanize.mp4" data-poster="assets/humanize.jpg" aria-label="Play humanize up close, 41 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/humanize.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">humanize</div><h3>Prose a person would write</h3><p>Strips AI writing tells and untangles sentences. The other skills run it over what they write for you.</p><span class="len">Film · 41 s</span></article>
+      <article class="heat rv" id="heat-chartroom"><div class="num" aria-hidden="true">CR</div><button class="ph" type="button" data-readme="chartroom/README.md" data-dive="The chartroom README" data-kind="stills" data-title="chartroom stills" data-src="assets/stills/chartroom-studio.jpg|assets/stills/chartroom-compare.jpg" aria-label="See the chartroom stills" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/stills/chartroom-studio.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#still"/></svg></span></button><div class="who">chartroom</div><h3>Mocks kept with the repo</h3><p>UX options side by side in a studio beside the terminal. Pin comments, flip versions, pick one.</p><span class="len">Stills · 2 plates</span></article>
+      <article class="heat rv" id="heat-bash-guard"><div class="num" aria-hidden="true">BG</div><button class="ph" type="button" data-readme="bash-guard/README.md" data-dive="The bash-guard README" data-kind="film" data-title="The app tour" data-src="media/app-tour.mp4" data-poster="assets/app-tour.jpg" aria-label="Play the app tour, where bash-guard holds a risky command, 96 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/app-tour.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="who">bash-guard</div><h3>No force push slips past</h3><p>Refuses force pushes, <code>--no-verify</code> and signing bypasses, even inside a heredoc.</p><span class="len">Film · 96 s (in the app tour)</span></article>
+    </div>
+  </div>
+</section>
+
+<div class="wd" style="--from:#fff;--to:#0d2a44" aria-hidden="true"></div>
+<section class="committee on-navy" id="app" aria-labelledby="app-h">
+  <div class="wrap">
+    <div class="kicker">THE COMMITTEE BOAT · THE APP</div>
+    <h2 class="big rv" id="app-h">Where the race is run</h2>
+    <p class="lede">The regatta app for macOS. Every workspace on one Dock, ranked by which one needs you next.</p>
+    <div class="boatwrap">
+      <figure class="window rv" id="app-window" aria-label="The regatta app: the Dock beside a terminal"><div class="tb"><b aria-hidden="true"></b><b aria-hidden="true"></b><b aria-hidden="true"></b><button class="tbcat" id="tbcat" type="button" aria-label="Pet the ship's cat" style="pointer-events:auto"><svg viewBox="0 0 16 14" aria-hidden="true"><use href="#cat"/></svg></button></div>
+        <div class="body"><div class="dock"><div class="card need"><b>coupon-codes</b><small><span class="pill">NEEDS YOU</span> question 2 of 3</small></div><div class="card"><b>auth-ui</b><small>working · inc 2 of 4</small></div><div class="card"><b>billing-retry</b><small>gate shut · go 1</small></div><div class="card"><b>docs-sweep</b><small>review clear · ship</small></div></div>
+        <div class="term"><div><span class="y">$</span> deep-plan render coupon-codes.json</div><div class="g">plan ready: 4 increments, 3 questions</div><div>Edit api/coupon.js</div><div class="r">gate: no open increment. say go.</div><div><span class="y">$</span> deep-plan go coupon-codes next</div><div class="g">go: increment 1 open</div><div>Edit api/coupon.js</div><div class="g">check run: 12 passed</div></div></div></figure>
+      <ul class="pennants">
+        <li class="pennant rv" style="--hoist:#f2c230"><h3>The Dock</h3><p>A card per worktree, ranked by which one needs you next.</p></li>
+        <li class="pennant rv" style="--hoist:#1f4e9a"><h3>Chat</h3><p>A chat pane over any session, with diffs, lanes and charts inline.</p></li>
+        <li class="pennant rv" style="--hoist:#e2383f"><h3>The Bosun</h3><p>A read-only session over your code root that answers with a source on every fact.</p></li>
+        <li class="pennant rv" style="--hoist:#f2c230"><h3>Families</h3><p>One goal, many workstreams, one card. Approvals travel on git.</p></li>
+        <li class="pennant rv" style="--hoist:#1f4e9a"><h3>Share live</h3><p>Hand a guest your pane over a tunnel, read-only or read-write.</p></li>
+        <li class="pennant rv" style="--hoist:#e2383f"><h3>Usage</h3><p>Spend and limits for every session, in one place.</p></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<div class="wd" style="--from:#0d2a44;--to:#d9f1fa" aria-hidden="true"></div>
+<section class="stand" id="reel" aria-labelledby="reel-h">
+  <div class="wrap">
+    <div class="head"><div class="kicker">THE GRANDSTAND · FILMS</div><h2 class="big rv" id="reel-h">Watch the race</h2><p class="lede">The windows are the real regatta app running on a demo backend, and the Claude sessions in them are scripted. The restack and humanize runs, the scanner output and the lookout findings come from real runs.</p></div>
+    <ul class="films">
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="README.md#tour" data-dive="The app tour in the README" data-kind="film" data-title="The app tour" data-src="media/app-tour.mp4" data-poster="assets/app-tour.jpg" aria-label="Play The app tour, 96 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/app-tour.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>The app tour</h3><span>Film · 96 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Run many agents without watching each one. The Dock puts the workspace that needs you at the top.</li><li>Questions and plans open beside the terminal, so you answer where the work is.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>A new workspace from one form: repo, branch and a first prompt, opened as a terminal or as a chat.</li><li>The same Claude session reads as a Claude Code terminal or as a chat pane, one tab away. The film shows both side by side.</li><li>Ready work from Beads, and subagent lanes you can watch.</li><li>bash-guard holds a risky command, such as a merge, and the card shows it for you to allow.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>One card is one worktree and one agent.</li><li>Cards are ranked in tiers: needs you, broken, working, done, quiet.</li></ul></div></div></li>
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="README.md#board" data-dive="The board in the README" data-kind="film" data-title="The board" data-src="media/board.mp4" data-poster="assets/board.jpg" aria-label="Play The board, 48 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/board.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>The board</h3><span>Film · 48 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Know which agent needs you without opening each one. Every worktree is a card, and the cards that need you are lit.</li><li>Answer where the question is: the card carries it, and a click jumps to that session.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>A card says why: the question Claude asked, or the command bash-guard held.</li><li>A family is one card, with its workstreams nested inside it.</li><li>After a merge, Reclaim shows what it would remove and what it keeps before it deletes anything.</li><li>The windows are the real app on a demo backend, and the session is scripted.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>The Dock answers one question: which agent needs you next?</li><li>Nothing is deleted until you confirm.</li></ul></div></div></li>
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="README.md#where-it-runs" data-dive="Where it runs, in the README" data-kind="film" data-title="Where it runs" data-src="media/where.mp4" data-poster="assets/where.jpg" aria-label="Play Where it runs, 62 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/where.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>Where it runs</h3><span>Film · 62 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Use the plugins wherever you run Claude Code: the regatta app, a terminal, Claude desktop, Orca or a cloud session.</li><li>Each page goes where that host can show it, so you never hunt for a link.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>In the regatta app, the Dock lists plans, reviews and questions beside the terminal, and a pick on a question is typed into the pane.</li><li>In a plain terminal, the plugin serves a page on 127.0.0.1 and prints the link. It stops after 30 idle minutes.</li><li>In a cloud session, the repo carries the plugin (<code>install-repo</code>), and a review is shared as an Artifact when you say yes.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>Each plugin detects its host and picks where its pages go. <code>deep-plan doctor</code> says which one it found, and <code>SEAMUX_HOST</code> overrides it.</li></ul></div></div></li>
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="deep-plan/README.md#families-parallel-workstreams-with-one-goal" data-dive="Families in the deep-plan README" data-kind="film" data-title="Families and the cloud" data-src="media/families.mp4" data-poster="assets/families.jpg" aria-label="Play Families and the cloud, 70 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/families.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>Families and the cloud</h3><span>Film · 70 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Split a big goal into workstreams that run side by side, each with its own agent.</li><li>You are not needed for every increment. The parent agent can give a child its go once the child's checks pass, and you can hold a child or take its go back.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>Each workstream claims the files it owns and is flagged if it edits a sibling's.</li><li>A child waits on the parent increments it depends on, and hears what its siblings finished at its next prompt.</li><li>Each child plan runs as a terminal or as a chat. The film shows both.</li><li>A diagram shows how a workstream in a cloud session joins the family through a git branch.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>A family is one goal and one card in the Dock.</li><li>Plan state lives on a git branch, so a laptop, a teammate and a cloud sandbox see the same plan.</li><li>Each plan keeps its own checks and its own delivery review.</li></ul></div></div></li>
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="deep-plan/README.md" data-dive="The deep-plan README" data-kind="film" data-title="deep-plan up close" data-src="media/deep-plan.mp4" data-poster="assets/deep-plan.jpg" aria-label="Play deep-plan up close, 73 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/deep-plan.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>deep-plan up close</h3><span>Film · 73 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Agree before you build. The goal is challenged first, with the strongest case against it.</li><li>Forks that are hard to reverse are asked as questions before any spec exists.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>A review page with evidence, decisions, diagrams and increments. Select text and press ⌘M to comment in the margin.</li><li>An alignment quiz to pass before work starts.</li><li>Checks for each increment: tests, runs and manual steps. Done is refused until they pass.</li><li>Scenarios and judges try the delivered change, and a refused step shows as a card or as a hook message.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>The plan is an artifact you review, not a chat you scroll.</li><li>No edits inside the plan's files without a go, one increment at a time.</li><li>A claim cites a file and line that was read, or it is listed as a risk.</li></ul></div></div></li>
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="lookout/README.md" data-dive="The lookout README" data-kind="film" data-title="lookout up close" data-src="media/lookout.mp4" data-poster="assets/lookout.jpg" aria-label="Play lookout up close, 57 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/lookout.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>lookout up close</h3><span>Film · 57 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Spend review time where the risk is. Files are sorted high, medium and low, and generated files and lockfiles are collapsed.</li><li>A fresh reviewer writes the findings, not the agent that wrote the code.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>A diff beside the terminal in split or unified view, with related files linked and the reason shown.</li><li>Findings sit under their lines with a severity and a failure scenario. Reply in a thread.</li><li>An optional quiz: each risky group asks a question and hides its note until you answer.</li><li>In a chat the findings arrive as cards. In a terminal the same run prints them as text.</li><li>Each group note lists the assumptions the change makes about code outside it.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>Only you close a finding, unless the review was opened to let the agent.</li><li>Inside a deep-plan increment, an open blocker or major finding holds the increment.</li><li>Opening a review does not change what <code>git commit</code> would do.</li></ul></div></div></li>
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="restack/README.md" data-dive="The restack README" data-kind="film" data-title="restack up close" data-src="media/restack.mp4" data-poster="assets/restack.jpg" aria-label="Play restack up close, 45 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/restack.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>restack up close</h3><span>Film · 45 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Stop resolving the same generated-file conflict once per branch. Rebuild the file instead.</li><li>Catch &ldquo;generated file is out of date&rdquo; before CI does, by running the staleness and breaking-change checks locally against a freshly fetched base.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li><code>restack plan</code> names the stack, the base and the generated files both sides changed.</li><li><code>restack run</code> regenerates those files and stops only for conflicts that are yours.</li><li><code>restack push</code> prints the push lines, bottom branch first. It never pushes.</li><li>The same run is shown in a chat pane and in a Claude Code terminal.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>A generated file is derived data. The fix is a config entry that names it and a command that rebuilds it.</li><li>You do the push, and <code>restack abort</code> is always safe before one.</li></ul></div></div></li>
+      <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="humanize/README.md" data-dive="The humanize README" data-kind="film" data-title="humanize up close" data-src="media/humanize.mp4" data-poster="assets/humanize.jpg" aria-label="Play humanize up close, 41 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/humanize.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>humanize up close</h3><span>Film · 41 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Make writing read like a careful person wrote it, and make each sentence easy to parse on a first read.</li><li>Run it as a last pass on READMEs, ADRs, PR descriptions and summaries.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>Strips puffery, AI vocabulary, em dashes and formulaic structure.</li><li>Untangles stacked nouns, personified code and long gaps between subject and verb.</li><li>A scanner lists mechanical tells with line numbers. The film turns a 77-word PR description into 35, in a chat and in a terminal.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>Keep the information and change the shape. It never adds a fact.</li><li>Code, links and quoted text are left alone.</li><li>The other skills run it over the prose they write for you.</li></ul></div></div></li>
+    </ul>
+  </div>
+</section>
+
+<section class="finish" id="install" aria-labelledby="install-h">
+  <div class="wrap">
+    <div class="kicker">THE FINISH LINE · INSTALL</div>
+    <h2 class="big rv" id="install-h">Enter the fleet</h2>
+    <p class="lede">Needs git and Claude Code. Clone it where you&rsquo;ll keep it, then run the installer. It asks which plugins you want.</p>
+    <div class="cmd rv"><code id="cmd"><span class="p">$ </span>git clone https://github.com/<wbr>rickykoter/seamux ~/code/seamux
+<span class="p">$ </span>cd ~/code/seamux &amp;&amp; ./install.sh</code><button class="btn go copy" type="button" data-copy="git clone https://github.com/rickykoter/seamux ~/code/seamux && cd ~/code/seamux && ./install.sh">Copy</button></div>
+    <span class="sr" role="status" id="copy-status"></span>
+    <p class="then">Then ask Claude for a &ldquo;deep plan&rdquo; of any change. For the macOS app, run <code>./install.sh --app</code> too.</p>
+    <div class="adopt rv" id="adopt" role="group" aria-labelledby="adopt-h">
+      <h3 id="adopt-h"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7.6 V21 M8 12 H16 M4 14 Q5 20 12 21 Q19 20 20 14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Rather steal it?</h3>
+      <p>Send your agent to the adopting guide. It asks what you want first, then helps you take one skill or the whole fleet, fit it to your repo and keep a copy of your own. Every plugin has a guide too.</p>
+      <div class="cmd"><code id="adopt-cmd">Read https://github.com/rickykoter/seamux/blob/main/ADOPTING.md and help me adopt regatta for my own repo. Ask me what I want before you change anything.</code><button class="btn go copy" type="button" data-copy="Read https://github.com/rickykoter/seamux/blob/main/ADOPTING.md and help me adopt regatta for my own repo. Ask me what I want before you change anything." data-sel="adopt-cmd" data-said="Prompt copied">Copy</button></div>
+      <p class="guides"><a href="https://github.com/rickykoter/seamux/blob/main/ADOPTING.md">The adopting guide</a> · per skill: <a href="https://github.com/rickykoter/seamux/blob/main/deep-plan/ADOPTING.md">deep-plan</a>, <a href="https://github.com/rickykoter/seamux/blob/main/lookout/ADOPTING.md">lookout</a>, <a href="https://github.com/rickykoter/seamux/blob/main/restack/ADOPTING.md">restack</a>, <a href="https://github.com/rickykoter/seamux/blob/main/humanize/ADOPTING.md">humanize</a>, <a href="https://github.com/rickykoter/seamux/blob/main/chartroom/ADOPTING.md">chartroom</a>, <a href="https://github.com/rickykoter/seamux/blob/main/bosun/ADOPTING.md">bosun</a>, <a href="https://github.com/rickykoter/seamux/blob/main/bash-guard/ADOPTING.md">bash-guard</a>, <a href="https://github.com/rickykoter/seamux/blob/main/crew/ADOPTING.md">crew</a></p>
+    </div>
+  </div>
+</section>
+</main>
+<div class="wd" style="--from:#f2c230;--to:#0d2a44" aria-hidden="true"></div>
+<footer class="on-navy"><div>regatta · <a href="https://github.com/rickykoter/seamux">github.com/rickykoter/seamux</a> · <a href="https://github.com/rickykoter/seamux#readme">README</a> · <a href="https://github.com/rickykoter/seamux/blob/main/ADOPTING.md">Adopting</a> · <a href="#hero">Back to the start</a> · MIT</div>
+  <p class="credit">Film music: Sascha Ende, <a href="https://ende.app">ende.app</a> (CC BY 4.0)</p>
+  <p class="logbook">Hidden in the harbor: <b id="found">0</b> of 5 found.</p>
+  <button class="bottle" id="bottle" type="button" aria-label="A message in a bottle, floating by"><svg viewBox="0 0 40 56" aria-hidden="true"><rect x="15" y="1" width="10" height="9" rx="2" fill="#a77d3c" stroke="#0d2a44" stroke-width="2"/><path d="M14 10h12v8q10 4 10 16v14q0 6-6 6H10q-6 0-6-6V34q0-12 10-16Z" fill="#bfe6f5" fill-opacity=".85" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><rect x="12" y="28" width="16" height="18" rx="2" fill="#f4f1e8" stroke="#a77d3c" stroke-width="1.5"/><path d="M15 33h10M15 37h10M15 41h6" stroke="#7a3b2e" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+</footer>
+<dialog class="room on-navy" id="room" aria-labelledby="room-title">
+  <div class="bar"><h2 id="room-title">Screening room</h2><button class="close" type="button" id="room-close">Close</button></div>
+  <div class="stage" id="room-stage"></div>
+  <a class="dive" id="room-dive" href="https://github.com/rickykoter/seamux/blob/main/README.md" target="_blank" rel="noopener" hidden>
+    <svg class="dive-art" viewBox="0 0 132 84" aria-hidden="true">
+      <path d="M0 54Q11 47 22 54T44 54T66 54T88 54T110 54T132 54V84H0Z" fill="#0b5e93"/>
+      <clipPath id="diveclip"><rect width="132" height="84"/></clipPath>
+      <g clip-path="url(#diveclip)"><path class="crest" d="M-44 54Q-33 47 -22 54T0 54T22 54T44 54T66 54T88 54T110 54T132 54" fill="none" stroke="#bfe6f5" stroke-width="2.5" stroke-linecap="round"/></g>
+      <ellipse class="splash" cx="34" cy="55" rx="16" ry="5" fill="none" stroke="#fff" stroke-width="2.5"/>
+      <g class="spray" fill="#fff"><circle cx="20" cy="44" r="2.5"/><circle cx="29" cy="37" r="1.9"/><circle cx="43" cy="41" r="2.2"/><circle cx="49" cy="49" r="1.6"/></g>
+      <g class="bub" fill="none" stroke="#bfe6f5" stroke-width="1.6"><circle cx="30" cy="66" r="2.5"/><circle cx="38" cy="72" r="1.8"/><circle cx="24" cy="75" r="1.5"/></g>
+      <g class="cat-dive"><g transform="translate(72 30) rotate(-58)"><use href="#cat" x="-27" y="-24" width="54" height="47"/></g></g>
+    </svg>
+    <span class="dive-text"><b>Dive deeper</b><span id="room-dive-sub">The README, on GitHub</span><span class="sr">(opens in a new tab)</span></span>
+    <svg class="dive-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </a>
+</dialog>
+<script>
+  document.querySelectorAll('.copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var st = document.getElementById('copy-status');
+      var say = function (s, msg) { b.textContent = s; st.textContent = msg; clearTimeout(b._t); b._t = setTimeout(function () { b.textContent = 'Copy'; }, 2000); };
+      (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(function () { say('Copied', b.dataset.said || 'Install command copied'); }, function () {
+        var r = document.createRange(); r.selectNodeContents(document.getElementById(b.dataset.sel || 'cmd')); var s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        say('Press ⌘C', 'Command selected. Press Command C to copy.'); });
+    });
+  });
+
+  // Screening room: one dialog for every film and set of stills.
+  (function () {
+    var room = document.getElementById('room'), stage = document.getElementById('room-stage'), title = document.getElementById('room-title');
+    var reduce = matchMedia('(prefers-reduced-motion: reduce)'), hoverOK = matchMedia('(hover: hover) and (pointer: fine)');
+    function clear() { var v = stage.querySelector('video'); if (v) { v.pause(); v.removeAttribute('src'); v.load(); } stage.textContent = ''; }
+    function open(btn) {
+      clear(); title.textContent = btn.dataset.title;
+      var dv = document.getElementById('room-dive');
+      if (btn.dataset.readme) { dv.href = 'https://github.com/rickykoter/seamux/blob/main/' + btn.dataset.readme; document.getElementById('room-dive-sub').textContent = btn.dataset.dive + ', on GitHub'; dv.hidden = false; } else { dv.hidden = true; }
+      if (btn.dataset.kind === 'stills') {
+        var wrap = document.createElement('div'); wrap.className = 'plates';
+        btn.dataset.src.split('|').forEach(function (s, i) { var im = new Image(); im.src = s; im.alt = btn.dataset.title + ', plate ' + (i + 1); wrap.appendChild(im); });
+        stage.appendChild(wrap);
+      } else {
+        var v = document.createElement('video'); v.controls = true; v.playsInline = true; v.preload = 'metadata'; v.poster = btn.dataset.poster; v.src = btn.dataset.src;
+        v.addEventListener('error', function () {
+          stage.textContent = ''; var m = document.createElement('p'); m.className = 'msg';
+          m.innerHTML = 'This film could not load. <a href="https://github.com/rickykoter/seamux">Open the repo</a> to watch it from the README.'; stage.appendChild(m);
+        });
+        stage.appendChild(v); var p = v.play(); if (p && p.catch) p.catch(function () {});
+      }
+      if (typeof room.showModal === 'function') room.showModal(); else room.setAttribute('open', '');
+      room._from = btn;
+    }
+    function shut() { clear(); if (room.open) room.close(); }
+    document.querySelectorAll('.ph').forEach(function (b) {
+      b.addEventListener('click', function () { open(b); });
+      // Hover preview: a muted loop, only where hover exists and motion is welcome.
+      var pv, host = b.closest('li.film') || b;
+      host.addEventListener('mouseenter', function () {
+        if (!hoverOK.matches || reduce.matches || document.documentElement.classList.contains('calm') || b.dataset.kind !== 'film') return;
+        pv = document.createElement('video'); pv.muted = true; pv.loop = true; pv.playsInline = true; pv.preload = 'none'; pv.src = b.dataset.src;
+        b.querySelector('.glass').appendChild(pv); var p = pv.play(); if (p && p.catch) p.catch(function () {});
+      });
+      host.addEventListener('mouseleave', function () { if (pv) { pv.pause(); pv.remove(); pv = null; } });
+    });
+    document.querySelectorAll('.films li.film').forEach(function (card) {
+      card.addEventListener('click', function (e) {
+        if (e.target.closest('.ph') || String(getSelection()).length) return;
+        card.querySelector('.ph').click();
+      });
+    });
+    document.getElementById('room-close').addEventListener('click', shut);
+    room.addEventListener('close', function () { clear(); if (room._from) room._from.focus(); });
+    room.addEventListener('click', function (e) { if (e.target === room) shut(); });
+  })();
+</script>
+<script>
+// The whimsy layer. Everything that moves checks calm() first (ADR 0021): the visitor's
+// reduced-motion setting or the "Still waters" button stops CSS and these timers alike.
+(function () {
+  var root = document.documentElement, reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  function calm() { return reduce.matches || root.classList.contains('calm'); }
+  var $ = function (id) { return document.getElementById(id); };
+
+  // Still waters
+  var cb = $('calm'), bun = document.querySelector('.bunting');
+  function rope() { if (!bun || !bun.pauseAnimations) return; if (calm()) { bun.pauseAnimations(); bun.setCurrentTime(0); } else bun.unpauseAnimations(); }
+  function setCalm(on, save) {
+    root.classList.toggle('calm', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); rope();
+    if (save) { try { localStorage.setItem('regatta-calm', on ? '1' : '0'); } catch (e) {} }
+  }
+  if (reduce.matches) { cb.hidden = true; rope(); } else {
+    var saved = null; try { saved = localStorage.getItem('regatta-calm'); } catch (e) {}
+    setCalm(saved === '1', false);
+    cb.addEventListener('click', function () { setCalm(!root.classList.contains('calm'), true); say(root.classList.contains('calm') ? 'Still waters. Everything has stopped moving.' : 'Wind’s back up.'); });
+  }
+
+  // Scroll reveal, staggered within each row
+  var rvs = [].slice.call(document.querySelectorAll('.rv'));
+  rvs.forEach(function (el) { var sib = [].filter.call(el.parentNode.children, function (c) { return c.classList.contains('rv') || c.tagName === el.tagName; }); el.style.setProperty('--d', (Math.max(0, sib.indexOf(el)) % 3) * 0.09 + 's'); });
+  if (reduce.matches) { rvs.forEach(function (el) { el.classList.add('in'); }); }
+  else if (root.classList.contains('js')) {
+    var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }); }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
+    rvs.forEach(function (el) { io.observe(el); });
+  }
+
+  // Scroll: log line, buoys, sky parallax
+  var sky = document.querySelector('.sky .layer'), secs = ['skills', 'app', 'reel', 'install'].map($), links = [].slice.call(document.querySelectorAll('.buoys a')), tick = false;
+  function onScroll() {
+    if (tick) return; tick = true;
+    requestAnimationFrame(function () {
+      tick = false; var y = scrollY, h = root.scrollHeight - innerHeight;
+      root.style.setProperty('--p', h > 0 ? Math.min(1, y / h).toFixed(4) : 0);
+      if (sky) { if (calm()) sky.style.removeProperty('--sy'); else sky.style.setProperty('--sy', Math.min(y, innerHeight * 1.2) * 0.22 + 'px'); }
+      var cur = -1; secs.forEach(function (s, i) { if (s && s.getBoundingClientRect().top <= innerHeight * 0.4) cur = i; });
+      $('buoys').classList.toggle('on', cur >= 0);
+      links.forEach(function (a, i) { if (i === cur) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+    });
+  }
+  addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', onScroll); onScroll();
+
+  // Toast
+  var toast = $('toast'), tt;
+  function say(msg, ms) { toast.textContent = msg; toast.classList.add('on'); clearTimeout(tt); tt = setTimeout(function () { toast.classList.remove('on'); }, ms || 3200); }
+
+  // The logbook: five things hidden in the harbor
+  var found = {}; try { found = JSON.parse(localStorage.getItem('regatta-eggs') || '{}') || {}; } catch (e) {}
+  function count() { return Object.keys(found).length; }
+  function paint() { $('found').textContent = count(); }
+  function find(id) { if (found[id]) return false; found[id] = 1; try { localStorage.setItem('regatta-eggs', JSON.stringify(found)); } catch (e) {} paint(); return true; }
+  paint();
+  function done() { return count() === 5 ? ' That’s all five. The cat is very proud.' : ''; }
+
+  // 1. The ship's cat
+  var lines = ['Mrrp.', 'The cat has approved this plan.', 'The cat knocked a “go” off the table.', 'Purr. (12 checks passed.)', 'The cat says: commit before done.'], li = 0, cat = $('tbcat');
+  cat.addEventListener('click', function () {
+    cat.classList.remove('hop'); void cat.offsetWidth; cat.classList.add('hop');
+    var first = find('cat'); say(lines[li++ % lines.length] + (first ? ' (Egg 1 of 5.)' : '') + done());
+  });
+
+  // 2. Round both marks
+  var rounded = {};
+  [].forEach.call(document.querySelectorAll('.course .mark'), function (m) {
+    m.addEventListener('click', function () {
+      m.classList.remove('ding'); void m.getBoundingClientRect(); m.classList.add('ding');
+      rounded[m.dataset.m] = 1;
+      if (rounded[0] && rounded[1]) { say('Both marks rounded. Clean race.' + (find('marks') ? ' (Egg 2 of 5.)' : '') + done()); } else { say('Mark rounded. One more to go.'); }
+    });
+  });
+
+  // 3. Type "ahoy"   4. The old cheat code, or tap the full stop in the title five times
+  var buf = [], konami = 'ArrowUp,ArrowUp,ArrowDown,ArrowDown,ArrowLeft,ArrowRight,ArrowLeft,ArrowRight,b,a';
+  document.addEventListener('keydown', function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    buf.push(e.key.length === 1 ? e.key.toLowerCase() : e.key); if (buf.length > 10) buf.shift();
+    if (buf.slice(-4).join('') === 'ahoy') ahoy();
+    if (buf.join(',') === konami) fleet();
+  });
+  function ahoy() {
+    say('Ahoy! Gull sighted.' + (find('ahoy') ? ' (Egg 3 of 5.)' : '') + done());
+    if (calm()) return;
+    var g = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); g.setAttribute('viewBox', '0 0 40 20'); g.setAttribute('class', 'gullfly'); g.setAttribute('aria-hidden', 'true');
+    g.innerHTML = '<path d="M2 15Q10 1 20 12Q30 1 38 15" fill="none" stroke="#0d2a44" stroke-width="2.6" stroke-linecap="round"/>';
+    document.body.appendChild(g); setTimeout(function () { g.remove(); }, 3600);
+  }
+  function fleet() {
+    say('Full sail! The whole fleet crosses the line.' + (find('fleet') ? ' (Egg 4 of 5.)' : '') + done(), 4200);
+    if (calm()) return;
+    var box = document.createElement('div'); box.className = 'fleet'; box.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 8; i++) {
+      var sz = 56 + (i % 4) * 14, b = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      b.setAttribute('viewBox', '0 0 60 60'); b.style.cssText = 'top:' + (8 + i * 10) + 'vh;--s:' + sz + 'px;--d:' + (i * 0.35).toFixed(2) + 's';
+      b.innerHTML = '<use href="#sailboat"/>'; box.appendChild(b);
+    }
+    document.body.appendChild(box); setTimeout(function () { box.remove(); }, 8200);
+  }
+  var dots = 0, dt; $('dot').addEventListener('click', function () { clearTimeout(dt); dt = setTimeout(function () { dots = 0; }, 2500); if (++dots >= 5) { dots = 0; fleet(); } });
+
+  // 5. The message in a bottle
+  $('bottle').addEventListener('click', function () {
+    say('“Fair winds. The first plan is the hardest, and it is still worth a quiz.”' + (find('bottle') ? ' (Egg 5 of 5.)' : '') + done(), 6000);
+  });
+
+  // Confetti from the Copy button
+  var hues = ['#e2383f', '#1f4e9a', '#f2c230', '#ffffff', '#0d2a44'];
+  [].forEach.call(document.querySelectorAll('.copy'), function (b) {
+    b.addEventListener('click', function () {
+      if (calm() || !b.animate) return;
+      var r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      for (var i = 0; i < 18; i++) {
+        var p = document.createElement('i'); p.className = 'bit'; p.setAttribute('aria-hidden', 'true');
+        p.style.cssText = 'left:' + cx + 'px;top:' + cy + 'px;background:' + hues[i % hues.length];
+        document.body.appendChild(p);
+        var a = Math.random() * Math.PI * 2, d = 50 + Math.random() * 90;
+        p.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 1 }, { transform: 'translate(' + Math.cos(a) * d + 'px,' + (Math.sin(a) * d + 50) + 'px) rotate(' + (Math.random() * 540 - 270) + 'deg)', opacity: 0 }], { duration: 700 + Math.random() * 400, easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = function () { this.effect.target.remove(); };
+      }
+    });
+  });
+
+  try { console.log('%c regatta ', 'background:#0d2a44;color:#f2c230;font:700 14px sans-serif;padding:4px 8px;border-radius:4px', 'Ahoy, fellow sailor. Five things are hidden on this page. The old cheat code works.'); } catch (e) {}
+})();
+</script>
+</body>
+</html>
