@@ -330,6 +330,21 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "is_zero")]
         ms: u64,
     },
+    /// A side question the person asked the Bosun from the chat (`/btw`),
+    /// made by the relay from the app's `aside` op. Claude never sees it.
+    /// `state` is "asking", then "answered" (with `answer` and the Bosun's
+    /// `sources`) or "failed" (with `why`).
+    Aside {
+        id: String,
+        question: String,
+        state: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        answer: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sources: Vec<Value>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        why: String,
+    },
     /// Text the session itself put in the conversation: a compaction summary,
     /// a local command's output, an interrupt marker.
     Note {

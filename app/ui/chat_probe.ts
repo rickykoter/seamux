@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary,
+  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -472,6 +472,40 @@ ok("tokens: short counts", tokens(950) === "950" && tokens(27_400) === "27k" && 
   ok("slash route: plain text and other commands are sent", slashRoute(c, "hello /fast").kind === "send" && slashRoute(c, "/compact").kind === "send" && slashRoute(c, "/clear").kind === "send");
   ok("slash: past the name, or no slash, no menu", slashMatches(c, "/design consent") === null && slashMatches(c, "hello") === null);
   ok("slash: names containing the text follow", slashMatches(c, "/sync")!.some((s) => s.name === "design-sync"));
+  // /btw is the chat's own: a side question for the Bosun, never Claude's.
+  ok("slash: /btw is offered as the Bosun's, first", all[0].name === "btw" && all[0].description.includes("Bosun") && slashMatches(c, "/bt")![0].name === "btw" && all.filter((s) => s.name === "btw").length === 1);
+  const btw = slashRoute(c, "/btw  who else edits relay.rs? ");
+  ok("slash route: /btw asks the Bosun its question", btw.kind === "bosun" && btw.args === "who else edits relay.rs?", JSON.stringify(btw));
+  ok("slash route: a bare /btw still goes to the Bosun's route (which asks for a question)", slashRoute(c, "/btw").kind === "bosun" && slashRoute(c, "/btw").args === "");
+  ok("slash route: /btw only as the command", slashRoute(c, "/btwx hi").kind === "send" && slashRoute(c, "hi /btw x").kind === "send");
+}
+
+// ---- /btw asides in the feed ----
+{
+  const c = fresh();
+  apply(c, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL });
+  let seq = 0;
+  const ev = (kind: string, f: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, kind, ...f } });
+  ev("sent", { text: "hi", sender: null });
+  ev("turn_end", { status: "completed" });
+  const idle = c.running;
+  ev("aside", { id: "b1", question: "who else edits relay.rs?", state: "asking" });
+  const asking = c.items.filter((i) => i.k === "aside");
+  ok("aside: an ask places one entry, asking", asking.length === 1 && asking[0].k === "aside" && asking[0].state === "asking" && asking[0].question === "who else edits relay.rs?", JSON.stringify(asking));
+  const ch = ev("aside", { id: "b1", question: "who else edits relay.rs?", state: "answered", answer: "dev/x (PR #9).", sources: [{ kind: "url", ref: "https://x/9", label: "PR #9" }, { kind: "file" }, "junk"] });
+  const done = c.items.filter((i) => i.k === "aside");
+  ok("aside: its answer updates the same entry, with the sources that have a ref", done.length === 1 && done[0].k === "aside" && done[0].state === "answered" && done[0].answer === "dev/x (PR #9)." && done[0].sources.length === 1 && done[0].sources[0].label === "PR #9" && ch.items.has("aside:b1"), JSON.stringify(done));
+  ev("aside", { id: "b1", question: "who else edits relay.rs?", state: "asking" });
+  const kept = c.items.find((i) => i.k === "aside");
+  ok("aside: a late asking never takes the answer back", kept?.k === "aside" && kept.state === "answered" && kept.answer === "dev/x (PR #9).");
+  ev("aside", { id: "b2", question: "q", state: "weird" });
+  const odd = c.items.find((i) => i.k === "aside" && i.id === "b2");
+  ok("aside: an unknown state reads as asking", odd?.k === "aside" && odd.state === "asking");
+  ok("aside: an aside is not a turn of Claude's", c.running === idle && !idle && c.items.filter((i) => i.k === "user").length === 1);
+  const k = localAside(c, { id: "b3", question: "q3", state: "asking", answer: "", sources: [], why: "" });
+  localAside(c, { id: "b3", question: "q3", ...asideEnd({ state: "failed", why: "no answer after 30 minutes" }) });
+  const mine = c.items.filter((i) => i.k === "aside" && i.id === "b3");
+  ok("aside: one the page keeps is placed once and updated", k === "aside:b3" && mine.length === 1 && mine[0].k === "aside" && mine[0].local === true && mine[0].state === "failed" && mine[0].why.startsWith("no answer"), JSON.stringify(mine));
 }
 ok("modes: the pill's words", modeName("acceptEdits") === "Accept edits" && modeName("plan") === "Plan only" && !PILL_MODES.includes("bypassPermissions"));
 // Auto is always offered, first: chats start there.

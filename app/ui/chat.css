@@ -753,3 +753,31 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
   .chat-shell-spin { animation: none; }
   .chat-cmdbtn, code.chat-cmd { transition: none; }
 }
+
+/* /btw: a side question the Bosun answers (chat_aside.ts). Quieter than
+   Claude's turns, set in from the left like an aside, so it reads as off
+   the record. */
+.chat-aside { margin: 10px 0 10px 18px; border: 1px dashed color-mix(in srgb, var(--ef-blue) 45%, var(--ef-line2)); border-radius: var(--r-ctl); background: color-mix(in srgb, var(--ef-bg-blue) 35%, var(--ef-bg1)); animation: chat-shell-in 160ms ease-out; }
+.chat-aside[data-state="failed"] { border-color: color-mix(in srgb, var(--ef-yellow) 50%, var(--ef-line2)); }
+.chat-aside-head { display: flex; align-items: center; gap: 4px 8px; padding: 5px 6px 2px 10px; min-height: 28px; font-size: var(--fs-1); }
+.chat-aside-who { display: inline-flex; align-items: center; gap: 5px; color: var(--ef-text-blue); font-weight: 600; letter-spacing: .01em; }
+.chat-aside-anchor { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+.chat-aside-st { display: inline-flex; align-items: center; gap: 5px; color: var(--ef-text-faint); }
+.chat-aside-st.failed { color: var(--ef-text-yellow); }
+.chat-aside-spin { width: 6px; height: 6px; border-radius: 50%; background: var(--ef-blue); animation: chat-act-pulse 1.2s ease-in-out infinite; }
+.chat-aside-acts { display: inline-flex; gap: 4px; margin-left: auto; }
+.chat-aside-fold .chat-ico { transition: transform 140ms ease-out; }
+.chat-aside.folded .chat-aside-fold .chat-ico { transform: rotate(-90deg); }
+.chat-aside-q { margin: 0; padding: 0 10px 6px; font-size: var(--fs-2); color: var(--ef-text-dim); font-style: italic; overflow-wrap: anywhere; }
+.chat-aside.folded .chat-aside-q { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-aside-body { padding: 6px 10px 8px; border-top: 1px solid var(--ef-line); }
+.chat-aside-body[hidden] { display: none; }
+.chat-aside-a { font-size: var(--fs-2); color: var(--ef-text); }
+.chat-aside-a > :first-child { margin-top: 0; }
+.chat-aside-a > :last-child { margin-bottom: 0; }
+.chat-aside-why { margin: 0; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.chat-aside-srcs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.chat-aside-src { font: inherit; font-size: var(--fs-1); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 22px; padding: 1px 8px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg2); color: var(--ef-text-blue); cursor: pointer; }
+.chat-aside-src:hover { border-color: var(--ef-text-faint); color: var(--ef-text); }
+.chat-aside-src:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .chat-aside, .chat-aside-spin, .chat-aside-fold .chat-ico { animation: none; transition: none; } }
