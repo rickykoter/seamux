@@ -78,7 +78,8 @@ covers a first install and an update, and what to ask you along the way.
 
 ## Tour
 
-Six short films of regatta. The windows are the real regatta app running
+Eight short films of regatta, and a [longer one](#how-it-knows-its-done) on how
+deep-plan knows a change is done. The windows are the real regatta app running
 against a demo backend and a small demo shop repo. The Claude sessions in
 them are scripted; the restack and humanize runs, the scanner output and
 lookout's findings come from real runs. Click a poster to play the film (an
@@ -93,6 +94,16 @@ terminal and in a [chat pane](#chat-panes).
 | [![deep-plan: a plan's review page with its section rail](docs/img/film/deep-plan-review.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/deep-plan.mp4)<br>**deep-plan up close** (73 s). Argue the goal first, forks as questions, the plan as a page, the gate and its refusals, checks, and scenarios sealed before the code and judged by a separate agent. | [![lookout: the same review's findings printed in a terminal and drawn as cards in a chat](docs/img/film/lookout-print-vs-chat.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/lookout.mp4)<br>**lookout up close** (57 s). Findings as cards or as printed text, files sorted by risk, group notes with their assumptions, and only you close a finding. |
 | [![restack: one run in a terminal and in a chat](docs/img/film/restack-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/restack.mp4)<br>**restack up close** (45 s). Two stacked branches rebased onto a moved main, the route table regenerated instead of merged, and a push that is printed, never run. | [![humanize: the scan, rewrite and rescan in a terminal and in a chat](docs/img/film/humanize-chat-vs-terminal.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/humanize.mp4)<br>**humanize up close** (41 s). A 77-word pull request description scanned, rewritten to 35 words with the same facts, and scanned again. |
 | [![where it runs: the host cards for Claude desktop and Orca](docs/img/film/where-it-runs.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/where.mp4)<br>**Where it runs** (62 s). The same pages in the regatta app, a terminal, Claude desktop, Orca and a cloud session, and how to tell which one you are in. | [![the crew board: a question card, a held command and a family](docs/img/film/board-cards.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/board.mp4)<br>**The board** (48 s). Every worktree as a card, why each one needs you, a family nested in its parent, and what Reclaim removes after a merge. |
+
+### How it knows it's done
+
+[![the film's title card: How it knows it's done. Scenarios, evidence and policy in deep-plan](docs/img/film/proof.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/proof.mp4)
+
+A technical film (5 min 26 s) on the three things deep-plan uses instead of
+the building agent's word: sealed scenarios that a different model judges by
+using the change, the recordings and command logs a pass has to leave behind,
+and a policy, read from the base branch, for how far a change may go without
+a person.
 
 | | |
 |---|---|

@@ -261,6 +261,25 @@
   @media (max-width: 1100px) { .films { grid-template-columns: 1fr 1fr; } }
   @media (max-width: 700px) { .films { grid-template-columns: 1fr; } }
 
+  /* the jury room: the long film, its screen on top and three lanes under it */
+  .jury { background: var(--navy); color: #fff; background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.6px); background-size: 28px 28px; }
+  .jury .head { text-align: center; }
+  .jury .kicker { color: var(--yellow); } .jury h2.big { color: #fff; }
+  .jury .lede { color: #bcd3e2; margin-inline: auto; margin-bottom: 36px; }
+  .feature { max-width: 1140px; margin: 0 auto; background: #fff; color: var(--ink); border: 3px solid var(--navy); border-radius: 22px; padding: 26px; box-shadow: 8px 8px 0 var(--yellow); }
+  .feature .ph.screen { position: relative; width: 100%; max-width: 860px; height: auto; aspect-ratio: 16 / 9; margin: 0 auto; border-radius: 16px; }
+  .feature .ph.screen:focus-visible { border-radius: 16px; }
+  .feature .ph.screen .in { border-radius: 16px; overflow: hidden; border: 3px solid var(--navy); }
+  .feature .ph.screen .glass { inset: 0; border-radius: 0; }
+  .feature .ph.screen svg.badge { left: auto; top: auto; right: 4%; bottom: 7%; width: 72px; height: 72px; transform: none; }
+  @media (hover: hover) and (pointer: fine) { .feature .ph.screen:hover .in { transform: scale(1.015); } }
+  .feature .fmeta { display: flex; justify-content: center; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-top: 14px; text-align: center; }
+  .feature .fmeta h3 { margin: 0; font: 800 23px/1.2 var(--display); color: var(--navy); }
+  .feature .fmeta span { font: 600 14px var(--sans); color: var(--muted); }
+  .feature .lanes { margin-top: 26px; grid-template-columns: repeat(3, 1fr); gap: 26px 28px; align-items: start; }
+  @media (max-width: 900px) { .feature .lanes { grid-template-columns: 1fr; } }
+  @media (max-width: 620px) { .feature { padding: 16px; } .feature .ph.screen svg.badge { width: 46px; height: 46px; right: 3%; bottom: 5%; } }
+
   /* the logo: hero lockup and the showcase band */
   .lockup { display: flex; align-items: center; gap: clamp(12px, 2vw, 20px); }
   .mark { width: clamp(40px, 5.5vw, 56px); height: auto; flex: none; border-radius: 22%; filter: drop-shadow(4px 4px 0 var(--navy)); animation: rock 5s ease-in-out infinite alternate; }
@@ -327,7 +346,7 @@
   @media (min-width: 1260px) { .buoys { display: flex; } }
   .buoys a { position: relative; display: block; width: 24px; height: 30px; text-decoration: none; }
   .buoys a i { display: block; width: 20px; height: 26px; margin: 2px; border-radius: 10px 10px 6px 6px; border: 2px solid var(--navy); background: linear-gradient(#e2383f 0 33%, #fff 33% 66%, #e2383f 66%); box-shadow: 0 0 0 2px #fff; animation: bob 2.8s ease-in-out infinite alternate; transition: scale .2s; }
-  .buoys a:nth-child(2) i { animation-delay: -.7s; } .buoys a:nth-child(3) i { animation-delay: -1.4s; } .buoys a:nth-child(4) i { animation-delay: -2.1s; }
+  .buoys a:nth-child(2) i { animation-delay: -.7s; } .buoys a:nth-child(3) i { animation-delay: -1.4s; } .buoys a:nth-child(4) i { animation-delay: -2.1s; } .buoys a:nth-child(5) i { animation-delay: -2.8s; }
   .buoys a[aria-current="true"] i { scale: 1.15; box-shadow: 0 0 0 3px var(--yellow), 0 0 0 5px var(--navy), 0 0 0 7px #fff; }
   .buoys a span { position: absolute; right: 36px; top: 50%; translate: 0 -50%; white-space: nowrap; background: var(--navy); color: #fff; font: 700 13px var(--sans); padding: 4px 10px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .15s; }
   .buoys a:hover span, .buoys a:focus-visible span { opacity: 1; }
@@ -433,6 +452,7 @@
   <a href="#skills"><i></i><span aria-hidden="true">The skills</span><b class="sr">The skills</b></a>
   <a href="#app"><i></i><span aria-hidden="true">The app</span><b class="sr">The app</b></a>
   <a href="#reel"><i></i><span aria-hidden="true">The films</span><b class="sr">The films</b></a>
+  <a href="#proof"><i></i><span aria-hidden="true">How it knows</span><b class="sr">How it knows</b></a>
   <a href="#install"><i></i><span aria-hidden="true">Install</span><b class="sr">Install</b></a>
 </nav>
 <button class="calm-btn" id="calm" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="w" d="M2 9q5-5 10 0t10 0M2 15q5-5 10 0t10 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Still waters</span></button>
@@ -551,6 +571,14 @@
       <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="restack/README.md" data-dive="The restack README" data-kind="film" data-title="restack up close" data-src="media/restack.mp4" data-poster="assets/restack.jpg" aria-label="Play restack up close, 45 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/restack.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>restack up close</h3><span>Film · 45 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Stop resolving the same generated-file conflict once per branch. Rebuild the file instead.</li><li>Catch &ldquo;generated file is out of date&rdquo; before CI does, by running the staleness and breaking-change checks locally against a freshly fetched base.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li><code>restack plan</code> names the stack, the base and the generated files both sides changed.</li><li><code>restack run</code> regenerates those files and stops only for conflicts that are yours.</li><li><code>restack push</code> prints the push lines, bottom branch first. It never pushes.</li><li>The same run is shown in a chat pane and in a Claude Code terminal.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>A generated file is derived data. The fix is a config entry that names it and a command that rebuilds it.</li><li>You do the push, and <code>restack abort</code> is always safe before one.</li></ul></div></div></li>
       <li class="film rv"><div class="fhead"><button class="ph" type="button" data-readme="humanize/README.md" data-dive="The humanize README" data-kind="film" data-title="humanize up close" data-src="media/humanize.mp4" data-poster="assets/humanize.jpg" aria-label="Play humanize up close, 41 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/humanize.jpg)"></span><svg class="frame" aria-hidden="true"><use href="#porthole"/></svg><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><h3>humanize up close</h3><span>Film · 41 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Strategy</h4><ul><li>Make writing read like a careful person wrote it, and make each sentence easy to parse on a first read.</li><li>Run it as a last pass on READMEs, ADRs, PR descriptions and summaries.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Features</h4><ul><li>Strips puffery, AI vocabulary, em dashes and formulaic structure.</li><li>Untangles stacked nouns, personified code and long gaps between subject and verb.</li><li>A scanner lists mechanical tells with line numbers. The film turns a 77-word PR description into 35, in a chat and in a terminal.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Concept</h4><ul><li>Keep the information and change the shape. It never adds a fact.</li><li>Code, links and quoted text are left alone.</li><li>The other skills run it over the prose they write for you.</li></ul></div></div></li>
     </ul>
+  </div>
+</section>
+
+<div class="wd" style="--from:#d9f1fa;--to:#0d2a44" aria-hidden="true"></div>
+<section class="jury on-navy" id="proof" aria-labelledby="proof-h">
+  <div class="wrap">
+    <div class="head"><div class="kicker">THE JURY ROOM · A LONGER FILM</div><h2 class="big rv" id="proof-h">How it knows it’s done</h2><p class="lede">An agent that writes the code, writes the tests and decides that they pass is grading its own exam. This film goes into the three things deep-plan uses instead. It is technical and runs about five minutes.</p></div>
+    <div class="feature rv"><button class="ph screen" type="button" data-readme="deep-plan/README.md#scenarios-a-judge-that-uses-the-change" data-dive="Scenarios in the deep-plan README" data-kind="film" data-title="How it knows it’s done" data-src="media/proof.mp4" data-poster="assets/proof.jpg" aria-label="Play How it knows it’s done, 5 minutes 26 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/proof.jpg)"></span><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button><div class="fmeta"><h3>Scenarios, evidence and policy</h3><span>Film · 5 min 26 s</span></div><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Scenarios</h4><ul><li>A separate writer drafts walkthroughs from the approved plan, before any code is written, into a folder the building agent cannot read.</li><li>Each check has a label and an expectation. The builder may see the label and never the expectation, so it cannot write code to the answer.</li><li>A different model judges them by using the change, in a throwaway worktree at <code>HEAD</code>.</li><li>A miss comes back with a score and a cause: product, harness, scenario or unbacked. Three failures in a row block the increment.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Evidence</h4><ul><li>A check counts as met only if the judge kept proof: a recording and screenshots for a page, commands with their output and exit codes for a CLI.</li><li>You watch the judge’s own recording. Each screenshot seeks the video to its moment.</li><li>On a retry, passes carry over with the commit they were judged on. Delivery waits for one full run of every scenario at <code>HEAD</code>.</li><li>A walkthrough that proved a feature can be promoted to a regression test.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Policy</h4><ul><li>Every path gets one of four levels: supervised, auto-go, auto-pr or auto-merge. A change takes the lowest level of any file it touches.</li><li>The policy is read from the base branch, so a branch cannot raise its own level. One that cannot be read means supervised.</li><li>Before it merges, ship checks the scenarios, the base, the head commit, conflicts and CI again, then merges pinned to the judged commit.</li><li><code>observe</code> records what a higher level would have done, so you can read that before you grant it.</li></ul></div></div></div>
   </div>
 </section>
 
@@ -684,7 +712,7 @@
   }
 
   // Scroll: log line, buoys, sky parallax
-  var sky = document.querySelector('.sky .layer'), secs = ['skills', 'app', 'reel', 'install'].map($), links = [].slice.call(document.querySelectorAll('.buoys a')), tick = false;
+  var sky = document.querySelector('.sky .layer'), secs = ['skills', 'app', 'reel', 'proof', 'install'].map($), links = [].slice.call(document.querySelectorAll('.buoys a')), tick = false;
   function onScroll() {
     if (tick) return; tick = true;
     requestAnimationFrame(function () {
