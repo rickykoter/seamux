@@ -773,10 +773,10 @@ impl Pick<'_> {
         // chat turns: visual replies, from seamux chat-visual's one tool, allowed.
         // Only a chat line has it: a terminal resume never does.
         cmd.push_str(&crate::chat::visual::launch_flags(&crate::bosun::launch::seamux_bin()));
-        // The Artifacts MCP server, which an interactive claude adds for
-        // itself: headless claude leaves it out unless asked
-        // (artifact_tool_off, sdk_default_off), so a chat asks.
-        let mut l = self.launch(format!("{}export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true CLAUDE_CODE_ARTIFACT=1; {cmd}", self.exports()), self.model(model), notes);
+        // Shared with the Bosun's supervisor (CHAT_ENV) so a Bosun chat and a
+        // pane chat pass the same environment to headless claude.
+        let chat_env: String = CHAT_ENV.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
+        let mut l = self.launch(format!("{}export {chat_env}; {cmd}", self.exports()), self.model(model), notes);
         l.view = Some("chat".into());
         Ok(l)
     }
@@ -1140,11 +1140,21 @@ pub fn chat_launch_full(dir: &Path, harness: Option<&str>, profile: Option<&str>
     Ok((l.mark_first(false), l.notes))
 }
 
+/// The environment a chat pane's `claude -p` needs: prompt suggestions
+/// (the flag alone is gated off for some accounts) and the Artifacts MCP
+/// server (headless claude leaves it out unless asked: artifact_tool_off,
+/// sdk_default_off). Shared between `chat_line_full` and the Bosun's
+/// supervisor so a Bosun chat and a pane chat run claude alike.
+pub const CHAT_ENV: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "true"),
+    ("CLAUDE_CODE_ARTIFACT", "1"),
+];
+
 /// The arguments that make claude a chat pane's (headless, stream-json both
 /// ways, permission prompts to the relay, prompt suggestions, visual
 /// replies): `chat_line_with`'s flags, as argv. The caller adds its own
-/// session flags and sets CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true. For a
-/// caller that runs claude itself (the Bosun's supervisor).
+/// session flags and sets `CHAT_ENV`. For a caller that runs claude itself
+/// (the Bosun's supervisor).
 pub fn chat_args(bin: &str) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -1821,6 +1831,9 @@ mod chat_args_tests {
         for a in super::chat_args(&crate::bosun::launch::seamux_bin()) {
             let bare = a.trim_matches('\'');
             assert!(line.contains(&a) || line.contains(bare), "{a} is not on the chat line: {line}");
+        }
+        for (k, v) in super::CHAT_ENV {
+            assert!(line.contains(&format!("{k}={v}")), "{k}={v} is not on the chat line: {line}");
         }
     }
 }

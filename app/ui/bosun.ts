@@ -122,7 +122,7 @@ export class BosunView {
   /** The drop-down's "Answers" button: main.ts shows the Bosun tab. */
   onAnswers: () => void = () => {};
 
-  private term = new TermSlot();
+  private term = new TermSlot({ workflow: false });
   private rail = el("aside", "bosun-rail");
   private railList = el("div", "bosun-list");
   private find = el("input", "bosun-find-q");

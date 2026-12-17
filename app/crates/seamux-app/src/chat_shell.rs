@@ -514,6 +514,10 @@ pub fn show(t: &Target, on: bool) -> Result<bool, String> {
     };
     let zoomed = tmux_out(&t.socket, &["display-message", "-p", "-t", &pane, "#{window_zoomed_flag}"])? == "1";
     let active = tmux_out(&t.socket, &["display-message", "-p", "-t", &pane, "#{pane_active}"])? == "1";
+    // Already zoomed on the pane wanted: avoid an unzoom/re-zoom resize flicker.
+    if zoomed && on == active {
+        return Ok(true);
+    }
     // Unzoom, pick the pane wanted, and zoom it.
     if zoomed {
         tmux_ok(&t.socket, &["resize-pane", "-Z", "-t", if active { &pane } else { &main }])?;

@@ -355,7 +355,10 @@ pub fn claude_command(seamux: &str, pane: &str, root: &Path, args: &[String], ch
     let mut c = Command::new(seamux);
     c.args(["chat-relay", "--pane", pane, "--cwd"]).arg(root).args(["--", "claude"]);
     c.args(crate::harness::chat_args(seamux)).args(args);
-    c.env("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "true").current_dir(root);
+    for (k, v) in crate::harness::CHAT_ENV {
+        c.env(k, v);
+    }
+    c.current_dir(root);
     c
 }
 
@@ -506,6 +509,13 @@ mod tests {
         assert_eq!(argv[6], "claude");
         assert!(argv.windows(2).any(|w| w == ["--permission-prompt-tool", "stdio"]), "{argv:?}");
         assert!(argv.ends_with(&args), "the Bosun's own args last: {argv:?}");
+        let envs: Vec<(String, Option<String>)> = c
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|x| x.to_string_lossy().into_owned())))
+            .collect();
+        for (k, v) in crate::harness::CHAT_ENV {
+            assert!(envs.iter().any(|(ek, ev)| ek == k && ev.as_deref() == Some(*v)), "{k}={v} missing from Bosun chat env: {envs:?}");
+        }
         let t = claude_command("/bin/seamux", "P1", Path::new("/u/code"), &args, false);
         assert_eq!(t.get_program(), "claude");
         assert_eq!(t.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), args);

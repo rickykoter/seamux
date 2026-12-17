@@ -362,7 +362,7 @@ export class NativeTerm {
     // The strip takes its own row: the terminal fits the rest.
     this.bg.onChange = () => {
       this.el.classList.toggle("has-bg", !this.bg.el.hidden);
-      if (this.visible()) this.fit.fit();
+      if (this.visible()) this.fitSafe();
     };
     this.stopBanner = new StopBanner({ type: (line) => this.typeLine(line), say: (t) => this.say(t) });
     this.heldBanner = new HeldBanner({
@@ -521,7 +521,7 @@ export class NativeTerm {
     this.term.attachCustomKeyEventHandler((e) => this.key(e));
     new ResizeObserver(() => {
       clearTimeout(this.fitTimer);
-      this.fitTimer = window.setTimeout(() => this.visible() && this.fit.fit(), 40);
+      this.fitTimer = window.setTimeout(() => this.visible() && this.fitSafe(), 40);
       this.check();
     }).observe(this.el);
     // Attach while on screen, let go a moment after it is not. Told, not
@@ -793,7 +793,7 @@ export class NativeTerm {
     const size = by === 0 ? this.baseFont : Math.max(8, Math.min(28, now + by));
     this.term.options.fontSize = size;
     saveFont(this.surface, by === 0 ? null : size);
-    if (this.visible()) this.fit.fit();
+    if (this.visible()) this.fitSafe();
     this.say(`${size} pt`);
   }
 
@@ -959,6 +959,21 @@ export class NativeTerm {
     return false;
   }
 
+  /** Override for ⌘J: returns true if the host handled it (e.g. closing the
+   *  chat drawer instead of toggling tmux's split inside it). */
+  onShellKey: (() => boolean) | null = null;
+
+  /** Fit the terminal to its container without throwing on transient layout
+   *  or WebGL states. */
+  private fitSafe(): void {
+    if (!this.opened || this.screen.clientWidth === 0 || this.screen.clientHeight === 0) return;
+    try {
+      this.fit.fit();
+    } catch {
+      // Renderer or dimensions not ready yet; ResizeObserver will fit once settled.
+    }
+  }
+
   /** Its pane is a chat (`handover` opens it in a terminal) or not (null):
    *  the share chip offers the hand-over instead of a share. */
   shareChat(handover: (() => void) | null): void {
@@ -989,6 +1004,11 @@ export class NativeTerm {
     this.bang.hide();
     this.bashChip.hidden = true;
     this.detach();
+    clearTimeout(this.fitTimer);
+    this.fitTimer = 0;
+    clearTimeout(this.dropGl);
+    this.dropGl = 0;
+    this.onPage = false;
     if (this.el.classList.contains("focused")) void invoke("notify_looking", { pane: null }).catch(() => {});
     this.surface = "";
     this.cat.reset();
@@ -1083,7 +1103,7 @@ export class NativeTerm {
       if (f?.fontFamily) this.term.options.fontFamily = `"${f.fontFamily.replace(/"/g, "")}", ${FONT}`;
       if (f?.fontSize) this.baseFont = Math.min(f.fontSize, 13);
       this.term.options.fontSize = savedFont(this.surface) ?? this.baseFont;
-      if (this.visible()) this.fit.fit();
+      if (this.visible()) this.fitSafe();
     });
   }
 
@@ -1093,8 +1113,17 @@ export class NativeTerm {
     const surface = this.surface;
     const gen = ++this.gen;
     try {
+      // Wait one frame if the container just became visible and has not laid
+      // out yet (e.g. the ⌘J drawer unhiding), so we attach at its real size.
+      if (this.screen.clientWidth === 0 || this.screen.clientHeight === 0) {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (gen !== this.gen || surface !== this.surface || !this.visible()) {
+          again = gen !== this.gen || surface !== this.surface;
+          return;
+        }
+      }
       this.theme();
-      this.fit.fit();
+      this.fitSafe();
       const [cols, rows] = [this.term.cols, this.term.rows];
       const ch = new Channel<unknown>((m) => this.data(m, gen));
       const id = await invoke<number>("pty_attach", { surfaceId: surface, cols, rows, frames: this.lab.get().frames, onData: ch });
@@ -1109,6 +1138,14 @@ export class NativeTerm {
       void invoke("pty_seen", { id }).catch(() => {});
       // Resized while it attached: tell tmux the size it has now.
       if (this.term.cols !== cols || this.term.rows !== rows) void invoke("pty_resize", { id, cols: this.term.cols, rows: this.term.rows }).catch(() => {});
+      // Force a clean repaint so a WebGL canvas coming back from display:none
+      // never stays blank.
+      try {
+        this.webgl?.clearTextureAtlas();
+        this.term.refresh(0, Math.max(0, this.term.rows - 1));
+      } catch {
+        /* fallback renderer handles it */
+      }
     } catch {
       if (gen === this.gen && surface === this.surface) this.onExit();
       else again = true;
@@ -1185,6 +1222,7 @@ export class NativeTerm {
       if (plain && !e.shiftKey && e.key.toLowerCase() === "j") {
         // ⌘J: the companion shell under Claude, shown or hidden.
         e.preventDefault();
+        if (this.onShellKey?.()) return false;
         const id = this.id;
         if (id !== null) void invoke<boolean>("pty_shell", { id }).catch((err) => this.say(`No shell: ${err}`));
         return false;
@@ -1256,8 +1294,18 @@ export class TermSlot {
   onNote: (m: string) => void = () => {};
   private surface = "";
   private gen = 0;
+  /** Serializes chat_shell_show(on: true/false) so quick ⌘J toggles never race
+   *  in tmux, and drops stale openShell() completions. */
+  private shellChain: Promise<unknown> = Promise.resolve();
+  private shellGen = 0;
+  private shellPending = false;
+  /** Whether this slot's chat attaches to the workflow rail and cards. False
+   *  for the Bosun, which is never a workflow (attaching a second ChatView
+   *  would also steal the singleton rail from the Sheet's chat). */
+  private workflow: boolean;
 
-  constructor() {
+  constructor(opts: { workflow?: boolean } = {}) {
+    this.workflow = opts.workflow ?? true;
     this.el.className = "term-slot";
     this.side.className = "chat-side";
     this.sideBar.className = "chat-side-bar";
@@ -1285,6 +1333,14 @@ export class TermSlot {
     };
     void listen("hub:reg", again);
     onShown(again);
+    // ⌘J while focused inside the chat's drawer closes the drawer instead of
+    // toggling tmux's pane split inside it.
+    this.native.onShellKey = () => {
+      if (this.mode !== "chat") return false;
+      this.toggleTerm();
+      this.chatView?.focus();
+      return true;
+    };
     // The client ended (the session closed): the pane is plain now.
     this.native.onExit = () => {
       nativeCache.set(this.surface, { v: false, at: performance.now() });
@@ -1338,24 +1394,40 @@ export class TermSlot {
   toggleTerm(): void {
     if (this.mode !== "chat") return;
     this.termOn = !this.termOn;
-    if (this.drawer || this.termOn) this.relayPane();
+    if (this.drawer || this.termOn || this.shellPending) this.relayPane();
     this.drawSide();
     this.onMode();
   }
 
+  /** Run `chat_shell_show` after any earlier call finishes so tmux zoom/select
+   *  never races across rapid ⌘J toggles. */
+  private shellShow(surface: string, on: boolean): Promise<boolean> {
+    const p = this.shellChain.then(
+      () => invoke<boolean>("chat_shell_show", { surfaceId: surface, on }),
+      () => invoke<boolean>("chat_shell_show", { surfaceId: surface, on }),
+    );
+    this.shellChain = p.catch(() => {});
+    return p;
+  }
+
   /** The chat's terminal shows the relay's pane again, beside the chat. */
   private relayPane(): void {
-    if (!this.drawer && !this.termOn) return;
-    const had = this.drawer;
+    if (!this.drawer && !this.termOn && !this.shellPending) return;
+    const had = this.drawer || this.shellPending;
     this.drawer = false;
+    this.shellPending = false;
     this.el.classList.remove("drawer");
-    if (had || this.termOn) void invoke("chat_shell_show", { surfaceId: this.surface, on: false }).catch(() => {});
+    this.shellGen++;
+    if (had || this.termOn) void this.shellShow(this.surface, false).catch(() => {});
   }
 
   /** Leaving the chat: its shell goes back behind the relay's pane, so
    *  what types into the pane (a handover) reaches the relay's. */
   private leaveDrawer(): void {
-    if (this.drawer && this.surface) void invoke("chat_shell_show", { surfaceId: this.surface, on: false }).catch(() => {});
+    this.shellGen++;
+    const had = this.drawer || this.shellPending;
+    this.shellPending = false;
+    if (had && this.surface) void this.shellShow(this.surface, false).catch(() => {});
     // The drawer was this chat's: the next one starts without a terminal
     // open (its relay's log is not what the drawer showed).
     if (this.drawer) {
@@ -1371,8 +1443,12 @@ export class TermSlot {
   openShell(): void {
     if (this.mode !== "chat") return;
     const surface = this.surface;
-    void invoke<boolean>("chat_shell_show", { surfaceId: surface, on: true }).then(
+    const sg = ++this.shellGen;
+    this.shellPending = true;
+    void this.shellShow(surface, true).then(
       () => {
+        if (sg !== this.shellGen) return;
+        this.shellPending = false;
         if (surface !== this.surface || this.mode !== "chat") return;
         const was = this.drawer;
         this.drawer = true;
@@ -1388,7 +1464,12 @@ export class TermSlot {
         if (!on) this.onMode();
         this.native.focus();
       },
-      (e) => this.onNote(`No shell: ${e}`),
+      (e) => {
+        if (sg === this.shellGen) {
+          this.shellPending = false;
+          this.onNote(`No shell: ${e}`);
+        }
+      },
     );
   }
 
@@ -1431,7 +1512,7 @@ export class TermSlot {
     view.el.append(bg.el, bg.list, ...share.parts);
     // Its phase rail, workflow cards and page follow: attached last, so a
     // part above that failed leaves no attached view behind.
-    chatFlow.attach(view);
+    if (this.workflow) chatFlow.attach(view);
     // Kept only once whole, so a part that failed is made again next time.
     this.chatView = view;
     this.chatBg = bg;
